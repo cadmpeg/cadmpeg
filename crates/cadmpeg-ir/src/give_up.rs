@@ -24,15 +24,15 @@ use cadmpeg_core::CodecError;
 use serde::Serialize;
 
 use crate::annotations::Removed;
-use crate::design::edit::listed::ListedBodies;
 use crate::design::evaluation::StateDelta;
 use crate::design::feature::FeatureOperation;
 use crate::design::refs::{EntityRef, Member, RecordRef};
 use crate::document::{ArenaHome, ArenaName, CadIr, Topology};
+use crate::identity_hash::FastBuildHasher;
 use crate::ids::{BodyId, ProductDefinitionId};
-use crate::index::identities::FastBuildHasher;
 use crate::native_refs;
 use crate::products::RepresentationContent;
+use crate::queries::listed::ListedBodies;
 use crate::report::loss::LossNote;
 use crate::schema::{ArenaRecord, EntitySchema};
 use crate::source_fidelity::SourceFidelity;
@@ -45,7 +45,7 @@ pub(crate) mod stand_in;
 use restate::{names, Restate, Schema};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) enum Arena {
+pub enum Arena {
     Home {
         home: &'static str,
         field: &'static str,
@@ -57,7 +57,7 @@ pub(crate) enum Arena {
 }
 
 impl Arena {
-    pub(crate) fn home(home: &str, field: &str) -> Option<Self> {
+    pub fn home(home: &str, field: &str) -> Option<Self> {
         let home = ArenaHome::parse(home)?;
         ArenaName::ALL
             .iter()
@@ -89,7 +89,7 @@ impl Arena {
             )
     }
 
-    fn is_evaluations(&self) -> bool {
+    pub(crate) fn is_evaluations(&self) -> bool {
         matches!(
             self,
             Self::Home {
@@ -106,7 +106,7 @@ impl Arena {
         }
     }
 
-    fn classes(&self) -> Vec<ArenaClass> {
+    pub fn classes(&self) -> Vec<ArenaClass> {
         match self {
             Self::Home { home, field } => ArenaName::ALL
                 .iter()
@@ -128,13 +128,13 @@ impl std::fmt::Display for Arena {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct Seed {
-    pub(crate) arena: Arena,
-    pub(crate) id: String,
+pub struct Seed {
+    pub arena: Arena,
+    pub id: String,
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct Released {
+pub struct Released {
     pub(crate) path: String,
     pub(crate) dropped: BTreeSet<String>,
     pub(crate) marked: BTreeSet<String>,
@@ -331,7 +331,7 @@ pub(crate) enum NativeLinks {
 #[derive(Debug, Default)]
 pub(crate) struct References {
     pub(crate) native_links: NativeLinks,
-    ids: HashMap<String, usize, FastBuildHasher>,
+    pub(crate) ids: HashMap<String, usize, FastBuildHasher>,
     held: Vec<usize>,
     named_by: Vec<Vec<usize>>,
     holders: Vec<(Arena, String)>,
@@ -1245,7 +1245,7 @@ fn orphans(
 }
 
 fn unreached(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<BTreeSet<String>, CodecError> {
-    let mut unreached = crate::validate::carriers_parameterization::unreached_carriers(ctx, ir)?;
+    let mut unreached = crate::queries::carrier_use::unreached_carriers(ctx, ir)?;
     if ir.fragment {
         return Ok(unreached);
     }
@@ -1362,7 +1362,7 @@ fn text(ir: &CadIr, arena: &Arena, id: &str) -> Option<String> {
     }
 }
 
-fn take(ir: &mut CadIr, arena: &Arena, id: &str) -> usize {
+pub(crate) fn take(ir: &mut CadIr, arena: &Arena, id: &str) -> usize {
     match arena {
         Arena::Home { home, field } => ir.remove_records(home, field, id),
         Arena::Native { codec, arena } => ir.native.remove_records(codec, arena, id),
@@ -1770,7 +1770,7 @@ fn withdrawn(
     delta: &StateDelta,
     gone: &BTreeSet<String>,
 ) -> Result<Withdrawn, CodecError> {
-    use crate::design::edit::states::{ids, reached, record_refs, select};
+    use crate::queries::entities::{ids, reached, record_refs, select};
 
     let named = |owner: Option<&ProductDefinitionId>| {
         owner.is_some_and(|owner| gone.contains(owner.as_str()))
@@ -1832,8 +1832,7 @@ fn withdrawn(
         .iter()
         .map(|body| body.id.clone())
         .partition(|body| bodies.contains(body.as_str()));
-    let malformed =
-        |error: crate::design::edit::EditError| CodecError::Malformed(error.to_string());
+    let malformed = |error: crate::queries::EditError| CodecError::Malformed(error.to_string());
     let kept = reached(&every, &staying).map_err(malformed)?;
     let leaving: BTreeSet<String> = reached(&every, &leaving)
         .map_err(malformed)?

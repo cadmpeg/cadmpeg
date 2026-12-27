@@ -30,7 +30,7 @@ use super::geometry::{
 use super::skamp::{
     section_line_entity_fixed_coordinate_with_unique_rows, unique_decoded_section_segment,
 };
-use crate::decode::sketch_transfer::constraints::disabled_relation_ids;
+use crate::decode::sketch_transfer::constraints::relation_incidences;
 use crate::decode::sketch_transfer::identity::saved_section_entity_fallback_allowed;
 use crate::decode::sketch_transfer::loci::{
     active_complete_section_skamps, section_degenerate_axis_line, section_saved_entity,
@@ -116,18 +116,18 @@ pub(in crate::decode) fn section_radii_with_coordinates(
     }
     for constraint in section_equation_radius_dimensions(definition)
         .into_iter()
-        .filter(|constraint| constraint.active)
+        .filter(|constraint| constraint.active != Some(false))
     {
         append_radius_candidate(&mut candidates, constraint.radius, constraint.value.get());
     }
-    let disabled = disabled_relation_ids(definition);
+    let incidences = relation_incidences(definition);
     for relation in definition
         .relations
         .iter()
         .filter(|table| feature_relation_table_complete(table))
         .flat_map(|table| &table.rows)
     {
-        if disabled.contains(&relation.relation_id) {
+        if incidences.disabled(relation.relation_id) {
             continue;
         }
         if matches!(relation.relation_type, 5 | 6) && relation.sign == 1 {
@@ -644,8 +644,8 @@ pub(in crate::decode) fn trim_segment_id(
     };
     let segment_ids = ordinary().collect::<std::collections::BTreeSet<_>>();
     let unmatched_segment =
-        crate::decode::uniqueness::exactly_one(ordinary().filter(|id| !trim_ids.contains(id)));
-    let unmatched_row = crate::decode::uniqueness::exactly_one(
+        crate::uniqueness::exactly_one(ordinary().filter(|id| !trim_ids.contains(id)));
+    let unmatched_row = crate::uniqueness::exactly_one(
         trim_rows
             .iter()
             .filter(|trim| !segment_ids.contains(&trim.external_id)),

@@ -65,7 +65,7 @@ pub(crate) fn rewrite_entry(
 }
 
 pub(crate) fn assert_valid_document(ir: &cadmpeg_ir::CadIr) {
-    let errors = cadmpeg_ir::validate_neutral(ir)
+    let errors = cadmpeg_check::validate::validate_neutral(ir)
         .expect("validate the neutral model")
         .findings
         .into_iter()

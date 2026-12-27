@@ -343,7 +343,7 @@ fn an_unread_chamfer_support_keeps_the_size_and_marks_the_feature() {
             .message
             .contains("the support side of the chamfer is unresolved"));
         assert!(validate(&ir).is_empty());
-        let neutral = cadmpeg_ir::validate::validate_neutral(&ir).expect("neutral validation");
+        let neutral = cadmpeg_check::validate::validate_neutral(&ir).expect("neutral validation");
         assert_eq!(neutral.error_count(), 0, "{:?}", neutral.findings);
     }
 }
@@ -485,7 +485,7 @@ fn mirrored_bodies_keep_their_seeds_and_plane_and_mark_the_join() {
         .message
         .contains("the mirror source has no v11 copy or replacement disposition"));
     assert!(validate(&ir).is_empty());
-    let neutral = cadmpeg_ir::validate::validate_neutral(&ir).expect("neutral validation");
+    let neutral = cadmpeg_check::validate::validate_neutral(&ir).expect("neutral validation");
     assert_eq!(neutral.error_count(), 0, "{:?}", neutral.findings);
 }
 

@@ -5,8 +5,8 @@ use std::collections::HashSet;
 
 use super::{Body, BodyKind, Region, Shell, ShellMember};
 use crate::document::Topology;
+use crate::identity_hash::FastBuildHasher;
 use crate::ids::{BodyId, EdgeId, RegionId, ShellId, VertexId};
-use crate::index::FastBuildHasher;
 
 /// The identities of the records that own the members of one wire body.
 #[derive(Debug, Clone)]
@@ -40,15 +40,7 @@ impl Topology {
         ));
         self.regions
             .push(Region::new(ids.region, ids.body.clone(), vec![ids.shell]));
-        self.bodies.push(Body {
-            id: ids.body,
-            kind: BodyKind::Wire,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
-        });
+        self.bodies.push(Body::new(ids.body, BodyKind::Wire));
         self.bodies.last_mut()
     }
 

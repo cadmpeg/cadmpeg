@@ -18,9 +18,9 @@ use crate::history::{
     ArchiveLease, ArchiveRecordKey, ByteSubtypeTable, EntityChange, ReferenceReach as ArchiveReach,
     RevisionMeta, SlotId,
 };
-use crate::nurbs::reader::LEN_TO_MM;
 use crate::nurbs::toks::{ReferenceReach as TokenReach, SubtypeTable};
 use crate::sab::{Record, Token};
+use crate::units::LEN_TO_MM;
 
 /// Reason [`SlotAdmissionTracker::validate`] rejects the live active table.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,6 +55,27 @@ struct SlotAdmissionEntry {
     nonneg_refs: Arc<[i64]>,
     has_subtype_open: bool,
     subtype_depth_peak: u64,
+}
+
+impl SlotAdmissionEntry {
+    fn of(record: &Record, subtype_table: &SubtypeTable, reach: &mut TokenReach) -> Self {
+        let has_subtype_open = (record.tokens.flags() & FLAG_HAS_SUBTYPE_OPEN) != 0;
+        let subtype_depth_peak = if has_subtype_open {
+            geometry_subtype_refs_in_tokens(&record.tokens)
+                .into_iter()
+                .map(|idx| u64_from_index(reach.of(subtype_table, idx)))
+                .max()
+                .unwrap_or(0)
+        } else {
+            0
+        };
+        Self {
+            record_index: Some(record.index),
+            nonneg_refs: collect_record_nonneg_refs(record),
+            has_subtype_open,
+            subtype_depth_peak,
+        }
+    }
 }
 
 /// Incremental `O(Δ)` Layer A whole-table admission tracker (zero `299k`-pointer
@@ -161,31 +182,18 @@ impl SlotAdmissionTracker {
         changes: &[EntityChange],
         mut resolve_slot: impl FnMut(i64) -> Option<i64>,
     ) {
-        let mut seen = crate::brep::FastSet::default();
-        for change in changes {
-            let resolved = match *change {
-                EntityChange::Insert { new } => resolve_slot(new),
-                EntityChange::Delete { old } => resolve_slot(old),
-                EntityChange::Update { old, new } => {
-                    resolve_slot(new).or_else(|| resolve_slot(old))
-                }
-            };
-            if let Some(slot) = resolved {
-                if !seen.insert(slot) {
-                    self.ambiguous_slots.insert(slot);
-                }
-            }
-        }
+        self.record_bulletin_slots(changes.iter().filter_map(|change| match *change {
+            EntityChange::Insert { new } => resolve_slot(new),
+            EntityChange::Delete { old } => resolve_slot(old),
+            EntityChange::Update { old, new } => resolve_slot(new).or_else(|| resolve_slot(old)),
+        }));
     }
 
     /// Mark any resolved slot ID appearing more than once in a delta bulletin
     /// board as ambiguous.
     pub fn record_bulletin_slots(&mut self, slots: impl IntoIterator<Item = i64>) {
-        let mut seen = crate::brep::FastSet::default();
-        for slot in slots {
-            if !seen.insert(slot) {
-                self.ambiguous_slots.insert(slot);
-            }
+        for slot in cadmpeg_core::decode::repeated_keys(slots) {
+            self.ambiguous_slots.insert(slot);
         }
     }
 
@@ -234,29 +242,16 @@ impl SlotAdmissionTracker {
                     Vec::with_capacity(changes.len());
                 for change in changes {
                     if let AsmSlotChange::Upsert { slot, record } = change {
-                        let rec = record.as_record();
-                        let has_subtype_open = (rec.tokens.flags() & FLAG_HAS_SUBTYPE_OPEN) != 0;
-                        let mut peak = 0_u64;
-                        if has_subtype_open {
-                            for idx in geometry_subtype_refs_in_tokens(&rec.tokens) {
-                                let d = u64_from_index(reach.of(subtype_table, idx));
-                                peak = peak.max(d);
-                            }
-                        }
-                        if usize::try_from(*slot).ok() != Some(rec.index) {
+                        let entry =
+                            SlotAdmissionEntry::of(record.as_record(), subtype_table, reach);
+                        if usize::try_from(*slot).ok() != entry.record_index {
                             self.index_mismatch_slots.insert(*slot);
                         }
-                        if has_subtype_open {
-                            self.subtype_trace_totals.add_depth_peak(peak);
+                        if entry.has_subtype_open {
+                            self.subtype_trace_totals
+                                .add_depth_peak(entry.subtype_depth_peak);
                         }
-                        let nonneg_refs = collect_record_nonneg_refs(rec);
-                        let entry = Arc::new(SlotAdmissionEntry {
-                            record_index: Some(rec.index),
-                            nonneg_refs,
-                            has_subtype_open,
-                            subtype_depth_peak: peak,
-                        });
-                        entries.push((*slot, entry));
+                        entries.push((*slot, Arc::new(entry)));
                     }
                 }
                 self.slots = SlotPagedMap::from_sorted_iter(
@@ -280,25 +275,8 @@ impl SlotAdmissionTracker {
         for change in changes {
             match change {
                 AsmSlotChange::Upsert { slot, record } => {
-                    let rec = record.as_record();
-                    let has_subtype_open = (rec.tokens.flags() & FLAG_HAS_SUBTYPE_OPEN) != 0;
-                    let mut peak = 0_u64;
-                    if has_subtype_open {
-                        for idx in geometry_subtype_refs_in_tokens(&rec.tokens) {
-                            let d = u64_from_index(reach.of(subtype_table, idx));
-                            peak = peak.max(d);
-                        }
-                    }
-                    let nonneg_refs = collect_record_nonneg_refs(rec);
-                    coalesced.insert(
-                        *slot,
-                        Some(SlotAdmissionEntry {
-                            record_index: Some(rec.index),
-                            nonneg_refs,
-                            has_subtype_open,
-                            subtype_depth_peak: peak,
-                        }),
-                    );
+                    let entry = SlotAdmissionEntry::of(record.as_record(), subtype_table, reach);
+                    coalesced.insert(*slot, Some(entry));
                     unresolved_flags.insert(*slot, false);
                 }
                 AsmSlotChange::Remove { slot } => {

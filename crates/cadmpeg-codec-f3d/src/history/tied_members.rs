@@ -2,7 +2,7 @@
 //! Complete fillet and chamfer sets whose members keep several candidate edges.
 
 use super::blend_spine::{
-    blend_spines, cylinder_axes, edge_ends, edge_points, plane_rows, BlendSpine, EdgeRows,
+    blend_spines, cylinder_axes, edge_points, plane_rows, BlendSpine, EdgeRows,
 };
 use super::chamfer_blends::CHAMFER_ALONG_TOLERANCE;
 use super::fillet_blends::{
@@ -19,6 +19,7 @@ use crate::design::edge_resolve::{
     first_side_pair_note, first_side_shared_edges, member_edge_readings, resolved_edge_operand,
     treated_pieces_note,
 };
+use cadmpeg_f3d_native::history_records::face_points::VertexPositions;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::keyed_rows::unique_rows;
 use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistoricalTransition};
@@ -93,7 +94,7 @@ enum Strip {
 struct StripRows<'a> {
     edges: EdgeRows<'a>,
     points: FastMap<i64, Option<Point3>>,
-    ends: FastMap<i64, Option<[Point3; 2]>>,
+    ends: VertexPositions,
     output_points: FastMap<i64, Option<Point3>>,
 }
 
@@ -125,7 +126,7 @@ impl StripRows<'_> {
     /// straight `edge`.
     fn overlap(&self, edge: i64, boundary: &[i64]) -> Option<f64> {
         let direction = self.edges.geometry(edge).tangent()?.unit()?;
-        let [start, end] = self.ends.get(&edge).copied().flatten()?;
+        let [start, end] = self.ends.edge_ends(edge)?;
         let position = |point: Point3| point.vector_from(start).dot(direction);
         let (mut low, mut high) = (f64::INFINITY, f64::NEG_INFINITY);
         for side in boundary {
@@ -246,7 +247,7 @@ pub(super) fn replaced_edges(
     let rows = StripRows {
         edges: EdgeRows::new(input),
         points: edge_points(input),
-        ends: edge_ends(input),
+        ends: VertexPositions::new(input),
         output_points: edge_points(output),
     };
     let deleted = transition

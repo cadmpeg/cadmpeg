@@ -64,7 +64,7 @@ fn decode_transfers_a_complete_typed_input_when_the_formula_output_is_unresolved
             counter.as_str()
         );
     }
-    assert!(cadmpeg_ir::validate::validate_neutral(decoded.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
         .expect("validate the neutral model")
         .findings
         .is_empty());
@@ -216,7 +216,7 @@ fn decode_transfers_a_closed_length_formula_and_its_input() {
         decoded.source_fidelity().annotations.exactness()[output.id.as_str()].fields()["kind"],
         cadmpeg_ir::Exactness::Derived
     );
-    assert!(cadmpeg_ir::validate::validate_neutral(decoded.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
         .expect("validate the neutral model")
         .findings
         .is_empty());
@@ -289,7 +289,7 @@ fn decode_transfers_unset_non_numeric_formula_inputs_without_deriving_the_output
         assert!(inputs(output).is_empty());
         assert_eq!(withheld_formulas(&decoded), Some(1));
         assert_eq!(unread_values(&decoded), Some(1));
-        assert!(cadmpeg_ir::validate::validate_neutral(decoded.ir())
+        assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
             .expect("validate the neutral model")
             .is_ok());
     }
@@ -371,7 +371,7 @@ fn decode_transfers_ordered_multi_input_formula_dependencies() {
             cadmpeg_ir::scalar::FiniteReal::new(15.0).unwrap()
         ))
     );
-    assert!(cadmpeg_ir::validate::validate_neutral(decoded.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
         .expect("validate the neutral model")
         .findings
         .is_empty());
@@ -406,7 +406,11 @@ fn decode_transfers_a_closed_formula_with_bare_symbols() {
     assert_eq!(inputs(output).as_slice(), std::slice::from_ref(&input.id));
 
     let excluded = crate::test_support::with_service_context(|ctx| {
-        transfer(ctx, &bytes, &crate::decode::ModelingGraphScope::Unresolved)
+        transfer(
+            ctx,
+            &bytes,
+            &crate::object_graph::ModelingGraphScope::Unresolved,
+        )
     })
     .expect("valid exactness fields");
     assert!(excluded.parameters.is_empty());
@@ -416,7 +420,7 @@ fn decode_transfers_a_closed_formula_with_bare_symbols() {
 fn transfer(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
-    scope: &crate::decode::ModelingGraphScope,
+    scope: &crate::object_graph::ModelingGraphScope,
 ) -> Result<crate::formula::FormulaTransfer, cadmpeg_core::CodecError> {
     let native = crate::native::CatiaNative::decode(bytes);
     crate::formula::transfer_parameters(
@@ -447,9 +451,11 @@ fn entity_refusal(max_entities: u64) -> cadmpeg_core::decode::ResourceLimit {
     policy.limits.max_entities = max_entities;
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&bytes, &arena, &policy)
         .expect("formula input fits service input limit");
-    let Err(cadmpeg_core::CodecError::ResourceLimit(limit)) =
-        transfer(&ctx, &bytes, &crate::decode::ModelingGraphScope::Unscoped)
-    else {
+    let Err(cadmpeg_core::CodecError::ResourceLimit(limit)) = transfer(
+        &ctx,
+        &bytes,
+        &crate::object_graph::ModelingGraphScope::Unscoped,
+    ) else {
         panic!("the formula must exceed {max_entities} entities");
     };
     assert_eq!(
@@ -595,7 +601,7 @@ fn a_formula_chain_transfers_each_formula_that_evaluates() {
         }
         assert_eq!(withheld_formulas(&decoded), withheld, "{case}");
         assert!(
-            cadmpeg_ir::validate::validate_neutral(decoded.ir())
+            cadmpeg_check::validate::validate_neutral(decoded.ir())
                 .expect("validate the neutral model")
                 .findings
                 .is_empty(),
@@ -641,7 +647,11 @@ fn formula_output_expression_charges_its_retained_text() {
     );
     let at = |limit: u64| {
         crate::test_support::with_retained_limit(limit, |ctx| {
-            transfer(ctx, &bytes, &crate::decode::ModelingGraphScope::Unscoped)
+            transfer(
+                ctx,
+                &bytes,
+                &crate::object_graph::ModelingGraphScope::Unscoped,
+            )
         })
     };
     let signature = "(#1_ : #In LENGTH) : LENGTH";
@@ -717,7 +727,7 @@ fn a_formula_of_measured_geometry_transfers_its_text_unchecked() {
     );
     assert_eq!(withheld_formulas(&decoded), None);
     assert_eq!(unchecked_formulas(&decoded), Some(1));
-    assert!(cadmpeg_ir::validate::validate_neutral(decoded.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
         .expect("validate the neutral model")
         .is_ok());
 }
@@ -773,4 +783,33 @@ fn decode_rejects_a_formula_exceeding_the_expression_depth_limit() {
     assert_eq!(name(input), "Thickness");
     assert!(inputs(input).is_empty());
     assert!(inputs(output).is_empty());
+}
+
+#[test]
+fn a_formula_with_a_renumbered_input_clause_transfers_by_position() {
+    let decoded = decode_formula(
+        &[("#2_", "LENGTH", "Span", 12.0)],
+        "LENGTH",
+        Some(6.0),
+        "#2_ /2",
+    );
+    let [input, output] = decoded.ir().design.parameters.as_slice() else {
+        panic!("the input and the output")
+    };
+    assert_eq!(name(input), "Span");
+    assert_eq!(text(output), "$0 / 2");
+    assert_eq!(inputs(output).as_slice(), std::slice::from_ref(&input.id));
+    assert_eq!(withheld_formulas(&decoded), None);
+
+    let undeclared = decode_formula(
+        &[("#2_", "LENGTH", "Span", 12.0)],
+        "LENGTH",
+        Some(6.0),
+        "#1_ /2",
+    );
+    let [_, output] = undeclared.ir().design.parameters.as_slice() else {
+        panic!("the input and the output")
+    };
+    assert!(inputs(output).is_empty());
+    assert_eq!(withheld_formulas(&undeclared), Some(1));
 }

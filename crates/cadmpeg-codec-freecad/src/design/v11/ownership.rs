@@ -20,13 +20,7 @@ pub(super) fn assign(
     definitions: &[ProductDefinition],
     losses: &mut Vec<LossNote>,
 ) {
-    let mut properties_by_owner = HashMap::<&str, Vec<&PropertyRecord>>::new();
-    for property in properties {
-        properties_by_owner
-            .entry(property.owner.as_str())
-            .or_default()
-            .push(property);
-    }
+    let properties_by_owner = crate::native::properties_by_owner(properties);
     let parents = ParentMap::new(products, objects, &properties_by_owner);
     let sketches = objects
         .iter()
@@ -42,7 +36,7 @@ pub(super) fn assign(
         let owned = properties_by_owner
             .get(body.id().as_str())
             .map_or(&[][..], Vec::as_slice);
-        let Some(group) = super::super::body_membership_property(owned) else {
+        let Some(group) = crate::native::body_membership_property(owned) else {
             continue;
         };
         for member in group

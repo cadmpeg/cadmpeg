@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `Draft` objects that the design states outside a Body.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
-use super::{clone, property, PropertyRecord};
+use super::{clone, PropertyRecord};
+use crate::native::property;
 use crate::native::ObjectRecord;
 
 pub(super) fn is_feature(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool {
@@ -75,15 +76,11 @@ pub(crate) fn features<'a>(
     if named.is_empty() {
         return HashSet::new();
     }
-    let mut owned = HashMap::<&str, Vec<&PropertyRecord>>::new();
-    for property in properties {
-        if named.contains(property.owner.as_str()) {
-            owned
-                .entry(property.owner.as_str())
-                .or_default()
-                .push(property);
-        }
-    }
+    let owned = crate::native::properties_by_owner(
+        properties
+            .iter()
+            .filter(|property| named.contains(property.owner.as_str())),
+    );
     objects
         .iter()
         .filter(|object| {

@@ -376,15 +376,13 @@ fn add_uncached_helix_curve(ir: &mut CadIr) -> CurveId {
     let id = CurveId::mint("test:model:curve#reference").expect("valid identity");
     let construction =
         ProceduralCurveId::mint("test:model:construction#reference").expect("valid identity");
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: id.clone(),
-        geometry: CurveGeometry::Procedural {
+    ir.geometry.curves.push(Curve::new(
+        id.clone(),
+        CurveGeometry::Procedural {
             construction: construction.clone(),
             cache: None,
         },
-        source_object: None,
-    });
+    ));
     let helix =
         HelixCurveConstruction::try_new(TURN, wire_frame(), 0.0, None).expect("a helix curve");
     ir.geometry
@@ -542,4 +540,24 @@ fn a_free_extrusion_of_an_uncached_directrix_leaves_the_other_free_curves() {
         .decode(&mut Cursor::new(synthesis.bytes), &DecodeOptions::default())
         .expect("the written file decodes");
     assert_eq!(read.ir().geometry.curves.len(), 1);
+}
+
+#[test]
+fn an_unjoined_face_copies_the_last_edge_record_of_an_identity() {
+    let mut ir = cube();
+    let mut last = ir.geometry.edges[0].clone();
+    last.tolerance = cadmpeg_ir::scalar::PositiveLength::new(0.25);
+    assert_ne!(ir.geometry.edges[0].tolerance, last.tolerance);
+    ir.geometry.edges.push(last.clone());
+    let (unjoined, _, _) = crate::writer::unjoined::unjoined_open_shells(&ir, IgesVersion::V5_0)
+        .expect("version 5.0 defines no solid");
+    let copies: Vec<_> = (unjoined.geometry.edges.iter())
+        .filter(|edge| {
+            edge.id
+                .as_str()
+                .starts_with(&format!("{}:unjoined.", last.id))
+        })
+        .collect();
+    assert_eq!(copies.len(), 1);
+    assert_eq!(copies[0].tolerance, last.tolerance);
 }

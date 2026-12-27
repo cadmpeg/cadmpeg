@@ -126,12 +126,6 @@ impl Portable for f64 {
 
     #[inline]
     fn portable_hypot(self, other: f64) -> f64 {
-        if other == 0.0 && self.is_finite() {
-            return self.abs();
-        }
-        if self == 0.0 && other.is_finite() {
-            return other.abs();
-        }
         libm::hypot(self, other)
     }
 }

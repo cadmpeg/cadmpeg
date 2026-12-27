@@ -526,7 +526,7 @@ fn node_selection(
     let mut supported = Vec::new();
     let mut mesh_bodies = BTreeSet::new();
     let mut layouts =
-        std::collections::HashMap::<_, _, cadmpeg_ir::index::FastBuildHasher>::default();
+        std::collections::HashMap::<_, _, cadmpeg_ir::identity_hash::FastBuildHasher>::default();
     let mut bodies = BTreeMap::new();
     let mut regions = BTreeMap::new();
     for node in primary.nodes() {

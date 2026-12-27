@@ -7,10 +7,9 @@ use cadmpeg_container::compound::CompoundSnapshot;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::text::{attribute_text_checked, NonBlankString};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
-use crate::container;
+use crate::container::{self, Spare};
 use crate::loss::IronCadLossCode;
 
 const PRESENCE: &str = "Vba";
@@ -20,6 +19,7 @@ const VERSION_HEADER: &str = "apc/The VBA Project/_VBA_Project/VBA/_VBA_PROJECT"
 const PROJECT: &str = "apc/The VBA Project/_VBA_Project/PROJECT";
 const MODULE_NAMES: &str = "apc/The VBA Project/_VBA_Project/PROJECTwm";
 const HOST_DATA: &str = "apc/The VBA Project/VBA Project Data";
+const HOST_ITEMS: &str = "apc/The VBA Project/Host Project Items";
 
 /// The host streams that hold only `u32` records, with the value that each
 /// record has in a project without a signature or a control.
@@ -66,6 +66,7 @@ const MODULE_SOURCE: &str = "Attribute VB_Name = \"ThisDocument\"\r\n\
     Attribute VB_Customizable = True\r\n";
 
 const HOST_CLASS: &str = "{3DE03008-922D-11CF-AC2E-00A024581E5C}";
+const DOCUMENT_BASE_CLASS: &str = "{3DE05005-922D-11CF-AC2E-00A024581E5C}";
 
 /// The decompressed size of one MS-OVBA chunk.
 const CHUNK: usize = 4096;
@@ -80,6 +81,7 @@ pub(crate) fn reads(path: &str) -> bool {
         PROJECT,
         MODULE_NAMES,
         HOST_DATA,
+        HOST_ITEMS,
     ]
     .into_iter()
     .chain(SWITCHES.map(|(name, _)| name))
@@ -93,27 +95,27 @@ pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     snapshot: &CompoundSnapshot<'_>,
     ir: &mut CadIr,
-    losses: &mut Vec<LossNote>,
+    spare: &mut Spare,
 ) -> Result<(), CodecError> {
     let Some(source) = ir.source.as_mut() else {
         return Ok(());
     };
     let attributes = &mut source.attributes;
-    container::spare_stream(ctx, snapshot, PRESENCE, losses, |stream| {
+    container::spare_stream(ctx, snapshot, PRESENCE, spare, |stream| {
         Ok(presence(stream))
     })?;
     for (name, values) in SWITCHES {
-        container::spare_stream(ctx, snapshot, name, losses, |stream| {
+        container::spare_stream(ctx, snapshot, name, spare, |stream| {
             Ok(switches(stream, values))
         })?;
     }
-    container::spare_stream(ctx, snapshot, VERSION_HEADER, losses, |stream| {
+    container::spare_stream(ctx, snapshot, VERSION_HEADER, spare, |stream| {
         Ok(version_header(stream))
     })?;
-    container::spare_stream(ctx, snapshot, MODULE_NAMES, losses, |stream| {
+    container::spare_stream(ctx, snapshot, MODULE_NAMES, spare, |stream| {
         Ok(module_names(stream))
     })?;
-    let directory = container::spare_stream(ctx, snapshot, DIRECTORY, losses, |stream| {
+    let directory = container::spare_stream(ctx, snapshot, DIRECTORY, spare, |stream| {
         Ok(directory(stream).and_then(|read| {
             let version = format!("{}.{}", read.version.0, read.version.1);
             state(
@@ -128,28 +130,33 @@ pub(crate) fn project(
             Ok(read)
         }))
     })?;
-    container::spare_stream(ctx, snapshot, MODULE, losses, |stream| {
+    container::spare_stream(ctx, snapshot, MODULE, spare, |stream| {
         Ok(match &directory {
             Some(directory) => module(stream, directory.source_offset),
             None => Err("the `dir` stream that locates its source is not decoded".to_owned()),
         })
     })?;
-    container::spare_stream(ctx, snapshot, PROJECT, losses, |stream| {
+    container::spare_stream(ctx, snapshot, PROJECT, spare, |stream| {
         Ok(match &directory {
             Some(directory) => project_id(stream, &directory.name)
                 .and_then(|id| state(ctx, attributes, &[("vba_project_id", id)])),
             None => Err("the `dir` stream that names the project is not decoded".to_owned()),
         })
     })?;
-    let host = container::spare_stream(ctx, snapshot, HOST_DATA, losses, |stream| {
+    let host = container::spare_stream(ctx, snapshot, HOST_DATA, spare, |stream| {
         Ok(document_path(ctx, stream)
             .and_then(|path| state(ctx, attributes, &[("vba_document_path", &path)])))
     })?;
     if host.is_some() {
-        losses.push(IronCadLossCode::PropertyUnread.note(format!(
-            "stream `{HOST_DATA}`: the value of record 0x01cc is not read"
-        )));
+        spare
+            .losses
+            .push(IronCadLossCode::PropertyUnread.note(format!(
+                "stream `{HOST_DATA}`: the value of record 0x01cc is not read"
+            )));
     }
+    container::spare_stream(ctx, snapshot, HOST_ITEMS, spare, |stream| {
+        Ok(host_items(stream))
+    })?;
     Ok(())
 }
 
@@ -469,6 +476,49 @@ fn document_path(ctx: &DecodeContext<'_>, stream: View<'_>) -> Result<String, St
     records.u32(0x01cc)?;
     records.end()?;
     Ok(path)
+}
+
+/// Validates `Host Project Items` for a project whose only host item is the
+/// document module `ThisDocument`. Each record after `0x01f4` carries a 10-byte
+/// prefix `(u16 tag, u32 1, u32 cookie)` whose cookie word is 16-byte aligned.
+fn host_items(stream: View<'_>) -> Result<(), String> {
+    let mut records = Records(stream);
+    records.fixed(0x01f4, &1_u32.to_le_bytes())?;
+    let module = utf16(DOCUMENT_MODULE);
+    let base = utf16(DOCUMENT_BASE_CLASS);
+    let host = utf16(HOST_CLASS);
+    let expected: [(u16, u16, &[u8]); 7] = [
+        (0x7b16, 0x0208, &module),
+        (0x7b2a, 0x021c, &1_u32.to_le_bytes()),
+        (0x7b35, 0x021e, &base),
+        (0x7b37, 0x0220, &host),
+        (0x7b39, 0x0222, &3_u16.to_le_bytes()),
+        (0x7b3b, 0x0224, &0_u16.to_le_bytes()),
+        (0x7b3d, 0x0226, &0_u32.to_le_bytes()),
+    ];
+    for (tag, id, value) in expected {
+        let short = || format!("prefix before record {id:#06x} is absent or truncated");
+        let stored_tag = records.0.u16_le().ok_or_else(short)?;
+        let count = records.0.u32_le().ok_or_else(short)?;
+        let cookie = records.0.u32_le().ok_or_else(short)?;
+        if stored_tag != tag {
+            return Err(format!(
+                "prefix tag {stored_tag:#06x} stands where {tag:#06x} belongs"
+            ));
+        }
+        if count != 1 {
+            return Err(format!(
+                "prefix count {count} before record {id:#06x} is not 1"
+            ));
+        }
+        if !cookie.is_multiple_of(16) {
+            return Err(format!(
+                "prefix cookie {cookie:#x} before record {id:#06x} is not 16-byte aligned"
+            ));
+        }
+        records.fixed(id, value)?;
+    }
+    records.end()
 }
 
 fn utf16_record(ctx: &DecodeContext<'_>, bytes: &[u8], units: u32) -> Result<String, String> {

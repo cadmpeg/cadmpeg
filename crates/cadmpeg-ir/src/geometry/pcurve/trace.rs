@@ -14,7 +14,7 @@ use crate::units::FiniteVector3;
 const CHECKS: [f64; 3] = [0.5, 0.25, 0.75];
 
 /// One place of a traced pcurve.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, cadmpeg_derive::New)]
 pub struct TraceNode {
     /// The curve parameter.
     pub t: f64,
@@ -127,7 +127,7 @@ pub struct TraceLimits {
 }
 
 /// The nodes of a trace.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, cadmpeg_derive::New)]
 pub struct Trace {
     /// The nodes in the order of the curve.
     pub nodes: Vec<TraceNode>,
@@ -155,7 +155,7 @@ pub fn trace<E>(
 ) -> Result<Trace, E> {
     let mut out = Trace {
         nodes: Vec::with_capacity(nodes.len()),
-        off: 0.0,
+        ..Trace::new(0.0)
     };
     let mut open: Vec<(TraceNode, u32)> = nodes.iter().rev().map(|node| (*node, 0)).collect();
     let Some((mut start, _)) = open.pop() else {

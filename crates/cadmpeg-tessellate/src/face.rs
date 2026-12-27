@@ -14,6 +14,7 @@ use crate::domain::{clockwise_on_open_carrier, regions, reversed, Frame, Node, R
 use crate::pcurve::DerivedPcurve;
 use crate::plane::{cross, dot, length, scaled, sub, unit, Uv};
 use crate::refine::{Limits, Mesh};
+use crate::refusal::Refusal;
 use crate::surface::Carrier;
 use crate::triangulate::{triangulate, Rings};
 use crate::Options;
@@ -24,43 +25,6 @@ const FACE_WORK: usize = 1 << 28;
 const FOLDED_SHARE: f64 = 1e-3;
 const DEGENERATE_AREA_RATIO: f64 = 1e-20;
 const ISO_LINE_RATIO: f64 = 1e-9;
-
-/// Why a face has no tessellation.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Refusal {
-    reason: String,
-    misoriented: bool,
-}
-
-impl Refusal {
-    pub(crate) fn new(reason: impl Into<String>) -> Self {
-        Self {
-            reason: reason.into(),
-            misoriented: false,
-        }
-    }
-
-    pub(crate) fn misoriented(reason: impl Into<String>) -> Self {
-        Self {
-            reason: reason.into(),
-            misoriented: true,
-        }
-    }
-
-    /// The reason.
-    #[must_use]
-    pub fn reason(&self) -> &str {
-        &self.reason
-    }
-}
-
-impl std::fmt::Display for Refusal {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(&self.reason)
-    }
-}
-
-impl std::error::Error for Refusal {}
 
 /// One coedge of a face in the face's parameter plane, in traversal order.
 #[derive(Debug, Clone, PartialEq)]
@@ -97,6 +61,12 @@ pub struct FaceMesh {
     pub deviation: f64,
     /// Refinement stopped before its chord or angle limits were verified.
     pub refinement_exhausted: bool,
+    /// At least one vertex had no surface normal and zero accumulated
+    /// triangle normal, so a placeholder `+Z` normal was emitted.
+    pub fallback_normals: bool,
+    /// The stored face sense disagreed with its declared outer loop and was
+    /// reversed to triangulate the face.
+    pub sense_reversed: bool,
 }
 
 fn ring(traced: &TracedLoop<'_>, left: bool) -> Ring {
@@ -191,12 +161,14 @@ pub(crate) fn tessellate_within(
         chord: options.chord,
         angle: options.angle,
     };
+    let mut sense_reversed = false;
     let (traced_loops, regions) =
         match layout(&sampler, scope.edges, &carrier, face, orientation > 0.0) {
             Err(refusal) if refusal.misoriented => {
                 let laid = layout(&sampler, scope.edges, &carrier, face, orientation < 0.0)
                     .map_err(|_| refusal)?;
                 orientation = -orientation;
+                sense_reversed = true;
                 laid
             }
             laid => laid?,
@@ -328,6 +300,7 @@ pub(crate) fn tessellate_within(
         coedges,
         deviation,
         refinement_exhausted,
+        sense_reversed,
     ))
 }
 
@@ -492,6 +465,7 @@ fn finish(
     coedges: Vec<CoedgeTrace>,
     deviation: f64,
     refinement_exhausted: bool,
+    sense_reversed: bool,
 ) -> FaceMesh {
     let smallest = DEGENERATE_AREA_RATIO * carrier.size * carrier.size;
     let mut triangles = Vec::new();
@@ -515,12 +489,14 @@ fn finish(
         }
         triangles.push(triangle);
     }
+    let mut fallback_normals = false;
     let normals = mesh
         .normals
         .iter()
         .zip(&accumulated)
         .map(|(surface, sum)| {
-            let fallback = unit(*sum).unwrap_or(Vector3::new(0.0, 0.0, 1.0));
+            let averaged = unit(*sum);
+            let fallback = averaged.unwrap_or(Vector3::new(0.0, 0.0, 1.0));
             match *surface {
                 Some(normal) => {
                     let oriented = scaled(normal, orientation);
@@ -530,7 +506,12 @@ fn finish(
                         oriented
                     }
                 }
-                None => fallback,
+                None => {
+                    if averaged.is_none() {
+                        fallback_normals = true;
+                    }
+                    fallback
+                }
             }
         })
         .collect();
@@ -541,6 +522,8 @@ fn finish(
         coedges,
         deviation,
         refinement_exhausted,
+        fallback_normals,
+        sense_reversed,
     }
 }
 

@@ -3,13 +3,15 @@
 use crate::feature::mirror::{MirrorIndex, Property, IDENTITY};
 use crate::feature::tests::{reference, reference_list, segment, test_header, test_label};
 use crate::feature::{
-    history_feature_id, ClassId, PmDcFeatureLabel, PmDcFeatureProperty, PmDcFeaturePropertyKind,
-    PmDcFeatureReferenceFamily, PmDcPatternFamily, PmDcPatternFeature, PmDcWorkPlane,
+    PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, PmDcPatternFamily,
+    PmDcPatternFeature, PmDcWorkPlane,
 };
 use crate::feature::{
     PmDcFeaturePropertyPayload, PmDcPatternFeaturePayload, PmDcWorkPlanePayload,
     MIRROR_FEATURE_TYPE, WORK_PLANE_TYPE,
 };
+use crate::label::{ClassId, PmDcFeatureLabel};
+use crate::record_identity::history_feature_id;
 use crate::record_identity::{Located, RecordTypeId};
 use crate::sketch::PmDcTransform;
 use cadmpeg_core::serde_erase::json;
@@ -808,34 +810,16 @@ impl Fixture {
             0,
         );
         let design = crate::design::DesignInventory {
-            parameters: Vec::new(),
-            expressions: Vec::new(),
-            units: Vec::new(),
-            parameter_tables: Vec::new(),
             model_roots: vec![root],
             brep_segments: vec![BrepSegmentName {
                 display_name: "Model".to_owned(),
                 role: BrepSegmentRole::Document,
             }],
-            issues: Vec::new(),
-            opaque_base_units: std::collections::HashMap::default(),
-            assembly: crate::design::AssemblyDesignRecords::default(),
-            display_units: crate::design::DocumentDisplayUnits::default(),
+            ..crate::design::DesignInventory::default()
         };
         let sketch = crate::sketch::SketchInventory {
-            projection_links: Vec::new(),
-            edge_items: Vec::new(),
-            selector_sources: Vec::new(),
-            sketches: Vec::new(),
-            entities: Vec::new(),
             transforms: self.transforms.clone(),
-            directions: Vec::new(),
-            constraints: Vec::new(),
-            text_members: Vec::new(),
-            patterns: Vec::new(),
-            block_definitions: Vec::new(),
-            block_folders: Vec::new(),
-            issues: Vec::new(),
+            ..crate::sketch::SketchInventory::default()
         };
         (inventory, design, sketch)
     }

@@ -9,8 +9,8 @@ use std::collections::BTreeMap;
 
 use cadmpeg_ir::physics::solver::{SolverSettings, SolverTarget, SolverValue};
 
-use super::text::{float, quoted, real};
-use crate::schema::physx::{find, holder, solver, split, Attribute, Holder, Value};
+use super::text::{api_schemas, float, quoted, real};
+use crate::schema::physx::{attributes, holder, solver, split, Attribute, Holder, Value};
 
 pub(super) const MARK: char = '\u{1}';
 
@@ -82,6 +82,9 @@ fn real_text(
         1.0
     };
     let scene = value / dimension.factor(length, 1.0, radians, 1.0);
+    if !scene.is_finite() {
+        return None;
+    }
     Some(if attribute.usd_type.starts_with("double") {
         real(scene)
     } else {
@@ -136,7 +139,8 @@ pub(super) fn lines(settings: &SolverSettings, length: f64) -> (String, Vec<Stri
     let mut out = Vec::new();
     let mut unwritten = 0;
     for (name, value) in &settings.values {
-        let text = find(base, instance, name).and_then(|attribute| {
+        let found = attributes(base).find(|attribute| attribute.is_named(instance, name));
+        let text = found.and_then(|attribute| {
             let text = value_text(attribute, value, length)?;
             Some(if attribute.value == Value::Targets {
                 format!("rel {name} = {text}")
@@ -153,11 +157,7 @@ pub(super) fn lines(settings: &SolverSettings, length: f64) -> (String, Vec<Stri
             None => unwritten += 1,
         }
     }
-    (
-        format!("prepend apiSchemas = [{}]", quoted(&settings.schema)),
-        out,
-        unwritten,
-    )
+    (api_schemas(&[&settings.schema]), out, unwritten)
 }
 
 #[cfg(test)]

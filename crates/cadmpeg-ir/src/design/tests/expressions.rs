@@ -84,9 +84,8 @@ fn wire(text: &str) -> NeutralWire<ParameterRef> {
         .filter(|index| text.contains(&format!("${index}")))
         .count();
     NeutralWire {
-        text: text.to_owned(),
         refs: refs(u32::try_from(count).unwrap()),
-        measures: Vec::new(),
+        ..NeutralWire::new(text.to_owned())
     }
 }
 
@@ -171,21 +170,18 @@ fn the_token_rules_of_the_specification_hold() {
 fn refs_are_stated_once_in_order_of_first_use() {
     let two = refs(2);
     let swapped = NeutralWire {
-        text: "$1 + $0".into(),
         refs: two.clone(),
-        measures: vec![],
+        ..NeutralWire::new("$1 + $0".into())
     };
     assert!(expr::read(&swapped).is_err(), "out of first-use order");
     let unused = NeutralWire {
-        text: "$0".into(),
         refs: two.clone(),
-        measures: vec![],
+        ..NeutralWire::new("$0".into())
     };
     assert!(expr::read(&unused).is_err(), "an unused ref");
     let repeated = NeutralWire {
-        text: "$0 + $1".into(),
         refs: vec![two[0].clone(), two[0].clone()],
-        measures: vec![],
+        ..NeutralWire::new("$0 + $1".into())
     };
     assert!(expr::read(&repeated).is_err(), "a ref stated twice");
 }
@@ -472,7 +468,7 @@ fn a_run_of_one_level_is_one_node_and_an_if_in_last_place_is_a_further_case() {
 
 #[test]
 fn a_ladder_evaluates_the_value_of_its_first_true_condition_only() {
-    use crate::design::edit::{evaluate, EvalError, Value};
+    use crate::design::expr_eval::{evaluate, EvalError, Value};
 
     let ladder = read("if($0, 1, if($1, 2, 3 / 0))").unwrap();
     let run = |first: bool, second: bool| {

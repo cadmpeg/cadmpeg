@@ -130,14 +130,21 @@ fn a_text_file_decodes_to_the_model_of_its_binary_encoding() {
 
 #[test]
 fn a_text_file_that_stops_before_its_terminator_charges_the_stop() {
-    let mut text = TRANSFERABLE_WIRE_TEXT.to_owned();
-    text.truncate(text.find("29 12").unwrap());
-    let decoded = decode(&transmit_file("text", "\n", text.as_bytes())).unwrap();
-    assert!(decoded
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == XtLossCode::SourceTextStreamStopped.kind()));
+    for (next_node, points) in [("29 12", 1), ("29 255", 0)] {
+        let mut text = TRANSFERABLE_WIRE_TEXT.to_owned();
+        text.truncate(text.find(next_node).unwrap());
+        let decoded = decode(&transmit_file("text", "\n", text.as_bytes())).unwrap();
+        assert_eq!(decoded.ir().geometry.points.len(), points);
+        let charged = |code: XtLossCode| {
+            decoded
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.code == code.kind())
+        };
+        assert!(charged(XtLossCode::SourceTextStreamStopped));
+        assert!(!charged(XtLossCode::GeometryFramedWithoutCarriers));
+    }
 }
 
 #[test]
@@ -312,7 +319,7 @@ fn an_assembly_places_its_body_once_per_instance() {
             && !(loss.code == XtLossCode::GeometryFamilyNotTransferred.kind()
                 && (loss.message.contains("ASSEMBLY") || loss.message.contains("INSTANCE")))
     }));
-    let report = cadmpeg_ir::validate::validate_neutral(decoded.ir()).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral(decoded.ir()).unwrap();
     assert!(!report
         .findings
         .iter()
@@ -595,7 +602,7 @@ fn the_edges_of_a_revolution_stay_on_its_written_spline() {
     use cadmpeg_test_support::swept::RevolvedSheet;
 
     for sheet in [RevolvedSheet::CYLINDER, RevolvedSheet::CONE] {
-        let decoded = decode(&written_file(&sheet.model())).unwrap();
+        let decoded = decode(&written_file(&writer::with_tolerant_edges(sheet.model()))).unwrap();
         let gap = sheet.boundary_gap(decoded.ir());
         assert!(gap < ON_EDGE, "{sheet:?}: {gap}");
     }
@@ -624,10 +631,11 @@ fn a_spun_profile_is_copied_only_where_an_edge_uses_the_curve() {
     )
     .unwrap();
     ir.geometry.curves.push(Curve {
-        id: own.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)),
         parameter_range: IncreasingParameterInterval::new([-FRAC_PI_2, FRAC_PI_2]),
-        source_object: None,
+        ..Curve::new(
+            own.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)),
+        )
     });
     ir.geometry.curves[0].parameter_range = IncreasingParameterInterval::new([0.25, 0.75]);
     let edge_curve = ir.geometry.curves[0].id.clone();
@@ -729,7 +737,8 @@ fn acorn_shell_vertex_keeps_only_shell_owned_vertices() {
             .expect("free vertex point");
         assert!(point.position().get().distance(expected) < 1.0e-9);
     }
-    let validation = cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate neutral");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(decoded.ir()).expect("validate neutral");
     assert!(
         validation.is_ok(),
         "unexpected validation findings: {:?}",
@@ -749,7 +758,8 @@ fn free_vertex_referenced_by_edge_is_still_refused() {
             &finish_transmit_stream(general_acorn_and_wire_stream(case)),
         );
         let decoded = decode(&file).expect("decode returns IR for validation");
-        let validation = cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate neutral");
+        let validation =
+            cadmpeg_check::validate::validate_neutral(decoded.ir()).expect("validate neutral");
         assert!(
             !validation.is_ok()
                 && validation.findings.iter().any(|finding| {
@@ -777,7 +787,8 @@ fn null_owner_free_vertex_chain_is_kept() {
     assert_eq!(model.shells.len(), 2);
     assert_eq!(model.shells[0].free_vertices().count(), 2);
     assert_eq!(model.shells[1].wire_edges().count(), 1);
-    let validation = cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate neutral");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(decoded.ir()).expect("validate neutral");
     assert!(
         validation.is_ok(),
         "unexpected validation findings: {:?}",
@@ -787,6 +798,7 @@ fn null_owner_free_vertex_chain_is_kept() {
 
 mod fin_curve_direction;
 mod mesh_body;
+mod ring_trims;
 mod writer;
 
 #[test]

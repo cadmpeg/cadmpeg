@@ -15,11 +15,12 @@ use super::motion::BODY_SELECTION_TYPE;
 use super::operation::Operation;
 use super::result::FeatureResult;
 use super::{
-    parse_enumeration, parse_property, ClassId, PmDcFeature, PmDcFeatureEnumFamily,
-    PmDcFeatureLabel, PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeaturePropertyPayload,
-    PmDcFeatureReferenceFamily, ProjectionIndex, PropertyParser, BOUNDARY_PATCH_TYPE, FEATURE_TYPE,
-    PROFILE_SELECTION_TYPE, SURFACE_BODY_TYPE,
+    parse_enumeration, parse_property, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty,
+    PmDcFeaturePropertyKind, PmDcFeaturePropertyPayload, PmDcFeatureReferenceFamily,
+    ProjectionIndex, PropertyParser, BOUNDARY_PATCH_TYPE, FEATURE_TYPE, PROFILE_SELECTION_TYPE,
+    SURFACE_BODY_TYPE,
 };
+use crate::label::{ClassId, PmDcFeatureLabel};
 
 pub(crate) mod face;
 pub(crate) mod trim;
@@ -367,7 +368,7 @@ fn plane_feature(
         return None;
     }
     super::work_plane::frame(record)?;
-    super::history_feature_id(&record.identity).ok()
+    crate::record_identity::history_feature_id(&record.identity).ok()
 }
 
 fn sketch_curves(
@@ -768,18 +769,7 @@ pub(crate) mod tests {
             properties: &[PmDcFeatureProperty],
         ) -> crate::feature::ProjectionIndex<'_> {
             crate::feature::ProjectionIndex {
-                properties: properties
-                    .iter()
-                    .map(|record| {
-                        (
-                            (
-                                record.identity.segment_token.as_str(),
-                                record.identity.record_ordinal,
-                            ),
-                            Some(record),
-                        )
-                    })
-                    .collect(),
+                properties: crate::record_identity::record_index(properties),
                 ..crate::feature::ProjectionIndex::default()
             }
         }

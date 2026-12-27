@@ -4,7 +4,7 @@
 use cadmpeg_core::decode::{u64_from_index, View};
 
 use super::{TimelineBodyOwner, GUID_CODE_UNITS, NULL_GUID};
-use crate::design::decode::scopes::shared_frames::rigid_transform_at;
+use crate::design::decode::scopes::shared_frames::{rigid_transform_at, zeros};
 use cadmpeg_f3d_native::bytes::{lp_utf16_bounded, take_reference};
 use cadmpeg_f3d_native::records::feature::base_feature::DesignMovedBody;
 use cadmpeg_f3d_native::records::identity::Located;
@@ -91,8 +91,4 @@ fn local_reference(bytes: &[u8], view: &mut View<'_>) -> Option<u64> {
 
 fn count(view: &mut View<'_>) -> Option<usize> {
     usize::try_from(view.u32_le()?).ok()
-}
-
-fn zeros(view: &mut View<'_>, len: usize) -> Option<()> {
-    view.take(len)?.iter().all(|byte| *byte == 0).then_some(())
 }

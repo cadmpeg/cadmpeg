@@ -90,13 +90,7 @@ fn wire_records<'a, E: EntryFacts>(
     properties: &'a [PropertyRecord],
     entries: &'a [E],
 ) -> Vec<ApplicationRecordWire<'a>> {
-    let mut by_owner = HashMap::<&str, Vec<&PropertyRecord>>::new();
-    for property in properties {
-        by_owner
-            .entry(property.owner.as_str())
-            .or_default()
-            .push(property);
-    }
+    let mut by_owner = crate::native::properties_by_owner(properties);
     let mut entry_index = HashMap::new();
     for entry in entries {
         entry_index.insert(entry.name(), entry);

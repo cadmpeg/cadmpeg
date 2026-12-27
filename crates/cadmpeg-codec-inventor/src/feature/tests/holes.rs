@@ -9,10 +9,11 @@ use crate::feature::tests::{
     test_header, test_label, test_projection_index, test_property, with_record,
 };
 use crate::feature::{
-    PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureLabel, PmDcFeatureProperty,
-    PmDcFeaturePropertyKind, PmDcFeaturePropertyPayload, PmDcFeatureReferenceFamily, PmDcWorkPlane,
-    PmDcWorkPlanePayload, HOLE_CLASS_ID, WORK_PLANE_TYPE,
+    PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty, PmDcFeaturePropertyKind,
+    PmDcFeaturePropertyPayload, PmDcFeatureReferenceFamily, PmDcWorkPlane, PmDcWorkPlanePayload,
+    HOLE_CLASS_ID, WORK_PLANE_TYPE,
 };
+use crate::label::PmDcFeatureLabel;
 use crate::pmdc::{PmDcReferenceList, PmDcU32List};
 use crate::record_identity::Located;
 use crate::test_support::features;
@@ -328,7 +329,8 @@ impl HoleFixture {
         let arena = DecodeArena::new();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
             .expect("decode context");
-        crate::feature::project_hole(&ctx, &feature, &self.label, &index)?
+        crate::feature::project_hole(&ctx, &feature, &self.label, &index)
+            .ok()?
             .expect("hole projection");
         let operation = index.operations.borrow().get(&feature.id()).cloned();
         match operation {

@@ -3,7 +3,11 @@
 
 use super::assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID;
 use super::scope::DesignParameterScope;
-use crate::layout::{copy_paste_prefix as copy_prefix, cut_paste_prefix as cut_prefix};
+use crate::layout::{
+    copy_paste_identity_source_prefix as copy_identity_prefix, copy_paste_prefix as copy_prefix,
+    cut_paste_prefix as cut_prefix,
+};
+use crate::records::body_ownership::COMPONENT_GUID;
 use crate::records::mesh::DesignRelaxedGuidText;
 use crate::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_core::decode::u64_from_index;
@@ -17,7 +21,6 @@ cadmpeg_core::named_optional_field!(
 
 pub const CONTEXT_TYPE: &str = "C3423E04-7E85-4B44-8E31-A5FA9C100052";
 pub const OWNER_TYPE: &str = "3A6D1E62-99F8-4E32-BAAA-DBA0A2CFB27C";
-pub const COMPONENT_TYPE: &str = "E03784ED-5E19-4E14-B9F2-3B07017018CD";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -112,14 +115,14 @@ impl DesignOccurrenceTransferIntent {
             && self.component_record_index.is_none_or(|index| {
                 u32::try_from(index)
                     .ok()
-                    .is_some_and(|index| before_scope(index) && has_type(index, COMPONENT_TYPE))
+                    .is_some_and(|index| before_scope(index) && has_type(index, COMPONENT_GUID))
             })
             && self
                 .source_owner_component_record_index
-                .is_none_or(|index| before_scope(index) && has_type(index, COMPONENT_TYPE))
+                .is_none_or(|index| before_scope(index) && has_type(index, COMPONENT_GUID))
             && self
                 .target_owner_component_record_index
-                .is_none_or(|index| before_scope(index) && has_type(index, COMPONENT_TYPE))
+                .is_none_or(|index| before_scope(index) && has_type(index, COMPONENT_GUID))
             && self
                 .occurrence_record_index
                 .zip(self.relation_record_index)
@@ -150,7 +153,7 @@ pub enum DesignOccurrenceTransferSource {
     },
     Copy {
         source_transform: SketchPlacementMatrix,
-        source_transform_offset: u64,
+        source_transform_offset: Option<u64>,
     },
 }
 
@@ -211,7 +214,7 @@ impl DesignOccurrenceTransfer {
                 .is_some_and(|(a, b)| a < b)
         };
         let owner_valid = |owner: &DesignPasteOwner| {
-            has_type(owner.component, COMPONENT_TYPE)
+            has_type(owner.component, COMPONENT_GUID)
                 && has_type(owner.context, CONTEXT_TYPE)
                 && has_type(owner.collection, OWNER_TYPE)
                 && before(owner.component, owner.context)
@@ -221,7 +224,7 @@ impl DesignOccurrenceTransfer {
             || !has_type(self.occurrence_record_index, OCCURRENCE_PLACEMENT_TYPE_GUID)
             || !u32::try_from(self.component_record_index)
                 .ok()
-                .is_some_and(|index| has_type(index, COMPONENT_TYPE))
+                .is_some_and(|index| has_type(index, COMPONENT_GUID))
             || !self
                 .record_indices()
                 .all(|index| record_offset(index).is_some_and(|at| at < scope.byte_offset()))
@@ -281,44 +284,72 @@ impl DesignOccurrenceTransfer {
                 return false;
             }
         }
-        let target_at = match (&self.source, scope.kind_name(), scope.frame_length()) {
-            (DesignOccurrenceTransferSource::Cut { .. }, "CutPaste", 266 | 277) => None,
-            (DesignOccurrenceTransferSource::Cut { .. }, "CutPaste", 394 | 405) => {
-                Some(u64_from_index(cut_prefix::LEN))
+        let target = (self.target_transform_offset, &self.target_transform);
+        match &self.source {
+            DesignOccurrenceTransferSource::Cut { .. } => {
+                scope.kind_name() == "CutPaste"
+                    && stored_or_identity(scope, target, |target| {
+                        prefix_offsets(cut_prefix::LEN, 4).any(|at| at == target)
+                    })
             }
-            (DesignOccurrenceTransferSource::Cut { .. }, "CutPaste", 398 | 409) => {
-                Some(u64_from_index(cut_prefix::LEN) + 4)
-            }
-            (
-                DesignOccurrenceTransferSource::Copy {
-                    source_transform_offset,
-                    ..
-                },
-                "CopyPaste",
-                _,
-            ) => {
-                let Some(source_at) = source_transform_offset.checked_sub(scope.byte_offset())
-                else {
-                    return false;
-                };
-                if source_at != u64_from_index(copy_prefix::SOURCE_TRANSFORM)
-                    && source_at != u64_from_index(copy_prefix::SOURCE_TRANSFORM) + 4
-                {
-                    return false;
-                }
-                Some(source_at + u64_from_index(copy_prefix::LEN - copy_prefix::SOURCE_TRANSFORM))
-            }
-            _ => return false,
-        };
-        match target_at {
-            Some(offset) => scope.byte_offset().checked_add(offset) == self.target_transform_offset,
-            None => {
-                self.target_transform_offset.is_none()
-                    && self.target_transform == SketchPlacementMatrix::IDENTITY
-            }
+            DesignOccurrenceTransferSource::Copy {
+                source_transform,
+                source_transform_offset,
+            } => copy_placements_valid(scope, (*source_transform_offset, source_transform), target),
         }
     }
 }
+
+/// Whether a `CopyPaste` scope can store its source and its target placement at
+/// the given offsets. A placement without an offset is the identity.
+pub fn copy_placements_valid(
+    scope: &DesignParameterScope,
+    source: (Option<u64>, &SketchPlacementMatrix),
+    target: (Option<u64>, &SketchPlacementMatrix),
+) -> bool {
+    scope.kind_name() == "CopyPaste"
+        && match source.0 {
+            None => {
+                *source.1 == SketchPlacementMatrix::IDENTITY
+                    && stored_or_identity(scope, target, |target| {
+                        prefix_offsets(copy_identity_prefix::LEN, 3).any(|at| at == target)
+                    })
+            }
+            Some(_) => prefix_offsets(copy_prefix::SOURCE_TRANSFORM, 1)
+                .zip(prefix_offsets(copy_prefix::LEN, 3))
+                .any(|(source_at, target_at)| {
+                    stored_or_identity(scope, source, |source| source == source_at)
+                        && stored_or_identity(scope, target, |target| target == target_at)
+                }),
+        }
+}
+
+/// Whether a placement is the identity that a flag states, or is stored at an
+/// offset in its scope that `admits` accepts.
+fn stored_or_identity(
+    scope: &DesignParameterScope,
+    (offset, matrix): (Option<u64>, &SketchPlacementMatrix),
+    admits: impl Fn(u64) -> bool,
+) -> bool {
+    match offset {
+        Some(at) => at.checked_sub(scope.byte_offset()).is_some_and(admits),
+        None => *matrix == SketchPlacementMatrix::IDENTITY,
+    }
+}
+
+/// The places of the member at `offset` behind `references` references, in each
+/// form of the prologue and of the references.
+fn prefix_offsets(offset: usize, references: usize) -> impl Iterator<Item = u64> {
+    [0, MARKED_PROLOGUE_BYTES]
+        .into_iter()
+        .flat_map(|marked| [(marked, 0), (marked, TYPED_REFERENCE_BYTES)])
+        .map(move |(marked, typed)| u64_from_index(offset + marked + references * typed))
+}
+
+/// Bytes that the marked prologue of a paste scope adds before its references.
+const MARKED_PROLOGUE_BYTES: usize = 4;
+/// Bytes that a stated type adds to a local reference.
+const TYPED_REFERENCE_BYTES: usize = crate::bytes::TYPED_LOCAL_REFERENCE_LEN - 11;
 
 #[cfg(test)]
 mod tests;

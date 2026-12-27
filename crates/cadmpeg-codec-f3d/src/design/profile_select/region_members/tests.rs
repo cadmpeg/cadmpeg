@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::profiles::SketchProfileRegion;
 use crate::design::sketches::{SketchFrame, SketchGeometry};
 use crate::test_support::stream_sketch_curve;
@@ -9,6 +10,8 @@ use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
+
+mod certified;
 
 #[test]
 fn an_unlisted_corner_arc_closes_the_selected_region() {
@@ -74,9 +77,16 @@ fn an_unlisted_corner_arc_closes_the_selected_region() {
             ctx,
         }
         .scoped(&[]);
-        assert!(
-            resolve("stream", &profile, &sketch, &curves, &entities, resolution, true)?.is_none()
-        );
+        assert!(resolve(
+            "stream",
+            &profile,
+            &sketch,
+            &curves,
+            &entities,
+            resolution,
+            Reading::ASSUMED
+        )?
+        .is_none());
         let (selected, bridge) = resolve_assumed_boundary(
             "stream", &profile, &sketch, &curves, &entities, resolution, None,
         )?;
@@ -85,7 +95,7 @@ fn an_unlisted_corner_arc_closes_the_selected_region() {
             bridge.code.local_code(),
             "feature.profile-arc-bridge-assumed"
         );
-        assert!(!work.assumed_flags()[12]);
+        assert!(!work.assumed().holds(ProfileNotes::LATER_CURVE_BOUNDARY));
         assert!(work
             .losses()
             .iter()
@@ -205,10 +215,22 @@ fn outcomes(
         }
         .scoped(&[]);
         let strict = resolve(
-            "stream", &profile, sketch, curves, entities, resolution, false,
+            "stream",
+            &profile,
+            sketch,
+            curves,
+            entities,
+            resolution,
+            Reading::STATED,
         )?;
         let lenient = resolve(
-            "stream", &profile, sketch, curves, entities, resolution, true,
+            "stream",
+            &profile,
+            sketch,
+            curves,
+            entities,
+            resolution,
+            Reading::ASSUMED,
         )?;
         let bridged =
             resolve_arc_bridges("stream", &profile, sketch, curves, entities, resolution)?;
@@ -331,10 +353,19 @@ fn an_arc_bridge_precedes_the_later_curve_reading() {
     let profile = operand(4);
     with_resolution(&entities, |work, resolution| {
         for allow in [false, true] {
-            assert!(
-                resolve("stream", &profile, &sketch, &curves, &entities, resolution, allow)?
-                    .is_none()
-            );
+            assert!(resolve(
+                "stream",
+                &profile,
+                &sketch,
+                &curves,
+                &entities,
+                resolution,
+                Reading {
+                    allow_assumptions: allow,
+                    ..Reading::STATED
+                }
+            )?
+            .is_none());
         }
         let (selected, bridge) = resolve_assumed_boundary(
             "stream", &profile, &sketch, &curves, &entities, resolution, None,
@@ -344,7 +375,7 @@ fn an_arc_bridge_precedes_the_later_curve_reading() {
             bridge.expect("the arc-bridge loss").code.local_code(),
             "feature.profile-arc-bridge-assumed"
         );
-        assert!(!work.assumed_flags()[12]);
+        assert!(!work.assumed().holds(ProfileNotes::LATER_CURVE_BOUNDARY));
         assert!(!later_loss_charged(work));
         Ok(())
     });
@@ -381,27 +412,40 @@ fn a_later_match_refused_by_the_assumption_gate_charges_no_later_curve_loss() {
     let (sketch, entities, curves) = chamfered_rectangle();
     let profile = operand(4);
     with_resolution(&entities, |work, resolution| {
-        let flags = work.assumed_flags();
-        let refused =
-            resolve_counted_later("stream", &profile, &sketch, &curves, &entities, resolution)?;
-        assert!(refused.is_none());
-        assert_eq!(work.assumed_flags(), flags);
-        work.finish_selection();
-        assert!(!later_loss_charged(work));
-        Ok(())
-    });
-    with_resolution(&entities, |work, resolution| {
-        let allowed = resolve_with_bridge(
+        let flags = work.assumed();
+        let refused = resolve(
             "stream",
             &profile,
             &sketch,
             &curves,
             &entities,
             resolution,
-            (true, None, true),
+            Reading {
+                later_curves: true,
+                ..Reading::STATED
+            },
+        )?;
+        assert!(refused.is_none());
+        assert_eq!(work.assumed(), flags);
+        work.finish_selection();
+        assert!(!later_loss_charged(work));
+        Ok(())
+    });
+    with_resolution(&entities, |work, resolution| {
+        let allowed = resolve(
+            "stream",
+            &profile,
+            &sketch,
+            &curves,
+            &entities,
+            resolution,
+            Reading {
+                later_curves: true,
+                ..Reading::ASSUMED
+            },
         )?;
         assert!(allowed.is_some());
-        assert!(work.assumed_flags()[12]);
+        assert!(work.assumed().holds(ProfileNotes::LATER_CURVE_BOUNDARY));
         Ok(())
     });
 }
@@ -467,7 +511,13 @@ fn selected_exteriors(
     let sketch = sketch_of(rounded_id());
     let selected = with_resolution(entities, |_, resolution| {
         resolve(
-            "stream", profile, &sketch, &curves, entities, resolution, false,
+            "stream",
+            profile,
+            &sketch,
+            &curves,
+            entities,
+            resolution,
+            Reading::STATED,
         )
     });
     let PlanarProfileRef::SketchRegions { regions, .. } = selected? else {

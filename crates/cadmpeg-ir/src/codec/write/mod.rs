@@ -55,7 +55,8 @@ pub use loss::{
     output_empty, parameter_flattened, parameter_renamed, partial_topology_omitted, record_invalid,
     record_residual_unavailable, rule_invalid, solid_partial, value_quantized, value_unwritable,
 };
-mod partial;
+#[doc(hidden)]
+pub mod partial;
 #[doc(hidden)]
 pub use partial::{
     leave_out, without_faces_and_bodies, without_partial_topology, LeftOut, NamedOutside,
@@ -930,7 +931,6 @@ pub fn required_edge_ends<'a>(writer: &str, edge: &'a Edge) -> Result<&'a EdgeEn
 #[must_use]
 pub fn stale_current_geometry(ir: &CadIr, format: &str) -> Option<LossNote> {
     use crate::design::evaluation::EvaluationStatus;
-    use crate::design::refs::{Member, Position};
     let states = ir.design.scopes.iter().flat_map(|scope| {
         scope.current.iter().filter_map(|state| {
             if state.status == EvaluationStatus::Current
@@ -938,11 +938,7 @@ pub fn stale_current_geometry(ir: &CadIr, format: &str) -> Option<LossNote> {
             {
                 return None;
             }
-            let id = match &state.at {
-                Position::Start(id) | Position::After(Member::Container(id)) => id.as_str(),
-                Position::After(Member::Feature(id)) => id.as_str(),
-            };
-            Some(id.to_owned())
+            Some(state.at.id().to_owned())
         })
     });
     evaluation_stale(
@@ -1100,7 +1096,7 @@ pub enum Outputs<'a> {
 }
 
 /// One output file of an [`ExportPlan`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, cadmpeg_derive::New)]
 pub struct PlannedOutput {
     /// The definition the output holds: the document's root definition, or
     /// `None` where the document states none.
@@ -1175,16 +1171,16 @@ fn planned_outputs(
                     Some(name.clone())
                 }
             };
-            Ok(PlannedOutput { definition, name })
+            Ok(PlannedOutput {
+                definition,
+                name,
+                ..PlannedOutput::new()
+            })
         })
         .collect()
 }
 
-static PERMISSIVE: Strictness = Strictness {
-    pinned: false,
-    floor: None,
-    codes: std::collections::BTreeSet::new(),
-};
+static PERMISSIVE: Strictness = Strictness::new(false);
 
 /// Borrowed inputs used to plan an export. Build one with
 /// [`EncodeInput::new`] and its `with_` methods.
@@ -1592,8 +1588,8 @@ impl ExportBody {
         Self::new(
             bytes,
             EntityCensus {
-                basis: CensusBasis::IrArenas,
                 counts: ir.census(),
+                ..EntityCensus::new(CensusBasis::IrArenas)
             },
             WritePath::Synthesized {
                 consumption: Consumption::NotConsumed,

@@ -5,7 +5,6 @@ use cadmpeg_ir::ids::Identity;
 
 use super::frame::FiniteFrame;
 use super::LinkTarget;
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::FiniteReal;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -33,26 +32,40 @@ pub(crate) enum JointParameter {
     Native { raw: String },
 }
 
-enum ParameterKind {
-    Scalar,
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ParameterKind {
+    Angle,
+    Length,
     Boolean,
-    Native,
 }
 
-fn parameter_kind(name: &str) -> ParameterKind {
-    match name {
-        "Angle" | "AngleMin" | "AngleMax" | "Distance" | "Distance2" | "LengthMin"
-        | "LengthMax" => ParameterKind::Scalar,
-        "EnableAngleMin" | "EnableAngleMax" | "EnableLengthMin" | "EnableLengthMax" | "Detach1"
-        | "Detach2" | "Suppressed" | "Activated" => ParameterKind::Boolean,
-        _ => ParameterKind::Native,
+impl ParameterKind {
+    pub(crate) fn of(name: &str) -> Option<Self> {
+        Some(match name {
+            "Angle" | "AngleMin" | "AngleMax" => Self::Angle,
+            "Distance" | "Distance2" | "LengthMin" | "LengthMax" => Self::Length,
+            "EnableAngleMin" | "EnableAngleMax" | "EnableLengthMin" | "EnableLengthMax"
+            | "Detach1" | "Detach2" | "Suppressed" | "Activated" => Self::Boolean,
+            _ => return None,
+        })
+    }
+
+    /// The element of the value of a property of type `type_name`, where such
+    /// a property carries this kind.
+    pub(crate) fn tag(self, type_name: &str) -> Option<&'static str> {
+        match (self, type_name) {
+            (Self::Angle, "App::PropertyAngle" | "App::PropertyFloat")
+            | (Self::Length, "App::PropertyLength" | "App::PropertyFloat") => Some("Float"),
+            (Self::Boolean, "App::PropertyBool") => Some("Bool"),
+            _ => None,
+        }
     }
 }
 
 impl JointParameter {
-    fn from_raw(name: &str, raw: String) -> Result<Self, String> {
-        match parameter_kind(name) {
-            ParameterKind::Scalar => {
+    pub(crate) fn from_raw(name: &str, raw: String) -> Result<Self, String> {
+        match ParameterKind::of(name) {
+            Some(ParameterKind::Angle | ParameterKind::Length) => {
                 let value = raw
                     .parse::<f64>()
                     .map_err(|_| format!("joint parameter {name} has an invalid value {raw:?}"))?;
@@ -61,11 +74,11 @@ impl JointParameter {
                 })?;
                 Ok(Self::Scalar { raw, value })
             }
-            ParameterKind::Boolean => Ok(Self::Boolean {
+            Some(ParameterKind::Boolean) => Ok(Self::Boolean {
                 value: raw == "true",
                 raw,
             }),
-            ParameterKind::Native => Ok(Self::Native { raw }),
+            None => Ok(Self::Native { raw }),
         }
     }
 
@@ -174,16 +187,14 @@ impl JointRecord {
         id: String,
         object: String,
         body: JointBody,
-        parameters: BTreeMap<String, String>,
-    ) -> Result<Self, CodecError> {
-        let (id, object) = admit_joint_identities(id, object).map_err(CodecError::Malformed)?;
-        let parameters =
-            JointParameters::from_raw(parameters, id.as_str()).map_err(CodecError::Malformed)?;
+        parameters: BTreeMap<String, JointParameter>,
+    ) -> Result<Self, String> {
+        let (id, object) = admit_joint_identities(id, object)?;
         Ok(Self {
             id,
             object,
             body,
-            parameters,
+            parameters: JointParameters(parameters),
         })
     }
 

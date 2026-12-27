@@ -32,9 +32,9 @@ use crate::coverage::SketchSegmentFamily;
 use crate::decode::section::relation::{SectionRelation, SectionRelationKind};
 use crate::decode::section::{Section, SectionCurve, SectionEntity, SectionFrame, SectionGeometry};
 use crate::decode::sketch_transfer::constraints::{
-    native_section_segment_verhor_definition, reconcile_constraint_entity_references,
+    constraint_entities_are_emitted, native_section_segment_verhor_definition,
     reconcile_constraint_parameter_reference, reconcile_section_dimension_constraint,
-    section_dimension_constraints_with_losses_resolved,
+    relation_incidences, section_dimension_constraints_with_losses_resolved,
     section_equation_axis_distance_constraints_resolved,
     section_equation_equal_distance_constraints,
     section_equation_function_five_scalar_equality_constraints,
@@ -103,6 +103,8 @@ pub(in super::super) fn transfer_sketches(
 ) -> Result<SketchSegmentTransferCoverage, cadmpeg_core::CodecError> {
     let mut coverage = SketchSegmentTransferCoverage::default();
     let available_parameter_ids = planned_feature_dimension_parameter_ids(scan);
+    let mut unresolved_rows = 0;
+    let mut unresolved_sketches = Vec::new();
     for definition in &scan.features.definitions {
         if !feature_definition_has_sketch_design(definition) {
             continue;
@@ -291,17 +293,8 @@ pub(in super::super) fn transfer_sketches(
                 })
                 .map(|segment| segment.offset),
         );
-        let mut refusal = crate::lane_refusal::LaneRefusals::new();
         let materialized_saved_section_external_ids =
-            materialized_saved_section_external_ids(ctx, definition, &mut refusal)?;
-        for record in refusal.take_records() {
-            let message = format!(
-                "Feature {} states a saved section entity that materializes no sketch \
-             geometry: {record}",
-                definition.identity.id()
-            );
-            losses.push(crate::loss::CreoLossCode::SectionSplineUnresolved.note(message));
-        }
+            materialized_saved_section_external_ids(ctx, definition)?;
         coverage.record_resolved_geometry(resolved_segment_offsets.len());
         for segment in segments
             .iter()
@@ -398,6 +391,18 @@ pub(in super::super) fn transfer_sketches(
             .count();
         coverage.record_resolved_geometry(resolved_opaque);
         coverage.record_family_resolution(SketchSegmentFamily::Opaque, resolved_opaque);
+        let unresolved = coverage
+            .decoded_rows()
+            .checked_sub(coverage.resolved_geometry())
+            .ok_or_else(|| {
+                cadmpeg_core::CodecError::malformed(
+                    "resolved sketch segments exceed the decoded segments",
+                )
+            })?;
+        if unresolved > unresolved_rows {
+            unresolved_sketches.push(format!("{sketch_id} ({})", unresolved - unresolved_rows));
+        }
+        unresolved_rows = unresolved;
         let mut profiles = resolved_profile_chains(definition, &sketch_id, &emitted);
         let mut generated_profile_geometries = Vec::new();
         for segment in &segments {
@@ -694,6 +699,7 @@ pub(in super::super) fn transfer_sketches(
                 segment.offset,
             )?;
         }
+        let incidences = relation_incidences(definition);
         for (mut constraint, offset, relation_index) in
             section_dimension_constraints_with_losses_resolved(
                 &variable_points,
@@ -714,6 +720,7 @@ pub(in super::super) fn transfer_sketches(
                 definition,
                 &sketch_id,
                 relation,
+                &incidences,
                 &emitted_entity_ids,
                 &available_parameter_ids,
             )? && constraint.kind.is_stated();
@@ -753,7 +760,10 @@ pub(in super::super) fn transfer_sketches(
         )?
         .into_iter()
         .chain(section_equation_unsigned_distance_constraints(
-            definition, &sketch_id,
+            &variable_points,
+            definition,
+            &sketch_id,
+            losses,
         )?)
         .chain(section_equation_point_on_line_constraints(
             definition, &sketch_id,
@@ -803,7 +813,7 @@ pub(in super::super) fn transfer_sketches(
         let mut rejected_equation_offsets = BTreeSet::new();
         let mut reconciled_equation_constraints = Vec::new();
         for (mut constraint, offset) in equation_constraints {
-            if !reconcile_constraint_entity_references(&mut constraint.kind, &emitted_entity_ids)
+            if !constraint_entities_are_emitted(&constraint.kind, &emitted_entity_ids)
                 || !reconcile_constraint_parameter_reference(
                     &mut constraint.kind,
                     &available_parameter_ids,
@@ -851,13 +861,13 @@ pub(in super::super) fn transfer_sketches(
             )?;
             admit_constraint_row(ctx, &mut constraints, constraint)?;
         }
-        for (mut constraint, offset) in section_skamp_constraints_for_geometry(
+        for (constraint, offset) in section_skamp_constraints_for_geometry(
             ctx,
             definition,
             &sketch_id,
             Some(&emitted_entity_geometry),
         )? {
-            if !reconcile_constraint_entity_references(&mut constraint.kind, &emitted_entity_ids)
+            if !constraint_entities_are_emitted(&constraint.kind, &emitted_entity_ids)
                 || !constraint.kind.is_stated()
             {
                 continue;
@@ -915,6 +925,13 @@ pub(in super::super) fn transfer_sketches(
             )?;
         }
     }
+    losses.extend(
+        crate::loss::CreoLossCode::SectionSegmentGeometryUnresolved.notes_naming(
+            "Decoded section segments of these sketches retain source-native geometry because \
+             their exact neutral construction remains unresolved",
+            &unresolved_sketches,
+        ),
+    );
     Ok(coverage)
 }
 
@@ -949,12 +966,12 @@ fn emit_verhor_constraint(
     emitted_entity_ids: &BTreeSet<SketchEntityId>,
     sketch: &SketchId,
     suffix: &str,
-    mut constraint_definition: SectionRelationKind,
+    constraint_definition: SectionRelationKind,
     offset: usize,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let (annotations, constraints) = output;
 
-    if !reconcile_constraint_entity_references(&mut constraint_definition, emitted_entity_ids) {
+    if !constraint_entities_are_emitted(&constraint_definition, emitted_entity_ids) {
         return Ok(());
     }
     let Some(id) = sketch_constraint_id(sketch, format_args!("verhor:{suffix}")) else {

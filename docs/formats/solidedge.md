@@ -449,6 +449,9 @@ reads the synchronous section as empty, does not state this feature and
 charges `feature.synchronous-empty-assumed`. When the count is not `0`, the
 feature is a native operation. See DR-4065A.
 
+When the sections list an object more than one time, the decoder keeps the first
+entry and charges `feature.storage-unread` for each other entry.
+
 A `CLSID_JMPart` or `CLSID_JMGroup` object can be absent from all sections.
 The carrier part of a listed group (§4.2, §8.1) and the results of a listed
 mirror or smart-pattern group (§8.3) belong to that group. A listed multi-hole
@@ -1064,8 +1067,9 @@ The operands end at the first word that starts neither a slot nor a list. The
 an operand list has no guide curve. When all entries of an operand list name
 profiles, the decoder reads them as guide curves and charges
 `feature.loft-guides-assumed`. A list that names a profile and an object of
-another class, or operands without the end marker, leave the loft unresolved
-with `feature.extent-unread`.
+another class, or operands without the end marker, leave out the guides that do
+not read. The loft states its sections and its other guides, the decoder adds
+`feature.extent-unread`, and the members of the loft are marked as unstated.
 
 Two `Double Value Object` identifiers are 140 + 20·`n` and 224 + 20·`n` bytes
 after the end of the function name. Both store `44` for an open loft and both
@@ -1087,10 +1091,10 @@ header of the second list follows the last entry of the first list.
 The first trace curve is the sweep path. Each further trace curve is a guide
 curve of the sweep. A sweep with a single trace curve and a single section has
 the section identifier 104 bytes after the end of the function name. The
-decoder states each listed profile as a sketch of the feature. It states the
-sweep of the first section along the first trace curve with the further
-trace curves as guides. Further sections add `feature.extent-unread` and mark
-the feature as incomplete. A list that does not fit in the feature block adds
+decoder states each listed profile as a sketch of the feature. It states one
+section as a sweep along the first trace curve. It states two or more sections
+as a loft through the sections in list order with the first trace curve as its
+spine. The further trace curves are the guides in both cases. A list that does not fit in the feature block adds
 `sketch.unread`; a profile that is not a stated sketch adds
 `feature.extent-unread`.
 
@@ -1212,13 +1216,28 @@ of a sketch curve:
   111 bytes before the end of the coordinate-system object) projects onto
   `(0, 0)` of the sketch frame.
 - A proxy carrying the five-byte tag `0xC8 0x04 0x93 0x48 0x00` at offset 16
-  with selector `0x20` and equal source object identifiers at offsets 368 and
-  396 naming a `ReferencePlaneObject` perpendicular to the sketch plane whose
-  stored origin projects onto `(0, 0)` of the sketch frame.
+  (or offset 20 when bit `0x80000000` is set in the offset-8 flags word) with
+  selector `0x20` and equal source object identifiers either at offsets 368
+  and 396 (non-extended header) or in duplicated `0x10 0x80000000` typed
+  slots at 176 and 148 bytes before the end of the proxy, naming a
+  `ReferencePlaneObject` perpendicular to the sketch plane whose stored origin
+  projects onto `(0, 0)` of the sketch frame.
+- A proxy carrying the five-byte tag `0xC8 0x02 0x93 0x43 0x02` at offset 16
+  (or offset 20 when bit `0x80000000` is set in the offset-8 flags word) with
+  selector `0x1` and equal source object identifiers in duplicated
+  `0x10 0x80000000` typed slots at 176 and 148 bytes before the end of the
+  proxy matching the `u32` immediately after the five-byte tag, naming a
+  `CLSID_JMCoordinateSystem`. When the coordinate-system origin projects onto
+  `(0, 0)` of the sketch frame, the proxy projects as
+  `Operand::Frame(PrincipalEntity::Origin)`. When the coordinate system is
+  unlisted and lies at the world origin `(0, 0, 0)`, it projects as
+  `Operand::Model` selecting `PickTarget::Principal` with
+  `PrincipalEntity::Origin`, verified against the projected origin coordinates
+  in the sketch frame.
 
 When the other operand's keypoint satisfies the coincidence or alignment
-relation against `(0, 0)` in sketch coordinates, the proxy projects as
-`Operand::Frame(PrincipalEntity::Origin)`.
+relation against the projected origin in sketch coordinates, the proxy
+projects as that operand.
 
 A `CLSID_JIntersect2d` object has 38 bytes and places a keypoint at the
 intersection of two curves:
@@ -1305,14 +1324,15 @@ normal. For concentric circles or arcs, the signed offset is the source radius
 minus the result radius.
 
 A `CLSID_JDim` profile member stores its dimension kind byte at offset 8, its
-linear orientation flags at offset 11, and its radial-difference flag at offset
-12:
+linear orientation flags at offset 11, its radial-difference flag at offset 12,
+and its diameter form at offset 15:
 
 | Offset | Field |
 | ---: | --- |
 | 8 | `u8` dimension kind |
 | 11 | `u8` linear orientation flags (bits `0x05`: `0x00` horizontal, `0x04` vertical, `0x01` aligned; bit `0x80`: radial difference) |
 | 12 | `u8` radial-difference flag (`1` for concentric radial difference) |
+| 15 | `u8` diameter form (bit `0x01` set: the header value is the radius; clear: the diameter) |
 
 | Value | Dimension kind |
 | ---: | --- |
@@ -1332,10 +1352,15 @@ Its operand count `n` is a `u32` at header offset `b` (`144`, `140`, `136`,
 
 Sixteen bytes separate the last operand entry from the stored `f64` value at
 `b + 20 + 38 * n`, in metres for linear, radius and diameter dimensions, and in
-radians for angular dimensions. For diameter kinds `4` and `5`, that field can
-hold either the radius or the diameter; the trailing `f64` immediately before
+radians for angular dimensions. For diameter kinds `4` and `5`, bit `0x01` of
+offset 15 tells whether that field holds the radius or the diameter; the trailing `f64` immediately before
 the `0x01 0x00 <kind> <flags>` marker holds the diameter in metres when
-present. Driving and driven status remain open (DR-1099).
+present. The diameter form agrees with the trailing value in the records of
+kind `4` that store one; few of these records have the bit clear. For kind `5`
+and for a record without a trailing value, the meaning of the bit is inferred.
+Without a trailing value, a circle whose radius or diameter equals the header
+value decides the reading, and the bit decides only without such a circle.
+Driving and driven status remain open (DR-1099).
 
 For linear dimensions of kind `1` between two keypoints, when byte 12 is `0`
 and bit `0x80` of byte 11 is clear, bits `0x05` of byte 11 select horizontal
@@ -1353,13 +1378,34 @@ principal plane or an earlier listed datum plane perpendicular to the sketch
 plane, its intersection line resolves to `Operand::Frame(XAxis / YAxis)` when
 coincident with a sketch axis and to `Operand::Model` otherwise, projecting
 geometrically verified `CLSID_JColinear2d`, `CLSID_JPointOn2d`,
-`CLSID_JTangent2d`, and linear `CLSID_JDim` relations. Any other member whose
+`CLSID_JTangent2d`, and linear `CLSID_JDim` relations. A `CLSID_JMTopologyProxy`
+with header `C8 02 93 42 02` (at offset `16`, or `20` when flag bit 31 is set)
+can also embed a projected 2D curve in sketch coordinates (metres) after a
+unique 19-byte marker ending in `00 00`: marker
+`02 C0 13 4E 2D D1 D3 CD 11 8A EA 08 00 36 01 B4 4A 00 00` precedes four `f64`
+endpoints `(u0, v0, u1, v1)` of a line, and marker
+`02 80 D2 2A 90 E1 D3 CD 11 8A EA 08 00 36 01 B4 4A 00 00` precedes three `f64`
+values `(cu, cv, r)` of a circle. A pierce-point `CLSID_JMTopologyProxy` with
+header `C8 0E 93 20 00` embeds a unique 19-byte marker
+`02 10 BC F8 98 E1 D3 CD 11 8A EA 08 00 36 01 B4 4A 00 00` preceding two `f64`
+coordinates `(u, v)` in metres. When the referenced curve matches the stored
+constraint geometry, `CLSID_JKeyPoint2d` (using selectors `0x1`, `0x2`, `0x20`
+on a line, `0x4` on a circle, or `0x40` on a pierce point) and linear
+`CLSID_JDim` (parallel line or keypoint-to-line distance) emit an
+`Operand::Model` with a native pick carrying a 3D witness in the sketch frame. Any other member whose
 operand is not a stated curve of the same sketch (including other topology
 proxy operands and relations across separate sketches), or whose selector,
 axis mode or reference direction is outside the settled values, stays unread.
 A member whose layout and operands parse but whose stored value or geometry
 disagrees with the saved sketch state is reported by class and reason in
 `sketch.relation-disagrees`.
+
+The saved curves decide these relations: a horizontal or vertical line, two
+parallel, perpendicular, tangent, equal, concentric or collinear curves, two
+points that coincide or align, and a point on a line or on a circle. An offset
+of two lines must be the same at both ends of the line. Two offset arcs must
+have a common centre and a common angle. Two offset partial ellipses or
+clamped splines are compared at the point and the tangent of their two ends.
 
 ## 6. Feature extents
 
@@ -1450,9 +1496,13 @@ The decoder assumes that the extent ends where the profile sweep meets the
 body and charges `feature.limit-body-assumed`. An identifier without a stored
 body charges `feature.selection-unread`. All forms charge
 `feature.limit-planes-assumed` for the limit reading and the native pick, except
-for two limit planes that the final body confirms. The final body confirms them
-when it holds, for each plane, a planar face that lies on that plane and names
-the feature as its producer (§12.1).
+for two limit planes that the final body confirms. The final body confirms a
+limit plane when it holds a planar face that names the feature as its producer
+(§12.1) and either lies on that plane, or also names a later draft feature
+(§7.8) whose cached planar pick witness lies on that limit plane while the
+resulting face contains the hinge line (the intersection of the witness plane
+and the draft neutral plane) and tilts from the witness plane by the draft
+angle.
 
 The side is a `Double Value Object`. Value `2` extends the feature along the
 profile normal `A` (§5.1), value `1` extends it against the normal, and
@@ -1536,6 +1586,10 @@ When a profile has points on both sides of the axis, the decoder assumes
 positive rotation for side `2` and negative rotation for side `1`, and charges
 `feature.revolve-sense-assumed`. A partial turn with such a profile stays
 unresolved. An edit from a full turn to a partial turn requires a side choice.
+A spline with poles on both sides of the axis can lie on one side of it. The
+decoder then reads the side from the other curves of the profile and charges
+`feature.revolve-sense-assumed`. Where no other curve lies off the axis, the
+rules for a profile on both sides apply.
 
 Extent kind `72` ends at a key point. Its slot at name-end + 184 names a
 `CLSID_JMKeyPointExtent` object of 360 or 368 bytes. The object stores:
@@ -1596,7 +1650,9 @@ A `CLSID_JMPart` feature with function `JMHelixProtrusionFunction` or
 function name (§4.2). A cutout uses a cut boolean and charges
 `feature.helix-cutout-assumed`. When stored height is zero and the axis at
 offset 68 stores a positive finite length at offset 69 (§6.4), that length
-supplies the height and derives whichever of pitch or turns is zero. The
+supplies the height and derives whichever of start pitch or turns is zero from
+the height relation of the pitch law that the end pitch and the pitch increment
+select. The
 thin-wall slots at offsets 636 to 716 are read only when offset 624 holds the
 list header `0x80000010`, count `5`, and `0x80000000`.
 
@@ -1631,13 +1687,14 @@ along the advance direction. A negative inward angle increases it.
 A radius taper uses its radii for either side `4` or `5`.
 The angle is in radians. At axial distance `z`, the radius decreases by
 `z*tan(angle)`. A radius taper stores its start and end radii in
-metres and varies the radius linearly along the advance. Zero radii select
-the angle taper; a zero angle gives a constant radius. The end pitch is a length in metres. The pitch increment is the
+metres and varies the radius linearly along the advance. A radius taper can start or end
+at radius zero. Two zero radii select the angle taper; a zero angle gives a constant radius. The end pitch is a length in metres. The pitch increment is the
 `DeltaPitch` argument of `Models.AddFiniteBaseHelix`.
 For axial distance `z` and turns `t`, end pitch selects
 `z(t) = p*t + (e-p)*t²/(2*N)`, where `p` is start pitch,
 `e` is end pitch and `N` is the revolution count. Zero end pitch
-selects `e = p`. The total height is `(p+e)*N/2`.
+selects `e = p`. The total height is `(p+e)*N/2`, or `p*N/(1-r*N/2)` with the
+DeltaPitch ratio `r`.
 The native law retains the expression and the stored height remains
 `stored_height`. DeltaPitch is a dimensionless pitch ratio per turn. Its axial law is quadratic in turns: `z(t) = p*t + a*t²/2`.
 `a = p*r/(1-r*N/2)`, where `r` is the stored ratio and `N` is the
@@ -1693,7 +1750,8 @@ and twelve faces. Thickness 1 mm gives 2516.13 mm³.
 The helix starts at the profile and turns about the axis. The profile
 frame stores the start rotation through its plane normal (§5.1). The
 radial direction from the axis to the profile centre sets the helix
-frame x axis. The scalar at 520 is `1` in a 52-byte object.
+frame x axis. The profile centre is the mean point of the profile curves by
+length. The scalar at 520 is `1` in a 52-byte object.
 The scalar remains `1` for either hand, either start-end value,
 and changes to height, pitch, revolution count, end pitch, radius taper
 and thin-wall controls. Height writes the scalar at 184, pitch at 212,
@@ -1782,7 +1840,10 @@ The decoder reads hole extent kind `14` as `Limit::Next`, with
 in §6.2 to the hole slot at name-end + 208. A hole of kind `14` stores `0` in
 the slot at name-end + 264. Offset 72 of its `CLSID_JMHolePropData` object can
 keep a depth that is not the depth of the hole, and the decoder does not use it.
-Other unlisted extent kinds stay unresolved.
+With another unlisted extent kind, the hole states no extent. A hole whose
+diameter, head size, extent or side does not read states its positions and its
+other operands. The decoder adds `feature.dressup-unread` for each operand that
+does not read and marks the members of the hole as unstated.
 
 The final body can confirm kind `14`, and the decoder then omits
 `feature.hole-extent-assumed`. The faces that name the hole as their producer
@@ -1934,8 +1995,9 @@ cases it does not state the propagation.
 
 A radius slot can name a `Double Value Object` in place of a `CLSID_JDim`. The
 decoder reads its value (§6.1) as the constant radius of the set in metres and
-charges `feature.round-radius-assumed`. A value that is not a positive length
-leaves the round unresolved.
+charges `feature.round-radius-assumed`. A set whose kind or radius does not read
+keeps its edges and states no radius. The decoder adds `feature.dressup-unread`
+for it and marks the members of the round as unstated.
 
 Set kind `2` is a variable radius. In a round of one set of kind `2`, the
 radius slot of the set holds `0`. The vertex proxies follow: `m` consecutive
@@ -2095,6 +2157,8 @@ is a pick without geometry, named by the object identifier of the proxy and the
 zero-based index of the record, and the feature charges
 `feature.selection-unread`. A flange or a hem charges
 `sheet-metal.flange-field-unread` or `sheet-metal.hem-field-unread` instead.
+A value that needs one edge or one vertex reads only from a proxy that states
+one record and holds one record.
 
 The fields at record offsets 1, 25 and 49 have the same positions as
 the center, normal and radius vector of the arc record in §15.6. The arc
@@ -2413,7 +2477,9 @@ the navigator lists before the group stays unresolved and reports
 A reference plane stores a `Double Value Object` identifier at offset 438.
 The referenced scalar is the construction selector.
 Object identifiers at offsets 466, 494
-and 522 select construction parents. A parent can be a reference plane or
+and 522 select construction parents. Optional dimension or
+`Double Value Object` parameter, side, and mode scalar slots lie at offsets
+550, 578, and 606. A parent can be a reference plane or
 a topology proxy. Those offsets apply when the slot header `(0x10, 0x80000000)`
 lies at offset 430 (older releases). When the slot header lies at offset 433,
 the selector is at offset 441, the three parent slots are at offsets 469, 497
@@ -2427,7 +2493,7 @@ uses the stored X-axis when it is finite, unit length, and orthogonal to the
 normal within `1e-6`, and records the display width and height in millimetres
 as `solidedge:plane-width` and `solidedge:plane-height` in `source_settings`.
 
-In the offset-441 layout, selector `11` with a first parent, no second parent,
+In both layouts, selector `11` with a first parent, no second parent,
 no third parent, a finite offset parameter, and side `1` or `2` records
 `parallel-offset` in `solidedge:plane-construction-method`; selector `12` with
 a first parent, no third parent, and a finite angle parameter (modulo
@@ -2624,6 +2690,10 @@ assembly. A point `p` of the referenced document, as a row vector, is at
 `p` `R` + `t` in the assembly. Occurrences of one document name one
 `CLSID_JSite` object.
 
+An occurrence object that does not read is left out. The root definition and its
+design scope then state `unstated: members`. An occurrence whose state word is
+unknown, and that no ground relation grounds, marks only the scope.
+
 ### 9.3 Referenced document
 
 A `CLSID_JSite` object with identifier `N` has its link data in the stream
@@ -2696,7 +2766,8 @@ precedes one record per site. Each site record stores:
 When the Unicode extension size word is `0`, the extension ends immediately
 after that size word. A reader can take a site's document path from
 `Attachments` when the site's `JSite<N>/\x01Ole` stream is absent or
-unreadable.
+unreadable. The decoder does this for each site object that an assembly, a
+drawing view or a part copy names.
 
 A site states one external product definition. Where its link does not read,
 the definition has no path and states `unstated: members`.
@@ -2745,8 +2816,11 @@ occurrence. A hidden occurrence keeps its entry.
 The cluster-0 object of class `Constraints Collection Object` lists the
 relations of an assembly document. The `u32` at object offset 16 is the
 relation count `n`. The collection form byte selects the entry grammar.
-Form 3 stores `ceil(n / 8)` bitmap bytes after the count, then `n` entries of
-five bytes. An entry is a `u32` relation identifier and one zero byte. Form 1 uses a four-byte control after the count and eight-byte entries.
+Form 3 has the entries of form 3 of the occurrence list (§9.1), with a relation
+identifier in the place of the occurrence identifier. An entry that states no
+name is five bytes long: the identifier and a zero count byte. The decoder
+charges `assembly.relation-unread` when fewer than `n` entries read. Form 1 uses
+a four-byte control after the count and eight-byte entries.
 Each eight-byte entry stores a relation identifier and an entry control word.
 The control word takes values 0 and 1. The decoder reads a list with another
 form byte as form 3 and charges `assembly.old-list-assumed`.
@@ -2853,14 +2927,15 @@ when the stored normal opposes the neutral principal normal). A `JAsmRefPlane`
 whose plane geometry does not match this layout charges
 `assembly.ref-plane-pick-assumed`.
 
-For an active planar relation without free-offset flag bit `0x4` where at least
-one operand is a placed occurrence and any zero-reference operand carries a
-readable `JAsmRefPlane`, the transformed planes are parallel with normal sense
-matching flag bit `0x2`, and their signed distance `(p2 - p1) · n1` along the
-first plane's normal equals the stored offset; the decoder emits a `Coincident`
-joint with `Alignment::Opposed` or `Alignment::Aligned` and `offset` set when
-the offset is non-zero. Planar relations with flag bit `0x4` (free offset)
-remain native records only. For an active 56-byte or 64-byte axial relation
+For an active planar relation where at least one operand is a placed
+occurrence and any zero-reference operand carries a readable `JAsmRefPlane`,
+and the transformed planes are parallel with normal sense matching flag bit
+`0x2`: when free-offset flag bit `0x4` is set, the decoder emits a `Parallel`
+joint with `Alignment::Opposed` or `Alignment::Aligned`; when bit `0x4` is
+clear and their signed distance `(p2 - p1) · n1` along the first plane's
+normal equals the stored offset, the decoder emits a `Coincident` joint with
+`Alignment::Opposed` or `Alignment::Aligned` and `offset` set when the offset
+is non-zero. For an active 56-byte or 64-byte axial relation
 between two placed occurrences, the transformed axes are parallel: a zero
 offset with collinear axes emits a `Concentric` joint without an alignment
 sense, and a positive parallel-axis offset matching the perpendicular distance
@@ -2895,10 +2970,23 @@ An object of class `CLSID_JAsmTangentConstraint` or `JAsmTangentConstraint` is 6
 
 | Offset | Field |
 | ---: | --- |
+| 24 | `f64` offset between the tangent surfaces, in metres |
 | 32 | `u32` relation state |
 | 36 | `u32` flags |
 | 40 | `u32` identifier of the `CLSID_JDim` object of the relation |
 | 52 | `u32` `4` |
+
+A cylinder pick is a `CLSID_JMembassy` object with `u16` marker `0x280C` at
+offset 8 and byte `23` at offset 22 that is at least 95 bytes long; in addition
+to the axis point (offset 23) and unit axis direction (offset 47), offset 71
+stores a perpendicular radius vector in metres whose norm is the cylinder
+radius. For an active zero-offset tangent relation between two placed
+occurrences with cylinder picks whose transformed axes are parallel, a
+perpendicular axis distance matching `r1 + r2` emits a `Tangent` joint with
+`TangentContact::Outside`, and a distance matching `|r1 - r2|` (for unequal
+radii) emits `TangentContact::Inside`; each connector is a native entity pick
+carrying the cylinder surface witness. Non-zero-offset tangent relations remain
+native records because `JointKind::Tangent` carries no offset field.
 
 The relation state is `1` for an active relation and `0x80000200` for a
 suppressed relation. A suppressed relation remains in the relation list.
@@ -3464,6 +3552,12 @@ inverse gives the edge range in carrier parameter units. If either inverse
 fails or both parameters are equal on a nonperiodic carrier, the edge keeps
 its carrier without a range and charges `edge.trim-unresolved`.
 
+A vertexless edge on a TRIMMED_CURVE of a CIRCLE, ELLIPSE or B_CURVE takes its
+vertex at the low limit of the trim. The limits must traverse the closed basis
+once ([`parasolid.md`](parasolid.md) §5.3); an edge with another interval does
+not read and charges `record.unreadable`. A body whose `body_type` states no
+kind takes the kind of its edge uses ([`parasolid.md`](parasolid.md) §5.3).
+
 A FACE whose `loop` pointer is null on a plane, cylinder, or cone states no
 boundary. The face is stated partial with the loss
 `topology.face-boundary-unstated`.
@@ -3500,7 +3594,18 @@ bound, lets the departure vary linearly between the ends, and charges
 `curve.blend-parameter-assumed`. Such a curve depends on the vertices, so each
 edge has its own, also when two edges name one SP_CURVE. The section parameter runs from the support
 that the spine direction selects; the decoder reads the direction that reaches
-the vertices. A blend with another spine keeps the unsampled-carrier loss. This path adds no coedge pcurve.
+the vertices. A blend with another spine keeps the unsampled-carrier loss.
+
+A fin whose `curve` is an SP_CURVE, or a TRIMMED_CURVE of one, on the surface
+of its face states the parameter curve of its coedge. The shared parameter map
+gives the curve in model parameters, and `parm_1` to `parm_2` of a trim is the
+interval along the fin. The curve must reach the ends of the edge within the
+tolerance of the edge or of its vertices, or the document linear resolution. A
+fin whose curve lies on another surface or misses the ends of the edge states no
+parameter curve, nor does a fin on a surface without a parameter map, such as a
+blend. The loss `edge.pcurve-unattached` counts these fins. Each check has a work
+limit of its own. The loss `edge.pcurve-unchecked` counts the fins whose check
+reaches the limit.
 
 The reader transfers analytic planes, cylinders, cones, spheres and tori,
 and B-surfaces through the shared Parasolid geometry reader. It also transfers
@@ -3537,9 +3642,6 @@ curve if no edge has added it. The profile parameter and the revolution angle
 are the construction parameters. Base coordinates convert from metres to
 millimetres. An unreadable profile or axis, or a construction that fails
 admission, keeps an unknown carrier with `surface.spun-unsupported`.
-The decoder assumes the profile curve parameter direction and positive
-right-hand rotation about the stated axis. The bytes do not settle those
-two parameter directions; this reading charges `surface.spun-direction-assumed`.
 A SPUN_SURF whose `start`, `end`, `start_param` or `end_param` limit is not
 null states a partial revolution. The decoder transfers it as the full
 revolution about its profile, as the shared reading does, and charges
@@ -3581,7 +3683,37 @@ polyline can depart from the supports by more than the body's linear
 resolution. Each vertex of an edge lies on that intersection within the
 stated tolerances of the vertex and the edge, and so can lie off the polyline
 by the polyline's departure. The chart may stop short of a vertex or run past
-it. Limit records carry a type character and a counted
+it.
+
+Where a support is a BLEND_SURF or its BLEND_BOUND, the intersection has one of
+two forms. If the other support is a surface on which the ball rolls, the two
+surfaces are tangent along the edge, and the edge is the path of the ball's
+contact with that surface (a rail). Each point of a rail is the point of the
+support closest to a ball centre, and that centre is one blend radius from both
+supports of the blend. If the other support is another surface, the edge is the
+section of the ball's envelope with it. The other support of a rail can be a
+surface node that is not the support node of the blend but states the same
+surface. Thus the decoder finds a rail from the geometry: the contact lies on
+the other support and the two normals are parallel.
+
+The decoder moves a chart onto its supports and adds points to its chords. The
+supports are analytic surfaces, B-surfaces, swept surfaces, offsets of swept
+surfaces, and constant-radius blends. Where a support is a swept surface, an
+offset of one, or a blend, these rules apply:
+
+- The end points of the chart stay as stored. With a blend, all stored points
+  stay. The stated departure includes the distance of these points from the
+  intersection.
+- A chart that stops short of an edge vertex continues to that vertex. If the
+  vertex is further from the intersection than both the stated fit bound and the
+  departure of the stored chart, the chart ends on the intersection beside it.
+- The chart stays as stored if one of its points does not reach both supports,
+  if a moved chord advances by less than a tenth of the stored chord, or if the
+  result departs further from the intersection than the stored chart.
+- A blend that rolls on another blend of nonzero radius, or between parallel
+  supports, has no refined chart.
+
+Limit records carry a type character and a counted
 point array. Types `L`, `H`, `T`, and `B` place their terminal point first in
 that array.
 
@@ -3896,7 +4028,7 @@ unread.
 ### 12.3 Body records of CLSID_JMPartOwner
 
 A `CLSID_JMPartOwner` object that owns bodies holds a `u32` count `N` at
-offset 33. For `N` greater than 0, `E` is `60 + floor((N - 1) / 8)`.
+offset 33. For `N` greater than 0, `E` is `59 + ceil(N / 8)`.
 
 From offset `E`, `N` blocks of 16 bytes follow. Each of the first `N - 1`
 blocks is an entry: a feature object identifier, four bytes, the owner object
@@ -4323,7 +4455,8 @@ record and two selector bytes. These bytes can resemble extra line scalars
 when the count and entry boundaries are ignored. The model identifier can name a face for a silhouette.
 
 Kind `0x73` stores an ellipse: centre, major radius, major-axis rotation in
-radians, minor/major ratio and flags. Ratio 1 selects a circle. Its byte
+radians, ratio of the second radius to the first, and flags. Ratio 1 selects a
+circle. A ratio above 1 makes the second axis the major axis. Its byte
 42 is the final curve selector. Selector 6 selects one arc for each interval,
 and each other value selects a complete curve. Full conic parameters start at
 zero and end at one turn.
@@ -4468,7 +4601,10 @@ lists the density and accuracy records. A sheet-metal document (`.psm`) lists
 those records together with the sheet-metal rule records (`4` to `10` or `4`
 to `13`). Group `0` records with identifiers `1` or `14` to `255` are validated
 for record layout and finite value and then ignored by the sheet-metal rule and
-density readers; duplicate checks apply to known keys only. An assembly
+density readers. A record with an unknown key, unit type, object or value, and
+the second record of a known key, are left out alone, and
+`sheet-metal.rule-unread` names them. The decoder states no density when the
+density record does not read. An assembly
 document lists no record or only the weld-bead density record. The key
 identifiers are:
 
@@ -4521,6 +4657,11 @@ two outer surfaces. The flat length `L` along the bend direction is
 | 0 | `theta * (r + K * t)`, with `K` the neutral factor |
 | 1 | `2 * (r + t) - D`, with `D` the bend deduction |
 | 2 | the bend allowance |
+
+The decoder states method `0` as the `KFactor` allowance of the rule, and
+methods `1` and `2` as an equation of the flat length `B` over every bend sweep
+angle. When the table lists no value of the selected method, the rule states no
+allowance and `sheet-metal.bend-method-unread` reports it.
 
 ### 15.2 Base tab
 
@@ -4681,8 +4822,8 @@ relation object for its bend-method variable and none for the variable of that
 method (neutral factor, bend deduction or bend allowance); the relation
 objects of its other variables remain. Its variable of the selected method
 holds the value of the flange, and the document variable keeps its own value.
-The decoder states that method and value as native options of the flange and
-reports `sheet-metal.bend-value-unstated`.
+The decoder states that method and value as the allowance of the flange (§15.1),
+and keeps them as native options.
 
 A `JMBendTable` object stores 362 bytes and one 93-byte record per bend. In
 record `k`, the `f64` at object offset 374 + 93`k` is the inside bend radius
@@ -4753,7 +4894,8 @@ these object identifiers after the end of its function name:
 
 The projection side at offset 180 is the side value of §6.2: `1` extends the
 flange against the profile normal, `2` along it, and `3` to both sides of the
-profile plane. The extent distance is the distance from the profile plane for
+profile plane. An inside bend radius of `0` is a sharp bend, here and in a
+flange (§15.3). The extent distance is the distance from the profile plane for
 a one-sided extent and the total extent for the symmetric extent `3`.
 
 The thickness side at offset 124 is `1` or `2`. It selects the side of the open
@@ -4876,6 +5018,10 @@ records only. The four edges of a group form a rectangle: two edges have the
 bend width and two edges have the same length across the bend. The two groups
 store the same lengths.
 
+The decoder states the face selection of each proxy as the stationary face or
+the bends of the operation. A selection that is absent or does not read in full
+adds `sheet-metal.bend-operand-unread`.
+
 An unfold feature selects one bend. The unfold of three bends about one
 stationary face is three consecutive unfold features. The unfold features of
 two stationary faces store the same edge values for a bend that has the same
@@ -4910,9 +5056,20 @@ the adjacent flanges. Equal acute bends and equal obtuse bends use the same
 close-corner parameter layout as right-angle bends. The selected topology
 states the corner geometry.
 
-The decoder states the codes, the relief size, the gap and the overlap ratio
-as native options. Each one that does not read adds
-`sheet-metal.corner-field-unread`.
+When the selection names two edges and the closure code reads, the decoder
+states a `CornerSeam` between these edges. Closure `104` is the overlap seam
+with the stored gap. Closure `103` stays a native seam form, because no known
+field tells a butt seam from an open one. Treatment `105` is an absent relief,
+`107` a round one and `222` a square one. Whether the relief size is the
+diameter or the radius of the round cut, or the width of the square one, is not
+known, so the relief states no size. Each other treatment is a native relief.
+With another selection the feature stays a native operation and adds
+`feature.kind-unknown`.
+
+The codes, the relief size, the gap and the overlap ratio are also native
+options. Each one that does not read adds `sheet-metal.corner-field-unread`.
+Each corner seam adds `sheet-metal.corner-unstated`, which names what the design
+does not state.
 
 Lengths are metres.
 
@@ -4963,7 +5120,15 @@ emitted appearance carries its name, its diffuse RGB colour and opacity
 `1.0 - transparency`, the four scalar properties (`shininess`, `transparency`,
 `reflectivity`, `refraction`), and the remaining RGBA channels (`ambient.*`,
 `specular.*`, `secondary.*`, `emission.*`, each with `.r`, `.g`, `.b`, `.a`).
-View styles are not emitted as surface appearances.
+View styles are not emitted as surface appearances. A diffuse component or a
+transparency that is not from `0` to `1` is left out alone: the colour is opaque
+when only the transparency is wrong. The image paths of the texture slots are
+not transferred. For each used style, `display.style-field-unread` names the
+fields and the images that are left out.
+
+A library reads up to the first record that does not parse. The decoder keeps
+the records before it and adds `display.stream-unread`. When two face styles with
+one key differ, the key binds no appearance and `display.stream-unread` names it.
 
 `Display/Styles/DefaultStyles` is 12 bytes (`default_styles`): little-endian
 `u32 1`, `u32` model style key, and `u32` construction style key. When a body
@@ -5000,7 +5165,8 @@ bounding-box coordinates in metres (`min_x`, `min_y`, `min_z`, `max_x`,
 `size` is `85`, and closing byte `0xED`.
 
 Level streams are named `L<k>-T1` (packed; the smallest `k` is the finest
-level). `L<k>-T0` streams are not decoded. A level starts with a 4-byte header
+level). The decoder transfers the finest level that reads and adds
+`display.stream-unread` for each finer one. `L<k>-T0` streams are not decoded. A level starts with a 4-byte header
 (`display_cache_level_header`): magic `04 00`, `u8 version`, and `u8 flag`
 (`1` or `2`), holds repeated face records, and ends with `0xED`.
 
@@ -5040,7 +5206,13 @@ the face follow.
 
 A vertex whose `x` coordinate equals `f64::MAX` ends a triangle strip. Strips
 with at least three vertices alternate winding starting counter-clockwise from
-outside. Positions are scaled from metres to millimetres.
+outside. Positions are scaled from metres to millimetres. A vertex whose stored
+normal has no direction takes the normal of a triangle of its strip, and the
+decoder adds `display.stream-unread`.
+
+A face record that does not read leaves out only its own triangles when its
+stated sizes lead to its two closing bytes and to the next record. Otherwise the
+level reads up to that record. Both cases add `display.stream-unread`.
 
 When every face of a cache states one `owner_id` that matches a decoded body
 identifier from `MONIKER/BODY_ID_ATTRIB` (§12.1), the cache is emitted as a
@@ -5172,10 +5344,9 @@ starting with a `u32` word in `0..=3`. When both header and tail carry a
 value, the §7.1 header value is authoritative, except for kinds `4` and `5`.
 Their trailing value is the diameter, and their header value is the radius or
 the diameter (§5.5). Without a trailing value, the variable has the diameter
-that the sketch dimension of the same object states, where the header value
-agrees with its circle. Without such a dimension, the decoder takes the header
-value as the diameter. No field that tells a radius from a diameter there is
-known.
+that the sketch dimension of the same object states. Without such a dimension,
+the diameter form of the header decides, which is an inference for these
+records (DR-4524): `parameters.diameter-assumed` names the variables.
 
 ### 17.3 Relation formulas
 

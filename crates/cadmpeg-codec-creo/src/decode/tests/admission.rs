@@ -198,7 +198,7 @@ fn decode_expands_and_retains_compressed_jpeg_thumbnail() {
     assert_eq!(scan.framing.expanded_sections[0].data, jpeg);
     assert!(container::has_thumbnail(&scan));
     let classification = crate::dialect::classify(&scan).expect("dialect classification admitted");
-    assert!(container::summarize(&scan, classification)
+    assert!(crate::summary::summarize(&scan, classification)
         .notes
         .iter()
         .any(|note| note.contains("THMB_IMG_MAIN carries a JPEG preview")));
@@ -388,6 +388,13 @@ fn disagreeing_operation_states_do_not_fall_back_to_schema_operations() {
     );
     let result = crate::test_support::decode_prt(&data);
     assert!(design::find_feature(result.ir(), 4).is_none());
+    let code = crate::loss::CreoLossCode::FeatureStateSelectionUnresolved.kind();
+    let named = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == code && loss.message.ends_with(": 4"));
+    assert_eq!(named.count(), 1);
 }
 
 #[test]

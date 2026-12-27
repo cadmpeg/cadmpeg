@@ -6,7 +6,7 @@ use crate::math::sum::ExactSignedSum;
 use crate::units::FinitePoint3;
 
 /// One nonempty knot span and its homogeneous Bezier control polygon.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, cadmpeg_derive::New)]
 pub struct HomogeneousBezierSpan<const DIMENSION: usize = 4> {
     /// The span's original parameter interval.
     pub domain: [f64; 2],
@@ -182,8 +182,8 @@ pub fn homogeneous_spans<const DIMENSION: usize>(
         let interval = [working.knots[span], working.knots[span + 1]];
         if interval[0] < interval[1] && interval[0] >= domain[0] && interval[1] <= domain[1] {
             spans.push(HomogeneousBezierSpan {
-                domain: interval,
                 controls: working.controls[span - degree..=span].to_vec(),
+                ..HomogeneousBezierSpan::new(interval)
             });
         }
     }

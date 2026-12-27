@@ -13,13 +13,14 @@ use cadmpeg_core::CodecError;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
+use cadmpeg_check::edit::Editor;
 use cadmpeg_ir::codec::write::edit_dropped;
 use cadmpeg_ir::compare::numbers_agree;
-use cadmpeg_ir::design::edit::EditError;
 use cadmpeg_ir::design::expr::Expression;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::diff::ArenaKind;
 use cadmpeg_ir::document::{ArenaName, CadIr, Design};
+use cadmpeg_ir::queries::EditError;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::report::strictness::Strictness;
 use cadmpeg_ir::schema::{ArenaRecord, EntityKind};
@@ -170,7 +171,7 @@ pub fn replay_expressions(
     if expressions.is_empty() {
         return Ok(Vec::new());
     }
-    let mut editor = match document.edit(&Strictness::default()) {
+    let mut editor = match Editor::new(document, &Strictness::default()) {
         Ok(editor) => editor,
         Err(EditError::ResourceLimit(limit)) => return Err(limit.into()),
         Err(error) => return Err(CodecError::malformed(error)),

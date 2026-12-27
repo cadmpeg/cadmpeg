@@ -22,7 +22,7 @@ fn definition_record(
     for value in [0.0_f64, 0.0, 0.0, 1.0, 1.0, 1.0] {
         bounds.extend(value.to_le_bytes());
     }
-    let mut class_data = if archive == ArchiveVersion::V5 {
+    if archive == ArchiveVersion::V5 {
         let mut prefix = vec![0x16];
         prefix.extend(id);
         prefix.extend(0_i32.to_le_bytes());
@@ -37,41 +37,82 @@ fn definition_record(
         prefix.extend(legacy_unit.to_le_bytes());
         prefix.extend(legacy_scale.to_le_bytes());
         prefix.push(0);
-        let tail = [0_u8; 8];
-        let direct = [prefix.as_slice(), &tail].concat();
-        let mut payload = prefix;
-        payload.extend(units);
-        payload.extend(tail);
-        payload.extend(crc32fast::hash(&direct).to_le_bytes());
-        payload
+        let units_range = prefix.len()..prefix.len() + units.len();
+        prefix.extend(units);
+        prefix.extend([0_u8; 8]);
+        bytes::definition_record(
+            archive,
+            &bytes::DefinitionPayload::packed(prefix, vec![units_range]),
+        )
     } else {
         let component =
             bytes::model_component_attributes(archive, id, i32::from(id[0]), "unit proof");
-        let versions = [1_i32.to_le_bytes(), 0_i32.to_le_bytes()].concat();
-        let kind = 1_u32.to_le_bytes();
         let mut tail = Vec::new();
         for _ in 0..3 {
             tail.extend(bytes::utf16_bytes(""));
         }
         tail.extend(bounds);
         tail.extend([0, 0]);
-        let direct = [versions.as_slice(), &kind, &tail].concat();
-        let mut payload = [versions, component, kind.to_vec(), units, tail].concat();
-        payload.extend(crc32fast::hash(&direct).to_le_bytes());
-        let mut class_data = bytes::long_chunk(archive, 0x4000_8000, &payload);
-        class_data.extend(0_u32.to_le_bytes());
-        class_data
-    };
-    class_data = bytes::long_chunk(archive, 0x0002_fffc, &class_data);
-    let class = [
-        bytes::crc_chunk(archive, 0x0002_fffb, &bytes::INSTANCE_DEFINITION_CLASS),
-        class_data,
-        bytes::short_chunk(archive, 0x8002_7fff, 0),
-    ]
-    .concat();
-    let mut record = bytes::long_chunk(archive, 0x0002_7ffa, &class);
-    record.extend(0_u32.to_le_bytes());
-    bytes::long_chunk(archive, 0x2000_8076, &record)
+        bytes::static_definition_record(archive, &component, &units, &tail)
+    }
+}
+
+#[test]
+fn instance_definition_record_crc_covers_empty_direct_range() {
+    for archive in [
+        ArchiveVersion::V5,
+        ArchiveVersion::V6,
+        ArchiveVersion::V7,
+        ArchiveVersion::V8,
+    ] {
+        let valid_record = definition_record(archive, [0x61; 16], 2, 0.001, 2, 0.001);
+        let valid_doc = bytes::document_with_definitions(
+            &archive.value().to_string(),
+            archive,
+            std::slice::from_ref(&valid_record),
+            &[],
+        );
+        let scan = crate::container::scan_owned(valid_doc).expect("valid definition record");
+        assert!(
+            !scan.warnings.iter().any(|warning| {
+                warning.code == Some(RhinoLossCode::IntegrityFailure)
+                    && warning.message.contains("0x20008076")
+            }),
+            "empty direct-range CRC must be accepted: {:?}",
+            scan.warnings
+        );
+        assert_eq!(scan.definitions.definitions.len(), 1);
+
+        // Replace the outer record CRC with a CRC computed over the nested class chunk body.
+        let mut wrong_crc_record = valid_record;
+        let outer =
+            crate::chunks::chunk_at(&wrong_crc_record, 0, wrong_crc_record.len(), archive, false)
+                .expect("outer instance-definition record chunk");
+        assert!(
+            !outer.body().is_empty(),
+            "nested class chunk must be nonempty"
+        );
+        let body_crc = crc32fast::hash(&wrong_crc_record[outer.body()]);
+        assert_ne!(body_crc, crc32fast::hash(&[]));
+        wrong_crc_record[outer.body().end..outer.body().end + 4]
+            .copy_from_slice(&body_crc.to_le_bytes());
+
+        let wrong_doc = bytes::document_with_definitions(
+            &archive.value().to_string(),
+            archive,
+            &[wrong_crc_record],
+            &[],
+        );
+        let wrong_scan = crate::container::scan_owned(wrong_doc).expect("scans with CRC warning");
+        assert!(
+            wrong_scan.warnings.iter().any(|warning| {
+                warning.code == Some(RhinoLossCode::IntegrityFailure)
+                    && warning.message.contains("0x20008076")
+            }),
+            "CRC covering nested class chunk must fail validation: {:?}",
+            wrong_scan.warnings
+        );
+    }
 }
 
 #[test]

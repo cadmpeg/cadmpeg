@@ -2,7 +2,7 @@
 use super::*;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::records::feature::assembly_features::{
-    DesignComponentOccurrence, DesignOccurrenceAttributeValue,
+    DesignComponentOccurrence, DesignOccurrenceAttribute, DesignOccurrenceAttributeValue,
 };
 
 fn frame(attributes: &[(&str, &str, &str)], separator: bool) -> Vec<u8> {
@@ -260,6 +260,47 @@ fn keyed_frame(attributes: &[(&str, &str, &str)], key: &str) -> Vec<u8> {
         .unwrap();
     bytes.splice(at..at + stored.len(), replacement);
     bytes
+}
+
+#[test]
+fn an_attribute_run_of_any_length_and_value_type_keeps_the_occurrence() {
+    use cadmpeg_ir::scalar::FiniteReal;
+    let names = (0..17).map(|name| name.to_string()).collect::<Vec<_>>();
+    let texts = names
+        .iter()
+        .map(|name| (name.as_str(), "IntrinsicMetaTypeHString", "x"))
+        .collect::<Vec<_>>();
+    let attributes = |bytes: &[u8]| {
+        let occurrence = decode(bytes).unwrap();
+        assert!(occurrence.transform().is_some());
+        let mut wire = json::to_value(&occurrence).unwrap();
+        json::from_value::<Vec<DesignOccurrenceAttribute>>(wire["attributed"]["attributes"].take())
+            .unwrap()
+    };
+    assert_eq!(attributes(&frame(&texts, false)).len(), 17);
+
+    let one = |kind: &str, value: &[u8]| {
+        let mut bytes = frame(&[], false);
+        bytes[40..44].copy_from_slice(&1_u32.to_le_bytes());
+        let mut attribute = Vec::new();
+        push_ascii(&mut attribute, "A");
+        push_ascii(&mut attribute, kind);
+        attribute.extend_from_slice(value);
+        bytes.splice(44..44, attribute);
+        attributes(&bytes)[0].value.clone()
+    };
+    assert_eq!(
+        one("IntrinsicMetaTypeuint64", &5_u64.to_le_bytes()),
+        DesignOccurrenceAttributeValue::Unsigned(5)
+    );
+    assert_eq!(
+        one("IntrinsicMetaTypedouble", &1.5_f64.to_le_bytes()),
+        DesignOccurrenceAttributeValue::Real(FiniteReal::new(1.5).unwrap())
+    );
+    assert_eq!(
+        one("IntrinsicMetaTypedouble", &f64::NAN.to_le_bytes()),
+        DesignOccurrenceAttributeValue::Unread
+    );
 }
 
 #[test]

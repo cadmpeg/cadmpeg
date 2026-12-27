@@ -1032,10 +1032,12 @@ fn step_fit(
         return None;
     };
     Some(LimitsAndFits {
-        form_variance: NonBlankString::new(letters.to_ascii_uppercase())?,
-        zone,
-        grade: NonBlankString::new(grade)?,
         source: pmi_words::fit_standard(source),
+        ..LimitsAndFits::new(
+            NonBlankString::new(letters.to_ascii_uppercase())?,
+            zone,
+            NonBlankString::new(grade)?,
+        )
     })
 }
 
@@ -1428,9 +1430,8 @@ fn datum_references_for_compartment(
             }
             typed.extend([element_id, datum]);
             output.push(DatumReference {
-                datum: pmi_id(datum),
-                precedence,
                 modifiers,
+                ..DatumReference::new(pmi_id(datum), precedence)
             });
         }
         return Ok(if output.is_empty() || output.len() != members.len() {
@@ -1450,9 +1451,8 @@ fn datum_references_for_compartment(
             }
             typed.insert(datum);
             output.push(DatumReference {
-                datum: pmi_id(datum),
-                precedence,
                 modifiers: compartment_modifiers.clone(),
+                ..DatumReference::new(pmi_id(datum), precedence)
             });
             Ok(())
         })?;
@@ -1622,7 +1622,7 @@ fn introduced<'a>(
     }
 }
 
-fn pmi_id(id: u64) -> PmiId {
+pub(super) fn pmi_id(id: u64) -> PmiId {
     PmiId::from(ids::presentation(kind!("pmi"), id))
 }
 

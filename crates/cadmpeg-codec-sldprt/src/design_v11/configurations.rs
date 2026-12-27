@@ -45,22 +45,9 @@ pub(super) fn configurations(
     scope: &ProductDefinitionId,
     losses: &mut Vec<LossNote>,
 ) -> Result<Configurations, CodecError> {
-    let native = histories
-        .iter()
-        .flat_map(|history| &history.configurations)
-        .collect::<Vec<_>>();
-    let selectors = native
-        .iter()
-        .map(|configuration| {
-            (
-                Some(configuration.name.as_str()),
-                configuration.partition_index(),
-            )
-        })
-        .collect::<Vec<_>>();
-    let Some(active) = crate::decode::active_configuration_position(source, &selectors) else {
+    let Some((native, active)) = native_with_active(histories, source) else {
         let mut named = NamedCount::default();
-        for configuration in &native {
+        for configuration in histories.iter().flat_map(|history| &history.configurations) {
             named.push(neutral_configuration_id(&configuration.id)?.as_str());
         }
         if !named.is_empty() {
@@ -87,24 +74,19 @@ pub(super) fn configurations(
             .as_deref()
             .filter(|material| Some(*material) != base_material)
             .and_then(|material| NonBlankString::new(material.to_owned()))
-            .map(|material| MaterialOverride {
-                target: None,
-                material: MaterialRef::Named(material),
-            })
+            .map(|material| MaterialOverride::new(MaterialRef::Named(material)))
             .into_iter()
             .collect();
         records.push(DesignConfiguration {
-            id: neutral_configuration_id(&configuration.id)?,
-            scope: scope.clone(),
             name: NonBlankString::new(configuration.name.clone()),
             position: listed.then_some(configuration.ordinal),
-            parent: None,
-            comment: None,
-            overrides: Overrides::default(),
-            active_arrangements: BTreeSet::new(),
             materials,
             native_ref: native_record_id(configuration.id.clone()),
-            unstated: None,
+            ..DesignConfiguration::new(
+                neutral_configuration_id(&configuration.id)?,
+                scope.clone(),
+                Overrides::default(),
+            )
         });
     }
     let active = records.get(active).map(|record| record.id.clone());
@@ -179,6 +161,6 @@ pub(super) fn native_with_active<'a>(
             )
         })
         .collect::<Vec<_>>();
-    let active = crate::decode::active_configuration_position(source, &selectors)?;
+    let active = crate::container::active_configuration_position(source, &selectors)?;
     Some((native, active))
 }

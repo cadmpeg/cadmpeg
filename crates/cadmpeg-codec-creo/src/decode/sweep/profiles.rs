@@ -827,9 +827,10 @@ pub(in super::super) fn arcs_intersect(
     tolerance: f64,
     contacts: [Option<[f64; 2]>; 2],
 ) -> bool {
-    let displacement = [second.0[0] - first.0[0], second.0[1] - first.0[1]];
-    let distance = displacement[0].hypot(displacement[1]);
-    if distance <= tolerance && (first.1 - second.1).abs() <= tolerance {
+    let circle = |arc: ([f64; 2], f64, f64, f64)| (Point2::new(arc.0[0], arc.0[1]), arc.1);
+    let (center, radius) = circle(first);
+    let (other_center, other_radius) = circle(second);
+    if cadmpeg_ir::math::planar::same_circle(circle(first), circle(second), tolerance) {
         let endpoints = |arc: ([f64; 2], f64, f64, f64)| {
             [
                 [
@@ -854,22 +855,17 @@ pub(in super::super) fn arcs_intersect(
                 && !permitted_contact(point, contacts, tolerance)
         });
     }
-    if distance <= tolerance {
+    if (other_center.u - center.u).hypot(other_center.v - center.v) <= tolerance {
         return false;
     }
-    cadmpeg_ir::math::planar::circle_intersections(
-        Point2::new(first.0[0], first.0[1]),
-        first.1,
-        Point2::new(second.0[0], second.0[1]),
-        second.1,
-    )
-    .is_some_and(|points| {
-        points.into_iter().flatten().any(|point| {
-            point_on_profile_arc([point.u, point.v], first, tolerance)
-                && point_on_profile_arc([point.u, point.v], second, tolerance)
-                && !permitted_contact([point.u, point.v], contacts, tolerance)
+    cadmpeg_ir::math::planar::circle_intersections(center, radius, other_center, other_radius)
+        .is_some_and(|points| {
+            points.into_iter().flatten().any(|point| {
+                point_on_profile_arc([point.u, point.v], first, tolerance)
+                    && point_on_profile_arc([point.u, point.v], second, tolerance)
+                    && !permitted_contact([point.u, point.v], contacts, tolerance)
+            })
         })
-    })
 }
 
 fn planar_point_segment_distance(point: [f64; 2], segment: [[f64; 2]; 2]) -> f64 {
@@ -1692,8 +1688,8 @@ fn inner_profiles_nest(
 /// clockwise. A stored profile starts along its first curve, so its winding
 /// tells nothing, and one that runs the other way is turned.
 ///
-/// Validation that stops at a local cap returns `None` and records the cap in
-/// `refusal`.
+/// A set that is not such a set of profiles gives `None`, and `refusal` states
+/// why.
 pub(in super::super) fn ordered_extrusion_profiles(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     profiles: Vec<ExtrusionProfile>,
@@ -1708,7 +1704,9 @@ fn ordered_extrusion_profiles_within(
     work_floor: usize,
     refusal: &mut crate::lane_refusal::LaneRefusals,
 ) -> Result<Option<Vec<ValidatedProfile>>, cadmpeg_core::CodecError> {
+    const RECORD: &str = "extrusion profile set";
     if profiles.is_empty() || profiles.iter().any(Vec::is_empty) {
+        refusal.note(RECORD, &"a profile has no curve");
         return Ok(None);
     }
     let scale = profiles
@@ -1721,15 +1719,16 @@ fn ordered_extrusion_profiles_within(
     let (mut pieces, cached_polylines) = match profile_set_pieces(ctx, &profiles, tolerance)? {
         Ok(result) => result,
         Err(stop) => {
-            if let Some(reason) = stop.cap_reason() {
-                refusal.note("extrusion profile set", &reason);
+            match stop.cap_reason() {
+                Some(reason) => refusal.note(RECORD, &reason),
+                None => refusal.note(RECORD, &UNSAMPLED_PROFILE),
             }
             return Ok(None);
         }
     };
     let Some(mut work) = ProfileValidationWork::new(pieces.len(), work_floor) else {
         refusal.note(
-            "extrusion profile set",
+            RECORD,
             &format_args!(
                 "{} pieces overflow the profile validation work limit",
                 pieces.len()
@@ -1745,12 +1744,16 @@ fn ordered_extrusion_profiles_within(
         tolerance,
         &mut work,
     )?;
-    if let Some(reason) = work.capped {
-        refusal.note("extrusion profile set", &reason);
-        return Ok(None);
-    }
-    Ok(ordered)
+    let reason = match (work.capped, ordered) {
+        (Some(capped), _) => capped,
+        (None, Err(reason)) => reason.to_owned(),
+        (None, Ok(ordered)) => return Ok(Some(ordered)),
+    };
+    refusal.note(RECORD, &reason);
+    Ok(None)
 }
+
+const UNSAMPLED_PROFILE: &str = "a spline of a profile has a point that is not finite";
 
 fn order_validated_profiles(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -1759,9 +1762,9 @@ fn order_validated_profiles(
     cached_polylines: &[Vec<Option<Vec<[f64; 2]>>>],
     tolerance: f64,
     work: &mut ProfileValidationWork,
-) -> Result<Option<Vec<ValidatedProfile>>, cadmpeg_core::CodecError> {
+) -> Result<Result<Vec<ValidatedProfile>, &'static str>, cadmpeg_core::CodecError> {
     if profile_set_intersects(&profiles, pieces, tolerance, work) {
-        return Ok(None);
+        return Ok(Err("two curves meet away from a shared end"));
     }
     let outer = if profiles.len() == 1 {
         0
@@ -1781,7 +1784,7 @@ fn order_validated_profiles(
                     Err(ProfileSamplingStop::Unresolved) => None,
                     Err(stop) => {
                         work.sampling_stopped(stop);
-                        return Ok(None);
+                        return Ok(Err(UNSAMPLED_PROFILE));
                     }
                 },
             );
@@ -1791,10 +1794,10 @@ fn order_validated_profiles(
             .map(|profile| profile[0].start())
             .collect::<Vec<_>>();
         let Some(outer) = sole_outer_profile(&first_points, &shapes, work) else {
-            return Ok(None);
+            return Ok(Err("no one profile contains all others"));
         };
         if inner_profiles_nest(&first_points, &shapes, outer, work) {
-            return Ok(None);
+            return Ok(Err("one hole contains another"));
         }
         outer
     };
@@ -1810,7 +1813,7 @@ fn order_validated_profiles(
             work,
         )?
         else {
-            return Ok(None);
+            return Ok(Err("a profile encloses no area that can be evaluated"));
         };
         validated.push(profile);
     }
@@ -1823,7 +1826,7 @@ fn order_validated_profiles(
             profile.turned()
         }
     });
-    Ok(Some(profiles.collect()))
+    Ok(Ok(profiles.collect()))
 }
 
 #[cfg(test)]

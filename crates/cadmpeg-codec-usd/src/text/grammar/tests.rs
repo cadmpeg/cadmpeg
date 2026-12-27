@@ -2,7 +2,8 @@
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
-use super::{parse_layer, unescape, DOCUMENTATION_KEY};
+use super::{unescape, DOCUMENTATION_KEY};
+use crate::test_support::parse_layer;
 use crate::text::syntax::{
     AttributeField, AttributeValue, DictionaryValue, Layer, ListOp, MetaValue, Number, Numbers,
     Packed, PathList, PropertySpec, RelationshipField, Specifier, Value, Variability,
@@ -167,6 +168,7 @@ fn tuples_lists_and_empty_lists_parse() {
                 floats: vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
             },
             width: 3,
+            rows: None,
         })
     );
     assert_eq!(default_value("float[] a = []"), Value::List(Vec::new()));
@@ -178,6 +180,7 @@ fn tuples_lists_and_empty_lists_parse() {
                 floats: vec![1.0, 2.0],
             },
             width: 1,
+            rows: None,
         })
     );
     assert!(parse(&prim_body("float[] a = [1\n, 2]")).is_err());
@@ -191,6 +194,7 @@ fn a_packed_list_keeps_reals_matrices_and_negative_zero() {
         Value::Packed(Packed {
             numbers: Numbers::Reals(vec![1.0, 2.5, -0.0]),
             width: 1,
+            rows: None,
         })
     );
     let Value::Packed(packed) = default_value("float[] a = [-0, 1]") else {
@@ -208,6 +212,7 @@ fn a_packed_list_keeps_reals_matrices_and_negative_zero() {
                 floats: vec![1.0, 0.0, 0.0, 1.0],
             },
             width: 4,
+            rows: Some(2),
         })
     );
     assert_eq!(

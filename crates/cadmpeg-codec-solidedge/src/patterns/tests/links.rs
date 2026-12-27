@@ -6,7 +6,7 @@ use super::*;
 fn project_links(
     classes: &[&str],
     objects: &[crate::test_support::Object],
-    listed: &[crate::features::Listed],
+    listed: &[crate::feature_list::Listed],
 ) -> crate::face_names::ProducerLinks {
     project_with_losses(classes, objects, listed).1
 }
@@ -47,7 +47,7 @@ fn linear_pattern_profile_for_doc(count: u32, step: f64) -> Vec<crate::test_supp
 #[test]
 fn producer_links_cover_wrappers_mirrors_nested_copies_and_unowned_part() {
     use crate::face_names::ProducerLink;
-    use crate::features::{Kind, Listed};
+    use crate::feature_list::{Kind, Listed};
     use crate::test_support::{part_body, part_body_with_profile, Object};
     use cadmpeg_ir::design::names::{InstanceIndex, NameKind, TopoName};
     let put_words = |body: &mut [u8], at: usize, values: &[u32]| {
@@ -300,30 +300,7 @@ fn producer_links_cover_wrappers_mirrors_nested_copies_and_unowned_part() {
         put_words(&mut group, 325 + shift, &[20]);
         group
     };
-    let mirror_copy_list = |entries: &[(u32, u32)]| {
-        let mut object = vec![0_u8; 48];
-        object[32..36].copy_from_slice(&u32::try_from(entries.len()).unwrap().to_le_bytes());
-        for word in [36, 40, 44] {
-            object[word..word + 4].copy_from_slice(&1_u32.to_le_bytes());
-        }
-        for (index, &(seed_id, _)) in entries.iter().enumerate() {
-            counted(&mut object, format!("OccFor{seed_id}\0").as_bytes());
-            object.extend_from_slice(&1_u32.to_le_bytes());
-            if index + 1 < entries.len() {
-                object.extend_from_slice(&1_u32.to_le_bytes());
-            }
-        }
-        object.push(3);
-        object.extend_from_slice(&u32::try_from(entries.len()).unwrap().to_le_bytes());
-        object.resize(object.len() + entries.len().div_ceil(8), 0);
-        for &(_, copy_id) in entries {
-            object.extend_from_slice(&copy_id.to_le_bytes());
-            object.push(4);
-            object.push(0);
-        }
-        object
-    };
-    let copy_list = mirror_copy_list(&[(10, 30)]);
+    let copy_list = mirror_copy_list_body(&[(10, 30)]);
     let listed_nested = [
         Listed {
             object: 10,
@@ -343,7 +320,7 @@ fn producer_links_cover_wrappers_mirrors_nested_copies_and_unowned_part() {
     ];
     for (copy_fn, expect_instance) in [("JMProtrusionFunction", true), ("JMCutoutFunction", false)]
     {
-        let second_copy_list = mirror_copy_list(&[(30, 31)]);
+        let second_copy_list = mirror_copy_list_body(&[(30, 31)]);
         let objects = vec![
             Object {
                 id: 10,
@@ -462,7 +439,7 @@ fn producer_links_cover_wrappers_mirrors_nested_copies_and_unowned_part() {
             id: 15,
             form: 2,
             flags: 0,
-            body: mirror_copy_list(&[(999, 30)]),
+            body: mirror_copy_list_body(&[(999, 30)]),
         },
         Object {
             id: 20,
@@ -484,7 +461,7 @@ fn producer_links_cover_wrappers_mirrors_nested_copies_and_unowned_part() {
 #[test]
 fn producer_links_order_smart_pattern_copies_by_arc_direction_and_guard_ambiguous_cases() {
     use crate::face_names::ProducerLink;
-    use crate::features::{Kind, Listed};
+    use crate::feature_list::{Kind, Listed};
     use crate::test_support::{part_body, Object};
     use cadmpeg_ir::design::names::{InstanceIndex, NameKind, TopoName};
 
@@ -531,13 +508,13 @@ fn producer_links_order_smart_pattern_copies_by_arc_direction_and_guard_ambiguou
                 id: 30,
                 form: 2,
                 flags: 0,
-                body: smart_result_group_body(&[40]),
+                body: mirror_copy_list_body(&[(0, 40)]),
             },
             Object {
                 id: 31,
                 form: 2,
                 flags: 0,
-                body: smart_result_group_body(&[41]),
+                body: mirror_copy_list_body(&[(0, 41)]),
             },
             Object {
                 id: 40,
@@ -610,13 +587,13 @@ fn producer_links_order_smart_pattern_copies_by_arc_direction_and_guard_ambiguou
 fn project_with_losses(
     classes: &[&str],
     objects: &[crate::test_support::Object],
-    listed: &[crate::features::Listed],
+    listed: &[crate::feature_list::Listed],
 ) -> (
     cadmpeg_ir::CadIr,
     crate::face_names::ProducerLinks,
     Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
-    use crate::features::Kind;
+    use crate::feature_list::Kind;
     use crate::psm::{Cluster, SpaceMap, TypeTable};
     use crate::test_support::{cluster_and_map, type_table};
     use cadmpeg_ir::design::feature::{Feature, FeatureDefinition};
@@ -635,22 +612,10 @@ fn project_with_losses(
             Kind::Construction(_) => FeatureOperation::unresolved(OperationFamily::Datum),
             Kind::Folder(_) | Kind::Other(_) | Kind::Unreadable => continue,
         };
-        ir.design.features.push(Feature {
-            id: feature_id(entry.object),
-            name: None,
-            suppressed: None,
-            definition: FeatureDefinition {
-                operation,
-                assembly: None,
-                refine: None,
-                fuzzy_tolerance: None,
-            },
-            placement: None,
-            component: None,
-            driven_by: None,
-            unstated: None,
-            native_ref: None,
-        });
+        ir.design.features.push(Feature::new(
+            feature_id(entry.object),
+            FeatureDefinition::new(operation),
+        ));
     }
     let mut losses = Vec::new();
     let links = super::super::project(&cluster, &types, listed, &mut ir, &mut losses);
@@ -726,7 +691,7 @@ fn pattern_seed_ids(
 #[test]
 fn fast_mirror_carrier_seed_list_reads_all_seeds_empty_invalid_and_missing() {
     use crate::face_names::ProducerLink;
-    use crate::features::{Kind, Listed};
+    use crate::feature_list::{Kind, Listed};
     use crate::test_support::{part_body, Object};
 
     let classes = dressup_pattern_classes("CLSID_JMPattern3dCurve");
@@ -867,7 +832,7 @@ fn fast_mirror_carrier_seed_list_reads_all_seeds_empty_invalid_and_missing() {
 
 #[test]
 fn mirror_copy_list_without_result_group_header_is_rejected() {
-    use crate::features::{Kind, Listed};
+    use crate::feature_list::{Kind, Listed};
     use crate::test_support::{part_body, Object};
 
     let classes = dressup_pattern_classes("CLSID_JMPattern3dCurve");

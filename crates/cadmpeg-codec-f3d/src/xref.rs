@@ -14,6 +14,7 @@ pub(crate) mod operation_pose;
 
 use crate::loss::F3dLossCode;
 use cadmpeg_core::container::ContainerRole;
+use cadmpeg_core::error::readable;
 
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -42,10 +43,16 @@ use cadmpeg_f3d_native::bytes::{
     is_guid_relaxed, lp_ascii_filtered_view, lp_ascii_strict, lp_utf16_bounded,
     lp_utf16_bounded_view, matrix_rows_at, take_owned_reference, take_reference, Reference,
 };
+use cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID;
 use cadmpeg_f3d_native::records::scene::ROOT_INSTANCE_NAME;
+use cadmpeg_f3d_native::records::sketch_placement::{placements_agree, SketchPlacementMatrix};
 use cadmpeg_f3d_native::records::{
+    component_path::ComponentPathTransform,
     feature::{assembly_features::DesignComponentInsertConstruction, scope::DesignParameterScope},
-    xref::{DerivedReference, XrefDesign, XrefLocalOwner, XrefPlacementSource, XrefReference},
+    xref::{
+        DerivedReference, XrefDesign, XrefLocalOwner, XrefPlacementSource, XrefPlacementTransform,
+        XrefReference,
+    },
 };
 
 /// Top-level container entry holding the external-reference table.
@@ -505,10 +512,8 @@ pub(crate) fn docstruct(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
 ) -> Result<Option<Docstruct>, CodecError> {
-    let bytes = match scan.entry_bytes(PROPERTIES_ENTRY) {
-        Ok(bytes) => bytes,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => return Ok(None),
+    let Some(bytes) = readable(scan.entry_bytes(PROPERTIES_ENTRY))? else {
+        return Ok(None);
     };
     let mut view = View::over_retained(bytes);
     let Some(count) = view.u32_le().and_then(|count| usize::try_from(count).ok()) else {
@@ -521,10 +526,8 @@ pub(crate) fn docstruct(
     let Ok(text) = std::str::from_utf8(payload) else {
         return Ok(None);
     };
-    let value = match ctx.parse_json_value(text, "parse F3D properties JSON") {
-        Ok(value) => value,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => return Ok(None),
+    let Some(value) = readable(ctx.parse_json_value(text, "parse F3D properties JSON"))? else {
+        return Ok(None);
     };
     let Some(docstruct) = value.get("docstruct") else {
         return Ok(None);
@@ -681,6 +684,11 @@ pub(crate) const IDENTITY_ROWS: [[f64; 4]; 4] = [
     [0.0, 0.0, 0.0, 1.0],
 ];
 
+/// The matrix of a placement; one that stores no matrix is the identity.
+pub(crate) fn pose_rows(transform: Option<impl Into<[[f64; 4]; 4]>>) -> [[f64; 4]; 4] {
+    transform.map_or(IDENTITY_ROWS, Into::into)
+}
+
 pub(crate) fn component_insert_scope_reference<'a>(
     references: &'a [XrefReference],
     scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
@@ -717,10 +725,10 @@ pub(crate) fn component_insert_reference<'a>(
                     && source.carrier_record_index == u64::from(construction.carrier_record_index)
             })
             && (kept_placement
-                || reference
-                    .transform
-                    .map(cadmpeg_f3d_native::records::xref::XrefPlacementTransform::rows)
-                    == Some((*construction.transform()).into())
+                || placements_agree(
+                    pose_rows(reference.transform),
+                    construction.transform().rows(),
+                )
                 || legacy_carrier_kept_moved_pose(reference, construction))
     });
     let reference = matches.next()?;
@@ -737,14 +745,10 @@ fn legacy_carrier_kept_moved_pose(
     let Some(details) = legacy_attributed_placement_details(&source.frame_bytes) else {
         return false;
     };
-    let kept = details.transform.unwrap_or(IDENTITY_ROWS);
+    let kept = pose_rows(details.transform);
     details.carrier_record_index == u64::from(construction.carrier_record_index)
         && details.role.eq_str(construction.neutron_role.as_str())
-        && kept != <[[f64; 4]; 4]>::from(*construction.transform())
-        && reference.transform.map_or(
-            IDENTITY_ROWS,
-            cadmpeg_f3d_native::records::xref::XrefPlacementTransform::rows,
-        ) == kept
+        && pose_rows(reference.transform) == kept
 }
 
 pub(crate) fn unique_occurrence<'a>(
@@ -850,17 +854,14 @@ fn bind_occurrences(
                 stream,
                 &reference.neutron_role,
             );
-            let structured_count =
-                superseded_placement_count(&direct, placements, &reference.neutron_role);
-            if !direct.is_empty() && structured_count != 0 {
+            let (selected, structured_count) =
+                occurrence_transforms_with_precedence(direct, placements, &reference.neutron_role);
+            if structured_count != 0 {
                 placement_overrides.push(PlacementOverride {
                     ordinal: reference.ordinal,
                     count: structured_count,
                 });
             }
-            let selected =
-                occurrence_transforms_with_precedence(direct, placements, &reference.neutron_role);
-
             for placement in selected {
                 let pose = match current_pose(poses, &placement, &reference.neutron_role) {
                     CurrentPose::One(pose) => Some(pose),
@@ -889,7 +890,7 @@ fn bind_occurrences(
                             owner_record_indices: pose.owner_record_indices.clone(),
                             transform: pose
                                 .transform
-                                .map(cadmpeg_f3d_native::records::xref::XrefPlacementTransform::try_from)
+                                .map(XrefPlacementTransform::try_from)
                                 .transpose()
                                 .ok()?,
                         })
@@ -908,7 +909,7 @@ fn bind_occurrences(
                             owner_record_indices: pose.owner_record_indices.clone(),
                             transform: pose
                                 .transform
-                                .map(cadmpeg_f3d_native::records::xref::XrefPlacementTransform::try_from)
+                                .map(XrefPlacementTransform::try_from)
                                 .transpose()
                                 .ok()?,
                             superseded: false,
@@ -950,7 +951,7 @@ fn bind_occurrences(
                 }),
                 transform: placement
                     .transform
-                    .map(cadmpeg_f3d_native::records::xref::XrefPlacementTransform::try_from)
+                    .map(XrefPlacementTransform::try_from)
                     .transpose()
                     .map_err(CodecError::NotImplemented)?,
                 current_pose,
@@ -1002,11 +1003,7 @@ fn occurrence_records<'a>(
 ) -> Result<OccurrenceRecords<'a>, XrefFailure> {
     let in_stream = |error| XrefFailure::entry(entry, error);
     let bytes = scan.entry_bytes(entry).map_err(in_stream)?;
-    let meta_entry = entry.strip_suffix("BulkStream.dat").and_then(|prefix| {
-        scan.entries
-            .iter()
-            .find(|candidate| candidate.name.strip_prefix(prefix) == Some("MetaStream.dat"))
-    });
+    let meta_entry = scan.paired_meta(entry);
     let (serializer_magic, headers, carriers, posed) = if let Some(meta_entry) = meta_entry {
         let in_meta = |error| XrefFailure::entry(&meta_entry.name, error);
         let meta = scan.parsed_metastream(&meta_entry.name).map_err(in_meta)?;
@@ -1023,9 +1020,14 @@ fn occurrence_records<'a>(
     } else {
         (None, Vec::new(), Vec::new(), HashSet::new())
     };
-    let (placements, mut failures) =
-        occurrence_placements_with_failures(bytes, &headers, serializer_magic, None, Some(&posed))
-            .map_err(in_stream)?;
+    let (placements, mut failures) = occurrence_placements_with_failures(
+        bytes,
+        &headers,
+        serializer_magic,
+        None::<&HashSet<usize>>,
+        Some(&posed),
+    )
+    .map_err(in_stream)?;
     let posed_placements = carriers
         .iter()
         .filter_map(|record| bytes.get(record.offset..record.end))
@@ -1087,7 +1089,7 @@ fn current_pose(
     };
     let Ok(transform) = pose
         .transform
-        .map(cadmpeg_f3d_native::records::xref::XrefPlacementTransform::try_from)
+        .map(XrefPlacementTransform::try_from)
         .transpose()
     else {
         return CurrentPose::None;
@@ -1124,30 +1126,34 @@ where
         .collect::<Vec<_>>()
 }
 
+/// The placements of `role`, each carrier of `direct` once, and the number of
+/// stored placements that state a transform of `direct` again.
 fn occurrence_transforms_with_precedence(
     direct: Vec<(u64, [[f64; 4]; 4])>,
     placements: &[OccurrencePlacement],
     role: &str,
-) -> Vec<OccurrencePlacement> {
+) -> (Vec<OccurrencePlacement>, usize) {
     let mut selected = Vec::new();
     let mut overridden = HashSet::new();
+    let mut repeated = 0;
     for placement in placements
         .iter()
         .filter(|placement| placement.link_names.iter().any(|name| name == role))
     {
         let mut placement = placement.clone();
-        if let Some((carrier, transform)) = direct
+        let mut stated = direct
             .iter()
-            .find(|(carrier, _)| *carrier == placement.carrier_record_index)
-        {
-            if !overridden.insert(*carrier) {
-                continue;
-            }
-            if placement.transform.unwrap_or(IDENTITY_ROWS) == *transform {
-                placement.transform = Some(*transform);
-            }
+            .filter(|(carrier, _)| *carrier == placement.carrier_record_index)
+            .map(|(_, transform)| *transform)
+            .peekable();
+        let first = stated.peek().is_none() || overridden.insert(placement.carrier_record_index);
+        if stated.any(|transform| placements_agree(pose_rows(placement.transform), transform)) {
+            repeated += 1;
+            placement.transform = Some(pose_rows(placement.transform));
         }
-        selected.push(placement);
+        if first {
+            selected.push(placement);
+        }
     }
     for (carrier_record_index, transform) in direct {
         if overridden.insert(carrier_record_index) {
@@ -1161,24 +1167,7 @@ fn occurrence_transforms_with_precedence(
             });
         }
     }
-    selected
-}
-
-fn superseded_placement_count(
-    direct: &[(u64, [[f64; 4]; 4])],
-    placements: &[OccurrencePlacement],
-    role: &str,
-) -> usize {
-    placements
-        .iter()
-        .filter(|placement| {
-            placement.link_names.iter().any(|name| name == role)
-                && direct.iter().any(|(carrier, transform)| {
-                    *carrier == placement.carrier_record_index
-                        && placement.transform.unwrap_or(IDENTITY_ROWS) == *transform
-                })
-        })
-        .count()
+    (selected, repeated)
 }
 
 fn operation_table_targets(index: &RecordIndex<'_>) -> HashSet<u64> {
@@ -1315,17 +1304,23 @@ fn occurrence_placements_filtered(
     serializer_magic: Option<u32>,
     typed_offsets: Option<&HashSet<usize>>,
 ) -> Vec<OccurrencePlacement> {
-    occurrence_placements_with_failures(bytes, records, serializer_magic, typed_offsets, None)
-        .expect("test placement parse")
-        .0
+    occurrence_placements_with_failures(
+        bytes,
+        records,
+        serializer_magic,
+        typed_offsets,
+        None::<&HashSet<u64>>,
+    )
+    .expect("test placement parse")
+    .0
 }
 
-fn occurrence_placements_with_failures(
+fn occurrence_placements_with_failures<S1: std::hash::BuildHasher, S2: std::hash::BuildHasher>(
     bytes: &[u8],
     records: &[IndexedRecord],
     serializer_magic: Option<u32>,
-    typed_offsets: Option<&HashSet<usize>>,
-    posed: Option<&HashSet<u64>>,
+    typed_offsets: Option<&HashSet<usize, S1>>,
+    posed: Option<&HashSet<u64, S2>>,
 ) -> Result<(Vec<OccurrencePlacement>, Vec<OccurrencePlacementFailure>), CodecError> {
     let mut placements = Vec::new();
     let mut failures = Vec::new();
@@ -1403,8 +1398,7 @@ fn occurrence_placement(
     let Some(record_index) = View::u32_le_at(body, 7) else {
         return Ok(None);
     };
-    let Some((link_name, _)) =
-        grouped_component_insert_identity(body, 0, body.len(), record_index, "382")
+    let Some((link_name, _)) = grouped_component_insert_identity(body, 0, body.len(), record_index)
     else {
         return Ok(None);
     };
@@ -1452,12 +1446,7 @@ pub(crate) fn placement_source_matches(reference: &XrefReference) -> Result<bool
         return Ok(
             source.occurrence_guid.as_ref() == Some(&details.occurrence_guid)
                 && details.role.eq_str(reference.neutron_role.as_str())
-                && reference.transform.map_or_else(
-                    || cadmpeg_ir::transform::Transform::identity().rows(),
-                    cadmpeg_f3d_native::records::xref::XrefPlacementTransform::rows,
-                ) == details
-                    .transform
-                    .unwrap_or_else(|| cadmpeg_ir::transform::Transform::identity().rows())
+                && pose_rows(reference.transform) == pose_rows(details.transform)
                 && source.carrier_record_index == details.carrier_record_index
                 && source.owner.as_ref().is_some_and(|owner| {
                     owner.target == details.owner && owner.type_guid.is_none()
@@ -1469,13 +1458,7 @@ pub(crate) fn placement_source_matches(reference: &XrefReference) -> Result<bool
             && source.owner.is_none()
             && role.eq_str(reference.neutron_role.as_str())
             && View::u64_le_at(&source.frame_bytes, 7) == Some(source.carrier_record_index)
-            && reference.transform.map_or_else(
-                || cadmpeg_ir::transform::Transform::identity().rows(),
-                cadmpeg_f3d_native::records::xref::XrefPlacementTransform::rows,
-            ) == transform.map_or_else(
-                || cadmpeg_ir::transform::Transform::identity().rows(),
-                |(_, matrix)| matrix,
-            ));
+            && pose_rows(reference.transform) == pose_rows(transform.map(|(_, matrix)| matrix)));
     }
     let Some(guid) = source.occurrence_guid.as_ref() else {
         return Ok(source.frame_bytes.is_empty());
@@ -1501,21 +1484,15 @@ pub(crate) fn current_pose_matches(reference: &XrefReference) -> bool {
     {
         return false;
     }
-    [None, Some(crate::metastream::MODERN_SERIALIZER_MAGIC)]
-        .into_iter()
-        .filter_map(|magic| component_path_pose(&current.frame_bytes, magic))
-        .any(|pose| {
-            pose.carrier_record_index == current.carrier_record_index
-                && pose.placement_record_index == source.carrier_record_index
-                && match pose.legacy_target {
-                    Some(target) => legacy_placement_target(&source.frame_bytes) == Some(target),
-                    None => pose.role == reference.neutron_role.as_str(),
-                }
-                && pose.transform
-                    == current
-                        .transform
-                        .map(cadmpeg_f3d_native::records::xref::XrefPlacementTransform::rows)
-        })
+    readings(&current.frame_bytes, component_path_pose).any(|pose| {
+        pose.carrier_record_index == current.carrier_record_index
+            && pose.placement_record_index == source.carrier_record_index
+            && match pose.legacy_target {
+                Some(target) => legacy_placement_target(&source.frame_bytes) == Some(target),
+                None => pose.role == reference.neutron_role.as_str(),
+            }
+            && pose.transform == current.transform.map(XrefPlacementTransform::rows)
+    })
 }
 
 pub(crate) fn legacy_placement_metadata_native(source: &XrefPlacementSource) -> bool {
@@ -1610,9 +1587,7 @@ fn legacy_external_placement_prefix(body: &[u8]) -> Option<LegacyOccurrenceTarge
     if target_end != legacy_prefix::PATH_DISCRIMINATOR
         || first.entity == 0
         || first.source_occurrence_identity == 0
-        || !first.type_guid.eq_ignore_ascii_case(
-            cadmpeg_f3d_native::records::feature::occurrence_transfer::COMPONENT_TYPE,
-        )
+        || !first.type_guid.eq_ignore_ascii_case(COMPONENT_GUID)
     {
         return None;
     }
@@ -1678,7 +1653,7 @@ fn compact_legacy_members<'a>(
     let (transform, transform_offset) = match identity {
         1 => (None, None),
         0 => {
-            let matrix = decode_rigid_matrix(body, at)?;
+            let matrix = decode_matrix::<XrefPlacementTransform>(body, at)?;
             let offset = at;
             at += 128;
             (Some(matrix), Some(offset))
@@ -1816,7 +1791,7 @@ fn legacy_attributed_placement_generation(
         match *body.get(flag_at)? {
             1 => 1,
             0 => {
-                decode_rigid_matrix(body, flag_at + 1)?;
+                decode_matrix::<XrefPlacementTransform>(body, flag_at + 1)?;
                 129
             }
             _ => return None,
@@ -1875,9 +1850,7 @@ fn legacy_attributed_placement_generation(
     if repeated_end != member_offset(legacy_members::IDENTITY_FLAG)
         || repeated.entity == 0
         || repeated.source_occurrence_identity == 0
-        || !repeated.type_guid.eq_ignore_ascii_case(
-            cadmpeg_f3d_native::records::feature::occurrence_transfer::COMPONENT_TYPE,
-        )
+        || !repeated.type_guid.eq_ignore_ascii_case(COMPONENT_GUID)
         || first.as_ref().is_some_and(|first| {
             repeated.entity != first.entity
                 || repeated.source_occurrence_identity != first.source_occurrence_identity
@@ -1894,7 +1867,10 @@ fn legacy_attributed_placement_generation(
             0 if tail.len() == legacy_matrix_tail::LEN => (
                 tail.get(legacy_matrix_tail::ZERO..)?,
                 tail_start + legacy_matrix_tail::ZERO,
-                Some(decode_rigid_matrix(tail, legacy_matrix_tail::MATRIX)?),
+                Some(decode_matrix::<XrefPlacementTransform>(
+                    tail,
+                    legacy_matrix_tail::MATRIX,
+                )?),
             ),
             _ => return None,
         };
@@ -2058,7 +2034,7 @@ fn repeated_target_occurrence_placement_details(
         return Ok(None);
     }
     if path_target.is_none() {
-        if cross_document_target(&repeated, ROOT_COMPONENT_TYPE_GUID).is_none() {
+        if cross_document_target(&repeated, COMPONENT_GUID).is_none() {
             return Ok(None);
         }
         link_names.push(xref_some!(repeated.link_name()).to_owned());
@@ -2076,7 +2052,7 @@ fn repeated_target_occurrence_placement_details(
         0 => {
             at += 1;
             let offset = at;
-            let matrix = xref_some!(decode_rigid_matrix(body, at));
+            let matrix = xref_some!(decode_matrix::<XrefPlacementTransform>(body, at));
             at = xref_some!(at.checked_add(128));
             Some((offset, matrix))
         }
@@ -2171,7 +2147,7 @@ pub(crate) fn repeated_target_component_insert(
     carrier_at: usize,
     relation_at: usize,
     carrier_record_index: u32,
-    expected_transform: [[f64; 4]; 4],
+    expected: SketchPlacementMatrix,
 ) -> Result<Option<(String, usize, Option<usize>)>, CodecError> {
     let (role, role_offset, transform) = xref_some!(repeated_target_component_insert_carrier(
         bytes,
@@ -2179,7 +2155,8 @@ pub(crate) fn repeated_target_component_insert(
         relation_at,
         carrier_record_index
     )?);
-    if transform.map_or(IDENTITY_ROWS, |(_, matrix)| matrix) != expected_transform {
+    let stored = pose_rows(transform.map(|(_, matrix)| matrix));
+    if !placements_agree(stored, expected.rows()) {
         return Ok(None);
     }
     Ok(Some((
@@ -2211,32 +2188,26 @@ pub(crate) fn repeated_target_component_insert_carrier(
     )))
 }
 
-pub(crate) fn grouped_component_insert_identity<'a>(
-    bytes: &'a [u8],
+/// The role of a grouped identity carrier, and its offset. The class tag is
+/// the row of the record type in the table of its segment, so the members
+/// alone select the form (f3d.md §3.1).
+pub(crate) fn grouped_component_insert_identity(
+    bytes: &[u8],
     carrier_at: usize,
     relation_at: usize,
     carrier_record_index: u32,
-    expected_class_tag: &str,
-) -> Option<(Utf16View<'a>, usize)> {
-    const MARKER_AFTER_ROLE: &[u8] = &[0, 1, 0, 0, 0, 0, 1, 0, 0, 0];
-    const CLASS_369_GUID_ROLE_MARKER: &[u8] = &[0, 3, 0, 0, 0, 0, 1, 0, 0, 0];
-    const CLASS_369_EXTERNAL_ROLE_MARKER: &[u8] = &[0, 4, 0, 0, 0, 0, 1, 0, 0, 0];
+) -> Option<(Utf16View<'_>, usize)> {
+    const ROLE_LEN: std::ops::RangeInclusive<usize> = 36..=256;
+    const AFTER_ROLE_VALUE: &[u8] = &[0, 0, 0, 0, 1, 0, 0, 0];
     const MARKER_AFTER_METADATA: &[u8] = &[0, 1, 3, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0];
     const MARKER_AFTER_PLACEMENT: &[u8] = &[0, 1, 0, 0, 0, 0];
-    const CLASS_341_REPEAT_MARKER: &[u8] = &[1, 0, 0, 0, 0];
+    const MARKER_AFTER_REPEATED_IDENTITY: &[u8] = &[1, 0, 0, 0, 0];
     const CLOSURE: &[u8] = &[0, 1, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
-    let (class_tag, after_tag) =
-        lp_ascii_filtered_view(bytes, carrier_at, 3..=3, u8::is_ascii_digit)?;
-    let carrier_span = relation_at.checked_sub(carrier_at)?;
-    if class_tag != expected_class_tag
-        || after_tag != carrier_at + 7
+    let (_, after_tag) = lp_ascii_filtered_view(bytes, carrier_at, 3..=3, u8::is_ascii_digit)?;
+    if after_tag != carrier_at + 7
         || View::u32_le_at(bytes, after_tag) != Some(carrier_record_index)
-        || (expected_class_tag != "369"
-            && expected_class_tag != "341"
-            && carrier_span != grouped_identity_layout::LEN)
-        || ((expected_class_tag == "369" || expected_class_tag == "341")
-            && carrier_span < grouped_identity_layout::LEN)
+        || relation_at.checked_sub(carrier_at)? < grouped_identity_layout::LEN
         || bytes.get(carrier_at + 11..carrier_at + 19)? != [0; 8]
         || bytes.get(carrier_at + 19) != Some(&1)
         || bytes.get(carrier_at + 20..carrier_at + 24)? != [1, 0, 0, 0]
@@ -2268,31 +2239,21 @@ pub(crate) fn grouped_component_insert_identity<'a>(
     }
     at = next;
     let first_role_at = at;
-    let variable_role = matches!(expected_class_tag, "341" | "369");
-    let role_bounds = if variable_role { 36..=256 } else { 36..=36 };
-    let (role, next) = lp_utf16_bounded_view(bytes, at, role_bounds.clone())?;
-    let valid_role = if variable_role {
-        role.is_guid_relaxed() || role.is_guid_urn_role()
-    } else {
-        role.is_guid_relaxed()
-    };
-    if !valid_role {
+    let (role, next) = lp_utf16_bounded_view(bytes, at, ROLE_LEN)?;
+    if !role.is_guid_relaxed() && !role.is_guid_urn_role() {
         return None;
     }
     at = next;
-    let marker_after_role = if expected_class_tag == "369" {
-        if role.len() == 36 {
-            CLASS_369_GUID_ROLE_MARKER
-        } else {
-            CLASS_369_EXTERNAL_ROLE_MARKER
-        }
-    } else {
-        MARKER_AFTER_ROLE
-    };
-    if bytes.get(at..at + marker_after_role.len())? != marker_after_role {
+    match (bytes.get(at..at + 2)?, role.len()) {
+        ([0, 1], _) | ([0, 3], 36) => {}
+        ([0, 4], units) if units != 36 => {}
+        _ => return None,
+    }
+    at += 2;
+    if bytes.get(at..at + AFTER_ROLE_VALUE.len())? != AFTER_ROLE_VALUE {
         return None;
     }
-    at += marker_after_role.len();
+    at += AFTER_ROLE_VALUE.len();
 
     let (metadata_guid_a, next) = lp_utf16_bounded_view(bytes, at, 36..=36)?;
     if !metadata_guid_a.is_guid_relaxed() {
@@ -2304,22 +2265,21 @@ pub(crate) fn grouped_component_insert_identity<'a>(
         return None;
     }
     at = next;
-    if expected_class_tag == "341" {
+    if bytes.get(at..at + MARKER_AFTER_METADATA.len()) == Some(MARKER_AFTER_METADATA) {
+        at += MARKER_AFTER_METADATA.len();
+    } else {
         if bytes.get(at..at + 2)? != [0, 1]
             || View::u64_le_at(bytes, at + 2)? != occurrence_identity
         {
             return None;
         }
         at += 10;
-        if bytes.get(at..at + CLASS_341_REPEAT_MARKER.len())? != CLASS_341_REPEAT_MARKER {
+        if bytes.get(at..at + MARKER_AFTER_REPEATED_IDENTITY.len())?
+            != MARKER_AFTER_REPEATED_IDENTITY
+        {
             return None;
         }
-        at += CLASS_341_REPEAT_MARKER.len();
-    } else {
-        if bytes.get(at..at + MARKER_AFTER_METADATA.len())? != MARKER_AFTER_METADATA {
-            return None;
-        }
-        at += MARKER_AFTER_METADATA.len();
+        at += MARKER_AFTER_REPEATED_IDENTITY.len();
     }
 
     let (repeated_component_guid, next) = lp_utf16_bounded_view(bytes, at, 36..=36)?;
@@ -2338,7 +2298,7 @@ pub(crate) fn grouped_component_insert_identity<'a>(
         return None;
     }
     at = next;
-    let (repeated_role, next) = lp_utf16_bounded_view(bytes, at, role_bounds.clone())?;
+    let (repeated_role, next) = lp_utf16_bounded_view(bytes, at, ROLE_LEN)?;
     if !repeated_role.eq_ignore_ascii_case(role) {
         return None;
     }
@@ -2348,7 +2308,7 @@ pub(crate) fn grouped_component_insert_identity<'a>(
     }
     at += MARKER_AFTER_PLACEMENT.len();
 
-    let (final_role, next) = lp_utf16_bounded_view(bytes, at, role_bounds)?;
+    let (final_role, next) = lp_utf16_bounded_view(bytes, at, ROLE_LEN)?;
     if !final_role.eq_ignore_ascii_case(role) {
         return None;
     }
@@ -2386,7 +2346,13 @@ fn placement_matrix_and_tail(
     at: usize,
     serializer_magic: Option<u32>,
 ) -> Option<ClosedPlacement> {
-    placement_matrix_and_tail_with(body, at, serializer_magic, decode_rigid_matrix, false)
+    placement_matrix_and_tail_with(
+        body,
+        at,
+        serializer_magic,
+        decode_matrix::<XrefPlacementTransform>,
+        false,
+    )
 }
 
 fn cross_document_carrier_matches(
@@ -2405,15 +2371,6 @@ fn cross_document_carrier_matches(
 /// serializer magic stores either the tagged form or the plain two-reference
 /// form, so the plain form is the fallback.
 fn component_path_closing(
-    body: &[u8],
-    at: usize,
-    serializer_magic: Option<u32>,
-    decode_matrix: MatrixDecoder,
-) -> Option<ClosedPlacement> {
-    component_path_closing_with(body, at, serializer_magic, decode_matrix, false)
-}
-
-fn component_path_closing_with(
     body: &[u8],
     at: usize,
     serializer_magic: Option<u32>,
@@ -2469,25 +2426,31 @@ fn placement_matrix_and_tail_with(
     None
 }
 
-pub(crate) const NUMBERED_CHAIN: u8 = 3;
+const NUMBERED_CHAIN: u8 = 3;
 
-struct ClosingOccurrenceChain<'a> {
+pub(crate) struct ClosingOccurrenceChain<'a> {
     references: View<'a>,
     count: usize,
     closings_name_records: bool,
-    numbers: u32,
+    /// The occurrence numbers of the form that counts no reference.
+    pub(crate) numbers: Vec<u32>,
 }
 
-fn component_path_closing_chain(body: &[u8]) -> Option<ClosingOccurrenceChain<'_>> {
+pub(crate) fn component_path_closing_chain(body: &[u8]) -> Option<ClosingOccurrenceChain<'_>> {
     let (_, at) = occurrence_path_members(body)?;
     if body.get(at) != Some(&0) {
         return None;
     }
-    let placement = [None, Some(crate::metastream::MODERN_SERIALIZER_MAGIC)]
-        .into_iter()
-        .find_map(|magic| {
-            placement_matrix_and_tail_with(body, at + 1, magic, decode_orthonormal_matrix, false)
-        })?;
+    let placement = readings(body, |body, magic| {
+        placement_matrix_and_tail_with(
+            body,
+            at + 1,
+            magic,
+            decode_matrix::<ComponentPathTransform>,
+            false,
+        )
+    })
+    .next()?;
     let mut view = View::over_retained(body);
     view.seek(placement.tail_offset)?;
     let count = view.u32_le()?;
@@ -2497,11 +2460,13 @@ fn component_path_closing_chain(body: &[u8]) -> Option<ClosingOccurrenceChain<'_
     for _ in 0..count {
         take_reference(body, &mut end)?;
     }
-    let numbers = if count == 0 && body.get(end) == Some(&NUMBERED_CHAIN) {
-        View::u32_le_at(body, end + 1)?
-    } else {
-        0
-    };
+    let mut numbers = Vec::new();
+    if count == 0 && body.get(end) == Some(&NUMBERED_CHAIN) {
+        view.seek(end + 1)?;
+        let count = view.u32_le()?;
+        let count = view.counted(u64::from(count), size_of::<u32>())?.get();
+        numbers = (0..count).map(|_| view.u32_le()).collect::<Option<_>>()?;
+    }
     Some(ClosingOccurrenceChain {
         references: view.child(start, end)?,
         count,
@@ -2511,21 +2476,42 @@ fn component_path_closing_chain(body: &[u8]) -> Option<ClosingOccurrenceChain<'_
 }
 
 pub(crate) fn component_path_names_contained(body: &[u8], placement: u64, target: u64) -> bool {
-    let Some((members, _)) = occurrence_path_members(body) else {
+    let Some(parts) = path_parts(body) else {
         return false;
     };
-    let Some(elements) =
-        ordered_contained_elements(&members).or_else(|| nested_contained_elements(&members))
-    else {
+    let Some(elements) = contained_elements(&parts) else {
         return false;
     };
-    elements.placement_record_index == placement
+    let TargetName::Role(role) = &elements.name else {
+        return false;
+    };
+    parts.locals.first() == Some(&placement)
         && elements.contained_record_index == target
         && component_path_closing_chain(body)
-            .is_some_and(|chain| chain.names_contained(placement, target, elements.role))
+            .is_some_and(|chain| chain.names_contained(placement, target, role))
 }
 
 impl ClosingOccurrenceChain<'_> {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.count == 0 && self.numbers.is_empty()
+    }
+
+    /// The records that the counted references name when each is a component or
+    /// an occurrence of this document.
+    pub(crate) fn local_records(&self) -> Option<Vec<u64>> {
+        use cadmpeg_f3d_native::records::component_path::DesignComponentPathElementKind as Kind;
+        let mut at = 0;
+        (0..self.count)
+            .map(|_| {
+                let reference = take_reference(self.references.window(), &mut at)?;
+                let (target, guid) = reference.local()?;
+                let admitted = Kind::Component.admits_inline_type(guid)
+                    || Kind::Occurrence.admits_inline_type(guid);
+                (target != 0 && admitted).then_some(target)
+            })
+            .collect()
+    }
+
     fn names_contained(&self, placement: u64, target: u64, role: &str) -> bool {
         if self.count != 2 {
             return false;
@@ -2555,52 +2541,119 @@ pub(crate) struct ComponentPathPose {
     pub(crate) frame_bytes: Vec<u8>,
 }
 
+/// What names a target of another document: the role of its link, or in older
+/// records the source occurrence identity.
+#[derive(Clone, PartialEq, Eq)]
+enum TargetName {
+    Role(String),
+    Identity(u64),
+}
+
+impl TargetName {
+    fn into_role_and_identity(self) -> (String, Option<u64>) {
+        match self {
+            Self::Role(role) => (role, None),
+            Self::Identity(identity) => (String::new(), Some(identity)),
+        }
+    }
+}
+
+struct PathTarget {
+    entity: u64,
+    name: TargetName,
+    type_guid: Option<String>,
+    /// The number of local members in front of this one.
+    locals_before: usize,
+}
+
+impl PathTarget {
+    fn is(&self, type_guid: &str) -> bool {
+        self.entity != 0
+            && (self.type_guid.as_deref()).is_some_and(|guid| guid.eq_ignore_ascii_case(type_guid))
+    }
+}
+
+/// The members of a component path that names another document: the targets
+/// there and the local occurrences, each in stored order.
+struct PathParts {
+    targets: Vec<PathTarget>,
+    locals: Vec<u64>,
+    legacy: bool,
+    end: usize,
+}
+
+fn path_parts(body: &[u8]) -> Option<PathParts> {
+    let mut parts = PathParts {
+        targets: Vec::new(),
+        locals: Vec::new(),
+        legacy: false,
+        end: 0,
+    };
+    if let Some((members, end)) = occurrence_path_members(body) {
+        parts.end = end;
+        for (member, _) in members {
+            if let Some(local) = typed_local_placement(&member) {
+                parts.locals.push(local);
+            } else {
+                parts.targets.push(PathTarget {
+                    entity: member.target()?,
+                    name: TargetName::Role(member.link_name()?.to_owned()),
+                    type_guid: member.document_type().map(str::to_owned),
+                    locals_before: parts.locals.len(),
+                });
+            }
+        }
+        return Some(parts);
+    }
+    let (members, end) = legacy_occurrence_path_members(body)?;
+    parts.legacy = true;
+    parts.end = end;
+    for member in members {
+        match member {
+            LegacyPathMember::Local(local) => parts.locals.push(local),
+            LegacyPathMember::Legacy(target) => parts.targets.push(PathTarget {
+                entity: target.entity,
+                name: TargetName::Identity(target.source_occurrence_identity),
+                type_guid: Some(target.type_guid.to_owned()),
+                locals_before: parts.locals.len(),
+            }),
+        }
+    }
+    Some(parts)
+}
+
+/// A path of one target in another document and one local occurrence.
 struct TwoElementPath {
     placement_record_index: u64,
-    role: String,
-    legacy_target: Option<(u64, u64)>,
+    target: PathTarget,
     chain_owners: Option<Vec<u64>>,
     transform: Option<[[f64; 4]; 4]>,
 }
 
 fn two_element_path(body: &[u8], serializer_magic: Option<u32>) -> Option<TwoElementPath> {
-    if let Some((legacy_target, placement_record_index, at)) = legacy_root_component_path(body) {
-        if body.get(at) != Some(&0) {
-            return None;
-        }
-        let closed = component_path_closing(body, at + 1, serializer_magic, decode_rigid_matrix)?;
-        return Some(TwoElementPath {
-            placement_record_index,
-            role: String::new(),
-            legacy_target: Some(legacy_target),
-            chain_owners: closing_chain_owners(body, closed.tail_offset, placement_record_index),
-            transform: closed.transform,
-        });
-    }
-    let (members, at) = occurrence_path_members(body)?;
-    let [(first, _), (second, _)] = members.as_slice() else {
+    let parts = path_parts(body)?;
+    let (Ok([target]), &[placement_record_index]) =
+        (<[_; 1]>::try_from(parts.targets), parts.locals.as_slice())
+    else {
         return None;
     };
-    let orders = [(first, second), (second, first)];
-    let (document, role, placement_record_index) =
-        orders.into_iter().find_map(|(document, placement)| {
-            let role = document.link_name()?;
-            Some((document, role, typed_local_placement(placement)?))
-        })?;
-    if body.get(at) != Some(&0) {
+    let names_component = target.is(COMPONENT_GUID);
+    if (parts.legacy && !names_component) || body.get(parts.end) != Some(&0) {
         return None;
     }
-    let closed = component_path_closing(body, at + 1, serializer_magic, decode_rigid_matrix)?;
-    let chain_owners = if cross_document_target(document, ROOT_COMPONENT_TYPE_GUID).is_some() {
-        closing_chain_owners(body, closed.tail_offset, placement_record_index)
-    } else {
-        None
-    };
+    let closed = component_path_closing(
+        body,
+        parts.end + 1,
+        serializer_magic,
+        decode_matrix::<XrefPlacementTransform>,
+        false,
+    )?;
     Some(TwoElementPath {
         placement_record_index,
-        role: role.to_owned(),
-        legacy_target: None,
-        chain_owners,
+        target,
+        chain_owners: names_component
+            .then(|| closing_chain_owners(body, closed.tail_offset, placement_record_index))
+            .flatten(),
         transform: closed.transform,
     })
 }
@@ -2613,9 +2666,7 @@ fn closing_chain_owners(body: &[u8], tail_offset: usize, placement: u64) -> Opti
 }
 
 pub(crate) fn own_path_chain_is_placement(body: &[u8]) -> bool {
-    [None, Some(crate::metastream::MODERN_SERIALIZER_MAGIC)]
-        .into_iter()
-        .filter_map(|magic| two_element_path(body, magic))
+    readings(body, two_element_path)
         .any(|path| path.chain_owners.is_some_and(|owners| owners.is_empty()))
 }
 
@@ -2630,60 +2681,14 @@ pub(crate) fn component_path_pose(
     Some(ComponentPathPose {
         carrier_record_index: View::u64_le_at(body, 7)?,
         placement_record_index: path.placement_record_index,
-        role: path.role,
-        legacy_target: path.legacy_target,
+        legacy_target: match path.target.name {
+            TargetName::Role(_) => None,
+            TargetName::Identity(identity) => Some((path.target.entity, identity)),
+        },
+        role: path.target.name.into_role_and_identity().0,
         transform: path.transform,
         frame_bytes: body.to_vec(),
     })
-}
-
-fn legacy_root_component_path(body: &[u8]) -> Option<((u64, u64), u64, usize)> {
-    let (_, after_tag) = lp_ascii_strict(body, 0, 3..=3)?;
-    let mut at = lp_ascii_strict(body, after_tag.checked_add(8)?, 0..=256)?.1;
-    if body.get(at) != Some(&1) || View::u32_le_at(body, at + 1)? != 2 {
-        return None;
-    }
-    at += 5;
-    [true, false]
-        .into_iter()
-        .find_map(|document_first| legacy_root_component_path_order(body, at, document_first))
-}
-
-fn legacy_root_component_path_order(
-    body: &[u8],
-    mut at: usize,
-    document_first: bool,
-) -> Option<((u64, u64), u64, usize)> {
-    let placement = if document_first {
-        None
-    } else {
-        let placement = typed_local_placement(&take_owned_reference(body, &mut at)?)?;
-        View::u32_le_at(body, at)?;
-        at += 4;
-        Some(placement)
-    };
-    let target = take_legacy_occurrence_reference(body, &mut at)?;
-    if target.entity == 0
-        || target.source_occurrence_identity == 0
-        || !target
-            .type_guid
-            .eq_ignore_ascii_case(ROOT_COMPONENT_TYPE_GUID)
-    {
-        return None;
-    }
-    let target = (target.entity, target.source_occurrence_identity);
-    View::u32_le_at(body, at)?;
-    at += 4;
-    let placement_record_index = match placement {
-        Some(placement) => placement,
-        None => {
-            let placement = typed_local_placement(&take_owned_reference(body, &mut at)?)?;
-            View::u32_le_at(body, at)?;
-            at += 4;
-            placement
-        }
-    };
-    Some((target, placement_record_index, at))
 }
 
 pub(crate) fn legacy_placement_target(body: &[u8]) -> Option<(u64, u64)> {
@@ -2700,8 +2705,6 @@ pub(crate) fn legacy_placement_target(body: &[u8]) -> Option<(u64, u64)> {
 pub(crate) fn legacy_source_occurrence_identity(body: &[u8]) -> Option<u64> {
     legacy_placement_target(body).map(|(_, identity)| identity)
 }
-
-const ROOT_COMPONENT_TYPE_GUID: &str = "E03784ED-5E19-4E14-B9F2-3B07017018CD";
 
 /// The world pose that a `CommonData` component-path carrier stores for an
 /// occurrence inside an external occurrence
@@ -2723,27 +2726,22 @@ pub(crate) fn contained_component_path_pose(
     body: &[u8],
     serializer_magic: Option<u32>,
 ) -> Option<ContainedPathPose> {
-    if let Some((members, at)) = occurrence_path_members(body) {
-        let elements =
-            ordered_contained_elements(&members).or_else(|| nested_contained_elements(&members))?;
-        if body.get(at) != Some(&0) {
-            return None;
-        }
-        let ClosedPlacement { transform, .. } =
-            component_path_closing(body, at + 1, serializer_magic, decode_rigid_matrix)?;
-        return Some(ContainedPathPose {
-            carrier_record_index: View::u64_le_at(body, 7)?,
-            role: elements.role.to_owned(),
-            legacy_identity: None,
-            component_record_index: elements.component_record_index,
-            contained_record_index: elements.contained_record_index,
-            placement_record_index: elements.placement_record_index,
-            owner_record_indices: elements.owner_record_indices,
-            transform,
-            frame_bytes: body.to_vec(),
-        });
-    }
-    legacy_contained_component_path_pose(body, serializer_magic)
+    let parts = path_parts(body)?;
+    let elements = contained_elements(&parts)?;
+    let (closed, (placement_record_index, owner_record_indices)) =
+        parts.closing(body, serializer_magic)?;
+    let (role, legacy_identity) = elements.name.into_role_and_identity();
+    Some(ContainedPathPose {
+        carrier_record_index: View::u64_le_at(body, 7)?,
+        role,
+        legacy_identity,
+        component_record_index: elements.component_record_index,
+        contained_record_index: elements.contained_record_index,
+        placement_record_index,
+        owner_record_indices,
+        transform: closed.transform,
+        frame_bytes: body.to_vec(),
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -2814,10 +2812,9 @@ fn closing_local_prefix(body: &[u8], tail_offset: usize) -> Option<Vec<u64>> {
     Some(locals)
 }
 
-fn resolve_legacy_local_chain(
-    locals: &[u64],
-    closing_locals: Option<&[u64]>,
-) -> Option<(u64, Vec<u64>)> {
+/// The placement that `locals` name, and its owners, innermost first. The
+/// closing chain names the same records, outermost first.
+fn local_chain(locals: &[u64], closing_locals: Option<&[u64]>) -> Option<(u64, Vec<u64>)> {
     let (&first, rest) = locals.split_first()?;
     if rest.is_empty() {
         return Some((first, Vec::new()));
@@ -2841,115 +2838,6 @@ fn resolve_legacy_local_chain(
     }
 }
 
-struct LegacyContainedSummary {
-    local_targets: Vec<u64>,
-    component_record_index: u64,
-    contained_record_index: u64,
-    legacy_identity: u64,
-    nested: bool,
-}
-
-fn parse_legacy_contained_members(
-    members: &[LegacyPathMember<'_>],
-) -> Option<LegacyContainedSummary> {
-    if members.len() < 3 {
-        return None;
-    }
-    let mut local_targets = Vec::new();
-    let mut xdocs = Vec::new();
-    let mut phase = 0u8;
-    for &member in members {
-        match member {
-            LegacyPathMember::Local(id) => {
-                local_targets.push(id);
-                phase = match phase {
-                    0 | 1 => 1,
-                    2 | 3 => 3,
-                    _ => return None,
-                };
-            }
-            LegacyPathMember::Legacy(target) => {
-                phase = match phase {
-                    0 | 2 => 2,
-                    1 | 4 => 4,
-                    3 if xdocs.len() == 1 => 4,
-                    _ => return None,
-                };
-                xdocs.push(target);
-            }
-        }
-    }
-    if local_targets.is_empty() || xdocs.len() < 2 {
-        return None;
-    }
-    let root = xdocs[0];
-    if !root
-        .type_guid
-        .eq_ignore_ascii_case(ROOT_COMPONENT_TYPE_GUID)
-        || !xdocs[1..].iter().all(|xdoc| {
-            xdoc.type_guid
-                .eq_ignore_ascii_case(OCCURRENCE_PLACEMENT_TYPE_GUID)
-        })
-    {
-        return None;
-    }
-    let (nested, legacy_identity) = if xdocs.len() == 2 {
-        let nested = root.source_occurrence_identity != xdocs[1].source_occurrence_identity;
-        if nested
-            && !matches!(members.first(), Some(LegacyPathMember::Local(_)))
-            && !matches!(members.get(1), Some(LegacyPathMember::Local(_)))
-        {
-            return None;
-        }
-        (nested, xdocs[1].source_occurrence_identity)
-    } else {
-        if !xdocs[1..]
-            .iter()
-            .all(|xdoc| xdoc.source_occurrence_identity == root.source_occurrence_identity)
-        {
-            return None;
-        }
-        (false, root.source_occurrence_identity)
-    };
-    Some(LegacyContainedSummary {
-        local_targets,
-        component_record_index: root.entity,
-        contained_record_index: xdocs[1].entity,
-        legacy_identity,
-        nested,
-    })
-}
-
-fn legacy_contained_component_path_pose(
-    body: &[u8],
-    serializer_magic: Option<u32>,
-) -> Option<ContainedPathPose> {
-    let (members, at) = legacy_occurrence_path_members(body)?;
-    let summary = parse_legacy_contained_members(&members)?;
-    if body.get(at) != Some(&0) {
-        return None;
-    }
-    let ClosedPlacement {
-        transform,
-        tail_offset,
-        ..
-    } = component_path_closing_with(body, at + 1, serializer_magic, decode_rigid_matrix, true)?;
-    let closing_locals = closing_local_prefix(body, tail_offset)?;
-    let (placement_record_index, owner_record_indices) =
-        resolve_legacy_local_chain(&summary.local_targets, Some(&closing_locals))?;
-    Some(ContainedPathPose {
-        carrier_record_index: View::u64_le_at(body, 7)?,
-        role: String::new(),
-        legacy_identity: Some(summary.legacy_identity),
-        component_record_index: summary.component_record_index,
-        contained_record_index: summary.contained_record_index,
-        placement_record_index,
-        owner_record_indices,
-        transform,
-        frame_bytes: body.to_vec(),
-    })
-}
-
 /// The occurrence that an occurrence path names inside an external occurrence
 /// ([spec §1.4](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#14-external-references)).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2959,40 +2847,41 @@ pub(crate) struct ContainedPath {
     pub(crate) owner_record_indices: Vec<u64>,
 }
 
-pub(crate) fn contained_component_path(body: &[u8]) -> Option<ContainedPath> {
+/// The records of this document that a component path names, in order. The
+/// path of a whole linked design also names the root component of that design.
+pub(crate) fn local_component_path(body: &[u8]) -> Option<Vec<u64>> {
     if let Some((members, _)) = occurrence_path_members(body) {
-        let (elements, nested) = match ordered_contained_elements(&members) {
-            Some(elements) => (elements, false),
-            None => (nested_contained_elements(&members)?, true),
-        };
-        return Some(ContainedPath {
-            contained_record_index: (!nested).then_some(elements.contained_record_index),
-            placement_record_index: elements.placement_record_index,
-            owner_record_indices: elements.owner_record_indices,
-        });
+        return members
+            .iter()
+            .filter(|(member, _)| cross_document_target(member, COMPONENT_GUID).is_none())
+            .map(|(member, _)| member.local().map(|(target, _)| target))
+            .collect();
     }
-    legacy_contained_component_path(body)
+    let (members, _) = legacy_occurrence_path_members(body)?;
+    members
+        .iter()
+        .filter_map(|member| match member {
+            LegacyPathMember::Local(target) => Some(Some(*target)),
+            LegacyPathMember::Legacy(root)
+                if root.type_guid.eq_ignore_ascii_case(COMPONENT_GUID) =>
+            {
+                None
+            }
+            LegacyPathMember::Legacy(_) => Some(None),
+        })
+        .collect()
 }
 
-fn legacy_contained_component_path(body: &[u8]) -> Option<ContainedPath> {
-    let (members, at) = legacy_occurrence_path_members(body)?;
-    let summary = parse_legacy_contained_members(&members)?;
-    let closing_locals = (body.get(at) == Some(&0))
-        .then(|| {
-            component_path_closing_with(
-                body,
-                at + 1,
-                Some(crate::metastream::MODERN_SERIALIZER_MAGIC),
-                decode_rigid_matrix,
-                true,
-            )
-            .and_then(|closed| closing_local_prefix(body, closed.tail_offset))
-        })
-        .flatten();
+pub(crate) fn contained_component_path(body: &[u8]) -> Option<ContainedPath> {
+    let parts = path_parts(body)?;
+    let elements = contained_elements(&parts)?;
+    let magic = Some(crate::metastream::MODERN_SERIALIZER_MAGIC);
+    let closing_locals = (parts.legacy.then(|| parts.closed(body, magic)).flatten())
+        .and_then(|closed| closing_local_prefix(body, closed.tail_offset));
     let (placement_record_index, owner_record_indices) =
-        resolve_legacy_local_chain(&summary.local_targets, closing_locals.as_deref())?;
+        local_chain(&parts.locals, closing_locals.as_deref())?;
     Some(ContainedPath {
-        contained_record_index: (!summary.nested).then_some(summary.contained_record_index),
+        contained_record_index: (!elements.nested).then_some(elements.contained_record_index),
         placement_record_index,
         owner_record_indices,
     })
@@ -3001,11 +2890,8 @@ fn legacy_contained_component_path(body: &[u8]) -> Option<ContainedPath> {
 pub(crate) fn contained_pose_is_nested(
     pose: &cadmpeg_f3d_native::records::xref::XrefContainedPose,
 ) -> bool {
-    occurrence_path_members(&pose.frame_bytes)
-        .is_some_and(|(members, _)| nested_contained_elements(&members).is_some())
-        || legacy_occurrence_path_members(&pose.frame_bytes).is_some_and(|(members, _)| {
-            parse_legacy_contained_members(&members).is_some_and(|summary| summary.nested)
-        })
+    path_parts(&pose.frame_bytes)
+        .is_some_and(|parts| contained_elements(&parts).is_some_and(|elements| elements.nested))
 }
 
 pub(crate) fn component_path_has_inline_local_type(body: &[u8]) -> bool {
@@ -3016,66 +2902,68 @@ pub(crate) fn component_path_has_inline_local_type(body: &[u8]) -> bool {
     })
 }
 
-struct ContainedElements<'a> {
-    role: &'a str,
+struct ContainedElements {
+    /// The component and the contained occurrence have different names.
+    nested: bool,
+    name: TargetName,
     component_record_index: u64,
     contained_record_index: u64,
-    placement_record_index: u64,
-    owner_record_indices: Vec<u64>,
 }
 
-fn ordered_contained_elements(members: &PathMembers) -> Option<ContainedElements<'_>> {
-    contained_elements(members, false)
-}
-
-fn nested_contained_elements(members: &PathMembers) -> Option<ContainedElements<'_>> {
-    contained_elements(members, true)
-}
-
-fn contained_elements(members: &PathMembers, nested: bool) -> Option<ContainedElements<'_>> {
-    let [(first, _), (second, _), (third, _), rest @ ..] = members.as_slice() else {
+fn contained_elements(parts: &PathParts) -> Option<ContainedElements> {
+    let [component, contained, deeper @ ..] = parts.targets.as_slice() else {
         return None;
     };
-    if nested && first.local().is_none() && second.local().is_none() {
-        return None;
-    }
-    let (component, contained, placement, owners) = if first.local().is_some() {
-        if second.local().is_some() {
-            let [(component, _), (contained, _)] = members.get(members.len().checked_sub(2)?..)?
-            else {
-                return None;
-            };
-            (
-                component,
-                contained,
-                first,
-                members.get(1..members.len() - 2)?,
-            )
-        } else {
-            (second, third, first, rest)
-        }
-    } else if second.local().is_some() {
-        (first, third, second, rest)
-    } else {
-        (first, second, third, rest)
-    };
-    let (component_record_index, component_role) =
-        cross_document_target(component, ROOT_COMPONENT_TYPE_GUID)?;
-    let (contained_record_index, role) =
-        cross_document_target(contained, OCCURRENCE_PLACEMENT_TYPE_GUID)?;
-    if (component_role != role) != nested {
+    let nested = component.name != contained.name;
+    let (first, second) = (component.locals_before, contained.locals_before);
+    let ordered = (first == 0 || first == second) && (second <= 1 || second == parts.locals.len());
+    if parts.locals.is_empty()
+        || !ordered
+        || (nested && second == 0)
+        || !component.is(COMPONENT_GUID)
+        || !contained.is(OCCURRENCE_PLACEMENT_TYPE_GUID)
+        || !(deeper.iter()).all(|target| {
+            parts.legacy
+                && target.is(OCCURRENCE_PLACEMENT_TYPE_GUID)
+                && !nested
+                && target.name == component.name
+                && target.locals_before == second
+        })
+    {
         return None;
     }
     Some(ContainedElements {
-        role,
-        component_record_index,
-        contained_record_index,
-        placement_record_index: typed_local_placement(placement)?,
-        owner_record_indices: owners
-            .iter()
-            .map(|(owner, _)| typed_local_placement(owner))
-            .collect::<Option<Vec<_>>>()?,
+        nested,
+        name: contained.name.clone(),
+        component_record_index: component.entity,
+        contained_record_index: contained.entity,
     })
+}
+
+impl PathParts {
+    fn closed(&self, body: &[u8], serializer_magic: Option<u32>) -> Option<ClosedPlacement> {
+        (body.get(self.end) == Some(&0)).then_some(())?;
+        component_path_closing(
+            body,
+            self.end + 1,
+            serializer_magic,
+            decode_matrix::<XrefPlacementTransform>,
+            self.legacy,
+        )
+    }
+
+    /// The closing of the path with its placement and the owners of that.
+    fn closing(
+        &self,
+        body: &[u8],
+        serializer_magic: Option<u32>,
+    ) -> Option<(ClosedPlacement, (u64, Vec<u64>))> {
+        let closed = self.closed(body, serializer_magic)?;
+        let chain = closing_local_prefix(body, closed.tail_offset)
+            .and_then(|closing| local_chain(&self.locals, Some(&closing)))
+            .or_else(|| (!self.legacy).then(|| local_chain(&self.locals, None))?)?;
+        Some((closed, chain))
+    }
 }
 
 fn typed_local_placement(reference: &Reference<String, String>) -> Option<u64> {
@@ -3132,109 +3020,42 @@ pub(crate) fn owned_component_path_pose(
     body: &[u8],
     serializer_magic: Option<u32>,
 ) -> Option<OwnedPathPose> {
-    if let Some(path) = two_element_path(body, serializer_magic) {
-        let owner_record_indices = path.chain_owners.filter(|owners| !owners.is_empty())?;
-        return Some(OwnedPathPose {
-            carrier_record_index: View::u64_le_at(body, 7)?,
-            role: path.role,
-            legacy_identity: path.legacy_target.map(|(_, identity)| identity),
-            legacy_entity: path.legacy_target.map(|(entity, _)| entity),
-            placement_record_index: path.placement_record_index,
-            owner_record_indices,
-            transform: path.transform,
-            frame_bytes: body.to_vec(),
-        });
-    }
-    if let Some((members, at)) = occurrence_path_members(body) {
-        let [(component, _), (placement, _), owners @ ..] = members.as_slice() else {
-            return None;
-        };
-        let (component, placement, owners) = if component.local().is_some() {
-            if placement.local().is_some() {
-                let (root, _) = members.last()?;
-                (root, component, members.get(1..members.len() - 1)?)
-            } else {
-                (placement, component, owners)
-            }
+    let (target, legacy_entity, placement_record_index, owner_record_indices, transform) =
+        if let Some(path) = two_element_path(body, serializer_magic) {
+            let owners = path.chain_owners.filter(|owners| !owners.is_empty())?;
+            let entity =
+                matches!(path.target.name, TargetName::Identity(_)).then_some(path.target.entity);
+            (
+                path.target,
+                entity,
+                path.placement_record_index,
+                owners,
+                path.transform,
+            )
         } else {
-            (component, placement, owners)
+            let mut parts = path_parts(body)?;
+            let [target] = parts.targets.as_slice() else {
+                return None;
+            };
+            let ordered = target.locals_before <= 1 || target.locals_before == parts.locals.len();
+            if parts.locals.len() < 2 || !ordered || !target.is(COMPONENT_GUID) {
+                return None;
+            }
+            let (closed, (placement, owners)) = parts.closing(body, serializer_magic)?;
+            (
+                parts.targets.pop()?,
+                None,
+                placement,
+                owners,
+                closed.transform,
+            )
         };
-        let (_, role) = cross_document_target(component, ROOT_COMPONENT_TYPE_GUID)?;
-        if owners.is_empty() || body.get(at) != Some(&0) {
-            return None;
-        }
-        let locals = std::iter::once(placement)
-            .chain(owners.iter().map(|(owner, _)| owner))
-            .map(typed_local_placement)
-            .collect::<Option<Vec<_>>>()?;
-        let ClosedPlacement {
-            transform,
-            tail_offset,
-            ..
-        } = component_path_closing(body, at + 1, serializer_magic, decode_rigid_matrix)?;
-        let chain = closing_local_prefix(body, tail_offset)
-            .and_then(|chain| resolve_legacy_local_chain(&locals, Some(&chain)))
-            .or_else(|| resolve_legacy_local_chain(&locals, None));
-        let (placement_record_index, owner_record_indices) = chain?;
-        return Some(OwnedPathPose {
-            carrier_record_index: View::u64_le_at(body, 7)?,
-            role: role.to_owned(),
-            legacy_identity: None,
-            legacy_entity: None,
-            placement_record_index,
-            owner_record_indices,
-            transform,
-            frame_bytes: body.to_vec(),
-        });
-    }
-    legacy_owned_component_path_pose(body, serializer_magic)
-}
-
-fn legacy_owned_component_path_pose(
-    body: &[u8],
-    serializer_magic: Option<u32>,
-) -> Option<OwnedPathPose> {
-    let (members, at) = legacy_occurrence_path_members(body)?;
-    if members.len() < 3 {
-        return None;
-    }
-    let (root, local_members) = match members.as_slice() {
-        [LegacyPathMember::Legacy(root), rest @ ..] => (*root, rest),
-        [rest @ .., LegacyPathMember::Legacy(root)] => (*root, rest),
-        _ => return None,
-    };
-    if !root
-        .type_guid
-        .eq_ignore_ascii_case(ROOT_COMPONENT_TYPE_GUID)
-    {
-        return None;
-    }
-    let local_targets = local_members
-        .iter()
-        .map(|member| match member {
-            LegacyPathMember::Local(id) => Some(*id),
-            LegacyPathMember::Legacy(_) => None,
-        })
-        .collect::<Option<Vec<_>>>()?;
-    if local_targets.len() < 2 || body.get(at) != Some(&0) {
-        return None;
-    }
-    let ClosedPlacement {
-        transform,
-        tail_offset,
-        ..
-    } = component_path_closing_with(body, at + 1, serializer_magic, decode_rigid_matrix, true)?;
-    let closing_locals = closing_local_prefix(body, tail_offset)?;
-    let (placement_record_index, owner_record_indices) =
-        resolve_legacy_local_chain(&local_targets, Some(&closing_locals))?;
-    if owner_record_indices.is_empty() {
-        return None;
-    }
+    let (role, legacy_identity) = target.name.into_role_and_identity();
     Some(OwnedPathPose {
         carrier_record_index: View::u64_le_at(body, 7)?,
-        role: String::new(),
-        legacy_identity: Some(root.source_occurrence_identity),
-        legacy_entity: None,
+        role,
+        legacy_identity,
+        legacy_entity,
         placement_record_index,
         owner_record_indices,
         transform,
@@ -3243,8 +3064,7 @@ fn legacy_owned_component_path_pose(
 }
 
 pub(crate) fn owned_path_states_chain(body: &[u8]) -> bool {
-    legacy_root_component_path(body).is_some()
-        || occurrence_path_members(body).is_some_and(|(members, _)| members.len() == 2)
+    path_parts(body).is_some_and(|parts| parts.targets.len() + parts.locals.len() == 2)
 }
 
 pub(crate) fn owned_pose_reaches(
@@ -3280,60 +3100,57 @@ fn owned_marks_match(reference: &XrefReference, owner_stated: bool) -> bool {
                 .all(|pose| pose.superseded || !marked.contains(&chain(pose))))
 }
 
+/// What `read` finds in a retained record, whose stream form is not retained.
+fn readings<'a, T>(
+    body: &'a [u8],
+    read: impl Fn(&'a [u8], Option<u32>) -> Option<T> + 'a,
+) -> impl Iterator<Item = T> + 'a {
+    [None, Some(crate::metastream::MODERN_SERIALIZER_MAGIC)]
+        .into_iter()
+        .filter_map(move |magic| read(body, magic))
+}
+
+/// Whether each of `retained` has a source placement and agrees with it.
+fn poses_match<T>(
+    reference: &XrefReference,
+    retained: &[T],
+    matches: impl Fn(&T, &XrefPlacementSource) -> bool,
+) -> bool {
+    retained.is_empty()
+        || (reference.placement_source.as_ref())
+            .is_some_and(|source| retained.iter().all(|pose| matches(pose, source)))
+}
+
 pub(crate) fn owned_poses_match(reference: &XrefReference) -> bool {
-    if reference.owned_poses.is_empty() {
-        return true;
-    }
-    let Some(source) = &reference.placement_source else {
-        return false;
-    };
-    if !owned_marks_match(reference, source.owner.is_some()) {
-        return false;
-    }
-    reference.owned_poses.iter().all(|retained| {
-        [None, Some(crate::metastream::MODERN_SERIALIZER_MAGIC)]
-            .into_iter()
-            .filter_map(|magic| owned_component_path_pose(&retained.frame_bytes, magic))
-            .any(|pose| {
-                pose.carrier_record_index == retained.carrier_record_index
-                    && pose.placement_record_index == source.carrier_record_index
-                    && pose.names(reference.neutron_role.as_str(), &source.frame_bytes)
-                    && pose.owner_record_indices == retained.owner_record_indices
-                    && pose.transform
-                        == retained
-                            .transform
-                            .map(cadmpeg_f3d_native::records::xref::XrefPlacementTransform::rows)
-            })
-    })
+    let role = reference.neutron_role.as_str();
+    poses_match(reference, &reference.owned_poses, |retained, source| {
+        readings(&retained.frame_bytes, owned_component_path_pose).any(|pose| {
+            pose.carrier_record_index == retained.carrier_record_index
+                && pose.placement_record_index == source.carrier_record_index
+                && pose.names(role, &source.frame_bytes)
+                && pose.owner_record_indices == retained.owner_record_indices
+                && pose.transform == retained.transform.map(XrefPlacementTransform::rows)
+        })
+    }) && (reference.placement_source.as_ref())
+        .is_none_or(|source| owned_marks_match(reference, source.owner.is_some()))
 }
 
 pub(crate) fn contained_poses_match(reference: &XrefReference) -> bool {
-    if reference.contained_poses.is_empty() {
-        return true;
-    }
-    let Some(source) = &reference.placement_source else {
-        return false;
-    };
-    reference.contained_poses.iter().all(|retained| {
-        [None, Some(crate::metastream::MODERN_SERIALIZER_MAGIC)]
-            .into_iter()
-            .filter_map(|magic| contained_component_path_pose(&retained.frame_bytes, magic))
-            .any(|pose| {
-                pose.carrier_record_index == retained.carrier_record_index
-                    && pose.placement_record_index == source.carrier_record_index
-                    && cross_document_carrier_matches(
-                        &pose.role,
-                        pose.legacy_identity,
-                        reference.neutron_role.as_str(),
-                        &source.frame_bytes,
-                    )
-                    && pose.contained_record_index == retained.contained_record_index
-                    && pose.owner_record_indices == retained.owner_record_indices
-                    && pose.transform
-                        == retained
-                            .transform
-                            .map(cadmpeg_f3d_native::records::xref::XrefPlacementTransform::rows)
-            })
+    let role = reference.neutron_role.as_str();
+    poses_match(reference, &reference.contained_poses, |retained, source| {
+        readings(&retained.frame_bytes, contained_component_path_pose).any(|pose| {
+            pose.carrier_record_index == retained.carrier_record_index
+                && pose.placement_record_index == source.carrier_record_index
+                && cross_document_carrier_matches(
+                    &pose.role,
+                    pose.legacy_identity,
+                    role,
+                    &source.frame_bytes,
+                )
+                && pose.contained_record_index == retained.contained_record_index
+                && pose.owner_record_indices == retained.owner_record_indices
+                && pose.transform == retained.transform.map(XrefPlacementTransform::rows)
+        })
     })
 }
 
@@ -3375,8 +3192,13 @@ pub(crate) fn local_component_path_pose(
     if component_record_index == 0 || occurrence_record_index == 0 || body.get(at) != Some(&0) {
         return None;
     }
-    let ClosedPlacement { transform, .. } =
-        component_path_closing(body, at + 1, serializer_magic, decode_rigid_matrix)?;
+    let ClosedPlacement { transform, .. } = component_path_closing(
+        body,
+        at + 1,
+        serializer_magic,
+        decode_matrix::<XrefPlacementTransform>,
+        false,
+    )?;
     Some(LocalComponentPathPose {
         carrier_record_index: View::u64_le_at(body, 7)?,
         component_record_index,
@@ -3438,8 +3260,13 @@ pub(crate) fn component_path_carrier(
     if body.get(at) != Some(&0) {
         return None;
     }
-    let ClosedPlacement { transform, .. } =
-        component_path_closing(body, at + 1, serializer_magic, decode_orthonormal_matrix)?;
+    let ClosedPlacement { transform, .. } = component_path_closing(
+        body,
+        at + 1,
+        serializer_magic,
+        decode_matrix::<ComponentPathTransform>,
+        false,
+    )?;
     Some(ComponentPathCarrier {
         carrier_record_index: View::u64_le_at(body, 7)?,
         elements,
@@ -3493,29 +3320,23 @@ pub(crate) fn local_component_path_unadmitted(body: &[u8], serializer_magic: Opt
 pub(crate) fn component_path_matches(
     path: &cadmpeg_f3d_native::records::component_path::DesignComponentPath,
 ) -> bool {
-    [None, Some(crate::metastream::MODERN_SERIALIZER_MAGIC)]
-        .into_iter()
-        .filter_map(|magic| component_path_carrier(&path.frame_bytes, magic))
-        .any(|carrier| {
-            carrier.carrier_record_index == path.carrier_record_index
-                && carrier.elements.len() == path.elements.len()
-                && carrier.elements.iter().zip(&path.elements).all(
-                    |((record, discriminator), element)| {
-                        *record == element.record_index && *discriminator == element.discriminator
-                    },
-                )
-                && carrier.transform
-                    == path.transform.map(
-                        cadmpeg_f3d_native::records::component_path::ComponentPathTransform::rows,
-                    )
-        })
+    readings(&path.frame_bytes, component_path_carrier).any(|carrier| {
+        carrier.carrier_record_index == path.carrier_record_index
+            && carrier.elements.len() == path.elements.len()
+            && carrier.elements.iter().zip(&path.elements).all(
+                |((record, discriminator), element)| {
+                    *record == element.record_index && *discriminator == element.discriminator
+                },
+            )
+            && carrier.transform == path.transform.map(ComponentPathTransform::rows)
+    })
 }
 
 fn closing_chain_can_end_at(body: &[u8], target: u64) -> bool {
     let Some(chain) = component_path_closing_chain(body) else {
         return false;
     };
-    if chain.numbers != 0 {
+    if !chain.numbers.is_empty() {
         return true;
     }
     let mut at = 0;
@@ -3536,18 +3357,12 @@ pub(crate) fn local_current_pose_matches(
     {
         return false;
     }
-    [None, Some(crate::metastream::MODERN_SERIALIZER_MAGIC)]
-        .into_iter()
-        .filter_map(|magic| local_component_path_pose(&current.frame_bytes, magic))
-        .any(|pose| {
-            pose.carrier_record_index == current.carrier_record_index
-                && pose.component_record_index == occurrence.component_record_index
-                && pose.occurrence_record_index == u64::from(occurrence.record_index)
-                && pose.transform
-                    == current
-                        .transform
-                        .map(cadmpeg_f3d_native::records::xref::XrefPlacementTransform::rows)
-        })
+    readings(&current.frame_bytes, local_component_path_pose).any(|pose| {
+        pose.carrier_record_index == current.carrier_record_index
+            && pose.component_record_index == occurrence.component_record_index
+            && pose.occurrence_record_index == u64::from(occurrence.record_index)
+            && pose.transform == current.transform.map(XrefPlacementTransform::rows)
+    })
 }
 
 pub(crate) fn identity_component_insert_carrier(
@@ -3605,7 +3420,7 @@ fn legacy_occurrence_placement_details(body: &[u8]) -> Option<LegacyPlacementDet
     let transform = match identity_marker {
         1 => None,
         0 => {
-            let matrix = decode_rigid_matrix(body, at)?;
+            let matrix = decode_matrix::<XrefPlacementTransform>(body, at)?;
             let offset = at;
             at = at.checked_add(128)?;
             Some((offset, matrix))
@@ -3634,18 +3449,15 @@ pub(crate) fn legacy_typed_component_insert_carrier(
     carrier_at: usize,
     relation_at: usize,
     carrier_record_index: u32,
-    expected_transform: [[f64; 4]; 4],
+    expected: SketchPlacementMatrix,
 ) -> Option<(String, usize, Option<usize>)> {
     let body = bytes.get(carrier_at..relation_at)?;
     if View::u64_le_at(body, 7)? != u64::from(carrier_record_index) {
         return None;
     }
     let (role, role_offset, transform) = legacy_occurrence_placement_details(body)?;
-    let matrix = transform.map_or(
-        cadmpeg_ir::transform::Transform::identity().rows(),
-        |(_, matrix)| matrix,
-    );
-    (matrix == expected_transform).then(|| {
+    let stored = pose_rows(transform.map(|(_, matrix)| matrix));
+    placements_agree(stored, expected.rows()).then(|| {
         (
             role.to_string(),
             carrier_at + role_offset,
@@ -3705,11 +3517,7 @@ fn legacy_occurrence_prefix(body: &[u8], insert: bool) -> Option<(usize, Option<
     }
     at += 4;
     let first_target = take_legacy_occurrence_reference(body, &mut at)?;
-    if insert
-        && !first_target
-            .type_guid
-            .eq_ignore_ascii_case("E03784ED-5E19-4E14-B9F2-3B07017018CD")
-    {
+    if insert && !first_target.type_guid.eq_ignore_ascii_case(COMPONENT_GUID) {
         return None;
     }
     View::u32_le_at(body, at)?;
@@ -3912,18 +3720,12 @@ fn placement_tail_with(
     })
 }
 
-fn decode_orthonormal_matrix(bytes: &[u8], at: usize) -> Option<[[f64; 4]; 4]> {
-    let rows = matrix_rows_at(bytes, at)?;
-    cadmpeg_f3d_native::records::component_path::ComponentPathTransform::try_from(rows)
-        .ok()
-        .map(cadmpeg_f3d_native::records::component_path::ComponentPathTransform::rows)
-}
-
-fn decode_rigid_matrix(bytes: &[u8], at: usize) -> Option<[[f64; 4]; 4]> {
-    let rows = matrix_rows_at(bytes, at)?;
-    cadmpeg_f3d_native::records::xref::XrefPlacementTransform::try_from(rows)
-        .ok()
-        .map(cadmpeg_f3d_native::records::xref::XrefPlacementTransform::rows)
+/// The matrix at `at` where `T` admits it.
+fn decode_matrix<T>(bytes: &[u8], at: usize) -> Option<[[f64; 4]; 4]>
+where
+    T: TryFrom<[[f64; 4]; 4]> + Into<[[f64; 4]; 4]>,
+{
+    T::try_from(matrix_rows_at(bytes, at)?).ok().map(T::into)
 }
 
 #[cfg(test)]

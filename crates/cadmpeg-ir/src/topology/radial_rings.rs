@@ -5,8 +5,8 @@ use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 
 use super::Coedge;
+use crate::identity_hash::FastBuildHasher;
 use crate::ids::{CoedgeId, EdgeId};
-use crate::index::FastBuildHasher;
 
 /// Links the uses of each edge into one ring in the order of `coedges`, the
 /// last use to the first. The only use of an edge names itself.
@@ -91,15 +91,13 @@ mod tests {
 
     fn coedge(index: usize, edge: usize) -> Coedge {
         let id = CoedgeId::mint(format!("test:model:coedge#{index}")).expect("identity grammar");
-        Coedge {
-            id: id.clone(),
-            owner_loop: LoopId::mint(format!("test:model:loop#{index}")).expect("identity grammar"),
-            edge: EdgeId::mint(format!("test:model:edge#{edge}")).expect("identity grammar"),
-            radial_next: id,
-            sense: Sense::Forward,
-            pcurves: Vec::new(),
-            use_curve: None,
-        }
+        Coedge::new(
+            id.clone(),
+            LoopId::mint(format!("test:model:loop#{index}")).expect("identity grammar"),
+            EdgeId::mint(format!("test:model:edge#{edge}")).expect("identity grammar"),
+            id,
+            Sense::Forward,
+        )
     }
 
     fn linked(edges: &[usize]) -> Vec<usize> {

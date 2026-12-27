@@ -3,16 +3,17 @@
 //! ray of a closed convex line profile meets. Face footprints are line boundaries;
 //! no sample, area or bounding box decides coverage.
 use cadmpeg_ir::design::regions::chains::{chains, Chain, Link};
+use cadmpeg_ir::design::regions::linear_form::Side;
 use cadmpeg_ir::math::planar::encloses;
 use cadmpeg_ir::math::point_grid::PointGrid;
 use serde_json::Value;
 
+use super::super::intersection::{coordinate_roundoff, ROUNDOFF};
 use super::super::selection::{Picked, Profile as Selected};
 use super::super::sketch::{self, SolvedEntity, SolvedGeometry, SolvedSketch};
 use super::super::{features, rows, text, Mapping};
 use super::{cross, sub, unit, vector, State};
 
-const ROUNDOFF_FACTOR: f64 = 128.0;
 const WORK_LIMIT: usize = 1_000_000;
 
 type Point = [f64; 2];
@@ -39,7 +40,7 @@ fn along([x, y, z]: [f64; 3], amount: f64, [dx, dy, dz]: [f64; 3]) -> [f64; 3] {
 }
 
 fn roundoff(points: &[[f64; 3]]) -> f64 {
-    ROUNDOFF_FACTOR * f64::EPSILON * points.iter().flatten().map(|v| v.abs()).fold(1.0, f64::max)
+    coordinate_roundoff(points.iter().flatten().copied())
 }
 
 fn dot2(a: Point, b: Point) -> f64 {
@@ -98,14 +99,7 @@ fn bounds<'a>(points: impl IntoIterator<Item = &'a Point>) -> [f64; 4] {
 }
 
 fn scale(segments: &[Segment]) -> f64 {
-    ROUNDOFF_FACTOR
-        * f64::EPSILON
-        * segments
-            .iter()
-            .flat_map(|(a, b)| [a, b])
-            .flatten()
-            .map(|v| v.abs())
-            .fold(1.0, f64::max)
+    coordinate_roundoff(segments.iter().flat_map(|(a, b)| [a, b]).flatten().copied())
 }
 
 fn chain(segments: &[Segment]) -> Mapping<Vec<Link>> {
@@ -153,9 +147,7 @@ impl Ring {
     }
 
     fn tolerance(&self) -> f64 {
-        ROUNDOFF_FACTOR
-            * f64::EPSILON
-            * self.0.iter().flatten().map(|v| v.abs()).fold(1.0, f64::max)
+        coordinate_roundoff(self.0.iter().flatten().copied())
     }
 
     fn contains(&self, point: Point) -> bool {
@@ -262,21 +254,18 @@ impl Outline {
         for (start, end) in self.outer.edges() {
             let normal = [start[1] - end[1], end[0] - start[0]];
             let offset = dot2(start, normal);
-            let (low, high) = self
+            let heights = self
                 .outer
                 .0
                 .iter()
-                .map(|point| dot2(*point, normal) - offset)
-                .fold((0.0_f64, 0.0_f64), |(l, h), v| (l.min(v), h.max(v)));
+                .map(|point| dot2(*point, normal) - offset);
             let limit = tolerance * normal[0].hypot(normal[1]);
             let [least, most] = extent(normal, offset);
-            if low >= -limit && high > limit {
-                covered &= least >= -limit;
-            } else if high <= limit && low < -limit {
-                covered &= most <= limit;
+            covered &= if Side::of_values(heights, limit).positive()? {
+                least >= -limit
             } else {
-                return None;
-            }
+                most <= limit
+            };
         }
         Some(covered)
     }
@@ -351,7 +340,7 @@ fn ring_extent(ring: &Ring, normal: Point, offset: f64) -> [f64; 2] {
 }
 
 fn disk_tolerance([x, y]: Point, radius: f64) -> f64 {
-    ROUNDOFF_FACTOR * f64::EPSILON * [x.abs(), y.abs(), radius].into_iter().fold(1.0, f64::max)
+    coordinate_roundoff([x, y, radius])
 }
 
 #[derive(Debug)]
@@ -513,7 +502,7 @@ fn read_profile(
     let normal = unit(frame.normal)?;
     let x = unit(frame.u_axis)?;
     let y = cross(normal, x);
-    let reversed = features::enabled(feature, "oppositeDirection")?;
+    let reversed = features::enabled(feature, features::extrude_reversal_key(feature))?;
     let travel = normal.map(|v| if reversed { -v } else { v });
     let frame = Frame {
         origin,
@@ -648,7 +637,7 @@ fn read_face(
         1.0,
     )?)?;
     let denominator = dot(normal, frame.travel);
-    if denominator != 0.0 && denominator.abs() <= ROUNDOFF_FACTOR * f64::EPSILON {
+    if denominator != 0.0 && denominator.abs() <= ROUNDOFF {
         return Err("a stored input plane is nearly parallel to the travel direction; its intersection is unresolved".into());
     }
     let signed = Affine {
@@ -659,13 +648,10 @@ fn read_face(
         constant: signed.constant / denominator,
         axis: signed.axis.map(|a| a / denominator),
     });
-    let reference = if normal[0].abs() < normal[1].abs() {
-        [1.0, 0.0, 0.0]
-    } else {
-        [0.0, 1.0, 0.0]
-    };
-    let face_x = unit(cross(normal, reference))?;
-    let face_y = cross(normal, face_x);
+    let normal_unit =
+        cadmpeg_ir::units::UnitVector3::normalized(cadmpeg_ir::math::Vector3::from(normal))
+            .ok_or("a face plane normal has zero length")?;
+    let [face_x, face_y]: [[f64; 3]; 2] = normal_unit.derived_basis().map(|v| (*v.as_raw()).into());
     let chart = |point: [f64; 3]| {
         let offset = sub(point, origin);
         [dot(offset, face_x), dot(offset, face_y)]
@@ -791,8 +777,7 @@ pub(super) fn prove(
         convex(&profile.corners, &profile.ends, profile.normal)?;
     }
     let reach = profile.shape.bounds();
-    let tolerance =
-        ROUNDOFF_FACTOR * f64::EPSILON * reach.iter().map(|v| v.abs()).fold(1.0_f64, f64::max);
+    let tolerance = coordinate_roundoff(reach);
     let mut faces = Vec::new();
     for (id, face) in &state.faces {
         if !state.live_faces.contains(id) {
@@ -833,7 +818,7 @@ pub(super) fn prove(
                 other_time.range_over(&profile.shape)[1] > tolerance
                     && other_time.minus(time).range_over(&profile.shape)[0] < -tolerance
             }
-            None => other.parallel_side[0] < -tolerance && other.parallel_side[1] > tolerance,
+            None => Side::of(other.parallel_side, tolerance) == Side::Both,
         };
         let mut first = true;
         for other in &faces {

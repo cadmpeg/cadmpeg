@@ -7,16 +7,17 @@
 //! is worse or every edge is a face boundary. Boundary edges never split, so
 //! the faces on both sides of an edge keep the same boundary points.
 
-use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::math::portable::Portable;
 use std::collections::{HashMap, VecDeque};
 
 use cadmpeg_ir::math::{Point3, Vector3};
 
 use crate::count::{ceil_count, cmp_ranked, SPLIT_RATIO};
-use crate::face::Refusal;
 use crate::plane::{centroid3, cross2, distance, dot, mid3, midpoint, sub, Uv};
+use crate::refusal::Refusal;
 use crate::surface::Carrier;
+use crate::surface::{scales, METRIC_FLOOR};
 
 const SMALLEST_AREA_RATIO: f64 = 1e-14;
 const FLIP_PASSES: usize = 32;
@@ -26,7 +27,6 @@ const LEGALIZE_STEPS: usize = 4096;
 const ANISOTROPY_SAMPLES: u8 = 2;
 const ANISOTROPY_REGULAR_RATIO: f64 = 1e-2;
 const COLLAPSED_RATIO: f64 = 1e-9;
-const METRIC_FLOOR: f64 = 1e-6;
 
 #[derive(Clone)]
 pub(crate) struct Mesh {
@@ -210,18 +210,6 @@ fn longer_edge(
     }
 }
 
-pub(crate) fn scales(partials: cadmpeg_ir::eval::SurfacePartials) -> [f64; 2] {
-    let (u, v) = (
-        crate::plane::length(partials.du),
-        crate::plane::length(partials.dv),
-    );
-    let floor = u.max(v) * METRIC_FLOOR;
-    if floor.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
-        return [1.0, 1.0];
-    }
-    [u.max(floor), v.max(floor)]
-}
-
 pub(crate) struct Limits {
     pub(crate) chord: f64,
     pub(crate) angle: f64,
@@ -238,17 +226,10 @@ impl Mesh {
         Ok(v)
     }
 
-    fn length(&self, (a, b): (usize, usize)) -> f64 {
+    fn metric_sq(&self, (a, b): (usize, usize), weights: [f64; 2]) -> f64 {
         let delta = [0, 1].map(|i| {
             (self.uv[b][i] - self.uv[a][i])
-                * (0.5 * (self.scales[a][i] + self.scales[b][i]) * self.anisotropy[i])
-        });
-        (delta[0] * delta[0] + delta[1] * delta[1]).sqrt()
-    }
-
-    fn run_sq(&self, (a, b): (usize, usize)) -> f64 {
-        let delta = [0, 1].map(|i| {
-            (self.uv[b][i] - self.uv[a][i]) * (0.5 * (self.scales[a][i] + self.scales[b][i]))
+                * (0.5 * (self.scales[a][i] + self.scales[b][i]) * weights[i])
         });
         delta[0] * delta[0] + delta[1] * delta[1]
     }
@@ -302,8 +283,11 @@ impl Mesh {
             let near = sides
                 .iter()
                 .all(|&(from, to)| dist_sq(self.points[from], self.points[to]) <= chord_sq);
-            let short =
-                near && (sides.iter().all(|&side| self.run_sq(side) <= limit_sq) || centred(self)?);
+            let short = near
+                && (sides
+                    .iter()
+                    .all(|&side| self.metric_sq(side, [1.0, 1.0]) <= limit_sq)
+                    || centred(self)?);
             if short && !self.faces_away([a, b, c]) {
                 continue;
             }
@@ -366,12 +350,13 @@ impl Mesh {
                 .max_by(|&i, &j| {
                     let (first_side, second_side) = (sides[i], sides[j]);
                     if self.stretched() {
-                        cmp_ranked(self.length(first_side), self.length(second_side)).then_with(
-                            || {
-                                key(first_side.0, first_side.1)
-                                    .cmp(&key(second_side.0, second_side.1))
-                            },
+                        cmp_ranked(
+                            self.metric_sq(first_side, self.anisotropy).sqrt(),
+                            self.metric_sq(second_side, self.anisotropy).sqrt(),
                         )
+                        .then_with(|| {
+                            key(first_side.0, first_side.1).cmp(&key(second_side.0, second_side.1))
+                        })
                     } else {
                         longer_edge(&self.points, first_side, second_side)
                     }

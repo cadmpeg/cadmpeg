@@ -11,6 +11,7 @@ use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::is_guid_hyphenated;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::bytes::{lp_ascii_filtered_view, lp_utf16_bounded_view_no_control};
 use cadmpeg_f3d_native::records::entity_header::{SegmentTypeData, DESIGN_MODULE_FUSION};
 
@@ -21,6 +22,9 @@ pub(crate) const EXTERNAL_DERIVE_TYPE: &str = "8ACBA2E5-5A4C-4438-8351-276DE96E6
 /// A version of the derive record that has a reader.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ExternalDeriveVersion {
+    Zero,
+    One,
+    Two,
     Three,
     Four,
 }
@@ -28,6 +32,9 @@ pub(super) enum ExternalDeriveVersion {
 impl ExternalDeriveVersion {
     fn new(version: u32) -> Option<Self> {
         match version {
+            0 => Some(Self::Zero),
+            1 => Some(Self::One),
+            2 => Some(Self::Two),
             3 => Some(Self::Three),
             4 => Some(Self::Four),
             _ => None,
@@ -35,11 +42,7 @@ impl ExternalDeriveVersion {
     }
 
     pub(super) fn of(row: &SegmentTypeData) -> Option<Self> {
-        let derive = row.module == DESIGN_MODULE_FUSION
-            && row
-                .type_guid
-                .as_str()
-                .eq_ignore_ascii_case(EXTERNAL_DERIVE_TYPE);
+        let derive = row.module == DESIGN_MODULE_FUSION && row.is_type(EXTERNAL_DERIVE_TYPE);
         derive.then(|| Self::new(row.version))?
     }
 }
@@ -105,20 +108,26 @@ pub(crate) fn decode_external_derives(
     Ok(derives)
 }
 
-/// The result count of the derive record `record_index` in `frame`, and the
-/// offset after its result run.
-pub(super) fn results(frame: &[u8], record_index: u32) -> Option<(usize, usize)> {
+/// The offset after the indexed header of the derive record `record_index` in
+/// `frame` and the zero bytes that follow it.
+pub(super) fn after_header(frame: &[u8], record_index: u32) -> Option<usize> {
     let (tag, after_tag) = lp_ascii(frame, 0)?;
     if tag.len() != 3
         || !tag.bytes().all(|byte| byte.is_ascii_digit())
         || after_tag.checked_add(4)? != HEADER_LEN
         || View::u32_le_at(frame, after_tag)? != record_index
-        || frame
-            .get(HEADER_LEN..prefix::RESULT_MARKER)?
-            .iter()
-            .any(|byte| *byte != 0)
-        || *frame.get(prefix::RESULT_MARKER)? != prefix::RESULT_MARKER_VALUE
+        || !zeros_in(frame, HEADER_LEN..prefix::RESULT_MARKER)
     {
+        return None;
+    }
+    Some(prefix::RESULT_MARKER)
+}
+
+/// The result count of the derive record `record_index` in `frame`, and the
+/// offset after its result run.
+pub(super) fn results(frame: &[u8], record_index: u32) -> Option<(usize, usize)> {
+    let marker = after_header(frame, record_index)?;
+    if *frame.get(marker)? != prefix::RESULT_MARKER_VALUE {
         return None;
     }
     let count = usize::try_from(View::u32_le_at(frame, prefix::RESULT_COUNT)?).ok()?;
@@ -142,7 +151,7 @@ pub(crate) fn parse_frame(frame: &[u8], record_index: u32) -> Option<DesignExter
     let (count, at) = results(frame, record_index)?;
     let asset_end = at.checked_add(ASSET_SEARCH)?;
     let (source_asset_guid, after_asset) = (at..asset_end).find_map(|start| {
-        let (text, end) = lp_utf16(frame, start)?;
+        let (text, end) = name(frame, start)?;
         is_guid_hyphenated(&text).then_some((text, end))
     })?;
     let (_, after_root) = external_element(frame, after_asset)?;
@@ -175,7 +184,7 @@ pub(crate) fn parse_frame(frame: &[u8], record_index: u32) -> Option<DesignExter
             continue;
         }
         if derived_name.is_none() && View::u32_le_at(frame, at) == Some(KIND_UNITS) {
-            if let Some((text, kind_end)) = lp_utf16(frame, at) {
+            if let Some((text, kind_end)) = name(frame, at) {
                 if text == KIND {
                     derived_name =
                         name(frame, kind_end.checked_add(NAME_GAP)?).map(|(text, _)| text);
@@ -230,23 +239,6 @@ fn lp_ascii(frame: &[u8], at: usize) -> Option<(&str, usize)> {
 fn name(frame: &[u8], at: usize) -> Option<(String, usize)> {
     let (text, end) = lp_utf16_bounded_view_no_control(frame, at, 0..=frame.len())?;
     Some((text.to_owned_string(), end))
-}
-
-fn lp_utf16(frame: &[u8], at: usize) -> Option<(String, usize)> {
-    let units = usize::try_from(View::u32_le_at(frame, at)?).ok()?;
-    let start = at.checked_add(4)?;
-    let end = start.checked_add(units.checked_mul(2)?)?;
-    let mut text = String::new();
-    for pair in frame.get(start..end)?.chunks_exact(2) {
-        let [low, high] = pair else {
-            return None;
-        };
-        if *high != 0 || !(0x20..0x7f).contains(low) {
-            return None;
-        }
-        text.push(char::from(*low));
-    }
-    Some((text, end))
 }
 
 #[cfg(test)]

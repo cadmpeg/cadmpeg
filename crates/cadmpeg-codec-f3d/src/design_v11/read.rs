@@ -5,6 +5,7 @@
 //! that the operand names, and its witness is the geometry of the entity that
 //! the operand resolves to in the state before the feature.
 
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_ir::assets::{Asset, AssetContent};
@@ -27,8 +28,10 @@ use cadmpeg_ir::design::selection::{
     PickContext, PickDomain, PickResolution, PickTarget, Picked, Picks, PrincipalEntity, RuleTerm,
     Selection, SelectionRule, UnresolvedPick, Witness,
 };
+use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::geometry::{InlineCurve, InlineSurface, ProceduralSurface};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId, SubdId};
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::subd::SubdSurface;
@@ -63,7 +66,9 @@ use cadmpeg_f3d_native::records::feature::derived_base::{
 use cadmpeg_f3d_native::records::feature::derived_context::{
     DesignDerivedContext, DesignDerivedContextScope,
 };
-use cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignExtrudeLimitFace;
+use cadmpeg_f3d_native::records::feature::extrude::limit_face::{
+    DesignExtrudeLimitFace, DesignOccurrencePlace,
+};
 use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
 use cadmpeg_f3d_native::records::feature::hole::{DesignHoleFaceSelection, StartFaceEvidence};
 use cadmpeg_f3d_native::records::feature::input_state::DesignInputEntity;
@@ -103,13 +108,13 @@ type EdgeSlot = (Option<i64>, i64);
 pub(super) struct Index<'a> {
     pub(super) body_tails: Vec<crate::design::decode::body_reference_tails::TailBodyNodes>,
     assets: &'a [Asset],
-    combine_deletions: HashMap<String, bool>,
+    combine_deletions: FastMap<String, bool>,
     pub(super) face_operands: &'a [DesignFaceOperand],
     scopes: HashMap<(&'a str, u32), Option<&'a DesignParameterScope>>,
     entity_scopes: EntityScopes,
-    groups: HashMap<(&'a str, u32), Vec<&'a DesignConstructionOperandGroup>>,
+    groups: FastMap<(&'a str, u32), Vec<&'a DesignConstructionOperandGroup>>,
     faces: HashMap<OperandKey<'a>, Option<&'a DesignFaceOperand>>,
-    direct_faces: HashMap<(&'a str, u32), Vec<&'a DesignFaceOperand>>,
+    direct_faces: FastMap<(&'a str, u32), Vec<&'a DesignFaceOperand>>,
     entities: HashMap<OperandKey<'a>, Option<&'a DesignEntitySelectionOperand>>,
     body_recipes: HashMap<OperandKey<'a>, Option<&'a DesignBodyRecipeOperand>>,
     pub(super) design_types: &'a [SegmentType],
@@ -117,34 +122,35 @@ pub(super) struct Index<'a> {
     edges: HashMap<OperandKey<'a>, Option<EdgeSlot>>,
     group_faces: HashMap<OperandKey<'a>, Option<(i64, i64)>>,
     edge_operands: HashMap<OperandKey<'a>, Option<&'a DesignEdgeOperand>>,
-    fillet_radius_groups: HashMap<(&'a str, u32), Vec<&'a DesignFilletRadiusGroup>>,
+    fillet_radius_groups: FastMap<(&'a str, u32), Vec<&'a DesignFilletRadiusGroup>>,
     scalar_owners: HashMap<OperandKey<'a>, Option<&'a DesignParameterOwner>>,
     pub(super) placements: &'a [DesignPlacementConstruction],
     sketch_placements: HashMap<(&'a str, u64), Option<&'a DesignSketchPlacement>>,
     sketch_placements_by_scope: HashMap<(&'a str, u32), Option<&'a DesignSketchPlacement>>,
-    curves: HashMap<(&'a str, u32, u64), Vec<&'a SketchCurveIdentity>>,
-    curves_by_record: HashMap<(&'a str, u32), Option<&'a SketchCurveIdentity>>,
+    curves: FastMap<(&'a str, u32, u64), Vec<&'a SketchCurveIdentity>>,
+    curves_by_record: FastMap<(&'a str, u32), Option<&'a SketchCurveIdentity>>,
     points: HashMap<(&'a str, u64, u64), Option<&'a SketchPoint>>,
     origins: HashMap<&'a str, HashMap<u64, OriginEntity>>,
     component_origins: HashMap<&'a str, HashMap<String, HashMap<u64, OriginEntity>>>,
     root_component_uuids: HashMap<&'a str, String>,
     trim_cells: HashMap<(&'a str, u32), Option<&'a DesignSurfaceTrimOperation>>,
     settings: HashMap<(&'a str, u64), Option<&'a DesignSheetMetalSettings>>,
-    threads: HashMap<(&'a str, u32), Vec<(&'a DesignParameterScope, &'a DesignThreadConstruction)>>,
+    threads: FastMap<(&'a str, u32), Vec<(&'a DesignParameterScope, &'a DesignThreadConstruction)>>,
     face_sources: HashMap<(&'a str, u32), Option<&'a DesignFaceSourceGroup>>,
-    bodies: HashMap<&'a BodyId, &'a Body>,
-    cages: HashMap<&'a SubdId, &'a SubdSurface>,
+    bodies: FastMap<&'a BodyId, &'a Body>,
+    cages: FastMap<&'a SubdId, &'a SubdSurface>,
     procedural_surfaces: &'a [ProceduralSurface],
+    body_surfaces: FastMap<&'a BodyId, Vec<&'a ProceduralSurface>>,
     body_rows: BodyRows<'a>,
-    meshes: HashMap<(&'a str, u32), Vec<&'a DesignMeshBody>>,
-    partial_meshes: HashSet<(&'a str, u32)>,
+    meshes: FastMap<(&'a str, u32), Vec<&'a DesignMeshBody>>,
+    partial_meshes: FastSet<(&'a str, u32)>,
     inline_meshes: HashMap<(&'a str, u32), Option<&'a DesignInlineMesh>>,
     canvases: HashMap<(&'a str, u32), Option<&'a DesignCanvasImage>>,
     decals: HashMap<(&'a str, u32), Option<&'a DesignDecalImage>>,
     derived_bases: HashMap<(&'a str, u32), Vec<&'a DesignParameterScope>>,
     derived_contexts: super::derived_context::Contexts<'a>,
     partly_captured: HashSet<(&'a str, u32)>,
-    work_points: HashMap<FeatureId, FinitePoint3>,
+    work_points: FastMap<FeatureId, FinitePoint3>,
     history: &'a [Feature],
     records: &'a Records,
     scope_histories: HashMap<String, String>,
@@ -153,8 +159,8 @@ pub(super) struct Index<'a> {
 /// The order of the features in the containers of a design (cadir-v11.md
 /// §5.3).
 pub(super) struct FeatureOrder {
-    features: HashMap<FeatureId, (usize, usize)>,
-    containers: cadmpeg_f3d_native::history_records::fast_map::FastMap<usize, (usize, usize)>,
+    features: FastMap<FeatureId, (usize, usize)>,
+    containers: FastMap<usize, (usize, usize)>,
     kinds: Vec<ContainerOrder>,
 }
 
@@ -166,14 +172,13 @@ enum ContainerOrder {
 
 impl FeatureOrder {
     pub(super) fn new(containers: &[Container]) -> Self {
-        let id_to_index: HashMap<&ContainerId, usize> = containers
+        let id_to_index: FastMap<&ContainerId, usize> = containers
             .iter()
             .enumerate()
             .map(|(index, container)| (container.id(), index))
             .collect();
-        let mut features = HashMap::new();
-        let mut container_places =
-            cadmpeg_f3d_native::history_records::fast_map::FastMap::default();
+        let mut features = FastMap::default();
+        let mut container_places = FastMap::default();
         let mut kinds = Vec::with_capacity(containers.len());
         for (index, container) in containers.iter().enumerate() {
             for (member_index, member) in container.members().into_iter().enumerate() {
@@ -269,11 +274,11 @@ pub(super) struct Read<'a> {
     scope: Scope<'a>,
     pub(super) unordered_sketches: BTreeSet<SketchId>,
     pub(super) unordered_profile_entities: BTreeSet<SketchEntityId>,
-    pub(super) sketch_components: HashMap<SketchId, ProductDefinitionId>,
+    pub(super) sketch_components: FastMap<SketchId, ProductDefinitionId>,
     sketch_entities: HashMap<&'a str, Option<PickTarget>>,
     planar_entities: &'a [SketchEntity<Planar>],
-    sketch_planes: HashMap<&'a SketchId, Option<FrameValue>>,
-    spatial_entities_by_id: HashMap<&'a SpatialSketchEntityId, &'a SketchEntity<Spatial>>,
+    sketch_planes: FastMap<&'a SketchId, Option<FrameValue>>,
+    spatial_entities_by_id: FastMap<&'a SpatialSketchEntityId, &'a SketchEntity<Spatial>>,
     sketches: BTreeSet<&'a SketchId>,
     entity_ids: BTreeSet<&'a SketchEntityId>,
     spatial_sketches: BTreeSet<&'a SpatialSketchId>,
@@ -302,16 +307,33 @@ pub(super) struct Scope<'a> {
     pub(super) inserted: Option<&'a Inserted<'a>>,
 }
 
+/// The procedural surfaces of the faces of each body.
+fn body_surfaces(geometry: &Topology) -> FastMap<&BodyId, Vec<&ProceduralSurface>> {
+    let records = TopologyRecords::new(geometry);
+    let mut surfaces = FastMap::<_, Vec<_>>::default();
+    for face in &geometry.faces {
+        let held = || {
+            let surface = records.surfaces(face.surface.as_str())?;
+            let construction = surface.geometry.procedural_construction()?;
+            let region = &records.shells(face.shell.as_str())?.region;
+            Some((
+                &records.regions(region.as_str())?.body,
+                records.procedural_surfaces(construction.as_str())?,
+            ))
+        };
+        if let Some((body, surface)) = held() {
+            surfaces.entry(body).or_default().push(surface);
+        }
+    }
+    surfaces
+}
+
 impl<'a> Index<'a> {
     pub(super) fn new(
         records: &'a Records,
         assets: &'a [Asset],
         scope_histories: Option<&HashMap<String, String>>,
-        (bodies, cages, procedural_surfaces): (
-            &'a [Body],
-            &'a [SubdSurface],
-            &'a [ProceduralSurface],
-        ),
+        geometry: &'a Topology,
         history: &'a [Feature],
     ) -> Self {
         let empty = HashMap::new();
@@ -335,18 +357,18 @@ impl<'a> Index<'a> {
                     if !scope_histories.contains_key(&scope.id) {
                         records
                             .body_slots
-                            .unique_history_state_pair(state_id, previous)?;
+                            .unique_history_state_pair(&scope.id, state_id, previous)?;
                     }
                 }
                 let deleted = crate::history::feature_outputs::combine_deletes_solid(
                     scope,
-                    &records.histories,
+                    records.histories_of(&scope.id),
                     scope_histories,
                 )?;
                 Some((scope.id.clone(), deleted))
             })
             .collect();
-        let mut groups = HashMap::<_, Vec<_>>::new();
+        let mut groups = FastMap::<_, Vec<_>>::default();
         for group in &records.design_construction_operand_groups {
             if let Some(stream) = native_stream(&group.id) {
                 groups
@@ -358,8 +380,8 @@ impl<'a> Index<'a> {
         for groups in groups.values_mut() {
             groups.sort_by_key(|group| group.scope_reference_ordinal);
         }
-        let mut by_owner = HashMap::<_, Vec<_>>::new();
-        let mut by_record = HashMap::<_, Option<&SketchCurveIdentity>>::new();
+        let mut by_owner = FastMap::<_, Vec<_>>::default();
+        let mut by_record = FastMap::<_, Option<&SketchCurveIdentity>>::default();
         for curve in &records.sketch_curve_identities {
             if let Some(stream) = native_stream(&curve.id) {
                 cadmpeg_core::decode::insert_unique(
@@ -375,7 +397,7 @@ impl<'a> Index<'a> {
                 }
             }
         }
-        let mut threads = HashMap::<_, Vec<_>>::new();
+        let mut threads = FastMap::<_, Vec<_>>::default();
         for scope in &records.design_parameter_scopes {
             let named = scope.thread_construction().and_then(|stored| {
                 let hole = stored.form.hole_reference()?;
@@ -388,8 +410,8 @@ impl<'a> Index<'a> {
                     .push((scope, stored));
             }
         }
-        let mut meshes = HashMap::<_, Vec<_>>::new();
-        let mut partial_meshes = HashSet::new();
+        let mut meshes = FastMap::<_, Vec<_>>::default();
+        let mut partial_meshes = FastSet::default();
         for feature in &records.design_mesh_features {
             let Some(stream) = native_stream(&feature.id) else {
                 continue;
@@ -470,7 +492,7 @@ impl<'a> Index<'a> {
         ) {
             edges.entry(key).or_insert(edge);
         }
-        let mut direct_faces = HashMap::<_, Vec<_>>::new();
+        let mut direct_faces = FastMap::<_, Vec<_>>::default();
         for operand in &records.design_face_operands {
             if let Some(stream) =
                 native_stream(&operand.id).filter(|_| operand.group_record_index().is_none())
@@ -484,7 +506,7 @@ impl<'a> Index<'a> {
         for faces in direct_faces.values_mut() {
             faces.sort_by_key(|operand| operand.scope_reference_ordinal);
         }
-        let mut fillet_radius_groups = HashMap::<_, Vec<_>>::new();
+        let mut fillet_radius_groups = FastMap::<_, Vec<_>>::default();
         for group in &records.design_fillet_radius_groups {
             if let Some(stream) = native_stream(&group.id) {
                 fillet_radius_groups
@@ -665,9 +687,22 @@ impl<'a> Index<'a> {
                         Some(((native_stream(&group.id)?, group.scope_record_index), group))
                     }),
             ),
-            bodies: bodies.iter().map(|body| (&body.id, body)).collect(),
-            cages: cages.iter().map(|cage| (&cage.id, cage)).collect(),
-            procedural_surfaces,
+            bodies: geometry
+                .bodies
+                .iter()
+                .map(|body| (&body.id, body))
+                .collect(),
+            cages: geometry.subds.iter().map(|cage| (&cage.id, cage)).collect(),
+            procedural_surfaces: &geometry.procedural_surfaces,
+            body_surfaces: if records
+                .design_parameter_scopes
+                .iter()
+                .any(|scope| scope.thread_construction().is_some())
+            {
+                body_surfaces(geometry)
+            } else {
+                FastMap::default()
+            },
             history,
             records,
             scope_histories: scope_histories.clone(),
@@ -738,7 +773,7 @@ impl<'a> Read<'a> {
             scope,
             unordered_sketches: BTreeSet::new(),
             unordered_profile_entities: BTreeSet::new(),
-            sketch_components: HashMap::new(),
+            sketch_components: FastMap::default(),
             sketch_entities: unique_index(planar.chain(spatial)),
             planar_entities: &sketches.entities,
             sketch_planes: sketches
@@ -797,8 +832,21 @@ impl<'a> Read<'a> {
         self.index.combine_deletions.get(&scope.id).copied()
     }
 
-    pub(super) fn procedural_surfaces(&self) -> &'a [ProceduralSurface] {
-        self.index.procedural_surfaces
+    /// The procedural surfaces of the faces of the bodies that `scope` makes,
+    /// or of the final model where the scope names no body of it.
+    pub(super) fn procedural_surfaces(
+        &self,
+        scope: &DesignParameterScope,
+    ) -> Vec<&'a ProceduralSurface> {
+        match self.outputs(scope).filter(|bodies| !bodies.is_empty()) {
+            Some(bodies) => bodies
+                .iter()
+                .filter_map(|body| self.index.body_surfaces.get(body))
+                .flatten()
+                .copied()
+                .collect(),
+            None => self.index.procedural_surfaces.iter().collect(),
+        }
     }
 
     pub(super) fn cages(&self, ids: &[SubdId]) -> Option<Vec<SubdSurface>> {
@@ -985,7 +1033,7 @@ impl<'a> Read<'a> {
     pub(super) fn sole_type(&self, stream: &str, record: u32) -> Option<&'a SegmentTypeData> {
         let mut types = self.index.design_types.iter().filter(|design_type| {
             native_stream(design_type.id()).is_some_and(|scope| {
-                crate::design::decode::meta::meta_scope_matches_bulk(scope, stream)
+                cadmpeg_f3d_native::ids::meta_stream_pairs_entry(scope, stream)
             }) && design_type
                 .entities
                 .values()
@@ -1145,20 +1193,14 @@ impl<'a> Read<'a> {
     }
 
     fn identifies_a_design_record(&self, scope: &'a DesignParameterScope, record: u32) -> bool {
-        let stream = native_stream(&scope.id)
-            .and_then(|stream| stream.strip_prefix("f3d:"))
-            .and_then(cadmpeg_core::text::percent_decoded);
+        let stream = native_stream(&scope.id).and_then(cadmpeg_f3d_native::ids::stream_entry_name);
         self.entity(scope, record)
             .zip(stream)
             .and_then(|(selection, stream)| {
                 self.sole_type(&stream, selection.identity_record_index())
             })
             .is_some_and(|identity| {
-                identity.version == 0
-                    && identity
-                        .type_guid
-                        .as_str()
-                        .eq_ignore_ascii_case(TRACKED_ENTITY_IDENTITY_TYPE_GUID)
+                identity.version == 0 && identity.is_type(TRACKED_ENTITY_IDENTITY_TYPE_GUID)
             })
     }
 
@@ -1277,10 +1319,9 @@ impl<'a> Read<'a> {
                         .and_then(|selected| selected.member_evidence.get(ordinal))
                         .and_then(Option::as_ref)
                     {
-                        pick.resolution = Some(PickResolution::Unresolved(UnresolvedPick {
-                            reason: unresolved_reason(unresolved.reason),
-                            candidates: None,
-                        }));
+                        pick.resolution = Some(PickResolution::Unresolved(UnresolvedPick::new(
+                            unresolved_reason(unresolved.reason),
+                        )));
                     }
                     return vec![pick];
                 };
@@ -1353,10 +1394,10 @@ impl<'a> Read<'a> {
         if !scope_histories.contains_key(&scope.id) && records.body_slots.is_populated() {
             records
                 .body_slots
-                .unique_history_state_pair(current, previous)?;
+                .unique_history_state_pair(&scope.id, current, previous)?;
         }
         let (history, state, before) = unique_history_state_pair(
-            histories_of_scope(&scope.id, scope_histories, &records.histories),
+            histories_of_scope(&scope.id, scope_histories, records.histories_of(&scope.id)),
             current,
             previous,
         )?;
@@ -1421,21 +1462,16 @@ impl<'a> Read<'a> {
         let picks = match together {
             None => Picks::Named(seeds),
             Some(together) => Picks::Rule {
-                terms: vec![RuleTerm {
-                    rule: SelectionRule::Native(cadmpeg_ir::codec_name!("f3d:operand_group")),
+                terms: vec![RuleTerm::new(
+                    SelectionRule::Native(cadmpeg_ir::codec_name!("f3d:operand_group")),
                     seeds,
-                    propagation: None,
-                }],
+                )],
                 excluded: Vec::new(),
                 resolved: Some(together),
             },
         };
         let at = self.face_state_anchor(scope, group).unwrap_or(selection.at);
-        Some(Selection {
-            at,
-            picks,
-            native: None,
-        })
+        Some(Selection::new(at, picks))
     }
 
     fn together(
@@ -1456,7 +1492,7 @@ impl<'a> Read<'a> {
                 let held = Self::input(scope, selected.state_id, selected.entity, *slot)?;
                 Some(Picked {
                     witness: Some(held.witness.clone()),
-                    ..selections::picked(PickTarget::Native { within: None })
+                    ..Picked::new(PickTarget::Native { within: None })
                 })
             })
             .collect::<Option<_>>()
@@ -1535,10 +1571,7 @@ impl<'a> Read<'a> {
         } = self.scope;
         let target = places.path(occurrence, definition)?;
         Some(PickContext::InContext {
-            assembly: DefinitionRef {
-                definition: definition.clone(),
-                configuration: None,
-            },
+            assembly: DefinitionRef::new(definition.clone()),
             own: component
                 .and_then(|component| places.placement(component, definition).ok().flatten()),
             target: Some(target),
@@ -1560,11 +1593,19 @@ impl<'a> Read<'a> {
         limit: &DesignExtrudeLimitFace,
         component: Option<&ProductDefinitionId>,
     ) -> Option<LimitReach> {
+        self.place_reach((&limit.own, &limit.target), component)
+    }
+
+    pub(super) fn place_reach(
+        &self,
+        (own, target): (&DesignOccurrencePlace, &DesignOccurrencePlace),
+        component: Option<&ProductDefinitionId>,
+    ) -> Option<LimitReach> {
         let Scope {
             definition, places, ..
         } = self.scope;
-        let own = places.named(&limit.own.keys, definition)?;
-        let target = places.named(&limit.target.keys, definition)?;
+        let own = places.named(&own.keys, definition)?;
+        let target = places.named(&target.keys, definition)?;
         Some(self.reach_between(own, target, component))
     }
 
@@ -1626,10 +1667,7 @@ impl<'a> Read<'a> {
         match below {
             Some(below) => PickContext::Occurrence(OccurrencePath(below)),
             None => PickContext::InContext {
-                assembly: DefinitionRef {
-                    definition: self.scope.definition.clone(),
-                    configuration: None,
-                },
+                assembly: DefinitionRef::new(self.scope.definition.clone()),
                 own,
                 target: (!target.0.is_empty()).then_some(target),
             },
@@ -1771,13 +1809,8 @@ impl<'a> Read<'a> {
         component: Option<&ProductDefinitionId>,
     ) -> Option<Picked> {
         Some(Picked {
-            target: PickTarget::Component,
             context: Some(PickContext::Occurrence(self.path(occurrence, component)?)),
-            native: None,
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
+            ..Picked::new(PickTarget::Component)
         })
     }
 
@@ -2259,10 +2292,7 @@ impl<'a> Read<'a> {
         if home == own {
             return None;
         }
-        let whole = |definition: &ProductDefinitionId| DefinitionRef {
-            definition: definition.clone(),
-            configuration: None,
-        };
+        let whole = |definition: &ProductDefinitionId| DefinitionRef::new(definition.clone());
         let Ok(target) = places.placement(home, definition) else {
             return Some(PickContext::Definition(whole(home)));
         };
@@ -2927,7 +2957,7 @@ impl<'a> Read<'a> {
     ) -> Option<Selection<O>> {
         let single_pick = |target: PickTarget| match member_record {
             Some(record) => named(target, record),
-            None => selections::picked(target),
+            None => Picked::new(target),
         };
         let picks = match profile {
             DesignSelectedProfile::Sketch(sketch) => {
@@ -2938,14 +2968,14 @@ impl<'a> Read<'a> {
             DesignSelectedProfile::Entities(entities) => entities
                 .iter()
                 .map(|id| {
-                    let pick = || selections::picked(PickTarget::SketchEntity(id.clone()));
+                    let pick = || Picked::new(PickTarget::SketchEntity(id.clone()));
                     self.entity_ids.contains(id).then(pick)
                 })
                 .collect::<Option<_>>()?,
             DesignSelectedProfile::SpatialEntities(entities) => entities
                 .iter()
                 .map(|id| {
-                    let pick = || selections::picked(PickTarget::SpatialSketchEntity(id.clone()));
+                    let pick = || Picked::new(PickTarget::SpatialSketchEntity(id.clone()));
                     self.spatial_entity_ids.contains(id).then(pick)
                 })
                 .collect::<Option<_>>()?,
@@ -2953,9 +2983,8 @@ impl<'a> Read<'a> {
                 .iter()
                 .map(|piece| {
                     let pick = || {
-                        let mut pick = selections::picked(PickTarget::SpatialSketchEntity(
-                            piece.entity.clone(),
-                        ));
+                        let mut pick =
+                            Picked::new(PickTarget::SpatialSketchEntity(piece.entity.clone()));
                         pick.domain = piece
                             .interval
                             .map(|[start, end]| PickDomain::EdgeInterval { start, end });
@@ -2995,7 +3024,7 @@ impl<'a> Read<'a> {
                 (self.sketches.contains(sketch)
                     && uses.all(|usage| self.entity_ids.contains(&usage.entity)))
                 .then(|| {
-                    selections::picked(PickTarget::SketchRegion {
+                    Picked::new(PickTarget::SketchRegion {
                         sketch: sketch.clone(),
                         region: region.clone(),
                     })
@@ -3062,6 +3091,20 @@ impl<'a> Read<'a> {
             .spatial_profile_point(scope)
             .map_or_else(|| placement_origin(placement, false), FinitePoint3::get);
         Some((origin, normal))
+    }
+
+    pub(super) fn profile_plane_value(
+        &self,
+        scope: &'a DesignParameterScope,
+    ) -> Option<PlaneValue> {
+        let (origin, _) = self.profile_plane(scope)?;
+        let placement = self.profile_placement(scope)?;
+        let [x, y, z, _] = placement.transform().map(|row| row[0]);
+        Some(PlaneValue {
+            origin: FinitePoint3::new(origin)?,
+            normal: placement.normal()?,
+            x_axis: UnitVector3::normalized(Vector3::new(x, y, z))?,
+        })
     }
 
     /// A point of the plane of the spatial Sketch curves that `scope` selects.
@@ -3466,7 +3509,7 @@ pub(super) fn named(target: PickTarget, record: impl Into<i64>) -> Picked {
             codec: cadmpeg_ir::codec_id!("f3d"),
             value: NativeNameValue::Integers(vec![record.into()]),
         }),
-        ..selections::picked(target)
+        ..Picked::new(target)
     }
 }
 
@@ -3545,11 +3588,7 @@ mod tests {
             &document.records,
             &document.ir.model.assets,
             None,
-            (
-                &document.ir.geometry.bodies,
-                &document.ir.geometry.subds,
-                &document.ir.geometry.procedural_surfaces,
-            ),
+            &document.ir.geometry,
             &document.ir.design.features,
         );
         run(&Read::new(
@@ -3649,11 +3688,10 @@ mod tests {
         let sketch = SketchId::mint("f3d:model:sketch#1").unwrap();
         let line = SketchEntityId::mint("f3d:model:sketch-entity#1").unwrap();
         let mut document = Document::new([scope(DesignFeatureKind::Revolve)]);
-        document.sketches.records = vec![Sketch {
-            id: sketch.clone(),
-            owner: FeatureId::mint("f3d:model:feature#sketch").unwrap(),
-            name: None,
-            plane: SketchPlane::Placed(Box::new(Construction::new(
+        document.sketches.records = vec![Sketch::new(
+            sketch.clone(),
+            FeatureId::mint("f3d:model:feature#sketch").unwrap(),
+            SketchPlane::Placed(Box::new(Construction::new(
                 Vec::new(),
                 Some(FrameValue {
                     origin: FinitePoint3::ZERO,
@@ -3662,31 +3700,16 @@ mod tests {
                     z_axis: UnitVector3::X_AXIS,
                 }),
             ))),
-            origin: None,
-            solve: SketchSolve {
-                state: None,
-                status: EvaluationStatus::Current,
-            },
-            loops: Vec::new(),
-            native_options: BTreeMap::default(),
-            source_settings: BTreeMap::default(),
-            native_ref: None,
-        }];
-        document.sketches.entities = vec![SketchEntity {
-            id: line.clone(),
+            SketchSolve::new(EvaluationStatus::Current),
+        )];
+        document.sketches.entities = vec![SketchEntity::new(
+            line.clone(),
             sketch,
-            definition: EntityDefinition::Free(PlanarCurve::Line {
+            EntityDefinition::Free(PlanarCurve::Line {
                 start: FinitePoint2::new(Point2::new(3.0, 5.0)).unwrap(),
                 end: FinitePoint2::new(Point2::new(3.0, 1.0)).unwrap(),
             }),
-            roles: Vec::new(),
-            construction: None,
-            centerline: None,
-            native: None,
-            native_options: BTreeMap::default(),
-            source_settings: BTreeMap::default(),
-            native_ref: None,
-        }];
+        )];
         with_read(&document, &BTreeSet::new(), |read| {
             let pick = named(PickTarget::SketchEntity(line.clone()), 1);
             assert_eq!(
@@ -3733,11 +3756,7 @@ mod tests {
             &document.records,
             &document.ir.model.assets,
             None,
-            (
-                &document.ir.geometry.bodies,
-                &document.ir.geometry.subds,
-                &document.ir.geometry.procedural_surfaces,
-            ),
+            &document.ir.geometry,
             &document.ir.design.features,
         );
         index.body_tails = document.body_tails.clone();

@@ -57,7 +57,7 @@ pub(crate) fn own_pose(
         if !reaches(path) {
             continue;
         }
-        let Some(stored) = neutral_affine(super::pose_rows(path.transform)) else {
+        let Some(stored) = neutral_affine(crate::xref::pose_rows(path.transform)) else {
             continue;
         };
         let world = source
@@ -238,7 +238,7 @@ fn place(
         };
         let owners = tree.owner_records(&model.occurrences, position, None, |owner| {
             records.get(owner.native_ref.as_ref()?.as_str()).copied()
-        });
+        })?;
         let owner_world = tree.owner_world(&model.occurrences, position, None)?;
         if at_chain_pose(reference, occurrence, &owners) {
             let chain = reference

@@ -14,25 +14,16 @@ fn record(key: u32) -> String {
 
 fn feature(key: u32) -> Feature {
     Feature {
-        unstated: None,
-        id: FeatureId::mint(format!("sldprt:model:feature#{key}")).expect("an id"),
-        name: None,
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation: FeatureOperation::Native {
+        native_ref: cadmpeg_ir::native::native_record_id(record(key)),
+        ..Feature::new(
+            FeatureId::mint(format!("sldprt:model:feature#{key}")).expect("an id"),
+            FeatureDefinition::new(FeatureOperation::Native {
                 kind: cadmpeg_ir::codec_name!("sldprt:Feature"),
                 marker: None,
                 native_options: NativeOptions::new(),
                 source_settings: NativeOptions::new(),
-            },
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        native_ref: cadmpeg_ir::native::native_record_id(record(key)),
+            }),
+        )
     }
 }
 

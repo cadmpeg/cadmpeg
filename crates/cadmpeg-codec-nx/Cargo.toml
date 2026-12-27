@@ -35,6 +35,7 @@ sha2.workspace = true
 twox-hash.workspace = true
 
 [dev-dependencies]
+cadmpeg-check.workspace = true
 cadmpeg-test-features.workspace = true
 cadmpeg-parasolid = { workspace = true, features = ["test-support"] }
 

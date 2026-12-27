@@ -52,23 +52,22 @@ use crate::annotations::{
 use crate::codec::loss::DecodeLossCode;
 use crate::document::Topology;
 use crate::eval::admission::ModelEvaluationPass;
+use crate::eval::carrier_ends::{
+    compared_chunks, pcurve_image_comparisons, ComparedCarrier, CurveEndComparisons,
+    VertexComparison,
+};
 use crate::eval::decode::{curve_point, surface_point_solved};
 use crate::eval::finite_or_refusal;
 use crate::geometry::{Curve, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
-use crate::index::identities::FastBuildHasher;
+use crate::identity_hash::FastBuildHasher;
 use crate::index::ModelIndex;
 use crate::math::minimum;
 use crate::math::Point3;
 use crate::provenance::Exactness;
+use crate::queries::states::visit::{visit_resolved_states, StateView};
 use crate::report::loss::LossNote;
 use crate::scalar::PositiveLength;
 use crate::topology::{IncreasingParameterInterval, Vertex};
-use crate::validate::design::resolved::visit::StateView;
-use crate::validate::geometry_consistency::{
-    compared_chunks, pcurve_image_comparisons, ComparedCarrier, CurveEndComparisons,
-    VertexComparison,
-};
-use crate::validate::process::evaluations::visit_resolved_states;
 use crate::CadIr;
 
 const CARRIER_DISTANCE_FACTOR: f64 = 2.0;
@@ -81,7 +80,7 @@ const SURFACE_PROJECTION_WORK: usize = 1_000_000;
 
 const SURFACE_CLEARANCE_WORK: usize = 100_000;
 
-pub(super) fn widen(
+pub fn widen(
     ir: &mut CadIr,
     annotations: &mut Annotations,
     policy: &DecodePolicy,
@@ -1144,7 +1143,7 @@ mod tests;
 #[cfg(test)]
 mod parallel_tests {
     use super::*;
-    use crate::validate::design::fixture::{document, id};
+    use crate::test_support::design::{document, id};
 
     #[test]
     fn ordered_widening_preserves_refusals_and_inherited_tolerances() {

@@ -193,7 +193,8 @@ pub(super) fn extrude(
     unused(prologue, &measures, &faces, source);
     at_target::state(stored, last, at_body, &mut span, &faces, source, losses);
     if let Some(span) = &mut span {
-        if ends_at_geometry(span) {
+        let at_point = |group: &&Group| limit_point::read(group, source).is_some();
+        if ends_at_geometry(span) || faces.ends.iter().any(at_point) {
             match extent_word(prologue) {
                 Some(word)
                     if face_extend::state(prologue, word, faces.end(), span, source, losses) => {}
@@ -208,7 +209,7 @@ pub(super) fn extrude(
         }
     }
     let draft = draft(
-        prologue,
+        span.as_ref(),
         &measures,
         sides,
         origin == Some(ExtrudeOrigin::ProfilePlane),
@@ -256,18 +257,12 @@ pub(super) fn extrude(
     let targets = targets(prologue.operation(), source);
     let direction = reversed.map(|reversed| travel(&profile, reversed, source.read));
     Some(FeatureOperation::Extrude(Box::new(Extrude {
-        profile,
-        loops: None,
         direction,
         origin,
         span,
         draft,
-        fit: None,
-        outside: None,
-        sheet_cut: None,
-        output: output(prologue.operation(), body, targets),
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Extrude::new(profile, output(prologue.operation(), body, targets))
     })))
 }
 
@@ -330,14 +325,12 @@ fn walls_behind_opaque_word(
 
 fn type_version(source: &Source<'_>) -> Option<u32> {
     let scope = source.scope;
-    let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id)?.strip_prefix("f3d:")?;
-    let entry = cadmpeg_core::text::percent_decoded(stream)?;
+    let entry = cadmpeg_f3d_native::ids::stream_entry_name(
+        cadmpeg_f3d_native::ids::native_stream(&scope.id)?,
+    )?;
     let record = u64::from(scope.record_index);
     let row = bulk_stream_types(source.read.index.design_types, &entry).find(|row| {
-        row.type_guid
-            .as_str()
-            .eq_ignore_ascii_case(EXTRUDE_TYPE_GUID)
-            && row.entities.values().any(|entity| *entity == record)
+        row.is_type(EXTRUDE_TYPE_GUID) && row.entities.values().any(|entity| *entity == record)
     })?;
     Some(row.version)
 }
@@ -809,11 +802,7 @@ fn extent(
                         .note(unstated_measure_message(source.feature)),
                 );
             }
-            let span = Span::Symmetric {
-                amount,
-                measure,
-                limit: None,
-            };
+            let span = Span::symmetric_partial(amount, measure);
             (Some(span), Sides::Symmetric)
         }
         StoredExtent::Between { start, end, sides } => {
@@ -915,6 +904,10 @@ fn to_group(
     }
     if let Some(point) = limit_point::read(group, source) {
         if let Some(offset) = offset {
+            let plane = point.offset_plane(offset, source);
+            if let Some(plane) = plane.filter(|_| in_profile_frame(group, source)) {
+                return Limit::ToPlane(plane);
+            }
             keep_offset(side, offset, native_options, source);
         }
         return Limit::ToPoint(point.construction());
@@ -1402,7 +1395,7 @@ fn regions_without_holes(profile: &OrderedSelection) -> bool {
 }
 
 fn draft(
-    prologue: DesignExtrudePrologue,
+    span: Option<&Span<Length>>,
     measures: &Measures,
     sides: Sides,
     from_profile: bool,
@@ -1411,29 +1404,27 @@ fn draft(
 ) -> Option<ExtrudeDraft> {
     let [first, second] = measures.tapers.each_ref().map(Option::as_ref);
     first.or(second)?;
-    let ends = match sides {
-        Sides::One if second.is_none() => Some([first, None]),
-        Sides::Symmetric if second.is_none() => Some(match prologue.extent() {
-            Some(DesignExtrudeExtent::SymmetricThroughAll) => [first, first],
-            _ => [first, None],
-        }),
-        Sides::Two | Sides::Ahead { last: 0 } => Some([first, second]),
-        Sides::Second => Some([second, None]),
-        Sides::Ahead { .. } => Some([second, first]),
-        Sides::One | Sides::Symmetric | Sides::Same => None,
+    let (ends, symmetric) = match sides {
+        Sides::One if second.is_none() => (Some([first, None]), false),
+        Sides::Symmetric if second.is_none() => (Some([first, None]), true),
+        Sides::Two | Sides::Ahead { last: 0 } => (Some([first, second]), false),
+        Sides::Second => (Some([second, None]), false),
+        Sides::Ahead { .. } => (Some([second, first]), false),
+        Sides::One | Sides::Symmetric | Sides::Same => (None, false),
     };
     if ends.is_none() {
         source.unstated("the taper");
     }
     if let Some([end, start]) = ends.filter(|_| from_profile) {
         let angle = |taper: Option<&Measure>| taper.and_then(|taper| taper.angle(-1.0));
-        return Some(ExtrudeDraft {
-            end: angle(end),
-            start: angle(start),
-            neutral: Some(DraftNeutral::Origin),
-            holes: Some(HoleDraft::WithRegion),
-        })
-        .filter(|draft| draft.end.is_some() || draft.start.is_some());
+        return ExtrudeDraft::for_span(
+            span,
+            angle(end),
+            angle(start),
+            symmetric,
+            Some(DraftNeutral::Origin),
+            Some(HoleDraft::WithRegion),
+        );
     }
     for (taper, key) in [
         (first, cadmpeg_ir::codec_name!("f3d:TaperAngle")),
@@ -1450,21 +1441,20 @@ pub(super) fn resolve_symmetric_measures(
     ir: &mut cadmpeg_ir::CadIr,
     records: &super::records::Records,
     projected_scope: Option<&cadmpeg_ir::ids::ProductDefinitionId>,
+    limits: &cadmpeg_core::decode::ResourceLimits,
     marks: &mut Vec<super::exactness::Mark>,
     losses: &mut Vec<LossNote>,
 ) {
     use std::collections::{HashMap, HashSet};
 
-    use cadmpeg_core::decode::ResourceLimits;
     use cadmpeg_ir::design::container::Container;
-    use cadmpeg_ir::design::edit::SymmetricStartPolicy;
     use cadmpeg_ir::design::feature::FeatureOperation;
     use cadmpeg_ir::design::ops::shared::Span;
     use cadmpeg_ir::design::refs::Member;
-    use cadmpeg_ir::index::FastBuildHasher;
+    use cadmpeg_ir::identity_hash::FastBuildHasher;
+    use cadmpeg_ir::queries::symmetric::SymmetricStartPolicy;
     use cadmpeg_ir::Exactness;
 
-    let limits = ResourceLimits::desktop();
     let empty_start_features: std::collections::BTreeSet<_> = records
         .design_parameter_scopes
         .iter()
@@ -1532,7 +1522,7 @@ pub(super) fn resolve_symmetric_measures(
         return;
     }
 
-    let resolved = ir.resolve_symmetric_extrude_measures_with_policy(&requests, &limits);
+    let resolved = ir.resolve_symmetric_extrude_measures_with_policy(&requests, limits);
     let mut updates = Vec::new();
     for ((feature_idx, fid), measured) in candidates.into_iter().zip(resolved) {
         if let Some(measured) = measured {

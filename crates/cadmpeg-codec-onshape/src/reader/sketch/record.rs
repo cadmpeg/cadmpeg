@@ -4,11 +4,9 @@
 //! Regions, the design sketch builder, and sketch-entity selections read this
 //! record.
 
-use std::collections::BTreeMap;
-
 use cadmpeg_core::json;
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::design::construction::FrameValue;
+use cadmpeg_ir::design::construction::{FrameValue, PlaneValue};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
@@ -69,6 +67,21 @@ impl SketchFrame {
         };
         FrameValue::from_axes(origin, axis(self.normal)?, axis(self.u_axis)?)
             .ok_or_else(|| "the sketch frame is degenerate".to_owned())
+    }
+
+    pub(in crate::reader) fn plane(self) -> Mapping<PlaneValue> {
+        let frame = self.value()?;
+        Ok(PlaneValue {
+            origin: frame.origin,
+            normal: frame.z_axis,
+            x_axis: frame.x_axis,
+        })
+    }
+
+    /// The model point at `point` of the frame's plane.
+    pub(in crate::reader) fn at(&self, point: Point2) -> [f64; 3] {
+        let v = topology::cross(self.normal, self.u_axis);
+        std::array::from_fn(|i| self.origin[i] + point.u * self.u_axis[i] + point.v * v[i])
     }
 }
 
@@ -252,10 +265,7 @@ impl SolvedGeometry {
                 point(*anchor)?;
                 return Ok(EntityDefinition::Defined {
                     form: Box::new(EntityForm::Text(Box::new(
-                        cadmpeg_ir::design::ops::sketch::SketchText {
-                            text: content.clone(),
-                            layout: None,
-                        },
+                        cadmpeg_ir::design::ops::sketch::SketchText::new(content.clone()),
                     ))),
                     solved: None,
                 });
@@ -323,16 +333,8 @@ impl SolvedEntity {
 
     pub(in crate::reader) fn planar(&self, sketch: &SketchId) -> Mapping<SketchEntity<Planar>> {
         Ok(SketchEntity {
-            id: self.id.clone(),
-            sketch: sketch.clone(),
-            definition: self.geometry.design()?,
-            roles: Vec::new(),
             construction: Some(self.construction),
-            centerline: None,
-            native: None,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-            native_ref: None,
+            ..SketchEntity::new(self.id.clone(), sketch.clone(), self.geometry.design()?)
         })
     }
 }

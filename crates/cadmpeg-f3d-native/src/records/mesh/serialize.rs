@@ -260,13 +260,13 @@ impl Serialize for TextureRef<'_> {
     }
 }
 
-struct TextureRows<'a>(&'a DesignMeshTextureTable);
+struct TextureRows<'a>(Option<&'a DesignMeshTextureTable>);
 
 impl Serialize for TextureRows<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.0.resources.iter().map(|resource| TextureRef {
-            table: self.0,
-            resource,
+        serializer.collect_seq(self.0.into_iter().flat_map(|table| {
+            let rows = table.resources.iter();
+            rows.map(move |resource| TextureRef { table, resource })
         }))
     }
 }
@@ -338,21 +338,26 @@ impl Serialize for DesignMeshFeature {
             collection_flagged_data: Option<&'a super::DesignMeshFlaggedCollection>,
             #[serde(skip_serializing_if = "Option::is_none")]
             collection_received_count: Option<u32>,
-            texture_table_record: RecordRef<'a>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            texture_table_record: Option<RecordRef<'a>>,
             body_count_offsets: [u64; 2],
             body_record_indices: SliceColumn<'a, DesignMeshBody, u32>,
             scope_body_reference_offsets: ScopeOffsets<'a>,
             collection_body_reference_offsets: BodyReferenceOffsets,
             texture_table_reference_offset: u64,
-            collection_owner_record: RecordRef<'a>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            collection_owner_record: Option<RecordRef<'a>>,
             collection_owner_reference_offset: u64,
-            collection_owner_backlink_offset: u64,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            collection_owner_backlink_offset: Option<u64>,
             #[serde(skip_serializing_if = "Option::is_none")]
             collection_owner_name_count: Option<u32>,
             #[serde(skip_serializing_if = "Option::is_none")]
             collection_owner_native_frame: Option<NativeBytes<&'a [u8]>>,
-            texture_flags_count_offset: u64,
-            texture_filename_count_offset: u64,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            texture_flags_count_offset: Option<u64>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            texture_filename_count_offset: Option<u64>,
             bodies: SliceColumn<'a, DesignMeshBody, BodyRef<'a>>,
             #[serde(skip_serializing_if = "<[super::DesignMeshUnjoinedBody]>::is_empty")]
             unjoined_bodies: &'a [super::DesignMeshUnjoinedBody],
@@ -365,6 +370,7 @@ impl Serialize for DesignMeshFeature {
             + u64_from_index(crate::layout::paramesh_mesh_collection_base_prefix::LEN);
         let body_count = u32::try_from(self.bodies.len() + self.unjoined_bodies.len())
             .map_err(|_| serde::ser::Error::custom("mesh body count exceeds u32"))?;
+        let (table, owner) = (self.texture_table.as_ref(), self.collection_owner.as_ref());
         Wire {
             id: &self.id,
             scopes: ScopeRows(&self.scopes),
@@ -372,7 +378,7 @@ impl Serialize for DesignMeshFeature {
             collection_base_record: RecordRef::collection_base(&self.collection),
             collection_flagged_data: self.collection.flagged_data.as_ref(),
             collection_received_count: self.collection.received_count(),
-            texture_table_record: RecordRef::from_identity(self.texture_table.record()),
+            texture_table_record: table.map(|table| RecordRef::from_identity(table.record())),
             body_count_offsets: self.body_count_offsets(),
             body_record_indices: SliceColumn::new(&self.bodies, |body| {
                 body.placement.record.record_index()
@@ -383,19 +389,22 @@ impl Serialize for DesignMeshFeature {
                 count: body_count,
             },
             texture_table_reference_offset: self.collection.texture_table_reference_offset(),
-            collection_owner_record: RecordRef::from_identity(&self.collection_owner.record),
+            collection_owner_record: owner.map(|owner| RecordRef::from_identity(&owner.record)),
             collection_owner_reference_offset: self.collection.owner_reference_offset(),
-            collection_owner_backlink_offset: self.collection_owner.backlink_offset(),
-            collection_owner_name_count: self.collection_owner.name_count(),
-            collection_owner_native_frame: self
-                .collection_owner
-                .native_frame()
+            collection_owner_backlink_offset: owner
+                .map(super::DesignMeshCollectionOwner::backlink_offset),
+            collection_owner_name_count: owner
+                .and_then(super::DesignMeshCollectionOwner::name_count),
+            collection_owner_native_frame: owner
+                .and_then(super::DesignMeshCollectionOwner::native_frame)
                 .map(NativeBytes::from),
-            texture_flags_count_offset: self.texture_table.flags_count_offset(),
-            texture_filename_count_offset: self.texture_table.filename_count_offset(),
+            texture_flags_count_offset: table
+                .map(super::DesignMeshTextureTable::flags_count_offset),
+            texture_filename_count_offset: table
+                .map(super::DesignMeshTextureTable::filename_count_offset),
             bodies: SliceColumn::new(&self.bodies, BodyRef),
             unjoined_bodies: &self.unjoined_bodies,
-            textures: TextureRows(&self.texture_table),
+            textures: TextureRows(table),
             operation_bodies: &self.operation_bodies,
         }
         .serialize(serializer)

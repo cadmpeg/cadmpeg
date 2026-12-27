@@ -2,6 +2,7 @@
 
 use super::super::super::own_rings::{group_regions, resolve_group, Coincident};
 use super::*;
+use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use cadmpeg_ir::scalar::Angle;
 use std::f64::consts::{FRAC_PI_2, TAU};
@@ -171,8 +172,7 @@ fn read_regions(
     }
     let work = ProfileGeometryWork::new();
     let scope_histories = HashMap::new();
-    let mut resolution =
-        planar_resolution(&[], &placements, &curves, &sketches, &entities).path_resolution();
+    let mut resolution = planar_resolution(&[], &placements, &curves, &sketches, &entities).paths;
     resolution.profile_curves = &selections;
     let own = crate::test_support::with_decode_context(|ctx| {
         let scoped = ExtrudeProfileResolution {
@@ -194,7 +194,7 @@ fn read_regions(
         PlanarProfileRef::SketchRegions { regions, .. } => regions.to_vec(),
         other => panic!("sketch regions: {other:?}"),
     });
-    (regions, work.coincident_direction_assumed())
+    (regions, work.assumed().holds(ProfileNotes::COINCIDENT))
 }
 
 const WHOLE_SIDES: [(u64, [u32; 3]); 4] = [

@@ -11,7 +11,7 @@ use cadmpeg_ir::products::{
     ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
 };
 use cadmpeg_ir::report::export::ExportReport;
-use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_parasolid::test_support::transmit::WireCircle;
 use cadmpeg_parasolid::xt::file::{self, TransmitFileForm};
@@ -31,6 +31,16 @@ fn write(ir: &CadIr) -> Result<(Vec<u8>, ExportReport), EncodeError> {
     let mut bytes = Vec::new();
     let report = plan.write_to(&mut bytes).expect("the transmit file writes");
     Ok((bytes, report))
+}
+
+/// `ir` with a tolerance on each edge, so that the FINs state the
+/// parameter-space curves.
+pub(super) fn with_tolerant_edges(mut ir: CadIr) -> CadIr {
+    for edge in &mut ir.geometry.edges {
+        edge.tolerance =
+            PositiveLength::new(cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM);
+    }
+    ir
 }
 
 fn read(bytes: &[u8]) -> DecodeResult {
@@ -291,11 +301,8 @@ fn a_nested_override_changes_one_placement() {
         .unwrap();
     let holder = ir.model.occurrences.iter_mut().find(|row| row.id == root);
     holder.unwrap().overrides = vec![cadmpeg_ir::products::NestedOverride {
-        path: [child].into_iter().collect(),
-        transform: None,
         suppressed: Some(true),
-        visible: None,
-        representation: None,
+        ..cadmpeg_ir::products::NestedOverride::new([child].into_iter().collect())
     }];
     let decoded = read(&write(&ir).unwrap().0);
     assert_eq!(depths(decoded.ir()).len(), before.len() - 1);
@@ -379,12 +386,8 @@ fn an_unranged_line_pcurve_reads_back_on_its_coedge() {
         geometry: PcurveGeometry::Line(LinePcurve::try_new(origin, direction).unwrap()),
         metadata: PcurveMetadata::default(),
     });
-    ir.geometry.coedges[0].pcurves.push(PcurveUse {
-        pcurve,
-        isoparametric: None,
-        parameter_range: None,
-    });
-    let (bytes, _) = write(&ir).unwrap();
+    ir.geometry.coedges[0].pcurves.push(PcurveUse::new(pcurve));
+    let (bytes, _) = write(&with_tolerant_edges(ir.clone())).unwrap();
     let decoded = read(&bytes);
     let uses: usize = decoded
         .ir()
@@ -440,15 +443,10 @@ fn a_region_free_body_is_omitted_and_charged() {
     use cadmpeg_ir::topology::{Body, BodyKind};
 
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
-    ir.geometry.bodies.push(Body {
-        id: cadmpeg_ir::ids::BodyId::mint("test:model:body#mesh-only").unwrap(),
-        kind: BodyKind::General,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
+    ir.geometry.bodies.push(Body::new(
+        cadmpeg_ir::ids::BodyId::mint("test:model:body#mesh-only").unwrap(),
+        BodyKind::General,
+    ));
     let (bytes, report) = write(&ir).unwrap();
     assert!(report
         .losses
@@ -478,11 +476,7 @@ fn a_coedge_with_two_pcurve_uses_keeps_the_first_and_charges_the_other() {
             ),
             metadata: PcurveMetadata::default(),
         });
-        ir.geometry.coedges[0].pcurves.push(PcurveUse {
-            pcurve: id,
-            isoparametric: None,
-            parameter_range: None,
-        });
+        ir.geometry.coedges[0].pcurves.push(PcurveUse::new(id));
     }
     let (_, report) = write(&ir).unwrap();
     assert!(report
@@ -663,11 +657,10 @@ fn offset_of_reversed_nurbs(distance: f64, face_sense: cadmpeg_ir::topology::Sen
     )
     .unwrap();
     let support = cadmpeg_ir::ids::SurfaceId::mint("test:model:surf#nurbs-support").unwrap();
-    ir.geometry.surfaces.push(Surface {
-        id: support.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(plane)),
-        source_object: None,
-    });
+    ir.geometry.surfaces.push(Surface::new(
+        support.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(plane)),
+    ));
     let construction = cadmpeg_ir::ids::ProceduralSurfaceId::mint("test:model:offset#0").unwrap();
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
         construction.clone(),
@@ -681,14 +674,13 @@ fn offset_of_reversed_nurbs(distance: f64, face_sense: cadmpeg_ir::topology::Sen
         None,
     ));
     let surface = cadmpeg_ir::ids::SurfaceId::mint("test:model:surf#offset").unwrap();
-    ir.geometry.surfaces.push(Surface {
-        id: surface.clone(),
-        geometry: SurfaceGeometry::Procedural {
+    ir.geometry.surfaces.push(Surface::new(
+        surface.clone(),
+        SurfaceGeometry::Procedural {
             construction,
             cache: None,
         },
-        source_object: None,
-    });
+    ));
     ir.geometry.faces[0].surface = surface;
     ir.geometry.faces[0].sense = face_sense;
     ir
@@ -954,12 +946,28 @@ fn a_pcurve_within_the_reader_resolution_of_its_vertices_reads_back() {
         0.5 * LINEAR_RESOLUTION_MM,
     )
     .expect("the pcurve fixture");
-    let (bytes, report) = write(&ir).unwrap();
+    let (bytes, report) = write(&with_tolerant_edges(ir.clone())).unwrap();
     assert!(report
         .losses
         .iter()
         .all(|loss| loss.code != XtLossCode::WriterPcurveEndsUnreached.kind()));
     assert_eq!(pcurve_uses_and_rejections(&read(&bytes)), (1, 0));
+}
+
+#[test]
+fn a_pcurve_on_an_edge_with_a_curve_and_no_tolerance_is_omitted_and_charged() {
+    let ir = cadmpeg_parasolid::test_support::pcurve::offset_line_pcurve_cube(0.0)
+        .expect("the pcurve fixture");
+    let omitted = |ir: &CadIr| {
+        let (bytes, report) = write(ir).unwrap();
+        let charged = report
+            .losses
+            .iter()
+            .any(|loss| loss.code == XtLossCode::WriterPcurveOmitted.kind());
+        (pcurve_uses_and_rejections(&read(&bytes)).0, charged)
+    };
+    assert_eq!(omitted(&ir), (0, true));
+    assert_eq!(omitted(&with_tolerant_edges(ir)), (1, false));
 }
 
 #[test]
@@ -970,7 +978,7 @@ fn a_pcurve_beyond_the_reader_resolution_of_its_vertices_is_omitted_and_charged(
         2.0 * LINEAR_RESOLUTION_MM,
     )
     .expect("the pcurve fixture");
-    let (bytes, report) = write(&ir).unwrap();
+    let (bytes, report) = write(&with_tolerant_edges(ir.clone())).unwrap();
     assert_eq!(
         report
             .losses
@@ -991,7 +999,7 @@ fn a_pcurve_use_reads_back_in_the_direction_of_its_coedge() {
 
     for stated in [false, true] {
         let ir = edge_line_pcurves_cube(stated).expect("the pcurve fixture");
-        let (bytes, _) = write(&ir).unwrap();
+        let (bytes, _) = write(&with_tolerant_edges(ir.clone())).unwrap();
         let decoded = read(&bytes);
         let model = &decoded.ir().geometry;
         assert_eq!(
@@ -1106,7 +1114,7 @@ fn a_fitted_polar_pcurve_reads_back_on_its_parameter() {
         .expect("the polar pcurve")
         .geometry
         .clone();
-    let (bytes, report) = write(&ir).unwrap();
+    let (bytes, report) = write(&with_tolerant_edges(ir.clone())).unwrap();
     assert_eq!(
         report
             .losses
@@ -1190,11 +1198,10 @@ fn an_unreferenced_opaque_surface_is_charged_as_omitted() {
     use cadmpeg_ir::ids::SurfaceId;
 
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("the example cube");
-    ir.geometry.surfaces.push(Surface {
-        id: SurfaceId::mint("test:model:surface#opaque").expect("identity grammar"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-        source_object: None,
-    });
+    ir.geometry.surfaces.push(Surface::new(
+        SurfaceId::mint("test:model:surface#opaque").expect("identity grammar"),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+    ));
     let charged = charged_messages(&ir, XtLossCode::WriterUnreferencedCarrierOmitted);
     assert_eq!(charged.len(), 1);
     assert!(charged[0].contains("opaque surface"));

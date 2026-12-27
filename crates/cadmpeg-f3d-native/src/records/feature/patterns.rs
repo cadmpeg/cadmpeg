@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Circular and rectangular pattern constructions and their instances.
 
+use super::work_geometry::POINT_DATA_TYPE_GUID;
 use crate::records::identity::Located;
 use crate::records::mesh::{DesignOccurrenceKey, DesignRelaxedGuidText};
 use crate::records::recipes::DesignAxis;
@@ -1223,7 +1224,7 @@ mod tests {
 }
 
 pub const PATH_PATTERN_SETTINGS_TYPE: (&str, u32) = ("BE1FB171-D98A-4A4D-99C2-3738627CF79C", 4);
-pub const PATH_PATTERN_START_TYPE: (&str, u32) = ("69EE2FA7-BCC7-449E-9CA9-976CEFDFED44", 3);
+pub const PATH_PATTERN_START_TYPE: (&str, u32) = (POINT_DATA_TYPE_GUID, 3);
 
 /// Fixed settings of a `PathPattern` scope, from its settings record and its
 /// path-start record.
@@ -1284,6 +1285,14 @@ pub struct DesignPathPatternSettings {
         deserialize_with = "deserialize_path_pattern_compute_option"
     )]
     pub compute_option: Option<Located<u32>>,
+    /// Keys of the suppressed instances, at their count. Absent when the
+    /// record names none.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_path_pattern_suppressed"
+    )]
+    pub suppressed: Option<Located<Vec<u32>>>,
     /// Signed distance from the seed to the first instance in the run
     /// direction, in centimetres.
     #[serde(
@@ -1358,6 +1367,12 @@ cadmpeg_core::named_optional_field!(
     deserialize_path_pattern_compute_option,
     Located<u32>,
     "compute_option"
+);
+
+cadmpeg_core::named_optional_field!(
+    deserialize_path_pattern_suppressed,
+    Located<Vec<u32>>,
+    "suppressed"
 );
 
 cadmpeg_core::named_optional_field!(

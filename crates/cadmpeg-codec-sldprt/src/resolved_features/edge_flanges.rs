@@ -4,6 +4,8 @@
 //! block, and the pick points of its one edge record
 //! (`docs/formats/sldprt.md` §2, sheet metal).
 
+use crate::sheet_classes::BEND_CLASS;
+use crate::sheet_classes::EDGE_FLANGE_CLASS;
 use std::collections::HashMap;
 use std::f64::consts::PI;
 
@@ -11,8 +13,9 @@ use cadmpeg_core::decode::View;
 
 use super::component_paths::is_profile_feature_object;
 use super::lane_objects::{before, from_object};
-use super::sheet_classes::{BEND_CLASS, EDGE_FLANGE_CLASS};
+use super::selections::component_vector_markers;
 use crate::records::{Feature, FeatureHistory, FeatureInputLane};
+use crate::sole::unanimous;
 
 const EDGE_DATA_CLASS: &str = "moMultiEdgeFlangeDataPerEdge_c";
 const EDGE_GEOMETRY_CLASS: &str = "moLinearEdgeGeom_c";
@@ -37,9 +40,6 @@ const POINTS_AT: usize = 76;
 /// The bytes of one pick point: three f64.
 const POINT_BYTES: usize = 3 * F64_BYTES;
 const POINT_LIMIT: f64 = 1000.0;
-const REFERENCE_MARK: [u8; 16] = [
-    0x7d, 0xc3, 0x94, 0x25, 0xad, 0x49, 0xb2, 0x54, 0x7d, 0xc3, 0x94, 0x25, 0xad, 0x49, 0xb2, 0x54,
-];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Position {
@@ -130,21 +130,6 @@ fn agreed(
     let Some((first, rest)) = readings.split_first() else {
         return Reading::default();
     };
-    let form = rest
-        .iter()
-        .all(|other| other.form == first.form)
-        .then_some(first.form)
-        .flatten();
-    let picks = rest
-        .iter()
-        .all(|other| other.picks == first.picks)
-        .then_some(first.picks)
-        .flatten();
-    let outline = rest
-        .iter()
-        .all(|other| other.outline == first.outline)
-        .then(|| first.outline.clone())
-        .flatten();
     let bends = first
         .bends
         .iter()
@@ -154,15 +139,17 @@ fn agreed(
         })
         .cloned()
         .collect::<Vec<_>>();
-    let children_disagree = rest.iter().any(|other| other.bends != first.bends);
+    let children_disagree = unanimous(readings.iter().map(|reading| &reading.bends)).is_none();
     let bend = (!children_disagree && bends.len() == 1).then(|| bends[0].clone());
     Reading {
         bend,
         bends,
         children_disagree,
-        outline,
-        form,
-        picks,
+        outline: unanimous(readings.iter().map(|reading| &reading.outline))
+            .cloned()
+            .flatten(),
+        form: unanimous(readings.iter().map(|reading| reading.form)).flatten(),
+        picks: unanimous(readings.iter().map(|reading| reading.picks)).flatten(),
     }
 }
 
@@ -279,12 +266,7 @@ fn picks(lane: &FeatureInputLane, begin: usize, window: &[u8]) -> Option<Picks> 
         ([data], [geometry]) if geometry > data => (*data, *geometry),
         _ => return None,
     };
-    let references = window
-        .get(data..)?
-        .windows(REFERENCE_MARK.len())
-        .filter(|bytes| **bytes == REFERENCE_MARK)
-        .count();
-    if references != 1 {
+    if component_vector_markers(window, data..window.len()).count() != 1 {
         return None;
     }
     let point = |index: usize| {

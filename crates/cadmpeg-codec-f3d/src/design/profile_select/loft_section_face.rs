@@ -89,8 +89,8 @@ fn profile_curves(
             native_stream(&group.id)?,
             operand,
             sketch,
-            resolution.curve_identities,
-            resolution.sketch_entities,
+            resolution.paths.curve_identities,
+            resolution.paths.sketch_entities,
         );
     }
     let (named_in, named) = named_curves(group, resolution)?;
@@ -99,6 +99,7 @@ fn profile_curves(
             .into_iter()
             .filter(|curve| {
                 resolution
+                    .paths
                     .sketch_entities
                     .iter()
                     .any(|entity| entity.id() == curve && !entity.construction)

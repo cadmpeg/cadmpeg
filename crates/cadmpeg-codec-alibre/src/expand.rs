@@ -8,6 +8,7 @@
 //! recursively. A component that is not available stays an external
 //! definition, with the loss that says so.
 
+use cadmpeg_core::error::readable;
 use cadmpeg_core::text::{is_guid_hyphenated, NamedCount};
 use cadmpeg_ir::math::array::cross;
 use std::collections::{BTreeMap, BTreeSet};
@@ -157,25 +158,6 @@ pub(crate) fn decode_assembly<'a>(
     container: &AlibreContainer<'a>,
     anchor: Option<&str>,
     expansion: &mut Expansion,
-) -> Result<Decoded, CodecError> {
-    decode_assembly_with_facts(
-        ctx,
-        token,
-        root,
-        container,
-        anchor,
-        expansion,
-        &mut Facts::default(),
-    )
-}
-
-fn decode_assembly_with_facts<'a>(
-    ctx: &DecodeContext<'a>,
-    token: NativeToken,
-    root: View<'a>,
-    container: &AlibreContainer<'a>,
-    anchor: Option<&str>,
-    expansion: &mut Expansion,
     facts: &mut Facts,
 ) -> Result<Decoded, CodecError> {
     let digest = Sha256Digest::digest(root.window());
@@ -212,16 +194,13 @@ fn decode_assembly_with_facts<'a>(
     }
     facts.configurations = configurations::stated(&part);
     let own = own_reference(ctx, container)?;
-    let prop_meta = match container.stream(ctx, PROPERTIES_STREAM) {
-        Ok(stream) => crate::properties::read_and_verify(stream, &part, DocumentKind::Assembly),
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => None,
-    };
-    let light_config_carried = match container.stream(ctx, LIGHT_CONFIGURATION_STREAM) {
-        Ok(stream) => crate::light_config::is_carried(stream, &part, DocumentKind::Assembly),
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => false,
-    };
+    let prop_meta = readable(container.stream(ctx, PROPERTIES_STREAM))?.and_then(|stream| {
+        crate::properties::read_and_verify(stream, &part, DocumentKind::Assembly)
+    });
+    let light_config_carried = readable(container.stream(ctx, LIGHT_CONFIGURATION_STREAM))?
+        .is_some_and(|stream| {
+            crate::light_config::is_carried(stream, &part, DocumentKind::Assembly)
+        });
     let version_carried = own
         .as_ref()
         .is_some_and(|record| record.is_carried_version(2));
@@ -241,11 +220,8 @@ fn decode_assembly_with_facts<'a>(
         classification.layers()?,
         cadmpeg_core::text::named_entries("the alibre assembly", attributes)?,
     ));
-    let constituents = match container.stream(ctx, CONSTITUENTS_STREAM) {
-        Ok(stream) => references::constituents(stream),
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => None,
-    };
+    let constituents =
+        readable(container.stream(ctx, CONSTITUENTS_STREAM))?.and_then(references::constituents);
     let mut carried = Vec::new();
     if constituents
         .as_deref()
@@ -508,11 +484,7 @@ fn own_reference<'a>(
     ctx: &DecodeContext<'a>,
     container: &AlibreContainer<'a>,
 ) -> Result<Option<references::Record>, CodecError> {
-    match container.stream(ctx, VERSION_STREAM) {
-        Ok(stream) => Ok(references::version(stream)),
-        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-        Err(_) => Ok(None),
-    }
+    Ok(readable(container.stream(ctx, VERSION_STREAM))?.and_then(references::version))
 }
 
 fn reference_losses(
@@ -686,26 +658,9 @@ struct Opened<'a> {
     view: View<'a>,
 }
 
-fn largest_tolerances(stated: &[(String, Tolerances)]) -> Option<Tolerances> {
-    stated
-        .iter()
-        .map(|(_, tolerances)| *tolerances)
-        .reduce(|largest, next| Tolerances {
-            linear: if next.linear.get() > largest.linear.get() {
-                next.linear
-            } else {
-                largest.linear
-            },
-            angular: if next.angular.get() > largest.angular.get() {
-                next.angular
-            } else {
-                largest.angular
-            },
-        })
-}
-
 fn state_tolerances(build: &mut Build) {
-    let Some(largest) = largest_tolerances(&build.tolerances) else {
+    let stated = build.tolerances.iter().map(|(_, tolerances)| *tolerances);
+    let Some(largest) = stated.reduce(Tolerances::larger) else {
         return;
     };
     build.ir.tolerances = largest;
@@ -903,15 +858,17 @@ fn load<'a>(
         let _depth = ctx.enter_nested("decode Alibre component")?;
         expansion.stack.push(opened.id.clone());
         expansion.below = None;
-        let result = decode_file(
-            ctx,
-            token,
-            opened.view,
-            &opened.id,
-            inclusion.document_id.as_deref(),
-            expansion,
-            wants_datums,
-        );
+        let result = ctx.run_part(|| {
+            decode_file(
+                ctx,
+                token,
+                opened.view,
+                &opened.id,
+                inclusion.document_id.as_deref(),
+                expansion,
+                wants_datums,
+            )
+        })?;
         expansion.stack.pop();
         match result {
             Ok(FileDecode::Decoded(decoded, facts)) => {
@@ -938,7 +895,6 @@ fn load<'a>(
                     other = Some((opened.name, actual));
                 }
             }
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
             Err(error) => {
                 losses.push(
                     AlibreLossCode::AssemblyMemberUndecoded
@@ -982,7 +938,7 @@ fn decode_file<'a>(
     wants_datums: bool,
 ) -> Result<FileDecode, CodecError> {
     let container = AlibreContainer::open(ctx, view)?;
-    if let (Some(expected), Some(actual)) = (expected, container.document_guid(ctx)) {
+    if let (Some(expected), Some(actual)) = (expected, container.document_guid(ctx)?) {
         if !actual.eq_ignore_ascii_case(expected) {
             return Ok(FileDecode::OtherDocument(actual));
         }
@@ -993,10 +949,8 @@ fn decode_file<'a>(
         ..Facts::default()
     };
     let decoded = match container.kind() {
-        DocumentKind::Part => {
-            crate::decode::decode_part_with_facts(ctx, token, view, &container, &mut facts)?
-        }
-        DocumentKind::Assembly => decode_assembly_with_facts(
+        DocumentKind::Part => crate::decode::decode_part(ctx, token, view, &container, &mut facts)?,
+        DocumentKind::Assembly => decode_assembly(
             ctx,
             token,
             view,
@@ -1032,10 +986,7 @@ fn place(
     let configuration = model.active_configuration();
     let own = inclusion.members.iter().filter(|member| !member.nested());
     let evidence = own.clone().next().is_some();
-    let hidden = own.into_iter().any(|member| {
-        member.hidden
-            || configuration.is_some_and(|configuration| configuration.hidden.contains(&member.id))
-    });
+    let hidden = own.into_iter().any(|member| hides(configuration, member));
     let file = stem(&inclusion.path);
     if let Some(name) = &inclusion.configuration {
         match configurations::used(build.configurations.get(&prototype), file, name) {
@@ -1181,11 +1132,8 @@ fn own(
 
 fn nested_visibility(steps: &[OccurrenceId], visible: bool) -> NestedOverride {
     NestedOverride {
-        path: steps.iter().cloned().collect(),
-        transform: None,
-        suppressed: None,
         visible: Some(visible),
-        representation: None,
+        ..NestedOverride::new(steps.iter().cloned().collect())
     }
 }
 
@@ -1291,9 +1239,9 @@ fn operand(
 
 /// The connector of the datum `datum` of the occurrence that `steps` reach,
 /// which the text `signature` names in the component, in the frame `frame` of the
-/// component. A face of the part is the entity pick of its name; an origin
-/// datum is an axis or a plane, built on a pick of its GUID, with the value
-/// that its frame states.
+/// component. It is an axis or a plane with the value that its frame states,
+/// built on the pick of the name of a face of the part, or of the GUID of an
+/// origin datum.
 fn connector(
     steps: &[OccurrenceId],
     signature: &str,
@@ -1314,9 +1262,6 @@ fn connector(
         ..Picked::new(target)
     };
     let selection = Selection::one(Anchor::Current, pick);
-    if !origin_datum {
-        return JointConnector::Entity(selection);
-    }
     let rows = frame.affine_rows();
     let column = |index: usize| {
         UnitVector3::new(Vector3::new(rows[0][index], rows[1][index], rows[2][index]))
@@ -1468,14 +1413,10 @@ fn mate(
         }
     };
     Ok(Feature {
-        unstated: None,
-        id: joint_id(constraint),
         name: NonBlankString::new(constraint.name.clone()).map(|name| name.as_str().to_owned()),
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation: FeatureOperation::Joint(Box::new(Joint {
-                connectors: [first.connector, second.connector],
-                kind,
+        ..Feature::new(
+            joint_id(constraint),
+            FeatureDefinition::new(FeatureOperation::Joint(Box::new(Joint {
                 alignment,
                 native_options: NativeOptions::from([(
                     cadmpeg_ir::codec_name!("alibre:mate-logicals"),
@@ -1487,16 +1428,9 @@ fn mate(
                             .collect(),
                     ),
                 )]),
-                source_settings: NativeOptions::new(),
-            })),
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        native_ref: None,
+                ..Joint::new([first.connector, second.connector], kind)
+            }))),
+        )
     })
 }
 
@@ -1588,9 +1522,7 @@ fn constrain(
 
 fn state(configuration: &assembly::Configuration, inclusion: &Inclusion) -> (bool, Option<bool>) {
     let mut own = inclusion.members.iter().filter(|member| !member.nested());
-    let hidden = own
-        .clone()
-        .any(|member| member.hidden || configuration.hidden.contains(&member.id));
+    let hidden = own.clone().any(|member| hides(Some(configuration), member));
     (
         configuration.suppressed.contains(&inclusion.id),
         own.next().map(|_| !hidden),
@@ -1659,30 +1591,22 @@ fn configure(
                         OccurrenceOverride {
                             suppressed,
                             visible,
-                            representation: None,
-                            transform: None,
-                            configuration: None,
-                            prototype: None,
-                            grounded: None,
                             flexible,
                             nested,
+                            ..OccurrenceOverride::new()
                         },
                     );
                 }
             }
         }
         records.push(DesignConfiguration {
-            id: ConfigurationId::compose(&namespace, configuration.id),
-            scope: root.clone(),
             name: cadmpeg_core::text::NonBlankString::new(configuration.name.clone()),
             position: configuration.position,
-            parent: None,
-            comment: None,
-            overrides,
-            active_arrangements: BTreeSet::new(),
-            materials: Vec::new(),
-            unstated: None,
-            native_ref: None,
+            ..DesignConfiguration::new(
+                ConfigurationId::compose(&namespace, configuration.id),
+                root.clone(),
+                overrides,
+            )
         });
     }
     build.ir.design.configurations.extend(records);
@@ -1710,7 +1634,7 @@ fn transform(placement: &Placement) -> Result<Transform, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{bare_stem, decode_assembly, transform, Expansion};
+    use super::{bare_stem, decode_assembly, transform, Expansion, Facts};
     use crate::assembly::Placement;
     use crate::container::AlibreContainer;
     use crate::integration_tests::assembly::{Files, ASM_REPEAT};
@@ -1736,6 +1660,7 @@ mod tests {
             &container,
             None,
             &mut expansion,
+            &mut Facts::default(),
         )
         .unwrap();
         assert_eq!(decoded.ir.model.occurrences.len(), 3);

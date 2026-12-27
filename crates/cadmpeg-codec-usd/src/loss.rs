@@ -58,6 +58,7 @@ pub(crate) enum UsdLossCode {
     DisplayColorNotTransferred,
     MaterialNotTransferred,
     TextureMappingApproximated,
+    TextureValueApproximated,
     TextureUnlocated,
     BrepElementNotTransferred,
     BrepSubsetNotTransferred,
@@ -69,13 +70,17 @@ pub(crate) enum UsdLossCode {
     ExportVertexPrecision,
     ExportFaceNotWritten,
     ExportMeshCoarse,
+    ExportMeshFallbackNormals,
+    ExportMeshSenseReversed,
     ExportCurveNotWritten,
     ExportCurveRangeNotWritten,
     ExportChannelNotWritten,
+    ExportMeshPropertyNotWritten,
     ExportDisplayMeshNotWritten,
     ExportMeshRoleUnresolved,
     ExportAppearanceReduced,
     ExportTextureExternal,
+    ExportBodyNotWritten,
     ExportTopologyTessellated,
     ExportBrepNotWritten,
     ExportBrepUntrimmed,
@@ -258,6 +263,11 @@ impl UsdLossCode {
                 Info,
                 T::AppearanceReduced,
             ),
+            Self::TextureValueApproximated => (
+                "appearance.texture-value-approximated",
+                Info,
+                T::AppearanceReduced,
+            ),
             Self::TextureUnlocated => (
                 "appearance.texture-unlocated",
                 Info,
@@ -302,6 +312,16 @@ impl UsdLossCode {
                 T::GeometryNotTransferred,
             ),
             Self::ExportMeshCoarse => ("export.mesh-coarse", Warning, T::GeometryNotTransferred),
+            Self::ExportMeshFallbackNormals => (
+                "export.mesh-fallback-normals",
+                Warning,
+                T::AttributesNotTransferred,
+            ),
+            Self::ExportMeshSenseReversed => (
+                "export.mesh-sense-reversed",
+                Warning,
+                T::SourceTopologyInvalid,
+            ),
             Self::ExportCurveNotWritten => (
                 "export.curve-not-written",
                 Warning,
@@ -314,6 +334,11 @@ impl UsdLossCode {
             ),
             Self::ExportChannelNotWritten => (
                 "export.channel-not-written",
+                Info,
+                T::AttributesNotTransferred,
+            ),
+            Self::ExportMeshPropertyNotWritten => (
+                "export.mesh-property-not-written",
                 Info,
                 T::AttributesNotTransferred,
             ),
@@ -333,6 +358,11 @@ impl UsdLossCode {
             Self::ExportAppearanceReduced => {
                 ("export.appearance-reduced", Info, T::AppearanceReduced)
             }
+            Self::ExportBodyNotWritten => (
+                "export.body-not-written",
+                Warning,
+                T::GeometryNotTransferred,
+            ),
             Self::ExportTopologyTessellated => (
                 "export.topology-tessellated",
                 Warning,

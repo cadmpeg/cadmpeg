@@ -1,0 +1,63 @@
+{
+  "container_kind": "binary",
+  "entries": [
+    {
+      "attributes": {
+        "body_endianness": "little",
+        "compression": "uncompressed",
+        "format_version": "146",
+        "header_kind": "modern-148",
+        "version_banner": "VectorWorks 146"
+      },
+      "kind": "stored",
+      "name": "outer-header",
+      "role": "metadata",
+      "size": {
+        "kind": "exact",
+        "size": 148
+      }
+    },
+    {
+      "attributes": {},
+      "kind": "stored",
+      "name": "document-header",
+      "role": "document",
+      "size": {
+        "kind": "exact",
+        "size": 2136
+      }
+    },
+    {
+      "attributes": {
+        "encoding": "raw"
+      },
+      "kind": "stored",
+      "name": "body-stream",
+      "role": "model-data",
+      "size": {
+        "kind": "exact",
+        "size": 1227
+      }
+    }
+  ],
+  "identity": {
+    "dialects": {
+      "extra": [],
+      "primary": {
+        "admission": {
+          "kind": "admitted"
+        },
+        "declared": {
+          "compression": "uncompressed",
+          "format_version": "146"
+        },
+        "dialect": "vwx:document"
+      }
+    },
+    "kind": "classified"
+  },
+  "losses": [],
+  "notes": [
+    "Vectorworks document (VectorWorks 146, header modern-148, format version 146, compression uncompressed)"
+  ]
+}

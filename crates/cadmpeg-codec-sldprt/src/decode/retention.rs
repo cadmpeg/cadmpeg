@@ -12,7 +12,8 @@ use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{Annotations, SourceFidelity};
 
-use crate::container::{contains_ascii_case_insensitive, Section};
+use crate::ascii_case::contains_ascii_case_insensitive;
+use crate::container::Section;
 
 #[derive(Default)]
 pub(super) struct Retention {

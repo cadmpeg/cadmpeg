@@ -81,3 +81,120 @@ fn unequal_axis_distances_reject_contradicting_parameter_bindings() {
         }
     }
 }
+
+/// The distance between the ends of a horizontal line of length 7 whose
+/// dimension has `value`, with one joined incidence of `status`. The incidence
+/// table lacks `missing_rows` of its rows.
+fn joined_distance(
+    value: f64,
+    status: u32,
+    missing_rows: u32,
+) -> (
+    crate::decode::section::relation::SectionRelation,
+    Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
+    use crate::decode::sketch_transfer::constraints::section_dimension_constraints_with_losses;
+    use crate::feature::definitions::{
+        DimensionValue, FeatureRelationTriple, FeatureSectionPoint, FeatureSkampItem,
+        FeatureSolverTableHeader, SolverSubtable,
+    };
+
+    let mut definition = super::fixtures::distance_definition(&base_definition());
+    crate::feature::definitions::test_support::replace_points(
+        definition.variables.as_mut().expect("variables"),
+        [(1, 0.0), (2, 7.0)]
+            .map(|(point_id, u)| FeatureSectionPoint {
+                point_id,
+                u: Some(u),
+                v: Some(0.0),
+            })
+            .to_vec(),
+    );
+    definition
+        .segments
+        .as_mut()
+        .expect("segments")
+        .rows
+        .edit_ordinary(|rows| rows[0].vertical_horizontal = Some(1));
+    definition.dimensions.as_mut().expect("dimensions").rows[0].value =
+        DimensionValue::Resolved(value);
+    let relations = definition.relations.as_mut().expect("relations");
+    let skamps = relations.skamps.as_mut().expect("incidences");
+    skamps.header_mut().expect("header").declared_count += missing_rows;
+    let incidence = skamps
+        .rows_mut()
+        .iter_mut()
+        .find(|row| row.id == 8)
+        .expect("incidence");
+    incidence.status = status;
+    incidence.items = [2, 3]
+        .map(|sense| FeatureSkampItem {
+            entity_id: 12,
+            sense,
+        })
+        .to_vec();
+    relations.triples = Some(SolverSubtable::Declared {
+        header: FeatureSolverTableHeader {
+            declared_count: 1,
+            entity_ref: 1,
+            offset: 90,
+        },
+        rows: vec![FeatureRelationTriple {
+            relation_id: Some(8),
+            equation_id: None,
+            skamp_id: Some(8),
+            offset: 91,
+        }],
+        rows_end: None,
+    });
+    let mut losses = Vec::new();
+    let constraints = with_service_context(|ctx| {
+        section_dimension_constraints_with_losses(
+            ctx,
+            &definition,
+            &mint::<SketchId>("creo:model:sketch#917"),
+            &mut losses,
+        )
+    })
+    .expect("constraints");
+    let [(constraint, ..)] = <[_; 1]>::try_from(constraints).expect("one relation");
+    (constraint, losses)
+}
+
+#[test]
+fn an_inactive_distance_keeps_a_parameter_that_does_not_hold() {
+    let (constraint, losses) = joined_distance(11.0, 0, 0);
+    assert_eq!(constraint.active, Some(false));
+    assert!(matches!(
+        constraint.kind,
+        SectionRelationKind::HorizontalDistance { .. }
+    ));
+    assert!(losses.is_empty());
+
+    let (constraint, losses) = joined_distance(11.0, 1, 0);
+    assert_eq!(constraint.active, Some(true));
+    assert!(matches!(
+        constraint.kind,
+        SectionRelationKind::Native {
+            parameter: None,
+            ..
+        }
+    ));
+    assert_eq!(losses.len(), 1);
+}
+
+#[test]
+fn a_negative_dimension_states_the_magnitude_of_a_distance() {
+    let (constraint, losses) = joined_distance(-7.0, 1, 0);
+    assert!(matches!(
+        constraint.kind,
+        SectionRelationKind::HorizontalDistance { .. }
+    ));
+    assert!(losses.is_empty());
+}
+
+#[test]
+fn an_incomplete_incidence_table_leaves_the_activity_unspecified() {
+    let (constraint, _) = joined_distance(7.0, 0, 1);
+    assert_eq!(constraint.active, None);
+}

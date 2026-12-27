@@ -91,10 +91,7 @@ fn project_last(parameters: &[&Parameter]) -> DesignParameter {
 }
 
 fn reference(parameter: &Parameter) -> ParameterRef {
-    ParameterRef {
-        target: RefTarget::Parameter(parameter.id.clone()),
-        through: None,
-    }
+    ParameterRef::new(RefTarget::Parameter(parameter.id.clone()))
 }
 
 fn neutral_text(parameter: &DesignParameter) -> String {
@@ -197,6 +194,23 @@ fn resolved_dependencies_are_references_matched_without_case() {
         ]
     );
     assert!(source_unplaced(&projected).is_empty());
+}
+
+#[test]
+fn a_name_in_quoted_text_is_no_reference() {
+    let target = assignment(1, "A", "2", real(2.0));
+    let relation = depends(
+        assignment(2, "sum", "strlen(\"A\")+A", real(3.0)),
+        &[&target],
+    );
+    let projected = project_last(&[&target, &relation]);
+    assert_eq!(
+        source_tokens(&projected),
+        [
+            ExpressionToken::Text("strlen(\"A\")+".to_owned()),
+            ExpressionToken::Reference(reference(&target)),
+        ]
+    );
 }
 
 #[test]

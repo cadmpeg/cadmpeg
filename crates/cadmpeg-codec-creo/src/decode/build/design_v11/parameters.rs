@@ -32,7 +32,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 
 use super::sketches::Owners;
-use crate::curve::neutral_unit;
+use crate::curve::{neutral_unit, relation_references};
 use crate::decode::parameter::{Parameter, ParameterReading, ParameterSource};
 use crate::feature::definitions::DimensionUnit;
 use crate::loss::CreoLossCode;
@@ -233,24 +233,20 @@ fn project_parameter(
         ),
     };
     DesignParameter {
-        id: parameter.id.clone(),
-        scope: scope.clone(),
         owner: Some(ParameterOwner::Feature(
             owners.stated(&parameter.owner).clone(),
         )),
-        position: None,
         name: NonBlankString::new(parameter.name.clone()),
         kind,
         unit,
-        definition: ParameterDefinition::Expression(expression),
         value,
         display,
-        tolerance: None,
-        decimals: None,
-        comment: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
         native_ref: native_record_id(parameter.native_ref.clone()),
+        ..DesignParameter::new(
+            parameter.id.clone(),
+            scope.clone(),
+            ParameterDefinition::Expression(expression),
+        )
     }
 }
 
@@ -374,10 +370,7 @@ fn relation(
 }
 
 fn reference(parameter: &ParameterId) -> ParameterRef {
-    ParameterRef {
-        target: RefTarget::Parameter(parameter.clone()),
-        through: None,
-    }
+    ParameterRef::new(RefTarget::Parameter(parameter.clone()))
 }
 
 fn literal(
@@ -443,34 +436,12 @@ fn named(
             );
         }
     }
-    let mut named = Vec::new();
-    let mut bracket = false;
-    let mut at = 0;
-    while let Some(ch) = text[at..].chars().next() {
-        if !(ch.is_ascii_alphabetic() || ch == '_') {
-            match ch {
-                '[' => bracket = true,
-                ']' => bracket = false,
-                _ => {}
-            }
-            at += ch.len_utf8();
-            continue;
-        }
-        let rest = &text[at..];
-        let end = rest
-            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-            .unwrap_or(rest.len());
-        let (word, tail) = rest.split_at(end);
-        let range = at..at + end;
-        at = range.end;
-        if bracket || tail.starts_with(':') {
-            continue;
-        }
-        if let Some(Some(target)) = targets.get(&word.to_ascii_lowercase()) {
-            named.push((range, reference(target)));
-        }
-    }
-    named
+    relation_references(text)
+        .filter_map(|name| {
+            let target = (*targets.get(&text[name.clone()].to_ascii_lowercase())?)?;
+            Some((name, reference(target)))
+        })
+        .collect()
 }
 
 #[cfg(test)]

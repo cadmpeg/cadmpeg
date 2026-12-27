@@ -1,5 +1,6 @@
 //! The faces that a face deletion names.
 
+use crate::test_support::carchive::walk_of;
 use cadmpeg_ir::design::feature::FeatureOperation as Operation;
 use cadmpeg_ir::design::selection::Picks;
 
@@ -20,7 +21,7 @@ fn deleted(entities: Vec<Option<WalkedEntity>>) -> Option<usize> {
     let mut exact = ExactProfiles::default();
     let entities = entities.into_iter().enumerate();
     let entities = entities.map(|(index, entity)| (at + 1 + index, entity));
-    exact.insert_entities(&lane.id, entities.collect());
+    walk_of(&mut exact, &lane.id).entities = entities.collect();
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
     objects.witnessed.exact_profiles = &exact;
     let (timeline, _, _) = typed_timeline_with(&ir, &native, None, objects);

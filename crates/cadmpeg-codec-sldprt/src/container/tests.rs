@@ -155,6 +155,9 @@ fn compound_paths_identify_a_part_by_information_stream_or_header_and_features()
     assert!(!are_sldprt(
         &["Header2", "Other/Config-0-ResolvedFeatures",]
     ));
+    assert!(are_sldprt(&["DWG/DWG_HEADER"]));
+    assert!(are_sldprt(&["DWG/DWG_HEADER__ZLB"]));
+    assert!(are_sldprt(&["SheetPreviews/SheetNames"]));
 }
 
 /// The block marker alone does not identify a native file: the outer header
@@ -831,7 +834,7 @@ fn compound_parasolid_wrapper_expands_once() {
     let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
     encoder.write_all(&payload).unwrap();
     let member = encoder.finish().unwrap();
-    let mut wrapper = super::WRAPPED_PAYLOAD_MAGIC.to_vec();
+    let mut wrapper = crate::parasolid::WRAPPED_PAYLOAD_MAGIC.to_vec();
     wrapper.extend_from_slice(&u32::try_from(payload.len()).unwrap().to_le_bytes());
     wrapper.extend_from_slice(&u32::try_from(member.len()).unwrap().to_le_bytes());
     wrapper.extend_from_slice(&member);
@@ -863,7 +866,7 @@ fn compound_parasolid_wrapper_expands_once() {
 /// each, with `tail` after them.
 fn wrapped_compound(parts: &[&[u8]], tail: &[u8]) -> Vec<u8> {
     use std::io::Write as _;
-    let mut wrapper = super::WRAPPED_PAYLOAD_MAGIC.to_vec();
+    let mut wrapper = crate::parasolid::WRAPPED_PAYLOAD_MAGIC.to_vec();
     for part in parts {
         let mut encoder =
             flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
@@ -1189,6 +1192,84 @@ fn scrub_codepage_1200_lpstr_clears_every_code_unit() {
     assert_eq!(&output[1112..1128], expected);
     source[1112..1128].copy_from_slice(&expected);
     assert_eq!(output, source);
+}
+
+#[test]
+fn walk_version_prefers_the_declaration_then_the_offset_then_the_storage_name() {
+    assert_eq!(
+        super::stated_walk_version(Some("15000"), &[], Some("10000")),
+        Some(15_000)
+    );
+    let mut config = vec![0; 26];
+    config[22..26].copy_from_slice(&12_000_u32.to_le_bytes());
+    assert_eq!(
+        super::stated_walk_version(None, &config, Some("10000")),
+        Some(12_000)
+    );
+    config[22..26].copy_from_slice(&5_000_u32.to_le_bytes());
+    assert_eq!(
+        super::stated_walk_version(None, &config, Some("10000")),
+        Some(10_000)
+    );
+    assert_eq!(super::stated_walk_version(None, &config, None), None);
+    assert_eq!(
+        super::stated_walk_version(Some("not a version"), &config, None),
+        None
+    );
+}
+
+#[test]
+fn zero_sw_version_is_absent_in_part_and_walk_version() {
+    let mut source = crate::test_support::container::outer_header();
+    source.extend(crate::test_support::container::make_block(
+        0x43,
+        "Contents/SolidWorks",
+        br#"<?xml version="1.0"?><swSolidWorks swVersion="0"/>"#,
+    ));
+    let scan = crate::test_support::container::scan(&source);
+    assert_eq!(crate::dialect::part_version(&scan), None);
+
+    let mut config = vec![0u8; 26];
+    config[22..26].copy_from_slice(&14_000u32.to_le_bytes());
+    assert_eq!(
+        super::stated_walk_version(Some("0"), &config, Some("13000")),
+        Some(14_000)
+    );
+    assert_eq!(
+        super::stated_walk_version(Some("0"), &[], Some("13000")),
+        Some(13_000)
+    );
+}
+
+#[test]
+fn parse_and_part_version_cover_whitespace_zero_and_storage_fallback() {
+    assert_eq!(container::parse_sw_version(""), None);
+    assert_eq!(container::parse_sw_version("0"), None);
+    assert_eq!(container::parse_sw_version(" 0 "), None);
+    assert_eq!(container::parse_sw_version("SW2019"), None);
+    assert_eq!(container::parse_sw_version(" \t15000\r\n"), Some(15_000));
+
+    let mut storage_only = crate::test_support::container::outer_header();
+    storage_only.extend(crate::test_support::container::make_block(
+        0x44,
+        "_MO_VERSION_14000/Biography",
+        &[0; 4],
+    ));
+    assert_eq!(
+        crate::dialect::part_version(&crate::test_support::container::scan(&storage_only)),
+        Some(14_000)
+    );
+
+    let mut invalid_over_storage = storage_only;
+    invalid_over_storage.extend(crate::test_support::container::make_block(
+        0x43,
+        "Contents/SolidWorks",
+        br#"<?xml version="1.0"?><swSolidWorks swVersion="0"/>"#,
+    ));
+    assert_eq!(
+        crate::dialect::part_version(&crate::test_support::container::scan(&invalid_over_storage)),
+        None
+    );
 }
 
 #[test]

@@ -1,21 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `SurfaceRuled` operation scopes.
 
-use super::point_direction::{point_direction_carrier_at, PointDirectionBoundary};
-use crate::design::decode::operands::entity_selections::sole_identity_selection;
+use super::point_direction::{
+    point_direction_carrier_at, selector_identity, PointDirectionBoundary,
+};
 use crate::design::decode::text::fixed_relaxed_guid_text;
 use crate::layout::{surface_ruled_controls as controls, surface_ruled_scope_header as header};
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::local_reference_target;
+use cadmpeg_f3d_native::bytes::marked_references;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::feature::surface_ops::{
     DesignRuledSurfaceCorner, DesignRuledSurfaceDirection, DesignRuledSurfaceMethod,
     DesignRuledSurfaceOperation,
 };
 
-const LOCAL_REFERENCE_LEN: usize = 11;
 const NULL_GUID: &str = "00000000-0000-0000-0000-000000000000";
 
 pub(super) fn exact_ruled_surface_operation(
@@ -71,18 +72,16 @@ fn ruled_surface_at(
         local_reference_target(fixed, controls::ANGLE_OWNER_REFERENCE, false)?;
     let distance_owner_record_index =
         local_reference_target(fixed, controls::DISTANCE_OWNER_REFERENCE, false)?;
-    let edge_group_record_indices = references(&mut view)?;
+    let edge_group_record_indices = marked_references(&mut view)?;
     if view.u32_le()? != 0 {
         return None;
     }
-    let auxiliary_record_indices = references(&mut view)?;
+    let auxiliary_record_indices = marked_references(&mut view)?;
     if view.u32_le()? != 0 {
         return None;
     }
-    let input_record_indices = references(&mut view)?;
-    let (entity_guid, after_guid) = fixed_relaxed_guid_text(bytes, view.position())
-        .ok()
-        .flatten()?;
+    let input_record_indices = marked_references(&mut view)?;
+    let (entity_guid, after_guid) = fixed_relaxed_guid_text(bytes, view.position())?;
     view.seek(after_guid)?;
     if view.take(3)? != [0; 3] || !view.is_empty() {
         return None;
@@ -114,15 +113,6 @@ fn boolean(byte: u8) -> Option<bool> {
         1 => Some(true),
         _ => None,
     }
-}
-
-fn references(view: &mut View<'_>) -> Option<Vec<u32>> {
-    let stored = view.u32_le()?;
-    let count = view.counted(u64::from(stored), LOCAL_REFERENCE_LEN)?.get();
-    let run = view.take(count.checked_mul(LOCAL_REFERENCE_LEN)?)?;
-    run.chunks_exact(LOCAL_REFERENCE_LEN)
-        .map(|reference| local_reference_target(reference, 0, false))
-        .collect()
 }
 
 pub(super) fn direction(
@@ -181,16 +171,8 @@ pub(super) fn direction(
             carrier_record_index: carrier,
             selector_record_index,
             vector,
-            frame: decoded.frame(bytes, version, |record| {
-                Some((
-                    *records.offsets(record).first()?,
-                    types.get(u64::from(record))?,
-                ))
-            }),
-            selection: records
-                .offsets(selector_record_index)
-                .first()
-                .and_then(|start| sole_identity_selection(bytes, selector_record_index, *start)),
+            frame: decoded.stream_frame(bytes, version, records, types),
+            selection: selector_identity(bytes, records, selector_record_index),
         }),
     )
 }

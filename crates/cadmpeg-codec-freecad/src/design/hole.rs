@@ -9,9 +9,10 @@ use cadmpeg_ir::units::UnitVector3;
 
 use super::operand::{allow_multi, Links, ReadMultiFace, ReadProfile};
 use super::{
-    bool_selector, enumeration_label, enumeration_selector, frame_axis_reference, property,
-    scalar_named, unsigned_selector, DesignReferenceGraph, PropertyRecord,
+    bool_selector, enumeration_label, enumeration_selector, frame_axis_reference, scalar_named,
+    unsigned_selector, DesignReferenceGraph, PropertyRecord,
 };
+use crate::native::property;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct ReadCenters {
@@ -132,7 +133,7 @@ pub(super) fn read(
     let legacy_cut_types = program_version
         .and_then(freecad_program_version)
         .is_some_and(|version| version < (0, 21));
-    let cut = match required!(enumeration_selector(ctx, properties, "HoleCutType", 0)?) {
+    let cut = match required!(enumeration_selector(properties, "HoleCutType", 0)) {
         0 => ReadCut::Plain,
         1 => required!(counterbore(ctx, properties)?),
         2 => required!(countersink(ctx, properties)?),
@@ -145,12 +146,12 @@ pub(super) fn read(
         4 if legacy_cut_types => required!(countersink(ctx, properties)?),
         _ => return Ok(None),
     };
-    let depth = match required!(enumeration_selector(ctx, properties, "DepthType", 0)?) {
+    let depth = match required!(enumeration_selector(properties, "DepthType", 0)) {
         0 => Some(required!(positive(ctx, properties, "Depth")?)),
         1 => None,
         _ => return Ok(None),
     };
-    let bottom = match required!(enumeration_selector(ctx, properties, "DrillPoint", 1)?) {
+    let bottom = match required!(enumeration_selector(properties, "DrillPoint", 1)) {
         0 => ReadBottom::Flat,
         1 => ReadBottom::Angled {
             angle: required!(angle(ctx, properties, "DrillPointAngle")?),
@@ -163,7 +164,7 @@ pub(super) fn read(
     } else {
         None
     };
-    let thread = match required!(enumeration_selector(ctx, properties, "ThreadType", 0)?) {
+    let thread = match required!(enumeration_selector(properties, "ThreadType", 0)) {
         0 => None,
         kind => Some(required!(read_thread(ctx, properties, kind)?)),
     };
@@ -194,17 +195,17 @@ fn read_thread(
     properties: &[&PropertyRecord],
     kind: u64,
 ) -> Result<Option<ReadThread>, CodecError> {
-    let designation = enumeration_label(ctx, properties, "ThreadSize")?;
+    let designation = enumeration_label(properties, "ThreadSize").map(str::to_owned);
     let threaded = required!(bool_selector(ctx, properties, "Threaded", false)?);
     let fit = if threaded {
         ReadFit::Threaded {
-            class: enumeration_label(ctx, properties, "ThreadClass")?,
+            class: enumeration_label(properties, "ThreadClass").map(str::to_owned),
             pitch: positive(ctx, properties, "ThreadPitch")?,
             major_diameter: positive(ctx, properties, "ThreadDiameter")?,
         }
     } else {
         ReadFit::Clearance {
-            fit: enumeration_label(ctx, properties, "ThreadFit")?,
+            fit: enumeration_label(properties, "ThreadFit").map(str::to_owned),
         }
     };
     let modeled = if property(properties, "ModelThread").is_some() {
@@ -218,12 +219,12 @@ fn read_thread(
         fit,
         modeled: required!(bool_selector(ctx, properties, modeled, false)?),
         cosmetic: required!(bool_selector(ctx, properties, "CosmeticThread", false)?),
-        left_handed: match required!(enumeration_selector(ctx, properties, "ThreadDirection", 0)?) {
+        left_handed: match required!(enumeration_selector(properties, "ThreadDirection", 0)) {
             0 => false,
             1 => true,
             _ => return Ok(None),
         },
-        depth: match required!(enumeration_selector(ctx, properties, "ThreadDepthType", 0)?) {
+        depth: match required!(enumeration_selector(properties, "ThreadDepthType", 0)) {
             0 => ReadThreadDepth::HoleDepth,
             1 => ReadThreadDepth::Blind(required!(positive(ctx, properties, "ThreadDepth")?)),
             2 => ReadThreadDepth::Standard,

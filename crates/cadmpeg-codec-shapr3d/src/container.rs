@@ -7,6 +7,7 @@ use cadmpeg_core::container::{
     ContainerEntry, ContainerRole, EntryStorage, VerbatimLabel, VerbatimSize,
 };
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
+use cadmpeg_core::error::readable;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
@@ -52,12 +53,7 @@ pub(crate) fn detect(ctx: &DecodeContext<'_>, prefix: View<'_>) -> Result<Confid
         sqlite::is_header_prefix,
     )?;
     if evidence != PackageEvidence::None {
-        return Ok(match evidence {
-            PackageEvidence::Signed => Confidence::High,
-            PackageEvidence::Named | PackageEvidence::Listed => Confidence::Medium,
-            PackageEvidence::Zip => Confidence::Low,
-            PackageEvidence::None => Confidence::No,
-        });
+        return Ok(evidence.confidence());
     }
     if sqlite::is_header_prefix(prefix.window()) {
         return Ok(Confidence::Low);
@@ -77,19 +73,14 @@ pub(crate) fn detect_whole(
             Err(_) => Ok(Confidence::No),
         };
     }
-    let snapshot = match ArchiveSnapshot::new(ctx, root) {
-        Ok(snapshot) => snapshot,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => return Ok(Confidence::No),
+    let Some(snapshot) = readable(ArchiveSnapshot::new(ctx, root))? else {
+        return Ok(Confidence::No);
     };
     let Some(entry) = snapshot.entry(WORKSPACE_MEMBER) else {
         return Ok(Confidence::No);
     };
-    match probe_workspace_header(ctx, root, entry) {
-        Ok(_) => Ok(Confidence::High),
-        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-        Err(_) => Ok(Confidence::No),
-    }
+    let header = readable(probe_workspace_header(ctx, root, entry))?;
+    Ok(header.map_or(Confidence::No, |_| Confidence::High))
 }
 
 pub(crate) fn open<'a>(
@@ -126,11 +117,8 @@ pub(crate) fn open<'a>(
     let sqlite_header = probe_workspace_header(ctx, root, entry)?;
 
     let mut losses = Vec::new();
-    if let Some(reason) = snapshot.recovery_reason() {
-        losses.push(
-            Shapr3dLossCode::ContainerNoncanonical
-                .note(format!("ZIP directory recovered: {reason}")),
-        );
+    if let Some(note) = snapshot.recovery_note() {
+        losses.push(Shapr3dLossCode::ContainerNoncanonical.note(note));
     }
 
     let metadata = read_metadata(ctx, &snapshot, &mut losses)?;
@@ -262,16 +250,13 @@ fn read_metadata(
         );
         return Ok(None);
     }
-    let view = match snapshot.open(ctx, METADATA_MEMBER) {
-        Ok(view) => view,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(error) => {
-            losses.push(
-                Shapr3dLossCode::MetadataUnreadable
-                    .note(format!("`.metadata` member could not be expanded: {error}")),
-            );
-            return Ok(None);
-        }
+    let Some(view) = Shapr3dLossCode::MetadataUnreadable.optional(
+        snapshot.open(ctx, METADATA_MEMBER),
+        "`.metadata` member could not be expanded",
+        losses,
+    )?
+    else {
+        return Ok(None);
     };
     let Ok(text) = std::str::from_utf8(view.window()) else {
         losses.push(
@@ -279,16 +264,13 @@ fn read_metadata(
         );
         return Ok(None);
     };
-    let value = match ctx.parse_json_value(text, "Shapr3D .metadata") {
-        Ok(value) => value,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(error) => {
-            losses.push(
-                Shapr3dLossCode::MetadataUnreadable
-                    .note(format!("`.metadata` JSON could not be parsed: {error}")),
-            );
-            return Ok(None);
-        }
+    let Some(value) = Shapr3dLossCode::MetadataUnreadable.optional(
+        ctx.parse_json_value(text, "Shapr3D .metadata"),
+        "`.metadata` JSON could not be parsed",
+        losses,
+    )?
+    else {
+        return Ok(None);
     };
     let Some(object) = value.as_object() else {
         losses.push(

@@ -2,10 +2,9 @@
 
 use super::{push_genesis_block, push_reference};
 use crate::design::test_support::parameter_record;
+use crate::design::test_support::typed_dimension_frame::owner;
 use cadmpeg_f3d_native::records::entity_header::{DesignEntityHeader, DesignEntityRegistration};
-use cadmpeg_f3d_native::records::parameters::{
-    DesignParameter, DesignParameterCompanion, DesignParameterOwner, DesignParameterOwnerWire,
-};
+use cadmpeg_f3d_native::records::parameters::{DesignParameter, DesignParameterCompanion};
 use cadmpeg_f3d_native::records::references::DesignClassTag;
 
 pub(super) const STREAM: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
@@ -63,22 +62,7 @@ fn annotated_dimension_frame_after_a_document_parameter_is_read() {
     let mut document = parameter(None, "User Parameter", 0);
     document.record_index = 5;
     let dimension = parameter(Some(OWNER), "Linear Dimension-2", owner_offset + 10);
-    let owner = DesignParameterOwner::from_parts(DesignParameterOwnerWire {
-        id: cadmpeg_f3d_native::ids::native_design_parameter_owner_id(STREAM, owner_offset),
-        byte_offset: owner_offset,
-        frame_length: 104,
-        class_tag: DesignClassTag::try_from("447".to_owned()).unwrap(),
-        record_index: OWNER,
-        scope_record_index: 9,
-        local_ordinal: 0,
-        evaluated_value: cadmpeg_ir::scalar::FiniteReal::try_from(0.1).unwrap(),
-        evaluated_value_offset: owner_offset + 40,
-        parameter_record_index: dimension.record_index,
-        owned_ordinal: 0,
-        variant: Some(0),
-        companion_record_index: 72,
-    })
-    .unwrap();
+    let owner = owner(OWNER, owner_offset, dimension.record_index, 72);
     let companion = DesignParameterCompanion::unbound(
         format!(
             "{}:parameter-companion#72",

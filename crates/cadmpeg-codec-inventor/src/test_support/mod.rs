@@ -191,7 +191,7 @@ pub(crate) fn read_entity(
         id: cadmpeg_ir::design::ids::SketchEntityId::mint(id).expect("entity id"),
         sketch,
         curve,
-        construction: false,
+        construction: Some(false),
         native_ref: None,
         endpoint_refs: Vec::new(),
     }
@@ -216,10 +216,7 @@ pub(crate) fn formula(
     use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
     let refs = references
         .iter()
-        .map(|id| ParameterRef {
-            target: RefTarget::Parameter((*id).clone()),
-            through: None,
-        })
+        .map(|id| ParameterRef::new(RefTarget::Parameter((*id).clone())))
         .collect::<Vec<_>>();
     let mut text = neutral.to_owned();
     let mut placed = Vec::new();

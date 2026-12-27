@@ -230,11 +230,11 @@ fn distinct_guid_records_for_one_container_do_not_join() {
     let second = parse("Second/BulkStream.dat");
     let entry = first[0].bodies()[0].entry.name().to_owned();
     let uuid = first[0].bodies()[0].guid.value().to_owned();
-    assert_eq!(
-        resolve_mesh_bodies(std::slice::from_ref(&first), &entry, &uuid),
-        Some(vec![(0, 0, 0)])
-    );
-    assert_eq!(resolve_mesh_bodies(&[first, second], &entry, &uuid), None);
+    let resolve = |designs: &[Vec<_>]| {
+        super::super::MeshBodyIndex::new(designs).resolve(designs, &entry, &uuid)
+    };
+    assert_eq!(resolve(std::slice::from_ref(&first)), Some(vec![(0, 0, 0)]));
+    assert_eq!(resolve(&[first, second]), None);
 }
 
 fn with_received_count(mut graph: SyntheticMeshGraph, count: u32) -> SyntheticMeshGraph {
@@ -517,6 +517,129 @@ fn a_body_that_reuses_a_scene_auxiliary_costs_only_its_own_mesh() {
         json::from_value::<cadmpeg_f3d_native::records::mesh::DesignMeshFeature>(wire).unwrap(),
         *feature
     );
+}
+
+fn start_of(graph: &SyntheticMeshGraph, type_guid: &str, index: u64) -> usize {
+    typed_primary_frames(&graph.bytes, &graph.meta, type_guid, "test")
+        .unwrap()
+        .into_iter()
+        .find(|frame| frame.entity_id == index)
+        .unwrap()
+        .start
+}
+
+fn joined(graph: &super::super::MeshGraph) -> Vec<u32> {
+    graph.features[0]
+        .bodies()
+        .iter()
+        .map(|body| body.placement.record().record_index())
+        .collect()
+}
+
+#[test]
+fn a_body_with_a_wrong_record_reference_costs_only_its_own_mesh() {
+    for (at, target) in [
+        (mesh_body::WRAPPER_REFERENCE, 121),
+        (mesh_body::SCENE_NODE_REFERENCE, 140),
+        (mesh_body::BODY_OWNER_REFERENCE, 140),
+        (600 - SAME_SEGMENT_REFERENCE_BYTES, 140),
+    ] {
+        let mut graph = synthetic_mesh_graph_with_body_count(false, 2);
+        let first = start_of(&graph, MESH_BODY_TYPE_GUID, 104);
+        put_reference(&mut graph.bytes, first + at, target);
+        let parsed = parse_mesh_graph(&graph);
+        assert_eq!(joined(&parsed), [117], "{at}");
+        assert_eq!(parsed.features[0].unjoined_bodies()[0].record_index, 104);
+        assert!(loss_codes(&parsed).contains(&"mesh.body-unjoined"));
+    }
+}
+
+#[test]
+fn a_mesh_body_of_another_registration_costs_only_its_own_mesh() {
+    let mut graph = synthetic_mesh_graph_with_body_count(false, 2);
+    let row = registered_type_mut(&mut graph.meta, MESH_BODY_TYPE_GUID);
+    row.entities = cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![104]);
+    let mut other = row.clone();
+    other.entities = cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![117]);
+    other.module = "Other".to_owned();
+    let ordinal = u32::try_from(graph.meta.types.len()).unwrap();
+    graph.meta.types.push(other);
+    let second = graph
+        .meta
+        .records
+        .iter()
+        .find(|record| record.entity_id == 117);
+    let second = usize::try_from(second.unwrap().bulk_offset).unwrap();
+    graph.bytes[second + 4..second + 7].copy_from_slice((256 + ordinal).to_string().as_bytes());
+    let parsed = parse_mesh_graph(&graph);
+    assert_eq!(joined(&parsed), [104]);
+    assert_eq!(parsed.features[0].unjoined_bodies()[0].record_index, 117);
+}
+
+#[test]
+fn a_damaged_texture_leaves_the_mesh_without_textures() {
+    let mut graph = synthetic_mesh_graph(true);
+    let filename = start_of(&graph, super::super::MESH_TEXTURE_FILENAME_TYPE_GUID, 113);
+    graph.bytes[filename + 11] = 1;
+    let parsed = parse_mesh_graph(&graph);
+    assert_eq!(joined(&parsed), [104]);
+    assert!(parsed.features[0].texture_table.is_none());
+    assert_eq!(loss_codes(&parsed), ["mesh.texture-unresolved"]);
+    let wire = json::to_value(&parsed.features[0]).unwrap();
+    assert!(wire.get("texture_table_record").is_none());
+    assert_eq!(
+        json::from_value::<cadmpeg_f3d_native::records::mesh::DesignMeshFeature>(wire).unwrap(),
+        parsed.features[0]
+    );
+}
+
+#[test]
+fn a_collection_owner_that_names_another_record_leaves_the_mesh_without_owner() {
+    let mut graph = synthetic_mesh_graph(false);
+    let owner = sole_typed_frame(&graph, COMPONENT_GUID).start;
+    put_reference(
+        &mut graph.bytes,
+        owner + collection_owner::COLLECTION_BACKLINK,
+        101,
+    );
+    let parsed = parse_mesh_graph(&graph);
+    assert_eq!(joined(&parsed), [104]);
+    assert!(parsed.features[0].collection_owner.is_none());
+    assert_eq!(loss_codes(&parsed), ["mesh.record-unjoined"]);
+    let wire = json::to_value(&parsed.features[0]).unwrap();
+    assert_eq!(
+        json::from_value::<cadmpeg_f3d_native::records::mesh::DesignMeshFeature>(wire).unwrap(),
+        parsed.features[0]
+    );
+}
+
+#[test]
+fn a_scope_that_lists_one_body_twice_leaves_the_meshes_without_scope_position() {
+    let mut graph = synthetic_mesh_graph_with_body_count(false, 2);
+    let start = sole_typed_frame(&graph, MESH_FEATURE_SCOPE_TYPE_GUID).start;
+    put_reference(&mut graph.bytes, start + 36, 104);
+    let parsed = parse_mesh_graph(&graph);
+    assert_eq!(joined(&parsed), [104, 117]);
+    assert_eq!(parsed.features[0].scopes().count(), 0);
+    assert_eq!(loss_codes(&parsed), ["mesh.record-unjoined"]);
+}
+
+#[test]
+fn the_records_beside_an_empty_collection_are_reported() {
+    let mut graph = synthetic_mesh_graph_with_body_count(false, 0);
+    register(&mut graph, MESH_BODY_TYPE_GUID, 140);
+    push_primary_frame(
+        &mut graph.bytes,
+        &mut graph.meta.records,
+        140,
+        mesh_body_record(258, 140, 141, 109, 142, 111, 143, 100),
+    );
+    let parsed = parse_mesh_graph(&graph);
+    assert!(parsed.features.is_empty());
+    assert!(parsed.collections_joined);
+    assert!(parsed.losses.iter().any(|loss| loss
+        .message
+        .starts_with("mesh body 140 is in no joined mesh collection")));
 }
 
 pub(super) fn parse_mesh_graph(graph: &SyntheticMeshGraph) -> super::super::MeshGraph {

@@ -16,10 +16,11 @@ use crate::loss::F3dLossCode;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::bytes::empty_prologue_end;
+use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::bytes::{
     local_reference_target, typed_local_reference_target, TYPED_LOCAL_REFERENCE_LEN,
 };
-use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::direct_face::DesignDraftFlags;
 use cadmpeg_f3d_native::records::feature::direct_face::DesignDraftOperation;
 use cadmpeg_f3d_native::records::feature::direct_face::DesignDraftParting;
@@ -68,7 +69,6 @@ pub(super) fn exact_draft_operation_with_owners(
     {
         return None;
     }
-    let scope_stream = native_stream(&scope.id);
     let mut lanes = scope
         .reference_members()
         .values()
@@ -81,15 +81,7 @@ pub(super) fn exact_draft_operation_with_owners(
                     scalar.value_offset,
                 ));
             }
-            let mut owners = parameter_owners.iter().filter(|owner| {
-                owner.record_index() == *record_index
-                    && owner.scope_record_index() == scope.record_index
-                    && scope_stream.is_none_or(|stream| native_stream(owner.id()) == Some(stream))
-            });
-            let owner = owners.next()?;
-            if owners.next().is_some() {
-                return None;
-            }
+            let owner = scope.sole_owner_at(*record_index, parameter_owners)?;
             Some((
                 *record_index,
                 owner.local_ordinal(),
@@ -147,14 +139,10 @@ fn draft_flags(
     let length = usize::try_from(scope.frame_length()).map_err(|_| ())?;
     let end = start.checked_add(length).ok_or(())?.min(bytes.len());
     let frame = bytes.get(start..end).ok_or(())?;
-    let property_block = match frame.get(prefix::PROPERTY_PRESENCE) {
-        Some(0) => 0,
-        Some(1) if View::u32_le_at(frame, prefix::PROPERTY_PRESENCE + 1) == Some(0) => 4,
-        _ => return Ok(None),
-    };
-    if frame.get(prefix::ZERO_RUN_9..prefix::PROPERTY_PRESENCE) != Some(&[0; 9]) {
+    let Some(body_at) = empty_prologue_end(frame, 0) else {
         return Ok(None);
-    }
+    };
+    let property_block = body_at - (prefix::PROPERTY_PRESENCE + 1);
     let frame = frame.get(property_block..).ok_or(())?;
     if let Some(prologue) = prologue {
         return Ok(neutral_flags(frame, scope, prologue, lanes));
@@ -217,11 +205,7 @@ fn neutral_flags(
         Some(1) => Some(true),
         _ => None,
     };
-    let zeros = |at: usize, count: usize| {
-        frame
-            .get(at..at + count)
-            .is_some_and(|run| run.iter().all(|byte| *byte == 0))
-    };
+    let zeros = |at: usize, count: usize| zeros_in(frame, at..at + count);
     let (flipped, tangent_at, mode_at, lanes_at, [before_anchor, after_anchor]) = match prologue {
         NeutralPrologue::Version2 => (
             flag(version_2::FLIPPED)?,

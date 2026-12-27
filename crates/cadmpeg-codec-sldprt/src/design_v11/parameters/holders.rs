@@ -23,6 +23,33 @@ use crate::resolved_features::parameter_classes::{StatedParameter, Statement};
 use crate::resolved_features::profiles::ExactProfiles;
 use crate::resolved_features::scalars::FeatureObjects;
 
+/// The revolutions without a wall. Their own dimensions are angles.
+const TURNED_CLASSES: [&str; 3] = ["moRevolution_c", "moRevCut_c", "moRevolvRefSurf_c"];
+
+/// Whether a length `name` in the object of `record` is that of a sketch in the object, which a
+/// revolution shows about its axis.
+fn turns_sketch_length(
+    histories: &[FeatureHistory],
+    exact: &ExactProfiles,
+    lane: &str,
+    record: &Feature,
+    name: &str,
+) -> bool {
+    let class = record.input_class.as_deref();
+    let (Some(number), Some(own)) = (record.source_value(), record.parameters.get(name)) else {
+        return false;
+    };
+    let children = exact.children(lane, number);
+    let mut records = histories.iter().flat_map(|history| &history.features);
+    class.is_some_and(|class| TURNED_CLASSES.contains(&class))
+        && records.any(|sketch| {
+            let child = sketch.source_value();
+            let shown = sketch.parameters.get(name);
+            child.is_some_and(|child| children.contains(&child))
+                && shown.is_some_and(|shown| one_text(own, shown))
+        })
+}
+
 impl<'a> Decoded<'a> {
     pub(in crate::design_v11) fn hold_companion_dimensions(
         &mut self,
@@ -93,14 +120,14 @@ impl<'a> Decoded<'a> {
         let held = held.filter(|(dimension, _)| self.named.contains_key(dimension));
         let held = held.map(|((_, name), text)| (*name, *text));
         let held = held.collect::<HashSet<_>>();
-        let mut missing = HashMap::<_, Vec<_>>::new();
+        let mut missing = HashMap::new();
         for (dimension, text) in stated {
             if !held.contains(&(dimension.1, text)) {
-                missing.entry(dimension.1).or_default().push(dimension);
+                cadmpeg_core::decode::insert_unique(&mut missing, dimension.1, dimension);
             }
         }
-        for (name, dimensions) in missing {
-            let [dimension] = dimensions[..] else {
+        for (name, dimension) in missing {
+            let Some(dimension) = dimension else {
                 continue;
             };
             let lengths = exact.loose_lengths(name);
@@ -245,10 +272,17 @@ impl<'a> Decoded<'a> {
                 let Some((_, record)) = record else {
                     continue;
                 };
+                let stated = self.stated.get(scalar.id.as_str()).copied();
+                let length = stated.and_then(Statement::parameter);
+                if matches!(length, Some(StatedParameter::Length(_)))
+                    && turns_sketch_length(histories, exact, &lane.id, record, name)
+                {
+                    continue;
+                }
                 held.entry((record.id.as_str(), name))
                     .or_default()
                     .push(NamedScalar {
-                        stated: self.stated.get(scalar.id.as_str()).copied(),
+                        stated,
                         driving: scalar.role == FeatureInputScalarRole::Driving,
                         value: scalar.value.map(FiniteReal::get),
                         class: scalar.archive_class,

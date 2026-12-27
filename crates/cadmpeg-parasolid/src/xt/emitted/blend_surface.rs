@@ -20,7 +20,7 @@ use cadmpeg_ir::eval::normal_pair::NormalPair;
 use cadmpeg_ir::geometry::nurbs::bezier::cubic_through;
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
-use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 use super::blend_patches::{build_surface, spline_closes, BlendPatch, SectionPoles, SpineExtent};
@@ -151,6 +151,19 @@ pub(crate) fn solve(
         return Ok(None);
     };
     let widened = spine.widen(extent);
+    let mut probe = Solver {
+        ctx,
+        radius: inputs.radius,
+        supports: inputs.supports,
+        spine: &spine,
+        extent: widened.range,
+        full_period: widened.full_period,
+        sections: BTreeMap::new(),
+    };
+    let widened = extent.contact_margin(widened, |parameter| {
+        let section = probe.section(parameter)?;
+        Ok::<_, CodecError>(section.map(|section| section.contacts.map(to_point)).into())
+    })?;
     for stretch in [widened, extent] {
         if let Some(cache) = fit_stretch(stretch, &|| solve_over(ctx, inputs, &spine, stretch))? {
             let holds = passes_through(ctx, &cache, &spine, stretch.range, inputs.vertices)?;

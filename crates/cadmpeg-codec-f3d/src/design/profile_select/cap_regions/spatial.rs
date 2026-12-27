@@ -11,10 +11,11 @@
 //! each other, carrier by carrier over their whole intervals.
 
 use super::{
-    face_outlines_cover_caps, far_caps, polygon_area, push_polyline, Cap, CapPlane, PlaneFrame,
-    Step, PARALLEL_CAP,
+    face_outlines_cover_caps, far_caps, push_polyline, Cap, CapPlane, PlaneFrame, Step,
+    PARALLEL_CAP,
 };
 use crate::design::geometry::loop_nesting::loops_lie_apart;
+use crate::design::geometry::signed_polygon_area;
 use crate::design::sketches::{SpatialSketch, SpatialSketchEntity, SpatialSketchGeometry};
 use cadmpeg_f3d_native::history_records::AsmHistory;
 use cadmpeg_ir::math::planar::segment::PlanarSegment;
@@ -55,8 +56,9 @@ pub(in crate::design::profile_select) fn profiles_lie_apart(
     selected: &[u32],
     tolerance: f64,
 ) -> bool {
-    profile_caps(sketch, entities, selected, tolerance)
-        .is_some_and(|(_, caps)| loops_lie_apart(caps.into_iter().map(|cap| cap.pieces).collect()))
+    profile_caps(sketch, entities, selected, tolerance).is_some_and(|(_, caps)| {
+        loops_lie_apart(caps.into_iter().map(|cap| cap.pieces).collect(), tolerance)
+    })
 }
 
 /// The plane of the `selected` profiles of `sketch` and their boundaries on
@@ -120,7 +122,7 @@ fn profile_cap(
     if ring.len() < 3 {
         return None;
     }
-    let area = polygon_area(&ring).abs();
+    let area = signed_polygon_area(&ring).abs();
     (area > tolerance * tolerance).then(|| {
         let measured = vec![None; pieces.len()];
         Cap::new(vec![ring], pieces, corners, area, measured)

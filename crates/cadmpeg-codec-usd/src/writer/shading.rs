@@ -14,25 +14,13 @@ use std::collections::BTreeSet;
 
 use cadmpeg_ir::appearance::Appearance;
 
-use super::text::{asset, float, floats, quoted};
+use super::text::{float, floats, quoted};
 use super::Writer;
-
-const PREVIEW: &str = "UsdPreviewSurface";
-const OPEN_PBR: &str = "ND_open_pbr_surface_surfaceshader";
-const MATERIALX: &[&str] = &[
-    OPEN_PBR,
-    "ND_standard_surface_surfaceshader",
-    "ND_standard_surface_surfaceshader_100",
-    "ND_UsdPreviewSurface_surfaceshader",
-];
-const OMNI_PBR: &[&str] = &["OmniPBR", "OmniPBR_ClearCoat"];
-const OMNI_PBR_INPUTS: &[&str] = &[
-    "diffuse_color_constant",
-    "diffuse_tint",
-    "diffuse_texture",
-    "reflection_roughness_constant",
-    "metallic_constant",
-];
+use crate::asset_path::asset;
+use crate::schema::shading::{
+    MATERIALX_SURFACES as MATERIALX, MDL_SURFACES as OMNI_PBR, OMNI_PBR_INPUTS,
+    OPEN_PBR_SURFACE as OPEN_PBR, PREVIEW_SURFACE as PREVIEW,
+};
 
 struct Shared {
     names: [&'static str; 4],
@@ -297,7 +285,8 @@ impl<'ir> Writer<'ir, '_> {
             .as_ref()
             .map(|(_, sub)| inputs(appearance, own_family, (sub, mdl_column), &mut written));
         let planned = self.planned_textures(appearance);
-        self.prim_head("def Material", name, &[]);
+        let shown = super::display_name(appearance.name.as_deref(), name);
+        self.prim_head("def Material", name, shown.as_slice());
         self.out.open();
         self.out.line(&format!(
             "token outputs:surface.connect = <{path}/PreviewSurface.outputs:surface>"
@@ -318,7 +307,13 @@ impl<'ir> Writer<'ir, '_> {
             materialx_inputs.extend(self.materialx_textures(&planned, path, column));
         }
         if let (Some(mdl_inputs), Some(3)) = (&mut mdl_inputs, mdl_column) {
-            mdl_inputs.extend(Self::omni_pbr_textures(&planned));
+            let (textures, reduced) = Self::omni_pbr_textures(&planned);
+            mdl_inputs.extend(textures);
+            if reduced {
+                self.unwritten
+                    .reduced_appearances
+                    .insert(appearance.id.to_string());
+            }
         }
         self.shader(
             "PreviewSurface",

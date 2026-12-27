@@ -26,8 +26,8 @@ use super::{project, Design, ObjectBodies, Source};
 use crate::chunks::ArchiveVersion;
 use crate::settings::{MillimeterScale, Point3, Xform};
 use crate::test_support::test_dump::{
-    anonymous_chunk, class_wrapper, crc_chunk, crc_table, fixed_attributes, long_chunk,
-    minimal_document, nested_crc_chunk, point_payload, short_chunk, table, POINT_CLASS,
+    anonymous_chunk, class_wrapper, crc_chunk, crc_table, fixed_attributes, minimal_document,
+    nested_crc_chunk, point_payload, short_chunk, table, POINT_CLASS,
 };
 use crate::wire::Uuid;
 use cadmpeg_ir::ids::ProductDefinitionId;
@@ -45,16 +45,8 @@ fn id(value: u8) -> Uuid {
 
 fn point_object(object: Uuid, point: [f64; 3]) -> Vec<u8> {
     let object_type = short_chunk(ARCHIVE, 0x8200_0071, 1);
-    let mut uuid_body = POINT_CLASS.to_vec();
-    uuid_body.extend(crc32fast::hash(&POINT_CLASS).to_le_bytes());
-    let class_uuid = long_chunk(ARCHIVE, 0x0002_fffb, &uuid_body);
-    let class_data = crc_chunk(ARCHIVE, 0x0002_fffc, &point_payload(point));
-    let class_end = short_chunk(ARCHIVE, 0x8002_7fff, 0);
-    let class = long_chunk(
-        ARCHIVE,
-        0x0002_7ffa,
-        &[class_uuid, class_data, class_end].concat(),
-    );
+    let class =
+        crate::test_support::test_dump::class_wrapper(ARCHIVE, POINT_CLASS, &point_payload(point));
     let mut attributes = fixed_attributes(0, 0, Some(true));
     attributes[1..17].copy_from_slice(&object.to_wire());
     let attributes = crc_chunk(ARCHIVE, 0x0200_8072, &attributes);
@@ -859,23 +851,6 @@ fn line_keys(
     ]
 }
 
-fn rational_curve_payload() -> Vec<u8> {
-    let mut payload = vec![0x10];
-    for value in [3_i32, 1, 2, 2, 0, 0] {
-        payload.extend(value.to_le_bytes());
-    }
-    payload.extend([0; 48]);
-    payload.extend(2_i32.to_le_bytes());
-    for value in [3.0_f64, 5.0] {
-        payload.extend(value.to_le_bytes());
-    }
-    payload.extend(2_i32.to_le_bytes());
-    for value in [1.0_f64, 2.0, 3.0, 1.0, 4.0, 2.0, 6.0, 2.0] {
-        payload.extend(value.to_le_bytes());
-    }
-    payload
-}
-
 fn curve_on_surface_payload(support: [u8; 16], payload: &[u8]) -> Vec<u8> {
     use crate::test_support::test_archive as archive;
     let mut parameter_curve =
@@ -967,13 +942,22 @@ fn each_embedded_form_states_its_keys() {
         (
             "curve",
             dump::NURBS_CURVE_CLASS,
-            dump::nurbs_curve_payload([[0.0; 3], [1.0, 0.0, 0.0]]),
+            crate::test_support::test_archive::segment_curve_payload(
+                3,
+                &[0.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+            ),
             line_keys("", reals([0.0, 1.0]), on_x(0.0, 10.0)),
         ),
         (
             "rational curve",
             dump::NURBS_CURVE_CLASS,
-            rational_curve_payload(),
+            crate::test_support::test_archive::curve_payload(
+                3,
+                true,
+                2,
+                &[3.0, 5.0],
+                &[1.0, 2.0, 3.0, 1.0, 4.0, 2.0, 6.0, 2.0],
+            ),
             owned(vec![
                 ("form", text("nurbs")),
                 ("degree", integer(1)),
@@ -1062,7 +1046,7 @@ fn each_embedded_form_states_its_keys() {
         ),
         (
             "curve on surface",
-            crate::curve_on_surface::CLASS.to_wire(),
+            crate::curves::curve_on_surface::CLASS.to_wire(),
             curve_on_surface_payload(plane_class, &plane),
             [
                 owned(vec![("form", text("curve_on_surface"))]),
@@ -1160,7 +1144,7 @@ fn an_embedded_geometry_stated_in_part_marks_its_feature_and_charges_a_loss() {
         ),
         (
             "curve on a clipping plane",
-            crate::curve_on_surface::CLASS.to_wire(),
+            crate::curves::curve_on_surface::CLASS.to_wire(),
             curve_on_surface_payload(clipping_class, &clipping),
             "support_surface.u_extent.end",
             false,

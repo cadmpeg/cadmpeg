@@ -2,6 +2,7 @@
 //! Neutral design values: identities, coordinates, constructions,
 //! selections, and native options.
 
+use cadmpeg_core::json;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{kinds, AxisValue, Construction, FrameValue, PlaneValue};
 use cadmpeg_ir::design::dimension::Dimension;
@@ -16,6 +17,7 @@ use cadmpeg_ir::design::selection::{Anchor, MemberOrder, PickTarget, Picked, Pic
 use cadmpeg_ir::ids::{AttributeId, IdentityKey, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, NonNegativeLength, PositiveLength};
+use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector3};
 use serde_json::Value;
 
@@ -88,6 +90,22 @@ pub(super) fn angle(value: f64) -> Option<Dimension<Angle>> {
     Angle::new(value).map(Dimension::Literal)
 }
 
+const AFFINE_EPSILON: f64 = 1.0e-9;
+
+/// The rows of a stored 4 by 4 matrix, or its columns.
+pub(crate) fn matrix(value: &Value) -> Option<[[f64; 4]; 4]> {
+    cadmpeg_core::serde_erase::json::from_value(value.clone()).ok()
+}
+
+/// The affine map of the rows of a matrix. `None` where the last row is not
+/// that of an affine map.
+pub(crate) fn affine([x, y, z, last]: [[f64; 4]; 4]) -> Option<Transform> {
+    last.iter()
+        .zip([0.0, 0.0, 0.0, 1.0])
+        .all(|(value, affine)| (value - affine).abs() <= AFFINE_EPSILON)
+        .then(|| Transform::affine([x, y, z]))?
+}
+
 pub(super) fn frame_value(frame: &Frame) -> Option<FrameValue> {
     Some(FrameValue {
         origin: point3(frame.origin)?,
@@ -153,27 +171,22 @@ pub(super) fn named<O: MemberOrder>(targets: Vec<PickTarget>) -> Option<Selectio
 
 pub(super) fn unread<O: MemberOrder>(source: String) -> Option<Selection<O>> {
     Some(Selection {
-        at: Anchor::Input,
-        picks: Picks::Unread,
         native: Some(vec![source].try_into().ok()?),
+        ..Selection::new(Anchor::Input, Picks::Unread)
     })
 }
 
 pub(super) fn boolean_op(record: &Value) -> Option<BooleanOp> {
-    match record.get("operation").and_then(Value::as_str) {
-        Some("join") => Some(BooleanOp::Join),
-        Some("cut") => Some(BooleanOp::Cut),
-        Some("intersect") => Some(BooleanOp::Intersect),
-        _ => None,
-    }
+    let name = record.get("operation")?.as_str()?;
+    let mut operations = super::BOOLEAN_OPS.into_iter();
+    operations
+        .find(|(stated, _)| *stated == name)
+        .map(|(_, op)| op)
 }
 
 pub(super) fn output(record: &Value, bodies: &super::bind::BodyNames) -> SolidOutput {
     let solid_extrude = record["type"] == "extrude"
-        && matches!(
-            record["operation"].as_str(),
-            Some("new_body" | "join" | "cut" | "intersect")
-        )
+        && (record["operation"] == "new_body" || boolean_op(record).is_some())
         && matches!(
             record["profiles"]["type"].as_str(),
             Some("all" | "curves" | "sided_curves")
@@ -187,10 +200,11 @@ pub(super) fn output(record: &Value, bodies: &super::bind::BodyNames) -> SolidOu
                 targets: Some(body_targets(record, bodies)),
             }),
         ),
+        ..SolidOutput::new()
     }
 }
 
-fn body_targets(record: &Value, bodies: &super::bind::BodyNames) -> Targets {
+pub(super) fn body_targets(record: &Value, bodies: &super::bind::BodyNames) -> Targets {
     let listed = record
         .get("targets")
         .filter(|names| names.as_array().is_some_and(|names| !names.is_empty()))
@@ -201,20 +215,12 @@ fn body_targets(record: &Value, bodies: &super::bind::BodyNames) -> Targets {
     else {
         return Targets::unread(Anchor::Input);
     };
-    named_bodies(names, bodies).map_or_else(|| Targets::unread(Anchor::Input), Targets::Selected)
-}
-
-/// The selection of the bodies `names` lists, each as the result of the feature
-/// that makes it. `None` where a name does not say one feature with one body.
-pub(super) fn named_bodies<O: MemberOrder>(
-    names: &[Value],
-    bodies: &super::bind::BodyNames,
-) -> Option<Selection<O>> {
-    let targets = names.iter().map(|name| {
-        let id = bodies.maker(name.as_str()?)?;
-        Some(PickTarget::FeatureResult(feature_id(&id.to_string())))
-    });
-    named(targets.collect::<Option<_>>()?)
+    if names[..] == [json!("*")] {
+        return Targets::unread(Anchor::Input);
+    }
+    bodies
+        .selection(names)
+        .map_or_else(|| Targets::unread(Anchor::Input), Targets::Selected)
 }
 
 pub(super) fn option(value: &Value) -> Option<NativeOption> {
@@ -262,10 +268,9 @@ pub(super) fn options(record: &Value, skip: &[&str]) -> Stated {
 
 #[cfg(test)]
 mod tests {
-    use cadmpeg_core::json;
     use cadmpeg_ir::design::options::BodyForm;
 
-    use super::output;
+    use super::{json, output};
 
     #[test]
     fn solid_extrudes_require_a_known_operation_and_profile() {

@@ -8,9 +8,9 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, OccurrenceId, ProductDefinitionId, VertexId};
-use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::tessellation::{Meshed, TessellationId};
+use cadmpeg_ir::topology::owners::EntityOwners;
 
 use super::super::{named_parameter, RecordExt, ValueExt};
 use crate::ids::{self, kind};
@@ -22,10 +22,8 @@ pub(super) struct OccurrenceGraph<'a> {
     prototypes: HashMap<&'a OccurrenceId, &'a ProductDefinitionId>,
     owners: HashMap<&'a OccurrenceId, &'a ProductDefinitionId>,
     children: HashMap<&'a ProductDefinitionId, Vec<&'a OccurrenceId>>,
-    body_owners: HashMap<&'a BodyId, BTreeSet<&'a ProductDefinitionId>>,
-    face_bodies: HashMap<&'a FaceId, &'a BodyId, FastBuildHasher>,
-    edge_bodies: HashMap<&'a EdgeId, &'a BodyId>,
-    vertex_bodies: HashMap<&'a VertexId, &'a BodyId>,
+    body_owners: HashMap<&'a str, BTreeSet<&'a ProductDefinitionId>>,
+    holders: EntityOwners<'a>,
     mesh_owners: HashMap<&'a TessellationId, BTreeSet<&'a ProductDefinitionId>>,
 }
 
@@ -37,8 +35,7 @@ impl<'a> OccurrenceGraph<'a> {
         }
         let mut owners = HashMap::with_capacity(ir.model.occurrences.len());
         let mut children: HashMap<&'a ProductDefinitionId, Vec<&'a OccurrenceId>> = HashMap::new();
-        let mut body_owners: HashMap<&'a BodyId, BTreeSet<&'a ProductDefinitionId>> =
-            HashMap::new();
+        let mut body_owners: HashMap<&'a str, BTreeSet<&'a ProductDefinitionId>> = HashMap::new();
         for definition in &ir.model.product_definitions {
             if !definition.occurrences.is_empty() {
                 let entry = children.entry(&definition.id).or_default();
@@ -48,45 +45,8 @@ impl<'a> OccurrenceGraph<'a> {
                 }
             }
             for body in &definition.bodies {
-                body_owners.entry(body).or_default().insert(&definition.id);
-            }
-        }
-
-        let holders = ir.geometry.body_owners();
-        let face_bodies = holders.of_faces(&ir.geometry.faces);
-        let mut loop_faces = HashMap::with_capacity(ir.geometry.loops.len());
-        for loop_record in &ir.geometry.loops {
-            loop_faces.insert(&loop_record.id, &loop_record.face);
-        }
-        let mut edge_bodies = HashMap::with_capacity(ir.geometry.edges.len());
-        for shell in &ir.geometry.shells {
-            if let Some(body) = holders.of_shell(&shell.id) {
-                for edge in shell.wire_edges() {
-                    edge_bodies.entry(edge).or_insert(body);
-                }
-            }
-        }
-        for coedge in &ir.geometry.coedges {
-            if let Some(&body) = loop_faces
-                .get(&coedge.owner_loop)
-                .and_then(|face| face_bodies.get(face))
-            {
-                edge_bodies.entry(&coedge.edge).or_insert(body);
-            }
-        }
-        let mut vertex_bodies = HashMap::with_capacity(ir.geometry.vertices.len());
-        for shell in &ir.geometry.shells {
-            if let Some(body) = holders.of_shell(&shell.id) {
-                for vertex in shell.free_vertices() {
-                    vertex_bodies.entry(vertex).or_insert(body);
-                }
-            }
-        }
-        for edge in &ir.geometry.edges {
-            if let Some(&body) = edge_bodies.get(&edge.id) {
-                for vertex in edge.vertices() {
-                    vertex_bodies.entry(vertex).or_insert(body);
-                }
+                let owners = body_owners.entry(body.as_str()).or_default();
+                owners.insert(&definition.id);
             }
         }
 
@@ -98,7 +58,7 @@ impl<'a> OccurrenceGraph<'a> {
                     mesh_owners.entry(&mesh.id).or_default().insert(definition);
                 }
                 Meshed::Body { body, .. } => {
-                    if let Some(defs) = body_owners.get(body) {
+                    if let Some(defs) = body_owners.get(body.as_str()) {
                         mesh_owners
                             .entry(&mesh.id)
                             .or_default()
@@ -114,11 +74,14 @@ impl<'a> OccurrenceGraph<'a> {
             owners,
             children,
             body_owners,
-            face_bodies,
-            edge_bodies,
-            vertex_bodies,
+            holders: EntityOwners::from_topologies(&[&ir.geometry]),
             mesh_owners,
         }
+    }
+
+    fn owners_of(&self, bodies: &[&str]) -> BTreeSet<&'a ProductDefinitionId> {
+        let owners = bodies.first().and_then(|body| self.body_owners.get(body));
+        owners.cloned().unwrap_or_default()
     }
 
     /// The product definitions that own `target`, or `None` for carriers whose
@@ -128,30 +91,12 @@ impl<'a> OccurrenceGraph<'a> {
         target: &AppearanceTarget,
     ) -> Option<BTreeSet<&'a ProductDefinitionId>> {
         match target {
-            AppearanceTarget::Body(body) => {
-                Some(self.body_owners.get(body).cloned().unwrap_or_default())
+            AppearanceTarget::Body(body) => Some(self.owners_of(&[body.as_str()])),
+            AppearanceTarget::Face(id) => Some(self.owners_of(&self.holders.of_face(id.as_str()))),
+            AppearanceTarget::Edge(id) => Some(self.owners_of(&self.holders.of_edge(id.as_str()))),
+            AppearanceTarget::Vertex(id) => {
+                Some(self.owners_of(&self.holders.of_vertex(id.as_str())))
             }
-            AppearanceTarget::Face(face) => Some(
-                self.face_bodies
-                    .get(face)
-                    .and_then(|body| self.body_owners.get(body))
-                    .cloned()
-                    .unwrap_or_default(),
-            ),
-            AppearanceTarget::Edge(edge) => Some(
-                self.edge_bodies
-                    .get(edge)
-                    .and_then(|body| self.body_owners.get(body))
-                    .cloned()
-                    .unwrap_or_default(),
-            ),
-            AppearanceTarget::Vertex(vertex) => Some(
-                self.vertex_bodies
-                    .get(vertex)
-                    .and_then(|body| self.body_owners.get(body))
-                    .cloned()
-                    .unwrap_or_default(),
-            ),
             AppearanceTarget::Tessellation(mesh) => {
                 Some(self.mesh_owners.get(mesh).cloned().unwrap_or_default())
             }
@@ -426,10 +371,7 @@ fn to_occurrence_path(steps: &[OccurrenceId]) -> OccurrencePath {
         steps
             .iter()
             .cloned()
-            .map(|occurrence| PathStep {
-                occurrence: StepRef::Occurrence(occurrence),
-                configuration: None,
-            })
+            .map(|occurrence| PathStep::new(StepRef::Occurrence(occurrence)))
             .collect(),
     )
 }

@@ -58,12 +58,9 @@ pub(crate) fn try_measure(
 
 pub(crate) fn add_curve(ir: &mut CadIr, name: &str, geometry: SolvedCurveGeometry) -> CurveId {
     let id = CurveId::mint(format!("test:model:curve#{name}")).unwrap();
-    ir.geometry.curves.push(Curve {
-        id: id.clone(),
-        geometry: CurveGeometry::Solved(geometry),
-        parameter_range: None,
-        source_object: None,
-    });
+    ir.geometry
+        .curves
+        .push(Curve::new(id.clone(), CurveGeometry::Solved(geometry)));
     id
 }
 
@@ -231,11 +228,10 @@ impl Builder {
             cadmpeg_ir::units::FinitePoint3::new(Point3::new(x, y, z)).expect("finite"),
             None,
         ));
-        self.ir.geometry.vertices.push(Vertex {
-            id: vertex.clone(),
-            point,
-            tolerance: None,
-        });
+        self.ir
+            .geometry
+            .vertices
+            .push(Vertex::new(vertex.clone(), point));
         vertex
     }
 
@@ -260,12 +256,10 @@ impl Builder {
     fn curve(&mut self, geometry: SolvedCurveGeometry) -> CurveId {
         let n = self.serial();
         let curve = id(CurveId::mint, "curve", n);
-        self.ir.geometry.curves.push(Curve {
-            id: curve.clone(),
-            geometry: CurveGeometry::Solved(geometry),
-            parameter_range: None,
-            source_object: None,
-        });
+        self.ir
+            .geometry
+            .curves
+            .push(Curve::new(curve.clone(), CurveGeometry::Solved(geometry)));
         curve
     }
 
@@ -273,10 +267,8 @@ impl Builder {
         let n = self.serial();
         let edge = id(EdgeId::mint, "edge", n);
         self.ir.geometry.edges.push(Edge {
-            id: edge.clone(),
-            carrier,
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(start, end)),
-            tolerance: None,
+            ..Edge::new(edge.clone(), carrier)
         });
         edge
     }
@@ -577,9 +569,8 @@ impl Builder {
             .find(|candidate| candidate.id == coedge_id)
             .expect("coedge");
         coedge.pcurves.push(PcurveUse {
-            pcurve,
-            isoparametric: None,
             parameter_range: range.map(|range| DirectedParameterRange::new(range).expect("range")),
+            ..PcurveUse::new(pcurve)
         });
     }
 
@@ -630,16 +621,15 @@ impl Builder {
                 ProceduralSurfaceDefinition::DegenerateTorus { select_outer },
                 None,
             ));
-        self.ir.geometry.surfaces.push(Surface {
-            id: surface.clone(),
-            geometry: SurfaceGeometry::Procedural {
+        self.ir.geometry.surfaces.push(Surface::new(
+            surface.clone(),
+            SurfaceGeometry::Procedural {
                 construction,
                 cache: Some(SolvedSurfaceGeometry::Torus(
                     TorusSurface::try_new(origin, axis, reference, major, minor).expect("torus"),
                 )),
             },
-            source_object: None,
-        });
+        ));
         surface
     }
 
@@ -737,11 +727,10 @@ impl Builder {
     pub(crate) fn surface(&mut self, geometry: SolvedSurfaceGeometry) -> SurfaceId {
         let n = self.serial();
         let surface = id(SurfaceId::mint, "surface", n);
-        self.ir.geometry.surfaces.push(Surface {
-            id: surface.clone(),
-            geometry: SurfaceGeometry::Solved(geometry),
-            source_object: None,
-        });
+        self.ir.geometry.surfaces.push(Surface::new(
+            surface.clone(),
+            SurfaceGeometry::Solved(geometry),
+        ));
         surface
     }
 
@@ -762,15 +751,13 @@ impl Builder {
             for (edge, coedge_sense) in ring {
                 let k = self.serial();
                 let coedge = id(CoedgeId::mint, "coedge", k);
-                self.ir.geometry.coedges.push(Coedge {
-                    id: coedge.clone(),
-                    owner_loop: loop_id.clone(),
-                    edge: edge.clone(),
-                    radial_next: coedge.clone(),
-                    sense: *coedge_sense,
-                    pcurves: Vec::new(),
-                    use_curve: None,
-                });
+                self.ir.geometry.coedges.push(Coedge::new(
+                    coedge.clone(),
+                    loop_id.clone(),
+                    edge.clone(),
+                    coedge.clone(),
+                    *coedge_sense,
+                ));
                 coedges.push(coedge);
             }
             self.ir.geometry.loops.push(Loop {
@@ -787,16 +774,13 @@ impl Builder {
         } else {
             FaceLoops::unspecified(loops)
         };
-        self.ir.geometry.faces.push(Face {
-            id: face.clone(),
-            shell: id(ShellId::mint, "shell", 0),
-            surface: surface.clone(),
+        self.ir.geometry.faces.push(Face::new(
+            face.clone(),
+            id(ShellId::mint, "shell", 0),
+            surface.clone(),
             sense,
             loops,
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+        ));
         self.faces.push(face.clone());
         face
     }
@@ -846,15 +830,7 @@ impl Builder {
             .geometry
             .regions
             .push(Region::new(region.clone(), body.clone(), vec![shell]));
-        self.ir.geometry.bodies.push(Body {
-            id: body,
-            kind,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
-        });
+        self.ir.geometry.bodies.push(Body::new(body, kind));
         let coedges = self.ir.geometry.coedges.clone();
         for coedge in &mut self.ir.geometry.coedges {
             let partners: Vec<&Coedge> = coedges

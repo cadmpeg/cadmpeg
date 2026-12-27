@@ -16,6 +16,8 @@ pub(crate) enum IronCadLossCode {
     KernelUnrecognized,
     KernelPrologueUnreadable,
     KernelDialectUnverified,
+    HeaderMetadataUnresolved,
+    HeaderToleranceUnresolved,
     DialectLayerCollision,
     ParasolidBodyPartial,
     ParasolidAttributeUnresolved,
@@ -26,11 +28,15 @@ pub(crate) enum IronCadLossCode {
     FaceBoundaryUnstated,
     FacesNotEmitted,
     SurfaceUntyped,
+    SurfaceTorusSheetUnresolved,
+    SurfaceTorusSheetAssumed,
     CurveUndecoded,
     CurveApproximated,
     PcurveUndecoded,
     UseCurveIntervalInvalid,
     HelixAxisAssumed,
+    IntersectionWayAssumed,
+    GeometrySupportChartUnresolved,
     PlacementBoundByOrder,
     PlacementBoundByIdentity,
     PlacementUnbound,
@@ -70,6 +76,14 @@ impl IronCadLossCode {
                 "source.kernel-dialect-unverified",
                 LossTaxonomy::SourceDialectUnverified,
             ),
+            Self::HeaderMetadataUnresolved => (
+                "header.metadata-unresolved",
+                LossTaxonomy::NoncanonicalSourceSyntax,
+            ),
+            Self::HeaderToleranceUnresolved => (
+                "header.tolerance-unresolved",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
             Self::DialectLayerCollision => (
                 "source.dialect-layer-collision",
                 LossTaxonomy::DecodeDiagnostic,
@@ -104,6 +118,14 @@ impl IronCadLossCode {
                 LossTaxonomy::TopologyNotTransferred,
             ),
             Self::SurfaceUntyped => ("surface.untyped", LossTaxonomy::GeometryNotTransferred),
+            Self::SurfaceTorusSheetUnresolved => (
+                "surface.torus-sheet-unresolved",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
+            Self::SurfaceTorusSheetAssumed => (
+                "surface.torus-sheet-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::CurveUndecoded => (
                 "geometry.procedural-curve-undecoded",
                 LossTaxonomy::ProceduralReduced,
@@ -123,6 +145,14 @@ impl IronCadLossCode {
             Self::HelixAxisAssumed => (
                 "geometry.helix-axis-assumed",
                 LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::IntersectionWayAssumed => (
+                "geometry.intersection-way-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::GeometrySupportChartUnresolved => (
+                "geometry.support-chart-unresolved",
+                LossTaxonomy::GeometryNotTransferred,
             ),
             Self::PlacementBoundByOrder => {
                 ("placement.bound-by-order", LossTaxonomy::DecodeDiagnostic)

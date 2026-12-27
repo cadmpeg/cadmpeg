@@ -2,11 +2,10 @@
 //! Fillet set lists named by the prefix of a parameter-owned `Fillet` scope.
 
 use super::shared_frames::{
-    distinct_marked_references, marked_record_reference, Members, MARKED_REFERENCE_LEN, UNSET_LEN,
+    distinct_marked_references, marked_record_reference, treatment_scope_prologue, Members,
+    MARKED_REFERENCE_LEN, UNSET_LEN,
 };
-use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
-use crate::layout::fillet_scope_prologue as prologue;
 use crate::layout::fillet_set_asymmetric as asymmetric;
 use crate::layout::fillet_set_compact_constant as compact;
 use crate::layout::fillet_set_current_flags as flags;
@@ -14,6 +13,7 @@ use crate::layout::fillet_set_short_constant as short;
 use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
 use cadmpeg_core::decode::View;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
+use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::fillet_set::{
     DesignFilletMidpointOwners, DesignFilletSet, DesignFilletSetLaw, DesignFilletSetList,
@@ -56,23 +56,11 @@ pub(super) fn fillet_scope_prefix(
     bytes: &[u8],
     scope: &DesignParameterScope,
 ) -> Option<FilletScopePrefix> {
-    if design_feature_family(&scope.kind()) != Some(DesignFeatureFamily::Fillet) {
-        return None;
-    }
-    let start = usize::try_from(scope.byte_offset()).ok()?;
-    let end = start.checked_add(usize::try_from(scope.frame_length()).ok()?)?;
-    let frame = bytes.get(start..end)?;
-    if frame.get(prologue::ZERO_RUN_9..prologue::PROLOGUE_BYTE)? != [0; 9] {
-        return None;
-    }
-    let mut cursor = match *frame.get(prologue::PROLOGUE_BYTE)? {
-        0 => prologue::LEN,
-        1 if View::u32_le_at(frame, prologue::LEN)? == 0 => prologue::LEN + 4,
-        _ => return None,
-    };
-    let count = View::u32_le_at(frame, cursor)?;
-    cursor += 4;
-    let set_references = distinct_marked_references(frame, &mut cursor, count)?;
+    let (frame, mut cursor) = treatment_scope_prologue(bytes, scope, DesignFeatureFamily::Fillet)?;
+    let mut view = View::over_retained(frame);
+    view.seek(cursor)?;
+    let set_references = distinct_marked_references(&mut view)?;
+    cursor = view.position();
     let compatibility = View::u32_le_at(frame, cursor)?;
     cursor += 4;
     let rolling_ball = *frame.get(cursor)?;
@@ -98,12 +86,9 @@ pub(super) fn fillet_scope_prefix(
     } else {
         return None;
     };
-    if View::u32_le_at(frame, cursor)? != count {
-        return None;
-    }
-    cursor += 4;
-    let group_references = distinct_marked_references(frame, &mut cursor, count)?;
-    if View::u32_le_at(frame, cursor)? != ENTITY_GUID_CODE_UNITS {
+    view.seek(cursor)?;
+    let group_references = distinct_marked_references(&mut view)?;
+    if group_references.len() != set_references.len() || view.u32_le()? != ENTITY_GUID_CODE_UNITS {
         return None;
     }
     group_references
@@ -454,9 +439,7 @@ fn short_constant_set(
         short::ZERO_RUN_AT_68..short::LEN,
     ];
     if frame[short::FORM_MARKER] != short::FORM_MARKER_VALUE
-        || zero_runs
-            .into_iter()
-            .any(|range| frame[range].iter().any(|&byte| byte != 0))
+        || zero_runs.into_iter().any(|range| !zeros_in(frame, range))
     {
         return None;
     }
@@ -532,7 +515,7 @@ fn asymmetric_set(frame: &[u8]) -> Option<(u32, DesignFilletSetLaw)> {
         || View::u32_le_at(frame, layout::SECOND_CONTROL_WORD)? != layout::SECOND_CONTROL_WORD_VALUE
         || !zero_runs
             .iter()
-            .all(|&(start, end)| frame[start..end].iter().all(|&byte| byte == 0))
+            .all(|&(start, end)| zeros_in(frame, start..end))
     {
         return None;
     }

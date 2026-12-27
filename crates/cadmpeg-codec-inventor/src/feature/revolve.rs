@@ -6,7 +6,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::regions::linear_form::{LinearForm, Side};
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::scalar::{Angle, PositiveAngle};
 use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
@@ -19,7 +19,7 @@ use super::{
     PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty, PmDcFeaturePropertyKind,
     PmDcFeatureReferenceFamily, AUXILIARY_ENUM_TYPE, BOOLEAN_TYPE, BOUNDARY_PATCH_TYPE,
     EXTENT_TYPE, FEATURE_DIMENSIONS_TYPE, OBJECT_COLLECTION_TYPE, PART_OPERATION_TYPE,
-    REVOLVE_EXTENT_FULL, SURFACE_BODY_TYPE, WORK_AXIS_TYPE,
+    REVOLVE_EXTENT_FULL, SURFACE_BODY_TYPE,
 };
 use crate::layout::pm_dc_feature_dimension_tail as dimension_tail;
 use crate::loss::InventorLossCode;
@@ -27,6 +27,8 @@ use crate::pmdc::{type_id_string, PmDcListMetadata, PmDcReference};
 use crate::reader::Cursor;
 use crate::record_identity::{Located, RecordPayload};
 use crate::sketch::read::{ReadEntity, ReadSketch};
+use crate::sketch::spatial::WORK_AXIS_TYPE;
+use crate::units::point_mm;
 
 pub(super) const CONTROL_TYPE: [u8; 16] = [
     0xc2, 0x6a, 0xa0, 0xc7, 0x28, 0x41, 0x23, 0x12, 0xab, 0xf0, 0x72, 0x8f, 0x9d, 0x59, 0x8b, 0xc9,
@@ -333,12 +335,7 @@ pub(crate) fn operands<'a>(
         cadmpeg_ir::units::UnitVector3::normalized(Vector3::new(span[0], span[1], span[2]))
             .ok_or(NativeReason::Axis)?;
     let mut axis = Axis {
-        origin: FinitePoint3::new(Point3::new(
-            origin[0] * 10.0,
-            origin[1] * 10.0,
-            origin[2] * 10.0,
-        ))
-        .ok_or(NativeReason::Axis)?,
+        origin: FinitePoint3::new(point_mm(&origin)).ok_or(NativeReason::Axis)?,
         direction: NonzeroVector3::from(direction_vector),
     };
     let extent_type = super::extent_type_value(source.save_version_major);
@@ -400,12 +397,13 @@ const EPS_AXIS_PLANE_OFFSET: f64 = 1.0e-6;
 fn distance_from_axis(sketch: &ReadSketch, axis: &Axis) -> Option<LinearForm> {
     let axes = &sketch.axes;
     let frame = FrameValue::from_normal_and_u_axis(axes.origin, axes.normal, axes.u_axis)?;
-    let direction = axis.direction.get().unit()?;
-    let normal = Vector3::from(frame.z_axis);
-    let offset = axis.origin.get().vector_from(axes.origin.get());
-    (direction.dot(normal).abs() <= EPS_AXIS_DIRECTION_NORMAL
-        && offset.dot(normal).abs() <= EPS_AXIS_PLANE_OFFSET)
-        .then(|| LinearForm::toward_normal(&frame, axis.origin.get(), direction))
+    LinearForm::toward_normal_in_plane(
+        &frame,
+        axis.origin.get(),
+        axis.direction.get(),
+        EPS_AXIS_DIRECTION_NORMAL,
+        Some(EPS_AXIS_PLANE_OFFSET),
+    )
 }
 
 pub(crate) fn profile_crosses_axis<'a>(
@@ -422,17 +420,16 @@ pub(crate) fn profile_crosses_axis<'a>(
         return None;
     };
     let distance = distance_from_axis(sketch(id)?, axis)?;
-    let mut profile = Side::On;
+    let mut curves = Vec::new();
     for region in regions {
         let RegionRead::Loops { outer, holes, .. } = region else {
             return None;
         };
         for member in outer.iter().chain(holes.iter().flatten()) {
-            let curve = entity(member)?.curve.planar.as_ref()?;
-            profile = profile.and(distance.side(curve, EPS_AXIS_SIDE)?);
+            curves.push(entity(member)?.curve.planar.as_ref()?);
         }
     }
-    Some(profile == Side::Both)
+    Some(distance.side_over(curves, EPS_AXIS_SIDE)? == Side::Both)
 }
 
 #[cfg(test)]

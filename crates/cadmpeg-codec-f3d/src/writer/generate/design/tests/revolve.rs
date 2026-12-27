@@ -18,9 +18,7 @@ use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{DefiningRole, PlanarCurve};
 use cadmpeg_ir::design::ops::swept::Revolve;
-use cadmpeg_ir::design::options::{
-    BodyForm, Boolean, BooleanOp, LoopNesting, NativeOptions, SolidOutput,
-};
+use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, LoopNesting, SolidOutput};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterOwner, ParameterValue};
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
@@ -159,8 +157,7 @@ fn axis(line: &str) -> Construction<cadmpeg_ir::design::construction::kinds::Axi
             reference: Some(InputReference::Picks(design::picked(
                 PickTarget::SketchEntity(entity_id("profile", line)),
             ))),
-            value: None,
-            reversed: None,
+            ..ConstructionInput::new()
         }],
         after: Vec::new(),
         solution: None,
@@ -181,17 +178,16 @@ fn turn(angle: f64) -> Span<Angle> {
 
 fn revolve(axis: Option<Construction<cadmpeg_ir::design::construction::kinds::Axis>>) -> Revolve {
     Revolve {
-        profile: design::picked(PickTarget::Sketch(super::sketch::sketch_id("profile"))),
-        loops: None,
         axis,
         span: Some(turn(TAU)),
-        fit: None,
-        output: SolidOutput {
-            body: Some(BodyForm::Solid),
-            boolean: Some(Boolean::NewBody),
-        },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Revolve::new(
+            design::picked(PickTarget::Sketch(super::sketch::sketch_id("profile"))),
+            SolidOutput {
+                body: Some(BodyForm::Solid),
+                boolean: Some(Boolean::NewBody),
+                ..SolidOutput::new()
+            },
+        )
     }
 }
 
@@ -220,11 +216,11 @@ fn design(mut ir: CadIr, profile: Source, revolve: Revolve) -> CadIr {
         active_arrangements: BTreeSet::new(),
         occurrences: BTreeMap::new(),
         current: vec![CurrentState {
-            at: Position::After(Member::Feature(revolve)),
             bodies: vec![body],
-            poses: BTreeMap::new(),
-            status: EvaluationStatus::Current,
-            native_ref: None,
+            ..CurrentState::new(
+                Position::After(Member::Feature(revolve)),
+                EvaluationStatus::Current,
+            )
         }],
         unproduced: BTreeSet::default(),
         unstated: None,
@@ -483,14 +479,11 @@ fn each_row_outside_the_slice_names_its_reason() {
         with(|revolve| {
             if let Some(axis) = &mut revolve.axis {
                 axis.inputs[0] = ConstructionInput {
-                    role: None,
-                    reference: Some(InputReference::Picks(Selection {
-                        at: Anchor::Input,
-                        picks: Picks::Unread,
-                        native: None,
-                    })),
-                    value: None,
-                    reversed: None,
+                    reference: Some(InputReference::Picks(Selection::new(
+                        Anchor::Input,
+                        Picks::Unread,
+                    ))),
+                    ..ConstructionInput::new()
                 };
                 axis.resolved = None;
             }

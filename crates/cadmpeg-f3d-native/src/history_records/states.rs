@@ -1,21 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 //! History state lookup, state pairs, and state reachability.
 
+use std::collections::HashMap;
+
 use super::fast_map::FastMap;
 use crate::history_records::{AsmDeltaState, AsmHistory};
-use std::collections::HashMap;
 
 pub fn unique_history_state(
     histories: &[AsmHistory],
     state_id: i64,
 ) -> Option<(&AsmHistory, &AsmDeltaState)> {
-    let mut matches = histories.iter().filter_map(|history| {
-        let mut states = history
-            .states()
-            .iter()
-            .filter(|state| state.state_id == state_id);
-        let state = states.next()?;
-        states.next().is_none().then_some((history, state))
+    let mut matches = histories.iter().flat_map(|history| {
+        let states = history.states().iter();
+        states
+            .filter(|state| state.state_id == state_id)
+            .map(move |state| (history, state))
     });
     let state = matches.next()?;
     matches.next().is_none().then_some(state)
@@ -606,8 +605,11 @@ pub fn transition_or_header_previous_state_id(
     StateFollows::of(state, header_previous_state_id(history, state)).state()
 }
 
-pub fn history_state_index(history: &AsmHistory) -> HashMap<i64, Option<&AsmDeltaState>> {
-    let mut states = HashMap::new();
+pub fn history_state_index(history: &AsmHistory) -> FastMap<i64, Option<&AsmDeltaState>> {
+    let mut states = FastMap::with_capacity_and_hasher(
+        history.states().len(),
+        cadmpeg_ir::identity_hash::FastBuildHasher::default(),
+    );
     for state in history.states() {
         cadmpeg_core::decode::insert_unique(&mut states, state.state_id, state);
     }

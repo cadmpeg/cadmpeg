@@ -2,16 +2,24 @@
 //! Small record-reference, transform, fixed-scalar and operation-code readers shared by several
 //! scope families.
 
+use super::sheet_metal_rule::typed;
+use crate::design::decode::meta::StreamTypes;
 use crate::design::decode::text::fixed_relaxed_guid_text;
+use crate::design::{design_feature_family, DesignFeatureFamily};
 use crate::layout::typed_fixed_extrude_scalar_frame as typed_extrude_scalar;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::decode::View;
-use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::bytes::matrix_rows_at;
-use cadmpeg_f3d_native::bytes::take_reference;
+use cadmpeg_f3d_native::bytes::zeros_in;
+use cadmpeg_f3d_native::bytes::{
+    empty_prologue_end, local_reference_len, marked_references, take_reference,
+};
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
+};
 use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_ir::scalar::FiniteReal;
 
@@ -211,11 +219,7 @@ impl Members<'_> {
     }
 
     pub(super) fn flag(&mut self) -> Option<bool> {
-        match self.0.u8()? {
-            0 => Some(false),
-            1 => Some(true),
-            _ => None,
-        }
+        super::as_built_joint_code::flag(&mut self.0)
     }
 
     pub(super) fn reference(&mut self) -> Option<Nullable> {
@@ -230,12 +234,7 @@ impl Members<'_> {
     }
 
     pub(super) fn run(&mut self) -> Option<Vec<u32>> {
-        let stored = self.0.u32_le()?;
-        let count = self
-            .0
-            .counted(u64::from(stored), MARKED_REFERENCE_LEN)?
-            .get();
-        (0..count).map(|_| self.reference()?.record()).collect()
+        marked_references(&mut self.0)
     }
 
     pub(super) fn unset(&mut self) -> Option<()> {
@@ -247,13 +246,7 @@ pub(in crate::design) fn extrude_operation_at(
     bytes: &[u8],
     offset: usize,
 ) -> Option<DesignExtrudeOperation> {
-    match View::u32_le_at(bytes, offset)? {
-        1 => Some(DesignExtrudeOperation::Join),
-        2 => Some(DesignExtrudeOperation::Cut),
-        3 => Some(DesignExtrudeOperation::Intersect),
-        4 => Some(DesignExtrudeOperation::NewBody),
-        _ => None,
-    }
+    DesignExtrudeOperation::from_code(View::u32_le_at(bytes, offset)?)
 }
 
 pub(super) fn located_flag(bytes: &[u8], at: usize) -> Option<Located<bool>> {
@@ -264,34 +257,65 @@ pub(super) fn located_flag(bytes: &[u8], at: usize) -> Option<Located<bool>> {
 }
 
 pub(in crate::design::decode) fn zeros(view: &mut View<'_>, count: usize) -> Option<()> {
-    view.take(count)?
-        .iter()
-        .all(|byte| *byte == 0)
-        .then_some(())
+    zeros_in(view.take(count)?, 0..count).then_some(())
 }
 
-pub(in crate::design::decode) const MARKED_REFERENCE_LEN: usize = 11;
+/// The end of the run of `len` zero bytes at `at`.
+pub(in crate::design::decode) fn zero_run_end(
+    bytes: &[u8],
+    at: usize,
+    len: usize,
+) -> Option<usize> {
+    let end = at.checked_add(len)?;
+    zeros_in(bytes, at..end).then_some(end)
+}
 
-pub(super) fn distinct_marked_references(
-    frame: &[u8],
-    cursor: &mut usize,
-    count: u32,
-) -> Option<Vec<u32>> {
-    let count = usize::try_from(count).ok()?;
-    if count > frame.len() / MARKED_REFERENCE_LEN {
+/// The frame of a `Chamfer` or `Fillet` scope of `family`, and the position
+/// after its prologue.
+pub(super) fn treatment_scope_prologue<'a>(
+    bytes: &'a [u8],
+    scope: &DesignParameterScope,
+    family: DesignFeatureFamily,
+) -> Option<(&'a [u8], usize)> {
+    if design_feature_family(&scope.kind()) != Some(family) {
         return None;
     }
-    let mut out = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    for _ in 0..count {
-        let value = marked_record_reference(frame, *cursor)?;
-        if !seen.insert(value) {
-            return None;
+    let start = usize::try_from(scope.byte_offset()).ok()?;
+    let end = start.checked_add(usize::try_from(scope.frame_length()).ok()?)?;
+    let frame = bytes.get(start..end)?;
+    Some((frame, empty_prologue_end(frame, 0)?))
+}
+
+/// Read the operation of each scope of `kind` whose record has the type `guid`
+/// in `version`, and write it to the payload slot that `slot` selects.
+pub(super) fn bind_typed_scope<T>(
+    scopes: &mut [DesignParameterScope],
+    types: &StreamTypes<'_>,
+    (kind, guid, version): (DesignFeatureKind, &str, u32),
+    read: impl Fn(&DesignParameterScope) -> Option<T>,
+    slot: impl for<'a> Fn(DesignScopePayloadMut<'a>) -> Option<&'a mut Option<T>>,
+) {
+    for scope in scopes
+        .iter_mut()
+        .filter(|scope| scope.kind() == kind && typed(types, scope.record_index, guid, version))
+    {
+        let value = read(scope);
+        if let Some(slot) = slot(scope.payload_mut()) {
+            *slot = value;
         }
-        out.push(value);
-        *cursor += MARKED_REFERENCE_LEN;
     }
-    Some(out)
+}
+
+pub(in crate::design::decode) const MARKED_REFERENCE_LEN: usize = local_reference_len(false);
+
+/// The records that a run of marked references names, when it names none twice.
+pub(super) fn distinct_marked_references(view: &mut View<'_>) -> Option<Vec<u32>> {
+    let references = marked_references(view)?;
+    let mut seen = std::collections::HashSet::new();
+    references
+        .iter()
+        .all(|reference| seen.insert(*reference))
+        .then_some(references)
 }
 
 pub(super) fn identity_guid_pair(
@@ -299,40 +323,25 @@ pub(super) fn identity_guid_pair(
     start: usize,
     occurrence: usize,
     identity: usize,
-) -> Result<
-    Option<(
-        cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText,
-        cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText,
-        u64,
-        u64,
-    )>,
-    CodecError,
-> {
-    (|| {
-        let occurrence_at = start.checked_add(occurrence)?;
-        let identity_at = start.checked_add(identity)?;
-        let (occurrence_guid, occurrence_end) = match fixed_relaxed_guid_text(bytes, occurrence_at)
-        {
-            Ok(Some(value)) => value,
-            Ok(None) => return None,
-            Err(error) => return Some(Err(error)),
-        };
-        let (identity_guid, identity_end) = match fixed_relaxed_guid_text(bytes, identity_at) {
-            Ok(Some(value)) => value,
-            Ok(None) => return None,
-            Err(error) => return Some(Err(error)),
-        };
-        if occurrence_end != identity_at || identity_end != identity_at.checked_add(76)? {
-            return None;
-        }
-        Some(Ok((
-            occurrence_guid,
-            identity_guid,
-            u64::try_from(occurrence_at.checked_add(4)?).ok()?,
-            u64::try_from(identity_at.checked_add(4)?).ok()?,
-        )))
-    })()
-    .transpose()
+) -> Option<(
+    cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText,
+    cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText,
+    u64,
+    u64,
+)> {
+    let occurrence_at = start.checked_add(occurrence)?;
+    let identity_at = start.checked_add(identity)?;
+    let (occurrence_guid, occurrence_end) = fixed_relaxed_guid_text(bytes, occurrence_at)?;
+    let (identity_guid, identity_end) = fixed_relaxed_guid_text(bytes, identity_at)?;
+    if occurrence_end != identity_at || identity_end != identity_at.checked_add(76)? {
+        return None;
+    }
+    Some((
+        occurrence_guid,
+        identity_guid,
+        u64::try_from(occurrence_at.checked_add(4)?).ok()?,
+        u64::try_from(identity_at.checked_add(4)?).ok()?,
+    ))
 }
 
 #[cfg(test)]

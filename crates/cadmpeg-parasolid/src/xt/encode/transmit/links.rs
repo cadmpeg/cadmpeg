@@ -7,9 +7,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::ids::{
-    BodyId, CurveId, EdgeId, FaceId, LoopId, PointId, ShellId, SurfaceId, VertexId,
-};
+use cadmpeg_ir::ids::{CurveId, EdgeId, FaceId, PointId, ShellId, SurfaceId, VertexId};
+use cadmpeg_ir::topology::owners::loops_from_faces;
 use cadmpeg_ir::topology::{BodyKind, Coedge, LoopBoundary, Region, Sense};
 
 use super::{
@@ -202,31 +201,6 @@ struct Members {
     points: Vec<u32>,
 }
 
-/// The body on whose faces a loop lies.
-fn loop_bodies<'a>(sources: &Sources<'a>) -> BTreeMap<&'a LoopId, &'a BodyId> {
-    let geometry = &sources.ir.geometry;
-    let regions: BTreeMap<_, _> = geometry
-        .regions
-        .iter()
-        .map(|region| (&region.id, &region.body))
-        .collect();
-    let shells: BTreeMap<_, _> = geometry
-        .shells
-        .iter()
-        .filter_map(|shell| Some((&shell.id, *regions.get(&shell.region)?)))
-        .collect();
-    let faces: BTreeMap<_, _> = geometry
-        .faces
-        .iter()
-        .filter_map(|face| Some((&face.id, *shells.get(&face.shell)?)))
-        .collect();
-    geometry
-        .loops
-        .iter()
-        .filter_map(|loop_| Some((&loop_.id, *faces.get(&loop_.face)?)))
-        .collect()
-}
-
 /// The first face of each shell that bounds a volume: a shell of faces alone.
 fn bounding_shells<'a>(sources: &Sources<'a>) -> Result<BTreeMap<&'a ShellId, u32>, CodecError> {
     let geometry = &sources.ir.geometry;
@@ -355,7 +329,8 @@ fn link_shell_faces(sources: &Sources<'_>, links: &mut Links) -> Result<(), Code
 
 fn link_body_members(sources: &Sources<'_>, links: &mut Links) -> Result<(), CodecError> {
     let geometry = &sources.ir.geometry;
-    let bodies = loop_bodies(sources);
+    let owners = geometry.body_owners();
+    let bodies = loops_from_faces(&owners.of_faces(&geometry.faces), &geometry.loops);
     let points = sources
         .owners
         .points
@@ -378,7 +353,7 @@ fn link_body_members(sources: &Sources<'_>, links: &mut Links) -> Result<(), Cod
     for coedge in &geometry.coedges {
         let (Some(body), Some(edge)) = (
             bodies.get(&coedge.owner_loop),
-            sources.owners.edges.get(&coedge.edge),
+            sources.owners.records.edges(coedge.edge.as_str()),
         ) else {
             continue;
         };
@@ -405,18 +380,9 @@ fn link_body_members(sources: &Sources<'_>, links: &mut Links) -> Result<(), Cod
             collector.add_vertex(body, vertex)?;
         }
     }
-    let shells: BTreeMap<_, _> = geometry
-        .regions
-        .iter()
-        .flat_map(|region| {
-            region
-                .stated_shells()
-                .map(move |shell| (shell, &region.body))
-        })
-        .collect();
     for face in &geometry.faces {
-        if let Some(body) = shells.get(&face.shell) {
-            let body = need(&sources.indices.bodies, *body, "body")?;
+        if let Some(body) = owners.of_face(face) {
+            let body = need(&sources.indices.bodies, body, "body")?;
             collector.add_surface(body, &face.id, &face.surface)?;
         }
     }
@@ -565,10 +531,10 @@ fn link_vertex_fins(sources: &Sources<'_>, links: &mut Links) -> Result<(), Code
     let geometry = &sources.ir.geometry;
     let mut at_vertex: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
     for coedge in &geometry.coedges {
-        let edge = *sources
+        let edge = sources
             .owners
-            .edges
-            .get(&coedge.edge)
+            .records
+            .edges(coedge.edge.as_str())
             .ok_or_else(|| CodecError::malformed("XT transmit coedge has no edge"))?;
         let ends = edge_ends(edge)?;
         let vertex = match coedge.sense {
@@ -679,23 +645,15 @@ fn link_geometric_owners(sources: &mut Sources<'_>, links: &mut Links) -> Result
 
 fn link_attributes(sources: &mut Sources<'_>, links: &mut Links) -> Result<(), CodecError> {
     let geometry = &sources.ir.geometry;
-    let shells: BTreeMap<&ShellId, &BodyId> = geometry
-        .regions
-        .iter()
-        .flat_map(|region| {
-            region
-                .stated_shells()
-                .map(move |shell| (shell, &region.body))
-        })
-        .collect();
+    let owners = geometry.body_owners();
     let mut of_body: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
     for face in &geometry.faces {
         if let (Some(attribute), Some(body)) = (
             sources.indices.face_attributes.get(&face.id),
-            shells.get(&face.shell),
+            owners.of_face(face),
         ) {
             of_body
-                .entry(need(&sources.indices.bodies, *body, "body")?)
+                .entry(need(&sources.indices.bodies, body, "body")?)
                 .or_default()
                 .push(*attribute);
         }

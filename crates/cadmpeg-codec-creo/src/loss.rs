@@ -73,6 +73,8 @@ pub(crate) enum CreoLossCode {
     AngularEndpointLiteralUnresolved,
     CylinderRotationEnvelopeUnresolved,
     CylinderPointOutlineAssumed,
+    PlaneOutlineAssumed,
+    CylinderPositionAssumed,
     ActiveBoundaryPlaneUnresolved,
     RevolutionCarrierUnresolved,
     RevolutionBoundaryIntervalUnresolved,
@@ -183,8 +185,10 @@ pub(crate) enum CreoLossCode {
     CurveExpressionSolveControlUnresolved,
     CurveExpressionKindProhibited,
     PlaneSupportVariantsCapped,
+    InlineFrameReadingsCapped,
     SectionSignBranchesCapped,
     CurveExpressionTextCapped,
+    CurveExpressionTextNotUnicode,
     TocScanCapped,
     AssemblyComponentsExternal,
     AssemblyConfigurationNameAssumed,
@@ -192,6 +196,10 @@ pub(crate) enum CreoLossCode {
     AssemblyMemberTableUnread,
     AssemblyMemberReferenceUnresolved,
     AssemblyConstraintsNotTransferred,
+    DrawingContentNotTransferred,
+    DrawingReferencedModelsExternal,
+    DrawingViewsNotTransferred,
+    DrawingSheetSizeUnresolved,
 }
 }
 
@@ -268,6 +276,8 @@ impl CreoLossCode {
             Self::PlaneCarrierUnresolved => "geometry.plane-carrier-unresolved",
             Self::PrototypeLocalSystemUnresolved => "geometry.prototype-local-system-unresolved",
             Self::CylinderPointOutlineAssumed => "geometry.cylinder-point-outline-assumed",
+            Self::PlaneOutlineAssumed => "geometry.plane-outline-assumed",
+            Self::CylinderPositionAssumed => "geometry.cylinder-position-assumed",
             Self::CylinderRotationFrameUnresolved => "geometry.cylinder-rotation-frame-unresolved",
             Self::TwoChartScalarFrameUnresolved => "geometry.two-chart-scalar-frame-unresolved",
             Self::PcurveScalarFrameUnresolved => "geometry.pcurve-scalar-frame-unresolved",
@@ -374,8 +384,10 @@ impl CreoLossCode {
             }
             Self::CurveExpressionKindProhibited => "curve-expression.kind-prohibited",
             Self::PlaneSupportVariantsCapped => "geometry.plane-support-variants-capped",
+            Self::InlineFrameReadingsCapped => "geometry.inline-frame-readings-capped",
             Self::SectionSignBranchesCapped => "section.sign-branches-capped",
             Self::CurveExpressionTextCapped => "curve-expression.text-capped",
+            Self::CurveExpressionTextNotUnicode => "curve-expression.text-not-unicode",
             Self::TocScanCapped => "container.toc-scan-capped",
             Self::AssemblyComponentsExternal => "assembly.components-external",
             Self::AssemblyConfigurationNameAssumed => "assembly.configuration-name-assumed",
@@ -383,6 +395,10 @@ impl CreoLossCode {
             Self::AssemblyMemberTableUnread => "assembly.member-table-unread",
             Self::AssemblyMemberReferenceUnresolved => "assembly.member-reference-unresolved",
             Self::AssemblyConstraintsNotTransferred => "assembly.constraints-not-transferred",
+            Self::DrawingContentNotTransferred => "drawing.content-not-transferred",
+            Self::DrawingReferencedModelsExternal => "drawing.referenced-models-external",
+            Self::DrawingViewsNotTransferred => "drawing.views-not-transferred",
+            Self::DrawingSheetSizeUnresolved => "drawing.sheet-size-unresolved",
         }
     }
 
@@ -417,7 +433,8 @@ impl CreoLossCode {
             | Self::CarrierExtrusionSectionGenerators
             | Self::CarrierSharedExtrusionGenerators
             | Self::CarrierTorusParameterRetention
-            | Self::AssemblyComponentsExternal => Severity::Info,
+            | Self::AssemblyComponentsExternal
+            | Self::DrawingReferencedModelsExternal => Severity::Info,
             Self::BrepTransferIncomplete
             | Self::BrepCompactFrameComponentUnresolved
             | Self::BrepCompactFrameBoundaryUnresolved
@@ -465,6 +482,8 @@ impl CreoLossCode {
             | Self::AngularEndpointLiteralUnresolved
             | Self::CylinderRotationEnvelopeUnresolved
             | Self::CylinderPointOutlineAssumed
+            | Self::PlaneOutlineAssumed
+            | Self::CylinderPositionAssumed
             | Self::ActiveBoundaryPlaneUnresolved
             | Self::RevolutionCarrierUnresolved
             | Self::RevolutionBoundaryIntervalUnresolved
@@ -540,14 +559,19 @@ impl CreoLossCode {
             | Self::CurveExpressionSolveControlUnresolved
             | Self::CurveExpressionKindProhibited
             | Self::PlaneSupportVariantsCapped
+            | Self::InlineFrameReadingsCapped
             | Self::SectionSignBranchesCapped
             | Self::CurveExpressionTextCapped
+            | Self::CurveExpressionTextNotUnicode
             | Self::TocScanCapped
             | Self::AssemblyMemberTableIncomplete
             | Self::AssemblyMemberTableUnread
             | Self::AssemblyMemberReferenceUnresolved
             | Self::AssemblyConstraintsNotTransferred
             | Self::AssemblyConfigurationNameAssumed
+            | Self::DrawingContentNotTransferred
+            | Self::DrawingViewsNotTransferred
+            | Self::DrawingSheetSizeUnresolved
             | Self::DesignParameterReferenceAsText
             | Self::DesignParameterKindUnresolved
             | Self::TopologyFaceBoundaryUnstated
@@ -658,10 +682,13 @@ impl CreoLossCode {
             | Self::ActiveBoundaryPlaneUnresolved
             | Self::RevolutionCarrierUnresolved
             | Self::RevolutionBoundaryIntervalUnresolved
-            | Self::PlaneSupportVariantsCapped => LossTaxonomy::GeometryNotTransferred,
+            | Self::PlaneSupportVariantsCapped
+            | Self::InlineFrameReadingsCapped => LossTaxonomy::GeometryNotTransferred,
             Self::CountFramedCurveCarrierUnverified
             | Self::PeriodicTwinCarrierAssumed
             | Self::CylinderPointOutlineAssumed
+            | Self::PlaneOutlineAssumed
+            | Self::CylinderPositionAssumed
             | Self::SplineRowExtentsAssumed => LossTaxonomy::CarrierAxisInferred,
             Self::TopologyIncompleteComponents
             | Self::TopologyUnownedComponent
@@ -711,7 +738,8 @@ impl CreoLossCode {
             | Self::CurveExpressionSolveControlUnresolved
             | Self::CurveExpressionKindProhibited
             | Self::SectionSignBranchesCapped
-            | Self::CurveExpressionTextCapped => LossTaxonomy::FeatureHistoryRetained,
+            | Self::CurveExpressionTextCapped
+            | Self::CurveExpressionTextNotUnicode => LossTaxonomy::FeatureHistoryRetained,
             Self::AssemblyComponentsExternal | Self::AssemblyMemberReferenceUnresolved => {
                 LossTaxonomy::AssemblyComponentsExternal
             }
@@ -721,7 +749,11 @@ impl CreoLossCode {
             Self::NonVisibleCarrierVisibilityNotStated
             | Self::GeneralToleranceUnresolved
             | Self::HeaderControlsOmitted
-            | Self::AssemblyConfigurationNameAssumed => LossTaxonomy::MetadataNotTransferred,
+            | Self::AssemblyConfigurationNameAssumed
+            | Self::DrawingContentNotTransferred
+            | Self::DrawingReferencedModelsExternal
+            | Self::DrawingViewsNotTransferred
+            | Self::DrawingSheetSizeUnresolved => LossTaxonomy::MetadataNotTransferred,
             Self::AssemblyMemberTableIncomplete
             | Self::AssemblyMemberTableUnread
             | Self::AssemblyConstraintsNotTransferred => {
@@ -827,6 +859,8 @@ mod tests {
                 "geometry.angular-endpoint-literal-unresolved",
                 "geometry.cylinder-rotation-envelope-unresolved",
                 "geometry.cylinder-point-outline-assumed",
+                "geometry.plane-outline-assumed",
+                "geometry.cylinder-position-assumed",
                 "geometry.active-boundary-plane-unresolved",
                 "geometry.revolution-carrier-unresolved",
                 "geometry.revolution-boundary-interval-unresolved",
@@ -936,8 +970,10 @@ mod tests {
                 "curve-expression.solve-control-unresolved",
                 "curve-expression.kind-prohibited",
                 "geometry.plane-support-variants-capped",
+                "geometry.inline-frame-readings-capped",
                 "section.sign-branches-capped",
                 "curve-expression.text-capped",
+                "curve-expression.text-not-unicode",
                 "container.toc-scan-capped",
                 "assembly.components-external",
                 "assembly.configuration-name-assumed",
@@ -945,6 +981,10 @@ mod tests {
                 "assembly.member-table-unread",
                 "assembly.member-reference-unresolved",
                 "assembly.constraints-not-transferred",
+                "drawing.content-not-transferred",
+                "drawing.referenced-models-external",
+                "drawing.views-not-transferred",
+                "drawing.sheet-size-unresolved",
             ]
         );
     }

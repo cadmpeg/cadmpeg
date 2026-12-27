@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Cosmetic thread features (`JMThreadFunction`, `docs/formats/solidedge.md` §7.2).
 
-use std::collections::BTreeMap;
-
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -15,15 +13,15 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 
-use crate::extents::{
-    double_object, typed_list1_slot, typed_one_slot, MARK_ALT, MARK_REF, MM_PER_M, TAG_LIST,
-    TAG_ONE,
-};
-use crate::features::{project_part_functions, Listed};
+use crate::extents::positive_length;
+use crate::feature_list::{project_part_functions, Listed};
 use crate::layout::hole_prop_data;
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{counted_name_end, edge_selection, face_selection, PROXY_CLASS};
 use crate::psm::{Cluster, Object, TypeTable};
+use crate::slots::{
+    double_object, typed_list1_slot, typed_one_slot, MARK_ALT, MARK_REF, TAG_LIST, TAG_ONE,
+};
 
 pub(crate) const THREAD_FUNCTION: &str = "JMThreadFunction";
 const PROP_DATA_CLASS: &str = "CLSID_JMHolePropData";
@@ -44,7 +42,6 @@ const DEPTH_SLOT: usize = 184;
 const DEPTH_MODE_OFFSET: usize = 88;
 const DEPTH_MODE_BLIND: u32 = 0;
 const DEPTH_MODE_FULL: u32 = 1;
-const ASCII_UNITS: std::ops::RangeInclusive<u16> = 0x20..=0x7e;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ThreadKind {
@@ -88,18 +85,10 @@ fn skip_slot(bytes: &[u8], at: usize) -> Option<usize> {
     None
 }
 
-/// The counted printable ASCII text at `at`, two bytes a character, and the
-/// offset after it.
+/// The counted text at `at` and the offset after it. Text with a control
+/// character is not text of a thread.
 pub(crate) fn read_utf16_counted(bytes: &[u8], at: usize) -> Option<(String, usize)> {
-    let (raw, end) = crate::counted_span(bytes, at, 2)?;
-    let text = raw
-        .chunks_exact(2)
-        .map(|unit| {
-            let unit = View::u16_le_at(unit, 0).filter(|unit| ASCII_UNITS.contains(unit))?;
-            Some(char::from(u8::try_from(unit).ok()?))
-        })
-        .collect::<Option<String>>()?;
-    Some((text, end))
+    crate::counted_utf16(bytes, at).filter(|(text, _)| !text.chars().any(char::is_control))
 }
 
 fn parse_standard_after_designation(
@@ -336,8 +325,8 @@ fn read_thread(
         (parsed.depth_mode == Some(DEPTH_MODE_FULL)).then_some(ThreadLength::Full)
     } else if parsed.depth_mode == Some(DEPTH_MODE_BLIND) {
         double_object(cluster, types, depth_id)
-            .and_then(|metres| PositiveLength::new(metres * MM_PER_M))
-            .map(|len| ThreadLength::Blind(Dimension::Literal(len)))
+            .and_then(|metres| positive_length(metres, "depth").ok())
+            .map(ThreadLength::Blind)
     } else {
         None
     };
@@ -352,19 +341,14 @@ fn read_thread(
         standard: Some(standard),
         major_diameter: PositiveLength::new(parsed.thread.major_mm).map(Dimension::Literal),
         minor_diameter: PositiveLength::new(parsed.thread.minor_mm).map(Dimension::Literal),
-        pitch_diameter: None,
-        pitch: None,
-        hand: None,
         length,
-        modeled: None,
+        ..ThreadSpec::new()
     };
     Ok(ThreadRead {
         thread: Thread {
-            face,
             start,
-            spec,
             native_options,
-            source_settings: BTreeMap::new(),
+            ..Thread::new(face, spec)
         },
         selection_incomplete,
         standard_absent,
@@ -429,15 +413,18 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
-    use crate::extents::DOUBLE_CLASS;
-    use crate::features::feature_id;
     use crate::psm::SpaceMap;
+    use crate::slots::DOUBLE_CLASS;
     use crate::test_support::{cluster_and_map, part_body, type_table, Object as TestObject};
     use cadmpeg_ir::topology::Unstated;
 
     fn utf16_counted(text: &str) -> Vec<u8> {
         let mut out = Vec::new();
-        out.extend(u32::try_from(text.len()).unwrap().to_le_bytes());
+        out.extend(
+            u32::try_from(text.encode_utf16().count())
+                .unwrap()
+                .to_le_bytes(),
+        );
         for ch in text.encode_utf16() {
             out.extend(ch.to_le_bytes());
         }
@@ -541,6 +528,24 @@ mod tests {
     }
 
     #[test]
+    fn a_designation_keeps_its_characters_outside_ascii() {
+        let read = |designation: &str| {
+            let prop = prop_object(
+                DEPTH_MODE_BLIND,
+                THREAD_EXTERNAL,
+                6.0,
+                4.917,
+                4.773,
+                designation,
+                "ISO Test",
+            );
+            parse_hole_prop_thread(&prop).map(|parsed| parsed.thread.designation)
+        };
+        assert_eq!(read("Ø6 × 1").as_deref(), Some("Ø6 × 1"));
+        assert_eq!(read("M\u{1}6"), None);
+    }
+
+    #[test]
     fn blind_thread_reads_diameters_standard_and_length() {
         let prop = prop_object(
             DEPTH_MODE_BLIND,
@@ -600,30 +605,12 @@ mod tests {
         let types = TypeTable::parse(&type_table(&classes, &[])).unwrap();
         let listed = [Listed {
             object: 10,
-            kind: crate::features::Kind::Function(Some(THREAD_FUNCTION.to_owned())),
+            kind: crate::feature_list::Kind::Function(Some(THREAD_FUNCTION.to_owned())),
             suppressed: Some(false),
         }];
-        let mut ir = CadIr::empty();
-        ir.design
-            .features
-            .push(cadmpeg_ir::design::feature::Feature {
-                id: feature_id(10),
-                name: None,
-                suppressed: Some(Dimension::Literal(false)),
-                definition: cadmpeg_ir::design::feature::FeatureDefinition {
-                    operation: FeatureOperation::unresolved(
-                        cadmpeg_ir::design::feature::OperationFamily::Thread,
-                    ),
-                    assembly: None,
-                    refine: None,
-                    fuzzy_tolerance: None,
-                },
-                placement: None,
-                component: None,
-                driven_by: None,
-                unstated: None,
-                native_ref: None,
-            });
+        let operation =
+            FeatureOperation::unresolved(cadmpeg_ir::design::feature::OperationFamily::Thread);
+        let mut ir = crate::test_support::design_of([(10, operation)]);
         let mut losses = Vec::new();
         project(&cluster, &types, &listed, &mut ir, &mut losses);
         let FeatureOperation::Thread(thread) = &ir.design.features[0].definition.operation else {
@@ -749,30 +736,12 @@ mod tests {
         let types = TypeTable::parse(&type_table(&classes, &[])).unwrap();
         let listed = [Listed {
             object: 10,
-            kind: crate::features::Kind::Function(Some(THREAD_FUNCTION.to_owned())),
+            kind: crate::feature_list::Kind::Function(Some(THREAD_FUNCTION.to_owned())),
             suppressed: Some(false),
         }];
-        let mut ir = CadIr::empty();
-        ir.design
-            .features
-            .push(cadmpeg_ir::design::feature::Feature {
-                id: feature_id(10),
-                name: None,
-                suppressed: Some(Dimension::Literal(false)),
-                definition: cadmpeg_ir::design::feature::FeatureDefinition {
-                    operation: FeatureOperation::unresolved(
-                        cadmpeg_ir::design::feature::OperationFamily::Thread,
-                    ),
-                    assembly: None,
-                    refine: None,
-                    fuzzy_tolerance: None,
-                },
-                placement: None,
-                component: None,
-                driven_by: None,
-                unstated: None,
-                native_ref: None,
-            });
+        let operation =
+            FeatureOperation::unresolved(cadmpeg_ir::design::feature::OperationFamily::Thread);
+        let mut ir = crate::test_support::design_of([(10, operation)]);
         let mut losses = Vec::new();
         project(&cluster, &types, &listed, &mut ir, &mut losses);
         let FeatureOperation::Thread(thread) = &ir.design.features[0].definition.operation else {

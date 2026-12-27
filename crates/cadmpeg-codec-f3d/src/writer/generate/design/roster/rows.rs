@@ -52,7 +52,7 @@ pub(super) const ONE_BODY: [(u32, TypeRow); 214] = [
     (
         3,
         row(
-            "E03784ED-5E19-4E14-B9F2-3B07017018CD",
+            cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID,
             Some("42054630-20A0-40E1-B969-CFE9E742F5C9"),
             23,
             "Fusion",

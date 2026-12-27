@@ -3,6 +3,7 @@ use cadmpeg_test_support::wire;
 
 mod association;
 mod local_frame;
+mod plane_charts;
 mod spline_rows;
 
 use crate::test_support::visible_surface;
@@ -20,21 +21,18 @@ const EPS_PROTOTYPE_RADIUS_MM: f64 = 1.0e-8;
 fn first_instance_cone_prototype_transfers_its_complete_model_space_frame() {
     const EPS_CONE_FRAME: f64 = f64::EPSILON * 8192.0;
 
-    let body = [
-        197, 251, 126, 24, 209, 212, 112, 107, 81, 235, 133, 30, 184, 70, 125, 251, 126, 24, 209,
-        212, 112, 123, 0, 68, 204, 99, 17, 228, 72, 66, 64, 192, 170, 175, 125, 232, 45, 177, 195,
-        0, 68, 204, 99, 17, 220, 70, 66, 1, 69, 135, 177, 98, 82, 120, 170, 175, 125, 232, 45, 187,
-        65, 200, 122, 225, 71, 174, 20, 128, 227, 24, 228, 15, 24, 15, 24, 16, 24, 228, 70, 66,
-        129, 71, 174, 20, 122, 225, 25, 194, 145, 29, 33, 143, 32, 210, 52, 233, 0, 116, 33, 251,
-        84, 68, 45, 5,
+    // Directions (0, 0, -1), (0, 1, 0), (1, 0, 0) by column, and the apex (20, 20, 20).
+    let local_system = [
+        0x18, 0xe4, 0x0f, 0x18, 0x0f, 0x18, 0x10, 0x18, 0xe4, 0x2f, 0x34, 0x00, 0x2f, 0x34, 0x00,
+        0x2f, 0x34, 0x00,
     ];
-    let (local_system, half_angle) = body.split_at(body.len() - 7);
+    let half_angle = [0x74, 0x21, 0xfb, 0x54, 0x44, 0x2d, 0x05];
     let mut payload = b"srf_array\0\xf8\x01".to_vec();
     payload.extend_from_slice(&[7, 0x25, 4, 0x01, 0, 0]);
     payload.extend_from_slice(b"srf_prim_ptr(cone)\0\xe0\x02local_sys\0\xf9\x04\x03");
-    payload.extend_from_slice(local_system);
+    payload.extend_from_slice(&local_system);
     payload.extend_from_slice(b"\xe0\x01half_angle\0");
-    payload.extend_from_slice(half_angle);
+    payload.extend_from_slice(&half_angle);
     payload.extend_from_slice(b"\xe0\x00parent_feats\0\xf8\x01\x04");
     payload.extend_from_slice(b"crv_array\0\xf3\xf8\0");
 
@@ -72,10 +70,10 @@ fn first_instance_cone_prototype_transfers_its_complete_model_space_frame() {
         let half_angle = cone_surface.half_angle().get();
                     (cone_surface.radius().get() == 0.0)
                         && (cone_surface.ratio().get() == 1.0)
-                        && ((origin.x - 37.01).abs() < EPS_CONE_FRAME
-                            && origin.y.abs() < EPS_CONE_FRAME
-                            && origin.z.abs() < EPS_CONE_FRAME
-                            && *axis == cadmpeg_ir::math::Vector3::new(-1.0, 0.0, 0.0)
+                        && ((origin.x - 20.0).abs() < EPS_CONE_FRAME
+                            && (origin.y - 20.0).abs() < EPS_CONE_FRAME
+                            && (origin.z - 20.0).abs() < EPS_CONE_FRAME
+                            && *axis == cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0)
                             && *ref_direction == cadmpeg_ir::math::Vector3::new(0.0, 0.0, -1.0)
                             && (half_angle - std::f64::consts::FRAC_PI_4).abs() < EPS_CONE_FRAME)
                 })
@@ -677,4 +675,58 @@ fn a_legacy_spline_carrier_whose_poles_overflow_stays_native_and_charges_its_cod
         .collect();
     assert_eq!(charged.len(), 1);
     assert!(charged[0].message.contains("42"));
+}
+
+#[test]
+fn legacy_carriers_of_the_two_sections_may_share_an_id() {
+    use crate::legacy_geometry::{
+        LegacySurfaceCarrier, LegacySurfaceGeometry, LegacySurfaceNamespace,
+    };
+    let mut scan = crate::test_support::empty_container_scan();
+    scan.framing.layout = crate::test_support::legacy_layout();
+    let row = crate::test_support::surface_row(5, crate::surface::SurfaceKind::Plane, 1, 0);
+    scan.surfaces.rows.push(row.clone());
+    scan.surfaces.nonvisible_rows.push(row);
+    let carrier = |namespace, height| LegacySurfaceCarrier {
+        namespace,
+        surface_id: 5,
+        geometry: LegacySurfaceGeometry::Plane {
+            frame: *crate::test_support::positional_cylinder_frame(
+                [0.0, 0.0, height],
+                [0.0, 0.0, 1.0],
+                [1.0, 0.0, 0.0],
+                1.0,
+                None,
+            )
+            .frame(),
+        },
+        offset: 0,
+    };
+    scan.surfaces.legacy_carriers.extend([
+        carrier(LegacySurfaceNamespace::Visible, 1.0),
+        carrier(LegacySurfaceNamespace::NonVisible, 2.0),
+    ]);
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    let mut losses = Vec::new();
+    crate::decode::with_service_context(|ctx| {
+        super::transfer_legacy_ascii_surface_carriers(
+            ctx,
+            &scan,
+            &mut ir,
+            &mut cadmpeg_ir::AnnotationBuilder::new(),
+            &mut losses,
+            &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
+        )
+    })
+    .expect("transfer legacy carriers");
+    let ids: Vec<_> = ir
+        .geometry
+        .surfaces
+        .iter()
+        .map(|surface| surface.id.as_str())
+        .collect();
+    assert_eq!(
+        ids,
+        ["creo:visibgeom:surface#5", "creo:novisgeom:surface#5"]
+    );
 }

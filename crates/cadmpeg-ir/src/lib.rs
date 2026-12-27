@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Format-neutral CAD document model ([`CadIr`]), codec traits, validation,
-//! structural diffing, canonical JSON I/O, and fidelity/loss reporting.
+//! Format-neutral CAD document model ([`CadIr`]), codec traits, structural
+//! diffing, canonical JSON I/O, and fidelity/loss reporting.
 //!
 //! [`CadIr`] stores units (millimetres and radians), tolerances, and flat
 //! entity arenas connected by typed IDs. B-rep topology follows
@@ -11,9 +11,9 @@
 //! namespaces, and [`UnknownRecord`] payloads.
 //!
 //! Build documents from [`CadIr::empty`], call [`CadIr::finalize`] for
-//! canonical ID ordering, and validate with [`validate_neutral()`]. Serialize
-//! with [`CadIr::to_canonical_json`], deserialize with [`CadIr::read`], and
-//! compare structurally with [`diff()`].
+//! canonical ID ordering, and validate with `cadmpeg_check::validate`.
+//! Serialize with [`CadIr::to_canonical_json`], deserialize with
+//! [`CadIr::read`], and compare structurally with [`diff()`].
 //!
 //! Codecs implement [`CodecBackend`]; callers use the sealed [`Codec`] trait
 //! for detection, container inspection, and decoding into [`DecodeResult`].
@@ -34,6 +34,7 @@ pub mod assets;
 pub mod attributes;
 pub mod bounds;
 pub(crate) mod bytes;
+pub mod changes;
 pub mod codec;
 pub mod compare;
 pub mod container;
@@ -44,16 +45,16 @@ pub mod diff;
 pub mod disjoint_set;
 pub mod display;
 pub mod document;
-#[doc(hidden)]
-pub mod draft;
 pub mod drawings;
 #[doc(hidden)]
 pub mod eval;
 pub mod examples;
 pub mod geometry;
-pub(crate) mod give_up;
+#[doc(hidden)]
+pub mod give_up;
 pub mod hash;
 
+pub mod identity_hash;
 pub mod ids;
 #[doc(hidden)]
 pub mod index;
@@ -61,6 +62,8 @@ pub mod math;
 pub mod members;
 pub mod native;
 pub mod native_refs;
+#[doc(hidden)]
+pub mod normalize;
 mod one_zero;
 pub mod part21;
 pub mod physics;
@@ -70,6 +73,8 @@ pub mod presentation;
 pub mod process;
 pub mod products;
 mod provenance;
+#[doc(hidden)]
+pub mod queries;
 pub mod references;
 pub mod report;
 pub mod scalar;
@@ -82,7 +87,6 @@ pub mod topology;
 pub mod transform;
 pub mod units;
 pub mod up_axis;
-pub mod validate;
 
 pub use annotations::{AnnotationBuilder, Annotations, ExactnessNote};
 pub use cadmpeg_core::codec_id;
@@ -96,8 +100,6 @@ pub use document::read::{CadirRead, ReadFailure, ReadOptions};
 pub use document::{
     ArenaHome, ArenaName, CadIr, CensusKey, ScopeViolation, SourceMeta, IR_VERSION,
 };
-#[doc(hidden)]
-pub use draft::ModelDraft;
 pub use ids::{is_valid_identity, IdentityError};
 pub use native::{
     LossCount, Native, NativeConvertError, NativeField, NativeNamespace, NativeRecord,
@@ -131,12 +133,6 @@ pub use subd::{
     SubdSurface, SubdSymmetry, SubdSymmetryKind, SubdVertex, SubdVertexGripLayout, SubdVertexTag,
 };
 pub use unknown::{NativeUnknownRecord, UnknownRecord};
-#[doc(hidden)]
-pub use validate::admit::{
-    admit, admit_closed_topology, admit_with_annotations, admits_with_additional_native_identities,
-    Admission, CATIA_ADMISSION, DRAFT_CORE, RHINO_DRAFT, RHINO_INSTANCE,
-};
-pub use validate::{validate_neutral, validate_neutral_with_source_fidelity};
 
 pub mod unknown;
 
@@ -251,8 +247,9 @@ fn omit_null(member: &mut serde_json::Map<String, serde_json::Value>) {
 #[cfg(test)]
 mod integration_tests;
 
-#[cfg(test)]
-mod test_support;
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub mod test_support;
 
 /// Reference edges used by graph queries.
 #[doc(hidden)]
@@ -260,3 +257,6 @@ pub mod reference_walk;
 /// Reproducible document fragments and stable finding signatures.
 #[doc(hidden)]
 pub mod repro;
+/// The strings that a serialized value holds.
+#[doc(hidden)]
+pub mod string_values;

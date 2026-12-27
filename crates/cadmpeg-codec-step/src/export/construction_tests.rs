@@ -39,15 +39,13 @@ fn a_writable_surface_construction_preserves_faces_without_a_solved_cache() {
         };
         let directrix = CurveId::mint("test:model:curve#directrix").unwrap();
         let direction = plane.frame().binormal().into();
-        ir.geometry.curves.push(Curve {
-            id: directrix.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+        ir.geometry.curves.push(Curve::new(
+            directrix.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(
                 LineCurve::try_new(plane.origin().get(), *plane.frame().reference().as_raw())
                     .unwrap(),
             )),
-            parameter_range: None,
-            source_object: None,
-        });
+        ));
         let owner = ir.geometry.surfaces[0].id.clone();
         ir.geometry
             .add_procedural_surface(
@@ -67,7 +65,7 @@ fn a_writable_surface_construction_preserves_faces_without_a_solved_cache() {
         };
         *cache = opaque_cache.then_some(SolvedSurfaceGeometry::Unknown { record: None });
         cadmpeg_ir::examples::add_document_root(&mut ir);
-        let checked = cadmpeg_ir::validate_neutral(&ir).unwrap();
+        let checked = cadmpeg_check::validate::validate_neutral(&ir).unwrap();
         assert!(checked.is_ok(), "{:?}", checked.findings);
         let mut bytes = Vec::new();
         let report = super::write_step(
@@ -87,7 +85,7 @@ fn a_writable_surface_construction_preserves_faces_without_a_solved_cache() {
         let decoded = decode_source(bytes);
         assert_eq!(decoded.ir().geometry.faces.len(), 6);
         assert_eq!(decoded.ir().geometry.bodies.len(), 1);
-        let checked = cadmpeg_ir::validate_neutral(decoded.ir()).unwrap();
+        let checked = cadmpeg_check::validate::validate_neutral(decoded.ir()).unwrap();
         assert!(checked.is_ok(), "{:?}", checked.findings);
     }
 }
@@ -121,9 +119,9 @@ fn source_extrusion_cube(
     }
     let stored = directrix_of(origin, along, sweep);
     let directrix = CurveId::mint("test:model:curve#directrix").unwrap();
-    ir.geometry.curves.push(Curve {
-        id: directrix.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+    ir.geometry.curves.push(Curve::new(
+        directrix.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
             NurbsCurve::from_lanes(
                 stored.degree,
                 stored.knots,
@@ -133,9 +131,7 @@ fn source_extrusion_cube(
             )
             .unwrap(),
         )),
-        parameter_range: None,
-        source_object: None,
-    });
+    ));
     let form = RevisionSurfaceForm {
         revision: PositiveI64::new(1).unwrap(),
         support_bounds: [None; 4],
@@ -230,9 +226,8 @@ fn add_face_pcurves(
         });
         let coedge = ir.geometry.coedges.iter_mut().find(|c| c.id == coedge);
         coedge.unwrap().pcurves.push(PcurveUse {
-            pcurve: id,
             isoparametric: Some(true),
-            parameter_range: None,
+            ..PcurveUse::new(id)
         });
     }
 }
@@ -405,11 +400,11 @@ fn a_source_extrusion_is_written_in_the_chart_the_model_evaluates() {
     ];
     for (interval, bounds, reversed, directrix) in cases {
         let (ir, surface) = source_extrusion_cube(interval, bounds, reversed, true, directrix);
-        let checked = cadmpeg_ir::validate_neutral(&ir).unwrap();
+        let checked = cadmpeg_check::validate::validate_neutral(&ir).unwrap();
         assert!(checked.is_ok(), "{:?}", checked.findings);
         assert!(write(&ir).0.contains("PCURVE("));
         let decoded = assert_written_sweep_matches(&ir, &surface, &[-7.0, 0.0, 2.5, 10.0]);
-        let checked = cadmpeg_ir::validate_neutral(&decoded).unwrap();
+        let checked = cadmpeg_check::validate::validate_neutral(&decoded).unwrap();
         assert!(checked.is_ok(), "{:?}", checked.findings);
     }
 }

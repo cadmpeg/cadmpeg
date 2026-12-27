@@ -12,24 +12,25 @@ use cadmpeg_ir::compare::floats_agree;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::edge_range::model_curve_interval;
 use cadmpeg_ir::eval::foot::{surface_foot, FootAxis, FootJet, FootSearch};
+use cadmpeg_ir::eval::swept::{SweepMotion, SweptSurface};
 use cadmpeg_ir::eval::{
-    analytic_surface_parameters_solved, finite_or_refusal, model_curve_point_by_id,
-    nurbs_domain_knots, nurbs_surface_isocurve, nurbs_surface_parameter_near_point,
-    EvaluationFailure, ModelSurfaceEvaluator, SurfacePartials,
+    analytic_surface_parameters_solved, nurbs_domain_knots, nurbs_surface_isocurve,
+    nurbs_surface_parameter_near_point, EvaluationFailure, ModelSurfaceEvaluator, SurfacePartials,
 };
 use cadmpeg_ir::geometry::nurbs::sides::side_gap;
 use cadmpeg_ir::geometry::nurbs::{NurbsSurface, SurfaceParameterAxis};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
-use cadmpeg_ir::ids::{CurveId, SurfaceId};
-use cadmpeg_ir::index::{FastBuildHasher, ModelIndex, StandardIndex};
+use cadmpeg_ir::identity_hash::FastBuildHasher;
+use cadmpeg_ir::ids::SurfaceId;
+use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::period::nearest_lift;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
-use crate::face::Refusal;
-use crate::plane::{angle, cross, distance, dot, length, scaled, sub, Uv};
+use crate::plane::{angle, cross, distance, length, Uv};
+use crate::refusal::Refusal;
 
 const SEAM_RATIO: f64 = 1e-9;
 const MISS_RATIO: f64 = 1e-6;
@@ -70,51 +71,23 @@ pub(crate) struct Carrier<'t, 'ir> {
     pub(crate) normal_sign: f64,
     pub(crate) apex: Option<f64>,
     pub(crate) pole_circles: Vec<f64>,
-    sweep: Option<Sweep<'ir>>,
+    sweep: Option<(SweptSurface<'ir>, [f64; 2])>,
     points: RefCell<HashMap<[u64; 2], Option<Point3>, FastBuildHasher>>,
     partials: RefCell<HashMap<[u64; 2], Option<SurfacePartials>, FastBuildHasher>>,
 }
 
 fn foot_jet(partials: SurfacePartials) -> Option<FootJet<2>> {
     Some(FootJet {
-        point: FinitePoint3::new(partials.point)?,
         partials: Some([
             FiniteVector3::new(partials.du)?,
             FiniteVector3::new(partials.dv)?,
         ]),
+        ..FootJet::new(FinitePoint3::new(partials.point)?)
     })
 }
 
 fn bits(uv: Uv) -> [u64; 2] {
     uv.map(f64::to_bits)
-}
-
-impl Sweep<'_> {
-    const fn directrix_axis(&self) -> usize {
-        match self.motion {
-            Motion::Linear { .. } => 0,
-            Motion::Revolution { .. } => 1,
-        }
-    }
-}
-
-#[derive(Clone, Copy)]
-enum Motion {
-    Linear { direction: Vector3 },
-    Revolution { origin: Point3, axis: Vector3 },
-}
-
-#[derive(Clone, Copy)]
-struct Sweep<'ir> {
-    directrix: &'ir CurveId,
-    domain: [f64; 2],
-    motion: Motion,
-}
-
-fn resource(limit: impl std::fmt::Debug) -> Refusal {
-    Refusal::new(format!(
-        "an evaluation exceeded a resource limit: {limit:?}"
-    ))
 }
 
 fn placed_parameters(geometry: &SolvedSurfaceGeometry, point: Point3) -> Option<Uv> {
@@ -245,25 +218,6 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
                 .procedural_surface_for_surface(id.as_str(), StandardIndex)
                 .map(cadmpeg_ir::geometry::ProceduralSurface::definition)
             {
-                Some(ProceduralSurfaceDefinition::AxisRevolution(revolution)) => {
-                    carrier.periods = [Some(TAU), None];
-                    if let Some((domain, periodic)) =
-                        model_curve_interval(index, revolution.directrix())
-                    {
-                        let domain = domain.endpoints();
-                        if periodic {
-                            carrier.periods[1] = Some(domain[1] - domain[0]);
-                        }
-                        carrier.sweep = Some(Sweep {
-                            directrix: revolution.directrix(),
-                            domain,
-                            motion: Motion::Revolution {
-                                origin: revolution.axis_origin().get(),
-                                axis: Vector3::from(revolution.axis_direction()),
-                            },
-                        });
-                    }
-                }
                 Some(ProceduralSurfaceDefinition::Subset(subset)) => {
                     let spans = subset.parameter_ranges().map(|range| {
                         let [start, end] = range
@@ -273,24 +227,23 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
                     });
                     carrier.domain = Some([[0.0, spans[0]], [0.0, spans[1]]]);
                 }
-                Some(ProceduralSurfaceDefinition::LinearSweep(linear)) => {
-                    if let Some((domain, periodic)) =
-                        model_curve_interval(index, linear.directrix())
-                    {
-                        let domain = domain.endpoints();
-                        if periodic {
-                            carrier.periods[0] = Some(domain[1] - domain[0]);
+                _ => {
+                    if let Some(sweep) = SweptSurface::of(index, id) {
+                        let along = sweep.directrix_axis();
+                        if matches!(sweep.motion, SweepMotion::Turn { .. }) {
+                            carrier.periods[1 - along] = Some(TAU);
                         }
-                        carrier.sweep = Some(Sweep {
-                            directrix: linear.directrix(),
-                            domain,
-                            motion: Motion::Linear {
-                                direction: linear.direction().get(),
-                            },
-                        });
+                        if let Some((domain, periodic)) =
+                            model_curve_interval(index, sweep.directrix)
+                        {
+                            let domain = domain.endpoints();
+                            if periodic {
+                                carrier.periods[along] = Some(domain[1] - domain[0]);
+                            }
+                            carrier.sweep = Some((sweep, domain));
+                        }
                     }
                 }
-                _ => {}
             }
         }
         if let Some(SolvedSurfaceGeometry::Nurbs(nurbs)) = solved.map(basis) {
@@ -309,12 +262,11 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
             .enumerate()
         {
             let end = |at: f64| {
-                finite_or_refusal(self.admission.within_work_slice(self.work, |admission| {
+                crate::eval_in_slice(self.admission, self.work, |admission| {
                     nurbs_surface_isocurve(admission, nurbs, fixed, at)
                         .map_err(EvaluationFailure::<Point3>::ResourceLimit)?
                         .ok_or(EvaluationFailure::NoValue)
-                }))
-                .map_err(resource)
+                })
             };
             let [low, high] = domain[axis];
             let (Some(first), Some(last)) = (end(low)?, end(high)?) else {
@@ -385,13 +337,11 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
     }
 
     pub(crate) fn point_uncached(&self, uv: Uv) -> Result<Option<Point3>, Refusal> {
-        let point = finite_or_refusal(self.admission.within_work_slice(self.work, |admission| {
+        crate::eval_in_slice(self.admission, self.work, |admission| {
             let [u, v] = self.in_domain(uv);
             self.evaluator.point(admission, u, v)
-        }))
+        })
         .map(|point| point.map(cadmpeg_ir::units::FinitePoint3::get))
-        .map_err(resource)?;
-        Ok(point)
     }
 
     pub(crate) fn partials(&self, uv: Uv) -> Result<Option<SurfacePartials>, Refusal> {
@@ -400,13 +350,11 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
                 return Ok(*known);
             }
         }
-        let partials =
-            finite_or_refusal(self.admission.within_work_slice(self.work, |admission| {
-                let [u, v] = self.in_domain(uv);
-                self.evaluator.partials(admission, u, v)
-            }))
-            .map(|partials| partials.map(SurfacePartials::into_raw))
-            .map_err(resource)?;
+        let partials = crate::eval_in_slice(self.admission, self.work, |admission| {
+            let [u, v] = self.in_domain(uv);
+            self.evaluator.partials(admission, u, v)
+        })?
+        .map(SurfacePartials::into_raw);
         if self.analytic.is_none() {
             self.partials.borrow_mut().insert(bits(uv), partials);
             if let Some(p) = partials {
@@ -433,7 +381,7 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
             return Ok(Some(VertexSample {
                 point: boundary.unwrap_or(p.point),
                 normal,
-                scales: crate::refine::scales(p),
+                scales: scales(p),
             }));
         }
         let point = match boundary {
@@ -510,7 +458,7 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
                 point,
                 seed.map(|[u, v]| Point2::new(u, v)),
             )
-            .map_err(resource)?
+            .map_err(Refusal::resource)?
             .map(|uv| [uv.get().u, uv.get().v]))
         };
         let Some(domain) = self.domain else {
@@ -602,7 +550,10 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
     fn coarse_seed(&self, point: Point3) -> Result<Option<Uv>, Refusal> {
         let Some(domain) = self.domain else {
             return match self.sweep {
-                Some(sweep) => self.sweep_seed(sweep, point),
+                Some((sweep, _)) => crate::eval_in_slice(self.admission, self.work, |admission| {
+                    sweep.seed(admission, self.index, &self.evaluator.surface().id, point)
+                })
+                .map(Option::flatten),
                 None => Ok(None),
             };
         };
@@ -635,47 +586,6 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
         Ok(best.map(|(_, uv)| uv))
     }
 
-    fn sweep_seed(&self, sweep: Sweep<'_>, point: Point3) -> Result<Option<Uv>, Refusal> {
-        let mut best: Option<(f64, Uv)> = None;
-        let samples = u32::from(SEED_GRID) * u32::from(SEED_GRID);
-        for step in 0..=samples {
-            let t = sweep.domain[0]
-                + (sweep.domain[1] - sweep.domain[0]) * f64::from(step) / f64::from(samples);
-            let on = finite_or_refusal(self.admission.within_work_slice(self.work, |admission| {
-                model_curve_point_by_id(admission, self.index, sweep.directrix, t)
-            }))
-            .map_err(resource)?;
-            let Some(on) = on.map(cadmpeg_ir::units::FinitePoint3::get) else {
-                continue;
-            };
-            let (gap, uv) = match sweep.motion {
-                Motion::Linear { direction } => {
-                    let v = dot(sub(point, on), direction) / dot(direction, direction);
-                    let reached = sub(point, on) - scaled(direction, v);
-                    (length(reached), [t, v])
-                }
-                Motion::Revolution { origin, axis } => {
-                    let split = |at: Point3| {
-                        let relative = sub(at, origin);
-                        let along = dot(relative, axis);
-                        (along, relative - scaled(axis, along))
-                    };
-                    let (point_along, point_radial) = split(point);
-                    let (on_along, on_radial) = split(on);
-                    let gap = (point_along - on_along)
-                        .portable_hypot(length(point_radial) - length(on_radial));
-                    let turn = dot(axis, cross(on_radial, point_radial))
-                        .portable_atan2(dot(on_radial, point_radial));
-                    (gap, [turn, t])
-                }
-            };
-            if gap.is_finite() && best.is_none_or(|(nearest, _)| gap < nearest) {
-                best = Some((gap, uv));
-            }
-        }
-        Ok(best.map(|(_, uv)| uv))
-    }
-
     pub(crate) fn project(&self, point: Point3, seed: Uv) -> Result<Option<Uv>, Refusal> {
         let [Some(u), Some(v)] = seed.map(FiniteReal::new) else {
             return Ok(None);
@@ -686,7 +596,7 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
             trials: PROJECTION_TRIALS,
             reach: 0.0,
         };
-        let foot = surface_foot(&search, point, [u, v], |[u, v]| {
+        let foot = surface_foot(&search, point, [u, v], |[u, v], _| {
             Ok::<_, Refusal>(self.partials([u.get(), v.get()])?.and_then(foot_jet))
         })?;
         Ok(foot.map(|foot| foot.parameters.map(FiniteReal::get)))
@@ -698,7 +608,7 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
         }
         let bounds = match (self.domain, self.sweep) {
             (Some(domain), _) => Some(domain[axis]),
-            (None, Some(sweep)) if sweep.directrix_axis() == axis => Some(sweep.domain),
+            (None, Some((sweep, domain))) if sweep.directrix_axis() == axis => Some(domain),
             _ => None,
         };
         bounds.map_or(FootAxis::Free, FootAxis::between)
@@ -736,7 +646,11 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
     }
 
     fn analytic_curvature(&self, axis: usize, uv: Uv) -> Option<f64> {
-        if axis == 1 && matches!(self.sweep.map(|s| s.motion), Some(Motion::Linear { .. })) {
+        if axis == 1
+            && self
+                .sweep
+                .is_some_and(|(sweep, _)| sweep.directrix_axis() == 0)
+        {
             return Some(0.0);
         }
         match self.analytic {
@@ -798,6 +712,20 @@ fn circular_cone_normal_curvature(
         return None;
     }
     Some(half_angle.portable_cos().abs() / rho.abs())
+}
+
+pub(crate) const METRIC_FLOOR: f64 = 1e-6;
+
+pub(crate) fn scales(partials: cadmpeg_ir::eval::SurfacePartials) -> [f64; 2] {
+    let (u, v) = (
+        crate::plane::length(partials.du),
+        crate::plane::length(partials.dv),
+    );
+    let floor = u.max(v) * METRIC_FLOOR;
+    if floor.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
+        return [1.0, 1.0];
+    }
+    [u.max(floor), v.max(floor)]
 }
 
 #[cfg(test)]

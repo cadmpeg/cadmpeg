@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_core::convert::f64_from_i64;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{AddOp, Expression, MulOp, Neutral, Node, UnaryOp};
@@ -20,7 +21,7 @@ use crate::loss::Shapr3dLossCode;
 
 use super::ids::parameter_id;
 use super::tree::{HistoryNode, HistoryTree, VarDefNode};
-use super::value::{insert_native_option, int_to_f64, TypedValue, METRES_TO_MM};
+use super::value::{insert_native_option, TypedValue, METRES_TO_MM};
 
 // resource-cap: MAX_EXPR_DEPTH = 2
 const MAX_EXPR_DEPTH: usize = 64;
@@ -49,7 +50,7 @@ impl EvalValue {
     pub(crate) fn as_scalar_f64(self) -> Option<f64> {
         match self {
             Self::LengthM(v) | Self::AngleRad(v) | Self::Real(v) => Some(v),
-            Self::Int(i) => int_to_f64(i),
+            Self::Int(i) => f64_from_i64(i),
             Self::Bool(_) => None,
         }
     }
@@ -132,7 +133,7 @@ fn lower_var_def(
         Some(TypedValue::Int(i)) => (
             Some(ValueKind::Integer),
             None,
-            int_to_f64(*i)
+            f64_from_i64(*i)
                 .and_then(|v| Node::literal(v, Unit::default()))
                 .map_or(ParameterDefinition::Unset, |n| {
                     ParameterDefinition::Expression(Expression::Neutral(Neutral(n)))
@@ -170,22 +171,13 @@ fn lower_var_def(
     }
 
     let param = DesignParameter {
-        id: parameter_id(var.id),
-        scope: scope_id.clone(),
-        owner: None,
         position: var.position,
         name: NonBlankString::new(&var.name),
         kind,
         unit,
-        definition,
         value,
-        display: None,
-        tolerance: None,
-        decimals: None,
-        comment: None,
         native_options,
-        source_settings: cadmpeg_ir::design::options::NativeOptions::new(),
-        native_ref: None,
+        ..DesignParameter::new(parameter_id(var.id), scope_id.clone(), definition)
     };
     (param, eval)
 }
@@ -257,22 +249,16 @@ pub(crate) fn bind_length_param(
                     .and_then(|m| FiniteReal::new(m * METRES_TO_MM))
                     .map(ParameterValue::Number);
                 extra_params.push(DesignParameter {
-                    id: pid.clone(),
-                    scope: bind.scope_id.clone(),
                     owner: Some(ParameterOwner::Feature(bind.owner.clone())),
-                    position: None,
                     name: NonBlankString::new(slot_key),
                     kind: Some(ValueKind::Quantity(Quantity::LENGTH)),
                     unit: Some(Unit::from(UnitSymbol::M)),
-                    definition: ParameterDefinition::Expression(Expression::Neutral(Neutral(ast))),
                     value,
-                    display: None,
-                    tolerance: None,
-                    decimals: None,
-                    comment: None,
-                    native_options: cadmpeg_ir::design::options::NativeOptions::new(),
-                    source_settings: cadmpeg_ir::design::options::NativeOptions::new(),
-                    native_ref: None,
+                    ..DesignParameter::new(
+                        pid.clone(),
+                        bind.scope_id.clone(),
+                        ParameterDefinition::Expression(Expression::Neutral(Neutral(ast))),
+                    )
                 });
             }
             Some((Dimension::Parameter(pid), cached_m))
@@ -300,16 +286,15 @@ pub(crate) fn lower_expr_node(
             TypedValue::Length(m) => Node::literal(*m, Unit::from(UnitSymbol::M)),
             TypedValue::Angle(rad) => Node::literal(*rad, Unit::from(UnitSymbol::Rad)),
             TypedValue::Real(r) | TypedValue::RawFloat(r) => Node::literal(*r, Unit::default()),
-            TypedValue::Int(i) => int_to_f64(*i).and_then(|v| Node::literal(v, Unit::default())),
+            TypedValue::Int(i) => f64_from_i64(*i).and_then(|v| Node::literal(v, Unit::default())),
             TypedValue::Bool(b) => Some(Node::Boolean(*b)),
             _ => None,
         },
         HistoryNode::VarRef { name } => {
             let param_id = params_by_name.get(name)?.clone();
-            Some(Node::Reference(ParameterRef {
-                target: RefTarget::Parameter(param_id),
-                through: None,
-            }))
+            Some(Node::Reference(ParameterRef::new(RefTarget::Parameter(
+                param_id,
+            ))))
         }
         HistoryNode::ExprWrap { target_node, .. } => lower_expr_node(
             tree,

@@ -11,6 +11,7 @@
 
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::up_axis::UpAxis;
 
@@ -110,10 +111,7 @@ fn separator_widths(record: &[u8], at: usize, wide: bool) -> impl Iterator<Item 
     let flag = matches!(record.get(at), Some(0 | 1));
     let zeros = || {
         let start = at.checked_add(1)?;
-        let run = record.get(start..at.checked_add(WIDE_SEPARATOR_LEN)?)?;
-        run.iter()
-            .all(|byte| *byte == 0)
-            .then_some(WIDE_SEPARATOR_LEN)
+        zeros_in(record, start..at.checked_add(WIDE_SEPARATOR_LEN)?).then_some(WIDE_SEPARATOR_LEN)
     };
     [
         flag.then_some(1),

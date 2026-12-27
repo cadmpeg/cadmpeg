@@ -153,7 +153,10 @@ fn append_work_plane_frame(
 fn feature_names(
     scan: &crate::container::ContainerScan,
 ) -> std::collections::BTreeMap<(String, u32), super::WorkPlaneFeatureName> {
-    super::feature_names(&super::decode_constructed_plane_entities(scan).unwrap())
+    super::feature_names(
+        &super::decode_constructed_plane_entities(scan, &mut super::NamedRecords::default())
+            .unwrap(),
+    )
 }
 
 type WorkPlaneTestSpec<'a> = (&'a str, u64, u64, [u8; 2], u8, &'a str);
@@ -165,6 +168,14 @@ const WITHOUT_PROPERTIES: PlaneEntityForm = (&[0], 130);
 fn build_work_plane_test_archive(
     planes: &[WorkPlaneTestSpec<'_>],
     form: PlaneEntityForm,
+) -> Vec<u8> {
+    build_registered_work_planes(planes, form, super::WORK_PLANE_FEATURE_NAME_VERSION)
+}
+
+fn build_registered_work_planes(
+    planes: &[WorkPlaneTestSpec<'_>],
+    form: PlaneEntityForm,
+    version: u32,
 ) -> Vec<u8> {
     use crate::test_support::lp_ascii;
     use crate::test_support::manifest_fixture::write_synthetic_manifests;
@@ -221,7 +232,7 @@ fn build_work_plane_test_archive(
             &[(
                 super::WORK_PLANE_FEATURE_NAME_TYPE_GUID,
                 super::WORK_PLANE_FEATURE_NAME_BASE_TYPE_GUID,
-                super::WORK_PLANE_FEATURE_NAME_VERSION,
+                version,
                 "Geometry",
                 &entity_ids,
             )],
@@ -258,6 +269,27 @@ fn work_plane_feature_name_conflicts_fail_closed_and_emit_loss() {
                 .code
         );
     });
+}
+
+#[test]
+fn a_plane_name_of_another_type_version_is_reported() {
+    let stream = "FusionAssetName[Active]/Design1/BulkStream.dat";
+    for (version, reported) in [(1, false), (2, true)] {
+        let archive = build_registered_work_planes(
+            &[(stream, 405, 407, [0, 1], 1, "Floor")],
+            WITHOUT_PROPERTIES,
+            version,
+        );
+        crate::test_support::zip_fixture::with_scan(&archive, |scan| {
+            let mut scope = named_plane_scope(stream);
+            let losses =
+                super::bind_constructed_planes(scan, std::slice::from_mut(&mut scope), &[]);
+            let expected =
+                reported.then(|| crate::loss::F3dLossCode::WorkPlaneDisplayNameUndecoded.kind());
+            let codes = losses.iter().map(|loss| loss.code.clone());
+            assert!(codes.eq(expected));
+        });
+    }
 }
 
 #[test]
@@ -442,6 +474,68 @@ fn a_scope_explicit_sketch_at_a_work_plane_origin_measures_from_the_foot() {
         sketch("1", DesignSketchFrameForm::ScopeExplicit, turned),
         sketch("2", member, turned),
         sketch("3", DesignSketchFrameForm::ScopeExplicit, moved),
+    ];
+    let foot = super::foot_origin_placements(
+        &sketches,
+        std::slice::from_ref(&scope),
+        std::slice::from_ref(&placement),
+    );
+    assert_eq!(
+        foot.into_iter().collect::<Vec<_>>(),
+        [sketches[0].id.clone()]
+    );
+}
+
+#[test]
+fn a_member_run_sketch_on_a_foot_origin_plane_keeps_its_stored_origin() {
+    use crate::test_support::work_plane::{placements, scope};
+    use cadmpeg_f3d_native::records::sketch_placement::{
+        DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement, SketchPlacementMatrix,
+    };
+    let mut placement = placements()
+        .into_iter()
+        .find(|placement| super::super::checked_solved_frame(placement).is_some())
+        .expect("a checked work plane placement");
+    placement.fields.ref_type.value = super::FOOT_ORIGIN_REF_TYPE;
+    let plane = super::super::checked_solved_frame(&placement)
+        .unwrap()
+        .value
+        .rows();
+    let scope = scope(&placement);
+    let sketch = |id: &str, form: DesignSketchFrameForm| DesignSketchPlacement {
+        frame: DesignSketchFrame::new(0, form).unwrap(),
+        id: format!(
+            "{}:design-sketch-placement#{id}",
+            cadmpeg_f3d_native::ids::native_stream(&placement.id).unwrap()
+        ),
+        scope_record_index: Some(10),
+        entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId::try_from(
+            "0_100".to_owned(),
+        )
+        .unwrap(),
+        visibility: None,
+        display_name: None,
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "293".to_owned(),
+        )
+        .unwrap(),
+        record_index: 11,
+        paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "261".to_owned(),
+        )
+        .unwrap(),
+    };
+    let matrix = SketchPlacementMatrix::try_from(plane).unwrap();
+    let sketches = [
+        sketch("1", DesignSketchFrameForm::ScopeExplicit(matrix)),
+        sketch(
+            "2",
+            DesignSketchFrameForm::MemberExplicit {
+                paired_byte_offset: 600,
+                transform: matrix,
+                typed_reference: false,
+            },
+        ),
     ];
     let foot = super::foot_origin_placements(
         &sketches,

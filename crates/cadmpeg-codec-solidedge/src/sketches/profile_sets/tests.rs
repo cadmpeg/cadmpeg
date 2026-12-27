@@ -190,7 +190,7 @@ fn build_doc(features: &[u32], mut extra: Vec<Object>) -> Vec<u8> {
 fn assert_valid(result: &DecodeResult) {
     let mut ir = result.ir().clone();
     ir.source = None;
-    let errors = cadmpeg_ir::validate::validate_neutral(&ir)
+    let errors = cadmpeg_check::validate::validate_neutral(&ir)
         .expect("validation runs")
         .findings
         .into_iter()
@@ -530,7 +530,7 @@ fn shared_profile_set_preserves_rollback_before_first_claimer() {
     assert_eq!(
         rollback,
         &Some(Rollback::Before(Member::Feature(
-            crate::features::feature_id(100)
+            crate::feature_list::feature_id(100)
         )))
     );
 }

@@ -71,25 +71,7 @@ fn generated_revolve_projection(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     charge_refusal: bool,
 ) -> Option<Result<(Operation, FeatureResult), CodecError>> {
-    let raw_sketch = Located::new(
-        crate::sketch::PmDcSketchPayload {
-            save_version_major: 16,
-            header: test_header(),
-            state: 0,
-            count_value: 0,
-            entities: PmDcReferenceList::new(8, None, Vec::new()).expect("empty entity list"),
-            transform: reference(0),
-            direction: reference(0),
-            values: [0; 2],
-            auxiliary: None,
-        },
-        crate::record_identity::RecordTypeId::try_from(
-            "114d8790d011f8d10008cabc0663dc09".to_owned(),
-        )
-        .expect("test GUID"),
-        segment().clone(),
-        50,
-    );
+    let raw_sketch = crate::test_support::sketch_curves::empty_sketch(16, 50, [0, 0]);
     let neutral_sketch = test_sketch(&raw_sketch);
     let entity_link = Located::new(
         PmDcEntityStyleLinkPayload {
@@ -255,8 +237,9 @@ fn generated_revolve_projection(
             use crate::feature::{
                 AUXILIARY_ENUM_TYPE, BOOLEAN_TYPE, BOUNDARY_PATCH_TYPE, EXTENT_TYPE,
                 FEATURE_DIMENSIONS_TYPE, OBJECT_COLLECTION_TYPE, PART_OPERATION_TYPE,
-                PROFILE_SELECTION_TYPE, SURFACE_BODY_TYPE, WORK_AXIS_TYPE,
+                PROFILE_SELECTION_TYPE, SURFACE_BODY_TYPE,
             };
+            use crate::sketch::spatial::WORK_AXIS_TYPE;
             let type_id = match &record.kind {
                 PmDcFeaturePropertyKind::Enumeration {
                     family: PmDcFeatureEnumFamily::PartOperation,
@@ -312,15 +295,7 @@ fn generated_revolve_projection(
         &[],
         std::slice::from_ref(&entity_link),
     );
-    index.dimensions = cadmpeg_core::decode::unique_index(dimensions.iter().map(|record| {
-        (
-            (
-                record.identity.segment_token.as_str(),
-                record.identity.record_ordinal,
-            ),
-            record,
-        )
-    }));
+    index.dimensions = crate::record_identity::record_index(&dimensions);
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
         .expect("projection context");

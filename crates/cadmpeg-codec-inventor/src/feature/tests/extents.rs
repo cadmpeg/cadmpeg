@@ -218,25 +218,7 @@ fn build_extent_extrusion(
             ParameterValue::Angle(Angle::new(-0.2).expect("finite angle fixture")),
         ),
     ];
-    let raw_sketch = Located::new(
-        crate::sketch::PmDcSketchPayload {
-            save_version_major: 19,
-            header: test_header(),
-            state: 0,
-            count_value: 0,
-            entities: PmDcReferenceList::new(8, None, Vec::new()).expect("empty entity list"),
-            transform: reference(91),
-            direction: reference(61),
-            values: [0; 2],
-            auxiliary: None,
-        },
-        crate::record_identity::RecordTypeId::try_from(
-            "114d8790d011f8d10008cabc0663dc09".to_owned(),
-        )
-        .expect("test GUID"),
-        segment(),
-        50,
-    );
+    let raw_sketch = crate::test_support::sketch_curves::empty_sketch(19, 50, [91, 61]);
     let mut neutral_sketch = test_sketch(&raw_sketch);
     neutral_sketch.axes = crate::sketch::read::SketchAxes::new(
         Point3::new(
@@ -823,7 +805,7 @@ fn work_point_with(
         },
     );
     point.identity.type_id =
-        crate::record_identity::RecordTypeId::from_bytes(crate::feature::WORK_POINT_TYPE);
+        crate::record_identity::RecordTypeId::from_bytes(crate::sketch::spatial::WORK_POINT_TYPE);
     point
 }
 

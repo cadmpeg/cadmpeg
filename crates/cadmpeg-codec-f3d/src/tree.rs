@@ -300,15 +300,26 @@ impl InstanceTree {
             .take(self.parents.len())
     }
 
+    /// The owners of an occurrence, innermost first, where they end.
+    pub(crate) fn owner_chain(
+        &self,
+        position: usize,
+    ) -> Result<impl Iterator<Item = usize> + '_, OwnerPoseError> {
+        if self.parents.len() == self.owners(position).count() {
+            return Err(OwnerPoseError::Cycle);
+        }
+        Ok(self.owners(position))
+    }
+
     pub(crate) fn owner_records<T>(
         &self,
         occurrences: &[Occurrence],
         position: usize,
         outer: Option<usize>,
         record: impl Fn(&Occurrence) -> Option<T>,
-    ) -> OwnerRecords<T> {
+    ) -> Result<OwnerRecords<T>, OwnerPoseError> {
         let mut owners = self
-            .owners(position)
+            .owner_chain(position)?
             .take_while(|&owner| Some(owner) != outer)
             .filter_map(|owner| occurrences.get(owner));
         let mut records = Vec::new();
@@ -321,7 +332,7 @@ impl InstanceTree {
                 None => break owner.native_ref.is_none() && owners.next().is_none(),
             }
         };
-        OwnerRecords { records, complete }
+        Ok(OwnerRecords { records, complete })
     }
 
     pub(crate) fn owner_world(
@@ -330,21 +341,14 @@ impl InstanceTree {
         position: usize,
         outer: Option<usize>,
     ) -> Result<Transform, OwnerPoseError> {
-        let mut chain = Vec::new();
-        for owner in self.owners(position) {
-            if Some(owner) == outer {
-                return world_pose(&chain);
-            }
-            chain.push(
-                occurrences
-                    .get(owner)
+        let chain = (self.owner_chain(position)?)
+            .take_while(|&owner| Some(owner) != outer)
+            .map(|owner| {
+                (occurrences.get(owner))
                     .and_then(|occurrence| occurrence.transform)
-                    .unwrap_or_default(),
-            );
-        }
-        if !chain.is_empty() && chain.len() == self.parents.len() {
-            return Err(OwnerPoseError::Cycle);
-        }
+                    .unwrap_or_default()
+            })
+            .collect::<Vec<_>>();
         world_pose(&chain)
     }
 }
@@ -514,8 +518,11 @@ pub(crate) fn own_once(
         .copied()
         .collect::<BTreeSet<_>>();
 
-    let mut assigned =
-        std::collections::HashMap::<usize, usize, cadmpeg_ir::index::FastBuildHasher>::default();
+    let mut assigned = std::collections::HashMap::<
+        usize,
+        usize,
+        cadmpeg_ir::identity_hash::FastBuildHasher,
+    >::default();
     for (definition, row) in definitions.iter().enumerate() {
         if placements[definition].len() < 2 {
             continue;
@@ -540,14 +547,14 @@ pub(crate) fn own_once(
     let mut first_placement = std::collections::HashMap::<
         usize,
         Option<usize>,
-        cadmpeg_ir::index::FastBuildHasher,
+        cadmpeg_ir::identity_hash::FastBuildHasher,
     >::default();
     let mut canonical_children = BTreeMap::<usize, Vec<usize>>::new();
     let mut by_relative = HashMap::<(usize, String), usize>::new();
     let mut identities = std::collections::HashMap::<
         usize,
         OccurrenceId,
-        cadmpeg_ir::index::FastBuildHasher,
+        cadmpeg_ir::identity_hash::FastBuildHasher,
     >::default();
     let mut used = BTreeSet::<OccurrenceId>::new();
     let mut losses = OwnLosses::default();
@@ -646,8 +653,11 @@ pub(crate) fn own_once(
     };
 
     let mut stated = Vec::<Occurrence>::new();
-    let mut stated_at =
-        std::collections::HashMap::<usize, usize, cadmpeg_ir::index::FastBuildHasher>::default();
+    let mut stated_at = std::collections::HashMap::<
+        usize,
+        usize,
+        cadmpeg_ir::identity_hash::FastBuildHasher,
+    >::default();
     for (&canonical, members) in &instances {
         let node = &nodes[canonical];
         if node.transparent {
@@ -714,13 +724,7 @@ pub(crate) fn own_once(
             Some(position) => position,
             None => {
                 let position = entries.len();
-                entries.push(NestedOverride {
-                    path,
-                    transform: None,
-                    suppressed: None,
-                    visible: None,
-                    representation: None,
-                });
+                entries.push(NestedOverride::new(path));
                 position
             }
         };

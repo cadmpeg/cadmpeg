@@ -9,6 +9,7 @@ use crate::layout::split_face_scope_prefix as prefix;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::utf16::Utf16View;
+use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::bytes::{take_reference_lossless, Reference};
 use cadmpeg_f3d_native::records::feature::direction_frame::DesignDirectionFrame;
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
@@ -43,11 +44,7 @@ pub(super) fn split_face_operation(
     if prologue_at > end {
         return Ok(None);
     }
-    if body
-        .get(zero_start..prologue_at)
-        .is_none_or(|zeroes| zeroes.iter().any(|byte| *byte != 0))
-        || body.get(prologue_at) != Some(&0)
-    {
+    if !zeros_in(body, zero_start..prologue_at) || body.get(prologue_at) != Some(&0) {
         return Ok(Some(DesignSplitFaceOperation::unresolved(u64_from_index(
             prologue_at,
         ))));
@@ -257,13 +254,7 @@ fn direction_carrier<'a>(
     let (Some(frame), None) = (matching.next(), matching.next()) else {
         return Ok(None);
     };
-    if frame.member_end >= frame.end
-        || !frame
-            .design_type
-            .type_guid
-            .as_str()
-            .eq_ignore_ascii_case(POINT_DIRECTION_TYPE_GUID)
-    {
+    if frame.member_end >= frame.end || !frame.design_type.is_type(POINT_DIRECTION_TYPE_GUID) {
         return Ok(None);
     }
     let carrier = point_direction_carrier_at(

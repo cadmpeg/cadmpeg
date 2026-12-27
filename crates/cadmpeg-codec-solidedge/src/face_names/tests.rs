@@ -28,7 +28,7 @@ use cadmpeg_parasolid::records::PrimaryRecords;
 
 use super::{sole_stored_body_owner, BodyNames, ProducerLink, ProducerLinks};
 use crate::brep;
-use crate::features::feature_id;
+use crate::feature_list::feature_id;
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::monikers::parse_guid_ascii;
 
@@ -182,16 +182,13 @@ fn face_moniker_bytes(guid: [u8; 16], pair: (u32, u32)) -> Vec<u8> {
 fn bare_ir(faces: &[u32], features: Vec<Feature>, rollback: Rollback) -> CadIr {
     let mut ir = CadIr::empty();
     for &node in faces {
-        ir.geometry.faces.push(Face {
-            id: brep::face_id(0, node),
-            shell: brep::shell_id(0, 3),
-            surface: brep::surface_id(0, 5),
-            sense: Sense::Forward,
-            loops: FaceLoops::Unspecified { loops: Vec::new() },
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+        ir.geometry.faces.push(Face::new(
+            brep::face_id(0, node),
+            brep::shell_id(0, 3),
+            brep::surface_id(0, 5),
+            Sense::Forward,
+            FaceLoops::Unspecified { loops: Vec::new() },
+        ));
     }
     let members: Vec<_> = features
         .iter()
@@ -215,16 +212,11 @@ fn bare_ir(faces: &[u32], features: Vec<Feature>, rollback: Rollback) -> CadIr {
 
 fn native_bytes_pick(bytes: Vec<u8>) -> Picked {
     Picked {
-        target: PickTarget::Native { within: None },
-        context: None,
         native: Some(NativeName {
             codec: cadmpeg_ir::codec_id!("solidedge"),
             value: NativeNameValue::Bytes(Base64Bytes(bytes)),
         }),
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
+        ..Picked::new(PickTarget::Native { within: None })
     }
 }
 
@@ -233,26 +225,22 @@ fn fillet_with_pick(id: u32, pick: Picked) -> Feature {
         id,
         FeatureOperation::Fillet(Box::new(Fillet {
             sets: vec![FilletSet::Edges {
-                edges: Selection {
-                    at: Anchor::Input,
-                    picks: Picks::Named(Members::new(vec![pick]).unwrap()),
-                    native: None,
-                },
+                edges: Selection::new(
+                    Anchor::Input,
+                    Picks::Named(Members::new(vec![pick]).unwrap()),
+                ),
                 section: FilletSection {
                     size: Some(FilletSize::Radius(
                         cadmpeg_ir::design::dimension::Dimension::Literal(
                             cadmpeg_ir::scalar::PositiveLength::new(1.0).unwrap(),
                         ),
                     )),
-                    profile: None,
-                    weight: None,
+                    ..FilletSection::new()
                 },
                 spine: None,
                 hold: [None, None],
             }],
-            controls: BlendControls::default(),
-            native_options: std::collections::BTreeMap::default(),
-            source_settings: std::collections::BTreeMap::default(),
+            ..Fillet::new(BlendControls::default())
         })),
     )
 }
@@ -384,16 +372,13 @@ fn bounded_edge_picks_handle_two_one_zero_and_later_faces() {
     let f4 = brep::face_id(3, 4);
     let mut ir = CadIr::empty();
     for (id, shell) in [(f1, 3), (f2, 3), (f3, 3), (f4, 3)] {
-        ir.geometry.faces.push(Face {
+        ir.geometry.faces.push(Face::new(
             id,
-            shell: brep::shell_id(0, shell),
-            surface: brep::surface_id(0, 5),
-            sense: Sense::Forward,
-            loops: FaceLoops::Unspecified { loops: Vec::new() },
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+            brep::shell_id(0, shell),
+            brep::surface_id(0, 5),
+            Sense::Forward,
+            FaceLoops::Unspecified { loops: Vec::new() },
+        ));
     }
     let features = vec![
         feature(101, FeatureOperation::unresolved(OperationFamily::Extrude)),
@@ -502,61 +487,35 @@ fn face_picks_resolve_extrude_limit_and_ignore_removed_shell_face_loss() {
     let f_hit = feature(
         201,
         FeatureOperation::Extrude(Box::new(Extrude {
-            profile: Selection {
-                at: Anchor::Input,
-                picks: Picks::Unread,
-                native: None,
-            },
-            loops: None,
-            direction: None,
-            origin: None,
             span: Some(Span::Between {
                 start: Box::new(Limit::AtOrigin),
                 end: Box::new(Limit::ToGeometry {
-                    target: Selection {
-                        at: Anchor::Input,
-                        picks: Picks::Named(
+                    target: Selection::new(
+                        Anchor::Input,
+                        Picks::Named(
                             Members::new(vec![native_bytes_pick(face_moniker_bytes(guid, (0, 3)))])
                                 .unwrap(),
                         ),
-                        native: None,
-                    },
+                    ),
                     offset: None,
                     extend: None,
                     far: None,
                 }),
             }),
-            draft: None,
-            fit: None,
-            outside: None,
-            sheet_cut: None,
-            output: SolidOutput {
-                body: None,
-                boolean: None,
-            },
-            native_options: std::collections::BTreeMap::default(),
-            source_settings: std::collections::BTreeMap::default(),
+            ..Extrude::new(
+                Selection::new(Anchor::Input, Picks::Unread),
+                SolidOutput::new(),
+            )
         })),
     );
     let f_shell = feature(
         202,
-        FeatureOperation::Shell(Box::new(ShellFeature {
-            bodies: None,
-            removed: Selection {
-                at: Anchor::Input,
-                picks: Picks::Named(
-                    Members::new(vec![native_bytes_pick(face_moniker_bytes(guid, (0, 99)))])
-                        .unwrap(),
-                ),
-                native: None,
-            },
-            thickness: None,
-            faces: Vec::new(),
-            join: None,
-            face_meeting: None,
-            native_options: std::collections::BTreeMap::default(),
-            source_settings: std::collections::BTreeMap::default(),
-        })),
+        FeatureOperation::Shell(Box::new(ShellFeature::new(Selection::new(
+            Anchor::Input,
+            Picks::Named(
+                Members::new(vec![native_bytes_pick(face_moniker_bytes(guid, (0, 99)))]).unwrap(),
+            ),
+        )))),
     );
     let mut ir = bare_ir(
         &[4],
@@ -666,16 +625,13 @@ fn group_producer_links_name_carriers_instances_nested_copies_and_merged_faces()
     );
     ir.geometry.faces.clear();
     for stream in 0..5_u32 {
-        ir.geometry.faces.push(Face {
-            id: brep::face_id(stream, 4),
-            shell: brep::shell_id(stream, 3),
-            surface: brep::surface_id(stream, 5),
-            sense: Sense::Forward,
-            loops: FaceLoops::Unspecified { loops: Vec::new() },
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+        ir.geometry.faces.push(Face::new(
+            brep::face_id(stream, 4),
+            brep::shell_id(stream, 3),
+            brep::surface_id(stream, 5),
+            Sense::Forward,
+            FaceLoops::Unspecified { loops: Vec::new() },
+        ));
     }
     let mut losses = Vec::new();
     project(&names, &links, &mut ir, &mut losses);
@@ -760,65 +716,53 @@ fn rule_seed_edge_monikers_resolve_to_bounded_names_and_keep_resolved_witnesses(
         names.extend(read_partition(&records, stream, true));
     }
     let witness_pick = Picked {
-        target: PickTarget::Native { within: None },
-        context: None,
-        native: None,
-        domain: None,
         witness: Some(cadmpeg_ir::design::selection::Witness {
             point: cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
                 1.0, 2.0, 3.0,
             )),
-            direction: None,
-            endpoints: None,
-            frame: None,
-            curves: Vec::new(),
-            surface: None,
-            body: None,
+            ..cadmpeg_ir::design::selection::Witness::new()
         }),
-        resolved: None,
-        resolution: None,
+        ..Picked::new(PickTarget::Native { within: None })
     };
     let fillet = feature(
         201,
         FeatureOperation::Fillet(Box::new(Fillet {
             sets: vec![FilletSet::Edges {
-                edges: Selection {
-                    at: Anchor::Input,
-                    picks: Picks::Rule {
+                edges: Selection::new(
+                    Anchor::Input,
+                    Picks::Rule {
                         terms: vec![RuleTerm {
-                            rule: SelectionRule::Explicit,
-                            seeds: Members::new(vec![native_bytes_pick(edge_moniker_bytes(
-                                guid,
-                                (0, 1),
-                                (0, 2),
-                            ))])
-                            .unwrap(),
                             propagation: Some(Propagation::Connected {
                                 continuity: Some(Continuity::G1),
                                 angle: None,
                                 gap: None,
                             }),
+                            ..RuleTerm::new(
+                                SelectionRule::Explicit,
+                                Members::new(vec![native_bytes_pick(edge_moniker_bytes(
+                                    guid,
+                                    (0, 1),
+                                    (0, 2),
+                                ))])
+                                .unwrap(),
+                            )
                         }],
                         excluded: Vec::new(),
                         resolved: Some(Members::new(vec![witness_pick.clone()]).unwrap()),
                     },
-                    native: None,
-                },
+                ),
                 section: FilletSection {
                     size: Some(FilletSize::Radius(
                         cadmpeg_ir::design::dimension::Dimension::Literal(
                             cadmpeg_ir::scalar::PositiveLength::new(1.0).unwrap(),
                         ),
                     )),
-                    profile: None,
-                    weight: None,
+                    ..FilletSection::new()
                 },
                 spine: None,
                 hold: [None, None],
             }],
-            controls: BlendControls::default(),
-            native_options: std::collections::BTreeMap::default(),
-            source_settings: std::collections::BTreeMap::default(),
+            ..Fillet::new(BlendControls::default())
         })),
     );
     let mut ir = bare_ir(
@@ -832,16 +776,13 @@ fn rule_seed_edge_monikers_resolve_to_bounded_names_and_keep_resolved_witnesses(
     );
     ir.geometry.faces.clear();
     for stream in [0_u32, 1_u32] {
-        ir.geometry.faces.push(Face {
-            id: brep::face_id(stream, 4),
-            shell: brep::shell_id(0, 3),
-            surface: brep::surface_id(0, 5),
-            sense: Sense::Forward,
-            loops: FaceLoops::Unspecified { loops: Vec::new() },
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+        ir.geometry.faces.push(Face::new(
+            brep::face_id(stream, 4),
+            brep::shell_id(0, 3),
+            brep::surface_id(0, 5),
+            Sense::Forward,
+            FaceLoops::Unspecified { loops: Vec::new() },
+        ));
     }
     let mut losses = Vec::new();
     project(&names, &ProducerLinks::default(), &mut ir, &mut losses);
@@ -919,24 +860,12 @@ fn sole_stored_body_links_face_set_cids_and_keeps_other_cids_unlinked() {
         },
     );
     let mut ir = bare_ir(&[4], vec![stored_feat], Rollback::End);
-    ir.geometry.bodies.push(Body {
-        id: body0.clone(),
-        kind: BodyKind::Solid,
-        name: None,
-        color: None,
-        transform: None,
-        visible: None,
-        unstated: None,
-    });
-    ir.geometry.bodies.push(Body {
-        id: body1.clone(),
-        kind: BodyKind::Solid,
-        name: None,
-        color: None,
-        transform: None,
-        visible: None,
-        unstated: None,
-    });
+    ir.geometry
+        .bodies
+        .push(Body::new(body0.clone(), BodyKind::Solid));
+    ir.geometry
+        .bodies
+        .push(Body::new(body1.clone(), BodyKind::Solid));
     ir.geometry.regions.push(Region::new(
         brep::region_id(0, 1),
         body0,
@@ -961,16 +890,13 @@ fn sole_stored_body_links_face_set_cids_and_keeps_other_cids_unlinked() {
     });
     ir.geometry.faces.clear();
     for (stream, shell_stream) in [(0_u32, 0_u32), (1, 0), (2, 2)] {
-        ir.geometry.faces.push(Face {
-            id: brep::face_id(stream, 4),
-            shell: brep::shell_id(shell_stream, 3),
-            surface: brep::surface_id(stream, 5),
-            sense: Sense::Forward,
-            loops: FaceLoops::Unspecified { loops: Vec::new() },
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+        ir.geometry.faces.push(Face::new(
+            brep::face_id(stream, 4),
+            brep::shell_id(shell_stream, 3),
+            brep::surface_id(stream, 5),
+            Sense::Forward,
+            FaceLoops::Unspecified { loops: Vec::new() },
+        ));
     }
     let mut losses = Vec::new();
     project(&names, &links, &mut ir, &mut losses);
@@ -1016,23 +942,20 @@ fn unstated_pattern_copy_loss_reports_generated_pattern_faces_once_and_skips_ins
     let make_pattern_feat = |id: u32| {
         feature(
             id,
-            FeatureOperation::Pattern(Box::new(Pattern {
-                seeds: PatternSeeds::Features {
-                    features: crate::extents::input_selection(
+            FeatureOperation::Pattern(Box::new(Pattern::new(
+                PatternSeeds::Features {
+                    features: crate::selection::input_selection(
                         std::iter::once(PickTarget::FeatureResult(feature_id(10))),
                         "valid seed",
                     )
                     .unwrap(),
                     method: None,
                 },
-                layout: PatternLayout::Mirror(MirrorLayout {
-                    plane: cadmpeg_ir::design::construction::Construction::default(),
-                    stitch_tolerance: None,
-                }),
-                instances: PatternInstances::Implicit(Vec::new()),
-                native_options: std::collections::BTreeMap::new(),
-                source_settings: std::collections::BTreeMap::new(),
-            })),
+                PatternLayout::Mirror(MirrorLayout::new(
+                    cadmpeg_ir::design::construction::Construction::default(),
+                )),
+                PatternInstances::Implicit(Vec::new()),
+            ))),
         )
     };
 
@@ -1100,16 +1023,13 @@ fn unstated_pattern_copy_loss_reports_generated_pattern_faces_once_and_skips_ins
         Rollback::End,
     );
     for stream in 0_u32..5 {
-        ir.geometry.faces.push(Face {
-            id: brep::face_id(stream, 4),
-            shell: brep::shell_id(0, 3),
-            surface: brep::surface_id(stream, 5),
-            sense: Sense::Forward,
-            loops: FaceLoops::Unspecified { loops: Vec::new() },
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+        ir.geometry.faces.push(Face::new(
+            brep::face_id(stream, 4),
+            brep::shell_id(0, 3),
+            brep::surface_id(stream, 5),
+            Sense::Forward,
+            FaceLoops::Unspecified { loops: Vec::new() },
+        ));
     }
     let mut losses = Vec::new();
     project(&names, &links, &mut ir, &mut losses);
@@ -1158,37 +1078,22 @@ fn unresolved_surviving_face_and_edge_picks_report_feature_pick_unresolved() {
     let extrude = feature(
         11,
         FeatureOperation::Extrude(Box::new(Extrude {
-            profile: Selection {
-                at: Anchor::Input,
-                picks: Picks::Unread,
-                native: None,
-            },
-            loops: None,
-            direction: None,
-            origin: None,
             span: Some(Span::Between {
                 start: Box::new(Limit::AtOrigin),
                 end: Box::new(Limit::ToGeometry {
-                    target: Selection {
-                        at: Anchor::Input,
-                        picks: Picks::Named(Members::new(vec![face_pick]).unwrap()),
-                        native: None,
-                    },
+                    target: Selection::new(
+                        Anchor::Input,
+                        Picks::Named(Members::new(vec![face_pick]).unwrap()),
+                    ),
                     offset: None,
                     extend: None,
                     far: None,
                 }),
             }),
-            draft: None,
-            fit: None,
-            outside: None,
-            sheet_cut: None,
-            output: SolidOutput {
-                body: None,
-                boolean: None,
-            },
-            native_options: std::collections::BTreeMap::default(),
-            source_settings: std::collections::BTreeMap::default(),
+            ..Extrude::new(
+                Selection::new(Anchor::Input, Picks::Unread),
+                SolidOutput::new(),
+            )
         })),
     );
     let mut ir = bare_ir(&[4], vec![fillet, extrude], Rollback::End);
@@ -1215,10 +1120,8 @@ fn moniker_picks_of_every_operation_resolve_and_deleted_faces_are_not_missing() 
     let guid = parse_guid_ascii(g0.as_bytes()).unwrap();
     let raw = partition_with_face_attrs(g0, None, (0, 3), &[101]);
     let names = read_partition(&PrimaryRecords::read(&raw).unwrap().unwrap(), 0, true);
-    let faces = |picks: Vec<Picked>| Selection {
-        at: Anchor::Input,
-        picks: Picks::Named(Members::new(picks).unwrap()),
-        native: None,
+    let faces = |picks: Vec<Picked>| {
+        Selection::new(Anchor::Input, Picks::Named(Members::new(picks).unwrap()))
     };
     let kept = native_bytes_pick(face_moniker_bytes(guid, (0, 3)));
     let gone = native_bytes_pick(face_moniker_bytes(guid, (0, 99)));
@@ -1233,21 +1136,12 @@ fn moniker_picks_of_every_operation_resolve_and_deleted_faces_are_not_missing() 
     let unsew = |id, picks| {
         feature(
             id,
-            FeatureOperation::UnsewFaces(Box::new(UnsewFaces {
-                faces: faces(picks),
-                native_options: std::collections::BTreeMap::default(),
-                source_settings: std::collections::BTreeMap::default(),
-            })),
+            FeatureOperation::UnsewFaces(Box::new(UnsewFaces::new(faces(picks)))),
         )
     };
     let deleted = feature(
         203,
-        FeatureOperation::DeleteFaces(Box::new(DeleteFaces {
-            faces: faces(vec![gone.clone()]),
-            heal: None,
-            native_options: std::collections::BTreeMap::default(),
-            source_settings: std::collections::BTreeMap::default(),
-        })),
+        FeatureOperation::DeleteFaces(Box::new(DeleteFaces::new(faces(vec![gone.clone()])))),
     );
     let mut ir = bare_ir(
         &[4],
@@ -1296,15 +1190,10 @@ fn assembly_ordered_container_before_part_timeline_does_not_hijack_positions() {
             feature(101, FeatureOperation::unresolved(OperationFamily::Extrude)),
             feature(
                 201,
-                FeatureOperation::UnsewFaces(Box::new(UnsewFaces {
-                    faces: Selection {
-                        at: Anchor::Input,
-                        picks: Picks::Named(Members::new(vec![kept]).unwrap()),
-                        native: None,
-                    },
-                    native_options: std::collections::BTreeMap::default(),
-                    source_settings: std::collections::BTreeMap::default(),
-                })),
+                FeatureOperation::UnsewFaces(Box::new(UnsewFaces::new(Selection::new(
+                    Anchor::Input,
+                    Picks::Named(Members::new(vec![kept]).unwrap()),
+                )))),
             ),
         ],
         Rollback::End,

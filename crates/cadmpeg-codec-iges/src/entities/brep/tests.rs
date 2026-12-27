@@ -619,7 +619,8 @@ fn decode_runs_the_loops_of_reversed_void_faces_backward() {
     assert_eq!(void_faces.len(), 4);
     assert!(void_faces.iter().all(|face| face.sense == Sense::Reversed));
     assert_outer_loops_counterclockwise_about_oriented_normal(ir);
-    let validation = cadmpeg_ir::validate_neutral(ir).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(ir).expect("validate the neutral model");
     assert!(validation.is_ok());
 }
 
@@ -711,7 +712,8 @@ fn reversed_face_use_lists_parameter_curves_in_traversal_order() {
         previous.distance(position(&edge.ends.as_ref().unwrap().start)) <= EPS_EDGE_ENDPOINT_MATCH,
         "the chain ends at the coedge's end"
     );
-    let validation = cadmpeg_ir::validate_neutral(ir).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(ir).expect("validate the neutral model");
     assert!(validation.is_ok());
 }
 
@@ -1082,8 +1084,8 @@ fn type508_reversed_edge_use_admits_pcurve_in_edge_curve_direction_and_refuses_f
         "losses={:#?}",
         reversed_ok.report().losses
     );
-    let validation =
-        cadmpeg_ir::validate_neutral(reversed_ok.ir()).expect("validate neutral model");
+    let validation = cadmpeg_check::validate::validate_neutral(reversed_ok.ir())
+        .expect("validate neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 
     // OF=1 (forward edge-use) with backward pcurve remains refused

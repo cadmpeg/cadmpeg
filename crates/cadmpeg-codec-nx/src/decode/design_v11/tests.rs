@@ -13,6 +13,8 @@ use cadmpeg_ir::design::selection::{Anchor, Picks};
 use cadmpeg_ir::report::check::Check;
 use cadmpeg_ir::topology::{Body, BodyKind};
 
+use cadmpeg_test_support::losses::charged_kind;
+
 use super::*;
 use crate::native::features::FeatureBooleanKind;
 use crate::native::operation::{
@@ -25,6 +27,7 @@ pub(super) fn operation(key: &str, label: &str, definition: Definition) -> Opera
         label: label.to_owned(),
         native_ref: format!("nx:feature-history:operation-label#{key}"),
         definition,
+        state: None,
         outputs: Vec::new(),
         parents: Vec::new(),
         uses: Vec::new(),
@@ -44,7 +47,7 @@ pub(super) fn sketch(key: &str) -> Operation {
 }
 
 fn native(key: &str, label: &str) -> Operation {
-    let parameters = BTreeMap::new();
+    let parameters = std::collections::BTreeMap::new();
     operation(key, label, Definition::Native { parameters })
 }
 
@@ -53,6 +56,34 @@ pub(super) fn history(operations: Vec<Operation>) -> History {
         operations,
         ..History::default()
     }
+}
+
+#[test]
+fn a_feature_states_the_suppression_of_its_operation() {
+    let mut ir = CadIr::empty();
+    let mut operations = vec![native("a", "A"), native("b", "B"), native("c", "C")];
+    operations[0].state = Some(OperationState(0x12));
+    operations[1].state = Some(OperationState(0x05));
+    let losses = project_history(&mut ir, &history(operations));
+    assert!(losses
+        .iter()
+        .any(|loss| loss.code == NxLossCode::FeatureSuppressionUnresolved.kind()));
+    assert_eq!(
+        charged_kind(&losses, &NxLossCode::FeatureStateOmitted.kind()),
+        ["1 NX feature operation(s) failed or give a warning, and 1 follow the current feature. The decoder states neither."]
+    );
+    assert_eq!(
+        ir.design
+            .features
+            .iter()
+            .map(|feature| feature.suppressed.clone())
+            .collect::<Vec<_>>(),
+        [
+            Some(Dimension::Literal(true)),
+            Some(Dimension::Literal(false)),
+            None
+        ]
+    );
 }
 
 fn stated_root(ir: &mut CadIr) -> (ProductDefinitionId, bool) {
@@ -120,15 +151,10 @@ pub(super) fn arrangement(ordinal: u32, name: &str, active: bool) -> Arrangement
 }
 
 fn body(key: &str) -> Body {
-    Body {
-        id: BodyId::mint(format!("nx:s0:body#{key}")).expect("id"),
-        kind: BodyKind::Solid,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    }
+    Body::new(
+        BodyId::mint(format!("nx:s0:body#{key}")).expect("id"),
+        BodyKind::Solid,
+    )
 }
 
 fn ir_with_bound_segment(bodies: Vec<Body>) -> CadIr {
@@ -229,7 +255,7 @@ pub(super) fn install_expressions(ir: &mut CadIr, rows: &[(&str, &str, &str, Opt
 }
 
 fn design_findings(ir: &CadIr) -> Vec<String> {
-    cadmpeg_ir::validate::validate_neutral(ir)
+    cadmpeg_check::validate::validate_neutral(ir)
         .expect("validation")
         .findings
         .into_iter()
@@ -702,8 +728,8 @@ fn a_hole_axis_is_a_coincidence_and_no_direction() {
 
 #[test]
 fn a_write_carries_the_owner_and_value_of_an_nx_expression() {
-    use cadmpeg_ir::design::edit::{evaluate, Value};
     use cadmpeg_ir::design::expr::{Expression, Neutral};
+    use cadmpeg_ir::design::expr_eval::{evaluate, Value};
     use cadmpeg_ir::design::parameter::ParameterDefinition;
 
     use cadmpeg_test_support::EditableDecodeResult;
@@ -840,7 +866,7 @@ fn resolved_datums_state_their_cached_geometry_while_keeping_unread_inputs() {
     ];
     let mut ir = CadIr::empty();
     let _losses = project_history(&mut ir, &history(ops));
-    let findings = cadmpeg_ir::validate::validate_neutral(&ir)
+    let findings = cadmpeg_check::validate::validate_neutral(&ir)
         .unwrap()
         .findings
         .into_iter()
@@ -1098,7 +1124,7 @@ fn resolved_holes_patterns_primitives_and_thicken_project_and_validate() {
     ];
 
     let _losses = project_history(&mut ir, &history(ops));
-    let findings = cadmpeg_ir::validate::validate_neutral(&ir)
+    let findings = cadmpeg_check::validate::validate_neutral(&ir)
         .unwrap()
         .findings
         .into_iter()

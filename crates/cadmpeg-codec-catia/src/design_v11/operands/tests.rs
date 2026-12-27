@@ -1340,6 +1340,34 @@ fn a_first_variable_ribbon_without_radii_is_reported_once() {
 }
 
 #[test]
+fn a_variable_ribbon_without_radii_inherits_a_preceding_constant_radius() {
+    let ribbon = |class| NamedEntity::new(0, class);
+    let constant = || ribbon("CstEdgeRibbon").one("Radius", 30);
+    let zero_constant = || ribbon("CstEdgeRibbon").one("Radius", 33);
+    for (ribbons, sets, unread) in [
+        (
+            vec![constant(), ribbon("VarEdgeRibbon")],
+            vec![(2, true)],
+            false,
+        ),
+        (
+            vec![constant(), ribbon("VarEdgeRibbon").one("Radius", 30)],
+            vec![(1, true), (1, false)],
+            true,
+        ),
+        (
+            vec![zero_constant(), ribbon("VarEdgeRibbon")],
+            vec![(2, false)],
+            true,
+        ),
+        (vec![ribbon("VarEdgeRibbon")], vec![(1, false)], true),
+    ] {
+        let read = blend_sets("EdgeFillet", ribbons, |set| set["section"]["size"].clone());
+        assert_eq!(read, (sets, unread));
+    }
+}
+
+#[test]
 fn a_chamfer_ribbon_with_an_unread_size_is_a_set_of_its_own() {
     let ribbon = || NamedEntity::new(0, "ChamferRibbon");
     let sized = || ribbon().one("Length1", 30).one("Angle", 32);
@@ -1581,4 +1609,50 @@ fn a_list_that_too_many_features_share_leaves_them_without_operands() {
         assert_eq!(stored(&result, &pad_op["span"]["end"]["value"]), "12.5[mm]");
         assert_eq!(stored(&result, &pad_op["span"]["start"]["value"]), "2[mm]");
     }
+}
+
+#[test]
+fn a_split_by_a_settled_plane_has_no_assumed_surface_side() {
+    for split_type in [0, 1] {
+        let result = user(
+            NamedEntity::new(USER, "Split")
+                .one("SplitPlane", PLANE)
+                .property("SplitType", Property::Integer(split_type)),
+            Vec::new(),
+        );
+        let split = operation(result.ir(), USER);
+        assert_eq!(split["mode"]["kept"]["kind"], "side");
+        assert_eq!(split["mode"]["kept"]["value"]["side"]["kind"], "literal");
+        assert_eq!(
+            split["mode"]["kept"]["value"]["side"]["value"],
+            split_type == 1
+        );
+        assert!(!has_loss(
+            &result,
+            CatiaLossCode::DesignSurfaceSideAssumed,
+            ""
+        ));
+    }
+    let unplaced_plane = user(
+        NamedEntity::new(USER, "Split")
+            .one("SplitPlane", 22)
+            .property("SplitType", Property::Integer(0)),
+        vec![NamedEntity::new(22, "GSMPlane")],
+    );
+    assert!(has_loss(
+        &unplaced_plane,
+        CatiaLossCode::DesignSurfaceSideAssumed,
+        ""
+    ));
+    let surface_tool = user(
+        NamedEntity::new(USER, "Split")
+            .one("SplitPlane", 22)
+            .property("SplitType", Property::Integer(0)),
+        vec![NamedEntity::new(22, "GSMFill")],
+    );
+    assert!(has_loss(
+        &surface_tool,
+        CatiaLossCode::DesignSurfaceSideAssumed,
+        ""
+    ));
 }

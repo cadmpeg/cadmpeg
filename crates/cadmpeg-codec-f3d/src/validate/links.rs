@@ -3,6 +3,7 @@
 
 use super::{push_constant_finding, Ctx};
 use crate::history;
+use cadmpeg_f3d_native::native::topology_faults::{topology_faults, TopologyFault};
 use cadmpeg_f3d_native::records::sketch_links::faults::{
     design_link_faults, subentity_tag_faults, LinkFault,
 };
@@ -47,6 +48,24 @@ fn push_link_faults(
     }
 }
 
+pub(super) fn validate_topology_metadata(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
+    for (fault, ids) in topology_faults(&ctx.ir.geometry, ctx.native) {
+        let message = match fault {
+            TopologyFault::Target => "Fusion topology metadata names a missing record",
+            TopologyFault::Shared => "Fusion topology metadata repeats an earlier record",
+            TopologyFault::Untransformed => {
+                "Fusion transform hints name a body without a transform"
+            }
+            TopologyFault::WireMembers => {
+                "Fusion wire metadata names members that its shell does not hold"
+            }
+        };
+        for id in ids {
+            push_constant_finding(findings, Check::NativeLinks, message, Some(id));
+        }
+    }
+}
+
 pub(super) fn validate_history_graphs(ctx: &Ctx, findings: &mut Vec<Finding>) {
     let native = ctx.native;
     if ctx.ir.fragment
@@ -56,20 +75,18 @@ pub(super) fn validate_history_graphs(ctx: &Ctx, findings: &mut Vec<Finding>) {
             .iter()
             .any(|scope| scope.history_state_id().is_some())
     {
-        findings.push(Finding {
- rule: cadmpeg_ir::rule_name!("f3d/links.skipped-f3d-history-state-links-f3d"), check: Check::FragmentSkipped, severity: Severity::Info,
-            entity: None, related: Vec::new(),
-            message: "skipped f3d.history_state_links and f3d.historical_candidates: cited ASM states are outside this fragment".into() });
+        findings.push(Finding::new(Check::FragmentSkipped, cadmpeg_ir::rule_name!("f3d/links.skipped-f3d-history-state-links-f3d"), Severity::Info, "skipped f3d.history_state_links and f3d.historical_candidates: cited ASM states are outside this fragment".into()));
     }
     for history in &native.asm_histories {
         if let Err(error) = history.check_transitions() {
             findings.push(Finding {
-                rule: cadmpeg_ir::rule_name!("f3d/links.fusion-asm-history-transition-invalid"),
-                check: Check::NativeLinks,
-                severity: Severity::Error,
-                message: format!("Fusion ASM history transition is invalid: {error:?}"),
                 entity: Some(history.id.clone()),
-                related: Vec::new(),
+                ..Finding::new(
+                    Check::NativeLinks,
+                    cadmpeg_ir::rule_name!("f3d/links.fusion-asm-history-transition-invalid"),
+                    Severity::Error,
+                    format!("Fusion ASM history transition is invalid: {error:?}"),
+                )
             });
         }
         let coherent = history::graph_is_coherent(history);

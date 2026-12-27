@@ -11,6 +11,9 @@ pub(crate) struct Layer {
     pub(crate) metadata: Vec<MetaItem>,
     pub(crate) prims: Vec<PrimSpec>,
     pub(crate) root_order: Option<Vec<String>>,
+    /// Whether the layer holds only the prims that end before a syntax
+    /// error.
+    pub(crate) cut: bool,
 }
 
 /// A prim specifier (§5.1).
@@ -274,6 +277,8 @@ pub(crate) enum Value {
 pub(crate) struct Packed {
     pub(crate) numbers: Numbers,
     pub(crate) width: usize,
+    /// The rows of an element that is a tuple of tuples.
+    pub(crate) rows: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -337,7 +342,7 @@ impl Packing {
             .collect()
     }
 
-    pub(crate) fn finish(self, width: usize) -> Packed {
+    pub(crate) fn finish(self, width: usize, rows: Option<usize>) -> Packed {
         let numbers = match self.integers {
             Some(integers) => Numbers::Literals {
                 integers,
@@ -345,6 +350,10 @@ impl Packing {
             },
             None => Numbers::Reals(self.floats),
         };
-        Packed { numbers, width }
+        Packed {
+            numbers,
+            width,
+            rows,
+        }
     }
 }

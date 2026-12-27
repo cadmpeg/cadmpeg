@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Scale Body operands in the part frame.
 
-use crate::extents::ScalarSlot::Double;
-use crate::extents::{slot, FeatureSlots, MM_PER_M};
-use crate::features::{project_part_functions, Listed};
+use crate::extents::{slot, FeatureSlots};
+use crate::feature_list::{project_part_functions, Listed};
 use crate::layout::{scale_body, scale_body_proxy, scale_vertex_proxy};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
+use crate::slots::ScalarSlot::Double;
+use crate::units::MM_PER_M;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::construction::{Construction, FrameValue};
 use cadmpeg_ir::design::dimension::Dimension;
@@ -116,27 +117,23 @@ pub(crate) fn project(
                 Picks::Unread
             };
             let operation = FeatureOperation::TransformBodies(Box::new(TransformBodies {
-                bodies: Selection {
-                    at: Anchor::Input,
-                    picks,
-                    native: None,
-                },
-                transformation: Transformation {
-                    steps: vec![TransformStep::Scale {
-                        center,
-                        factors: Some(ScaleFactors::PerAxis {
-                            factors,
-                            frame: Some(Box::new(Construction {
-                                resolved: frame(),
-                                ..Construction::default()
-                            })),
-                        }),
-                    }],
-                    resolved: None,
-                },
                 mode: Some(TransformMode::Move),
-                native_options: BTreeMap::new(),
-                source_settings: BTreeMap::new(),
+                ..TransformBodies::new(
+                    Selection::new(Anchor::Input, picks),
+                    Transformation {
+                        steps: vec![TransformStep::Scale {
+                            center,
+                            factors: Some(ScaleFactors::PerAxis {
+                                factors,
+                                frame: Some(Box::new(Construction {
+                                    resolved: frame(),
+                                    ..Construction::default()
+                                })),
+                            }),
+                        }],
+                        ..Transformation::new()
+                    },
+                )
             }));
             Ok((operation, partial))
         },

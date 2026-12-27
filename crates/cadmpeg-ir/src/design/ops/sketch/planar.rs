@@ -1,17 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The ends and the center of a planar curve.
 
+use std::f64::consts::FRAC_PI_2;
+
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 
 use super::{DefiningRole, PlanarCurve};
 use crate::design::stated_relation::CurvePoint;
+use crate::eval::sketch_offset::EndFrames;
 use crate::eval::{
     finite_or_refusal, nurbs_pcurve_contains_point, nurbs_pcurve_parameter_domain, nurbs_pcurve_uv,
 };
 use crate::geometry::pcurve::evaluator::PcurveEvaluatorLanes;
 use crate::geometry::pcurve::PcurveNurbs;
-use crate::math::planar::ellipse;
-use crate::math::planar::segment::{angle_in_sweep, counterclockwise_sweep, point_chord_distance};
+use crate::math::planar::segment::{
+    angle_in_sweep, counterclockwise_sweep, point_chord_distance, PlanarSegment,
+};
+use crate::math::planar::{ellipse, points_bounds};
 use crate::math::{portable::Portable, Point2};
 use crate::scalar::{Angle, PositiveLength};
 use crate::units::FinitePoint2;
@@ -30,6 +35,74 @@ impl PlanarCurve {
             | Self::InfiniteLine { .. }
             | Self::Parabola { .. }
             | Self::Nurbs(_)
+            | Self::Spatial(_) => None,
+        }
+    }
+
+    /// The low and the high corner of a box that holds a bounded curve: a tight
+    /// one for a line, a circle and an arc, that of the whole ellipse for a part
+    /// of it, and that of the poles for a spline of positive weights.
+    #[must_use]
+    pub fn bounds(&self) -> Option<[Point2; 2]> {
+        let around = |center: FinitePoint2, [half_u, half_v]: [f64; 2]| {
+            Some([
+                Point2::new(center.u - half_u, center.v - half_v),
+                Point2::new(center.u + half_u, center.v + half_v),
+            ])
+        };
+        match self {
+            Self::Point(point) => around(*point, [0.0; 2]),
+            Self::Line { start, end } => Some(
+                PlanarSegment::Line {
+                    start: start.get(),
+                    end: end.get(),
+                }
+                .bounds(),
+            ),
+            Self::Circle { center, radius } => around(*center, [radius.get(); 2]),
+            Self::Arc {
+                center,
+                radius,
+                start,
+                end,
+            } => {
+                let start = start.get();
+                Some(
+                    PlanarSegment::Arc {
+                        center: center.get(),
+                        radius: *radius,
+                        start_angle: start,
+                        end_angle: start + counterclockwise_sweep(start, end.get()),
+                    }
+                    .bounds(),
+                )
+            }
+            Self::Ellipse {
+                center,
+                major,
+                radii,
+                ..
+            } => {
+                let [along, across] = radii.map(PositiveLength::get);
+                let [u, v] = major.get();
+                around(
+                    *center,
+                    [
+                        (along * u).portable_hypot(across * v),
+                        (along * v).portable_hypot(across * u),
+                    ],
+                )
+            }
+            Self::Nurbs(curve) => {
+                let poles = curve.pole_rows();
+                (0..poles.count())
+                    .all(|index| poles.weight_at(index).is_none_or(|weight| weight > 0.0))
+                    .then(|| points_bounds(poles.raw_points().iter().copied()))
+                    .flatten()
+            }
+            Self::InfiniteLine { .. }
+            | Self::Parabola { .. }
+            | Self::Hyperbola { .. }
             | Self::Spatial(_) => None,
         }
     }
@@ -154,6 +227,29 @@ impl PlanarCurve {
             u: origin.u + x * cos - y * sin,
             v: origin.v + x * sin + y * cos,
         })
+    }
+
+    /// The end frames of a clamped spline or of a part of an ellipse. `None`
+    /// for every other curve.
+    #[must_use]
+    pub fn end_frames(&self) -> Option<EndFrames> {
+        match self {
+            Self::Nurbs(spline) => EndFrames::of_clamped(spline),
+            Self::Ellipse {
+                center,
+                range: Some([start, end]),
+                ..
+            } => {
+                let frame = |angle: &Angle| {
+                    let point = self.conic_point(angle.get())?.get();
+                    let conjugate = self.conic_point(angle.get() + FRAC_PI_2)?.get();
+                    let tangent = Point2::new(conjugate.u - center.u, conjugate.v - center.v);
+                    Some([point, tangent])
+                };
+                EndFrames::new([frame(start)?, frame(end)?])
+            }
+            _ => None,
+        }
     }
 
     /// Whether `point` lies within `tolerance` of the curve and of its bounds.

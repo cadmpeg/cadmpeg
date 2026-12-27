@@ -30,11 +30,11 @@ enum DatumJoin {
 
 fn datum_join(
     label_roster_complete: bool,
-    tag_label_count: usize,
+    unique_tag_label: bool,
     datum_indices: &HashMap<String, Option<usize>>,
     identification: &str,
 ) -> DatumJoin {
-    if !label_roster_complete || tag_label_count != 1 {
+    if !label_roster_complete || !unique_tag_label {
         return DatumJoin::Separate;
     }
     match datum_indices.get(identification) {
@@ -66,15 +66,11 @@ pub(in crate::decode) fn transfer(
     let label_roster_complete = sections
         .iter()
         .all(|(_, outcome)| outcome.label_roster_complete());
-    let mut tag_label_counts = BTreeMap::<String, usize>::new();
+    let mut unique_tag_labels = BTreeMap::new();
     for (_, outcome) in &sections {
-        let DatumTagOutcome::Decoded { tags, .. } = outcome else {
-            continue;
-        };
-        for tag in tags {
-            *tag_label_counts
-                .entry(tag.identification.clone())
-                .or_default() += 1;
+        if let DatumTagOutcome::Decoded { tags, .. } = outcome {
+            let labels = tags.iter().map(|tag| (tag.identification.clone(), ()));
+            cadmpeg_core::decode::extend_unique(&mut unique_tag_labels, labels);
         }
     }
 
@@ -95,18 +91,18 @@ pub(in crate::decode) fn transfer(
     let geometry = &ir.geometry;
     let index = LazyCell::new(|| TargetIndex::new(geometry));
     let mut decoded_tags = 0usize;
-    let mut definition_slot_joins = 0usize;
-    let mut target_counts = TargetCounts::default();
-    let mut unresolved_label_joins = 0usize;
+    let mut definition_slot_joins = Vec::new();
+    let mut target_uses = TargetUses::default();
+    let mut unresolved_label_joins = Vec::new();
     for (name, outcome) in sections {
         match outcome {
             DatumTagOutcome::AbsentOrEmpty => {}
             DatumTagOutcome::Unresolved { populated_slots } => {
                 let message = match populated_slots {
                     Some(count) => format!(
-                        "The datum-tag array has {count} populated slot(s) with unresolved contents."
+                        "The datum-tag array of {name} has {count} populated slot(s) with unresolved contents."
                     ),
-                    None => "The populated datum-tag array could not be bounded.".to_owned(),
+                    None => format!("The populated datum-tag array of {name} could not be bounded."),
                 };
                 losses.push(CreoLossCode::PmiDatumTargetUnresolved.note(message));
             }
@@ -117,24 +113,27 @@ pub(in crate::decode) fn transfer(
             } => {
                 if unresolved_populated_slots != 0 {
                     losses.push(CreoLossCode::PmiDatumTargetUnresolved.note(format!(
-                        "{unresolved_populated_slots} populated datum-tag slot(s) have unresolved definition joins."
+                        "{unresolved_populated_slots} populated datum-tag slot(s) of {name} have unresolved definition joins."
                     )));
                 }
                 for tag in &tags {
-                    definition_slot_joins += usize::from(tag.definition_slot.is_some());
+                    let tag_name =
+                        format!("{} ({name} byte {})", tag.identification, tag.source_offset);
+                    if tag.definition_slot.is_some() {
+                        definition_slot_joins.push(tag_name.clone());
+                    }
                     let selected = datum_target(tag, &index, dimension_targets, losses);
-                    target_counts.record(&selected);
+                    target_uses.record(&selected, &tag_name);
                     let target = selected.faces();
                     let join = datum_join(
                         label_roster_complete,
-                        tag_label_counts
-                            .get(&tag.identification)
-                            .copied()
-                            .unwrap_or_default(),
+                        unique_tag_labels.get(&tag.identification) == Some(&Some(())),
                         &datum_indices,
                         &tag.identification,
                     );
-                    unresolved_label_joins += usize::from(join == DatumJoin::Separate);
+                    if join == DatumJoin::Separate {
+                        unresolved_label_joins.push(tag_name);
+                    }
                     let id = if let DatumJoin::Existing(index) = join {
                         let item = &mut ir.model.pmi[index];
                         for face in &target {
@@ -187,17 +186,15 @@ pub(in crate::decode) fn transfer(
             "{decoded_tags} datum-tag row(s) use a class-qualified prototype boundary."
         )));
     }
-    if definition_slot_joins != 0 {
-        losses.push(CreoLossCode::PmiDatumDefinitionSlotAssumed.note(format!(
-            "{definition_slot_joins} datum-tag definition-slot join(s) use a candidate class-bounded row sequence."
-        )));
-    }
-    losses.extend(target_counts.notes());
-    if unresolved_label_joins != 0 {
-        losses.push(CreoLossCode::PmiDatumTargetUnresolved.note(format!(
-            "{unresolved_label_joins} datum-tag label join(s) are ambiguous."
-        )));
-    }
+    losses.extend(CreoLossCode::PmiDatumDefinitionSlotAssumed.notes_naming(
+        "The definition slots of these datum tags use a candidate class-bounded row sequence",
+        &definition_slot_joins,
+    ));
+    losses.extend(target_uses.notes());
+    losses.extend(CreoLossCode::PmiDatumTargetUnresolved.notes_naming(
+        "The labels of these datum tags are ambiguous",
+        &unresolved_label_joins,
+    ));
     ir.model.pmi.sort_unstable_by(|a, b| a.id.cmp(&b.id));
     Ok(())
 }
@@ -246,42 +243,45 @@ fn datum_target(
     }
 }
 
+/// The datum tags by the way in which their target was found.
 #[derive(Debug, Default)]
-struct TargetCounts {
-    surface: usize,
-    dimension: usize,
-    unresolved: usize,
+struct TargetUses {
+    surface: Vec<String>,
+    dimension: Vec<String>,
+    unresolved: Vec<String>,
 }
 
-impl TargetCounts {
-    fn record(&mut self, target: &DatumTarget) {
+impl TargetUses {
+    fn record(&mut self, target: &DatumTarget, tag: &str) {
         match target {
-            DatumTarget::Unresolved => self.unresolved += 1,
-            DatumTarget::Surface(_) => self.surface += 1,
-            DatumTarget::Dimension(_) => self.dimension += 1,
+            DatumTarget::Unresolved => &mut self.unresolved,
+            DatumTarget::Surface(_) => &mut self.surface,
+            DatumTarget::Dimension(_) => &mut self.dimension,
         }
+        .push(tag.to_owned());
     }
 
     fn notes(&self) -> Vec<LossNote> {
-        let mut notes = Vec::new();
-        if self.dimension != 0 {
-            notes.push(CreoLossCode::PmiDatumTargetInferred.note(format!(
-                "{} datum leader(s) attached to a dimension use that dimension's targets.",
-                self.dimension
-            )));
-        }
-        if self.surface != 0 {
-            notes.push(CreoLossCode::PmiDatumTargetInferred.note(format!(
-                "{} datum leader(s) use uniquely bounded surfaces as datum-feature targets.",
-                self.surface
-            )));
-        }
-        if self.unresolved != 0 {
-            notes.push(CreoLossCode::PmiDatumTargetUnresolved.note(format!(
-                "{} decoded datum-tag row(s) have unresolved targets.",
-                self.unresolved
-            )));
-        }
-        notes
+        [
+            (
+                CreoLossCode::PmiDatumTargetInferred,
+                "The leaders of these datum tags are attached to a dimension and use its targets",
+                &self.dimension,
+            ),
+            (
+                CreoLossCode::PmiDatumTargetInferred,
+                "The leaders of these datum tags use uniquely bounded surfaces as datum-feature \
+                 targets",
+                &self.surface,
+            ),
+            (
+                CreoLossCode::PmiDatumTargetUnresolved,
+                "Decoded datum tags have unresolved targets",
+                &self.unresolved,
+            ),
+        ]
+        .into_iter()
+        .flat_map(|(code, text, names)| code.notes_naming(text, names))
+        .collect()
     }
 }

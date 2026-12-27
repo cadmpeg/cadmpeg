@@ -26,6 +26,7 @@ use cadmpeg_core::text::NonBlankString;
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum AttributeTarget {
     /// Attribute is owned by the document as a whole, not a specific entity.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -87,6 +88,7 @@ pub enum AttributeTarget {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum AttributeValue {
     /// A signed integer value.
     Integer(i64),
@@ -151,6 +153,7 @@ pub enum AttributeValue {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum AttributeJson {
     /// `null`.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -204,9 +207,10 @@ impl AttributeValue {
 }
 
 /// A linked source attribute record.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct SourceAttribute {
     /// Stable id of this attribute record.
     pub id: AttributeId,
@@ -220,6 +224,8 @@ pub struct SourceAttribute {
     /// states no value at that position.
     pub values: Vec<Option<AttributeValue>>,
 }
+
+entity_schema!(SourceAttribute, SourceAttribute);
 
 #[cfg(test)]
 mod tests {
@@ -268,42 +274,6 @@ mod tests {
         assert_eq!(
             AttributeValue::quantity(f64::INFINITY, Quantity::LENGTH),
             None
-        );
-    }
-
-    #[test]
-    fn a_configuration_target_and_a_parameter_value_name_design_records() {
-        use crate::report::check::Check;
-
-        let mut ir = crate::document::CadIr::empty();
-        ir.model.attributes.push(super::SourceAttribute {
-            id: crate::ids::AttributeId::mint("test:model:attribute#part-number").unwrap(),
-            target: AttributeTarget::Configuration(
-                crate::design::ids::ConfigurationId::mint("test:design:configuration#large")
-                    .unwrap(),
-            )
-            .into(),
-            name: "Part Number".into(),
-            values: vec![Some(super::AttributeValue::Parameter(
-                crate::design::ids::ParameterId::mint("test:design:parameter#mass").unwrap(),
-            ))],
-        });
-        let report = crate::validate::validate_neutral(&ir).unwrap();
-        let missing = report
-            .findings
-            .iter()
-            .filter(|finding| finding.check == Check::ReferentialIntegrity)
-            .map(|finding| finding.message.as_str())
-            .collect::<Vec<_>>();
-        assert!(
-            missing
-                .iter()
-                .any(|message| message.contains("configuration")),
-            "{missing:?}"
-        );
-        assert!(
-            missing.iter().any(|message| message.contains("parameter")),
-            "{missing:?}"
         );
     }
 }

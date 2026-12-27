@@ -241,7 +241,7 @@ fn exhausted_nesting_is_reported() {
 fn serious_findings(ir: &CadIr) -> Vec<cadmpeg_ir::report::check::Finding> {
     let mut ir = ir.clone();
     cadmpeg_ir::examples::add_document_root(&mut ir);
-    cadmpeg_ir::validate::validate_neutral(&ir)
+    cadmpeg_check::validate::validate_neutral(&ir)
         .unwrap()
         .findings
         .into_iter()
@@ -266,6 +266,115 @@ fn edges_stored_once_per_use_become_shared_edges() {
         assert!(losses
             .iter()
             .any(|note| note.code == PvzLossCode::ExactEdgeUsesMerged.kind()));
+    }
+}
+
+/// Two cubes meet along one edge line, where four edge uses coincide.
+#[test]
+fn edge_uses_that_coincide_with_further_uses_are_paired_and_charged() {
+    use crate::test_support::solids::{cube, polyhedron_stream, PlanarCarrier};
+
+    let mut cubes = cube(|_| PlanarCarrier::Plane);
+    let second = cubes.clone();
+    let first = cubes.vertices.len();
+    cubes.vertices.extend(
+        second
+            .vertices
+            .iter()
+            .map(|[x, y, z]| [x + CUBE_SIZE, y + CUBE_SIZE, *z]),
+    );
+    cubes.faces.extend(second.faces.into_iter().map(|mut face| {
+        for corner in &mut face.outer {
+            *corner += first;
+        }
+        face
+    }));
+    let (ir, losses, _) = emit_edited(polyhedron_stream(&cubes), None, |model| {
+        crate::test_support::exact::split_shared_edges(model, false);
+    });
+    assert_eq!(ir.geometry.edges.len(), 24);
+    assert!(losses
+        .iter()
+        .any(|note| note.code == PvzLossCode::ExactEdgePartnerAssumed.kind()));
+}
+
+/// A cube of half the size inside a cube, where the shell that `open` names
+/// has an open boundary.
+#[test]
+fn an_open_shell_neither_holds_a_void_nor_is_one() {
+    use crate::test_support::solids::{nested_cubes, polyhedron_stream};
+    use std::collections::BTreeMap;
+
+    let centre = [CUBE_SIZE / 2.0; 3];
+    let cut_corner = |cut: usize| {
+        let mut cubes = nested_cubes(&[1.0, 0.5]);
+        let mut near = BTreeMap::new();
+        for face in &mut cubes.faces {
+            let Some(position) = face.outer.iter().position(|corner| *corner == cut) else {
+                continue;
+            };
+            let count = face.outer.len();
+            let points = [count - 1, 1].map(|step| {
+                let neighbour = face.outer[(position + step) % count];
+                *near.entry(neighbour).or_insert_with(|| {
+                    let (from, to) = (cubes.vertices[cut], cubes.vertices[neighbour]);
+                    cubes.vertices.push(std::array::from_fn(|axis| {
+                        from[axis] + 0.1 * (to[axis] - from[axis])
+                    }));
+                    cubes.vertices.len() - 1
+                })
+            });
+            face.outer.splice(position..=position, points);
+        }
+        polyhedron_stream(&cubes)
+    };
+    let edgeless = |model: &mut ExactModel| {
+        let shared = model.loops[0].coedges[0].edge;
+        for coedge in model.loops.iter_mut().flat_map(|it| &mut it.coedges) {
+            if coedge.edge == shared {
+                coedge.edge = None;
+            }
+        }
+    };
+    let cases = [
+        ("outer corner", emit_stream(cut_corner(0))),
+        ("inner corner", emit_stream(cut_corner(8))),
+        (
+            "outer edge",
+            emit_edited(
+                polyhedron_stream(&nested_cubes(&[1.0, 0.5])),
+                None,
+                edgeless,
+            ),
+        ),
+    ];
+    for (open, (ir, losses, _)) in cases {
+        let geometry = &ir.geometry;
+        let kinds: Vec<BodyKind> = geometry.bodies.iter().map(|body| body.kind).collect();
+        assert_eq!(kinds, [BodyKind::Solid, BodyKind::Sheet], "{open}");
+        assert!(
+            losses
+                .iter()
+                .all(|note| note.code != PvzLossCode::ExactShellVoidAssumed.kind()),
+            "{open}"
+        );
+        assert_eq!(geometry.faces.len(), 12);
+        for face in &geometry.faces {
+            let surface = geometry.surfaces.iter().find(|it| it.id == face.surface);
+            let Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane))) =
+                surface.map(|surface| &surface.geometry)
+            else {
+                panic!("plane carrier");
+            };
+            let [x, y, z] = centre.map(|value| value * 1000.0);
+            let height = plane.project(cadmpeg_ir::math::Point3::new(x, y, z)).1;
+            let height = if face.sense == Sense::Forward {
+                height
+            } else {
+                -height
+            };
+            assert!(height < 0.0, "{open}: {} turns inward", face.id);
+        }
     }
 }
 
@@ -408,6 +517,50 @@ fn spindle_torus_with_secondary_pcurves_is_written_as_its_bspline() {
     ));
     assert!(has(&losses, PvzLossCode::ExactSecondaryPcurveOmitted));
     assert!(ir.geometry.coedges[0].pcurves.is_empty());
+}
+
+#[test]
+fn edgeless_plane_with_secondary_pcurves_is_written_as_its_bspline() {
+    let mut stream = Stream::new(true);
+    let payload = stream
+        .payload()
+        .u8(5)
+        .u8(0)
+        .u8(0)
+        .scalars(&[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0])
+        .u8(4)
+        .u8(0)
+        .u8(0)
+        .u8(0)
+        .u32(2)
+        .u32(4)
+        .scalars(&[0.0, 0.0, 1.0, 1.0])
+        .u32(2)
+        .u32(4)
+        .scalars(&[0.0, 0.0, 1.0, 1.0])
+        .u32(2)
+        .u32(2)
+        .scalars(&[0.0, 0.0, 0.0, 1.0, 0.0, 0.01, 0.0, 1.0])
+        .scalars(&[0.01, 0.0, 0.0, 1.0, 0.01, 0.01, 0.0, 1.0])
+        .bytes();
+    stream.record(crate::layout::token::EXACT_SURFACE, &payload);
+    stream
+        .loop_record(-2)
+        .coedge(
+            crate::test_support::exact::NONE,
+            1,
+            crate::test_support::exact::NONE,
+            0,
+        )
+        .terminator();
+    stream.line_pcurve([0.0, 0.0], [1.0, 0.0]);
+    let (ir, losses, _) = emit_stream(stream);
+    assert!(matches!(
+        ir.geometry.surfaces[0].geometry,
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_))
+    ));
+    assert!(reports(&losses, PvzLossCode::ExactSurfaceAsBspline));
+    assert_eq!(ir.geometry.coedges[0].pcurves.len(), 1);
 }
 
 fn reports(losses: &[LossNote], code: PvzLossCode) -> bool {
