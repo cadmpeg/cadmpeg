@@ -11,6 +11,7 @@ use super::operation::{Operands, Stated};
 use super::parameters::Parameters;
 use crate::loss::NxLossCode;
 use crate::native::operation::{Definition, History, Operation, SketchEntityContent};
+use crate::om::operation_state::OperationState;
 
 #[derive(Default)]
 struct Labels<'a>(BTreeMap<&'a str, usize>);
@@ -69,10 +70,29 @@ impl<'a> Unread<'a> {
         parameters: &Parameters,
         losses: &mut Vec<LossNote>,
     ) {
-        if !history.operations.is_empty() {
+        let unstated = history
+            .operations
+            .iter()
+            .filter(|operation| {
+                let state = operation.state;
+                state.and_then(OperationState::suppressed).is_none()
+            })
+            .count();
+        if unstated != 0 {
             losses.push(NxLossCode::FeatureSuppressionUnresolved.note(format!(
-                "The decoder reads no suppression state of the {} NX feature operation(s).",
-                history.operations.len()
+                "The decoder reads no suppression state of the {unstated} NX feature operation(s)."
+            )));
+        }
+        let counted = |test: fn(OperationState) -> bool| {
+            let states = history.operations.iter().filter_map(|record| record.state);
+            states.filter(|state| test(*state)).count()
+        };
+        let failed = counted(OperationState::failed);
+        let following = counted(OperationState::follows_current_feature);
+        if failed + following != 0 {
+            losses.push(NxLossCode::FeatureStateOmitted.note(format!(
+                "{failed} NX feature operation(s) failed or give a warning, and {following} follow \
+                 the current feature. The decoder states neither."
             )));
         }
         if !history.arrangements.is_empty() {

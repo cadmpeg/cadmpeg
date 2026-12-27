@@ -145,15 +145,7 @@ fn an_ellipse_stored_smaller_radius_first_keeps_its_curve() {
 #[test]
 fn midpoint_controls_require_no_parameter_and_a_zero_suffix() {
     let sources = crate::test_support::sketch_curves::line_midpoint_entities();
-    let index = cadmpeg_core::decode::unique_index(sources.iter().map(|source| {
-        (
-            (
-                source.identity.segment_token.as_str(),
-                source.identity.record_ordinal,
-            ),
-            source,
-        )
-    }));
+    let index = crate::record_identity::record_index(&sources);
     let sketch = mint::<cadmpeg_ir::design::ids::SketchId>("inventor:design:sketch#generated-2");
     let reads = sources
         .iter()
@@ -161,7 +153,7 @@ fn midpoint_controls_require_no_parameter_and_a_zero_suffix() {
             id: super::super::entity_id(source).expect("entity identity"),
             sketch: sketch.clone(),
             curve: super::super::read_geometry(source, &index).expect("source geometry"),
-            construction: false,
+            construction: Some(false),
             native_ref: Some(source.id()),
             endpoint_refs: Vec::new(),
         })
@@ -229,19 +221,9 @@ fn midpoint_controls_require_no_parameter_and_a_zero_suffix() {
             admitted
         );
         let inventory = SketchInventory {
-            projection_links: Vec::new(),
-            edge_items: Vec::new(),
-            selector_sources: Vec::new(),
-            sketches: Vec::new(),
             entities: sources.clone(),
-            transforms: Vec::new(),
-            directions: Vec::new(),
             constraints: vec![constraint],
-            text_members: Vec::new(),
-            patterns: Vec::new(),
-            block_definitions: Vec::new(),
-            block_folders: Vec::new(),
-            issues: Vec::new(),
+            ..SketchInventory::default()
         };
         let losses = relation_losses(&inventory);
         assert_eq!(losses.len(), usize::from(!admitted));

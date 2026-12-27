@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Synthetic planar curves and midpoint controls.
 
-use crate::pmdc::PmDcReference;
+use crate::pmdc::{PmDcReference, PmDcReferenceList};
 use crate::record_identity::{Located, RecordTypeId};
-use crate::sketch::{PmDcSketchEntity, PmDcSketchEntityPayload};
+use crate::sketch::{
+    PmDcSketch, PmDcSketchEntity, PmDcSketchEntityPayload, PmDcSketchPayload, SKETCH_TYPE,
+};
 use crate::test_support::test_fixtures::{content_at, parse};
 use cadmpeg_core::serde_erase::json;
 
@@ -179,6 +181,31 @@ fn located(payload: PmDcSketchEntityPayload, ordinal: u32) -> PmDcSketchEntity {
     )
 }
 
+/// A planar sketch without members that names a transform and a direction record.
+pub(crate) fn empty_sketch(
+    save_version_major: u8,
+    ordinal: u32,
+    [transform, direction]: [u32; 2],
+) -> PmDcSketch {
+    use crate::feature::tests::{reference, segment, test_header};
+    Located::new(
+        PmDcSketchPayload {
+            save_version_major,
+            header: test_header(),
+            state: 0,
+            count_value: 0,
+            entities: PmDcReferenceList::new(8, None, Vec::new()).expect("empty entity list"),
+            transform: reference(transform),
+            direction: reference(direction),
+            values: [0; 2],
+            auxiliary: None,
+        },
+        RecordTypeId::from_bytes(SKETCH_TYPE),
+        segment(),
+        ordinal,
+    )
+}
+
 pub(crate) fn open_cubic_entities() -> Vec<PmDcSketchEntity> {
     open_cubic_entities_with(4, 0.0)
 }
@@ -302,15 +329,7 @@ pub(crate) fn closed_spline_profile(
         entities: spline_entities,
         transforms: vec![transform.clone()],
         directions: directions.to_vec(),
-        constraints: Vec::new(),
-        projection_links: Vec::new(),
-        edge_items: Vec::new(),
-        selector_sources: Vec::new(),
-        text_members: Vec::new(),
-        patterns: Vec::new(),
-        block_definitions: Vec::new(),
-        block_folders: Vec::new(),
-        issues: Vec::new(),
+        ..crate::sketch::SketchInventory::default()
     };
     let spline_arena = DecodeArena::new();
     let (spline_ctx, _) =

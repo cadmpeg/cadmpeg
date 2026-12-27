@@ -24,29 +24,16 @@ pub(crate) fn has_operand(
 ) -> bool {
     placements
         .iter()
-        .any(|placement| references(scope, placement))
-}
-
-fn references(scope: &DesignParameterScope, placement: &DesignPlacementConstruction) -> bool {
-    native_stream(&scope.id).is_some_and(|stream| native_stream(&placement.id) == Some(stream))
-        && scope
-            .reference_members()
-            .values()
-            .any(|index| u64::from(*index) == placement.record_index)
+        .any(|placement| super::references(scope, placement))
 }
 
 pub(crate) fn unique_placement<'a>(
     scope: &DesignParameterScope,
     placements: &'a [DesignPlacementConstruction],
 ) -> Option<&'a DesignPlacementConstruction> {
-    if scope.kind() != DesignFeatureKind::WorkPlane {
-        return None;
-    }
-    let mut candidates = placements
-        .iter()
-        .filter(|placement| references(scope, placement));
-    let placement = candidates.next()?;
-    candidates.next().is_none().then_some(placement)
+    (scope.kind() == DesignFeatureKind::WorkPlane)
+        .then(|| super::sole_referenced(scope, placements))
+        .flatten()
 }
 
 const FOOT_ORIGIN_REF_TYPE: u32 = 5;
@@ -135,11 +122,9 @@ pub(crate) fn bind(
         }
         if has_operand(scope, placements) {
             let frame = solved_frame(scope, placements);
-            if let Some(placement) = unique_placement(scope, placements).filter(|placement| {
-                frame.is_some()
-                    && (placement.fields.inferred_x_axis.value != 0
-                        || placement.fields.inferred_z_axis.value != 0)
-            }) {
+            if let Some(placement) = unique_placement(scope, placements)
+                .filter(|placement| frame.is_some() && super::has_inferred_axis(placement))
+            {
                 losses.push(crate::loss::F3dLossCode::WorkPlaneInferredAxisAssumed.note(format!(
                     "WorkPlane {} takes its frame from the stored matrix or identity marker of placement {}, whose isInferredXAxis byte is {} and isInferredZAxis byte is {}.",
                     scope.id,
