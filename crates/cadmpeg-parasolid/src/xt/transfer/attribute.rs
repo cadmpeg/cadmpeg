@@ -181,7 +181,7 @@ fn list_facts(
     heads: impl IntoIterator<Item = (usize, u32, u32)>,
     facts: &AttributeFacts,
 ) -> Vec<AttributeUnresolved> {
-    use cadmpeg_ir::index::FastBuildHasher;
+    use cadmpeg_ir::identity_hash::FastBuildHasher;
     use std::collections::HashSet;
     let mut by_xmt: HashMap<u32, Option<&AttributeInstance>, FastBuildHasher> =
         HashMap::with_capacity_and_hasher(facts.instances.len(), FastBuildHasher::default());

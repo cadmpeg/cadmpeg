@@ -149,6 +149,8 @@ pub(crate) fn utf16le(bytes: &[u8]) -> Option<String> {
 }
 
 #[cfg(test)]
+mod golden_tests;
+#[cfg(test)]
 mod integration_tests;
 #[cfg(test)]
 mod test_support;

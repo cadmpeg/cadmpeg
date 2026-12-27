@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Resolved reference planes.
 
-use crate::feature_list::{feature_id, feature_indices, Kind, Listed, ListedIndex};
+use crate::feature_list::{feature_id, feature_indices, keep_native, Kind, Listed, ListedIndex};
 use crate::layout::{
     reference_plane, reference_plane_construction, reference_plane_construction_current,
     reference_plane_display,
@@ -247,7 +247,7 @@ fn typed_parallel_offset(
     resolved: &PlaneValue,
 ) -> Option<Construction<kinds::Plane>> {
     let object = cluster.object(id)?;
-    let offsets = fixed_construction_offsets(object.bytes)?;
+    let offsets = construction_offsets(object.bytes)?;
     let value_offset = offsets.value?;
     let side_offset = offsets.side?;
     let selector = View::u32_le_at(object.bytes, offsets.kind)
@@ -305,7 +305,7 @@ fn typed_parallel_offset(
             Picked::new(target),
         ))),
         value: Some(ScalarDimension::Length(Dimension::Literal(offset))),
-        reversed: None,
+        ..ConstructionInput::new()
     };
     let ref_normal = if flipped_ref {
         parent_plane.normal.reversed()
@@ -320,10 +320,8 @@ fn typed_parallel_offset(
     Some(Construction {
         inputs: vec![input],
         after,
-        solution: None,
-        mode: None,
         resolved: Some(resolved.clone()),
-        resolved_in: BTreeMap::new(),
+        ..Construction::default()
     })
 }
 
@@ -347,74 +345,55 @@ pub(crate) fn project(
             .and_then(plane);
         match result {
             Ok(plane) => {
-                let followed = object.as_ref().and_then(|object| {
-                    plane.resolved.as_ref().map(|resolved| {
-                        parents::inputs(cluster, types, object, resolved, &listed_index, ir)
-                    })
-                });
+                let followed = object
+                    .as_ref()
+                    .filter(|object| parents::function_end(object).is_some())
+                    .and_then(|object| {
+                        plane.resolved.as_ref().map(|resolved| {
+                            parents::inputs(cluster, types, object, resolved, &listed_index, ir)
+                        })
+                    });
                 if let Some(feature) = feature_indices
                     .get(&feature_id(entry.object))
                     .and_then(|&i| ir.design.features.get_mut(i))
                 {
                     let source_settings = object.as_ref().map(display_settings).unwrap_or_default();
                     let unread = unread_construction(cluster, types, entry.object);
-                    let fixed_readable = object.as_ref().is_some_and(|object| {
-                        unread_construction_at(
-                            cluster,
-                            types,
-                            object,
-                            fixed_construction_offsets(object.bytes),
-                        )
-                        .is_empty()
-                    });
-                    let typed = if fixed_readable {
-                        plane.resolved.as_ref().and_then(|resolved| {
-                            typed_parallel_offset(
-                                cluster,
-                                types,
-                                &listed_index,
-                                entry.object,
-                                resolved,
-                            )
-                        })
-                    } else {
-                        None
-                    };
                     let mut assumption = None;
                     let mut refusal = None;
-                    let typed = match followed {
-                        Some(Ok(followed)) if unread.is_empty() => {
-                            assumption = followed.assumed;
-                            Some(Construction {
-                                inputs: followed.inputs,
-                                after: followed.after,
-                                ..plane.clone()
-                            })
-                        }
-                        Some(Ok(_)) => {
-                            refusal = Some("the construction has unread slots".to_owned());
-                            typed
-                        }
-                        Some(Err(reason)) => {
-                            if typed.is_some()
-                                && object.as_ref().and_then(parents::function_end).is_some()
-                            {
-                                losses.push(SolidEdgeLossCode::FeaturePlaneOriginAssumed.note(format!(
-                                    "reference-plane object {:#x}: the fixed-layout offset is retained; {reason}; the remaining frame uses stored values",
-                                    entry.object
-                                )));
+                    let typed = if unread.is_empty() {
+                        match followed {
+                            Some(Ok(followed)) => {
+                                assumption = followed.assumed;
+                                Some(Construction {
+                                    inputs: followed.inputs,
+                                    after: followed.after,
+                                    ..plane.clone()
+                                })
                             }
-                            refusal = Some(reason);
-                            typed
+                            Some(Err(reason)) => {
+                                refusal = Some(reason);
+                                None
+                            }
+                            None => plane.resolved.as_ref().and_then(|resolved| {
+                                typed_parallel_offset(
+                                    cluster,
+                                    types,
+                                    &listed_index,
+                                    entry.object,
+                                    resolved,
+                                )
+                            }),
                         }
-                        None => typed,
+                    } else {
+                        refusal = Some("the construction has unread slots".to_owned());
+                        None
                     };
                     let assumed = typed.is_none();
                     feature.definition.operation = FeatureOperation::Datum(Box::new(Datum {
-                        element: DatumElement::Plane(typed.unwrap_or(plane)),
-                        link: None,
                         native_options: stored_options(cluster, types, entry.object),
                         source_settings,
+                        ..Datum::new(DatumElement::Plane(typed.unwrap_or(plane)))
                     }));
                     if !unread.is_empty() {
                         feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
@@ -449,16 +428,11 @@ pub(crate) fn project(
                     .get(&feature_id(entry.object))
                     .and_then(|&i| ir.design.features.get_mut(i))
                 {
-                    if let Some(kind) =
-                        CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), "ReferencePlaneObject")
-                    {
-                        feature.definition.operation = FeatureOperation::Native {
-                            kind,
-                            marker: None,
-                            native_options: stored_options(cluster, types, entry.object),
-                            source_settings: BTreeMap::new(),
-                        };
-                    }
+                    keep_native(
+                        feature,
+                        REF_PLANE_CLASS,
+                        stored_options(cluster, types, entry.object),
+                    );
                 }
                 losses.push(
                     SolidEdgeLossCode::FeaturePlaneUnread
@@ -607,7 +581,18 @@ fn unread_construction(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Vec
     let Some(object) = cluster.object(id) else {
         return Vec::new();
     };
-    unread_construction_at(cluster, types, &object, construction_offsets(object.bytes))
+    let offsets = construction_offsets(object.bytes);
+    let mut unread = unread_construction_at(cluster, types, &object, offsets);
+    if let Some(fixed) =
+        fixed_construction_offsets(object.bytes).filter(|fixed| Some(*fixed) != offsets)
+    {
+        for slot in unread_construction_at(cluster, types, &object, Some(fixed)) {
+            if !unread.contains(&slot) {
+                unread.push(slot);
+            }
+        }
+    }
+    unread
 }
 
 fn unread_construction_at(
@@ -798,7 +783,7 @@ mod tests {
     fn parallel_offset_from_principal_and_listed_datum_planes_projects_typed_offset() {
         use crate::psm::SpaceMap;
         use crate::test_support::{cluster_and_map, type_table, Object as TestObject};
-        use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, OperationFamily};
+        use cadmpeg_ir::design::feature::OperationFamily;
 
         let objects = [
             // Base XY (33) and Solid Edge Front XZ (35, normal (0, -1, 0)).
@@ -924,25 +909,8 @@ mod tests {
                 suppressed: Some(false),
             })
             .collect();
-        let mut ir = CadIr::empty();
-        for &id in &[100, 101, 102, 103] {
-            ir.design.features.push(Feature {
-                id: feature_id(id),
-                name: None,
-                suppressed: Some(Dimension::Literal(false)),
-                definition: FeatureDefinition {
-                    operation: FeatureOperation::unresolved(OperationFamily::Datum),
-                    assembly: None,
-                    refine: None,
-                    fuzzy_tolerance: None,
-                },
-                placement: None,
-                component: None,
-                driven_by: None,
-                unstated: None,
-                native_ref: None,
-            });
-        }
+        let datum = || FeatureOperation::unresolved(OperationFamily::Datum);
+        let mut ir = crate::test_support::design_of([100, 101, 102, 103].map(|id| (id, datum())));
         let mut losses = Vec::new();
         project(&cluster, &types, &listed, &mut ir, &mut losses);
 

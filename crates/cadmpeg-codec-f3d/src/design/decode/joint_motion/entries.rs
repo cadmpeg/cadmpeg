@@ -8,6 +8,7 @@ use cadmpeg_core::text::NonBlankString;
 use super::{FreedomEntry, JOINT_TYPE_GUID};
 use crate::layout::assembly_motion_suffix as suffix;
 use crate::layout::assembly_motion_v2_state as v2_state;
+use cadmpeg_f3d_native::bytes::utf16::Utf16View;
 use cadmpeg_f3d_native::bytes::{lp_ascii_filtered_view, take_reference, Reference};
 use cadmpeg_f3d_native::records::feature::joint_motion::{
     DesignJointActivation, DesignJointFreedomWord,
@@ -83,7 +84,7 @@ pub(super) fn registered_motion<'t>(
     for codes in SLOT_CODES {
         match view.u32_le()? {
             0 => {}
-            1 => entries.push(freedom_entry(&mut view, codes)?),
+            1 => entries.push(freedom_entry(&mut view, Some(codes))?),
             _ => return None,
         }
     }
@@ -194,7 +195,9 @@ fn activation(
     })
 }
 
-fn freedom_entry(view: &mut View<'_>, codes: &[u32]) -> Option<FreedomEntry> {
+/// The freedom entry at `view`, whose code is one of `codes` when they are
+/// known.
+pub(super) fn freedom_entry(view: &mut View<'_>, codes: Option<&[u32]>) -> Option<FreedomEntry> {
     let lock_offset = u64_from_index(view.position());
     let locked = Located {
         value: match view.u8()? {
@@ -205,18 +208,17 @@ fn freedom_entry(view: &mut View<'_>, codes: &[u32]) -> Option<FreedomEntry> {
         offset: lock_offset,
     };
     let units = usize::try_from(view.u32_le()?).ok()?;
-    let expression = view
-        .take(units.checked_mul(2)?)?
-        .chunks_exact(2)
-        .map(|unit| View::u16_le_at(unit, 0))
-        .collect::<Option<Vec<_>>>()?;
-    let expression = NonBlankString::new(String::from_utf16_lossy(&expression));
+    let expression = Utf16View::new(view.take(units.checked_mul(2)?)?)?;
+    let expression = NonBlankString::new(expression.to_owned_string());
     let maximum = view.f64_le()?;
     let word = view.u32_le()?;
     let offset = u64_from_index(view.position());
     let code = view.u32_le()?;
     let value = view.f64_le()?;
-    if !codes.contains(&code) || !maximum.is_finite() || !value.is_finite() {
+    if codes.is_some_and(|codes| !codes.contains(&code))
+        || !maximum.is_finite()
+        || !value.is_finite()
+    {
         return None;
     }
     let unlimited = maximum.to_bits() == std::f64::consts::PI.to_bits();

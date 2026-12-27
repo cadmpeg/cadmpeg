@@ -12,9 +12,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, SketchPlane};
-use cadmpeg_ir::design::selection::{
-    Anchor, Members, OrderedSelection, PickTarget, Picked, Picks, Selection, Witness,
-};
+use cadmpeg_ir::design::selection::{Anchor, OrderedSelection, PickTarget, Picked, Picks, Witness};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::InlineSurface;
 use cadmpeg_ir::math::Vector3;
@@ -22,12 +20,13 @@ use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::{finite_point, REF_PLANE_CLASS};
-use crate::extents::{double_object, named, typed_one_slot, MM_PER_M};
-use crate::features::ListedIndex;
+use crate::feature_list::ListedIndex;
 use crate::layout::reference_plane_parent_slots as slots;
 use crate::proxy::{self, PROXY_CLASS};
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::sketches::sketch_id;
+use crate::slots::{double_object, is, named, scalar_object, typed_one_slot};
+use crate::units::MM_PER_M;
 
 const FUNCTION: &[u8] = b"JMCreateReferencePlane\0";
 const PARALLEL: f64 = 11.0;
@@ -92,13 +91,30 @@ pub(super) fn inputs(
         ir,
     };
     let kind = reader.double(slots::KIND, "construction type")?;
-    let (mut built, assumed) = if kind == PARALLEL {
+    if is(kind, PARALLEL)
+        && reader.slot(slots::KEY_POINT)? == 0
+        && reader.slot(slots::MEASURE)? != 0
+        && reader.slot(slots::SECOND_PARENT)? == 0
+        && reader.slot(slots::EDGE)? == 0
+        && reader
+            .operand(slots::FIRST_PARENT, REF_PLANE_CLASS, "first parent")
+            .is_ok()
+    {
+        let construction = super::typed_parallel_offset(cluster, types, listed, object.id, placed)
+            .ok_or("the offset operands do not give the stored plane")?;
+        return Ok(Followed {
+            inputs: construction.inputs,
+            after: construction.after,
+            assumed: Some(STORED_ORIGIN),
+        });
+    }
+    let (mut built, assumed) = if is(kind, PARALLEL) {
         (reader.parallel()?, Some(STORED_ORIGIN))
-    } else if kind == ANGLED {
+    } else if is(kind, ANGLED) {
         (reader.angled(placed)?, Some(STORED_ORIGIN))
-    } else if kind == NORMAL_TO_CURVE {
+    } else if is(kind, NORMAL_TO_CURVE) {
         (reader.normal_to_curve(placed)?, Some(STORED_CURVE_AXIS))
-    } else if kind == THREE_POINTS {
+    } else if is(kind, THREE_POINTS) {
         (reader.three_points(placed)?, None)
     } else {
         return Err(format!("the construction type {kind} is not read"));
@@ -110,10 +126,10 @@ pub(super) fn inputs(
     {
         return Err("the parents do not give the stored plane".to_owned());
     }
-    if kind == PARALLEL || (kind == ANGLED && reader.slot(slots::EDGE)? != 0) {
+    if is(kind, PARALLEL) || (is(kind, ANGLED) && reader.slot(slots::EDGE)? != 0) {
         built.inputs.extend(reader.x_axis(placed)?);
     }
-    let after = if kind == PARALLEL
+    let after = if is(kind, PARALLEL)
         && reader.slot(slots::KEY_POINT)? == 0
         && reader.parent(slots::FIRST_PARENT, "first parent")?.opposed
     {
@@ -166,7 +182,7 @@ impl Reader<'_, '_> {
     }
 
     fn measure(&self) -> Result<f64, String> {
-        crate::extents::scalar_object(self.cluster, self.types, self.slot(slots::MEASURE)?)
+        scalar_object(self.cluster, self.types, self.slot(slots::MEASURE)?)
             .ok_or_else(|| "the distance or angle is not a readable scalar".to_owned())
     }
 
@@ -191,7 +207,7 @@ impl Reader<'_, '_> {
         Ok(Parent {
             origin: vector(value.origin),
             normal: Vector3::from(value.normal),
-            reference: picks(selection(Picked::new(target))?),
+            reference: picks(OrderedSelection::one(Anchor::Input, Picked::new(target))),
             opposed,
         })
     }
@@ -256,23 +272,21 @@ impl Reader<'_, '_> {
 
     fn vertex(&self, after: usize, what: &str) -> Result<(Vector3, InputReference), String> {
         let vertex = self.operand(after, PROXY_CLASS, what)?;
-        if !proxy::selects_one_record(vertex.bytes) {
+        if !proxy::holds_one_record(vertex.bytes) {
             return Err(format!("the {what} selects several vertices"));
         }
         let point = proxy::key_point(vertex.bytes)
             .ok_or_else(|| format!("the {what} object has no vertex point"))?;
-        let pick = picks(selection(native_pick(
-            vertex.id,
-            Witness {
-                point: Some(finite_point(point)?),
-                direction: None,
-                endpoints: None,
-                frame: None,
-                curves: Vec::new(),
-                surface: None,
-                body: None,
-            },
-        ))?);
+        let pick = picks(OrderedSelection::one(
+            Anchor::Input,
+            native_pick(
+                vertex.id,
+                Witness {
+                    point: Some(finite_point(point)?),
+                    ..Witness::new()
+                },
+            ),
+        ));
         Ok((point, pick))
     }
 
@@ -473,15 +487,10 @@ impl Reader<'_, '_> {
             .into_iter()
             .find(|(_, point, _)| (*point - stored).norm() <= EPS_PLACE_MM)
             .ok_or("the stored origin is not an end of the arc")?;
-        let curve = picks(selection(Picked {
-            target: PickTarget::SketchEntity(entity),
-            context: None,
-            native: None,
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
-        })?);
+        let curve = picks(OrderedSelection::one(
+            Anchor::Input,
+            Picked::new(PickTarget::SketchEntity(entity)),
+        ));
         let at = |subject| -> Result<ConstructionInput, String> {
             Ok(ConstructionInput {
                 value: Some(ScalarDimension::Ratio(Dimension::Literal(
@@ -583,7 +592,7 @@ impl Reader<'_, '_> {
 
     fn edge(&self) -> Result<(proxy::EdgeLine, InputReference), String> {
         let edge = self.operand(slots::EDGE, PROXY_CLASS, "edge")?;
-        if !proxy::selects_one_record(edge.bytes) {
+        if !proxy::holds_one_record(edge.bytes) {
             return Err("the edge object does not select one edge".to_owned());
         }
         let line = proxy::edge_line(edge.bytes).ok_or("the edge is not a straight edge")?;
@@ -615,8 +624,11 @@ impl Reader<'_, '_> {
 }
 
 fn face_parent(object: &Object<'_>, what: &str) -> Result<Parent, String> {
-    let witness = proxy::sole_face_witness(object.bytes)
-        .ok_or_else(|| format!("the {what} does not select one face"))?;
+    if !proxy::holds_one_record(object.bytes) {
+        return Err(format!("the {what} does not select one face"));
+    }
+    let witness = proxy::face_witness(object.bytes)
+        .ok_or_else(|| format!("the {what} does not select one readable face"))?;
     let Some(InlineSurface::Plane(surface)) = &witness.surface else {
         return Err(format!("the {what} is not a planar face"));
     };
@@ -624,7 +636,10 @@ fn face_parent(object: &Object<'_>, what: &str) -> Result<Parent, String> {
     Ok(Parent {
         origin: Vector3::new(at.x, at.y, at.z),
         normal: Vector3::from(*surface.frame().axis()),
-        reference: picks(selection(native_pick(object.id, witness.clone()))?),
+        reference: picks(OrderedSelection::one(
+            Anchor::Input,
+            native_pick(object.id, witness.clone()),
+        )),
         opposed: false,
     })
 }
@@ -651,8 +666,7 @@ fn input(subject: Subject, relation: Relation, reference: InputReference) -> Con
     ConstructionInput {
         role: Some(InputRole { subject, relation }),
         reference: Some(reference),
-        value: None,
-        reversed: None,
+        ..ConstructionInput::new()
     }
 }
 
@@ -660,27 +674,13 @@ fn picks(selection: OrderedSelection) -> InputReference {
     InputReference::Picks(selection)
 }
 
-fn selection(pick: Picked) -> Result<OrderedSelection, String> {
-    Ok(Selection {
-        at: Anchor::Input,
-        picks: Picks::Named(
-            Members::new(vec![pick]).map_err(|_| "the parent selection is invalid".to_owned())?,
-        ),
-        native: None,
-    })
-}
-
 fn native_pick(id: u32, witness: Witness) -> Picked {
     Picked {
-        target: PickTarget::Native { within: None },
-        context: None,
         native: Some(NativeName {
             codec: cadmpeg_ir::codec_id!("solidedge"),
             value: NativeNameValue::Integers(vec![i64::from(id)]),
         }),
-        domain: None,
         witness: Some(witness),
-        resolved: None,
-        resolution: None,
+        ..Picked::new(PickTarget::Native { within: None })
     }
 }

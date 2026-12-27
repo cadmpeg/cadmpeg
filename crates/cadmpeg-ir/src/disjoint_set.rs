@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::hash::Hash;
 
-use crate::index::FastBuildHasher;
+use crate::identity_hash::FastBuildHasher;
 
 /// The root of `node`, pointing each node on the path directly at it.
 pub fn root(parents: &mut [usize], node: usize) -> usize {

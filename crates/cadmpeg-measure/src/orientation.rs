@@ -8,26 +8,8 @@
 //! sense states one reading; the winding of its loops against their computed
 //! roles gives another.
 
-use cadmpeg_ir::topology::{Face, Sense};
-
-use crate::canonical::surface::Chart;
-
 use crate::region::Region;
 use crate::report::{Classification, FaceOrientation, NormalReading, RegionRule};
-
-pub(crate) fn declared_normal(face: &Face, chart: Option<&Chart<'_>>) -> NormalReading {
-    let reversed = matches!(face.sense, Sense::Reversed)
-        != match chart {
-            Some(Chart::Nurbs(nurbs)) => nurbs.surface.normal_reversed(),
-            Some(Chart::Canal(canal)) => canal.normal_reversed,
-            _ => false,
-        };
-    if reversed {
-        NormalReading::Reversed
-    } else {
-        NormalReading::Surface
-    }
-}
 
 pub(crate) const fn opposite(reading: NormalReading) -> NormalReading {
     match reading {

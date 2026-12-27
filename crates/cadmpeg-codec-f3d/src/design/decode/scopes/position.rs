@@ -1,4 +1,5 @@
 use super::assembly_operand_paths::{exact_position_operand_path, WIDE_PATH_LOCATOR_TYPE_GUID};
+use super::shared_frames::zeros;
 use crate::design::decode::joint_motion::JOINT_TYPE_GUID;
 use crate::design::decode::meta::StreamTypes;
 use crate::layout::{
@@ -17,7 +18,6 @@ use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
-use std::collections::BTreeSet;
 
 pub(crate) const TYPE_GUID: &str = "8EE00B00-76BB-49AB-8C25-E837FEC5BDA5";
 pub(crate) const OPERATION_BASE_TYPE_GUID: &str = "A2052F46-21B4-4AAA-9AF1-C371F0AB6CAB";
@@ -44,11 +44,9 @@ pub(super) fn registered(
 pub(super) fn operation_base_version(
     rows: &std::collections::HashMap<u32, &cadmpeg_f3d_native::records::entity_header::SegmentType>,
 ) -> Option<u32> {
-    let mut rows = rows.values().filter(|row| {
-        row.type_guid
-            .as_str()
-            .eq_ignore_ascii_case(OPERATION_BASE_TYPE_GUID)
-    });
+    let mut rows = rows
+        .values()
+        .filter(|row| row.is_type(OPERATION_BASE_TYPE_GUID));
     let version = rows.next()?.version;
     rows.next().is_none().then_some(version)
 }
@@ -154,22 +152,6 @@ pub(super) fn assumptions(
             assumed.join("; ")
         ))
     })
-}
-
-pub(super) fn records_without_scope(
-    records: impl Iterator<Item = u32>,
-    scopes: &[DesignParameterScope],
-    stream: &str,
-) -> Option<LossNote> {
-    let mut unread = records.collect::<BTreeSet<_>>();
-    for scope in scopes {
-        unread.remove(&scope.record_index);
-    }
-    let first = unread.first()?;
-    Some(crate::loss::F3dLossCode::PositionEnvelopeUnparsed.note(format!(
-        "{} Position records of {stream}, the first of them record {first}, have no admitted scope frame; their captured rows are not read.",
-        unread.len()
-    )))
 }
 
 fn attempt(
@@ -309,8 +291,8 @@ fn suffix_identity_at(bytes: &[u8], end: usize, operation_base: Option<u32>) -> 
         .find_map(|zeros| identity_before_zeros(bytes, end, *zeros))
 }
 
-fn identity_before_zeros(bytes: &[u8], end: usize, zeros: usize) -> Option<usize> {
-    let at = end.checked_sub(suffix::ZERO_TAIL - suffix::IDENTITY_LENGTH + zeros)?;
+fn identity_before_zeros(bytes: &[u8], end: usize, zero_run: usize) -> Option<usize> {
+    let at = end.checked_sub(suffix::ZERO_TAIL - suffix::IDENTITY_LENGTH + zero_run)?;
     let mut tail = View::over_retained(bytes).child(at, end)?;
     if tail.u32_le()? != suffix::IDENTITY_LENGTH_VALUE {
         return None;
@@ -320,7 +302,8 @@ fn identity_before_zeros(bytes: &[u8], end: usize, zeros: usize) -> Option<usize
             return None;
         }
     }
-    (tail.take(zeros)?.iter().all(|byte| *byte == 0) && tail.is_empty()).then_some(at)
+    zeros(&mut tail, zero_run)?;
+    tail.is_empty().then_some(at)
 }
 
 pub(super) fn empty_reference_table_at(

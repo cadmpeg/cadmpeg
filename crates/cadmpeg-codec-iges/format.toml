@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+id = "iges"
+name = "IGES"
+scopes = ["iges"]
+codec = "IgesCodec"
+extensions = ["iges", "igs"]
+
+[write]
+extensions = ["iges", "igs"]
+binary = false

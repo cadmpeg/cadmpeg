@@ -3,6 +3,7 @@
 
 use super::shared_frames::located_flag;
 use super::shared_frames::marked_record_reference;
+use super::shared_frames::zeros_in;
 use super::shared_frames::MARKED_REFERENCE_LEN;
 use crate::design::decode::text::fixed_relaxed_guid_text;
 use crate::layout::{unstitch_group_tail as tail, unstitch_prologue_extended as head};
@@ -22,10 +23,7 @@ pub(super) fn decode(
     let end = usize::try_from(scope.reference_count_offset()).ok()?;
     let bytes = bytes.get(..end)?;
     let at = |offset: usize| start.checked_add(offset);
-    if bytes
-        .get(at(head::ZERO_RUN)?..at(head::MARKER)?)?
-        .iter()
-        .any(|byte| *byte != 0)
+    if !zeros_in(bytes, at(head::ZERO_RUN)?..at(head::MARKER)?)
         || View::u32_le_at(bytes, at(head::MARKER)?)? != head::MARKER_VALUE
         || *bytes.get(at(head::ZERO_FLAG)?)? != head::ZERO_FLAG_VALUE
         || View::u32_le_at(bytes, at(head::ZERO_WORD)?)? != head::ZERO_WORD_VALUE
@@ -46,10 +44,7 @@ pub(super) fn decode(
         || link.as_str() != NULL_LINK_GUID
         || link_end != cursor.checked_add(tail::ZERO_TAIL)?
         || cursor.checked_add(tail::LEN)? != end
-        || bytes
-            .get(cursor.checked_add(tail::ZERO_TAIL)?..end)?
-            .iter()
-            .any(|byte| *byte != 0)
+        || !zeros_in(bytes, cursor.checked_add(tail::ZERO_TAIL)?..end)
         || scope.reference_members().values().next() != Some(&face_group.value)
     {
         return None;

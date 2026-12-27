@@ -211,6 +211,7 @@ struct Tallies {
     materials: BTreeSet<String>,
     binding_drops: BTreeSet<String>,
     texture_mappings: BTreeSet<String>,
+    texture_values: BTreeSet<String>,
     unlocated_textures: BTreeSet<String>,
     external: usize,
     metadata: BTreeMap<String, usize>,
@@ -334,14 +335,14 @@ pub(crate) fn build<'a>(
             builder.tallies.binding_drops.extend(outranked);
         }
         for name in prim.property_names() {
-            if !name.starts_with("material:binding") || name == "material:binding:physics" {
+            if !name.starts_with("material:binding") {
                 continue;
             }
-            let dropped = name.starts_with("material:binding:")
-                && !matches!(
-                    name,
-                    "material:binding:preview" | "material:binding:physics"
-                );
+            let dropped = if name == "material:binding:physics" {
+                !physics::reads_physics_binding(&stage, prim)
+            } else {
+                name.starts_with("material:binding:") && name != "material:binding:preview"
+            };
             let mut targets = prim.relationship_targets(name);
             let unmapped = targets.is_empty()
                 && matches!(name, "material:binding" | "material:binding:preview");
@@ -631,7 +632,7 @@ impl Builder<'_, '_, '_, '_> {
             crate::ids::definition(&definition),
             Some(transform),
         );
-        occurrence.name = Some(display_name(prim).to_owned());
+        occurrence.name = Some(prim.display_name().to_owned());
         occurrence.visible = visible;
         self.ir.model.occurrences.push(occurrence);
         self.owned
@@ -818,7 +819,7 @@ impl Builder<'_, '_, '_, '_> {
                 self.curves(prim, key, curves, since)?
             }
             Role::NurbsPatch => self.patch(prim, key)?,
-            Role::Intrinsic => match crate::schema::intrinsic::records(prim, &mut self.issues) {
+            Role::Intrinsic => match crate::intrinsic::records(prim, &mut self.issues) {
                 Ok(records) => match self.brep_body(prim, key, &records)? {
                     Ok(body) => Some(body),
                     Err(reason) => {
@@ -878,7 +879,7 @@ impl Builder<'_, '_, '_, '_> {
 
     fn display_color_space(&mut self, prim: &Prim<'_>) -> crate::color::ColorSpace {
         if prim.has_attribute("primvars:displayColor") {
-            crate::color::color_space(self.stage, prim, "primvars:displayColor", &mut self.issues)
+            crate::schema::color_space(self.stage, prim, "primvars:displayColor", &mut self.issues)
         } else {
             crate::color::ColorSpace::Linear
         }
@@ -1355,6 +1356,11 @@ impl Builder<'_, '_, '_, '_> {
                     .texture_mappings
                     .insert(format!("{}.{}", surface.material, slot.slot));
             }
+            for input in texture.approximated(slot.kind) {
+                self.tallies
+                    .texture_values
+                    .insert(format!("{}.{}: {input}", surface.material, slot.slot));
+            }
             let slot_name = match (slot.kind, texture.channel) {
                 (SlotKind::Scalar, channel) => format!("{}.{}", slot.slot, channel.unwrap_or('r')),
                 _ => slot.slot.to_owned(),
@@ -1671,17 +1677,16 @@ impl Builder<'_, '_, '_, '_> {
 
 fn definition_name<'p>(prim: &'p Prim<'_>, key: &str) -> &'p str {
     if key == prim.path {
-        return &prim.name;
+        return prim.display_name();
     }
     prim.sites
         .iter()
         .find(|site| site.origin == crate::stage::Origin::Arc && site.specifier.is_some())
-        .and_then(|site| site.spec_path.rsplit('/').next())
+        .and_then(|site| {
+            site.metadata_text("displayName")
+                .or_else(|| site.spec_path.rsplit('/').next())
+        })
         .unwrap_or(&prim.name)
-}
-
-fn display_name<'p>(prim: &'p Prim<'_>) -> &'p str {
-    prim.metadata_text("displayName").unwrap_or(&prim.name)
 }
 
 fn holds_only_shading(stage: &Stage<'_>, prim: &Prim<'_>) -> bool {
@@ -2170,6 +2175,16 @@ fn tally_losses(tallies: &Tallies, issues: &Issues, metrics: &Metrics) -> Vec<Lo
              that it reads: {}",
             tallies.texture_mappings.len(),
             joined(tallies.texture_mappings.iter().cloned())
+        ),
+    );
+    push(
+        UsdLossCode::TextureValueApproximated,
+        !tallies.texture_values.is_empty(),
+        format!(
+            "{} inputs of texture shaders change the image in a way that a texture record does \
+             not state, and keep the nearest wrap mode and the values of the image: {}",
+            tallies.texture_values.len(),
+            joined(tallies.texture_values.iter().cloned())
         ),
     );
     push(

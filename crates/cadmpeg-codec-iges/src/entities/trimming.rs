@@ -20,6 +20,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::draft::{CommitSession, ModelDraft};
 use cadmpeg_ir::eval::end_order::{sense_from_inside, EndMisses, EndOrder};
 use cadmpeg_ir::eval::finite_or_refusal;
+use cadmpeg_ir::eval::swept::offset_base;
 use cadmpeg_ir::geometry::nurbs::bezier::{self, HomogeneousBezierSpan};
 use cadmpeg_ir::geometry::nurbs::homogeneous::{HomogeneousSpline, RANGE_ROUNDING};
 use cadmpeg_ir::geometry::nurbs::{NurbsError, NurbsPoles3};
@@ -396,20 +397,12 @@ fn parameter_support<'a>(
     index: &'a ModelIndex<'_>,
     support: &PcurveSupport<'a>,
 ) -> PcurveSupport<'a> {
-    let mut found = PcurveSupport { ..*support };
-    while let Some(ProceduralSurfaceDefinition::Offset(offset)) = index
-        .procedural_surface_for_surface(found.surface_id.as_str(), cadmpeg_ir::index::StandardIndex)
-        .map(ProceduralSurface::definition)
-    {
-        let Some(next) =
-            index.surfaces(offset.support().as_str(), cadmpeg_ir::index::StandardIndex)
-        else {
-            break;
-        };
-        found.surface_id = &next.id;
-        found.geometry = &next.geometry;
+    let base = offset_base(index, support.surface_id).map(|(base, _)| base);
+    PcurveSupport {
+        surface_id: base.map_or(support.surface_id, |base| &base.id),
+        geometry: base.map_or(support.geometry, |base| &base.geometry),
+        ..*support
     }
-    found
 }
 
 #[derive(Clone, Copy)]
@@ -2241,9 +2234,9 @@ fn model_curve_bounds_support(
     Ok(true)
 }
 
-/// The model point of `pcurve` at `parameter`. A pair past the edge of a NURBS
-/// support by an excess smaller than `resolution` in model space has the point
-/// of that edge.
+/// The model point of `pcurve` at `parameter`. A pair past the edge of a
+/// bounded support by an excess smaller than `resolution` in model space has
+/// the point of that edge.
 fn mapped_pcurve_point(
     index: &ModelIndex<'_>,
     surface_id: &SurfaceId,
@@ -2271,7 +2264,7 @@ fn mapped_pcurve_point(
     if let Some(point) = point(pair)? {
         return Ok(Some(point));
     }
-    let Some(limits) = nurbs_support_domain(index, surface_id) else {
+    let Some(limits) = support_evaluation_domain(index, surface_id, ctx)? else {
         return Ok(None);
     };
     let edge = clamped(pair, limits);
@@ -2281,6 +2274,46 @@ fn mapped_pcurve_point(
         return Ok(None);
     }
     Ok(point(edge)?)
+}
+
+/// The parameter domain that `model_surface_point_by_id` evaluates on
+/// `surface_id`: procedural bounds take precedence over any cached solved
+/// carrier because `model_surface_point_by_id` dispatches to the procedural
+/// definition when one is attached.
+fn support_evaluation_domain(
+    index: &ModelIndex<'_>,
+    surface_id: &SurfaceId,
+    ctx: &DecodeContext<'_>,
+) -> Result<Option<[[f64; 2]; 2]>, CodecError> {
+    if index
+        .procedural_surface_for_surface(surface_id.as_str(), cadmpeg_ir::index::StandardIndex)
+        .is_some_and(|procedural| {
+            !matches!(
+                procedural.definition(),
+                ProceduralSurfaceDefinition::Exact(_)
+            )
+        })
+    {
+        let Some(bounds) = surface_parameter_bounds(index, surface_id, ctx)? else {
+            return Ok(None);
+        };
+        let interval = |low: Option<f64>, high: Option<f64>| {
+            [low, high]
+                .into_iter()
+                .flatten()
+                .all(f64::is_finite)
+                .then(|| {
+                    [
+                        low.unwrap_or(f64::NEG_INFINITY),
+                        high.unwrap_or(f64::INFINITY),
+                    ]
+                })
+        };
+        return Ok(interval(bounds[0], bounds[1])
+            .zip(interval(bounds[2], bounds[3]))
+            .map(|(u, v)| [u, v]));
+    }
+    Ok(nurbs_support_domain(index, surface_id))
 }
 
 /// The knot domain of the NURBS surface `surface_id` on its two axes.

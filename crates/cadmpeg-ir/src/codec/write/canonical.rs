@@ -163,7 +163,7 @@ fn stored_deltas_mut(ir: &mut CadIr) -> Vec<(Seed, &mut Topology)> {
 /// with an equal copy, so the state holds what the source stored, and the
 /// construction has its one owning carrier in the delta (§5.4).
 fn adopt_base_owners(ir: &mut CadIr) {
-    use crate::design::edit::states::ids;
+    use crate::queries::entities::ids;
 
     let mut adopted: Vec<(Seed, Topology)> = Vec::new();
     for (state, delta) in stored_deltas(ir) {

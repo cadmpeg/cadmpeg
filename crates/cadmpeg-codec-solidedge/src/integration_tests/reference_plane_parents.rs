@@ -14,6 +14,7 @@ use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
 use cadmpeg_ir::math::Vector3;
 
 use crate::layout::reference_plane_parent_slots as slots;
+use crate::loss::SolidEdgeLossCode;
 use crate::test_support;
 use crate::test_support::{PlanePart, ProfileFrame};
 use crate::SolidEdgeCodec;
@@ -24,7 +25,7 @@ struct Decoded {
     plane: Construction<kinds::Plane>,
     options: usize,
     native_options: cadmpeg_ir::design::options::NativeOptions,
-    losses: Vec<String>,
+    losses: Vec<cadmpeg_ir::report::loss::LossNote>,
 }
 
 fn decode_plane(parts: &[(u32, PlanePart)], id: u32) -> Decoded {
@@ -61,7 +62,7 @@ fn decode_plane_with_tolerance(
         .design
         .features
         .iter()
-        .find(|feature| feature.id == crate::features::feature_id(id))
+        .find(|feature| feature.id == crate::feature_list::feature_id(id))
         .unwrap();
     let FeatureOperation::Datum(datum) = &feature.definition.operation else {
         panic!("expected datum")
@@ -73,32 +74,29 @@ fn decode_plane_with_tolerance(
         plane: plane.clone(),
         options: datum.native_options.len(),
         native_options: datum.native_options.clone(),
-        losses: result
-            .report()
-            .losses
-            .iter()
-            .map(|loss| loss.code.local_code().to_owned())
-            .collect(),
+        losses: result.report().losses.clone(),
     }
 }
 
 impl Decoded {
-    fn charges(&self, code: &str) -> bool {
-        self.losses.iter().any(|loss| loss == code)
+    fn charges(&self, code: SolidEdgeLossCode) -> bool {
+        self.losses
+            .iter()
+            .any(|loss| loss.code == code.note("").code)
     }
 
     fn assert_follows(&self) {
         assert!(self.options >= 4);
-        assert!(self.charges("feature.plane-origin-assumed"));
-        assert!(!self.charges("feature.plane-construction-assumed"));
-        assert!(!self.charges("feature.plane-unread"));
+        assert!(self.charges(SolidEdgeLossCode::FeaturePlaneOriginAssumed));
+        assert!(!self.charges(SolidEdgeLossCode::FeaturePlaneConstructionAssumed));
+        assert!(!self.charges(SolidEdgeLossCode::FeaturePlaneUnread));
     }
 
     fn assert_stays(&self) {
         assert!(self.plane.inputs.is_empty());
         assert!(self.plane.resolved.is_some());
-        assert!(self.charges("feature.plane-construction-assumed"));
-        assert!(!self.charges("feature.plane-origin-assumed"));
+        assert!(self.charges(SolidEdgeLossCode::FeaturePlaneConstructionAssumed));
+        assert!(!self.charges(SolidEdgeLossCode::FeaturePlaneOriginAssumed));
     }
 }
 
@@ -162,20 +160,28 @@ const Z: [f64; 3] = [0.0, 0.0, 1.0];
 const BACK: [f64; 3] = [0.0, -1.0, 0.0];
 
 #[test]
-fn a_plane_at_a_distance_follows_its_base_plane_on_each_side() {
-    for (side, y, stated) in [(2.0, -0.01, -10.0), (1.0, 0.01, 10.0)] {
-        let mut parts = measured(11.0, 0.01, side);
-        parts.push((20, plane([0.0, y, 0.0], BACK, X, 3, &MEASURED)));
+fn a_parallel_plane_states_its_parent_and_twelve_mm_offset_or_keeps_the_frame() {
+    for (stored_z_m, agrees) in [(0.012, true), (0.015, false)] {
+        let mut parts = measured(11.0, 0.012, 2.0);
+        parts.push((20, plane([0.0, 0.0, stored_z_m], Z, X, 1, &MEASURED)));
         let decoded = decode_plane(&parts, 20);
-        decoded.assert_follows();
-        let [input] = decoded.plane.inputs.as_slice() else {
-            panic!("expected one input")
-        };
-        assert_eq!(role(input), (Subject::Whole, &Relation::Offset));
-        assert_eq!(target(input), &principal(PrincipalEntity::XzPlane));
-        assert!((distance(input) - stated).abs() < EPS_VALUE);
+        if agrees {
+            decoded.assert_follows();
+            let [offset] = decoded.plane.inputs.as_slice() else {
+                panic!("expected one offset input")
+            };
+            assert_eq!(role(offset), (Subject::Whole, &Relation::Offset));
+            assert_eq!(target(offset), &principal(PrincipalEntity::XyPlane));
+            assert!((distance(offset) - 12.0).abs() < EPS_VALUE);
+        } else {
+            decoded.assert_stays();
+        }
         let resolved = decoded.plane.resolved.unwrap();
-        assert!((Vector3::from(resolved.x_axis) - Vector3::new(1.0, 0.0, 0.0)).norm() < EPS_VALUE);
+        let origin = resolved.origin.get();
+        assert!((origin.z - stored_z_m * 1000.0).abs() < EPS_VALUE);
+        assert!(origin.x.abs() < EPS_VALUE && origin.y.abs() < EPS_VALUE);
+        assert_eq!(Vector3::from(resolved.normal), Vector3::new(0.0, 0.0, 1.0));
+        assert_eq!(Vector3::from(resolved.x_axis), Vector3::new(1.0, 0.0, 0.0));
     }
 }
 
@@ -258,7 +264,7 @@ fn a_plane_without_a_distance_coincides_with_an_earlier_datum() {
     assert_eq!(
         target(input),
         &PickTarget::Datum {
-            feature: crate::features::feature_id(20),
+            feature: crate::feature_list::feature_id(20),
             part: None
         }
     );
@@ -273,7 +279,7 @@ fn a_plane_whose_parent_comes_later_stays_at_its_stored_position() {
     ];
     let decoded = decode_plane(&parts, 20);
     assert!(decoded.plane.inputs.is_empty());
-    assert!(decoded.charges("feature.plane-construction-assumed"));
+    assert!(decoded.charges(SolidEdgeLossCode::FeaturePlaneConstructionAssumed));
 }
 
 #[test]
@@ -444,8 +450,8 @@ fn through_three_points(order: [u32; 3]) -> Vec<(u32, PlanePart)> {
 fn a_plane_through_three_points_states_its_whole_placement() {
     let decoded = decode_plane(&through_three_points([14, 15, 16]), 20);
     assert!(decoded.options >= 4);
-    assert!(!decoded.charges("feature.plane-origin-assumed"));
-    assert!(!decoded.charges("feature.plane-construction-assumed"));
+    assert!(!decoded.charges(SolidEdgeLossCode::FeaturePlaneOriginAssumed));
+    assert!(!decoded.charges(SolidEdgeLossCode::FeaturePlaneConstructionAssumed));
     let [first, second, third, origin, axis] = decoded.plane.inputs.as_slice() else {
         panic!("expected five inputs")
     };
@@ -813,7 +819,7 @@ fn a_face_parent_with_multiple_or_nonplanar_records_stays_stored() {
 }
 
 #[test]
-fn name_relative_operands_allow_a_shifted_function_and_keep_main_offset_tolerance() {
+fn name_relative_offsets_keep_the_specified_tolerance_and_normal_flip() {
     for (shift, error_mm, normal) in [(17, 0.0, Z), (3, 0.0005, Z), (3, 0.0, [0.0, 0.0, -1.0])] {
         let mut body = test_support::driven_plane_body(
             [0.0, 0.0, 0.01 + error_mm / 1000.0],
@@ -827,8 +833,8 @@ fn name_relative_operands_allow_a_shifted_function_and_keep_main_offset_toleranc
         let decoded = decode_plane_with_tolerance(&parts, 20, Some(1e-3));
         assert_eq!(decoded.plane.inputs.len(), 1);
         assert!((distance(&decoded.plane.inputs[0]) - 10.0).abs() < EPS_VALUE);
-        assert!(decoded.charges("feature.plane-origin-assumed"));
-        assert!(!decoded.charges("feature.plane-construction-assumed"));
+        assert!(decoded.charges(SolidEdgeLossCode::FeaturePlaneOriginAssumed));
+        assert!(!decoded.charges(SolidEdgeLossCode::FeaturePlaneConstructionAssumed));
     }
 }
 
@@ -853,7 +859,7 @@ fn named_constructions_keep_fixed_layout_native_values() {
 }
 
 #[test]
-fn unread_named_slots_keep_a_readable_fixed_offset_construction() {
+fn unread_named_slots_keep_the_stored_frame() {
     let mut body = test_support::driven_plane_body(
         [0.0, 0.0, 0.01],
         Z,
@@ -867,9 +873,10 @@ fn unread_named_slots_keep_a_readable_fixed_offset_construction() {
     let mut parts = measured(11.0, 0.01, 2.0);
     parts.push((20, PlanePart::RawPlane(body)));
     let decoded = decode_plane(&parts, 20);
-    assert_eq!(decoded.plane.inputs.len(), 1);
-    assert!((distance(&decoded.plane.inputs[0]) - 10.0).abs() < EPS_VALUE);
-    assert!(decoded.charges("feature.plane-unread"));
-    assert!(decoded.charges("feature.plane-origin-assumed"));
-    assert!(!decoded.charges("feature.plane-construction-assumed"));
+    decoded.assert_stays();
+    let resolved = decoded.plane.resolved.as_ref().unwrap();
+    assert!((resolved.origin.get().z - 10.0).abs() < EPS_VALUE);
+    assert_eq!(Vector3::from(resolved.normal), Vector3::new(0.0, 0.0, 1.0));
+    assert_eq!(Vector3::from(resolved.x_axis), Vector3::new(1.0, 0.0, 0.0));
+    assert!(decoded.charges(SolidEdgeLossCode::FeaturePlaneUnread));
 }

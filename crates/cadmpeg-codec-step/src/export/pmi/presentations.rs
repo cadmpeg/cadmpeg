@@ -18,10 +18,10 @@ use cadmpeg_ir::CadIr;
 
 use super::dimensions::shows;
 use super::{DrawingPlacement, Plan, Writer};
+use crate::dialect::StepSchema;
 use crate::export::drawing::flat_placement;
 use crate::geometry;
 use crate::loss::StepLossCode;
-use crate::options::StepSchema;
 use crate::writer::{refs, string, Emitter, Ref};
 
 #[derive(Default)]

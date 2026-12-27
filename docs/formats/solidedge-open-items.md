@@ -373,9 +373,9 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 construction slots and function-name-relative operand slots. Types `11`,
 `12`, `18` and the single-arc profile form of type `13` state parent
 relations when the calculated plane agrees with the stored plane. The
-fixed-layout parallel-offset form retains its `1e-3` mm distance tolerance
-and normal flip. The other parent constructions use `1e-4` mm. The origin
-within the plane and an undirected x axis remain stored values for types
+parallel-offset form from a reference plane uses a `1e-3` mm distance
+tolerance and the normal flip for both operand layouts. The other parent
+constructions use `1e-4` mm. The origin within the plane and an undirected x axis remain stored values for types
 `11` and `12`. Type `13` retains its x axis and uses the stored endpoint to
 resolve scalar values `14` and `15`, with `feature.plane-origin-assumed`.
 Type `13` with topology-proxy operands, type `12` without an angle scalar,
@@ -933,3 +933,11 @@ bytes, operand entries and trailing value block.
 **Known.** A chamfer of type `41` stores its edge sets 20 bytes apart and one setback after them (§7.4).
 
 **Need.** Save a chamfer of each of the two types with one edge set, with two and with three, with a different reference face for each set.
+
+### DR-5426. `Attachments` stream of a drawing
+
+**Question.** Does a drawing store the root stream `Attachments`, and does it hold the site records of an assembly?
+
+**Known.** An assembly stores the stream (§9.3). The decoder asks for the stream in each document type and accepts its absence, so a drawing view whose link does not read states a definition without a path when the stream is absent.
+
+**Need.** Save a drawing with views of two model documents and compare its root streams with those of an assembly of the same documents.
