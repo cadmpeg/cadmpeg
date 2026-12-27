@@ -44,7 +44,6 @@ impl Sha256Stream {
 
     /// Appends a shared immutable buffer to the stream without copying it
     /// into the worker queue.
-    #[cfg_attr(target_arch = "wasm32", allow(clippy::needless_pass_by_value))]
     pub fn update_shared(&mut self, chunk: Arc<Vec<u8>>) {
         self.inner.update_shared(chunk);
     }
@@ -264,9 +263,11 @@ mod inline {
             self.sha.update(bytes);
         }
 
-        #[allow(clippy::needless_pass_by_value)] // matches ThreadedStream::update_shared
         pub(super) fn update_shared(&mut self, chunk: Arc<Vec<u8>>) {
-            self.sha.update(chunk.as_slice());
+            match Arc::try_unwrap(chunk) {
+                Ok(buf) => self.sha.update(buf.as_slice()),
+                Err(shared) => self.sha.update(shared.as_slice()),
+            }
         }
 
         pub(super) fn finalize(self) -> Sha256 {
