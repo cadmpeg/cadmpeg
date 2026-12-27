@@ -87,6 +87,25 @@ const DIMENSIONLESS_TYPE: [u8; 16] = [
 const UNITLESS_TYPE: [u8; 16] = [
     0x22, 0x00, 0x9d, 0x5f, 0xd2, 0x11, 0x8e, 0x09, 0xc0, 0x00, 0x5a, 0x9a, 0x23, 0x78, 0xd0, 0x4f,
 ];
+const KILOGRAM_TYPE: [u8; 16] = expression_id(0xf8a7_79f1);
+const SECOND_TYPE: [u8; 16] = [
+    0x25, 0x00, 0x9d, 0x5f, 0xd2, 0x11, 0x8e, 0x09, 0xc0, 0x00, 0x5a, 0x9a, 0x23, 0x78, 0xd0, 0x4f,
+];
+const FORCE_ALIAS_TYPES: [[u8; 16]; 2] = [
+    [
+        0xa1, 0xeb, 0xaf, 0x40, 0xd2, 0x11, 0x72, 0x0f, 0x60, 0x00, 0x6a, 0xb7, 0x60, 0xfe, 0xc3,
+        0xb0,
+    ],
+    [
+        0xa3, 0xeb, 0xaf, 0x40, 0xd2, 0x11, 0x72, 0x0f, 0x60, 0x00, 0x6a, 0xb7, 0x60, 0xfe, 0xc3,
+        0xb0,
+    ],
+];
+const FORCE_SYMBOL: &str = "kg*m/s^2";
+const FORCE_SCALE_TO_INTERNAL: f64 = 100.0;
+pub(crate) const FORCE_QUANTITY: Quantity = Quantity::of(1, 1, 0, -2);
+pub(crate) const MASS_QUANTITY: Quantity = Quantity::of(0, 1, 0, 0);
+pub(crate) const TIME_QUANTITY: Quantity = Quantity::of(0, 0, 0, 1);
 
 const UNDEFINED_BASE_UNIT_TYPE: [u8; 16] = [
     0x70, 0x5e, 0xfe, 0x5d, 0x42, 0x4e, 0x6e, 0x12, 0x69, 0x2a, 0x3e, 0xb4, 0x19, 0xb8, 0x8a, 0x89,
@@ -117,7 +136,10 @@ impl DocumentDisplayUnits {
         match dimension {
             PmDcUnitDimension::Length => self.length,
             PmDcUnitDimension::Angle => self.angle,
-            PmDcUnitDimension::Dimensionless => None,
+            PmDcUnitDimension::Dimensionless
+            | PmDcUnitDimension::Mass
+            | PmDcUnitDimension::Time
+            | PmDcUnitDimension::Force => None,
         }
     }
 }
@@ -161,7 +183,13 @@ fn choose_display<'a>(
     own: &ResolvedUnit<'a>,
     display: &DocumentDisplayUnits,
 ) -> (&'a str, f64, DisplayUse) {
-    if own.dimension == PmDcUnitDimension::Dimensionless {
+    if matches!(
+        own.dimension,
+        PmDcUnitDimension::Dimensionless
+            | PmDcUnitDimension::Mass
+            | PmDcUnitDimension::Time
+            | PmDcUnitDimension::Force
+    ) {
         return (own.symbol, own.scale_to_internal.get(), DisplayUse::Native);
     }
     let Some(unit) = display.of(own.dimension) else {
@@ -434,6 +462,9 @@ pub(crate) enum PmDcUnitDimension {
     Length,
     Angle,
     Dimensionless,
+    Mass,
+    Time,
+    Force,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -441,6 +472,7 @@ pub(crate) enum ParameterValue {
     Length(Length),
     Angle(Angle),
     Real(FiniteReal),
+    Force(FiniteReal),
 }
 
 #[derive(Clone, Default)]
@@ -498,6 +530,8 @@ impl ReadParameter {
                 Some(ParameterValue::Angle(Angle::from_assigned_real(number)))
             }
             PmDcUnitDimension::Dimensionless => Some(ParameterValue::Real(number)),
+            PmDcUnitDimension::Force => Some(ParameterValue::Force(number)),
+            PmDcUnitDimension::Mass | PmDcUnitDimension::Time => None,
         }
     }
 }
@@ -666,6 +700,10 @@ pub(crate) fn project_parameters(
                 parameter.model_value,
             ))),
             PmDcUnitDimension::Dimensionless => Some(ParameterValue::Real(parameter.model_value)),
+            PmDcUnitDimension::Force => {
+                FiniteReal::new(parameter.model_value.get() * MM_PER_CM).map(ParameterValue::Force)
+            }
+            PmDcUnitDimension::Mass | PmDcUnitDimension::Time => None,
         };
         let Some(value) = value else {
             unresolved += 1;
@@ -674,7 +712,7 @@ pub(crate) fn project_parameters(
         let number = match &value {
             ParameterValue::Length(value) => FiniteReal::new(value.get()),
             ParameterValue::Angle(value) => FiniteReal::new(value.get()),
-            ParameterValue::Real(value) => Some(*value),
+            ParameterValue::Real(value) | ParameterValue::Force(value) => Some(*value),
         };
         let Some(number) = number else {
             unresolved += 1;
@@ -824,12 +862,40 @@ fn states_display_unit(type_id: &crate::record_identity::RecordTypeId) -> bool {
         FOOT_TYPE,
         RADIAN_TYPE,
         SECOND_DEGREE_TYPE,
+        FORCE_ALIAS_TYPES[0],
+        FORCE_ALIAS_TYPES[1],
     ]
     .iter()
     .any(|stated| *type_id == crate::record_identity::RecordTypeId::from_bytes(*stated))
 }
 
-fn resolve_unit<'a>(
+fn is_force_alias(base: &PmDcUnit) -> bool {
+    FORCE_ALIAS_TYPES
+        .iter()
+        .any(|id| base.identity.type_id == crate::record_identity::RecordTypeId::from_bytes(*id))
+        && matches!(
+            &base.kind,
+            PmDcUnitKind::Base {
+                dimension: PmDcUnitDimension::Force,
+                magnitude,
+                factor,
+                ..
+            } if magnitude.get().to_bits() == 1.0_f64.to_bits()
+                && factor.get().to_bits() == 1.0_f64.to_bits()
+        )
+}
+
+fn base_at<'a>(
+    token: &str,
+    reference: u32,
+    units: &HashMap<(&str, u32), Option<&'a PmDcUnit>>,
+) -> Option<&'a PmDcUnit> {
+    let ordinal = reference.checked_sub(1)?;
+    let base = units.get(&(token, ordinal)).and_then(Option::as_ref)?;
+    matches!(base.kind, PmDcUnitKind::Base { .. }).then_some(base)
+}
+
+fn resolve_force_alias<'a>(
     token: &str,
     reference: u32,
     units: &HashMap<(&str, u32), Option<&'a PmDcUnit>>,
@@ -851,8 +917,90 @@ fn resolve_unit<'a>(
     {
         return None;
     }
-    let base_ordinal = numerators.references()[0].index().checked_sub(1)?;
-    let base = units.get(&(token, base_ordinal)).and_then(Option::as_ref)?;
+    let base = base_at(token, numerators.references()[0].index(), units)?;
+    is_force_alias(base).then_some(ResolvedUnit {
+        dimension: PmDcUnitDimension::Force,
+        symbol: FORCE_SYMBOL,
+        scale_to_internal: FiniteReal::new(FORCE_SCALE_TO_INTERNAL)?,
+        states_display: true,
+    })
+}
+
+fn resolve_unit<'a>(
+    token: &str,
+    reference: u32,
+    units: &HashMap<(&str, u32), Option<&'a PmDcUnit>>,
+) -> Option<ResolvedUnit<'a>> {
+    let ordinal = reference.checked_sub(1)?;
+    let definition = units.get(&(token, ordinal)).and_then(Option::as_ref)?;
+    let PmDcUnitKind::Definition {
+        numerators,
+        denominators,
+        derived,
+        ..
+    } = &definition.kind
+    else {
+        return None;
+    };
+    if numerators.references().len() == 2
+        && denominators.references().len() == 2
+        && derived.index() != 0
+    {
+        let n0 = base_at(token, numerators.references()[0].index(), units)?;
+        let n1 = base_at(token, numerators.references()[1].index(), units)?;
+        let d0 = base_at(token, denominators.references()[0].index(), units)?;
+        let d1 = base_at(token, denominators.references()[1].index(), units)?;
+        let is_kg = |u: &PmDcUnit| {
+            u.identity.type_id == crate::record_identity::RecordTypeId::from_bytes(KILOGRAM_TYPE)
+                && matches!(
+                    &u.kind,
+                    PmDcUnitKind::Base {
+                        dimension: PmDcUnitDimension::Mass,
+                        magnitude,
+                        factor,
+                        ..
+                    } if magnitude.get().to_bits() == 1000.0_f64.to_bits()
+                        && factor.get().to_bits() == 1.0_f64.to_bits()
+                )
+        };
+        let is_m = |u: &PmDcUnit| {
+            u.identity.type_id == crate::record_identity::RecordTypeId::from_bytes(METRE_TYPE)
+                && matches!(
+                    &u.kind,
+                    PmDcUnitKind::Base {
+                        dimension: PmDcUnitDimension::Length,
+                        magnitude,
+                        factor,
+                        ..
+                    } if magnitude.get().to_bits() == 1.0_f64.to_bits()
+                        && factor.get().to_bits() == 1.0_f64.to_bits()
+                )
+        };
+        let is_s = |u: &PmDcUnit| {
+            u.identity.type_id == crate::record_identity::RecordTypeId::from_bytes(SECOND_TYPE)
+                && matches!(
+                    &u.kind,
+                    PmDcUnitKind::Base {
+                        dimension: PmDcUnitDimension::Time,
+                        magnitude,
+                        factor,
+                        ..
+                    } if magnitude.get().to_bits() == 1.0_f64.to_bits()
+                        && factor.get().to_bits() == 1.0_f64.to_bits()
+                )
+        };
+        if ((is_kg(n0) && is_m(n1)) || (is_m(n0) && is_kg(n1))) && is_s(d0) && is_s(d1) {
+            return resolve_force_alias(token, derived.index(), units);
+        }
+        return None;
+    }
+    if numerators.references().len() != 1
+        || !denominators.references().is_empty()
+        || derived.index() != 0
+    {
+        return None;
+    }
+    let base = base_at(token, numerators.references()[0].index(), units)?;
     let PmDcUnitKind::Base {
         dimension,
         symbol,
@@ -863,6 +1011,12 @@ fn resolve_unit<'a>(
     else {
         return None;
     };
+    if matches!(dimension, PmDcUnitDimension::Mass | PmDcUnitDimension::Time) {
+        return None;
+    }
+    if *dimension == PmDcUnitDimension::Force && !is_force_alias(base) {
+        return None;
+    }
     Some(ResolvedUnit {
         dimension: *dimension,
         symbol,
@@ -1272,6 +1426,9 @@ fn formula_reproduces(
         PmDcUnitDimension::Length => (MM_PER_CM, Quantity::LENGTH),
         PmDcUnitDimension::Angle => (1.0, Quantity::ANGLE),
         PmDcUnitDimension::Dimensionless => (1.0, Quantity::REAL),
+        PmDcUnitDimension::Force => (MM_PER_CM, FORCE_QUANTITY),
+        PmDcUnitDimension::Mass => (1.0, MASS_QUANTITY),
+        PmDcUnitDimension::Time => (1.0, TIME_QUANTITY),
     };
     let value = |value| Value::Number { value, quantity };
     FiniteReal::new(evaluated * scale)
@@ -1606,6 +1763,12 @@ pub(crate) fn base_unit(type_id: [u8; 16]) -> Option<(PmDcUnitDimension, BaseUni
         UNITLESS_TYPE => Some((
             PmDcUnitDimension::Dimensionless,
             BaseUnitScale::TypeId("ul", 1.0),
+        )),
+        KILOGRAM_TYPE => Some((PmDcUnitDimension::Mass, BaseUnitScale::TypeId("kg", 1.0))),
+        SECOND_TYPE => Some((PmDcUnitDimension::Time, BaseUnitScale::TypeId("s", 1.0))),
+        t if FORCE_ALIAS_TYPES.contains(&t) => Some((
+            PmDcUnitDimension::Force,
+            BaseUnitScale::TypeId(FORCE_SYMBOL, FORCE_SCALE_TO_INTERNAL),
         )),
         _ => None,
     }
@@ -3059,6 +3222,296 @@ mod tests {
                 .formula_mismatches,
             1
         );
+    }
+
+    #[test]
+    fn compound_force_unit_resolves_for_both_orders_and_aliases_and_rejects_bad_forms() {
+        use super::{
+            neutral_unit, record_index, resolve_unit, EXPRESSION_NEGATE_TYPE,
+            EXPRESSION_VALUE_TYPE, FORCE_ALIAS_TYPES, FORCE_SCALE_TO_INTERNAL, FORCE_SYMBOL,
+            KILOGRAM_TYPE, METRE_TYPE, PARAMETER_FULL_TYPE, SECOND_TYPE, UNIT_TYPE,
+        };
+        use cadmpeg_ir::ids::IdentityKey;
+        let make_base = |ordinal: u32, type_id: [u8; 16], dim, sym: &str, scale, mag, fac| {
+            Located::new(
+                PmDcUnitPayload {
+                    save_version_major: 17,
+                    header_value: 0,
+                    header_id: 0,
+                    kind: PmDcUnitKind::Base {
+                        dimension: dim,
+                        symbol: sym.into(),
+                        scale_to_internal: real(scale),
+                        magnitude: real(mag),
+                        factor: real(fac),
+                    },
+                },
+                crate::record_identity::RecordTypeId::from_bytes(type_id),
+                IdentityKey::try_new("segment").expect("token"),
+                ordinal,
+            )
+        };
+        let make_def =
+            |ordinal: u32, nums: Vec<PmDcReference>, dens: Vec<PmDcReference>, derived| {
+                Located::new(
+                    PmDcUnitPayload {
+                        save_version_major: 17,
+                        header_value: 0,
+                        header_id: 0,
+                        kind: PmDcUnitKind::Definition {
+                            numerators: PmDcPairedReferenceList::new(
+                                (!nums.is_empty()).then_some([0, 0]),
+                                nums,
+                            )
+                            .expect("nums"),
+                            denominators: PmDcPairedReferenceList::new(
+                                (!dens.is_empty()).then_some([0, 0]),
+                                dens,
+                            )
+                            .expect("dens"),
+                            visible: true,
+                            derived,
+                        },
+                    },
+                    crate::record_identity::RecordTypeId::from_bytes(UNIT_TYPE),
+                    IdentityKey::try_new("segment").expect("token"),
+                    ordinal,
+                )
+            };
+        let token = IdentityKey::try_new("segment").expect("token");
+        let build = |flip_num: bool,
+                     alias: [u8; 16],
+                     mags: [f64; 3],
+                     has_derived: bool,
+                     model_val: f64,
+                     negate: bool| {
+            let [kg_mag, m_mag, s_mag] = mags;
+            let kg = make_base(
+                0,
+                KILOGRAM_TYPE,
+                PmDcUnitDimension::Mass,
+                "kg",
+                1.0,
+                kg_mag,
+                1.0,
+            );
+            let m = make_base(
+                1,
+                METRE_TYPE,
+                PmDcUnitDimension::Length,
+                "m",
+                100.0,
+                m_mag,
+                1.0,
+            );
+            let s0 = make_base(
+                2,
+                SECOND_TYPE,
+                PmDcUnitDimension::Time,
+                "s",
+                1.0,
+                s_mag,
+                1.0,
+            );
+            let s1 = make_base(
+                3,
+                SECOND_TYPE,
+                PmDcUnitDimension::Time,
+                "s",
+                1.0,
+                s_mag,
+                1.0,
+            );
+            let al = make_base(
+                4,
+                alias,
+                PmDcUnitDimension::Force,
+                FORCE_SYMBOL,
+                FORCE_SCALE_TO_INTERNAL,
+                1.0,
+                1.0,
+            );
+            let der_def = make_def(5, vec![reference(5, false)], vec![], reference(0, false));
+            let nums = if flip_num {
+                vec![reference(2, false), reference(1, false)]
+            } else {
+                vec![reference(1, false), reference(2, false)]
+            };
+            let compound = make_def(
+                6,
+                nums,
+                vec![reference(3, false), reference(4, false)],
+                reference(if has_derived { 6 } else { 0 }, false),
+            );
+            let mut exprs = vec![Located::new(
+                PmDcExpressionPayload {
+                    save_version_major: 17,
+                    header_value: 0,
+                    header_id: 0,
+                    unit: reference(6, false),
+                    kind: PmDcExpressionKind::Value {
+                        value: real(model_val.abs()),
+                        value_type: 0,
+                        state: 0,
+                    },
+                },
+                crate::record_identity::RecordTypeId::from_bytes(EXPRESSION_VALUE_TYPE),
+                token.clone(),
+                0,
+            )];
+            let formula_ref = if negate {
+                exprs.push(Located::new(
+                    PmDcExpressionPayload {
+                        save_version_major: 17,
+                        header_value: 0,
+                        header_id: 0,
+                        unit: reference(6, false),
+                        kind: PmDcExpressionKind::Unary {
+                            operation: PmDcUnaryOperation::Negate,
+                            operand: reference(1, false),
+                        },
+                    },
+                    crate::record_identity::RecordTypeId::from_bytes(EXPRESSION_NEGATE_TYPE),
+                    token.clone(),
+                    1,
+                ));
+                reference(2, false)
+            } else {
+                reference(1, false)
+            };
+            let param = Located::new(
+                PmDcParameterPayload {
+                    save_version_major: 17,
+                    header: PmDcContentHeader {
+                        header_value: 0,
+                        header_id: 0,
+                        next: reference(0, false),
+                        flags: 0,
+                        flags_extension: None,
+                        context: reference(DOCUMENT_TABLE_INDEX, true),
+                        source_index: 0,
+                        stamps: Vec::new(),
+                    },
+                    name: "sa_0".into(),
+                    name_value: 0,
+                    unit: reference(7, false),
+                    formula: formula_ref,
+                    nominal_value: real(model_val),
+                    model_value: real(model_val),
+                    tolerance: 0,
+                    terminal_value: -1,
+                },
+                crate::record_identity::RecordTypeId::from_bytes(PARAMETER_FULL_TYPE),
+                token.clone(),
+                0,
+            );
+            let arena = DecodeArena::new();
+            let (ctx, _) =
+                DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("ctx");
+            let mut admitted = 0;
+            let inv = DesignInventory {
+                parameters: vec![param],
+                expressions: exprs,
+                units: vec![kg, m, s0, s1, al, der_def, compound],
+                ..DesignInventory::default()
+            };
+            project_parameters(
+                &ctx,
+                &inv,
+                &document_scopes(&[("sa_0", 0)]),
+                &DocumentDisplayUnits::default(),
+                &Tolerances::default(),
+                &mut admitted,
+            )
+            .expect("project")
+        };
+
+        for flip in [false, true] {
+            for alias in FORCE_ALIAS_TYPES {
+                let p = build(flip, alias, [1000.0, 1.0, 1.0], true, -850_000.0, true);
+                assert_eq!(p.unresolved, 0);
+                assert_eq!(p.formula_mismatches, 0);
+                assert_eq!(p.display_assumed, (0, 0));
+                assert_eq!(p.reads.len(), 1);
+                assert_eq!(p.reads[0].dimension, PmDcUnitDimension::Force);
+                assert_eq!(p.reads[0].number, Some(real(-8_500_000.0)));
+                assert_eq!(p.reads[0].symbol.as_deref(), Some(FORCE_SYMBOL));
+                assert_eq!(p.reads[0].formula.text, "-(8500 kg*m/s^2)");
+                assert!(neutral_unit(FORCE_SYMBOL).is_some());
+            }
+        }
+        // Negative cases: wrong magnitudes, missing derived, unknown alias.
+        assert_eq!(
+            build(
+                false,
+                FORCE_ALIAS_TYPES[0],
+                [1.0, 1.0, 1.0],
+                true,
+                100.0,
+                false
+            )
+            .unresolved,
+            1
+        );
+        assert_eq!(
+            build(
+                false,
+                FORCE_ALIAS_TYPES[0],
+                [1000.0, 0.001, 1.0],
+                true,
+                100.0,
+                false
+            )
+            .unresolved,
+            1
+        );
+        assert_eq!(
+            build(
+                false,
+                FORCE_ALIAS_TYPES[0],
+                [1000.0, 1.0, 60.0],
+                true,
+                100.0,
+                false
+            )
+            .unresolved,
+            1
+        );
+        assert_eq!(
+            build(
+                false,
+                FORCE_ALIAS_TYPES[0],
+                [1000.0, 1.0, 1.0],
+                false,
+                100.0,
+                false
+            )
+            .unresolved,
+            1
+        );
+        assert_eq!(
+            build(false, [0x99; 16], [1000.0, 1.0, 1.0], true, 100.0, false).unresolved,
+            1
+        );
+        // Standalone mass/time definitions must not resolve.
+        let kg = make_base(
+            0,
+            KILOGRAM_TYPE,
+            PmDcUnitDimension::Mass,
+            "kg",
+            1.0,
+            1000.0,
+            1.0,
+        );
+        let kg_def = make_def(1, vec![reference(1, false)], vec![], reference(0, false));
+        let list = [kg, kg_def];
+        let map = record_index(&list);
+        assert!(resolve_unit("segment", 2, &map).is_none());
+        let s = make_base(0, SECOND_TYPE, PmDcUnitDimension::Time, "s", 1.0, 1.0, 1.0);
+        let s_def = make_def(1, vec![reference(1, false)], vec![], reference(0, false));
+        let slist = [s, s_def];
+        let smap = record_index(&slist);
+        assert!(resolve_unit("segment", 2, &smap).is_none());
     }
 
     mod display_units;

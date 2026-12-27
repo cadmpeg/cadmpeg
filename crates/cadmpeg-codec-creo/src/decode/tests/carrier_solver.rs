@@ -998,3 +998,70 @@ fn carrier_solver_accepts_unique_plane_plane_quadric_vertices() {
         Some([5.0, 0.0, 2.0])
     );
 }
+
+#[test]
+fn a_line_that_touches_a_torus_away_from_the_origin_keeps_its_points() {
+    let mut points = crate::decode::with_service_context(|ctx| {
+        intersect_two_planes_with_torus(
+            ctx,
+            PlaneEquation {
+                origin: [0.0, 0.0, 2.0],
+                normal: [0.0, 0.0, 1.0],
+            },
+            PlaneEquation {
+                origin: [3.0, 0.0, 0.0],
+                normal: [1.0, 0.0, 0.0],
+            },
+            TorusEquation {
+                center: [0.0, 20.0, 0.0],
+                axis: [0.0, 0.0, 1.0],
+                ref_direction: [1.0, 0.0, 0.0],
+                major_radius: 5.0,
+                minor_radius: 2.0,
+            },
+        )
+    })
+    .expect("torus intersections admitted");
+    points.sort_by(|left, right| left[1].total_cmp(&right[1]));
+    assert_eq!(points.len(), 2, "{points:?}");
+    for (point, expected) in points.iter().zip([[3.0, 16.0, 2.0], [3.0, 24.0, 2.0]]) {
+        for (value, expected) in point.iter().zip(expected) {
+            assert!((value - expected).abs() <= 1.0e-6, "{points:?}");
+        }
+    }
+}
+
+#[test]
+fn planes_meet_a_cone_in_its_apex_beside_a_rounding_error() {
+    let cone = CarrierEquation::Cone(
+        ConeEquation::new(
+            [10.0, 20.0, 30.0],
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 0.0],
+            0.0,
+            1.0,
+            std::f64::consts::FRAC_PI_4,
+        )
+        .expect("cone stated by its apex"),
+    );
+    let on_cone = |x| point_on_carrier([x, 20.0, 30.0], cone);
+    assert!(on_cone(10.0 + 1.0e-13));
+    assert!(!on_cone(10.0 + 1.0e-3));
+    let plane = |origin, normal| CarrierEquation::Plane(PlaneEquation { origin, normal });
+    let point = crate::decode::with_service_context(|ctx| {
+        solve_carriers(
+            ctx,
+            &[
+                cone,
+                plane([10.0 + 1.0e-13, 0.0, 0.0], [1.0, 0.0, 0.0]),
+                plane([0.0, 20.0, 0.0], [0.0, 1.0, 0.0]),
+                plane([0.0, 0.0, 30.0], [0.0, 0.0, 1.0]),
+            ],
+        )
+    })
+    .expect("apex solve")
+    .expect("one vertex");
+    for (value, expected) in point.iter().zip([10.0, 20.0, 30.0]) {
+        assert!((value - expected).abs() <= 1.0e-9);
+    }
+}

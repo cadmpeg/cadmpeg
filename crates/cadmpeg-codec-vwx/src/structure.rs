@@ -2532,7 +2532,12 @@ pub(crate) fn collect_record_formats(
             else {
                 break;
             };
-            let name = read_nul_terminated_utf16(ctx, name_buf)?;
+            let name = ctx.utf16le_lossy_text(
+                name_buf,
+                name_buf.len() / 2,
+                true,
+                "vwx.format-field-name",
+            )?;
             field_name_bytes = field_name_bytes
                 .checked_add(u64::try_from(name.len()).unwrap_or(0))
                 .unwrap_or(field_name_bytes);
@@ -2649,17 +2654,6 @@ fn record_key(rec: Record<'_>) -> String {
         return format!("r{}", rec.ref_num());
     }
     format!("o{}", rec.index())
-}
-
-fn read_nul_terminated_utf16(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<String, CodecError> {
-    let mut end = bytes.len() - (bytes.len() % 2);
-    for i in (0..end).step_by(2) {
-        if bytes[i] == 0 && bytes[i + 1] == 0 {
-            end = i;
-            break;
-        }
-    }
-    ctx.utf16le_lossy_text(&bytes[..end], end / 2, false, "vwx.format-field-name")
 }
 
 fn extract_bom_utf16_at(
@@ -2996,6 +2990,7 @@ fn scale_texture_rgb(r: i64, g: i64, b: i64, wide_count: &mut u64) -> Option<[f6
 mod tests {
     use std::io::Cursor;
 
+    use cadmpeg_check::validate::validate_neutral;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, WorkBudget};
     use cadmpeg_ir::appearance::AppearanceTarget;
     use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
@@ -3003,7 +2998,6 @@ mod tests {
     use cadmpeg_ir::ids::{BodyId, Identity, IdentityKey};
     use cadmpeg_ir::presentation::PresentationItem;
     use cadmpeg_ir::products::ProductDefinitionKind;
-    use cadmpeg_ir::validate::validate_neutral;
     use cadmpeg_ir::CadIr;
 
     use super::{

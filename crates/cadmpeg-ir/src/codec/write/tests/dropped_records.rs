@@ -115,7 +115,7 @@ fn the_cadir_writer_keeps_a_stored_state_whose_delta_holds_an_unowned_constructi
 
     const ORPHAN: &str = "test:writer:curve-construction#orphan";
     const SHARED: &str = "test:writer:curve-construction#shared";
-    let mut ir = crate::validate::design::fixture::document();
+    let mut ir = crate::test_support::design::document();
     let mut curves = ir.geometry.curves[..2].to_vec();
     let mut solved = Vec::new();
     for curve in &mut curves {
@@ -219,7 +219,7 @@ fn the_cadir_writer_copies_the_base_owner_of_a_delta_construction() {
     use crate::ids::ProceduralCurveId;
 
     const REPLACED: &str = "test:writer:curve-construction#replaced";
-    let mut ir = crate::validate::design::fixture::document();
+    let mut ir = crate::test_support::design::document();
     let carrier = &mut ir.geometry.curves[0];
     let CurveGeometry::Solved(line) = carrier.geometry.clone() else {
         panic!("the fixture's curves are solved");
@@ -474,7 +474,7 @@ fn the_cadir_writer_names_a_native_record_dropped_with_an_excluded_record() {
 #[test]
 fn the_cadir_writer_drops_the_annotations_of_the_records_it_leaves_out() {
     use crate::annotations::{AnnotationKey, StreamHandle};
-    let mut ir = crate::validate::design::fixture::document();
+    let mut ir = crate::test_support::design::document();
     let face = ir.geometry.faces[0].id.clone();
     let copy = ir.geometry.faces[0].clone();
     let evaluation = ir.design.evaluations[0].id.clone();

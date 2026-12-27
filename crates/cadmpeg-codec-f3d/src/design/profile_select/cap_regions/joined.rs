@@ -2,20 +2,20 @@
 //! Certify a Join whose blind end is buried in existing material.
 
 use super::{
-    face_cap, oriented_loops, outlines_agree, parallel_plane, sample_regions, trimmed_selection,
-    unique_state_pair_with_envelopes, Agreement, Cap, HistoricalTopologyIndex, ParallelPlane,
-    PlaneFrame, PARALLEL_CAP,
+    face_cap, face_is_unchanged, oriented_loops, outlines_agree, parallel_plane, regions_where,
+    sample_regions, trimmed_selection, unique_state_pair_with_envelopes, Agreement, Cap,
+    HistoricalTopologyIndex, NetOutline, ParallelPlane, PlaneFrame, Sampled, Step, PARALLEL_CAP,
 };
 use crate::design::extrude_travel::ExtrudeTravel;
 use crate::design::geometry::atomic_sketch_regions;
 use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::profile_select::{ResolvedProfileSelection, ScopedExtrudeProfileResolution};
 use crate::design::profiles::PlanarProfileRef;
-use crate::design::sketches::{Sketch, SketchGeometry};
+use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::body_index::CompleteBodyIndex;
-use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_f3d_native::history_records::fast_map::FastSet;
 use cadmpeg_f3d_native::history_records::keyed_rows::KeyedRows;
 use cadmpeg_f3d_native::history_records::{
     AsmHistoricalEnvelope, AsmHistoricalTopology, AsmHistoricalTransition,
@@ -30,9 +30,6 @@ use cadmpeg_ir::topology::BodyKind;
 const STRAIGHT_EDGE: f64 = 1.0e-9;
 // resource-cap: MAX_JOIN_ENVELOPE_COMPARISONS = 4
 const MAX_JOIN_ENVELOPE_COMPARISONS: usize = 50_000_000;
-
-type LoopReadings = Vec<Vec<(i64, Point3, Point3)>>;
-type FaceLoopCache = FastMap<i64, Option<LoopReadings>>;
 
 #[derive(Clone, Copy)]
 struct Box3 {
@@ -86,18 +83,18 @@ fn unique<'a, T: 'a>(mut rows: impl Iterator<Item = &'a T>) -> Option<&'a T> {
     rows.next().is_none().then_some(row)
 }
 
-fn rectangle(cap: &Cap, span: (f64, f64), tolerance: f64) -> Option<(Box3, Vec<PlanarSegment>)> {
+fn rectangle(cap: &Cap, end: f64, tolerance: f64) -> Option<(Box3, Vec<PlanarSegment>)> {
     let u = cap.corners.iter().map(|p| p.u);
     let v = cap.corners.iter().map(|p| p.v);
     let low = [
         u.clone().fold(f64::INFINITY, f64::min),
         v.clone().fold(f64::INFINITY, f64::min),
-        span.0.min(span.1),
+        end.min(0.0),
     ];
     let high = [
         u.fold(f64::NEG_INFINITY, f64::max),
         v.fold(f64::NEG_INFINITY, f64::max),
-        span.0.max(span.1),
+        end.max(0.0),
     ];
     if low.iter().chain(&high).any(|value| !value.is_finite())
         || !((high[0] - low[0]).is_finite() && (high[1] - low[1]).is_finite())
@@ -137,96 +134,11 @@ fn affected_body(topology: &AsmHistoricalTopology, faces: &[i64]) -> Option<i64>
     matching.next().is_none().then_some(body)
 }
 
-fn same_edge_geometry(
-    before: &AsmHistoricalTopology,
-    after: &AsmHistoricalTopology,
-    edge: i64,
-    tolerance: f64,
-    indexes: &[HistoricalTopologyIndex<'_>; 2],
-    before_loops: &mut FaceLoopCache,
-    after_loops: &mut FaceLoopCache,
-) -> bool {
-    let incident_loops: FastSet<_> = before
-        .coedge_topology
-        .iter()
-        .filter(|row| row.edge == edge)
-        .map(|row| row.owner_loop)
-        .collect();
-    for relation in &before.face_loops {
-        if !relation
-            .member_refs
-            .iter()
-            .any(|id| incident_loops.contains(id))
-        {
-            continue;
-        }
-        let Some(binding) = unique(
-            before
-                .face_surfaces
-                .iter()
-                .filter(|row| row.entity == relation.owner_ref),
-        ) else {
-            return false;
-        };
-        let Some(plane) = unique(
-            before
-                .surface_planes
-                .iter()
-                .filter(|row| row.surface == binding.carrier),
-        ) else {
-            continue;
-        };
-        if before
-            .surface_planes
-            .iter()
-            .filter(|row| row.surface == binding.carrier)
-            .ne(after
-                .surface_planes
-                .iter()
-                .filter(|row| row.surface == binding.carrier))
-        {
-            return false;
-        }
-        let Some(frame) = PlaneFrame::of_plane(plane.origin, plane.normal) else {
-            return false;
-        };
-        let read = |index: &HistoricalTopologyIndex<'_>, cache: &mut FaceLoopCache| {
-            let loops = cache
-                .entry(relation.owner_ref)
-                .or_insert_with(|| oriented_loops(index, relation.owner_ref))
-                .as_ref()?;
-            let mut matching = loops.iter().flatten().filter(|(id, _, _)| *id == edge);
-            let &(_, from, to) = matching.next()?;
-            if matching.next().is_some() {
-                return None;
-            }
-            let (piece, measured) = super::edge_piece(
-                &frame,
-                index,
-                relation.owner_ref,
-                edge,
-                (from, to),
-                tolerance,
-            )?;
-            measured.is_none().then_some(piece)
-        };
-        let (Some(a), Some(b)) = (
-            read(&indexes[0], before_loops),
-            read(&indexes[1], after_loops),
-        ) else {
-            return false;
-        };
-        return a.covered_by([&b], tolerance) && b.covered_by([&a], tolerance);
-    }
-    false
-}
-
 fn unchanged_faces_agree(
     before: &AsmHistoricalTopology,
     after: &AsmHistoricalTopology,
     transition: &AsmHistoricalTransition,
     body: i64,
-    tolerance: f64,
 ) -> bool {
     let Some(faces) = CompleteBodyIndex::new(before).sole_owner_body_faces(body) else {
         return false;
@@ -258,110 +170,21 @@ fn unchanged_faces_agree(
         .chain(&records.deleted)
         .copied()
         .collect::<FastSet<_>>();
-    let stable = |slot: i64| !changed.contains(&slot);
     let indexes = [
         HistoricalTopologyIndex::new(before),
         HistoricalTopologyIndex::new(after),
     ];
-    let face_surfaces = [before, after].map(|topology| KeyedRows::new(&topology.face_surfaces));
-    let surface_planes = [before, after].map(|topology| KeyedRows::new(&topology.surface_planes));
-    let surface_cylinders =
-        [before, after].map(|topology| KeyedRows::new(&topology.surface_cylinders));
     let face_envelopes = [before, after].map(|topology| KeyedRows::new(&topology.face_envelopes));
-    let vertex_points = [before, after].map(|topology| KeyedRows::new(&topology.vertex_points));
-    let point_positions = [before, after].map(|topology| KeyedRows::new(&topology.point_positions));
-    let mut before_loops = FastMap::default();
-    let mut after_loops = FastMap::default();
-    for face in faces {
-        if deleted.contains(&face) || updated.contains(&face) {
-            continue;
-        }
-        if !remaining.contains(&face) {
-            return false;
-        }
-        let Some(binding) = face_surfaces[0].sole(face) else {
-            return false;
-        };
-        let plane = surface_planes[0].sole(binding.carrier);
-        let cylinder = surface_cylinders[0].sole(binding.carrier);
-        if (plane.is_none() && cylinder.is_none())
-            || surface_planes[0]
-                .each(binding.carrier)
-                .ne(surface_planes[1].each(binding.carrier))
-            || surface_cylinders[0]
-                .each(binding.carrier)
-                .ne(surface_cylinders[1].each(binding.carrier))
-        {
-            return false;
-        }
-        if !stable(binding.carrier)
-            || face_surfaces[1].each(face).ne(face_surfaces[0].each(face))
-            || face_envelopes[1]
-                .each(face)
-                .ne(face_envelopes[0].each(face))
-        {
-            return false;
-        }
-        let Ok(Some(loops)) = indexes[0].face_loops(face) else {
-            return false;
-        };
-        for loop_id in loops {
-            if !stable(*loop_id) {
-                return false;
-            }
-            let Ok(Some(ring)) = indexes[0].loop_coedges(*loop_id) else {
-                return false;
-            };
-            for coedge in ring {
-                if !stable(*coedge) {
-                    return false;
-                }
-                let Ok(Some(step)) = indexes[0].coedge_by_id(*coedge) else {
-                    return false;
-                };
-                if !stable(step.edge)
-                    || !same_edge_geometry(
-                        before,
-                        after,
-                        step.edge,
-                        tolerance,
-                        &indexes,
-                        &mut before_loops,
-                        &mut after_loops,
-                    )
-                {
-                    return false;
-                }
-                let Ok(Some(binding)) = indexes[0].edge_curve(step.edge) else {
-                    return false;
-                };
-                let Some(curve) = binding.carrier else {
-                    return false;
-                };
-                if !stable(curve) {
-                    return false;
-                }
-                let Ok(Some(edge)) = indexes[0].edge_vertices(step.edge) else {
-                    return false;
-                };
-                for vertex in [edge.start_vertex, edge.end_vertex] {
-                    let Some(point) = vertex_points[0].sole(vertex) else {
-                        return false;
-                    };
-                    if vertex_points[0]
-                        .each(vertex)
-                        .ne(vertex_points[1].each(vertex))
-                        || point_positions[0]
-                            .each(point.carrier)
-                            .ne(point_positions[1].each(point.carrier))
-                    {
-                        return false;
-                    }
-                }
-            }
-        }
-    }
-    true
+    faces
+        .iter()
+        .filter(|face| !deleted.contains(face) && !updated.contains(face))
+        .all(|face| {
+            remaining.contains(face)
+                && face_is_unchanged(&indexes, &changed, *face)
+                && face_envelopes[0]
+                    .each(*face)
+                    .eq(face_envelopes[1].each(*face))
+        })
 }
 
 fn face_envelope<'a>(
@@ -769,27 +592,10 @@ pub(in crate::design::profile_select) fn candidate(
             }
         }
     }
-    let state = {
-        let mut iter = resolution
-            .histories
-            .iter()
-            .flat_map(|history| history.states().iter())
-            .filter(|state| state.state_id == states.0);
-        let Some(found) = iter.next() else {
-            return Ok(None);
-        };
-        if iter.next().is_some() {
-            return Ok(None);
-        }
-        found
-    };
-    let Some(transition) = state
-        .transition
-        .as_ref()
-        .filter(|row| row.previous_state_id == Some(states.1))
-    else {
+    let Some(step) = Step::of(resolution.histories, states) else {
         return Ok(None);
     };
+    let transition = step.transition;
     let before_changed: Vec<_> = transition
         .topology
         .faces
@@ -845,14 +651,15 @@ pub(in crate::design::profile_select) fn candidate(
             .note_join_envelope_capped(MAX_JOIN_ENVELOPE_COMPARISONS);
         return Ok(None);
     }
-    let frame = PlaneFrame::of_sketch(sketch);
+    // The heights below count from the start plane.
+    let frame = PlaneFrame::of_sketch(sketch).lifted(span.0);
     let tolerance = resolution.linear_tolerance;
     let Some(body) = affected_body(before, &before_changed) else {
         return Ok(None);
     };
     if affected_body(after, &after_changed) != Some(body)
         || CompleteBodyIndex::new(before).complete_solid_kind(body) != Some(BodyKind::Solid)
-        || !unchanged_faces_agree(before, after, transition, body, tolerance)
+        || !unchanged_faces_agree(before, after, transition, body)
     {
         return Ok(None);
     }
@@ -865,9 +672,7 @@ pub(in crate::design::profile_select) fn candidate(
     if initial.len() != 1 {
         return Ok(None);
     }
-    let Some(initial_sampled) = sample_regions(&initial, tolerance, &work) else {
-        return Ok(None);
-    };
+    let initial_sampled = sample_regions(&initial, tolerance, &work);
     let Some(regions) = atomic_sketch_regions(
         sketch,
         resolution.entities,
@@ -878,37 +683,31 @@ pub(in crate::design::profile_select) fn candidate(
     else {
         return Ok(None);
     };
-    let Some(sampled) = sample_regions(&regions, tolerance, &work) else {
-        return Ok(None);
-    };
+    let sampled = sample_regions(&regions, tolerance, &work);
     if work.assumed() != ProfileNotes::NONE {
         return Ok(None);
     }
+    let agrees =
+        |cap: &Cap, sampled: &[Sampled<'_>], chosen: &[usize], entities: &[SketchEntity]| {
+            let net = NetOutline::of(sampled, chosen, entities, &work, tolerance);
+            outlines_agree(cap, &net, entities, &work, tolerance, resolution.ctx)
+                .map(|agreement| agreement == Agreement::Exact)
+        };
     let mut found = None;
     let mut attempted = false;
     let index = HistoricalTopologyIndex::new(after);
     for face in &after_changed {
-        if !matches!(parallel_plane(&index, *face, frame.normal), ParallelPlane::At(point) if (frame.height(point) - span.0).abs() <= tolerance)
+        if !matches!(parallel_plane(&index, *face, frame.normal), ParallelPlane::At(point) if frame.height(point).abs() <= tolerance)
         {
             continue;
         }
         let Some(cap) = face_cap(&frame, &index, *face, tolerance) else {
             continue;
         };
-        let Some((prism, outline)) = rectangle(&cap, span, tolerance) else {
+        let Some((prism, outline)) = rectangle(&cap, span.1 - span.0, tolerance) else {
             continue;
         };
-        if !matches!(
-            outlines_agree(
-                &cap,
-                &initial_sampled,
-                &[0],
-                &members,
-                tolerance,
-                resolution.ctx
-            )?,
-            Agreement::Exact
-        ) {
+        if !agrees(&cap, &initial_sampled, &[0], &members)? {
             continue;
         }
         if members.iter().any(|entity| {
@@ -948,23 +747,8 @@ pub(in crate::design::profile_select) fn candidate(
         if !fills || !outside {
             continue;
         }
-        let selected: Vec<_> = sampled
-            .iter()
-            .enumerate()
-            .filter(|(_, region)| cap.contains(region.point))
-            .map(|(i, _)| i)
-            .collect();
-        if !matches!(
-            outlines_agree(
-                &cap,
-                &sampled,
-                &selected,
-                resolution.entities,
-                tolerance,
-                resolution.ctx
-            )?,
-            Agreement::Exact
-        ) {
+        let selected = regions_where(&sampled, |point| cap.contains(point));
+        if !agrees(&cap, &sampled, &selected, resolution.entities)? {
             continue;
         }
         let Some(ResolvedProfileSelection::Regions(regions)) =

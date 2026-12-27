@@ -705,7 +705,7 @@ Parsed by:
 
 ## `sketch_dim_header`
 
-Spec §5.5 · layout: byte offsets · size: 13 B
+Spec §5.5 · layout: byte offsets · size: 16 B
 
 Parsed by:
 - `crates/cadmpeg-codec-solidedge/src/sketches/relations/dimensions.rs`
@@ -715,11 +715,13 @@ Parsed by:
 | 8 | 1 | `kind` | `u8` | little | spec | \| 8 \| `u8` dimension kind \| |
 | 11 | 1 | `orientation` | `u8` | little | spec | \| 11 \| `u8` linear orientation flags |
 | 12 | 1 | `radial_flag` | `u8` | little | spec | \| 12 \| `u8` radial-difference flag |
+| 15 | 1 | `diameter_form` | `u8` | little | spec | \| 15 \| `u8` diameter form |
 
 Unstated regions:
 
 - `0..8` (8 B): The object frame (§3.1).
 - `9..11` (2 B): Header bytes between the kind byte and the linear orientation flags.
+- `13..15` (2 B): Header bytes between the radial-difference flag and the diameter form.
 
 Cross-checked against code:
 
@@ -3077,11 +3079,30 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 68 | 4 | `fixed` | `u32` | little | spec | \| unfold \| 68 \| `JMGetSMFaceLayerFaces` \| the stationary face \| |
 | 96 | 4 | `bends` | `u32` | little | spec | \| unfold \| 96 \| `JMGetSMBendLayerFaces` \| the bends \| |
 
 Unstated regions:
 
-- `0..96` (96 B): Other feature fields.
+- `0..68` (68 B): Other feature fields.
+- `72..96` (24 B): Other feature fields.
+
+## `refold_slots`
+
+Spec §15.6 · layout: byte offsets · size: 72 B
+
+Offsets are relative to the end of the function name.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sheet_metal/unfold.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 68 | 4 | `bends` | `u32` | little | spec | \| refold \| 68 \| `JMGetSMBendLayerFaces` \| the bends \| |
+
+Unstated regions:
+
+- `0..68` (68 B): Other feature fields.
 
 ## `bend_proxy`
 
@@ -3169,6 +3190,7 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 68 | 4 | `corner` | `u32` | little | spec | \| 68 \| the `CLSID_JMTopologyProxy` selection of the corner \| |
 | 124 | 4 | `closure` | `u32` | little | spec | \| 124 \| `Double Value Object` closure code \| |
 | 152 | 4 | `relief` | `u32` | little | spec | \| 152 \| `Double Value Object` treatment code \| |
 | 180 | 4 | `size` | `u32` | little | spec | \| 180 \| `Double Value Object` relief size \| |
@@ -3177,7 +3199,8 @@ Parsed by:
 
 Unstated regions:
 
-- `0..124` (124 B): Other feature fields.
+- `0..68` (68 B): Other feature fields.
+- `72..124` (52 B): Other feature fields.
 - `128..152` (24 B): Other feature fields.
 - `156..180` (24 B): Other feature fields.
 - `184..244` (60 B): Other feature fields.
@@ -4486,6 +4509,34 @@ Parsed by:
 Unstated regions:
 
 - `0..408` (408 B): Unstated fields.
+
+## `older_body_box_long`
+
+Spec §6.7 · layout: byte offsets · size: 84 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/extents/open_join.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 12 | `prefix` | `bytes[12]` | little | spec | 12 bytes `00 00 00 00 88 00 00 0b 00 00 00 00` · value `[0, 0, 0, 0, 136, 0, 0, 11, 0, 0, 0, 0]` |
+| 12 | 24 | `low` | `f64[3]` | little | spec | three `f64`: least x, y and z |
+| 36 | 24 | `high` | `f64[3]` | little | spec | three `f64`: greatest x, y and z |
+| 60 | 24 | `suffix` | `bytes[24]` | little | spec | 24 zero bytes follow the box · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+
+## `older_body_box_short`
+
+Spec §6.7 · layout: byte offsets · size: 64 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/extents/open_join.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 12 | `prefix` | `bytes[12]` | little | spec | 12 zero bytes come before the box · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 12 | 24 | `low` | `f64[3]` | little | spec | three `f64`: least x, y and z |
+| 36 | 24 | `high` | `f64[3]` | little | spec | three `f64`: greatest x, y and z |
+| 60 | 4 | `suffix` | `bytes[4]` | little | spec | four zero bytes follow it · value `[0, 0, 0, 0]` |
 
 ## Not tabulated
 

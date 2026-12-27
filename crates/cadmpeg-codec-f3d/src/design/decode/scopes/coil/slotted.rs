@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Coil scopes whose driving dimensions occupy nullable reference slots.
 
+use super::super::shared_frames::extrude_operation_at;
 use super::CoilDiscriminators;
 use crate::design::decode::scopes::shared_frames::rigid_transform_at;
 use crate::layout::coil_compact_scope_discriminators as compact;
-use crate::layout::coil_long_scope_fixed_prologue as unprefixed;
 use crate::layout::coil_prefixed_long_scope_prologue as prologue;
 use crate::layout::coil_ten_reference_compact_prologue as references;
 use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_f3d_native::bytes::empty_prologue_end;
 use cadmpeg_f3d_native::bytes::{local_reference_target, typed_local_reference_target};
 use cadmpeg_f3d_native::records::feature::coil::{
     DesignCoilExtent, DesignCoilSection, DesignCoilSectionPlacement, DesignCoilTransform,
@@ -58,19 +59,6 @@ impl Slots<'_> {
     }
 }
 
-/// The bytes by which the fields of the prologue at `start` lie before their
-/// prefixed offsets: the length of the prefix word where the prologue omits it.
-fn omitted_prefix(bytes: &[u8], start: usize) -> Option<usize> {
-    let at = |offset: usize| start.checked_add(offset);
-    if bytes.get(at(unprefixed::ZERO_RUN_10)?..at(unprefixed::LEFT_HAND)?)? == [0; 10] {
-        return Some(prologue::OPERATION - unprefixed::OPERATION);
-    }
-    (bytes.get(at(prologue::ZERO_RUN_9)?..at(prologue::ONE_PREFIX)?)? == [0; 9]
-        && View::u32_le_at(bytes, at(prologue::ONE_PREFIX)?)? == 1
-        && bytes.get(at(prologue::ZERO_FLAG)?) == Some(&0))
-    .then_some(0)
-}
-
 pub(super) fn read(
     bytes: &[u8],
     start: usize,
@@ -82,25 +70,27 @@ pub(super) fn read(
         return None;
     }
     let bytes = bytes.get(..paired_at)?;
-    let omitted = omitted_prefix(bytes, start)?;
+    let left_hand_at = empty_prologue_end(bytes, start)?;
+    let omitted = start
+        .checked_add(prologue::LEFT_HAND)?
+        .checked_sub(left_hand_at)?;
+    // Each field lies before its prefixed offset by the length of the prefix
+    // word that the prologue omits.
     let at = |offset: usize| start.checked_add(offset)?.checked_sub(omitted);
-    let left_hand_at = at(prologue::LEFT_HAND)?;
     let clockwise = match bytes.get(left_hand_at)? {
         0 => true,
         1 => false,
         _ => return None,
     };
     let operation_at = at(prologue::OPERATION)?;
-    let operation = match (
-        reference_members.len(),
-        View::u32_le_at(bytes, operation_at)?,
-    ) {
-        (10, 1) => DesignExtrudeOperation::Join,
-        (10, 2) => DesignExtrudeOperation::Cut,
-        (10, 3) => DesignExtrudeOperation::Intersect,
-        (8, 4) => DesignExtrudeOperation::NewBody,
-        _ => return None,
+    let operation = extrude_operation_at(bytes, operation_at)?;
+    let references = match operation {
+        DesignExtrudeOperation::NewBody => 8,
+        _ => 10,
     };
+    if reference_members.len() != references {
+        return None;
+    }
     let extent_at = at(compact::EXTENT)?;
     let (extent, height, pitch, revolutions) = match View::u32_le_at(bytes, extent_at)? {
         1 => (DesignCoilExtent::RevolutionsHeight, true, false, true),

@@ -149,6 +149,7 @@ fn pattern(
         reverse: stored.reverse,
         table_pattern: None,
         other_sources: false,
+        copy_word: None,
     };
     let walked = WalkedPatterns::from([(native.feature_input_lanes[0].id.clone(), vec![list])]);
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
@@ -761,6 +762,7 @@ fn a_mirror_plane_names_its_walked_datum_plane() {
         directions: [None, None],
         body_carrier: None,
         other_sources: false,
+        copy_word: None,
     };
     let walked = WalkedPatterns::from([(native.feature_input_lanes[0].id.clone(), vec![list])]);
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
@@ -968,6 +970,7 @@ fn copied_about(
         reverse: None,
         table_pattern: None,
         other_sources: false,
+        copy_word: None,
     };
     let walked = WalkedPatterns::from([(native.feature_input_lanes[0].id.clone(), vec![list])]);
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
@@ -1450,6 +1453,7 @@ fn face_roster(
                 reverse: None,
                 table_pattern: None,
                 other_sources: false,
+                copy_word: None,
             }],
         );
     }

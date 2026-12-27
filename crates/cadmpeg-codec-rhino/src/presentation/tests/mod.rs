@@ -118,11 +118,7 @@ fn model_attributes_status_chunk(statuses: [u8; 5], name: &str, suffix: &[u8]) -
         }
     }
     payload.extend(suffix);
-    payload.extend(crc32fast::hash(&payload).to_le_bytes());
-    let mut bytes = MODEL_ATTRIBUTES.to_le_bytes().to_vec();
-    bytes.extend((i64::try_from(payload.len()).expect("fixture value fits i64")).to_le_bytes());
-    bytes.extend(payload);
-    bytes
+    crate::test_support::test_dump::crc_chunk(ArchiveVersion::V8, MODEL_ATTRIBUTES, &payload)
 }
 
 fn dimension_style_with_attributes(mut body: Vec<u8>, minor: i32, override_bits: &[u8]) -> Vec<u8> {
@@ -381,6 +377,351 @@ fn a_dimension_resolves_the_style_the_document_stores() {
     assert!(!losses_of_a_dimension_naming([0x22; 16]).contains(&unresolved));
     assert!(!losses_of_a_dimension_naming([0; 16]).contains(&unresolved));
     assert!(losses_of_a_dimension_naming([0x33; 16]).contains(&unresolved));
+}
+
+fn dimension_payload_with_override(
+    annotation_type: i32,
+    family: &[u8],
+    dimstyle_wire: [u8; 16],
+    plane: &[u8],
+    allow_text_scaling: bool,
+    override_wrapper: &[u8],
+) -> Vec<u8> {
+    let mut text = utf16_bytes("<>\n");
+    text.extend(plane);
+    text.extend(0.0_f64.to_le_bytes());
+    text.extend(0.0_f64.to_le_bytes());
+    text.extend(0_i32.to_le_bytes());
+    text.extend(0_i32.to_le_bytes());
+    text.extend(1.0_f64.to_le_bytes());
+    text.push(0);
+
+    let mut annotation = anonymous(0, &text);
+    annotation.extend(dimstyle_wire);
+    annotation.extend(plane);
+    annotation.extend(annotation_type.to_le_bytes());
+    let mut override_body = vec![1];
+    override_body.extend(override_wrapper);
+    annotation.extend(anonymous(1, &override_body));
+    annotation.extend(1.0_f64.to_le_bytes());
+    annotation.extend(0.0_f64.to_le_bytes());
+    annotation.push(u8::from(allow_text_scaling));
+
+    let mut common = anonymous(4, &annotation);
+    common.extend(utf16_bytes(""));
+    common.extend(0.0_f64.to_le_bytes());
+    common.push(1);
+    common.extend([0.0_f64; 2].into_iter().flat_map(f64::to_le_bytes));
+    common.extend([0, 0]);
+    common.extend(0_i32.to_le_bytes());
+    common.extend([0; 16]);
+    common.extend(1.0_f64.to_le_bytes());
+    common.extend(0_i32.to_le_bytes());
+
+    let mut outer = anonymous(1, &common);
+    outer.extend(family);
+    anonymous(0, &outer)
+}
+
+fn override_dimstyle_wrapper(override_bits: &[u8]) -> Vec<u8> {
+    crate::test_support::test_dump::class_wrapper(
+        ArchiveVersion::V8,
+        crate::presentation::DIMSTYLE.to_wire(),
+        &dimension_style_with_attributes(
+            model_attributes_status_chunk([0, 1, 0, 1, 1], "override", &[]),
+            11,
+            override_bits,
+        ),
+    )
+}
+
+fn decode_dimension_pair_with_override(
+    class: crate::wire::Uuid,
+    annotation_type: i32,
+    family: &[u8],
+    dimstyle_wire: [u8; 16],
+    allow_text_scaling: bool,
+    override_wrapper: &[u8],
+) -> cadmpeg_ir::codec::DecodeResult {
+    use crate::test_support::test_dump as support;
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+
+    let archive = ArchiveVersion::V8;
+    let style = support::nested_crc_chunk(
+        archive,
+        0x2000_8075,
+        &support::class_wrapper(
+            archive,
+            crate::presentation::DIMSTYLE.to_wire(),
+            &dimension_style_with_attributes(
+                model_attributes_status_chunk([0, 1, 0, 1, 1], "stored", &[]),
+                11,
+                &[],
+            ),
+        ),
+    );
+    let plane = crate::dimensions::tests::plane_bytes(
+        [0.0; 3],
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    );
+    let plain = support::object_record_with_payload(
+        archive,
+        0x200,
+        class.to_wire(),
+        &crate::dimensions::tests::dimension_payload(
+            annotation_type,
+            family,
+            dimstyle_wire,
+            &plane,
+            None,
+        ),
+    );
+    let overridden = support::object_record_with_payload(
+        archive,
+        0x200,
+        class.to_wire(),
+        &dimension_payload_with_override(
+            annotation_type,
+            family,
+            dimstyle_wire,
+            &plane,
+            allow_text_scaling,
+            override_wrapper,
+        ),
+    );
+    let bytes = support::minimal_document(
+        "80",
+        &[
+            support::table(archive, 0x1000_0014, &[]),
+            support::table(archive, 0x1000_0015, &[support::units_record(archive, 2)]),
+            support::table(archive, crate::presentation::DIMSTYLE_TABLE, &[style]),
+            support::table(archive, 0x1000_0013, &[plain, overridden]),
+        ],
+    );
+    crate::RhinoCodec
+        .decode(&mut std::io::Cursor::new(bytes), &DecodeOptions::default())
+        .expect("dimension pair document decodes")
+}
+
+fn presentations_of(
+    decoded: &cadmpeg_ir::codec::DecodeResult,
+) -> Vec<&cadmpeg_ir::pmi::Presentation> {
+    decoded
+        .ir()
+        .model
+        .pmi
+        .iter()
+        .filter_map(|item| match &item.definition {
+            cadmpeg_ir::pmi::PmiDefinition::Presentation(shown) => Some(shown),
+            _ => None,
+        })
+        .collect()
+}
+
+fn override_bits_for(fields: &[usize]) -> Vec<u8> {
+    let mut bits = vec![0_u8; 77];
+    for &field in fields {
+        bits[field] = 1;
+    }
+    bits
+}
+
+#[test]
+fn dimension_style_overrides_project_only_onto_overridden_dimension() {
+    use cadmpeg_ir::pmi::PresentationForm;
+
+    let dropped = RhinoLossCode::DimensionOverrideDropped.kind();
+    let linear_family = [3.0_f64, 4.0, 8.0, 9.0].map(f64::to_le_bytes).concat();
+    let linear = decode_dimension_pair_with_override(
+        crate::dimensions::LINEAR,
+        1,
+        &linear_family,
+        [0x22; 16],
+        true,
+        &override_dimstyle_wrapper(&override_bits_for(&[9, 12, 21, 22, 59, 71])),
+    );
+    assert!(
+        !linear
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == dropped),
+        "{:?}",
+        linear.report().losses
+    );
+    let linear_shown = presentations_of(&linear);
+    assert_eq!(linear_shown.len(), 2);
+    assert_eq!(linear_shown[0].text_style, None);
+    let Some(PresentationForm::Dimension(plain_display)) = &linear_shown[0].form else {
+        panic!("plain linear dimension display");
+    };
+    assert_eq!(plain_display.number_format, None);
+    // In dimension_style_with_attributes: text_height=7.0, dimension_scale=21.0,
+    // length_resolution=5, prefix="<", suffix=">", rounding=76.0.
+    assert_eq!(
+        linear_shown[1].text_style.as_ref().and_then(|s| s.height),
+        cadmpeg_ir::scalar::PositiveLength::new(147.0)
+    );
+    let Some(PresentationForm::Dimension(overridden_display)) = &linear_shown[1].form else {
+        panic!("overridden linear dimension display");
+    };
+    let format = overridden_display
+        .number_format
+        .as_ref()
+        .expect("override number format");
+    assert_eq!(format.prefix.as_deref(), Some("<"));
+    assert_eq!(format.suffix.as_deref(), Some(">"));
+    assert_eq!(format.decimals, Some(5));
+    assert_eq!(format.round_to, cadmpeg_ir::scalar::FiniteReal::new(76.0));
+}
+
+#[test]
+fn dimension_style_override_respects_cleared_bits_and_reports_unapplied_or_invalid_wrappers() {
+    use cadmpeg_ir::pmi::PresentationForm;
+
+    let dropped = RhinoLossCode::DimensionOverrideDropped.kind();
+    let linear_family = [3.0_f64, 4.0, 8.0, 9.0].map(f64::to_le_bytes).concat();
+
+    // Cleared bits apply nothing and emit no loss.
+    let cleared = decode_dimension_pair_with_override(
+        crate::dimensions::LINEAR,
+        1,
+        &linear_family,
+        [0x22; 16],
+        true,
+        &override_dimstyle_wrapper(&[0_u8; 77]),
+    );
+    assert!(!cleared
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == dropped));
+    let shown = presentations_of(&cleared);
+    assert_eq!(shown[1].text_style, None);
+    let Some(PresentationForm::Dimension(display)) = &shown[1].form else {
+        panic!("linear dimension display");
+    };
+    assert_eq!(display.number_format, None);
+
+    // Unprojected field (Arrowsize = 5) alongside Prefix (21) still projects Prefix and emits loss.
+    let partial = decode_dimension_pair_with_override(
+        crate::dimensions::LINEAR,
+        1,
+        &linear_family,
+        [0x22; 16],
+        true,
+        &override_dimstyle_wrapper(&override_bits_for(&[5, 21])),
+    );
+    assert!(partial
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == dropped));
+    let shown = presentations_of(&partial);
+    let Some(PresentationForm::Dimension(display)) = &shown[1].form else {
+        panic!("linear dimension display");
+    };
+    assert_eq!(
+        display
+            .number_format
+            .as_ref()
+            .and_then(|f| f.prefix.as_deref()),
+        Some("<")
+    );
+
+    // TextHeight (9) + DimensionScale (59) with allow_text_scaling = false leaves height unscaled and charges loss.
+    let unscaled = decode_dimension_pair_with_override(
+        crate::dimensions::LINEAR,
+        1,
+        &linear_family,
+        [0x22; 16],
+        false,
+        &override_dimstyle_wrapper(&override_bits_for(&[9, 59])),
+    );
+    assert!(unscaled
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == dropped));
+    let shown = presentations_of(&unscaled);
+    assert_eq!(
+        shown[1].text_style.as_ref().and_then(|s| s.height),
+        cadmpeg_ir::scalar::PositiveLength::new(7.0)
+    );
+
+    // Wrong class UUID inside override wrapper keeps base dimension and emits loss.
+    let wrong_class = crate::test_support::test_dump::class_wrapper(
+        ArchiveVersion::V8,
+        [0x99; 16],
+        &anonymous(0, &[1, 2, 3]),
+    );
+    let bad = decode_dimension_pair_with_override(
+        crate::dimensions::LINEAR,
+        1,
+        &linear_family,
+        [0x22; 16],
+        true,
+        &wrong_class,
+    );
+    assert_eq!(presentations_of(&bad).len(), 2);
+    assert!(bad.report().losses.iter().any(|loss| loss.code == dropped));
+
+    // Nil base style UUID refuses the override and emits loss.
+    let nil_parent = decode_dimension_pair_with_override(
+        crate::dimensions::LINEAR,
+        1,
+        &linear_family,
+        [0; 16],
+        true,
+        &override_dimstyle_wrapper(&override_bits_for(&[21])),
+    );
+    assert_eq!(presentations_of(&nil_parent).len(), 2);
+    assert!(nil_parent
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == dropped));
+}
+
+#[test]
+fn angular_dimension_override_uses_angular_fields() {
+    use cadmpeg_ir::pmi::PresentationForm;
+
+    let dropped = RhinoLossCode::DimensionOverrideDropped.kind();
+    let mut angular_family = [1.0_f64, 0.0, 0.0, 1.0, 0.0, 0.0, 2.0, 2.0]
+        .map(f64::to_le_bytes)
+        .concat();
+    angular_family.truncate(8 * 8);
+    let angular = decode_dimension_pair_with_override(
+        crate::dimensions::ANGULAR,
+        2,
+        &angular_family,
+        [0x22; 16],
+        true,
+        &override_dimstyle_wrapper(&override_bits_for(&[14, 72])),
+    );
+    assert!(
+        !angular
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == dropped),
+        "{:?}",
+        angular.report().losses
+    );
+    let shown = presentations_of(&angular);
+    let Some(PresentationForm::Dimension(display)) = &shown[1].form else {
+        panic!("angular dimension display");
+    };
+    let format = display
+        .number_format
+        .as_ref()
+        .expect("angular override number format");
+    // In dimension_style_with_attributes: angle_resolution=4, angular_rounding=77.0.
+    assert_eq!(format.decimals, Some(4));
+    assert_eq!(format.round_to, cadmpeg_ir::scalar::FiniteReal::new(77.0));
 }
 
 #[test]
