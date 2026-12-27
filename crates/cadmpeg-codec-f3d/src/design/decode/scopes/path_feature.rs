@@ -296,6 +296,16 @@ pub(super) fn referenced_revolve_reference_loss(
     let length = parameter_scope_payload_length(scope)?;
     let one_body_length = one_body_revolve_length(bytes, scope)?;
     construction.solid?;
+    let start = usize::try_from(scope.byte_offset()).ok()?;
+    if solid_flag_before_angle(
+        bytes,
+        start + revolve::SOLID,
+        construction.angle_record_index,
+    )
+    .is_some()
+    {
+        return None;
+    }
     let operation = construction
         .operation_offset
         .checked_sub(scope.byte_offset())?;

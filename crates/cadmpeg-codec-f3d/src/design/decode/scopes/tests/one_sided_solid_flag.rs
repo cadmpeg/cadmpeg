@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The solid flag of the one-sided `Revolve` scopes that store no Project Axis flag.
 
-use super::super::path_feature::exact_path_feature_construction;
+use super::super::path_feature::{
+    exact_path_feature_construction, marker_one_revolve_assumed_length,
+    referenced_revolve_reference_loss,
+};
 use crate::test_support::{indexed_header, lp_utf16, push_marked_reference};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_f3d_native::records::feature::path_features::{
     DesignPathFeatureConstruction, DesignRevolveConstruction, DesignRevolveTravel,
 };
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::parameters::DesignParameterOwner;
 use cadmpeg_ir::scalar::PositiveAngle;
 use std::f64::consts::TAU;
@@ -73,9 +77,12 @@ fn frame(form: Form, flags: &[u8]) -> Vec<u8> {
 }
 
 fn decode(form: Form, flags: &[u8]) -> Option<DesignRevolveConstruction> {
-    let bytes = frame(form, flags);
-    let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
-    let scope = super::parse_revolve_scope(&bytes, &records, SCOPE, STREAM);
+    read(&frame(form, flags)).1
+}
+
+fn read(bytes: &[u8]) -> (DesignParameterScope, Option<DesignRevolveConstruction>) {
+    let records = crate::design::test_support::indexed_record_offsets_for_test(bytes);
+    let scope = super::parse_revolve_scope(bytes, &records, SCOPE, STREAM);
     let owner = json::from_value::<DesignParameterOwner>(cadmpeg_core::json!({
         "id": format!("{STREAM}:design-parameter-owner#{ANGLE}"),
         "byte_offset": 9000,
@@ -92,10 +99,11 @@ fn decode(form: Form, flags: &[u8]) -> Option<DesignRevolveConstruction> {
         "companion_record_index": ANGLE + 2,
     }))
     .unwrap();
-    match exact_path_feature_construction(&bytes, &records, &scope, &[owner])? {
-        DesignPathFeatureConstruction::Revolve(construction) => Some(construction),
+    let construction = match exact_path_feature_construction(bytes, &records, &scope, &[owner]) {
+        Some(DesignPathFeatureConstruction::Revolve(construction)) => Some(construction),
         _ => None,
-    }
+    };
+    (scope, construction)
 }
 
 #[test]
@@ -139,4 +147,31 @@ fn a_marked_scope_whose_angle_reference_stands_later_states_no_solid_flag() {
     let later = decode(MARKED, &[1, 0, 0, 0, 0]).expect("the operation and the angle");
     assert_eq!(later.solid, None);
     assert_eq!(decode(MARKED, &[0, 0, 0, 0, 0]), None);
+}
+
+#[test]
+fn a_marked_scope_of_another_length_is_no_referenced_angle_frame() {
+    let new_body = Form {
+        length: 350,
+        ..MARKED
+    };
+    let cut = Form {
+        marked: true,
+        length: 372,
+        ..UNMARKED
+    };
+    for (form, length) in [(new_body, 350), (cut, 372)] {
+        let bytes = frame(form, &[1, 0, 0, 0]);
+        let (scope, construction) = read(&bytes);
+        let construction = construction.expect("the marked prologue");
+        assert_eq!(construction.solid, Some(true));
+        assert_eq!(
+            marker_one_revolve_assumed_length(&bytes, &scope),
+            Some(length)
+        );
+        assert_eq!(
+            referenced_revolve_reference_loss(&bytes, &scope, &construction),
+            None
+        );
+    }
 }
