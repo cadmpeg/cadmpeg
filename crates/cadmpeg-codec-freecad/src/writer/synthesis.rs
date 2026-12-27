@@ -16,6 +16,7 @@ use cadmpeg_ir::codec::write::{
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::products::{Absence, Occurrence, Presence};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::topology::Face;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::ProperRigidTransform;
 use cadmpeg_lower::edge_recovery::recover_edge_curves;
@@ -284,8 +285,10 @@ fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthes
     let mut bodies = BTreeMap::new();
     let mut gui = String::new();
     let topology = super::topology::Source::new(ctx, &shaped);
+    let mut refused = BTreeSet::new();
     for id in &absent.bodies {
         dropped(&mut losses, id.as_str(), OUT_OF_PRODUCT);
+        refused.insert(id.to_string());
     }
     for (index, body) in shaped.geometry.bodies.iter().enumerate() {
         let written = match unplaced.get(&body.id) {
@@ -298,12 +301,14 @@ fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthes
             Ok(result) => result,
             Err(error) => {
                 dropped(&mut losses, body.id.as_str(), &error.to_string());
+                refused.insert(body.id.to_string());
                 first_refused.get_or_insert_with(|| format!("{}: {error}", body.id));
                 continue;
             }
         };
         for member in &written.omitted {
             dropped(&mut losses, &member.id, &member.reason.to_string());
+            refused.insert(member.id.clone());
             first_refused.get_or_insert_with(|| format!("{}: {}", member.id, member.reason));
         }
         for face in &written.untrimmed {
@@ -450,7 +455,10 @@ fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthes
         ($($arena:ident),*) => {$({
             coverage.$arena = ArenaDisposition::Reported;
             for record in &ir.geometry.$arena {
-                if !held.contains(record.id.as_str()) { dropped(&mut losses,record.id.as_str(),"record is outside the written B-rep"); }
+                let id = record.id.as_str();
+                if !(held.contains(id) || refused.contains(id)) {
+                    dropped(&mut losses, id, "record is outside the written B-rep");
+                }
             }
         })*};
     }
@@ -502,7 +510,8 @@ fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthes
             dropped(&mut losses, point.id.as_str(), "point source association");
         }
     }
-    for face in &ir.geometry.faces {
+    let written = |face: &&Face| held.contains(face.id.as_str());
+    for face in ir.geometry.faces.iter().filter(written) {
         let colored = display
             .stated(&face.id)
             .is_some_and(|look| look.color.is_some());

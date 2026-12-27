@@ -21,8 +21,8 @@ use cadmpeg_ir::ids::{LoopId, PcurveId, VertexId};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::topology::{
-    Edge, EdgeCarrier, EdgeEnds, FaceLoops, Loop, LoopBoundary, LoopRing, PcurveUse, Point, Sense,
-    ShellMember, Vertex,
+    BodyKind, Edge, EdgeCarrier, EdgeEnds, FaceLoops, Loop, LoopBoundary, LoopRing, PcurveUse,
+    Point, Sense, ShellMember, Vertex,
 };
 use cadmpeg_ir::transform::{Transform, Transform2};
 use cadmpeg_ir::units::FinitePoint3;
@@ -326,20 +326,10 @@ fn joined_tube(reach: f64) -> CadIr {
     let carrier = ir.geometry.surfaces.iter_mut().find(|s| s.id == id);
     carrier.expect("the side").geometry =
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface.expect("joined rows")));
-    let mut pcurves = ir.geometry.pcurves.iter_mut();
-    let bottom = pcurves.find(|p| p.id.as_str().ends_with("side-bottom"));
-    let bottom = bottom.expect("the lower curve");
     let near = -1.0e-17;
     let knots = vec![-8.0, -8.0, -4.0, -4.0, near, near, 0.0, 0.0];
     let poles = [0.0, 4.0, 4.0, 8.0, 8.0, 8.0].map(|u| Point2::new(u, 0.0));
-    let joined = PcurveNurbs::from_lanes(1, knots, poles.to_vec(), None, false);
-    bottom.geometry = PcurveGeometry::Nurbs {
-        nurbs: joined.expect("joined lines"),
-    };
-    let use_ = PcurveUse::over(bottom.id.clone(), [-8.0, 0.0], false);
-    let mut coedges = ir.geometry.coedges.iter_mut();
-    let coedge = coedges.find(|c| c.id.as_str().ends_with("side-bottom"));
-    coedge.expect("the lower use").pcurves = vec![use_.expect("a use")];
+    set_lower_curve(&mut ir, knots, poles.to_vec(), 1);
     ir
 }
 
@@ -606,6 +596,152 @@ while os.path.exists(os.path.join(directory, f"{index}.FCStd")):
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The parameter curve of the edge along the lower side of [`tube`].
+fn set_lower_curve(ir: &mut CadIr, knots: Vec<f64>, poles: Vec<Point2>, degree: u32) {
+    let mut pcurves = ir.geometry.pcurves.iter_mut();
+    let lower = pcurves.find(|p| p.id.as_str().ends_with("side-bottom"));
+    let lower = lower.expect("the lower curve");
+    let range = [knots[0], knots[knots.len() - 1]];
+    let nurbs = PcurveNurbs::from_lanes(degree, knots, poles, None, false).expect("a spline");
+    lower.geometry = PcurveGeometry::Nurbs { nurbs };
+    let use_ = PcurveUse::over(lower.id.clone(), range, false).expect("a use");
+    let mut coedges = ir.geometry.coedges.iter_mut();
+    let coedge = coedges.find(|c| c.id.as_str().ends_with("side-bottom"));
+    coedge.expect("the lower use").pcurves = vec![use_];
+}
+
+/// A sheet on the side of [`tube`]. Its boundary is one closed spline from the
+/// middle of the range of the side to `reach` below it.
+fn patch(reach: f64) -> CadIr {
+    let mut ir = tube(0.0, false);
+    let side = side(&ir);
+    let face = ir.geometry.faces.swap_remove(side);
+    ir.geometry.faces = vec![face];
+    let ring_id = ir.geometry.faces[0].loops.stated().next();
+    let ring_id = ring_id.expect("the ring").clone();
+    ir.geometry.loops.retain(|loop_| loop_.id == ring_id);
+    ir.geometry.loops[0].boundary = ring(&["side-bottom"]);
+    let lower = |id: &str| id.ends_with("side-bottom");
+    ir.geometry.coedges.retain(|c| lower(c.id.as_str()));
+    ir.geometry.coedges[0].radial_next = ir.geometry.coedges[0].id.clone();
+    let edge = ir.geometry.coedges[0].edge.clone();
+    ir.geometry.edges.retain(|found| found.id == edge);
+    ir.geometry.bodies[0].kind = BodyKind::Sheet;
+    let (from, middle, half) = (PERIOD / 2.0, CYLINDER_HEIGHT / 2.0, CYLINDER_HEIGHT / 6.0);
+    let [near, far] = [from, from - reach];
+    let poles = [
+        (near, middle),
+        (near, middle + half),
+        (far, middle + half),
+        (far, middle - half),
+        (near, middle - half),
+        (near, middle),
+    ];
+    let knots = vec![0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 4.0, 4.0];
+    let poles = poles.map(|(u, v)| Point2::new(u, v)).to_vec();
+    set_lower_curve(&mut ir, knots, poles, 2);
+    let points = (0..=256_u32)
+        .map(|step| side_point(&ir, f64::from(step) / 64.0))
+        .collect::<Vec<_>>();
+    let mut knots = (0..=256_u32)
+        .map(|step| f64::from(step) / 64.0)
+        .collect::<Vec<_>>();
+    knots.insert(0, 0.0);
+    knots.push(4.0);
+    let start = ir.geometry.edges[0].ends.as_ref().expect("the ends");
+    let vertex = ir.geometry.vertices.iter().find(|v| v.id == start.start);
+    let point = vertex.expect("the vertex").point.clone();
+    let id = ir.geometry.edges[0].curve().expect("the curve").clone();
+    for found in &mut ir.geometry.points {
+        if found.id == point {
+            let at = FinitePoint3::new(points[0]).expect("a point");
+            *found = Point::new(point.clone(), at, None);
+        }
+    }
+    let spline = NurbsCurve::from_lanes(1, knots, points, None, false).expect("a polygon");
+    for curve in &mut ir.geometry.curves {
+        if curve.id == id {
+            curve.geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(spline.clone()));
+        }
+    }
+    ir.geometry.edges[0].carrier = EdgeCarrier::new(Some(id), Some([0.0, 4.0])).expect("a range");
+    ir
+}
+
+/// The point of the side where the only edge of its sheet has the parameter
+/// `at`.
+fn side_point(ir: &CadIr, at: f64) -> Point3 {
+    let use_ = &ir.geometry.coedges[0].pcurves[0];
+    let pcurve = ir.geometry.pcurves.iter().find(|p| p.id == use_.pcurve);
+    let pcurve = &pcurve.expect("the parameter curve").geometry;
+    let uv = pcurve_uv(Standard, pcurve, at).expect("a parameter").get();
+    let index = ModelIndex::new_model_only(ir);
+    let surface = &ir.geometry.faces[0].surface;
+    let point = model_surface_point_by_id(Standard, &index, surface, uv.u, uv.v);
+    point.expect("a point").get()
+}
+
+/// The first parameters of the spline surface of `geometry`.
+fn spline_range(geometry: &Topology) -> [f64; 2] {
+    let mut found = geometry.surfaces.iter().filter_map(|surface| {
+        let SolvedSurfaceGeometry::Nurbs(spline) = surface.geometry.solved()? else {
+            return None;
+        };
+        let knots = spline.u_knots().as_slice();
+        Some([knots[0], knots[knots.len() - 1]])
+    });
+    found.next().expect("the spline surface")
+}
+
+#[test]
+fn a_boundary_below_its_ends_lies_in_the_knots_of_its_surface() {
+    let patch = patch(3.0);
+    let read = read_back(&patch);
+    let [low, high] = spline_range(&read);
+    let mut again = CadIr::empty();
+    again.geometry = read;
+    let pcurve = &again.geometry.pcurves[0].geometry;
+    for step in 0..=64_u32 {
+        let at = f64::from(step) / 16.0;
+        let uv = pcurve_uv(Standard, pcurve, at).expect("a parameter").get();
+        assert!(
+            (low - 1.0e-6..=high).contains(&uv.u),
+            "{uv:?} leaves {low}..{high}"
+        );
+        let (found, expected) = (side_point(&again, at), side_point(&patch, at));
+        assert!(
+            found.distance(expected) < 1.0e-5,
+            "{found:?} is not {expected:?}"
+        );
+    }
+}
+
+#[test]
+fn a_pole_below_its_curve_does_not_move_the_period_of_a_surface() {
+    let mut ir = tube(0.0, false);
+    let poles = [0.0, 4.0, -0.5, PERIOD, PERIOD].map(|u| Point2::new(u, 0.0));
+    let knots = vec![0.0, 0.0, 0.0, 2.0, 4.0, 8.0, 8.0, 8.0];
+    set_lower_curve(&mut ir, knots, poles.to_vec(), 2);
+    let [low, high] = spline_range(&read_back(&ir));
+    assert!(low.abs() < 1.0e-6 && (high - PERIOD).abs() < 1.0e-6);
+}
+
+#[test]
+fn a_boundary_longer_than_a_period_leaves_out_its_face_alone() {
+    let mut ir = tube(0.0, false);
+    let poles = [0.0, -12.0, -12.0, PERIOD, PERIOD].map(|u| Point2::new(u, 0.0));
+    let knots = vec![0.0, 0.0, 0.0, 2.0, 4.0, 8.0, 8.0, 8.0];
+    set_lower_curve(&mut ir, knots, poles.to_vec(), 2);
+    let side = ir.geometry.faces[side(&ir)].id.as_str();
+    let plan = FcstdCodec.plan(EncodeInput::new(&ir, None));
+    let plan = plan.expect("the other faces are written");
+    let named = plan.report().losses.iter();
+    let named = named.filter(|loss| loss.message.contains(side));
+    let codes = named.map(|loss| loss.code.local_code().to_owned());
+    assert_eq!(codes.collect::<Vec<_>>(), ["writer.record-omitted"]);
+    assert_eq!(read_back(&ir).faces.len(), 2);
 }
 
 #[test]

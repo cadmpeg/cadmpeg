@@ -37,8 +37,8 @@ use operand::Links;
 use operation::ReadOperation;
 
 use self::v11::sketches::{
-    OperandTarget, StoredAlignment, StoredConstraint, StoredExternal, StoredOperand, StoredSketch,
-    StoredSketches,
+    datum_part, sketch_axis, OperandTarget, StoredAlignment, StoredConstraint, StoredExternal,
+    StoredOperand, StoredSketch, StoredSketches,
 };
 use crate::brep::ShapePayloadMeta;
 use crate::enumeration::Enumeration;
@@ -4055,19 +4055,19 @@ fn frame_axis_reference(
         "App::Line" => x_axis,
         "PartDesign::Line" => z_axis,
         "PartDesign::Plane" | "App::Plane" => z_axis,
-        "PartDesign::CoordinateSystem" => match selector {
-            Some("X_Axis" | "XAxis" | "X") => x_axis,
-            Some("Y_Axis" | "YAxis" | "Y") => y_axis,
-            Some("Z_Axis" | "ZAxis" | "Z") | None => z_axis,
-            _ => return Ok(None),
-        },
-        kind if is_sketch(kind) => match selector {
-            Some("H_Axis") => x_axis,
-            Some("V_Axis") => y_axis,
-            Some("N_Axis") | None => z_axis,
-            _ => return Ok(None),
-        },
-        _ => return Ok(None),
+        kind => {
+            let named = match kind {
+                "PartDesign::CoordinateSystem" => datum_part,
+                kind if is_sketch(kind) => sketch_axis,
+                _ => return Ok(None),
+            };
+            match selector.map_or(Some(PrincipalEntity::ZAxis), named) {
+                Some(PrincipalEntity::XAxis) => x_axis,
+                Some(PrincipalEntity::YAxis) => y_axis,
+                Some(PrincipalEntity::ZAxis) => z_axis,
+                _ => return Ok(None),
+            }
+        }
     };
     Ok(Some((
         origin,
@@ -4089,16 +4089,22 @@ fn plane_reference(
     let normal = match object.type_name.as_str() {
         "PartDesign::Plane" | "App::Plane" => z_axis,
         "PartDesign::CoordinateSystem" => match selector {
-            Some("XY_Plane" | "XYPlane" | "XY") | None => z_axis,
-            Some("XZ_Plane" | "XZPlane" | "XZ") => y_axis,
-            Some("YZ_Plane" | "YZPlane" | "YZ") => x_axis,
-            _ => return None,
+            None => z_axis,
+            Some(name) => match datum_part(name)? {
+                PrincipalEntity::XyPlane => z_axis,
+                PrincipalEntity::XzPlane => y_axis,
+                PrincipalEntity::YzPlane => x_axis,
+                _ => return None,
+            },
         },
         kind if is_sketch(kind) => match selector {
-            None | Some("N_Axis") => z_axis,
-            Some("H_Axis") => y_axis,
-            Some("V_Axis") => x_axis,
-            _ => return None,
+            None => z_axis,
+            Some(name) => match sketch_axis(name)? {
+                PrincipalEntity::ZAxis => z_axis,
+                PrincipalEntity::XAxis => y_axis,
+                PrincipalEntity::YAxis => x_axis,
+                _ => return None,
+            },
         },
         _ => return None,
     };

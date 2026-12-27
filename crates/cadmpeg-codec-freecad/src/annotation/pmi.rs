@@ -321,7 +321,7 @@ impl Reader<'_, '_> {
                 presentation.text = self.rich_text(text);
                 presentation.placement = self.placement(losses, |reader| {
                     match bool_property(reader.facts.owned, "OriginCentered") {
-                        Some(false) => Ok(None),
+                        Some(false) => None,
                         _ => {
                             reader
                                 .facts
@@ -348,11 +348,7 @@ impl Reader<'_, '_> {
                 presentation.form = Some(PresentationForm::Symbol);
                 presentation.text = self.lines("TailText", text);
                 presentation.placement = self.placement(losses, |reader| {
-                    if reader.since_1_0 {
-                        reader.offset()
-                    } else {
-                        Ok(None)
-                    }
+                    reader.since_1_0.then(|| reader.offset()).flatten()
                 })?;
             }
             Kind::DrawViewBalloon => {
@@ -364,9 +360,9 @@ impl Reader<'_, '_> {
             Kind::DrawLeaderLine | Kind::DrawLeaderLinePython => {
                 let mut path = Vec::new();
                 presentation.placement = self.placement(losses, |reader| {
-                    let (at, points) = reader.leader()?;
+                    let (at, points) = reader.leader();
                     path = points;
-                    Ok(at)
+                    at
                 })?;
                 presentation.form = Some(PresentationForm::Leader { path });
             }
@@ -563,7 +559,7 @@ impl Reader<'_, '_> {
     fn placement(
         &mut self,
         losses: &mut Vec<LossNote>,
-        at: impl FnOnce(&mut Self) -> Result<Option<FiniteVector<2>>, CodecError>,
+        at: impl FnOnce(&mut Self) -> Option<FiniteVector<2>>,
     ) -> Result<Option<Placement>, CodecError> {
         let Some(host) = self.host else {
             return Ok(None);
@@ -591,7 +587,7 @@ impl Reader<'_, '_> {
             On::Drawing { .. } => false,
         };
         let at = if host.positions() && !moved {
-            at(self)?
+            at(self)
         } else {
             None
         };
@@ -622,24 +618,17 @@ impl Reader<'_, '_> {
         }))
     }
 
-    fn offset(&mut self) -> Result<Option<FiniteVector<2>>, CodecError> {
-        let position = self.position()?;
+    fn offset(&mut self) -> Option<FiniteVector<2>> {
+        let position = self.position();
         if position.is_some() {
             self.facts.consumed.extend(["X", "Y"]);
         }
-        Ok(position)
+        position
     }
 
-    fn position(&self) -> Result<Option<FiniteVector<2>>, CodecError> {
-        let coordinate = |name| -> Result<Option<f64>, CodecError> {
-            Ok(self
-                .facts
-                .peek(name, "Float")
-                .and_then(|text| text.parse().ok()))
-        };
-        Ok(coordinate("X")?
-            .zip(coordinate("Y")?)
-            .and_then(|(x, y)| FiniteVector::new([x, y])))
+    fn position(&self) -> Option<FiniteVector<2>> {
+        let coordinate = |name| self.facts.peek(name, "Float")?.parse().ok();
+        FiniteVector::new([coordinate("X")?, coordinate("Y")?])
     }
 
     fn rotation(&mut self, placement: &mut Option<Placement>) {
@@ -670,18 +659,16 @@ impl Reader<'_, '_> {
         }
     }
 
-    fn balloon_at(&mut self) -> Result<Option<FiniteVector<2>>, CodecError> {
-        let Some(scale) = self.view().and_then(|view| self.frames.scale(view)) else {
-            return Ok(None);
-        };
-        let at = self.position()?.and_then(|position| {
+    fn balloon_at(&mut self) -> Option<FiniteVector<2>> {
+        let scale = self.view().and_then(|view| self.frames.scale(view))?;
+        let at = self.position().and_then(|position| {
             let [x, y] = position.get();
             FiniteVector::new([x * scale.get(), y * scale.get()])
         });
         if at.is_some() {
             self.facts.consumed.extend(["X", "Y"]);
         }
-        Ok(at)
+        at
     }
 
     fn tip(&mut self) -> Option<FiniteVector<2>> {
@@ -702,16 +689,16 @@ impl Reader<'_, '_> {
         tip
     }
 
-    fn leader(&mut self) -> Result<(Option<FiniteVector<2>>, Vec<FiniteVector<2>>), CodecError> {
+    fn leader(&mut self) -> (Option<FiniteVector<2>>, Vec<FiniteVector<2>>) {
         let nothing = (None, Vec::new());
         let Some((view, scale)) = self
             .view()
             .and_then(|view| Some((view, self.frames.scale(view)?.get())))
         else {
-            return Ok(nothing);
+            return nothing;
         };
         let Some(rotation) = self.frames.rotation(view) else {
-            return Ok(nothing);
+            return nothing;
         };
         let flag = |name| bool_property(self.facts.owned, name);
         let rotates = flag("RotatesWithParent");
@@ -719,17 +706,17 @@ impl Reader<'_, '_> {
         let horizontal = flag("AutoHorizontal") == Some(true);
         let turned = rotation != 0.0;
         if turned && rotates.is_none() {
-            return Ok(nothing);
+            return nothing;
         }
         let turn = |[x, y]: [f64; 2], angle: f64| {
             let (sin, cos) = angle.sin_cos();
             [x * cos - y * sin, x * sin + y * cos]
         };
-        let Some(attach) = self.position()?.map(|position| {
+        let Some(attach) = self.position().map(|position| {
             let [x, y] = position.get();
             turn([x * scale, y * scale], rotation)
         }) else {
-            return Ok(nothing);
+            return nothing;
         };
         self.facts.consumed.extend(["X", "Y"]);
         let at = FiniteVector::new(attach);
@@ -738,7 +725,7 @@ impl Reader<'_, '_> {
             .points("WayPoints")
             .filter(|_| !(pixels || turned && horizontal))
         else {
-            return Ok((at, Vec::new()));
+            return (at, Vec::new());
         };
         let angle = if rotates == Some(true) { rotation } else { 0.0 };
         let size = if scalable { scale } else { 1.0 };
@@ -762,14 +749,14 @@ impl Reader<'_, '_> {
             .map(|[x, y]| FiniteVector::new([attach[0] + x, attach[1] + y]))
             .collect::<Option<Vec<_>>>();
         let Some(path) = path else {
-            return Ok((at, Vec::new()));
+            return (at, Vec::new());
         };
         self.facts.consumed.insert("WayPoints");
         self.facts.consume_typed(
             &["Scalable", "RotatesWithParent", "AutoHorizontal"],
             "App::PropertyBool",
         );
-        Ok((at, path))
+        (at, path)
     }
 
     fn points(&self, name: &str) -> Option<Vec<FiniteVector<3>>> {

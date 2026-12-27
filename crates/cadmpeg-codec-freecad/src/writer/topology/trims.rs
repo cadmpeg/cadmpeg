@@ -27,6 +27,7 @@ use super::{axes_text, joined_spline, spline_text, unsupported, Shapes, Source, 
 
 const EPS_ANGLE: f64 = 1.0e-9;
 const EPS_UNIT_SPEED: f64 = 1.0e-12;
+const EPS_REACH: f64 = 1.0e-9;
 
 fn reversed_if(sense: Sense, [start, end]: [f64; 2]) -> [f64; 2] {
     match sense {
@@ -115,6 +116,37 @@ impl Trim {
         }
     }
 
+    /// The smallest and the largest value of one coordinate.
+    fn reach(&self, axis: usize) -> [f64; 2] {
+        let ends = self.ends(Sense::Forward).map(|end| end[axis]);
+        let mut reach = [ends[0].min(ends[1]), ends[0].max(ends[1])];
+        let mut parts = match &self.image {
+            Image::Line { .. } => Vec::new(),
+            Image::Spline(spline) => vec![spline.clone()],
+        };
+        while let Some(part) = parts.pop() {
+            let mut values = part.poles().iter().map(|pole| pole[axis] / pole[3]);
+            let first = values.next().unwrap_or(ends[0]);
+            let last = values.clone().next_back().unwrap_or(first);
+            reach = [reach[0].min(first).min(last), reach[1].max(first).max(last)];
+            let hull = values.fold([first; 2], |[low, high], value| {
+                [low.min(value), high.max(value)]
+            });
+            let slack = EPS_REACH * hull[0].abs().max(hull[1].abs());
+            if reach[0] - slack <= hull[0] && hull[1] <= reach[1] + slack {
+                continue;
+            }
+            let [start, end] = part.domain();
+            let middle = start.midpoint(end);
+            let halves = [[start, middle], [middle, end]].map(|half| part.restricted(half, 0.0));
+            match halves {
+                [Ok(left), Ok(right)] => parts.extend([left, right]),
+                _ => reach = [reach[0].min(hull[0]), reach[1].max(hull[1])],
+            }
+        }
+        reach
+    }
+
     /// Maps each coordinate `x` to `scale · x + offset`.
     fn map(&mut self, scale: [f64; 2], offset: [f64; 2]) {
         match &mut self.image {
@@ -193,24 +225,6 @@ impl Lap {
         for use_ in &mut self.uses {
             use_.trim.map([1.0; 2], by);
         }
-    }
-
-    fn points(&self) -> impl Iterator<Item = [f64; 2]> + '_ {
-        self.uses.iter().flat_map(|use_| use_.trim.ends(use_.sense))
-    }
-
-    fn low(&self, axis: usize) -> f64 {
-        self.points()
-            .map(|point| point[axis])
-            .fold(f64::INFINITY, f64::min)
-    }
-
-    fn middle(&self, axis: usize) -> f64 {
-        let high = self
-            .points()
-            .map(|point| point[axis])
-            .fold(f64::NEG_INFINITY, f64::max);
-        self.low(axis).midpoint(high)
     }
 
     /// The parameters where the use at `position` starts.
@@ -615,20 +629,22 @@ impl Shapes<'_, '_, '_, '_> {
         }
         laps.append(&mut around);
         let periods = chart.surface.periodic_domains();
-        let mut middle: Option<[f64; 2]> = None;
+        let mut middles = [None; 2];
         for lap in &mut laps {
             let shift = std::array::from_fn(|axis| {
                 let Some([start, end]) = periods[axis] else {
                     return 0.0;
                 };
                 let period = end - start;
-                match middle {
-                    Some(middle) => whole_periods(middle[axis] - lap.middle(axis), period),
-                    None => -((lap.low(axis) - start) / period + EPS_ANGLE).floor() * period,
-                }
+                let [low, high] = reach(&lap.uses, axis);
+                let shift = match middles[axis] {
+                    Some(middle) => whole_periods(middle - low.midpoint(high), period),
+                    None => -((low - start) / period + EPS_ANGLE).floor() * period,
+                };
+                middles[axis].get_or_insert(low.midpoint(high) + shift);
+                shift
             });
             lap.shift(shift);
-            middle.get_or_insert_with(|| [lap.middle(0), lap.middle(1)]);
         }
         Ok((laps.into_iter().map(|lap| lap.uses).collect(), closed))
     }
@@ -660,13 +676,11 @@ impl Shapes<'_, '_, '_, '_> {
     }
 }
 
-/// The smallest parameters that the curves of `wires` reach.
-pub(super) fn low_corner(wires: &[Vec<Use>]) -> [f64; 2] {
-    wires
-        .iter()
-        .flatten()
-        .flat_map(|use_| use_.trim.ends(use_.sense))
-        .fold([f64::INFINITY; 2], |low, end| {
-            [low[0].min(end[0]), low[1].min(end[1])]
-        })
+/// The smallest and the largest value that the curves of `uses` have in one
+/// parameter.
+pub(super) fn reach<'u>(uses: impl IntoIterator<Item = &'u Use>, axis: usize) -> [f64; 2] {
+    let reaches = uses.into_iter().map(|use_| use_.trim.reach(axis));
+    reaches.fold([f64::INFINITY, f64::NEG_INFINITY], |[low, high], reach| {
+        [low.min(reach[0]), high.max(reach[1])]
+    })
 }

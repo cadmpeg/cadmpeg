@@ -36,6 +36,7 @@ use cadmpeg_ir::topology::Unstated;
 
 use crate::loss::FreecadLossCode;
 use crate::native::{id_key, EntryRecord, ObjectRecord, PropertyRecord};
+use crate::property_type::{link_form, LinkForm};
 use operation::operation_id;
 use parameter::{Fields, Owner, Parameters};
 use source::Graph;
@@ -163,8 +164,10 @@ struct Steps<'a> {
 
 fn inputs<'a>(graph: &Graph<'a>, object: &ObjectRecord) -> Option<Vec<&'a ObjectRecord>> {
     let base = graph.names.property(object, "Base")?;
-    let whole = base.type_name.starts_with("App::PropertyLink")
-        && !base.type_name.starts_with("App::PropertyLinkSub");
+    let whole = matches!(
+        link_form(&base.type_name),
+        Some(LinkForm::Link | LinkForm::LinkList)
+    );
     whole.then(|| graph.links(object, "Base"))
 }
 

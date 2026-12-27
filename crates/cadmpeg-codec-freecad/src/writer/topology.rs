@@ -22,13 +22,15 @@ use cadmpeg_lower::joined_knots::joined_knots;
 use cadmpeg_lower::use_intervals::UseIntervals;
 
 use crate::topology_transfer::occt_parabola_range;
-use trims::{low_corner, Chart, Use};
+use trims::{reach, Chart, Use};
 
 mod trims;
 
 // resource-cap: MAX_ARCS = N
 const MAX_ARCS: u32 = 64;
 const EPS_VERTEX: f64 = 1.0e-7;
+/// The share of a period by which a fitted boundary may pass the seam.
+const EPS_PERIOD: f64 = 1.0e-4;
 
 /// The document whose bodies are written.
 pub(super) struct Source<'a, 'ctx, 'arena> {
@@ -420,6 +422,7 @@ impl Shapes<'_, '_, '_, '_> {
             surface: geometry.as_ref(),
             reversed: sense == Sense::Reversed,
         };
+        let mut closes = !curved;
         let trimmed = match rings {
             Some(rings) if curved && !rings.is_empty() => {
                 let (trimmed, closed) =
@@ -428,21 +431,17 @@ impl Shapes<'_, '_, '_, '_> {
                     .iter()
                     .map(|uses| uses.iter().map(|use_| (use_.edge, use_.sense)).collect())
                     .collect();
-                if !closed {
-                    self.untrimmed.push(face.id.to_string());
-                }
+                closes = closed;
                 Some(trimmed)
             }
             _ if !poles.is_empty() => return Err(unsupported("vertex loop")),
-            _ => {
-                if curved {
-                    self.untrimmed.push(face.id.to_string());
-                }
-                None
-            }
+            _ => None,
         };
-        let low = trimmed.as_deref().map(low_corner);
-        self.surfaces.push(surface_text(geometry.as_ref(), low)?);
+        let surface_text = surface_text(geometry.as_ref(), trimmed.as_deref())?;
+        self.surfaces.push(surface_text);
+        if !closes {
+            self.untrimmed.push(face.id.to_string());
+        }
         self.held.push(surface.id.to_string());
         let surface_index = self.surfaces.len();
         if let Some(trimmed) = trimmed {
@@ -559,11 +558,11 @@ fn curve_text(curve: &NurbsCurve) -> Result<String, CodecError> {
     Ok(spline_text(degree, poles, weights.is_some(), &knots))
 }
 
-/// The record of `geometry`. That of a periodic spline is the period from
-/// `low`, or its own.
+/// The record of `geometry`. That of a periodic spline is the period from the
+/// smallest parameter of `wires`, or its own.
 fn surface_text(
     geometry: &SolvedSurfaceGeometry,
-    low: Option<[f64; 2]>,
+    wires: Option<&[Vec<Use>]>,
 ) -> Result<String, CodecError> {
     Ok(match geometry {
         SolvedSurfaceGeometry::Plane(p) => {
@@ -598,12 +597,22 @@ fn surface_text(
             if domains == [None, None] {
                 return nurbs_text(surface);
             }
-            let [u, v] = std::array::from_fn(|axis| {
-                domains[axis].map(|[start, end]| {
-                    let from = low.map_or(start, |low| low[axis]);
-                    [from, from + (end - start)]
-                })
-            });
+            let boundary = wires.map(|wires| wires.iter().flatten());
+            let mut window = [None; 2];
+            for (axis, domain) in domains.into_iter().enumerate() {
+                let Some([start, end]) = domain else {
+                    continue;
+                };
+                let period = end - start;
+                let [from, to] = boundary
+                    .clone()
+                    .map_or([start, end], |uses| reach(uses, axis));
+                if to - from > period * (1.0 + EPS_PERIOD) {
+                    return Err(unsupported("boundary longer than a period of its surface"));
+                }
+                window[axis] = Some([from, from + period]);
+            }
+            let [u, v] = window;
             let opened = surface
                 .restricted(u, v, RANGE_ROUNDING)
                 .map_err(|_| unsupported("periodic surface with an open seam"))?;

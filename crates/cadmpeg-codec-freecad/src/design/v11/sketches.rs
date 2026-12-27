@@ -1630,27 +1630,31 @@ pub(crate) fn frame_part(
     frame: Option<&FeatureId>,
     name: &str,
 ) -> Option<PickTarget> {
-    match sketch {
-        Some(sketch) => sketch_axis(sketch, name),
-        None => datum_part(frame?, name),
-    }
+    Some(match sketch {
+        Some(sketch) => PickTarget::SketchFrame {
+            sketch: sketch.clone(),
+            entity: sketch_axis(name)?,
+        },
+        None => PickTarget::Datum {
+            feature: frame?.clone(),
+            part: Some(DatumPart::Principal(datum_part(name)?)),
+        },
+    })
 }
 
-fn sketch_axis(sketch: &SketchId, name: &str) -> Option<PickTarget> {
-    let entity = match name {
+/// The axis that `FreeCAD` names `name` of a sketch.
+pub(crate) fn sketch_axis(name: &str) -> Option<PrincipalEntity> {
+    Some(match name {
         "H_Axis" => PrincipalEntity::XAxis,
         "V_Axis" => PrincipalEntity::YAxis,
         "N_Axis" => PrincipalEntity::ZAxis,
         _ => return None,
-    };
-    Some(PickTarget::SketchFrame {
-        sketch: sketch.clone(),
-        entity,
     })
 }
 
-fn datum_part(frame: &FeatureId, name: &str) -> Option<PickTarget> {
-    let entity = match name {
+/// The axis or plane that `FreeCAD` names `name` of a coordinate system.
+pub(crate) fn datum_part(name: &str) -> Option<PrincipalEntity> {
+    Some(match name {
         "X_Axis" | "XAxis" | "X" => PrincipalEntity::XAxis,
         "Y_Axis" | "YAxis" | "Y" => PrincipalEntity::YAxis,
         "Z_Axis" | "ZAxis" | "Z" => PrincipalEntity::ZAxis,
@@ -1658,10 +1662,6 @@ fn datum_part(frame: &FeatureId, name: &str) -> Option<PickTarget> {
         "XZ_Plane" | "XZPlane" | "XZ" => PrincipalEntity::XzPlane,
         "YZ_Plane" | "YZPlane" | "YZ" => PrincipalEntity::YzPlane,
         _ => return None,
-    };
-    Some(PickTarget::Datum {
-        feature: frame.clone(),
-        part: Some(DatumPart::Principal(entity)),
     })
 }
 

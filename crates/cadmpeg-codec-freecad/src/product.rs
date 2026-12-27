@@ -926,6 +926,9 @@ pub(crate) fn definition_shape_owners<'a>(
         .collect())
 }
 
+const EPS_RESIDUAL: f64 = 1.0e-9;
+const EPS_RESIDUAL_AXES: f64 = 1.0e-12;
+
 fn project(
     ctx: &DecodeContext<'_>,
     sources: &Sources<'_>,
@@ -1043,7 +1046,7 @@ fn project(
             let residual = from_object
                 .compose(body.transform.unwrap_or_default())
                 .map_err(CodecError::malformed)?;
-            if residual != Transform::default() {
+            if !residual.agrees_with(Transform::default(), EPS_RESIDUAL, EPS_RESIDUAL_AXES) {
                 residuals.insert(body.id.clone(), residual);
             }
         }

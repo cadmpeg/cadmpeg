@@ -5,7 +5,7 @@ use std::io::Cursor;
 
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::document::Topology;
-use cadmpeg_ir::geometry::analytic::{ParabolaCurve, SphereSurface, TorusSurface};
+use cadmpeg_ir::geometry::analytic::{ConeSurface, ParabolaCurve, SphereSurface, TorusSurface};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{
     CurveGeometry, ProceduralCurve, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
@@ -153,6 +153,9 @@ fn a_body_with_an_edge_without_a_carrier_keeps_its_other_faces() {
         })
         .expect("a rim");
     circle.geometry = CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None });
+    for face in &mut ir.geometry.faces {
+        face.name = None;
+    }
     let mut bytes = Vec::new();
     let report = FcstdCodec
         .plan(EncodeInput::new(&ir, None))
@@ -162,19 +165,11 @@ fn a_body_with_an_edge_without_a_carrier_keeps_its_other_faces() {
     let omitted = |face: &cadmpeg_ir::topology::Face| {
         report.losses.iter().any(|loss| {
             loss.code.local_code() == "writer.record-omitted"
-                && loss
-                    .message
-                    .contains(face.loops.stated().next().expect("a loop").as_str())
+                && loss.message.contains(face.id.as_str())
         })
     };
-    assert_eq!(
-        ir.geometry
-            .faces
-            .iter()
-            .filter(|face| omitted(face))
-            .count(),
-        2
-    );
+    let left_out = ir.geometry.faces.iter().filter(|face| omitted(face));
+    assert_eq!(left_out.count(), 2, "{:#?}", report.losses);
     let read = read_back(&ir);
     assert_eq!(read.faces.len(), 1);
     assert_eq!(read.edges.len(), 1);
@@ -228,6 +223,33 @@ fn barrel(surface: SolvedSurfaceGeometry, sense: Sense) -> CadIr {
         .expect("the side's surface")
         .geometry = SurfaceGeometry::Solved(surface);
     ir
+}
+
+#[test]
+fn a_face_that_is_left_out_is_named_once() {
+    let elliptical = ConeSurface::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        CYLINDER_RADIUS,
+        0.5,
+        0.1,
+    );
+    let surface = SolvedSurfaceGeometry::Cone(elliptical.expect("a cone"));
+    let ir = barrel(surface, Sense::Forward);
+    let mut faces = ir.geometry.faces.iter();
+    let side = faces.find(|f| f.name.as_deref() == Some("side"));
+    let side = side.expect("the side").id.as_str();
+    let plan = FcstdCodec.plan(EncodeInput::new(&ir, None));
+    let plan = plan.expect("the other faces are written");
+    let losses = plan.report().losses.iter();
+    let named = losses.filter(|loss| loss.message.contains(side));
+    let named = named.map(|loss| (loss.code.local_code(), loss.message.as_str()));
+    let named = named.collect::<Vec<_>>();
+    assert!(
+        matches!(named[..], [("writer.record-omitted", _)]),
+        "{named:?}"
+    );
 }
 
 #[test]
