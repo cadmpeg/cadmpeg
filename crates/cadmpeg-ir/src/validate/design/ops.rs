@@ -26,8 +26,8 @@ mod tests;
 
 use super::{error, warning};
 
-use super::records::{DesignRecords, MemberKey};
 use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation};
+use crate::queries::design::{DesignRecords, MemberKey};
 use crate::report::check::Finding;
 
 #[derive(Clone, Copy)]

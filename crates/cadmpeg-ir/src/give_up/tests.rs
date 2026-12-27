@@ -1454,7 +1454,7 @@ fn resolved_findings(ir: &CadIr) -> BTreeSet<String> {
 /// geometry's one body reaches each of its records, so a state without that
 /// body holds none of them (§5.4, §5.6, §8.1).
 fn assert_base_withdrawn(ir: &CadIr) {
-    let ids = crate::design::edit::states::ids(&ir.geometry);
+    let ids = crate::queries::entities::ids(&ir.geometry);
     let removed: BTreeSet<String> = delta(ir)
         .removed
         .iter()

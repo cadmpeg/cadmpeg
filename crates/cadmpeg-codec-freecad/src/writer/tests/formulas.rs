@@ -4,8 +4,8 @@
 use std::fs;
 
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
-use cadmpeg_ir::design::edit::{evaluate, Value};
 use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, ExpressionToken};
+use cadmpeg_ir::design::expr_eval::{evaluate, Value};
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::units::Quantity;
 

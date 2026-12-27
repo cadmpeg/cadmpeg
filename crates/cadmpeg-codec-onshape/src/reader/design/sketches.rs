@@ -79,26 +79,20 @@ fn sketch_records(
     support: Vec<cadmpeg_ir::design::construction::ConstructionInput>,
 ) -> Mapping<(Sketch, Vec<SketchEntity<Planar>>)> {
     let sketch = Sketch {
-        loops: Vec::new(),
-        id: source.id.clone(),
-        owner: owner.clone(),
         name: source.name.clone(),
-        plane: SketchPlane::Placed(Box::new(Construction {
-            resolved: Some(source.frame.value()?),
-            inputs: support,
-            after: Vec::new(),
-            solution: None,
-            mode: None,
-            resolved_in: BTreeMap::new(),
-        })),
-        origin: None,
-        solve: SketchSolve {
-            state: None,
-            status: EvaluationStatus::Current,
-        },
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-        native_ref: None,
+        ..Sketch::new(
+            source.id.clone(),
+            owner.clone(),
+            SketchPlane::Placed(Box::new(Construction {
+                resolved: Some(source.frame.value()?),
+                inputs: support,
+                after: Vec::new(),
+                solution: None,
+                mode: None,
+                resolved_in: BTreeMap::new(),
+            })),
+            SketchSolve::new(EvaluationStatus::Current),
+        )
     };
     let mut entities = source
         .all_entities()

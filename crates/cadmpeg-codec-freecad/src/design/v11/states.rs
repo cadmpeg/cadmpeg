@@ -34,7 +34,6 @@ use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::container::{Container, OrderedKind};
-use cadmpeg_ir::design::edit::{EditError, ExtentIndex};
 use cadmpeg_ir::design::evaluation::{BaseChain, Evaluation, StateBase, StateContent, StateDelta};
 use cadmpeg_ir::design::feature::{builds_tool_body, FeatureOperation};
 use cadmpeg_ir::design::ids::EvaluationId;
@@ -55,6 +54,7 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::native::native_record_id;
+use cadmpeg_ir::queries::{EditError, ExtentIndex};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 use cadmpeg_ir::schema::ArenaRecord;

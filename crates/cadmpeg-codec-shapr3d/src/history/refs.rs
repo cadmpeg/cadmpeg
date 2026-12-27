@@ -1401,8 +1401,8 @@ impl<'a> TopologyResolver<'a> {
                     witness: None,
                     resolved: None,
                     resolution: Some(PickResolution::Unresolved(UnresolvedPick {
-                        reason,
                         candidates: (!candidates.is_empty()).then_some(candidates),
+                        ..UnresolvedPick::new(reason)
                     })),
                 },
                 true,
@@ -1419,16 +1419,8 @@ impl<'a> TopologyResolver<'a> {
     ) -> (SetSelection, usize) {
         let (picks, unresolved) = self.build_dedup_picks(names, raw_ids, kind);
         let selection = Members::new(picks).map_or_else(
-            |_| Selection {
-                at: Anchor::Current,
-                picks: Picks::Unread,
-                native: None,
-            },
-            |members| Selection {
-                at: Anchor::Current,
-                picks: Picks::Named(members),
-                native: None,
-            },
+            |_| Selection::new(Anchor::Current, Picks::Unread),
+            |members| Selection::new(Anchor::Current, Picks::Named(members)),
         );
         (selection, unresolved)
     }
@@ -1442,16 +1434,8 @@ impl<'a> TopologyResolver<'a> {
     ) -> (OrderedSelection, usize) {
         let (picks, unresolved) = self.build_dedup_picks(names, raw_ids, kind);
         let selection = Members::new(picks).map_or_else(
-            |_| Selection {
-                at: Anchor::Current,
-                picks: Picks::Unread,
-                native: None,
-            },
-            |members| Selection {
-                at: Anchor::Current,
-                picks: Picks::Named(members),
-                native: None,
-            },
+            |_| Selection::new(Anchor::Current, Picks::Unread),
+            |members| Selection::new(Anchor::Current, Picks::Named(members)),
         );
         (selection, unresolved)
     }
