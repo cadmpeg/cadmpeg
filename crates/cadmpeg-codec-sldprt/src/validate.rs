@@ -35,12 +35,13 @@ pub(crate) fn validate_native(
     for history in &native.feature_histories {
         if let Err(error) = crate::history::validate_feature_graph(&history.features) {
             findings.push(Finding {
-                related: Vec::new(),
-                check: Check::NativeLinks,
-                rule: cadmpeg_ir::rule_name!("sldprt/validate.feature-history-graph"),
-                severity: Severity::Error,
-                message: error.to_string(),
                 entity: Some(history.id.clone()),
+                ..Finding::new(
+                    Check::NativeLinks,
+                    cadmpeg_ir::rule_name!("sldprt/validate.feature-history-graph"),
+                    Severity::Error,
+                    error.to_string(),
+                )
             });
         }
         if !history.content.is_empty() {
@@ -111,11 +112,13 @@ pub(crate) fn validate_native(
                             .cloned()
                             .into_iter()
                             .collect(),
-                        check: Check::NativeLinks,
-                        rule: cadmpeg_ir::rule_name!("sldprt/validate.history-content"),
-                        severity: Severity::Error,
-                        message,
                         entity: Some(history.id.clone()),
+                        ..Finding::new(
+                            Check::NativeLinks,
+                            cadmpeg_ir::rule_name!("sldprt/validate.history-content"),
+                            Severity::Error,
+                            message,
+                        )
                     });
                 }
             }
@@ -126,17 +129,19 @@ pub(crate) fn validate_native(
                 .filter(|id| seen_configurations.insert(*id))
             {
                 findings.push(Finding {
-                    rule: cadmpeg_ir::rule_name!(
-                        "sldprt/validate.solidworks-history-root-omits-configuration"
-                    ),
                     related: (missing != history.id.as_str())
                         .then(|| missing.to_owned())
                         .into_iter()
                         .collect(),
-                    check: Check::NativeLinks,
-                    severity: Severity::Error,
-                    message: format!("SolidWorks history root omits configuration {missing}"),
                     entity: Some(history.id.clone()),
+                    ..Finding::new(
+                        Check::NativeLinks,
+                        cadmpeg_ir::rule_name!(
+                            "sldprt/validate.solidworks-history-root-omits-configuration"
+                        ),
+                        Severity::Error,
+                        format!("SolidWorks history root omits configuration {missing}"),
+                    )
                 });
             }
             for missing in history
@@ -147,17 +152,19 @@ pub(crate) fn validate_native(
                 .filter(|id| seen_features.insert(*id))
             {
                 findings.push(Finding {
-                    rule: cadmpeg_ir::rule_name!(
-                        "sldprt/validate.solidworks-history-root-omits-feature"
-                    ),
                     related: (missing != history.id.as_str())
                         .then(|| missing.to_owned())
                         .into_iter()
                         .collect(),
-                    check: Check::NativeLinks,
-                    severity: Severity::Error,
-                    message: format!("SolidWorks history root omits feature {missing}"),
                     entity: Some(history.id.clone()),
+                    ..Finding::new(
+                        Check::NativeLinks,
+                        cadmpeg_ir::rule_name!(
+                            "sldprt/validate.solidworks-history-root-omits-feature"
+                        ),
+                        Severity::Error,
+                        format!("SolidWorks history root omits feature {missing}"),
+                    )
                 });
             }
         }
@@ -179,15 +186,16 @@ pub(crate) fn validate_native(
     {
         if feature.input_class.as_deref() != expected_class {
             findings.push(Finding {
-                rule: cadmpeg_ir::rule_name!(
-                    "sldprt/validate.solidworks-history-feature-class-does-not"
-                ),
-                related: Vec::new(),
-                check: Check::NativeLinks,
-                severity: Severity::Error,
-                message: "SolidWorks history feature class does not match its feature-input index"
-                    .into(),
                 entity: Some(feature.id.clone()),
+                ..Finding::new(
+                    Check::NativeLinks,
+                    cadmpeg_ir::rule_name!(
+                        "sldprt/validate.solidworks-history-feature-class-does-not"
+                    ),
+                    Severity::Error,
+                    "SolidWorks history feature class does not match its feature-input index"
+                        .into(),
+                )
             });
         }
     }
@@ -201,27 +209,28 @@ pub(crate) fn validate_native(
         {
             if entity.feature_ref != expected_entity.feature_ref {
                 findings.push(Finding {
-                    rule: cadmpeg_ir::rule_name!(
-                        "sldprt/validate.solidworks-sketch-input-marker-inconsistent-feature"
-                    ),
-                    related: Vec::new(),
-                    check: Check::NativeLinks,
-                    severity: Severity::Error,
-                    message: "SolidWorks sketch-input marker has inconsistent feature ownership"
-                        .into(),
                     entity: Some(entity.id().to_owned()),
+                    ..Finding::new(
+                        Check::NativeLinks,
+                        cadmpeg_ir::rule_name!(
+                            "sldprt/validate.solidworks-sketch-input-marker-inconsistent-feature"
+                        ),
+                        Severity::Error,
+                        "SolidWorks sketch-input marker has inconsistent feature ownership".into(),
+                    )
                 });
             }
             if entity.links != expected_entity.links {
                 findings.push(Finding {
-                    rule: cadmpeg_ir::rule_name!(
-                        "sldprt/validate.solidworks-sketch-input-marker-inconsistent-local"
-                    ),
-                    related: Vec::new(),
-                    check: Check::NativeLinks,
-                    severity: Severity::Error,
-                    message: "SolidWorks sketch-input marker has inconsistent local links".into(),
                     entity: Some(entity.id().to_owned()),
+                    ..Finding::new(
+                        Check::NativeLinks,
+                        cadmpeg_ir::rule_name!(
+                            "sldprt/validate.solidworks-sketch-input-marker-inconsistent-local"
+                        ),
+                        Severity::Error,
+                        "SolidWorks sketch-input marker has inconsistent local links".into(),
+                    )
                 });
             }
         }
