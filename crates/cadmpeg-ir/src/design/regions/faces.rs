@@ -16,6 +16,7 @@ use crate::design::ids::SketchEntityId;
 use crate::design::ops::sketch::{Sketch, SketchLoop};
 use crate::design::options::{LoopNesting, ProfileRef};
 use crate::design::selection::{BoundaryUse, Fragment, PickTarget, Picked, Picks, SketchRegion};
+use crate::disjoint_set::{roots, union_to_least};
 use crate::math::point_grid::PointGrid;
 use crate::math::portable::Portable;
 use crate::math::Point2;
@@ -156,7 +157,7 @@ impl Faces {
                 }
             }
         }
-        let mut sets = Sets::new(self.ends.len());
+        let mut sets = (0..self.ends.len()).collect::<Vec<_>>();
         let mut closed = closing.clone();
         for curve in closing {
             let mut ends = self.ends[curve].map(|end| (end, reached[&end]));
@@ -166,26 +167,27 @@ impl Faces {
                     break;
                 };
                 closed.insert(step);
-                sets.join(curve, step);
+                union_to_least(&mut sets, curve, step);
                 ends[farther] = (from, reached[&from]);
             }
         }
+        let sets = roots(sets);
         let mut loops = BTreeMap::<usize, BTreeSet<usize>>::new();
         for curve in closed {
             loops
-                .entry(sets.of(curve))
+                .entry(sets[curve])
                 .or_default()
                 .extend(self.pieces[curve].iter().flatten());
         }
         loops.into_values().collect()
     }
 
-    fn met_inside(&self, curves: &BTreeSet<usize>, parts: &Sets) -> bool {
+    fn met_inside(&self, curves: &BTreeSet<usize>, parts: &[usize]) -> bool {
         let mut by_part = BTreeMap::<usize, Vec<_>>::new();
         for edges in self.loops(curves) {
             if let Some(&first) = edges.first() {
                 by_part
-                    .entry(parts.of(self.edges[first].joints[0]))
+                    .entry(parts[self.edges[first].joints[0]])
                     .or_default()
                     .push(edges);
             }
@@ -264,39 +266,41 @@ impl Faces {
         {
             taken[*edge] = true;
         }
-        let mut cells = Sets::new(self.bounded.len() + 1);
+        let mut cells = (0..=self.bounded.len()).collect::<Vec<_>>();
         for (at, edge) in self.edges.iter().enumerate() {
             if !taken[at] {
                 let [left, right] = edge.sides.map(node);
-                cells.join(left, right);
+                union_to_least(&mut cells, left, right);
             }
         }
+        let cells = roots(cells);
         let joints = self.edges.iter().flat_map(|edge| edge.joints).max();
-        let mut parts = Sets::new(joints.map_or(0, |last| last + 1));
+        let mut parts = (0..joints.map_or(0, |last| last + 1)).collect::<Vec<_>>();
         let separating = self
             .edges
             .iter()
             .enumerate()
             .filter(|(at, _)| taken[*at])
-            .map(|(_, edge)| (edge, edge.sides.map(|side| cells.of(node(side)))))
+            .map(|(_, edge)| (edge, edge.sides.map(|side| cells[node(side)])))
             .filter(|(_, [left, right])| left != right)
             .collect::<Vec<_>>();
         for (edge, _) in &separating {
-            parts.join(edge.joints[0], edge.joints[1]);
+            union_to_least(&mut parts, edge.joints[0], edge.joints[1]);
         }
+        let parts = roots(parts);
         if self.met_inside(curves, &parts) {
             return Err(LOOPS_MEET);
         }
         let mut beside = BTreeMap::<usize, BTreeSet<usize>>::new();
         let mut within = BTreeMap::<usize, BTreeSet<usize>>::new();
         for (edge, sides) in &separating {
-            let part = parts.of(edge.joints[0]);
+            let part = parts[edge.joints[0]];
             for side in sides {
                 beside.entry(part).or_default().insert(*side);
                 within.entry(*side).or_default().insert(part);
             }
         }
-        let outside = cells.of(node(None));
+        let outside = cells[node(None)];
         let mut region = BTreeMap::from([(outside, false)]);
         let mut open = VecDeque::from([(outside, false)]);
         let mut island = false;
@@ -313,36 +317,12 @@ impl Faces {
         }
         let mut regions = BTreeMap::<usize, BTreeSet<usize>>::new();
         for face in 0..self.bounded.len() {
-            let cell = cells.of(node(Some(face)));
+            let cell = cells[node(Some(face))];
             if region.get(&cell) == Some(&true) {
                 regions.entry(cell).or_default().insert(face);
             }
         }
         Ok((regions.into_values().collect(), island))
-    }
-}
-
-struct Sets(Vec<usize>);
-
-impl Sets {
-    fn new(count: usize) -> Self {
-        Self((0..count).collect())
-    }
-
-    fn of(&self, mut at: usize) -> usize {
-        while self.0[at] != at {
-            at = self.0[at];
-        }
-        at
-    }
-
-    fn join(&mut self, left: usize, right: usize) {
-        let first = self.of(left).min(self.of(right));
-        for mut at in [left, right] {
-            while at != first {
-                at = std::mem::replace(&mut self.0[at], first);
-            }
-        }
     }
 }
 
@@ -841,13 +821,14 @@ impl Arrangement {
     fn find_faces(&self) -> Projected<Faces> {
         let (mut graph, pieces) = Graph::new(self)?;
         let walks = graph.prune();
-        let mut parts = Sets::new(graph.leaving.len());
+        let mut parts = (0..graph.leaving.len()).collect::<Vec<_>>();
         for walk in &walks {
             for half in &walk.halves {
-                parts.join(graph.start(*half), graph.start(half ^ 1));
+                union_to_least(&mut parts, graph.start(*half), graph.start(half ^ 1));
             }
         }
-        let part = |walk: &Walk| parts.of(graph.start(walk.halves[0]));
+        let parts = roots(parts);
+        let part = |walk: &Walk| parts[graph.start(walk.halves[0])];
         let outer = walks
             .iter()
             .filter(|walk| walk.doubled_area > 0.0)

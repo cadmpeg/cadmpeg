@@ -93,9 +93,7 @@ impl<P: Copy + Into<[f64; N]>, const N: usize> PointGrid<P, N> {
                 disjoint_set::union_to_least(&mut parents, other, number);
             }
         }
-        (0..parents.len())
-            .map(|number| disjoint_set::root(&mut parents, number))
-            .collect()
+        disjoint_set::roots(parents)
     }
 
     /// The number and the distance of each point near `point`, in no order.
