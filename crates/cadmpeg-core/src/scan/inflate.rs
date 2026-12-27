@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded inflate steps with admission before output production.
 
-use super::{RetainedLease, ScanBudget, StopReason};
+use super::{ScanBudget, StopReason};
+use crate::decode::scan_budget::RetainedLease;
 use crate::decode::{u64_from_index, View};
 use flate2::{Decompress, FlushDecompress, Status};
 
