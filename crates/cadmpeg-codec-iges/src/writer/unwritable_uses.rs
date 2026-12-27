@@ -15,7 +15,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::use_intervals::UseIntervals;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
@@ -24,6 +23,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{Coedge, Edge, Face, PcurveUse};
 use cadmpeg_ir::units::COINCIDENCE_TOLERANCE;
 use cadmpeg_ir::CadIr;
+use cadmpeg_lower::use_intervals::UseIntervals;
 
 use super::covered_uses::{over, referenced_pcurves};
 use super::records::TopologyIndex;
@@ -95,13 +95,10 @@ fn face_uses<'ir>(index: &TopologyIndex<'ir>, face: &'ir Face) -> Vec<(&'ir Coed
         .flat_map(|item| item.coedges())
         .filter_map(|id| index.coedges.get(id.as_str()).copied())
         .collect::<Vec<_>>();
-    let mut counts = BTreeMap::new();
-    for coedge in &members {
-        *counts.entry(coedge.edge.as_str()).or_insert(0_usize) += 1;
-    }
+    let once = cadmpeg_core::decode::unique_keys(members.iter().map(|coedge| coedge.edge.as_str()));
     members
         .into_iter()
-        .map(|coedge| (coedge, counts[coedge.edge.as_str()] == 1))
+        .map(|coedge| (coedge, once.contains(coedge.edge.as_str())))
         .collect()
 }
 

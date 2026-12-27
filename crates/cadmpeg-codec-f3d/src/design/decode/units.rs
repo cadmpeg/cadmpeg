@@ -101,7 +101,11 @@ fn unit_entry(bytes: &[u8], at: usize) -> Option<(&str, &'static str)> {
 
 fn collection_counts(bytes: &[u8]) -> impl Iterator<Item = usize> + '_ {
     const PREFIX: &[u8] = b"\x0b\x00\x00\x00UnitSystems\x00\x00";
-    memchr::memmem::find_iter(bytes, PREFIX).map(|start| start + PREFIX.len())
+    static PREFIX_FINDER: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
+        std::sync::LazyLock::new(|| memchr::memmem::Finder::new(PREFIX));
+    PREFIX_FINDER
+        .find_iter(bytes)
+        .map(|start| start + PREFIX.len())
 }
 
 pub(crate) fn state_document_units(
@@ -163,12 +167,7 @@ fn ir_unit_system(unit: &str) -> Option<cadmpeg_ir::design::units::UnitSystem> {
         "foot" => UnitSymbol::Ft,
         _ => return None,
     };
-    Some(UnitSystem {
-        length,
-        angle: None,
-        mass: None,
-        time: None,
-    })
+    Some(UnitSystem::new(length))
 }
 
 #[cfg(test)]

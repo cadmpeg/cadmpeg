@@ -31,9 +31,9 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector2, UnitVector3};
 
-use crate::construction_features::EXTRUDE_FUNCTION;
-use crate::extents::MM_PER_M;
-use crate::features::{construction_function, feature_id, function_span, Kind, Listed};
+use crate::feature_list::{
+    construction_function, feature_id, function_span, Kind, Listed, EXTRUDE_FUNCTION,
+};
 use crate::layout::{
     arc_2d, bsp_curve_2d, circle_2d, construction_extrude_slots, elliptical_arc_2d, extent_slots,
     helix_options, hole_2d, hole_slots, line_2d, loft_slots, point_2d, profile, profile_2d,
@@ -42,6 +42,7 @@ use crate::layout::{
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::PROXY_CLASS;
 use crate::psm::{Cluster, Object, TypeTable};
+use crate::units::MM_PER_M;
 
 pub(crate) mod current_members;
 pub(crate) mod loft_guides;
@@ -203,7 +204,7 @@ pub(crate) fn tab_profiles(
             });
         }
     }
-    if w0 == Some(crate::extents::TAG_ONE) && w1 == Some(crate::extents::MARK_REF) {
+    if w0 == Some(crate::slots::TAG_ONE) && w1 == Some(crate::slots::MARK_REF) {
         let profile = w2.ok_or_else(|| "the tab profile slot does not read".to_owned())?;
         return Ok(TabProfiles {
             profiles: vec![profile],
@@ -226,12 +227,14 @@ pub(crate) fn tab_profiles(
     })
 }
 
-pub(super) fn strided_profile_ids(
-    cluster: &Cluster<'_>,
-    types: &TypeTable,
+/// The identifiers that `object` stores from `at` at steps of
+/// [`LOFT_SECTION_STRIDE`], up to the first that is not `wanted` or to
+/// `limit`, and whether the run ends before `limit`.
+pub(super) fn strided_ids(
     object: &Object<'_>,
     mut at: Option<usize>,
     limit: Option<u32>,
+    wanted: impl Fn(u32) -> bool,
 ) -> (Vec<u32>, bool) {
     let limit = match limit {
         Some(n) => match usize::try_from(n) {
@@ -240,18 +243,18 @@ pub(super) fn strided_profile_ids(
         },
         None => None,
     };
-    let mut profiles = Vec::new();
-    while limit.is_none_or(|max| profiles.len() < max) {
+    let mut ids = Vec::new();
+    while limit.is_none_or(|max| ids.len() < max) {
         let Some(id) = at
             .and_then(|offset| View::u32_le_at(object.bytes, offset))
-            .filter(|&id| pattern_profile::names_profile(cluster, types, id))
+            .filter(|&id| wanted(id))
         else {
-            return (profiles, limit.is_some());
+            return (ids, limit.is_some());
         };
-        profiles.push(id);
+        ids.push(id);
         at = at.and_then(|offset| offset.checked_add(LOFT_SECTION_STRIDE));
     }
-    (profiles, false)
+    (ids, false)
 }
 
 fn profile_run(
@@ -260,13 +263,9 @@ fn profile_run(
     object: &Object<'_>,
     end: usize,
 ) -> Vec<u32> {
-    strided_profile_ids(
-        cluster,
-        types,
-        object,
-        end.checked_add(PROFILE_AFTER_NAME),
-        None,
-    )
+    strided_ids(object, end.checked_add(PROFILE_AFTER_NAME), None, |id| {
+        pattern_profile::names_profile(cluster, types, id)
+    })
     .0
 }
 
@@ -447,7 +446,7 @@ pub(crate) fn profiles_selection(
             }
         }
     }
-    crate::extents::input_selection(
+    crate::selection::input_selection(
         targets.into_iter(),
         &format!("the {what} selection is invalid"),
     )
@@ -486,20 +485,17 @@ fn sketch_entities(curves: Vec<ListedCurve>) -> (Vec<SketchEntity<Planar>>, BTre
     let entities = curves
         .into_iter()
         .map(|listed| SketchEntity::<Planar> {
-            id: entity_id(
-                listed.profile,
-                listed.member,
-                listed.pattern || shared.contains(&listed.member),
-            ),
-            sketch: listed.sketch,
-            definition: EntityDefinition::Free(listed.curve),
-            roles: Vec::new(),
             construction: listed.construction,
             centerline: listed.centerline,
-            native: None,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-            native_ref: None,
+            ..SketchEntity::<Planar>::new(
+                entity_id(
+                    listed.profile,
+                    listed.member,
+                    listed.pattern || shared.contains(&listed.member),
+                ),
+                listed.sketch,
+                EntityDefinition::Free(listed.curve),
+            )
         })
         .collect();
     (entities, shared)
@@ -634,12 +630,11 @@ fn elliptical_arc(bytes: &[u8]) -> Option<PlanarCurve> {
     let ratio = View::f64_le_at(bytes, elliptical_arc_2d::RATIO)?;
     let along = axis.u.hypot(axis.v);
     let stored = EllipseAxes {
-        angle: 0.0,
-        radii: [along, along * ratio],
         range: Some([
             View::f64_le_at(bytes, elliptical_arc_2d::START_ANGLE)?,
             View::f64_le_at(bytes, elliptical_arc_2d::END_ANGLE)?,
         ]),
+        ..EllipseAxes::new(0.0, [along, along * ratio])
     };
     let axes = stored.major_first();
     let [start, end] = axes.range?;
@@ -1118,29 +1113,16 @@ pub(crate) fn loft_section_words(
     object: &Object<'_>,
     end: usize,
 ) -> Vec<Result<u32, ()>> {
-    let word_at = |index: usize| {
-        index
-            .checked_mul(LOFT_SECTION_STRIDE)
-            .and_then(|step| step.checked_add(PROFILE_AFTER_NAME))
-            .and_then(|after| end.checked_add(after))
-            .and_then(|at| View::u32_le_at(object.bytes, at))
-    };
-    let is_section = |id: u32| {
+    let at = end.checked_add(PROFILE_AFTER_NAME);
+    let (sections, _) = strided_ids(object, at, None, |id| {
         pattern_profile::names_profile(cluster, types, id)
             || cluster.object_of_class(types, id, PROXY_CLASS).is_some()
-    };
-    let Some(first) = word_at(0) else {
-        return vec![Err(())];
-    };
-    let mut words = vec![Ok(first)];
-    if is_section(first) {
-        let mut index = 1;
-        while let Some(id) = word_at(index).filter(|id| is_section(*id)) {
-            words.push(Ok(id));
-            index += 1;
-        }
+    });
+    if sections.is_empty() {
+        let first = at.and_then(|at| View::u32_le_at(object.bytes, at));
+        return vec![first.ok_or(())];
     }
-    words
+    sections.into_iter().map(Ok).collect()
 }
 
 fn profile_unread(profile: u32, owner: u32, reason: &str) -> LossNote {
@@ -1160,7 +1142,7 @@ fn profile_words(
     };
     if matches!(
         function.as_str(),
-        "JMProtrusionFunction" | "JMCutoutFunction" | crate::features::SHEET_CUTOUT_FUNCTION
+        "JMProtrusionFunction" | "JMCutoutFunction" | crate::feature_list::SHEET_CUTOUT_FUNCTION
     ) {
         let run = profile_run(cluster, types, object, end);
         if !run.is_empty() {
@@ -1234,7 +1216,7 @@ struct ProfileGroup {
 
 struct PendingSketch {
     sketch: SketchId,
-    owner_object: u32,
+    user_object: u32,
     primary_profile: u32,
     frame: FrameValue,
     pattern: bool,
@@ -1566,26 +1548,20 @@ fn emit_sketch_group(
 
     ctx.charge_entities(1, "project Solid Edge sketch")?;
     state.sketches.push(Sketch {
-        loops: Vec::new(),
-        id: gid.clone(),
-        owner: feature_id(owner_object),
-        name: None,
-        plane: SketchPlane::Placed(Box::new(Construction::<kinds::Frame> {
-            resolved: Some(frame.clone()),
-            ..Construction::default()
-        })),
-        origin: None,
-        solve: SketchSolve {
-            state: None,
-            status: EvaluationStatus::Current,
-        },
         native_options,
-        source_settings: BTreeMap::new(),
-        native_ref: None,
+        ..Sketch::new(
+            gid.clone(),
+            feature_id(owner_object),
+            SketchPlane::Placed(Box::new(Construction::<kinds::Frame> {
+                resolved: Some(frame.clone()),
+                ..Construction::default()
+            })),
+            SketchSolve::new(EvaluationStatus::Current),
+        )
     });
     state.contexts.push(PendingSketch {
         sketch: gid,
-        owner_object,
+        user_object: claim_owner_object,
         primary_profile,
         frame,
         pattern: is_pattern,
@@ -1618,20 +1594,11 @@ fn insert_shared_sketch_features(ir: &mut CadIr, shared_owners: Vec<SharedSketch
             continue;
         }
         let feature = Feature {
-            id: set_fid.clone(),
-            name: None,
-            suppressed: None,
-            definition: FeatureDefinition {
-                operation: FeatureOperation::Sketch(gid),
-                assembly: None,
-                refine: None,
-                fuzzy_tolerance: None,
-            },
-            placement: None,
-            component: None,
-            driven_by: None,
             unstated: unstated.then_some(cadmpeg_ir::topology::Unstated::Members),
-            native_ref: None,
+            ..Feature::new(
+                set_fid.clone(),
+                FeatureDefinition::new(FeatureOperation::Sketch(gid)),
+            )
         };
         if let Some(at) = ir
             .design
@@ -1689,7 +1656,7 @@ pub(crate) fn project(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let feature_indices = crate::features::feature_indices(&ir.design.features);
+    let feature_indices = crate::feature_list::feature_indices(&ir.design.features);
     let profile_sets = profile_sets::index(cluster, types);
     let mut claimed = BTreeMap::<u32, u32>::new();
     let mut groups = Vec::<ProfileGroup>::new();
@@ -1940,7 +1907,7 @@ pub(crate) fn project(
                 .collect();
             relations::SketchContext {
                 profile: pending.primary_profile,
-                owner_object: pending.owner_object,
+                user_object: pending.user_object,
                 sketch: pending.sketch,
                 frame: pending.frame,
                 curves,
@@ -1950,7 +1917,7 @@ pub(crate) fn project(
             }
         })
         .collect();
-    let listed_index = crate::features::ListedIndex::from_listed(listed);
+    let listed_index = crate::feature_list::ListedIndex::from_listed(listed);
     let projected = relations::project(ctx, cluster, types, &listed_index, &relation_contexts)?;
     for ((class, reason), count) in projected.unread {
         losses.push(SolidEdgeLossCode::SketchRelationsUnread.note(format!(
@@ -1977,7 +1944,7 @@ pub(crate) fn name_untyped_profiles(
     listed: &[Listed],
     ir: &mut CadIr,
 ) {
-    let feature_indices = crate::features::feature_indices(&ir.design.features);
+    let feature_indices = crate::feature_list::feature_indices(&ir.design.features);
     let mut sketches_by_owner = BTreeMap::<FeatureId, Vec<SketchId>>::new();
     for sketch in &ir.design.sketches {
         let entry = sketches_by_owner.entry(sketch.owner.clone()).or_default();
@@ -2009,7 +1976,7 @@ pub(crate) fn name_untyped_profiles(
         };
         if selection.is_none() {
             if let Some(sketches) = sketches_by_owner.get(&id) {
-                selection = crate::extents::input_selection(
+                selection = crate::selection::input_selection(
                     sketches
                         .iter()
                         .cloned()

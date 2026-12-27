@@ -7,18 +7,17 @@ use std::f64::consts::TAU;
 use cadmpeg_core::decode::{work_units, WorkBudget};
 use cadmpeg_ir::eval::end_order::{sense_from_inside, EndMisses, EndOrder};
 use cadmpeg_ir::geometry::periods::{joint, LoopWalk};
+use cadmpeg_ir::math::array::distance;
 use cadmpeg_ir::math::{planar, Point3};
 use cadmpeg_ir::topology::Sense;
 
-use super::eval::{bspline_surface_point, curve_ends, curve_interval, curve_point, distance};
+use super::eval::{bspline_surface_point, curve_ends, curve_interval, curve_point};
 use super::model::{CurveGeometry, ExactModel, Face, SurfaceGeometry, Vec2, Vec3};
+use crate::tolerance::ENDPOINT_TOLERANCE;
 
 /// Smallest area of a band around a periodic direction, relative to its
 /// bounding rectangle, that gives the winding of a face.
 const BAND_AREA_FLOOR: f64 = 1.0e-6;
-/// Agreement band of PVZ-42 for the equalities of §8.13, §8.17, and §8.20,
-/// in metres. The stream states no tolerance (§8.21).
-pub(crate) const ENDPOINT_TOLERANCE: f64 = 2.0e-5;
 const CLOSED_EDGE_PROBE: f64 = 0.25;
 const POLYGON_SAMPLES: usize = 16;
 const DOMAIN_JOIN_TOLERANCE: f64 = 1.0e-9;

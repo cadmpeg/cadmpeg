@@ -11,9 +11,9 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::dialect::DialectLayers;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::{CadIr, SourceMeta};
-use cadmpeg_ir::geometry::carrier_use::drop_unused_carriers;
 use cadmpeg_ir::ids::{BodyId, FaceId};
 use cadmpeg_ir::native::NativeToken;
+use cadmpeg_ir::queries::carrier_use::drop_unused_carriers;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::unknown::UnknownRecord;
@@ -45,11 +45,11 @@ use super::selection::{
     select_active_body, select_terminal_feature_bodies, withhold_plain_history_images,
     MODEL_BODY_RECORD_SELECTOR, RMFASTLOAD_MEMBERSHIP_SELECTOR,
 };
-use crate::decode::Scan;
 use crate::loss::NxLossCode;
 use crate::native::model::{
     extract_segment_lineage, terminal_feature_body_ids, NativeModel, SegmentLineage,
 };
+use crate::scan::Scan;
 
 struct Preselection {
     selected: BTreeSet<BodyId>,

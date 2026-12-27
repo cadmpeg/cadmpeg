@@ -231,6 +231,8 @@ impl From<UnitBinary32> for f32 {
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "i64", into = "i64")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
 pub struct PositiveI64(i64);
 
 one_zero_wrapper!(PositiveI64);
@@ -821,6 +823,7 @@ impl FiniteReal {
         (self.0.abs() > 1.0).then_some(BeyondUnit(self.0))
     }
 
+    #[inline]
     #[must_use]
     pub(crate) fn halved(self) -> Self {
         Self(self.0 * 0.5)
@@ -1027,12 +1030,14 @@ impl crate::topology::ParameterInterval {
         [FiniteReal(start), FiniteReal(end)]
     }
 
+    #[inline]
     #[must_use]
     pub(crate) fn project(self, value: ExtendedReal) -> FiniteReal {
         let [start, end] = self.endpoints();
         FiniteReal(value.0.clamp(start, end))
     }
 
+    #[inline]
     #[must_use]
     pub(crate) fn project_axis(self, periodic: bool, value: ExtendedReal) -> FiniteReal {
         if periodic {
@@ -1201,6 +1206,7 @@ impl crate::units::FinitePoint2 {
 pub(crate) struct ExtendedReal(f64);
 
 impl ExtendedReal {
+    #[inline]
     pub(crate) const fn from_finite(value: FiniteReal) -> Self {
         Self(value.0)
     }
@@ -1209,10 +1215,12 @@ impl ExtendedReal {
         (!value.is_nan()).then_some(Self(value))
     }
 
+    #[inline]
     pub(crate) fn finite(self) -> Option<FiniteReal> {
         FiniteReal::new(self.0)
     }
 
+    #[inline]
     pub(crate) fn stepped(origin: FiniteReal, scale: FiniteReal, step: FiniteReal) -> Self {
         Self(origin.0 - scale.0 * step.0)
     }
@@ -1327,5 +1335,3 @@ impl NonZeroReal {
 }
 #[cfg(test)]
 mod tests;
-
-mod identity_rewrite;

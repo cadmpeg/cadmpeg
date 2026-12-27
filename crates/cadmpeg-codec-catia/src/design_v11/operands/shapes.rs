@@ -14,7 +14,7 @@ use cadmpeg_ir::design::selection::{Continuity, Propagation};
 use cadmpeg_ir::scalar::{Length, PositiveReal};
 
 use super::{switch, Reader, TurnEnd, Value, OPERAND_CLASSES};
-use crate::design_v11::classes;
+use crate::classes;
 use crate::native::display::stated_text;
 use crate::native::named_records::NamedRecord;
 use crate::native::named_value::StoredValue;
@@ -761,7 +761,16 @@ impl<'r, 'a> Reader<'r, 'a> {
         let Some((element, motion)) = element.zip(motion) else {
             return Ok(Read::new(None, OPEN));
         };
-        if matches!(motion, Motion::Translate { .. } | Motion::Rotate { .. }) {
+        if matches!(motion, Motion::Rotate { .. })
+            || matches!(
+                &motion,
+                Motion::Translate { direction, .. }
+                    if !matches!(
+                        direction,
+                        Heading::Vector(_) | Heading::Components { frame: None, .. }
+                    )
+            )
+        {
             self.open.senses.push(record.object.id.clone());
         }
         Ok(Read::new(

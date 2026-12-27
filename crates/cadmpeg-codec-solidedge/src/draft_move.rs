@@ -2,8 +2,6 @@
 //! Draft (`JMAddDraftAssocFuntionEx`) and move-face (`SEMoveFaceAssocFunction`)
 //! features (`docs/formats/solidedge.md` §7.8).
 
-use std::collections::BTreeMap;
-
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -16,12 +14,12 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, SlopeAngle};
 
-use crate::extents::{scalar_object, typed_list1_slot, typed_one_slot};
-use crate::features::{project_part_functions, Listed};
+use crate::feature_list::{project_part_functions, Listed};
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{face_selection, PROXY_CLASS};
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::reference_planes;
+use crate::slots::{scalar_object, typed_list1_slot, typed_one_slot};
 
 pub(crate) const DRAFT_FUNCTION: &str = "JMAddDraftAssocFuntionEx";
 pub(crate) const MOVE_FACE_FUNCTION: &str = "SEMoveFaceAssocFunction";
@@ -101,15 +99,12 @@ fn read_draft(
         Draft {
             sets: vec![DraftSet {
                 faces: Some(faces),
-                fixed: None,
                 angle,
+                ..DraftSet::new()
             }],
-            pull: None,
             neutral: Some(neutral),
-            parting: None,
-            steps: None,
             native_options,
-            source_settings: BTreeMap::new(),
+            ..Draft::new()
         },
         !faces_complete,
     ))
@@ -176,13 +171,14 @@ fn read_move_faces(
     );
     Ok((
         MoveFaces {
-            faces,
-            transformation: Transformation {
-                steps: vec![step],
-                resolved: None,
-            },
             native_options,
-            source_settings: BTreeMap::new(),
+            ..MoveFaces::new(
+                faces,
+                Transformation {
+                    steps: vec![step],
+                    ..Transformation::new()
+                },
+            )
         },
         !faces_complete,
     ))
@@ -219,7 +215,10 @@ pub(crate) fn project(
                      code unconfirmed"
                 )));
                 let missing_angle = draft.sets[0].angle.is_none();
-                return Ok((FeatureOperation::Draft(Box::new(draft)), missing_angle));
+                return Ok((
+                    FeatureOperation::Draft(Box::new(draft)),
+                    missing_angle || incomplete,
+                ));
             }
             let (move_faces, incomplete) =
                 read_move_faces(cluster, types, object, end).map_err(|reason| {
@@ -233,14 +232,7 @@ pub(crate) fn project(
                 "move-face feature {id:#x} leaves translation sign and mode codes \
                  unconfirmed"
             )));
-            let native_step = matches!(
-                move_faces.transformation.steps.first(),
-                Some(TransformStep::Native(_))
-            );
-            Ok((
-                FeatureOperation::MoveFaces(Box::new(move_faces)),
-                native_step,
-            ))
+            Ok((FeatureOperation::MoveFaces(Box::new(move_faces)), true))
         },
     );
     if selection_unread {
@@ -255,10 +247,9 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
-    use crate::extents::{DOUBLE_CLASS, MARK_REF, TAG_LIST, TAG_ONE};
-    use crate::features::feature_id;
     use crate::layout::reference_plane;
     use crate::psm::SpaceMap;
+    use crate::slots::{DOUBLE_CLASS, MARK_REF, TAG_LIST, TAG_ONE};
     use crate::test_support::{cluster_and_map, part_body, type_table, Object as TestObject};
     use cadmpeg_ir::topology::Unstated;
 
@@ -304,30 +295,12 @@ mod tests {
     }
 
     fn feature_shell(id: u32, family: cadmpeg_ir::design::feature::OperationFamily) -> CadIr {
-        let mut ir = CadIr::empty();
-        ir.design
-            .features
-            .push(cadmpeg_ir::design::feature::Feature {
-                id: feature_id(id),
-                name: None,
-                suppressed: Some(Dimension::Literal(false)),
-                definition: cadmpeg_ir::design::feature::FeatureDefinition {
-                    operation: FeatureOperation::unresolved(family),
-                    assembly: None,
-                    refine: None,
-                    fuzzy_tolerance: None,
-                },
-                placement: None,
-                component: None,
-                driven_by: None,
-                unstated: None,
-                native_ref: None,
-            });
-        ir
+        crate::test_support::design_of([(id, FeatureOperation::unresolved(family))])
     }
 
-    #[test]
-    fn draft_reads_angle_faces_neutral_plane_and_charges_assumed() {
+    const DRAFT_ANGLE: f64 = 0.175;
+
+    fn projected_draft(faces: Vec<u8>) -> (CadIr, Vec<LossNote>) {
         let mut draft_part = part_body(DRAFT_FUNCTION);
         draft_part.extend(vec![0_u8; 60]);
         draft_part.extend(list1_slot(20));
@@ -341,7 +314,6 @@ mod tests {
             PROXY_CLASS,
             "ReferencePlaneObject",
         ];
-        let angle_rad = 10.0_f64.to_radians();
         let objects = [
             TestObject {
                 id: 10,
@@ -353,13 +325,13 @@ mod tests {
                 id: 20,
                 form: 1,
                 flags: 0,
-                body: angle_rad.to_le_bytes().to_vec(),
+                body: DRAFT_ANGLE.to_le_bytes().to_vec(),
             },
             TestObject {
                 id: 21,
                 form: 2,
                 flags: 0,
-                body: plane_face_proxy([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+                body: faces,
             },
             TestObject {
                 id: 22,
@@ -381,19 +353,47 @@ mod tests {
         let types = TypeTable::parse(&type_table(&classes, &[])).unwrap();
         let listed = [Listed {
             object: 10,
-            kind: crate::features::Kind::Function(Some(DRAFT_FUNCTION.to_owned())),
+            kind: crate::feature_list::Kind::Function(Some(DRAFT_FUNCTION.to_owned())),
             suppressed: Some(false),
         }];
         let mut ir = feature_shell(10, cadmpeg_ir::design::feature::OperationFamily::Draft);
         let mut losses = Vec::new();
         project(&cluster, &types, &listed, &mut ir, &mut losses);
+        (ir, losses)
+    }
+
+    #[test]
+    fn a_draft_with_a_lost_face_record_keeps_the_read_face_and_marks_its_members() {
+        let whole = plane_face_proxy([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+        let mut short = whole.clone();
+        short[24..28].copy_from_slice(&2_u32.to_le_bytes());
+        for (faces, unstated) in [(whole, None), (short, Some(Unstated::Members))] {
+            let (ir, losses) = projected_draft(faces);
+            let feature = &ir.design.features[0];
+            assert!(matches!(
+                &feature.definition.operation,
+                FeatureOperation::Draft(draft) if draft.sets[0].faces.is_some()
+            ));
+            assert_eq!(feature.unstated, unstated);
+            assert_eq!(
+                losses.iter().any(
+                    |loss| loss.code == SolidEdgeLossCode::FeatureSelectionUnread.note("").code
+                ),
+                unstated.is_some()
+            );
+        }
+    }
+
+    #[test]
+    fn draft_reads_angle_faces_neutral_plane_and_charges_assumed() {
+        let (ir, losses) = projected_draft(plane_face_proxy([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]));
         let FeatureOperation::Draft(draft) = &ir.design.features[0].definition.operation else {
             panic!("expected Draft");
         };
         assert_eq!(
             draft.sets[0].angle,
             Some(DraftAngle::One(Dimension::Literal(
-                SlopeAngle::new(angle_rad).unwrap()
+                SlopeAngle::new(DRAFT_ANGLE).unwrap()
             )))
         );
         assert!(draft.neutral.is_some());
@@ -455,7 +455,7 @@ mod tests {
 
         let listed10 = [Listed {
             object: 10,
-            kind: crate::features::Kind::Function(Some(MOVE_FACE_FUNCTION.to_owned())),
+            kind: crate::feature_list::Kind::Function(Some(MOVE_FACE_FUNCTION.to_owned())),
             suppressed: Some(false),
         }];
         let mut ir10 = feature_shell(10, cadmpeg_ir::design::feature::OperationFamily::MoveFaces);
@@ -484,7 +484,7 @@ mod tests {
 
         let listed11 = [Listed {
             object: 11,
-            kind: crate::features::Kind::Function(Some(MOVE_FACE_FUNCTION.to_owned())),
+            kind: crate::feature_list::Kind::Function(Some(MOVE_FACE_FUNCTION.to_owned())),
             suppressed: Some(false),
         }];
         let mut ir11 = feature_shell(11, cadmpeg_ir::design::feature::OperationFamily::MoveFaces);

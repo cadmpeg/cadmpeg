@@ -188,11 +188,9 @@ impl Parameters {
                 continue;
             }
             if edits.iter().any(Replacement::resizes) {
-                if let Some(name) = entry
-                    .name
-                    .strip_suffix("BulkStream.dat")
-                    .map(|prefix| format!("{prefix}MetaStream.dat"))
-                    .filter(|name| scan.entries.iter().any(|entry| entry.name == *name))
+                if let Some(name) = scan
+                    .paired_meta(&entry.name)
+                    .map(|entry| entry.name.clone())
                 {
                     match scan.entry_bytes(&name).and_then(|meta| {
                         crate::metastream::relocate_records(meta, &name, bytes.len(), |offset| {
@@ -276,10 +274,8 @@ impl Parameters {
             "writes these parameter edits without regenerating stored geometry or history states, which may still reflect the previous values",
             self.written.keys().map(ToString::to_string),
         ));
-        let status = |status| match status {
-            EvaluationStatus::Current => None,
-            EvaluationStatus::Stale => Some("stale"),
-            EvaluationStatus::Failed => Some("failed"),
+        let status = |status: EvaluationStatus| {
+            (status != EvaluationStatus::Current).then_some(status.as_str())
         };
         let evaluations = target.design.evaluations.iter().filter_map(|evaluation| {
             status(evaluation.status).map(|status| format!("{} ({status})", evaluation.id))

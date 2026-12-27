@@ -9,13 +9,15 @@
 //! the generator refuses the design, the patched file is written and names each
 //! edit that it does not hold.
 
+use std::io::{Cursor, Write};
+
+use cadmpeg_container::member_options;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::codec::write::kept_source::{new_or_patched, KeptSource};
+use cadmpeg_ir::codec::write::target::ResolvedWrite;
 use cadmpeg_ir::codec::write::{
-    kept_source::{new_or_patched, KeptSource},
-    lowering::lowering_report,
-    target::ResolvedWrite,
     ArenaCoverage, Consumption, EncodeInput, ExportBody, NativeDispositions, PatchConsumption,
     WritePath,
 };
@@ -23,8 +25,13 @@ use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
 use cadmpeg_ir::design::units::UnitSymbol::{Cm, Deg, Ft, In, Mm, Rad, M};
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::UnknownId;
 use cadmpeg_ir::report::export::{CensusBasis, EntityCensus};
+use cadmpeg_lower::lowering::lowering_report;
+use serde_json::Value;
+use zip::{CompressionMethod, ZipWriter};
+
+use crate::decode::source_image_id;
+use crate::package::{DOCUMENT_MEMBER, MARKER_MEMBER};
 
 mod assembly;
 mod body_ops;
@@ -41,16 +48,35 @@ mod semantic;
 mod sketch;
 mod split;
 mod stored;
+mod swept;
 
 fn zip_error(error: &zip::result::ZipError) -> CodecError {
     CodecError::malformed(format_args!("SolidCraft container: {error}"))
 }
 
-pub(crate) fn source_image_id() -> UnknownId {
-    UnknownId::compose(
-        &cadmpeg_ir::identity_namespace!("solidcraft", "native", "source-image"),
-        cadmpeg_ir::identity_key!("0"),
-    )
+/// The container that holds `document` and `members` behind its `marker`.
+fn container<'a>(
+    marker: &[u8],
+    document: &Value,
+    members: impl IntoIterator<Item = Result<(&'a str, CompressionMethod, &'a [u8]), CodecError>>,
+) -> Result<Vec<u8>, CodecError> {
+    let document = serde_json::to_vec(document)
+        .map_err(|error| CodecError::malformed(format_args!("SolidCraft document: {error}")))?;
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    let mut add = |(name, method, bytes): (&str, CompressionMethod, &[u8])| {
+        zip.start_file(name, member_options(method))
+            .map_err(|error| zip_error(&error))?;
+        zip.write_all(bytes).map_err(CodecError::from)
+    };
+    add((MARKER_MEMBER, CompressionMethod::Stored, marker))?;
+    add((DOCUMENT_MEMBER, CompressionMethod::Deflated, &document))?;
+    for member in members {
+        add(member?)?;
+    }
+    Ok(zip
+        .finish()
+        .map_err(|error| zip_error(&error))?
+        .into_inner())
 }
 
 const LABEL: &str = "SolidCraft";
@@ -180,8 +206,8 @@ fn retained_body(
     let mut body = ExportBody::new(
         bytes,
         EntityCensus {
-            basis: CensusBasis::IrArenas,
             counts: ir.census(),
+            ..EntityCensus::new(CensusBasis::IrArenas)
         },
         write_path,
         ArenaCoverage::Complete,

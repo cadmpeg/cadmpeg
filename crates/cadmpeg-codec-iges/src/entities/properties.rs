@@ -3,7 +3,7 @@
 //! its property group.
 
 use crate::directory::DirectoryEntry;
-use crate::parameter::{ParameterRecord, TrailingPointerAnalysis};
+use crate::parameter::{trailing_groups, ParameterRecord, ResolvedGroups, TrailingPointerAnalysis};
 use cadmpeg_ir::units::FiniteVector;
 use std::collections::BTreeMap;
 
@@ -78,8 +78,5 @@ pub(crate) fn attached_properties(
     trailing_pointer_analysis: &BTreeMap<u32, TrailingPointerAnalysis>,
     owner: u32,
 ) -> &[u32] {
-    match trailing_pointer_analysis.get(&owner) {
-        Some(TrailingPointerAnalysis::Unambiguous(groups)) => groups.properties(),
-        _ => &[],
-    }
+    trailing_groups(trailing_pointer_analysis, owner).map_or(&[], ResolvedGroups::properties)
 }

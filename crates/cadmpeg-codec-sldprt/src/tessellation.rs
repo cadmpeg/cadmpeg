@@ -8,18 +8,20 @@ use cadmpeg_parasolid::xt::emitted::evaluate;
 
 use crate::brep::feature_source::FeatureSourceId;
 use crate::brep::PersistentFaceIdentity;
-use crate::carchive::declaration::schema_one_declarations;
 use crate::container::{ContainerScan, Section};
+use crate::declaration::schema_one_declarations;
 use crate::framed_string::text_range;
+use crate::sole::unanimous;
+use crate::stored::millimetres;
 use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{BodyId, FaceId};
 use cadmpeg_ir::index::records::TopologyRecords;
-use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveReal;
@@ -459,14 +461,11 @@ pub(crate) struct FaceKeyBinding {
 
 impl DisplayFace {
     pub(crate) fn feature_source_id(&self) -> Option<FeatureSourceId> {
-        let mut sources = self
-            .surface_references
-            .iter()
-            .map(PersistentSurfaceReference::feature_source_id);
-        let source = sources.next()?;
-        sources
-            .all(|candidate| candidate == source)
-            .then_some(source)
+        unanimous(
+            self.surface_references
+                .iter()
+                .map(PersistentSurfaceReference::feature_source_id),
+        )
     }
 }
 
@@ -682,7 +681,10 @@ fn probe_table(
                 let (Some(x), Some(y), Some(z)) = (read(p), read(p + 4), read(p + 8)) else {
                     return Ok(None);
                 };
-                vertices.push(Point3::new(x * 1000.0, y * 1000.0, z * 1000.0));
+                let Some(vertex) = millimetres([x, y, z]) else {
+                    return Ok(None);
+                };
+                vertices.push(vertex.get());
             }
         } else if index == 2 {
             for i in 0..count {

@@ -32,7 +32,7 @@ use intcurve_recovery::{
     RecoveredCurve,
 };
 
-use super::{FastMap, FastSet};
+use crate::fast_hash::{FastMap, FastSet};
 
 use super::attributes::unknown_record_id;
 use super::geometry::{
@@ -111,7 +111,7 @@ pub(super) fn keep_faces_and_carriers_dense(
     reach: &mut ReachableBits,
     id_cache: &mut IdCache,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let mut sentinels: super::FastSet<_> = out
+    let mut sentinels: crate::fast_hash::FastSet<_> = out
         .mesh_surface_sentinels
         .iter()
         .filter_map(|s| usize::try_from(s.record_index).ok())
@@ -134,7 +134,7 @@ pub(super) fn keep_faces_and_carriers_dense(
         procedural_surface_defs,
         ..
     } = &mut *carriers;
-    let mut decoded = super::FastSet::default();
+    let mut decoded = crate::fast_hash::FastSet::default();
     for &pos in &view.faces {
         let r = records[pos].as_ref();
         if view.ref_at(pos, r, 5).is_none() {
@@ -168,13 +168,8 @@ pub(super) fn keep_faces_and_carriers_dense(
             {
                 if let Some(procedural) = decodes.procedural_surface(ctx, &surf_rec.tokens) {
                     let procedural = procedural?;
-                    if procedural.has_unprojected_native_fields()
-                        && !procedural_surface_defs.contains_key(&surf_ref)
-                    {
-                        count_kind(
-                            &mut out.stats.other_record_kinds,
-                            super::stats::SURFACE_FIELDS_UNPROJECTED,
-                        );
+                    if !procedural_surface_defs.contains_key(&surf_ref) {
+                        out.stats.count_dropped_fields(&procedural);
                     }
                     procedural_surface_defs.insert(surf_ref, procedural);
                 }
@@ -200,13 +195,8 @@ pub(super) fn keep_faces_and_carriers_dense(
                 || decodes.procedural_surface(ctx, &surf_rec.tokens),
             ) {
                 let procedural = procedural?;
-                if procedural.has_unprojected_native_fields()
-                    && !procedural_surface_defs.contains_key(&surf_ref)
-                {
-                    count_kind(
-                        &mut out.stats.other_record_kinds,
-                        super::stats::SURFACE_FIELDS_UNPROJECTED,
-                    );
+                if !procedural_surface_defs.contains_key(&surf_ref) {
+                    out.stats.count_dropped_fields(&procedural);
                 }
                 procedural_surface_defs.insert(surf_ref, procedural);
             }
@@ -340,7 +330,7 @@ struct FaceWalkState<'a> {
     view: &'a RecordTableView,
     carriers: &'a mut Carriers,
     reach: &'a mut ReachableBits,
-    edge_coedge_uses: &'a mut super::FastMap<i64, Vec<CoedgeUseRef>>,
+    edge_coedge_uses: &'a mut crate::fast_hash::FastMap<i64, Vec<CoedgeUseRef>>,
     pending_intcurve_edges: &'a mut std::collections::BTreeMap<i64, Vec<i64>>,
 }
 
@@ -602,7 +592,8 @@ pub(super) fn walk_reachable_topology_dense(
     carriers: &mut Carriers,
     reach: &mut ReachableBits,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let mut edge_coedge_uses: super::FastMap<i64, Vec<CoedgeUseRef>> = super::FastMap::default();
+    let mut edge_coedge_uses: crate::fast_hash::FastMap<i64, Vec<CoedgeUseRef>> =
+        crate::fast_hash::FastMap::default();
     let mut pending_intcurve_edges: std::collections::BTreeMap<i64, Vec<i64>> =
         std::collections::BTreeMap::new();
 

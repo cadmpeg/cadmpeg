@@ -45,6 +45,16 @@ pub(crate) fn f3d_with_act_component_links(links: &[(u32, usize)]) -> Vec<u8> {
     f3d_with_act_streams(&bulk, &generated_act_metastream(&records))
 }
 
+/// The table holds one row for change group 7, one reference to record 9 and
+/// the channels `Appearance` and `PhysicalMaterial`. `damage` gets the bytes of
+/// the segment and the starts of its table and of its change group.
+pub(crate) fn f3d_with_edited_act_segment(damage: impl Fn(&mut [u8], usize, usize)) -> Vec<u8> {
+    let (mut bulk, records) = generated_act_with_component_links(&[(3, 0)]);
+    let at = |ordinal: usize| usize::try_from(records[ordinal].1).unwrap();
+    damage(&mut bulk, at(1), at(3));
+    f3d_with_act_streams(&bulk, &generated_act_metastream(&records))
+}
+
 pub(crate) fn f3d_with_damaged_act_record() -> Vec<u8> {
     let (mut bulk, records) = generated_act_with_component_links(&[(3, 0)]);
     bulk[usize::try_from(records[0].1).unwrap()] = 0xff;

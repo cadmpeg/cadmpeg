@@ -18,8 +18,8 @@ use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{MemberOrder, Members, PickTarget, Picked, Picks, Selection};
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface};
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{BodyId, FaceId, SurfaceId};
-use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::owners::BodyOwners;
 use cadmpeg_ir::topology::{Face, Region, Shell};
@@ -339,11 +339,7 @@ fn placement_frame<'a>(
 }
 
 fn on_sketch(plane: &PlaneSurface, frame: &FrameValue) -> bool {
-    let plane = FacePlane {
-        origin: plane.origin().get(),
-        normal: *plane.frame().axis().as_raw(),
-    };
-    plane.holds(frame.origin.get(), *frame.z_axis.as_raw())
+    FacePlane::of(plane).holds(frame.origin.get(), *frame.z_axis.as_raw())
 }
 
 fn set_resolved<O: MemberOrder>(selection: &mut Selection<O>, face: &FaceId) -> bool {
@@ -394,11 +390,10 @@ mod tests {
     }
 
     fn surface(name: &str, plane: PlaneSurface) -> Surface {
-        Surface {
-            id: SurfaceId::mint(format!("synthetic:body:surface#{name}")).unwrap(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)),
-            source_object: None,
-        }
+        Surface::new(
+            SurfaceId::mint(format!("synthetic:body:surface#{name}")).unwrap(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)),
+        )
     }
 
     fn face(name: &str, surface: &SurfaceId) -> Face {
@@ -406,16 +401,13 @@ mod tests {
     }
 
     fn face_in(name: &str, surface: &SurfaceId, body: &str) -> Face {
-        Face {
-            id: FaceId::mint(format!("synthetic:body:face#{name}")).unwrap(),
-            shell: ShellId::mint(format!("synthetic:body:shell#{body}")).unwrap(),
-            surface: surface.clone(),
-            sense: Sense::Forward,
-            loops: FaceLoops::Unspecified { loops: vec![] },
-            name: None,
-            color: None,
-            tolerance: None,
-        }
+        Face::new(
+            FaceId::mint(format!("synthetic:body:face#{name}")).unwrap(),
+            ShellId::mint(format!("synthetic:body:shell#{body}")).unwrap(),
+            surface.clone(),
+            Sense::Forward,
+            FaceLoops::Unspecified { loops: vec![] },
+        )
     }
 
     fn placed(faces: &[Face]) -> (Vec<Shell>, Vec<Region>) {

@@ -24,8 +24,8 @@ use crate::math::Vector3;
 use crate::report::check::Finding;
 
 use super::super::names::sketch_layout_coordinates;
-use super::super::records::{DesignRecords, MemberKey};
 use super::super::sketch_shape::{stated_shape, Shape, Shaped};
+use crate::queries::design::{DesignRecords, MemberKey};
 
 /// The ids and curves of one sketch space.
 trait Space: Shaped + Sized {
@@ -434,10 +434,10 @@ fn names_sketch<'a>(
     let strings = cached_strings
         .entry(feature.id.as_str())
         .or_insert_with(|| {
-            let mut found = super::wire_strings(&feature.definition);
+            let mut found = crate::string_values::strings_in(&feature.definition);
             if let Some(defs) = override_defs.get(feature.id.as_str()) {
                 for definition in defs {
-                    found.extend(super::wire_strings(*definition));
+                    found.extend(crate::string_values::strings_in(*definition));
                 }
             }
             found

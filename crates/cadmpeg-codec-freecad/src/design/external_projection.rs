@@ -23,10 +23,10 @@ use cadmpeg_ir::units::FinitePoint2;
 
 use super::sketch_curve::SketchCurve;
 
+use crate::brep::topology_transfer::TopologyOccurrence;
 use crate::brep::ShapePayloadMeta;
 use crate::native::PropertyRecord;
 use crate::product::ParentMap;
-use crate::topology_transfer::TopologyOccurrence;
 
 /// Minimum projected segment length in millimetres treated as a line rather
 /// than a degenerate point.
@@ -112,18 +112,14 @@ impl<'a> ExternalShapes<'a> {
         if !has_uncached_external {
             return index;
         }
-        let mut shape_counts = HashMap::<&str, usize>::new();
-        for property in properties {
-            if property.name == "Shape" && property.type_name == "Part::PropertyPartShape" {
-                *shape_counts.entry(property.owner.as_str()).or_insert(0) += 1;
-                index
-                    .shape_property
-                    .insert(property.owner.as_str(), property.id.as_str());
-            }
-        }
-        index
-            .shape_property
-            .retain(|owner, _| shape_counts.get(owner) == Some(&1));
+        index.shape_property = cadmpeg_core::decode::unique_entries(
+            properties
+                .iter()
+                .filter(|property| {
+                    property.name == "Shape" && property.type_name == "Part::PropertyPartShape"
+                })
+                .map(|property| (property.owner.as_str(), property.id.as_str())),
+        );
 
         for occurrence in occurrences {
             let id = occurrence.topology_id.as_str();

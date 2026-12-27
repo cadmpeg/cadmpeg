@@ -35,11 +35,6 @@ impl<'a> StoredShapes<'a> {
                 shape.faces += 1;
             }
         }
-        let loops = geometry
-            .loops
-            .iter()
-            .filter_map(|ring| Some((ring.id.as_str(), faces.get(&ring.face)?.as_str())))
-            .collect::<HashMap<_, _>>();
         let edges = geometry
             .edges
             .iter()
@@ -61,22 +56,12 @@ impl<'a> StoredShapes<'a> {
             .filter_map(|body| Some((body.id.as_str(), body.transform?)))
             .collect::<HashMap<_, _>>();
 
-        let of_coedges = geometry.coedges.iter().filter_map(|coedge| {
-            let body = *loops.get(coedge.owner_loop.as_str())?;
-            Some((body, coedge.edge.as_str()))
-        });
-        let of_wires = geometry.shells.iter().flat_map(|shell| {
-            let body = owners.of_shell(&shell.id).map(BodyId::as_str);
-            shell
-                .wire_edges()
-                .filter_map(move |edge| Some((body?, edge.as_str())))
-        });
-        let of_edges = of_coedges.chain(of_wires).flat_map(|(body, edge)| {
+        let of_edges = geometry.body_edges().flat_map(|(body, edge)| {
             edges
-                .get(edge)
+                .get(edge.as_str())
                 .into_iter()
                 .flat_map(|edge| edge.vertices())
-                .map(move |vertex| (body, vertex.as_str()))
+                .map(move |vertex| (body.as_str(), vertex.as_str()))
         });
         let free = geometry.shells.iter().flat_map(|shell| {
             let body = owners.of_shell(&shell.id).map(BodyId::as_str);

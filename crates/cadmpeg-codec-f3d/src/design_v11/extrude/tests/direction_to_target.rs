@@ -357,6 +357,7 @@ fn the_taper_of_a_side_follows_its_target() {
                     start: stored(start),
                     neutral: Some(DraftNeutral::Origin),
                     holes: Some(HoleDraft::WithRegion),
+                    ..ExtrudeDraft::new()
                 }),
                 "{case}"
             );

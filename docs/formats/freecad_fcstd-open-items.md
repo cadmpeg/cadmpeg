@@ -57,13 +57,13 @@ and colors, and with a line format on two edges whose positions differ, at a vie
 
 **Need.** A source rule or a specimen with deep location chains near either cap must settle the reduction order and the truncation point. Until then the neutral occurrence set is an implementation-capped selection.
 
-**Note.** QA sweep locations: `crates/cadmpeg-codec-freecad/src/brep/location_identity.rs:11-13,54-95` and `crates/cadmpeg-codec-freecad/src/topology_transfer.rs:131-141`. This is the FreeCAD analogue of the unrecorded selection threshold in ASM GC-34.
+**Note.** QA sweep locations: `crates/cadmpeg-codec-freecad/src/brep/location_identity.rs:11-13,54-95` and `crates/cadmpeg-codec-freecad/src/brep/topology_transfer.rs:131-141`. This is the FreeCAD analogue of the unrecorded selection threshold in ASM GC-34.
 
 ## TD-4065. Equal-matrix edge pcurves without a matching native location chain
 
 **Question.** Which pcurve applies when an edge stores multiple parameter-space curves whose evaluated transforms yield equal matrices, but none matches the native location chain of the owning face?
 
-**Known.** `crates/cadmpeg-codec-freecad/src/topology_transfer.rs:1885-1904` omits the pcurve and emits `fcstd/pcurve.location-ambiguous` when equal-matrix candidates share no matching native location chain.
+**Known.** When no candidate matches the owning face's native location chain, `crates/cadmpeg-codec-freecad/src/brep/topology_transfer.rs` selects a single equal-matrix candidate whose reduced chain matches after removing exact-identity elementary datums. Otherwise, `select_pcurve_representation` omits the pcurve and emits `fcstd/pcurve.location-ambiguous`.
 
 **Need.** A saved shape whose edge stores equal-matrix pcurves under distinct location chains, together with the surface binding that FreeCAD selects on reopen.
 
@@ -71,7 +71,7 @@ and colors, and with a line format on two edges whose positions differ, at a vie
 
 **Question.** How does FreeCAD assign per-face materials when a provider's `ShapeAppearance` material list length differs from the number of mapped `Face` subelements?
 
-**Known.** A stored list of more than one record has one record per placed face. A list of six stands on a shape of five face records, one of which the shell uses at two locations. When the counts differ, the decoder retains the native list, withholds the neutral face override, and emits `fcstd/appearance.topology-color-count-mismatch` with both counts. A list of several records on a shape with no mapped face has the count 0. `DiffuseColor`, `LineColorArray`, and `PointColorArray` follow the same rule.
+**Known.** A stored list of more than one record has one record per placed face. A list of six stands on a shape of five face records, one of which the shell uses at two locations. When the mapped count is nonzero, a uniform list of identical entries applies to the whole shape even when its length differs from the mapped count (for `ShapeAppearance`, to each body of the shape; for `DiffuseColor`, `LineColorArray`, and `PointColorArray`, to each mapped subelement). When the entries differ and the counts disagree, or when a list of several records stands on a shape with no mapped face (count 0), the decoder retains the native list, withholds the neutral face override, and emits `fcstd/appearance.topology-color-count-mismatch` with both counts. `DiffuseColor`, `LineColorArray`, and `PointColorArray` follow the same rule.
 
 **Need.** Saved objects (such as arrayed or patterned shapes) whose `ShapeAppearance` length is smaller or larger than the mapped face count, compared against the rendered per-face colors after reopen.
 
@@ -257,7 +257,7 @@ that identify the side of the travel.
 - `NormalToEdge` at a fraction below 0 or above 1.
 - `NormalToEdge` with a vertex as a second reference, and with a whole object or a datum line as the reference.
 - `TangentPlane` on a cone, a sphere, a torus, and a B-spline face, with a vertex that is not on the face, and with the vertex as the first reference.
-- `InertialCS` and the other modes that have no role in the decoder.
+- `InertialCS` on shapes with faces or curved edges, and the other modes that have no role in the decoder.
 
 ## EX-4065C. Feature output bodies absent from design state records
 

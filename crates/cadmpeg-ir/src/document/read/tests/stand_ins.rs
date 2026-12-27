@@ -14,7 +14,6 @@ use super::{codes, listed, read};
 use crate::design::configuration::{Arrangement, ArrangementKind, Overrides};
 use crate::design::container::{Container, OrderedKind, Rollback};
 use crate::design::dimension::Dimension;
-use crate::design::edit::EditError;
 use crate::design::evaluation::EvaluationStatus;
 use crate::design::feature::{FeatureOperation, OperationFamily};
 use crate::design::ops::sketch::{
@@ -25,6 +24,7 @@ use crate::design::refs::Member;
 use crate::document::read::{ReadFailure, ReadOptions};
 use crate::give_up::stand_in;
 use crate::products::{Occurrence, ProductDefinition};
+use crate::queries::EditError;
 use crate::report::check::Check;
 use crate::report::strictness::Strictness;
 use crate::scalar::Length;

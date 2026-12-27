@@ -377,12 +377,19 @@ fn per_object_mesh_userdata_transfers_nested_parameters_to_object_attributes() {
         ("50", ArchiveVersion::V5, 50),
         ("60", ArchiveVersion::V6, 60),
     ] {
-        let inner = crc_chunk(archive, 0x4000_8000, &mesh_parameters(archive));
+        let inner = crate::test_support::test_dump::mesh_parameters_crc_chunk(archive);
         let mut outer_body = 1_i32.to_le_bytes().to_vec();
         outer_body.extend(0_i32.to_le_bytes());
-        outer_body.extend(inner);
+        let inner_start = outer_body.len();
+        outer_body.extend(&inner);
+        let inner_end = outer_body.len();
         outer_body.extend([0xde, 0xad]);
-        let userdata_body = crc_chunk(archive, 0x4000_8000, &outer_body);
+        let userdata_body = crate::test_support::test_dump::crc_chunk_excluding(
+            archive,
+            0x4000_8000,
+            &outer_body,
+            std::slice::from_ref(&(inner_start..inner_end)),
+        );
         let userdata = class_userdata_v2_with_direct_payload(
             archive,
             crate::objects::PER_OBJECT_MESH_PARAMETERS_USERDATA.to_wire(),
@@ -400,9 +407,21 @@ fn per_object_mesh_userdata_transfers_nested_parameters_to_object_attributes() {
             "nested custom mesh settings",
         );
         assert_eq!(mesh.custom_settings_enabled, Some(false));
-        assert!(object.checksum_warnings.iter().all(|warning| {
-            !warning.contains("per-object mesh userdata") || !warning.contains("dropped")
-        }));
+        assert!(
+            object.checksum_warnings.iter().all(|warning| {
+                !warning.contains("per-object mesh userdata")
+                    && !warning.contains("SubD display parameters")
+            }),
+            "{:?}",
+            object.checksum_warnings
+        );
+        if archive != ArchiveVersion::V4 {
+            assert!(
+                object.checksum_warnings.is_empty(),
+                "{:?}",
+                object.checksum_warnings
+            );
+        }
     }
 }
 
@@ -438,11 +457,13 @@ fn user_string_list_reads_ordered_entries_and_bounded_suffixes() {
     let mut payload = anonymous_chunk(archive, 3, &list_body);
     payload.extend([0xde, 0xad]);
 
+    let mut warnings = crate::loss::Diagnostics::new();
     let values = crate::objects::parse_user_string_list(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &payload,
         0..payload.len(),
         archive,
+        &mut warnings,
     )
     .expect("user-string list");
     assert_eq!(
@@ -451,6 +472,96 @@ fn user_string_list_reads_ordered_entries_and_bounded_suffixes() {
             ("CaseKey".to_string(), "first".to_string()),
             ("casekey".to_string(), "second".to_string())
         ]
+    );
+    assert!(warnings
+        .iter()
+        .any(|warning| { warning.code == Some(crate::loss::RhinoLossCode::IntegrityFailure) }));
+}
+
+#[test]
+fn user_string_list_checks_entry_and_outer_anonymous_checksums() {
+    let archive = ArchiveVersion::V5;
+    let mut entry_body = utf16_bytes("k");
+    entry_body.extend(utf16_bytes("v"));
+    let mut entry = anonymous_chunk(archive, 0, &entry_body);
+    let mut list_body = 1_i32.to_le_bytes().to_vec();
+    let entry_start = list_body.len() + 8;
+    list_body.extend(&entry);
+    let entry_end = list_body.len() + 8;
+    let valid_payload = crate::test_support::test_dump::crc_chunk_excluding(
+        archive,
+        0x4000_8000,
+        &[
+            1_i32.to_le_bytes().as_slice(),
+            0_i32.to_le_bytes().as_slice(),
+            &list_body,
+        ]
+        .concat(),
+        std::slice::from_ref(&(entry_start..entry_end)),
+    );
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let mut warnings = crate::loss::Diagnostics::new();
+    let values = crate::objects::parse_user_string_list(
+        &ctx,
+        &valid_payload,
+        0..valid_payload.len(),
+        archive,
+        &mut warnings,
+    )
+    .expect("valid user-string list");
+    assert_eq!(values, [("k".to_string(), "v".to_string())]);
+    assert!(warnings.is_empty(), "{warnings:?}");
+
+    let entry_crc = entry.len() - 1;
+    entry[entry_crc] ^= 1;
+    let mut bad_entry_list = 1_i32.to_le_bytes().to_vec();
+    bad_entry_list.extend(&entry);
+    let bad_entry_payload = crate::test_support::test_dump::crc_chunk_excluding(
+        archive,
+        0x4000_8000,
+        &[
+            1_i32.to_le_bytes().as_slice(),
+            0_i32.to_le_bytes().as_slice(),
+            &bad_entry_list,
+        ]
+        .concat(),
+        std::slice::from_ref(&(entry_start..entry_end)),
+    );
+    let mut warnings = crate::loss::Diagnostics::new();
+    crate::objects::parse_user_string_list(
+        &ctx,
+        &bad_entry_payload,
+        0..bad_entry_payload.len(),
+        archive,
+        &mut warnings,
+    )
+    .expect("bad entry CRC still parses");
+    assert_eq!(
+        warnings
+            .iter()
+            .filter(|w| w.code == Some(crate::loss::RhinoLossCode::IntegrityFailure))
+            .count(),
+        1
+    );
+
+    let mut bad_outer_payload = valid_payload;
+    let last = bad_outer_payload.len() - 1;
+    bad_outer_payload[last] ^= 1;
+    let mut warnings = crate::loss::Diagnostics::new();
+    crate::objects::parse_user_string_list(
+        &ctx,
+        &bad_outer_payload,
+        0..bad_outer_payload.len(),
+        archive,
+        &mut warnings,
+    )
+    .expect("bad outer CRC still parses");
+    assert_eq!(
+        warnings
+            .iter()
+            .filter(|w| w.code == Some(crate::loss::RhinoLossCode::IntegrityFailure))
+            .count(),
+        1
     );
 }
 
@@ -622,7 +733,7 @@ fn an_object_record_with_a_null_class_wrapper_is_an_empty_object() {
     body.extend(short_chunk(archive, 0x8200_007f, 0));
     let bytes = crc_chunk(archive, 0x2000_8070, &body);
     let chunk = crate::chunks::chunk_at(&bytes, 0, bytes.len(), archive, false).expect("record");
-    let record = crate::container::Record::long(chunk.typecode, chunk.range(), chunk.body());
+    let record = crate::records::Record::long(chunk.typecode, chunk.range(), chunk.body());
 
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
@@ -642,4 +753,103 @@ fn an_object_record_with_a_null_class_wrapper_is_an_empty_object() {
     .expect("null object");
     let object = parsed.framed().expect("framed null object");
     assert!(object.class_data_range.is_empty());
+}
+
+#[test]
+fn material_color_source_resolves_unique_material_and_reports_ambiguous_or_missing() {
+    let layer = settings::LayerRecord {
+        source: crate::settings::SourceRange { range: 0..10 },
+        index: 3,
+        iges_level: None,
+        render_material_index: 10,
+        color: [1, 2, 3, 255],
+        name: "Layer 3".to_string(),
+        description: None,
+        visible: true,
+        locked: false,
+        id: None,
+        hierarchy: None,
+        linetype_index: None,
+        plot: None,
+        display_material_id: None,
+        no_clipping_planes: None,
+        visible_in_new_details: None,
+        rendering: None,
+        extension_items: Vec::new(),
+        embedded_linetype: None,
+        embedded_section_style: None,
+        per_viewport_settings: Vec::new(),
+    };
+    let mut metadata = settings::DocumentMetadata::default();
+    metadata.layers.push(layer);
+
+    let mut materials = std::collections::HashMap::new();
+    materials.insert(10, Some([200, 100, 50, 255]));
+    materials.insert(20, Some([10, 20, 30, 255]));
+    materials.insert(30, None); // ambiguous duplicate material index
+
+    let base_attrs = parse_attributes(
+        &fixed_attributes(1, 0, None),
+        0..fixed_attributes(1, 0, None).len(),
+        0..fixed_attributes(1, 0, None).len(),
+        ArchiveVersion::V4,
+        None,
+        &mut Diagnostics::new(),
+    )
+    .expect("attributes");
+
+    // 1. material_from_layer (0) -> layer.render_material_index (10)
+    let mut from_layer = base_attrs.clone();
+    from_layer.layer_index = 3;
+    from_layer.color_source = crate::objects::ColorSource::Material;
+    from_layer.material_source = 0;
+    from_layer.material_index = 20;
+
+    // 2. material_from_object (1) -> object.material_index (20)
+    let mut from_object = from_layer.clone();
+    from_object.material_source = 1;
+
+    // 3. material_from_parent (3) on standalone object -> falls back to layer (10)
+    let mut from_parent_standalone = from_layer.clone();
+    from_parent_standalone.material_source = 3;
+
+    // 4. material_from_parent (3) on definition member -> unresolved outside placement
+    let mut from_parent_idef = from_parent_standalone.clone();
+    from_parent_idef.object_mode = 0xf3;
+
+    // 5. ambiguous duplicate material index (30) -> unresolved + duplicate loss
+    let mut ambiguous = from_object.clone();
+    ambiguous.material_index = 30;
+
+    // 6. missing material index (99) -> unresolved warning
+    let mut missing = from_object.clone();
+    missing.material_index = 99;
+
+    let objects = vec![
+        ObjectRecord::Framed(Box::new(descriptor(from_layer, 10))),
+        ObjectRecord::Framed(Box::new(descriptor(from_object, 20))),
+        ObjectRecord::Framed(Box::new(descriptor(from_parent_standalone, 30))),
+        ObjectRecord::Framed(Box::new(descriptor(from_parent_idef, 40))),
+        ObjectRecord::Framed(Box::new(descriptor(ambiguous, 50))),
+        ObjectRecord::Framed(Box::new(descriptor(missing, 60))),
+    ];
+    let mut warnings = Diagnostics::new();
+    let resolved = crate::objects::resolve_identities_with_materials(
+        objects,
+        &metadata,
+        &materials,
+        &mut warnings,
+    )
+    .expect("resolve identities with materials");
+    let color_of = |i: usize| resolved[i].identity().expect("framed").effective_color;
+    assert_eq!(color_of(0), Some([200, 100, 50, 255]));
+    assert_eq!(color_of(1), Some([10, 20, 30, 255]));
+    assert_eq!(color_of(2), Some([200, 100, 50, 255]));
+    assert_eq!(color_of(3), None);
+    assert_eq!(color_of(4), None);
+    assert_eq!(color_of(5), None);
+    assert!(warnings.iter().any(|warning| {
+        warning.code == Some(crate::loss::RhinoLossCode::DuplicateRecordResolved)
+            && warning.contains("ambiguous material index")
+    }));
 }

@@ -99,11 +99,6 @@ fn evaluation(
     records: Topology,
 ) -> Evaluation {
     Evaluation {
-        id: EvaluationId::mint(format!("f3d:eval:evaluation#after-{after}")).unwrap(),
-        scope: scope.clone(),
-        of: Evaluated::State(Position::After(Member::Feature(id(after)))),
-        configuration: None,
-        status: EvaluationStatus::Current,
         content: Some(StateContent {
             base,
             delta: StateDelta {
@@ -111,7 +106,12 @@ fn evaluation(
                 ..StateDelta::default()
             },
         }),
-        native_ref: None,
+        ..Evaluation::new(
+            EvaluationId::mint(format!("f3d:eval:evaluation#after-{after}")).unwrap(),
+            scope.clone(),
+            Evaluated::State(Position::After(Member::Feature(id(after)))),
+            EvaluationStatus::Current,
+        )
     }
 }
 

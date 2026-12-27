@@ -732,6 +732,27 @@ impl<'a> ContainerScan<'a> {
             .find(|entry| self.is_design_stream(entry, expected_role))
     }
 
+    /// The `MetaStream.dat` entry beside the `BulkStream.dat` entry `bulk`.
+    pub(crate) fn paired_meta(&self, bulk: &str) -> Option<&ContainerEntry> {
+        self.entries
+            .iter()
+            .find(|entry| cadmpeg_f3d_native::ids::are_paired_streams(&entry.name, bulk))
+    }
+
+    /// The `BulkStream.dat` entry beside the `MetaStream.dat` entry `meta`.
+    pub(crate) fn paired_bulk(&self, meta: &str) -> Option<&ContainerEntry> {
+        self.entries
+            .iter()
+            .find(|entry| cadmpeg_f3d_native::ids::are_paired_streams(meta, &entry.name))
+    }
+
+    /// The serializer magic of the `MetaStream.dat` beside `bulk`.
+    pub(crate) fn serializer_magic(&self, bulk: &str) -> Result<u32, CodecError> {
+        let name = cadmpeg_f3d_native::ids::meta_stream_name(bulk)
+            .ok_or_else(|| CodecError::malformed(format_args!("{bulk} is not a BulkStream")))?;
+        crate::metastream::serializer_magic(self.entry_bytes(&name)?, &name)
+    }
+
     pub(crate) fn parsed_metastream(
         &self,
         name: &str,
@@ -1456,22 +1477,10 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
     } else {
         1
     };
-    let mut wave_start = 0;
-    while wave_start < files.len() {
-        let mut wave_end = wave_start + 1;
-        let mut wave_weight = files[wave_start].uncompressed_size;
-        while wave_end < files.len() && wave_end - wave_start < WAVE_ENTRIES {
-            let next_weight = files[wave_end].uncompressed_size;
-            let Some(sum) = wave_weight.checked_add(next_weight) else {
-                break;
-            };
-            if sum > WAVE_BYTES {
-                break;
-            }
-            wave_weight = sum;
-            wave_end += 1;
-        }
-        let wave_files = &files[wave_start..wave_end];
+    for wave in cadmpeg_core::decode::wave_ranges(files, WAVE_ENTRIES, WAVE_BYTES, |file| {
+        file.uncompressed_size
+    }) {
+        let wave_files = &files[wave];
         let mut pending = ctx
             .fork_each_with(
                 cadmpeg_core::decode::ForkOptions {
@@ -2161,7 +2170,6 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
                 inflated_entries.insert(name, view);
             }
         }
-        wave_start = wave_end;
     }
 
     let mut root_document_members = root_f3d_members(&inflated_entries);
@@ -2308,10 +2316,7 @@ fn bound_design_bulk_streams(scan: &mut ContainerScan<'_>) {
         .map(|entry| entry.name.clone())
         .collect::<Vec<_>>();
     for name in bulk_streams {
-        let Some(meta_name) = name
-            .strip_suffix("BulkStream.dat")
-            .map(|prefix| format!("{prefix}MetaStream.dat"))
-        else {
+        let Some(meta_name) = cadmpeg_f3d_native::ids::meta_stream_name(&name) else {
             continue;
         };
         let (Some(view), Ok(meta)) = (scan.entry_view(&name), scan.parsed_metastream(&meta_name))

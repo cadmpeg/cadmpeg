@@ -21,14 +21,15 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Angle;
 
-use super::{code_of, millimetres, option_key};
-use crate::extents::ScalarSlot::Double;
-use crate::extents::{is, named_of_class, slot, FeatureSlots};
-use crate::features::{project_part_functions, Listed};
+use super::{code_of, option_key};
+use crate::extents::{named_of_class, positive_depth, slot, FeatureSlots};
+use crate::feature_list::{project_part_functions, Listed};
 use crate::layout::hem_slots;
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{sheet_edges, PROXY_CLASS, UNREAD_EDGE_RECORD};
 use crate::psm::{Cluster, TypeTable};
+use crate::slots::is;
+use crate::slots::ScalarSlot::Double;
 
 const FUNCTION: &str = "JMHemAssocFunction";
 
@@ -47,17 +48,13 @@ fn length_option(
     losses: &mut Vec<LossNote>,
     object: u32,
 ) {
-    match millimetres(metres).filter(|_| metres > 0.0) {
-        Some(length) => {
+    match positive_depth(metres, name) {
+        Ok(length) => {
             if let Some(key) = option_key(name) {
-                options.insert(key, NativeOption::Length(Dimension::Literal(length)));
+                options.insert(key, NativeOption::Length(length));
             }
         }
-        None => unread(
-            losses,
-            object,
-            &format!("the {name} {metres} is not positive"),
-        ),
+        Err(reason) => unread(losses, object, &reason),
     }
 }
 
@@ -91,11 +88,7 @@ pub(crate) fn project(
                 }
                 Err(reason) => {
                     unread(losses, entry, &reason);
-                    Selection {
-                        at: Anchor::Input,
-                        picks: Picks::Unread,
-                        native: None,
-                    }
+                    Selection::new(Anchor::Input, Picks::Unread)
                 }
             };
             let mut native_options = NativeOptions::new();
@@ -206,20 +199,15 @@ pub(crate) fn project(
              side and position are not stated"
             )));
             let operation = FeatureOperation::SheetMetal(Box::new(SheetMetal {
-                kind: SheetMetalKind::Hem(Hem {
-                    edges,
-                    form: HemForm::Native(form),
-                    side: None,
-                    position: None,
+                native_options,
+                ..SheetMetal::new(SheetMetalKind::Hem(Hem {
                     rule: ir
                         .design
                         .sheet_metal_rules
                         .first()
                         .map(|rule| rule.id.clone()),
-                }),
-                allowance: None,
-                native_options,
-                source_settings: NativeOptions::new(),
+                    ..Hem::new(edges, HemForm::Native(form))
+                }))
             }));
             Ok((operation, incomplete))
         },

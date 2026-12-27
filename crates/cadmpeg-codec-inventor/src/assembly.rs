@@ -25,8 +25,24 @@ use crate::reader::Cursor;
 use crate::record_issue::{RecordIssue, RecordIssueFamily};
 use crate::records::RseRecordTable;
 use crate::rse::{RecordReferenceTargets, RseInventory, SegmentDescriptor, SegmentKind};
+use crate::unresolved::count_unresolved;
 
 const SUPPRESSED_OCCURRENCE_FLAG: u32 = 0x0000_0100;
+
+/// The design records that an assembly stores in its `AmDc` segment.
+#[derive(Debug, Default)]
+pub(crate) struct AssemblyDesignRecords {
+    pub(crate) labels: Vec<crate::label::PmDcFeatureLabel>,
+    pub(crate) work_planes: Vec<crate::feature::PmDcWorkPlane>,
+    pub(crate) work_axes: Vec<crate::feature::PmDcFeatureProperty>,
+    pub(crate) work_points: Vec<crate::feature::PmDcFeatureProperty>,
+    pub(crate) roots: Vec<crate::record_identity::RecordIdentity>,
+    pub(crate) end_markers: Vec<crate::record_identity::RecordIdentity>,
+    pub(crate) tables: Vec<crate::design::scope::PmDcParameterTable>,
+    pub(crate) face_placements: Vec<crate::sketch::FacePlacement>,
+    pub(crate) feature_items: Vec<crate::record_identity::Located<features::FeatureItemPayload>>,
+    pub(crate) feature_item_records: usize,
+}
 
 const OCCURRENCE_TYPE: [u8; 16] = [
     0x60, 0x4d, 0x87, 0x90, 0xd0, 0x11, 0xf8, 0xd1, 0x00, 0x08, 0xca, 0xbc, 0x06, 0x63, 0xdc, 0x09,
@@ -80,6 +96,7 @@ const fn stores_component_instances(version: u8) -> bool {
 pub(crate) mod changed_solids;
 pub(crate) mod constraints;
 pub(crate) mod features;
+mod native_records;
 pub(crate) mod work_geometry;
 
 #[derive(Debug)]
@@ -169,24 +186,6 @@ pub(crate) struct OccurrenceGrounding<'a> {
     pub(crate) next_reference: u32,
     pub(crate) flags: u32,
     pub(crate) suffix: View<'a>,
-}
-
-pub(crate) fn count_unresolved<C: Ord>(
-    counts: &mut BTreeMap<C, NonZeroUsize>,
-    cause: C,
-) -> Result<(), CodecError> {
-    match counts.entry(cause) {
-        std::collections::btree_map::Entry::Vacant(entry) => {
-            entry.insert(NonZeroUsize::MIN);
-        }
-        std::collections::btree_map::Entry::Occupied(mut entry) => {
-            let count = entry.get().checked_add(1).ok_or_else(|| {
-                CodecError::malformed("Inventor unresolved projection count overflows")
-            })?;
-            entry.insert(count);
-        }
-    }
-    Ok(())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -502,23 +501,19 @@ pub(crate) fn project_component_instances(
             .iter()
             .filter_map(|state| state.placement_key.map(|key| (key, state))),
     );
-    let mut linked_states = std::collections::HashMap::new();
-    for (key, state) in grounding_keys {
-        if let Some(state) = state {
-            linked_states.insert(
-                cadmpeg_ir::hash::digest::Sha256Digest::digest(&key.to_le_bytes()),
-                (state.flags, 0usize),
-            );
-        }
-    }
-    for placement in placements.values().flatten() {
-        if let Some((_, count)) = placement
-            .component_digest()
-            .and_then(|d| linked_states.get_mut(d))
-        {
-            *count += 1;
-        }
-    }
+    let linked_flags = grounding_keys
+        .into_iter()
+        .filter_map(|(key, state)| {
+            let digest = cadmpeg_ir::hash::digest::Sha256Digest::digest(&key.to_le_bytes());
+            Some((digest, state?.flags))
+        })
+        .collect::<std::collections::HashMap<_, _>>();
+    let placed_once = cadmpeg_core::decode::unique_keys(
+        placements
+            .values()
+            .flatten()
+            .filter_map(|placement| placement.component_digest()),
+    );
     let mut suppressed_flagged = 0;
     let mut projection = OccurrenceBuilder::default();
     for source in instances {
@@ -539,9 +534,10 @@ pub(crate) fn project_component_instances(
             .copied()
             .flatten()
             .and_then(AssemblyPlacementRecord::component_digest)
-            .and_then(|digest| linked_states.get(digest))
-            .filter(|(_, placements)| *placements == 1)
-            .map_or(0, |(flags, _)| *flags);
+            .filter(|digest| placed_once.contains(digest))
+            .and_then(|digest| linked_flags.get(digest))
+            .copied()
+            .unwrap_or(0);
         let suppressed = flags & SUPPRESSED_OCCURRENCE_FLAG != 0;
         if suppressed {
             suppressed_flagged += 1;

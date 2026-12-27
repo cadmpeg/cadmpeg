@@ -11,26 +11,25 @@
 //! `SolidCraft` rebuilds it from the history.
 
 use std::collections::BTreeMap;
-use std::io::{Cursor, Write};
 
-use cadmpeg_container::member_options;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::edit_dropped_note;
-use cadmpeg_ir::codec::write::edits::{
-    dropped_edits, dropped_records, replay_expressions, unwritten_edits, DesignEdit,
-};
 use cadmpeg_ir::codec::write::kept_source::admitted;
 use cadmpeg_ir::codec::CodecBackend;
 use cadmpeg_ir::design::parameter::ParameterDefinition;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::EntityKind;
+use cadmpeg_lower::edits::{
+    dropped_edits, dropped_records, replay_expressions, unwritten_edits, DesignEdit,
+};
 use serde_json::Value;
-use zip::{CompressionMethod, ZipWriter};
+use zip::CompressionMethod;
 
-use super::{source_image_id, zip_error, LABEL};
+use super::LABEL;
+use crate::decode::source_image_id;
 use crate::dialect::FORMAT;
 use crate::loss::SolidcraftLossCode;
 use crate::package::{Package, DOCUMENT_MEMBER, MARKER_MEMBER};
@@ -169,20 +168,23 @@ fn patch_params(document: &mut Value, edits: &[Edit]) -> Result<(), CodecError> 
         .get_mut("params")
         .and_then(Value::as_array_mut)
         .ok_or_else(|| refuse("the retained document has no params list"))?;
-    for edit in edits {
-        let record = params
-            .iter_mut()
-            .find(|record| record.get("name").and_then(Value::as_str) == Some(&edit.name))
-            .ok_or_else(|| {
-                refuse(format!(
-                    "parameter {} is not a record of the document's params list, so its \
-                     expression has no field to write",
-                    edit.name
-                ))
-            })?;
-        record["expr"] = Value::String(edit.expression.clone());
+    let mut pending: BTreeMap<_, _> = edits
+        .iter()
+        .map(|edit| (edit.name.as_str(), &edit.expression))
+        .collect();
+    for record in params {
+        let name = record.get("name").and_then(Value::as_str);
+        if let Some(expression) = name.and_then(|name| pending.remove(name)) {
+            record["expr"] = Value::String(expression.clone());
+        }
     }
-    Ok(())
+    match pending.keys().next() {
+        None => Ok(()),
+        Some(name) => Err(refuse(format!(
+            "parameter {name} is not a record of the document's params list, so its expression \
+             has no field to write"
+        ))),
+    }
 }
 
 fn json_error(error: &serde_json::Error) -> CodecError {
@@ -281,48 +283,25 @@ impl<'a> Source<'a> {
             }
             return Ok(out);
         };
-        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
-        let mut dropped = 0_usize;
-        let mut put = |name: &str, method, bytes: &[u8]| -> Result<(), CodecError> {
-            zip.start_file(name, member_options(method))
-                .map_err(|error| zip_error(&error))?;
-            zip.write_all(bytes)?;
-            Ok(())
-        };
-        put(
-            MARKER_MEMBER,
-            CompressionMethod::Stored,
-            package.member(ctx, MARKER_MEMBER)?.window(),
-        )?;
-        put(
-            DOCUMENT_MEMBER,
-            CompressionMethod::Deflated,
-            &serde_json::to_vec(&document).map_err(|error| json_error(&error))?,
-        )?;
-        for name in package.roles().keys() {
-            if name == MARKER_MEMBER || name == DOCUMENT_MEMBER {
-                continue;
-            }
-            if name.starts_with(CACHE_PREFIX) {
-                dropped += 1;
-                continue;
-            }
-            put(
-                name,
-                CompressionMethod::Stored,
-                package.member(ctx, name)?.window(),
-            )?;
-        }
-        if dropped > 0 {
+        let others = package
+            .roles()
+            .keys()
+            .filter(|name| *name != MARKER_MEMBER && *name != DOCUMENT_MEMBER);
+        let (cache, kept): (Vec<_>, Vec<_>) =
+            others.partition(|name| name.starts_with(CACHE_PREFIX));
+        if !cache.is_empty() {
             losses.push(SolidcraftLossCode::ModelCacheStale.note(format!(
-                "{dropped} model cache members were not written: the cache is keyed to the \
-                 unedited document, and SolidCraft rebuilds it from the history"
+                "{} model cache members were not written: the cache is keyed to the unedited \
+                 document, and SolidCraft rebuilds it from the history",
+                cache.len()
             )));
         }
-        Ok(zip
-            .finish()
-            .map_err(|error| zip_error(&error))?
-            .into_inner())
+        let members = kept.into_iter().map(|name| {
+            let member = package.member(ctx, name)?;
+            Ok((name.as_str(), CompressionMethod::Stored, member.window()))
+        });
+        let marker = package.member(ctx, MARKER_MEMBER)?;
+        super::container(marker.window(), &document, members)
     }
 }
 
@@ -335,10 +314,10 @@ mod tests {
     use cadmpeg_ir::codec::write::target::TargetRequest;
     use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
-    use cadmpeg_ir::design::edit::{DependencyNode, Literal};
     use cadmpeg_ir::design::evaluation::EvaluationStatus;
     use cadmpeg_ir::design::parameter::ParameterValue;
     use cadmpeg_ir::design::units::{Unit, UnitSymbol};
+    use cadmpeg_ir::edit::{DependencyNode, Literal};
     use cadmpeg_ir::report::strictness::Strictness;
     use cadmpeg_ir::scalar::FiniteReal;
 

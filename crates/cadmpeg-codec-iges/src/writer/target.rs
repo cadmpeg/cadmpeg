@@ -3,9 +3,11 @@
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::codec::write::kept_source::KeptSource;
+use cadmpeg_ir::codec::write::target::ResolvedWrite;
 use cadmpeg_ir::codec::write::{
-    kept_source::KeptSource, target::ResolvedWrite, ArenaCoverage, Consumption, EncodeInput,
-    ExportBody, NativeDisposition, NativeDispositions, WritePath,
+    ArenaCoverage, Consumption, EncodeInput, ExportBody, NativeDisposition, NativeDispositions,
+    WritePath,
 };
 use cadmpeg_ir::display::with_own_display;
 use cadmpeg_ir::native::NativeToken;
@@ -67,7 +69,7 @@ fn synthesized_body(
     consumption: Consumption,
 ) -> Result<ExportBody, CodecError> {
     let mut losses = Vec::new();
-    let recovered = cadmpeg_ir::codec::write::edge_recovery::recover_edge_curves(input.ir, ctx)?;
+    let recovered = cadmpeg_lower::edge_recovery::recover_edge_curves(input.ir, ctx)?;
     let (synthesis, native) = synthesis_and_dispositions(ctx, token, &recovered.document, version)?;
     losses.extend(synthesis.losses.clone());
     losses.extend(recovered.sampled.losses(

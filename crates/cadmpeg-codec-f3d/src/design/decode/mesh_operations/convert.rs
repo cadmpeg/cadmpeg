@@ -1,4 +1,5 @@
 use super::{Cursor, MeshOperationFraming, MeshOperationRecords};
+use crate::design::decode::scopes::shared_frames::zeros_in;
 use crate::layout::mesh_convert_input_prefix as input;
 use crate::layout::mesh_convert_output_prefix as output;
 use crate::layout::mesh_operation_scope_prefix as prefix;
@@ -56,10 +57,7 @@ impl MeshOperationRecords<'_> {
                 Some(1),
             )?
             .window();
-        if record
-            .get(input::ZERO_RUN_11..input::GROUP_REFERENCE)
-            .is_none_or(|run| run.iter().any(|byte| *byte != 0))
-        {
+        if !zeros_in(record, input::ZERO_RUN_11..input::GROUP_REFERENCE) {
             return Err(MeshOperationFraming("conversion input wrapper prefix"));
         }
         Cursor {
@@ -84,10 +82,7 @@ impl MeshOperationRecords<'_> {
                 Some(2),
             )?
             .window();
-        if record
-            .get(output::ZERO_RUN_10..output::GUID_LENGTH)
-            .is_none_or(|run| run.iter().any(|byte| *byte != 0))
-        {
+        if !zeros_in(record, output::ZERO_RUN_10..output::GUID_LENGTH) {
             return Err(MeshOperationFraming("conversion output wrapper prefix"));
         }
         let (guid, at) =
@@ -139,7 +134,7 @@ fn output_envelope(bytes: &[u8], at: usize) -> Option<(usize, usize)> {
     }
     let end = cursor.at;
     let guid = end.checked_add(8)?;
-    if bytes.get(end..guid)?.iter().any(|byte| *byte != 0) {
+    if !zeros_in(bytes, end..guid) {
         return None;
     }
     let (text, _) = cadmpeg_f3d_native::bytes::lp_utf16_bounded(bytes, guid, 36..=36)?;
@@ -153,10 +148,7 @@ fn read_scope(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
 ) -> Result<Result<MeshConversionScope, MeshOperationFraming>, CodecError> {
-    if bytes
-        .get(prefix::ZERO_RUN_9..prefix::FLAG)
-        .is_none_or(|run| run.iter().any(|byte| *byte != 0))
-    {
+    if !zeros_in(bytes, prefix::ZERO_RUN_9..prefix::FLAG) {
         return Ok(Err(MeshOperationFraming("conversion scope prefix")));
     }
     let mut cursor = Cursor {

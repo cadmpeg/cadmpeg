@@ -3,7 +3,7 @@
 
 use cadmpeg_core::{decode::DecodeContext, CodecError};
 use cadmpeg_ir::{
-    geometry::SolvedCurveGeometry, index::FastBuildHasher, schema::EntitySchema, CadIr,
+    geometry::SolvedCurveGeometry, identity_hash::FastBuildHasher, schema::EntitySchema, CadIr,
 };
 
 use super::{FastMap, FastSet};

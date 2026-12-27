@@ -19,11 +19,11 @@ use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::topology::Unstated;
 
 use super::source::{entry, same_entity_frame};
-use crate::decode::ModelingGraphScope;
 use crate::native::entity_record::{CatiaEntityRecord, CatiaEntityRecordBody};
 use crate::native::named_records::NamedRecords;
 use crate::native::paired_records::pair_in_graph;
 use crate::native::{CatiaCatalog, CatiaNative, CatiaObjectGraph, CatiaObjectRecord};
+use crate::object_graph::ModelingGraphScope;
 use crate::wire::source_frame::{compact, framed, identity};
 use crate::wire::tokens::read_catalog_entry;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
@@ -849,11 +849,7 @@ fn emit_frame(
     let first_id = identifier(first.entity.byte_offset, "datum", 0)?;
     let mut references = ctx.alloc_filled(
         count,
-        DatumReference {
-            datum: first_id,
-            precedence: NonZeroU32::MIN,
-            modifiers: Vec::new(),
-        },
+        DatumReference::new(first_id, NonZeroU32::MIN),
         OPERATION,
     )?;
     let mut precedence = 1_u32;
@@ -889,10 +885,12 @@ fn emit_frame(
             stats.unresolved_target_bindings += unresolved_targets;
         }
         *reference = DatumReference {
-            datum: id,
-            precedence: NonZeroU32::new(precedence)
-                .ok_or_else(|| CodecError::malformed("zero datum precedence"))?,
             modifiers: modifiers.get(at).cloned().unwrap_or_default(),
+            ..DatumReference::new(
+                id,
+                NonZeroU32::new(precedence)
+                    .ok_or_else(|| CodecError::malformed("zero datum precedence"))?,
+            )
         };
     }
     // The reference frame states no modifiers. Tolerances that share it can

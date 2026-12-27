@@ -3,15 +3,16 @@
 
 pub(crate) mod bind;
 pub(crate) mod classify;
-pub(crate) mod configuration;
 pub(crate) mod extrude_direction;
 pub(crate) mod flat_sketches;
 pub(crate) mod literals;
 pub(crate) mod parameters;
 pub(crate) mod project;
-pub(crate) mod write;
 
 use self::classify::classless_builtin_node;
+use cadmpeg_core::graph::follow;
+use std::collections::HashSet;
+use std::ops::ControlFlow;
 
 use crate::classification::are_variants;
 use crate::container::{ContainerScan, Section};
@@ -20,7 +21,6 @@ use crate::records::{
     Configuration, Feature, FeatureContent, FeatureHistory, HistoryContent, HistoryElement,
     HistoryElementContent,
 };
-use crate::resolved_features::classes::WalkedClasses;
 use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::{ArenaClass, DecodeContext};
 use cadmpeg_core::CodecError;
@@ -823,5 +823,87 @@ pub(crate) fn enrich_scene_classes(
     }
 }
 
+pub(crate) fn validate_feature_graph(
+    features: &[crate::records::Feature],
+) -> Result<(), CodecError> {
+    let mut tagged_sources = HashSet::new();
+    let mut by_source = HashMap::new();
+    for feature in features {
+        if let Some(id) = feature.object_identity() {
+            if !tagged_sources.insert((feature.xml_tag.as_str(), id)) {
+                return Err(CodecError::Malformed("duplicate feature source id".into()));
+            }
+            cadmpeg_core::decode::insert_unique(&mut by_source, id, feature);
+        }
+    }
+    let mut by_record = HashMap::new();
+    for feature in features {
+        by_record.insert(feature.id.as_str(), feature);
+    }
+    if by_record.len() != features.len() {
+        return Err(CodecError::Malformed("duplicate feature record id".into()));
+    }
+    let malformed = |reason: &str| CodecError::Malformed(reason.into());
+    let parent = |feature: &crate::records::Feature| {
+        let Some(link) = feature.tree_parent.as_ref() else {
+            return Ok(None);
+        };
+        if let Some(id) = link.record_id() {
+            return match by_record.get(id) {
+                Some(node) => Ok(Some(node.id.as_str())),
+                None => Err(malformed("feature references missing tree parent")),
+            };
+        }
+        match link.source_id() {
+            // The reserved marker names no object, so no chain runs through it.
+            Some(crate::records::FeatureSource::Reserved) => Ok(None),
+            Some(source) => match by_source.get(&source) {
+                Some(Some(node)) => Ok(Some(node.id.as_str())),
+                Some(None) => Err(malformed(
+                    "feature parent source id names more than one feature",
+                )),
+                None => Err(malformed("feature references missing parent")),
+            },
+            None => Err(malformed("feature references missing parent")),
+        }
+    };
+    let mut known = HashMap::new();
+    for feature in features {
+        let mut refused = Ok(());
+        let end = follow(feature.id.as_str(), &mut known, |id| {
+            match parent(by_record[id]) {
+                Ok(Some(next)) => ControlFlow::Continue(next),
+                Ok(None) => ControlFlow::Break(Some(())),
+                Err(error) => {
+                    refused = Err(error);
+                    ControlFlow::Break(None)
+                }
+            }
+        });
+        refused?;
+        if end.is_none() {
+            return Err(malformed("feature tree cycle"));
+        }
+    }
+    Ok(())
+}
+
+/// The classes that the walk gives to the objects with a number.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct WalkedClasses {
+    pub(crate) by_object: HashMap<u32, String>,
+    /// The classes of the objects that share their number with one of another class, by the number
+    /// and the name.
+    pub(crate) shared: HashMap<(u32, String), String>,
+}
+
+impl WalkedClasses {
+    pub(crate) fn of(&self, feature: &Feature) -> Option<&String> {
+        let object = feature.source_value()?;
+        let shared = || self.shared.get(&(object, feature.name.clone()));
+        self.by_object.get(&object).or_else(shared)
+    }
+}
+
 #[cfg(test)]
-pub(in crate::history) mod tests;
+pub(crate) mod tests;

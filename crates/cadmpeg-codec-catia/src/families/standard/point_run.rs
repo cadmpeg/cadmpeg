@@ -24,6 +24,7 @@ use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::{AnnotationBuilder, CadIr, Exactness};
 
+use crate::closed_shell::Triangle;
 use crate::face_family::FaceFamilies;
 use crate::families::standard::fbb::{self, FbbFaceRun, EDGE_DELIMITER};
 use crate::families::standard::records::{surface_prefixes, AnalyticSurfaceKind};
@@ -37,6 +38,7 @@ use crate::layout::fbb_face_row as fbb_row;
 use crate::loss::CatiaLossCode;
 use crate::math::unit_vector;
 use crate::surface_distance::{binary32_spacing, point_box};
+use crate::wire::bytes::parse_count;
 
 #[path = "point_run_analytic.rs"]
 mod analytic;
@@ -264,17 +266,6 @@ fn parse_spine(main: &[u8]) -> Option<Spine> {
     })
 }
 
-pub(crate) fn parse_count(bytes: &[u8], position: &mut usize) -> Option<usize> {
-    let first = *bytes.get(*position)?;
-    *position = position.checked_add(1)?;
-    if first != 0xff {
-        return Some(usize::from(first));
-    }
-    let value = View::u32_le_at(bytes, *position)?;
-    *position = position.checked_add(4)?;
-    usize::try_from(value).ok()
-}
-
 pub(super) fn parse_point_row(bytes: &[u8], mut position: usize) -> Option<(Vec<[f64; 3]>, usize)> {
     if bytes.get(position) != Some(&0x03) {
         return None;
@@ -365,7 +356,7 @@ fn analytic_len(kind: AnalyticSurfaceKind) -> usize {
 }
 
 fn planes_from_frames(
-    trims: &[crate::families::standard::topology::TrimRecord],
+    trims: &[crate::trim_packet::TrimRecord],
     surfaces: &[u8],
     chain: &[usize],
 ) -> Option<Vec<Plane>> {
@@ -382,7 +373,7 @@ fn planes_from_frames(
 }
 
 fn planes_from_handles(
-    trims: &[crate::families::standard::topology::TrimRecord],
+    trims: &[crate::trim_packet::TrimRecord],
     vertices: &[[f64; 3]],
 ) -> Option<Vec<Plane>> {
     let mut planes = Vec::with_capacity(trims.len());
@@ -684,8 +675,6 @@ pub(super) fn dot(left: [f64; 3], right: [f64; 3]) -> f64 {
     left[0] * right[0] + left[1] * right[1] + left[2] * right[2]
 }
 
-type Triangle = [[f64; 3]; 3];
-
 fn area_vector([a, b, c]: &Triangle) -> [f64; 3] {
     cross(sub(*b, *a), sub(*c, *a))
 }
@@ -920,7 +909,7 @@ mod tests {
         let file =
             crate::test_support::test_container::standard_catpart_from_streams(&main, &surfaces);
         let scan = crate::test_support::with_service_context(|ctx| {
-            crate::container::scan_bytes(ctx, file.clone())
+            crate::families::scan::FamilyScan::read(ctx, file.clone())
         })
         .expect("scan the container");
         assert_eq!(scan.variant, crate::variant::Variant::StandardNested);

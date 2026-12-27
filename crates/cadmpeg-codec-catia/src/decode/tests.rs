@@ -46,7 +46,7 @@ fn modeling_scope_includes_only_the_declared_part_graph() {
 
     assert_eq!(
         modeling_graph_scope(true, &graphs),
-        super::ModelingGraphScope::Scoped("part-graph".to_string())
+        crate::object_graph::ModelingGraphScope::Scoped("part-graph".to_string())
     );
 }
 
@@ -59,7 +59,7 @@ fn modeling_scope_does_not_promote_application_extension_graphs() {
 
     assert_eq!(
         modeling_graph_scope(true, &graphs),
-        super::ModelingGraphScope::Unresolved
+        crate::object_graph::ModelingGraphScope::Unresolved
     );
 }
 
@@ -72,7 +72,7 @@ fn modeling_scope_rejects_multiple_declared_part_graphs() {
 
     assert_eq!(
         modeling_graph_scope(true, &graphs),
-        super::ModelingGraphScope::Unresolved
+        crate::object_graph::ModelingGraphScope::Unresolved
     );
 }
 
@@ -82,7 +82,7 @@ fn modeling_scope_without_outer_declarations_remains_unbounded() {
 
     assert_eq!(
         modeling_graph_scope(false, &graphs),
-        super::ModelingGraphScope::Unscoped
+        crate::object_graph::ModelingGraphScope::Unscoped
     );
 }
 
@@ -132,7 +132,7 @@ fn a_route_that_refuses_and_falls_through_states_both_notes_in_the_report() {
     const ROUTES: &[crate::families::Route] = &[crate::families::Route {
         name: "the test route",
         applicable: |_| true,
-        decode: |_ctx, _scan, refusal| {
+        decode: |_ctx, _scan, _, refusal| {
             let lanes = cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
                 1,
                 vec![0.0, 0.0, 1.0, 1.0],
@@ -266,7 +266,7 @@ fn wire_merge_preserves_standard_records_and_charges_one_unlinked_note() {
         &crate::test_support::test_b2::b2_line_profile_stream(),
     );
     crate::test_support::with_service_context(|ctx| {
-        let scan = crate::container::scan_bytes(ctx, bytes).expect("complete container");
+        let scan = crate::families::scan::FamilyScan::read(ctx, bytes).expect("complete container");
         let fallback = crate::families::try_decode_wire_fallback(
             ctx,
             &scan,

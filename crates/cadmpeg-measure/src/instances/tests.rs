@@ -57,14 +57,10 @@ fn enumerates_nested_instances_in_source_order_with_overrides_and_suppression() 
         .unwrap()
         .overrides
         .push(NestedOverride {
-            path: OccurrencePath(vec![PathStep {
-                occurrence: StepRef::Occurrence(occ("insert")),
-                configuration: None,
-            }]),
             transform: Some(shift(25.0, 0.0, 0.0)),
-            suppressed: None,
-            visible: None,
-            representation: None,
+            ..NestedOverride::new(OccurrencePath(vec![PathStep::new(StepRef::Occurrence(
+                occ("insert"),
+            ))]))
         });
 
     let instances = enumerate_instances(&ir).unwrap();
@@ -115,19 +111,11 @@ fn skips_external_and_inactive_and_uses_instance_bodies() {
         .unwrap();
     root.occurrences.push(occ("ext_occ"));
 
-    root.instance_bodies.push(InstanceBodies {
-        occurrence: OccurrencePath(vec![
-            PathStep {
-                occurrence: StepRef::Occurrence(occ("owner_b")),
-                configuration: None,
-            },
-            PathStep {
-                occurrence: StepRef::Occurrence(occ("insert")),
-                configuration: None,
-            },
-        ]),
-        bodies: Vec::new(),
-    });
+    root.instance_bodies
+        .push(InstanceBodies::new(OccurrencePath(vec![
+            PathStep::new(StepRef::Occurrence(occ("owner_b"))),
+            PathStep::new(StepRef::Occurrence(occ("insert"))),
+        ])));
 
     let instances = enumerate_instances(&ir).unwrap();
     assert_eq!(instances.len(), 1);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::design::geometry::profile_notes::ProfileNotes;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 
 /// A spline over the 100 mm about `at`, on the curve v = `height` * u * u / 2500
@@ -186,7 +187,7 @@ fn search_within(limit: usize, second: bool) -> (bool, usize, bool) {
     (
         found,
         work.arrangement.consumed(),
-        work.arrangement_skipped.get(),
+        work.notes.get().holds(ProfileNotes::ARRANGEMENT_SKIPPED),
     )
 }
 

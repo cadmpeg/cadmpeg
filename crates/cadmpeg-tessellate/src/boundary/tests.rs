@@ -8,15 +8,13 @@ use super::{junction_closure, Sampler, Traced};
 
 fn coedge() -> Coedge {
     let id = CoedgeId::mint("test:model:coedge#0").unwrap();
-    Coedge {
-        id: id.clone(),
-        owner_loop: LoopId::mint("test:model:loop#0").unwrap(),
-        edge: EdgeId::mint("test:model:edge#0").unwrap(),
-        radial_next: id,
-        sense: Sense::Forward,
-        pcurves: Vec::new(),
-        use_curve: None,
-    }
+    Coedge::new(
+        id.clone(),
+        LoopId::mint("test:model:loop#0").unwrap(),
+        EdgeId::mint("test:model:edge#0").unwrap(),
+        id,
+        Sense::Forward,
+    )
 }
 
 fn traced(coedge: &Coedge, uv: Vec<[f64; 2]>, points: Vec<Point3>) -> Traced<'_> {
@@ -107,7 +105,7 @@ fn a_closing_gap_near_a_whole_period_at_one_vertex_is_a_wrap() {
 
 #[track_caller]
 fn bisect_unit(
-    curve: &dyn Fn(f64) -> Result<Point3, crate::face::Refusal>,
+    curve: &dyn Fn(f64) -> Result<Point3, crate::refusal::Refusal>,
 ) -> (Vec<f64>, Vec<Point3>) {
     let ir = cadmpeg_ir::CadIr::empty();
     let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
@@ -149,12 +147,10 @@ fn the_nearest_parameter_stays_in_its_domain() {
     )
     .unwrap();
     let mut ir = cadmpeg_ir::CadIr::empty();
-    ir.geometry.curves.push(Curve {
-        id: id.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)),
-        source_object: None,
-        parameter_range: None,
-    });
+    ir.geometry.curves.push(Curve::new(
+        id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)),
+    ));
     let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
     let work = cadmpeg_core::decode::WorkBudget::new(1 << 20);
     let options = crate::Options::default();
@@ -174,7 +170,7 @@ fn the_nearest_parameter_stays_in_its_domain() {
 
 #[test]
 fn a_curve_piece_of_no_length_takes_no_turn_samples() {
-    let noisy = |t: f64| -> Result<Point3, crate::face::Refusal> {
+    let noisy = |t: f64| -> Result<Point3, crate::refusal::Refusal> {
         let noise = 1e-14;
         Ok(Point3::new(
             60.0 + noise * (1000.0 * t).sin(),
@@ -188,7 +184,7 @@ fn a_curve_piece_of_no_length_takes_no_turn_samples() {
 
 #[test]
 fn a_curve_that_never_settles_stops_at_the_sample_cap() {
-    let scattered = |t: f64| -> Result<Point3, crate::face::Refusal> {
+    let scattered = |t: f64| -> Result<Point3, crate::refusal::Refusal> {
         Ok(Point3::new(
             1000.0 * (1.0e9 * t).sin(),
             1000.0 * (7.0e8 * t).cos(),

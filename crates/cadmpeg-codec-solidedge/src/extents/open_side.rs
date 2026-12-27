@@ -8,14 +8,15 @@ use cadmpeg_ir::design::regions::chains::{chains, Chain};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 
-use super::ScalarSlot::Double;
 use super::{
-    is, multi_profile_slots, Cluster, Dimension, FeatureSlots, Object, PlanarCurve, ProfileRun,
+    multi_profile_slots, Cluster, Dimension, FeatureSlots, Object, PlanarCurve, ProfileRun,
     TypeTable,
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::sketches::current_members::curve_ends;
 use crate::sketches::member_chain::{joints, orient_open_chain, ChainAnchor};
+use crate::slots::is;
+use crate::slots::ScalarSlot::Double;
 
 const KEY: &str = "open-profile-side";
 const LEFT: &str = "left";

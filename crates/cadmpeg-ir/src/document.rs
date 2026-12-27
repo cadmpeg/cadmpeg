@@ -28,8 +28,8 @@ use crate::geometry::{
     ProceduralSurfaceRow, Surface, SurfaceGeometry,
 };
 use crate::hash::finite_json::CanonicalJsonError;
+use crate::identity_hash::FastBuildHasher;
 use crate::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId};
-use crate::index::FastBuildHasher;
 use crate::native::Native;
 use crate::products::{Occurrence, ProductDefinition};
 use crate::subd::SubdSurface;
@@ -780,7 +780,8 @@ macro_rules! declare_home_arenas {
                 $(self.$field.append(&mut other.$field);)*
             }
 
-            pub(crate) fn retain_records(&mut self, keep: &dyn Fn(&str) -> bool) {
+            /// Keeps the records whose identity `keep` accepts.
+            pub fn retain_records(&mut self, keep: &dyn Fn(&str) -> bool) {
                 $(self.$field.retain(|record| {
                     keep(crate::schema::ArenaRecord::record_identity(record))
                 });)*
@@ -1711,7 +1712,9 @@ macro_rules! declare_arena_name {
         }
 
         impl ArenaName {
-            pub(crate) fn record_kind(home: &str, field: &str) -> Option<crate::schema::EntityKind> {
+            /// The kind of the records in the arena `field` of the home `home`.
+            #[must_use]
+            pub fn record_kind(home: &str, field: &str) -> Option<crate::schema::EntityKind> {
                 $(if home == stringify!($home) && field == stringify!($field) {
                     return Some(<$ty as crate::schema::ArenaRecord>::KIND);
                 })*
@@ -3572,6 +3575,8 @@ impl CadIr {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
 pub struct SourceMeta {
     /// Format identity: classified dialect layers, or a bare known format.
     identity: FormatIdentity<DialectLayers>,

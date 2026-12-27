@@ -7,12 +7,18 @@
 //! invariants, validates block CRC-32 values, inflates payloads, decodes stored
 //! section names, and extracts embedded Parasolid streams.
 
+use crate::ascii_case::contains_ascii_case_insensitive;
+use crate::parasolid::WRAPPED_PAYLOAD_MAGIC;
+use crate::sole::sole;
 use cadmpeg_core::container::{CompressionMethod, ContainerRole, EntryStorage, VerbatimLabel};
+use cadmpeg_core::error::readable;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
-use cadmpeg_container::compound::{CompoundEntry, CompoundPrefixProbe, CompoundSnapshot};
+use cadmpeg_container::compound::{
+    CompoundEntry, CompoundPrefixProbe, CompoundSnapshot, MAGIC as COMPOUND_FILE_MAGIC,
+};
 use cadmpeg_container::compression::{explode_dcl_owned, inflate_deflate_owned};
 use cadmpeg_core::bytes::contains;
 use cadmpeg_core::decode::{
@@ -23,7 +29,7 @@ use cadmpeg_core::{CodecError, ContainerEntry};
 use cadmpeg_ir::hash::sha256_hex;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::ContainerSummary;
-use cadmpeg_parasolid::xt::stream::DescriptionKind;
+use cadmpeg_parasolid::stream::DescriptionKind;
 
 mod configuration_bindings;
 pub(crate) mod native_layout;
@@ -32,7 +38,6 @@ use crate::layout::block_frame_header as block_hdr;
 use crate::layout::cache_cell_header as cache_hdr;
 use crate::layout::outer_header as outer_hdr;
 use crate::layout::tail_directory_entry as dir_ent;
-use crate::layout::zlb_wrapper_header as zlb_hdr;
 use crate::parasolid::ZlibFrame;
 
 pub(crate) const MARKER: [u8; 6] = block_hdr::MARKER_VALUE;
@@ -73,7 +78,7 @@ pub(crate) fn payload_family(payload: &[u8]) -> PayloadFamily {
         PayloadFamily::PngPreview
     } else if is_bmp_thumbnail(payload) {
         PayloadFamily::BmpThumbnail
-    } else if payload.starts_with(&[0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]) {
+    } else if payload.starts_with(&COMPOUND_FILE_MAGIC) {
         PayloadFamily::Ole2
     } else if contains(payload, b"uoTempBodyTessData_c")
         || contains(payload, b"uoTempFaceTessData_c")
@@ -328,43 +333,29 @@ impl ContainerScan<'_> {
     }
 }
 
-pub(crate) const COMPOUND_FILE_MAGIC: [u8; 8] = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
-pub(crate) const WRAPPED_PAYLOAD_MAGIC: [u8; 16] = zlb_hdr::MAGIC_VALUE;
-
-pub(crate) fn contains_ascii_case_insensitive(haystack: &str, needle: &str) -> bool {
-    haystack
-        .as_bytes()
-        .windows(needle.len())
-        .any(|window| window.eq_ignore_ascii_case(needle.as_bytes()))
-}
-
 pub(crate) fn compound_paths_are_sldprt(
     visit: impl FnOnce(&mut dyn FnMut(&str) -> bool) -> bool,
 ) -> bool {
     let mut header = false;
     let mut resolved_features = false;
     let mut model_version = false;
+    let mut drawing_marker = false;
     let information = visit(&mut |path| {
         let (parent, name) = path.rsplit_once('/').unwrap_or(("", path));
         if name.eq_ignore_ascii_case("ISolidWorksInformation") {
             return true;
         }
+        drawing_marker |= is_drawing_compound_path(path);
         header |= parent.is_empty() && name.eq_ignore_ascii_case("Header2");
         resolved_features |= parent.eq_ignore_ascii_case("Contents")
             && name.len() > RESOLVED_FEATURES_SUFFIX.len()
             && name
                 .get(name.len() - RESOLVED_FEATURES_SUFFIX.len()..)
                 .is_some_and(|tail| tail.eq_ignore_ascii_case(RESOLVED_FEATURES_SUFFIX));
-        model_version |= path
-            .split('/')
-            .next()
-            .and_then(|storage| storage.strip_prefix("_MO_VERSION_"))
-            .is_some_and(|version| {
-                !version.is_empty() && version.bytes().all(|byte| byte.is_ascii_digit())
-            });
+        model_version |= storage_version(path).is_some();
         false
     });
-    information || (header && (resolved_features || model_version))
+    information || drawing_marker || (header && (resolved_features || model_version))
 }
 
 const RESOLVED_FEATURES_SUFFIX: &str = "-ResolvedFeatures";
@@ -1253,14 +1244,13 @@ fn try_block(
     let Some(payload_view) = root.child(abs_start, abs_end) else {
         return Ok(None);
     };
-    let inflated = match inflate_deflate_owned(
+    let Some(inflated) = readable(inflate_deflate_owned(
         ctx,
         payload_view,
         ExpandSpec::Exact(u64::from(frame.uncomp_sz)),
-    ) {
-        Ok(view) => view,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => return Ok(None),
+    ))?
+    else {
+        return Ok(None);
     };
     block_from_inflated(ctx, bytes, off, &frame, inflated, given_up)
 }
@@ -1414,7 +1404,64 @@ pub(crate) fn summarize(scan: &ContainerScan, dialects: DialectLayers) -> Contai
 const NO_ACTIVE_PARASOLID_NOTE: &str =
     "no unique active Parasolid partition located; available B-rep sites remain decodable";
 
+const DWG_HEADER_SECTION: &str = "dwg/dwg_header";
+const SHEET_NAMES_SECTION: &str = "sheetpreviews/sheetnames";
+const DEFINITION_SECTION: &str = "contents/definition";
+const DRAWING_CLASS_MARKER: &[u8] = b"\xff\xff\x01\x00\x0b\x00moDrawing_c";
+
+pub(crate) fn normalized_section_name(name: &str) -> String {
+    unwrapped_name(name).replace('\\', "/").to_ascii_lowercase()
+}
+
+pub(crate) fn is_drawing_compound_path(path: &str) -> bool {
+    let normalized = normalized_section_name(path);
+    normalized == DWG_HEADER_SECTION || normalized == SHEET_NAMES_SECTION
+}
+
+/// Returns `true` when `scan` holds a `SolidWorks` `.slddrw` drawing document.
+pub(crate) fn is_drawing(scan: &ContainerScan<'_>) -> bool {
+    scan.sections().any(|section| {
+        let Some(name) = section.name() else {
+            return false;
+        };
+        let normalized = normalized_section_name(name);
+        if normalized == DWG_HEADER_SECTION || normalized == SHEET_NAMES_SECTION {
+            return true;
+        }
+        normalized == DEFINITION_SECTION
+            && cadmpeg_core::bytes::contains(section.payload(), DRAWING_CLASS_MARKER)
+    })
+}
+
 pub(crate) fn notes(scan: &ContainerScan<'_>) -> Vec<String> {
+    if is_drawing(scan) {
+        let version = scan
+            .version
+            .map_or_else(|| "none".to_owned(), |word| format!("0x{word:08x}"));
+        let sheet_count = scan
+            .sections()
+            .find(|section| {
+                section
+                    .name()
+                    .is_some_and(|name| normalized_section_name(name) == SHEET_NAMES_SECTION)
+            })
+            .and_then(|section| View::u16_le_at(section.payload(), 0))
+            .unwrap_or(0);
+        return vec![
+            format!(
+                "outer version word: {version}; {} CRC-validated block(s), {} tail-directory \
+                 entry/entries, {} cache-cell(s), {} compound stream(s)",
+                scan.blocks.len(),
+                scan.directory.len(),
+                scan.cache_cells.len(),
+                scan.compound_streams.len()
+            ),
+            format!("SolidWorks drawing document (.slddrw): {sheet_count} named sheet(s)"),
+            "drawing sheets, sheet previews, document metadata, and external model references are \
+             decoded; 2D view geometry and annotations remain untransferred"
+                .to_owned(),
+        ];
+    }
     let mut notes = Vec::new();
     let given_up_streams = scan
         .given_up
@@ -1702,8 +1749,7 @@ fn is_features_manifest_name(name: Option<&str>) -> bool {
 
 fn explicit_active_configuration_index(scan: &ContainerScan<'_>) -> Option<usize> {
     let active = active_configuration_name_ref(scan)?;
-    let indices = scan.solidworks.configuration_source_indices.get(active)?;
-    (indices.len() == 1).then(|| indices[0])
+    sole(scan.solidworks.configuration_source_indices.get(active)?).copied()
 }
 
 pub(crate) fn active_configuration_name_ref<'a>(scan: &'a ContainerScan<'_>) -> Option<&'a str> {
@@ -1712,18 +1758,12 @@ pub(crate) fn active_configuration_name_ref<'a>(scan: &'a ContainerScan<'_>) -> 
         .unique_ref()
         .and_then(|(_, name)| name)
         .or_else(|| {
-            (matches!(
+            matches!(
                 scan.solidworks.manifest_active_configuration,
                 ManifestActiveConfiguration::Absent
-            ) && scan.solidworks.configuration_names.len() == 1)
-                .then(|| {
-                    scan.solidworks
-                        .configuration_names
-                        .iter()
-                        .next()
-                        .map(String::as_str)
-                })
-                .flatten()
+            )
+            .then(|| sole(&scan.solidworks.configuration_names))?
+            .map(String::as_str)
         })
 }
 
@@ -1864,10 +1904,8 @@ fn scan_solidworks_envelopes<'a>(
         let Some(text) = xml_text(payload) else {
             continue;
         };
-        let document = match ctx.parse_xml(&text, operation) {
-            Ok(tree) => tree,
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-            Err(_) => continue,
+        let Some(document) = readable(ctx.parse_xml(&text, operation))? else {
+            continue;
         };
         let root = document.root_element();
         if is_features_manifest_name(section) && root.tag_name().name() == "swSolidWorks" {
@@ -1980,20 +2018,76 @@ pub(crate) fn solidworks_envelope<'a>(
     scan.solidworks.first.as_ref()
 }
 
+/// Parses a `SolidWorks` version token. Zero states no version.
+pub(crate) fn parse_sw_version(value: &str) -> Option<u32> {
+    value
+        .trim_ascii()
+        .parse()
+        .ok()
+        .filter(|version| *version != 0)
+}
+
 /// Returns the first envelope's `swVersion` declaration verbatim.
 pub(crate) fn declared_sw_version<'a>(scan: &'a ContainerScan<'_>) -> Option<&'a str> {
     solidworks_envelope(scan).and_then(|envelope| envelope.sw_version.as_deref())
 }
 
-/// The version of the part: the `swVersion` declaration, else the version
-/// that the `_MO_VERSION_<n>` storage names give (`sldprt.md` §8.2).
-pub(crate) fn part_version(scan: &ContainerScan<'_>) -> Option<u32> {
-    declared_sw_version(scan)
-        .or_else(|| storage_sw_version(scan))
-        .and_then(|version| version.trim().parse().ok())
+/// The version the walk reads a configuration with: the declared `swVersion`
+/// when it is a number, else the u32 at offset 22 of the `Config-N` stream
+/// when it lies in 9000..=40000, else `storage`, the version that the
+/// `_MO_VERSION_<n>` storage names give. `None` when the file states none of
+/// them: the walk does not substitute a grammar for an undeclared dialect.
+pub(crate) fn stated_walk_version(
+    declared: Option<&str>,
+    config: &[u8],
+    storage: Option<&str>,
+) -> Option<u32> {
+    declared
+        .and_then(parse_sw_version)
+        .or_else(|| View::u32_le_at(config, 22).filter(|value| (9000..=40000).contains(value)))
+        .or_else(|| storage.and_then(parse_sw_version))
 }
 
-const VERSION_STORAGE_PREFIX: &str = "_MO_VERSION_";
+/// Whether `name` names the `Contents/Config-<N>` stream of a configuration.
+pub(crate) fn is_configuration(name: &str) -> bool {
+    name.replace('\\', "/")
+        .to_ascii_lowercase()
+        .strip_prefix("contents/config-")
+        .is_some_and(|index| !index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
+/// The section name `name` with `/` separators and without `suffix`, which can
+/// have another case.
+pub(crate) fn section_stem(name: &str, suffix: &str) -> Option<String> {
+    let name = name.replace('\\', "/");
+    let (stem, end) = name.split_at_checked(name.len().checked_sub(suffix.len())?)?;
+    end.eq_ignore_ascii_case(suffix).then(|| stem.to_owned())
+}
+
+/// The first section named `wanted`, without regard to case, separator or
+/// compression suffix.
+pub(crate) fn section_named<'a>(scan: &'a ContainerScan<'_>, wanted: &str) -> Option<Section<'a>> {
+    scan.sections().find(|section| {
+        section.name().is_some_and(|name| {
+            unwrapped_name(name)
+                .replace('\\', "/")
+                .eq_ignore_ascii_case(wanted)
+        })
+    })
+}
+
+/// The payload of the section that [`section_named`] finds.
+pub(crate) fn section_payload<'a>(scan: &'a ContainerScan<'_>, wanted: &str) -> Option<&'a [u8]> {
+    section_named(scan, wanted).map(Section::payload)
+}
+
+/// The version that the storage name `_MO_VERSION_<n>` of `path` states.
+fn storage_version(path: &str) -> Option<&str> {
+    path.split('/')
+        .next()?
+        .strip_prefix("_MO_VERSION_")
+        .filter(|version| !version.is_empty() && version.bytes().all(|byte| byte.is_ascii_digit()))
+}
 
 pub(crate) fn storage_sw_versions<'a>(scan: &'a ContainerScan<'_>) -> Vec<(&'a str, &'a str)> {
     scan.sections()
@@ -2004,24 +2098,61 @@ pub(crate) fn storage_sw_versions<'a>(scan: &'a ContainerScan<'_>) -> Vec<(&'a s
                 .filter(|part| matches!(part.kind(), COMPOUND_STREAM_PART | NATIVE_BLOCK_PART))
                 .filter_map(|part| part.name()),
         )
-        .filter_map(|name| {
-            let rest = name.strip_prefix(VERSION_STORAGE_PREFIX)?;
-            let version = rest.split_once('/').map_or(rest, |(version, _)| version);
-            (!version.is_empty() && version.bytes().all(|byte| byte.is_ascii_digit()))
-                .then_some((name, version))
-        })
+        .filter_map(|name| Some((name, storage_version(name)?)))
         .collect()
 }
 
-pub(crate) fn storage_sw_version<'a>(scan: &'a ContainerScan<'_>) -> Option<&'a str> {
-    let versions = storage_sw_versions(scan);
-    let first = versions.first()?.1;
-    let row = crate::dialect::SldprtDialect::from_declaration(Some(first));
-    (row != crate::dialect::SldprtDialect::Unknown
-        && versions.iter().all(|(_, version)| {
-            crate::dialect::SldprtDialect::from_declaration(Some(version)) == row
-        }))
-    .then_some(first)
+pub(crate) fn active_configuration_position(
+    source: Option<&cadmpeg_ir::document::SourceMeta>,
+    configurations: &[(Option<&str>, Option<u32>)],
+) -> Option<usize> {
+    let attribute = |key: &str| source.and_then(|source| source.attributes.get(key));
+    let active_name = attribute("sw_configuration_name").map(String::as_str);
+    let active_index = attribute("active_parasolid_block")
+        .and_then(|section| crate::container::configuration_index(section));
+    if let Some(name) = active_name {
+        return sole(
+            configurations
+                .iter()
+                .enumerate()
+                .filter(|(_, (candidate, _))| {
+                    candidate.is_some_and(|candidate| {
+                        cadmpeg_core::text::attribute_text_checked(candidate)
+                            .0
+                            .as_deref()
+                            == Some(name)
+                    })
+                })
+                .map(|(position, _)| position),
+        );
+    }
+    if let Some(index) = active_index {
+        let index = u32::try_from(index).ok()?;
+        return sole(
+            configurations
+                .iter()
+                .enumerate()
+                .filter(|(_, (_, candidate))| *candidate == Some(index))
+                .map(|(position, _)| position),
+        )
+        .or_else(|| matches!(configurations, [(_, None)]).then_some(0));
+    }
+    if attribute("sldprt_active_partition_unresolved").map(String::as_str) == Some("true") {
+        return None;
+    }
+    (configurations.len() == 1).then_some(0)
+}
+
+pub(crate) fn order_partition_streams(streams: &mut [ActiveParasolidSite<'_>]) {
+    streams.sort_by(|left, right| {
+        let key = |stream: &ActiveParasolidSite<'_>| {
+            (
+                !contains_ascii_case_insensitive(stream.source_stream().as_str(), "partition"),
+                !contains_ascii_case_insensitive(&stream.header.description, "partition"),
+            )
+        };
+        key(left).cmp(&key(right))
+    });
 }
 
 #[cfg(test)]

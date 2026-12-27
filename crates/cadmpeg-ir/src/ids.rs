@@ -31,6 +31,28 @@ use std::convert::Infallible;
 use std::fmt::{self, Display};
 use std::sync::Arc;
 
+const CLS_PLAIN: u8 = 1;
+const CLS_CODEC: u8 = 2;
+const CLS_COLON: u8 = 4;
+
+const ID_BYTE_CLASS: [u8; 256] = {
+    let mut table = [0_u8; 256];
+    let mut i = 0_usize;
+    while i < 128 {
+        table[i] = match i {
+            // b'\t'..=b'\r' | b' ' | b'#'
+            0x09..=0x0d | 0x20 | 0x23 => 0,
+            // b':'
+            0x3a => CLS_COLON,
+            // b'0'..=b'9' | b'a'..=b'z'
+            0x30..=0x39 | 0x61..=0x7a => CLS_PLAIN | CLS_CODEC,
+            _ => CLS_PLAIN,
+        };
+        i += 1;
+    }
+    table
+};
+
 /// True when `id` matches `<format>:<scope>:<kind>#<key>`.
 ///
 /// The format is a codec id (§2.2), the key is non-empty and contains no
@@ -38,47 +60,64 @@ use std::sync::Arc;
 #[must_use]
 pub fn is_valid_identity(id: &str) -> bool {
     let bytes = id.as_bytes();
-    let mut separators = 0_u8;
-    let mut key = false;
-    let mut nonempty = false;
-    for &byte in bytes {
-        if separators == 0 {
-            match byte {
-                b':' => {
-                    if !nonempty {
-                        return false;
-                    }
-                    separators = 1;
-                    nonempty = false;
-                }
-                b'a'..=b'z' | b'0'..=b'9' => nonempty = true,
-                _ => return false,
-            }
-            continue;
-        }
-        if byte >= 0x80 {
-            return is_valid_identity_unicode(id);
-        }
-        if matches!(byte, b'\t'..=b'\r' | b' ') {
-            return false;
-        }
-        match byte {
-            b'#' if key || !nonempty || separators != 2 => return false,
-            b'#' => {
-                key = true;
-                nonempty = false;
-            }
-            b':' if !key => {
-                if !nonempty || separators == 2 {
-                    return false;
-                }
-                separators += 1;
-                nonempty = false;
-            }
-            _ => nonempty = true,
-        }
+    let len = bytes.len();
+    let mut i = 0_usize;
+    // Phase 0: format (`[a-z0-9]+`) followed by `:`
+    while i < len && (ID_BYTE_CLASS[usize::from(bytes[i])] & CLS_CODEC) != 0 {
+        i += 1;
     }
-    key && nonempty
+    if i == 0 || i >= len || bytes[i] != b':' {
+        return false;
+    }
+    i += 1;
+    // Phase 1: scope (non-empty, no `:`, `#`, whitespace) followed by `:`
+    let s1 = i;
+    while i < len && (ID_BYTE_CLASS[usize::from(bytes[i])] & CLS_PLAIN) != 0 {
+        i += 1;
+    }
+    if i < len && bytes[i] >= 0x80 {
+        return is_valid_identity_unicode(id);
+    }
+    if i == s1 || i >= len || bytes[i] != b':' {
+        return false;
+    }
+    i += 1;
+    // Phase 2: kind (non-empty, no `:`, `#`, whitespace) followed by `#`
+    let s2 = i;
+    while i < len && (ID_BYTE_CLASS[usize::from(bytes[i])] & CLS_PLAIN) != 0 {
+        i += 1;
+    }
+    if i < len && bytes[i] >= 0x80 {
+        return is_valid_identity_unicode(id);
+    }
+    if i == s2 || i >= len || bytes[i] != b'#' {
+        return false;
+    }
+    i += 1;
+    // Phase 3: key (non-empty, no `#`, whitespace; `:` allowed)
+    let s3 = i;
+    while i < len && (ID_BYTE_CLASS[usize::from(bytes[i])] & (CLS_PLAIN | CLS_COLON)) != 0 {
+        i += 1;
+    }
+    if i == len {
+        return i > s3;
+    }
+    if bytes[i] >= 0x80 {
+        return is_valid_identity_unicode(id);
+    }
+    false
+}
+
+/// True when `segment` is a non-empty ASCII scope/prefix segment containing no
+/// `:`, `#`, or whitespace (so substituting it into the scope component of a
+/// valid [`Identity`] preserves validity).
+#[must_use]
+#[inline]
+pub fn is_valid_ascii_scope_segment(segment: &str) -> bool {
+    !segment.is_empty()
+        && segment
+            .bytes()
+            .all(|b| (ID_BYTE_CLASS[usize::from(b)] & CLS_PLAIN) != 0)
 }
 
 #[cold]
@@ -226,6 +265,59 @@ impl Identity {
                 value: value.to_owned(),
             })
         }
+    }
+
+    /// Replace `<scheme_prefix><old_scope>@` at the start of this already
+    /// admitted identity with `<scheme_prefix><new_scope>@`, avoiding full
+    /// re-validation when `new_scope` is a valid ASCII scope segment.
+    ///
+    /// Returns `None` if `self` does not begin with `<scheme_prefix><old_scope>@`
+    /// or `new_scope` is not a valid ASCII scope segment.
+    #[must_use]
+    pub fn rescope_prefix(
+        &self,
+        scheme_prefix: &str,
+        old_scope: &str,
+        new_scope: &str,
+    ) -> Option<Self> {
+        if !is_valid_ascii_scope_segment(new_scope)
+            || !scheme_prefix
+                .strip_suffix(':')
+                .is_some_and(|prefix| !prefix.is_empty() && !prefix.contains(':'))
+            || old_scope.bytes().any(|b| matches!(b, b':' | b'#'))
+        {
+            return None;
+        }
+        let rest = self
+            .as_str()
+            .strip_prefix(scheme_prefix)?
+            .strip_prefix(old_scope)?
+            .strip_prefix('@')?;
+        let total = scheme_prefix
+            .len()
+            .checked_add(new_scope.len())?
+            .checked_add(1)?
+            .checked_add(rest.len())?;
+        if total <= 192 {
+            let mut buf = [0_u8; 192];
+            let p1 = scheme_prefix.len();
+            let p2 = p1 + new_scope.len();
+            buf[..p1].copy_from_slice(scheme_prefix.as_bytes());
+            buf[p1..p2].copy_from_slice(new_scope.as_bytes());
+            buf[p2] = b'@';
+            buf[p2 + 1..total].copy_from_slice(rest.as_bytes());
+            if let Ok(text) = std::str::from_utf8(&buf[..total]) {
+                debug_assert!(is_valid_identity(text));
+                return Some(Self(Arc::from(text)));
+            }
+        }
+        let mut out = String::with_capacity(total);
+        out.push_str(scheme_prefix);
+        out.push_str(new_scope);
+        out.push('@');
+        out.push_str(rest);
+        debug_assert!(is_valid_identity(&out));
+        Some(Self(Arc::from(out)))
     }
 
     pub(crate) fn join_admitted(prefix: &str, suffix: &str) -> Self {
@@ -1135,9 +1227,7 @@ impl IdentityKeyTail {
         Self::percent_encode_slow(value)
     }
 
-    /// Whether [`Self::percent_encode`] escapes `character`.
-    #[must_use]
-    pub fn escapes(character: char) -> bool {
+    fn escapes(character: char) -> bool {
         matches!(character, ':' | '#' | '%' | '@') || character.is_whitespace()
     }
 

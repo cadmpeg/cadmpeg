@@ -16,7 +16,6 @@ use crate::reader::parameter::{self, Kind, Parameter, Row, VariableReferenceScop
 use cadmpeg_core::convert::truncate_f64_to_i64;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
-use cadmpeg_ir::design::edit::parameter_expression_matches;
 use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, Neutral, Node};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::options::NativeOption;
@@ -24,6 +23,7 @@ use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
 use cadmpeg_ir::design::units::Unit;
+use cadmpeg_ir::edit::parameter_expression_matches;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::scalar::FiniteReal;
 
@@ -81,20 +81,22 @@ fn assigned(parameter: &Parameter) -> bool {
 }
 
 fn positions<'a>(sources: &'a Sources<'_>) -> impl Fn(&Parameter) -> Option<usize> + 'a {
-    let mut uses: BTreeMap<&str, usize> = BTreeMap::new();
-    for source in sources.features.iter().filter(|source| {
-        source.kind() == Some("assignVariable")
-            && super::super::suppression(source.record) == Ok(false)
-    }) {
-        if let Some(name) = source.tag("name") {
-            *uses.entry(name).or_default() += 1;
-        }
-    }
+    let assigned_once = cadmpeg_core::decode::unique_keys(
+        sources
+            .features
+            .iter()
+            .filter(|source| {
+                source.kind() == Some("assignVariable")
+                    && super::super::suppression(source.record) == Ok(false)
+            })
+            .filter_map(|source| source.tag("name")),
+    );
     move |parameter| {
         if sources.variable_rows.is_empty() || !assigned(parameter) {
             return Some(parameter.row.index);
         }
-        (uses.get(parameter.name.as_str()) == Some(&1))
+        assigned_once
+            .contains(parameter.name.as_str())
             .then(|| sources.variable_rows.get(&parameter.name).copied())
             .flatten()
     }
@@ -177,13 +179,12 @@ pub(super) fn project_one<'a>(
     };
     let definition_expr = if let Some(ext_def) = reference.and_then(|r| r.definition.as_ref()) {
         if let Some(ext_name) = reference.and_then(|r| NonBlankString::new(r.source_name.clone())) {
-            Expression::Neutral(Neutral(Node::Reference(ParameterRef {
-                target: RefTarget::External {
+            Expression::Neutral(Neutral(Node::Reference(ParameterRef::new(
+                RefTarget::External {
                     definition: ext_def.clone(),
                     name: ext_name,
                 },
-                through: None,
-            })))
+            ))))
         } else {
             match tree {
                 Some(tree) => Expression::Neutral(Neutral(tree)),
@@ -235,8 +236,6 @@ pub(super) fn project_one<'a>(
         }
     }
     DesignParameter {
-        id: parameter.id.clone(),
-        scope: scope.clone(),
         owner: parameter.owner.clone().map(ParameterOwner::Feature),
         position: position.and_then(|index| u32::try_from(index).ok()),
         name: NonBlankString::new(parameter.name.clone()),
@@ -245,7 +244,6 @@ pub(super) fn project_one<'a>(
                 .is_some_and(|symbol| symbol.canonical().1 == parameter.dimension.quantity())
         }),
         kind: Some(parameter.dimension.kind()),
-        definition: ParameterDefinition::Expression(definition_expr),
         value: row.value.and_then(|value| {
             if parameter.dimension == expression::Dimension::Count {
                 (value.fract() == 0.0)
@@ -256,9 +254,6 @@ pub(super) fn project_one<'a>(
                 FiniteReal::new(value).map(ParameterValue::Number)
             }
         }),
-        display: None,
-        tolerance: None,
-        decimals: None,
         comment,
         native_options: role
             .and_then(option)
@@ -266,7 +261,11 @@ pub(super) fn project_one<'a>(
             .into_iter()
             .collect(),
         source_settings,
-        native_ref: None,
+        ..DesignParameter::new(
+            parameter.id.clone(),
+            scope.clone(),
+            ParameterDefinition::Expression(definition_expr),
+        )
     }
 }
 
@@ -320,9 +319,8 @@ fn variables<'a>(
         }
     }
     for (name, entries) in &mut bindings {
-        if let Some(&unbound_at) = sources.unbound_variables.get(*name) {
-            entries.push((unbound_at, None));
-        }
+        let unbound = sources.unbound_variables.get(*name).into_iter().flatten();
+        entries.extend(unbound.map(|at| (*at, None)));
         entries.sort_unstable_by_key(|(timeline, _)| *timeline);
     }
     (bindings, barriers)
@@ -348,10 +346,7 @@ fn declared(tree: &Node<ParameterRef>) -> Option<Unit> {
 }
 
 fn reference(id: &ParameterId) -> ParameterRef {
-    ParameterRef {
-        target: RefTarget::Parameter(id.clone()),
-        through: None,
-    }
+    ParameterRef::new(RefTarget::Parameter(id.clone()))
 }
 
 fn source<'a>(

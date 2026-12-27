@@ -64,6 +64,7 @@ fn admit_finite_vertices(vertices: Vec<Point3>) -> Result<Vec<FinitePoint3>, Geo
 /// chordal error bound, absent when the source states none.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[derive(cadmpeg_derive::Identities)]
 pub struct PolygonalSurface {
     /// Polygon vertices in source order.
     #[cfg_attr(feature = "schema", schemars(with = "Vec<Point3>"))]
@@ -223,6 +224,7 @@ impl<'de> Deserialize<'de> for PolygonalSurface {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct PolylineVertex<R = f64, P = Point3> {
     /// Source parameter at this sample.
     pub parameter: R,
@@ -246,6 +248,7 @@ pub struct PolylineVertex<R = f64, P = Point3> {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum PolylineSamples<R = f64, P = Point3> {
     /// Samples the source did not parameterize.
     Unparameterized {
@@ -265,6 +268,7 @@ pub enum PolylineSamples<R = f64, P = Point3> {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(with = "PolylineCurveWire"))]
 #[serde(try_from = "PolylineCurveWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct PolylineCurve {
     samples: PolylineSamples<FiniteReal, FinitePoint3>,
     chordal_deflection: Option<NonNegativeReal>,
@@ -735,5 +739,3 @@ cadmpeg_core::named_optional_field!(deserialize_chordal_deflection, f64, "chorda
 
 #[cfg(test)]
 mod tests;
-
-mod identity_rewrite;

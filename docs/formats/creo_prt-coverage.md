@@ -5,6 +5,17 @@ It records implementation coverage and verification gates. Byte semantics
 belong in [creo_prt.md](creo_prt.md); unresolved byte meanings belong in
 [creo_prt-open-items.md](creo_prt-open-items.md).
 
+## Complete positional plane rows
+
+The reader admits complete ten-slot envelopes and twelve-slot rotations through
+one row grammar. It retains canonical envelope references and frame linkage,
+uses the frame origin for point boxes, and keeps the row's stated signs.
+Synthetic tests cover scalar widths, signed DICT values, constants, bounded
+repeats, field boundaries, the positional first-instance wrapper, point-box
+boundary types, and refused rows. Hidden and datum plane charts, fully named
+plane rows, and incomplete envelope forms remain outside this addition.
+SE-09 retains the unresolved envelope and named outline forms.
+
 ## Envelope
 
 The implemented format band is `#UGC:2` PSB part documents using the legacy
@@ -1097,8 +1108,9 @@ one-sided endpoint evidence retains its established admission.
 Complete angular two-chart arrays select one scalar production for every
 sample. Canonical, replayed, and named arrays share the exact slot-count gate;
 complete legacy frames retain their scalar production. Signed angles,
-tiny explicit coordinates, and constant low-byte replacements feed the same
-paired-chart and neutral boundary checks. A terminal counted zero run that begins inside a compact direction matrix
+tiny explicit coordinates, seven-byte zero-padded (`ec`) and repeated-fill
+(`ee` with fill byte `99` or `ff`) scalars, and constant low-byte replacements
+feed the same paired-chart and neutral boundary checks. A terminal counted zero run that begins inside a compact direction matrix
 completes the matrix and its three zero origin slots.
 
 A class-917 envelope-only cylinder or ring-torus replay binds to one preceding

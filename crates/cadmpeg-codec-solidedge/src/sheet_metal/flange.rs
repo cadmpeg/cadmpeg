@@ -21,21 +21,23 @@ use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{Anchor, Members, OrderedSelection, Picks, Selection};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Angle, FiniteReal, NonNegativeLength, PositiveLength};
+use cadmpeg_ir::scalar::{Angle, FiniteReal, NonNegativeLength};
 
 use super::{
-    code_of, millimetres, option_key, positive, METHOD_BEND_ALLOWANCE, METHOD_BEND_DEDUCTION,
+    code_of, millimetres, option_key, METHOD_BEND_ALLOWANCE, METHOD_BEND_DEDUCTION,
     METHOD_NEUTRAL_FACTOR,
 };
-use crate::extents::ScalarSlot::{self, Double, JDim};
-use crate::extents::{is, named, named_of_class, slot, FeatureSlots, MM_PER_M};
-use crate::features::{project_part_functions, Listed};
+use crate::extents::{named_of_class, nonnegative_length, positive_length, slot, FeatureSlots};
+use crate::feature_list::{project_part_functions, Listed};
 use crate::layout::{
     flange_centred_extension, flange_offset_extension, flange_slots, standard_relation,
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{edge_line, sheet_edges, PROXY_CLASS, UNREAD_EDGE_RECORD};
 use crate::psm::{Cluster, Object, TypeTable};
+use crate::slots::ScalarSlot::{self, Double, JDim};
+use crate::slots::{is, named, SIDE_AGAINST, SIDE_ALONG};
+use crate::units::MM_PER_M;
 
 const FUNCTION: &str = "JMMultiFlangeFunction";
 const RELATION_CLASS: &str = "Assoc subsystem Standard Relation implementation";
@@ -56,8 +58,6 @@ const EXTENT_CENTRED: f64 = 135.0;
 const EXTENT_OFFSET_FROM_START: f64 = 138.0;
 const EXTENT_OFFSET_FROM_END: f64 = 139.0;
 const EXTENT_FROM_ENDS: f64 = 140.0;
-const SIDE_TOWARDS_NORMAL: f64 = 2.0;
-const SIDE_AGAINST_NORMAL: f64 = 1.0;
 const MATERIAL_INSIDE: f64 = 1.0;
 const MATERIAL_OUTSIDE: f64 = 2.0;
 const MATERIAL_BEND_OUTSIDE: f64 = 9.0;
@@ -106,22 +106,6 @@ fn bound_objects(cluster: &Cluster<'_>, types: &TypeTable) -> BTreeSet<u32> {
         })
         .filter_map(|object| View::u32_le_at(object.bytes, standard_relation::OWN_OBJECT))
         .collect()
-}
-
-fn positive_length(metres: f64, what: &str) -> Result<Dimension<PositiveLength>, String> {
-    positive(metres).ok_or_else(|| format!("the {what} {metres} is not positive"))
-}
-
-fn bend_radius(metres: f64) -> Result<Dimension<NonNegativeLength>, String> {
-    PositiveLength::new(metres * MM_PER_M)
-        .map(|radius| Dimension::Literal(NonNegativeLength::from(radius)))
-        .ok_or_else(|| format!("the bend radius {metres} is not positive"))
-}
-
-fn setback(metres: f64, what: &str) -> Result<Dimension<NonNegativeLength>, String> {
-    NonNegativeLength::new(metres * MM_PER_M)
-        .map(Dimension::Literal)
-        .ok_or_else(|| format!("the {what} {metres} is negative"))
 }
 
 fn turn(entered: f64) -> Result<Dimension<Angle>, String> {
@@ -226,11 +210,7 @@ impl<'a, 'b> Slots<'a, 'b> {
         let members = Members::new(combined)
             .map_err(|_| "the flange edge proxies hold no stated edges".to_owned())?;
         Ok((
-            Selection {
-                at: Anchor::Input,
-                picks: Picks::Named(members),
-                native: None,
-            },
+            Selection::new(Anchor::Input, Picks::Named(members)),
             all_stated,
         ))
     }
@@ -241,7 +221,7 @@ impl<'a, 'b> Slots<'a, 'b> {
         }
         let id = slot(self.object, self.end, flange_slots::EDGE)?;
         let (proxy, _) = named(self.cluster, self.types, id, "edge")?;
-        if crate::proxy::selects_several_edges(&proxy) {
+        if !crate::proxy::selects_one_edge(&proxy) {
             return Err("offset width is not defined across multiple flange edges".to_owned());
         }
         edge_line(proxy.bytes)
@@ -251,11 +231,10 @@ impl<'a, 'b> Slots<'a, 'b> {
 }
 
 fn unread_edges() -> OrderedSelection {
-    cadmpeg_ir::design::selection::Selection {
-        at: cadmpeg_ir::design::selection::Anchor::Input,
-        picks: cadmpeg_ir::design::selection::Picks::Unread,
-        native: None,
-    }
+    cadmpeg_ir::design::selection::Selection::new(
+        cadmpeg_ir::design::selection::Anchor::Input,
+        cadmpeg_ir::design::selection::Picks::Unread,
+    )
 }
 
 fn relief(
@@ -320,7 +299,7 @@ fn relief(
             );
             return None;
         }
-        positive(metres)
+        positive_length(metres, what).ok()
     };
     let width = length(flange_slots::RELIEF_WIDTH, "relief width", "relief_width");
     let depth = length(
@@ -331,8 +310,8 @@ fn relief(
     let relief = Relief {
         shape,
         width,
-        width_ratio: None,
         depth,
+        ..Relief::new()
     };
     Some((relief, zeros))
 }
@@ -560,7 +539,7 @@ fn flange(
             object,
             slots
                 .scalar(flange_slots::RADIUS, "bend radius", Double)
-                .and_then(bend_radius),
+                .and_then(|metres| nonnegative_length(metres, "bend radius")),
         )
     };
     let mut overrides = Vec::new();
@@ -573,8 +552,8 @@ fn flange(
         slots.scalar(flange_slots::SIDE, "side", Double),
     );
     match side {
-        Some(side) if is(side, SIDE_TOWARDS_NORMAL) => {}
-        Some(side) if is(side, SIDE_AGAINST_NORMAL) => unread(
+        Some(side) if is(side, SIDE_ALONG) => {}
+        Some(side) if is(side, SIDE_AGAINST) => unread(
             losses,
             object,
             "the side value 1 turns the flange against the base face normal, which the flange does not state",
@@ -642,14 +621,14 @@ fn flange(
                 object,
                 slots
                     .scalar(flange_slots::PARTIAL_WIDTH, "start setback", JDim)
-                    .and_then(|metres| setback(metres, "start setback")),
+                    .and_then(|metres| nonnegative_length(metres, "start setback")),
             );
             let second = take(
                 losses,
                 object,
                 slots
                     .scalar(flange_slots::WIDTH, "end setback", JDim)
-                    .and_then(|metres| setback(metres, "end setback")),
+                    .and_then(|metres| nonnegative_length(metres, "end setback")),
             );
             first
                 .zip(second)
@@ -733,16 +712,11 @@ fn flange(
         }
     }
     SheetMetal {
-        kind: SheetMetalKind::Flange(Flange {
-            edges,
+        native_options,
+        ..SheetMetal::new(SheetMetalKind::Flange(Flange {
             height,
             angle,
             width,
-            bend: BendSpec {
-                radius,
-                radius_side: Some(RadiusSide::Inside),
-                relief,
-            },
             rule: ir
                 .design
                 .sheet_metal_rules
@@ -750,12 +724,16 @@ fn flange(
                 .map(|rule| rule.id.clone()),
             height_datum,
             position,
-            corner: None,
-            outline: None,
-        }),
-        allowance: None,
-        native_options,
-        source_settings: NativeOptions::new(),
+            ..Flange::new(
+                edges,
+                BendSpec {
+                    radius,
+                    radius_side: Some(RadiusSide::Inside),
+                    relief,
+                    ..BendSpec::new()
+                },
+            )
+        }))
     }
 }
 

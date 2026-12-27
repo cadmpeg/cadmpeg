@@ -532,15 +532,30 @@ in one artifact"""
 
 [[support]]
 dialect = "step:ap242-e3"
-read = "detected"
+read = "L3"
 write = "verified"
 reason = """
-no fixture declares this schema, so the read cell stays `detected`. The
-write cell is separate evidence: all four encode goldens freeze an
-`explicit_ap242_e3` arm writing
-`FILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF
+`tests/fixtures/ap242_e3_solid.p21` declares
+`AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 4 1 4 }`
+with a closed manifold tetrahedral solid, units, and product definition;
+`tests/golden/decode/ap242_e3_solid.json` pins its decode at L3 with no
+`source.dialect-unverified` loss. No external evaluation is recorded in
+`docs/evaluations.toml` yet, so the read cell stays at L3. The write cell
+is separate evidence: all four encode goldens freeze an `explicit_ap242_e3`
+arm writing `FILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF
 { 1 0 10303 442 4 1 4 }'))` with `ExportReport.target = step:ap242-e3`,
 from four different source rows"""
+
+[[support]]
+dialect = "step:ap242-e4"
+read = "detected"
+write = "none"
+reason = """
+a read-only row: `FILE_SCHEMA` object identifier `{ 1 0 10303 442 7 1 4 }`
+is recognized and decoded with the shared Part 21 reader grammar and AP242
+entity vocabulary (no `source.dialect-unverified` loss), while Edition
+4-specific entities remain named opaque records. No committed golden
+fixture, evaluation, or write target exists yet"""
 
 [[support]]
 dialect = "step:part28-xml"
@@ -554,23 +569,21 @@ returns UnsupportedDialect with that classified row"""
 
 [[support]]
 dialect = "step:ap242-bo-model-xml"
-read = "refused"
+read = "detected"
 write = "none"
-refusal = "alternate-encoding-no-grammar"
 reason = """
-`step:ap242-bo-model-xml` is recognized from its BO-Model namespace and root,
-but the codec implements no BO-Model graph grammar; `refuse_alternate_encoding`
-returns UnsupportedDialect with that classified row"""
+`step:ap242-bo-model-xml` decodes header metadata, product definitions,
+assembly occurrences, placements, and external part references (no golden
+snapshot yet)"""
 
 [[support]]
 dialect = "step:ap242-domain-model-xml"
-read = "refused"
+read = "detected"
 write = "none"
-refusal = "alternate-encoding-no-grammar"
 reason = """
-`step:ap242-domain-model-xml` is recognized from its Domain Model namespace and
-root, but the codec implements no Domain Model graph grammar;
-`refuse_alternate_encoding` returns UnsupportedDialect with that classified row"""
+`step:ap242-domain-model-xml` decodes header metadata, product definitions,
+assembly occurrences, placements, and external part references (no golden
+snapshot yet)"""
 
 [[support]]
 dialect = "step:part26-hdf5"
@@ -1552,14 +1565,14 @@ returns Confidence::No and the forced codec path returns WrongFormat"""
 # --------------------------------------------------------------------------
 
 [format.vwx]
-level = 0
+level = 2
 scored = ["vwx:document"]
 
 [[support]]
 dialect = "vwx:document"
 read = "detected"
 write = "none"
-reason = "Content detection, 148-byte big-endian outer header parsing, document-header framing, Snappy block framing and bounded decompression, 64-bit length-prefixed body record walking, embedded Parasolid transmit stream inventory, and explicit pending losses for B-rep bodies and scene records. No committed binary fixtures exist, so the dialect row remains detected."
+reason = "Content detection, 148-byte big-endian outer header parsing, document-header framing and settings, Snappy block framing and bounded decompression, 32-bit and 64-bit length-prefixed body record tree and document tables, product structure/layers/classes/appearances/records, embedded Parasolid section-19 solid decoding with 10x transmit-to-mm scaling and placement transforms, profile-built B-rep reconstruction for uncached extrudes/zero-pitch sweeps/planar polygonal multiple extrudes, native primitives/meshes/NURBS/polygons/loci, exact 2D design-layer shapes and modelling step features with planar sketches, document previews/sheets/viewports/annotations/resources, and explicit losses for unverified, damaged, hidden-side, missing-body, and unread records. A recorded evaluation in docs/evaluations.toml backs L2 across format versions 195, 199, 203, and 210 through 232 (versions 146 through 186 and 200 through 202 remain L0 gaps); code-built synthetic goldens cover inspect and decode without committed binary fixtures, so the dialect row remains detected."
 
 [[support]]
 dialect = "vwx:unknown"
@@ -1854,4 +1867,342 @@ write = "none"
 refusal = "no-framing-grammar"
 reason = """
 `zw3d:unknown` means no ZW3D or legacy VX container preamble matched.
+Detection returns Confidence::No and the forced codec path returns WrongFormat"""
+
+# --------------------------------------------------------------------------
+# plasticity
+# --------------------------------------------------------------------------
+
+[format.plasticity]
+level = 0
+scored = [
+  "plasticity:v1-manifest-2",
+  "plasticity:v1-manifest-2.1",
+  "plasticity:v1-manifest-2.5",
+  "plasticity:v1-manifest-2.8",
+]
+
+[[support]]
+dialect = "plasticity:v1-manifest-2"
+read = "detected"
+write = "none"
+reason = "Content detection, chunked container framing (JSON, BIN, optional THMB), manifest metadata, units, hierarchy, and embedded Parasolid transmit stream decoding via cadmpeg-parasolid. No evaluation of real files is recorded in docs/evaluations.toml, so the dialect row remains detected."
+
+[[support]]
+dialect = "plasticity:v1-manifest-2.1"
+read = "detected"
+write = "none"
+reason = "Content detection, chunked container framing (JSON, BIN, THMB), manifest metadata, units, hierarchy, PBR material bindings, and embedded Parasolid transmit stream decoding via cadmpeg-parasolid. No evaluation of real files is recorded in docs/evaluations.toml, so the dialect row remains detected."
+
+[[support]]
+dialect = "plasticity:v1-manifest-2.5"
+read = "detected"
+write = "none"
+reason = "Content detection, chunked container framing (JSON, BIN, THMB), manifest metadata including document UUID and revision timestamps, units, hierarchy, PBR material bindings, and embedded Parasolid transmit stream decoding via cadmpeg-parasolid. No evaluation of real files is recorded in docs/evaluations.toml, so the dialect row remains detected."
+
+[[support]]
+dialect = "plasticity:v1-manifest-2.8"
+read = "detected"
+write = "none"
+reason = "Content detection, chunked container framing (JSON, BIN, THMB), manifest metadata including mass units, node IDs, and material density, hierarchy, PBR material bindings, and embedded Parasolid transmit stream decoding via cadmpeg-parasolid. No evaluation of real files is recorded in docs/evaluations.toml, so the dialect row remains detected."
+
+[[support]]
+dialect = "plasticity:unknown"
+read = "unclassified-recovered"
+write = "none"
+reason = "Residual Plasticity container or manifest versions are framed and decoded best-effort with explicit losses when required chunks or fields are missing."
+
+# --------------------------------------------------------------------------
+# dgn
+# --------------------------------------------------------------------------
+
+[format.dgn]
+level = 0
+scored = ["dgn:v7", "dgn:v8"]
+
+[[support]]
+dialect = "dgn:v7"
+read = "detected"
+write = "none"
+reason = "Content detection, ISFF Type 9 TCB parsing (dimension flag, middle-endian working units, unit labels, VAX D-float global origin), bounded element-stream scanning, and explicit pending geometry losses. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dgn:v8"
+read = "detected"
+write = "none"
+reason = "Content detection, CFB container inspection, bounded zlib decompression of Dgn~H, Dgn~Mf, and Dgn-Md model headers, OLE SummaryInformation and DocumentSummaryInformation metadata and CF_DIB preview extraction, and explicit pending losses. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dgn:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`dgn:unknown` means no Bentley MicroStation DGN V7 or V8 identity matched.
+Detection returns Confidence::No and the forced codec path returns WrongFormat"""
+
+# --------------------------------------------------------------------------
+# catiav4
+# --------------------------------------------------------------------------
+
+[format.catiav4]
+level = 0
+scored = ["catiav4:model"]
+
+[[support]]
+dialect = "catiav4:model"
+read = "detected"
+write = "none"
+reason = "Content detection, 80-byte-framed chunk validation, EBCDIC CP037 header metadata, control-header word counts and summary counts, bounded data-stream element inventory, *BASIC release metadata, DATAMARK capability tags, trailer tags, and explicit pending losses. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "catiav4:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`catiav4:unknown` means no CATIA V4 80-byte-framed model header matched.
+Detection returns Confidence::No and the forced codec path returns WrongFormat"""
+
+# wire
+# --------------------------------------------------------------------------
+
+[format.wire]
+level = 0
+scored = [
+  "wire:poweranimator-7",
+  "wire:studio-8.5",
+  "wire:poweranimator-9.0",
+  "wire:studio-9.0",
+]
+
+[[support]]
+dialect = "wire:poweranimator-7"
+read = "detected"
+write = "none"
+reason = "PRONOM fmt/1916 header detection at offset 0x0C, container region inspection, SourceMeta header extraction, and explicit pending losses for prefix, metadata/preview, and body decoding. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "wire:studio-8.5"
+read = "detected"
+write = "none"
+reason = "PRONOM fmt/1170 header detection at offset 0x0C, container region inspection, SourceMeta header extraction, and explicit pending losses for prefix, metadata/preview, and body decoding. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "wire:poweranimator-9.0"
+read = "detected"
+write = "none"
+reason = "PRONOM fmt/1171 header detection at offset 0x0C, container region inspection, SourceMeta header extraction, and explicit pending losses for prefix, metadata/preview, and body decoding. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "wire:studio-9.0"
+read = "detected"
+write = "none"
+reason = "PRONOM fmt/1175 header detection at offset 0x0C, container region inspection, SourceMeta header extraction, and explicit pending losses for prefix, metadata/preview, and body decoding. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "wire:unknown"
+read = "unclassified-recovered"
+write = "none"
+reason = """
+`wire:unknown` matches an `Alias PowerAnimator` or `Alias Studio` banner at
+offset 0x0C with `0x00`/`0x20` padding through 0x24 and an ASCII digit/dot
+version prefix outside the four published PRONOM signatures; decode charges
+`wire/source.dialect-unverified`"""
+
+# --------------------------------------------------------------------------
+# scdoc
+# --------------------------------------------------------------------------
+
+[format.scdoc]
+level = 0
+scored = [
+  "scdoc:acis",
+  "scdoc:parasolid",
+  "scdoc:dsco",
+  "scdoc:generic",
+]
+
+[[support]]
+dialect = "scdoc:acis"
+read = "detected"
+write = "none"
+reason = "Content detection, OPC/ZIP member classification, bounded XML metadata and entity-count extraction, ACIS .sab and facets.bin header probes, thumbnail probe, and explicit pending losses. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "scdoc:parasolid"
+read = "detected"
+write = "none"
+reason = "Content detection, OPC/ZIP member classification, bounded XML metadata and entity-count extraction, Parasolid .x_b header and SCH_* token probing, thumbnail probe, and explicit pending losses. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "scdoc:dsco"
+read = "detected"
+write = "none"
+reason = "Content detection, OPC/ZIP member classification, Discovery metadata extraction, Parasolid .x_b and facets.bin header probes, thumbnail probe, and explicit pending losses including simulation payloads. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "scdoc:generic"
+read = "detected"
+write = "none"
+reason = "Content detection, OPC/ZIP member classification, bounded XML metadata extraction, and explicit pending losses for SpaceClaim packages without recognized geometry kernel streams. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "scdoc:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`scdoc:unknown` means no SpaceClaim/Discovery OPC package carrying
+`SpaceClaim/document.xml` matched. Detection returns Confidence::No and the
+forced codec path returns WrongFormat"""
+
+# --------------------------------------------------------------------------
+# dxf
+# --------------------------------------------------------------------------
+
+[format.dxf]
+level = 0
+scored = [
+  "dxf:ac1006",
+  "dxf:ac1009",
+  "dxf:ac1012",
+  "dxf:ac1014",
+  "dxf:ac1015",
+  "dxf:ac1018",
+  "dxf:ac1021",
+  "dxf:ac1024",
+  "dxf:ac1027",
+  "dxf:ac1032",
+  "dxf:unversioned",
+]
+
+[[support]]
+dialect = "dxf:ac1006"
+read = "detected"
+write = "none"
+reason = "Content detection for ASCII and binary DXF, HEADER metadata and unit extraction, section and entity inventory, and explicit pending entity losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dxf:ac1009"
+read = "detected"
+write = "none"
+reason = "Content detection for ASCII and 1-byte binary DXF, HEADER metadata and unit extraction, section and entity inventory, and explicit pending entity losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dxf:ac1012"
+read = "detected"
+write = "none"
+reason = "Content detection for ASCII and 2-byte binary DXF, HEADER metadata and unit extraction, section and entity inventory, and explicit pending entity losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dxf:ac1014"
+read = "detected"
+write = "none"
+reason = "Content detection for ASCII and 2-byte binary DXF, HEADER metadata and unit extraction, section and entity inventory, and explicit pending entity losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dxf:ac1015"
+read = "detected"
+write = "none"
+reason = "Content detection for ASCII and 2-byte binary DXF, HEADER metadata and unit extraction, section and entity inventory, inline ACIS SAT header inspection, and explicit pending losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dxf:ac1018"
+read = "detected"
+write = "none"
+reason = "Content detection for ASCII and 2-byte binary DXF, HEADER metadata and unit extraction, section and entity inventory, inline ACIS SAT header inspection, and explicit pending losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dxf:ac1021"
+read = "detected"
+write = "none"
+reason = "Content detection for ASCII and 2-byte binary DXF, HEADER metadata and unit extraction, section and entity inventory, inline ACIS SAT header inspection, and explicit pending losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dxf:ac1024"
+read = "detected"
+write = "none"
+reason = "Content detection for ASCII and 2-byte binary DXF, HEADER metadata and unit extraction, section and entity inventory, inline ACIS SAT header inspection, and explicit pending losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dxf:ac1027"
+read = "detected"
+write = "none"
+reason = "Content detection for ASCII and 2-byte binary DXF, HEADER metadata and unit extraction, section and entity inventory, ACDSDATA binary SAB inspection, and explicit pending losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dxf:ac1032"
+read = "detected"
+write = "none"
+reason = "Content detection for ASCII and 2-byte binary DXF, HEADER metadata and unit extraction, section and entity inventory, ACDSDATA binary SAB inspection, and explicit pending losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dxf:unversioned"
+read = "detected"
+write = "none"
+reason = "Content detection for structurally valid headerless or unrecognized-version ASCII and binary DXF drawings, section and entity inventory, and explicit pending losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dxf:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`dxf:unknown` means no ASCII or binary AutoCAD DXF framing matched.
+Detection returns Confidence::No and the forced codec path returns WrongFormat"""
+
+# --------------------------------------------------------------------------
+# pln
+# --------------------------------------------------------------------------
+
+[format.pln]
+level = 0
+scored = [
+  "pln:rof-fdb-v2",
+  "pln:legacy",
+]
+
+[[support]]
+dialect = "pln:rof-fdb-v2"
+read = "detected"
+write = "none"
+reason = "Content detection, 32-byte ROF FDB header parsing, 16-byte-aligned BL block and multi-chunk QuickLZ 1.5.0 level-1 ZBLK container traversal, embedded PNG and preview-cache JPEG inventory, and explicit pending database losses. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "pln:legacy"
+read = "detected"
+write = "none"
+reason = "Content detection for legacy MM/mm/WW ArchiCAD headers with explicit pending decode losses. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "pln:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`pln:unknown` means no Graphisoft ArchiCAD PLN/PLA header identity matched.
+Detection returns Confidence::No and the forced codec path returns WrongFormat"""
+
+# --------------------------------------------------------------------------
+# slvs
+# --------------------------------------------------------------------------
+
+[format.slvs]
+level = 0
+scored = ["slvs:rev-a"]
+
+[[support]]
+dialect = "slvs:rev-a"
+read = "detected"
+write = "none"
+reason = "Content detection for SolveSpaceREVa, bounded Group/Param/Request/Entity/Constraint/Style/Surface/Curve record framing, metadata and external link asset extraction, analytic line/circle/arc entity curve validation in millimeters, and explicit pending losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "slvs:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`slvs:unknown` means no SolveSpaceREVa header identity matched.
 Detection returns Confidence::No and the forced codec path returns WrongFormat"""

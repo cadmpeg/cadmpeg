@@ -35,7 +35,7 @@ pub(crate) fn transfer(
     ir: &mut cadmpeg_ir::document::CadIr,
     annotations: &mut cadmpeg_ir::Annotations,
     native: &crate::native::CatiaNative,
-    scope: &crate::decode::ModelingGraphScope,
+    scope: &crate::object_graph::ModelingGraphScope,
 ) -> Result<usize, cadmpeg_core::CodecError> {
     let plans = source::plans(ctx, source_data, native, scope, ir.tolerances.linear.get())?;
     if plans.is_empty() {

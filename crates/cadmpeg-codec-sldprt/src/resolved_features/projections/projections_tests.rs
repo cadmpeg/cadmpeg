@@ -15,6 +15,7 @@ use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeMap;
 
 mod compact_selections;
+mod parameter_scalars;
 
 const CONTROL_CLASS_OFFSET: usize = 60;
 
@@ -40,7 +41,7 @@ fn write_control(payload: &mut [u8], marker: usize, entries: &[(u16, [u8; 12], u
         .copy_from_slice(&u32::try_from(entries.len()).unwrap().to_le_bytes());
     payload[marker - 8..marker - 4].copy_from_slice(&[0, 2, 0, 0]);
     payload[marker..marker + 16]
-        .copy_from_slice(&super::super::selections::COMPACT_EDGE_VECTOR_MARKER);
+        .copy_from_slice(&crate::layout::identity_reference_header::MARKER_VALUE);
     let mut cursor = marker + 18;
     for &(instance, type_signature, local_id) in entries {
         payload[cursor..cursor + 2].copy_from_slice(&instance.to_le_bytes());
@@ -185,15 +186,16 @@ fn edges_of_equal_radii_keep_the_dimensions_of_their_own_vertices() {
         let dimensions = group
             .stations
             .iter()
-            .map(|station| station.dimension.as_str());
+            .map(|station| station.dimension.as_deref());
         let edges = group.selections.iter().map(|edge| edge.ordinal);
         (dimensions.collect::<Vec<_>>(), edges.collect::<Vec<_>>())
     });
     assert_eq!(
         read.collect::<Vec<_>>(),
         [
-            (vec!["D0", "D01"], vec![0, 2]),
-            (vec!["D02", "D03"], vec![1])
+            (vec![Some("D0"), Some("D01")], vec![0]),
+            (vec![Some("D02"), Some("D03")], vec![1]),
+            (vec![None, None], vec![2]),
         ]
     );
 }

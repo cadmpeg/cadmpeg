@@ -7,13 +7,14 @@ use super::face_recipe::MAX_FACE_RECIPE_MATCH_WORK;
 use super::fallback_face::Withdrawals;
 use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
 use cadmpeg_core::matching;
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::states::{histories_of_scope, scope_state_pair};
 use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistory, FamilySlots};
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 
 struct Member {
     record_index: u32,
@@ -136,7 +137,7 @@ fn members(
     withdrawals: &Withdrawals,
 ) -> Option<Vec<Member>> {
     let stream = cadmpeg_f3d_native::ids::native_stream(&group.id)?;
-    let mut by_record = HashMap::<u32, Vec<usize>>::new();
+    let mut by_record = FastMap::<u32, Vec<usize>>::default();
     for (index, operand) in operands.iter().enumerate() {
         if operand.scope_record_index == group.scope_record_index
             && operand.group_record_index() == Some(group.record_index)
@@ -148,7 +149,7 @@ fn members(
                 .push(index);
         }
     }
-    let mut seen = HashSet::new();
+    let mut seen = FastSet::default();
     group
         .members()
         .iter()
@@ -226,7 +227,7 @@ fn replaces_a_face(
             .iter()
             .filter(|binding| faces.contains(&binding.entity))
             .map(|binding| binding.carrier)
-            .collect::<HashSet<_>>()
+            .collect::<FastSet<_>>()
     };
     !turnover.deleted.is_disjoint(&turnover.inserted)
         || !surfaces(preceding, &turnover.deleted)

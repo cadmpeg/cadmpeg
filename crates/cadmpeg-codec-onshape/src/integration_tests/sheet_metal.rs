@@ -91,16 +91,28 @@ fn conversion_expression_keeps_its_binding() {
 }
 
 #[test]
-fn absent_flange_controls_refuse_instead_of_assuming_defaults() {
-    for key in ["flangeAlignment", "useDefaultRadius", "oppositeDirection"] {
-        let mut rows = flange();
+fn absent_sheet_metal_controls_refuse_as_a_native_form() {
+    let hem = || rolled_hem(Some("IN_PLACE"));
+    for (kind, rows, key) in [
+        ("sheetMetalFlange", flange(), "flangeAlignment"),
+        ("sheetMetalFlange", flange(), "useDefaultRadius"),
+        ("sheetMetalFlange", flange(), "oppositeDirection"),
+        ("sheetMetalHem", hem(), "oppositeDirection"),
+        ("sheetMetalUnfold", unfold(), "unfoldAll"),
+    ] {
+        let mut rows = rows;
         rows.retain(|row| row["parameterId"] != key);
-        let result = review::decode(&bundle("sheetMetalFlange", rows));
-        assert_ne!(
-            review::design_operation(result.ir(), "Corner round")["kind"],
-            "sheet_metal"
+        let result = review::decode(&bundle(kind, rows));
+        let operation = review::design_operation(result.ir(), "Corner round");
+        assert_eq!(operation["kind"], "native", "{kind} {key}");
+        assert!(
+            result.report().losses.iter().any(|loss| {
+                loss.code.to_string() == "onshape/sheet-metal.form-native"
+                    && loss.message.contains(key)
+            }),
+            "{kind} {key}: {:?}",
+            result.report().losses
         );
-        assert!(!result.report().losses.is_empty());
     }
 }
 
@@ -620,5 +632,39 @@ fn a_relief_style_without_a_neutral_shape_stays_a_native_option() {
         assert_eq!(reported, !projected, "{style}");
         let design = json::to_value(&result.ir().design).unwrap().to_string();
         assert_eq!(design.contains("RECTANGULAR"), !projected, "{style}");
+    }
+}
+
+#[test]
+fn a_sheet_metal_rule_takes_the_k_factor_only_where_it_is_the_bend_calculation() {
+    for (kind, stated) in [
+        (None, true),
+        (Some("K_FACTOR"), true),
+        (Some("BEND_ALLOWANCE"), false),
+        (Some("BEND_DEDUCTION"), false),
+    ] {
+        let mut rows = vec![
+            selection("parts"),
+            selection("faces"),
+            json!({"parameterId":"oppositeDirection","value":false}),
+            json!({"parameterId":"process","value":"CONVERT"}),
+            json!({"parameterId":"thickness","expression":"1 mm"}),
+            json!({"parameterId":"kFactor","expression":"0.4"}),
+        ];
+        rows.extend(kind.map(|kind| json!({"parameterId":"bendCalculationType","value":kind})));
+        let result = review::decode(&bundle("sheetMetalStart", rows));
+        let rule = json::to_value(&result.ir().design.sheet_metal_rules[0]).unwrap();
+        assert_eq!(rule.get("allowance").is_some(), stated, "{kind:?}: {rule}");
+        let unread = result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| {
+                OnshapeLossCode::DesignParameterUnprojected.matches(loss)
+                    && loss.message.starts_with("parameter bendCalculationType ")
+            })
+            .count();
+        assert_eq!(unread, usize::from(!stated), "{kind:?}");
+        review::validate(result);
     }
 }

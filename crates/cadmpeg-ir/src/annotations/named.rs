@@ -6,7 +6,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::{AnnotationKey, AnnotationTarget, Annotations};
 use crate::document::{ArenaHome, CadIr, Topology};
-use crate::index::FastBuildHasher;
+use crate::identity_hash::FastBuildHasher;
 use crate::native::NativeRecord;
 
 pub(crate) fn deltas(ir: &CadIr) -> impl Iterator<Item = (&str, &Topology)> {

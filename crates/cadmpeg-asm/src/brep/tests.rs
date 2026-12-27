@@ -13,7 +13,8 @@ use super::geometry::{
     point_vector, rational_four_arc_circle, straight_parameter_scale,
 };
 use super::records;
-use super::{decode_with_purpose, id, AsmBrep, DecodePurpose, FastSet, Reachable};
+use super::{decode_with_purpose, id, AsmBrep, DecodePurpose, Reachable};
+use crate::fast_hash::FastSet;
 use crate::ids::IdFormat;
 use crate::nurbs;
 use crate::sab::{Record, Token};
@@ -721,7 +722,7 @@ fn emit_attributes(
         brep,
         records,
         &view,
-        &super::FastMap::default(),
+        &crate::fast_hash::FastMap::default(),
         &mut reach,
         &mut IdCache::new(FORMAT, &view),
         FORMAT,
@@ -876,7 +877,7 @@ fn standard_attribute_chain_uses_forward_links_and_first_exact_color() {
             let index = i64::try_from(attribute.index).expect("index fits");
             (index, attribute)
         })
-        .collect::<super::FastMap<_, _>>();
+        .collect::<crate::fast_hash::FastMap<_, _>>();
 
     let (carrier, decoded) =
         attribute_chain_color_carrier(&entity, |index| by_index.get(&index).copied()).unwrap();
@@ -1126,10 +1127,6 @@ fn lump_named_attributes_bind_to_their_owning_body() {
     assert_eq!(
         brep.attributes,
         vec![SourceAttribute {
-            id: cadmpeg_ir::ids::AttributeId::mint("f3d:brep:attribute#3")
-                .expect("identity grammar"),
-            target: AttributeTarget::Body(body_id).into(),
-            name: "name_attrib-gen-attrib".into(),
             values: vec![
                 Some(AttributeValue::Reference("f3d:brep:entity#-1".into())),
                 Some(AttributeValue::Integer(-1)),
@@ -1142,6 +1139,12 @@ fn lump_named_attributes_bind_to_their_owning_body() {
                 Some(AttributeValue::Integer(1)),
                 Some(AttributeValue::String("MBRD_ST_SHEETMETAL_LUMP".into())),
             ],
+            ..SourceAttribute::new(
+                cadmpeg_ir::ids::AttributeId::mint("f3d:brep:attribute#3")
+                    .expect("identity grammar"),
+                AttributeTarget::Body(body_id).into(),
+                "name_attrib-gen-attrib".into()
+            )
         }]
     );
 }
@@ -1229,7 +1232,7 @@ fn carrierless_edge_retains_raw_parameter_range_without_a_domain() {
     let by_index = records
         .iter()
         .map(|record| (i64::try_from(record.index).expect("index fits"), record))
-        .collect::<super::FastMap<_, _>>();
+        .collect::<crate::fast_hash::FastMap<_, _>>();
     let mut brep = AsmBrep::default();
     let reach = Reachable {
         edges: FastSet::from_iter([1]),
@@ -1263,7 +1266,7 @@ fn carrierless_edge_retains_raw_parameter_range_without_a_domain() {
 #[test]
 fn tolerant_edge_tail_admits_only_nonnegative_finite_source_tolerance() {
     for (source_tolerance, expected_tolerance, expected_tails) in [
-        (0.5, Some(0.5 * crate::nurbs::reader::LEN_TO_MM), 1),
+        (0.5, Some(0.5 * crate::units::LEN_TO_MM), 1),
         (-1.0, None, 0),
         (f64::NAN, None, 0),
     ] {
@@ -1294,7 +1297,7 @@ fn tolerant_edge_tail_admits_only_nonnegative_finite_source_tolerance() {
         let by_index = records
             .iter()
             .map(|record| (i64::try_from(record.index).expect("index fits"), record))
-            .collect::<super::FastMap<_, _>>();
+            .collect::<crate::fast_hash::FastMap<_, _>>();
         let reach = Reachable {
             edges: FastSet::from_iter([1]),
             vertices: FastSet::from_iter([2, 3]),
@@ -1482,31 +1485,20 @@ fn a_body_of_single_sided_loopless_faces_is_a_solid() {
     let shell_id = ShellId::mint(id(FORMAT, 3).as_str()).expect("identity grammar");
     let face_id = FaceId::mint(id(FORMAT, 4).as_str()).expect("identity grammar");
     let mut brep = AsmBrep {
-        bodies: vec![Body {
-            id: body_id.clone(),
-            kind: BodyKind::Sheet,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
-        }],
+        bodies: vec![Body::new(body_id.clone(), BodyKind::Sheet)],
         regions: vec![Region::new(
             region_id.clone(),
             body_id,
             vec![shell_id.clone()],
         )],
         shells: vec![Shell::new(shell_id.clone(), region_id)],
-        faces: vec![Face {
-            id: face_id.clone(),
-            shell: shell_id,
-            surface: SurfaceId::mint(id(FORMAT, 5).as_str()).expect("identity grammar"),
-            sense: Sense::Forward,
-            loops: FaceLoops::unspecified(Vec::new()),
-            name: None,
-            color: None,
-            tolerance: None,
-        }],
+        faces: vec![Face::new(
+            face_id.clone(),
+            shell_id,
+            SurfaceId::mint(id(FORMAT, 5).as_str()).expect("identity grammar"),
+            Sense::Forward,
+            FaceLoops::unspecified(Vec::new()),
+        )],
         ..AsmBrep::default()
     };
     classify_body_kinds(&mut brep, &FastSet::default());

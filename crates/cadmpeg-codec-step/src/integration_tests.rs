@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Integration contracts over synthesized STEP Part 21 exchanges.
 
+mod ap242_editions;
 mod assembly_bodies;
 mod body_names;
 mod closed_faces;
@@ -167,6 +168,7 @@ mod tolerance_order;
 mod near_coincident_edges;
 mod reflected_and_visibility;
 mod scaled_bodies;
+mod scaled_occurrences;
 
 mod tolerant_edges;
 

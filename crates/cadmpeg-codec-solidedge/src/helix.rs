@@ -9,8 +9,6 @@
 //! `feature.extent-unread`. Stored lengths are metres; the design states
 //! millimetres.
 
-use std::collections::BTreeMap;
-
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{kinds, Construction, FrameValue};
 use cadmpeg_ir::design::dimension::Dimension;
@@ -23,21 +21,23 @@ use cadmpeg_ir::design::options::{Hand, NativeOption, NativeOptions};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveLength};
+use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::units::UnitVector3;
 
 use cadmpeg_ir::design::names::CodecName;
 
-use crate::extents::ScalarSlot::{Double, Measure};
 use crate::extents::{
-    axis_at, axis_length_at, is, named, output, profile_of_selection, real_at, slot, FeatureSlots,
-    Profile, KIND_FINITE, MM_PER_M,
+    axis_at, axis_length_at, output, positive_length, profile_of_selection, slot, FeatureSlots,
+    Profile, KIND_FINITE, KIND_FROM_TO,
 };
-use crate::features::{project_part_functions, Listed};
+use crate::feature_list::{project_part_functions, Listed};
 use crate::layout::{helix_options, sweep_list_header};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::sketches::{HELIX_CUTOUT_FUNCTION, HELIX_FUNCTION};
+use crate::slots::ScalarSlot::{Double, Measure};
+use crate::slots::{is, named, real_at};
+use crate::units::MM_PER_M;
 use cadmpeg_core::decode::View;
 
 fn pitch_increment(pitch: f64, ratio: f64, turns: f64) -> f64 {
@@ -92,12 +92,6 @@ const HAND_RIGHT: f64 = 2.0;
 
 const EPS_LAW: f64 = 1e-6;
 const EPS_OFF_AXIS: f64 = 1e-9;
-
-fn positive_length(metres: f64, what: &str) -> Result<Dimension<PositiveLength>, String> {
-    PositiveLength::new(metres * MM_PER_M)
-        .map(Dimension::Literal)
-        .ok_or_else(|| format!("the {what} {metres} is not a positive length"))
-}
 
 fn centre(profile: &Profile) -> Option<Vector3> {
     let samples = profile.samples();
@@ -168,7 +162,7 @@ fn helix(
 ) -> Result<(FeatureOperation, TaperSide, bool, Vec<&'static str>), HelixError> {
     let slots = FeatureSlots::new(cluster, types, object, end);
     let kind = slots.scalar(helix_options::EXTENT_KIND, "extent kind", Double)?;
-    if is(kind, 15.0) {
+    if is(kind, KIND_FROM_TO) {
         return Err(HelixError::FromTo("From/To limits remain native: the reverse-side parallel plane sets the extent; turns follow the extent at the stored pitch. The normal-side plane gives no body".to_owned()));
     }
     if !is(kind, KIND_FINITE) {
@@ -351,22 +345,24 @@ fn helix(
         }
     };
     let operation = FeatureOperation::HelicalSweep(Box::new(HelicalSweep {
-        section: HelicalSection::Profile(mode.section),
-        helix: Helix {
-            placement: Construction::<kinds::Frame> {
-                resolved: Some(placement),
-                ..Construction::default()
-            },
-            start: None,
-            shape: HelixShape::Helix {
-                law: Some(law),
-                taper,
-            },
-            hand: Some(Dimension::Literal(hand)),
-        },
-        output: output(mode.cut),
         native_options,
-        source_settings: BTreeMap::new(),
+        ..HelicalSweep::new(
+            HelicalSection::Profile(mode.section),
+            Helix {
+                hand: Some(Dimension::Literal(hand)),
+                ..Helix::new(
+                    Construction::<kinds::Frame> {
+                        resolved: Some(placement),
+                        ..Construction::default()
+                    },
+                    HelixShape::Helix {
+                        law: Some(law),
+                        taper,
+                    },
+                )
+            },
+            output(mode.cut),
+        )
     }));
     Ok((operation, taper_side, hand_assumed, unread_thin_wall))
 }

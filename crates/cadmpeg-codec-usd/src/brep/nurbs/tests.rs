@@ -126,3 +126,28 @@ fn within_matches_the_full_distance_search() {
         }
     }
 }
+
+#[test]
+fn the_nearest_parameter_is_no_farther_than_the_nearest_sample() {
+    // Between two samples the curve goes far from the target and comes back
+    // less near than the sample is.
+    let curve = Nurbs {
+        degree: 1,
+        knots: vec![0.0, 0.0, 0.495, 0.5, 0.503, 0.506, 1.0, 1.0],
+        points: vec![
+            [-5.0, 0.0],
+            [0.0, 9.0],
+            [0.0, 0.1],
+            [0.0, 9.0],
+            [0.0, 0.2],
+            [5.0, 0.0],
+        ],
+        weights: vec![1.0; 6],
+    };
+    let seeds = curve.seeds().expect("seeds");
+    let ((sample, least), _) = seeds.bracket([0.0, 0.0]);
+    assert!((sample - 0.5).abs() < 1e-12);
+    let nearest = seeds.nearest([0.0, 0.0]).expect("nearest");
+    let point = curve.point_at(nearest).expect("point");
+    assert!(super::squared_distance(point, [0.0, 0.0]) <= least);
+}

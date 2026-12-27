@@ -22,10 +22,10 @@ use cadmpeg_ir::{
 
 use crate::design::{PmDcExpression, PmDcExpressionKind, PmDcParameter, PmDcUnit, PmDcUnitKind};
 use crate::feature::{
-    PmDcEntityStyleLink, PmDcFeature, PmDcFeatureLabel, PmDcFeatureProperty,
-    PmDcFeaturePropertyKind, PmDcFeatureTerminator, PmDcKernelEntityLink, PmDcPatternFeature,
-    PmDcWorkPlane,
+    PmDcEntityStyleLink, PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind,
+    PmDcFeatureTerminator, PmDcKernelEntityLink, PmDcPatternFeature, PmDcWorkPlane,
 };
+use crate::label::PmDcFeatureLabel;
 use crate::sketch::{
     PmDcDirection, PmDcSketch, PmDcSketchConstraint, PmDcSketchConstraintKind, PmDcSketchEntity,
     PmDcSketchEntityKind, PmDcTransform, PointTail,
@@ -2334,13 +2334,12 @@ fn validate_assembly(
 const META_HEADER_REGISTRY_MAJOR: usize = 5;
 
 fn segment_majors(data: &NativeData) -> HashMap<&str, u8> {
-    let mut entries = HashMap::<&str, usize>::new();
-    for entry in &data.registry {
-        *entries.entry(entry.segment_id.as_str()).or_default() += 1;
-    }
+    let unique_segments = cadmpeg_core::decode::unique_keys(
+        data.registry.iter().map(|entry| entry.segment_id.as_str()),
+    );
     data.metadata
         .iter()
-        .filter(|meta| entries.get(meta.segment_id.as_str()) == Some(&1))
+        .filter(|meta| unique_segments.contains(meta.segment_id.as_str()))
         .map(|meta| {
             let [major, _] = meta.header_values[META_HEADER_REGISTRY_MAJOR].to_le_bytes();
             (meta.token.as_str(), major)
@@ -2439,12 +2438,13 @@ fn unique<T: Eq + std::hash::Hash>(
 
 fn finding(check: Check, message: String, entity: Option<String>) -> Finding {
     Finding {
-        related: Vec::new(),
-        check,
-        rule: cadmpeg_ir::rule_name!("inventor/validate.native-records"),
-        severity: Severity::Error,
-        message,
         entity,
+        ..Finding::new(
+            check,
+            cadmpeg_ir::rule_name!("inventor/validate.native-records"),
+            Severity::Error,
+            message,
+        )
     }
 }
 

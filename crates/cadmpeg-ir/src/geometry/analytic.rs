@@ -34,6 +34,9 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "PlaneSurfaceWire", into = "PlaneSurfaceWire")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct PlaneSurface {
     origin: FinitePoint3,
     frame: OrthonormalFrame3,
@@ -154,6 +157,9 @@ impl TryFrom<PlaneSurfaceWire> for PlaneSurface {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "CylinderSurfaceWire", into = "CylinderSurfaceWire")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct CylinderSurface {
     origin: FinitePoint3,
     radius: PositiveLength,
@@ -284,6 +290,9 @@ impl TryFrom<CylinderSurfaceWire> for CylinderSurface {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "ConeSurfaceWire", into = "ConeSurfaceWire")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct ConeSurface {
     origin: FinitePoint3,
     radius: NonNegativeLength,
@@ -474,6 +483,9 @@ impl TryFrom<ConeSurfaceWire> for ConeSurface {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "SphereSurfaceWire", into = "SphereSurfaceWire")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct SphereSurface {
     center: FinitePoint3,
     radius: NonZeroLength,
@@ -609,6 +621,9 @@ impl TryFrom<SphereSurfaceWire> for SphereSurface {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "TorusSurfaceWire", into = "TorusSurfaceWire")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct TorusSurface {
     center: FinitePoint3,
     major_radius: PositiveLength,
@@ -837,6 +852,9 @@ impl TryFrom<TorusSurfaceWire> for TorusSurface {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "LineCurveWire")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct LineCurve {
     origin: FinitePoint3,
     direction: UnitVector3,
@@ -928,6 +946,9 @@ impl TryFrom<LineCurveWire> for LineCurve {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "CircleCurveWire", into = "CircleCurveWire")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct CircleCurve {
     center: FinitePoint3,
     radius: PositiveLength,
@@ -1048,6 +1069,9 @@ impl TryFrom<CircleCurveWire> for CircleCurve {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "EllipseCurveWire", into = "EllipseCurveWire")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct EllipseCurve {
     center: FinitePoint3,
     radii: OrderedMajorRadius,
@@ -1375,6 +1399,9 @@ impl TryFrom<EllipseCurveWire> for EllipseCurve {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "ParabolaCurveWire", into = "ParabolaCurveWire")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct ParabolaCurve {
     vertex: FinitePoint3,
     focal_distance: PositiveLength,
@@ -1498,6 +1525,9 @@ impl TryFrom<ParabolaCurveWire> for ParabolaCurve {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "HyperbolaCurveWire", into = "HyperbolaCurveWire")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct HyperbolaCurve {
     center: FinitePoint3,
     major_radius: PositiveLength,
@@ -1648,6 +1678,9 @@ impl TryFrom<HyperbolaCurveWire> for HyperbolaCurve {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "DegenerateCurveWire")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct DegenerateCurve {
     point: FinitePoint3,
 }
@@ -1742,7 +1775,7 @@ ordered_as_written!(
 );
 
 /// Positive ellipse radii with a major radius at least the minor radius.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, cadmpeg_derive::OneZero)]
 pub struct OrderedMajorRadius {
     major: PositiveLength,
     minor: PositiveLength,
@@ -1778,7 +1811,6 @@ impl Serialize for OrderedMajorRadius {
 #[cfg(test)]
 mod tests;
 
-mod identity_rewrite;
 mod nearest;
 mod offset;
 pub(crate) use nearest::Nappe;

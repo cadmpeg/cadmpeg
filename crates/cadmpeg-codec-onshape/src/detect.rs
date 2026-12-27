@@ -6,7 +6,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
 
 pub(super) fn prefix(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Confidence, CodecError> {
-    let framed = root.window().starts_with(b"PK\x03\x04");
+    let framed = ArchiveSnapshot::starts_with_member(root.window());
     let unproven = if framed {
         Confidence::Low
     } else {
@@ -44,7 +44,7 @@ pub(super) fn whole(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Confidenc
         )) => return Err(error),
         Err(_) => return prefix(ctx, root),
     };
-    Ok(if crate::archive::is_schema_1(&manifest["schema"]) {
+    Ok(if crate::dialect::is_schema_1(&manifest["schema"]) {
         Confidence::High
     } else {
         Confidence::Low

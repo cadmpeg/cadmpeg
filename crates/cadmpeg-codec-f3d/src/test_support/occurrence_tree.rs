@@ -44,16 +44,11 @@ pub(crate) fn parents(
 
 pub(crate) fn occurrence(name: &str, carrier: &DesignComponentOccurrence) -> Occurrence {
     Occurrence {
-        id: occurrence_id(name),
-        prototype: cadmpeg_ir::ids::ProductDefinitionId::mint("f3d:model:component#definition")
-            .unwrap(),
-        transform: Some(cadmpeg_ir::transform::Transform::identity()),
-        suppressed: None,
-        visible: None,
-        excluded_from_bom: None,
-        representation: None,
-        overrides: Vec::new(),
-        name: None,
         native_ref: cadmpeg_ir::native::native_record_id(carrier.id.clone()),
+        ..Occurrence::new(
+            occurrence_id(name),
+            cadmpeg_ir::ids::ProductDefinitionId::mint("f3d:model:component#definition").unwrap(),
+            Some(cadmpeg_ir::transform::Transform::identity()),
+        )
     }
 }

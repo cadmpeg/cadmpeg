@@ -230,19 +230,7 @@ fn two_stored_wire_contacts_charge_the_retained_path() {
 fn configuration_geometry_must_agree_before_global_path_binding() {
     use crate::resolved_features::sketch_lists::{ListedRecord, SketchRecordLists};
     let mut input = input(true, true);
-    let mut other = input.lane.clone();
-    other.id = "lane#2".into();
-    other.configuration = Some("other".into());
-    for class in &mut other.classes {
-        class.parent = other.id.clone();
-    }
-    for name in &mut other.names {
-        name.parent = other.id.clone();
-    }
-    for marker in &mut other.sketch_entities {
-        marker.set_test_parent(other.id.clone());
-        marker.set_test_id(format!("other:{}", marker.id()));
-    }
+    let mut other = other_configuration(&input.lane);
     let lists = SketchRecordLists::new(&other.native_payload);
     let offset = usize::try_from(other.sketch_entities[0].offset()).unwrap();
     let Some(ListedRecord::Curve { sketch, .. }) = lists.record(offset) else {
@@ -280,4 +268,84 @@ fn an_existing_path_is_not_replaced() {
 
 fn charged(losses: &[LossNote], code: SldprtLossCode) -> bool {
     losses.iter().any(|note| note.code == code.kind())
+}
+
+fn other_configuration(lane: &FeatureInputLane) -> FeatureInputLane {
+    let mut other = lane.clone();
+    other.id = "lane#2".into();
+    other.configuration = Some("other".into());
+    for class in &mut other.classes {
+        class.parent = other.id.clone();
+    }
+    for name in &mut other.names {
+        name.parent = other.id.clone();
+    }
+    for marker in &mut other.sketch_entities {
+        marker.set_test_parent(other.id.clone());
+        marker.set_test_id(format!("other:{}", marker.id()));
+    }
+    other
+}
+
+#[test]
+fn a_configuration_path_that_differs_in_its_last_digits_is_the_same_path() {
+    use crate::resolved_features::sketch_lists::{ListedRecord, SketchRecordLists};
+    for spatial in [false, true] {
+        let mut input = input(spatial, true);
+        let mut other = other_configuration(&input.lane);
+        let lists = SketchRecordLists::new(&other.native_payload);
+        let offset = usize::try_from(other.sketch_entities[0].offset()).unwrap();
+        let Some(ListedRecord::Curve { sketch, .. }) = lists.record(offset) else {
+            panic!("curve")
+        };
+        let at = sketch.point(2).unwrap() + 82;
+        let stored = cadmpeg_core::decode::View::f64_le_at(&other.native_payload, at).unwrap();
+        other.native_payload[at..at + 8].copy_from_slice(&(stored + 1.0e-14).to_le_bytes());
+        let mut losses = Vec::new();
+        let paths = sweeps(
+            &input.nodes,
+            &[input.history],
+            &[input.lane, other],
+            Geometry {
+                sketches: &input.sketches,
+                entities: &mut input.entities,
+                spatial_entities: &mut input.spatial_entities,
+            },
+            &mut losses,
+            &|_| None,
+        );
+        assert!(!charged(&losses, SldprtLossCode::FeatureSweepPathRetained));
+        assert!(matches!(
+            paths["sweep"],
+            SweepPath::Planar(_) | SweepPath::Spatial(_)
+        ));
+    }
+}
+
+#[test]
+fn configurations_that_disagree_on_the_diameter_keep_the_path() {
+    let input = input(false, true);
+    let histories = std::slice::from_ref(&input.history);
+    let sweep = &input.history.features[1];
+    let at = input
+        .lane
+        .native_payload
+        .windows(8)
+        .position(|bytes| bytes == 0.008f64.to_le_bytes())
+        .unwrap();
+    let mut other = other_configuration(&input.lane);
+    other.configuration = Some("1".into());
+    other.native_payload[at..at + 8].copy_from_slice(&0.006f64.to_le_bytes());
+    let read = |other: &FeatureInputLane, active| {
+        let lanes = [input.lane.clone(), other.clone()];
+        let found = operands(sweep, histories, &lanes, &StreamVotes::new(active)).unwrap();
+        assert_eq!(found.path.as_deref(), Some("source"));
+        found.radius
+    };
+    assert_eq!(read(&other, None), None);
+    assert_eq!(read(&other, Some(1)), PositiveLength::new(3.0));
+    other.classes.clear();
+    other.native_payload.truncate(at - 40);
+    assert_eq!(read(&other, None), PositiveLength::new(4.0));
+    assert_eq!(read(&other, Some(1)), PositiveLength::new(4.0));
 }

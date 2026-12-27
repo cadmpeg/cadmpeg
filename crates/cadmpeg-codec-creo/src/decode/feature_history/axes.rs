@@ -3,10 +3,12 @@
 
 use super::super::sketch::coordinates::resolved_section_points;
 use super::super::sketch::intersect::section_point_in_model;
-use super::super::uniqueness::{exactly_one, unique_feature_profile_definition};
+use super::super::uniqueness::unique_feature_profile_definition;
 use crate::container::ContainerScan;
+use crate::decode::analytic::pcurves::NamedSurfaces;
 use crate::decode::operation::{Profile, RevolutionAxis};
 use crate::decode::source_carriers::SourceUnitCarriers;
+use crate::uniqueness::exactly_one;
 use crate::vecmath::normalize;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId as IrFeatureId;
@@ -94,15 +96,10 @@ pub(in super::super) fn full_turn_revolution_carrier_axis(
         if crate::surface::unique_surface_row(&scan.surfaces.rows, row.id) != Some(row) {
             return None;
         }
-        let mut surfaces = ir.geometry.surfaces.iter().filter(|surface| {
-            crate::identity::matches_numbered_identity(
-                surface.id.as_str(),
-                "creo:visibgeom:surface#",
-                row.id,
-            )
-        });
-        let surface = surfaces.next().filter(|_| surfaces.next().is_none())?;
-        let SurfaceGeometry::Solved(surface) = source_carriers.surface_geometry(surface) else {
+        let SurfaceGeometry::Solved(surface) = source_carriers
+            .visible_surface(ir, row.id)
+            .and_then(NamedSurfaces::unique)?
+        else {
             return None;
         };
         match surface {

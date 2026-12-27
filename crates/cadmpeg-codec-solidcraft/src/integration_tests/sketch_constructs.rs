@@ -155,7 +155,7 @@ fn offset_model(rectangle: bool) -> CadIr {
         "offset",
         SketchRelation::Offset(SketchOffset {
             pairs: (0..n).map(|i| [id(i), id(i + n)]).collect(),
-            distance: Dimension::Negated(d),
+            ..SketchOffset::new(Dimension::Negated(d))
         }),
     );
     ir
@@ -267,7 +267,7 @@ fn rounded_rectangle_offset_retires_arcs_and_reopens_with_sharp_corners() {
         "inset",
         SketchRelation::Offset(SketchOffset {
             pairs: (0..8).map(|i| [id(i), id(i + 8)]).collect(),
-            distance,
+            ..SketchOffset::new(distance)
         }),
     );
     let (doc, losses) = write(&ir).unwrap();
@@ -319,7 +319,7 @@ fn child_offset_listed_first_tracks_both_parent_edits() {
             name,
             SketchRelation::Offset(SketchOffset {
                 pairs: vec![[id(index), id(index + 1)]],
-                distance: Dimension::Negated(param),
+                ..SketchOffset::new(Dimension::Negated(param))
             }),
         );
     }
@@ -384,8 +384,7 @@ fn patterned(circular: bool) -> CadIr {
                 direction: Some(SketchPatternDirection::Angle(Dimension::Literal(
                     Angle::new(0.0).unwrap(),
                 ))),
-                spacing: Spacing::Pitch { count, pitch },
-                sides: None,
+                ..SketchPatternAxis::new(Spacing::Pitch { count, pitch })
             }],
         }
     };
@@ -395,14 +394,13 @@ fn patterned(circular: bool) -> CadIr {
         "copies",
         SketchRelation::Pattern(Box::new(SketchPattern {
             seeds: vec![id(0)],
-            layout,
             instances: (1..=2)
                 .map(|i| SketchPatternInstance {
-                    index: InstanceIndex(vec![i]),
                     entities: vec![id(usize::try_from(i).unwrap())],
-                    suppressed: None,
+                    ..SketchPatternInstance::new(InstanceIndex(vec![i]))
                 })
                 .collect(),
+            ..SketchPattern::new(layout)
         })),
     );
     ir
@@ -599,23 +597,21 @@ fn copied_corner() -> CadIr {
         "copies",
         SketchRelation::Pattern(Box::new(SketchPattern {
             seeds: vec![id(0), id(1)],
-            layout: SketchPatternLayout::Linear {
+            instances: vec![SketchPatternInstance {
+                entities: vec![id(2), id(3)],
+                ..SketchPatternInstance::new(InstanceIndex(vec![1]))
+            }],
+            ..SketchPattern::new(SketchPatternLayout::Linear {
                 directions: vec![SketchPatternAxis {
                     direction: Some(SketchPatternDirection::Angle(Dimension::Literal(
                         Angle::new(0.0).unwrap(),
                     ))),
-                    spacing: Spacing::Pitch {
+                    ..SketchPatternAxis::new(Spacing::Pitch {
                         count: Some(Dimension::Literal(2)),
                         pitch: Some(Dimension::Literal(Length::new(12.0).unwrap())),
-                    },
-                    sides: None,
+                    })
                 }],
-            },
-            instances: vec![SketchPatternInstance {
-                index: InstanceIndex(vec![1]),
-                entities: vec![id(2), id(3)],
-                suppressed: None,
-            }],
+            })
         })),
     );
     ir
@@ -740,10 +736,9 @@ fn annotated() -> CadIr {
         PlanarCurve::Point(design::point(3.0, 4.0)),
     );
     text.definition = EntityDefinition::Defined {
-        form: Box::new(EntityForm::Text(Box::new(SketchText {
-            text: cadmpeg_core::serde_erase::json::from_value(json!({"content": "Label"})).unwrap(),
-            layout: None,
-        }))),
+        form: Box::new(EntityForm::Text(Box::new(SketchText::new(
+            cadmpeg_core::serde_erase::json::from_value(json!({"content": "Label"})).unwrap(),
+        )))),
         solved: None,
     };
     text.construction = Some(true);
@@ -822,7 +817,7 @@ fn a_whole_ellipse_sketch_can_omit_only_construction_text() {
             sketch,
             region: SketchRegion {
                 outer: vec![BoundaryUse::whole(id(0))],
-                holes: Vec::new(),
+                ..SketchRegion::new()
             },
         },
     ] {
@@ -936,11 +931,10 @@ fn both_grid_axes_keep_their_indices_when_the_first_count_shrinks() {
         direction: Some(SketchPatternDirection::Angle(Dimension::Literal(
             Angle::new(PI / 2.0).unwrap(),
         ))),
-        spacing: Spacing::Pitch {
+        ..SketchPatternAxis::new(Spacing::Pitch {
             count: Some(Dimension::Literal(2)),
             pitch: Some(pitch),
-        },
-        sides: None,
+        })
     });
     for instance in &mut grid.instances {
         instance.index.0.push(0);
@@ -953,9 +947,8 @@ fn both_grid_axes_keep_their_indices_when_the_first_count_shrinks() {
             design::circle([10.0 + 12.0 * f64::from(i), 20.0], 2.0),
         ));
         grid.instances.push(SketchPatternInstance {
-            index: InstanceIndex(vec![i, 1]),
             entities: vec![design::entity_id(&key)],
-            suppressed: None,
+            ..SketchPatternInstance::new(InstanceIndex(vec![i, 1]))
         });
     }
     let (doc, losses) = write(&ir).unwrap();

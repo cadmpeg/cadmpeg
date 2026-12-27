@@ -3,7 +3,8 @@
 //! folder object writes (`docs/formats/sldprt.md` §2.3).
 
 use super::archive::Archive;
-use super::{CREATION_DATE, FILETIME, VERSION};
+use super::nodes::Node;
+use super::{Body, CREATION_DATE, FILETIME, VERSION};
 
 /// The schema byte of a named head: `0x40`, or `0xc0` for reference planes,
 /// the origin and lights.
@@ -27,6 +28,13 @@ impl Schema {
 /// object identifier, u32 `0` and an empty `CString`.
 pub(super) fn named(archive: &mut Archive, name: Option<&str>, schema: Schema, id: u32) {
     named_with(archive, name, schema, id, 0);
+}
+
+/// The object of `node` and its head.
+pub(super) fn node(archive: &mut Archive, node: &Node, schema: Schema) -> u32 {
+    let index = archive.object(node.class);
+    named(archive, Some(node.name), schema, node.id);
+    index
 }
 
 pub(super) fn named_with(
@@ -150,15 +158,20 @@ pub(super) fn block(archive: &mut Archive, tail: Tail) {
 }
 
 /// A feature body head with *h* `0` or `1`, the *n* references `inputs`
-/// (when *h* is `1`), *f* `0`, the *m* identifiers `ids`, *t* `0`, *g* `0`,
-/// *e* `0` and *x* `0` (§2.3).
-pub(super) fn body_head(archive: &mut Archive, inputs: Option<&[u32]>, ids: &[u32]) {
+/// (when *h* is `1`), *f* `0`, the *m* identifiers `ids` and the words *t*,
+/// *g* and *e* (§2.3).
+pub(super) fn body_head(
+    archive: &mut Archive,
+    inputs: Option<&[u32]>,
+    ids: &[u32],
+    words: [u32; 3],
+) {
     let head = inputs.is_some();
     archive.zeros(6);
     archive.u16(u16::from(head));
     archive.u16(0);
     let inputs = inputs.unwrap_or_default();
-    let count = archive.count16(inputs.len(), "body head input count");
+    let count = archive.count(inputs.len(), "body head input count");
     archive.u16(count);
     for &input in inputs {
         archive.reference(input);
@@ -167,12 +180,29 @@ pub(super) fn body_head(archive: &mut Archive, inputs: Option<&[u32]>, ids: &[u3
     if head {
         archive.u16(0);
     }
-    let count = archive.count32(ids.len(), "body head identifier count");
+    let count = archive.count(ids.len(), "body head identifier count");
     archive.u32(count);
     archive.u32s(ids);
-    archive.u32s(&[0, 0, 0]);
+    archive.u32s(&words);
+}
+
+/// *x* `0` and the 24 bytes of a body head that has no per-body unit (§2.3).
+pub(super) fn body_head_end(archive: &mut Archive) {
     archive.u16(0);
     archive.u16(1);
     archive.zeros(18);
     archive.u32(1);
+}
+
+/// A `moPMarkRecord_c` of kind `x` that names `body` by identifier and GUID.
+pub(super) fn mark_record(archive: &mut Archive, x: u32, body: Option<&Body>) {
+    archive.object("moPMarkRecord_c");
+    archive.u32(x);
+    archive.zeros(44);
+    archive.u32(u32::from(body.is_some()));
+    if let Some(body) = body {
+        archive.u32(body.id);
+        archive.cstring(&body.guid);
+    }
+    archive.zeros(14);
 }

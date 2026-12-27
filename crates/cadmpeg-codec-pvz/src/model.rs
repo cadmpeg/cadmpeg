@@ -14,7 +14,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
-use cadmpeg_ir::math::array::cross;
+use cadmpeg_ir::math::array::{cross, dot};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::products::{
     ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
@@ -28,7 +28,6 @@ use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, ProperRigidTransform};
 use cadmpeg_ir::unknown::part::{Cause, GivenUpRecord};
 use cadmpeg_ir::CadIr;
 
-use crate::brep::eval::dot;
 use crate::brep::frames::MILLIMETRES_PER_METRE;
 use crate::loss::PvzLossCode;
 use crate::ol::{MemberGeometry, Mesh};
@@ -79,10 +78,12 @@ pub(crate) fn definitions(
                 RETAIN_DEFINITION_TEXT,
             )?;
             ir.model.attributes.push(SourceAttribute {
-                id: crate::ids::definition_attribute(index, ordinal),
-                target: AttributeTarget::ProductDefinition(crate::ids::definition(index)).into(),
-                name,
                 values: vec![Some(AttributeValue::String(value.to_owned()))],
+                ..SourceAttribute::new(
+                    crate::ids::definition_attribute(index, ordinal),
+                    AttributeTarget::ProductDefinition(crate::ids::definition(index)).into(),
+                    name,
+                )
             });
         }
         ctx.retain_bytes(
@@ -532,12 +533,7 @@ pub(crate) fn display_geometry(
         (None, None) => Meshed::Unresolved,
     };
     let source_object = NonBlankString::new(member.to_owned()).map(|object_id| {
-        cadmpeg_ir::SourceObjectAssociation {
-            format: cadmpeg_ir::codec_id!("pvz"),
-            geometry_role: None,
-            object_id,
-            instance_path: Vec::new(),
-        }
+        cadmpeg_ir::SourceObjectAssociation::new(cadmpeg_ir::codec_id!("pvz"), object_id)
     });
     let mut admitted = u64_from_index(ir.entity_count());
     let mut used = BTreeSet::new();
