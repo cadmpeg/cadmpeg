@@ -48,6 +48,8 @@ pub(super) struct Foreign {
 
 #[derive(Default)]
 pub(super) struct Out {
+    /// The deforms and the freeforms.
+    deformations: Vec<FeatureId>,
     datums: datum::Losses,
     extrudes: extrude::Losses,
     revolves: revolve::Losses,
@@ -579,6 +581,15 @@ impl Out {
                 "{} fill patterns keep their layout, and the seed that a pattern makes itself, as \
                  native options: {}",
                 self.fill_patterns.len(),
+                NamedCount::of(features),
+            )));
+        }
+        if !self.deformations.is_empty() {
+            let features = self.deformations.iter();
+            notes.push(SldprtLossCode::DesignDeformationNative.note(format!(
+                "{} deforms and freeforms name the faces that they shape; the curves, points and \
+                 control values that state the new shape stay in the native records: {}",
+                self.deformations.len(),
                 NamedCount::of(features),
             )));
         }
