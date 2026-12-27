@@ -368,7 +368,7 @@ fn a_line_with_a_short_head_is_no_helper_line() {
         head48::ATTRIBUTE_WORD,
         &head48::ATTRIBUTE_WORD_VALUE.to_le_bytes(),
     );
-    put(head48::LOCUS, &PROFILE_LOCUS);
+    put(head48::LOCUS, &[0x04, 0x00, 0x02, 0x00]);
     put(head48::SELECTOR, &5_u16.to_le_bytes());
     put(head48::UNIT, &head48::UNIT_VALUE.to_le_bytes());
     let starts = field_starts(&payload, 0)

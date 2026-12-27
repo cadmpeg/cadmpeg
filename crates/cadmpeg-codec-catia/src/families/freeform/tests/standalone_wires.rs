@@ -133,7 +133,8 @@ fn standalone_clamped_curve_becomes_a_valid_wire_edge() {
     );
     ir.finalize();
     cadmpeg_ir::examples::add_document_root(&mut ir);
-    let validation = cadmpeg_ir::validate_neutral(&ir).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(&ir).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:?}", validation.findings);
 }
 
@@ -197,7 +198,8 @@ fn a_full_turn_wire_is_a_closed_edge_without_vertices() {
         .expect("attach standalone wires"));
         ir.finalize();
         cadmpeg_ir::examples::add_document_root(ir);
-        let validation = cadmpeg_ir::validate_neutral(ir).expect("validate the neutral model");
+        let validation =
+            cadmpeg_check::validate::validate_neutral(ir).expect("validate the neutral model");
         assert!(validation.is_ok(), "{:?}", validation.findings);
     };
     let mut full = CadIr::empty();
@@ -286,6 +288,7 @@ fn consolidated_line_profile_retains_its_stored_wire_interval() {
     }
     ir.finalize();
     cadmpeg_ir::examples::add_document_root(&mut ir);
-    let validation = cadmpeg_ir::validate_neutral(&ir).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(&ir).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:?}", validation.findings);
 }

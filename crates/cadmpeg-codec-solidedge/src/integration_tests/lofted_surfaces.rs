@@ -224,7 +224,7 @@ fn sketches(count: u32) -> Vec<PickTarget> {
 fn assert_valid(result: &DecodeResult) {
     let mut ir = result.ir().clone();
     ir.source = None;
-    let report = cadmpeg_ir::validate::validate_neutral(&ir).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral(&ir).unwrap();
     assert!(
         !report
             .findings

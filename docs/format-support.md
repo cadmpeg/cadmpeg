@@ -88,6 +88,7 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | ZW3D `.z3`, `.z3prt`, and `.z3asm`                 | L0    |
 | Bentley MicroStation `.dgn`                        | L0    |
 | Plasticity `.plasticity`                           | L0    |
+| CATIA Graphical Representation (`.cgr`)            | L0    |
 | CATIA V4 `.model` and `.exp`                       | L0    |
 | Autodesk Alias `.wire`                             | L0    |
 | Ansys SpaceClaim and Discovery                     | L0    |
@@ -848,7 +849,7 @@ See [`formats/onshape.md`](formats/onshape.md) and [`formats/onshape-open-items.
 | `xt:writer.occurrence-assumed` | Placement or definition written under an assumption (including a root part naming one body twice). |
 | `xt:writer.pcurve-ends-unreached` | Parameter-space use misses its edge vertices beyond endpoint allowance; pcurve omitted. |
 | `xt:writer.pcurve-fitted` | Polar harmonic or polar NURBS pcurve fitted as a non-rational B-curve (`<= 1e-11` residual). |
-| `xt:writer.pcurve-omitted` | Polar pcurve without 3D curves on all edge uses omitted. |
+| `xt:writer.pcurve-omitted` | Polar pcurve without 3D curves on all edge uses omitted, or pcurve on an edge that states a 3D curve and no tolerance omitted. |
 | `xt:writer.procedural-reduced-to-carrier` | Procedural carrier written as its solved cache. |
 | `xt:writer.unreferenced-carrier-omitted` | Unreferenced carrier lacking an XT record family, or unreferenced cacheless surface curve (`SP_CURVE` on `EDGE`/`FIN` only), omitted. |
 | `xt:writer.edge-interval-dropped` | Edge interval dropped by the solved cache of a reduced non-blend-intersection carrier. |
@@ -1177,6 +1178,32 @@ Content detection, chunked container framing, JSON manifest metadata, scene hier
 - **Write:** None.
 
 See [`formats/plasticity.md`](formats/plasticity.md) and [`formats/plasticity-open-items.md`](formats/plasticity-open-items.md).
+## CATIA Graphical Representation (`.cgr`)
+
+**Container and kernel:** Standalone CATIA V5 Graphical Representation cache stored in a `V5_CFV2` compound container whose outer `CATIA_V5 CB0001` stream directory catalogues `SceneGraph` without `Data` or `MainDataStream`.
+
+<!-- generated: dialects cgr -->
+
+**Ladder: L0.**
+
+| Dialect              | Read                   | Write |
+| -------------------- | ---------------------- | ----- |
+| `cgr:v5-cfv2`        | detected               | none  |
+| `cgr:v5-cfv2-nested` | detected               | none  |
+| `cgr:v5-cfv2-bagrep` | detected               | none  |
+| `cgr:unknown`        | unclassified-recovered | none  |
+
+<!-- /generated: dialects cgr -->
+
+Content detection for standalone `V5_CFV2` `.cgr` containers, outer stream directory reconstruction, `CATPropertySets` and `CATPreview` metadata extraction, `FINJPL` storage-property scanning, nested `V5_CFV2` store inventory, bounded `A3 FF` `BagRep`/`3DRep` scene-tree walking, and explicit pending losses establish L0. Packed/compressed `SceneGraph` primitive decoding, standalone `Header` bounding boxes, embedded `.3dxml` `format="CGR"` framing, and graphic-attribute decoding block L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Container and streams:** Detects `V5_CFV2\0` containers whose outer `CATIA_V5 CB0001\0` directory lies within the detection window and catalogues `SceneGraph` without `Data` or `MainDataStream`. Validates extent tiling and descriptor names (standard length-framed and legacy `ds+0x10`), records `extent_words`, and reports noncanonical fill bytes, missing `CB__END`, trailing bytes, or unrecognized extent words as `cgr/container.noncanonical`.
+- **Metadata and scene graph:** Extracts `CATPropertySets` summary fields (`LastSaveVersion`, `FirstStreamed`, `MinimalVersionToRead`, `CATBuildLevel`, `Author`, `OMBDocument_0001`, `CATUserProperties`), `CATPreview` JPEG dimensions, and `FINJPL` `CATStorageProperty` save-time document names and external reference counts. Inventories nested `V5_CFV2` stores (`cgr:v5-cfv2-nested`), walks `A3 FF` `BagRep`/`3DRep` scene trees (`cgr:v5-cfv2-bagrep`) under fixed depth and child caps (`cgr/body.scan-capped`), records opaque `SceneGraph` header hex and zlib-header hint (`cgr:v5-cfv2`), and emits `cgr/scene-graph.decode-pending`, `cgr/mesh.decode-pending`, and `cgr/material.decode-pending`.
+- **Write:** None.
+
+See [`formats/cgr.md`](formats/cgr.md) and [`formats/cgr-open-items.md`](formats/cgr-open-items.md).
 
 ## CATIA V4 `.model` and `.exp`
 

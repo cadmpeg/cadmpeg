@@ -85,7 +85,7 @@ fn name(parameter: &cadmpeg_ir::design::parameter::DesignParameter) -> &str {
 }
 
 fn assert_valid(ir: &cadmpeg_ir::CadIr) {
-    let report = cadmpeg_ir::validate::validate_neutral(ir).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral(ir).unwrap();
     assert!(report.is_ok(), "findings: {:?}", report.findings);
 }
 

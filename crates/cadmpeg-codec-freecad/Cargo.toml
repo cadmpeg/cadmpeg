@@ -28,6 +28,7 @@ roxmltree.workspace = true
 zip.workspace = true
 
 [dev-dependencies]
+cadmpeg-check.workspace = true
 cadmpeg-test-features.workspace = true
 flate2.workspace = true
 # Test-only golden harness and round-trip helpers.

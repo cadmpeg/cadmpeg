@@ -1,12 +1,12 @@
-use crate::design::decode::scopes::shared_frames::zeros_in;
 use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_f3d_native::bytes::zeros_in;
+use cadmpeg_f3d_native::bytes::{empty_prologue_end, marked_references};
 use cadmpeg_ir::transform::Transform;
 
 use super::{
     extrude_operation_at, fixed_guid_end, marked_record_reference, TYPE_GUID_OWNER,
     TYPE_GUID_PLACEMENT, TYPE_GUID_SUPPORT_FACE,
 };
-use crate::layout::prefixed_cylinder_header as prefixed;
 use crate::layout::shifted_cylinder_primitive_352_frame as compact;
 use crate::layout::shifted_cylinder_primitive_502_frame as expanded;
 use crate::layout::typed_cylinder_prefix as typed;
@@ -32,7 +32,6 @@ const TYPED_ROLES: [&str; 5] = [
 ];
 
 const CYLINDER_MEMBERS: usize = 5;
-const MARKED_REFERENCE_LEN: usize = 11;
 const LEADING_WORD_LEN: usize = 4;
 /// The GUID count, 36 code units and three zero bytes before the reference
 /// count.
@@ -146,11 +145,12 @@ pub(super) fn read_bodies(bytes: &[u8]) -> Option<DesignCylinderBodies> {
         .into_iter()
         .filter(|lead| zeros_in(bytes, 0..*lead))
         .find_map(|lead| {
-            let mut at = lead;
-            let created = counted_references(bytes, &mut at)?;
-            let consumed = counted_references(bytes, &mut at)?;
-            let targets = counted_references(bytes, &mut at)?;
-            if at != bytes.len() || targets.len() > 1 {
+            let mut view = View::over_retained(bytes);
+            view.seek(lead)?;
+            let created = counted_references(&mut view)?;
+            let consumed = counted_references(&mut view)?;
+            let targets = counted_references(&mut view)?;
+            if view.position() != bytes.len() || targets.len() > 1 {
                 return None;
             }
             Some(DesignCylinderBodies {
@@ -161,32 +161,14 @@ pub(super) fn read_bodies(bytes: &[u8]) -> Option<DesignCylinderBodies> {
         })
 }
 
-fn counted_references(bytes: &[u8], at: &mut usize) -> Option<Vec<u32>> {
-    let count = View::u32_le_at(bytes, *at)?;
-    *at += 4;
-    let mut references = Vec::new();
-    for _ in 0..count {
-        references.push(marked_record_reference(bytes, *at).filter(|target| *target != 0)?);
-        *at += MARKED_REFERENCE_LEN;
-    }
-    Some(references)
+fn counted_references(view: &mut View<'_>) -> Option<Vec<u32>> {
+    marked_references(view).filter(|references| !references.contains(&0))
 }
 
+/// How far the fields after the prologue of `window` lie past those of the expanded form.
 fn header_shift(window: &[u8]) -> Option<usize> {
-    if shifted_header(window).is_some() {
-        return Some(0);
-    }
-    (window.get(prefixed::ZERO_PREFIX..prefixed::PREFIX_WORD)? == [0; 9]
-        && View::u32_le_at(window, prefixed::PREFIX_WORD)? == 1
-        && window.get(prefixed::ZERO_FLAG) == Some(&0)
-        && window.get(prefixed::FORM_MARKER) == Some(&1))
-    .then_some(prefixed::LEN - expanded::OPERATION)
-}
-
-fn shifted_header(window: &[u8]) -> Option<()> {
-    (window.get(expanded::ZERO_RUN_10..expanded::FORM_MARKER)? == [0; 10]
-        && window.get(expanded::FORM_MARKER) == Some(&1))
-    .then_some(())
+    let form_marker = empty_prologue_end(window, 0)?;
+    (window.get(form_marker) == Some(&1)).then(|| form_marker.checked_sub(expanded::FORM_MARKER))?
 }
 
 fn read_rigid_frame(
@@ -212,7 +194,9 @@ fn read_typed_prologue(
     scope: &DesignParameterScope,
 ) -> Option<ExtendedCylinderPrologue> {
     let window = frame.window();
-    shifted_header(window)?;
+    if header_shift(window)? != 0 {
+        return None;
+    }
     let mut members = scope.reference_members().values().copied();
     if members.len() != TYPED_ROLES.len()
         || window.get(typed::NESTED_MARKER) != Some(&1)

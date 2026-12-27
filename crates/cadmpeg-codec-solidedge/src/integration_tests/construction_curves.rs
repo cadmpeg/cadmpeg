@@ -356,7 +356,7 @@ fn the_three_steps_decode_and_check() {
 
     let mut ir = result.ir().clone();
     ir.source = None;
-    let report = cadmpeg_ir::validate::validate_neutral(&ir).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral(&ir).unwrap();
     assert!(
         !report
             .findings
@@ -491,7 +491,7 @@ fn two_directions_of_a_surface_state_both_depths() {
     assert!((profile_length * (extent(start) + extent(end)) - 700.0).abs() < 1e-9);
     let mut ir = result.ir().clone();
     ir.source = None;
-    let report = cadmpeg_ir::validate::validate_neutral(&ir).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral(&ir).unwrap();
     assert!(
         !report
             .findings

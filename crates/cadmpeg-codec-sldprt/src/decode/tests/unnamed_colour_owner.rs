@@ -38,7 +38,7 @@ fn an_unnamed_colour_owner_is_identified_by_its_record() {
             panic!("one binding")
         };
         assert_eq!(binding.source_entity_id.as_deref(), Some(source));
-        let findings = cadmpeg_ir::validate::validate_neutral(&ir).expect("validate");
+        let findings = cadmpeg_check::validate::validate_neutral(&ir).expect("validate");
         assert!(
             !format!("{findings:?}").contains("source_entity_id"),
             "{findings:?}"

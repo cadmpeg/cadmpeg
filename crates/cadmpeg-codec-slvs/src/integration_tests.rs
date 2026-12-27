@@ -164,7 +164,8 @@ fn decodes_metadata_assets_analytic_curves_and_pending_losses() {
         .iter()
         .any(|l| SlvsLossCode::StylePending.matches(l)));
 
-    let validation = cadmpeg_ir::validate_neutral(report.ir()).expect("validate neutral");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(report.ir()).expect("validate neutral");
     assert!(
         validation.findings.is_empty(),
         "unexpected validation findings: {:?}",

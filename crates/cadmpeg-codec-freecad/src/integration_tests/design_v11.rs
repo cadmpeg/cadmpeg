@@ -19,7 +19,7 @@ fn every_fixture_states_at_most_one_scope_that_passes_the_design_rules() {
         let decoded = crate::test_support::cached_full_decode(&bytes).expect("decode fixture");
         let ir = decoded.ir();
         assert!(ir.design.scopes.len() <= 1, "{}", path.display());
-        let findings = cadmpeg_ir::validate_neutral(ir)
+        let findings = cadmpeg_check::validate::validate_neutral(ir)
             .expect("validate the neutral model")
             .findings
             .into_iter()
@@ -161,7 +161,7 @@ fn python_body_member_resolves_tip_and_unresolved_tip_keeps_body() {
             .as_ref()
             .map(cadmpeg_ir::ids::Identity::as_str)
             == Some("fcstd:native:object#Pad")));
-        let findings = cadmpeg_ir::validate_neutral(ir)
+        let findings = cadmpeg_check::validate::validate_neutral(ir)
             .expect("validation")
             .findings;
         assert!(
@@ -176,7 +176,9 @@ fn python_body_member_resolves_tip_and_unresolved_tip_keeps_body() {
 
 #[track_caller]
 fn assert_state_records_close(ir: &cadmpeg_ir::CadIr) {
-    let findings = cadmpeg_ir::validate_neutral(ir).unwrap().findings;
+    let findings = cadmpeg_check::validate::validate_neutral(ir)
+        .unwrap()
+        .findings;
     assert!(
         !findings
             .iter()

@@ -5,7 +5,6 @@ use crate::eval::model_surface_partials_by_id;
 use crate::eval::model_surface_point;
 use crate::eval::model_surface_point_by_id;
 use crate::eval::tests::bilinear_surface;
-use crate::eval::tests::contact_track;
 use crate::eval::tests::overflowing_curve_arms::overflowing_placed_line;
 use crate::eval::variable_blend_is_zero_radius;
 use crate::eval::variable_blend_radius;
@@ -61,22 +60,20 @@ fn variable_blend_eval_fixture(
         SurfaceId::mint("test:model:entity#cacheless-variable-blend").expect("valid identity");
     let slice = CurveId::mint("test:model:entity#blend-slice").expect("valid identity");
     let mut ir = CadIr::empty();
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: slice.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+    ir.geometry.curves.push(Curve::new(
+        slice.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
             crate::geometry::analytic::LineCurve::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 1.0, 0.0),
             )
             .unwrap(),
         )),
-        source_object: None,
-    });
+    ));
     ir.geometry.surfaces.extend([
-        Surface {
-            id: first_surface.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        Surface::new(
+            first_surface.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                 crate::geometry::analytic::PlaneSurface::try_new(
                     Point3::new(0.0, 0.0, 0.0),
                     Vector3::new(0.0, 0.0, 1.0),
@@ -84,11 +81,10 @@ fn variable_blend_eval_fixture(
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        },
-        Surface {
-            id: second_surface.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        ),
+        Surface::new(
+            second_surface.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                 crate::geometry::analytic::PlaneSurface::try_new(
                     second_origin,
                     Vector3::new(1.0, 0.0, 0.0),
@@ -96,33 +92,30 @@ fn variable_blend_eval_fixture(
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        },
-        Surface {
-            id: blend_surface.clone(),
-            geometry: SurfaceGeometry::Procedural {
+        ),
+        Surface::new(
+            blend_surface.clone(),
+            SurfaceGeometry::Procedural {
                 construction: ProceduralSurfaceId::mint(
                     "test:model:entity#variable-blend-construction",
                 )
                 .expect("valid identity"),
                 cache: None,
             },
-            source_object: None,
-        },
+        ),
     ]);
     let side = |surface, origin: Point2, direction: Point2| RollingBallSide {
-        support_kind: VariableBlendSupportKind::Surface,
         surface: Some(crate::geometry::blends::RollingBallSupportSurface {
             surface,
             parameter_ranges: [[None, None], [None, None]],
         }),
-        curve: None,
         pcurve: Some(PcurveGeometry::Line(
             crate::geometry::pcurve::LinePcurve::try_new(origin, direction).unwrap(),
         )),
-        location: Point3::new(0.0, 0.0, 0.0),
-        secondary_pcurve: None,
-        extension: None,
+        ..RollingBallSide::new(
+            VariableBlendSupportKind::Surface,
+            Point3::new(0.0, 0.0, 0.0),
+        )
     };
     let radius = VariableBlendValue {
         modern_flag: false,
@@ -752,14 +745,13 @@ fn cacheless_constant_rolling_ball_uses_its_spine_as_section_center() {
     let replica_construction =
         ProceduralSurfaceId::mint("test:model:entity#cacheless-rolling-ball-replica-def")
             .expect("valid identity");
-    ir.geometry.surfaces.push(Surface {
-        id: replica_surface.clone(),
-        geometry: SurfaceGeometry::Procedural {
+    ir.geometry.surfaces.push(Surface::new(
+        replica_surface.clone(),
+        SurfaceGeometry::Procedural {
             construction: replica_construction.clone(),
             cache: None,
         },
-        source_object: None,
-    });
+    ));
     ir.geometry.procedural_surfaces.push(procedural_surface! {
         id: replica_construction,
         definition: ProceduralSurfaceDefinition::Replica {
@@ -1035,26 +1027,31 @@ fn rolling_ball_partials_follow_a_changing_section_angle() {
     let section_angle = std::f64::consts::FRAC_PI_3;
     let radius = 3.0;
     let zero = Vector3::new(0.0, 0.0, 0.0);
-    let first = contact_track(Point3::new(radius, 0.0, 0.0), zero);
-    let second = contact_track(
-        Point3::new(
-            radius * section_angle.cos(),
-            0.0,
-            radius * section_angle.sin(),
-        ),
-        Vector3::new(
-            -radius * section_angle.sin(),
-            0.0,
-            radius * section_angle.cos(),
-        ),
+    let first = Point3::new(radius, 0.0, 0.0);
+    let second = Point3::new(
+        radius * section_angle.cos(),
+        0.0,
+        radius * section_angle.sin(),
+    );
+    let second_tangent = Vector3::new(
+        -radius * section_angle.sin(),
+        0.0,
+        radius * section_angle.cos(),
     );
     let u = 0.4;
     let angle = u * section_angle;
     let center = Point3::new(0.0, 0.0, 0.0);
-    let partials = circular_arc_first_order(center, Ok(zero), &first, &second, radius, Ok(0.0), u)
-        .and_then(crate::eval::SurfaceFirstOrder::partials)
-        .expect("rolling-ball partials")
-        .into_raw();
+    let partials = circular_arc_first_order(
+        center,
+        Ok(zero),
+        [(first, Ok(zero)), (second, Ok(second_tangent))],
+        radius,
+        Ok(0.0),
+        u,
+    )
+    .and_then(crate::eval::SurfaceFirstOrder::partials)
+    .expect("rolling-ball partials")
+    .into_raw();
     let tolerance = 128.0 * f64::EPSILON;
     assert!((partials.point.x - radius * angle.cos()).abs() <= tolerance);
     assert!(partials.point.y.abs() <= tolerance);

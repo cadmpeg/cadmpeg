@@ -4,6 +4,7 @@
 //! result owners that list sketches.
 
 use crate::design::decode::scopes::shared_frames::zero_run_end;
+use cadmpeg_f3d_native::bytes::skip_empty_prologue;
 use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::container::ContainerRole;
@@ -104,6 +105,14 @@ impl<'a> Fields<'a> {
             types,
             inline_type: false,
         }
+    }
+
+    pub(super) fn empty_prologue(&mut self) -> Option<()> {
+        let mut view = View::over_retained(self.bytes);
+        view.seek(self.at)?;
+        skip_empty_prologue(&mut view)?;
+        self.at = view.position();
+        Some(())
     }
 
     pub(super) fn zeros(&mut self, len: usize) -> Option<()> {
@@ -246,10 +255,7 @@ fn result_sketches(
     if !(1..=3).contains(&version) {
         return None;
     }
-    fields.zeros(ZERO_RUN - 1)?;
-    if fields.flag()? {
-        fields.zeros(4)?;
-    }
+    fields.empty_prologue()?;
     fields.zeros(4 * usize::try_from(version).ok()?)?;
     let scope = fields.scope()?;
     let mut sketches = Vec::new();
