@@ -364,7 +364,9 @@ fn a_copy_that_leads_back_to_a_rolling_ball_leaves_the_ball_its_own_width() {
                 Some(B5Surface::RollingBall { .. })
             ));
             assert_eq!(
-                graph.rolling_ball_width(object_id).map(|width| width.get()),
+                graph
+                    .rolling_ball_width(object_id)
+                    .map(cadmpeg_ir::scalar::PositiveLength::get),
                 Some(1.0)
             );
             assert!(!graph.is_copied_surface(object_id));
