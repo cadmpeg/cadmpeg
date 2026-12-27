@@ -7,7 +7,8 @@
 //! is linear between those rows within its fit tolerance, and each row ends on
 //! the section that the record states for it.
 
-use crate::nurbs::reader::{millimetres, LEN_TO_MM};
+use crate::nurbs::proc_curve::{take_bounded_base_curve, BaseCurve};
+use crate::nurbs::reader::LEN_TO_MM;
 use crate::nurbs::toks::Cur;
 use crate::sab::Token;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3, NurbsSurface};
@@ -86,55 +87,20 @@ fn section(cur: &mut Cur<'_>, parameter: f64) -> Option<Section> {
             return None;
         }
     }
-    let kind = cur.take_ident()?;
-    let origin = millimetres(cur.take_position()?);
-    let section = match kind {
-        "straight" => {
-            let direction = millimetres(cur.take_vector3()?);
-            if cur.take_f64()? != 1.0 {
-                return None;
-            }
-            let [low, high] = bounds(cur)?;
-            let at = |t: f64| {
-                Point3::new(
-                    origin.x + direction.x * t,
-                    origin.y + direction.y * t,
-                    origin.z + direction.z * t,
-                )
-            };
-            Section {
-                start: at(low),
-                end: at(high),
-                line: true,
-            }
-        }
-        "ellipse" => {
-            let n = cur.take_vector3()?;
-            let major = millimetres(cur.take_vector3()?);
-            if cur.take_f64()? != 1.0 {
-                return None;
-            }
-            let [low, high] = bounds(cur)?;
-            let minor = Point3::new(
-                n[1] * major.z - n[2] * major.y,
-                n[2] * major.x - n[0] * major.z,
-                n[0] * major.y - n[1] * major.x,
-            );
-            let at = |t: f64| {
-                let (sin, cos) = t.sin_cos();
-                Point3::new(
-                    origin.x + major.x * cos + minor.x * sin,
-                    origin.y + major.y * cos + minor.y * sin,
-                    origin.z + major.z * cos + minor.z * sin,
-                )
-            };
-            Section {
-                start: at(low),
-                end: at(high),
-                line: false,
-            }
-        }
+    let (curve, bounds) = take_bounded_base_curve(cur)?;
+    let [Some(low), Some(high)] = bounds else {
+        return None;
+    };
+    let (curve, line) = match curve {
+        BaseCurve::Line(line) => (line.over([low, high])?, true),
+        BaseCurve::Conic(conic) => (conic.nurbs(bounds)?, false),
         _ => return None,
+    };
+    let poles = curve.control_points();
+    let section = Section {
+        start: poles.first()?.get(),
+        end: poles.last()?.get(),
+        line,
     };
     let zero = cur.take_vector3()?;
     if zero != [0.0; 3]
@@ -179,17 +145,6 @@ fn boundary_rows(surface: &NurbsSurface, tolerance: f64) -> Option<[Vec<Point3>;
         rows[1].push(last);
     }
     Some(rows)
-}
-
-fn bounds(cur: &mut Cur<'_>) -> Option<[f64; 2]> {
-    let mut values = [0.0; 2];
-    for value in &mut values {
-        if !cur.take_bool()? {
-            return None;
-        }
-        *value = cur.take_f64()?;
-    }
-    Some(values)
 }
 
 fn distance(left: Point3, right: Point3) -> f64 {

@@ -7,10 +7,10 @@ use crate::nurbs::blend::{
 };
 use crate::nurbs::core::{curve_block, surface_block};
 use crate::nurbs::proc_curve::{
-    bounded_base_curve, bounded_sensed_base_curve, embedded_base_curve_resolving_refs,
-    embedded_cacheless_helix, embedded_support, embedded_surface, embedded_surface_with_ranges,
-    line_over, optional_embedded_surface_with_bounds, optional_helix_revision, EmbeddedSupport,
-    SupportSlot,
+    bounded_base_nurbs, embedded_cacheless_helix, embedded_support, embedded_surface,
+    optional_embedded_surface_with_bounds, optional_helix_revision, take_base_curve,
+    take_bounded_base_curve, take_bounded_support, take_support_pcurve, BaseCurve, EmbeddedSupport,
+    StoredSupport, SupportSlot,
 };
 use crate::nurbs::reader::{millimetres, normalized, Nullable, LEN_TO_MM};
 use crate::nurbs::toks::{self, Cur, SubtypeTable};
@@ -712,12 +712,9 @@ pub(super) fn nullable_embedded_pcurve(cur: &mut Cur<'_>) -> Option<Nullable<Pcu
 
 pub(super) fn g2_side(cur: &mut Cur<'_>) -> Option<EmbeddedG2Side> {
     let label = cur.take_str()?.to_owned();
-    let EmbeddedSupport { surface, chart, .. } = embedded_support(cur)?;
+    let EmbeddedSupport { surface, chart } = embedded_support(cur)?;
     let curve = cur.take_curve_block()?;
-    let mut first = nullable_embedded_pcurve(cur)?.value();
-    if let Some(pcurve) = &mut first {
-        chart.normalize(pcurve)?;
-    }
+    let first = take_support_pcurve(cur, Some(chart))?.value();
     let direction = cur.take_vector3()?;
     let second = nullable_embedded_pcurve(cur)?.value();
     Some(EmbeddedG2Side {
@@ -773,8 +770,7 @@ fn g2_blend_spl_sur(
         };
         let sides = Box::new([first, second]);
         let table = resolver?;
-        let center = embedded_base_curve_resolving_refs(&mut cur, table)?;
-        let center_range = cur.take_optional_range()?;
+        let (center, center_range) = bounded_base_nurbs(&mut cur, table)?;
         let radii = [cur.take_f64()? * LEN_TO_MM, cur.take_f64()? * LEN_TO_MM];
         let radius_selector = match cur.take_enum()? {
             -1 => cadmpeg_ir::geometry::blends::RollingBallRadiusSelector::None {},
@@ -1755,16 +1751,6 @@ fn compound_loft_scale(cur: &mut Cur<'_>) -> Option<Nullable<EmbeddedCompoundLof
     }))
 }
 
-pub(super) fn ellipse_to_nurbs(
-    center: [f64; 3],
-    normal: [f64; 3],
-    major: [f64; 3],
-    ratio: f64,
-) -> Option<NurbsCurve> {
-    let turn = [0.0, std::f64::consts::TAU];
-    ellipse_over(center, normal, major, ratio, [turn, [0.0, 1.0]])
-}
-
 pub(super) fn ellipse_over(
     center: [f64; 3],
     normal: [f64; 3],
@@ -1841,10 +1827,7 @@ fn revision_loft_profile_data(
                 Ok(surface) => surface,
                 Err(error) => return Some(Err(error)),
             };
-            let mut pcurve = nullable_embedded_pcurve(cur)?.value();
-            if let Some(pcurve) = &mut pcurve {
-                chart.normalize(pcurve)?;
-            }
+            let pcurve = take_support_pcurve(cur, chart)?.value();
             let first_flag = cur.take_bool()?;
             let (asm_extension, subdata, direction) = propagate_resource!(tail(cur)?);
             Some(Ok(LoftProfileData::RevisionSupport {
@@ -1972,16 +1955,8 @@ pub(super) fn loft_profile_data(
     cur: &mut Cur<'_>,
     type_code: i64,
 ) -> Option<ClassicLoftProfileData> {
-    let EmbeddedSupport { surface, chart, .. } = embedded_support(cur)?;
-    let saved = cur.pos();
-    let pcurve = if cur.take_ident() == Some("nullbs") {
-        None
-    } else {
-        cur.set_pos(saved);
-        let mut pcurve = cur.take_pcurve_block()?;
-        chart.normalize(&mut pcurve)?;
-        Some(pcurve)
-    };
+    let EmbeddedSupport { surface, chart } = embedded_support(cur)?;
+    let pcurve = take_support_pcurve(cur, Some(chart))?.value();
     let first_flag = cur.take_bool()?;
     let asm_extension = cur.take_long()?;
     let subdata = loft_subdata(cur)?;
@@ -2202,8 +2177,7 @@ fn revision_cl_scale(
     let mut profile = Vec::new();
     for _ in 0..member_count {
         let type_code = cur.take_long()?;
-        let curve = embedded_base_curve_resolving_refs(cur, table)?;
-        let endpoints = cur.take_optional_range()?;
+        let (curve, endpoints) = bounded_base_nurbs(cur, table)?;
         let data = match revision_loft_profile_data(
             ctx,
             cur,
@@ -2222,8 +2196,7 @@ fn revision_cl_scale(
         None
     } else {
         cur.set_pos(saved);
-        let curve = embedded_base_curve_resolving_refs(cur, table)?;
-        let endpoints = cur.take_optional_range()?;
+        let (curve, endpoints) = bounded_base_nurbs(cur, table)?;
         Some(EmbeddedRevisionLoftPathCurve {
             geometry: curve,
             endpoints,
@@ -2625,18 +2598,18 @@ fn law_expression_resolving(
             Some(Ok(EmbeddedLawExpression::Transform { scalars, enums }))
         }
         "EDGE" => {
-            let (curve, endpoints) = if let Some(decoded) = curve_block(cur.toks(), cur.pos()) {
-                let (curve, end) = decoded;
-                cur.set_pos(end);
-                let endpoints = matches!(cur.peek(), Some(Token::True | Token::False))
-                    .then(|| Some(cur.take_optional_range()?))
-                    .flatten();
-                (curve, endpoints)
+            let curve = take_base_curve(cur)?;
+            // A bare spline states its bounds only when a boolean follows it.
+            let bounded = !matches!(curve, BaseCurve::Block(_))
+                || matches!(cur.peek(), Some(Token::True | Token::False));
+            let endpoints = if bounded {
+                Some(cur.take_optional_range()?)
             } else {
-                let table = resolver?;
-                let curve = embedded_base_curve_resolving_refs(cur, table)?;
-                let endpoints = Some(cur.take_optional_range()?);
-                (curve, endpoints)
+                None
+            };
+            let curve = match curve {
+                BaseCurve::Block(curve) => curve,
+                other => other.nurbs(endpoints.unwrap_or_default(), resolver?)?,
             };
             let parameters = [cur.take_f64()?, cur.take_f64()?];
             Some(Ok(EmbeddedLawExpression::Edge {
@@ -2719,22 +2692,13 @@ pub(super) fn law_formula_resolving(
     }))
 }
 
-fn revision_skin_curve(
-    cur: &mut Cur<'_>,
-    table: &SubtypeTable,
-) -> Option<(NurbsCurve, [Option<f64>; 2])> {
-    let curve = embedded_base_curve_resolving_refs(cur, table)?;
-    let endpoints = cur.take_optional_range()?;
-    Some((curve, endpoints))
-}
-
 fn revision_skin_member(
     cur: &mut Cur<'_>,
     table: &SubtypeTable,
     asm_extension_present: bool,
 ) -> Option<EmbeddedRevisionSkinMember> {
     let type_code = cur.take_long()?;
-    let (curve, endpoints) = revision_skin_curve(cur, table)?;
+    let (curve, endpoints) = bounded_base_nurbs(cur, table)?;
     if cur.take_ident() != Some("null_surface") {
         return None;
     }
@@ -2796,7 +2760,7 @@ fn revision_skin_entry(
         (None, [None, None])
     } else {
         cur.set_pos(saved);
-        let (curve, endpoints) = revision_skin_curve(cur, table)?;
+        let (curve, endpoints) = bounded_base_nurbs(cur, table)?;
         (Some(curve), endpoints)
     };
     let auxiliary_count = usize::try_from(cur.take_long()?).ok()?;
@@ -3366,12 +3330,8 @@ fn revision_sweep_sur(
     let revision = PositiveI64::new(cur.take_long()?)?;
     let primary_flag = cur.take_bool()?;
     let mode = cur.take_long()?;
-    let profile = embedded_base_curve_resolving_refs(&mut cur, table)?;
-    let profile_endpoints = cur.take_optional_range()?;
-    let profile_range = [
-        cur.take_optional_range_value()?.value()?,
-        cur.take_optional_range_value()?.value()?,
-    ];
+    let (profile, profile_endpoints) = bounded_base_nurbs(&mut cur, table)?;
+    let profile_range = cur.take_range()?.0;
     let profile_frame = if cur.take_bool()? {
         let point = cur.take_position()?;
         let vector = cur.take_vector3()?;
@@ -3396,19 +3356,12 @@ fn revision_sweep_sur(
     let (profile, tail, path_endpoints) = if matches!(cur.peek(), Some(Token::Str(_))) {
         let first_law = propagate_resource!(sweep_law_expression(ctx, &mut cur)?);
         let first_mode = cur.take_long()?;
-        let first_range = [
-            cur.take_optional_range_value()?.value()?,
-            cur.take_optional_range_value()?.value()?,
-        ];
+        let first_range = cur.take_range()?.0;
         let law_direction = cur.take_vector3()?;
         let path_mode = cur.take_long()?;
         let path_flag = cur.take_bool()?;
-        let path = embedded_base_curve_resolving_refs(&mut cur, table)?;
-        let path_endpoints = cur.take_optional_range()?;
-        let path_range = [
-            cur.take_optional_range_value()?.value()? * LEN_TO_MM,
-            cur.take_optional_range_value()?.value()? * LEN_TO_MM,
-        ];
+        let (path, path_endpoints) = bounded_base_nurbs(&mut cur, table)?;
+        let path_range = cur.take_range()?.0.map(|bound| bound * LEN_TO_MM);
         let path_parameter = cur.take_f64()?;
         let second_law_flag = cur.take_bool()?;
         let second_law = propagate_resource!(sweep_law_expression(ctx, &mut cur)?);
@@ -3446,12 +3399,8 @@ fn revision_sweep_sur(
     } else {
         (cur.take_long()? == 1).then_some(())?;
         let trajectory_flag = cur.take_bool()?;
-        let path = embedded_base_curve_resolving_refs(&mut cur, table)?;
-        let path_endpoints = cur.take_optional_range()?;
-        let path_range = [
-            cur.take_optional_range_value()?.value()? * LEN_TO_MM,
-            cur.take_optional_range_value()?.value()? * LEN_TO_MM,
-        ];
+        let (path, path_endpoints) = bounded_base_nurbs(&mut cur, table)?;
+        let path_range = cur.take_range()?.0.map(|bound| bound * LEN_TO_MM);
         let path_parameter = cur.take_f64()?;
         let formula_flag = cur.take_bool()?;
         let formula = propagate_resource!(law_formula_resolving(ctx, &mut cur, Some(table))?);
@@ -3502,16 +3451,22 @@ fn revision_sweep_sur(
     )))
 }
 
-fn taper_reference(cur: &mut Cur<'_>, table: &SubtypeTable) -> Option<TaperReference> {
+fn taper_reference(
+    cur: &mut Cur<'_>,
+    table: &SubtypeTable,
+) -> Option<(TaperReference, [Option<f64>; 2])> {
     let start = cur.pos();
-    if let Some(curve) = embedded_base_curve_resolving_refs(cur, table) {
-        return Some(TaperReference::Nurbs(curve));
+    if let Some((curve, endpoints)) = bounded_base_nurbs(cur, table) {
+        return Some((TaperReference::Nurbs(curve), endpoints));
     }
     cur.set_pos(start);
     let definition = embedded_cacheless_helix(cur, table)?
         .into_definition()
         .ok()?;
-    Some(TaperReference::Helix(Box::new(definition)))
+    Some((
+        TaperReference::Helix(Box::new(definition)),
+        cur.take_optional_range()?,
+    ))
 }
 
 fn taper_spl_sur(
@@ -3553,12 +3508,8 @@ fn taper_spl_sur(
             Err(error) => return Some(Err(error)),
         };
         let support = support.into_surface()?;
-        let reference = taper_reference(&mut cur, table)?;
-        let reference_endpoints = cur.take_optional_range()?;
-        let mut pcurve = nullable_embedded_pcurve(&mut cur)?.value();
-        if let Some(pcurve) = &mut pcurve {
-            chart.normalize(pcurve)?;
-        }
+        let (reference, reference_endpoints) = taper_reference(&mut cur, table)?;
+        let pcurve = take_support_pcurve(&mut cur, chart)?.value();
         let parameter = cur.take_f64()?;
         let RevisionSurfaceTail {
             cache,
@@ -3594,18 +3545,9 @@ fn taper_spl_sur(
     let EmbeddedSupport {
         surface: support,
         chart,
-        ..
     } = embedded_support(&mut cur)?;
     let reference = cur.take_curve_block()?;
-    let saved = cur.pos();
-    let pcurve = if cur.take_ident() == Some("nullbs") {
-        None
-    } else {
-        cur.set_pos(saved);
-        let mut pcurve = cur.take_pcurve_block()?;
-        chart.normalize(&mut pcurve)?;
-        Some(pcurve)
-    };
+    let pcurve = take_support_pcurve(&mut cur, Some(chart))?.value();
     let parameter = cur.take_f64()?;
     cur.take_surface_block()?;
     let cache_fit_tolerance = if matches!(cur.peek(), Some(Token::Double(_))) {
@@ -3892,7 +3834,8 @@ fn rot_spl_sur(
         (name == "rot_spl_sur").then_some(())?;
         let revision = PositiveI64::new(cur.take_long()?)?;
         let table = resolver?;
-        let (profile, profile_endpoints) = bounded_base_curve(&mut cur, table)?;
+        let (profile, profile_endpoints) = take_bounded_base_curve(&mut cur)?;
+        let profile = profile.geometry(profile_endpoints, table)?;
         let origin = cur.take_position()?;
         let axis = cur.take_vector3()?;
         let RevisionSurfaceTail {
@@ -3951,7 +3894,8 @@ fn rot_spl_sur(
             )
     ) {
         let table = resolver?;
-        let (profile, profile_endpoints, _) = bounded_sensed_base_curve(&mut cur, table)?;
+        let (profile, profile_endpoints) = take_bounded_base_curve(&mut cur)?;
+        let profile = profile.geometry(profile_endpoints, table)?;
         let origin = cur.take_position()?;
         let axis = cur.take_vector3()?;
         let (cache_fit_tolerance, [u_tail, v_tail]) = match revision_surface_cache(&mut cur)?.0 {
@@ -4031,8 +3975,10 @@ fn sum_spl_sur(
         (name == "sum_spl_sur").then_some(())?;
         let revision = PositiveI64::new(cur.take_long()?)?;
         let table = resolver?;
-        let (first, first_endpoints) = bounded_base_curve(&mut cur, table)?;
-        let (second, second_endpoints) = bounded_base_curve(&mut cur, table)?;
+        let (first, first_endpoints) = take_bounded_base_curve(&mut cur)?;
+        let (second, second_endpoints) = take_bounded_base_curve(&mut cur)?;
+        let first = first.geometry(first_endpoints, table)?;
+        let second = second.geometry(second_endpoints, table)?;
         let origin = cur.take_position()?;
         let RevisionSurfaceTail {
             cache,
@@ -4072,9 +4018,8 @@ fn sum_spl_sur(
             )
     ) {
         let table = resolver?;
-        let (mut first, first_bounds, first_straight) = bounded_sensed_base_curve(&mut cur, table)?;
-        let (mut second, second_bounds, second_straight) =
-            bounded_sensed_base_curve(&mut cur, table)?;
+        let first = take_bounded_base_curve(&mut cur)?;
+        let second = take_bounded_base_curve(&mut cur)?;
         let origin = cur.take_position()?;
         let basepoint = Vector3::new(
             origin[0] * LEN_TO_MM,
@@ -4097,24 +4042,16 @@ fn sum_spl_sur(
             )
         };
         cur.at_scope_end().then_some(())?;
-        let restate_line = |curve: &mut CurveGeometry,
-                            is_straight: bool,
-                            curve_bounds: [Option<f64>; 2],
-                            tail_range: [Option<f64>; 2]| {
-            if is_straight && curve_bounds == [None, None] {
-                if let [Some(low), Some(high)] = tail_range {
-                    if low < high {
-                        if let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(unit)) = curve {
-                            if let Some(restated) = line_over(unit, [low, high]) {
-                                *unit = restated;
-                            }
-                        }
-                    }
-                }
-            }
+        // An unbounded line takes its domain from the surface tail.
+        let operand = |(curve, bounds): (BaseCurve<'_>, [Option<f64>; 2]), tail_range| {
+            let bounds = match (&curve, bounds) {
+                (BaseCurve::Line(_), [None, None]) => tail_range,
+                _ => bounds,
+            };
+            curve.geometry(bounds, table)
         };
-        restate_line(&mut first, first_straight, first_bounds, tail_ranges[0]);
-        restate_line(&mut second, second_straight, second_bounds, tail_ranges[1]);
+        let first = operand(first, tail_ranges[0])?;
+        let second = operand(second, tail_ranges[1])?;
         return Some(DecodedProceduralSurface::legacy(
             DecodedProceduralSurfaceDefinition::Sum {
                 first,
@@ -4517,13 +4454,11 @@ fn defm_spl_sur(toks: &[Token]) -> Option<DecodedProceduralSurface> {
     let mut cur = Cur::at(span, 2);
     let (support, revision_form_head) = if matches!(cur.peek(), Some(Token::Long(_))) {
         let revision = PositiveI64::new(cur.take_long()?)?;
-        let crate::nurbs::proc_curve::EmbeddedSupport {
-            surface: support,
-            ranges,
-            ..
-        } = embedded_surface_with_ranges(&mut cur)?;
-        let support_bounds = [ranges[0][0], ranges[0][1], ranges[1][0], ranges[1][1]];
-        (support, Some((revision, support_bounds)))
+        let (StoredSupport::Carrier(support), support_bounds) = take_bounded_support(&mut cur)?
+        else {
+            return None;
+        };
+        (support.surface, Some((revision, support_bounds)))
     } else {
         (embedded_surface(&mut cur)?, None)
     };
@@ -5063,8 +4998,10 @@ mod ellipse_tests {
     #[test]
     fn numerical_followup_ellipse_accepts_extreme_finite_radii() {
         for radius in [1.0, 1e200, 1e-200] {
+            let turn = [0.0, std::f64::consts::TAU];
             let curve =
-                super::ellipse_to_nurbs([0.; 3], [0., 0., 1.], [radius, 0., 0.], 0.5).unwrap();
+                super::ellipse_over([0.; 3], [0., 0., 1.], [radius, 0., 0.], 0.5, [turn, turn])
+                    .unwrap();
             let poles = curve.control_points();
             assert_eq!(poles[0].x, radius * super::LEN_TO_MM);
             assert_eq!(poles[2].y, 0.5 * radius * super::LEN_TO_MM);

@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Blend spline-surface decoders (cylindrical, rolling-ball, variable, vertex, and rb blends).
 
-use crate::analytic;
-use crate::nurbs::core::solved_surface_block;
+use crate::nurbs::core::{
+    owned_curve_cache, owned_curve_cache_resolving_refs, owned_surface_cache,
+    owned_surface_cache_resolving_refs, solved_surface_block,
+};
 use crate::nurbs::proc_curve::{
-    embedded_base_curve_resolving_refs, embedded_support, embedded_surface,
-    embedded_surface_with_ranges, nurbs_curve_parameter_domain,
-    optional_embedded_surface_with_bounds, par_int_cur_isoline, EmbeddedSupport,
+    bounded_base_nurbs, cache_chart, embedded_support, embedded_surface,
+    nurbs_curve_parameter_domain, optional_embedded_surface_with_bounds, par_int_cur_isoline,
+    take_base_curve, take_bounded_base_curve, take_bounded_support, take_support_pcurve, BaseCurve,
+    EmbeddedSupport, StoredSupport,
 };
 use crate::nurbs::proc_surface::{
     g2_side, nullable_embedded_pcurve, revision_surface_tail, DecodedProceduralSurface,
@@ -18,11 +21,13 @@ use crate::nurbs::reader::{millimetres, Nullable, LEN_TO_MM};
 use crate::nurbs::support_chart::SupportChart;
 use crate::nurbs::toks::{self, Cur, SubtypeTable};
 use crate::sab::Token;
+use cadmpeg_ir::geometry::analytic::{DegenerateCurve, LineCurve};
 use cadmpeg_ir::geometry::blends::{
     BlendCrossSection, RollingBallSide, RollingBallSideExtension, RollingBallSupportCurve,
     RollingBallSupportSurface,
 };
-use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
+use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
+use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::revision_forms::VariableBlendCache;
 use cadmpeg_ir::geometry::{
@@ -49,17 +54,17 @@ pub(super) fn cyl_spl_sur(
     // final surface cache is the last surface block in the scope.
     if matches!(cur.peek(), Some(Token::Long(_))) {
         let revision = PositiveI64::new(cur.take_long()?)?;
-        let directrix_start = cur.pos();
-        let directrix_sense = if matches!(cur.peek(), Some(Token::True | Token::False)) {
-            matches!(cur.peek(), Some(Token::True))
-        } else {
-            (cur.take_ident()? == "intcurve").then_some(())?;
-            let sense = cur.take_bool()?;
-            cur.set_pos(directrix_start);
-            sense
-        };
         let table = resolver?;
-        let directrix = embedded_base_curve_resolving_refs(&mut cur, table)?;
+        // The stored sense belongs to the surface form, so the directrix keeps
+        // the direction of its cache.
+        let BaseCurve::Scope {
+            scope: directrix,
+            reversed: directrix_sense,
+        } = take_base_curve(&mut cur)?
+        else {
+            return None;
+        };
+        let directrix = owned_curve_cache_resolving_refs(directrix, table)?;
         let start = cur.take_optional_range_value()?.value();
         let end = cur.take_optional_range_value()?.value();
         let interval = match (start, end) {
@@ -175,23 +180,6 @@ pub(crate) fn extrusion_fields(toks: &[Token]) -> Option<ExtrusionFields> {
     })
 }
 
-fn straight_support(origin: [f64; 3], direction: [f64; 3]) -> Option<CurveGeometry> {
-    Some(CurveGeometry::Solved(SolvedCurveGeometry::Line(
-        cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-            millimetres(origin),
-            FiniteVector3::new(Vector3::new(direction[0], direction[1], direction[2]))?
-                .unit_nonzero()?,
-        )
-        .ok()?,
-    )))
-}
-
-fn degenerate_support(point: [f64; 3]) -> Option<CurveGeometry> {
-    Some(CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(
-        cadmpeg_ir::geometry::analytic::DegenerateCurve::try_new(millimetres(point)).ok()?,
-    )))
-}
-
 pub(super) fn rolling_ball_side(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     cur: &mut Cur<'_>,
@@ -243,15 +231,14 @@ fn read_rolling_ball_side(
         "blend_support_zero_curve" | "blendsupzro" => VariableBlendSupportKind::ZeroCurve,
         _ => return None,
     };
-    let (surface, chart) =
-        match propagate_resource!(read_optional_rolling_ball_surface(cur, caches)?) {
-            SupportRead::Charted(support) => {
-                let (surface, chart) = *support;
-                (Some(Nullable::Value(surface)), chart)
-            }
-            SupportRead::Null => (Some(Nullable::Null), SupportChart::Canonical),
-            SupportRead::Uncached => (None, SupportChart::Canonical),
-        };
+    let (surface, chart) = match propagate_resource!(rolling_ball_surface(cur, caches)?) {
+        SupportRead::Charted(support) => {
+            let (surface, chart) = *support;
+            (Some(Nullable::Value(surface)), chart)
+        }
+        SupportRead::Null => (Some(Nullable::Null), None),
+        SupportRead::Uncached => (None, None),
+    };
     let saved = cur.pos();
     let curve = if cur.take_ident() == Some("null_curve") {
         Some(None)
@@ -259,10 +246,7 @@ fn read_rolling_ball_side(
         cur.set_pos(saved);
         propagate_resource!(read_rolling_ball_curve(cur, caches)?).map(Some)
     };
-    let mut pcurve = nullable_embedded_pcurve(cur)?.value();
-    if let Some(pcurve) = &mut pcurve {
-        chart.normalize(pcurve)?;
-    }
+    let pcurve = take_support_pcurve(cur, chart)?.value();
     let location = cur.take_position()?;
     let secondary_pcurve = match layout {
         SideLayout::Revision => nullable_embedded_pcurve(cur)?.value(),
@@ -304,22 +288,10 @@ fn read_rolling_ball_side(
     }))))
 }
 
-pub(super) type ChartedSupport = (RollingBallSupportSurface<SurfaceGeometry>, SupportChart);
-
-pub(super) fn optional_rolling_ball_surface(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    cur: &mut Cur<'_>,
-    reference_context: Option<&SubtypeTable>,
-) -> Option<Result<Nullable<ChartedSupport>, cadmpeg_core::CodecError>> {
-    match propagate_resource!(read_optional_rolling_ball_surface(
-        cur,
-        SupportCaches::Resolve(ctx, reference_context)
-    )?) {
-        SupportRead::Charted(support) => Some(Ok(Nullable::Value(*support))),
-        SupportRead::Null => Some(Ok(Nullable::Null)),
-        SupportRead::Uncached => None,
-    }
-}
+type ChartedSupport = (
+    RollingBallSupportSurface<SurfaceGeometry>,
+    Option<SupportChart>,
+);
 
 enum SupportRead {
     Charted(Box<ChartedSupport>),
@@ -327,122 +299,79 @@ enum SupportRead {
     Uncached,
 }
 
-fn read_optional_rolling_ball_surface(
-    cur: &mut Cur<'_>,
-    caches: SupportCaches<'_, '_>,
-) -> Option<Result<SupportRead, cadmpeg_core::CodecError>> {
-    let saved = cur.pos();
-    if cur.take_ident() == Some("null_surface") {
-        return Some(Ok(SupportRead::Null));
-    }
-    cur.set_pos(saved);
-    rolling_ball_surface(cur, caches)
-}
-
 fn rolling_ball_surface(
     cur: &mut Cur<'_>,
     caches: SupportCaches<'_, '_>,
 ) -> Option<Result<SupportRead, cadmpeg_core::CodecError>> {
-    let toks = cur.toks();
-    let saved = cur.pos();
-    let kind = cur.take_ident()?;
-    if kind == "spline" {
-        if toks::marker_at(toks, cur.pos()).is_some() {
-            let surface = cur.take_surface_block()?;
-            let ranges = surface_ranges(cur)?;
-            return Some(Ok(SupportRead::Charted(Box::new((
-                RollingBallSupportSurface {
-                    surface: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
-                    parameter_ranges: ranges,
-                },
-                SupportChart::Canonical,
-            )))));
+    let (support, [u_low, u_high, v_low, v_high]) = take_bounded_support(cur)?;
+    let (surface, chart) = match support {
+        StoredSupport::Absent => return Some(Ok(SupportRead::Null)),
+        StoredSupport::Carrier(EmbeddedSupport { surface, chart }) => (surface, Some(chart)),
+        StoredSupport::Scope(scope) => {
+            let SupportCaches::Resolve(ctx, table) = caches else {
+                return Some(Ok(SupportRead::Uncached));
+            };
+            let surface = match table {
+                Some(table) => owned_surface_cache_resolving_refs(ctx, scope, table),
+                None => owned_surface_cache(ctx, scope.tokens()),
+            };
+            let Some(surface) = propagate_resource!(surface.transpose()) else {
+                return Some(Ok(SupportRead::Uncached));
+            };
+            (
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
+                cache_chart(scope, table),
+            )
         }
-        cur.take_bool()?;
-        let scope = toks::subtype_span(toks, cur.pos())?;
-        let surface = match caches {
-            SupportCaches::Skip => None,
-            SupportCaches::Resolve(ctx, Some(table)) => {
-                crate::nurbs::core::owned_surface_cache_resolving_refs(ctx, scope, table)
-            }
-            SupportCaches::Resolve(ctx, None) => {
-                crate::nurbs::core::owned_surface_cache(ctx, scope.tokens())
-            }
-        }
-        .transpose();
-        let surface = propagate_resource!(surface);
-        cur.set_pos(cur.pos() + scope.tokens().len());
-        let ranges = surface_ranges(cur)?;
-        let Some(surface) = surface else {
-            return Some(Ok(SupportRead::Uncached));
-        };
-        return Some(Ok(SupportRead::Charted(Box::new((
-            RollingBallSupportSurface {
-                surface: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
-                parameter_ranges: ranges,
-            },
-            SupportChart::Canonical,
-        )))));
-    }
-    cur.set_pos(saved);
-    embedded_surface_with_ranges(cur).map(|support| {
-        Ok(SupportRead::Charted(Box::new((
-            RollingBallSupportSurface {
-                surface: support.surface,
-                parameter_ranges: support.ranges,
-            },
-            support.chart,
-        ))))
-    })
-}
-
-pub(super) fn surface_ranges(cur: &mut Cur<'_>) -> Option<[[Option<f64>; 2]; 2]> {
-    Some([cur.take_optional_range()?, cur.take_optional_range()?])
+    };
+    Some(Ok(SupportRead::Charted(Box::new((
+        RollingBallSupportSurface {
+            surface,
+            parameter_ranges: [[u_low, u_high], [v_low, v_high]],
+        },
+        chart,
+    )))))
 }
 
 pub(super) fn read_rolling_ball_curve(
     cur: &mut Cur<'_>,
     caches: SupportCaches<'_, '_>,
 ) -> Option<Result<Option<RollingBallSupportCurve<CurveGeometry>>, cadmpeg_core::CodecError>> {
-    let toks = cur.toks();
-    let geometry = if toks::marker_at(toks, cur.pos()).is_some() {
-        let curve = cur.take_curve_block()?;
-        Some(CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)))
-    } else {
-        match cur.take_ident()? {
-            "intcurve" => {
-                cur.take_bool()?;
-                let scope = toks::subtype_span(toks, cur.pos())?;
-                let curve = match caches {
-                    SupportCaches::Skip => None,
-                    SupportCaches::Resolve(ctx, table) => {
-                        Some(propagate_resource!(support_curve_cache(ctx, scope, table)?))
-                    }
-                };
-                cur.set_pos(cur.pos() + scope.tokens().len());
-                curve.map(|curve| CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)))
+    let (curve, mut parameter_range) = take_bounded_base_curve(cur)?;
+    let curve = match curve {
+        BaseCurve::Block(curve) => SolvedCurveGeometry::Nurbs(curve),
+        BaseCurve::Scope { scope, reversed } => {
+            let SupportCaches::Resolve(ctx, table) = caches else {
+                return Some(Ok(None));
+            };
+            let mut curve = propagate_resource!(support_curve_cache(ctx, scope, table)?);
+            if reversed {
+                curve.reverse_parameterization();
             }
-            "straight" => {
-                let origin = cur.take_position()?;
-                let direction = cur.take_vector3()?;
-                Some(straight_support(origin, direction)?)
-            }
-            "ellipse" => {
-                let center = cur.take_position()?;
-                let axis = cur.take_vector3()?;
-                let reference = cur.take_vector3()?;
-                let ratio = cur.take_f64()?;
-                Some(CurveGeometry::Solved(analytic::ellipse(
-                    center, axis, reference, ratio,
-                )?))
-            }
-            "degenerate_curve" => Some(degenerate_support(cur.take_position()?)?),
-            _ => return None,
+            SolvedCurveGeometry::Nurbs(curve)
+        }
+        BaseCurve::Line(line) => {
+            let direction = FiniteVector3::new(Vector3::from(line.direction))?;
+            // The carrier states a unit direction, so the bounds take the
+            // length of the stored one.
+            let scale = direction.as_raw().norm();
+            parameter_range = parameter_range.map(|bound| bound.map(|value| value * scale));
+            SolvedCurveGeometry::Line(
+                LineCurve::try_new(millimetres(line.origin), direction.unit_nonzero()?).ok()?,
+            )
+        }
+        BaseCurve::Conic(conic) => {
+            return Some(Ok(Some(RollingBallSupportCurve {
+                curve: conic.geometry(parameter_range)?,
+                parameter_range,
+            })));
+        }
+        BaseCurve::Point(point) => {
+            SolvedCurveGeometry::Degenerate(DegenerateCurve::try_new(millimetres(point)).ok()?)
         }
     };
-    let parameter_range = cur.take_optional_range()?;
-    Some(Ok(geometry.map(|curve| RollingBallSupportCurve {
-        curve,
+    Some(Ok(Some(RollingBallSupportCurve {
+        curve: CurveGeometry::Solved(curve),
         parameter_range,
     })))
 }
@@ -453,8 +382,8 @@ fn support_curve_cache(
     table: Option<&SubtypeTable>,
 ) -> Option<Result<NurbsCurve, cadmpeg_core::CodecError>> {
     table
-        .and_then(|table| crate::nurbs::core::owned_curve_cache_resolving_refs(scope, table))
-        .or_else(|| crate::nurbs::core::owned_curve_cache(scope))
+        .and_then(|table| owned_curve_cache_resolving_refs(scope, table))
+        .or_else(|| owned_curve_cache(scope))
         .map(Ok)
         .or_else(|| par_int_cur_isoline(ctx, scope.tokens(), table))
 }
@@ -888,14 +817,9 @@ fn zero_revision_variable_blend(
     }
     cur.take_long()?;
     cur.take_f64()?;
-    (cur.take_ident()? == "straight").then_some(())?;
-    let origin = cur.take_position()?;
-    let direction = cur.take_vector3()?;
-    // The explicit parameter scale of the line (`asm.md` §6.3).
-    let scale = cur.take_f64()?;
-    (scale.is_finite() && scale > 0.0).then_some(())?;
-    cur.take_optional_range_value()?;
-    cur.take_optional_range_value()?;
+    let (BaseCurve::Line(spine), _) = take_bounded_base_curve(cur)? else {
+        return None;
+    };
     take_idents(cur, "null_curve", 4)?;
     (cur.take_f64()? == 0.0 && cur.take_f64()? == 0.0).then_some(())?;
     (cur.take_enum()? == 0).then_some(())?;
@@ -922,19 +846,7 @@ fn zero_revision_variable_blend(
     cur.take_bool()?;
     cur.take_bool()?;
     cur.at_scope_end().then_some(())?;
-    let point = |t: f64| {
-        let at = |axis: usize| (origin[axis] + direction[axis] * scale * t) * LEN_TO_MM;
-        Point3::new(at(0), at(1), at(2))
-    };
-    let spine = NurbsCurve::new(
-        1,
-        vec![t0, t0, t1, t1],
-        NurbsPoles3::Polynomial {
-            points: vec![point(t0), point(t1)],
-        },
-        false,
-    )
-    .ok()?;
+    let spine = spine.over([t0, t1])?;
     let surface = (!uncached).then(|| {
         DecodedProceduralSurface::legacy(
             DecodedProceduralSurfaceDefinition::Blend {
@@ -982,132 +894,82 @@ fn degenerate_boundary(cur: &mut Cur<'_>) -> Option<EmbeddedVertexBlendBoundaryG
     })
 }
 
-fn vertex_blend_boundary(cur: &mut Cur<'_>) -> Option<EmbeddedVertexBlendBoundary> {
-    let kind = cur.take_str()?;
-    let boundary_type = cur.take_bool()?;
-    let magic = cur.take_position()?;
-    let u_smoothing = cur.take_bool()?;
-    let v_smoothing = cur.take_bool()?;
-    let fullness = cur.take_f64()?;
-    let geometry = match kind {
-        "circle" => {
-            let curve = cur.take_curve_block()?;
-            let form = cur.take_enum()?;
-            let twists = vertex_blend_twists(form, || cur.take_position())?;
-            let parameters = [cur.take_f64()?, cur.take_f64()?];
-            let sense = cur.take_bool()?;
-            EmbeddedVertexBlendBoundaryGeometry::Circle {
-                curve: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
-                curve_endpoints: [None; 2],
-                twists,
-                parameters,
-                sense,
-            }
-        }
-        "deg" => degenerate_boundary(cur)?,
-        "pcurve" => {
-            let EmbeddedSupport { surface, chart, .. } = embedded_support(cur)?;
-            let mut pcurve = nullable_embedded_pcurve(cur)?.value();
-            if let Some(pcurve) = &mut pcurve {
-                chart.normalize(pcurve)?;
-            }
-            let sense = cur.take_bool()?;
-            let fit_tolerance =
-                cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(cur.take_f64()?).ok()?;
-            EmbeddedVertexBlendBoundaryGeometry::Pcurve {
-                surface,
-                support_bounds: [None; 4],
-                pcurve,
-                sense,
-                fit_tolerance,
-            }
-        }
-        "plane" => {
-            let normal = cur.take_vector3()?;
-            let parameters = [cur.take_f64()?, cur.take_f64()?];
-            let curve = cur.take_curve_block()?;
-            EmbeddedVertexBlendBoundaryGeometry::Plane {
-                normal: Vector3::new(normal[0], normal[1], normal[2]),
-                parameters,
-                curve: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
-                curve_endpoints: [None; 2],
-            }
-        }
-        _ => return None,
-    };
-    Some(EmbeddedVertexBlendBoundary {
-        boundary_type,
-        magic: Vector3::new(magic[0], magic[1], magic[2]),
-        u_smoothing,
-        v_smoothing,
-        fullness,
-        geometry,
-    })
-}
-
-fn revision_vertex_blend_boundary(
+/// Consume one vertex-blend boundary. `revision_table` selects the
+/// revision-gated layout, which names the kind with an identifier, stores
+/// directions and twists as vectors, and bounds its curves and supports.
+fn vertex_blend_boundary(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     cur: &mut Cur<'_>,
-    resolver: Option<&SubtypeTable>,
+    revision_table: Option<&SubtypeTable>,
 ) -> Option<Result<EmbeddedVertexBlendBoundary, cadmpeg_core::CodecError>> {
-    let table = resolver?;
-    let kind = cur.take_ident()?;
+    let take_triple = |cur: &mut Cur<'_>| match revision_table {
+        Some(_) => cur.take_vector3(),
+        None => cur.take_position(),
+    };
+    let take_curve = |cur: &mut Cur<'_>| {
+        let (curve, endpoints) = match revision_table {
+            Some(table) => bounded_base_nurbs(cur, table)?,
+            None => (cur.take_curve_block()?, [None; 2]),
+        };
+        let curve = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve));
+        Some((curve, endpoints))
+    };
+    let kind = match revision_table {
+        Some(_) => cur.take_ident()?,
+        None => cur.take_str()?,
+    };
     let boundary_type = cur.take_bool()?;
-    let magic = cur.take_vector3()?;
+    let magic = take_triple(cur)?;
     let u_smoothing = cur.take_bool()?;
     let v_smoothing = cur.take_bool()?;
     let fullness = cur.take_f64()?;
     let geometry = match kind {
         "circle" => {
-            let curve = embedded_base_curve_resolving_refs(cur, table)?;
-            let curve_endpoints = cur.take_optional_range()?;
+            let (curve, curve_endpoints) = take_curve(cur)?;
             let form = cur.take_enum()?;
-            let twists = vertex_blend_twists(form, || cur.take_vector3())?;
-            let parameters = [cur.take_f64()?, cur.take_f64()?];
-            let sense = cur.take_bool()?;
+            let twists = vertex_blend_twists(form, || take_triple(cur))?;
             EmbeddedVertexBlendBoundaryGeometry::Circle {
-                curve: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+                curve,
                 curve_endpoints,
                 twists,
-                parameters,
-                sense,
+                parameters: [cur.take_f64()?, cur.take_f64()?],
+                sense: cur.take_bool()?,
             }
         }
         "deg" => degenerate_boundary(cur)?,
         "pcurve" => {
-            let crate::nurbs::proc_curve::EmbeddedSurfaceWithBounds {
-                surface,
-                chart,
-                bounds: support_bounds,
-                ..
-            } = match optional_embedded_surface_with_bounds(ctx, cur, table)? {
-                Ok(surface) => surface,
-                Err(error) => return Some(Err(error)),
+            let (surface, chart, support_bounds) = match revision_table {
+                Some(table) => {
+                    let support = propagate_resource!(optional_embedded_surface_with_bounds(
+                        ctx, cur, table
+                    )?);
+                    (
+                        support.surface.into_surface()?,
+                        support.chart,
+                        support.bounds,
+                    )
+                }
+                None => {
+                    let EmbeddedSupport { surface, chart } = embedded_support(cur)?;
+                    (surface, Some(chart), [None; 4])
+                }
             };
-            let mut pcurve = nullable_embedded_pcurve(cur)?.value();
-            if let Some(pcurve) = &mut pcurve {
-                chart.normalize(pcurve)?;
-            }
-            let sense = cur.take_bool()?;
-            let fit_tolerance =
-                cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(cur.take_f64()?).ok()?;
             EmbeddedVertexBlendBoundaryGeometry::Pcurve {
-                surface: surface.into_surface()?,
+                surface,
                 support_bounds,
-                pcurve,
-                sense,
-                fit_tolerance,
+                pcurve: take_support_pcurve(cur, chart)?.value(),
+                sense: cur.take_bool()?,
+                fit_tolerance: FitTolerance::try_new(cur.take_f64()?).ok()?,
             }
         }
         "plane" => {
-            let normal = cur.take_vector3()?;
+            let normal = Vector3::from(cur.take_vector3()?);
             let parameters = [cur.take_f64()?, cur.take_f64()?];
-            let curve = embedded_base_curve_resolving_refs(cur, table)?;
-            let curve_endpoints = cur.take_optional_range()?;
+            let (curve, curve_endpoints) = take_curve(cur)?;
             EmbeddedVertexBlendBoundaryGeometry::Plane {
-                normal: Vector3::new(normal[0], normal[1], normal[2]),
+                normal,
                 parameters,
-                curve: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+                curve,
                 curve_endpoints,
             }
         }
@@ -1115,7 +977,7 @@ fn revision_vertex_blend_boundary(
     };
     Some(Ok(EmbeddedVertexBlendBoundary {
         boundary_type,
-        magic: Vector3::new(magic[0], magic[1], magic[2]),
+        magic: Vector3::from(magic),
         u_smoothing,
         v_smoothing,
         fullness,
@@ -1148,25 +1010,21 @@ pub(super) fn vertex_blend_spl_sur(
     } else {
         None
     };
+    let revision_table = match revision {
+        Some(_) => Some(resolver?),
+        None => None,
+    };
     let count = usize::try_from(cur.take_long()?).ok()?;
     if count > 100_000 {
         return None;
     }
     let mut boundaries = Vec::new();
     for _ in 0..count {
-        boundaries.push(if revision.is_some() {
-            match revision_vertex_blend_boundary(ctx, &mut cur, resolver)? {
-                Ok(boundary) => boundary,
-                Err(error) => return Some(Err(error)),
-            }
-        } else {
-            vertex_blend_boundary(&mut cur)?
-        });
+        let boundary = vertex_blend_boundary(ctx, &mut cur, revision_table)?;
+        boundaries.push(propagate_resource!(boundary));
     }
     let grid_size = cur.take_long()?;
-    let fit_tolerance =
-        cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(cur.take_f64()? * LEN_TO_MM)
-            .ok()?;
+    let fit_tolerance = FitTolerance::try_new(cur.take_f64()? * LEN_TO_MM).ok()?;
     Some(Ok(DecodedProceduralSurface::legacy(
         DecodedProceduralSurfaceDefinition::VertexBlend(Box::new(EmbeddedVertexBlend {
             revision,
@@ -1291,24 +1149,17 @@ fn compact_rolling_ball_head(cur: &mut Cur<'_>) -> Option<CompactRollingBallHead
             return None;
         }
         cur.take_str()?;
-        let has_outer_kind = matches!(cur.peek(), Some(Token::Ident(name) | Token::SubIdent(name)) if name != "nubs" && name != "nurbs");
-        if has_outer_kind {
+        if toks::marker_at(cur.toks(), cur.pos()).is_none() {
             cur.take_ident()?;
         }
         let payload_start = cur.pos();
-        let support = if !has_outer_kind {
-            cur.take_surface_block()?;
-            None
-        } else if let Some(surface) = embedded_surface(cur) {
-            Some(surface)
+        let surface = if let Some(surface) = cur.take_surface_block() {
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface))
         } else {
             cur.set_pos(payload_start);
-            let surface = cur.take_surface_block()?;
-            Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
-                surface,
-            )))
+            embedded_surface(cur)?
         };
-        supports[support_count] = support;
+        supports[support_count] = Some(surface);
         support_count += 1;
     }
     let spine = cur.take_curve_block()?;

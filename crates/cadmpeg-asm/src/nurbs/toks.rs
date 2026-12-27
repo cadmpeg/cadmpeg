@@ -680,6 +680,16 @@ impl<'a> SubtypeScope<'a> {
         &self.tokens[1..self.tokens.len() - 1]
     }
 
+    /// The subtype-table index of a scope that only names another definition.
+    pub(super) fn alias(&self) -> Option<usize> {
+        let index = match self.interior() {
+            [Token::Long(index)] => index,
+            [Token::Ident(name), Token::Long(index)] if name == "ref" => index,
+            _ => return None,
+        };
+        usize::try_from(*index).ok()
+    }
+
     /// Token indices of the `nubs`/`nurbs` markers the scope itself owns: those
     /// outside every construction nested within it. The scope's outer
     /// `SubtypeOpen` sets the initial nesting depth.
