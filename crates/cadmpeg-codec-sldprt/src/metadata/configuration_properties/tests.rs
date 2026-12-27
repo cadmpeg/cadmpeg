@@ -5,7 +5,6 @@ use crate::metadata::saved_properties::tests::{
 };
 use crate::metadata::tests::{appended, appended_to};
 use crate::test_support::container::outer_header;
-use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 use cadmpeg_test_support::ids::mint;
 
 fn xml(records: &str) -> String {

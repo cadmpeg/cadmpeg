@@ -28,7 +28,7 @@ fn edge_dressup(
     length: Option<PositiveLength>,
     holder: &FeatureId,
     stated: &Stated<'_>,
-    build: impl FnOnce(Selection<Unordered>, Option<Dimension>) -> FeatureOperation,
+    build: impl FnOnce(Selection<Unordered>, Option<Dimension<PositiveLength>>) -> FeatureOperation,
 ) -> Projected {
     let edges = selections::edges(edges, holder, stated).unwrap_or_else(selections::unread);
     Projected {
