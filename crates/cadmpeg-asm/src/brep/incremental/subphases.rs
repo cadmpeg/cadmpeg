@@ -42,7 +42,9 @@ use crate::brep::carrier_order::{
 };
 use crate::brep::carriers::{CarrierDecodes, StreamCarriers};
 use crate::brep::dense::{RecordKind, R_COEDGE, R_EDGE, R_FACE, R_LOOP, R_POINT, R_VERTEX};
-use crate::brep::emit::{emit_carrier_curve_dense, emit_carrier_surface_dense, SurfaceEmission};
+use crate::brep::emit::{
+    emit_carrier_curve_dense, emit_carrier_surface_dense, CoedgeDecodeInputs, SurfaceEmission,
+};
 use crate::brep::entity;
 use crate::brep::geometry::{
     coedge_pcurve_ref, decode_curve, decode_surface, pcurve_metadata, sense_at, vertex_point_ref,
@@ -878,11 +880,10 @@ pub(crate) struct CoedgeUnitResult {
 }
 
 pub(super) fn compute_coedge_unit(
+    inputs: CoedgeDecodeInputs<'_>,
     graph: &LiveSlotGraph,
     ce_slot: i64,
     pcurve_unit: Option<&RawPcurveUnitResult>,
-    token_table: &SubtypeTable,
-    save_format_major: Option<u32>,
     minter: &ScopeMinter,
 ) -> Result<CoedgeUnitResult, CodecError> {
     let empty = CoedgeUnitResult {
@@ -918,13 +919,13 @@ pub(super) fn compute_coedge_unit(
 
     let partner = r.ref_at(5).filter(|&p| graph.has_reach(p, R_COEDGE));
     let mut stats = Stats::default();
-    let tolerant = entity::TolerantUse::read(kind, r, save_format_major, &mut stats)?;
+    let tolerant = entity::TolerantUse::read(inputs, graph, kind, r, &mut stats)?;
 
     let order_key = OrderKey::new(OrderPass::Coedges, ce_slot, 0);
     let (emitted_use_curve, use_curve) = tolerant
         .as_ref()
         .and_then(|tolerant| {
-            tolerant.embedded_curve(r, token_table, &mut stats, || {
+            tolerant.embedded_curve(r, inputs.token_table, &mut stats, || {
                 minter.tolerant_coedge_curve(ce_slot)
             })
         })

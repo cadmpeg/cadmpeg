@@ -92,6 +92,7 @@ pub(super) struct CurveSenseRefs<'a> {
 
 #[derive(Clone, Copy)]
 pub(super) struct CoedgeDecodeInputs<'a> {
+    pub(super) ctx: &'a cadmpeg_core::decode::DecodeContext<'a>,
     pub(super) token_table: &'a nurbs::toks::SubtypeTable,
     pub(super) save_format_major: Option<u32>,
 }
@@ -4182,10 +4183,7 @@ pub(super) fn emit_coedges_dense(
         id_cache,
         ..
     } = state;
-    let CoedgeDecodeInputs {
-        token_table,
-        save_format_major,
-    } = decode_inputs;
+    let token_table = decode_inputs.token_table;
     let Carriers {
         pcurve_parameter_ranges,
         ..
@@ -4214,7 +4212,17 @@ pub(super) fn emit_coedges_dense(
             continue;
         }
         let partner = r.ref_at(5).filter(|&p| reach.has_index(view, p, R_COEDGE));
-        let tolerant = entity::TolerantUse::read(kind, r, save_format_major, &mut out.stats)?;
+        let tolerant = entity::TolerantUse::read(
+            decode_inputs,
+            &entity::TableGraph {
+                records,
+                view,
+                reach,
+            },
+            kind,
+            r,
+            &mut out.stats,
+        )?;
         let use_curve = tolerant
             .as_ref()
             .and_then(|tolerant| {

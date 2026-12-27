@@ -3,7 +3,9 @@
 //! of a whole record table and the decode of one history step both apply them.
 
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::eval::decode::nurbs_curve_point_at;
 use cadmpeg_ir::eval::edge_range::{canonical_conic_range, seam_allowance, snap_to_domain};
+use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::analytic::DegenerateCurve;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
@@ -17,7 +19,7 @@ use cadmpeg_ir::topology::{
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector};
 
 use super::dense::{ReachableBits, RecordKind, RecordTableView};
-use super::emit::clamp_to_knot_domain;
+use super::emit::{clamp_to_knot_domain, CoedgeDecodeInputs};
 use super::geometry::{
     collect_carrier, double_at, record_reversed, sense_at, straight_parameter_scale,
     tolerant_coedge_extension, tolerant_coedge_parameter_start, ExtensionTail,
@@ -262,6 +264,15 @@ impl FaceSense {
     }
 }
 
+/// The solved curve that a record stores, in the direction of its use.
+fn oriented_cache(record: &Record, table: &SubtypeTable, reversed: bool) -> Option<NurbsCurve> {
+    let mut curve = nurbs::core::curve_cache_resolving_refs(&record.tokens, table)?;
+    if reversed {
+        curve.reverse_parameterization();
+    }
+    Some(curve)
+}
+
 /// The interval and the extension of a `tcoedge` record.
 pub(super) struct TolerantUse {
     pub(super) parameter_range: FiniteVector<2>,
@@ -270,9 +281,10 @@ pub(super) struct TolerantUse {
 
 impl TolerantUse {
     pub(super) fn read(
+        inputs: CoedgeDecodeInputs<'_>,
+        graph: &impl RecordGraph,
         kind: RecordKind,
         record: &Record,
-        save_format_major: Option<u32>,
         stats: &mut Stats,
     ) -> Result<Option<Self>, CodecError> {
         if kind != RecordKind::TCoedge {
@@ -287,11 +299,11 @@ impl TolerantUse {
             CodecError::malformed("tolerant coedge parameter interval must be finite")
         })?;
         let none = Some(TolerantCoedgeExtension::None {});
-        let extension = match save_format_major {
+        let extension = match inputs.save_format_major {
             Some(218..=224) => {
                 tolerant_coedge_extension(record, start + 2, ExtensionTail::RecordEnd)
             }
-            Some(225..) => tolerant_coedge_extension(record, start + 2, ExtensionTail::LongZero),
+            Some(225..) => tolerant_coedge_extension(record, start + 2, ExtensionTail::LongField),
             Some(214 | 216..=217) => match record.chunk(start + 2) {
                 Some(Token::Ref(target)) => Some(TolerantCoedgeExtension::Reference {
                     target: (*target >= 0).then_some(*target),
@@ -309,17 +321,99 @@ impl TolerantUse {
             Some(_) => none,
             None => None,
         };
-        let extension = extension.unwrap_or_else(|| {
-            count_kind(
-                &mut stats.other_record_kinds,
-                stats::TCOEDGE_EXTENSION_TAIL_UNREAD,
-            );
-            TolerantCoedgeExtension::None {}
-        });
-        Ok(Some(Self {
+        let mut read = Self {
             parameter_range,
-            extension,
-        }))
+            extension: TolerantCoedgeExtension::None {},
+        };
+        if let Some(extension) = extension {
+            read.extension = extension;
+            if !read.has_unproven_curve() || read.follows_edge(inputs, graph, record)? {
+                return Ok(Some(read));
+            }
+            read.extension = TolerantCoedgeExtension::None {};
+        }
+        count_kind(
+            &mut stats.other_record_kinds,
+            stats::TCOEDGE_EXTENSION_TAIL_UNREAD,
+        );
+        Ok(Some(read))
+    }
+
+    /// Whether the extension embeds a curve before a nonzero final LONG.
+    fn has_unproven_curve(&self) -> bool {
+        matches!(
+            self.extension,
+            TolerantCoedgeExtension::EmbeddedCurve {
+                trailing_field: Some(_),
+                ..
+            }
+        )
+    }
+
+    /// Whether the embedded curve agrees with the curve of the owning edge at
+    /// both ends and the middle, within the tolerance of the edge.
+    fn follows_edge(
+        &self,
+        inputs: CoedgeDecodeInputs<'_>,
+        graph: &impl RecordGraph,
+        record: &Record,
+    ) -> Result<bool, CodecError> {
+        let sampled = || {
+            let edge = graph.record(record.ref_at(6)?)?;
+            let carrier = graph.record(edge.ref_at(8)?)?;
+            if carrier.head() != "intcurve" {
+                return None;
+            }
+            let tolerance = edge_tolerance(edge)
+                .filter(|value| *value >= 0.0)
+                .map(|value| value * LEN_TO_MM)
+                .filter(|value| value.is_finite())?;
+            let (reversed, range) = self.curve_use()?;
+            let curve = oriented_cache(record, inputs.token_table, reversed)?;
+            let ends = clamp_to_knot_domain(range.ok()?, &curve).endpoints();
+            let edge_curve = oriented_cache(carrier, inputs.token_table, record_reversed(carrier))?;
+            let edge_range = ParameterInterval::new(edge_chart_range(edge, None)?).ok()?;
+            let mut edge_ends = clamp_to_knot_domain(edge_range, &edge_curve).endpoints();
+            if sense_at(record, 7) == Sense::Reversed {
+                edge_ends.reverse();
+            }
+            Some((tolerance, (curve, ends), (edge_curve, edge_ends)))
+        };
+        let Some((tolerance, used, on_edge)) = sampled() else {
+            return Ok(false);
+        };
+        for fraction in [0.0, 0.5, 1.0] {
+            let point = |(curve, [start, end]): &(NurbsCurve, [f64; 2])| {
+                let parameter = (1.0 - fraction) * start + fraction * end;
+                finite_or_refusal(nurbs_curve_point_at(inputs.ctx, curve, parameter))
+                    .map(|point| point.map(FinitePoint3::get))
+            };
+            let (Some(point), Some(edge_point)) = (point(&used)?, point(&on_edge)?) else {
+                return Ok(false);
+            };
+            if point.distance(edge_point) > tolerance {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// The sense of the curve that the extension embeds, and the interval of
+    /// its use. The interval is an error where its ends run backwards.
+    fn curve_use(&self) -> Option<(bool, Result<ParameterInterval, &'static str>)> {
+        let TolerantCoedgeExtension::EmbeddedCurve {
+            curve_reversed,
+            parameter_range,
+            ..
+        } = &self.extension
+        else {
+            return None;
+        };
+        let range = parameter_range.unwrap_or(self.parameter_range);
+        Some((
+            *curve_reversed,
+            ParameterInterval::from_finite_endpoints(range),
+        ))
     }
 
     /// The curve that the extension embeds in `record`, and the use of it.
@@ -330,26 +424,15 @@ impl TolerantUse {
         stats: &mut Stats,
         id: impl FnOnce() -> CurveId,
     ) -> Option<(Curve, CoedgeUseCurve)> {
-        let TolerantCoedgeExtension::EmbeddedCurve {
-            curve_reversed,
-            parameter_range,
-            ..
-        } = &self.extension
-        else {
-            return None;
-        };
-        let range = parameter_range.unwrap_or(self.parameter_range);
-        let Ok(range) = ParameterInterval::from_finite_endpoints(range) else {
+        let (reversed, range) = self.curve_use()?;
+        let Ok(range) = range else {
             count_kind(
                 &mut stats.other_record_kinds,
                 stats::INVALID_USE_CURVE_INTERVAL,
             );
             return None;
         };
-        let mut curve: NurbsCurve = nurbs::core::curve_cache_resolving_refs(&record.tokens, table)?;
-        if *curve_reversed {
-            curve.reverse_parameterization();
-        }
+        let curve = oriented_cache(record, table, reversed)?;
         let used = CoedgeUseCurve {
             parameter_range: clamp_to_knot_domain(range, &curve),
             curve: id(),

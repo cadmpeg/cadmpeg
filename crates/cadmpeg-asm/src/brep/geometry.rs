@@ -196,8 +196,8 @@ pub(super) fn is_edge_record(record: &Record) -> bool {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ExtensionTail {
-    /// A LONG zero terminates the extension fields (save format 225 and later).
-    LongZero,
+    /// A final LONG follows the extension fields (save format 225 and later).
+    LongField,
     RecordEnd,
 }
 
@@ -212,10 +212,18 @@ pub(super) fn tolerant_coedge_extension(
     };
     match record.chunk(base + 1)? {
         Token::Long(0) => match (tail, record.chunk(base + 2)) {
-            (ExtensionTail::LongZero, Some(Token::Long(0))) => {
-                Some(TolerantCoedgeExtension::Empty { target })
+            (ExtensionTail::LongField, Some(Token::Long(value)))
+                if *value >= 0 && record.chunk(base + 3).is_none() =>
+            {
+                Some(TolerantCoedgeExtension::Empty {
+                    target,
+                    trailing_field: (*value != 0).then_some(*value),
+                })
             }
-            (ExtensionTail::RecordEnd, None) => Some(TolerantCoedgeExtension::Empty { target }),
+            (ExtensionTail::RecordEnd, None) => Some(TolerantCoedgeExtension::Empty {
+                target,
+                trailing_field: None,
+            }),
             _ => None,
         },
         Token::Long(1) => {
@@ -255,8 +263,8 @@ pub(super) fn tolerant_coedge_extension(
                 .get(close + 1..)?
                 .iter()
                 .filter(|token| !token.is_payload_ident());
-            let parameter_range = match tail {
-                ExtensionTail::LongZero => match (
+            let (parameter_range, trailing_field) = match tail {
+                ExtensionTail::LongField => match (
                     suffix.next(),
                     suffix.next(),
                     suffix.next(),
@@ -267,19 +275,22 @@ pub(super) fn tolerant_coedge_extension(
                     (
                         Some(Token::False),
                         Some(Token::False),
-                        Some(Token::Long(0)),
+                        Some(Token::Long(value)),
                         None,
                         None,
                         None,
-                    ) => None,
+                    ) if *value >= 0 => (None, (*value != 0).then_some(*value)),
                     (
                         Some(Token::True),
                         Some(Token::Double(start)),
                         Some(Token::True),
                         Some(Token::Double(end)),
-                        Some(Token::Long(0)),
+                        Some(Token::Long(value)),
                         None,
-                    ) => Some(cadmpeg_ir::units::FiniteVector::new([*start, *end])?),
+                    ) if *value >= 0 => (
+                        Some(cadmpeg_ir::units::FiniteVector::new([*start, *end])?),
+                        (*value != 0).then_some(*value),
+                    ),
                     _ => return None,
                 },
                 ExtensionTail::RecordEnd => match (
@@ -289,14 +300,17 @@ pub(super) fn tolerant_coedge_extension(
                     suffix.next(),
                     suffix.next(),
                 ) {
-                    (Some(Token::False), Some(Token::False), None, None, None) => None,
+                    (Some(Token::False), Some(Token::False), None, None, None) => (None, None),
                     (
                         Some(Token::True),
                         Some(Token::Double(start)),
                         Some(Token::True),
                         Some(Token::Double(end)),
                         None,
-                    ) => Some(cadmpeg_ir::units::FiniteVector::new([*start, *end])?),
+                    ) => (
+                        Some(cadmpeg_ir::units::FiniteVector::new([*start, *end])?),
+                        None,
+                    ),
                     _ => return None,
                 },
             };
@@ -311,6 +325,7 @@ pub(super) fn tolerant_coedge_extension(
                 curve_reversed,
                 payload_token_count: u32::try_from(payload_token_count).ok()?,
                 parameter_range,
+                trailing_field,
             })
         }
         _ => None,

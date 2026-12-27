@@ -228,12 +228,9 @@ impl TSplineSubtransform {
 }
 
 /// Complete native `t_spl_sur` wrapper.
-#[derive(Debug, Clone, PartialEq, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(
-    try_from = "TSplineSurfaceConstructionWire",
-    into = "TSplineSurfaceConstructionWire"
-)]
+#[serde(try_from = "TSplineSurfaceConstructionWire")]
 #[derive(cadmpeg_derive::Identities)]
 pub struct TSplineSurfaceConstruction {
     /// U and V native parameter intervals, `None` in a direction where the
@@ -338,7 +335,7 @@ impl TSplineSurfaceConstruction {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "TSplineSurfaceConstruction"))]
 #[serde(deny_unknown_fields)]
