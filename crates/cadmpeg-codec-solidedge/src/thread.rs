@@ -397,7 +397,8 @@ pub(crate) fn project(
                 "thread feature {id:#x} leaves pitch, hand, modeled flag, and the \
                  direction code unread{standard_note}"
             )));
-            let incomplete = has_unread || read.thread.spec.length.is_none();
+            let incomplete =
+                has_unread || read.thread.spec.length.is_none() || read.selection_incomplete;
             Ok((FeatureOperation::Thread(Box::new(read.thread)), incomplete))
         },
     );
