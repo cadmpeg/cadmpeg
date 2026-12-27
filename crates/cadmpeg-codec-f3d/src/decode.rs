@@ -4155,8 +4155,8 @@ fn mesh_texture_assignments(
         let texture = texture.clone();
         assignments.push(cadmpeg_ir::tessellation::TessellationTextureAssignment {
             source_id: Some(source_id),
-            texture,
             triangles,
+            ..cadmpeg_ir::tessellation::TessellationTextureAssignment::new(texture)
         });
     }
     Ok((assignments, unresolved))

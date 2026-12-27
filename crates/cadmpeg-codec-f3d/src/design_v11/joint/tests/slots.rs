@@ -208,6 +208,7 @@ fn rotation(axis: FrameAxis, minimum: f64, maximum: f64, rest: f64) -> AxisLimit
         limits: Some(Bounds {
             min: angle(minimum),
             max: angle(maximum),
+            ..Bounds::new()
         }),
         rest: angle(rest),
     }
@@ -220,6 +221,7 @@ fn translation(axis: FrameAxis, minimum: f64, maximum: f64, rest: f64) -> AxisLi
         limits: Some(Bounds {
             min: length(minimum),
             max: length(maximum),
+            ..Bounds::new()
         }),
         rest: length(rest),
     }
@@ -579,6 +581,7 @@ fn limits_that_stay_native_charge_one_loss_and_keep_the_stated_range() {
             limits: Some(Bounds {
                 min: Some(Dimension::Literal(Angle::new(-maximum).unwrap())),
                 max: Some(Dimension::Literal(Angle::new(-minimum).unwrap())),
+                ..Bounds::new()
             }),
             rest: None,
         });

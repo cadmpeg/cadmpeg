@@ -2975,20 +2975,17 @@ mod tests {
     use cadmpeg_ir::math::{Point3, Vector3};
 
     fn curve(id: &str, geometry: SolvedCurveGeometry) -> Vec<Curve> {
-        vec![Curve {
-            parameter_range: None,
-            id: CurveId::mint(id).expect("identity grammar"),
-            geometry: CurveGeometry::Solved(geometry),
-            source_object: None,
-        }]
+        vec![Curve::new(
+            CurveId::mint(id).expect("identity grammar"),
+            CurveGeometry::Solved(geometry),
+        )]
     }
 
     fn surface(id: &str, geometry: SolvedSurfaceGeometry) -> Vec<Surface> {
-        vec![Surface {
-            id: SurfaceId::mint(id).expect("identity grammar"),
-            geometry: SurfaceGeometry::Solved(geometry),
-            source_object: None,
-        }]
+        vec![Surface::new(
+            SurfaceId::mint(id).expect("identity grammar"),
+            SurfaceGeometry::Solved(geometry),
+        )]
     }
 
     fn cone_surface(radius: f64, half_angle: f64) -> Vec<Surface> {
@@ -3039,12 +3036,10 @@ mod tests {
     #[test]
     fn an_edit_outside_the_geometry_of_a_carrier_is_refused() {
         let source = || {
-            Some(cadmpeg_ir::SourceObjectAssociation {
-                format: cadmpeg_ir::codec_id!("f3d"),
-                geometry_role: None,
-                object_id: cadmpeg_core::text::NonBlankString::new("edited").expect("nonblank"),
-                instance_path: Vec::new(),
-            })
+            Some(cadmpeg_ir::SourceObjectAssociation::new(
+                cadmpeg_ir::codec_id!("f3d"),
+                cadmpeg_core::text::NonBlankString::new("edited").expect("nonblank"),
+            ))
         };
         let line = curve(
             "f3d:brep:entity#7",

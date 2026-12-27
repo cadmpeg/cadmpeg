@@ -225,9 +225,8 @@ pub(super) fn fillet(stored: &DesignFilletScope, source: &mut Source<'_>) -> Fea
         });
     FeatureOperation::Fillet(Box::new(Fillet {
         sets,
-        controls: blend_controls(corner_style),
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Fillet::new(blend_controls(corner_style))
     }))
 }
 
@@ -407,6 +406,7 @@ fn edge_set(
                 }
             }),
             weight,
+            ..FilletSection::new()
         },
         spine: None,
         hold: [None, None],
@@ -458,13 +458,13 @@ fn stations(
     middle.sort_by(|left, right| left.0.total_cmp(&right.0));
     let station = |fraction, radius: Scalar<'_>, source: &mut Source<'_>| {
         Some(ValueStation {
-            at: StationAt::Parameter {
-                along: Along::Chain {},
-                fraction: Some(fraction),
-            },
             value: Some(radius.dimension(Quantity::LENGTH, source, |value| {
                 NonNegativeLength::new(value * MM_PER_CM)
             })?),
+            ..ValueStation::new(StationAt::Parameter {
+                along: Along::Chain {},
+                fraction: Some(fraction),
+            })
         })
     };
     let end_at = |value| Some(Dimension::Literal(Fraction::new(value)?));
@@ -482,8 +482,7 @@ fn stations(
     }
     Some(FilletSize::Variable(Stations {
         points,
-        law: None,
-        chain_start: None,
+        ..Stations::new()
     }))
 }
 
@@ -500,9 +499,7 @@ pub(super) fn chamfer(stored: &DesignChamferScope, source: &mut Source<'_>) -> F
     });
     FeatureOperation::Chamfer(Box::new(Chamfer {
         sets,
-        controls: blend_controls(corner_style),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Chamfer::new(blend_controls(corner_style))
     }))
 }
 
@@ -693,11 +690,9 @@ fn bevel_set(set: BevelSet<'_>, source: &mut Source<'_>) -> ChamferSet {
         source.unstated("the side of a set");
     }
     ChamferSet {
-        edges,
         size,
-        reference: None,
         flip: reversed.filter(|_| sided).map(Dimension::Literal),
-        measure: None,
+        ..ChamferSet::new(edges)
     }
 }
 
