@@ -425,13 +425,15 @@ fn hole_circle_with_an_interval_from_its_samples_carries_no_interval_loss() {
 /// The two half circles of a loop, run counterclockwise or clockwise.
 fn circle_loop(first_curve: u32, radius: f64, clockwise: bool) -> Vec<BoundaryEdge> {
     const HALF: f64 = std::f64::consts::PI;
-    let halves = [[0.0, HALF], [HALF, 2.0 * HALF]];
+    let mut halves = [[0.0, HALF], [HALF, 2.0 * HALF]];
+    if clockwise {
+        halves.reverse();
+    }
     let mut edges: Vec<_> = (first_curve..)
         .zip(halves)
         .map(|(curve, range)| arc_edge(curve, [0.0; 2], radius, range))
         .collect();
     if clockwise {
-        edges.reverse();
         for edge in &mut edges {
             edge.ends.reverse();
         }

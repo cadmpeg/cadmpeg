@@ -579,6 +579,14 @@ fn perpendicular_sides_prove_a_length_only_when_they_join_the_caps() {
     let mut placed_sides = CadIr::empty();
     placed_sides.geometry.surfaces.extend([
         model_surface(
+            31,
+            plane_geometry([0.0, 0.0, 7.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+        ),
+        model_surface(
+            32,
+            plane_geometry([0.0, 0.0, -6.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+        ),
+        model_surface(
             33,
             plane_geometry([0.6, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
         ),

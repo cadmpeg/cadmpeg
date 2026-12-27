@@ -357,6 +357,18 @@ fn rectilinear_extent_reconciles_native_and_transferred_planes() {
                 Some(&section())
             )
             .expect("admitted extent"),
+            None
+        );
+        scan.surfaces.rows.retain(|row| row.id != 37);
+        assert_eq!(
+            generated_rectilinear_plane_extent(
+                &scan,
+                &ir,
+                &crate::decode::source_carriers::SourceUnitCarriers::default(),
+                7,
+                Some(&section())
+            )
+            .expect("admitted extent"),
             Some(expected_extent())
         );
 
