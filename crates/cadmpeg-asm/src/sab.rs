@@ -1462,10 +1462,10 @@ fn normalize_extended_base(records: &mut [Record]) -> ExtendedBaseRemoval {
         ) {
             continue;
         }
-        let Token::Long(base_value) = *value(2)? else {
+        let Some(Token::Long(base_value)) = value(2) else {
             continue;
         };
-        removed.record_base(base_value);
+        removed.record_base(*base_value);
         let mut drop = vec![value_positions[2]];
         if record.head() == "body" {
             if let Some(Token::Long(body_value)) = value(4) {
@@ -2359,7 +2359,7 @@ fn frame_records<G: FrameGate>(
             }
             Err(err)
                 if matches!(scanner.extent, Extent::Solved { .. })
-                    && gate.tolerate_unread(&err)
+                    && sink.gate.tolerate_unread(&err)
                     && (!sink.records.is_empty() || !sink.pending.is_empty()) =>
             {
                 boundary = Some(Boundary::Unread);
