@@ -24,6 +24,7 @@ use cadmpeg_core::decode::View;
 
 use crate::container::DocumentKind;
 use crate::part21::{Part21, Value};
+use crate::references::framed_text;
 
 const TYPE_INT: i32 = 10;
 const TYPE_STRING: i32 = 20;
@@ -83,8 +84,7 @@ pub(crate) struct PropMetadata {
 fn parse(mut stream: View<'_>) -> Option<BTreeMap<&'_ str, Entry<'_>>> {
     let mut entries = BTreeMap::new();
     while stream.remaining() > 0 {
-        let key_len = usize::from(stream.u16_be()?);
-        let key = std::str::from_utf8(stream.take(key_len)?).ok()?;
+        let key = framed_text(&mut stream)?;
         let flags = stream.i32_le()?;
         let vtype = stream.i32_le()?;
         let raw_count = stream.i32_le()?;
@@ -103,9 +103,7 @@ fn parse(mut stream: View<'_>) -> Option<BTreeMap<&'_ str, Entry<'_>>> {
                 let count = stream.counted(u64::try_from(count).ok()?, 2)?.get();
                 let mut out = Vec::with_capacity(count);
                 for _ in 0..count {
-                    let len = usize::from(stream.u16_be()?);
-                    let text = std::str::from_utf8(stream.take(len)?).ok()?;
-                    out.push(PropValue::String(text));
+                    out.push(PropValue::String(framed_text(&mut stream)?));
                 }
                 out
             }

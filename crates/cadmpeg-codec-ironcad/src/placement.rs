@@ -137,10 +137,9 @@ pub(crate) fn records(payload: &[u8]) -> Vec<SceneRecord> {
     let mut previous = 0;
     while let Some(found) = find_from(payload, &NAME_MARKER, at) {
         at = found + NAME_MARKER.len();
-        let Some(name) = record_name(payload, found) else {
+        let Some((name, after)) = record_name(payload, found) else {
             continue;
         };
-        let after = found + NAME_MARKER.len() + 1 + 2 * name.encode_utf16().count();
         if payload.get(after..after + FEATURE.len()) == Some(FEATURE.as_slice()) {
             features = true;
             continue;
@@ -316,19 +315,16 @@ fn post_order_tree_nodes(payload: &[u8]) -> Option<Vec<TreeNodeInfo>> {
     stack.is_empty().then_some(out)
 }
 
-/// The name of the record whose name marker is at `at`: an empty name when
-/// the count is `0` and the header of a version 1 or 2 part copy record
-/// follows.
-fn record_name(payload: &[u8], at: usize) -> Option<String> {
-    if payload.get(at + NAME_MARKER.len()) == Some(&0) {
-        return object_header(payload, at + NAME_MARKER.len() + 1)
-            .filter(|(version, class)| {
-                *class == PART_COPY_CLASS
-                    && (*version == COPY_VERSION || *version == PART_COPY_VERSION)
+/// The name of the record whose name marker is at `at`, and its end. A name is
+/// empty only in front of the header of a version 1 or 2 part copy record.
+fn record_name(payload: &[u8], at: usize) -> Option<(String, usize)> {
+    marked_text(payload, at).filter(|(name, after)| {
+        !name.is_empty()
+            || object_header(payload, *after).is_some_and(|(version, class)| {
+                class == PART_COPY_CLASS
+                    && (version == COPY_VERSION || version == PART_COPY_VERSION)
             })
-            .map(|_| String::new());
-    }
-    name_at(payload, at)
+    })
 }
 
 fn object_markers(payload: &[u8]) -> Vec<(usize, u32)> {
@@ -475,17 +471,20 @@ fn next_name(payload: &[u8], mut from: usize) -> Option<usize> {
     }
 }
 
-pub(crate) fn name_at(payload: &[u8], at: usize) -> Option<String> {
-    let count = usize::from(*payload.get(at + NAME_MARKER.len())?);
-    if count == 0 {
+/// The UTF-16LE text behind the name marker and its `u8` count at `at`, and
+/// the end of the text.
+pub(crate) fn marked_text(payload: &[u8], at: usize) -> Option<(String, usize)> {
+    let start = at + NAME_MARKER.len() + 1;
+    let (marker, count) = payload.get(at..start)?.split_at(NAME_MARKER.len());
+    if marker != NAME_MARKER {
         return None;
     }
-    let start = at + NAME_MARKER.len() + 1;
-    let units: Vec<u16> = (0..count)
+    let units: Vec<u16> = (0..usize::from(count[0]))
         .map(|index| View::u16_le_at(payload, start + 2 * index))
         .collect::<Option<_>>()?;
-    let name = String::from_utf16(&units).ok()?;
-    (name.chars().all(|c| !c.is_control())).then_some(name)
+    let text = String::from_utf16(&units).ok()?;
+    let end = start + 2 * units.len();
+    text.chars().all(|c| !c.is_control()).then_some((text, end))
 }
 
 struct Property {

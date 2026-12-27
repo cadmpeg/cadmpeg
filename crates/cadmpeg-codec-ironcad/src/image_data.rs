@@ -9,6 +9,7 @@ use cadmpeg_ir::CadIr;
 
 use crate::container::{self, Spare};
 use crate::frame;
+use crate::units::printable_ascii;
 
 pub(crate) const IMAGE_DATA: &str = "Image Data";
 
@@ -160,13 +161,7 @@ pub(crate) fn parse(payload: View<'_>) -> Result<Vec<RawImage<'_>>, ImageDataErr
         let Ok(name_raw) = cursor.req_take(usize::from(name_len)) else {
             return Err(ImageDataError::TruncatedEntry("path"));
         };
-        if !name_raw
-            .iter()
-            .all(|byte| byte.is_ascii() && !byte.is_ascii_control())
-        {
-            return Err(ImageDataError::NonPrintableAsciiPath);
-        }
-        let Ok(path) = std::str::from_utf8(name_raw) else {
+        let Some(path) = printable_ascii(name_raw) else {
             return Err(ImageDataError::NonPrintableAsciiPath);
         };
         let Ok(width) = cursor.req_u32_le() else {

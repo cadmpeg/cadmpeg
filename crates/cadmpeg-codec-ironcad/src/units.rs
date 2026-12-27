@@ -236,14 +236,16 @@ pub(crate) fn ascii_string(payload: &[u8], at: &mut usize) -> Option<String> {
     let start = *at + 1;
     let end = start.checked_add(length)?;
     let raw = payload.get(start..end)?;
-    if !raw
-        .iter()
-        .all(|byte| byte.is_ascii() && !byte.is_ascii_control())
-    {
-        return None;
-    }
+    let text = printable_ascii(raw)?;
     *at = end;
-    std::str::from_utf8(raw).ok().map(str::to_owned)
+    Some(text.to_owned())
+}
+
+pub(crate) fn printable_ascii(raw: &[u8]) -> Option<&str> {
+    let printable = raw
+        .iter()
+        .all(|byte| byte.is_ascii() && !byte.is_ascii_control());
+    std::str::from_utf8(raw).ok().filter(|_| printable)
 }
 
 #[cfg(test)]
