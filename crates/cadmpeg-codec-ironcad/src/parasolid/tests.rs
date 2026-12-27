@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
 
@@ -82,10 +83,10 @@ fn a_boundary_off_both_spindle_sheets_is_assumed_or_unresolved() {
 }
 
 /// A triangle in the plane `z = 0` whose bottom edge lies on the chart of the
-/// intersection of that plane with the plane `y = 0`. The chart rises `bulge`
-/// metres off the triangle halfway. The FIN of the edge names a straight pcurve
+/// intersection of that plane with the plane `y = 0`. The chart rises
+/// 0.1 mm off the triangle halfway, so that no pcurve on it follows the chart. The FIN of the edge names a straight pcurve
 /// on `knots`.
-fn charted_triangle(bulge: f64, knots: [f64; 2]) -> TransmitGeometry {
+fn charted_triangle(knots: [f64; 2]) -> TransmitGeometry {
     let half = std::f64::consts::FRAC_1_SQRT_2;
     let [start, end] = [[0.0; 3], [0.01, 0.0, 0.0]];
     let mut nodes = XtNodes::new();
@@ -113,7 +114,7 @@ fn charted_triangle(bulge: f64, knots: [f64; 2]) -> TransmitGeometry {
         .line(77, end, [-half, half, 0.0])
         .plane(100, [0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])
         .plane(101, [0.0; 3], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0])
-        .chart(81, (0.0, 1.0), 1e-9, &[start, [0.005, 0.0, bulge], end])
+        .chart(81, (0.0, 1.0), 1e-9, &[start, [0.005, 0.0, 0.0001], end])
         .limit(82, b'L', start)
         .limit(83, b'L', end)
         .intersection(80, [100, 101], 81, (82, 83))
@@ -123,19 +124,22 @@ fn charted_triangle(bulge: f64, knots: [f64; 2]) -> TransmitGeometry {
 }
 
 #[test]
-fn probe_support_pcurves() {
-    let mut out = String::new();
-    for bulge in [1e-3, 1e-4, 1e-5] {
-        for knots in [[0.0, 1.0], [0.0, 0.01], [0.5, 1.0]] {
-            let decoded = charted_triangle(bulge, knots);
-            let _ = std::fmt::Write::write_fmt(
-                &mut out,
-                format_args!(
-                    "\n== {bulge} {knots:?}\n{:?}\n{:?}\n{:?}\n",
-                    decoded.geometry.procedural_curves, decoded.geometry.pcurves, decoded.losses
-                ),
-            );
-        }
+fn a_support_pcurve_whose_ends_miss_its_curve_is_removed_and_counted() {
+    let partial = IronCadLossCode::ParasolidBodyPartial.note("").code;
+    for (knots, removed) in [([0.0, 1.0], true), ([0.0, 0.01], false)] {
+        let decoded = charted_triangle(knots);
+        let [curve] = decoded.geometry.procedural_curves.as_slice() else {
+            panic!("one construction on {knots:?}");
+        };
+        let ProceduralCurveDefinition::Intersection { context, .. } = curve.definition() else {
+            panic!("an intersection on {knots:?}");
+        };
+        let [triangle, wall] = context.sides();
+        assert_eq!(triangle.pcurve.is_none(), removed, "{knots:?}");
+        assert!(wall.pcurve.is_some());
+        let counted = decoded.losses.iter().any(|loss| {
+            loss.code == partial && loss.message.starts_with("1 intersection support pcurve(s)")
+        });
+        assert_eq!(counted, removed, "{:?}", decoded.losses);
     }
-    panic!("{out}");
 }
