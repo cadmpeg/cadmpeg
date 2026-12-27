@@ -45,7 +45,8 @@ pub enum Dimension<T, P = ParameterId> {
 }
 
 impl<T: Copy, P> Dimension<T, P> {
-    pub(crate) fn literal(&self) -> Option<T> {
+    #[doc(hidden)]
+    pub fn literal(&self) -> Option<T> {
         match self {
             Self::Literal(value) => Some(*value),
             Self::Parameter(_) | Self::Negated(_) => None,

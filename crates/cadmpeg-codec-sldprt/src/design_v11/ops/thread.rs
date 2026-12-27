@@ -10,17 +10,16 @@ use cadmpeg_ir::design::ops::dressup::{StandardSize, Thread, ThreadLength, Threa
 use cadmpeg_ir::design::options::{Hand, NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::SetSelection;
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
-use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::units::UnitVector3;
 
 use super::super::read::selections::Stored;
 use super::hole::UNREAD_THREAD;
 use super::sizes::{ANGLE, LENGTH};
 use super::Reader;
 use crate::carchive::reader::{WalkedThread, WalkedThreadEnd};
-use crate::resolved_features::helix::axial_sweep;
+use crate::resolved_features::helix::{axial_sweep, pole_lines};
 use crate::sole::unanimous;
 use crate::stored::millimetres;
 
@@ -107,63 +106,25 @@ fn thread_length(reader: &mut Reader<'_>, walked: &WalkedThread) -> Option<Threa
 
 fn solid_hand(reader: &Reader<'_>, walked: &WalkedThread) -> Option<Hand> {
     let source = reader.record.source_value()?;
-    let context = reader.context;
     let (point, along) = (&walked.axis[..3], &walked.axis[3..]);
     let axis = (
         millimetres([point[0], point[1], point[2]])?.get(),
         Vector3::new(along[0], along[1], along[2]),
     );
     unanimous(
-        context
-            .names
-            .identities()
-            .iter()
-            .filter(|identity| identity.values.get(1) == Some(&source))
-            .filter_map(|identity| {
-                let face = context
-                    .faces
-                    .iter()
-                    .find(|face| face.id == identity.target)?;
-                let surface = context.surfaces.iter().find(|row| row.id == face.surface)?;
-                match surface.geometry.solved()? {
-                    SolvedSurfaceGeometry::Nurbs(nurbs) => surface_hand(nurbs, axis),
-                    _ => None,
-                }
-            }),
+        reader
+            .context
+            .nurbs_of(source)
+            .filter_map(|nurbs| surface_hand(nurbs, axis)),
     )
 }
 
 fn surface_hand(surface: &NurbsSurface, axis: (Point3, Vector3)) -> Option<Hand> {
-    let (u_count, v_count) = (surface.u_count(), surface.v_count());
-    let direction_hand = |along_v: bool| {
-        let (across, along) = if along_v {
-            (u_count, v_count)
-        } else {
-            (v_count, u_count)
-        };
-        let mut agreed: Option<Hand> = None;
-        for at in 0..across {
-            let poles = (0..along)
-                .map(|step| {
-                    if along_v {
-                        surface.pole(at, step)
-                    } else {
-                        surface.pole(step, at)
-                    }
-                    .map(FinitePoint3::get)
-                })
-                .collect::<Option<Vec<_>>>()?;
-            let Some(hand) = helix_hand(&poles, axis) else {
-                continue;
-            };
-            if agreed.is_some_and(|prior| prior != hand) {
-                return None;
-            }
-            agreed = Some(hand);
-        }
-        agreed
+    let hand = |along_v| {
+        let lines = pole_lines(surface, along_v)?;
+        unanimous(lines.iter().filter_map(|line| helix_hand(line, axis)))
     };
-    match (direction_hand(true), direction_hand(false)) {
+    match (hand(true), hand(false)) {
         (Some(hand), None) | (None, Some(hand)) => Some(hand),
         _ => None,
     }

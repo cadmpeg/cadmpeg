@@ -401,7 +401,7 @@ Sh 1001000 +4 0 +3 0 +2 0 *
         })
         .collect();
     assert_eq!(next, [3, 1, 2, 6, 4, 5, 0, 7, 8]);
-    let errors = cadmpeg_ir::validate_neutral(result.ir())
+    let errors = cadmpeg_check::validate::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .findings
         .into_iter()
@@ -718,7 +718,8 @@ Co 1001000 +2 0 *
         .coedges
         .iter()
         .all(|coedge| !coedge.pcurves.is_empty()));
-    let report = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let report =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(
         report
             .findings
@@ -784,7 +785,8 @@ So 1001000 +2 0 *
         Some([0.0, 1.0])
     );
     assert!(result.report().losses.is_empty());
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(
         validation.findings.iter().all(|finding| {
             finding.severity < cadmpeg_ir::report::Severity::Error
@@ -885,7 +887,7 @@ Co 1001000 +2 0 *
             .expect("the edge states its range");
         assert_eq!(range.endpoints(), expected, "{:?}", coedge.sense);
     }
-    let errors = cadmpeg_ir::validate_neutral(result.ir())
+    let errors = cadmpeg_check::validate::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .findings
         .into_iter()
@@ -1261,7 +1263,8 @@ Co 1001000 +2 1 +2 3 *
         .expect("required invariant");
         assert_eq!((start.x - end.x).abs(), 2.0);
     }
-    let report = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let report =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(
         report.findings.iter().all(|finding| finding.severity
             < cadmpeg_ir::report::Severity::Error

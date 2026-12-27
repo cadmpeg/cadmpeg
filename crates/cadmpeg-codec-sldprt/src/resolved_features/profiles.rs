@@ -1855,7 +1855,7 @@ pub(crate) fn finalize_unread_marker_entities(
                 entity.id(),
                 unresolved_reasons.get(marker).copied().unwrap_or("sketch-record-unavailable")
             ),
-        }));
+        }).with_entity(entity.id().as_str()));
         entity.geometry =
             SketchGeometry::native(cadmpeg_core::nonblank_literal!("sldprt:{role}-handle"));
     }
@@ -1917,7 +1917,7 @@ pub(crate) fn finalize_unread_marker_entities(
             "sketch {} entity {}: the sgSketch curve record of marker {marker} {conflict}; the entity keeps the line its marker reading gives",
             entity.sketch,
             entity.id(),
-        )));
+        )).with_entity(entity.id().as_str()));
     }
     for ((sketch, marker), conflict) in unread_admitted {
         let reason = match conflict {
@@ -2837,9 +2837,6 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                                     else {
                                         return Err(MarkerGeometryFailure::Absent);
                                     };
-                                    if start == end {
-                                        return Err(MarkerGeometryFailure::Absent);
-                                    }
                                     line_geometry(start, end)?
                                 } else {
                                     SketchGeometry::native(native_kind)
