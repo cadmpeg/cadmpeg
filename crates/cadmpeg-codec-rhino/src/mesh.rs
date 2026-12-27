@@ -510,7 +510,7 @@ pub(crate) fn decode(
     Ok(DecodedMesh {
         tessellation: Tessellation::from_parts(
             id,
-            cadmpeg_ir::tessellation::TessellationMesh::from_checked_list_lanes(
+            cadmpeg_ir::tessellation::TessellationMesh::from_list_lanes(
                 vertices,
                 triangles,
                 decoded.normals,

@@ -93,7 +93,7 @@ impl CompoundCurveConstruction {
         if components.is_empty() {
             return Err("compound curve components must not be empty");
         }
-        let [parameters] = FiniteReal::lanes([parameters]).ok_or(INVALID)?;
+        let [parameters] = FiniteReal::admit([parameters]).ok_or(INVALID)?;
         let components = components
             .into_iter()
             .map(CompoundComponent::admit)

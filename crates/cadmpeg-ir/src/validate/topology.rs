@@ -44,7 +44,7 @@ fn check_law_curves<R, V, P>(
     ctx: &DecodeContext<'_>,
     expression: &crate::geometry::laws::LawExpression<R, V, P>,
     ids: &ModelIndex<'_>,
-    procedural: &crate::geometry::ProceduralSurface,
+    owner_id: &str,
     findings: &mut Vec<Finding>,
 ) -> Result<(), CodecError> {
     let _depth = ctx.enter_nested("law reference depth")?;
@@ -54,12 +54,12 @@ fn check_law_curves<R, V, P>(
                 .curves(curve.id.as_str(), crate::index::StandardIndex)
                 .is_none()
             {
-                ref_error(findings, procedural.id.as_str(), "curve", curve.id.as_str());
+                ref_error(findings, owner_id, "curve", curve.id.as_str());
             }
         }
         crate::geometry::laws::LawExpression::Algebraic { operands, .. } => {
             for operand in operands {
-                check_law_curves(ctx, operand, ids, procedural, findings)?;
+                check_law_curves(ctx, operand, ids, owner_id, findings)?;
             }
         }
         _ => {}
@@ -899,7 +899,7 @@ pub(super) fn check_references_with<'ir>(
                 }
                 check_curve(&construction.parameter_curve, findings);
                 for variable in construction.formula.variables() {
-                    check_law_curves(ctx, variable, ids, procedural, findings)?;
+                    check_law_curves(ctx, variable, ids, procedural.id.as_str(), findings)?;
                 }
             }
             ProceduralSurfaceDefinition::Law(definition_payload) => {
@@ -908,7 +908,7 @@ pub(super) fn check_references_with<'ir>(
                     std::iter::once(&construction.primary).chain(&construction.additional)
                 {
                     for variable in formula.variables() {
-                        check_law_curves(ctx, variable, ids, procedural, findings)?;
+                        check_law_curves(ctx, variable, ids, procedural.id.as_str(), findings)?;
                     }
                 }
             }
@@ -953,7 +953,7 @@ pub(super) fn check_references_with<'ir>(
                 }
                 for formula in construction.formulas.iter() {
                     for variable in formula.variables() {
-                        check_law_curves(ctx, variable, ids, procedural, findings)?;
+                        check_law_curves(ctx, variable, ids, procedural.id.as_str(), findings)?;
                     }
                 }
             }
@@ -1336,14 +1336,26 @@ pub(super) fn check_references_with<'ir>(
                             formula,
                             ..
                         } => {
-                            check_law_curves(ctx, first_law, ids, procedural, findings)?;
-                            check_law_curves(ctx, second_law, ids, procedural, findings)?;
+                            check_law_curves(
+                                ctx,
+                                first_law,
+                                ids,
+                                procedural.id.as_str(),
+                                findings,
+                            )?;
+                            check_law_curves(
+                                ctx,
+                                second_law,
+                                ids,
+                                procedural.id.as_str(),
+                                findings,
+                            )?;
                             ([formula]).into_iter().collect::<Vec<_>>()
                         }
                     };
                     for formula in formulas {
                         for variable in formula.variables() {
-                            check_law_curves(ctx, variable, ids, procedural, findings)?;
+                            check_law_curves(ctx, variable, ids, procedural.id.as_str(), findings)?;
                         }
                     }
                 }
@@ -1613,38 +1625,6 @@ pub(super) fn check_references_with<'ir>(
                 additional,
                 ..
             } => {
-                fn check<R, V, P>(
-                    ctx: &DecodeContext<'_>,
-                    expression: &crate::geometry::laws::LawExpression<R, V, P>,
-                    ids: &ModelIndex<'_>,
-                    procedural: &crate::geometry::ProceduralCurve,
-                    findings: &mut Vec<Finding>,
-                ) -> Result<(), CodecError> {
-                    let _depth = ctx.enter_nested("law reference depth")?;
-                    match expression {
-                        crate::geometry::laws::LawExpression::Edge { curve, .. } => {
-                            if ids
-                                .curves(curve.id.as_str(), crate::index::StandardIndex)
-                                .is_none()
-                            {
-                                ref_error(
-                                    findings,
-                                    procedural.id.as_str(),
-                                    "curve",
-                                    curve.id.as_str(),
-                                );
-                            }
-                        }
-                        crate::geometry::laws::LawExpression::Algebraic { operands, .. } => {
-                            for operand in operands {
-                                check(ctx, operand, ids, procedural, findings)?;
-                            }
-                        }
-                        _ => {}
-                    }
-
-                    Ok(())
-                }
                 for side in context.sides() {
                     if let Some(surface) = &side.surface {
                         if ids
@@ -1662,7 +1642,7 @@ pub(super) fn check_references_with<'ir>(
                 }
                 for formula in std::iter::once(primary).chain(additional) {
                     for variable in formula.formula().variables() {
-                        check(ctx, variable, ids, procedural, findings)?;
+                        check_law_curves(ctx, variable, ids, procedural.id.as_str(), findings)?;
                     }
                 }
             }

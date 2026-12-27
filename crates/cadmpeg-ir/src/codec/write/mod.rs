@@ -546,10 +546,7 @@ fn finish_plan_output<E: EncoderBackend>(
         write_path => write_path,
     };
     let write_path = write_path.into_report(input.fidelity.is_some());
-    let mut report = match identity {
-        None => ExportReport::cadir(census, write_path, losses, notes),
-        Some(target) => ExportReport::native(target, census, write_path, losses, notes),
-    };
+    let mut report = ExportReport::new(identity, census, write_path, losses, notes);
     report.synthesis_cause = synthesis_cause;
     report.lowering = lowering;
     (report, coverage, payload, plan_annotations)

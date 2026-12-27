@@ -2419,7 +2419,7 @@ impl<const S: usize> Partials<S> {
         }
         let mut vectors = [[FiniteReal::ZERO; 3]; N];
         for (vector, values) in vectors.iter_mut().zip(values) {
-            *vector = FiniteReal::array(values)?;
+            *vector = FiniteReal::admit(values)?;
         }
         Some(vectors)
     }
@@ -2432,7 +2432,7 @@ impl<const S: usize> Partials<S> {
             if !self.scales[sum].iter().all(|s| s.is_finite()) {
                 return None;
             }
-            *vector = FiniteReal::array(self.values[sum])?;
+            *vector = FiniteReal::admit(self.values[sum])?;
         }
         Some(vectors)
     }
@@ -2494,7 +2494,7 @@ fn accepted_point<const S: usize>(
     let offset = partials.values[POINT];
     let point = [0, 1, 2].map(|axis| reference[axis] + offset[axis]);
     accepted(&[point], &[partials.scales[POINT]], acceptance).then_some(())?;
-    FiniteReal::array(point)
+    FiniteReal::admit(point)
 }
 
 #[inline]
@@ -3046,7 +3046,7 @@ fn curve_second_with_support<const N: usize, const RATIONAL: bool>(
         }
         d2_vals
     };
-    let second = FiniteReal::array(d2_vals)?;
+    let second = FiniteReal::admit(d2_vals)?;
     let sized = if support > 2 { support } else { 0 };
     let work = if charged {
         basis.value_work()
@@ -3188,7 +3188,7 @@ fn curve_point_slice_fixed<P: GridPole, const SUP: usize, const RATIONAL: bool>(
     if !accepted(&[point_values], &[point_scales], acceptance) {
         return None;
     }
-    let point = FiniteReal::array(point_values)?;
+    let point = FiniteReal::admit(point_values)?;
     let sized = if SUP > 2 { SUP } else { 0 };
     let point_work = if charged {
         basis.value_work() + sized * TERM_WORK
@@ -3594,10 +3594,10 @@ fn curve_first_slice_fixed<P: GridPole, const SUP: usize, const RATIONAL: bool>(
     if !accepted(&[point_values], &[point_scales], acceptance) {
         return None;
     }
-    let point = FiniteReal::array(point_values)?;
+    let point = FiniteReal::admit(point_values)?;
     let point_work = basis.value_work() + sum_work;
     let tangent = if accepted(&[du_values], &[du_scales], acceptance) {
-        FiniteReal::array(du_values).map(|tangent| (tangent, basis.slope_work() + sized + sum_work))
+        FiniteReal::admit(du_values).map(|tangent| (tangent, basis.slope_work() + sized + sum_work))
     } else {
         None
     };
@@ -3851,10 +3851,10 @@ fn curve_with_support<const ORDER: usize, const N: usize, const RATIONAL: bool, 
     if !accepted(&[point_values], &[point_scales], acceptance) {
         return None;
     }
-    let point = FiniteReal::array(point_values)?;
+    let point = FiniteReal::admit(point_values)?;
     let point_work = basis.value_work() + sum_work;
     let tangent = if ORDER >= 1 && accepted(&[du_values], &[du_scales], acceptance) {
-        FiniteReal::array(du_values).map(|tangent| (tangent, basis.slope_work() + sized + sum_work))
+        FiniteReal::admit(du_values).map(|tangent| (tangent, basis.slope_work() + sized + sum_work))
     } else {
         None
     };

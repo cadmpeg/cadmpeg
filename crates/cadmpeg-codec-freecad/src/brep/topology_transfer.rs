@@ -587,7 +587,7 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                         index.to_string(),
                     ))
                     .map_err(|error| CodecError::malformed(error.to_string()))?,
-                    TessellationMesh::from_checked_list_lanes(
+                    TessellationMesh::from_list_lanes(
                         triangulation.nodes().to_vec(),
                         triangulation.triangles().to_vec(),
                         triangulation.normals().map(<[_]>::to_vec),
@@ -1028,7 +1028,7 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
             .map(|index| {
                 let triangulation = index.resolve(self.tables.triangulations)?;
                 let index = index.index();
-                let mesh = TessellationMesh::from_checked_list_lanes(
+                let mesh = TessellationMesh::from_list_lanes(
                     triangulation.nodes().to_vec(),
                     triangulation.triangles().to_vec(),
                     triangulation.normals().map(<[_]>::to_vec),

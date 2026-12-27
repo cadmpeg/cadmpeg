@@ -1362,3 +1362,33 @@ fn a_datum_target_names_a_datum_and_is_placed_rigidly_in_one_definition() {
         assert_no_pmi_errors(&mut ir);
     }
 }
+
+#[test]
+fn long_acyclic_placement_annotation_chain_validates_without_stack_overflow() {
+    let count = 30_000;
+    let mut ir = CadIr::empty();
+    let id = |index: usize| PmiId::mint(format!("test:model:pmi#{index}")).expect("valid identity");
+    for index in 0..count {
+        let placement = if index + 1 < count {
+            Placement::Annotation {
+                on: id(index + 1),
+                at: None,
+                rotation: None,
+            }
+        } else {
+            Placement::Plane {
+                plane: Transform::identity(),
+                at: None,
+                rotation: None,
+            }
+        };
+        let presentation = Presentation::new(None, Some(placement), Vec::new());
+        ir.model.pmi.push(PmiAnnotation::new(
+            id(index),
+            Vec::new(),
+            PmiDefinition::Presentation(presentation),
+        ));
+    }
+    let findings = pmi_errors(&mut ir);
+    assert!(findings.is_empty(), "{findings:#?}");
+}

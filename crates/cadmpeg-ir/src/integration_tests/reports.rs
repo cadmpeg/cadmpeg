@@ -26,7 +26,8 @@ fn unclassified_reports_serialize_empty_dialect_keys() {
         decode
     );
 
-    let export = ExportReport::cadir(
+    let export = ExportReport::new(
+        None,
         EntityCensus {
             basis: CensusBasis::TargetRecords,
             counts: BTreeMap::new(),

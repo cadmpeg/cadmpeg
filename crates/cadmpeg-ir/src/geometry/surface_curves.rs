@@ -248,7 +248,7 @@ impl SurfaceCurveTail {
         let (Some(first), Some(second), Some(solved_range), Some(cache)) = (
             first,
             second,
-            FiniteReal::optional(solved_range),
+            FiniteReal::admit(solved_range),
             cache.admit(),
         ) else {
             return Err(INVALID);

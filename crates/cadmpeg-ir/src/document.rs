@@ -1323,7 +1323,7 @@ macro_rules! declare_document_arenas {
 
             pub(crate) fn repro_edges(self, graph: &mut crate::repro::selection::Graph<'a>) -> Result<(), CodecError> {
                 $(for entity in self.$home.$field.iter() {
-                    graph.references(entity)?;
+                    graph.references(stringify!($home), stringify!($field), entity)?;
                 })*
                 for region in &self.geometry.regions {
                     graph.child(region.body.as_str(), region.id.as_str());

@@ -127,3 +127,39 @@ fn repro_native_privacy_tells_byte_payloads_from_tokens() {
         }
     );
 }
+
+#[test]
+fn repro_native_privacy_classifies_records_nested_past_serde_json_default_depth() {
+    #[derive(serde::Deserialize)]
+    struct Deep {
+        id: String,
+        kind: String,
+        _nested: serde_json::Value,
+    }
+    let depth = 132;
+    let nested = format!("{}1{}", "[".repeat(depth), "]".repeat(depth));
+    let json = format!(r#"{{"id":"synthetic:s:record#1","kind":"line","_nested":{nested}}}"#);
+    #[derive(serde::Deserialize)]
+    #[serde(try_from = "Deep")]
+    struct CheckedDeep;
+    impl TryFrom<Deep> for CheckedDeep {
+        type Error = &'static str;
+        fn try_from(deep: Deep) -> Result<Self, Self::Error> {
+            let _ = deep.id;
+            let _ = deep._nested;
+            if deep.kind != "line" {
+                return Err("kind must be line");
+            }
+            Ok(Self)
+        }
+    }
+    let fields = collect(20, || {
+        observe::<CheckedDeep>("synthetic:s:record#1", &json);
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(
+        fields.get("synthetic:s:record#1"),
+        Some(&tokens(&["/kind"]))
+    );
+}

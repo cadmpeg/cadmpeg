@@ -8,8 +8,8 @@ use std::collections::BTreeMap;
 
 #[test]
 fn a_native_export_report_states_its_payload_and_names_its_target() {
-    let report = ExportReport::native(
-        cadmpeg_core::dialect_id!("step:ap242-e3"),
+    let report = ExportReport::new(
+        Some(cadmpeg_core::dialect_id!("step:ap242-e3")),
         EntityCensus {
             basis: CensusBasis::TargetRecords,
             counts: BTreeMap::new(),
@@ -80,8 +80,8 @@ fn label(value: &str) -> cadmpeg_core::text::NonBlankString {
 }
 
 fn bare_native() -> ExportReport {
-    ExportReport::native(
-        cadmpeg_core::dialect_id!("step:ap242-e3"),
+    ExportReport::new(
+        Some(cadmpeg_core::dialect_id!("step:ap242-e3")),
         EntityCensus {
             basis: CensusBasis::TargetRecords,
             counts: BTreeMap::new(),
