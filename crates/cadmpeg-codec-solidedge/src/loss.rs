@@ -894,7 +894,10 @@ impl SolidEdgeLossCode {
                 "source.dialect-layer-collision",
                 LossTaxonomy::DecodeDiagnostic,
             ),
-            Self::KernelUnverified => ("kernel.unverified", LossTaxonomy::SourceDialectUnverified),
+            Self::KernelUnverified => (
+                "source.kernel-dialect-unverified",
+                LossTaxonomy::SourceDialectUnverified,
+            ),
             Self::KernelSchemaFieldsAssumed => (
                 "kernel.schema-fields-assumed",
                 LossTaxonomy::SourceDialectUnverified,

@@ -915,7 +915,7 @@ bytes, operand entries and trailing value block.
 
 **Need.** Save a chamfer of each of the two types with one edge set, with two and with three, with a different reference face for each set.
 
-### DR-5239. `Attachments` stream of a drawing
+### DR-5426. `Attachments` stream of a drawing
 
 **Question.** Does a drawing store the root stream `Attachments`, and does it hold the site records of an assembly?
 
