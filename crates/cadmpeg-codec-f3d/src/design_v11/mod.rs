@@ -406,7 +406,9 @@ pub(crate) fn project(
             .or_else(|| walk.and_then(|walk| walk.scope_histories.get(id)))
             .map(String::as_str)
     };
-    let tails = StateTailsIndex::new(records).tails(history_of);
+    let tails_index = StateTailsIndex::new(records);
+    losses.extend(tails_index.assumed_results(history_of));
+    let tails = tails_index.tails(history_of);
     let listing = documents.keys().cloned().collect::<BTreeSet<_>>();
     let mut scopes = BTreeMap::new();
     let mut hosted = Vec::new();
@@ -1200,6 +1202,27 @@ impl<'a> StateTailsIndex<'a> {
             contexts: unlinked_derive_tails(&records.design_feature_timelines).collect(),
             timelines: &records.design_feature_timelines,
         }
+    }
+
+    /// The loss that names each hole whose thread states its result, where a
+    /// later item consumes each body of the two.
+    fn assumed_results<'h>(
+        &self,
+        history_of: impl Fn(&str) -> Option<&'h str>,
+    ) -> Option<LossNote> {
+        let consumed = self.entries.iter().filter_map(|&(stream, record, scope)| {
+            let thread = self.thread_results.get(&(stream, record))?;
+            let history = history_of(&scope.id)?;
+            let joined = scope.output_bodies.is_empty() && history_of(&thread.id) == Some(history);
+            joined.then_some(scope.id.as_str())
+        });
+        let holes = consumed.collect::<crate::loss::named_records::NamedRecords>();
+        (!holes.is_empty()).then(|| {
+            F3dLossCode::HistoryHoleThreadStateAssumed.note_records(
+                &holes,
+                "Hole scope(s) have no current result body. A later timeline item consumes the bodies that each of them and its Thread change, and the state after the Hole is assumed to be the state after the Thread.",
+            )
+        })
     }
 
     pub(crate) fn tails<'h: 'a>(

@@ -428,6 +428,22 @@ fn a_hole_owns_the_consumed_result_of_its_thread() {
         }
         assert!(continues(&hole, &thread), "{inferred:?}");
     }
+    let assumed = |scopes: &[DesignParameterScope], histories: [&'static str; 2]| {
+        let records = Records {
+            design_parameter_scopes: scopes.to_vec(),
+            ..Default::default()
+        };
+        let history = |id: &str| Some(histories[usize::from(id != scopes[0].id)]);
+        let loss = StateTailsIndex::new(&records).assumed_results(history);
+        loss.is_some_and(|loss| {
+            assert_eq!(loss.code, F3dLossCode::HistoryHoleThreadStateAssumed.kind());
+            loss.message.starts_with("1 ") && loss.message.contains(&scopes[0].id)
+        })
+    };
+    let pair = [hole.clone(), thread.clone()];
+    assert!(assumed(&pair, ["one", "one"]));
+    assert!(!assumed(&pair, ["one", "other"]));
+    assert!(!assumed(&tapped(), ["one", "one"]));
     let [current_hole, current_thread] = tapped();
     assert!(!continues(&hole, &current_thread));
     assert!(!continues(&current_hole, &thread));
