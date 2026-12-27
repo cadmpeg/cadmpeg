@@ -732,6 +732,27 @@ impl<'a> ContainerScan<'a> {
             .find(|entry| self.is_design_stream(entry, expected_role))
     }
 
+    /// The `MetaStream.dat` entry beside the `BulkStream.dat` entry `bulk`.
+    pub(crate) fn paired_meta(&self, bulk: &str) -> Option<&ContainerEntry> {
+        self.entries
+            .iter()
+            .find(|entry| cadmpeg_f3d_native::ids::are_paired_streams(&entry.name, bulk))
+    }
+
+    /// The `BulkStream.dat` entry beside the `MetaStream.dat` entry `meta`.
+    pub(crate) fn paired_bulk(&self, meta: &str) -> Option<&ContainerEntry> {
+        self.entries
+            .iter()
+            .find(|entry| cadmpeg_f3d_native::ids::are_paired_streams(meta, &entry.name))
+    }
+
+    /// The serializer magic of the `MetaStream.dat` beside `bulk`.
+    pub(crate) fn serializer_magic(&self, bulk: &str) -> Result<u32, CodecError> {
+        let name = cadmpeg_f3d_native::ids::meta_stream_name(bulk)
+            .ok_or_else(|| CodecError::malformed(format_args!("{bulk} is not a BulkStream")))?;
+        crate::metastream::serializer_magic(self.entry_bytes(&name)?, &name)
+    }
+
     pub(crate) fn parsed_metastream(
         &self,
         name: &str,
@@ -2295,10 +2316,7 @@ fn bound_design_bulk_streams(scan: &mut ContainerScan<'_>) {
         .map(|entry| entry.name.clone())
         .collect::<Vec<_>>();
     for name in bulk_streams {
-        let Some(meta_name) = name
-            .strip_suffix("BulkStream.dat")
-            .map(|prefix| format!("{prefix}MetaStream.dat"))
-        else {
+        let Some(meta_name) = cadmpeg_f3d_native::ids::meta_stream_name(&name) else {
             continue;
         };
         let (Some(view), Ok(meta)) = (scan.entry_view(&name), scan.parsed_metastream(&meta_name))

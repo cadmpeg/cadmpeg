@@ -6242,11 +6242,7 @@ pub(super) fn closed_sketch_profiles<'a>(
         pruned.retain(|_| bridges.next() == Some(false));
         let mut b_profiles: Vec<Vec<SketchEntityUse>> = Vec::new();
         for profile in branched_line_profiles(&pruned, &edges, &edge_nodes, linear_tolerance) {
-            let mut counts = FastMap::<cadmpeg_ir::design::ids::SketchEntityId, usize>::default();
-            for u in &profile {
-                *counts.entry(u.entity.clone()).or_insert(0) += 1;
-            }
-            if counts.values().all(|&c| c == 1) {
+            if cadmpeg_core::decode::repeated_keys(profile.iter().map(|u| &u.entity)).is_empty() {
                 b_profiles.push(profile);
             }
         }

@@ -8,7 +8,7 @@
 //! face the plane through it with its outward normal, and a cylindrical face
 //! its axis.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::refs::EntityRef;
@@ -44,10 +44,7 @@ pub(crate) fn elements(ir: &CadIr, autograph: &Autograph) -> Elements {
         .iter()
         .map(|face| (&face.id, face))
         .collect();
-    let mut out = Datums::new();
-    let mut refused = NoConnectors::new();
-    let mut stated = BTreeSet::new();
-    let mut repeated = BTreeSet::new();
+    let mut stated = BTreeMap::new();
     for (entity, entry) in ir.design.names.entries() {
         let (EntityRef::Face(id), Some(native)) = (entity, &entry.native) else {
             continue;
@@ -69,15 +66,10 @@ pub(crate) fn elements(ir: &CadIr, autograph: &Autograph) -> Elements {
         let Some(face) = faces.get(id) else {
             continue;
         };
-        let signature = record.signature();
-        if !stated.insert(signature.clone()) {
-            repeated.insert(signature);
-            continue;
-        }
         let geometry = surfaces
             .get(&face.surface)
             .and_then(|surface| surface.solved());
-        let datum = match geometry {
+        let element = match geometry {
             Some(SolvedSurfaceGeometry::Plane(plane)) => {
                 let origin = plane.origin().get();
                 let normal = plane.frame().axis().as_raw();
@@ -85,35 +77,41 @@ pub(crate) fn elements(ir: &CadIr, autograph: &Autograph) -> Elements {
                     Sense::Forward => 1.0,
                     Sense::Reversed => -1.0,
                 };
-                Datum {
+                Ok(Datum {
                     kind: DatumKind::Plane,
                     origin: [origin.x, origin.y, origin.z],
                     direction: [sign * normal.x, sign * normal.y, sign * normal.z],
                     reference: None,
                     name: entry.name.clone(),
-                }
+                })
             }
             Some(SolvedSurfaceGeometry::Cylinder(cylinder)) => {
                 let origin = cylinder.origin().get();
                 let axis = cylinder.frame().axis().as_raw();
-                Datum {
+                Ok(Datum {
                     kind: DatumKind::Axis,
                     origin: [origin.x, origin.y, origin.z],
                     direction: [axis.x, axis.y, axis.z],
                     reference: None,
                     name: entry.name.clone(),
-                }
+                })
             }
-            other => {
-                refused.insert(signature, NoConnector::Surface(word(other)));
-                continue;
-            }
+            other => Err(NoConnector::Surface(word(other))),
         };
-        out.insert(signature, datum);
+        cadmpeg_core::decode::insert_unique(&mut stated, record.signature(), element);
     }
-    for signature in repeated {
-        out.remove(&signature);
-        refused.remove(&signature);
+    let mut out = Datums::new();
+    let mut refused = NoConnectors::new();
+    for (signature, element) in stated {
+        match element {
+            Some(Ok(datum)) => {
+                out.insert(signature, datum);
+            }
+            Some(Err(reason)) => {
+                refused.insert(signature, reason);
+            }
+            None => {}
+        }
     }
     for record in split.iter().filter_map(|number| autograph.face(*number)) {
         refused.insert(record.signature(), NoConnector::Split);

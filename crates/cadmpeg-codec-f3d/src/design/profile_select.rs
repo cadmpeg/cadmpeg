@@ -5043,11 +5043,11 @@ pub(in crate::design) fn transition_inserted_profile_selection(
         matches!(selection, ResolvedProfileSelection::Loops(loops) if !loops.is_empty())
     }) {
         let mut loops = Vec::new();
-        let mut loop_counts: HashMap<u32, usize> = HashMap::new();
+        let mut stated: HashMap<u32, Option<()>> = HashMap::new();
         for selection in selections.iter().flatten() {
             let ResolvedProfileSelection::Loops(selected) = selection else { continue; };
             for profile in selected.iter().copied() {
-                *loop_counts.entry(profile).or_insert(0) += 1;
+                cadmpeg_core::decode::insert_unique(&mut stated, profile, ());
                 if !loops.contains(&profile) {
                     loops.push(profile);
                 }
@@ -5066,7 +5066,7 @@ pub(in crate::design) fn transition_inserted_profile_selection(
             let multi_face_loops: Vec<u32> = loops
                 .iter()
                 .copied()
-                .filter(|p| loop_counts.get(p).copied().unwrap_or(0) >= 2)
+                .filter(|p| stated.get(p) == Some(&None))
                 .collect();
             if !multi_face_loops.is_empty()
                 && multi_face_loops.len() < loops.len()

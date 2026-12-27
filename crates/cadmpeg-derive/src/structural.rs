@@ -10,7 +10,7 @@
 
 use proc_macro::{Delimiter, TokenStream, TokenTree};
 
-use super::attrs::{outer_serde_attrs, split, unwrapped};
+use super::attrs::{outer_attrs, outer_serde_attrs, split, unwrapped};
 use super::tagged::{closing_angle, default_at};
 
 const TRAIT: &str = "::cadmpeg_ir::structural_order::StructuralOrd";
@@ -50,7 +50,7 @@ pub(super) fn derive_one_zero(input: TokenStream) -> Result<String, String> {
         .collect();
     for path in associated_types(input.clone(), &parameters)
         .into_iter()
-        .chain(explicit_zero_bounds(input))
+        .chain(explicit_zero_bounds(input)?)
     {
         item.clause.push_str(&path);
         item.clause.push_str(": ");
@@ -60,29 +60,18 @@ pub(super) fn derive_one_zero(input: TokenStream) -> Result<String, String> {
     Ok(expand_one_zero(&item, ZERO))
 }
 
-fn explicit_zero_bounds(input: TokenStream) -> Vec<String> {
+fn explicit_zero_bounds(input: TokenStream) -> Result<Vec<String>, String> {
     let tokens: Vec<_> = input.into_iter().collect();
     let mut bounds = Vec::new();
-    for pair in tokens.windows(2) {
-        let [TokenTree::Punct(hash), TokenTree::Group(attribute)] = pair else {
-            continue;
-        };
-        if hash.as_char() != '#' || attribute.delimiter() != Delimiter::Bracket {
-            continue;
-        }
-        let meta: Vec<_> = attribute.stream().into_iter().collect();
-        if let [TokenTree::Ident(name), TokenTree::Group(args)] = meta.as_slice() {
-            if name.to_string() == "one_zero" && args.delimiter() == Delimiter::Parenthesis {
-                let args: Vec<_> = args.stream().into_iter().collect();
-                bounds.extend(
-                    split(&args, true)
-                        .into_iter()
-                        .map(|part| part.iter().cloned().collect::<TokenStream>().to_string()),
-                );
-            }
-        }
+    for (_, arguments) in outer_attrs(&tokens, &mut 0, "one_zero", "OneZero")? {
+        let arguments: Vec<_> = arguments.into_iter().collect();
+        bounds.extend(
+            split(&arguments, true)
+                .into_iter()
+                .map(|part| part.iter().cloned().collect::<TokenStream>().to_string()),
+        );
     }
-    bounds
+    Ok(bounds)
 }
 
 fn associated_types(input: TokenStream, parameters: &[&str]) -> std::collections::BTreeSet<String> {
