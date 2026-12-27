@@ -35,7 +35,7 @@ fn periodic_spline(name: &str) -> SketchEntity {
         name,
         PcurveNurbs::from_lanes(
             3,
-            (0..11).map(f64::from).collect(),
+            (0..11).map(f64::from).collect::<Vec<_>>(),
             corners
                 .into_iter()
                 .cycle()
