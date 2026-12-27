@@ -16,7 +16,7 @@ use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
-use cadmpeg_ir::geometry::periods::{ring_band, LoopWalk, RingBand};
+use cadmpeg_ir::geometry::periods::{band_above, ring_band, LoopWalk, RingBand};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedPatch, RevolvedProfile};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
@@ -254,17 +254,16 @@ pub(super) fn face_sides(
     sense: Sense,
     loops: &[LoopSpan],
 ) -> Option<(Vec<Point2>, [Vec<f64>; 2])> {
-    let orientation = if sense == Sense::Reversed { -1.0 } else { 1.0 };
     let mut sides: [(Vec<usize>, Vec<usize>); 2] = Default::default();
     for (position, span) in loops.iter().enumerate() {
-        let (axis, side) = match span.winding {
+        let (around, turn) = match span.winding {
             [0, 0] => continue,
-            [turn, 0] => (1, f64::from(turn) * orientation),
-            [0, turn] => (0, -f64::from(turn) * orientation),
+            [turn, 0] => (0, turn),
+            [0, turn] => (1, turn),
             _ => return None,
         };
-        let (lowers, uppers) = &mut sides[axis];
-        if side > 0.0 {
+        let (lowers, uppers) = &mut sides[1 - around];
+        if band_above(around, turn > 0, sense == Sense::Reversed) {
             lowers.push(position);
         } else {
             uppers.push(position);
