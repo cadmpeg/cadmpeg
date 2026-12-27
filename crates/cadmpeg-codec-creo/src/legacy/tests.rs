@@ -805,9 +805,21 @@ fn principal_unit_system_accepts_identical_repeated_records() {
 fn model_name_rejects_case_insensitive_null_placeholder() {
     let data = b"@Solid 1 0\n@model_name 2 10\n0 1 ->\n1 2 null\n@Other 3 0\n0 3 ->\n1 2 PART1\n";
     let persistence = crate::test_support::legacy_persistence(data);
-    assert_eq!(persistence.model_name(), None);
+    assert_eq!(
+        persistence.model_name().map(|(name, _)| name),
+        Some("PART1".to_string())
+    );
     assert_eq!(
         persistence.first_source_model_name().map(|(name, _)| name),
+        Some("PART1".to_string())
+    );
+
+    let conflicting = b"@Solid 1 0\n@model_name 2 10\n0 1 ->\n1 2 null\n\
+        @Other 3 0\n0 3 ->\n1 2 PART1\n@Other2 4 0\n0 4 ->\n1 2 PART2\n";
+    let conflicting = crate::test_support::legacy_persistence(conflicting);
+    assert_eq!(conflicting.model_name(), None);
+    assert_eq!(
+        conflicting.first_source_model_name().map(|(name, _)| name),
         Some("PART1".to_string())
     );
 }
