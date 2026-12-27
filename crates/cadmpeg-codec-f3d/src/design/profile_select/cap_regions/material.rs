@@ -45,6 +45,7 @@ use super::{
 };
 use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides};
 use crate::design::profile_select::ring_names::RingNames;
+use crate::design::profile_select::transition_check::OutlineEdits;
 use crate::design::profile_select::{ResolvedProfileSelection, ScopedExtrudeProfileResolution};
 use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion};
 use crate::design::sketches::Sketch;
@@ -1601,6 +1602,8 @@ pub(in crate::design::profile_select) struct ChangedRegions {
     pub(in crate::design::profile_select) ruled_out: usize,
     /// How many regions without work for the step the stored rings run around.
     pub(in crate::design::profile_select) taken: usize,
+    /// How the outline differs from the stored rings.
+    pub(in crate::design::profile_select) edits: OutlineEdits,
 }
 
 impl ChangedRegions {
@@ -1700,6 +1703,7 @@ pub(in crate::design::profile_select) fn changed_regions(
             profile,
             ruled_out: idle.len() - taken,
             taken,
+            edits: OutlineEdits::default(),
         }))
 }
 
