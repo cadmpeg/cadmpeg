@@ -6,21 +6,19 @@ use std::sync::Arc;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::unknown::UnknownRecord;
 
 use super::minter::ScopeMinter;
 use super::paged::{SlotPagedMap, SlotPagedSet};
 use super::types::{AdditiveTraceTotals, AsmSlotChange, OrderKey, OrderPass};
 use crate::brep::dense::{RecordKind, FLAG_EMPTY_HEAD, FLAG_HAS_SUBTYPE_OPEN};
-use crate::brep::emit::{edge_tolerance, invalid_vertex_tolerance};
+use crate::brep::entity::{invalid_edge_tolerance, invalid_vertex_tolerance};
 use crate::history::{
     ArchiveLease, ArchiveRecordKey, ByteSubtypeTable, EntityChange, ReferenceReach as ArchiveReach,
     RevisionMeta, SlotId,
 };
 use crate::nurbs::toks::{ReferenceReach as TokenReach, SubtypeTable};
 use crate::sab::{Record, Token};
-use crate::units::LEN_TO_MM;
 
 /// Reason [`SlotAdmissionTracker::validate`] rejects the live active table.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -675,10 +673,7 @@ impl PassthroughUnknownTracker {
         if kind == RecordKind::TVertex && invalid_vertex_tolerance(record) {
             mask |= PassthroughTriggerMask::INVALID_TVERTEX_TOL;
         }
-        if kind == RecordKind::TEdge
-            && edge_tolerance(record)
-                .is_some_and(|value| PositiveLength::new(value * LEN_TO_MM).is_none())
-        {
+        if kind == RecordKind::TEdge && invalid_edge_tolerance(record) {
             mask |= PassthroughTriggerMask::INVALID_TEDGE_TOL;
         }
         if (flags & FLAG_EMPTY_HEAD) != 0 {
