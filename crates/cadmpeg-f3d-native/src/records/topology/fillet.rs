@@ -2,6 +2,7 @@
 //! Fillet radius groups, radius laws and the historical binding they carry.
 
 use super::body_recipe::AsmHistoricalEntityKind;
+use crate::records::serde_column::SliceColumn;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -77,24 +78,9 @@ enum DesignFilletRadiusLawRef<'a> {
     Variable {
         start_radius_parameter_record_index: u32,
         end_radius_parameter_record_index: u32,
-        middle_radius_parameter_record_indices: FilletMiddleRadius<'a>,
-        middle_parameter_record_indices: FilletMiddleParameter<'a>,
+        middle_radius_parameter_record_indices: SliceColumn<'a, DesignFilletMidpoint, u32>,
+        middle_parameter_record_indices: SliceColumn<'a, DesignFilletMidpoint, u32>,
     },
-}
-
-struct FilletMiddleRadius<'a>(&'a [DesignFilletMidpoint]);
-struct FilletMiddleParameter<'a>(&'a [DesignFilletMidpoint]);
-
-impl Serialize for FilletMiddleRadius<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.0.iter().map(|row| row.radius_parameter_record_index))
-    }
-}
-
-impl Serialize for FilletMiddleParameter<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.0.iter().map(|row| row.parameter_record_index))
-    }
 }
 
 impl Serialize for DesignFilletRadiusLaw {
@@ -124,8 +110,12 @@ impl Serialize for DesignFilletRadiusLaw {
             } => DesignFilletRadiusLawRef::Variable {
                 start_radius_parameter_record_index: *start_radius_parameter_record_index,
                 end_radius_parameter_record_index: *end_radius_parameter_record_index,
-                middle_radius_parameter_record_indices: FilletMiddleRadius(middle),
-                middle_parameter_record_indices: FilletMiddleParameter(middle),
+                middle_radius_parameter_record_indices: SliceColumn::new(middle, |row| {
+                    row.radius_parameter_record_index
+                }),
+                middle_parameter_record_indices: SliceColumn::new(middle, |row| {
+                    row.parameter_record_index
+                }),
             },
         };
         borrowed.serialize(serializer)

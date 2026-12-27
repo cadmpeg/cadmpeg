@@ -14,8 +14,8 @@ use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 
 use crate::design::construction::{
-    AnyConstruction, Construction, ConstructionInput, ConstructionKind, FrameAxis, InputReference,
-    InputRole, Kind, PostStep, Relation, ScalarDimension, Subject,
+    Construction, ConstructionInput, ConstructionKind, FrameAxis, InputReference, InputRole, Kind,
+    PostStep, Relation, ScalarDimension, Subject,
 };
 use crate::design::dimension::Dimension;
 use crate::design::evaluation::Evaluation;
@@ -292,29 +292,13 @@ fn leading_offset<K: ConstructionKind>(
     else {
         return;
     };
-    let mut whole_coincident = construction.inputs.iter().enumerate().filter(|(_, input)| {
-        matches!(
-            input.role,
-            Some(InputRole {
-                subject: Subject::Whole,
-                relation: Relation::Coincident,
-            })
-        )
-    });
-    let (Some((at, input)), None) = (whole_coincident.next(), whole_coincident.next()) else {
+    let Some(at) =
+        crate::design::construction::sole_planar_whole_coincident(&construction.inputs, |one| {
+            facts.picks_plane(one)
+        })
+    else {
         return;
     };
-    let planar = match &input.reference {
-        Some(InputReference::Picks(selection)) => matches!(
-            &selection.picks,
-            Picks::Named(picks) if matches!(picks.as_slice(), [one] if facts.picks_plane(one))
-        ),
-        Some(InputReference::Built(built)) => matches!(built.as_ref(), AnyConstruction::Plane(_)),
-        None => false,
-    };
-    if !planar || input.value.is_some() || input.reversed.is_some() {
-        return;
-    }
     let PostStep::Translate { distance, .. } = construction.after.remove(0) else {
         return;
     };

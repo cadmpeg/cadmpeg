@@ -160,12 +160,7 @@ pub(super) fn direction(
         .local()
         .filter(|_| decoded.inputs_complete)
         .and_then(|(target, _)| u32::try_from(target).ok())
-        .filter(|target| {
-            scope
-                .reference_members()
-                .values()
-                .any(|member| member == target)
-        });
+        .filter(|target| scope.names_record(*target));
     Ok(
         selector.map(|selector_record_index| DesignRuledSurfaceDirection {
             carrier_record_index: carrier,

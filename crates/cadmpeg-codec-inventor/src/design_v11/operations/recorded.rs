@@ -282,12 +282,33 @@ fn project(
                 )
             }))
         }
-        Operation::Patch { profile } => {
+        Operation::Patch { bounds } => {
+            let patch_bounds = match bounds {
+                crate::feature::operation::PatchRead::Profile(profile) => {
+                    cadmpeg_ir::design::ops::surface::PatchBounds::Profile(
+                        selections::state_profile(Some(profile), sketches)?,
+                    )
+                }
+                crate::feature::operation::PatchRead::Loop(curves) => {
+                    let outer = curves
+                        .iter()
+                        .map(|id| {
+                            let pick = cadmpeg_ir::design::selection::Picked::new(
+                                cadmpeg_ir::design::selection::PickTarget::SketchEntity(id.clone()),
+                            );
+                            Ok(cadmpeg_ir::design::ops::surface::PatchEdge::new(
+                                selections::selection(vec![pick])?,
+                            ))
+                        })
+                        .collect::<Projected<Vec<_>>>()?;
+                    cadmpeg_ir::design::ops::surface::PatchBounds::Loops {
+                        outer,
+                        inner: Vec::new(),
+                    }
+                }
+            };
             FeatureOperation::Patch(Box::new(cadmpeg_ir::design::ops::surface::Patch::new(
-                cadmpeg_ir::design::ops::surface::PatchBounds::Profile(selections::state_profile(
-                    Some(profile),
-                    sketches,
-                )?),
+                patch_bounds,
                 cadmpeg_ir::design::options::SheetOutput {
                     solid: Some(cadmpeg_ir::design::options::Solidify::Sheet),
                     boolean: Some(cadmpeg_ir::design::options::Boolean::NewBody),

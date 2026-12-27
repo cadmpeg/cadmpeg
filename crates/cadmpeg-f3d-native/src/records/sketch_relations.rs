@@ -4,7 +4,7 @@
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use super::{
-    identity::{Located, ReferenceRun},
+    identity::{DesignAffineTransform, Located, ReferenceRun},
     references::DesignClassTag,
 };
 use crate::records::serde_column::SliceColumn;
@@ -291,15 +291,15 @@ impl std::ops::Deref for SketchRelationReturnMembers {
     }
 }
 
-/// Finite row-major native glyph placement in centimetres.
+/// Row-major native glyph placement in centimetres.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "[[f64; 4]; 4]", into = "[[f64; 4]; 4]")]
-pub struct SketchGlyphTransform([[f64; 4]; 4]);
+pub struct SketchGlyphTransform(DesignAffineTransform);
 
 impl SketchGlyphTransform {
     #[must_use]
     pub fn rows(self) -> [[f64; 4]; 4] {
-        self.0
+        self.0.rows()
     }
 }
 
@@ -307,18 +307,15 @@ impl TryFrom<[[f64; 4]; 4]> for SketchGlyphTransform {
     type Error = SketchRelationPayloadError;
 
     fn try_from(rows: [[f64; 4]; 4]) -> Result<Self, Self::Error> {
-        if rows.iter().flatten().any(|value| !value.is_finite()) {
-            return Err(SketchRelationPayloadError(
-                "sketch relation glyph_transforms contains a non-finite coefficient".into(),
-            ));
-        }
-        Ok(Self(rows))
+        rows.try_into()
+            .map(Self)
+            .map_err(SketchRelationPayloadError)
     }
 }
 
 impl From<SketchGlyphTransform> for [[f64; 4]; 4] {
     fn from(transform: SketchGlyphTransform) -> Self {
-        transform.0
+        transform.rows()
     }
 }
 
@@ -721,24 +718,10 @@ fn zip_relation_members(
     ordinals: Vec<u32>,
     resolved: Vec<SketchRelationOperand>,
 ) -> Result<SketchRelationMembers, SketchRelationPayloadError> {
-    let len = members.len();
-    let offsets = pad_or_check("member_offsets", offsets, len, 0)?;
-    let resolved = pad_or_check(
-        "resolved_members",
-        resolved.into_iter().map(Some).collect(),
-        len,
-        None,
-    )?;
-    let ordinals = if ordinals.is_empty() {
-        (0..len).map(|_| None).collect::<Vec<_>>()
-    } else if ordinals.len() == len {
-        ordinals.into_iter().map(Some).collect::<Vec<_>>()
-    } else {
-        return Err(SketchRelationPayloadError(
-            "sketch relation member_relation_ordinals length does not match members".into(),
-        ));
-    };
-    (members
+    column_holds("member_offsets", &offsets, members.len())?;
+    let ordinals = optional_column("member_relation_ordinals", ordinals, members.len())?;
+    let resolved = optional_column("resolved_members", resolved, members.len())?;
+    members
         .into_iter()
         .zip(offsets)
         .zip(ordinals)
@@ -753,9 +736,9 @@ fn zip_relation_members(
                 offset,
                 relation_ordinal,
             })
-        }))
-    .collect::<Result<Vec<_>, _>>()?
-    .try_into()
+        })
+        .collect::<Result<Vec<_>, _>>()?
+        .try_into()
 }
 
 fn zip_return_members(
@@ -763,15 +746,9 @@ fn zip_return_members(
     offsets: Vec<u32>,
     resolved: Vec<SketchRelationOperand>,
 ) -> Result<SketchRelationReturnMembers, SketchRelationPayloadError> {
-    let len = members.len();
-    let offsets = pad_or_check("return_member_offsets", offsets, len, 0)?;
-    let resolved = pad_or_check(
-        "resolved_return_members",
-        resolved.into_iter().map(Some).collect(),
-        len,
-        None,
-    )?;
-    (members
+    column_holds("return_member_offsets", &offsets, members.len())?;
+    let resolved = optional_column("resolved_return_members", resolved, members.len())?;
+    members
         .into_iter()
         .zip(offsets)
         .zip(resolved)
@@ -784,27 +761,36 @@ fn zip_return_members(
                 )?,
                 offset,
             })
-        }))
-    .collect::<Result<Vec<_>, _>>()?
-    .try_into()
+        })
+        .collect::<Result<Vec<_>, _>>()?
+        .try_into()
 }
 
-fn pad_or_check<T: Clone>(
+/// A column that states one value for each reference.
+fn column_holds<T>(name: &str, values: &[T], len: usize) -> Result<(), SketchRelationPayloadError> {
+    if values.len() == len {
+        return Ok(());
+    }
+    Err(SketchRelationPayloadError(format!(
+        "sketch relation {name} length {} does not match its {len} references",
+        values.len()
+    )))
+}
+
+/// A column that states a value for each reference, or for none of them.
+fn optional_column<T>(
     name: &str,
     values: Vec<T>,
     len: usize,
-    pad: T,
-) -> Result<Vec<T>, SketchRelationPayloadError> {
-    if values.is_empty() {
-        Ok((0..len).map(|_| pad.clone()).collect())
-    } else if values.len() == len {
-        Ok(values)
-    } else {
-        Err(SketchRelationPayloadError(format!(
-            "sketch relation {name} length {} does not match members {len}",
-            values.len()
-        )))
+) -> Result<impl Iterator<Item = Option<T>>, SketchRelationPayloadError> {
+    if !values.is_empty() {
+        column_holds(name, &values, len)?;
     }
+    Ok(values
+        .into_iter()
+        .map(Some)
+        .chain(std::iter::repeat_with(|| None))
+        .take(len))
 }
 
 /// Wire form of [`SketchRelation`] with the historical flat field set.
@@ -831,9 +817,7 @@ pub struct SketchRelationSerde {
     members: Vec<u32>,
     #[serde(default)]
     resolved_members: Vec<SketchRelationOperand>,
-    #[serde(default)]
     member_offsets: Vec<u32>,
-    #[serde(default)]
     owner_reference_offset: u32,
     state: u64,
     #[serde(default)]
@@ -849,7 +833,6 @@ pub struct SketchRelationSerde {
     return_members: Vec<u32>,
     #[serde(default)]
     resolved_return_members: Vec<SketchRelationOperand>,
-    #[serde(default)]
     return_member_offsets: Vec<u32>,
     raw_bytes: NativeBytes<Vec<u8>>,
 }
@@ -875,11 +858,11 @@ impl SketchRelation {
                 "sketch relation unknown_constraint_bits disagrees with state".into(),
             ));
         }
-        if wire.auxiliary_references.len() != wire.auxiliary_reference_offsets.len() {
-            return Err(SketchRelationPayloadError(
-                "sketch relation auxiliary_reference_offsets must locate every reference".into(),
-            ));
-        }
+        column_holds(
+            "auxiliary_reference_offsets",
+            &wire.auxiliary_reference_offsets,
+            wire.auxiliary_references.len(),
+        )?;
         let definition = SketchRelationDefinition::new(wire.state, wire.pattern)?;
         Self::try_new(SketchRelationDraft {
             id: wire.id,
