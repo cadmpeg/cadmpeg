@@ -49,16 +49,18 @@ use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOpera
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 pub(super) fn stitch(
-    stored: &DesignSurfaceStitchOperation,
+    stored: Option<&DesignSurfaceStitchOperation>,
     source: &mut Source<'_>,
 ) -> FeatureOperation {
     let elements = source.role_members(
         |role| role == DesignOperandRole::ROLE_0X5,
         "the stitched surfaces",
     );
-    let gap = stored.gap_tolerance.get() * MM_PER_CM;
-    let tolerance = NonNegativeLength::new(gap)
-        .map(|length| source.owned(length, gap, Quantity::LENGTH, stored.tolerance_record_index));
+    let tolerance = stored.and_then(|stored| {
+        let gap = stored.gap_tolerance.get() * MM_PER_CM;
+        let length = NonNegativeLength::new(gap)?;
+        Some(source.owned(length, gap, Quantity::LENGTH, stored.tolerance_record_index))
+    });
     if tolerance.is_none() {
         source.unstated("the gap tolerance");
     }

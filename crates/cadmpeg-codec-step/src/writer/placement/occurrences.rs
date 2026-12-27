@@ -20,7 +20,6 @@ use cadmpeg_ir::appearance::{AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::attributes::{AttributeTarget, SourceAttribute};
 use cadmpeg_ir::design::selection::{OccurrencePath, StepRef};
 use cadmpeg_ir::geometry::placement::image::Linear;
-use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{
     AppearanceBindingId, AttributeId, BodyId, CurveId, EdgeId, FaceId, OccurrenceId, PmiId,
     PointId, ProductDefinitionId, SurfaceId, VertexId,
