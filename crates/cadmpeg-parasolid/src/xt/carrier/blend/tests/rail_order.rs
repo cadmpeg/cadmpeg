@@ -450,7 +450,7 @@ fn a_spine_row_on_the_ball_within_the_spine_tolerance_is_the_contact() {
 /// spine that runs through the ball centres at its nodes 0, 1 and 2 and bends
 /// towards the supports between them. The row of the spine on the offset of
 /// the second support names a point beyond the contact with the first. The
-/// face reaches from 0.5 to 1.5 along the spine.
+/// face reaches from 0 to 1.5 along the spine.
 fn blend_on_a_coarse_spine() -> CadIr {
     use cadmpeg_ir::geometry::nurbs::{
         NurbsCurve, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes,
@@ -540,10 +540,14 @@ fn blend_on_a_coarse_spine() -> CadIr {
         };
         context.set_unmapped_pcurve(1, Some(beyond_the_first_contact()));
     });
-    for (point, z) in geometry.points.iter_mut().zip([0.5, 1.5]) {
+    for (point, [y, z]) in geometry
+        .points
+        .iter_mut()
+        .zip([[RADIUS, 0.0], [RADIUS - 0.2, 1.5]])
+    {
         *point = Point::new(
             point.id.clone(),
-            FinitePoint3::new(Point3::new(0.0, 0.0, z)).unwrap(),
+            FinitePoint3::new(Point3::new(0.0, y, z)).unwrap(),
             None,
         );
     }
@@ -570,7 +574,7 @@ fn beyond_the_first_contact() -> cadmpeg_ir::geometry::pcurve::PcurveGeometry {
 }
 
 #[test]
-fn a_coarse_spine_states_the_rail_order_at_its_nodes() {
+fn a_coarse_spine_states_the_rail_order_at_its_nodes_where_its_sections_disagree() {
     crate::test_support::with_decode_context(|ctx| {
         let mut ir = blend_on_a_coarse_spine();
         let first = blend(&ir).supports()[0].clone();

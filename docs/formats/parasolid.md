@@ -1601,11 +1601,12 @@ carries lists its supports in rail order: the support whose contact is the
 `s = 0` rail of the canal law comes first, so that the construction's `v`
 runs from its first support as the FIN and intersection SP_CURVEs on the
 blend state `s`. The rail order is read at the spine parameters nearest the
-vertices of the blend's FACEs; a construction whose sections there do not
-evaluate, or disagree, keeps the serialized order. Where the spine carrier has a
-cache-fit tolerance above the linear tolerance, its nodes between those
-parameters come first, because the carrier passes the ball centre at its nodes
-only. The source record retains both
+vertices of the blend's FACEs. Where the sections there do not evaluate, or
+disagree, and the spine carrier has a cache-fit tolerance above the linear
+tolerance, the order is read at the nodes of the carrier between those
+parameters, because the carrier passes the ball centre at its nodes only. A
+construction without a common order there keeps the serialized order. The source
+record retains both
 signed support offsets and both dimensionless thumb weights in serialized
 support order.
 

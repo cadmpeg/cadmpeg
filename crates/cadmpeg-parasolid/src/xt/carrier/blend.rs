@@ -5285,20 +5285,13 @@ fn blend_rail_start_at_points(
             stations.push(station);
         }
     }
-    let nodes = coarse_spine_nodes_between(index, spine, &stations);
-    if !nodes.is_empty() {
-        let start = blend_rail_start_with_index_and_budget(
-            index,
-            surface,
-            &nodes,
-            depth,
-            &geometry_budget,
-        )?;
-        if start.is_some() {
-            return Ok(start);
-        }
+    let start =
+        blend_rail_start_with_index_and_budget(index, surface, &stations, depth, &geometry_budget)?;
+    if start.is_some() {
+        return Ok(start);
     }
-    blend_rail_start_with_index_and_budget(index, surface, &stations, depth, &geometry_budget)
+    let nodes = coarse_spine_nodes_between(index, spine, &stations);
+    blend_rail_start_with_index_and_budget(index, surface, &nodes, depth, &geometry_budget)
 }
 
 /// The nodes of a spine between the outermost of `stations`, where the spine
