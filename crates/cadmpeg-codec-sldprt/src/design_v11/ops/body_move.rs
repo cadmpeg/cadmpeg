@@ -160,9 +160,8 @@ fn mates(
             return None;
         };
         mates.push(BodyMate {
-            connectors: [first, second],
-            kind,
             alignment,
+            ..BodyMate::new([first, second], kind)
         });
     }
     if assumed {
