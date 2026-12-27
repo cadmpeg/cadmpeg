@@ -86,7 +86,7 @@ fn end_cap_at_another_distance_or_with_ambiguous_ownership_is_unread() {
 
 fn expected_linear_plane_extent() -> (ExtrudeExtent, [f64; 3]) {
     (
-        ExtrudeExtent::OneSided(NonZeroLength::new(6.0).expect("nonzero length fixture")),
+        ExtrudeExtent::OneSided(NonZeroLength::new(8.0).expect("nonzero length fixture")),
         [0.0, 0.0, 1.0],
     )
 }

@@ -1614,7 +1614,7 @@ mod tests {
             variables: Some(crate::feature::definitions::test_support::with_points(
                 FeatureVariableTable {
                     rows_end: 0,
-                    declared_count: 4,
+                    declared_count: 0,
                     entity_ref: None,
                     rows: Vec::new(),
                     offset: 0,
@@ -1710,7 +1710,7 @@ mod tests {
             variables: Some(crate::feature::definitions::test_support::with_points(
                 FeatureVariableTable {
                     rows_end: 0,
-                    declared_count: 6,
+                    declared_count: 0,
                     entity_ref: None,
                     rows: Vec::new(),
                     offset: 0,
