@@ -194,7 +194,7 @@ fn a_plane_row_with_a_positional_and_a_named_extent_has_one_envelope() {
     let mut payload = vec![7, 0x22, 4, 0x01, 0, 0];
     push_fields(&mut payload, "18 18 0f 0f 18 18 18 0f 0f 18 e3");
     payload.extend_from_slice(b"\xe0\x02outline\0\xf9\x02\x03");
-    push_fields(&mut payload, "18 18 18 0f 0f 18 e3");
+    push_fields(&mut payload, "18 18 18 0f 0f 18");
 
     let envelopes = super::with_decode_ctx(&payload, |ctx| {
         crate::surface::plane_envelopes_with_losses(ctx, &payload, &mut Vec::new())

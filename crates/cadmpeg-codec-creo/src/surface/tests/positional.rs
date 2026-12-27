@@ -113,9 +113,11 @@ fn torus_envelope_payload(coordinates: &[&[u8]]) -> Vec<u8> {
     payload
 }
 
+const THREE_IN_EIGHT_BYTES: &[u8] = &[0x46, 0x08, 0, 0, 0, 0, 0, 0];
+
 #[test]
-fn torus_envelopes_read_coordinates_of_any_stored_width() {
-    let three: &[u8] = &[0x46, 0x08, 0, 0, 0, 0, 0, 0];
+fn split_torus_envelope_reads_coordinates_of_any_stored_width() {
+    let three = THREE_IN_EIGHT_BYTES;
     let short: &[u8] = &[0x2f, 0x24, 0x00];
 
     let control: &[u8] = &[0x3a, 1, 1, 1, 1, 1, 1];
@@ -126,7 +128,11 @@ fn torus_envelopes_read_coordinates_of_any_stored_width() {
         .type26_split_coordinate_envelope()
         .expect("split torus envelope");
     assert_eq!(envelope.values, [3.0, 3.0, 3.0, 10.0]);
+}
 
+#[test]
+fn direct_torus_envelope_reads_coordinates_of_any_stored_width() {
+    let three = THREE_IN_EIGHT_BYTES;
     let direct = parameter_records(&torus_envelope_payload(&[
         three,
         three,
