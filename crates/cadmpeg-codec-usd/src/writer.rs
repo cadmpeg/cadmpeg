@@ -3666,4 +3666,31 @@ mod prototype_parity_tests {
         let parallel = render(8);
         assert_eq!(serial, parallel);
     }
+
+    #[test]
+    fn losses_emit_fallback_normals_and_sense_reversed() {
+        let ir = cadmpeg_ir::examples::unit_cube().unwrap();
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let ctx = DecodeContext::new(&arena, &policy, cadmpeg_core::decode::DecodeDepth::Design);
+        let mut writer = Writer::new(
+            &ctx,
+            &ir,
+            "1.0",
+            cadmpeg_ir::codec::write::SceneOptions::default(),
+            1.0,
+        )
+        .unwrap();
+        writer
+            .unwritten
+            .fallback_normals
+            .push("face#fallback".to_owned());
+        writer
+            .unwritten
+            .sense_reversed
+            .push("face#reversed".to_owned());
+        let kinds: Vec<_> = writer.losses().into_iter().map(|loss| loss.code).collect();
+        assert!(kinds.contains(&UsdLossCode::ExportMeshFallbackNormals.kind()));
+        assert!(kinds.contains(&UsdLossCode::ExportMeshSenseReversed.kind()));
+    }
 }
