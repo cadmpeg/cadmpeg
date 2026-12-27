@@ -33,13 +33,13 @@ pub(in crate::f3z) fn resolve(
     let derives = match decode_external_derives(scan) {
         Ok(derives) if derives.is_empty() => return Ok(Followed::default()),
         Ok(derives) => derives,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+        Err(error) if error.is_fatal() => return Err(error),
         Err(_) => return Ok(Followed::default()),
     };
     let table = match crate::xref::decode(ctx, scan, &mut Vec::new()) {
         Ok(Some(table)) => table,
         Ok(None) => return Ok(Followed::default()),
-        Err(failure) if matches!(failure.error, CodecError::ResourceLimit(_)) => {
+        Err(failure) if failure.error.is_fatal() => {
             return Err(failure.error);
         }
         Err(_) => return Ok(Followed::default()),

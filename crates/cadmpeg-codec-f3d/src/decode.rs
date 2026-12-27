@@ -18,8 +18,6 @@
 mod act_roles;
 mod cam;
 
-use std::borrow::Cow;
-
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::parallelism::Schedule;
 
@@ -658,7 +656,7 @@ fn design_projection_gaps(
             &native.design_feature_timelines,
         ) {
             Ok(scopes) => Some(scopes),
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+            Err(error) if error.is_fatal() => return Err(error),
             Err(_) => None,
         };
     let unplaced_linked_scopes = authored_scopes
@@ -2098,10 +2096,7 @@ impl<'a> F3dDecodeSession<'a> {
                 Ok(design) => {
                     return Ok(DesignState::Projected(Box::new(self.merge_design(design))));
                 }
-                Err(error)
-                    if matches!(error, CodecError::ResourceLimit(_))
-                        || self.ctx.resource_refusal().is_some() =>
-                {
+                Err(error) if error.is_fatal() || self.ctx.resource_refusal().is_some() => {
                     return Err(error);
                 }
                 Err(error) => charged(&error),
@@ -2249,12 +2244,7 @@ impl<'a> F3dDecodeSession<'a> {
                 self.report.losses.extend(losses);
                 Ok(())
             }
-            Err(error)
-                if matches!(error, CodecError::ResourceLimit(_))
-                    || self.ctx.resource_refusal().is_some() =>
-            {
-                Err(error)
-            }
+            Err(error) if error.is_fatal() || self.ctx.resource_refusal().is_some() => Err(error),
             Err(_) => Ok(()),
         }
     }
@@ -3489,10 +3479,7 @@ fn decode_scanned_document<'a>(
                 apply_assembly_classification(ctx, &mut report, scan, &table, false)?;
             }
             Ok(None) => {}
-            Err(crate::xref::XrefFailure {
-                error: error @ (CodecError::ResourceLimit(_) | CodecError::NotImplemented(_)),
-                ..
-            }) => {
+            Err(crate::xref::XrefFailure { error, .. }) if crate::xref::refuses(&error) => {
                 return Err(error);
             }
             Err(failure) => given_up.extend(failure.give_up(ctx, scan)?),
@@ -3765,16 +3752,12 @@ fn collect_mesh_outcome(
             ),
         ),
         MeshContainerOutcome::Failed {
-            error: error @ CodecError::ResourceLimit(_),
-            ..
-        } => return Err(error),
+            error, .. } if error.is_fatal() => return Err(error),
         MeshContainerOutcome::Failed { entry_name, error } => {
             failed.push((entry_name, error));
         }
         MeshContainerOutcome::Unplaced {
-            error: error @ CodecError::ResourceLimit(_),
-            ..
-        } => return Err(error),
+            error, .. } if error.is_fatal() => return Err(error),
         MeshContainerOutcome::Unplaced {
             entry_name,
             body_id,
@@ -4204,10 +4187,10 @@ fn annotate_docstruct(
     Ok(())
 }
 
-fn failed_target<'t>(
-    table: &'t crate::xref::XrefTable,
+fn failed_target(
+    table: &crate::xref::XrefTable,
     failure: &crate::xref::OccurrencePlacementFailure,
-) -> Cow<'t, str> {
+) -> String {
     table
         .references
         .iter()
@@ -4217,9 +4200,10 @@ fn failed_target<'t>(
                 .iter()
                 .any(|role| role == reference.neutron_role.as_str())
         })
-        .map_or(Cow::Borrowed("an unresolved target"), |reference| {
-            table.message_name(reference.relative_path.as_str())
-        })
+        .map_or_else(
+            || "an unresolved target".to_owned(),
+            |reference| table.message_name(reference.relative_path.as_str()),
+        )
 }
 
 fn report_xref_placement_failures(report: &mut DecodeBody, table: &crate::xref::XrefTable) {
@@ -4521,7 +4505,7 @@ fn apply_assembly_classification(
         let property_note = XrefPropertyNote(reference);
         match crate::xref::design_for(table, reference) {
             Some(design) => report.notes.push(format!(
-                "xref {}: {} -> {} (lineage {}, version {}, {})",
+                "xref {}: {:?} -> {} (lineage {}, version {}, {})",
                 reference.ordinal,
                 design.display_name,
                 table.message_name(design.target_file_name.as_str()),
@@ -6109,6 +6093,16 @@ impl SelectedBreps {
         };
         if reads_ordinals {
             part.ordinal_blobs.insert(blob_name.to_owned());
+        }
+        for selector in map_selectors.get(blob_name).into_iter().flatten() {
+            let consumed =
+                (selected_body_keys.get(blob_name)).is_none_or(|live| !live.contains(selector));
+            let keys = part.asm.body_native_keys.iter();
+            let found = crate::brep::resolve_map_selector(keys, *selector, reads_ordinals);
+            if consumed && found.is_some_and(|found| found.contested) {
+                part.contested_selectors
+                    .push(&format!("{blob_name}: {selector}"));
+            }
         }
         let no_bodies = !part.sketch_region_bodies_omitted.is_empty() && part.asm.bodies.is_empty();
         let holds_geometry = !part.asm.surfaces.is_empty()

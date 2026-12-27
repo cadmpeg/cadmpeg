@@ -394,7 +394,13 @@ pub(crate) fn read(
                     .push(&table_name(&entry.name, record.entity_id));
                 continue;
             }
-            register(ctx, &mut table, &entry.name, body, Some(*version))?;
+            register(
+                ctx,
+                &mut table,
+                &entry.name,
+                body,
+                Some(meta.types[*ordinal].version),
+            )?;
         }
     }
     Ok(table)
@@ -426,10 +432,9 @@ pub(crate) fn occurrence_numbers(
         .iter()
         .filter(|entry| scan.is_act_stream(entry))
     {
-        if let Err(error @ CodecError::ResourceLimit(_)) =
-            stream_numbers(scan, &entry.name, &mut numbers)
-        {
-            return Err(error);
+        match stream_numbers(scan, &entry.name, &mut numbers) {
+            Err(error) if error.is_fatal() => return Err(error),
+            Ok(()) | Err(_) => {}
         }
     }
     Ok(numbers

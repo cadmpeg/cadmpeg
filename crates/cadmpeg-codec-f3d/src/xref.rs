@@ -15,7 +15,6 @@ pub(crate) mod operation_pose;
 use crate::loss::F3dLossCode;
 use cadmpeg_core::container::ContainerRole;
 
-use std::borrow::Cow;
 use std::collections::HashSet;
 
 use serde::Deserialize;
@@ -351,11 +350,8 @@ impl XrefFailure {
     }
 }
 
-fn refuses(error: &CodecError) -> bool {
-    matches!(
-        error,
-        CodecError::ResourceLimit(_) | CodecError::NotImplemented(_)
-    )
+pub(crate) fn refuses(error: &CodecError) -> bool {
+    error.is_fatal() || matches!(error, CodecError::NotImplemented(_))
 }
 
 fn reference_data(
@@ -374,9 +370,7 @@ fn reference_data(
         Ok(bytes) => parse(ctx, bytes)
             .map(|table| Some((table, XrefSource::Entry(REDIRECTIONS_ENTRY.to_owned()))))
             .map_err(|error| XrefFailure::entry(REDIRECTIONS_ENTRY, error)),
-        Err(error @ CodecError::ResourceLimit(_)) => {
-            Err(XrefFailure::entry(REDIRECTIONS_ENTRY, error))
-        }
+        Err(error) if error.is_fatal() => Err(XrefFailure::entry(REDIRECTIONS_ENTRY, error)),
         Err(_) => {
             let source = XrefSource::ManifestReferences;
             api_export::decode(ctx, scan)
@@ -508,7 +502,7 @@ pub(crate) fn docstruct(
 ) -> Result<Option<Docstruct>, CodecError> {
     let bytes = match scan.entry_bytes(PROPERTIES_ENTRY) {
         Ok(bytes) => bytes,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+        Err(error) if error.is_fatal() => return Err(error),
         Err(_) => return Ok(None),
     };
     let mut view = View::over_retained(bytes);
@@ -524,7 +518,7 @@ pub(crate) fn docstruct(
     };
     let value = match ctx.parse_json_value(text, "parse F3D properties JSON") {
         Ok(value) => value,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+        Err(error) if error.is_fatal() => return Err(error),
         Err(_) => return Ok(None),
     };
     let Some(docstruct) = value.get("docstruct") else {
@@ -588,20 +582,22 @@ pub(crate) fn file_name(path: &str) -> Option<&str> {
     }
 }
 
-pub(crate) fn message_name<'a, 'k>(
-    path: &'a str,
-    known: impl IntoIterator<Item = &'k str>,
-) -> Cow<'a, str> {
+/// The file name of `path` in quotes, as a message prints text of the file,
+/// with a digest where a path of `known` has the same file name.
+pub(crate) fn message_name<'k>(path: &str, known: impl IntoIterator<Item = &'k str>) -> String {
     let component = file_name(path);
-    let name = component.unwrap_or("unnamed reference");
+    let name = component.map_or_else(
+        || "unnamed reference".to_owned(),
+        |name| format!("{name:?}"),
+    );
     if known
         .into_iter()
         .any(|other| other != path && file_name(other) == component)
     {
         let digest = Sha256Digest::digest(path.as_bytes());
-        Cow::Owned(format!("{name} ({:.6})", digest.as_str()))
+        format!("{name} ({:.6})", digest.as_str())
     } else {
-        Cow::Borrowed(name)
+        name
     }
 }
 
@@ -617,7 +613,7 @@ impl XrefTable {
             )
     }
 
-    pub(crate) fn message_name<'a>(&self, path: &'a str) -> Cow<'a, str> {
+    pub(crate) fn message_name(&self, path: &str) -> String {
         message_name(path, self.paths())
     }
 }

@@ -220,7 +220,7 @@ fn expression(
 ) -> Result<String, CodecError> {
     let document = match ctx.parse_xml(&parameter.native_xml, "parse CAM parameter XML") {
         Ok(document) => document,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+        Err(error) if error.is_fatal() => return Err(error),
         Err(_) => return Ok(parameter.value.clone()),
     };
     Ok(document
@@ -432,7 +432,7 @@ fn project(
                 }
                 let Some(tool_scale) = tool_scale else {
                     losses.push(F3dLossCode::CamToolUnitUnread.note(format!(
-                        "Tool {} cutter {field}: unit {}",
+                        "Tool {} cutter {field}: unit {:?}",
                         tool.id,
                         tool_unit.map_or("", |parameter| parameter.value.as_str())
                     )));
