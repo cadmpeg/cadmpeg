@@ -404,18 +404,22 @@ fn a_fixed_scope_tail_has_a_stated_length() {
 
 #[test]
 fn a_scope_without_references_can_end_with_the_typed_tail() {
+    use crate::layout::move_face_marker_zero_prologue as prologue;
     use crate::layout::typed_reference_parameter_scope_tail as typed_tail;
     use cadmpeg_core::decode::u64_from_index;
 
     let tailed = |length: usize, previous: Option<usize>| {
         let mut scope = super::DesignParameterScope::try_empty(
             "f3d:Design1/BulkStream.dat:design-parameter-scope#0",
-            super::DesignFeatureKind::RemoveBody,
+            super::DesignFeatureKind::MoveFace,
             40,
         )
         .unwrap();
         scope.try_edit(|draft| {
             draft.reference_members = super::ReferenceRun::located(Vec::new());
+            draft.reference_count_offset = u64_from_index(prologue::REFERENCE_COUNT);
+            draft.kind_offset = draft.reference_count_offset + 12;
+            draft.feature_ordinal_offset = draft.kind_offset + 20;
             draft.paired_byte_offset = draft.feature_ordinal_offset + u64_from_index(length);
             draft.frame_length = draft.paired_byte_offset;
             draft.history_state_id = previous.map(|_| 2);

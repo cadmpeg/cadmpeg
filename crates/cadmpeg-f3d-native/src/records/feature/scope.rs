@@ -5369,10 +5369,10 @@ impl DesignParameterScope {
             byte_offset: 0,
             class_tag,
             record_index,
-            frame_length: 128,
+            frame_length: 130,
             kind_offset: 32,
             feature_ordinal: std::num::NonZeroU32::MIN,
-            feature_ordinal_offset: 46,
+            feature_ordinal_offset: 48,
             label: None,
             history_state_id: None,
             previous_history_state_id: None,
@@ -5386,7 +5386,7 @@ impl DesignParameterScope {
             unclosed_construction_operand_groups: Vec::new(),
             deleted_members: None,
             paired_class_tag,
-            paired_byte_offset: 128,
+            paired_byte_offset: 130,
         })
     }
 }
