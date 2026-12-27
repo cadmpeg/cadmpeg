@@ -536,3 +536,37 @@ fn a_hole_starts_on_the_plane_face_that_its_transition_replaces() {
     };
     assert_eq!(start(40, true), Some((110, updated)));
 }
+
+#[test]
+fn replaced_hole_start_face_rejects_duplicate_face_surface_bindings() {
+    use cadmpeg_f3d_native::history_records::{AsmHistoricalTransition, AsmStateSnapshot};
+    let bindings = |rows: &[(i64, i64)]| {
+        rows.iter()
+            .map(|&(entity, carrier)| AsmHistoricalCarrierBinding { entity, carrier })
+            .collect::<Vec<_>>()
+            .into()
+    };
+    let mut before = topology();
+    before.faces = vec![3, 9].into();
+    before.face_surfaces = bindings(&[(3, 40), (3, 42), (9, 41)]);
+    let mut after = topology();
+    after.faces = vec![6, 9].into();
+    after.face_surfaces = bindings(&[(6, 40), (9, 41)]);
+    let versions_before = std::collections::BTreeMap::from([(3, 30), (9, 90)]);
+    let versions_after = std::collections::BTreeMap::from([(6, 60), (9, 90)]);
+    let older = AsmStateSnapshot {
+        state_id: 4,
+        topology: &before,
+        versions: &versions_before,
+    };
+    let newer = AsmStateSnapshot {
+        state_id: 5,
+        topology: &after,
+        versions: &versions_after,
+    };
+    assert!(AsmHistoricalTransition::between(Some(older), newer).is_none());
+    assert_eq!(
+        crate::history::topology_rows::surface_of_face(&before, 3),
+        None
+    );
+}

@@ -2,8 +2,8 @@
 //! The node sequence of a partition or plain stream.
 
 use super::{
-    base, own_definition, positive, read_definition, AssumedFieldLists, AssumedSchema, BaseVersion,
-    BorrowedField, DataType, SchemaBase, SchemaField, SchemaPlan,
+    base, node_type, own_definition, positive, read_definition, AssumedFieldLists, AssumedSchema,
+    BaseVersion, BorrowedField, DataType, SchemaBase, SchemaField, SchemaPlan,
 };
 use crate::xmt::NonNullXmt;
 use cadmpeg_core::decode::View;
@@ -364,7 +364,7 @@ const MESH_BODY_FIELDS: [&str; 36] = [
 
 fn has_mesh_body_layout(version: BaseVersion, record: &PrimaryRecord) -> bool {
     let kind = record.definition.kind;
-    if kind != super::node_type::BODY {
+    if kind != node_type::BODY {
         return false;
     }
     let Some(base) = base::fields(version, kind) else {
@@ -642,7 +642,7 @@ fn step(
     let Some(kind) = view.u16_be() else {
         return Ok(Step::Stop(StopReason::MissingTerminator));
     };
-    if kind == 1 {
+    if kind == node_type::TERMINATOR {
         return Ok(if positive(view) == Some(0) {
             Step::Terminator
         } else {

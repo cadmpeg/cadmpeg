@@ -9,6 +9,32 @@ use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
+pub(super) fn map_behind_checkpoints<R: Send>(
+    history: &AsmHistory,
+    (item_count, max_rank): (usize, usize),
+    (workers, min_per_chunk): (usize, usize),
+    wait_rank: impl Fn(std::ops::Range<usize>) -> Option<usize> + Sync,
+    run: impl Fn(std::ops::Range<usize>) -> R + Sync,
+) -> Vec<R> {
+    let chunk_count = workers.min(12).min(item_count / min_per_chunk).max(1);
+    if chunk_count <= 1 {
+        return vec![run(0..item_count)];
+    }
+    let chunk_len = item_count.div_ceil(chunk_count);
+    let actual_chunks = item_count.div_ceil(chunk_len);
+    let spacing = checkpoint_spacing(history.states().len()).max(1);
+    history.with_checkpoints(max_rank, |checkpoints| {
+        Schedule::at_once(cadmpeg_core::parallelism()).map(actual_chunks, |chunk| {
+            let start = chunk * chunk_len;
+            let end = ((chunk + 1) * chunk_len).min(item_count);
+            if let Some(rank) = wait_rank(start..end) {
+                checkpoints.wait(rank / spacing);
+            }
+            run(start..end)
+        })
+    })
+}
+
 pub(super) fn scope_index(
     scopes: &[DesignParameterScope],
 ) -> FastMap<(Option<&str>, u32), Option<&DesignParameterScope>> {
@@ -774,12 +800,15 @@ fn bind_post_related_history_sweep_workers(
     );
     let (mirror_plan, mirror_jobs) = super::selection::prepare_mirror_selection_planes(
         scopes,
-        groups,
-        entity_operands,
-        face_operands,
-        identities,
-        (histories, scope_histories),
-        design_types,
+        &super::selection::MirrorSelectionInputs {
+            groups,
+            operands: entity_operands,
+            face_operands,
+            identities,
+            histories,
+            scope_histories,
+            design_types,
+        },
     );
     let derivation_inputs = super::sketch_derivations::SourceResolutionInputs {
         scopes,
@@ -1257,9 +1286,16 @@ fn bind_tail_history_sweep_workers(
     }
 
     super::trim_pieces::finish_trim_pieces(trim_outcomes, trim_operations);
-    super::input_states::finish_direct_hole_start_faces(direct_hole_outcomes, face_operands);
+    super::input_states::apply_placement_faces(direct_hole_outcomes, face_operands, |operand| {
+        Some(&mut operand.placement_face)
+    });
     super::silhouette_cut::finish_silhouette_cuts(silhouette_outcomes, scopes);
-    super::input_states::finish_placement_faces(placement_outcomes, scopes);
+    super::input_states::apply_placement_faces(placement_outcomes, scopes, |scope| {
+        scope
+            .hole_construction_mut()
+            .and_then(|construction| construction.face_selection.as_mut())
+            .map(|selection| &mut selection.placement_face)
+    });
     super::input_states::finish_input_states(input_outcomes, scopes, ctx)?;
 
     let hole_sources = super::input_states::Sources {
