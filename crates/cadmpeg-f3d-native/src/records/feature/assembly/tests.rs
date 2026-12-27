@@ -128,3 +128,20 @@ fn root_operand_paths_refuse_continuations() {
     assert!(path(true, 0).try_append(path(false, 1000)).is_none());
     assert!(path(false, 0).try_append(path(true, 1000)).is_none());
 }
+
+#[test]
+fn a_typed_operand_path_takes_no_arity_from_its_class_tags() {
+    let mut wire = json::to_value(borrowed_assembly_path(true)).unwrap();
+    wire["class_tag"] = cadmpeg_core::json!("386");
+    wire["type_guid"] = cadmpeg_core::json!(super::TYPED_OCCURRENCE_PATH_TYPE_GUID);
+    wire["occurrence_guids"] = cadmpeg_core::json!([
+        "11111111-1111-4111-8111-111111111111",
+        "22222222-2222-4222-8222-222222222222"
+    ]);
+    wire["occurrence_guid_offsets"] = cadmpeg_core::json!([400, 440]);
+    let path: super::DesignAssemblyOperandPath = json::from_value(wire.clone()).unwrap();
+    assert_eq!(path.occurrence_guids().len(), 2);
+    wire["class_tag"] = cadmpeg_core::json!("412");
+    wire["byte_offset"] = cadmpeg_core::json!(450);
+    assert!(json::from_value::<super::DesignAssemblyOperandPath>(wire).is_err());
+}

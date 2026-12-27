@@ -2,7 +2,7 @@
 //! Fixed block-construction payload frame.
 
 use super::operation_record::OperationPayload;
-use super::reference_index::PayloadIndexToken;
+use super::reference_index::{located_tokens, relocate_token_field, PayloadIndexToken};
 
 const TRAILER: [u8; 15] = [
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00,
@@ -21,27 +21,18 @@ impl BlockConstructionReferenceField {
     }
 
     pub(crate) fn relocate(mut self, base: u64) -> Option<Self> {
-        let origin = base.checked_add(self.origin)?;
-        let width: u64 = self
-            .tokens
-            .iter()
-            .map(|token| cadmpeg_core::decode::u64_from_index(token.raw().len()))
-            .sum();
-        origin.checked_add(6 + width + 1 + cadmpeg_core::decode::u64_from_index(TRAILER.len()))?;
-        self.origin = origin;
+        self.origin = relocate_token_field(
+            self.origin,
+            base,
+            7 + cadmpeg_core::decode::u64_from_index(TRAILER.len()),
+            &self.tokens,
+        )?;
         Some(self)
     }
 
     pub(crate) fn references(&self) -> [(PayloadIndexToken, u64); 19] {
-        let mut at = self.origin + 6;
-        std::array::from_fn(|slot| {
-            if slot == 18 {
-                at += 1;
-            }
-            let offset = at;
-            let token = self.tokens[slot];
-            at += cadmpeg_core::decode::u64_from_index(token.raw().len());
-            (token, offset)
+        located_tokens(&self.tokens, self.origin + 6, |slot, at| {
+            at + u64::from(slot == 18)
         })
     }
 }

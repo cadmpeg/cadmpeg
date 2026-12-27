@@ -7,7 +7,7 @@ use cadmpeg_f3d_native::bytes::push_lp_text;
 use cadmpeg_f3d_native::records::{
     recipes::ConstructionRecipeKind,
     references::{PersistentReference, PersistentReferenceKind},
-    sketch_geometry::{SketchCurveGeometry, SketchPointRecordForm, SketchText},
+    sketch_geometry::{curves_by_record, SketchCurveGeometry, SketchPointRecordForm, SketchText},
 };
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
@@ -326,9 +326,10 @@ pub(super) fn encode_design_bulkstream(
             )?;
         }
     }
+    let curves = curves_by_record(&native.sketch_curve_identities);
     for point in &native.sketch_points {
         point
-            .validate_for_write(&native.sketch_curve_identities)
+            .validate_for_write(&curves)
             .map_err(CodecError::Malformed)?;
         let expected = crate::design::decode::sketch::SKETCH_POINT_COMPANION_TYPE;
         let mut companion_types = registry

@@ -415,20 +415,7 @@ fn check_units(records: &ProcessRecords<'_>, findings: &mut Vec<Finding>) {
 }
 
 fn length_unit(holder: &str, what: &str, unit: UnitSymbol, findings: &mut Vec<Finding>) {
-    let length = matches!(
-        unit,
-        UnitSymbol::Nm
-            | UnitSymbol::Um
-            | UnitSymbol::Mm
-            | UnitSymbol::Cm
-            | UnitSymbol::M
-            | UnitSymbol::Km
-            | UnitSymbol::In
-            | UnitSymbol::Ft
-            | UnitSymbol::Yd
-            | UnitSymbol::Mi
-    );
-    if !length {
+    if unit.canonical().1 != cadmpeg_ir::design::units::Quantity::LENGTH {
         super::error(
             findings,
             holder,

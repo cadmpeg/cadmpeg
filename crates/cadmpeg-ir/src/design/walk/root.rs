@@ -271,6 +271,7 @@ impl Walk for NativeOption {
                 Self::Real(f0) => f0.walk(ctx, visit)?,
                 Self::Length(f0) => f0.walk(ctx, visit)?,
                 Self::Angle(f0) => f0.walk(ctx, visit)?,
+                Self::Area(f0) => f0.walk(ctx, visit)?,
                 Self::Text(f0) => f0.walk(ctx, visit)?,
                 Self::List(values) => pending.extend(values.iter().rev()),
                 Self::Frame(frame) => visit.frame(frame)?,
@@ -298,6 +299,7 @@ impl WalkMut for NativeOption {
                 | Self::Real(_)
                 | Self::Length(_)
                 | Self::Angle(_)
+                | Self::Area(_)
                 | Self::Text(_)
                 | Self::Blank(_)
                 | Self::Point(_)

@@ -230,7 +230,7 @@ fn planar(
         }
         members.push((*index, shape));
     }
-    let outer = &members[nesting(&members, |(_, a), (_, b)| contains_sample(a, b))?].0;
+    let outer = &members[nesting(&members, |(_, a), (_, b)| Ok(contains_sample(a, b)))?].0;
     let mut loops = vec![
         LoopRegion {
             role: LoopRole::Vertex,
@@ -295,7 +295,7 @@ fn loop_sample(points: &[[f64; 2]], closed: bool) -> Option<[f64; 2]> {
         .map(|(a, b)| [a[0].midpoint(b[0]), a[1].midpoint(b[1])])
 }
 
-fn nesting<T>(rings: &[T], contains: impl Fn(&T, &T) -> bool) -> Measure<usize> {
+fn nesting<T>(rings: &[T], contains: impl Fn(&T, &T) -> Measure<bool>) -> Measure<usize> {
     let mut outer = None;
     let mut nested = Vec::new();
     for (i, ring) in rings.iter().enumerate() {
@@ -306,7 +306,7 @@ fn nesting<T>(rings: &[T], contains: impl Fn(&T, &T) -> bool) -> Measure<usize> 
             if i == j {
                 continue;
             }
-            if contains(ring, other) {
+            if contains(ring, other)? {
                 multiple |= first.replace(j).is_some();
             } else {
                 all = false;
