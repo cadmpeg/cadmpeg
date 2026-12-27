@@ -1154,17 +1154,13 @@ fn attempt_with<B: WalkBackend>(
         Ok(Ok(())) => Ok(local.take_trace()),
     };
     let left = local.retained_bytes_available();
-    let spare = if cfg!(test) || backend.needs_spare() {
-        let entities = local.policy().limits.max_entities;
-        local
-            .charge_entities(
-                entities - entities / OWNED_STATES_SHARE,
-                "reserve entities for the steps after the states",
-            )
-            .is_ok()
-    } else {
-        true
-    };
+    let entities = local.policy().limits.max_entities;
+    let spare = local
+        .charge_entities(
+            entities - entities / OWNED_STATES_SHARE,
+            "reserve entities for the steps after the states",
+        )
+        .is_ok();
     Ok((
         unread,
         AttemptCore {
@@ -3755,10 +3751,6 @@ fn target_meta<'a>(
 trait WalkBackend {
     type Walks;
 
-    fn needs_spare(&self) -> bool {
-        false
-    }
-
     fn read_walks(
         &mut self,
         reader: &Reader<'_, '_>,
@@ -3880,10 +3872,6 @@ impl WalkBackend for EagerBackend<'_> {
         let mut backend = EagerEmit::new(walks, chain, self.out);
         let (stop, _) = reader.emit_with(chain, configuration, marks, carried, &mut backend)?;
         Ok((stop, Vec::new()))
-    }
-
-    fn needs_spare(&self) -> bool {
-        true
     }
 
     fn with_stated_bodies(&self, f: impl FnOnce(&FastSet<&BodyId>)) {
@@ -4050,10 +4038,6 @@ impl WalkBackend for DeferredBackend<'_, '_> {
         }
         #[cfg(test)]
         STATED_BODIES_BUILDS.with(|c| c.set(c.get() + 1));
-    }
-
-    fn needs_spare(&self) -> bool {
-        true
     }
 
     fn with_stated_bodies(&self, f: impl FnOnce(&FastSet<&BodyId>)) {

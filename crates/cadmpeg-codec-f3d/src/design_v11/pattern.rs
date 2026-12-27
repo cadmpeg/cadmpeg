@@ -21,9 +21,7 @@ use cadmpeg_ir::units::UnitVector3;
 
 use super::body::{input, Source, MM_PER_CM};
 use super::parameters::OwnerPlace;
-use super::pattern_layouts::{
-    apply_suppressed, check_suppressed_in_run, finalize_geometry_pattern,
-};
+use super::pattern_layouts::{apply_suppressed, check_suppressed_in_run, PatternOptions};
 use crate::design::feature_project::pattern_seeds::{
     payload_conflicts, BODY_SEED, FACE_SEED, FEATURE_SEED,
 };
@@ -274,7 +272,7 @@ pub(super) fn rectangular(
             source,
         ));
     }
-    let seeds = super::pattern_layouts::seeds(source);
+    let mut seeds = super::pattern_layouts::seeds(source);
     if let Some(conflicts) = distribution
         .and_then(|distribution| payload_conflicts(distribution, Some(seed_kind(&seeds))))
     {
@@ -287,13 +285,15 @@ pub(super) fn rectangular(
         );
     }
     let instances = apply_suppressed(suppressed, |key| keyed_instance(stored, key), None, source);
-    Some(finalize_geometry_pattern(
-        seeds,
-        layout,
-        compute_option,
-        instances,
-        distribution.is_none(),
-        source,
+    let mut options = PatternOptions::default();
+    if let Some(option) = compute_option {
+        state_compute_option(option, &mut seeds, &mut options, source);
+    }
+    if distribution.is_none() {
+        source.unstated("the sides of the runs");
+    }
+    Some(super::pattern_layouts::pattern(
+        seeds, layout, instances, options,
     ))
 }
 
@@ -308,7 +308,7 @@ pub(super) fn seed_kind(seeds: &PatternSeeds) -> u32 {
 pub(super) fn state_compute_option(
     option: u32,
     seeds: &mut PatternSeeds,
-    [native_options, source_settings]: [&mut NativeOptions; 2],
+    [native_options, source_settings]: &mut PatternOptions,
     source: &mut Source<'_>,
 ) {
     let options = match (seeds, option) {

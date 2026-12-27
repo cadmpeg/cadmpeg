@@ -52,14 +52,18 @@ const STITCH_TOLERANCE: &str = "the stitch tolerance";
 const COMBINE: &str = "whether each mirrored body merges with its seed";
 const EPS_FULL_TURN: f64 = 1e-9;
 
+/// The native options and the source settings of a pattern.
+pub(super) type PatternOptions = [NativeOptions; 2];
+
 pub(super) fn pattern(
     seeds: PatternSeeds,
     layout: PatternLayout,
     instances: Vec<InstanceOverride>,
-    native_options: NativeOptions,
+    [native_options, source_settings]: PatternOptions,
 ) -> FeatureOperation {
     FeatureOperation::Pattern(Box::new(Pattern {
         native_options,
+        source_settings,
         ..Pattern::new(seeds, layout, PatternInstances::Implicit(instances))
     }))
 }
@@ -122,34 +126,6 @@ pub(super) fn check_suppressed_in_run(
     if suppressed.is_some_and(|keys| keys.iter().any(held)) {
         source.unstated("a suppressed instance");
     }
-}
-
-pub(super) fn finalize_geometry_pattern(
-    mut seeds: PatternSeeds,
-    layout: PatternLayout,
-    compute_option: Option<u32>,
-    instances: Vec<InstanceOverride>,
-    missing_sides: bool,
-    source: &mut Source<'_>,
-) -> FeatureOperation {
-    let mut native_options = NativeOptions::new();
-    let mut source_settings = NativeOptions::new();
-    if let Some(option) = compute_option {
-        state_compute_option(
-            option,
-            &mut seeds,
-            [&mut native_options, &mut source_settings],
-            source,
-        );
-    }
-    if missing_sides {
-        source.unstated("the sides of the runs");
-    }
-    let mut operation = pattern(seeds, layout, instances, native_options);
-    if let FeatureOperation::Pattern(pattern) = &mut operation {
-        pattern.source_settings = source_settings;
-    }
-    operation
 }
 
 fn compact_seed_identity(member: u32, source: &Source<'_>) -> Option<i64> {
@@ -286,7 +262,12 @@ pub(super) fn unread(source: &mut Source<'_>) -> Option<FeatureOperation> {
     }
     let seeds = read_seeds(source)?;
     source.unstated("the runs");
-    Some(pattern(seeds, layout, Vec::new(), NativeOptions::new()))
+    Some(pattern(
+        seeds,
+        layout,
+        Vec::new(),
+        PatternOptions::default(),
+    ))
 }
 
 fn read_seeds(source: &mut Source<'_>) -> Option<PatternSeeds> {
@@ -312,7 +293,7 @@ pub(super) fn circular(
             seeds,
             PatternLayout::Circular(layout),
             Vec::new(),
-            NativeOptions::new(),
+            PatternOptions::default(),
         ));
     };
     let mut seeds = seeds(source);
@@ -329,28 +310,18 @@ pub(super) fn circular(
             ),
         );
     }
-    let mut native_options = NativeOptions::new();
-    let mut source_settings = NativeOptions::new();
+    let mut options = PatternOptions::default();
     if let Some(option) = stored.compute_option {
-        state_compute_option(
-            option.value,
-            &mut seeds,
-            [&mut native_options, &mut source_settings],
-            source,
-        );
+        state_compute_option(option.value, &mut seeds, &mut options, source);
     }
     let mut instances = Vec::new();
     let layout = circle(stored, &[], &mut instances, source);
-    let mut operation = pattern(
+    Some(pattern(
         seeds,
         PatternLayout::Circular(layout),
         instances,
-        native_options,
-    );
-    if let FeatureOperation::Pattern(pattern) = &mut operation {
-        pattern.source_settings = source_settings;
-    }
-    Some(operation)
+        options,
+    ))
 }
 
 fn unread_circle(source: &mut Source<'_>) -> CircularLayout {
@@ -460,7 +431,7 @@ pub(super) fn mirror(
         seeds,
         PatternLayout::Mirror(layout),
         Vec::new(),
-        NativeOptions::new(),
+        PatternOptions::default(),
     ))
 }
 
@@ -1358,19 +1329,10 @@ pub(super) fn path(
         }
         None => group_seeds(Some(seeds), source),
     };
-    let mut source_settings = NativeOptions::new();
+    let mut options = [native_options, NativeOptions::new()];
     match stored.and_then(|stored| stored.compute_option.as_ref()) {
-        Some(option) => state_compute_option(
-            option.value,
-            &mut seeds,
-            [&mut native_options, &mut source_settings],
-            source,
-        ),
+        Some(option) => state_compute_option(option.value, &mut seeds, &mut options, source),
         None => source.unstated("the Compute option"),
     }
-    let mut operation = pattern(seeds, layout, Vec::new(), native_options);
-    if let FeatureOperation::Pattern(pattern) = &mut operation {
-        pattern.source_settings = source_settings;
-    }
-    Some(operation)
+    Some(pattern(seeds, layout, Vec::new(), options))
 }
