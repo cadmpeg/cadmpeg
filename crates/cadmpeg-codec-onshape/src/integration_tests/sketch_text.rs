@@ -257,7 +257,7 @@ fn text_content(
                 EntityForm::Text(text) => Some(&text.text),
                 _ => None,
             },
-            _ => None,
+            EntityDefinition::Free(_) => None,
         })
         .unwrap_or_else(|| panic!("no text: {:?}", result.report().losses))
 }

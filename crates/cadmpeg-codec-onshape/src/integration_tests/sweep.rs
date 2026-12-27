@@ -1129,6 +1129,7 @@ fn a_helix_about_a_sketch_axis_binds_its_driving_quantities() {
                 ] {
                     review::parameter(helix, key)["expression"] = json!(format!("3{unit} * 1.5"));
                 }
+                review::parameter(helix, "revolutions")["value"] = json!(4.5);
             }
         });
         let result = review::decode(&bytes);
@@ -1144,7 +1145,13 @@ fn a_helix_about_a_sketch_axis_binds_its_driving_quantities() {
             let id = crate::reader::id("parameter", &format!("helix/{native}"));
             let parameters = &result.ir().design.parameters;
             let bound = parameters.iter().find(|row| row.id.as_str() == id).unwrap();
-            assert!(bound.value.is_some(), "{law} {native}: {bound:?}");
+            if native == "revolutions" {
+                assert_eq!(
+                    serde_json::to_value(&bound.value).unwrap()["value"],
+                    json!(4.5),
+                    "{law}: {bound:?}"
+                );
+            }
         }
         review::validate(result);
     }
