@@ -994,8 +994,27 @@ fn revolve(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
             if source.tag("startBound") != Some("BLIND") {
                 return Err("startBound does not name a blind revolve".into());
             }
-            let start = Limit::Amount(angle("angleBack", "AgainstAngle", !reverse)?);
-            Span::between(start, end)
+            // `angleBack` runs forward to the start, so a start behind the end
+            // is one turn less against the direction.
+            let back = source.quantity_value("angleBack", Some);
+            let behind = back.is_ok_and(|back| {
+                source
+                    .quantity_value("angle", Some)
+                    .is_ok_and(|end| back >= end)
+            });
+            let start = if behind {
+                Dimension::Literal(source.quantity_value("angleBack", |back| {
+                    let against = std::f64::consts::TAU - back;
+                    Angle::new(if reverse { -against } else { against })
+                })?)
+            } else {
+                angle("angleBack", "AgainstAngle", !reverse)?
+            };
+            source.usage.remark(
+                "angleBack",
+                "is read as the angle, in the direction of the turn, at which the revolve starts",
+            );
+            Span::between(Limit::Amount(start), end)
         }
         end => {
             source.usage.account(&["startBound", "angleBack"]);
@@ -1343,16 +1362,13 @@ fn linked(source: &Source<'_>) -> Reading<FeatureOperation> {
         let mut bindings = Vec::with_capacity(captured.bodies.len());
         for body in &captured.bodies {
             let picked = Picked {
-                target: match &body.ref_topo_name {
-                    Some(topo_name) => PickTarget::Entity(topo_name.clone()),
-                    None => PickTarget::Native { within: None },
-                },
                 context: Some(PickContext::Definition(def_ref.clone())),
                 native: body.ref_native_name.clone(),
-                domain: None,
-                witness: None,
                 resolved: Some(vec![EntityRef::Body(body.ref_body_id.clone())]),
-                resolution: None,
+                ..Picked::new(match &body.ref_topo_name {
+                    Some(topo_name) => PickTarget::Entity(topo_name.clone()),
+                    None => PickTarget::Native { within: None },
+                })
             };
             let selection =
                 SetSelection {

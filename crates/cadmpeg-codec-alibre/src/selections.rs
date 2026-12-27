@@ -13,6 +13,7 @@
 //! record then names no single face, and each piece is named as a piece of the
 //! face it came from.
 
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
@@ -443,17 +444,15 @@ impl Selections {
     }
 
     fn planes(ir: &CadIr) -> BTreeMap<&FaceId, ([f64; 3], [f64; 3])> {
-        let surfaces: BTreeMap<_, _> = ir
-            .geometry
-            .surfaces
-            .iter()
-            .map(|surface| (&surface.id, &surface.geometry))
-            .collect();
+        let records = TopologyRecords::new(&ir.geometry);
         ir.geometry
             .faces
             .iter()
             .filter_map(|face| {
-                let geometry = surfaces.get(&face.surface)?.solved()?;
+                let geometry = records
+                    .surfaces(face.surface.as_str())
+                    .map(|surface| &surface.geometry)?
+                    .solved()?;
                 let SolvedSurfaceGeometry::Plane(plane) = geometry else {
                     return None;
                 };

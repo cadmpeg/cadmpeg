@@ -36,21 +36,15 @@ pub(crate) fn retained_control_losses(
         }
     }
     let mut losses = Vec::new();
-    if sweeps != 0 {
-        losses.push(crate::loss::InventorLossCode::FeatureSweepControlsUnresolved.note(format!(
+    losses.extend(crate::loss::InventorLossCode::FeatureSweepControlsUnresolved.counted(sweeps, |sweeps| format!(
             "Retained {sweeps} native Inventor sweep feature(s): the operands, controls, or complete per-feature result topology do not close the neutral sweep construction."
         )));
-    }
-    if lofts != 0 {
-        losses.push(crate::loss::InventorLossCode::FeatureLoftControlsUnresolved.note(format!(
+    losses.extend(crate::loss::InventorLossCode::FeatureLoftControlsUnresolved.counted(lofts, |lofts| format!(
             "Construction operands remain native for {lofts} Inventor loft feature(s): the section conditions, operands, controls, or complete per-feature result topology do not close the neutral loft construction."
         )));
-    }
-    if surface_lofts != 0 {
-        losses.push(crate::loss::InventorLossCode::FeatureSurfaceLoftSectionsNative.note(format!(
+    losses.extend(crate::loss::InventorLossCode::FeatureSurfaceLoftSectionsNative.counted(surface_lofts, |surface_lofts| format!(
             "Retained {surface_lofts} native Inventor surface loft feature(s): the section selections do not close the neutral loft construction."
         )));
-    }
     losses
 }
 
@@ -80,16 +74,12 @@ pub(crate) fn native_path_losses<'a>(
         }
     }
     let mut losses = Vec::new();
-    if native_paths != 0 {
-        losses.push(crate::loss::InventorLossCode::FeatureSweepPathNative.note(format!(
+    losses.extend(crate::loss::InventorLossCode::FeatureSweepPathNative.counted(native_paths, |native_paths| format!(
             "Retained {native_paths} native Inventor sweep path(s): the selected wire requires a complete directed sketch curve or input body edge join (DE-06)."
         )));
-    }
-    if wire_paths != 0 {
-        losses.push(crate::loss::InventorLossCode::FeatureSweepPathWireAssumed.note(format!(
+    losses.extend(crate::loss::InventorLossCode::FeatureSweepPathWireAssumed.counted(wire_paths, |wire_paths| format!(
             "Retained {wire_paths} Inventor sweep path(s) as stored straight wire edges with their end points and midpoints: the chain order and travel direction run from the stored first edge, and the tangents are the chord directions (DE-06)."
         )));
-    }
     losses
 }
 

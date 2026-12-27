@@ -350,10 +350,9 @@ fn a_sketch_and_its_extrude_resolve_through_the_parameters() {
         extrude["profile"]["picks"]["value"][0]["target"]["value"],
         "solidcraft:design:sketch#1"
     );
-    assert_eq!(
-        extrude["span"],
-        json!({"kind": "symmetric", "amount": literal(20.0), "measure": "per_side"})
-    );
+    assert_eq!(extrude["span"]["kind"], "symmetric");
+    assert_eq!(extrude["span"]["measure"], "per_side");
+    assert_eq!(extrude["span"]["amount"]["kind"], "parameter");
     assert_eq!(extrude["output"]["boolean"]["op"]["kind"], "join");
     let result = SolidcraftCodec
         .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
@@ -600,7 +599,9 @@ fn the_operation_families_carry_their_semantics() {
     assert_eq!(operation(8)["mode"]["count"], literal(1));
     let coil = operation(16)["helix"].clone();
     assert_eq!(coil["hand"], literal("right"));
-    assert_eq!(coil["placement"]["resolved"]["x_axis"]["y"], 1.0);
+    assert_eq!(coil["placement"]["resolved"]["x_axis"]["x"], 1.0);
+    let start = coil["start"]["angle"]["value"].as_f64().unwrap();
+    assert!((start - std::f64::consts::FRAC_PI_2).abs() < 1.0e-12);
     assert_eq!(
         operation(17)["layout"]["value"]["run"]["spacing"],
         json!({"kind": "span", "value": {"count": literal(4), "span": literal(30.0)}})
@@ -1075,6 +1076,19 @@ fn a_pending_format_names_only_the_changes_it_does_not_read() {
 }
 
 #[test]
+fn a_null_list_of_pending_changes_lists_none() {
+    let mut document = box_document("solidcraft/87");
+    document["format_pending"] = json!(null);
+    let bytes = serde_json::to_vec(&document).unwrap();
+    assert_eq!(dialect(&bytes), "solidcraft:json-v87");
+    let codes = loss_codes(&bytes);
+    assert!(
+        !codes.contains(&"solidcraft/document.pending-change-unread".to_owned()),
+        "{codes:?}"
+    );
+}
+
+#[test]
 fn body_and_face_looks_colour_the_cached_body() {
     let bytes = crate::test_support::cached_design_editing(|document| {
         document["appearances"] = json!({
@@ -1389,6 +1403,54 @@ fn an_image_or_point_member_that_does_not_expand_keeps_the_document() {
 }
 
 #[test]
+fn a_container_marker_that_does_not_expand_keeps_the_design() {
+    let document = serde_json::to_vec(&box_document("solidcraft/57")).unwrap();
+    let mut marker = RawEntry::stored("container.json", br#"{"format":"solidcraft-container/1"}"#);
+    marker.crc32 ^= 1;
+    let bytes = archive(&[RawEntry::stored("document.json", &document), marker]);
+    let result = SolidcraftCodec
+        .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
+        .unwrap();
+    assert_eq!(result.ir().design.features.len(), 1);
+    assert_eq!(result.ir().design.parameters.len(), 1);
+    let codes = loss_codes(&bytes);
+    assert!(
+        codes.contains(&"solidcraft/source.dialect-unverified".to_owned()),
+        "{codes:?}"
+    );
+}
+
+#[test]
+fn a_section_record_without_an_id_keeps_apart_from_the_id_that_is_its_place() {
+    let mut document = box_document("solidcraft/57");
+    document["notes"] = json!([
+        {"id": 1, "text": "one", "anchor": [0.0, 0.0, 0.0]},
+        {"text": "two", "anchor": [1.0, 0.0, 0.0]}
+    ]);
+    document["canvases"] = json!([
+        {"id": 1, "format": "png", "data": "iVBORw0KGgo="},
+        {"format": "png", "data": "iVBORw0KGg=="}
+    ]);
+    let ir = crate::test_support::design_ir(&document);
+    let texts: Vec<_> = ir
+        .model
+        .pmi
+        .iter()
+        .map(|note| {
+            cadmpeg_core::serde_erase::json::to_value(note)
+                .unwrap()
+                .to_string()
+        })
+        .collect();
+    assert_eq!(texts.len(), 2, "{texts:?}");
+    assert!(
+        texts.iter().any(|text| text.contains("\"two\"")),
+        "{texts:?}"
+    );
+    assert_eq!(ir.model.assets.len(), 2);
+}
+
+#[test]
 fn the_relation_joints_parallel_perpendicular_and_angle_have_neutral_families() {
     let identity = json!([
         [1.0, 0.0, 0.0, 0.0],
@@ -1663,6 +1725,7 @@ mod live_chain;
 mod operation_sizes;
 mod patterns;
 mod point_clouds;
+mod reader_links;
 mod selections;
 mod sketch_constructs;
 mod sketch_points;

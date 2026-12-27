@@ -81,9 +81,7 @@ fn ruled_surface_at(
         return None;
     }
     let input_record_indices = references(&mut view)?;
-    let (entity_guid, after_guid) = fixed_relaxed_guid_text(bytes, view.position())
-        .ok()
-        .flatten()?;
+    let (entity_guid, after_guid) = fixed_relaxed_guid_text(bytes, view.position())?;
     view.seek(after_guid)?;
     if view.take(3)? != [0; 3] || !view.is_empty() {
         return None;
