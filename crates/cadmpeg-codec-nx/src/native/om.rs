@@ -4864,6 +4864,11 @@ pub(super) fn expressions(
     Ok(expressions)
 }
 
+enum ParsedFormula<'a> {
+    Tree(cadmpeg_ir::design::expr::Node<&'a str>),
+    Tokens(Vec<(usize, crate::formula::Token<'a>)>),
+}
+
 fn evaluate_expression_graphs(expressions: &mut [ParameterFormula]) {
     let bound = unique_index(expressions.iter().enumerate().map(|(index, expression)| {
         let scope = (expression.source_table.as_str(), &expression.unit);
@@ -4874,10 +4879,6 @@ fn evaluate_expression_graphs(expressions: &mut [ParameterFormula]) {
         *bound.get(&((scope.source_table.as_str(), &scope.unit), name))?
     };
     let own = |index: usize| bind(index, expressions[index].name.as_str()) == Some(index);
-    enum ParsedFormula<'a> {
-        Tree(cadmpeg_ir::design::expr::Node<&'a str>),
-        Tokens(Vec<(usize, crate::formula::Token<'a>)>),
-    }
     let mut values = Vec::with_capacity(expressions.len());
     let mut formulas = Vec::with_capacity(expressions.len());
     for (index, expression) in expressions.iter().enumerate() {
