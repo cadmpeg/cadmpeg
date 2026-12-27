@@ -108,16 +108,13 @@ impl ModelBuilder {
         let [front_material, back_material] = materials;
         let target = &mut self.model.definitions[def.index()];
         let loop_start = target.loops.len();
-        for (ordinal, raw_loop) in loops.iter().enumerate() {
+        for raw_loop in loops {
             let eu_start = target.edge_uses.len();
             for &(edge, reversed) in *raw_loop {
                 target.edge_uses.push(EdgeUse { edge, reversed });
             }
             let eu_span = Span::from_usize(eu_start, raw_loop.len()).expect("edge_use span");
-            target.loops.push(Loop {
-                edge_uses: eu_span,
-                is_outer: ordinal == 0,
-            });
+            target.loops.push(Loop { edge_uses: eu_span });
         }
         let loop_span = Span::from_usize(loop_start, loops.len()).expect("loop span");
         let idx = FaceIdx::from_usize(target.faces.len()).expect("face idx fits u32");
@@ -146,7 +143,7 @@ impl ModelBuilder {
         entity_id: u64,
         kind: CurveKind,
         edges: &[EdgeIdx],
-        closed: bool,
+        _closed: bool,
         arc: Option<ArcParams>,
     ) -> super::CurveIdx {
         let target = &mut self.model.definitions[def.index()];
@@ -157,16 +154,11 @@ impl ModelBuilder {
         for &edge in edges {
             target.edges[edge.index()].curve = Some(idx);
         }
-        let count = u32::try_from(edges.len()).expect("edge count fits u32");
         target.curves.push(Curve {
             entity_id,
             persistent_id: NonZeroU64::new(entity_id),
             kind,
             edges: span,
-            first_edge: edges.first().copied(),
-            last_edge: edges.last().copied(),
-            edge_count: count,
-            closed,
             arc,
             attr_dicts: Span::EMPTY,
         });
@@ -253,7 +245,7 @@ impl ModelBuilder {
             colorized: false,
             colorize_type: None,
             texture: None,
-            member_dir: None,
+            entity_owned: None,
             xml: None,
             pbr: None,
             attr_dicts: Span::EMPTY,

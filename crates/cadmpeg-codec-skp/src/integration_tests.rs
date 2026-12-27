@@ -4,6 +4,7 @@
 
 use std::io::Cursor;
 
+use cadmpeg_check::validate::validate_neutral;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{
     DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, InspectOptions, ResourceDimension,
@@ -12,7 +13,6 @@ use cadmpeg_core::decode::{
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::AssetContent;
 use cadmpeg_ir::codec::{Codec, Confidence, DecodeFailure, DecodeOptions};
-use cadmpeg_ir::validate::validate_neutral;
 use cadmpeg_ir::ContainerKind;
 
 use crate::classic::MAX_VERSION_MAP_ENTRIES;
@@ -250,7 +250,7 @@ fn inspects_and_decodes_vff_skp_with_metadata_and_preview() {
             .attributes
             .get(&cadmpeg_core::nonblank_const!("skp.units"))
             .map(String::as_str),
-        Some("Meter")
+        Some("Meters")
     );
     assert_eq!(
         source
@@ -401,8 +401,8 @@ fn emits_every_declared_loss_code_on_matching_degraded_inputs() {
         class_entries: &[("CArcCurve", 3)],
         include_terminator: true,
         include_v18_prefix: false,
-        thumbnail_format: Some(1),
-        thumbnail_bytes: Some(&[0x42, 0x4D, 0x00, 0x00]),
+        thumbnail_format: Some(9),
+        thumbnail_bytes: Some(b"BAD!"),
         trailing_bytes: &[],
     });
     let decoded_bad_thumb_classic = SkpCodec

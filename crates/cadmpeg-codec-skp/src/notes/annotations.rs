@@ -25,13 +25,13 @@ use crate::ids;
 use crate::loss::SkpLossCode;
 use crate::model::{
     DefIdx, Definition, DimConnection, Dimension, DimensionKind, EntityRef, Font, FontIdx,
-    LayerIdx, MaterialIdx, SkpModel, SkpTransform,
+    LayerIdx, MaterialIdx, SkpModel, SkpTransform, MM_PER_INCH,
 };
 
 use super::{
     charge_retained_options, frame_from_x_hint, frame_from_z_and_x, frame_from_z_hint,
     normalize_lf, point_mm, set_bool, set_int, set_real, set_reals, set_text, unit3, vec3_finite,
-    vec3_scale, vector3_from, EmitCtx, NotesLookup, INCHES_TO_MM, MIN_DIR_NORM,
+    vec3_scale, vector3_from, EmitCtx, NotesLookup, MIN_DIR_NORM,
 };
 
 const POINTS_TO_MM: f64 = 25.4 / 72.0;
@@ -47,7 +47,7 @@ fn resolve_font_style(model: &SkpModel, font_ref: Option<FontIdx>) -> (Option<Te
     let (height, approx) = if font.use_world_size {
         (
             font.world_size
-                .and_then(|h| (h.is_finite() && h > 0.0).then_some(h * INCHES_TO_MM))
+                .and_then(|h| (h.is_finite() && h > 0.0).then_some(h * MM_PER_INCH))
                 .and_then(PositiveLength::new),
             false,
         )
@@ -339,7 +339,7 @@ pub(super) fn emit_texts(
                 )));
             (PresentationForm::Note, None)
         } else if let Some(p0_mm) = point_mm(resolved_anchor) {
-            let v_mm = vec3_scale(text.vector, INCHES_TO_MM);
+            let v_mm = vec3_scale(text.vector, MM_PER_INCH);
             let v_len = vector3_from(v_mm).map_or(0.0, |v| v.norm());
             if text.has_leader && text.leader_type == Some(1) && v_len > MIN_DIR_NORM {
                 let z_raw = text
@@ -506,7 +506,7 @@ fn apply_dimension_common(
         set_int(settings, "arrow_type", i64::from(at));
     }
     if let Some(offset) = dim.offset.filter(|o| o.is_finite()) {
-        set_real(settings, "offset_mm", offset * INCHES_TO_MM);
+        set_real(settings, "offset_mm", offset * MM_PER_INCH);
     }
     let override_text = dim
         .text
@@ -654,9 +654,9 @@ fn emit_linear_dimension(
 
     if let (Some(p1_in), Some(p2_in)) = (p1, p2) {
         let delta_mm = [
-            (p2_in[0] - p1_in[0]) * INCHES_TO_MM,
-            (p2_in[1] - p1_in[1]) * INCHES_TO_MM,
-            (p2_in[2] - p1_in[2]) * INCHES_TO_MM,
+            (p2_in[0] - p1_in[0]) * MM_PER_INCH,
+            (p2_in[1] - p1_in[1]) * MM_PER_INCH,
+            (p2_in[2] - p1_in[2]) * MM_PER_INCH,
         ];
         if let Some(delta_vec) = vector3_from(delta_mm) {
             let measured_mm = match measure_dir {
@@ -678,7 +678,7 @@ fn emit_linear_dimension(
                         anchors.push(a1);
                     }
                     if let Some(offset_in) = dim.offset {
-                        let offset_mm = offset_in * INCHES_TO_MM;
+                        let offset_mm = offset_in * MM_PER_INCH;
                         if !offset_mm.is_finite() {
                             out.losses
                                 .push(SkpLossCode::DimensionOffsetUnresolved.note(format!(
@@ -824,9 +824,9 @@ fn emit_radial_dimension(
     }
     if let Some(r_in) = radius_in.filter(|r| r.is_finite() && *r > 0.0) {
         let value_mm = if is_diameter {
-            r_in * 2.0 * INCHES_TO_MM
+            r_in * 2.0 * MM_PER_INCH
         } else {
-            r_in * INCHES_TO_MM
+            r_in * MM_PER_INCH
         };
         semantic.nominal = PmiValue::new(value_mm, PmiQuantity::Length).map(IrDimension::Literal);
     }

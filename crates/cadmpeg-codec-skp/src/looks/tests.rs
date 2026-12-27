@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Unit tests for `looks` conversion, UV projection, and style mapping.
 
+use cadmpeg_check::validate::validate_neutral;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::appearance::{AppearancePrecedence, AppearanceTarget, TextureAssetId};
 use cadmpeg_ir::assets::AssetContent;
 use cadmpeg_ir::codec::Codec;
-use cadmpeg_ir::validate::validate_neutral;
 use cadmpeg_ir::CadIr;
 
 use super::materials::invert_3x3;
@@ -223,7 +223,6 @@ fn materials_textures_pbr_and_colorize_map_cleanly_with_budget_protection() {
         member_path: Some("materials/shared/tile.png".to_owned()),
         width_inches: Some(10.0),
         height_inches: Some(20.0),
-        color_mode: None,
         mime: Some("image/png".to_owned()),
         image_bytes: Some(png.clone()),
     };
@@ -250,7 +249,6 @@ fn materials_textures_pbr_and_colorize_map_cleanly_with_budget_protection() {
             member_path: Some("materials/StonePbr/metal.png".to_owned()),
             width_inches: Some(24.0),
             height_inches: Some(12.0),
-            color_mode: None,
             mime: None,
             image_bytes: Some(png.clone()),
         }),
@@ -265,7 +263,6 @@ fn materials_textures_pbr_and_colorize_map_cleanly_with_budget_protection() {
             member_path: Some("materials/StonePbr/norm.png".to_owned()),
             width_inches: Some(24.0),
             height_inches: Some(12.0),
-            color_mode: None,
             mime: None,
             image_bytes: Some(png.clone()),
         }),
@@ -449,7 +446,6 @@ fn materials_textures_pbr_and_colorize_map_cleanly_with_budget_protection() {
         member_path: Some("materials/BigTex/big.png".to_owned()),
         width_inches: Some(12.0),
         height_inches: Some(12.0),
-        color_mode: None,
         mime: None,
         image_bytes: Some(big_png),
     });
@@ -660,7 +656,6 @@ fn embedded_asset_preserves_original_bytes_verbatim() {
         member_path: None,
         width_inches: Some(4.0),
         height_inches: Some(4.0),
-        color_mode: None,
         mime: None,
         image_bytes: Some(raw.clone()),
     });
@@ -1027,6 +1022,16 @@ fn skips_tag_only_materials_and_suppresses_neutral_bound_losses() {
             a: 255,
         },
     );
+    let tag_user_mat = b.add_material(
+        3,
+        "UserTagOnly",
+        Rgba {
+            r: 40,
+            g: 160,
+            b: 80,
+            a: 255,
+        },
+    );
     let user_mat = b.add_material(
         2,
         "Painted",
@@ -1038,6 +1043,7 @@ fn skips_tag_only_materials_and_suppresses_neutral_bound_losses() {
         },
     );
     let layer = b.add_layer(10, "Default", true, None);
+    let user_layer = b.add_layer(11, "UserTag", true, None);
     let def = b.add_definition(20, crate::model::DefinitionKind::Component, "Card");
     let v0 = b.add_vertex(def, 100, [0.0, 0.0, 0.0]);
     let v1 = b.add_vertex(def, 101, [1.0, 0.0, 0.0]);
@@ -1054,7 +1060,10 @@ fn skips_tag_only_materials_and_suppresses_neutral_bound_losses() {
         Some(layer),
     );
     let mut model = b.build();
+    model.materials[tag_mat.index()].entity_owned = Some(true);
+    model.materials[tag_user_mat.index()].entity_owned = Some(false);
     model.layers[layer.index()].material = Some(tag_mat);
+    model.layers[user_layer.index()].material = Some(tag_user_mat);
     model.layers[layer.index()].color = Some(Rgba {
         r: 120,
         g: 130,
@@ -1083,7 +1092,7 @@ fn skips_tag_only_materials_and_suppresses_neutral_bound_losses() {
             root_id,
             cadmpeg_ir::products::ExternalDocument::default(),
         ));
-    // Simulate structure having already bound the tag color on presentation_layers.
+    // Simulate structure having already bound the tag colors on presentation_layers.
     let layer_id = cadmpeg_ir::ids::Identity::new("skp:tag:layer#t10").unwrap();
     ir.model
         .appearance_bindings
@@ -1094,6 +1103,17 @@ fn skips_tag_only_materials_and_suppresses_neutral_bound_losses() {
                 id: layer_id,
             },
             ids::color_appearance_id([120, 130, 140, 255]),
+        ));
+    let user_layer_id = cadmpeg_ir::ids::Identity::new("skp:tag:layer#t11").unwrap();
+    ir.model
+        .appearance_bindings
+        .push(cadmpeg_ir::appearance::AppearanceBinding::new(
+            ids::appearance_binding_id("layer", 0, 11, "color"),
+            AppearanceTarget::Record {
+                arena: cadmpeg_core::nonblank_const!("presentation_layers"),
+                id: user_layer_id,
+            },
+            ids::color_appearance_id([40, 160, 80, 255]),
         ));
 
     let arena = DecodeArena::new();
@@ -1109,6 +1129,13 @@ fn skips_tag_only_materials_and_suppresses_neutral_bound_losses() {
             .iter()
             .any(|a| a.name.as_deref() == Some("Layer_Default")),
         "tag-only material must not appear in model.appearances"
+    );
+    assert!(
+        ir.model
+            .appearances
+            .iter()
+            .any(|a| a.name.as_deref() == Some("UserTagOnly")),
+        "user material with entity_owned=Some(false) must remain emitted even when only on a tag"
     );
     assert!(ir
         .model

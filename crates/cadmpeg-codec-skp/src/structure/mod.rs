@@ -8,28 +8,23 @@
 //! (units, precision, title, description, geographic location, north, shadow
 //! settings, and classification schema names).
 
+mod attrs;
+mod layers;
 #[cfg(test)]
 mod tests;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::f64::consts::PI;
 
-use cadmpeg_core::decode::{DecodeContext, WorkBudget};
+use cadmpeg_core::decode::{u64_from_index, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
-use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
-use cadmpeg_ir::design::units::{Quantity, UnitSymbol, UnitSystem};
-use cadmpeg_ir::ids::{
-    AppearanceBindingId, AppearanceId, AttributeId, BodyId, Identity, IdentityKey, LayerId,
-    OccurrenceId, ProductDefinitionId,
-};
-use cadmpeg_ir::presentation::{PresentationItem, PresentationLayer};
+use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
+use cadmpeg_ir::design::units::UnitSymbol;
+use cadmpeg_ir::ids::{AppearanceId, AttributeId, BodyId, LayerId, ProductDefinitionId};
+use cadmpeg_ir::presentation::PresentationItem;
 use cadmpeg_ir::products::{
     ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
 };
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::up_axis::UpAxis;
 use cadmpeg_ir::CadIr;
@@ -37,17 +32,81 @@ use cadmpeg_ir::CadIr;
 use crate::ids;
 use crate::loss::SkpLossCode;
 use crate::model::{
-    AttrDict, AttrValue, DefIdx, Definition, DefinitionKind, Instance, InstanceKind,
-    LayerFolderIdx, LayerIdx, Rgba, ShadowInfo, SkpModel, SkpTransform, Span,
+    format_guid_uuid, AttrValue, DefIdx, Definition, DefinitionKind, Instance, InstanceKind,
+    LayerIdx, Rgba, SkpModel, SkpTransform, MM_PER_INCH,
 };
 
-const INCH_TO_MM: f64 = 25.4;
-const BODY_ID_PREFIX: &str = "skp:geom:body#d";
-const UNTAGGED_LAYER_NAME: &str = "Layer0";
-// resource-cap: MAX_ATTR_ARRAY_DEPTH = 2
-const MAX_ATTR_ARRAY_DEPTH: usize = 32;
 // resource-cap: MAX_GRAPH_STEPS = 4
 const MAX_GRAPH_STEPS: usize = 1_000_000;
+/// Estimated bytes charged per indexed entity string in temporary lookup sets.
+const BYTES_PER_INDEX_ID: u64 = 64;
+
+/// Ensures the root [`ProductDefinition`] exists in `ir` and returns its index.
+/// This is the single place in the crate that constructs the root definition.
+pub(crate) fn ensure_root_definition(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+) -> Result<usize, CodecError> {
+    if let Some(pos) = ir
+        .model
+        .product_definitions
+        .iter()
+        .position(ProductDefinition::is_root)
+    {
+        return Ok(pos);
+    }
+    ctx.charge_entities(1, "skp.root-definition")?;
+    let pos = ir.model.product_definitions.len();
+    ir.model.product_definitions.push(ProductDefinition::root(
+        ids::root_definition_id(),
+        ExternalDocument::default(),
+    ));
+    Ok(pos)
+}
+
+/// Resolves the canonical length unit label for `source.attributes["skp.units"]`
+/// across both `skp:classic` and `skp:vff`.
+pub(crate) fn length_unit_name(model: &SkpModel) -> Option<&'static str> {
+    let symbol = resolve_length_symbol(model).0?;
+    unit_label(symbol)
+}
+
+/// Normalises a raw `meta/meta.dat` unit name to the canonical label used for
+/// `source.attributes["skp.units"]` across both families.
+pub(crate) fn canonical_unit_name(name: &str) -> Option<&'static str> {
+    length_symbol_from_name(name).and_then(unit_label)
+}
+
+fn unit_label(symbol: UnitSymbol) -> Option<&'static str> {
+    match symbol {
+        UnitSymbol::In => Some("Inches"),
+        UnitSymbol::Ft => Some("Feet"),
+        UnitSymbol::Mm => Some("Millimeters"),
+        UnitSymbol::Cm => Some("Centimeters"),
+        UnitSymbol::M => Some("Meters"),
+        UnitSymbol::Yd => Some("Yards"),
+        _ => None,
+    }
+}
+
+pub(super) fn resolve_length_symbol(model: &SkpModel) -> (Option<UnitSymbol>, bool) {
+    let units_provider = model.options_provider("UnitsOptions");
+    let length_unit_code = units_provider.and_then(|p| match p.entries.get("LengthUnit") {
+        Some(AttrValue::Int32(v)) => Some(*v),
+        _ => None,
+    });
+    let symbol = length_unit_code
+        .and_then(length_symbol_from_code)
+        .or_else(|| {
+            model
+                .metadata
+                .units_name
+                .as_deref()
+                .and_then(length_symbol_from_name)
+        });
+    let declared = length_unit_code.is_some() || model.metadata.units_name.is_some();
+    (symbol, declared)
+}
 
 /// Converts structure data from `model` into `ir`, preserving any preview
 /// assets and geometry bodies already populated on `ir`.
@@ -59,7 +118,7 @@ pub(crate) fn apply_structure(
 ) -> Result<(), CodecError> {
     ir.up_axis = Some(UpAxis::Z);
 
-    let mut converter = StructureConverter::new(ctx, model, ir, losses)?;
+    let mut converter = StructureConverter::for_structure(ctx, model, ir, losses)?;
     converter.build_folders_and_layers()?;
     converter.build_definitions()?;
     converter.assign_bodies();
@@ -69,7 +128,6 @@ pub(crate) fn apply_structure(
     converter.emit_entity_attributes()?;
     converter.emit_layer_items_and_appearances()?;
     converter.report_summaries();
-    sort_structure_arenas(ir);
     Ok(())
 }
 
@@ -83,108 +141,85 @@ pub(crate) fn emit_late_entity_attributes(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let mut converter = StructureConverter::new(ctx, model, ir, losses)?;
+    if !has_late_attr_dicts(model) {
+        return Ok(());
+    }
+    let mut converter = StructureConverter::for_late_attributes(ctx, model, ir, losses)?;
     for (raw_idx, def) in model.definitions.iter().enumerate() {
         let def_idx = DefIdx::from_usize(raw_idx).unwrap_or(DefIdx::ROOT);
         converter.def_key_by_idx[raw_idx] = Some(ids::definition_key(def_idx, def));
     }
     converter.emit_late_attributes()?;
-    if converter.unattached_attr_count > 0 {
-        converter
-            .losses
-            .push(SkpLossCode::AttributeTargetAbsent.note(format!(
-                "{} entity attribute container(s) had no matching neutral target",
-                converter.unattached_attr_count
-            )));
-    }
-    if converter.nested_array_count > 0 {
-        converter
-            .losses
-            .push(SkpLossCode::AttributeNestedArray.note(format!(
-                "{} nested attribute array value(s) serialized as JSON strings",
-                converter.nested_array_count
-            )));
-    }
-    if converter.nonfinite_attr_count > 0 {
-        converter
-            .losses
-            .push(SkpLossCode::StructureRecordDamaged.note(format!(
-                "{} non-finite numeric attribute value(s) emitted as nil",
-                converter.nonfinite_attr_count
-            )));
-    }
-    ir.model
-        .attributes
-        .sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
+    converter.report_late_summaries();
     Ok(())
 }
 
-fn sort_structure_arenas(ir: &mut CadIr) {
-    ir.model
-        .product_definitions
-        .sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
-    ir.model
-        .occurrences
-        .sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
-    ir.model
-        .presentation_layers
-        .sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
-    ir.model
-        .appearances
-        .sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
-    ir.model
-        .appearance_bindings
-        .sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
-    ir.model
-        .attributes
-        .sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
+fn has_late_attr_dicts(model: &SkpModel) -> bool {
+    model.materials.iter().any(|m| !m.attr_dicts.is_empty())
+        || model.scenes.iter().any(|s| !s.attr_dicts.is_empty())
+        || model.definitions.iter().any(|d| {
+            d.texts.iter().any(|t| !t.attr_dicts.is_empty())
+                || d.dimensions.iter().any(|dim| !dim.attr_dicts.is_empty())
+        })
 }
 
-struct StructureConverter<'a, 'ctx> {
-    ctx: &'a DecodeContext<'ctx>,
-    model: &'a SkpModel,
-    ir: &'a mut CadIr,
-    losses: &'a mut Vec<LossNote>,
-    work: WorkBudget,
+pub(super) struct StructureConverter<'a, 'ctx> {
+    pub(super) ctx: &'a DecodeContext<'ctx>,
+    pub(super) model: &'a SkpModel,
+    pub(super) ir: &'a mut CadIr,
+    pub(super) losses: &'a mut Vec<LossNote>,
+    pub(super) work: WorkBudget,
 
-    root_idx: usize,
-    def_id_by_idx: Vec<Option<ProductDefinitionId>>,
-    def_key_by_idx: Vec<Option<u64>>,
-    def_pos_by_id: HashMap<ProductDefinitionId, usize>,
-    def_pos_by_key: HashMap<u64, usize>,
+    pub(super) root_idx: usize,
+    pub(super) def_id_by_idx: Vec<Option<ProductDefinitionId>>,
+    pub(super) def_key_by_idx: Vec<Option<u64>>,
+    pub(super) def_pos_by_id: HashMap<ProductDefinitionId, usize>,
+    pub(super) def_pos_by_key: HashMap<u64, usize>,
 
-    folder_layer_ids: Vec<Option<LayerId>>,
-    folder_effective_visible: Vec<bool>,
-    tag_layer_ids: Vec<Option<LayerId>>,
-    tag_effective_visible: Vec<bool>,
-    untagged_layer: Option<LayerIdx>,
-    layer_items: BTreeMap<LayerId, Vec<PresentationItem>>,
+    pub(super) folder_layer_ids: Vec<Option<LayerId>>,
+    pub(super) folder_effective_visible: Vec<bool>,
+    pub(super) tag_layer_ids: Vec<Option<LayerId>>,
+    pub(super) tag_effective_visible: Vec<bool>,
+    pub(super) untagged_layer: Option<LayerIdx>,
+    pub(super) layer_items: BTreeMap<LayerId, Vec<PresentationItem>>,
 
-    existing_appearances: HashSet<AppearanceId>,
-    existing_faces: HashSet<String>,
-    existing_edges: HashSet<String>,
-    existing_curves: HashSet<String>,
-    existing_pmi: HashSet<String>,
-    existing_drawings: HashSet<String>,
-    existing_attr_ids: HashSet<AttributeId>,
+    pub(super) existing_appearances: HashSet<AppearanceId>,
+    pub(super) existing_faces: HashSet<String>,
+    pub(super) existing_edges: HashSet<String>,
+    pub(super) existing_curves: HashSet<String>,
+    pub(super) existing_pmi: HashSet<String>,
+    pub(super) existing_drawings: HashSet<String>,
+    pub(super) existing_attr_ids: HashSet<AttributeId>,
 
-    pending_layer_colors: Vec<(LayerId, Rgba, bool)>,
-    attr_seq: u64,
+    pub(super) pending_layer_colors: Vec<(LayerId, Rgba, bool)>,
+    pub(super) attr_seq: u64,
 
-    nested_array_count: u64,
-    nonfinite_attr_count: u64,
-    unmatched_body_count: u64,
-    unattached_attr_count: u64,
-    graph_capped: bool,
+    pub(super) nested_array_count: u64,
+    pub(super) nested_array_truncated_count: u64,
+    pub(super) nonfinite_attr_count: u64,
+    pub(super) unmatched_body_count: u64,
+    pub(super) unattached_attr_count: u64,
+    pub(super) graph_capped: bool,
 }
 
 impl<'a, 'ctx> StructureConverter<'a, 'ctx> {
-    fn new(
+    fn for_structure(
         ctx: &'a DecodeContext<'ctx>,
         model: &'a SkpModel,
         ir: &'a mut CadIr,
         losses: &'a mut Vec<LossNote>,
     ) -> Result<Self, CodecError> {
+        let index_count = ir
+            .model
+            .appearances
+            .len()
+            .checked_add(ir.geometry.faces.len())
+            .and_then(|n| n.checked_add(ir.geometry.edges.len()))
+            .and_then(|n| n.checked_add(ir.geometry.curves.len()))
+            .and_then(|n| n.checked_add(ir.model.attributes.len()))
+            .ok_or_else(|| CodecError::Malformed("structure index count overflow".to_owned()))?;
+        charge_index_bytes(ctx, index_count, "skp.structure-index")?;
+
         let existing_appearances = ir
             .model
             .appearances
@@ -208,18 +243,6 @@ impl<'a, 'ctx> StructureConverter<'a, 'ctx> {
             .curves
             .iter()
             .map(|c| c.id.as_str().to_owned())
-            .collect();
-        let existing_pmi = ir
-            .model
-            .pmi
-            .iter()
-            .map(|p| p.id.as_str().to_owned())
-            .collect();
-        let existing_drawings = ir
-            .model
-            .drawings
-            .iter()
-            .map(|d| d.id.as_str().to_owned())
             .collect();
         let existing_attr_ids = ir.model.attributes.iter().map(|a| a.id.clone()).collect();
         let def_len = model.definitions.len();
@@ -246,12 +269,13 @@ impl<'a, 'ctx> StructureConverter<'a, 'ctx> {
             existing_faces,
             existing_edges,
             existing_curves,
-            existing_pmi,
-            existing_drawings,
+            existing_pmi: HashSet::new(),
+            existing_drawings: HashSet::new(),
             existing_attr_ids,
             pending_layer_colors: Vec::new(),
             attr_seq: 0,
             nested_array_count: 0,
+            nested_array_truncated_count: 0,
             nonfinite_attr_count: 0,
             unmatched_body_count: 0,
             unattached_attr_count: 0,
@@ -259,373 +283,81 @@ impl<'a, 'ctx> StructureConverter<'a, 'ctx> {
         })
     }
 
-    fn build_folders_and_layers(&mut self) -> Result<(), CodecError> {
-        let folder_count = self.model.layer_folders.len();
-        let is_unnamed_root: Vec<bool> = self
+    fn for_late_attributes(
+        ctx: &'a DecodeContext<'ctx>,
+        model: &'a SkpModel,
+        ir: &'a mut CadIr,
+        losses: &'a mut Vec<LossNote>,
+    ) -> Result<Self, CodecError> {
+        let index_count = ir
             .model
-            .layer_folders
+            .appearances
+            .len()
+            .checked_add(ir.model.pmi.len())
+            .and_then(|n| n.checked_add(ir.model.drawings.len()))
+            .and_then(|n| n.checked_add(ir.model.attributes.len()))
+            .ok_or_else(|| {
+                CodecError::Malformed("late attribute index count overflow".to_owned())
+            })?;
+        charge_index_bytes(ctx, index_count, "skp.late-attr-index")?;
+
+        let existing_appearances = ir
+            .model
+            .appearances
             .iter()
-            .map(|folder| folder.name.is_empty() && folder.parent.is_none())
+            .map(|app| app.id.clone())
             .collect();
-        let mut seen_layer_ids = HashSet::new();
-        for (idx, folder) in self.model.layer_folders.iter().enumerate() {
-            if is_unnamed_root[idx] {
-                continue;
-            }
-            let key = if folder.entity_id != 0 {
-                format!("f{}", folder.entity_id)
-            } else {
-                format!("fi{idx}")
-            };
-            let id = LayerId::from(Identity::compose(
-                &cadmpeg_ir::identity_namespace!("skp", "folder", "layer"),
-                IdentityKey::encode_key_text(&key),
-            ));
-            if !seen_layer_ids.insert(id.clone()) {
-                self.losses
-                    .push(SkpLossCode::StructureRecordDamaged.note(format!(
-                        "duplicate tag folder entity id {} skipped",
-                        folder.entity_id
-                    )));
-                continue;
-            }
-            self.folder_layer_ids[idx] = Some(id);
-        }
-
-        // Iterative 3-color DFS detects and drops cycle-closing folder parent links in O(F).
-        let mut parent_ok: Vec<Option<usize>> = self
+        let existing_pmi = ir
             .model
-            .layer_folders
+            .pmi
             .iter()
-            .enumerate()
-            .map(|(idx, folder)| {
-                if is_unnamed_root[idx] {
-                    return None;
-                }
-                let p = folder.parent?.index();
-                if p < folder_count && is_unnamed_root[p] {
-                    return None;
-                }
-                if p == idx || p >= folder_count || self.folder_layer_ids[p].is_none() {
-                    if folder.parent.is_some() {
-                        self.losses.push(SkpLossCode::LayerFolderCycle.note(format!(
-                            "tag folder entity id {} has self or invalid parent link",
-                            folder.entity_id
-                        )));
-                    }
-                    return None;
-                }
-                Some(p)
-            })
+            .map(|p| p.id.as_str().to_owned())
             .collect();
-        let mut color = self
-            .ctx
-            .alloc_filled(folder_count, 0_u8, "skp.folder-cycle-color")?;
-        for start in 0..folder_count {
-            if color[start] != 0 || self.folder_layer_ids[start].is_none() {
-                continue;
-            }
-            let mut chain = Vec::new();
-            let mut cur = Some(start);
-            while let Some(node) = cur {
-                if !self.work.charge() {
-                    self.graph_capped = true;
-                    break;
-                }
-                if color[node] == 2 {
-                    break;
-                }
-                if color[node] == 1 {
-                    if let Some(&prev) = chain.last() {
-                        let prev_idx: usize = prev;
-                        parent_ok[prev_idx] = None;
-                        self.losses.push(SkpLossCode::LayerFolderCycle.note(format!(
-                            "tag folder parent cycle broken at folder entity id {}",
-                            self.model.layer_folders[prev_idx].entity_id
-                        )));
-                    }
-                    break;
-                }
-                color[node] = 1;
-                chain.push(node);
-                cur = parent_ok[node];
-            }
-            for node in chain {
-                color[node] = 2;
-            }
-        }
-
-        // Compute effective folder visibility (product of own visibility and ancestors).
-        let mut vis_state = self
-            .ctx
-            .alloc_filled(folder_count, 0_u8, "skp.folder-vis-state")?; // 0=unknown, 1=visible, 2=hidden
-        for start in 0..folder_count {
-            if vis_state[start] != 0 {
-                continue;
-            }
-            let mut chain = Vec::new();
-            let mut cur = Some(start);
-            let mut ancestor_vis = true;
-            while let Some(node) = cur {
-                if !self.work.charge() {
-                    self.graph_capped = true;
-                    break;
-                }
-                match vis_state[node] {
-                    1 => {
-                        ancestor_vis = true;
-                        break;
-                    }
-                    2 => {
-                        ancestor_vis = false;
-                        break;
-                    }
-                    _ => {
-                        chain.push(node);
-                        cur = parent_ok[node];
-                    }
-                }
-            }
-            let mut eff = ancestor_vis;
-            for node in chain.into_iter().rev() {
-                eff = eff && self.model.layer_folders[node].visible;
-                vis_state[node] = if eff { 1 } else { 2 };
-                self.folder_effective_visible[node] = eff;
-            }
-        }
-
-        for (idx, folder) in self.model.layer_folders.iter().enumerate() {
-            let Some(id) = self.folder_layer_ids[idx].clone() else {
-                continue;
-            };
-            let parent = parent_ok[idx].and_then(|p| self.folder_layer_ids[p].clone());
-            self.ctx.charge_entities(1, "skp.layer-folder")?;
-            self.ir.model.presentation_layers.push(PresentationLayer {
-                parent,
-                visible: Some(folder.visible),
-                ..PresentationLayer::new(id.clone(), folder.name.clone())
-            });
-            let target = layer_record_target(&id);
-            self.push_typed_attr(
-                "folder",
-                folder.entity_id,
-                target.clone(),
-                "skp.layer.kind",
-                vec![Some(AttributeValue::String("folder".to_owned()))],
-            )?;
-            if folder.entity_id != 0 {
-                self.push_i64_attr(
-                    "folder",
-                    folder.entity_id,
-                    target.clone(),
-                    "skp.entity_id",
-                    folder.entity_id,
-                )?;
-            }
-            if let Some(pid) = folder.persistent_id {
-                self.push_i64_attr(
-                    "folder",
-                    folder.entity_id,
-                    target,
-                    "skp.persistent_id",
-                    pid.get(),
-                )?;
-            }
-        }
-
-        // `Layer0` or `Untagged` represents the default untagged layer.
-        self.untagged_layer = self
+        let existing_drawings = ir
             .model
-            .layers
+            .drawings
             .iter()
-            .position(|l| l.name.eq_ignore_ascii_case(UNTAGGED_LAYER_NAME))
-            .or_else(|| {
-                self.model
-                    .layers
-                    .iter()
-                    .position(|l| l.name.eq_ignore_ascii_case("untagged"))
-            })
-            .and_then(LayerIdx::from_usize);
-
-        let mut seen_tag_ids = HashSet::new();
-        for (idx, layer) in self.model.layers.iter().enumerate() {
-            let key = if layer.entity_id != 0 {
-                format!("t{}", layer.entity_id)
-            } else {
-                format!("ti{idx}")
-            };
-            let id = LayerId::from(Identity::compose(
-                &cadmpeg_ir::identity_namespace!("skp", "tag", "layer"),
-                IdentityKey::encode_key_text(&key),
-            ));
-            if !seen_tag_ids.insert(id.clone()) {
-                self.losses
-                    .push(SkpLossCode::StructureRecordDamaged.note(format!(
-                        "duplicate tag entity id {} skipped",
-                        layer.entity_id
-                    )));
-                continue;
-            }
-            let parent_folder = layer
-                .folder
-                .map(LayerFolderIdx::index)
-                .filter(|&fi| fi < folder_count && self.folder_layer_ids[fi].is_some());
-            let parent = parent_folder.and_then(|fi| self.folder_layer_ids[fi].clone());
-            let eff_vis =
-                layer.visible && parent_folder.is_none_or(|fi| self.folder_effective_visible[fi]);
-            self.tag_layer_ids[idx] = Some(id.clone());
-            self.tag_effective_visible[idx] = eff_vis;
-
-            self.ctx.charge_entities(1, "skp.layer")?;
-            self.ir.model.presentation_layers.push(PresentationLayer {
-                parent,
-                visible: Some(layer.visible),
-                ..PresentationLayer::new(id.clone(), layer.name.clone())
-            });
-
-            let target = layer_record_target(&id);
-            self.push_typed_attr(
-                "tag",
-                layer.entity_id,
-                target.clone(),
-                "skp.layer.kind",
-                vec![Some(AttributeValue::String("tag".to_owned()))],
-            )?;
-            if layer.entity_id != 0 {
-                self.push_i64_attr(
-                    "tag",
-                    layer.entity_id,
-                    target.clone(),
-                    "skp.entity_id",
-                    layer.entity_id,
-                )?;
-            }
-            if let Some(pid) = layer.persistent_id {
-                self.push_i64_attr(
-                    "tag",
-                    layer.entity_id,
-                    target.clone(),
-                    "skp.persistent_id",
-                    pid.get(),
-                )?;
-            }
-            if self.untagged_layer.map(LayerIdx::index) == Some(idx) {
-                self.push_typed_attr(
-                    "tag",
-                    layer.entity_id,
-                    target.clone(),
-                    "skp.layer.is_untagged",
-                    vec![Some(AttributeValue::Boolean(true))],
-                )?;
-            }
-            if self.model.active_layer.map(LayerIdx::index) == Some(idx) {
-                self.push_typed_attr(
-                    "tag",
-                    layer.entity_id,
-                    target.clone(),
-                    "skp.layer.is_active",
-                    vec![Some(AttributeValue::Boolean(true))],
-                )?;
-            }
-            let layer_color = layer.color.or_else(|| {
-                layer
-                    .material
-                    .and_then(|m| self.model.materials.get(m.index()))
-                    .and_then(|m| m.color)
-            });
-            if let Some(rgba) = layer_color {
-                self.pending_layer_colors.push((id.clone(), rgba, eff_vis));
-            }
-            if let Some(ls_idx) = layer.line_style {
-                if let Some(ls) = self.model.line_styles.get(ls_idx.index()) {
-                    self.push_typed_attr(
-                        "tag",
-                        layer.entity_id,
-                        target.clone(),
-                        "skp.layer.line_style.name",
-                        vec![Some(AttributeValue::String(ls.name.clone()))],
-                    )?;
-                    if !ls.pattern.is_empty() {
-                        self.push_typed_attr(
-                            "tag",
-                            layer.entity_id,
-                            target.clone(),
-                            "skp.layer.line_style.pattern",
-                            vec![Some(AttributeValue::String(ls.pattern.clone()))],
-                        )?;
-                    }
-                    if let Some(ws) = ls.width_scale.and_then(FiniteReal::new) {
-                        self.push_typed_attr(
-                            "tag",
-                            layer.entity_id,
-                            target.clone(),
-                            "skp.layer.line_style.width_scale",
-                            vec![Some(AttributeValue::Float(ws))],
-                        )?;
-                    }
-                    if let Some(lsc) = ls.length_scale.and_then(FiniteReal::new) {
-                        self.push_typed_attr(
-                            "tag",
-                            layer.entity_id,
-                            target.clone(),
-                            "skp.layer.line_style.length_scale",
-                            vec![Some(AttributeValue::Float(lsc))],
-                        )?;
-                    }
-                    if let Some(ltype) = ls.line_type {
-                        self.push_typed_attr(
-                            "tag",
-                            layer.entity_id,
-                            target.clone(),
-                            "skp.layer.line_style.type",
-                            vec![Some(AttributeValue::Integer(i64::from(ltype)))],
-                        )?;
-                    }
-                    if ls.user_flag {
-                        self.push_typed_attr(
-                            "tag",
-                            layer.entity_id,
-                            target.clone(),
-                            "skp.layer.line_style.user_defined",
-                            vec![Some(AttributeValue::Boolean(true))],
-                        )?;
-                    }
-                } else {
-                    self.losses
-                        .push(SkpLossCode::StructureRecordDamaged.note(format!(
-                            "tag entity id {} references missing line style index {}",
-                            layer.entity_id, ls_idx.0
-                        )));
-                }
-            }
-            self.emit_dicts("tag", layer.entity_id, &target, layer.attr_dicts)?;
-        }
-
-        Ok(())
+            .map(|d| d.id.as_str().to_owned())
+            .collect();
+        let existing_attr_ids = ir.model.attributes.iter().map(|a| a.id.clone()).collect();
+        let def_len = model.definitions.len();
+        Ok(Self {
+            ctx,
+            model,
+            ir,
+            losses,
+            work: WorkBudget::new(MAX_GRAPH_STEPS),
+            root_idx: 0,
+            def_id_by_idx: Vec::new(),
+            def_key_by_idx: ctx.alloc_filled(def_len, None, "skp.def-key-map")?,
+            def_pos_by_id: HashMap::new(),
+            def_pos_by_key: HashMap::new(),
+            folder_layer_ids: Vec::new(),
+            folder_effective_visible: Vec::new(),
+            tag_layer_ids: Vec::new(),
+            tag_effective_visible: Vec::new(),
+            untagged_layer: None,
+            layer_items: BTreeMap::new(),
+            existing_appearances,
+            existing_faces: HashSet::new(),
+            existing_edges: HashSet::new(),
+            existing_curves: HashSet::new(),
+            existing_pmi,
+            existing_drawings,
+            existing_attr_ids,
+            pending_layer_colors: Vec::new(),
+            attr_seq: 0,
+            nested_array_count: 0,
+            nested_array_truncated_count: 0,
+            nonfinite_attr_count: 0,
+            unmatched_body_count: 0,
+            unattached_attr_count: 0,
+            graph_capped: false,
+        })
     }
 
     fn build_definitions(&mut self) -> Result<(), CodecError> {
-        let root_id = ids::root_definition_id();
-        self.root_idx = if let Some(pos) = self
-            .ir
-            .model
-            .product_definitions
-            .iter()
-            .position(ProductDefinition::is_root)
-        {
-            pos
-        } else {
-            self.ctx.charge_entities(1, "skp.root-definition")?;
-            let pos = self.ir.model.product_definitions.len();
-            self.ir
-                .model
-                .product_definitions
-                .push(ProductDefinition::root(
-                    root_id.clone(),
-                    ExternalDocument::default(),
-                ));
-            pos
-        };
+        self.root_idx = ensure_root_definition(self.ctx, self.ir)?;
         let actual_root_id = self.ir.model.product_definitions[self.root_idx].id.clone();
         self.def_pos_by_id
             .insert(actual_root_id.clone(), self.root_idx);
@@ -656,14 +388,6 @@ impl<'a, 'ctx> StructureConverter<'a, 'ctx> {
             }
             let def_idx = DefIdx::from_usize(raw_idx).unwrap_or(DefIdx::ROOT);
             let def_key = ids::definition_key(def_idx, def);
-            if def_key == 0 || self.def_pos_by_key.contains_key(&def_key) {
-                self.losses
-                    .push(SkpLossCode::StructureRecordDamaged.note(format!(
-                        "non-root definition with zero or duplicate entity id {} skipped",
-                        def.entity_id
-                    )));
-                continue;
-            }
             let id = ids::definition_id(def_key);
             let kind = match def.kind {
                 DefinitionKind::Component => ProductDefinitionKind::Part,
@@ -837,7 +561,7 @@ impl<'a, 'ctx> StructureConverter<'a, 'ctx> {
             .filter(|id| !already_owned.contains(id))
             .collect();
         for body_id in body_ids {
-            let owner_pos = parse_body_def_key(&body_id)
+            let owner_pos = ids::parse_body_def_key(&body_id)
                 .and_then(|key| self.def_pos_by_key.get(&key).copied())
                 .unwrap_or_else(|| {
                     bump(&mut self.unmatched_body_count);
@@ -852,7 +576,6 @@ impl<'a, 'ctx> StructureConverter<'a, 'ctx> {
     fn build_occurrences(&mut self) -> Result<(), CodecError> {
         let def_count = self.model.definitions.len();
         let cycle_edges = self.find_cycle_edges(def_count)?;
-        let mut seen_occ_ids: HashSet<OccurrenceId> = HashSet::new();
 
         for (owner_raw, def) in self.model.definitions.iter().enumerate() {
             let (Some(owner_id), Some(owner_key)) = (
@@ -886,22 +609,7 @@ impl<'a, 'ctx> StructureConverter<'a, 'ctx> {
                         )));
                     continue;
                 }
-                if inst.entity_id == 0 {
-                    self.losses.push(
-                        SkpLossCode::StructureRecordDamaged
-                            .note("instance with zero entity id skipped"),
-                    );
-                    continue;
-                }
                 let occ_id = ids::occurrence_id(owner_key, inst.entity_id);
-                if !seen_occ_ids.insert(occ_id.clone()) {
-                    self.losses
-                        .push(SkpLossCode::StructureRecordDamaged.note(format!(
-                            "duplicate instance entity id {} in definition {} skipped",
-                            inst.entity_id, owner_key
-                        )));
-                    continue;
-                }
                 let Some(proto_id) = self.def_id_by_idx[target_raw].clone() else {
                     continue;
                 };
@@ -950,7 +658,7 @@ impl<'a, 'ctx> StructureConverter<'a, 'ctx> {
         let mut back_edges = HashSet::new();
         let mut color = self
             .ctx
-            .alloc_filled(def_count, 0_u8, "skp.def-cycle-color")?; // 0=white, 1=gray, 2=black
+            .alloc_filled(def_count, 0_u8, "skp.def-cycle-color")?;
         let mut stack: Vec<(usize, usize)> = Vec::new();
 
         for start in 0..def_count {
@@ -999,28 +707,11 @@ impl<'a, 'ctx> StructureConverter<'a, 'ctx> {
                 )));
             return None;
         }
-        let rows = t.to_affine_rows();
-        let scaled = [
-            [
-                rows[0][0] * s,
-                rows[0][1] * s,
-                rows[0][2] * s,
-                rows[0][3] * s * INCH_TO_MM,
-            ],
-            [
-                rows[1][0] * s,
-                rows[1][1] * s,
-                rows[1][2] * s,
-                rows[1][3] * s * INCH_TO_MM,
-            ],
-            [
-                rows[2][0] * s,
-                rows[2][1] * s,
-                rows[2][2] * s,
-                rows[2][3] * s * INCH_TO_MM,
-            ],
-        ];
-        let out = Transform::affine(scaled);
+        let mut rows = t.to_affine_rows_normalized();
+        for row in &mut rows {
+            row[3] *= MM_PER_INCH;
+        }
+        let out = Transform::affine(rows);
         if out.is_none() {
             self.losses
                 .push(SkpLossCode::InstanceTransformInvalid.note(format!(
@@ -1119,727 +810,6 @@ impl<'a, 'ctx> StructureConverter<'a, 'ctx> {
         }
     }
 
-    fn emit_document_data(&mut self) -> Result<(), CodecError> {
-        let units_provider = self.model.options_provider("UnitsOptions");
-        let length_unit_code = units_provider.and_then(|p| match p.entries.get("LengthUnit") {
-            Some(AttrValue::Int32(v)) => Some(*v),
-            _ => None,
-        });
-        let length_symbol = length_unit_code
-            .and_then(length_symbol_from_code)
-            .or_else(|| {
-                self.model
-                    .metadata
-                    .units_name
-                    .as_deref()
-                    .and_then(length_symbol_from_name)
-            });
-        if let Some(symbol) = length_symbol {
-            let mut system = UnitSystem::new(symbol);
-            system.angle = Some(UnitSymbol::Deg);
-            self.ir.model.product_definitions[self.root_idx].units = Some(system);
-        } else if length_unit_code.is_some() || self.model.metadata.units_name.is_some() {
-            self.losses.push(
-                SkpLossCode::UnknownLengthUnit.note(
-                    "model declares a length unit code or name outside supported unit symbols",
-                ),
-            );
-        }
-
-        if let Some(title) = self.model.metadata.name.as_deref().and_then(non_empty) {
-            self.ir.model.product_definitions[self.root_idx].title = Some(title);
-        }
-        if let Some(desc) = self
-            .model
-            .metadata
-            .description
-            .as_deref()
-            .and_then(non_empty)
-        {
-            self.ir.model.product_definitions[self.root_idx].description = Some(desc);
-        }
-
-        // Emit ModelProperties fallback title/description and document-level dicts.
-        self.apply_model_properties_title_desc(self.model.model_attr_dicts);
-        if let Some(root_def) = self.model.definitions.first() {
-            self.apply_model_properties_title_desc(root_def.attr_dicts);
-        }
-        if let Some(guid) = self
-            .model
-            .metadata
-            .guid
-            .or_else(|| self.model.definitions.first().and_then(|d| d.guid))
-        {
-            self.push_typed_attr(
-                "doc",
-                0,
-                AttributeTarget::Document,
-                "skp.guid",
-                vec![Some(AttributeValue::String(format_guid_uuid(guid)))],
-            )?;
-        }
-        if let Some(active) = self.model.active_layer {
-            if let Some(layer) = self.model.layers.get(active.index()) {
-                self.push_typed_attr(
-                    "doc",
-                    0,
-                    AttributeTarget::Document,
-                    "skp.active_layer",
-                    vec![Some(AttributeValue::String(layer.name.clone()))],
-                )?;
-            }
-        }
-        if let Some(provider) = units_provider {
-            self.emit_units_options(provider)?;
-        }
-        if let Some(shadows) = &self.model.shadows {
-            self.emit_shadow_info(shadows)?;
-        }
-        if !self.model.classification_schemas.is_empty() {
-            let names: Vec<Option<AttributeValue>> = self
-                .model
-                .classification_schemas
-                .iter()
-                .filter_map(|schema| non_empty(&schema.name))
-                .map(|name| Some(AttributeValue::String(name)))
-                .collect();
-            if !names.is_empty() {
-                self.push_typed_attr(
-                    "doc",
-                    0,
-                    AttributeTarget::Document,
-                    "skp.classification_schemas",
-                    names,
-                )?;
-            }
-            let dir_paths: Vec<Option<AttributeValue>> = self
-                .model
-                .classification_schemas
-                .iter()
-                .map(|schema| {
-                    schema
-                        .dir_path
-                        .as_deref()
-                        .and_then(non_empty)
-                        .map(AttributeValue::String)
-                })
-                .collect();
-            if dir_paths.iter().any(Option::is_some) {
-                self.push_typed_attr(
-                    "doc",
-                    0,
-                    AttributeTarget::Document,
-                    "skp.classification_schema_paths",
-                    dir_paths,
-                )?;
-            }
-        }
-        self.emit_dicts(
-            "model",
-            0,
-            &AttributeTarget::Document,
-            self.model.model_attr_dicts,
-        )?;
-        if let Some(root_def) = self.model.definitions.first() {
-            self.emit_dicts("model", 0, &AttributeTarget::Document, root_def.attr_dicts)?;
-        }
-        Ok(())
-    }
-
-    fn apply_model_properties_title_desc(&mut self, span: Span) {
-        for dict in self.model.dicts(span) {
-            if dict.name != "ModelProperties" {
-                continue;
-            }
-            for entry in self.model.dict_entries(dict) {
-                if let AttrValue::String(text) = &entry.value {
-                    if text.trim().is_empty() {
-                        continue;
-                    }
-                    let root = &mut self.ir.model.product_definitions[self.root_idx];
-                    if entry.key == "Name" && root.title.is_none() {
-                        root.title = Some(text.clone());
-                    } else if entry.key == "Description" && root.description.is_none() {
-                        root.description = Some(text.clone());
-                    }
-                }
-            }
-        }
-    }
-
-    fn emit_units_options(
-        &mut self,
-        provider: &crate::model::OptionsProvider,
-    ) -> Result<(), CodecError> {
-        for (key, value) in &provider.entries {
-            let attr_name = format!("skp.units.{}", snake_key(key));
-            let values = match (key.as_str(), value) {
-                ("LengthSnapLength", AttrValue::Float64(inches) | AttrValue::Length(inches)) => {
-                    match AttributeValue::quantity(inches * INCH_TO_MM, Quantity::LENGTH) {
-                        Some(v) => vec![Some(v)],
-                        None => {
-                            bump(&mut self.nonfinite_attr_count);
-                            continue;
-                        }
-                    }
-                }
-                ("SnapAngle", AttrValue::Float64(deg)) => {
-                    match AttributeValue::quantity(deg * (PI / 180.0), Quantity::ANGLE) {
-                        Some(v) => vec![Some(v)],
-                        None => {
-                            bump(&mut self.nonfinite_attr_count);
-                            continue;
-                        }
-                    }
-                }
-                _ => self.convert_attr_value(value),
-            };
-            self.push_typed_attr("doc", 0, AttributeTarget::Document, &attr_name, values)?;
-        }
-        Ok(())
-    }
-
-    fn emit_shadow_info(&mut self, shadows: &ShadowInfo) -> Result<(), CodecError> {
-        let target = AttributeTarget::Document;
-        if let Some(city) = shadows.city.as_deref().and_then(non_empty) {
-            self.push_typed_attr(
-                "doc",
-                0,
-                target.clone(),
-                "skp.location.city",
-                vec![Some(AttributeValue::String(city))],
-            )?;
-        }
-        if let Some(country) = shadows.country.as_deref().and_then(non_empty) {
-            self.push_typed_attr(
-                "doc",
-                0,
-                target.clone(),
-                "skp.location.country",
-                vec![Some(AttributeValue::String(country))],
-            )?;
-        }
-        if let Some(lat) = shadows.latitude.and_then(FiniteReal::new) {
-            self.push_typed_attr(
-                "doc",
-                0,
-                target.clone(),
-                "skp.location.latitude_deg",
-                vec![Some(AttributeValue::Float(lat))],
-            )?;
-        }
-        if let Some(lon) = shadows.longitude.and_then(FiniteReal::new) {
-            self.push_typed_attr(
-                "doc",
-                0,
-                target.clone(),
-                "skp.location.longitude_deg",
-                vec![Some(AttributeValue::Float(lon))],
-            )?;
-        }
-        if let Some(tz) = shadows.tz_offset_hours.and_then(FiniteReal::new) {
-            self.push_typed_attr(
-                "doc",
-                0,
-                target.clone(),
-                "skp.location.tz_offset_hours",
-                vec![Some(AttributeValue::Float(tz))],
-            )?;
-        }
-        if let Some(nv) = shadows.north_vector {
-            if let Some(vec_val) = AttributeValue::vector(nv) {
-                self.push_typed_attr(
-                    "doc",
-                    0,
-                    target.clone(),
-                    "skp.location.north_vector",
-                    vec![Some(vec_val)],
-                )?;
-            }
-        }
-        let north_angle = shadows.north_angle_deg.or_else(|| {
-            let [vx, vy, _] = shadows.north_vector?;
-            (vx.is_finite() && vy.is_finite() && (vx != 0.0 || vy != 0.0)).then(|| {
-                let deg = vx.atan2(vy).to_degrees();
-                if deg < 0.0 {
-                    deg + 360.0
-                } else {
-                    deg
-                }
-            })
-        });
-        if let Some(angle) = north_angle.and_then(FiniteReal::new) {
-            self.push_typed_attr(
-                "doc",
-                0,
-                target.clone(),
-                "skp.location.north_angle_deg",
-                vec![Some(AttributeValue::Float(angle))],
-            )?;
-        }
-        if let Some(t) = shadows.shadow_time {
-            self.push_typed_attr(
-                "doc",
-                0,
-                target.clone(),
-                "skp.shadow.time",
-                vec![Some(AttributeValue::Integer(i64::from(t)))],
-            )?;
-        }
-        for (name, flag) in [
-            ("skp.shadow.daylight_savings", shadows.daylight_savings),
-            ("skp.shadow.display_shadows", shadows.display_shadows),
-            ("skp.shadow.display_north", shadows.display_north),
-            (
-                "skp.shadow.display_on_all_faces",
-                shadows.display_on_all_faces,
-            ),
-            (
-                "skp.shadow.display_on_ground_plane",
-                shadows.display_on_ground_plane,
-            ),
-            ("skp.shadow.edges_cast_shadows", shadows.edges_cast_shadows),
-            (
-                "skp.shadow.use_sun_for_all_shading",
-                shadows.use_sun_for_all_shading,
-            ),
-        ] {
-            if let Some(value) = flag {
-                self.push_typed_attr(
-                    "doc",
-                    0,
-                    target.clone(),
-                    name,
-                    vec![Some(AttributeValue::Boolean(value))],
-                )?;
-            }
-        }
-        if let Some(light) = shadows.light {
-            self.push_typed_attr(
-                "doc",
-                0,
-                target.clone(),
-                "skp.shadow.light",
-                vec![Some(AttributeValue::Integer(i64::from(light)))],
-            )?;
-        }
-        if let Some(dark) = shadows.dark {
-            self.push_typed_attr(
-                "doc",
-                0,
-                target,
-                "skp.shadow.dark",
-                vec![Some(AttributeValue::Integer(i64::from(dark)))],
-            )?;
-        }
-        Ok(())
-    }
-
-    fn emit_entity_attributes(&mut self) -> Result<(), CodecError> {
-        for (raw_def, def) in self.model.definitions.iter().enumerate() {
-            let Some(def_key) = self.def_key_by_idx[raw_def] else {
-                continue;
-            };
-            for face in &def.faces {
-                let fid = ids::face_id(def_key, face.entity_id);
-                let present = self.existing_faces.contains(fid.as_str());
-                if present {
-                    if let Some(layer_idx) = face.layer.or(self.untagged_layer) {
-                        if let Some(layer_id) = self
-                            .tag_layer_ids
-                            .get(layer_idx.index())
-                            .and_then(Option::as_ref)
-                        {
-                            self.layer_items
-                                .entry(layer_id.clone())
-                                .or_default()
-                                .push(PresentationItem::Face { face: fid.clone() });
-                        }
-                    }
-                    self.emit_dicts(
-                        "face",
-                        face.entity_id,
-                        &AttributeTarget::Face(fid),
-                        face.attr_dicts,
-                    )?;
-                } else if !face.attr_dicts.is_empty() {
-                    bump(&mut self.unattached_attr_count);
-                }
-            }
-            for edge in &def.edges {
-                let eid = ids::edge_id(def_key, edge.entity_id);
-                let present = self.existing_edges.contains(eid.as_str());
-                if present {
-                    if let Some(layer_idx) = edge.layer.or(self.untagged_layer) {
-                        if let Some(layer_id) = self
-                            .tag_layer_ids
-                            .get(layer_idx.index())
-                            .and_then(Option::as_ref)
-                        {
-                            self.layer_items
-                                .entry(layer_id.clone())
-                                .or_default()
-                                .push(PresentationItem::Edge { edge: eid.clone() });
-                        }
-                    }
-                    self.emit_dicts(
-                        "edge",
-                        edge.entity_id,
-                        &AttributeTarget::Edge(eid),
-                        edge.attr_dicts,
-                    )?;
-                } else if !edge.attr_dicts.is_empty() {
-                    bump(&mut self.unattached_attr_count);
-                }
-            }
-            for curve in &def.curves {
-                if curve.attr_dicts.is_empty() {
-                    continue;
-                }
-                let cid = ids::curve_id(def_key, curve.entity_id);
-                if self.existing_curves.contains(cid.as_str()) {
-                    self.emit_dicts(
-                        "curve",
-                        curve.entity_id,
-                        &AttributeTarget::Curve(cid),
-                        curve.attr_dicts,
-                    )?;
-                } else {
-                    bump(&mut self.unattached_attr_count);
-                }
-            }
-        }
-        Ok(())
-    }
-
-    fn emit_late_attributes(&mut self) -> Result<(), CodecError> {
-        for (raw_def, def) in self.model.definitions.iter().enumerate() {
-            let Some(def_key) = self.def_key_by_idx[raw_def] else {
-                continue;
-            };
-            for text in &def.texts {
-                if text.attr_dicts.is_empty() {
-                    continue;
-                }
-                let pid = ids::pmi_id("text", def_key, text.entity_id);
-                if self.existing_pmi.contains(pid.as_str()) {
-                    self.emit_dicts(
-                        "text",
-                        text.entity_id,
-                        &AttributeTarget::Pmi(pid),
-                        text.attr_dicts,
-                    )?;
-                } else {
-                    bump(&mut self.unattached_attr_count);
-                }
-            }
-            for dim in &def.dimensions {
-                if dim.attr_dicts.is_empty() {
-                    continue;
-                }
-                let sem_pid = ids::pmi_id("dim-sem", def_key, dim.entity_id);
-                let pres_pid = ids::pmi_id("dim-pres", def_key, dim.entity_id);
-                let target_pid = if self.existing_pmi.contains(sem_pid.as_str()) {
-                    Some(sem_pid)
-                } else if self.existing_pmi.contains(pres_pid.as_str()) {
-                    Some(pres_pid)
-                } else {
-                    None
-                };
-                if let Some(pid) = target_pid {
-                    self.emit_dicts(
-                        "dim",
-                        dim.entity_id,
-                        &AttributeTarget::Pmi(pid),
-                        dim.attr_dicts,
-                    )?;
-                } else {
-                    bump(&mut self.unattached_attr_count);
-                }
-            }
-        }
-        for mat in &self.model.materials {
-            if mat.attr_dicts.is_empty() {
-                continue;
-            }
-            let app_id = ids::appearance_id(mat.entity_id);
-            if self.existing_appearances.contains(&app_id) {
-                self.emit_dicts(
-                    "mat",
-                    mat.entity_id,
-                    &AttributeTarget::Record {
-                        arena: cadmpeg_core::nonblank_const!("appearances"),
-                        id: Identity::from(app_id),
-                    },
-                    mat.attr_dicts,
-                )?;
-            } else {
-                bump(&mut self.unattached_attr_count);
-            }
-        }
-        for scene in &self.model.scenes {
-            if scene.attr_dicts.is_empty() {
-                continue;
-            }
-            let did = ids::drawing_id(scene.entity_id);
-            if self.existing_drawings.contains(did.as_str()) {
-                self.emit_dicts(
-                    "scene",
-                    scene.entity_id,
-                    &AttributeTarget::Drawing(did),
-                    scene.attr_dicts,
-                )?;
-            } else {
-                bump(&mut self.unattached_attr_count);
-            }
-        }
-        Ok(())
-    }
-
-    fn emit_layer_items_and_appearances(&mut self) -> Result<(), CodecError> {
-        for layer in &mut self.ir.model.presentation_layers {
-            if let Some(mut items) = self.layer_items.remove(&layer.id) {
-                items.sort();
-                items.dedup();
-                layer.items = items.into_iter().map(Into::into).collect();
-            }
-        }
-
-        let colors = std::mem::take(&mut self.pending_layer_colors);
-        for (layer_id, rgba, eff_vis) in colors {
-            let Some(color) = Color::new(
-                f64::from(rgba.r) / 255.0,
-                f64::from(rgba.g) / 255.0,
-                f64::from(rgba.b) / 255.0,
-                f64::from(rgba.a) / 255.0,
-            ) else {
-                continue;
-            };
-            let app_id = ids::color_appearance_id(rgba.to_array());
-            if self.existing_appearances.insert(app_id.clone()) {
-                self.ctx.charge_entities(1, "skp.layer-appearance")?;
-                self.ir.model.appearances.push(Appearance::of_color(
-                    app_id.clone(),
-                    "skp_layer_color",
-                    color,
-                ));
-            }
-            let layer_key = layer_id
-                .as_str()
-                .rsplit_once('#')
-                .map_or_else(|| layer_id.as_str(), |(_, key)| key);
-            let bind_id = layer_appearance_binding_id(layer_key);
-            self.ctx
-                .charge_entities(1, "skp.layer-appearance-binding")?;
-            let mut binding = AppearanceBinding::new(
-                bind_id,
-                AppearanceTarget::Record {
-                    arena: cadmpeg_core::nonblank_const!("presentation_layers"),
-                    id: Identity::from(layer_id),
-                },
-                app_id,
-            );
-            binding.visible = Some(eff_vis);
-            self.ir.model.appearance_bindings.push(binding);
-        }
-        Ok(())
-    }
-
-    fn emit_dicts(
-        &mut self,
-        scope: &str,
-        owner_id: u64,
-        target: &AttributeTarget,
-        span: Span,
-    ) -> Result<(), CodecError> {
-        if span.is_empty() {
-            return Ok(());
-        }
-        let dicts: Vec<&AttrDict> = self.model.dicts(span).iter().collect();
-        for dict in dicts {
-            let entries = self.model.dict_entries(dict);
-            let mut classif_schemas = Vec::new();
-            let mut classif_types = Vec::new();
-            for entry in entries {
-                let attr_name = format!("{}.{}", dict.name, entry.key);
-                let values = self.convert_attr_value(&entry.value);
-                self.push_typed_attr(scope, owner_id, target.clone(), &attr_name, values)?;
-
-                if dict.name == "AppliedSchemaTypes" {
-                    if let AttrValue::String(schema_type) = &entry.value {
-                        if !schema_type.trim().is_empty() {
-                            classif_schemas.push(Some(AttributeValue::String(entry.key.clone())));
-                            classif_types.push(Some(AttributeValue::String(schema_type.clone())));
-                        }
-                    }
-                }
-            }
-            if !classif_schemas.is_empty() {
-                self.push_typed_attr(
-                    scope,
-                    owner_id,
-                    target.clone(),
-                    "skp.classification.schema",
-                    classif_schemas,
-                )?;
-                self.push_typed_attr(
-                    scope,
-                    owner_id,
-                    target.clone(),
-                    "skp.classification.type",
-                    classif_types,
-                )?;
-            }
-        }
-        Ok(())
-    }
-
-    fn convert_attr_value(&mut self, value: &AttrValue) -> Vec<Option<AttributeValue>> {
-        match value {
-            AttrValue::Array(span) => {
-                let items = self.model.attr_array(*span);
-                let has_nested = items.iter().any(|item| matches!(item, AttrValue::Array(_)));
-                if has_nested {
-                    bump(&mut self.nested_array_count);
-                    let mut buf = String::new();
-                    self.write_attr_json(value, 0, &mut buf);
-                    return vec![Some(AttributeValue::String(buf))];
-                }
-                let mut out = Vec::with_capacity(items.len());
-                for item in items {
-                    out.push(self.convert_scalar_attr(item));
-                }
-                out
-            }
-            other => vec![self.convert_scalar_attr(other)],
-        }
-    }
-
-    fn convert_scalar_attr(&mut self, value: &AttrValue) -> Option<AttributeValue> {
-        match value {
-            AttrValue::Nil => None,
-            AttrValue::Bool(b) => Some(AttributeValue::Boolean(*b)),
-            AttrValue::Int32(i) => Some(AttributeValue::Integer(i64::from(*i))),
-            AttrValue::Float64(f) => {
-                let out = AttributeValue::float(*f);
-                if out.is_none() {
-                    bump(&mut self.nonfinite_attr_count);
-                }
-                out
-            }
-            AttrValue::Length(inches) => {
-                let out = AttributeValue::quantity(inches * INCH_TO_MM, Quantity::LENGTH);
-                if out.is_none() {
-                    bump(&mut self.nonfinite_attr_count);
-                }
-                out
-            }
-            AttrValue::String(s) => Some(AttributeValue::String(s.clone())),
-            AttrValue::Time(t) => Some(AttributeValue::Integer(i64::from(*t))),
-            AttrValue::Point3d(p) => {
-                let out = AttributeValue::vector(*p);
-                if out.is_none() {
-                    bump(&mut self.nonfinite_attr_count);
-                }
-                out
-            }
-            AttrValue::Vector3d(v) => {
-                let out = AttributeValue::vector(*v);
-                if out.is_none() {
-                    bump(&mut self.nonfinite_attr_count);
-                }
-                out
-            }
-            AttrValue::Array(_) => {
-                bump(&mut self.nested_array_count);
-                let mut buf = String::new();
-                self.write_attr_json(value, 0, &mut buf);
-                Some(AttributeValue::String(buf))
-            }
-        }
-    }
-
-    fn write_attr_json(&mut self, value: &AttrValue, depth: usize, out: &mut String) {
-        if depth >= MAX_ATTR_ARRAY_DEPTH {
-            out.push_str("null");
-            return;
-        }
-        match value {
-            AttrValue::Nil => out.push_str("null"),
-            AttrValue::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-            AttrValue::Int32(i) => {
-                out.push_str(&i.to_string());
-            }
-            AttrValue::Float64(f) => write_json_number(*f, out),
-            AttrValue::Length(inches) => write_json_number(inches * INCH_TO_MM, out),
-            AttrValue::String(s) => write_json_string(s, out),
-            AttrValue::Time(t) => {
-                out.push_str(&t.to_string());
-            }
-            AttrValue::Point3d([x, y, z]) | AttrValue::Vector3d([x, y, z]) => {
-                out.push('[');
-                write_json_number(*x, out);
-                out.push(',');
-                write_json_number(*y, out);
-                out.push(',');
-                write_json_number(*z, out);
-                out.push(']');
-            }
-            AttrValue::Array(span) => {
-                out.push('[');
-                let items = self.model.attr_array(*span);
-                for (i, item) in items.iter().enumerate() {
-                    if i > 0 {
-                        out.push(',');
-                    }
-                    self.write_attr_json(item, depth + 1, out);
-                }
-                out.push(']');
-            }
-        }
-    }
-
-    fn push_i64_attr(
-        &mut self,
-        scope: &str,
-        owner_id: u64,
-        target: AttributeTarget,
-        name: &str,
-        value: u64,
-    ) -> Result<(), CodecError> {
-        let attr_val = match i64::try_from(value) {
-            Ok(v) => AttributeValue::Integer(v),
-            Err(_) => AttributeValue::String(value.to_string()),
-        };
-        self.push_typed_attr(scope, owner_id, target, name, vec![Some(attr_val)])
-    }
-
-    fn push_typed_attr(
-        &mut self,
-        scope: &str,
-        owner_id: u64,
-        target: AttributeTarget,
-        name: &str,
-        values: Vec<Option<AttributeValue>>,
-    ) -> Result<(), CodecError> {
-        let mut id = ids::attribute_id(scope, owner_id, name);
-        while self.existing_attr_ids.contains(&id) {
-            let seq = self.attr_seq;
-            self.attr_seq = self
-                .attr_seq
-                .checked_add(1)
-                .ok_or_else(|| CodecError::malformed("skp attribute sequence overflow"))?;
-            id = ids::attribute_id(scope, owner_id, &format!("{name}#{seq}"));
-        }
-        self.existing_attr_ids.insert(id.clone());
-        self.ctx.charge_entities(1, "skp.attribute")?;
-        self.ir.model.attributes.push(SourceAttribute {
-            values,
-            ..SourceAttribute::new(id, target.into(), name.to_owned())
-        });
-        Ok(())
-    }
-
     fn report_summaries(&mut self) {
         if self.graph_capped {
             self.losses.push(
@@ -1847,10 +817,40 @@ impl<'a, 'ctx> StructureConverter<'a, 'ctx> {
                     .note("structure graph traversal reached its local work cap"),
             );
         }
+        self.report_attr_summaries(
+            "face or edge attribute container(s) had no matching neutral topology entity",
+        );
+        if self.unmatched_body_count > 0 {
+            self.losses.push(SkpLossCode::StructureRecordDamaged.note(format!(
+                "{} geometry body record(s) did not match a definition key and were attached to root",
+                self.unmatched_body_count
+            )));
+        }
+    }
+
+    fn report_late_summaries(&mut self) {
+        self.report_attr_summaries("entity attribute container(s) had no matching neutral target");
+    }
+
+    fn report_attr_summaries(&mut self, unattached_label: &str) {
+        if self.unattached_attr_count > 0 {
+            self.losses.push(
+                SkpLossCode::AttributeTargetAbsent
+                    .note(format!("{} {unattached_label}", self.unattached_attr_count)),
+            );
+        }
         if self.nested_array_count > 0 {
+            let suffix = if self.nested_array_truncated_count > 0 {
+                format!(
+                    " ({} truncated at JSON byte or node cap)",
+                    self.nested_array_truncated_count
+                )
+            } else {
+                String::new()
+            };
             self.losses
                 .push(SkpLossCode::AttributeNestedArray.note(format!(
-                    "{} nested attribute array value(s) serialized as JSON strings",
+                    "{} nested attribute array value(s) serialized as JSON strings{suffix}",
                     self.nested_array_count
                 )));
         }
@@ -1861,63 +861,33 @@ impl<'a, 'ctx> StructureConverter<'a, 'ctx> {
                     self.nonfinite_attr_count
                 )));
         }
-        if self.unmatched_body_count > 0 {
-            self.losses.push(SkpLossCode::StructureRecordDamaged.note(format!(
-                "{} geometry body record(s) did not match a definition key and were attached to root",
-                self.unmatched_body_count
-            )));
-        }
-        if self.unattached_attr_count > 0 {
-            self.losses
-                .push(SkpLossCode::AttributeTargetAbsent.note(format!(
-                "{} face or edge attribute container(s) had no matching neutral topology entity",
-                self.unattached_attr_count
-            )));
-        }
     }
 }
 
-fn bump(counter: &mut u64) {
+fn charge_index_bytes(
+    ctx: &DecodeContext<'_>,
+    count: usize,
+    op: &'static str,
+) -> Result<(), CodecError> {
+    if count == 0 {
+        return Ok(());
+    }
+    let bytes = u64_from_index(count)
+        .checked_mul(BYTES_PER_INDEX_ID)
+        .ok_or_else(|| {
+            CodecError::Malformed("structure index byte estimate overflow".to_owned())
+        })?;
+    ctx.retain_bytes(bytes, op)
+}
+
+pub(super) fn bump(counter: &mut u64) {
     if let Some(next) = counter.checked_add(1) {
         *counter = next;
     }
 }
 
-fn layer_appearance_binding_id(layer_key: &str) -> AppearanceBindingId {
-    AppearanceBindingId::compose(
-        &cadmpeg_ir::identity_namespace!("skp", "tag", "appearance-binding"),
-        IdentityKey::encode_key_text(&format!("layer-{layer_key}")),
-    )
-}
-
-fn layer_record_target(id: &LayerId) -> AttributeTarget {
-    AttributeTarget::Record {
-        arena: cadmpeg_core::nonblank_const!("presentation_layers"),
-        id: Identity::from(id.clone()),
-    }
-}
-
-fn non_empty(text: &str) -> Option<String> {
+pub(super) fn non_empty(text: &str) -> Option<String> {
     (!text.trim().is_empty()).then(|| text.to_owned())
-}
-
-fn format_guid_uuid(bytes: [u8; 16]) -> String {
-    // endian-exception: reconstructed-scalar
-    let d1 = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
-    // endian-exception: reconstructed-scalar
-    let d2 = u16::from_le_bytes([bytes[4], bytes[5]]);
-    // endian-exception: reconstructed-scalar
-    let d3 = u16::from_le_bytes([bytes[6], bytes[7]]);
-    format!(
-        "{d1:08x}-{d2:04x}-{d3:04x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
-        bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]
-    )
-}
-
-fn parse_body_def_key(body_id: &BodyId) -> Option<u64> {
-    let rest = body_id.as_str().strip_prefix(BODY_ID_PREFIX)?;
-    let (def_part, _) = rest.split_once("-p")?;
-    def_part.parse::<u64>().ok()
 }
 
 fn length_symbol_from_code(code: i32) -> Option<UnitSymbol> {
@@ -1942,49 +912,4 @@ fn length_symbol_from_name(name: &str) -> Option<UnitSymbol> {
         "Yard" | "Yards" => Some(UnitSymbol::Yd),
         _ => None,
     }
-}
-
-fn snake_key(key: &str) -> String {
-    let mut out = String::with_capacity(key.len() + 4);
-    for (idx, ch) in key.chars().enumerate() {
-        if ch.is_ascii_uppercase() {
-            if idx > 0 {
-                out.push('_');
-            }
-            out.push(ch.to_ascii_lowercase());
-        } else {
-            out.push(ch);
-        }
-    }
-    out
-}
-
-fn write_json_number(value: f64, out: &mut String) {
-    if value.is_finite() {
-        let normalized = value + 0.0;
-        out.push_str(&normalized.to_string());
-    } else {
-        out.push_str("null");
-    }
-}
-
-fn write_json_string(value: &str, out: &mut String) {
-    out.push('"');
-    for ch in value.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if u32::from(c) < 0x20 => {
-                use std::fmt::Write;
-                if write!(out, "\\u{:04x}", u32::from(c)).is_err() {
-                    break;
-                }
-            }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
 }

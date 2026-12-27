@@ -3,6 +3,7 @@
 use super::{record, rows};
 use crate::native::privacy::{code_units, payload_bytes, NativeFields, RecordFields};
 use crate::string_values::string_values;
+use cadmpeg_core::decode::utf16le_units;
 use cadmpeg_core::text::is_guid_hyphenated;
 use cadmpeg_core::CodecError;
 use serde_json::Value;
@@ -491,13 +492,7 @@ fn holds_text(mut bytes: Vec<u8>) -> bool {
         lead = high;
     }
     [0, 1].into_iter().any(|from| {
-        let units = bytes
-            .get(from..)
-            .unwrap_or_default()
-            .chunks_exact(2)
-            // endian-exception: reconstructed-scalar
-            .map(|unit| u16::from_le_bytes([unit[0], unit[1]]));
-        char::decode_utf16(units)
+        char::decode_utf16(utf16le_units(bytes.get(from..).unwrap_or_default()))
             .map(|unit| unit.unwrap_or('\0'))
             .collect::<String>()
             .split(|unit: char| !unit.is_alphanumeric())

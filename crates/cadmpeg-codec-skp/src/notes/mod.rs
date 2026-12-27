@@ -18,12 +18,10 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::Appearance;
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::dimension::Dimension as IrDimension;
-use cadmpeg_ir::design::ids::{ContainerId, FeatureId};
 use cadmpeg_ir::design::names::{CodecId, CodecName};
 use cadmpeg_ir::design::options::{state_option, NativeOption, NativeOptions};
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::drawings::DrawingId;
-use cadmpeg_ir::ids::{Identity, IdentityKey};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::presentation::{PresentationItem, PresentationLayer};
 use cadmpeg_ir::report::loss::LossNote;
@@ -33,13 +31,12 @@ use cadmpeg_ir::CadIr;
 
 use crate::ids;
 use crate::loss::SkpLossCode;
-use crate::model::{DefIdx, LayerIdx, SkpModel};
+use crate::model::{DefIdx, LayerIdx, SkpModel, MM_PER_INCH};
 
 use annotations::{attach_pmi_to_layers, emit_dimensions, emit_texts};
 use datums::emit_datums;
 use views::{emit_model_camera, emit_scenes, ViewNativeSummary};
 
-pub(super) const INCHES_TO_MM: f64 = 25.4;
 pub(super) const MIN_DIR_NORM: f64 = 1.0e-9;
 pub(super) const MIN_ORTH_NORM: f64 = 1.0e-6;
 
@@ -243,16 +240,7 @@ impl<'a> NotesLookup<'a> {
 
     pub(super) fn layer_slot(&self, model: &SkpModel, layer_idx: LayerIdx) -> Option<usize> {
         let layer = model.layers.get(layer_idx.index())?;
-        let key = if layer.entity_id != 0 {
-            format!("t{}", layer.entity_id)
-        } else {
-            format!("ti{}", layer_idx.index())
-        };
-        // Mirrors `structure`'s tag layer identity until `ids.rs` exposes a shared helper.
-        let lid = Identity::compose(
-            &cadmpeg_ir::identity_namespace!("skp", "tag", "layer"),
-            IdentityKey::encode_key_text(&key),
-        );
+        let lid = ids::tag_layer_id(layer.entity_id);
         if let Some(&slot) = self.layers_by_id.get(lid.as_str()) {
             return Some(slot);
         }
@@ -263,33 +251,6 @@ impl<'a> NotesLookup<'a> {
         }
         self.layers_by_name.get(layer.name.as_str()).copied()
     }
-}
-
-/// Composes the model camera drawing identity (candidate for `ids.rs`).
-pub(super) fn model_camera_drawing_id() -> DrawingId {
-    DrawingId::compose(
-        &cadmpeg_ir::identity_namespace!("skp", "model", "drawing"),
-        cadmpeg_ir::identity_key!("camera"),
-    )
-}
-
-/// Composes a datum container identity (candidate for `ids.rs`).
-pub(super) fn datum_container_id(def_key: u64) -> Option<ContainerId> {
-    let key = IdentityKey::encode_key_text(&format!("notes-datums-d{def_key}"));
-    let raw = Identity::compose(
-        &cadmpeg_ir::identity_namespace!("skp", "note", "container"),
-        key,
-    );
-    ContainerId::mint(raw.as_str()).ok()
-}
-
-/// Composes a datum feature identity (candidate for `ids.rs`).
-pub(super) fn datum_feature_id(kind: &str, def_key: u64, entity_id: u64) -> FeatureId {
-    let key = IdentityKey::encode_key_text(&format!("{kind}-d{def_key}-e{entity_id}"));
-    FeatureId::compose(
-        &cadmpeg_ir::identity_namespace!("skp", "note", "feature"),
-        key,
-    )
 }
 
 pub(super) fn skp_key(name: &str) -> Option<CodecName> {
@@ -440,9 +401,9 @@ pub(super) fn point_mm(p_in: [f64; 3]) -> Option<FinitePoint3> {
         return None;
     }
     FinitePoint3::new(Point3::new(
-        p_in[0] * INCHES_TO_MM,
-        p_in[1] * INCHES_TO_MM,
-        p_in[2] * INCHES_TO_MM,
+        p_in[0] * MM_PER_INCH,
+        p_in[1] * MM_PER_INCH,
+        p_in[2] * MM_PER_INCH,
     ))
 }
 

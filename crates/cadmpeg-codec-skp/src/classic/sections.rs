@@ -8,6 +8,9 @@ use super::archive::{Archive, TagOutcome, WalkError};
 use super::objects::{ParsedClassic, RawDimStyle, RawObject, RawSlot, RawTextStyle};
 use super::ClassicHeader;
 
+// resource-cap: MAX_OPTIONS_PROVIDERS = 4
+const MAX_OPTIONS_PROVIDERS: u32 = 100;
+
 /// Walks a classic `SketchUp` stream from `header.version_map_offset` through
 /// EOF, keeping every decoded section and slot if the stream halts early.
 pub(super) fn parse_classic(
@@ -15,7 +18,6 @@ pub(super) fn parse_classic(
     root: View<'_>,
     header: &ClassicHeader,
     version_text: &str,
-    unicode_strings: bool,
 ) -> Result<ParsedClassic, CodecError> {
     let major = version_text
         .split('.')
@@ -36,12 +38,10 @@ pub(super) fn parse_classic(
         ));
         return Ok(parsed);
     };
-    let mut ar = Archive::new(ctx, stream, unicode_strings, major);
+    let mut ar = Archive::new(ctx, stream, major);
     match walk_sections(&mut ar, &mut parsed) {
         Ok(()) => {
-            if ar.view.remaining() == 0 {
-                parsed.exact_eof = true;
-            } else {
+            if ar.view.remaining() != 0 {
                 parsed.stop_reason = Some(format!(
                     "CSketchUpModel@{}: {} unexpected trailing bytes after end of model stream",
                     ar.view.position(),
@@ -356,12 +356,13 @@ fn read_options_manager(
     "SUOptionsManager".clone_into(&mut ar.context_label);
     ar.skip(4)?; // options version
     let opt_count = ar.u32()?;
-    if opt_count > 100 {
+    if opt_count > MAX_OPTIONS_PROVIDERS {
         return ar.fail(format!(
-            "implausible SUOptionsManager provider count {opt_count}"
+            "SUOptionsManager provider count {opt_count} exceeds limit {MAX_OPTIONS_PROVIDERS}"
         ));
     }
-    for _ in 0..opt_count {
+    let opt_len = ar.check_count(opt_count, 4, "SUOptionsManager")?;
+    for _ in 0..opt_len {
         let name = ar.cstring()?;
         let mut entries = Vec::new();
         loop {
@@ -378,6 +379,10 @@ fn read_options_manager(
             )?;
             entries.push((key, val));
         }
+        ar.charge_bytes(
+            size_of::<(String, Vec<(String, super::objects::RawAttrValue)>)>(),
+            "classic options provider",
+        )?;
         out.options.push((name, entries));
     }
     Ok(())

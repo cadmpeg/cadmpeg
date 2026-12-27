@@ -6,14 +6,68 @@ use std::fmt;
 
 use roxmltree::Node;
 
+use crate::native::{stored_property, PropertyRecord, ValueRecord};
+
+/// The selection of a property that [`check`] admitted.
+#[derive(Clone, Copy)]
 pub(crate) struct Enumeration<'a> {
-    pub(crate) index: usize,
-    pub(crate) label: Option<&'a str>,
+    /// `None` where `FreeCAD` states that nothing is selected.
+    pub(crate) index: Option<usize>,
+    entries: Option<&'a [ValueRecord]>,
+}
+
+impl<'a> Enumeration<'a> {
+    pub(crate) fn of(property: &'a PropertyRecord) -> Option<Self> {
+        if property.type_name != "App::PropertyEnumeration" {
+            return None;
+        }
+        let (selected, list) = property.values().split_first()?;
+        Some(Self {
+            index: selected.attributes.get("value")?.parse().ok(),
+            entries: list.split_first().map(|(_, entries)| entries),
+        })
+    }
+
+    pub(crate) fn named(properties: &[&'a PropertyRecord], name: &str) -> Option<Self> {
+        Self::of(stored_property(properties, name)?)
+    }
+
+    /// Whether the file states the entries, so that a built-in list does not apply.
+    pub(crate) fn has_own_entries(&self) -> bool {
+        self.entries.is_some_and(|entries| !entries.is_empty())
+    }
+
+    /// The entries that the file states.
+    pub(crate) fn labels(&self) -> impl Iterator<Item = &'a str> {
+        self.entries
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|entry| entry.attributes.get("value").map(String::as_str))
+    }
+
+    /// The selected entry of the list that the file states.
+    pub(crate) fn label(&self) -> Option<&'a str> {
+        let entry = self.entries?.get(self.index?)?;
+        entry.attributes.get("value").map(String::as_str)
+    }
+
+    /// The selected entry, from the `built_in` list where the file states none.
+    pub(crate) fn entry(&self, built_in: &[&'a str]) -> Option<&'a str> {
+        if self.has_own_entries() {
+            return self.label();
+        }
+        built_in.get(self.index?).copied()
+    }
+
+    /// The position in the `built_in` list of the selected entry.
+    pub(crate) fn position(&self, built_in: &[&'a str]) -> Option<usize> {
+        let entry = self.entry(built_in)?;
+        built_in.iter().position(|known| *known == entry)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum EnumerationFault {
-    Root,
     Integer,
     NestedInteger,
     ExtraRoots,
@@ -26,12 +80,12 @@ pub(crate) enum EnumerationFault {
     Entries { count: usize, found: usize },
     NestedEntry,
     Entry,
+    Range { index: i64, count: usize },
 }
 
 impl fmt::Display for EnumerationFault {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::Root => "has no Property root",
             Self::Integer => "requires one direct Integer value",
             Self::NestedInteger => "has nested Integer values",
             Self::ExtraRoots => "has extra direct value roots",
@@ -49,16 +103,17 @@ impl fmt::Display for EnumerationFault {
             }
             Self::NestedEntry => "has nested Enum values",
             Self::Entry => "Enum has no value",
+            Self::Range { index, count } => {
+                return write!(f, "selects entry {index} of a list of {count}")
+            }
         })
     }
 }
 
-pub(crate) fn read<'a>(root: Node<'a, '_>) -> Result<Enumeration<'a>, EnumerationFault> {
-    if !root.has_tag_name("Property") {
-        return Err(EnumerationFault::Root);
-    }
-    let elements = |node: Node<'a, '_>| node.children().filter(Node::is_element);
-    let mut values = elements(root);
+/// The grammar of the value of an enumeration property, and its index in range.
+pub(crate) fn check(property: Node<'_, '_>) -> Result<(), EnumerationFault> {
+    let elements = |node| Node::children(&node).filter(Node::is_element);
+    let mut values = elements(property);
     let integer = values
         .next()
         .filter(|value| value.has_tag_name("Integer"))
@@ -78,32 +133,31 @@ pub(crate) fn read<'a>(root: Node<'a, '_>) -> Result<Enumeration<'a>, Enumeratio
     if marked != list.is_some() {
         return Err(EnumerationFault::Carriers);
     }
-    let index = integer
+    let index: i64 = integer
         .attribute("value")
         .ok_or(EnumerationFault::NoIndex)?
         .parse()
         .map_err(|_| EnumerationFault::Index)?;
     let Some(list) = list else {
-        return Ok(Enumeration { index, label: None });
+        return Ok(());
     };
     let count = list
         .attribute("count")
         .ok_or(EnumerationFault::NoCount)?
-        .parse()
+        .parse::<usize>()
         .map_err(|_| EnumerationFault::Count)?;
     let found = elements(list).count();
     if found != count || elements(list).any(|entry| !entry.has_tag_name("Enum")) {
         return Err(EnumerationFault::Entries { count, found });
     }
-    let mut label = None;
-    for (position, entry) in elements(list).enumerate() {
+    for entry in elements(list) {
         if elements(entry).next().is_some() {
             return Err(EnumerationFault::NestedEntry);
         }
-        let text = entry.attribute("value").ok_or(EnumerationFault::Entry)?;
-        if position == index {
-            label = Some(text);
-        }
+        entry.attribute("value").ok_or(EnumerationFault::Entry)?;
     }
-    Ok(Enumeration { index, label })
+    if count != 0 && usize::try_from(index).is_ok_and(|index| index >= count) {
+        return Err(EnumerationFault::Range { index, count });
+    }
+    Ok(())
 }

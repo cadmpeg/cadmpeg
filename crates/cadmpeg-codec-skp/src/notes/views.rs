@@ -14,12 +14,11 @@ use cadmpeg_ir::CadIr;
 
 use crate::ids;
 use crate::loss::SkpLossCode;
-use crate::model::{Camera, EntityRef, SkpModel};
+use crate::model::{Camera, EntityRef, SkpModel, MM_PER_INCH};
 
 use super::{
-    charge_retained_options, model_camera_drawing_id, normalize_lf, point_mm, set_bool, set_int,
-    set_ints, set_real, set_reals, set_text, set_texts, vector3_from, INCHES_TO_MM, MIN_DIR_NORM,
-    MIN_ORTH_NORM,
+    charge_retained_options, normalize_lf, point_mm, set_bool, set_int, set_ints, set_real,
+    set_reals, set_text, set_texts, vector3_from, MIN_DIR_NORM, MIN_ORTH_NORM,
 };
 
 const UP_UNIT_TOL: f64 = 1.0e-3;
@@ -53,7 +52,7 @@ fn build_view_from_camera(
         has_native_lens = true;
     }
     if let Some(height) = cam.height {
-        set_real(settings, "ortho_height_mm", height * INCHES_TO_MM);
+        set_real(settings, "ortho_height_mm", height * MM_PER_INCH);
         has_native_lens = true;
     }
     if let Some(aspect) = cam.aspect_ratio {
@@ -61,11 +60,11 @@ fn build_view_from_camera(
         has_native_lens = true;
     }
     if let Some(near) = cam.clip_near {
-        set_real(settings, "clip_near_mm", near * INCHES_TO_MM);
+        set_real(settings, "clip_near_mm", near * MM_PER_INCH);
         has_native_lens = true;
     }
     if let Some(far) = cam.clip_far {
-        set_real(settings, "clip_far_mm", far * INCHES_TO_MM);
+        set_real(settings, "clip_far_mm", far * MM_PER_INCH);
         has_native_lens = true;
     }
     set_bool(settings, "perspective", cam.perspective);
@@ -83,7 +82,7 @@ fn build_view_from_camera(
     }
     if let Some(iw) = cam.image_width {
         if iw != 0.0 {
-            set_real(settings, "image_width_mm", iw * INCHES_TO_MM);
+            set_real(settings, "image_width_mm", iw * MM_PER_INCH);
             has_native_lens = true;
         }
     }
@@ -148,7 +147,7 @@ fn build_view_from_camera(
     view.direction = Some(direction);
     view.x_direction = Some(x_direction);
     if cam.perspective {
-        view.perspective = PositiveLength::new(dist_in * INCHES_TO_MM);
+        view.perspective = PositiveLength::new(dist_in * MM_PER_INCH);
     }
     (view, has_native_lens)
 }
@@ -200,7 +199,7 @@ pub(super) fn emit_model_camera(
     let Some(cam) = &model.camera else {
         return Ok(());
     };
-    let id = model_camera_drawing_id();
+    let id = ids::model_camera_drawing_id();
     if !seen.insert(id.clone()) {
         losses.push(
             SkpLossCode::RecordMalformed.note("duplicate model camera drawing identity skipped"),

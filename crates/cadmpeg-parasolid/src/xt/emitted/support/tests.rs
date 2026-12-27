@@ -153,3 +153,26 @@ fn a_fit_resolves_a_ridge_narrower_than_its_samples() {
     .unwrap();
     assert!(worst(sampled) > 1.0e-3);
 }
+
+#[test]
+fn the_pieces_of_a_periodic_section_go_on_past_its_seam() {
+    let knots = [0.0, 0.0, 0.25, 0.5, 0.75, 1.0, 1.0];
+    let within = |values| super::within_two_pieces_of_turns(&knots, [0.0, 1.0], values);
+    assert!(within([0.8, 0.9, 1.1]));
+    assert!(within([1.3, 1.4, 1.6]));
+    assert!(within([-0.1, 0.0, 0.1]));
+    assert!(!within([0.6, 0.8, 1.1]));
+    assert!(!within([1.0, 1.5, 2.0]));
+    assert!(!within([0.1, 1.1, 2.1]));
+    assert!(!within([0.1, 0.6, 1.1]));
+}
+
+#[test]
+fn a_repeated_knot_parts_two_pieces_once() {
+    let knots = [0.0, 0.0, 1.0, 1.0, 1.0, 2.0, 3.0, 3.0];
+    let within = |values| super::within_two_pieces(&knots, values);
+    assert!(within([0.2, 0.5, 1.5]));
+    assert!(within([1.0, 1.5, 2.0]));
+    assert!(!within([0.9, 1.5, 2.0]));
+    assert!(!within([2.5, 1.5, 0.5]));
+}

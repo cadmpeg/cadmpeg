@@ -14,11 +14,9 @@ use super::analytic::{
 };
 use super::nurbs::{NurbsError, NurbsSurface};
 use super::sampled::GeometryLayoutError;
-use super::{
-    InlineCurve, InlineSurface, PlacedCurve, PlacedSurface, SolvedCurveGeometry,
-    SolvedSurfaceGeometry,
-};
+use super::{InlineCurve, InlineSurface, SolvedCurveGeometry, SolvedSurfaceGeometry};
 use crate::scalar::{NonZeroLength, PositiveLength, PositiveReal};
+use crate::transform::Transform;
 use crate::units::FinitePoint3;
 
 /// A unit scaling that a solved carrier refuses.
@@ -135,6 +133,17 @@ impl SolvedCurveGeometry {
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         scale: PositiveReal,
     ) -> Result<(), ScalingError> {
+        let Self::Transformed(placed) = self else {
+            return self.scale_leaf(scale).map_err(ScalingError::from);
+        };
+        let basis = placed.basis.as_mut();
+        scale_placement(ctx, &mut placed.transform, scale, || {
+            basis.scale_in_place(ctx, scale)
+        })
+    }
+
+    // Kept apart: its large frame must not repeat at each level of a placement.
+    fn scale_leaf(&mut self, scale: PositiveReal) -> Result<(), ScaleRefusal> {
         match self {
             Self::Line(line) => *line = scaled_line(line, scale)?,
             Self::Circle(circle) => *circle = scaled_circle(circle, scale)?,
@@ -154,8 +163,7 @@ impl SolvedCurveGeometry {
                 .scale_points(scale)
                 .map_err(ScaleRefusal::ControlPoints)?,
             Self::Polyline(value) => value.scale_points(scale).map_err(ScaleRefusal::Samples)?,
-            Self::Transformed(placed) => placed.scale_in_place(ctx, scale)?,
-            Self::Composite { .. } | Self::Unknown { .. } => {}
+            Self::Transformed(_) | Self::Composite { .. } | Self::Unknown { .. } => {}
         }
         Ok(())
     }
@@ -182,12 +190,7 @@ impl InlineCurve {
         let Self::Transformed { basis, transform } = self else {
             return self.scale_leaf(scale).map_err(ScalingError::from);
         };
-        let _depth = ctx.enter_nested("IR geometry unit scaling nesting")?;
-        basis.scale_in_place(ctx, scale)?;
-        *transform = transform
-            .scaled_translation(scale)
-            .ok_or(ScaleRefusal::Translation)?;
-        Ok(())
+        scale_placement(ctx, transform, scale, || basis.scale_in_place(ctx, scale))
     }
 
     fn scale_leaf(&mut self, scale: PositiveReal) -> Result<(), ScaleRefusal> {
@@ -295,6 +298,17 @@ impl SolvedSurfaceGeometry {
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         scale: PositiveReal,
     ) -> Result<(), ScalingError> {
+        let Self::Transformed(placed) = self else {
+            return self.scale_leaf(scale).map_err(ScalingError::from);
+        };
+        let basis = placed.basis.as_mut();
+        scale_placement(ctx, &mut placed.transform, scale, || {
+            basis.scale_in_place(ctx, scale)
+        })
+    }
+
+    // Kept apart: its large frame must not repeat at each level of a placement.
+    fn scale_leaf(&mut self, scale: PositiveReal) -> Result<(), ScaleRefusal> {
         match self {
             Self::Plane(plane) => *plane = scaled_plane(plane, scale)?,
             Self::Cylinder(cylinder) => *cylinder = scaled_cylinder(cylinder, scale)?,
@@ -303,8 +317,7 @@ impl SolvedSurfaceGeometry {
             Self::Torus(torus) => *torus = scaled_torus(torus, scale)?,
             Self::Nurbs(value) => scale_nurbs_surface(value, scale)?,
             Self::Polygonal(value) => value.scale_points(scale).map_err(ScaleRefusal::Samples)?,
-            Self::Transformed(placed) => placed.scale_in_place(ctx, scale)?,
-            Self::Unknown { .. } => {}
+            Self::Transformed(_) | Self::Unknown { .. } => {}
         }
         Ok(())
     }
@@ -331,12 +344,7 @@ impl InlineSurface {
         let Self::Transformed { basis, transform } = self else {
             return self.scale_leaf(scale).map_err(ScalingError::from);
         };
-        let _depth = ctx.enter_nested("IR geometry unit scaling nesting")?;
-        basis.scale_in_place(ctx, scale)?;
-        *transform = transform
-            .scaled_translation(scale)
-            .ok_or(ScaleRefusal::Translation)?;
-        Ok(())
+        scale_placement(ctx, transform, scale, || basis.scale_in_place(ctx, scale))
     }
 
     fn scale_leaf(&mut self, scale: PositiveReal) -> Result<(), ScaleRefusal> {
@@ -445,44 +453,19 @@ fn scale_nurbs_surface(value: &mut NurbsSurface, scale: PositiveReal) -> Result<
     Ok(())
 }
 
-impl PlacedCurve {
-    fn scale_in_place(
-        &mut self,
-        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-        scale: PositiveReal,
-    ) -> Result<(), ScalingError> {
-        let _depth = ctx.enter_nested("IR geometry unit scaling nesting")?;
-        if let SolvedCurveGeometry::Transformed(placed) = self.basis.as_mut() {
-            placed.scale_in_place(ctx, scale)?;
-        } else {
-            self.basis.scale_in_place(ctx, scale)?;
-        }
-        self.transform = self
-            .transform
-            .scaled_translation(scale)
-            .ok_or(ScaleRefusal::Translation)?;
-        Ok(())
-    }
-}
-
-impl PlacedSurface {
-    fn scale_in_place(
-        &mut self,
-        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-        scale: PositiveReal,
-    ) -> Result<(), ScalingError> {
-        let _depth = ctx.enter_nested("IR geometry unit scaling nesting")?;
-        if let SolvedSurfaceGeometry::Transformed(placed) = self.basis.as_mut() {
-            placed.scale_in_place(ctx, scale)?;
-        } else {
-            self.basis.scale_in_place(ctx, scale)?;
-        }
-        self.transform = self
-            .transform
-            .scaled_translation(scale)
-            .ok_or(ScaleRefusal::Translation)?;
-        Ok(())
-    }
+/// Scales a placement: its basis, then the translation of its transform.
+fn scale_placement(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    transform: &mut Transform,
+    scale: PositiveReal,
+    basis: impl FnOnce() -> Result<(), ScalingError>,
+) -> Result<(), ScalingError> {
+    let _depth = ctx.enter_nested("IR geometry unit scaling nesting")?;
+    basis()?;
+    *transform = transform
+        .scaled_translation(scale)
+        .ok_or(ScaleRefusal::Translation)?;
+    Ok(())
 }
 
 #[cfg(test)]

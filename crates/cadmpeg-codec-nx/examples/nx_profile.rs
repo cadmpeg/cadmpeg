@@ -376,7 +376,7 @@ fn decode_fixture(path: &Path) -> Result<DecodedFixtureEvidence, Box<dyn std::er
             *loss_details.entry(loss.message.clone()).or_insert(0) += 1;
         }
     }
-    let validation_errors = cadmpeg_ir::validate_neutral(decoded.ir())?
+    let validation_errors = cadmpeg_check::validate::validate_neutral(decoded.ir())?
         .findings
         .iter()
         .filter(|finding| finding.severity >= Severity::Error)

@@ -16,10 +16,10 @@ use cadmpeg_ir::CadIr;
 use serde_json::{Map, Value};
 
 use crate::ids;
-use crate::model::{Material, PbrProperties, Rgba, Texture, UvMapping};
+use crate::model::{Material, PbrProperties, Rgba, Texture, UvMapping, MM_PER_INCH};
 use crate::thumbnail::sniff_image_mime;
 
-use super::{bump, push_native, LooksTallies, IDENTITY_EPS, INCH_TO_MM};
+use super::{bump, push_native, LooksTallies, IDENTITY_EPS};
 
 const SINGULAR_EPS: f64 = 1e-12;
 const SCHEMA_SKP_MATERIAL: &str = "SketchUpMaterial";
@@ -425,8 +425,8 @@ impl<'a> MaterialEmitter<'a, '_> {
         let mapping = TextureMap2d {
             repeat_u: Some(true),
             repeat_v: Some(true),
-            real_world_scale_x: w_in.and_then(|w| Length::new(w * INCH_TO_MM)),
-            real_world_scale_y: h_in.and_then(|h| Length::new(h * INCH_TO_MM)),
+            real_world_scale_x: w_in.and_then(|w| Length::new(w * MM_PER_INCH)),
+            real_world_scale_y: h_in.and_then(|h| Length::new(h * MM_PER_INCH)),
             ..TextureMap2d::new()
         };
 
@@ -459,7 +459,7 @@ impl<'a> MaterialEmitter<'a, '_> {
         let media_type = explicit_mime
             .filter(|s| !s.is_empty())
             .or_else(|| base_name.and_then(image_media_type))
-            .or_else(|| sniff_image_media_type(bytes));
+            .or_else(|| sniff_image_mime(bytes));
         let id = ids::texture_asset_id(mat_entity_id, asset_slot);
         let asset = if already_charged {
             let Some(data) = AssetData::new(bytes.to_vec()) else {
@@ -512,21 +512,6 @@ pub(super) fn sanitize_basename(raw: &str) -> Option<&str> {
         return None;
     }
     Some(base)
-}
-
-/// Extends `thumbnail::sniff_image_mime` with GIF and TIFF until the shared
-/// helper covers all texture image signatures.
-fn sniff_image_media_type(bytes: &[u8]) -> Option<&'static str> {
-    if let Some(mime) = sniff_image_mime(bytes) {
-        return Some(mime);
-    }
-    if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
-        Some("image/gif")
-    } else if bytes.starts_with(b"II*\0") || bytes.starts_with(b"MM\0*") {
-        Some("image/tiff")
-    } else {
-        None
-    }
 }
 
 pub(super) fn record_uv_mapping(

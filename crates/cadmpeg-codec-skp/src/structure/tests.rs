@@ -4,12 +4,12 @@
 use std::f64::consts::PI;
 use std::num::NonZeroU64;
 
+use cadmpeg_check::validate::validate_neutral;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
-use cadmpeg_ir::ids::{IdentityKey, RegionId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::presentation::hidden_layers;
 use cadmpeg_ir::products::ProductDefinitionKind;
@@ -20,7 +20,6 @@ use cadmpeg_ir::topology::{
 };
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::up_axis::UpAxis;
-use cadmpeg_ir::validate::validate_neutral;
 use cadmpeg_ir::CadIr;
 
 use super::apply_structure;
@@ -252,6 +251,7 @@ fn converts_definitions_occurrences_transforms_and_body_ownership() {
                 ))]
     }));
 
+    crate::decode::sort_ir_arenas(&mut ir);
     let report = validate_neutral(&ir).unwrap();
     assert!(
         report.findings.is_empty(),
@@ -370,7 +370,6 @@ fn converts_tags_folders_visibility_line_styles_and_attributes() {
         name: "Arch".to_owned(),
         visible: false,
         parent: None,
-        subfolders: Vec::new(),
         layers: vec![walls],
     });
     model.layers[walls.index()].folder = Some(LayerFolderIdx(0));
@@ -506,6 +505,7 @@ fn converts_tags_folders_visibility_line_styles_and_attributes() {
         )
     }));
 
+    crate::decode::sort_ir_arenas(&mut ir);
     let report = validate_neutral(&ir).unwrap();
     assert!(
         report.findings.is_empty(),
@@ -565,7 +565,6 @@ fn tags_faces_and_edges_and_breaks_folder_cycles() {
         name: "A".to_owned(),
         visible: true,
         parent: Some(LayerFolderIdx(1)),
-        subfolders: Vec::new(),
         layers: Vec::new(),
     });
     model.layer_folders.push(LayerFolder {
@@ -574,7 +573,6 @@ fn tags_faces_and_edges_and_breaks_folder_cycles() {
         name: "B".to_owned(),
         visible: false,
         parent: Some(LayerFolderIdx(0)),
-        subfolders: Vec::new(),
         layers: vec![roofs],
     });
     model.layers[roofs.index()].folder = Some(LayerFolderIdx(1));
@@ -585,7 +583,6 @@ fn tags_faces_and_edges_and_breaks_folder_cycles() {
         name: "ADup".to_owned(),
         visible: true,
         parent: None,
-        subfolders: Vec::new(),
         layers: Vec::new(),
     });
     // ModelProperties.Description fallback + classification_schemas
@@ -607,10 +604,7 @@ fn tags_faces_and_edges_and_breaks_folder_cycles() {
     let _ = (untagged, f1, e1, e2);
     let mut ir = CadIr::empty();
     let unmatched = ids::body_id(999, 1);
-    let region_id = RegionId::compose(
-        &cadmpeg_ir::identity_namespace!("skp", "geom", "region"),
-        IdentityKey::encode_key_text("d999-p1"),
-    );
+    let region_id = ids::region_id(999, 1);
     let shell_id = ids::shell_id(999, 1);
     let plane = PlaneSurface::try_new(
         Point3::new(0.0, 0.0, 0.0),
@@ -696,6 +690,7 @@ fn tags_faces_and_edges_and_breaks_folder_cycles() {
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
     let mut losses = Vec::new();
+    crate::model::normalise::normalise_entity_ids(&ctx, &mut model, &mut losses).unwrap();
     apply_structure(&ctx, &model, &mut ir, &mut losses).unwrap();
 
     assert!(losses
@@ -703,7 +698,16 @@ fn tags_faces_and_edges_and_breaks_folder_cycles() {
         .any(|l| SkpLossCode::LayerFolderCycle.matches(l)));
     assert!(losses
         .iter()
+        .any(|l| SkpLossCode::EntityIdRenumbered.matches(l)));
+    assert!(losses
+        .iter()
         .any(|l| SkpLossCode::StructureRecordDamaged.matches(l)));
+    // Duplicate folder ADup is preserved with a freshly assigned unique ID.
+    assert!(ir
+        .model
+        .presentation_layers
+        .iter()
+        .any(|l| l.name == "ADup"));
     let root = ir
         .model
         .product_definitions
@@ -742,6 +746,7 @@ fn tags_faces_and_edges_and_breaks_folder_cycles() {
         .unwrap();
     assert_eq!(roofs_layer.items.len(), 2);
 
+    crate::decode::sort_ir_arenas(&mut ir);
     let report = validate_neutral(&ir).unwrap();
     let errors: Vec<_> = report
         .findings
@@ -813,6 +818,7 @@ fn handles_deep_nesting_classic_attributes_and_nonfinite_values() {
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
     let mut losses = Vec::new();
+    crate::model::normalise::normalise_entity_ids(&ctx, &mut model, &mut losses).unwrap();
     apply_structure(&ctx, &model, &mut ir, &mut losses).unwrap();
 
     // Hidden parent B stays hidden; child C keeps its own visibility because def_b can be reused.
@@ -836,7 +842,15 @@ fn handles_deep_nesting_classic_attributes_and_nonfinite_values() {
         .any(|l| SkpLossCode::UnknownLengthUnit.matches(l)));
     assert!(losses
         .iter()
+        .any(|l| SkpLossCode::EntityIdRenumbered.matches(l)));
+    assert!(losses
+        .iter()
         .any(|l| SkpLossCode::StructureRecordDamaged.matches(l)));
+    assert!(ir
+        .model
+        .occurrences
+        .iter()
+        .any(|o| o.name.as_deref() == Some("ADup")));
     assert!(ir.model.attributes.iter().any(|a| {
         a.name == "classic_dict.ratio"
             && matches!(a.values.as_slice(), [Some(AttributeValue::Float(v))] if approx(v.get(), 0.625, 1e-12))
@@ -852,10 +866,258 @@ fn handles_deep_nesting_classic_attributes_and_nonfinite_values() {
         .iter()
         .any(|a| a.name == "classic_dict.empty" && a.values == vec![None]));
 
+    crate::decode::sort_ir_arenas(&mut ir);
     let report = validate_neutral(&ir).unwrap();
     assert!(
         report.findings.is_empty(),
         "validation findings: {:?}",
         report.findings
     );
+}
+
+#[test]
+fn public_decode_skips_unnamed_root_folder_and_caps_nested_attr_json() {
+    use std::io::Cursor;
+
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+
+    use crate::test_support::{build_meta_dat, build_model_dat, build_vff_skp, push_tlv};
+    use crate::SkpCodec;
+
+    let tlv = |tag: u16, payload: &[u8]| {
+        let mut out = Vec::with_capacity(6 + payload.len());
+        push_tlv(&mut out, tag, payload);
+        out
+    };
+    let tlv_many = |items: &[(u16, Vec<u8>)]| {
+        let mut out = Vec::new();
+        for (tag, payload) in items {
+            push_tlv(&mut out, *tag, payload);
+        }
+        out
+    };
+    let var_id = |id: u64| {
+        let raw = id.to_le_bytes();
+        let end = raw.iter().rposition(|&b| b != 0).map_or(1, |i| i + 1);
+        raw[..end].to_vec()
+    };
+
+    let meta = build_meta_dat("25.0.0", 25, 0, 1, 17, "Inches", None, None);
+
+    // Unnamed root folder wrapping named "Folder A" and tag "InA".
+    let tag_rec = tlv(
+        0x3C8C,
+        &tlv_many(&[
+            (0x05DC, tlv(0x05DE, &var_id(10))),
+            (0x3C8D, b"InA".to_vec()),
+            (0x3C8E, vec![0]),
+        ]),
+    );
+    let mut mem_tag = vec![1u8];
+    mem_tag.push(10u8);
+    let folder_a = tlv(
+        0x3E80,
+        &tlv_many(&[
+            (0x05DC, tlv(0x05DE, &var_id(20))),
+            (0x3E81, b"Folder A".to_vec()),
+            (0x3E82, vec![0]),
+            (0x3E84, mem_tag),
+        ]),
+    );
+    let unnamed_root = tlv(
+        0x3E80,
+        &tlv_many(&[
+            (0x05DC, tlv(0x05DE, &var_id(19))),
+            (0x3E81, Vec::new()),
+            (0x3E82, vec![0]),
+            (0x3E83, folder_a),
+        ]),
+    );
+    let layers_sec = tlv(
+        0x3A98,
+        &tlv_many(&[(0x3A99, tag_rec), (0x3A9B, unnamed_root)]),
+    );
+
+    // Model attribute with deeply nested array containing quotes and control chars.
+    let big_str = format!("quote\"ctrl\n{}", "x".repeat(4000));
+    let elem_str = tlv(0x38A4, &tlv(0x38AD, big_str.as_bytes()));
+    let mut inner_arr = Vec::new();
+    for _ in 0..20 {
+        inner_arr.extend_from_slice(&elem_str);
+    }
+    let inner_val = tlv(0x38A4, &tlv(0x38AE, &inner_arr));
+    let outer_val = tlv(0x38A4, &tlv(0x38AE, &inner_val));
+    let dict_entry = tlv_many(&[
+        (0x36B6, b"blob".to_vec()),
+        (0x38A4, tlv(0x38AE, &outer_val)),
+    ]);
+    let dict_rec = tlv(
+        0x36B3,
+        &tlv_many(&[(0x36B4, b"TestDict".to_vec()), (0x36B5, dict_entry)]),
+    );
+    let attrs_sec = tlv(0x36B1, &tlv(0x36B2, &dict_rec));
+
+    let model_dat = build_model_dat(&[(0x01F8, &layers_sec), (0x0209, &attrs_sec)]);
+    let skp = build_vff_skp(
+        "25.0.0",
+        1,
+        17,
+        &[("meta/meta.dat", &meta), ("model.dat", &model_dat)],
+    );
+    let decoded = SkpCodec
+        .decode(&mut Cursor::new(&skp), &DecodeOptions::default())
+        .expect("public VFF decode succeeds");
+    let ir = decoded.ir();
+
+    assert!(
+        ir.model
+            .presentation_layers
+            .iter()
+            .all(|l| !l.name.trim().is_empty()),
+        "unnamed root folder must not be emitted"
+    );
+    let folder_layer = ir
+        .model
+        .presentation_layers
+        .iter()
+        .find(|l| l.id == ids::folder_layer_id(20))
+        .expect("Folder A present");
+    assert!(folder_layer.parent.is_none());
+
+    let blob = ir
+        .model
+        .attributes
+        .iter()
+        .find(|a| a.name == "TestDict.blob")
+        .expect("nested array attr present");
+    let Some(AttributeValue::String(json_text)) = blob.values.first().and_then(Option::as_ref)
+    else {
+        panic!("expected JSON string for nested array");
+    };
+    assert!(
+        json_text.len() <= 64 * 1024,
+        "nested JSON exceeded cap: {}",
+        json_text.len()
+    );
+    assert!(json_text.contains(r#"quote\"ctrl\n"#));
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|l| SkpLossCode::AttributeNestedArray.matches(l)));
+}
+
+#[test]
+fn public_decode_emits_canonical_guid_and_units_for_both_families() {
+    use std::io::Cursor;
+
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+
+    use crate::model::format_guid_uuid;
+    use crate::test_support::{
+        build_classic_skp, build_meta_dat, build_model_dat, build_vff_skp, ClassicFixture,
+    };
+    use crate::SkpCodec;
+
+    let raw_guid: [u8; 16] = [
+        0xAA, 0xBB, 0xCC, 0xDD, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0x00, 0xAB,
+        0xCD,
+    ];
+    let expected_guid = format_guid_uuid(raw_guid);
+    assert_eq!(expected_guid, "ddccbbaa-2211-4433-5566-77889900abcd");
+
+    // VFF fixture from test_support embeds `raw_guid` in tag 0x0066 and declares Inches units.
+    let meta = build_meta_dat("25.0.0", 25, 0, 1, 17, "Inches", None, None);
+    let vff = build_vff_skp(
+        "25.0.0",
+        1,
+        17,
+        &[
+            ("meta/meta.dat", &meta),
+            ("model.dat", &build_model_dat(&[])),
+        ],
+    );
+    let dec_vff = SkpCodec
+        .decode(&mut Cursor::new(&vff), &DecodeOptions::default())
+        .expect("VFF decodes");
+    let vff_attrs = &dec_vff.ir().source.as_ref().expect("source").attributes;
+    assert_eq!(
+        vff_attrs
+            .get(&cadmpeg_core::nonblank_const!("skp.guid"))
+            .map(String::as_str),
+        Some(expected_guid.as_str())
+    );
+    assert_eq!(
+        vff_attrs
+            .get(&cadmpeg_core::nonblank_const!("skp.units"))
+            .map(String::as_str),
+        Some("Inches")
+    );
+
+    // Classic fixture carries zero GUID in test_support; verify formatted UUID shape matches.
+    let classic = build_classic_skp(&ClassicFixture {
+        version: "17.0.0",
+        saved_path: "",
+        timestamp: 0,
+        class_entries: &[("CArcCurve", 3)],
+        include_terminator: true,
+        include_v18_prefix: false,
+        thumbnail_format: None,
+        thumbnail_bytes: None,
+        trailing_bytes: &[],
+    });
+    let dec_cls = SkpCodec
+        .decode(&mut Cursor::new(&classic), &DecodeOptions::default())
+        .expect("classic decodes");
+    let cls_guid = dec_cls
+        .ir()
+        .source
+        .as_ref()
+        .expect("source")
+        .attributes
+        .get(&cadmpeg_core::nonblank_const!("skp.guid"))
+        .expect("classic skp.guid present");
+    assert_eq!(cls_guid.len(), 36);
+    assert_eq!(cls_guid.chars().filter(|&c| c == '-').count(), 4);
+
+    // Classic unit name resolves from UnitsOptions LengthUnit codes (including Yards = 5).
+    let b = ModelBuilder::new(SkpFamily::Classic, "17.0.0");
+    let mut model = b.build();
+    model.options.push(OptionsProvider {
+        name: "UnitsOptions".to_owned(),
+        entries: [("LengthUnit".to_owned(), AttrValue::Int32(5))]
+            .into_iter()
+            .collect(),
+    });
+    assert_eq!(super::length_unit_name(&model), Some("Yards"));
+}
+
+#[test]
+fn structure_charges_index_tables_against_retained_byte_budget() {
+    let mut b = ModelBuilder::new(SkpFamily::Vff, "25.0.0");
+    b.add_layer(10, "Walls", true, None);
+    let model = b.build();
+    let mut ir = CadIr::empty();
+    ir.geometry
+        .bodies
+        .push(Body::new(ids::body_id(0, 1), BodyKind::Sheet));
+    ir.geometry.faces.push(Face::new(
+        ids::face_id(0, 2),
+        ids::shell_id(0, 1),
+        ids::surface_id(0, 2),
+        Sense::Forward,
+        FaceLoops::PartialUnspecified { loops: Vec::new() },
+    ));
+    let arena = DecodeArena::new();
+    let mut policy = DecodePolicy::service();
+    policy.limits.max_retained_bytes = 16;
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let mut losses = Vec::new();
+    let err = apply_structure(&ctx, &model, &mut ir, &mut losses)
+        .expect_err("tight retained-byte limit refuses structure index allocation");
+    assert!(matches!(
+        err,
+        cadmpeg_core::CodecError::ResourceLimit(limit)
+            if limit.dimension == cadmpeg_core::decode::ResourceDimension::RetainedBytes
+    ));
 }

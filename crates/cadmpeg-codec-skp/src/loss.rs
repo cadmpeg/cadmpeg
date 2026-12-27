@@ -20,6 +20,7 @@ pub(crate) enum SkpLossCode {
     RecordMalformed,
     DanglingReference,
     DefinitionCycle,
+    EntityIdRenumbered,
     NestingLimit,
     MaterialXmlUnreadable,
     TextureUnreadable,
@@ -37,6 +38,7 @@ pub(crate) enum SkpLossCode {
     GeometryArcFrameMismatch,
     StructureRecordDamaged,
     LayerFolderCycle,
+    BehaviourUnverified,
     InstanceDefinitionMissing,
     InstanceCycleSkipped,
     InstanceTransformInvalid,
@@ -119,6 +121,9 @@ impl SkpLossCode {
             Self::RecordMalformed => ("model.record-malformed", LossTaxonomy::DecodeDiagnostic),
             Self::DanglingReference => ("model.dangling-reference", LossTaxonomy::DecodeDiagnostic),
             Self::DefinitionCycle => ("model.definition-cycle", LossTaxonomy::DecodeDiagnostic),
+            Self::EntityIdRenumbered => {
+                ("model.entity-id-renumbered", LossTaxonomy::DecodeDiagnostic)
+            }
             Self::NestingLimit => ("model.nesting-limit", LossTaxonomy::DecodeDiagnostic),
             Self::MaterialXmlUnreadable => (
                 "material.xml-unreadable",
@@ -179,6 +184,10 @@ impl SkpLossCode {
             Self::LayerFolderCycle => (
                 "structure.layer-folder-cycle",
                 LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::BehaviourUnverified => (
+                "structure.behaviour-unverified",
+                LossTaxonomy::DecodeDiagnostic,
             ),
             Self::InstanceDefinitionMissing => (
                 "structure.instance-definition-missing",
@@ -432,6 +441,10 @@ mod tests {
             (SkpLossCode::RecordMalformed, "model.record-malformed"),
             (SkpLossCode::DanglingReference, "model.dangling-reference"),
             (SkpLossCode::DefinitionCycle, "model.definition-cycle"),
+            (
+                SkpLossCode::EntityIdRenumbered,
+                "model.entity-id-renumbered",
+            ),
             (SkpLossCode::NestingLimit, "model.nesting-limit"),
             (
                 SkpLossCode::MaterialXmlUnreadable,
@@ -478,6 +491,10 @@ mod tests {
             (
                 SkpLossCode::LayerFolderCycle,
                 "structure.layer-folder-cycle",
+            ),
+            (
+                SkpLossCode::BehaviourUnverified,
+                "structure.behaviour-unverified",
             ),
             (
                 SkpLossCode::InstanceDefinitionMissing,

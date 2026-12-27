@@ -52,7 +52,7 @@ The classic stream contains these sections in fixed order from `CVersionMap` to 
 
 1. Model header and `preview` `CDib` (§2.2).
 2. `SUOptionsManager`, model `CAttributeContainer`, and one object reference (major versions 7 and later).
-3. Start camera: inline 129 bytes (version 3) or `CCamera` object (versions 4 and later).
+3. Start camera: inline 129 bytes storing eye position, unit look direction (no stored target distance), and up vector (version 3), or `CCamera` object storing eye position, target point, and up vector (versions 4 and later).
 4. `CRenderingOptions` body (schema `22` = 125 B without preamble, `25` = 129 B, `28` = 144 B, `32` = 179 B, `35` = 187 B, `36` = 206 B, `37` = 211 B, `38` = 212 B, `39` = 213 B) followed by `post_ro` (`4` bytes before version 6, `8` bytes in version 6 and later).
 5. Root `CComponent` base: `CDrawingElement` draw base (`7` bytes in versions 3 and 4, `8` bytes in versions 5 and later) followed by its layer reference (`0x0000`, `u16` back-ref, `0x7FFF` extended ref, or inline `CLayer`).
 6. `CMaterialManager`: entity preamble (versions 4 and later), `material_count: u32`, `material_count` `CMaterial` objects, `active_material` reference.
@@ -85,9 +85,9 @@ The classic stream contains these sections in fixed order from `CVersionMap` to 
 - `CEdgeUse`: entity preamble, `edge` (`CEdge`), `reversed: u8`, `parent_loop` (`CLoop`).
 - `CLoop`: entity preamble, `2`-byte flags (byte `0` equals `1` for outer loops and `0` for inner loops), `0x0000`-terminated `CEdgeUse` sequence.
 - `CFace`: entity preamble (versions 4 and later), draw base, plane equation (`4 x f64`, `(nx, ny, nz, d)`), `loop_count: u32`, `CLoop` objects, `back_material` reference.
-- `CComponentDefinition`: entity preamble, base bytes (`13` v3, `19` v4, `20` v5 through v16, `22` v17 and later), layer list, active layer, optional root `CLayerGroup` (`CLayerManager` schema `7` or higher), `u32`, entity list, relationship list, `u16`, 16-byte GUID, `name`, `description`, `path`, `timestamp: u32`, behavior block (tracked in `SK-04` in `skp-open-items.md`), `kind: u32`, `CThumbnail`.
+- `CComponentDefinition`: entity preamble, base bytes (`13` v3, `19` v4, `20` v5 through v16, `22` v17 and later), layer list, active layer, optional root `CLayerGroup` (`CLayerManager` schema `7` or higher), `u32`, entity list, relationship list, `u16`, 16-byte GUID, `name`, `description`, `path`, `timestamp: u32`, behavior block (`31` B v3, `34` B v4 through v6, `38` B v7 through v16, `39` B v17 and later: `cuts_opening` at byte `25`/`27`/`28`, `is_2d` at byte `26`/`28`/`29`, `always_face_camera` `0x01` and `shadows_face_sun` `0x02` at byte `len - 1` in v4 through v6 or `len - 5` in v7 and later, `no_scale_mask: u32` at `len - 4..len` in v7 and later; remaining bytes such as offset `0` and `snap_to` are tracked in `SK-04` in `skp-open-items.md`), `kind: u32`, `CThumbnail`.
 - `CComponentInstance` / `CGroup` / `CImage`: entity preamble (versions 4 and later), draw base, `definition` reference, `13 x f64` transform (same row-major linear block and homogeneous multiplier as §3.4), optional instance name (versions 5 and later), 16-byte GUID (versions 14 and later).
-- `CLayer`: entity preamble, `name`, middle flags, material name, texture flag (`u8` in versions 6 and later, `u16` earlier), color or texture block, optional `CCustomLineStyle` reference (`CLayer` schema `3` or higher).
+- `CLayer`: entity preamble, `name`, `hidden: u8` (plus `2` reserved bytes in versions 4 through 16, and `2` reserved bytes plus persistent ID varint in versions 17 and later), material name, texture flag (`u8` in versions 6 and later, `u16` earlier), color or texture block, optional `CCustomLineStyle` reference (`CLayer` schema `3` or higher).
 - `CMaterial`: entity preamble, `name`, texture flag, color or texture block (`CDib`, width and height in inches, filename, `avg_rgba` at bytes `0..4`, pad byte `4`, `rgba` at bytes `5..9`, extra string, `mat_type: u32`, `colorize_type: u32`, `transparency: f64`, `use_transparency: u8`).
 - `CCustomLineStyle`: entity preamble (repeated once when schema is `2`), `name`, dash `pattern`, `3 x f64`.
 - `CLayerGroup`: entity preamble, `name`, `subfolder_count: u32`, `CLayerGroup` objects, `layer_count: u32`, non-inline `CLayer` refs, `visible: u8`.
@@ -95,7 +95,7 @@ The classic stream contains these sections in fixed order from `CVersionMap` to 
 - `CViewPage`: entity preamble (versions 4 and later), `name`, `description`, `flags: u32`; `0x01` gates camera (inline 129 B in version 3 or `CCamera`), `0x02` gates `CRenderingOptions` plus `CSkpStyle` (versions 6 and later), `0x04` gates `CShadowInfo` plus `u8`, `0x08` gates axes block (`SK-05`), `0x10`, `0x20`, and `0x40` gate hidden entity, layer, and section reference lists. Trailer layout is tracked in `SK-05` in `skp-open-items.md`; versions 6 and later include `CBackgroundImage`, and versions 8 and later add an optional PNG thumbnail.
 - `CBackgroundImage`: entity preamble, `filename`; versions 7 and later write `4` B, `CDib`, `4 x u32`, `u8`, `f64`, `npts: u32`, `npts x 3 x f64`, and `32` B (version 7) or `36` B (versions 8 and later). Version 6 writes `u8`, `f64`, `npts: u32`, `npts x 3 x f64`, and `CDib`.
 - `CDimensionLinear`: entity preamble (versions 4 and later), draw base, `text`, `CSkFont` and `5` B (versions 6 and later), two connection blocks, plane tail (`72` B versions 6 and later, `68` B earlier).
-- `CDimensionRadial`: entity preamble (versions 4 and later), draw base, `text`, `CSkFont` and `5` B (versions 6 and later), non-inline curve ref, `2 x f64` leader, `is_diameter: u8`, trailing `f64`.
+- `CDimensionRadial`: entity preamble (versions 4 and later), draw base, `text`, `CSkFont` and `5` B (versions 6 and later), non-inline curve ref, `2 x f64` leader, `is_diameter: u8`.
 - `CPolyline3d`: entity preamble (versions 4 and later), draw base, `point_count: u32`, `point_count x 3 x f64` (`SK-07` in `skp-open-items.md`).
 - `CText`: entity preamble (versions 4 and later), draw base, `CSkFont`, `2 x f64` screen coordinates, connection block, `63`-byte tail, `text`, `5` zero bytes.
 - `CConstructionLine` / `CConstructionPoint` / `CSectionPlane`: entity preamble (versions 4 and later), draw base, geometry fields (`6 x f64` in version 3 or `8 x f64` plus `4` B in versions 4 and later for construction lines; `2 x 3 x f64` plus `u8` for construction points; `4 x f64` plus optional `name` and `symbol` strings for section planes).
@@ -156,7 +156,7 @@ VFF entity and persistent identifiers (`0x05DE`, `0x07D2`, `0x1967`, `0x3C91`) a
 - **Section `0x01FD`:** fonts (`0x4E20 > 0x4E21 > 0x5014`).
 - **Section `0x01FE` / `0x01FF`:** text style (`0x57E4`) and dimension style (`0x5FB4`) defaults.
 - **Section `0x0200` (options providers):** `0x61A8 > 0x61A9 > 0x61AA` (`0x61AB` name, `0x61AC` entries of `0x61AD` key and `0x38A4` value), including `UnitsOptions` (`LengthUnit`: `0` in, `1` ft, `2` mm, `3` cm, `4` m, `5` yd).
-- **Section `0x0203` (watermarks):** container `0x2CEC > 0x2CED > 0x2EE0` (style watermark metadata records).
+- **Section `0x0203` (watermarks):** `0x2CEC` containing watermark list `0x2CED` (`0x2EE0` entries) and 4-byte field `0x2CEE` (empty manager holds empty `0x2CED` and zero `0x2CEE`).
 - **Section `0x0204` (shadows and location):** `0x6590` (`0x6591` time, `0x6592` DST, `0x6593` city, `0x6594` country, `0x6595` longitude, `0x6596` latitude, `0x6597` timezone offset, `0x6598` north unit vector, `0x6599..0x659D` display flags, `0x659E` light, `0x659F` dark, `0x65A0` sun-shading flag).
 - **Section `0x0205` (classifications):** `0x6784` records holding `0x6785` source directory path, `0x6786` schema name, and `0x6787` archive member path.
 - **Section `0x0206` (display styles):** `0x6978` (`0x6979` list of `0x6B6C`, `0x697A` selected style ID, `0x697B` working style wrapper, `0x697C` modified/dirty editor flag).
@@ -178,7 +178,7 @@ Drawing flags in `0x07D3` use bit `0x01` hidden, `0x02` casts shadows, `0x04` re
 
 - Both `0x0DAD` (VFF) and `CFace` (classic) store `(nx, ny, nz, d)` in inches satisfying `n · p + d = 0`.
 - Loop `0` is the outer boundary (counter-clockwise from `+n`); loops `1..` are holes (clockwise from `+n`). Edge use `0` is `Sense::Forward`; `1` is `Sense::Reversed`. Pinched loops stay intact as `LoopRing` records with distinct coedge IDs.
-- Each valid face maps to `SolvedSurfaceGeometry::Plane` with straight `LineCurve` edges bounded to `[0.0, length_mm]`. Stored plane deviation within `0.001 in` (`0.0254 mm`) projects the outer-loop centroid onto the stored plane; larger deviation places the origin at the centroid and emits `skp:geometry.face-off-plane`. Degenerate normals derive a plane via `PointPlane::through` and emit `skp:geometry.plane-derived`.
+- Each valid face maps to `SolvedSurfaceGeometry::Plane` with straight `LineCurve` edges bounded to `[0.0, length_mm]`. Stored plane deviation within `0.001 in` (`0.0254 mm`) projects the outer-loop centroid onto the stored plane; a negated offset satisfying `n · p - d = 0` within `0.001 in` places the origin at the centroid without emitting a warning. Larger deviation places the origin at the centroid and emits `skp:geometry.face-off-plane`. Degenerate normals derive a plane via `PointPlane::through` and emit `skp:geometry.plane-derived`.
 - Invalid loops or faces emit `skp:geometry.loop-dropped` or `skp:geometry.face-dropped`.
 
 ### 4.2 Body partitioning
@@ -200,7 +200,8 @@ Geometry emits once per definition; component instances place the definition bod
 - Each definition maps to one `ProductDefinition` (`root` at key `0`, components as `Part`, groups as `Group`, images as `Object`). Each instance maps to one `Occurrence` with exact inch-to-millimetre affine transform (`w_scale` multiplied across all 12 terms). Placement cycles are broken in O(V+E) DFS and reported.
 - Tags map to `PresentationLayer` records (`skp:tag:layer#t{id}`); named tag folders map to parent `PresentationLayer` records (`skp:folder:layer#f{id}`). Unnamed root tag folders are not emitted as empty-named layers.
 - Typed attribute dictionaries map to `SourceAttribute` records on their owning document, definition, occurrence, face, edge, curve, material, scene, or annotation record. Stored source paths (`def.path`, classification directory/member paths), style paths, and contributor metadata (`GSU_ContributorsInfo`, `ModelProperties.Contributors`) are retained in both families. The active editor selection is transient UI state and is not transferred. Classification schema names and paths are retained when present.
-- `UnitsOptions` and `meta/meta.dat` tag `0x006D` set document length unit metadata.
+- `UnitsOptions` and `meta/meta.dat` tag `0x006D` set document length unit metadata in both families.
+- Raw 16-byte GUIDs are formatted in mixed-endian field order (`Data1` `u32` LE, `Data2` `u16` LE, `Data3` `u16` LE, `Data4` 8 bytes) across both families.
 
 ## 6. Materials, textures, and styles
 
@@ -212,7 +213,7 @@ Geometry emits once per definition; component instances place the definition bod
 
 ### 6.2 Classic `CMaterial` and `CDib`
 
-Classic `CMaterial` carries `mat_type` (`0`, `1`, `2`), `colorize_type`, `transparency: f64`, `use_opacity: u8`, and optional embedded `CDib` image data. Effective **opacity** (and colour alpha) is `1.0 - transparency` when `use_opacity != 0` and `1.0` otherwise. Untextured `rgba[3] < 255` with `use_opacity == 0` is tracked in `SK-12` in `skp-open-items.md`.
+Classic `CMaterial` carries `mat_type` (`0`, `1`, `2`), `colorize_type`, `transparency: f64`, `use_opacity: u8`, and optional embedded `CDib` image data. For textured materials (`mat_type == 1`), `avg_rgba` supplies the displayed base colour; for plain (`0`) and colorized (`2`) materials, `rgba` supplies the base or target colour. Effective **opacity** (and colour alpha) is `1.0 - transparency` when `use_opacity != 0` and `1.0` otherwise. Untextured `rgba[3] < 255` with `use_opacity == 0` is tracked in `SK-12` in `skp-open-items.md`.
 
 ### 6.3 Material inheritance
 

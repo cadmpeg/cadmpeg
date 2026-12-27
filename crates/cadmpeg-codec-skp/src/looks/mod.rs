@@ -28,7 +28,6 @@ use styles::{
     record_tag_look, TagLookInput,
 };
 
-pub(super) const INCH_TO_MM: f64 = 25.4;
 pub(super) const IDENTITY_EPS: f64 = 1e-12;
 
 // Native arena names under the `skp` namespace.
@@ -346,8 +345,8 @@ pub(crate) fn apply(
             _ => None,
         })
         .collect();
-    for (raw_idx, layer) in model.layers.iter().enumerate() {
-        let struct_layer_id = struct_tag_layer_id(layer.entity_id, raw_idx);
+    for layer in &model.layers {
+        let struct_layer_id = ids::tag_layer_id(layer.entity_id);
         let color_bound_by_structure = bound_layer_ids.contains(struct_layer_id.as_str());
         record_tag_look(
             ctx,
@@ -374,12 +373,15 @@ pub(crate) fn apply(
         let working_xml = is_selected
             .then_some(model.working_style_xml.as_deref())
             .flatten();
+        let working_props = is_selected
+            .then_some(model.working_style_properties.as_ref())
+            .flatten();
         let outcome = record_style(
             ctx,
             style,
-            style.entity_id,
             is_selected,
             working_xml,
+            working_props,
             &mut style_records,
             &mut tallies,
         )?;
@@ -453,17 +455,22 @@ pub(crate) fn apply(
     Ok(())
 }
 
-/// Identifies materials referenced only by tag colour slots (`0x3C8F`) and
-/// never by geometry or annotations.
+/// Identifies internal tag-only materials referenced by tag colour slots
+/// (`0x3C8F`) and never by geometry or annotations.
 ///
-/// `vff.rs` discards `0x32CA` (entity-owned flag) and `model::Material` does
-/// not carry an owner field yet, so tag-only ownership is inferred from
-/// `model.layers` versus all entity material references.
+/// When VFF tag `0x32CA` (entity-owned flag) is present and `false`, the
+/// material is a user material and stays emitted even if only assigned to a tag.
 fn collect_layer_only_materials(model: &SkpModel) -> HashSet<usize> {
     let mut layer_mats: HashSet<usize> = HashSet::new();
     for layer in &model.layers {
         if let Some(idx) = layer.material {
-            layer_mats.insert(idx.index());
+            if model
+                .materials
+                .get(idx.index())
+                .is_some_and(|m| m.entity_owned != Some(false))
+            {
+                layer_mats.insert(idx.index());
+            }
         }
     }
     if layer_mats.is_empty() {
@@ -500,15 +507,6 @@ fn collect_layer_only_materials(model: &SkpModel) -> HashSet<usize> {
         }
     }
     layer_mats
-}
-
-/// Mirrors `structure`'s tag layer identity until `ids.rs` exposes a shared helper.
-fn struct_tag_layer_id(entity_id: u64, raw_idx: usize) -> String {
-    if entity_id != 0 {
-        format!("skp:tag:layer#t{entity_id}")
-    } else {
-        format!("skp:tag:layer#ti{raw_idx}")
-    }
 }
 
 pub(super) fn lookup_app(

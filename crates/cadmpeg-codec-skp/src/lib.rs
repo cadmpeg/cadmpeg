@@ -8,7 +8,7 @@
 //! cameras, scenes, texts, dimensions, guides, and section planes into CADIR.
 //!
 //! <!-- generated: capability skp -->
-//! Support: L0 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#sketchup-skp)).
+//! Support: L3 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#sketchup-skp)).
 //! <!-- /generated: capability skp -->
 
 mod classic;
@@ -73,6 +73,8 @@ impl CodecBackend for SkpCodec {
     }
 }
 
+#[cfg(test)]
+mod golden_tests;
 #[cfg(test)]
 mod integration_tests;
 #[cfg(test)]

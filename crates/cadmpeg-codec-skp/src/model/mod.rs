@@ -16,6 +16,7 @@ use cadmpeg_core::CodecError;
 
 #[cfg(test)]
 pub(crate) mod builder;
+pub(crate) mod normalise;
 
 macro_rules! define_idx {
     ($name:ident, $doc:expr) => {
@@ -296,14 +297,6 @@ impl SkpTransform {
     }
 }
 
-/// One chronological save-history entry recorded in document metadata.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SaveHistoryEntry {
-    pub(crate) client: String,
-    pub(crate) timestamp: Option<u32>,
-    pub(crate) token: Option<[u8; 8]>,
-}
-
 /// Document header and container metadata.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ModelMetadata {
@@ -316,13 +309,7 @@ pub(crate) struct ModelMetadata {
     pub(crate) description: Option<String>,
     pub(crate) saved_path: Option<String>,
     pub(crate) saved_timestamp: Option<u32>,
-    pub(crate) save_history: Vec<SaveHistoryEntry>,
     pub(crate) units_name: Option<String>,
-    pub(crate) model_thumbnail_path: Option<String>,
-    pub(crate) preview_thumbnail_path: Option<String>,
-    pub(crate) preview_thumbnail_png: Option<Vec<u8>>,
-    pub(crate) vff_header_field: Option<u32>,
-    pub(crate) classic_header_flag: Option<u32>,
 }
 
 impl ModelMetadata {
@@ -338,13 +325,7 @@ impl ModelMetadata {
             description: None,
             saved_path: None,
             saved_timestamp: None,
-            save_history: Vec::new(),
             units_name: None,
-            model_thumbnail_path: None,
-            preview_thumbnail_path: None,
-            preview_thumbnail_png: None,
-            vff_header_field: None,
-            classic_header_flag: None,
         }
     }
 }
@@ -429,7 +410,24 @@ pub(crate) struct EdgeUse {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Loop {
     pub(crate) edge_uses: Span,
-    pub(crate) is_outer: bool,
+}
+
+/// Exact millimetre length of one international inch.
+pub(crate) const MM_PER_INCH: f64 = 25.4;
+
+/// Formats a 16-byte `SketchUp` GUID in mixed-endian field order
+/// (`Data1: u32 LE`, `Data2: u16 LE`, `Data3: u16 LE`, `Data4: 8 bytes`).
+pub(crate) fn format_guid_uuid(bytes: [u8; 16]) -> String {
+    // endian-exception: reconstructed-scalar
+    let d1 = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+    // endian-exception: reconstructed-scalar
+    let d2 = u16::from_le_bytes([bytes[4], bytes[5]]);
+    // endian-exception: reconstructed-scalar
+    let d3 = u16::from_le_bytes([bytes[6], bytes[7]]);
+    format!(
+        "{d1:08x}-{d2:04x}-{d3:04x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]
+    )
 }
 
 /// Converts a stored `SketchUp` transparency value (`0.0` opaque, `1.0` clear)
@@ -504,7 +502,6 @@ pub(crate) struct ArcParams {
     pub(crate) minor_radius: Option<f64>,
     pub(crate) start_angle: f64,
     pub(crate) end_angle: f64,
-    pub(crate) num_segments: u32,
 }
 
 /// One curve or arc curve grouping edges inside a definition.
@@ -515,10 +512,6 @@ pub(crate) struct Curve {
     pub(crate) kind: CurveKind,
     /// Ordered edge membership span into [`Definition::curve_edges`].
     pub(crate) edges: Span,
-    pub(crate) first_edge: Option<EdgeIdx>,
-    pub(crate) last_edge: Option<EdgeIdx>,
-    pub(crate) edge_count: u32,
-    pub(crate) closed: bool,
     pub(crate) arc: Option<ArcParams>,
     pub(crate) attr_dicts: Span,
 }
@@ -735,8 +728,6 @@ pub(crate) struct Definition {
     pub(crate) internal: bool,
     pub(crate) behaviour: DefBehaviour,
     pub(crate) thumbnail_path: Option<String>,
-    pub(crate) active_section_plane: Option<SectionPlaneIdx>,
-    pub(crate) bounds: Option<[[f64; 3]; 2]>,
     pub(crate) vertices: Vec<Vertex>,
     pub(crate) edges: Vec<Edge>,
     pub(crate) edge_uses: Vec<EdgeUse>,
@@ -769,8 +760,6 @@ impl Definition {
             internal: false,
             behaviour: DefBehaviour::default(),
             thumbnail_path: None,
-            active_section_plane: None,
-            bounds: None,
             vertices: Vec::new(),
             edges: Vec::new(),
             edge_uses: Vec::new(),
@@ -812,7 +801,6 @@ pub(crate) struct LayerFolder {
     pub(crate) name: String,
     pub(crate) visible: bool,
     pub(crate) parent: Option<LayerFolderIdx>,
-    pub(crate) subfolders: Vec<LayerFolderIdx>,
     pub(crate) layers: Vec<LayerIdx>,
 }
 
@@ -836,7 +824,6 @@ pub(crate) struct Texture {
     pub(crate) member_path: Option<String>,
     pub(crate) width_inches: Option<f64>,
     pub(crate) height_inches: Option<f64>,
-    pub(crate) color_mode: Option<u32>,
     pub(crate) mime: Option<String>,
     pub(crate) image_bytes: Option<Vec<u8>>,
 }
@@ -876,7 +863,8 @@ pub(crate) struct Material {
     pub(crate) colorized: bool,
     pub(crate) colorize_type: Option<u32>,
     pub(crate) texture: Option<Texture>,
-    pub(crate) member_dir: Option<String>,
+    /// VFF tag `0x32CA` flag marking internal tag-colour or image-owned materials.
+    pub(crate) entity_owned: Option<bool>,
     pub(crate) xml: Option<String>,
     pub(crate) pbr: Option<PbrProperties>,
     pub(crate) attr_dicts: Span,
@@ -964,7 +952,6 @@ pub(crate) struct RenderingOptions {
     pub(crate) ground_color: Option<Rgba>,
     pub(crate) display_fog: Option<bool>,
     pub(crate) fog_color: Option<Rgba>,
-    pub(crate) values: BTreeMap<String, AttrValue>,
 }
 
 /// One scene (page) saving camera, visibility, style, and shadow state.
@@ -1006,34 +993,6 @@ pub(crate) struct Font {
 pub(crate) struct OptionsProvider {
     pub(crate) name: String,
     pub(crate) entries: BTreeMap<String, AttrValue>,
-}
-
-/// Document-level text style defaults.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct TextStyle {
-    pub(crate) font: Option<FontIdx>,
-    pub(crate) arrow_type: Option<u32>,
-    pub(crate) align: Option<u32>,
-    pub(crate) leader_type: Option<u32>,
-    pub(crate) display_leader: Option<bool>,
-    pub(crate) color: Option<Rgba>,
-    pub(crate) leader_color: Option<Rgba>,
-}
-
-/// Document-level dimension style defaults.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct DimStyle {
-    pub(crate) font: Option<FontIdx>,
-    pub(crate) has_3d: Option<bool>,
-    pub(crate) show_units: Option<bool>,
-    pub(crate) ext_offset: Option<f64>,
-    pub(crate) ext_overshoot: Option<f64>,
-    pub(crate) line_weight: Option<u32>,
-    pub(crate) arrow_type: Option<u32>,
-    pub(crate) arrow_size: Option<f64>,
-    pub(crate) color: Option<Rgba>,
-    pub(crate) text_color: Option<Rgba>,
-    pub(crate) align_mode: Option<u32>,
 }
 
 /// Typed value stored in an attribute dictionary or options provider.
@@ -1086,6 +1045,7 @@ pub(crate) struct SkpModel {
     pub(crate) styles: Vec<Style>,
     pub(crate) selected_style: Option<StyleIdx>,
     pub(crate) working_style_xml: Option<String>,
+    pub(crate) working_style_properties: Option<BTreeMap<String, String>>,
     pub(crate) scenes: Vec<Scene>,
     pub(crate) active_scene: Option<SceneIdx>,
     pub(crate) fonts: Vec<Font>,
@@ -1094,8 +1054,6 @@ pub(crate) struct SkpModel {
     pub(crate) shadows: Option<ShadowInfo>,
     pub(crate) options: Vec<OptionsProvider>,
     pub(crate) rendering_options: Option<RenderingOptions>,
-    pub(crate) text_style: Option<TextStyle>,
-    pub(crate) dim_style: Option<DimStyle>,
     pub(crate) classification_schemas: Vec<ClassificationSchema>,
     pub(crate) attr_dicts: Vec<AttrDict>,
     pub(crate) attr_entries: Vec<AttrEntry>,
@@ -1129,6 +1087,7 @@ impl SkpModel {
             styles: Vec::new(),
             selected_style: None,
             working_style_xml: None,
+            working_style_properties: None,
             scenes: Vec::new(),
             active_scene: None,
             fonts: Vec::new(),
@@ -1137,8 +1096,6 @@ impl SkpModel {
             shadows: None,
             options: Vec::new(),
             rendering_options: None,
-            text_style: None,
-            dim_style: None,
             classification_schemas: Vec::new(),
             attr_dicts: Vec::new(),
             attr_entries: Vec::new(),
@@ -1356,7 +1313,6 @@ mod tests {
         let face = &def.faces[f0.index()];
         let loops = face.loops.slice(&def.loops);
         assert_eq!(loops.len(), 1);
-        assert!(loops[0].is_outer);
         assert_eq!(loops[0].edge_uses.slice(&def.edge_uses).len(), 3);
         assert_eq!(model.entity(300), Some(EntityRef::Face(root, f0)));
         assert_eq!(model.entity(10), Some(EntityRef::Layer(layer)));
@@ -1377,5 +1333,17 @@ mod tests {
         assert_eq!(norm[0], [4.0, 1.0, 0.0, 20.0]);
         assert_eq!(norm[1], [0.0, 6.0, -2.0, 40.0]);
         assert_eq!(norm[2], [0.0, 0.0, 8.0, 60.0]);
+    }
+
+    #[test]
+    fn formats_guid_using_mixed_endian_field_order() {
+        let raw = [
+            0x78, 0x56, 0x34, 0x12, 0x34, 0x12, 0x78, 0x46, 0x90, 0xAB, 0xCD, 0xEF, 0x01, 0x23,
+            0x45, 0x67,
+        ];
+        assert_eq!(
+            format_guid_uuid(raw),
+            "12345678-1234-4678-90ab-cdef01234567"
+        );
     }
 }

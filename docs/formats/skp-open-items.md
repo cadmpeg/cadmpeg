@@ -116,11 +116,11 @@
 
 ### SK-15. Radial and diameter dimension placement scalars
 
-**Question.** Do `0x5DC3` (angle in radians), `0x5DC4` (signed radial offset in inches), and `0x5DC5` (full-circle versus open-arc flag) keep the same convention across independent writers, and what does the classic trailing `f64` store (`skp.md` §7.3 "Radial and diameter dimensions")?
+**Question.** Do `0x5DC3` (angle in radians), `0x5DC4` (signed radial offset in inches), and `0x5DC5` (full-circle versus open-arc flag) keep the same convention across independent writers (`skp.md` §7.3 "Radial and diameter dimensions")?
 
 **Known.** `0x5DC1` (VFF) and the MFC entity reference (classic) identify an edge referencing a `CArcCurve`. In the arc's orthonormal basis, `center + (radius - 0x5DC4) * (cos(0x5DC3) * x_unit + sin(0x5DC3) * y_unit)` matches observed leader endpoints, and `0x5DC5` takes value `1` on closed-circle dimensions and `0` on open-arc dimensions.
 
-**Need.** Verify `0x5DC3`, `0x5DC4`, `0x5DC5`, and the classic trailing `f64` across additional independent saves, including radius dimensions on full circles and diameter dimensions on arcs if supported.
+**Need.** Verify `0x5DC3`, `0x5DC4`, and `0x5DC5` across additional independent saves, including radius dimensions on full circles and diameter dimensions on arcs if supported.
 
 ### SK-16. Text arrow type enum, font flags, and auxiliary leader bytes
 

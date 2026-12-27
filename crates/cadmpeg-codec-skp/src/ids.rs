@@ -12,14 +12,17 @@
 //! independent of iteration order.
 
 use cadmpeg_ir::assets::AssetId;
+use cadmpeg_ir::design::ids::{ContainerId, FeatureId};
 use cadmpeg_ir::drawings::DrawingId;
 use cadmpeg_ir::ids::{
     AppearanceBindingId, AppearanceId, AttributeId, BodyId, CoedgeId, CurveId, EdgeId, FaceId,
-    Identity, IdentityError, IdentityKey, LoopId, NativeId, OccurrenceId, PmiId, PointId,
-    ProductDefinitionId, ShellId, SurfaceId, VertexId,
+    Identity, IdentityError, IdentityKey, LayerId, LoopId, NativeId, OccurrenceId, PmiId, PointId,
+    ProductDefinitionId, RegionId, ShellId, SurfaceId, VertexId,
 };
 
 use crate::model::{DefIdx, Definition, DefinitionKind};
+
+const BODY_ID_PREFIX: &str = "skp:geom:body#d";
 
 /// Root document product definition identity (`DefIdx(0)`).
 pub(crate) fn root_definition_id() -> ProductDefinitionId {
@@ -87,12 +90,60 @@ pub(crate) fn body_id(def_key: u64, part_key: u64) -> BodyId {
     BodyId::compose(&cadmpeg_ir::identity_namespace!("skp", "geom", "body"), key)
 }
 
+/// Extracts the owning `def_key` encoded by [`body_id`].
+pub(crate) fn parse_body_def_key(id: &BodyId) -> Option<u64> {
+    let rest = id.as_str().strip_prefix(BODY_ID_PREFIX)?;
+    let (def_part, _) = rest.split_once("-p")?;
+    def_part.parse::<u64>().ok()
+}
+
+/// Region identity for a connected component in `def_key`.
+pub(crate) fn region_id(def_key: u64, part_key: u64) -> RegionId {
+    let key = IdentityKey::encode_key_text(&format!("d{def_key}-p{part_key}"));
+    RegionId::compose(
+        &cadmpeg_ir::identity_namespace!("skp", "geom", "region"),
+        key,
+    )
+}
+
 /// Shell identity for a connected component in `def_key`.
 pub(crate) fn shell_id(def_key: u64, part_key: u64) -> ShellId {
     let key = IdentityKey::encode_key_text(&format!("d{def_key}-p{part_key}"));
     ShellId::compose(
         &cadmpeg_ir::identity_namespace!("skp", "geom", "shell"),
         key,
+    )
+}
+
+/// Layer identity for individually hidden faces and edges.
+pub(crate) fn hidden_layer_id() -> LayerId {
+    LayerId::from(Identity::compose(
+        &cadmpeg_ir::identity_namespace!("skp", "geom", "layer"),
+        cadmpeg_ir::identity_key!("hidden"),
+    ))
+}
+
+/// Layer identity for a named tag folder.
+pub(crate) fn folder_layer_id(folder_entity_id: u64) -> LayerId {
+    LayerId::from(Identity::compose(
+        &cadmpeg_ir::identity_namespace!("skp", "folder", "layer"),
+        IdentityKey::encode_key_text(&format!("f{folder_entity_id}")),
+    ))
+}
+
+/// Layer identity for a tag (layer).
+pub(crate) fn tag_layer_id(layer_entity_id: u64) -> LayerId {
+    LayerId::from(Identity::compose(
+        &cadmpeg_ir::identity_namespace!("skp", "tag", "layer"),
+        IdentityKey::encode_key_text(&format!("t{layer_entity_id}")),
+    ))
+}
+
+/// Appearance binding identity for a tag presentation layer.
+pub(crate) fn layer_appearance_binding_id(layer_key: &str) -> AppearanceBindingId {
+    AppearanceBindingId::compose(
+        &cadmpeg_ir::identity_namespace!("skp", "tag", "appearance-binding"),
+        IdentityKey::encode_key_text(&format!("layer-{layer_key}")),
     )
 }
 
@@ -240,6 +291,33 @@ pub(crate) fn drawing_id(scene_entity_id: u64) -> DrawingId {
     )
 }
 
+/// Drawing identity for the model camera view.
+pub(crate) fn model_camera_drawing_id() -> DrawingId {
+    DrawingId::compose(
+        &cadmpeg_ir::identity_namespace!("skp", "model", "drawing"),
+        cadmpeg_ir::identity_key!("camera"),
+    )
+}
+
+/// Container identity for datums (guides, section planes, axes) in `def_key`.
+pub(crate) fn datum_container_id(def_key: u64) -> Option<ContainerId> {
+    let key = IdentityKey::encode_key_text(&format!("notes-datums-d{def_key}"));
+    let raw = Identity::compose(
+        &cadmpeg_ir::identity_namespace!("skp", "note", "container"),
+        key,
+    );
+    ContainerId::mint(raw.as_str()).ok()
+}
+
+/// Feature identity for a datum (guide, section plane, or axes) in `def_key`.
+pub(crate) fn datum_feature_id(kind: &str, def_key: u64, entity_id: u64) -> FeatureId {
+    let key = IdentityKey::encode_key_text(&format!("{kind}-d{def_key}-e{entity_id}"));
+    FeatureId::compose(
+        &cadmpeg_ir::identity_namespace!("skp", "note", "feature"),
+        key,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use cadmpeg_ir::ids::is_valid_identity;
@@ -256,7 +334,12 @@ mod tests {
             definition_id(100).as_str().to_owned(),
             occurrence_id(0, 7).as_str().to_owned(),
             body_id(0, 12).as_str().to_owned(),
+            region_id(0, 12).as_str().to_owned(),
             shell_id(0, 12).as_str().to_owned(),
+            hidden_layer_id().as_str().to_owned(),
+            folder_layer_id(5).as_str().to_owned(),
+            tag_layer_id(8).as_str().to_owned(),
+            layer_appearance_binding_id("t8").as_str().to_owned(),
             face_id(0, 12).as_str().to_owned(),
             surface_id(0, 12).as_str().to_owned(),
             loop_id(0, 12, 0).as_str().to_owned(),
@@ -279,12 +362,20 @@ mod tests {
                 .as_str()
                 .to_owned(),
             drawing_id(200).as_str().to_owned(),
+            model_camera_drawing_id().as_str().to_owned(),
+            datum_container_id(0)
+                .expect("valid datum container id")
+                .as_str()
+                .to_owned(),
+            datum_feature_id("section", 0, 77).as_str().to_owned(),
         ];
         for id in &checks {
             assert!(is_valid_identity(id), "invalid identity: {id}");
         }
         assert_eq!(definition_id(0), root_definition_id());
         assert_eq!(body_id(0, 12), body_id(0, 12));
+        assert_eq!(parse_body_def_key(&body_id(42, 12)), Some(42));
+        assert_eq!(parse_body_def_key(&body_id(0, 12)), Some(0));
         assert_ne!(face_id(0, 12), face_id(1, 12));
     }
 }

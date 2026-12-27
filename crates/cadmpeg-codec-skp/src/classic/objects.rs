@@ -390,6 +390,8 @@ pub(crate) struct SkippedCounts {
     pub(crate) conn_path2: u64,
     pub(crate) text_path1: u64,
     pub(crate) scene_extra_active_sections: u64,
+    pub(crate) unverified_behaviour: u64,
+    pub(crate) rare_attr_values: u64,
 }
 
 /// Top-level `CSketchUpModel` sections collected in stream order.
@@ -427,6 +429,5 @@ pub(crate) struct ParsedClassic {
     pub(crate) schema_slots: Vec<u32>,
     pub(crate) slots: Vec<RawSlot>,
     pub(crate) skipped: SkippedCounts,
-    pub(crate) exact_eof: bool,
     pub(crate) stop_reason: Option<String>,
 }

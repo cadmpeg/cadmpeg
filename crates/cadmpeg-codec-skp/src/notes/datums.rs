@@ -20,12 +20,13 @@ use cadmpeg_ir::CadIr;
 
 use crate::ids;
 use crate::loss::SkpLossCode;
-use crate::model::{Axes, DefIdx, GuideLine, GuidePoint, LayerIdx, SectionPlane, SkpModel};
+use crate::model::{
+    Axes, DefIdx, GuideLine, GuidePoint, LayerIdx, SectionPlane, SkpModel, MM_PER_INCH,
+};
 
 use super::{
-    charge_retained_options, datum_container_id, datum_feature_id, frame_from_z_and_x,
-    frame_from_z_hint, point_mm, set_bool, set_int, set_point_mm, set_real, set_text, unit3,
-    INCHES_TO_MM, MIN_DIR_NORM,
+    charge_retained_options, frame_from_z_and_x, frame_from_z_hint, point_mm, set_bool, set_int,
+    set_point_mm, set_real, set_text, unit3, MIN_DIR_NORM,
 };
 
 const GUIDE_UNBOUNDED_THRESHOLD: f64 = 1.0e20;
@@ -178,7 +179,7 @@ pub(super) fn emit_datums(
 
         if !features.is_empty() {
             let count = features.len();
-            if let Some(container_id) = datum_container_id(def_key) {
+            if let Some(container_id) = ids::datum_container_id(def_key) {
                 ir.add_scope_group(&def_id, container_id, features);
             } else {
                 losses.push(
@@ -340,18 +341,18 @@ fn reconcile_datum_scopes(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<(),
     for scope in &mut ir.design.scopes {
         scope.unproduced.clear();
     }
-    let held: HashSet<cadmpeg_ir::ids::BodyId> = ir
+    let held: HashSet<&str> = ir
         .geometry
         .bodies
         .iter()
-        .map(|body| body.id.clone())
+        .map(|body| body.id.as_str())
         .collect();
     let unplaced_per_scope: Vec<BTreeSet<cadmpeg_ir::ids::BodyId>> = ir
         .unplaced_bodies_of_scopes()
         .into_iter()
         .map(|set| {
             set.into_iter()
-                .filter(|body| held.contains(*body))
+                .filter(|body| held.contains(body.as_str()))
                 .cloned()
                 .collect()
         })
@@ -389,7 +390,7 @@ fn build_axes_feature(
     if frame.is_identity() {
         return Ok(None);
     }
-    let id = datum_feature_id("axes", def_key, 0);
+    let id = ids::datum_feature_id("axes", def_key, 0);
     if !seen.insert(id.as_str().to_owned()) {
         losses.push(SkpLossCode::RecordMalformed.note("duplicate model axes datum skipped"));
         return Ok(None);
@@ -429,7 +430,7 @@ fn build_guide_line_feature(
         )));
         return Ok(None);
     };
-    let id = datum_feature_id("cline", def_key, guide.entity_id);
+    let id = ids::datum_feature_id("cline", def_key, guide.entity_id);
     if !seen.insert(id.as_str().to_owned()) {
         losses.push(SkpLossCode::RecordMalformed.note(format!(
             "duplicate construction line entity id {} skipped",
@@ -445,10 +446,10 @@ fn build_guide_line_feature(
         guide.end_param.is_finite() && guide.end_param.abs() < GUIDE_UNBOUNDED_THRESHOLD;
     set_bool(&mut settings, "bounded", start_bounded && end_bounded);
     if start_bounded {
-        set_real(&mut settings, "start_mm", guide.start_param * INCHES_TO_MM);
+        set_real(&mut settings, "start_mm", guide.start_param * MM_PER_INCH);
     }
     if end_bounded {
-        set_real(&mut settings, "end_mm", guide.end_param * INCHES_TO_MM);
+        set_real(&mut settings, "end_mm", guide.end_param * MM_PER_INCH);
     }
     if let Some(stipple) = guide.stipple {
         set_int(&mut settings, "stipple", i64::from(stipple));
@@ -491,7 +492,7 @@ fn build_guide_point_feature(
         )));
         return Ok(None);
     };
-    let id = datum_feature_id("cpoint", def_key, point.entity_id);
+    let id = ids::datum_feature_id("cpoint", def_key, point.entity_id);
     if !seen.insert(id.as_str().to_owned()) {
         losses.push(SkpLossCode::RecordMalformed.note(format!(
             "duplicate construction point entity id {} skipped",
@@ -569,7 +570,7 @@ fn build_section_plane_feature(
         )));
         return Ok(None);
     };
-    let id = datum_feature_id("section", def_key, section.entity_id);
+    let id = ids::datum_feature_id("section", def_key, section.entity_id);
     if !seen.insert(id.as_str().to_owned()) {
         losses.push(SkpLossCode::RecordMalformed.note(format!(
             "duplicate section plane entity id {} skipped",

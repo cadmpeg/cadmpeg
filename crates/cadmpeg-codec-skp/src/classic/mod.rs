@@ -14,7 +14,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use crate::loss::SkpLossCode;
 use crate::mfc::{read_mfc_utf16_string, MfcStringOutcome};
 use crate::model::SkpModel;
-use crate::thumbnail::{MAX_THUMBNAIL_BYTES, PNG_SIGNATURE};
+use crate::thumbnail::{sniff_image_mime, MAX_THUMBNAIL_BYTES};
 
 pub(crate) const VERSION_MAP_MARKER: [u8; 17] = [
     0xFF, 0xFF, 0x00, 0x00, 0x0B, 0x00, b'C', b'V', b'e', b'r', b's', b'i', b'o', b'n', b'M', b'a',
@@ -26,6 +26,8 @@ pub(crate) const VERSION_MAP_TERMINATOR: &str = "End-Of-Version-Map";
 pub(crate) const CDIB_MARKER: [u8; 10] =
     [0xFF, 0xFF, 0x03, 0x00, 0x04, 0x00, b'C', b'D', b'i', b'b'];
 
+const CDIB_FORMAT_JPEG: u32 = 1;
+const CDIB_FORMAT_TIFF: u32 = 3;
 const CDIB_FORMAT_PNG: u32 = 4;
 
 // resource-cap: MAX_PATH_STRING_CHARS = 2
@@ -57,7 +59,7 @@ pub(crate) struct VersionMapSummary {
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum ClassicThumbnail<'a> {
     Absent,
-    Png(View<'a>),
+    Image { view: View<'a>, mime: &'static str },
     Unreadable(&'static str),
 }
 
@@ -192,15 +194,14 @@ pub(crate) fn read_model(
     root: View<'_>,
     header: &ClassicHeader,
     version_text: &str,
-    unicode_strings: bool,
     losses: &mut Vec<LossNote>,
 ) -> Result<SkpModel, CodecError> {
-    let mut parsed = sections::parse_classic(ctx, root, header, version_text, unicode_strings)?;
+    let mut parsed = sections::parse_classic(ctx, root, header, version_text)?;
     if let Some(reason) = &parsed.stop_reason {
         losses.push(SkpLossCode::ModelStreamUnreadable.note(reason.clone()));
     }
     let skipped = std::mem::take(&mut parsed.skipped);
-    let model = convert::to_model(ctx, parsed)?;
+    let model = convert::to_model(ctx, parsed, losses)?;
     emit_skipped_losses(&skipped, losses);
     Ok(model)
 }
@@ -289,6 +290,18 @@ fn emit_skipped_losses(skipped: &objects::SkippedCounts, losses: &mut Vec<LossNo
         "classic CViewPage extra active section refs skipped",
         losses,
     );
+    emit(
+        skipped.unverified_behaviour,
+        SkpLossCode::BehaviourUnverified,
+        "classic CComponentDefinition records carry unverified behaviour flags (is_2d, shadows_face_sun, or no_scale_mask)",
+        losses,
+    );
+    emit(
+        skipped.rare_attr_values,
+        SkpLossCode::RecordUnsupported,
+        "classic CAttributeNamed rare scalar values (tags 0x02, 0x03, 0x05, 0x08) decoded with unverified layout",
+        losses,
+    );
 }
 
 fn probe_cdib_thumbnail(root: View<'_>, after_cvm: usize) -> (ClassicThumbnail<'_>, usize) {
@@ -329,12 +342,12 @@ fn probe_cdib_thumbnail(root: View<'_>, after_cvm: usize) -> (ClassicThumbnail<'
             cursor.position(),
         );
     };
-    if image_format != CDIB_FORMAT_PNG {
-        return (
-            ClassicThumbnail::Unreadable("classic CDib preview uses a non-PNG image format"),
-            cursor.position(),
-        );
-    }
+    let declared_mime = match image_format {
+        CDIB_FORMAT_JPEG => Some("image/jpeg"),
+        CDIB_FORMAT_TIFF => Some("image/tiff"),
+        CDIB_FORMAT_PNG => Some("image/png"),
+        _ => None,
+    };
     if u64::from(image_len_u32) > MAX_THUMBNAIL_BYTES {
         return (
             ClassicThumbnail::Unreadable("classic CDib preview exceeds maximum thumbnail size"),
@@ -349,20 +362,28 @@ fn probe_cdib_thumbnail(root: View<'_>, after_cvm: usize) -> (ClassicThumbnail<'
             cursor.position(),
         );
     };
-    let Some(png_view) = root.child(start, end) else {
+    let Some(img_view) = root.child(start, end) else {
         return (
             ClassicThumbnail::Unreadable("classic CDib preview extends past end of file"),
             cursor.position(),
         );
     };
-    if !png_view.window().starts_with(&PNG_SIGNATURE) {
+    let Some(mime) = sniff_image_mime(img_view.window()).or(declared_mime) else {
         return (
-            ClassicThumbnail::Unreadable("classic CDib preview payload lacks PNG signature"),
+            ClassicThumbnail::Unreadable(
+                "classic CDib preview payload has an unrecognized image format",
+            ),
             end,
         );
-    }
-    (ClassicThumbnail::Png(png_view), end)
+    };
+    (
+        ClassicThumbnail::Image {
+            view: img_view,
+            mime,
+        },
+        end,
+    )
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

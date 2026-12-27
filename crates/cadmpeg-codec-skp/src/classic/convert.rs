@@ -1,20 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Converts decoded classic MFC slots into [`crate::model::SkpModel`].
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::num::NonZeroU64;
 
-use cadmpeg_core::decode::{index_from_u32, u64_from_index, DecodeContext};
+use cadmpeg_core::decode::{index_from_u32, u64_from_index, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::report::loss::LossNote;
 
+use crate::loss::SkpLossCode;
 use crate::model::{
-    ArcParams, AttrValue, Axes, Camera, ClassificationSchema, Curve, CurveIdx, CurveKind, DefIdx,
-    Definition, DefinitionKind, DiagnosticKind, DimConnection, DimStyle, Dimension, DimensionKind,
-    DrawFlags, Edge, EdgeIdx, EdgeUse, EntityRef, Face, Font, FontIdx, GuideLine, GuidePoint,
-    Instance, InstanceKind, Layer, LayerFolder, LayerFolderIdx, LayerIdx, LineStyle, LineStyleIdx,
-    Loop, Material, MaterialIdx, ModelMetadata, OptionsProvider, RenderingOptions, Rgba, Scene,
-    SectionPlane, SectionPlaneIdx, ShadowInfo, SkpFamily, SkpModel, SkpTransform, Span, Style,
-    StyleIdx, Text, TextStyle, Texture, UvMapping, UvMappingIdx, Vertex, VertexIdx,
+    ArcParams, AttrDict, AttrEntry, AttrValue, Axes, Camera, ClassificationSchema, Curve, CurveIdx,
+    CurveKind, DefIdx, Definition, DefinitionKind, DiagnosticKind, DimConnection, Dimension,
+    DimensionKind, DrawFlags, Edge, EdgeIdx, EdgeUse, EntityRef, Face, Font, FontIdx, GuideLine,
+    GuidePoint, Instance, InstanceKind, Layer, LayerFolder, LayerFolderIdx, LayerIdx, LineStyle,
+    LineStyleIdx, Loop, Material, MaterialIdx, ModelMetadata, OptionsProvider, RenderingOptions,
+    Rgba, Scene, SectionPlane, SectionPlaneIdx, ShadowInfo, SkpFamily, SkpModel, SkpTransform,
+    Span, Style, StyleIdx, Text, Texture, UvMapping, UvMappingIdx, Vertex, VertexIdx,
 };
 
 use super::objects::{
@@ -29,39 +31,45 @@ const ELLIPSE_RADIUS_REL_TOL: f64 = 1e-6;
 pub(super) fn to_model(
     ctx: &DecodeContext<'_>,
     mut parsed: ParsedClassic,
+    losses: &mut Vec<LossNote>,
 ) -> Result<SkpModel, CodecError> {
     let mut meta = ModelMetadata::new(SkpFamily::Classic, parsed.version.clone());
     meta.guid = Some(parsed.guid);
     if !parsed.saved_path.is_empty() {
+        charge_bytes(ctx, parsed.saved_path.len(), "classic model saved path")?;
         meta.saved_path = Some(parsed.saved_path.clone());
     }
     if parsed.timestamp != 0 {
         meta.saved_timestamp = Some(parsed.timestamp);
     }
     if !parsed.description.is_empty() {
+        charge_bytes(ctx, parsed.description.len(), "classic model description")?;
         meta.description = Some(parsed.description.clone());
     }
-    meta.classic_header_flag = parsed.header_flag;
-    if let Some(slot) = parsed.preview_slot {
-        if let Some(RawObject::Dib(dib)) = obj_of(&parsed.slots, slot) {
-            if dib.subtype == 4 {
-                ctx.retain_bytes(u64_from_index(dib.bytes.len()), "classic preview PNG")?;
-                meta.preview_thumbnail_png = Some(dib.bytes.clone());
-            }
-        }
-    }
-
     let mut model = SkpModel::new(meta);
     let mut maps = Maps::default();
 
     // Options providers + model units name.
     for (name, entries) in &parsed.options {
+        charge_bytes(
+            ctx,
+            checked_add_bytes(size_of::<OptionsProvider>(), name.len())?,
+            "classic options provider",
+        )?;
         let mut map = BTreeMap::new();
         for (key, value) in entries {
+            charge_bytes(
+                ctx,
+                checked_add_bytes(size_of::<(String, AttrValue)>(), key.len())?,
+                "classic options entry",
+            )?;
             let converted = convert_attr_value(ctx, &mut model, value)?;
             if name == "UnitsOptions" && key == "LengthUnit" {
                 if let AttrValue::Int32(code) = converted {
-                    model.metadata.units_name = unit_name(code).map(str::to_owned);
+                    if let Some(unit) = unit_name(code) {
+                        charge_bytes(ctx, unit.len(), "classic units name")?;
+                        model.metadata.units_name = Some(unit.to_owned());
+                    }
                 }
             }
             map.insert(key.clone(), converted);
@@ -76,17 +84,17 @@ pub(super) fn to_model(
         model.model_attr_dicts = convert_attr_container(ctx, &parsed.slots, &mut model, slot)?;
     }
     if let Some(cam) = &parsed.inline_camera {
-        model.camera = Some(convert_camera(cam));
+        model.camera = Some(convert_camera(ctx, cam)?);
     } else if let Some(slot) = parsed.camera_slot {
         if let Some(RawObject::Camera(cam)) = obj_of(&parsed.slots, slot) {
-            model.camera = Some(convert_camera(cam));
+            model.camera = Some(convert_camera(ctx, cam)?);
         }
     }
     if let Some(ro) = &parsed.rendering_options {
         model.rendering_options = Some(convert_ro(ro));
     }
     if let Some(sh) = &parsed.shadow_info {
-        model.shadows = Some(convert_shadow(sh));
+        model.shadows = Some(convert_shadow(ctx, sh)?);
     }
     if let Some([origin, x, y, z]) = parsed.axes {
         model.axes = Some(Axes { origin, x, y, z });
@@ -94,28 +102,22 @@ pub(super) fn to_model(
 
     // Pass 1: global tables (fonts, line styles, materials, layers, folders, styles, schemas).
     for &slot in &parsed.font_slots {
-        register_font(&parsed.slots, &mut model, &mut maps, slot);
+        register_font(ctx, &parsed.slots, &mut model, &mut maps, slot)?;
     }
     if let Some(ds) = &parsed.dim_style {
-        let font = ds
-            .font_slot
-            .and_then(|s| register_font(&parsed.slots, &mut model, &mut maps, s));
-        model.dim_style = Some(DimStyle {
-            font,
-            ..DimStyle::default()
-        });
+        if let Some(s) = ds.font_slot {
+            // discarded-value: ensures font referenced by document dim style is registered
+            let _ = register_font(ctx, &parsed.slots, &mut model, &mut maps, s)?;
+        }
     }
     if let Some(ts) = &parsed.text_style {
-        let font = ts
-            .font_slot
-            .and_then(|s| register_font(&parsed.slots, &mut model, &mut maps, s));
-        model.text_style = Some(TextStyle {
-            font,
-            ..TextStyle::default()
-        });
+        if let Some(s) = ts.font_slot {
+            // discarded-value: ensures font referenced by document text style is registered
+            let _ = register_font(ctx, &parsed.slots, &mut model, &mut maps, s)?;
+        }
     }
     for &slot in &parsed.line_style_slots {
-        register_line_style(&parsed.slots, &mut model, &mut maps, slot);
+        register_line_style(ctx, &parsed.slots, &mut model, &mut maps, slot)?;
     }
     for &slot in &parsed.material_slots {
         register_material(ctx, &parsed.slots, &mut model, &mut maps, slot)?;
@@ -133,10 +135,11 @@ pub(super) fn to_model(
             &mut model,
             &maps,
             &parsed.root_layer_folder_slots,
+            losses,
         )?;
     }
     for &slot in &parsed.style_slots {
-        register_style(&parsed.slots, &mut model, &mut maps, slot);
+        register_style(ctx, &parsed.slots, &mut model, &mut maps, slot)?;
     }
     if let Some(slot) = parsed.active_style_slot {
         model.selected_style = maps.styles.get(&slot).copied();
@@ -144,9 +147,12 @@ pub(super) fn to_model(
     if let Some(slot) = parsed.working_style_slot {
         if let Some(RawObject::Style { properties, .. }) = obj_of(&parsed.slots, slot) {
             if !properties.is_empty() {
-                let xml = format_style_xml(properties);
-                ctx.retain_bytes(u64_from_index(xml.len()), "classic working style XML")?;
-                model.working_style_xml = Some(xml);
+                let mut bytes = 0usize;
+                for (k, v) in properties {
+                    bytes = checked_add_bytes(bytes, checked_add_bytes(k.len(), v.len())?)?;
+                }
+                charge_bytes(ctx, bytes, "classic working style properties")?;
+                model.working_style_properties = Some(properties.clone());
             }
         }
     }
@@ -156,14 +162,16 @@ pub(super) fn to_model(
             schema_name,
         }) = obj_of(&parsed.slots, slot)
         {
-            ctx.retain_bytes(
-                u64_from_index(size_of::<ClassificationSchema>()),
-                "classic classification schema",
+            let schema_bytes = checked_add_bytes(
+                size_of::<ClassificationSchema>(),
+                checked_add_bytes(schema_name.len(), dir_path.len())?,
             )?;
+            charge_bytes(ctx, schema_bytes, "classic classification schema")?;
             model.classification_schemas.push(ClassificationSchema {
                 name: schema_name.clone(),
                 dir_path: (!dir_path.is_empty()).then_some(dir_path.clone()),
-                member_path: (!dir_path.is_empty()).then_some(dir_path.clone()),
+                // Classic CSchemaZipFile embeds the ZIP bytes inline with no archive member path.
+                member_path: None,
             });
         }
     }
@@ -186,6 +194,14 @@ pub(super) fn to_model(
         else {
             continue;
         };
+        let def_bytes = checked_add_bytes(
+            size_of::<Definition>(),
+            checked_add_bytes(
+                name.len(),
+                checked_add_bytes(description.len(), path.len())?,
+            )?,
+        )?;
+        charge_bytes(ctx, def_bytes, "classic definition")?;
         let def_kind = match *kind {
             1 => DefinitionKind::Group,
             2 => DefinitionKind::Image,
@@ -225,16 +241,26 @@ pub(super) fn to_model(
         }
     }
 
-    // Pass 2: convert root entities and each component definition's entities.
-    convert_definition_entities(
+    // Pass 2a: convert geometry, instances, guides, and sections across every
+    // definition first so entity_index owns every real vertex before annotations run.
+    let mut def_states: HashMap<DefIdx, DefBuildState> = HashMap::new();
+    let mut root_state = DefBuildState::default();
+    convert_definition_geometry(
         ctx,
         &parsed.slots,
         &mut model,
         &mut maps,
         DefIdx::ROOT,
+        &mut root_state,
         &parsed.root_entity_slots,
-        parsed.root_active_section_slot,
     )?;
+    set_active_section(
+        &mut model,
+        DefIdx::ROOT,
+        &root_state,
+        parsed.root_active_section_slot,
+    );
+    def_states.insert(DefIdx::ROOT, root_state);
     for &def_slot in &parsed.definition_slots {
         let Some(&def_idx) = maps.defs.get(&def_slot) else {
             continue;
@@ -245,14 +271,49 @@ pub(super) fn to_model(
             ..
         }) = obj_of(&parsed.slots, def_slot)
         {
-            convert_definition_entities(
+            let mut state = DefBuildState::default();
+            convert_definition_geometry(
                 ctx,
                 &parsed.slots,
                 &mut model,
                 &mut maps,
                 def_idx,
+                &mut state,
                 entities,
-                *active_section,
+            )?;
+            set_active_section(&mut model, def_idx, &state, *active_section);
+            def_states.insert(def_idx, state);
+        }
+    }
+
+    // Pass 2b: convert annotations after all definitions own their vertices.
+    if let Some(root_state) = def_states.get_mut(&DefIdx::ROOT) {
+        convert_definition_annotations(
+            ctx,
+            &parsed.slots,
+            &mut model,
+            &mut maps,
+            DefIdx::ROOT,
+            root_state,
+            &parsed.root_entity_slots,
+        )?;
+    }
+    for &def_slot in &parsed.definition_slots {
+        let Some(&def_idx) = maps.defs.get(&def_slot) else {
+            continue;
+        };
+        if let (Some(RawObject::ComponentDefinition { entities, .. }), Some(state)) = (
+            obj_of(&parsed.slots, def_slot),
+            def_states.get_mut(&def_idx),
+        ) {
+            convert_definition_annotations(
+                ctx,
+                &parsed.slots,
+                &mut model,
+                &mut maps,
+                def_idx,
+                state,
+                entities,
             )?;
         }
     }
@@ -280,17 +341,36 @@ pub(super) fn to_model(
         else {
             continue;
         };
-        let scene_camera = inline_camera.as_deref().map(convert_camera).or_else(|| {
-            camera.and_then(|s| match obj_of(&parsed.slots, s) {
-                Some(RawObject::Camera(cam)) => Some(convert_camera(cam)),
+        let scene_camera = match inline_camera.as_deref() {
+            Some(cam) => Some(convert_camera(ctx, cam)?),
+            None => match camera.and_then(|s| obj_of(&parsed.slots, s)) {
+                Some(RawObject::Camera(cam)) => Some(convert_camera(ctx, cam)?),
                 _ => None,
-            })
-        });
-        let scene_style =
-            style.and_then(|s| register_style(&parsed.slots, &mut model, &mut maps, s));
+            },
+        };
+        let scene_style = match style {
+            Some(s) => register_style(ctx, &parsed.slots, &mut model, &mut maps, *s)?,
+            None => None,
+        };
         let attr_dicts = match attrs {
             Some(s) => convert_attr_container(ctx, &parsed.slots, &mut model, *s)?,
             None => Span::EMPTY,
+        };
+        let id_list_bytes = checked_mul_bytes(
+            checked_add_bytes(hidden_layers.len(), hidden_entities.len())?,
+            size_of::<u64>(),
+        )?;
+        let scene_bytes = checked_add_bytes(
+            size_of::<Scene>(),
+            checked_add_bytes(
+                name.len(),
+                checked_add_bytes(description.len(), id_list_bytes)?,
+            )?,
+        )?;
+        charge_bytes(ctx, scene_bytes, "classic scene")?;
+        let scene_shadows = match shadow_info.as_ref() {
+            Some(sh) => Some(convert_shadow(ctx, sh)?),
+            None => None,
         };
         let scene = Scene {
             entity_id: u64::from(slot),
@@ -299,7 +379,7 @@ pub(super) fn to_model(
             description: description.clone(),
             flags: *flags,
             camera: scene_camera,
-            shadows: shadow_info.as_ref().map(convert_shadow),
+            shadows: scene_shadows,
             rendering_options: rendering_options.as_ref().map(convert_ro),
             axes: None,
             style: scene_style,
@@ -352,16 +432,54 @@ fn obj_of(slots: &[RawSlot], id: u32) -> Option<&RawObject> {
     }
 }
 
+fn checked_add_bytes(a: usize, b: usize) -> Result<usize, CodecError> {
+    a.checked_add(b)
+        .ok_or_else(|| CodecError::InvalidInput("classic conversion byte size overflows".into()))
+}
+
+fn checked_mul_bytes(count: usize, elem_size: usize) -> Result<usize, CodecError> {
+    count
+        .checked_mul(elem_size)
+        .ok_or_else(|| CodecError::InvalidInput("classic conversion byte size overflows".into()))
+}
+
+fn charge_bytes(
+    ctx: &DecodeContext<'_>,
+    bytes: usize,
+    operation: &'static str,
+) -> Result<(), CodecError> {
+    if bytes > 0 {
+        ctx.retain_bytes(u64_from_index(bytes), operation)?;
+    }
+    Ok(())
+}
+
 fn convert_layer_folders(
     ctx: &DecodeContext<'_>,
     slots: &[RawSlot],
     model: &mut SkpModel,
     maps: &Maps,
     root_folder_slots: &[u32],
+    losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
+    let budget = WorkBudget::new(slots.len().max(1));
+    let mut visited: HashSet<u32> = HashSet::new();
     let mut stack: Vec<(u32, Option<LayerFolderIdx>)> =
         root_folder_slots.iter().rev().map(|&s| (s, None)).collect();
     while let Some((slot, parent_idx)) = stack.pop() {
+        if !visited.insert(slot) {
+            losses.push(SkpLossCode::LayerFolderCycle.note(format!(
+                "classic CLayerGroup slot {slot} revisited in folder hierarchy"
+            )));
+            continue;
+        }
+        if !budget.charge() {
+            losses.push(
+                SkpLossCode::LayerFolderCycle
+                    .note("classic CLayerGroup hierarchy traversal reached its local work budget"),
+            );
+            break;
+        }
         let Some(RawObject::LayerGroup {
             pid,
             name,
@@ -375,10 +493,14 @@ fn convert_layer_folders(
         let Some(fidx) = LayerFolderIdx::from_usize(model.layer_folders.len()) else {
             continue;
         };
-        ctx.retain_bytes(
-            u64_from_index(size_of::<LayerFolder>()),
-            "classic layer folder",
+        let folder_bytes = checked_add_bytes(
+            size_of::<LayerFolder>(),
+            checked_add_bytes(
+                name.len(),
+                checked_mul_bytes(layers.len(), size_of::<LayerIdx>())?,
+            )?,
         )?;
+        charge_bytes(ctx, folder_bytes, "classic layer folder")?;
         let mut resolved_layers = Vec::new();
         for &layer_slot in layers {
             if let Some(&lidx) = maps.layers.get(&layer_slot) {
@@ -394,16 +516,16 @@ fn convert_layer_folders(
             name: name.clone(),
             visible: *visible,
             parent: parent_idx,
-            subfolders: Vec::new(),
             layers: resolved_layers,
         });
-        if let Some(pidx) = parent_idx {
-            if let Some(parent) = model.layer_folders.get_mut(pidx.index()) {
-                parent.subfolders.push(fidx);
-            }
-        }
         model.index_entity(u64::from(slot), EntityRef::LayerFolder(fidx));
         for &child in subfolders.iter().rev() {
+            if visited.contains(&child) {
+                losses.push(SkpLossCode::LayerFolderCycle.note(format!(
+                    "classic CLayerGroup slot {slot} references already visited folder slot {child}"
+                )));
+                continue;
+            }
             stack.push((child, Some(fidx)));
         }
     }
@@ -411,13 +533,14 @@ fn convert_layer_folders(
 }
 
 fn register_font(
+    ctx: &DecodeContext<'_>,
     slots: &[RawSlot],
     model: &mut SkpModel,
     maps: &mut Maps,
     slot: u32,
-) -> Option<FontIdx> {
+) -> Result<Option<FontIdx>, CodecError> {
     if let Some(&idx) = maps.fonts.get(&slot) {
-        return Some(idx);
+        return Ok(Some(idx));
     }
     let Some(RawObject::SkFont {
         face,
@@ -428,9 +551,16 @@ fn register_font(
         world_size,
     }) = obj_of(slots, slot)
     else {
-        return None;
+        return Ok(None);
     };
-    let idx = FontIdx::from_usize(model.fonts.len())?;
+    let Some(idx) = FontIdx::from_usize(model.fonts.len()) else {
+        return Ok(None);
+    };
+    charge_bytes(
+        ctx,
+        checked_add_bytes(size_of::<Font>(), face.len())?,
+        "classic font",
+    )?;
     model.fonts.push(Font {
         entity_id: u64::from(slot),
         face_name: face.clone(),
@@ -442,17 +572,18 @@ fn register_font(
     });
     maps.fonts.insert(slot, idx);
     model.index_entity(u64::from(slot), EntityRef::Font(idx));
-    Some(idx)
+    Ok(Some(idx))
 }
 
 fn register_line_style(
+    ctx: &DecodeContext<'_>,
     slots: &[RawSlot],
     model: &mut SkpModel,
     maps: &mut Maps,
     slot: u32,
-) -> Option<LineStyleIdx> {
+) -> Result<Option<LineStyleIdx>, CodecError> {
     if let Some(&idx) = maps.line_styles.get(&slot) {
-        return Some(idx);
+        return Ok(Some(idx));
     }
     let Some(RawObject::CustomLineStyle {
         pid,
@@ -462,9 +593,16 @@ fn register_line_style(
         ..
     }) = obj_of(slots, slot)
     else {
-        return None;
+        return Ok(None);
     };
-    let idx = LineStyleIdx::from_usize(model.line_styles.len())?;
+    let Some(idx) = LineStyleIdx::from_usize(model.line_styles.len()) else {
+        return Ok(None);
+    };
+    let ls_bytes = checked_add_bytes(
+        size_of::<LineStyle>(),
+        checked_add_bytes(name.len(), pattern.len())?,
+    )?;
+    charge_bytes(ctx, ls_bytes, "classic line style")?;
     model.line_styles.push(LineStyle {
         entity_id: u64::from(slot),
         persistent_id: NonZeroU64::new(*pid),
@@ -477,7 +615,7 @@ fn register_line_style(
     });
     maps.line_styles.insert(slot, idx);
     model.index_entity(u64::from(slot), EntityRef::LineStyle(idx));
-    Some(idx)
+    Ok(Some(idx))
 }
 
 fn register_material(
@@ -523,7 +661,8 @@ fn register_material(
     let Some(idx) = MaterialIdx::from_usize(model.materials.len()) else {
         return Ok(None);
     };
-    ctx.retain_bytes(u64_from_index(size_of::<Material>()), "classic material")?;
+    let mat_bytes = checked_add_bytes(size_of::<Material>(), name.len())?;
+    charge_bytes(ctx, mat_bytes, "classic material")?;
     model.materials.push(Material {
         entity_id: u64::from(slot),
         persistent_id: NonZeroU64::new(*pid),
@@ -547,7 +686,7 @@ fn register_material(
         colorized: *mat_type == 2,
         colorize_type: Some(*colorize),
         texture: tex,
-        member_dir: None,
+        entity_owned: None,
         xml: None,
         pbr: None,
         attr_dicts,
@@ -597,7 +736,10 @@ fn register_layer_inner(
             return Ok(Some(existing));
         }
     }
-    let ls = line_style.and_then(|s| register_line_style(slots, model, maps, s));
+    let ls = match line_style {
+        Some(s) => register_line_style(ctx, slots, model, maps, *s)?,
+        None => None,
+    };
     let attr_dicts = match attrs {
         Some(s) => convert_attr_container(ctx, slots, model, *s)?,
         None => Span::EMPTY,
@@ -605,6 +747,11 @@ fn register_layer_inner(
     let Some(idx) = LayerIdx::from_usize(model.layers.len()) else {
         return Ok(None);
     };
+    charge_bytes(
+        ctx,
+        checked_add_bytes(size_of::<Layer>(), name.len())?,
+        "classic layer",
+    )?;
     model.layers.push(Layer {
         entity_id: u64::from(slot),
         persistent_id: NonZeroU64::new(*pid),
@@ -628,13 +775,14 @@ fn register_layer_inner(
 }
 
 fn register_style(
+    ctx: &DecodeContext<'_>,
     slots: &[RawSlot],
     model: &mut SkpModel,
     maps: &mut Maps,
     slot: u32,
-) -> Option<StyleIdx> {
+) -> Result<Option<StyleIdx>, CodecError> {
     if let Some(&idx) = maps.styles.get(&slot) {
-        return Some(idx);
+        return Ok(Some(idx));
     }
     let Some(RawObject::Style {
         pid,
@@ -646,9 +794,28 @@ fn register_style(
         ..
     }) = obj_of(slots, slot)
     else {
-        return None;
+        return Ok(None);
     };
-    let idx = StyleIdx::from_usize(model.styles.len())?;
+    let Some(idx) = StyleIdx::from_usize(model.styles.len()) else {
+        return Ok(None);
+    };
+    let mut style_bytes = checked_add_bytes(
+        size_of::<Style>(),
+        checked_add_bytes(
+            name.len(),
+            checked_add_bytes(description.len(), src_path.len())?,
+        )?,
+    )?;
+    for (k, v) in properties {
+        style_bytes = checked_add_bytes(
+            style_bytes,
+            checked_add_bytes(
+                size_of::<(String, String)>(),
+                checked_add_bytes(k.len(), v.len())?,
+            )?,
+        )?;
+    }
+    charge_bytes(ctx, style_bytes, "classic style")?;
     model.styles.push(Style {
         entity_id: u64::from(slot),
         persistent_id: NonZeroU64::new(*pid),
@@ -662,20 +829,37 @@ fn register_style(
     });
     maps.styles.insert(slot, idx);
     model.index_entity(u64::from(slot), EntityRef::Style(idx));
-    Some(idx)
+    Ok(Some(idx))
 }
 
-fn convert_definition_entities(
+fn set_active_section(
+    model: &mut SkpModel,
+    def_idx: DefIdx,
+    state: &DefBuildState,
+    active_section_slot: Option<u32>,
+) {
+    let Some(sec_slot) = active_section_slot else {
+        return;
+    };
+    let Some(&sidx) = state.sections.get(&sec_slot) else {
+        return;
+    };
+    if let Some(def) = model.definitions.get_mut(def_idx.index()) {
+        if let Some(sp) = def.section_planes.get_mut(sidx.index()) {
+            sp.active = true;
+        }
+    }
+}
+
+fn convert_definition_geometry(
     ctx: &DecodeContext<'_>,
     slots: &[RawSlot],
     model: &mut SkpModel,
     maps: &mut Maps,
     def_idx: DefIdx,
+    state: &mut DefBuildState,
     entity_slots: &[u32],
-    active_section_slot: Option<u32>,
 ) -> Result<(), CodecError> {
-    let mut state = DefBuildState::default();
-
     for &slot in entity_slots {
         let Some(obj) = obj_of(slots, slot) else {
             continue;
@@ -683,11 +867,11 @@ fn convert_definition_entities(
         match obj {
             RawObject::Vertex { .. } => {
                 // discarded-value: ensures standalone vertex is indexed in def.vertices and entity_index
-                let _ = ensure_vertex(slots, model, def_idx, &mut state.vertices, slot);
+                let _ = ensure_vertex(ctx, slots, model, def_idx, &mut state.vertices, slot)?;
             }
             RawObject::Edge { .. } => {
                 // discarded-value: ensures loose edge is indexed in def.edges and entity_index
-                let _ = ensure_edge(ctx, slots, model, maps, def_idx, &mut state, slot)?;
+                let _ = ensure_edge(ctx, slots, model, maps, def_idx, state, slot)?;
             }
             RawObject::Face {
                 attrs,
@@ -718,8 +902,8 @@ fn convert_definition_entities(
                     None => (None, None),
                 };
                 let mut loop_records = Vec::new();
-                for (li, &loop_slot) in loops.iter().enumerate() {
-                    let Some(RawObject::Loop { flags, uses, .. }) = obj_of(slots, loop_slot) else {
+                for &loop_slot in loops {
+                    let Some(RawObject::Loop { uses, .. }) = obj_of(slots, loop_slot) else {
                         continue;
                     };
                     let mut use_records = Vec::new();
@@ -733,7 +917,7 @@ fn convert_definition_entities(
                             continue;
                         };
                         if let Some(edge_idx) =
-                            ensure_edge(ctx, slots, model, maps, def_idx, &mut state, *edge_slot)?
+                            ensure_edge(ctx, slots, model, maps, def_idx, state, *edge_slot)?
                         {
                             use_records.push(EdgeUse {
                                 edge: edge_idx,
@@ -741,18 +925,23 @@ fn convert_definition_entities(
                             });
                         }
                     }
-                    let is_outer = if li == 0 { true } else { flags[0] != 0 };
+                    charge_bytes(
+                        ctx,
+                        checked_add_bytes(
+                            size_of::<Loop>(),
+                            checked_mul_bytes(use_records.len(), size_of::<EdgeUse>())?,
+                        )?,
+                        "classic face loop",
+                    )?;
                     if let Some(def) = model.definitions.get_mut(def_idx.index()) {
                         let start = def.edge_uses.len();
                         let len = use_records.len();
                         def.edge_uses.extend(use_records);
                         let span = Span::from_usize(start, len).unwrap_or(Span::EMPTY);
-                        loop_records.push(Loop {
-                            edge_uses: span,
-                            is_outer,
-                        });
+                        loop_records.push(Loop { edge_uses: span });
                     }
                 }
+                charge_bytes(ctx, size_of::<Face>(), "classic face")?;
                 if let Some(def) = model.definitions.get_mut(def_idx.index()) {
                     let lstart = def.loops.len();
                     let llen = loop_records.len();
@@ -814,6 +1003,9 @@ fn convert_definition_entities(
                     RawInstanceKind::Group => InstanceKind::Group,
                     RawInstanceKind::Image => InstanceKind::Image,
                 };
+                let inst_bytes =
+                    checked_add_bytes(size_of::<Instance>(), name.as_deref().map_or(0, str::len))?;
+                charge_bytes(ctx, inst_bytes, "classic instance")?;
                 if let Some(def) = model.definitions.get_mut(def_idx.index()) {
                     if let Some(iidx) = crate::model::InstanceIdx::from_usize(def.instances.len()) {
                         def.instances.push(Instance {
@@ -834,6 +1026,180 @@ fn convert_definition_entities(
                     }
                 }
             }
+            RawObject::ConstructionLine {
+                attrs,
+                pid,
+                draw,
+                point,
+                direction,
+                start_param,
+                end_param,
+                stipple,
+            } => {
+                let layer = match draw.layer_slot {
+                    Some(s) => register_layer(ctx, slots, model, maps, s)?,
+                    None => None,
+                };
+                let attr_dicts = match attrs {
+                    Some(s) => convert_attr_container(ctx, slots, model, *s)?,
+                    None => Span::EMPTY,
+                };
+                charge_bytes(ctx, size_of::<GuideLine>(), "classic guide line")?;
+                if let Some(def) = model.definitions.get_mut(def_idx.index()) {
+                    if let Some(gidx) =
+                        crate::model::GuideLineIdx::from_usize(def.guide_lines.len())
+                    {
+                        def.guide_lines.push(GuideLine {
+                            entity_id: u64::from(slot),
+                            persistent_id: NonZeroU64::new(*pid),
+                            point: *point,
+                            direction: *direction,
+                            start_param: *start_param,
+                            end_param: *end_param,
+                            stipple: *stipple,
+                            layer,
+                            flags: to_draw_flags(draw),
+                            attr_dicts,
+                        });
+                        model.index_entity(u64::from(slot), EntityRef::GuideLine(def_idx, gidx));
+                    }
+                }
+            }
+            RawObject::ConstructionPoint {
+                attrs,
+                pid,
+                draw,
+                position,
+                from_position,
+                display_as_line,
+            } => {
+                let layer = match draw.layer_slot {
+                    Some(s) => register_layer(ctx, slots, model, maps, s)?,
+                    None => None,
+                };
+                let attr_dicts = match attrs {
+                    Some(s) => convert_attr_container(ctx, slots, model, *s)?,
+                    None => Span::EMPTY,
+                };
+                charge_bytes(ctx, size_of::<GuidePoint>(), "classic guide point")?;
+                let has_from =
+                    from_position[0] != 0.0 || from_position[1] != 0.0 || from_position[2] != 0.0;
+                if let Some(def) = model.definitions.get_mut(def_idx.index()) {
+                    if let Some(gidx) =
+                        crate::model::GuidePointIdx::from_usize(def.guide_points.len())
+                    {
+                        def.guide_points.push(GuidePoint {
+                            entity_id: u64::from(slot),
+                            persistent_id: NonZeroU64::new(*pid),
+                            position: *position,
+                            from_position: has_from.then_some(*from_position),
+                            display_as_line: *display_as_line,
+                            layer,
+                            flags: to_draw_flags(draw),
+                            attr_dicts,
+                        });
+                        model.index_entity(u64::from(slot), EntityRef::GuidePoint(def_idx, gidx));
+                    }
+                }
+            }
+            RawObject::SectionPlane {
+                attrs,
+                pid,
+                draw,
+                plane,
+                name,
+                symbol,
+            } => {
+                let layer = match draw.layer_slot {
+                    Some(s) => register_layer(ctx, slots, model, maps, s)?,
+                    None => None,
+                };
+                let attr_dicts = match attrs {
+                    Some(s) => convert_attr_container(ctx, slots, model, *s)?,
+                    None => Span::EMPTY,
+                };
+                let sp_bytes = checked_add_bytes(
+                    size_of::<SectionPlane>(),
+                    checked_add_bytes(name.len(), symbol.len())?,
+                )?;
+                charge_bytes(ctx, sp_bytes, "classic section plane")?;
+                if let Some(def) = model.definitions.get_mut(def_idx.index()) {
+                    if let Some(sidx) = SectionPlaneIdx::from_usize(def.section_planes.len()) {
+                        def.section_planes.push(SectionPlane {
+                            entity_id: u64::from(slot),
+                            persistent_id: NonZeroU64::new(*pid),
+                            plane: *plane,
+                            name: (!name.is_empty()).then_some(name.clone()),
+                            symbol: (!symbol.is_empty()).then_some(symbol.clone()),
+                            active: false,
+                            layer,
+                            flags: to_draw_flags(draw),
+                            attr_dicts,
+                        });
+                        state.sections.insert(slot, sidx);
+                        model.index_entity(u64::from(slot), EntityRef::SectionPlane(def_idx, sidx));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    if let Some(def) = model.definitions.get_mut(def_idx.index()) {
+        let curve_edge_lists = std::mem::take(&mut state.curve_edge_lists);
+        for (cidx, edges) in curve_edge_lists {
+            let (ordered, _closed) = order_and_check_curve_chain(ctx, &def.edges, edges)?;
+            let start = def.curve_edges.len();
+            let len = ordered.len();
+            def.curve_edges.extend(ordered);
+            let span = Span::from_usize(start, len).unwrap_or(Span::EMPTY);
+            if let Some(curve) = def.curves.get_mut(cidx.index()) {
+                curve.edges = span;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn ensure_unowned_conn_vertex(
+    ctx: &DecodeContext<'_>,
+    slots: &[RawSlot],
+    model: &mut SkpModel,
+    def_idx: DefIdx,
+    vertex_map: &mut HashMap<u32, VertexIdx>,
+    conn: &RawConnBlock,
+) -> Result<(), CodecError> {
+    if !conn.path1.is_empty() {
+        return Ok(());
+    }
+    for maybe_slot in [conn.target_slot, conn.extra_slot] {
+        let Some(target_slot) = maybe_slot else {
+            continue;
+        };
+        if model.entity(u64::from(target_slot)).is_none()
+            && matches!(obj_of(slots, target_slot), Some(RawObject::Vertex { .. }))
+        {
+            // discarded-value: ensures standalone unowned vertex is indexed in def.vertices and entity_index
+            let _ = ensure_vertex(ctx, slots, model, def_idx, vertex_map, target_slot)?;
+        }
+    }
+    Ok(())
+}
+
+fn convert_definition_annotations(
+    ctx: &DecodeContext<'_>,
+    slots: &[RawSlot],
+    model: &mut SkpModel,
+    maps: &mut Maps,
+    def_idx: DefIdx,
+    state: &mut DefBuildState,
+    entity_slots: &[u32],
+) -> Result<(), CodecError> {
+    for &slot in entity_slots {
+        let Some(obj) = obj_of(slots, slot) else {
+            continue;
+        };
+        match obj {
             RawObject::Text {
                 attrs,
                 pid,
@@ -856,18 +1222,20 @@ fn convert_definition_entities(
                     Some(s) => register_layer(ctx, slots, model, maps, s)?,
                     None => None,
                 };
-                let font_idx = font.and_then(|s| register_font(slots, model, maps, s));
+                let font_idx = match font {
+                    Some(s) => register_font(ctx, slots, model, maps, *s)?,
+                    None => None,
+                };
                 let attr_dicts = match attrs {
                     Some(s) => convert_attr_container(ctx, slots, model, *s)?,
                     None => Span::EMPTY,
                 };
-                if let Some(target_slot) = conn.target_slot {
-                    if matches!(obj_of(slots, target_slot), Some(RawObject::Vertex { .. })) {
-                        // discarded-value: ensures standalone target vertex is indexed for text attachment lookup
-                        let _ =
-                            ensure_vertex(slots, model, def_idx, &mut state.vertices, target_slot);
-                    }
-                }
+                ensure_unowned_conn_vertex(ctx, slots, model, def_idx, &mut state.vertices, conn)?;
+                charge_bytes(
+                    ctx,
+                    checked_add_bytes(size_of::<Text>(), text.len())?,
+                    "classic text",
+                )?;
                 let screen_position = (*leader_type == 0 && conn.kind == 0).then_some(*screen);
                 let up = (*leader_type == 1).then_some(*view_normal);
                 if let Some(def) = model.definitions.get_mut(def_idx.index()) {
@@ -915,25 +1283,33 @@ fn convert_definition_entities(
                     Some(s) => register_layer(ctx, slots, model, maps, s)?,
                     None => None,
                 };
-                let font_idx = font.and_then(|s| register_font(slots, model, maps, s));
+                let font_idx = match font {
+                    Some(s) => register_font(ctx, slots, model, maps, *s)?,
+                    None => None,
+                };
                 let attr_dicts = match attrs {
                     Some(s) => convert_attr_container(ctx, slots, model, *s)?,
                     None => Span::EMPTY,
                 };
                 for conn in [c1, c2] {
-                    if let Some(target_slot) = conn.target_slot {
-                        if matches!(obj_of(slots, target_slot), Some(RawObject::Vertex { .. })) {
-                            // discarded-value: ensures standalone target vertex is indexed for dimension endpoint lookup
-                            let _ = ensure_vertex(
-                                slots,
-                                model,
-                                def_idx,
-                                &mut state.vertices,
-                                target_slot,
-                            );
-                        }
-                    }
+                    ensure_unowned_conn_vertex(
+                        ctx,
+                        slots,
+                        model,
+                        def_idx,
+                        &mut state.vertices,
+                        conn,
+                    )?;
                 }
+                let path_bytes = checked_mul_bytes(
+                    checked_add_bytes(c1.path1.len(), c2.path1.len())?,
+                    size_of::<u64>(),
+                )?;
+                let dim_bytes = checked_add_bytes(
+                    size_of::<Dimension>(),
+                    checked_add_bytes(text.len(), path_bytes)?,
+                )?;
+                charge_bytes(ctx, dim_bytes, "classic linear dimension")?;
                 if let Some(def) = model.definitions.get_mut(def_idx.index()) {
                     if let Some(didx) = crate::model::DimIdx::from_usize(def.dimensions.len()) {
                         def.dimensions.push(Dimension {
@@ -977,11 +1353,19 @@ fn convert_definition_entities(
                     Some(s) => register_layer(ctx, slots, model, maps, s)?,
                     None => None,
                 };
-                let font_idx = font.and_then(|s| register_font(slots, model, maps, s));
+                let font_idx = match font {
+                    Some(s) => register_font(ctx, slots, model, maps, *s)?,
+                    None => None,
+                };
                 let attr_dicts = match attrs {
                     Some(s) => convert_attr_container(ctx, slots, model, *s)?,
                     None => Span::EMPTY,
                 };
+                charge_bytes(
+                    ctx,
+                    checked_add_bytes(size_of::<Dimension>(), text.len())?,
+                    "classic radial dimension",
+                )?;
                 let kind = if *is_diameter {
                     DimensionKind::Diameter
                 } else {
@@ -1018,145 +1402,7 @@ fn convert_definition_entities(
                     }
                 }
             }
-            RawObject::ConstructionLine {
-                attrs,
-                pid,
-                draw,
-                point,
-                direction,
-                start_param,
-                end_param,
-                stipple,
-            } => {
-                let layer = match draw.layer_slot {
-                    Some(s) => register_layer(ctx, slots, model, maps, s)?,
-                    None => None,
-                };
-                let attr_dicts = match attrs {
-                    Some(s) => convert_attr_container(ctx, slots, model, *s)?,
-                    None => Span::EMPTY,
-                };
-                if let Some(def) = model.definitions.get_mut(def_idx.index()) {
-                    if let Some(gidx) =
-                        crate::model::GuideLineIdx::from_usize(def.guide_lines.len())
-                    {
-                        def.guide_lines.push(GuideLine {
-                            entity_id: u64::from(slot),
-                            persistent_id: NonZeroU64::new(*pid),
-                            point: *point,
-                            direction: *direction,
-                            start_param: *start_param,
-                            end_param: *end_param,
-                            stipple: *stipple,
-                            layer,
-                            flags: to_draw_flags(draw),
-                            attr_dicts,
-                        });
-                        model.index_entity(u64::from(slot), EntityRef::GuideLine(def_idx, gidx));
-                    }
-                }
-            }
-            RawObject::ConstructionPoint {
-                attrs,
-                pid,
-                draw,
-                position,
-                from_position,
-                display_as_line,
-            } => {
-                let layer = match draw.layer_slot {
-                    Some(s) => register_layer(ctx, slots, model, maps, s)?,
-                    None => None,
-                };
-                let attr_dicts = match attrs {
-                    Some(s) => convert_attr_container(ctx, slots, model, *s)?,
-                    None => Span::EMPTY,
-                };
-                let has_from =
-                    from_position[0] != 0.0 || from_position[1] != 0.0 || from_position[2] != 0.0;
-                if let Some(def) = model.definitions.get_mut(def_idx.index()) {
-                    if let Some(gidx) =
-                        crate::model::GuidePointIdx::from_usize(def.guide_points.len())
-                    {
-                        def.guide_points.push(GuidePoint {
-                            entity_id: u64::from(slot),
-                            persistent_id: NonZeroU64::new(*pid),
-                            position: *position,
-                            from_position: has_from.then_some(*from_position),
-                            display_as_line: *display_as_line,
-                            layer,
-                            flags: to_draw_flags(draw),
-                            attr_dicts,
-                        });
-                        model.index_entity(u64::from(slot), EntityRef::GuidePoint(def_idx, gidx));
-                    }
-                }
-            }
-            RawObject::SectionPlane {
-                attrs,
-                pid,
-                draw,
-                plane,
-                name,
-                symbol,
-            } => {
-                let layer = match draw.layer_slot {
-                    Some(s) => register_layer(ctx, slots, model, maps, s)?,
-                    None => None,
-                };
-                let attr_dicts = match attrs {
-                    Some(s) => convert_attr_container(ctx, slots, model, *s)?,
-                    None => Span::EMPTY,
-                };
-                if let Some(def) = model.definitions.get_mut(def_idx.index()) {
-                    if let Some(sidx) = SectionPlaneIdx::from_usize(def.section_planes.len()) {
-                        def.section_planes.push(SectionPlane {
-                            entity_id: u64::from(slot),
-                            persistent_id: NonZeroU64::new(*pid),
-                            plane: *plane,
-                            name: (!name.is_empty()).then_some(name.clone()),
-                            symbol: (!symbol.is_empty()).then_some(symbol.clone()),
-                            active: false,
-                            layer,
-                            flags: to_draw_flags(draw),
-                            attr_dicts,
-                        });
-                        state.sections.insert(slot, sidx);
-                        model.index_entity(u64::from(slot), EntityRef::SectionPlane(def_idx, sidx));
-                    }
-                }
-            }
             _ => {}
-        }
-    }
-
-    if let Some(def) = model.definitions.get_mut(def_idx.index()) {
-        if let Some(sec_slot) = active_section_slot {
-            if let Some(&sidx) = state.sections.get(&sec_slot) {
-                def.active_section_plane = Some(sidx);
-                if let Some(sp) = def.section_planes.get_mut(sidx.index()) {
-                    sp.active = true;
-                }
-            }
-        }
-
-        for (cidx, edges) in state.curve_edge_lists {
-            let (ordered, closed) = order_and_check_curve_chain(ctx, &def.edges, edges)?;
-            let start = def.curve_edges.len();
-            let len = ordered.len();
-            let first = ordered.first().copied();
-            let last = ordered.last().copied();
-            def.curve_edges.extend(ordered);
-            let span = Span::from_usize(start, len).unwrap_or(Span::EMPTY);
-            if let Some(curve) = def.curves.get_mut(cidx.index()) {
-                curve.edges = span;
-                curve.first_edge = first;
-                curve.last_edge = last;
-                if let Ok(edge_count) = u32::try_from(len) {
-                    curve.edge_count = edge_count;
-                }
-                curve.closed = closed;
-            }
         }
     }
     Ok(())
@@ -1179,6 +1425,8 @@ fn order_and_check_curve_chain(
         return Ok((edges, e.start == e.end));
     }
 
+    let adj_bytes = checked_mul_bytes(checked_mul_bytes(len, 2)?, size_of::<usize>())?;
+    charge_bytes(ctx, adj_bytes, "classic curve chain adjacency")?;
     let mut adj: HashMap<VertexIdx, Vec<usize>> = HashMap::new();
     for (local_idx, &eidx) in edges.iter().enumerate() {
         let e = &edges_arena[eidx.index()];
@@ -1208,6 +1456,11 @@ fn order_and_check_curve_chain(
     };
 
     let mut visited = ctx.alloc_filled(len, false, "classic curve chain visited")?;
+    charge_bytes(
+        ctx,
+        checked_mul_bytes(len, size_of::<EdgeIdx>())?,
+        "classic curve chain ordered edges",
+    )?;
     let mut ordered = Vec::new();
     ordered
         .try_reserve_exact(len)
@@ -1245,20 +1498,26 @@ fn order_and_check_curve_chain(
 }
 
 fn ensure_vertex(
+    ctx: &DecodeContext<'_>,
     slots: &[RawSlot],
     model: &mut SkpModel,
     def_idx: DefIdx,
     vertex_map: &mut HashMap<u32, VertexIdx>,
     slot: u32,
-) -> Option<VertexIdx> {
+) -> Result<Option<VertexIdx>, CodecError> {
     if let Some(&idx) = vertex_map.get(&slot) {
-        return Some(idx);
+        return Ok(Some(idx));
     }
     let Some(RawObject::Vertex { pid, pos, .. }) = obj_of(slots, slot) else {
-        return None;
+        return Ok(None);
     };
-    let def = model.definitions.get_mut(def_idx.index())?;
-    let idx = VertexIdx::from_usize(def.vertices.len())?;
+    let Some(def) = model.definitions.get_mut(def_idx.index()) else {
+        return Ok(None);
+    };
+    let Some(idx) = VertexIdx::from_usize(def.vertices.len()) else {
+        return Ok(None);
+    };
+    charge_bytes(ctx, size_of::<Vertex>(), "classic vertex")?;
     def.vertices.push(Vertex {
         entity_id: u64::from(slot),
         persistent_id: NonZeroU64::new(*pid),
@@ -1266,7 +1525,7 @@ fn ensure_vertex(
     });
     vertex_map.insert(slot, idx);
     model.index_entity(u64::from(slot), EntityRef::Vertex(def_idx, idx));
-    Some(idx)
+    Ok(Some(idx))
 }
 
 fn ensure_curve(
@@ -1287,7 +1546,7 @@ fn ensure_curve(
         RawObject::Curve {
             attrs,
             pid,
-            declared_segments,
+            declared_segments: _,
         } => {
             let attr_dicts = match attrs {
                 Some(s) => convert_attr_container(ctx, slots, model, *s)?,
@@ -1298,10 +1557,6 @@ fn ensure_curve(
                 persistent_id: NonZeroU64::new(*pid),
                 kind: CurveKind::Plain,
                 edges: Span::EMPTY,
-                first_edge: None,
-                last_edge: None,
-                edge_count: *declared_segments,
-                closed: false,
                 arc: None,
                 attr_dicts,
             }
@@ -1309,7 +1564,7 @@ fn ensure_curve(
         RawObject::ArcCurve {
             attrs,
             pid,
-            declared_segments,
+            declared_segments: _,
             center,
             normal,
             x_axis,
@@ -1342,10 +1597,6 @@ fn ensure_curve(
                 persistent_id: NonZeroU64::new(*pid),
                 kind: CurveKind::Arc,
                 edges: Span::EMPTY,
-                first_edge: None,
-                last_edge: None,
-                edge_count: *declared_segments,
-                closed: false,
                 arc: Some(ArcParams {
                     center: *center,
                     normal: *normal,
@@ -1355,7 +1606,6 @@ fn ensure_curve(
                     minor_radius,
                     start_angle: *start_angle,
                     end_angle: *end_angle,
-                    num_segments: *declared_segments,
                 }),
                 attr_dicts,
             }
@@ -1368,6 +1618,7 @@ fn ensure_curve(
     let Some(idx) = CurveIdx::from_usize(def.curves.len()) else {
         return Ok(None);
     };
+    charge_bytes(ctx, size_of::<Curve>(), "classic curve")?;
     def.curves.push(curve);
     curve_map.insert(slot, idx);
     model.index_entity(u64::from(slot), EntityRef::Curve(def_idx, idx));
@@ -1400,10 +1651,11 @@ fn ensure_edge(
     let (Some(v1_slot), Some(v2_slot)) = (*v1, *v2) else {
         return Ok(None);
     };
-    let Some(start) = ensure_vertex(slots, model, def_idx, &mut state.vertices, v1_slot) else {
+    let Some(start) = ensure_vertex(ctx, slots, model, def_idx, &mut state.vertices, v1_slot)?
+    else {
         return Ok(None);
     };
-    let Some(end) = ensure_vertex(slots, model, def_idx, &mut state.vertices, v2_slot) else {
+    let Some(end) = ensure_vertex(ctx, slots, model, def_idx, &mut state.vertices, v2_slot)? else {
         return Ok(None);
     };
     let curve_idx = match curve {
@@ -1428,6 +1680,7 @@ fn ensure_edge(
     let Some(idx) = EdgeIdx::from_usize(def.edges.len()) else {
         return Ok(None);
     };
+    charge_bytes(ctx, size_of::<Edge>(), "classic edge")?;
     def.edges.push(Edge {
         entity_id: u64::from(slot),
         persistent_id: NonZeroU64::new(*pid),
@@ -1471,8 +1724,18 @@ fn convert_face_attr_container(
     for &child_slot in children {
         match obj_of(slots, child_slot) {
             Some(RawObject::AttrNamed { name, entries, .. }) => {
+                charge_bytes(
+                    ctx,
+                    checked_add_bytes(size_of::<AttrDict>(), name.len())?,
+                    "classic attribute dict",
+                )?;
                 let mut conv = Vec::new();
                 for (key, value) in entries {
+                    charge_bytes(
+                        ctx,
+                        checked_add_bytes(size_of::<AttrEntry>(), key.len())?,
+                        "classic attribute entry",
+                    )?;
                     conv.push((key.clone(), convert_attr_value(ctx, model, value)?));
                 }
                 dicts.push((name.clone(), conv));
@@ -1497,7 +1760,10 @@ fn convert_attr_value(
         RawAttrValue::Int32(v) => Ok(AttrValue::Int32(*v)),
         RawAttrValue::Float64(v) => Ok(AttrValue::Float64(*v)),
         RawAttrValue::Length(v) => Ok(AttrValue::Length(*v)),
-        RawAttrValue::String(v) => Ok(AttrValue::String(v.clone())),
+        RawAttrValue::String(v) => {
+            charge_bytes(ctx, v.len(), "classic attribute string")?;
+            Ok(AttrValue::String(v.clone()))
+        }
         RawAttrValue::Time(v) => Ok(AttrValue::Time(*v)),
         RawAttrValue::Point3d(v) => Ok(AttrValue::Point3d(*v)),
         RawAttrValue::Vector3d(v) => Ok(AttrValue::Vector3d(*v)),
@@ -1515,6 +1781,11 @@ fn convert_attr_value(
                         for item in slice.iter().rev() {
                             match item {
                                 RawAttrValue::Array(sub) => {
+                                    charge_bytes(
+                                        ctx,
+                                        size_of::<AttrValue>(),
+                                        "classic attribute nested array",
+                                    )?;
                                     work.push(Frame::Finish(sub.len()));
                                     work.push(Frame::Expand(sub.as_slice()));
                                 }
@@ -1523,8 +1794,13 @@ fn convert_attr_value(
                         }
                     }
                     Frame::Leaf(leaf) => {
-                        ctx.retain_bytes(
-                            u64_from_index(size_of::<AttrValue>()),
+                        let extra = match leaf {
+                            RawAttrValue::String(v) => v.len(),
+                            _ => 0,
+                        };
+                        charge_bytes(
+                            ctx,
+                            checked_add_bytes(size_of::<AttrValue>(), extra)?,
                             "classic attribute array item",
                         )?;
                         let val = match leaf {
@@ -1642,32 +1918,6 @@ fn mat3_to_mat4(m: [f64; 9]) -> [f64; 16] {
     ]
 }
 
-fn format_style_xml(properties: &BTreeMap<String, String>) -> String {
-    let mut xml = String::from("<style>");
-    for (key, value) in properties {
-        xml.push_str("<item id=\"");
-        push_xml_escaped(&mut xml, key);
-        xml.push_str("\"><variant>");
-        push_xml_escaped(&mut xml, value);
-        xml.push_str("</variant></item>");
-    }
-    xml.push_str("</style>");
-    xml
-}
-
-fn push_xml_escaped(out: &mut String, s: &str) {
-    for ch in s.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&apos;"),
-            other => out.push(other),
-        }
-    }
-}
-
 fn convert_texture(
     ctx: &DecodeContext<'_>,
     slots: &[RawSlot],
@@ -1681,20 +1931,22 @@ fn convert_texture(
     });
     let (mime, image_bytes) = match dib {
         Some(d) => {
-            ctx.retain_bytes(u64_from_index(d.bytes.len()), "classic texture image")?;
-            (
-                dib_mime(d.subtype).map(str::to_owned),
-                Some(d.bytes.clone()),
-            )
+            charge_bytes(ctx, d.bytes.len(), "classic texture image")?;
+            let detected = crate::thumbnail::sniff_image_mime(&d.bytes)
+                .or_else(|| dib_mime(d.subtype))
+                .map(str::to_owned);
+            (detected, Some(d.bytes.clone()))
         }
         None => (None, None),
     };
+    if !tb.filename.is_empty() {
+        charge_bytes(ctx, tb.filename.len(), "classic texture filename")?;
+    }
     Ok(Texture {
         filename: (!tb.filename.is_empty()).then_some(tb.filename.clone()),
         member_path: None,
         width_inches: Some(tb.width_inches),
         height_inches: Some(tb.height_inches),
-        color_mode: Some(tb.colorize),
         mime,
         image_bytes,
     })
@@ -1709,8 +1961,11 @@ fn dib_mime(subtype: u32) -> Option<&'static str> {
     }
 }
 
-fn convert_camera(c: &RawCamera) -> Camera {
-    Camera {
+fn convert_camera(ctx: &DecodeContext<'_>, c: &RawCamera) -> Result<Camera, CodecError> {
+    if !c.description.is_empty() {
+        charge_bytes(ctx, c.description.len(), "classic camera description")?;
+    }
+    Ok(Camera {
         eye: c.eye,
         target: c.target,
         up: c.up,
@@ -1726,7 +1981,7 @@ fn convert_camera(c: &RawCamera) -> Camera {
         center_2d: c.center_2d,
         image_width: c.image_width,
         description: (!c.description.is_empty()).then_some(c.description.clone()),
-    }
+    })
 }
 
 fn convert_ro(ro: &RawRenderingOptions) -> RenderingOptions {
@@ -1737,8 +1992,10 @@ fn convert_ro(ro: &RawRenderingOptions) -> RenderingOptions {
     }
 }
 
-fn convert_shadow(sh: &RawShadowInfo) -> ShadowInfo {
-    ShadowInfo {
+fn convert_shadow(ctx: &DecodeContext<'_>, sh: &RawShadowInfo) -> Result<ShadowInfo, CodecError> {
+    let text_bytes = checked_add_bytes(sh.city.len(), sh.country.len())?;
+    charge_bytes(ctx, text_bytes, "classic shadow location")?;
+    Ok(ShadowInfo {
         shadow_time: Some(sh.timestamp),
         daylight_savings: Some(sh.daylight_savings),
         city: (!sh.city.is_empty()).then_some(sh.city.clone()),
@@ -1756,7 +2013,7 @@ fn convert_shadow(sh: &RawShadowInfo) -> ShadowInfo {
         light: Some(sh.light),
         dark: Some(sh.dark),
         use_sun_for_all_shading: Some(sh.use_sun),
-    }
+    })
 }
 
 fn to_dim_conn(c: &RawConnBlock) -> DimConnection {
@@ -1779,6 +2036,7 @@ fn unit_name(code: i32) -> Option<&'static str> {
         2 => Some("Millimeter"),
         3 => Some("Centimeter"),
         4 => Some("Meter"),
+        5 => Some("Yard"),
         _ => None,
     }
 }

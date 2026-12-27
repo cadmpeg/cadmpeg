@@ -15,6 +15,7 @@ use cadmpeg_core::decode::View;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::curve_cells::{identity, repeated_identity};
 use super::stream_votes::StreamVotes;
 use crate::carchive::reader::{Scale, ScaleCenter, ScaleTail};
 use crate::classification::FeatureClass;
@@ -615,8 +616,8 @@ fn head_at(payload: &[u8], at: usize) -> Option<(u16, u16, u32)> {
     if flags != body_ref::FLAGS_VALUE.as_slice() {
         return None;
     }
-    let id = View::u32_le_at(payload, at + body_ref::IDENTITY)?;
-    if id == 0 || id == u32::MAX || View::u32_le_at(payload, at + body_ref::IDENTITY_COPY)? != id {
+    let id = identity(payload, at + body_ref::IDENTITY)?;
+    if !repeated_identity(payload, at + body_ref::IDENTITY) {
         return None;
     }
     Some((body_tag, child_tag, id))

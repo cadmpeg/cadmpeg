@@ -9,7 +9,7 @@ const BMP_SIGNATURE: [u8; 2] = *b"BM";
 pub(crate) const MAX_THUMBNAIL_BYTES: u64 = 16 * 1024 * 1024;
 
 /// Returns the IANA media type matching the leading signature bytes of a PNG,
-/// JPEG, BMP, or WebP image payload.
+/// JPEG, BMP, WebP, GIF, or TIFF image payload.
 pub(crate) fn sniff_image_mime(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(&PNG_SIGNATURE) {
         return Some("image/png");
@@ -22,6 +22,12 @@ pub(crate) fn sniff_image_mime(bytes: &[u8]) -> Option<&'static str> {
     }
     if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
         return Some("image/webp");
+    }
+    if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        return Some("image/gif");
+    }
+    if bytes.starts_with(b"II*\0") || bytes.starts_with(b"MM\0*") {
+        return Some("image/tiff");
     }
     None
 }
@@ -41,6 +47,16 @@ mod tests {
         assert_eq!(
             sniff_image_mime(b"RIFF\x10\x00\x00\x00WEBP"),
             Some("image/webp")
+        );
+        assert_eq!(sniff_image_mime(b"GIF89a"), Some("image/gif"));
+        assert_eq!(sniff_image_mime(b"GIF87a"), Some("image/gif"));
+        assert_eq!(
+            sniff_image_mime(b"II*\0\x08\x00\x00\x00"),
+            Some("image/tiff")
+        );
+        assert_eq!(
+            sniff_image_mime(b"MM\0*\x00\x00\x00\x08"),
+            Some("image/tiff")
         );
         assert_eq!(sniff_image_mime(b"RIFF\x10\x00\x00\x00WAVE"), None);
         assert_eq!(sniff_image_mime(b"NOT_AN_IMAGE"), None);

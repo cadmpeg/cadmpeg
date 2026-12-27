@@ -230,40 +230,46 @@ pub(super) fn bind_default_front_face_color(
 pub(super) fn record_style(
     ctx: &DecodeContext<'_>,
     style: &Style,
-    style_key: u64,
     is_selected: bool,
     working_xml: Option<&str>,
+    working_props: Option<&BTreeMap<String, String>>,
     out: &mut Vec<NativeRecord>,
     tallies: &mut LooksTallies,
 ) -> Result<StyleOutcome, CodecError> {
     let mut watermarks: Vec<Value> = Vec::new();
     let mut npr_edge: Option<Map<String, Value>> = None;
-    let props: Cow<'_, BTreeMap<String, String>> = if style.xml.is_some() || working_xml.is_some() {
-        let mut merged = style.properties.clone();
-        if let Some(xml) = style.xml.as_deref() {
-            parse_style_xml(xml, &mut merged, &mut watermarks, &mut npr_edge);
-        }
-        if let Some(xml) = working_xml {
-            // Working copy holds active toggles such as Color by Tag.
-            let mut working_watermarks: Vec<Value> = Vec::new();
-            let mut working_npr_edge: Option<Map<String, Value>> = None;
-            parse_style_xml(
-                xml,
-                &mut merged,
-                &mut working_watermarks,
-                &mut working_npr_edge,
-            );
-            if !working_watermarks.is_empty() {
-                watermarks = working_watermarks;
+    let props: Cow<'_, BTreeMap<String, String>> =
+        if style.xml.is_some() || working_xml.is_some() || working_props.is_some() {
+            let mut merged = style.properties.clone();
+            if let Some(xml) = style.xml.as_deref() {
+                parse_style_xml(xml, &mut merged, &mut watermarks, &mut npr_edge);
             }
-            if working_npr_edge.is_some() {
-                npr_edge = working_npr_edge;
+            if let Some(overrides) = working_props {
+                for (k, v) in overrides {
+                    merged.insert(k.clone(), v.clone());
+                }
             }
-        }
-        Cow::Owned(merged)
-    } else {
-        Cow::Borrowed(&style.properties)
-    };
+            if let Some(xml) = working_xml {
+                // Working copy holds active toggles such as Color by Tag.
+                let mut working_watermarks: Vec<Value> = Vec::new();
+                let mut working_npr_edge: Option<Map<String, Value>> = None;
+                parse_style_xml(
+                    xml,
+                    &mut merged,
+                    &mut working_watermarks,
+                    &mut working_npr_edge,
+                );
+                if !working_watermarks.is_empty() {
+                    watermarks = working_watermarks;
+                }
+                if working_npr_edge.is_some() {
+                    npr_edge = working_npr_edge;
+                }
+            }
+            Cow::Owned(merged)
+        } else {
+            Cow::Borrowed(&style.properties)
+        };
 
     let mut fields = Map::new();
     fields.insert("entity_id".to_owned(), Value::from(style.entity_id));
@@ -415,7 +421,7 @@ pub(super) fn record_style(
     let recorded = push_native(
         ctx,
         out,
-        ids::native_id("style", 0, style_key),
+        ids::native_id("style", 0, style.entity_id),
         fields,
         tallies,
     )?;

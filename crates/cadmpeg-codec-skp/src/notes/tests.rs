@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Unit tests for `notes` camera, scene, annotation, datum, and scope mapping.
 
+use cadmpeg_check::validate::validate_neutral;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
 use cadmpeg_ir::appearance::Appearance;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -10,7 +11,6 @@ use cadmpeg_ir::pmi::{PmiDefinition, PmiDimensionKind, PmiTarget, PresentationFo
 use cadmpeg_ir::presentation::PresentationLayer;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
 use cadmpeg_ir::topology::{Body, BodyKind, Unstated};
-use cadmpeg_ir::validate::validate_neutral;
 use cadmpeg_ir::CadIr;
 
 use super::*;
@@ -47,17 +47,8 @@ fn seed_model_ir(model: &SkpModel) -> CadIr {
         let app = Appearance::new(ids::appearance_id(mat.entity_id));
         ir.model.appearances.push(app);
     }
-    for (idx, layer) in model.layers.iter().enumerate() {
-        let key = if layer.entity_id != 0 {
-            format!("t{}", layer.entity_id)
-        } else {
-            format!("ti{idx}")
-        };
-        let raw = Identity::compose(
-            &cadmpeg_ir::identity_namespace!("skp", "tag", "layer"),
-            IdentityKey::encode_key_text(&key),
-        );
-        let lid = cadmpeg_ir::ids::LayerId::mint(raw.as_str()).expect("valid layer id");
+    for layer in &model.layers {
+        let lid = ids::tag_layer_id(layer.entity_id);
         let mut pl = PresentationLayer::new(lid, layer.name.clone());
         pl.visible = Some(layer.visible);
         ir.model.presentation_layers.push(pl);
@@ -195,7 +186,7 @@ fn maps_model_camera_and_scenes_with_unit_axes_and_skips_bad_camera() {
         .model
         .drawings
         .iter()
-        .find(|d| d.id == model_camera_drawing_id())
+        .find(|d| d.id == ids::model_camera_drawing_id())
         .expect("model camera drawing");
     let DrawingDefinition::View(mcam) = &model_cam.definition else {
         panic!("expected view");
@@ -474,7 +465,6 @@ fn maps_texts_dimensions_and_component_ownership_once() {
             minor_radius: None,
             start_angle: 0.0,
             end_angle: 0.0,
-            num_segments: 24,
         }),
     );
     b.add_dimension(
