@@ -214,6 +214,20 @@ fn tighten(allowed: &mut Option<BTreeSet<String>>, ids: BTreeSet<String>) {
     }
 }
 
+fn mesh_reason(mesh: &FaceMesh, options: &Options) -> Option<String> {
+    let mut notes = Vec::new();
+    if mesh.refinement_exhausted {
+        notes.push(exhaustion_reason(mesh, options));
+    }
+    if mesh.fallback_normals {
+        notes.push("fallback +Z normal emitted for a vertex without incident normal".to_owned());
+    }
+    if mesh.sense_reversed {
+        notes.push("stored face sense reversed to match declared outer loop".to_owned());
+    }
+    (!notes.is_empty()).then(|| notes.join("; "))
+}
+
 fn face_row(
     body: String,
     face: &FaceId,
@@ -222,23 +236,18 @@ fn face_row(
 ) -> FaceMeshRow {
     let face = face.as_str().to_owned();
     match result {
-        Ok(mesh) if mesh.refinement_exhausted => FaceMeshRow {
-            body,
-            face,
-            status: MeshStatus::Exhausted,
-            triangles: mesh.triangles.len(),
-            vertices: mesh.positions.len(),
-            max_boundary_deviation: Some(mesh.deviation),
-            reason: Some(exhaustion_reason(&mesh, options)),
-        },
         Ok(mesh) => FaceMeshRow {
             body,
             face,
-            status: MeshStatus::Meshed,
+            status: if mesh.refinement_exhausted {
+                MeshStatus::Exhausted
+            } else {
+                MeshStatus::Meshed
+            },
             triangles: mesh.triangles.len(),
             vertices: mesh.positions.len(),
             max_boundary_deviation: Some(mesh.deviation),
-            reason: None,
+            reason: mesh_reason(&mesh, options),
         },
         Err(refusal) => FaceMeshRow {
             body,
@@ -274,5 +283,42 @@ fn summarize(faces: &[FaceMeshRow]) -> MeshSummary {
         refused,
         total_triangles,
         total_vertices,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{face_row, MeshStatus};
+    use cadmpeg_ir::ids::FaceId;
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_tessellate::{FaceMesh, Options};
+
+    #[test]
+    fn face_row_reports_fallback_normals_and_sense_reversal() {
+        let face = FaceId::mint("test:model:face#0").unwrap();
+        let mesh = FaceMesh {
+            positions: vec![
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(1.0, 0.0, 0.0),
+                Point3::new(0.0, 1.0, 0.0),
+            ],
+            normals: vec![Vector3::new(0.0, 0.0, 1.0); 3],
+            triangles: vec![[0, 1, 2]],
+            coedges: Vec::new(),
+            deviation: 0.0,
+            refinement_exhausted: false,
+            fallback_normals: true,
+            sense_reversed: true,
+        };
+        let row = face_row(
+            "test:model:body#0".to_owned(),
+            &face,
+            Ok(mesh),
+            &Options::default(),
+        );
+        assert_eq!(row.status, MeshStatus::Meshed);
+        let reason = row.reason.expect("flags must be reported");
+        assert!(reason.contains("fallback +Z normal"), "{reason}");
+        assert!(reason.contains("sense reversed"), "{reason}");
     }
 }

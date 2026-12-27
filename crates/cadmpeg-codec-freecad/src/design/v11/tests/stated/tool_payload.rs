@@ -71,7 +71,9 @@ fn body_with_tool_payload(kind: &str, controls: &str, joined: bool) -> CadIr {
         .find(|entry| entry.name() == "Tool.brp")
         .unwrap();
     assert_eq!(tool.byte_len(), u64::try_from(brep.len()).unwrap());
-    let findings = cadmpeg_ir::validate_neutral(&ir).unwrap().findings;
+    let findings = cadmpeg_check::validate::validate_neutral(&ir)
+        .unwrap()
+        .findings;
     assert!(findings.is_empty(), "{findings:#?}");
     ir
 }

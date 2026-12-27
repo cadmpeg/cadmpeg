@@ -1126,6 +1126,11 @@ impl<'a> FinIntervals<'a> {
 }
 
 fn allocate_pcurves(sources: &mut Sources<'_>, index: &ModelIndex<'_>) -> Result<(), CodecError> {
+    let left_out = if sources.profile.exact_edge_pcurves {
+        BTreeSet::new()
+    } else {
+        super::writable::exact_edge_pcurve_uses(sources.ir)
+    };
     let fin_intervals = FinIntervals::new(sources.ir);
     let mut extents: BTreeMap<&PcurveId, [f64; 2]> = BTreeMap::new();
     let mut derived: BTreeMap<&CoedgeId, [f64; 2]> = BTreeMap::new();
@@ -1134,6 +1139,7 @@ fn allocate_pcurves(sources: &mut Sources<'_>, index: &ModelIndex<'_>) -> Result
         .geometry
         .coedges
         .iter()
+        .filter(|coedge| !left_out.contains(&coedge.id))
         .flat_map(|coedge| coedge.pcurves.iter().map(move |use_| (coedge, use_)))
     {
         let fin_interval = fin_intervals.of(coedge, use_)?;
@@ -1187,6 +1193,9 @@ fn allocate_pcurves(sources: &mut Sources<'_>, index: &ModelIndex<'_>) -> Result
                 ),
             });
             sources.fin_curves.insert(coedge.id.clone(), xmt);
+            continue;
+        }
+        if left_out.contains(&coedge.id) {
             continue;
         }
         let mut uses = coedge.pcurves.iter();

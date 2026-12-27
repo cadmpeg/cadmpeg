@@ -18,7 +18,7 @@ use cadmpeg_ir::queries::state_view::StateBodies;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
-use super::super::output_states::Unbound;
+use super::super::output_states::{Reported, Unbound};
 use super::super::state_picks::refresh_native_loss;
 use super::super::states::Scope;
 use super::{UNREAD_BODIES, UNREAD_DERIVE};
@@ -31,7 +31,7 @@ pub(in crate::design_v11) type PairBodies = BTreeMap<(String, u64), Option<BodyI
 /// feature, and the features whose history is an inference.
 pub(in crate::design_v11) type NotCurrent<'a> = (
     &'a PairBodies,
-    &'a BTreeMap<FeatureId, Unbound>,
+    &'a BTreeMap<FeatureId, Vec<Reported>>,
     &'a BTreeSet<FeatureId>,
 );
 
@@ -50,13 +50,11 @@ impl Restated {
         incomplete: &mut BTreeSet<FeatureId>,
         cleared: &mut BTreeSet<FeatureId>,
     ) {
-        let omitted = F3dLossCode::FeatureDesignOperandOmitted.kind();
         for (id, remaining) in &self.base {
             refresh_native_loss(losses, id, remaining);
-            let message =
-                format!("feature {id}: the design operation does not state {UNREAD_BODIES}.");
-            losses.retain(|loss| loss.code != omitted || loss.message != message);
-            incomplete.remove(id);
+            if !state_bodies(losses, id) {
+                incomplete.remove(id);
+            }
             if remaining.is_empty() {
                 cleared.insert(id.clone());
             }
@@ -67,6 +65,35 @@ impl Restated {
             losses.retain(|loss| loss.code != omitted || !loss.message.starts_with(&prefix));
         }
     }
+}
+
+/// Take the bodies out of the operands that the losses of `id` name as omitted,
+/// and return whether they name another one.
+fn state_bodies(losses: &mut Vec<LossNote>, id: &FeatureId) -> bool {
+    let omitted = F3dLossCode::FeatureDesignOperandOmitted;
+    let prefix = format!("feature {id}: the design operation does not state ");
+    let mut others = false;
+    losses.retain_mut(|loss| {
+        let named = loss
+            .message
+            .strip_prefix(&prefix)
+            .and_then(|rest| rest.strip_suffix('.'));
+        let Some(named) = named.filter(|_| loss.code == omitted.kind()) else {
+            return true;
+        };
+        let kept = named
+            .split(", ")
+            .filter(|operand| *operand != UNREAD_BODIES)
+            .collect::<Vec<_>>()
+            .join(", ");
+        if kept.is_empty() {
+            return false;
+        }
+        others = true;
+        *loss = omitted.note(format!("{prefix}{kept}."));
+        true
+    });
+    others
 }
 
 pub(in crate::design_v11) fn restate(
@@ -201,7 +228,9 @@ fn consumed_results(
         .filter_map(|(index, feature)| {
             let unbound = unbound
                 .get(&feature.id)
-                .filter(|_| !inferred.contains(&feature.id));
+                .filter(|_| !inferred.contains(&feature.id))
+                .and_then(|reported| reported.iter().find(|reported| reported.id == feature.id))
+                .map(|reported| &reported.unbound);
             let results = Results::of(&feature.definition.operation, unbound)?;
             Some((&feature.id, (index, results)))
         })

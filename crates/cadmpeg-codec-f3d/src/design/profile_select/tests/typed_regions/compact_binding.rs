@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::design::profile_select::SketchCurveSelectionResolution;
+use crate::design::profile_select::{
+    EntitySelectionPathResolution, SketchCurveSelectionResolution,
+};
 use crate::design::profiles::{PlanarProfileRef, ProfileRef, SketchProfileRegion};
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
@@ -72,14 +74,16 @@ fn a_complete_compact_loop_can_name_the_single_sketch_profile() {
             &sketches[0],
             &SketchCurveSelectionResolution {
                 groups: &groups,
-                operands: &[],
-                profile_curves: selections,
-                placements: &placements,
-                curve_identities: &curves,
-                sketches: &sketches,
-                sketch_entities: &entities,
-                spatial_sketches: &[],
-                spatial_sketch_entities: &[],
+                paths: EntitySelectionPathResolution {
+                    operands: &[],
+                    profile_curves: selections,
+                    placements: &placements,
+                    curve_identities: &curves,
+                    sketches: &sketches,
+                    sketch_entities: &entities,
+                    spatial_sketches: &[],
+                    spatial_sketch_entities: &[],
+                },
             },
         )
     };

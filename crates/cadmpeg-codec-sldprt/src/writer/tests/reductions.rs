@@ -128,7 +128,7 @@ fn a_document_with_no_face_writes_an_empty_partition_and_names_it() {
 }
 
 fn validated_losses(ir: &cadmpeg_ir::CadIr) -> (Vec<LossNote>, usize) {
-    let validation = cadmpeg_ir::validate_neutral(ir).unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral(ir).unwrap();
     let plan = SldprtCodec
         .plan(EncodeInput::new(ir, None).with_validation(&validation))
         .unwrap();
@@ -218,7 +218,7 @@ fn an_error_of_a_design_rule_writes_the_part_with_a_loss() {
             ParameterDefinition::Unset,
         )
     });
-    let validation = cadmpeg_ir::validate_neutral(&ir).unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral(&ir).unwrap();
     let plan = SldprtCodec
         .plan(EncodeInput::new(&ir, None).with_validation(&validation))
         .unwrap();

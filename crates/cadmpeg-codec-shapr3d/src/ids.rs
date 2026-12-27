@@ -1,18 +1,54 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The identity of the root product definition and the scope keys of native
-//! records.
+//! The identities of the design records that several modules name, and the
+//! scope keys of native records.
 
-use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_core::text::lower_hex;
+use cadmpeg_ir::codec::FormatId;
+use cadmpeg_ir::design::ids::{ContainerId, FeatureId, SketchId};
+use cadmpeg_ir::ids::{
+    Identity, IdentityComponent, IdentityKey, IdentityNamespace, ProductDefinitionId,
+};
+use cadmpeg_ir::{identity_component, identity_key};
+
+const FORMAT: FormatId = cadmpeg_ir::format_id!(crate::dialect::registry_ids::FORMAT);
+const SCOPE_DESIGN: IdentityComponent = identity_component!("design");
+
+pub(crate) fn safe_identity_key(raw: &str) -> IdentityKey {
+    if let Ok(key) = IdentityKey::try_new(raw) {
+        return key;
+    }
+    let encoded = format!("x{}", lower_hex(raw.as_bytes()));
+    IdentityKey::try_new(encoded).unwrap_or_else(|_| identity_key!("item"))
+}
+
+pub(crate) fn design_namespace(kind: &IdentityComponent) -> IdentityNamespace {
+    IdentityNamespace::from_components(FORMAT, &SCOPE_DESIGN, kind)
+}
+
+pub(crate) fn container_id(key: IdentityKey) -> ContainerId {
+    let ns = design_namespace(&identity_component!("container"));
+    ContainerId::from(Identity::compose(&ns, key))
+}
+
+pub(crate) fn sketch_id(controller_key: &str) -> SketchId {
+    let ns = design_namespace(&identity_component!("sketch"));
+    SketchId::compose(&ns, safe_identity_key(controller_key))
+}
+
+/// The feature of the row `key` whose table is named by `kind`.
+pub(crate) fn feature_id(kind: &str, key: &str) -> FeatureId {
+    let ns = design_namespace(&identity_component!("feature"));
+    FeatureId::compose(&ns, safe_identity_key(&format!("{kind}-{key}")))
+}
 
 pub(crate) fn root_definition_id() -> ProductDefinitionId {
     ProductDefinitionId::compose(
         &cadmpeg_ir::identity_namespace!("shapr3d", "model", "product-definition"),
-        cadmpeg_ir::identity_key!("root"),
+        identity_key!("root"),
     )
 }
 
 pub(crate) fn shape_key(row: &crate::sqlite::Row<'_, '_>, fallback: usize) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
     if let Some(id) = row.get_i64("ShapeID") {
         return signed_scope('r', id);
     }
@@ -23,12 +59,7 @@ pub(crate) fn shape_key(row: &crate::sqlite::Row<'_, '_>, fallback: usize) -> St
                     return text.to_ascii_lowercase();
                 }
             }
-            let mut hex = String::with_capacity(bytes.len() * 2);
-            for &b in bytes {
-                hex.push(char::from(HEX[usize::from(b >> 4)]));
-                hex.push(char::from(HEX[usize::from(b & 0x0f)]));
-            }
-            return hex;
+            return lower_hex(bytes);
         }
     }
     fallback.to_string()
