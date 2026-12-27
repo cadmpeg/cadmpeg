@@ -20,7 +20,8 @@ use std::io::{Cursor, Write};
 use crate::design::decode::body::BodyBinding;
 use crate::design::decode::presentation::{BodyPresentation, BodyPresentationOwner};
 use cadmpeg_container::ArchiveSnapshot;
-use cadmpeg_core::bytes::find_from;
+static ROUGHNESS_MARKER_FINDER: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
+    std::sync::LazyLock::new(|| memchr::memmem::Finder::new(b"\x0e\x20\x00\x00"));
 use cadmpeg_core::decode::{bounded_len, ArenaClass, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
@@ -612,13 +613,13 @@ fn patch_instance_colors<'a>(
                                 )
                             })?
                     }
-                    ("PrismOpaqueSchema", "surface_roughness") => {
-                        find_from(record, b"\x0e\x20\x00\x00", position)
-                            .map(|marker| marker + 4)
-                            .ok_or_else(|| {
-                                CodecError::Malformed("Protein roughness carrier is absent".into())
-                            })?
-                    }
+                    ("PrismOpaqueSchema", "surface_roughness") => record
+                        .get(position..)
+                        .and_then(|rest| ROUGHNESS_MARKER_FINDER.find(rest))
+                        .map(|rel| position + rel + 4)
+                        .ok_or_else(|| {
+                            CodecError::Malformed("Protein roughness carrier is absent".into())
+                        })?,
                     ("PrismTransparentSchema", "refraction_index") => position + 169,
                     _ => {
                         return Err(CodecError::NotImplemented(format!(
@@ -1078,7 +1079,7 @@ pub(crate) fn bind_with_body_bindings(
             .iter()
             .zip(&body_maps)
             .find(|(scanned, _)| scanned.stream == *stream)
-            .filter(|(_, body_map)| matches!(body_map.get(entity), Some(BodyMapEntry::Unique(_))))
+            .filter(|(_, body_map)| matches!(body_map.get(entity), Some(Some(_))))
             .and_then(|(scanned, body_map)| {
                 appearance_body(scanned, body_map, &body_index, *entity)
                     .ok()
@@ -1184,7 +1185,7 @@ pub(crate) fn bind_with_body_bindings(
                     .chain(&given.material)
                     .map(|(entity, _)| entity),
             )
-            .filter(|entity| matches!(body_map.get(entity), Some(BodyMapEntry::Ambiguous)))
+            .filter(|entity| matches!(body_map.get(entity), Some(None)))
             .collect::<BTreeSet<_>>();
         for entity in entities {
             doubled.push(&format!(
@@ -1484,8 +1485,8 @@ struct BodyAppearance {
 fn decode_body_appearance_overrides(
     ctx: &DecodeContext<'_>,
     bulkstreams: &[ScannedDesignBulkStream],
-    body_maps: &[FastMap<u64, BodyMapEntry<'_>>],
-    body_index: &FastMap<(&str, u64, u64, u64, u64), ResolvedBodyEntry<'_>>,
+    body_maps: &[FastMap<u64, Option<&BodyBinding>>],
+    body_index: &FastMap<(&str, u64, u64, u64, u64), Option<&DesignBodyBinding>>,
 ) -> Result<Vec<BodyAppearance>, CodecError> {
     let mut out = Vec::new();
     for (stream, body_map) in bulkstreams.iter().zip(body_maps) {
@@ -1530,8 +1531,8 @@ fn decode_body_appearance_overrides(
 
 fn appearance_body(
     stream: &ScannedDesignBulkStream,
-    body_map: &FastMap<u64, BodyMapEntry<'_>>,
-    body_index: &FastMap<(&str, u64, u64, u64, u64), ResolvedBodyEntry<'_>>,
+    body_map: &FastMap<u64, Option<&BodyBinding>>,
+    body_index: &FastMap<(&str, u64, u64, u64, u64), Option<&DesignBodyBinding>>,
     entity_suffix: u64,
 ) -> Result<Option<BodyId>, CodecError> {
     let Some(map_pair) = unique_body_map_pair_indexed(body_map, entity_suffix) else {
@@ -2281,7 +2282,7 @@ fn bind_bodies(
     appearances: &[Appearance],
     assignments: &[DesignMaterialAssignment],
     act_entities: &HashMap<u64, &ActEntity>,
-    body_index: &FastMap<(&str, u64, u64, u64, u64), ResolvedBodyEntry<'_>>,
+    body_index: &FastMap<(&str, u64, u64, u64, u64), Option<&DesignBodyBinding>>,
     selections: &mut BodySelections,
 ) -> Result<Vec<AppearanceBinding>, CodecError> {
     let index = AppearanceIndex::new(appearances);
@@ -2333,15 +2334,11 @@ fn bind_bodies(
     Ok(out)
 }
 
-enum ResolvedBodyEntry<'a> {
-    Unique(&'a DesignBodyBinding),
-    Ambiguous,
-}
-
 fn index_body_bindings<'a>(
     body_bindings: &'a [DesignBodyBinding],
-) -> FastMap<(&'a str, u64, u64, u64, u64), ResolvedBodyEntry<'a>> {
-    let mut map: FastMap<(&'a str, u64, u64, u64, u64), ResolvedBodyEntry<'a>> = FastMap::default();
+) -> FastMap<(&'a str, u64, u64, u64, u64), Option<&'a DesignBodyBinding>> {
+    let mut map: FastMap<(&'a str, u64, u64, u64, u64), Option<&'a DesignBodyBinding>> =
+        FastMap::default();
     map.reserve(body_bindings.len());
     for binding in body_bindings {
         let Some(stream) = cadmpeg_f3d_native::ids::native_stream(binding.id()) else {
@@ -2354,15 +2351,13 @@ fn index_body_bindings<'a>(
             binding.entity_suffix,
             binding.entity_suffix_offset(),
         );
-        map.entry(key)
-            .and_modify(|entry| *entry = ResolvedBodyEntry::Ambiguous)
-            .or_insert(ResolvedBodyEntry::Unique(binding));
+        cadmpeg_core::decode::insert_unique(&mut map, key, binding);
     }
     map
 }
 
 fn binding_for_map_pair<'a>(
-    body_index: &FastMap<(&str, u64, u64, u64, u64), ResolvedBodyEntry<'a>>,
+    body_index: &FastMap<(&str, u64, u64, u64, u64), Option<&'a DesignBodyBinding>>,
     owner_id: &str,
     asm_body_key: u64,
     asm_body_key_offset: u64,
@@ -2382,8 +2377,8 @@ fn binding_for_map_pair<'a>(
         entity_suffix_offset,
     )) {
         None => Ok(None),
-        Some(ResolvedBodyEntry::Unique(binding)) => Ok(Some(binding)),
-        Some(ResolvedBodyEntry::Ambiguous) => Err(CodecError::malformed(format_args!(
+        Some(Some(binding)) => Ok(Some(binding)),
+        Some(None) => Err(CodecError::malformed(format_args!(
             "F3D material owner {owner_id} matches multiple exact body-map pairs"
         ))),
     }
@@ -2458,30 +2453,23 @@ fn lp_utf16_string_at(bytes: &[u8], offset: usize) -> Option<(String, usize)> {
     Some((value, end - offset))
 }
 
-enum BodyMapEntry<'a> {
-    Unique(&'a BodyBinding),
-    Ambiguous,
-}
-
-fn index_body_map(body_map: &[BodyBinding]) -> FastMap<u64, BodyMapEntry<'_>> {
-    let mut map: FastMap<u64, BodyMapEntry<'_>> = FastMap::default();
+fn index_body_map(body_map: &[BodyBinding]) -> FastMap<u64, Option<&BodyBinding>> {
+    let mut map: FastMap<u64, Option<&BodyBinding>> = FastMap::default();
     map.reserve(body_map.len());
-    for binding in body_map {
-        map.entry(binding.entity_suffix)
-            .and_modify(|entry| *entry = BodyMapEntry::Ambiguous)
-            .or_insert(BodyMapEntry::Unique(binding));
-    }
+    cadmpeg_core::decode::extend_unique(
+        &mut map,
+        body_map
+            .iter()
+            .map(|binding| (binding.entity_suffix, binding)),
+    );
     map
 }
 
 fn unique_body_map_pair_indexed<'a>(
-    body_map: &FastMap<u64, BodyMapEntry<'a>>,
+    body_map: &FastMap<u64, Option<&'a BodyBinding>>,
     entity_suffix: u64,
 ) -> Option<&'a BodyBinding> {
-    match body_map.get(&entity_suffix)? {
-        BodyMapEntry::Unique(binding) => Some(binding),
-        BodyMapEntry::Ambiguous => None,
-    }
+    body_map.get(&entity_suffix).copied().flatten()
 }
 
 const PROTEIN_RECORD_PART: &str = "protein-record";
@@ -2753,8 +2741,8 @@ fn physical_density_for_aspects(
 
 fn resolve_body_physical_materials(
     bulkstreams: &[ScannedDesignBulkStream],
-    body_maps: &[FastMap<u64, BodyMapEntry<'_>>],
-    body_index: &FastMap<(&str, u64, u64, u64, u64), ResolvedBodyEntry<'_>>,
+    body_maps: &[FastMap<u64, Option<&BodyBinding>>],
+    body_index: &FastMap<(&str, u64, u64, u64, u64), Option<&DesignBodyBinding>>,
     phys_defs: &BTreeMap<String, DecodedPhysicalMaterial>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(Vec<PhysicalMaterial>, Vec<MassProperties>), CodecError> {
@@ -2941,8 +2929,16 @@ fn decode_fixed_record(record: &[u8]) -> Result<Option<Appearance>, CodecError> 
             position + 197 + delta,
         );
     } else if schema == "PrismOpaqueSchema" {
-        if let Some(marker) = find_from(record, b"\x0e\x20\x00\x00", position) {
-            fixed_scalar(&mut properties, "surface_roughness", record, marker + 4);
+        if let Some(rel) = record
+            .get(position..)
+            .and_then(|rest| ROUGHNESS_MARKER_FINDER.find(rest))
+        {
+            fixed_scalar(
+                &mut properties,
+                "surface_roughness",
+                record,
+                position + rel + 4,
+            );
         }
     } else if schema == "PrismTransparentSchema" {
         fixed_scalar(&mut properties, "refraction_index", record, position + 169);

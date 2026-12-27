@@ -11,7 +11,7 @@ use crate::references::InstanceTarget;
 use crate::scalar::{Length, PositiveLength};
 
 /// The form of one geometric tolerance zone and its projected extents.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ToleranceZone {
@@ -37,7 +37,7 @@ pub enum ToleranceZoneForm {
 }
 
 /// A projected tolerance zone and its terminating feature.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ToleranceProjection {

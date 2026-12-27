@@ -39,9 +39,8 @@ use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 use cadmpeg_ir::topology::Unstated;
 
 use crate::design::PmDcParameter;
-use crate::feature::{
-    PmDcFeatureLabel, PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily,
-};
+use crate::feature::{PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily};
+use crate::label::PmDcFeatureLabel;
 use crate::loss::InventorLossCode;
 use crate::pmdc::PmDcReference;
 use crate::rse::{RseInventory, SegmentKind};

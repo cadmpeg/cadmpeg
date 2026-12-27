@@ -45,7 +45,7 @@ struct Located<'a> {
 
 /// A point of a curve at which several point entities stand alike, so that
 /// none of them is the point of the curve.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, cadmpeg_derive::New)]
 pub struct AmbiguousPoint<'a> {
     /// The curve.
     pub curve: &'a SketchEntityId,

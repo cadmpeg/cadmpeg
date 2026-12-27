@@ -31,7 +31,6 @@ use super::super::native::annotate;
 use super::super::records::CreoFaceAdmissionRejectionRecord;
 use super::super::sweep::profiles::line_pcurve;
 use super::super::sweep::surfaces::{sampled_sweep_circle_range, SampledCircleRange};
-use super::super::uniqueness::{exactly_one, ExactIdPositions, NumberedIdentityPositions};
 use crate::decode::analytic::carriers::{
     enclosing_loop, geometry_section_record, native_face_orientations, ordered_face_loops,
     ordered_parameter_face_loops, periodic_twin_partners, placed_carriers,
@@ -43,7 +42,7 @@ use crate::decode::analytic::edges::{
     orient_nonperiodic_conic_edge_carrier, orient_nonperiodic_nurbs_edge_carrier,
     orient_periodic_conic_edge_carrier, periodic_conic_edge_parameter_range, stated_edge_range,
 };
-use crate::decode::analytic::equations::{CarrierEquation, PlaneEquation};
+use crate::decode::analytic::equations::CarrierEquation;
 use crate::decode::analytic::pcurve_geometry::{planar_curve_pcurve, revolved_curve_pcurve};
 use crate::decode::analytic::pcurves::{
     bounded_cylinder_circle_parameter_range, canonicalized_pcurve_endpoints,
@@ -53,6 +52,8 @@ use crate::decode::analytic::pcurves::{
 use crate::decode::analytic::vertices::{
     solve_topological_vertices, TopologicalVertexSolveDiagnostics,
 };
+use crate::plane::PlaneEquation;
+use crate::uniqueness::{exactly_one, ExactIdPositions, NumberedIdentityPositions};
 
 use super::{fc05_cap_pair_model_frame, fc05_model_frame, NativeSurfaceNamespaces};
 
@@ -784,6 +785,29 @@ struct OwnedBodyComponents {
     owned_curves: BTreeSet<u32>,
 }
 
+fn inferred_owner_loss(
+    scan: &ContainerScan,
+    face_id: u32,
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    let root = scan.framing.solid_geometry_root?;
+    let row = scan
+        .surfaces
+        .row_owners
+        .iter()
+        .find(|row| row.surface_id == face_id)
+        .or_else(|| {
+            let partner = periodic_twin_partners(scan).get(&face_id).copied()?;
+            scan.surfaces
+                .row_owners
+                .iter()
+                .find(|row| row.surface_id == partner)
+        })?;
+    Some(crate::loss::CreoLossCode::TopologyRowOwnersInferred.note(format!(
+        "assumption: surface row {} at byte {} has owner {:?} in the single-solid layout rooted at {root}; the row states no owner",
+        row.surface_id, row.offset, row.owner
+    )))
+}
+
 fn explicit_unowned_faces(scan: &ContainerScan, face_ids: &BTreeSet<u32>) -> BTreeSet<u32> {
     use crate::surface::owners::SurfaceOwner;
 
@@ -905,6 +929,11 @@ fn exclude_explicit_unowned_faces<'a>(
         .copied()
         .collect();
     let excluded_faces: BTreeSet<_> = unowned_faces.union(&quilt_faces).copied().collect();
+    losses.extend(
+        excluded_faces
+            .iter()
+            .filter_map(|face| inferred_owner_loss(scan, *face)),
+    );
     let quilts =
         quilts::QuiltBodies::from_faces(&scan.surfaces.quilt_bodies, eligible_faces, face_regions);
     let mut unowned_loop_curves = BTreeSet::new();
@@ -923,11 +952,16 @@ fn exclude_explicit_unowned_faces<'a>(
     }
     eligible_faces.retain(|face_id, _| !excluded_faces.contains(face_id));
     face_regions.retain(|face_id, _| !excluded_faces.contains(face_id));
-    losses.extend(unowned_faces.iter().map(|face_id| {
-        crate::loss::CreoLossCode::TopologyExplicitUnownedSurface.note(format!(
-            "source face {face_id} has no body or quilt owner; its topology remains native"
-        ))
-    }));
+    losses.extend(
+        unowned_faces
+            .iter()
+            .filter(|_| scan.framing.solid_geometry_root.is_none())
+            .map(|face_id| {
+                crate::loss::CreoLossCode::TopologyExplicitUnownedSurface.note(format!(
+                    "source face {face_id} has no body or quilt owner; its topology remains native"
+                ))
+            }),
+    );
     losses.extend(
         quilt_faces
             .iter()
@@ -1036,6 +1070,7 @@ fn surface_owned_body_components(
             })
             .or_insert(Some(row.owner));
     }
+    let inferred_wires = scan.framing.solid_geometry_root.is_some();
     let namespaces = NativeSurfaceNamespaces::new(scan);
     let nonvisible_faces: BTreeSet<u32> = scan
         .surfaces
@@ -1044,9 +1079,7 @@ fn surface_owned_body_components(
         .map(|row| row.id)
         .collect();
     let unique_datum_cylinders =
-        crate::decode::uniqueness::UniqueById::new(&scan.planes.datum_cylinders, |cylinder| {
-            cylinder.id
-        });
+        crate::uniqueness::UniqueById::new(&scan.planes.datum_cylinders, |cylinder| cylinder.id);
     let face_is_non_body_row = |face: u32| match visible_row_counts.get(&face).copied() {
         Some(1) => matches!(
             owners.get(&face).copied(),
@@ -1135,7 +1168,11 @@ fn surface_owned_body_components(
                 }
                 continue;
             }
-            let row_face = row_face?;
+            let row_face = match row_face {
+                Some(row_face) => row_face,
+                None if inferred_wires && admitted_sources.is_empty() => continue,
+                None => return None,
+            };
             let (Some(1), Some(owner)) = (
                 visible_row_counts.get(&row_face).copied(),
                 owners.get(&row_face).copied(),
@@ -1152,6 +1189,8 @@ fn surface_owned_body_components(
                         return None;
                     }
                 }
+                Some(SurfaceOwner::Quilt(_) | SurfaceOwner::Unowned)
+                    if inferred_wires && admitted_sources.is_empty() => {}
                 None | Some(SurfaceOwner::Quilt(_) | SurfaceOwner::Unowned) => {
                     non_body_face = true;
                 }
@@ -3044,6 +3083,25 @@ fn ordered_native_parameter_face_loops<'a>(
     }
 }
 
+/// Whether an edge of a cylinder intersection keeps the path selected before its
+/// polar projection. A projection that crosses the negative chart branch yields
+/// only to a stored chart path that was admitted.
+fn stored_path_replaces_polar(stored: Option<&str>, polar: Option<&PcurveGeometry>) -> bool {
+    let Some(polar) = polar else {
+        return true;
+    };
+    stored == Some("sampled_chart_pcurve")
+        && matches!(
+            polar,
+            PcurveGeometry::PolarNurbs { nurbs }
+                if nurbs.poles().into_iter().any(|pole| {
+                    let radial = pole.radial.get();
+                    let scale = radial.u.abs().max(radial.v.abs()).max(1.0);
+                    radial.v < -POLAR_NEGATIVE_RADIAL_LIMIT * scale
+                })
+        )
+}
+
 #[cfg(test)]
 mod tests;
 
@@ -4547,7 +4605,9 @@ pub(in super::super) fn transfer_native_brep(
         &unowned_face_ids,
     );
     let selected_body_count = crate::topology::selected_body_count(
-        scan.framing.declared_body_count,
+        scan.framing
+            .declared_body_count
+            .or(scan.framing.solid_geometry_root.map(|_| 1)),
         scan.framing.first_quilt_ptr,
         admitted_components.len(),
     );
@@ -4575,7 +4635,8 @@ pub(in super::super) fn transfer_native_brep(
         scan.framing.layout,
         crate::container::Layout::LegacyAscii(_)
     ) || legacy_owned_body_count.is_some())
-        && (empty_component_count != 0
+        && (scan.framing.solid_geometry_root.is_some()
+            || empty_component_count != 0
             || selected_body_count != Some(body_components.len())
             || !unowned_face_ids.is_empty()))
     .then(|| {
@@ -4637,8 +4698,8 @@ pub(in super::super) fn transfer_native_brep(
         );
     }
     diagnostics.body_count_mismatch = !owner_grouped
-        && !body_components.is_empty()
-        && selected_body_count != Some(body_components.len());
+        && (scan.framing.solid_geometry_root.is_some()
+            || (!body_components.is_empty() && selected_body_count != Some(body_components.len())));
     diagnostics.legacy_body_ownership_ambiguous =
         !owner_grouped && !legacy_body_ownership_is_unambiguous(scan, admitted_components.len());
     diagnostics.empty_component_count = empty_component_count;
@@ -5211,6 +5272,7 @@ pub(in super::super) fn transfer_native_brep(
                     tolerance: None,
                 },
             )?;
+            losses.extend(inferred_owner_loss(scan, *face_id));
             for (native_loop, loop_id) in native_loops.iter().zip(loop_ids) {
                 let ring = native_loop_ring(native_loop, *face_id)?;
                 ctx.charge_entities(1, "admit Creo model loops")?;
@@ -5309,7 +5371,7 @@ pub(in super::super) fn transfer_native_brep(
                             ))
                         })()
                     };
-                    let sampled_chart_pcurve = if native_authoritative {
+                    let sampled_chart_pcurve = if native_authoritative || derived_pcurve.is_some() {
                         None
                     } else {
                         let mut records = scan.curves.two_chart_pcurves.iter().filter(|record| {
@@ -5320,7 +5382,46 @@ pub(in super::super) fn transfer_native_brep(
                             None
                         } else if let Some(record) = record {
                             let index = usize::from(record.faces[0] != *face_id);
-                            let built = sampled_curve::chart_pcurve(ctx, record, index)?;
+                            let corners = (|| {
+                                let binding = incidence.get(half_edge)?;
+                                let end = binding.end_vertex_id?;
+                                Some([
+                                    *solved_vertices.get(&binding.start_vertex_id.get())?,
+                                    *solved_vertices.get(&end.get())?,
+                                ])
+                            })();
+                            let gap = match (face_surface, corners) {
+                                (Some(position), Some(corners)) => {
+                                    sampled_curve::chart_path_end_gap(
+                                        ctx,
+                                        record,
+                                        index,
+                                        source_carriers
+                                            .surface_geometry(&ir.geometry.surfaces[position]),
+                                        corners,
+                                    )?
+                                }
+                                _ => None,
+                            }
+                            .map(|gap| source_carriers.millimetres(gap));
+                            let missed =
+                                gap.filter(|gap| *gap > cadmpeg_ir::units::COINCIDENCE_TOLERANCE);
+                            if let Some(gap) = missed {
+                                refusal_cell.note(
+                                    format_args!(
+                                        "Stored path of curve {} on face {face_id}",
+                                        half_edge.curve_id
+                                    ),
+                                    &format_args!(
+                                        "the path ends {gap:.6} mm from a vertex of its edge"
+                                    ),
+                                );
+                            }
+                            let built = if missed.is_some() {
+                                None
+                            } else {
+                                sampled_curve::chart_pcurve(ctx, record, index)?
+                            };
                             built.map(|geometry| {
                                 (
                                     geometry,
@@ -5350,10 +5451,6 @@ pub(in super::super) fn transfer_native_brep(
                     });
                     let intersection_pcurve =
                         proved_cylinder_intersections.contains(&half_edge.curve_id);
-                    let sampled_chart_is_available = matches!(
-                        pcurve_geometry.as_ref().map(|(_, _, _, tag)| *tag),
-                        Some("sampled_chart_pcurve")
-                    );
                     let pcurve_geometry = if let Some(geometry) =
                         sampled_pcurves.remove(&(half_edge.curve_id, *face_id))
                     {
@@ -5379,22 +5476,11 @@ pub(in super::super) fn transfer_native_brep(
                                 "paired_cylinder_intersection_pcurve",
                             ))
                         })();
-                        if polar.is_none()
-                            || (sampled_chart_is_available
-                                && polar.as_ref().is_some_and(|(geometry, _, _, _)| {
-                                    matches!(
-                                        geometry,
-                                        PcurveGeometry::PolarNurbs { nurbs }
-                                            if nurbs.poles().into_iter().any(|pole| {
-                                                let radial = pole.radial.get();
-                                                let scale =
-                                                    radial.u.abs().max(radial.v.abs()).max(1.0);
-                                                radial.v
-                                                    < -POLAR_NEGATIVE_RADIAL_LIMIT * scale
-                                            })
-                                    )
-                                }))
-                        {
+                        let stored = pcurve_geometry.as_ref().map(|(_, _, _, tag)| *tag);
+                        if stored_path_replaces_polar(
+                            stored,
+                            polar.as_ref().map(|(geometry, _, _, _)| geometry),
+                        ) {
                             pcurve_geometry
                         } else {
                             polar

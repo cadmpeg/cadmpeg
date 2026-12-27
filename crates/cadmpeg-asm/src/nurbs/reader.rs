@@ -3,6 +3,7 @@
 
 use crate::kernel_header::RefWidth;
 use crate::sab::int_le_at;
+use crate::units::millimetres;
 use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsPoles3, WeightedPole3};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::NonZeroReal;
@@ -66,17 +67,6 @@ impl ReadPoles3 {
             }
         }
     }
-}
-
-/// Millimetres per ASM model-space length unit (centimetres).
-pub const LEN_TO_MM: f64 = 10.0;
-
-pub(crate) fn millimetres(value: [f64; 3]) -> Point3 {
-    Point3::new(
-        value[0] * LEN_TO_MM,
-        value[1] * LEN_TO_MM,
-        value[2] * LEN_TO_MM,
-    )
 }
 
 #[cfg(test)]

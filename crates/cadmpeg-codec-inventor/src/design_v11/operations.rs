@@ -249,7 +249,9 @@ pub(super) fn project(
             bind_operands(&mut definition.operation, recorded, &binding);
             if matches!(
                 recorded,
-                Operation::Bend(_) | Operation::BendWithUnreadLine { .. }
+                Operation::Bend(_)
+                    | Operation::BendWithUnreadLine { .. }
+                    | Operation::UnchangedBend { .. }
             ) {
                 bend_controls::bind(
                     &mut definition.operation,

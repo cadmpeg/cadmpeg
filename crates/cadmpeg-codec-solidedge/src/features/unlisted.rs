@@ -7,10 +7,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::report::loss::LossNote;
 
-use super::{
-    carrier_candidates, dummy_fast_carrier, function_name, function_span, Kind, Listed,
-    GROUP_CLASS, OWNER_CLASS, PART_CLASS,
-};
+use super::{dummy_fast_carrier, OWNER_CLASS};
+use crate::feature_list::carrier_candidates;
+use crate::feature_list::{function_name, function_span, Kind, Listed, GROUP_CLASS, PART_CLASS};
 use crate::layout::{
     feature_predecessor, part_owner_body_entry, procedure_owner, section_view_owner,
 };
@@ -25,17 +24,6 @@ const ENTRIES_PER_BLOCK_BYTE: usize = 8;
 pub(super) fn predecessor(part: &Object<'_>) -> Option<u32> {
     let (_, end) = function_span(part)?;
     View::u32_le_at(part.bytes, end.checked_add(feature_predecessor::PREVIOUS)?)
-}
-
-fn of_class<'a>(
-    cluster: &Cluster<'a>,
-    types: &TypeTable,
-    id: u32,
-    class: &str,
-) -> Option<Object<'a>> {
-    cluster
-        .object(id)
-        .filter(|object| types.class_name(object.form, object.flags) == Some(class))
 }
 
 struct AtomicGroup {
@@ -86,7 +74,7 @@ fn mirror_candidates(
     let named = entries
         .into_iter()
         .filter_map(|(_, copy_id)| {
-            let part = of_class(cluster, types, copy_id, PART_CLASS)?;
+            let part = cluster.object_of_class(types, copy_id, PART_CLASS)?;
             Some((part.id, predecessor(&part)?))
         })
         .collect();
@@ -103,7 +91,7 @@ fn smart_pattern_candidates(
     let mut parts = BTreeMap::new();
     for &id in &smart.results {
         for part_id in smart_pattern_result_parts(cluster, types, id, smart.seeds.len())? {
-            let part = of_class(cluster, types, part_id, PART_CLASS)?;
+            let part = cluster.object_of_class(types, part_id, PART_CLASS)?;
             parts.insert(part.id, predecessor(&part)?);
         }
     }
@@ -111,6 +99,15 @@ fn smart_pattern_candidates(
         groups: smart.results,
         parts,
     })
+}
+
+/// The entries of a part owner whose header ends at `block`, where the block
+/// before the entry table starts (§4.1).
+fn entries(bytes: &[u8], count_at: usize, block: usize) -> Option<std::slice::ChunksExact<'_, u8>> {
+    let count = usize::try_from(View::u32_le_at(bytes, count_at)?).ok()?;
+    let start = block.checked_add(count.div_ceil(ENTRIES_PER_BLOCK_BYTE))?;
+    let (rows, _) = crate::counted_rows(bytes, count_at, start, part_owner_body_entry::LEN)?;
+    Some(rows.chunks_exact(part_owner_body_entry::LEN))
 }
 
 /// The parts that a section view owner holds (§4.1). `None` where `owner` is
@@ -124,16 +121,13 @@ fn section_views(owner: &Object<'_>) -> Option<Vec<u32>> {
     {
         return None;
     }
-    let count = View::u32_le_at(owner.bytes, section_view_owner::ENTRY_COUNT)?;
-    let count = usize::try_from(count).ok()?;
-    let start = section_view_owner::LEN.checked_add(count.div_ceil(ENTRIES_PER_BLOCK_BYTE))?;
-    let end = start.checked_add(count.checked_mul(part_owner_body_entry::LEN)?)?;
-    owner
-        .bytes
-        .get(start..end)?
-        .chunks_exact(part_owner_body_entry::LEN)
-        .map(|entry| View::u32_le_at(entry, part_owner_body_entry::FEATURE_OBJECT))
-        .collect()
+    entries(
+        owner.bytes,
+        section_view_owner::ENTRY_COUNT,
+        section_view_owner::LEN,
+    )?
+    .map(|entry| View::u32_le_at(entry, part_owner_body_entry::FEATURE_OBJECT))
+    .collect()
 }
 
 /// The objects that a `PROCEDURE` part owner holds (§4.1).
@@ -147,21 +141,18 @@ fn procedure_entries(owner: &Object<'_>) -> Option<Vec<u32>> {
     {
         return None;
     }
-    let count =
-        usize::try_from(View::u32_le_at(owner.bytes, procedure_owner::ENTRY_COUNT)?).ok()?;
-    let start = procedure_owner::LEN.checked_add(count.div_ceil(ENTRIES_PER_BLOCK_BYTE))?;
-    let end = start.checked_add(count.checked_mul(part_owner_body_entry::LEN)?)?;
-    owner
-        .bytes
-        .get(start..end)?
-        .chunks_exact(part_owner_body_entry::LEN)
-        .map(|entry| {
-            let feature = View::u32_le_at(entry, part_owner_body_entry::FEATURE_OBJECT)?;
-            let parent = View::u32_le_at(entry, part_owner_body_entry::OWNER_OBJECT)?;
-            let repeat = View::u32_le_at(entry, part_owner_body_entry::FEATURE_OBJECT_REPEAT)?;
-            (parent == owner.id && repeat == feature).then_some(feature)
-        })
-        .collect()
+    entries(
+        owner.bytes,
+        procedure_owner::ENTRY_COUNT,
+        procedure_owner::LEN,
+    )?
+    .map(|entry| {
+        let feature = View::u32_le_at(entry, part_owner_body_entry::FEATURE_OBJECT)?;
+        let parent = View::u32_le_at(entry, part_owner_body_entry::OWNER_OBJECT)?;
+        let repeat = View::u32_le_at(entry, part_owner_body_entry::FEATURE_OBJECT_REPEAT)?;
+        (parent == owner.id && repeat == feature).then_some(feature)
+    })
+    .collect()
 }
 
 fn unlisted(

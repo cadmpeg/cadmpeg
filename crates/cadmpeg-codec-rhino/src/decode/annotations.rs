@@ -62,8 +62,8 @@ impl DecodeContext<'_> {
             scale,
         ) {
             Ok(detail) => detail,
-            Err(crate::curves::GeometryError::Codec(error)) => return Err(error),
-            Err(error @ crate::curves::GeometryError::UnsupportedVersion { .. }) => {
+            Err(crate::geometry_error::GeometryError::Codec(error)) => return Err(error),
+            Err(error @ crate::geometry_error::GeometryError::UnsupportedVersion { .. }) => {
                 self.scan_warning(source_order, format_args!("detail retained: {error}"));
                 return Ok(());
             }

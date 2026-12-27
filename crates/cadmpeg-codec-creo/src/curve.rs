@@ -16,6 +16,7 @@ use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
 use cadmpeg_ir::math::planar::circle;
 use cadmpeg_ir::math::Point2;
 
+use crate::axis::Sign;
 use crate::psb::{self, compact_int, reference_id};
 use crate::scalar;
 
@@ -544,6 +545,15 @@ impl serde::Serialize for FcCurveOpaqueSpan {
 pub(crate) enum ParameterSense {
     Increasing,
     Decreasing,
+}
+
+impl From<ParameterSense> for Sign {
+    fn from(sense: ParameterSense) -> Self {
+        match sense {
+            ParameterSense::Increasing => Self::Positive,
+            ParameterSense::Decreasing => Self::Negative,
+        }
+    }
 }
 
 impl ParameterSense {
@@ -6886,7 +6896,7 @@ fn framed_rows_with_face_ids(payload: &[u8], face_ids: Option<&BTreeSet<u32>>) -
                             .or_default() += 1;
                     }
                 }
-                cadmpeg_core::decode::extend_unique(&mut neighbors, [(topology.id, topology)]);
+                cadmpeg_core::decode::insert_unique(&mut neighbors, topology.id, topology);
             }
             for &(start, end, anchored) in &segments {
                 if !anchored || starts.contains(&start) {
@@ -8194,13 +8204,10 @@ pub(crate) fn two_chart_pcurve_samples_from_section(
         }
     }
     result.as_mut_slice().sort_by_key(|left| left.offset);
-    let mut counts = BTreeMap::new();
-    for record in &result {
-        *counts.entry(record.curve_id).or_insert(0usize) += 1;
-    }
-    result.retain(|record| counts.get(&record.curve_id) == Some(&1));
-    angular_ids.retain(|id| counts.get(id) == Some(&1));
-    legacy_compatible_ids.retain(|id| counts.get(id) == Some(&1));
+    let unique = cadmpeg_core::decode::unique_keys(result.iter().map(|record| record.curve_id));
+    result.retain(|record| unique.contains(&record.curve_id));
+    angular_ids.retain(|id| unique.contains(id));
+    legacy_compatible_ids.retain(|id| unique.contains(id));
     Ok((result, angular_ids, legacy_compatible_ids))
 }
 
