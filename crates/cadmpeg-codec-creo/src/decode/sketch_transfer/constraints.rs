@@ -212,11 +212,10 @@ pub(in super::super) fn disabled_relation_ids(
     };
     let mut disabled = disabled_ids(relations, |triple| triple.relation_id);
     if !disabled.is_empty() {
-        let mut seen = BTreeSet::new();
-        for row in &relations.rows {
-            if !seen.insert(row.relation_id) {
-                disabled.remove(&row.relation_id);
-            }
+        for id in
+            cadmpeg_core::decode::repeated_keys(relations.rows.iter().map(|row| row.relation_id))
+        {
+            disabled.remove(&id);
         }
     }
     disabled

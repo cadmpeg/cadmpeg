@@ -818,17 +818,15 @@ fn inferred_owner_loss(
 fn explicit_unowned_faces(scan: &ContainerScan, face_ids: &BTreeSet<u32>) -> BTreeSet<u32> {
     use crate::surface::owners::SurfaceOwner;
 
-    let mut surface_rows = BTreeMap::<u32, Vec<usize>>::new();
-    for row in &scan.surfaces.rows {
-        surface_rows.entry(row.id).or_default().push(row.offset);
-    }
-    let mut owners = BTreeMap::<(u32, usize), Vec<SurfaceOwner>>::new();
-    for row in &scan.surfaces.row_owners {
-        owners
-            .entry((row.surface_id, row.offset))
-            .or_default()
-            .push(row.owner);
-    }
+    let surface_rows = cadmpeg_core::decode::unique_btree_index(
+        scan.surfaces.rows.iter().map(|row| (row.id, row.offset)),
+    );
+    let owners = cadmpeg_core::decode::unique_btree_index(
+        scan.surfaces
+            .row_owners
+            .iter()
+            .map(|row| ((row.surface_id, row.offset), row.owner)),
+    );
     let twin_partners = periodic_twin_partners(scan);
     face_ids
         .iter()
@@ -841,12 +839,10 @@ fn explicit_unowned_faces(scan: &ContainerScan, face_ids: &BTreeSet<u32>) -> BTr
             } else {
                 return false;
             };
-            let Some([offset]) = surface_rows.get(&row_face).map(Vec::as_slice) else {
+            let Some(Some(offset)) = surface_rows.get(&row_face) else {
                 return false;
             };
-            owners
-                .get(&(row_face, *offset))
-                .is_some_and(|found| found.as_slice() == [SurfaceOwner::Unowned])
+            owners.get(&(row_face, *offset)) == Some(&Some(SurfaceOwner::Unowned))
         })
         .collect()
 }

@@ -493,11 +493,8 @@ pub(crate) fn operation_states(payload: &[u8]) -> Vec<FeatureOperationState> {
     let bound_recipes = recipe_bindings(payload);
     let conflicting_features = conflicting_recipe_features(&bound_recipes);
     let mut first_bindings = BTreeMap::new();
-    let mut repeated = BTreeSet::new();
+    let repeated = cadmpeg_core::decode::repeated_keys(bound_recipes.iter().map(|(id, _)| *id));
     for &(feature_id, binding) in &bound_recipes {
-        if first_bindings.contains_key(&feature_id) {
-            repeated.insert(feature_id);
-        }
         first_bindings.entry(feature_id).or_insert(binding);
     }
     let mut displayed = BTreeSet::new();

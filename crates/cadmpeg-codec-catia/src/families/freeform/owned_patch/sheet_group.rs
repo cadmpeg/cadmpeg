@@ -1101,7 +1101,7 @@ fn selected_groups_by_identity_tokens(
     if selection.allocation_ends.is_empty() {
         return None;
     }
-    let mut by_token = BTreeMap::<usize, Vec<usize>>::new();
+    let mut by_token = BTreeMap::new();
     for &start in allocation_starts {
         let Some(frame) = parse_consolidated_allocation_record(bytes, start, bytes.len()) else {
             continue;
@@ -1115,17 +1115,14 @@ fn selected_groups_by_identity_tokens(
         let Some(token) = identity_token(&frame) else {
             continue;
         };
-        by_token.entry(token).or_default().push(start);
+        cadmpeg_core::decode::insert_unique(&mut by_token, token, start);
     }
     let mut groups = BTreeSet::new();
     let mut indices = Vec::new();
     for &end in &selection.allocation_ends {
-        let starts = by_token.get(&end)?;
-        if starts.len() != 1 {
-            return None;
-        }
-        groups.insert(starts[0]);
-        indices.push(starts[0]);
+        let start = (*by_token.get(&end)?)?;
+        groups.insert(start);
+        indices.push(start);
     }
     let journal_start = allocation_starts.first().copied().unwrap_or(0);
     let alloc =

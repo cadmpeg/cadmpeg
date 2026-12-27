@@ -7,7 +7,7 @@ use super::super::sweep::nurbs::saved_spline_sketch_geometry;
 use crate::decode::section::{SectionEntity, SectionGeometry};
 use crate::feature::segment_rows::SegmentRow;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 pub(in super::super) fn section_entity_external_ids(
     definition: &crate::feature::definitions::FeatureDefinition,
@@ -228,19 +228,12 @@ pub(in super::super) fn unresolved_saved_section_entity(
 pub(in super::super) fn unique_saved_section_internal_ids(
     definition: &crate::feature::definitions::FeatureDefinition,
 ) -> BTreeSet<u32> {
-    let mut counts = BTreeMap::new();
-    for internal_id in semantic_saved_section_entities(definition)
-        .filter_map(|entity| saved_section_entity_identity(entity).0)
-    {
-        *counts.entry(internal_id).or_insert(0usize) += 1;
-    }
-    let mut ids = BTreeSet::new();
-    for (internal_id, count) in counts {
-        if count == 1 {
-            ids.insert(internal_id);
-        }
-    }
-    ids
+    cadmpeg_core::decode::unique_keys(
+        semantic_saved_section_entities(definition)
+            .filter_map(|entity| saved_section_entity_identity(entity).0),
+    )
+    .into_iter()
+    .collect()
 }
 
 pub(in super::super) fn saved_section_internal_id_is_unique(

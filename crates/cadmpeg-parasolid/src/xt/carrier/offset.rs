@@ -7,6 +7,7 @@ use super::pcurves::surface_parameters_for_fit_with_index_and_budget_and_grid_ca
 use super::support_uv::missing_support_parameter;
 use crate::xt::node_kind::NodeKind;
 use crate::xt::topology::{Graph, Node};
+use cadmpeg_core::decode::insert_unique;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationRefusal;
@@ -94,8 +95,8 @@ pub(crate) fn saved_offset_carriers(
         }
     }
 
-    let mut matches = BTreeMap::<u32, Vec<(&SurfaceId, f64)>>::new();
-    let mut candidate_owners = BTreeMap::<&SurfaceId, Vec<u32>>::new();
+    let mut matches = BTreeMap::new();
+    let mut candidate_owners = BTreeMap::new();
     let mut fit_cache = std::collections::HashMap::<
         (&SurfaceId, &SurfaceId, u64, u64),
         Option<f64>,
@@ -164,24 +165,19 @@ pub(crate) fn saved_offset_carriers(
                 fit
             };
             if let Some(fit) = fit {
-                let group = matches.entry(offset.xmt).or_default();
-
-                group.push((*candidate_id, fit));
-
-                let owners = candidate_owners.entry(*candidate_id).or_default();
-
-                owners.push(offset.xmt);
+                insert_unique(&mut matches, offset.xmt, (*candidate_id, fit));
+                insert_unique(&mut candidate_owners, *candidate_id, offset.xmt);
             }
         }
     }
 
     let mut result = BTreeMap::new();
-    for (offset, candidates) in matches {
-        let [(candidate, fit)] = candidates.as_slice() else {
+    for (offset, matched) in matches {
+        let Some((candidate, fit)) = matched else {
             continue;
         };
-        if candidate_owners.get(candidate).map(Vec::as_slice) == Some(&[offset][..]) {
-            result.insert(offset, ((*candidate).clone(), *fit));
+        if candidate_owners.get(candidate) == Some(&Some(offset)) {
+            result.insert(offset, (candidate.clone(), fit));
         }
     }
     Ok(result)

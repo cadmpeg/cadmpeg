@@ -1221,7 +1221,7 @@ pub(in crate::validate) fn check_solid_edge_uses(
     if bodies.is_empty() {
         return;
     }
-    let mut uses: Vec<FastMap<&str, usize>> =
+    let mut uses: Vec<FastMap<&str, Option<()>>> =
         (0..bodies.len()).map(|_| FastMap::default()).collect();
     for coedge in &geometry.coedges {
         let Some(owners) = index
@@ -1231,15 +1231,15 @@ pub(in crate::validate) fn check_solid_edge_uses(
             continue;
         };
         for &owner in owners {
-            *uses[owner].entry(coedge.edge.as_str()).or_insert(0) += 1;
+            insert_unique(&mut uses[owner], coedge.edge.as_str(), ());
         }
     }
     let emit_body = |body: &crate::topology::Body,
-                     body_uses: &FastMap<&str, usize>,
+                     body_uses: &FastMap<&str, Option<()>>,
                      out: &mut Vec<Finding>| {
         let mut single_edges: Vec<&str> = body_uses
             .iter()
-            .filter_map(|(&edge, &count)| (count == 1).then_some(edge))
+            .filter_map(|(&edge, once)| once.map(|()| edge))
             .collect();
         single_edges.sort_unstable();
         for edge in single_edges {

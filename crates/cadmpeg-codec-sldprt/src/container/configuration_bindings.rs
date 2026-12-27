@@ -2,7 +2,7 @@
 //! Redundant native configuration identities across Features and Keywords.
 
 use crate::sole::sole;
-use cadmpeg_core::decode::{insert_unique, insert_unique_with};
+use cadmpeg_core::decode::{insert_unique, insert_unique_with, unique_btree_index};
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::text::decimal_number;
@@ -98,30 +98,29 @@ impl ConfigurationBindings {
     }
 
     pub(super) fn finish(&mut self) {
-        let mut keywords = BTreeMap::<&str, Vec<&Keyword>>::new();
+        let mut keywords = BTreeMap::new();
         let mut explicit_names = BTreeMap::new();
         for keyword in &self.keywords {
             if let Some(index) = decimal(keyword.source_index.as_deref()) {
                 insert_unique(&mut explicit_names, index, keyword.name.as_deref());
             }
             if let Some(name) = keyword.name.as_deref() {
-                keywords.entry(name).or_default().push(keyword);
+                insert_unique(&mut keywords, name, keyword);
             }
         }
-        let mut rows = BTreeMap::<&str, Vec<(usize, &Configuration)>>::new();
+        let mut rows = BTreeMap::new();
         let mut row_names = BTreeMap::new();
         let mut models = Vec::new();
         for (document_index, document) in self.documents.iter().enumerate() {
-            let mut by_id = BTreeMap::<&str, Vec<&Model>>::new();
-            for model in &document.models {
-                if let Some(id) = model.id.as_deref() {
-                    by_id.entry(id).or_default().push(model);
-                }
-            }
-            models.push(by_id);
+            models.push(unique_btree_index(
+                document
+                    .models
+                    .iter()
+                    .filter_map(|model| Some((model.id.as_deref()?, model))),
+            ));
             for row in &document.configurations {
                 if let Some(name) = row.name.as_deref() {
-                    rows.entry(name).or_default().push((document_index, row));
+                    insert_unique(&mut rows, name, (document_index, row));
                 }
                 if let Some(index) = decimal(row.index.as_deref()) {
                     insert_unique(&mut row_names, index, row.name.as_deref());
@@ -132,18 +131,15 @@ impl ConfigurationBindings {
         let names: BTreeSet<_> = keywords.keys().chain(rows.keys()).copied().collect();
         for name in names {
             let index = (|| {
-                let keyword = match keywords.get(name).map(Vec::as_slice) {
+                let keyword = match keywords.get(name) {
                     None => None,
-                    Some([keyword]) => Some(*keyword),
-                    Some(_) => return None,
+                    Some(keyword) => Some((*keyword)?),
                 };
                 if name.is_empty() {
                     return None;
                 }
                 let manifest_index = (|| {
-                    let [(document, row)] = rows.get(name)?.as_slice() else {
-                        return None;
-                    };
+                    let (document, row) = (*rows.get(name)?)?;
                     let index = decimal(row.index.as_deref())?;
                     if !matches!(row_names.get(&index), Some(Some(_)))
                         || explicit_names
@@ -153,9 +149,7 @@ impl ConfigurationBindings {
                         return None;
                     }
                     let reference = row.model.as_deref().filter(|s| !s.is_empty())?;
-                    let [model] = models[*document].get(reference)?.as_slice() else {
-                        return None;
-                    };
+                    let model = (*models[document].get(reference)?)?;
                     if model.name.as_deref() != Some(name)
                         || model.index.as_deref() != row.index.as_deref()
                     {
@@ -170,7 +164,7 @@ impl ConfigurationBindings {
                 let index = decimal(Some(raw_index))?;
                 if !matches!(explicit_names.get(&index), Some(Some(_)))
                     || row_names.get(&index) == Some(&None)
-                    || rows.get(name).is_some_and(|rows| rows.len() > 1)
+                    || matches!(rows.get(name), Some(None))
                     || row_names
                         .get(&index)
                         .copied()

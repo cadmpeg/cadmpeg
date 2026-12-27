@@ -49,8 +49,8 @@ pub fn unique_keys<K: Eq + Hash>(keys: impl IntoIterator<Item = K>) -> HashSet<K
 }
 
 /// The keys that occur more than once in `keys`.
-pub fn repeated_keys<K: Ord>(keys: impl IntoIterator<Item = K>) -> BTreeSet<K> {
-    unique_btree_index(keys.into_iter().map(|key| (key, ())))
+pub fn repeated_keys<K: Ord + Hash>(keys: impl IntoIterator<Item = K>) -> BTreeSet<K> {
+    unique_index(keys.into_iter().map(|key| (key, ())))
         .into_iter()
         .filter_map(|(key, once)| once.is_none().then_some(key))
         .collect()
