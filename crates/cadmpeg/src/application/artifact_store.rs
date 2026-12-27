@@ -230,7 +230,7 @@ pub(crate) fn hash_file(path: &Path) -> Result<Sha256Digest> {
     use std::io::Read as _;
     let mut file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
     let mut hasher = Sha256::new();
-    let mut buf = vec![0u8; 64 * 1024];
+    let mut buf = vec![0u8; 65_536];
     loop {
         let read = file
             .read(&mut buf)
