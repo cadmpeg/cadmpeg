@@ -8,14 +8,13 @@ use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sheet_metal::{
     BendSpec, FlangeWidth, RadiusSide, Relief, ReliefShape, SheetMetal, SheetMetalKind,
 };
-use cadmpeg_ir::design::options::{
-    NativeOption, NativeOptions, SymmetricMeasure, Thickness, WallSide,
-};
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions, SymmetricMeasure, Thickness};
 use cadmpeg_ir::design::selection::{Anchor, Members, OrderedSelection, Picks, Selection};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength, PositiveLength};
 
+use super::contour::side::thickness_side;
 use super::contour_controls::Reader;
 use super::{option_key, VariableObjects};
 use crate::extents::{
@@ -219,19 +218,19 @@ fn flange(
         .take(thickness_value)
         .and_then(|value| reader.take(positive_length(value, "sheet thickness")));
     let side = match reader.code(slots::THICKNESS_SIDE, "thickness_side") {
-        Some(1) => Some(WallSide::Left),
-        Some(2) => Some(WallSide::Right),
+        Some(code @ (1 | 2)) => {
+            let read = thickness_side(ir, reader.cluster, reader.types, profile, code == 1);
+            reader.take(read).map(|(side, start)| {
+                assumptions.push(start);
+                side
+            })
+        }
         Some(code) => {
             reader.unread.push(format!("unknown thickness side {code}"));
             None
         }
         None => None,
     };
-    if side.is_some() {
-        assumptions.push(
-            "the thickness side is read relative to the first profile curve, with side 1 on its left",
-        );
-    }
     let value = reader.double(slots::RADIUS, "inside bend radius");
     let radius = reader.take(value).and_then(|value| {
         let radius = NonNegativeLength::new(value * crate::units::MM_PER_M)

@@ -8,7 +8,7 @@ use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::sheet_metal::{ReliefShape, SheetMetal, SheetMetalKind};
-use cadmpeg_ir::design::options::NativeOption;
+use cadmpeg_ir::design::options::{NativeOption, Thickness, WallSide};
 use cadmpeg_ir::topology::Unstated;
 
 const EPS: f64 = 1e-9;
@@ -49,6 +49,15 @@ fn decode(
         Member2d::Line([0.0, 0.0, 0.05, 0.0]),
         Member2d::Line([0.05, 0.0, 0.05, 0.03]),
     ];
+    decode_members(&members, slots, edge, rule, bound)
+}
+fn decode_members(
+    members: &[Member2d],
+    slots: &[(usize, Slot)],
+    edge: Option<EdgeSpec>,
+    rule: bool,
+    bound: &[(usize, u32)],
+) -> DecodeResult {
     let streams = if rule {
         vec![(
             "CustomPropertyVariableInfo",
@@ -69,7 +78,7 @@ fn decode(
     };
     crate::test_support::decode(kind_document_bound(
         "JMContourFlangeFunction",
-        &Operand::Attached(&FRAME, &members, edge),
+        &Operand::Attached(&FRAME, members, edge),
         slots,
         &streams,
         bound,
@@ -108,6 +117,35 @@ fn loss(result: &DecodeResult, code: &str) -> bool {
         .losses
         .iter()
         .any(|loss| loss.code.local_code() == code)
+}
+
+#[test]
+fn attached_contour_thickness_side_follows_the_walk_of_the_profile() {
+    let along = Member2d::Line([0.0, 0.0, 0.05, 0.0]);
+    let against = Member2d::Line([0.05, 0.0, 0.0, 0.0]);
+    let next = Member2d::Line([0.05, 0.0, 0.05, 0.03]);
+    for (first, code, expected) in [
+        (along, 1.0, WallSide::Left),
+        (along, 2.0, WallSide::Right),
+        (against, 1.0, WallSide::Right),
+        (against, 2.0, WallSide::Left),
+    ] {
+        let mut slots = slots();
+        set(&mut slots, 124, Slot::Double(code));
+        let result = decode_members(&[first, next], &slots, Some(edge()), false, &[]);
+        let SheetMetalKind::ContourFlange {
+            thickness: Some(Thickness::OneSide { side, .. }),
+            ..
+        } = &sheet(&result).kind
+        else {
+            panic!("expected a one-sided thickness");
+        };
+        assert_eq!(*side, Some(expected));
+        assert!(loss(
+            &result,
+            "sheet-metal.contour-flange-attachment-assumed"
+        ));
+    }
 }
 
 #[test]

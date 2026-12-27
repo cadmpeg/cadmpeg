@@ -5063,8 +5063,8 @@ A feature without an edge has finite extent `13`. Its distance at offset
 along it and `3` to both sides with the stored distance as the total extent.
 The decoder assumes these projection-side meanings. An invalid distance or
 projection side leaves that operation unresolved. Thickness side `1` is read
-as the left of the first profile curve and `2` as the right. This reading is
-assumed. Other side codes stay native and leave the thickness side unstated.
+as the left of the walk along the profile and `2` as the right, with the walk
+of §15.5. This reading is assumed. Other side codes stay native and leave the thickness side unstated.
 `sheet-metal.contour-flange-attachment-assumed` states these assumptions.
 
 Relief type `53` applies no bend relief. Its dimensions are inactive. Type
