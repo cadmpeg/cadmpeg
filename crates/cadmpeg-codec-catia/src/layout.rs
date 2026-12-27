@@ -618,40 +618,6 @@ pub(crate) mod surface_terminal_span_tail {
     pub(crate) const SUFFIX: usize = 135;
 }
 
-/// Byte offsets for the `b5_cone_payload` record.
-///
-/// Spec §6.7. Record length 185 B.
-pub(crate) mod b5_cone_payload {
-    /// Record length in bytes. Spec §6.7.
-    pub(crate) const LEN: usize = 185;
-    /// Offset of `lead` (`u8`). Spec §6.7.
-    pub(crate) const LEAD: usize = 0;
-    /// Offset of `origin` (`f64[3]`, little-endian). Spec §6.7.
-    pub(crate) const ORIGIN: usize = 1;
-    /// Offset of `direction_x` (`f64[3]`, little-endian). Spec §6.7.
-    pub(crate) const DIRECTION_X: usize = 25;
-    /// Offset of `direction_y` (`f64[3]`, little-endian). Spec §6.7.
-    pub(crate) const DIRECTION_Y: usize = 49;
-    /// Offset of `axis` (`f64[3]`, little-endian). Spec §6.7.
-    pub(crate) const AXIS: usize = 73;
-    /// Offset of `radial_angle` (`f64`, little-endian). Spec §6.7.
-    pub(crate) const RADIAL_ANGLE: usize = 97;
-    /// Offset of `reference_radius` (`f64`, little-endian). Spec §6.7.
-    pub(crate) const REFERENCE_RADIUS: usize = 105;
-    /// Offset of `angular_range` (`f64[2]`, little-endian). Spec §6.7.
-    pub(crate) const ANGULAR_RANGE: usize = 113;
-    /// Offset of `slant_range` (`f64[2]`, little-endian). Spec §6.7.
-    pub(crate) const SLANT_RANGE: usize = 129;
-    /// Offset of `angular_scale` (`f64`, little-endian). Spec §6.7.
-    pub(crate) const ANGULAR_SCALE: usize = 145;
-    /// Offset of `parameter_scale` (`f64`, little-endian). Spec §6.7.
-    pub(crate) const PARAMETER_SCALE: usize = 153;
-    /// Offset of `parameter_shift` (`f64`, little-endian). Spec §6.7.
-    pub(crate) const PARAMETER_SHIFT: usize = 161;
-    /// Offset of `angular_domain` (`f64[2]`, little-endian). Spec §6.7.
-    pub(crate) const ANGULAR_DOMAIN: usize = 169;
-}
-
 /// Byte offsets for the `rolling_ball_tail_prefix` record.
 ///
 /// Spec §6.2. Record length 57 B.
@@ -738,70 +704,6 @@ pub(crate) mod b5_cylinder_payload {
     pub(crate) const ONE: usize = 121;
     /// Offset of `chart_origin` (`f64`, little-endian). Spec §6.7.
     pub(crate) const CHART_ORIGIN: usize = 129;
-}
-
-/// Byte offsets for the `b5_sphere_payload` record.
-///
-/// Spec §6.7. Record length 153 B.
-pub(crate) mod b5_sphere_payload {
-    /// Record length in bytes. Spec §6.7.
-    pub(crate) const LEN: usize = 153;
-    /// Offset of `lead` (`u8`). Spec §6.7.
-    pub(crate) const LEAD: usize = 0;
-    /// Offset of `center` (`f64[3]`, little-endian). Spec §6.7.
-    pub(crate) const CENTER: usize = 1;
-    /// Offset of `scaled_x` (`f64[3]`, little-endian). Spec §6.7.
-    pub(crate) const SCALED_X: usize = 25;
-    /// Offset of `scaled_y` (`f64[3]`, little-endian). Spec §6.7.
-    pub(crate) const SCALED_Y: usize = 49;
-    /// Offset of `scaled_axis` (`f64[3]`, little-endian). Spec §6.7.
-    pub(crate) const SCALED_AXIS: usize = 73;
-    /// Offset of `radius` (`f64`, little-endian). Spec §6.7.
-    pub(crate) const RADIUS: usize = 97;
-    /// Offset of `azimuth_range` (`f64[2]`, little-endian). Spec §6.7.
-    pub(crate) const AZIMUTH_RANGE: usize = 105;
-    /// Offset of `latitude_range` (`f64[2]`, little-endian). Spec §6.7.
-    pub(crate) const LATITUDE_RANGE: usize = 121;
-    /// Offset of `construction_radius` (`f64`, little-endian). Spec §6.7.
-    pub(crate) const CONSTRUCTION_RADIUS: usize = 137;
-    /// Offset of `chart_origin` (`f64`, little-endian). Spec §6.7.
-    pub(crate) const CHART_ORIGIN: usize = 145;
-}
-
-/// Byte offsets for the `b5_torus_payload` record.
-///
-/// Spec §6.7. Record length 201 B.
-pub(crate) mod b5_torus_payload {
-    /// Record length in bytes. Spec §6.7.
-    pub(crate) const LEN: usize = 201;
-    /// Offset of `lead` (`u8`). Spec §6.7.
-    pub(crate) const LEAD: usize = 0;
-    /// Offset of `center` (`f64[3]`, little-endian). Spec §6.7.
-    pub(crate) const CENTER: usize = 1;
-    /// Offset of `direction_x` (`f64[3]`, little-endian). Spec §6.7.
-    pub(crate) const DIRECTION_X: usize = 25;
-    /// Offset of `direction_y` (`f64[3]`, little-endian). Spec §6.7.
-    pub(crate) const DIRECTION_Y: usize = 49;
-    /// Offset of `axis` (`f64[3]`, little-endian). Spec §6.7.
-    pub(crate) const AXIS: usize = 73;
-    /// Offset of `major_radius` (`f64`, little-endian). Spec §6.7.
-    pub(crate) const MAJOR_RADIUS: usize = 97;
-    /// Offset of `minor_radius` (`f64`, little-endian). Spec §6.7.
-    pub(crate) const MINOR_RADIUS: usize = 105;
-    /// Offset of `major_range` (`f64[2]`, little-endian). Spec §6.7.
-    pub(crate) const MAJOR_RANGE: usize = 113;
-    /// Offset of `major_domain` (`f64[2]`, little-endian). Spec §6.7.
-    pub(crate) const MAJOR_DOMAIN: usize = 129;
-    /// Offset of `minor_range` (`f64[2]`, little-endian). Spec §6.7.
-    pub(crate) const MINOR_RANGE: usize = 145;
-    /// Offset of `minor_domain` (`f64[2]`, little-endian). Spec §6.7.
-    pub(crate) const MINOR_DOMAIN: usize = 161;
-    /// Offset of `major_scale` (`f64`, little-endian). Spec §6.7.
-    pub(crate) const MAJOR_SCALE: usize = 177;
-    /// Offset of `minor_scale` (`f64`, little-endian). Spec §6.7.
-    pub(crate) const MINOR_SCALE: usize = 185;
-    /// Offset of `major_shift` (`f64`, little-endian). Spec §6.7.
-    pub(crate) const MAJOR_SHIFT: usize = 193;
 }
 
 /// Byte offsets for the `indexed_visualization_point_row` record.

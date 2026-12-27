@@ -929,7 +929,7 @@ Parsed by:
 Spec §6.7 · layout: byte offsets · size: 185 B
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/b5/graph.rs`
+- `crates/cadmpeg-codec-catia/src/analytic/charts.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -1432,7 +1432,7 @@ Parsed by:
 Spec §6.7 · layout: byte offsets · size: 153 B
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/b5/graph.rs`
+- `crates/cadmpeg-codec-catia/src/analytic/charts.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -1452,7 +1452,7 @@ Parsed by:
 Spec §6.7 · layout: byte offsets · size: 201 B
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/b5/graph.rs`
+- `crates/cadmpeg-codec-catia/src/analytic/charts.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -2415,7 +2415,7 @@ Spec §5.11 · layout: byte offsets · size: 25 B
 Fixed 25-byte prefix of a consolidated `b2 03 28` axis-mask cylinder before variable radial components.
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/standard_carriers.rs`
+- `crates/cadmpeg-codec-catia/src/analytic/charts.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -2429,7 +2429,7 @@ Spec §5.11 · layout: byte offsets · size: 114 B
 Full 114-byte consolidated `b2 03 28` axis-mask cylinder with `zero-mask == 0` and terminal `07`.
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/standard_carriers.rs`
+- `crates/cadmpeg-codec-catia/src/analytic/charts.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -2448,7 +2448,7 @@ Spec §5.11 · layout: byte offsets · size: 122 B
 Full 122-byte consolidated `b2 03 28` axis-mask cylinder with `zero-mask == 0` and `03 <range_origin>` tail.
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/standard_carriers.rs`
+- `crates/cadmpeg-codec-catia/src/analytic/charts.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
