@@ -392,8 +392,9 @@ pub(crate) fn nurbs_parameter_at_point_with(
     Ok(unique_inverse_parameter(candidates, tolerance, domain))
 }
 
-/// The parameter and squared distance of a sample or local minimum.
-type Near = (f64, f64);
+/// A curve domain, and the parameter and squared distance of samples and local
+/// minima in it.
+type MinimaNear = ([f64; 2], Vec<(f64, f64)>);
 
 /// The domain of `nurbs`, and each sample and local minimum of its distance to
 /// `target`. With `prune`, a knot span
@@ -404,7 +405,7 @@ fn nurbs_minima_near(
     target: cadmpeg_ir::math::Point3,
     reach: f64,
     prune: bool,
-) -> Result<Option<([f64; 2], Vec<Near>)>, cadmpeg_core::CodecError> {
+) -> Result<Option<MinimaNear>, cadmpeg_core::CodecError> {
     let Some(domain) = nurbs_curve_parameter_domain(nurbs)
         .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
     else {
