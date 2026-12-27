@@ -2684,10 +2684,10 @@ fn coverage(
             } else {
                 Written
             },
-            features: if omissions.history != HistoryState::Written {
-                Reported
-            } else {
+            features: if omissions.history == HistoryState::Written {
                 Written
+            } else {
+                Reported
             },
             parameters: Written,
             sketches: if ir
