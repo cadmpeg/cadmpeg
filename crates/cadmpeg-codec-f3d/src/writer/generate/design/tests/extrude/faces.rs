@@ -9,7 +9,7 @@ use cadmpeg_ir::attributes::AttributeTarget;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::portable::Portable;
 
-use super::super::{loss, write};
+use super::super::write;
 use super::arcs::{extruded, Side, Stroke};
 use super::{kinds, TOLERANCE};
 

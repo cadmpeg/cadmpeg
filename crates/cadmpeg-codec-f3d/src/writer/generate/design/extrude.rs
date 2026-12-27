@@ -14,6 +14,7 @@ use cadmpeg_ir::design::ops::swept::Extrude;
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::{BodyId, CoedgeId, EdgeId, FaceId};
+use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::topology::Sense;
 
 use super::expression;

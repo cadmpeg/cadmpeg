@@ -577,7 +577,7 @@ pub(super) fn edge_curve_ranges(
 ) -> HashMap<&CurveId, [f64; 2]> {
     let mut ranges = HashMap::<&CurveId, [f64; 2]>::new();
     for edge in &geometry.edges {
-        let (Some(curve), Some([a, b])) = (edge.curve(), edge.parameter_range()) else {
+        let (Some(curve), Some([a, b])) = (edge.curve(), edge.param_range()) else {
             continue;
         };
         let (lo, hi) = if a <= b { (a, b) } else { (b, a) };

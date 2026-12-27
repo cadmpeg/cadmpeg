@@ -1590,7 +1590,7 @@ pub(in crate::writer) fn validate_body_native_key_edits(
                             && binding.body.as_ref() == Some(&before.body)
                             && binding.asm_body_key == old_key
                     })
-                    .map(|binding| (binding.stream().to_owned(), binding.asm_body_key_offset)),
+                    .map(|binding| (binding.stream().to_owned(), binding.asm_body_key_offset())),
             );
         }
         if !joined.is_empty() {

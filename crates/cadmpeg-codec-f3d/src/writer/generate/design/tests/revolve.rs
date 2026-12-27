@@ -835,11 +835,7 @@ fn a_grooved_shaft_is_written_as_a_revolve() {
 
 #[test]
 fn a_revolve_about_an_axis_without_a_sketch_line_is_written_as_a_revolve() {
-    let value_axis = Construction {
-        inputs: Vec::new(),
-        resolved: Some(z_axis()),
-        ..Construction::new()
-    };
+    let value_axis = Construction::new(Vec::new(), Some(z_axis()));
     let ir = design(
         revolved(&tube()),
         profile(&tube(), None),

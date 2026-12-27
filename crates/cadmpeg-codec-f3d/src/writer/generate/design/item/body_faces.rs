@@ -94,7 +94,7 @@ impl<'a> BodyFaces<'a> {
         let Some(edge) = self.records.edges(edge_id.as_str()) else {
             return false;
         };
-        let Some([lo, hi]) = edge.parameter_range() else {
+        let Some([lo, hi]) = edge.param_range() else {
             return true;
         };
         let Some(curve) = edge
@@ -131,7 +131,8 @@ impl<'a> BodyFaces<'a> {
             return false;
         }
         let tau = std::f64::consts::TAU;
-        let tol = linear / radius.max(1e-12);
+        const MIN_ARC_RADIUS: f64 = 1e-12;
+        let tol = linear / radius.max(MIN_ARC_RADIUS);
         let (lo, hi) = if lo <= hi { (lo, hi) } else { (hi, lo) };
         let mut theta = y.atan2(x);
         while theta < lo - tol {
