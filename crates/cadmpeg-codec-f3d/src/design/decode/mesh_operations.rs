@@ -155,6 +155,7 @@ pub(crate) fn read(
             else {
                 continue;
             };
+            out.unread(scope, &parsed.framing.iter().map(|field| field.0).collect());
             if let Some((groups, operation)) = parsed.operation() {
                 let sources = groups
                     .into_iter()
@@ -225,6 +226,7 @@ pub(crate) fn read(
             else {
                 continue;
             };
+            out.unread(scope, &parsed.framing.iter().map(|field| field.0).collect());
             if let Some((group, operation)) = parsed.operation() {
                 out.sources
                     .push((scope.id.clone(), vec![source(None, Some(group))?]));
@@ -295,6 +297,7 @@ pub(crate) fn read(
             else {
                 continue;
             };
+            out.unread(scope, &parsed.framing.iter().map(|field| field.0).collect());
             if let Some((group, operation)) = parsed.operation() {
                 out.sources
                     .push((scope.id.clone(), vec![source(None, Some(group))?]));

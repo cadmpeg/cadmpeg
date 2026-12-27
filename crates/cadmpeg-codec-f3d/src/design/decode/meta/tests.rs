@@ -255,8 +255,6 @@ fn timeline_with_items(items: &[Option<u64>]) -> Vec<u8> {
 
 #[test]
 fn feature_timeline_id_escapes_its_stream_scope() {
-    use std::collections::HashMap;
-
     let stream = "Fusion% Asset:Name[Active]/Design1/BulkStream.dat";
     let mut bulk = Vec::new();
     lp_ascii(&mut bulk, "256");
@@ -272,7 +270,7 @@ fn feature_timeline_id_escapes_its_stream_scope() {
         0..bulk.len(),
         ("256", 35),
         0,
-        &HashMap::new(),
+        &crate::metastream::RegisteredTypes::default(),
     )
     .unwrap()
     .0;

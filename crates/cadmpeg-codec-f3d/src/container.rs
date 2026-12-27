@@ -314,6 +314,12 @@ fn cached_entry<T>(
     Ok(built)
 }
 
+struct ParsedMetaStream {
+    meta: std::sync::Arc<crate::metastream::MetaStream>,
+    /// Why its record index is not read.
+    unread_index: Option<String>,
+}
+
 pub(crate) struct ContainerScan<'a> {
     pub(crate) source_image: &'a [u8],
     pub(crate) source_image_arc: Option<Arc<[u8]>>,
@@ -340,9 +346,8 @@ pub(crate) struct ContainerScan<'a> {
     deferred_members: BTreeMap<String, DecodeCheckpoint>,
     deferred_breps: BTreeMap<String, DecodeCheckpoint>,
     scope_entry_indices: std::collections::HashMap<String, Vec<usize>>,
-    metastream_cache: std::sync::Mutex<
-        std::collections::HashMap<String, std::sync::Arc<crate::metastream::MetaStream>>,
-    >,
+    metastream_cache:
+        std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<ParsedMetaStream>>>,
     record_offsets_cache: std::sync::Mutex<
         std::collections::HashMap<String, std::sync::Arc<crate::metastream::IndexedRecordOffsets>>,
     >,
@@ -757,17 +762,15 @@ impl<'a> ContainerScan<'a> {
         &self,
         name: &str,
     ) -> Result<std::sync::Arc<crate::metastream::MetaStream>, CodecError> {
-        cached_entry(&self.metastream_cache, name, || {
-            self.metastream_and_index(name).map(|(meta, _)| meta)
-        })
+        Ok(std::sync::Arc::clone(
+            &self.metastream_and_index(name)?.meta,
+        ))
     }
 
     /// Why the record index of the metadata stream `name` is not read.
     pub(crate) fn unread_record_index(&self, name: &str) -> Result<Option<CodecError>, CodecError> {
-        if !self.parsed_metastream(name)?.records.is_empty() {
-            return Ok(None);
-        }
-        self.metastream_and_index(name).map(|(_, unread)| unread)
+        let reason = self.metastream_and_index(name)?.unread_index.clone();
+        Ok(reason.map(CodecError::Malformed))
     }
 
     /// The metadata stream `name`. An index that does not fit its `BulkStream`
@@ -775,19 +778,27 @@ impl<'a> ContainerScan<'a> {
     fn metastream_and_index(
         &self,
         name: &str,
-    ) -> Result<(crate::metastream::MetaStream, Option<CodecError>), CodecError> {
-        let mut meta = crate::metastream::parse(self.entry_bytes(name)?, name)?;
-        let unread = self
-            .paired_bulk(name)
-            .and_then(|bulk| self.entry_view(&bulk.name))
-            .and_then(|bulk| {
-                crate::metastream::primary_record_frames(&meta, bulk.window().len()).err()
-            });
-        if unread.is_some() {
-            meta.records.clear();
-            meta.secondary_records.clear();
-        }
-        Ok((meta, unread))
+    ) -> Result<std::sync::Arc<ParsedMetaStream>, CodecError> {
+        cached_entry(&self.metastream_cache, name, || {
+            let mut meta = crate::metastream::parse(self.entry_bytes(name)?, name)?;
+            let index = self
+                .paired_bulk(name)
+                .and_then(|bulk| self.entry_view(&bulk.name))
+                .map(|bulk| crate::metastream::primary_record_frames(&meta, bulk.window().len()));
+            let unread_index = match index {
+                Some(Err(CodecError::Malformed(reason))) => Some(reason),
+                Some(Err(error)) => return Err(error),
+                Some(Ok(_)) | None => None,
+            };
+            if unread_index.is_some() {
+                meta.records.clear();
+                meta.secondary_records.clear();
+            }
+            Ok(ParsedMetaStream {
+                meta: std::sync::Arc::new(meta),
+                unread_index,
+            })
+        })
     }
 
     pub(crate) fn design_record_offsets(

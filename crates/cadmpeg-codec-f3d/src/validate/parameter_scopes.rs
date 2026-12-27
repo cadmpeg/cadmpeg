@@ -1964,15 +1964,14 @@ pub(super) fn act_link_is_document_root(
     }
     let folder = stream.rsplitn(3, '/').nth(2);
     let component_entities = |entity: u32| {
-        native.design_types.iter().any(|kind| {
-            kind.is_type(records::body_ownership::COMPONENT_GUID)
-                && ids::native_stream(kind.id()).and_then(|design| design.rsplitn(3, '/').nth(2))
-                    == folder
-                && kind
-                    .entities
-                    .values()
-                    .any(|value| *value == u64::from(entity))
-        })
+        let rows = native.design_types.iter().filter(|kind| {
+            ids::native_stream(kind.id()).and_then(|design| design.rsplitn(3, '/').nth(2)) == folder
+        });
+        crate::metastream::registered_as(
+            rows.map(|kind| &**kind),
+            u64::from(entity),
+            records::body_ownership::COMPONENT_GUID,
+        )
     };
     !component_entities(STANDARD_ROOT_COMPONENT_ENTITY) && component_entities(tracked)
 }

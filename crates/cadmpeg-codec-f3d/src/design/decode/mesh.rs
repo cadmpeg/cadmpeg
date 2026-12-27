@@ -16,8 +16,8 @@ use crate::container::ContainerScan;
 #[cfg(test)]
 use crate::design::decode::meta::design_primary_frames;
 use crate::design::decode::meta::{
-    metadata_for_bulk_stream, scan_design_primary_frames, typed_primary_frames_from,
-    DesignPrimaryFrame, TypedPrimaryFrame,
+    metadata_for_bulk_stream, scan_design_primary_frames, DesignPrimaryFrame, PrimaryRecords,
+    TypedPrimaryFrame,
 };
 use crate::design::decode::scopes::parameter_scope::parse_parameter_scope_with_type_guid;
 use crate::metastream::IndexedRecordOffsets;
@@ -1905,8 +1905,7 @@ fn malformed_mesh_graph(stream: &str, invariant: &str) -> CodecError {
 /// The typed mesh records of one Design stream. A record that does not parse
 /// goes to `unread` and costs only what names it.
 struct MeshStreamRecords<'a, 'm> {
-    primary_frames: &'m [DesignPrimaryFrame<'a>],
-    meta: &'a crate::metastream::MetaStream,
+    records: PrimaryRecords<'a, 'm>,
     unread: Vec<(&'static str, CodecError)>,
 }
 
@@ -1927,7 +1926,7 @@ impl<'a> MeshStreamRecords<'a, '_> {
         kind: &'static str,
         named: impl Fn(u32) -> bool,
     ) -> BTreeMap<u32, TypedPrimaryFrame<'a>> {
-        let typed = typed_primary_frames_from(self.primary_frames, self.meta, type_guid, kind);
+        let typed = self.records.typed(type_guid, kind);
         let named = |entity| u32::try_from(entity).map_or(true, &named);
         let refused = (typed.refused.into_iter())
             .filter(|(entity, _)| named(*entity))
@@ -2411,8 +2410,7 @@ where
 {
     let stream = cadmpeg_f3d_native::ids::native_scope(source_entry_name);
     let mut source = MeshStreamRecords {
-        primary_frames,
-        meta,
+        records: PrimaryRecords::new(primary_frames, meta),
         unread: Vec::new(),
     };
     let mut collections = Vec::new();

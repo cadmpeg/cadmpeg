@@ -1903,7 +1903,7 @@ impl FormFacts {
         losses: &mut Vec<LossNote>,
     ) -> Result<(), CodecError> {
         for &group in source.scope.reference_members().values() {
-            if types.selection_groups.get(&group) != Some(&0) {
+            if types.selection_groups.get(&group) != Some(&Some(0)) {
                 continue;
             }
             if let Some(run) = form_tracking_members(ctx, source.bytes, source.records, group)? {
@@ -3041,7 +3041,7 @@ fn declares_no_tracking_member(
             }
             return Ok(false);
         };
-        if version != 0
+        if version != Some(0)
             || !types.reference_matches(
                 u64::from(group),
                 Some(FORM_SELECTION_GROUP_TYPE_GUID),
@@ -3303,7 +3303,7 @@ struct FormRecordTypes {
     result_owners: FastSet<u64>,
     other_result_owners: FastSet<u64>,
     surfaces: FastSet<u64>,
-    selection_groups: FastMap<u32, u32>,
+    selection_groups: FastMap<u32, Option<u32>>,
     body_containers: FastSet<u64>,
     scene_nodes: FastSet<u64>,
     registered: FastMap<u64, Option<usize>>,
@@ -3315,7 +3315,16 @@ impl FormRecordTypes {
         use cadmpeg_f3d_native::records::presentation::{
             BODY_SCENE_NODE_TYPE_GUID, BREP_CONTAINER_TYPE_GUID,
         };
+        let groups = meta.types.iter().enumerate();
+        let groups = groups.filter(|(_, kind)| kind.is_type(FORM_SELECTION_GROUP_TYPE_GUID));
         let mut types = Self {
+            selection_groups: crate::metastream::sole_rows(groups)
+                .into_iter()
+                .filter_map(|(entity, row)| {
+                    let version = row.map(|row| meta.types[row].version);
+                    Some((u32::try_from(entity).ok()?, version))
+                })
+                .collect(),
             type_guids: meta
                 .types
                 .iter()
@@ -3358,14 +3367,6 @@ impl FormRecordTypes {
                 }
             } else if guid.eq_ignore_ascii_case(FORM_SURFACE_TYPE_GUID) {
                 types.surfaces.extend(entities);
-            } else if guid.eq_ignore_ascii_case(FORM_SELECTION_GROUP_TYPE_GUID) {
-                for entity in entities.filter_map(|entity| u32::try_from(entity).ok()) {
-                    types
-                        .selection_groups
-                        .entry(entity)
-                        .and_modify(|observed| *observed = (*observed).max(version))
-                        .or_insert(version);
-                }
             } else if guid.eq_ignore_ascii_case(BREP_CONTAINER_TYPE_GUID) {
                 types.body_containers.extend(entities);
             } else if guid.eq_ignore_ascii_case(BODY_SCENE_NODE_TYPE_GUID) {

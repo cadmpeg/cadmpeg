@@ -68,7 +68,7 @@ use std::collections::{HashMap, HashSet};
 use super::meta::design_primary_frames;
 use super::meta::{
     decode_types, metadata_for_bulk_stream, scan_design_primary_frames, stream_types_by_class_tag,
-    typed_primary_frames_from,
+    PrimaryRecords,
 };
 
 use crate::metastream::{
@@ -377,9 +377,8 @@ fn decode_sketch_visibilities_with_frames(
     given_up: &mut Vec<GivenUpFrame>,
 ) -> Result<Vec<(u64, DesignSketchVisibility, Option<String>)>, CodecError> {
     let mut out = Vec::new();
-    let typed =
-        |type_guid, kind| typed_primary_frames_from(primary_frames, metadata, type_guid, kind);
-    let containers = typed(SKETCH_CONTAINER_TYPE_GUID, "sketch-container");
+    let records = PrimaryRecords::new(primary_frames, metadata);
+    let containers = records.typed(SKETCH_CONTAINER_TYPE_GUID, "sketch-container");
     let refused = containers
         .refused
         .into_iter()
@@ -454,7 +453,7 @@ fn decode_sketch_visibilities_with_frames(
         Ok(())
     };
     let mut collections = std::collections::BTreeMap::new();
-    let typed_collections = typed(
+    let typed_collections = records.typed(
         "5275CBA4-3D7D-40DC-A651-1DFF3FC8AFBF",
         "sketch ordinal collection",
     );
@@ -485,7 +484,7 @@ fn decode_sketch_visibilities_with_frames(
         collections.insert(frame.entity_id, members);
     }
     let mut folders = std::collections::BTreeMap::new();
-    let typed_folders = typed("45B3FDEA-5EBA-4B33-ADF8-47041CAC3602", "sketch folder");
+    let typed_folders = records.typed("45B3FDEA-5EBA-4B33-ADF8-47041CAC3602", "sketch folder");
     refuse(typed_folders.refused, losses, &mut unread_containers)?;
     for frame in typed_folders.frames {
         let folder = (frame.design_type.version == 1

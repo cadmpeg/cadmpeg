@@ -864,7 +864,7 @@ fn directory_admission(
     };
     let directory = locate::sole(&candidates, |candidate| {
         match central_directory_inventory(ctx, bytes, candidate, &mut search) {
-            Err(error @ CodecError::ResourceLimit(_)) => Err(error),
+            Err(error) if error.is_fatal() => Err(error),
             directory => Ok(directory),
         }
     })?;

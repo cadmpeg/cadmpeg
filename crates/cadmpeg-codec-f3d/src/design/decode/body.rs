@@ -477,16 +477,6 @@ struct BodyMapRecord {
     bindings: Vec<BodyBinding>,
 }
 
-fn entity_has_type(meta: &crate::metastream::MetaStream, entity: u64, type_guid: &str) -> bool {
-    meta.types.iter().any(|design_type| {
-        design_type.is_type(type_guid)
-            && design_type
-                .entities
-                .values()
-                .any(|registered| *registered == entity)
-    })
-}
-
 #[derive(Clone, Copy)]
 enum ReferencePadding {
     None,
@@ -566,7 +556,7 @@ fn reference_has_type(
         .inline_type_guid
         .as_deref()
         .is_none_or(|guid| guid.eq_ignore_ascii_case(expected_type_guid))
-        && entity_has_type(meta, reference.target, expected_type_guid)
+        && crate::metastream::registered_as(&meta.types, reference.target, expected_type_guid)
 }
 
 /// The registration of one body-map carrier family, and the start of its frame.
@@ -747,8 +737,8 @@ fn parse_snapshot_body_map_frame(
         };
         if pairs.chunks_exact(16).any(|pair| {
             View::u64_le_at(pair, 8).is_none_or(|body_entity| {
-                !entity_has_type(
-                    meta,
+                !crate::metastream::registered_as(
+                    &meta.types,
                     body_entity,
                     cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID,
                 )

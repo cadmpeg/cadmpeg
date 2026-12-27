@@ -89,7 +89,59 @@ pub(crate) fn sole_row<'a>(
     rows.next().filter(|_| rows.next().is_none())
 }
 
+/// Whether any of `rows` registers `entity` with the type `guid`.
+pub(crate) fn registered_as<'a>(
+    rows: impl IntoIterator<Item = &'a SegmentTypeData>,
+    entity: u64,
+    guid: &str,
+) -> bool {
+    rows.into_iter()
+        .any(|row| row.is_type(guid) && row.entities.values().any(|value| *value == entity))
+}
+
+/// The type GUIDs of all the rows that register each entity. A reference that
+/// states a type agrees with any of them ([`registered_as`]); a reader that
+/// needs the one type of an entity asks [`sole_types`].
+#[derive(Default)]
+pub(crate) struct RegisteredTypes<'a>(FastMap<u64, Vec<&'a str>>);
+
+impl<'a> RegisteredTypes<'a> {
+    pub(crate) fn insert(&mut self, entity: u64, guid: &'a str) {
+        self.0.entry(entity).or_default().push(guid);
+    }
+
+    pub(crate) fn of(&self, entity: u64) -> &[&'a str] {
+        self.0.get(&entity).map_or(&[], Vec::as_slice)
+    }
+
+    pub(crate) fn has(&self, entity: u64, guid: &str) -> bool {
+        self.of(entity)
+            .iter()
+            .any(|registered| registered.eq_ignore_ascii_case(guid))
+    }
+}
+
+impl<'a> FromIterator<(u64, &'a str)> for RegisteredTypes<'a> {
+    fn from_iter<I: IntoIterator<Item = (u64, &'a str)>>(rows: I) -> Self {
+        let mut types = Self::default();
+        for (entity, guid) in rows {
+            types.insert(entity, guid);
+        }
+        types
+    }
+}
+
 impl MetaStream {
+    pub(crate) fn registered_types(&self) -> RegisteredTypes<'_> {
+        self.types
+            .iter()
+            .flat_map(|row| {
+                let guid = row.type_guid.as_str();
+                row.entities.values().map(move |entity| (*entity, guid))
+            })
+            .collect()
+    }
+
     /// The only type row of each entity ([`sole_rows`]).
     pub(crate) fn registrations(&self) -> FastMap<u64, Option<usize>> {
         sole_rows(self.types.iter().enumerate())
