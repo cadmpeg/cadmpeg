@@ -1290,7 +1290,7 @@ mod tests {
         )
         .expect("sphere");
         geometries.push(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
-            sphere.clone(),
+            sphere,
         )));
         transforms.push(None);
 
