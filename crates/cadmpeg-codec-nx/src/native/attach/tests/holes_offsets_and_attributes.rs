@@ -1013,24 +1013,12 @@ fn solid_body_index_uses_last_record_wins_for_duplicate_topology_ids() {
     let new_surface = mint::<SurfaceId>("test:model:entity#surface-new");
 
     let mut ir = cadmpeg_ir::document::CadIr::empty();
-    ir.geometry.bodies.push(Body {
-        id: body.clone(),
-        kind: BodyKind::Sheet,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
-    ir.geometry.bodies.push(Body {
-        id: body.clone(),
-        kind: BodyKind::Solid,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
+    ir.geometry
+        .bodies
+        .push(Body::new(body.clone(), BodyKind::Sheet));
+    ir.geometry
+        .bodies
+        .push(Body::new(body.clone(), BodyKind::Solid));
     ir.geometry
         .regions
         .push(Region::new(region.clone(), other_body, vec![shell.clone()]));
@@ -1045,26 +1033,20 @@ fn solid_body_index_uses_last_record_wins_for_duplicate_topology_ids() {
     ir.geometry
         .shells
         .push(Shell::new(shell.clone(), region.clone()));
-    ir.geometry.faces.push(Face {
-        id: face.clone(),
-        shell: shell.clone(),
-        surface: old_surface,
-        sense: Sense::Forward,
-        loops: FaceLoops::unspecified(Vec::new()),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
-    ir.geometry.faces.push(Face {
-        id: face.clone(),
-        shell: shell.clone(),
-        surface: new_surface.clone(),
-        sense: Sense::Forward,
-        loops: FaceLoops::unspecified(Vec::new()),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+    ir.geometry.faces.push(Face::new(
+        face.clone(),
+        shell.clone(),
+        old_surface,
+        Sense::Forward,
+        FaceLoops::unspecified(Vec::new()),
+    ));
+    ir.geometry.faces.push(Face::new(
+        face.clone(),
+        shell.clone(),
+        new_surface.clone(),
+        Sense::Forward,
+        FaceLoops::unspecified(Vec::new()),
+    ));
 
     let faces = SolidBodyIndex::new(&ir)
         .connected_solid_body_faces(&body)

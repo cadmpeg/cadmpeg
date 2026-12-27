@@ -224,41 +224,34 @@ fn inactive_body_pruning_drops_pruned_pcurves_subds_and_closes_radial_rings() {
             form: PcurveGeneralForm::new(None, None, None),
         },
     });
-    ir.geometry.subds.push(SubdSurface {
-        id: pruned_subd.clone(),
-        scheme: SubdScheme::CatmullClark,
-        cage: SubdCage::default(),
-        source_object: None,
-    });
+    ir.geometry.subds.push(SubdSurface::new(
+        pruned_subd.clone(),
+        SubdScheme::CatmullClark,
+        SubdCage::default(),
+    ));
     ir.geometry.coedges[0].radial_next = pruned_coedge.clone();
     ir.geometry.coedges.push(Coedge {
-        id: pruned_coedge.clone(),
-        edge: shared_edge,
-        sense: Sense::Forward,
-        owner_loop: pruned_loop.clone(),
-        radial_next: orig_radial_next.clone(),
-        pcurves: vec![PcurveUse {
-            pcurve: pruned_pcurve.clone(),
-            isoparametric: None,
-            parameter_range: None,
-        }],
-        use_curve: None,
+        pcurves: vec![PcurveUse::new(pruned_pcurve.clone())],
+        ..Coedge::new(
+            pruned_coedge.clone(),
+            pruned_loop.clone(),
+            shared_edge,
+            orig_radial_next.clone(),
+            Sense::Forward,
+        )
     });
     ir.geometry.loops.push(Loop {
         id: pruned_loop.clone(),
         face: pruned_face.clone(),
         boundary: LoopBoundary::Ring(LoopRing::single(pruned_coedge.clone())),
     });
-    let mut face = Face {
-        id: pruned_face.clone(),
-        shell: pruned_shell.clone(),
-        surface: surface_id,
-        sense: Sense::Forward,
-        loops: FaceLoops::unspecified(vec![pruned_loop]),
-        name: None,
-        color: None,
-        tolerance: None,
-    };
+    let mut face = Face::new(
+        pruned_face.clone(),
+        pruned_shell.clone(),
+        surface_id,
+        Sense::Forward,
+        FaceLoops::unspecified(vec![pruned_loop]),
+    );
     let _ = &mut face;
     ir.geometry.faces.push(face);
     let mut shell = Shell::new(pruned_shell.clone(), pruned_region.clone());
@@ -271,15 +264,9 @@ fn inactive_body_pruning_drops_pruned_pcurves_subds_and_closes_radial_rings() {
         pruned_body.clone(),
         vec![pruned_shell],
     ));
-    ir.geometry.bodies.push(Body {
-        id: pruned_body,
-        kind: BodyKind::General,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
+    ir.geometry
+        .bodies
+        .push(Body::new(pruned_body, BodyKind::General));
 
     prune_inactive_topology(&mut ir, &BTreeSet::from([kept]));
     assert!(ir.geometry.pcurves.iter().all(|p| p.id != pruned_pcurve));
