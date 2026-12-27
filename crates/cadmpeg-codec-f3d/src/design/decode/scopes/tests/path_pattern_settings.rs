@@ -27,7 +27,7 @@ fn read(typed: bool, suppressed: &[u32]) -> Option<DesignPathPatternSettings> {
     bytes.extend([0; 10]);
     reference(&mut bytes, SETTINGS);
     let prefix_end = bytes.len();
-    bytes.extend([0; 100]);
+    bytes.extend([0; 160]);
     let paired_at = bytes.len();
     indexed_header(&mut bytes, *b"262", SCOPE);
 

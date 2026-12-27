@@ -197,11 +197,12 @@ fn a_paste_whose_relation_is_stored_twice_is_refused() {
         .relation_record_index;
     let records = indexed_record_offsets_for_test(&bytes);
     let (start, end) = records.frames(relation).next().unwrap();
-    let copy = bytes[start..end + 11].to_vec();
+    let after = records.next_offset(end + 1).unwrap();
+    let copy = bytes[start..after].to_vec();
     let mut repeated = bytes.clone();
-    repeated.splice(end + 11..end + 11, copy.iter().copied());
+    repeated.splice(after..after, copy.iter().copied());
     let grown = i64::try_from(copy.len()).unwrap();
-    assert_eq!(read(&repeated, &moved(&scope, end, grown)), None);
+    assert_eq!(read(&repeated, &moved(&scope, after - 1, grown)), None);
 }
 
 #[test]
