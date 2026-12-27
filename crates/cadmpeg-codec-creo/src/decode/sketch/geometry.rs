@@ -11,6 +11,7 @@ use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ops::sketch::EllipseAxes;
 use cadmpeg_ir::design::regions::chains::{chains, Chain};
 use cadmpeg_ir::math::planar::ccw_range;
+use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 use cadmpeg_ir::units::FinitePoint2;
@@ -23,6 +24,7 @@ use crate::decode::sketch_transfer::identity::{
     semantic_saved_section_entities,
 };
 use crate::decode::sketch_transfer::loci::section_saved_entity;
+use crate::decode::sketch_transfer::profiles::chain_uses;
 
 const EPS_POINT_NONZERO: f64 = 1.0e-12;
 const EPS_RADIUS_AGREEMENT: f64 = 1.0e-9;
@@ -232,7 +234,7 @@ pub(in crate::decode) fn saved_section_line_geometry(
                 .then_some(())?;
             let segment_table = definition.segments.as_ref()?;
             segment_table.is_complete().then_some(())?;
-            let external_id = crate::decode::uniqueness::exactly_one(segment_table.rows.ordinary()
+            let external_id = crate::uniqueness::exactly_one(segment_table.rows.ordinary()
                 .filter(|candidate| {
                     matches!(candidate.kind, crate::feature::definitions::FeatureSegmentKind::Line(_))
                         && trimmed.rows.iter().filter_map(|row| trim_segment_id(definition, row))
@@ -240,7 +242,7 @@ pub(in crate::decode) fn saved_section_line_geometry(
                         && !order_table.rows.iter().any(|row| row.external_id == candidate.external_id)
                 })
                 .map(|candidate| candidate.external_id))?;
-            let internal_id = crate::decode::uniqueness::exactly_one(semantic_saved_section_entities(definition)
+            let internal_id = crate::uniqueness::exactly_one(semantic_saved_section_entities(definition)
                 .filter_map(|entity| match entity {
                     crate::feature::definitions::FeatureSavedEntity::Line(line)
                         if !order_table.rows.iter().any(|row| row.internal_id == line.entity_id) =>
@@ -565,9 +567,11 @@ pub(in crate::decode) fn saved_section_entity_geometry(
                 _ => return None,
             };
             let axes = EllipseAxes {
-                angle: first_axis[1].atan2(first_axis[0]),
-                radii: [first_radius, second_radius],
                 range: bounds,
+                ..EllipseAxes::new(
+                    first_axis[1].atan2(first_axis[0]),
+                    [first_radius, second_radius],
+                )
             }
             .major_first();
             Some((
@@ -633,14 +637,13 @@ pub(in crate::decode) fn saved_section_missing_line_geometry(
     {
         trimmed_external_ids.insert(id);
     }
-    let missing =
-        crate::decode::uniqueness::exactly_one(segments.rows.ordinary().filter(|candidate| {
-            matches!(
-                candidate.kind,
-                crate::feature::definitions::FeatureSegmentKind::Line(_)
-            ) && order.internal_id(candidate.external_id).is_none()
-                && trimmed_external_ids.contains(&candidate.external_id)
-        }))?;
+    let missing = crate::uniqueness::exactly_one(segments.rows.ordinary().filter(|candidate| {
+        matches!(
+            candidate.kind,
+            crate::feature::definitions::FeatureSegmentKind::Line(_)
+        ) && order.internal_id(candidate.external_id).is_none()
+            && trimmed_external_ids.contains(&candidate.external_id)
+    }))?;
     let fixed_coordinate = missing
         .vertical_horizontal
         .and_then(SectionAxis::from_selector)?;
@@ -681,16 +684,11 @@ pub(in crate::decode) fn saved_section_missing_line_geometry(
     }
     let mut open = [None, None];
     let mut open_count = 0;
+    let ends = saved_end_grid(&endpoints);
     for (index, endpoint) in endpoints.iter().enumerate() {
-        let mut mate_count = 0;
-        for (candidate_index, candidate) in endpoints.iter().enumerate() {
-            if candidate_index == index {
-                continue;
-            }
-            if saved_points_coincide(*endpoint, *candidate) {
-                mate_count += 1;
-            }
-        }
+        let mate_count = coincident_ends(&ends, index)
+            .filter(|other| *other != index)
+            .count();
         if mate_count > 1 {
             return None;
         }
@@ -724,6 +722,23 @@ fn saved_points_coincide(first: [f64; 2], second: [f64; 2]) -> bool {
     points_agree_within(first, second, EPS_PARAMETER_AGREEMENT)
 }
 
+/// The ends of saved curves in a grid whose cells hold every point that
+/// `saved_points_coincide` can join.
+fn saved_end_grid(ends: &[[f64; 2]]) -> PointGrid<[f64; 2], 2> {
+    let scale = ends
+        .iter()
+        .flatten()
+        .fold(1.0, |scale: f64, value| scale.max(value.abs()));
+    PointGrid::of(EPS_PARAMETER_AGREEMENT * scale, ends.iter().copied())
+}
+
+/// The numbers of the ends at the point of `end`, itself included, in no order.
+fn coincident_ends(ends: &PointGrid<[f64; 2], 2>, end: usize) -> impl Iterator<Item = usize> + '_ {
+    let points = ends.points();
+    ends.around(points[end])
+        .filter(move |other| saved_points_coincide(points[*other], points[end]))
+}
+
 pub(in crate::decode) fn saved_profile_chains(
     sketch: &SketchId,
     geometries: &[(u32, SectionGeometry)],
@@ -745,11 +760,8 @@ pub(in crate::decode) fn saved_profile_chains(
         .collect::<Vec<_>>();
     rows.sort_by_key(|(external_id, _)| *external_id);
     let ends = rows.iter().flat_map(|(_, ends)| *ends).collect::<Vec<_>>();
-    let joint = |end: usize| {
-        (0..end)
-            .find(|other| saved_points_coincide(ends[*other], ends[end]))
-            .unwrap_or(end)
-    };
+    let ends = saved_end_grid(&ends);
+    let joint = |end: usize| coincident_ends(&ends, end).min().unwrap_or(end);
     let joints = (0..rows.len())
         .map(|row| [joint(2 * row), joint(2 * row + 1)])
         .collect::<Vec<_>>();
@@ -757,15 +769,7 @@ pub(in crate::decode) fn saved_profile_chains(
         let Chain::Closed(links) = chain else {
             return None;
         };
-        links
-            .iter()
-            .map(|link| {
-                Some(SectionUse {
-                    entity: sketch_entity_id(sketch, rows[link.curve].0)?,
-                    reversed: link.reversed,
-                })
-            })
-            .collect()
+        chain_uses(sketch, links, |row| (rows[row].0, false))
     });
     circles.chain(loops).collect()
 }
@@ -837,14 +841,14 @@ pub(in crate::decode) fn resolved_section_segment_geometry_with_missing_line(
                         [saved_center.u, saved_center.v],
                     ) && (stored_radius.get() - saved_radius.get()).abs()
                         <= EPS_RADIUS_AGREEMENT * radius_scale
-                        && saved_geometry_endpoints(&stored)
-                            .zip(saved_geometry_endpoints(&saved))
-                            .is_some_and(|(stored, saved)| {
-                                stored
-                                    .into_iter()
-                                    .zip(saved)
-                                    .all(|(stored, saved)| saved_points_coincide(stored, saved))
-                            })
+                        && match [&stored, &saved].map(saved_geometry_endpoints) {
+                            [Some(stored), Some(saved)] => stored
+                                .into_iter()
+                                .zip(saved)
+                                .all(|(stored, saved)| saved_points_coincide(stored, saved)),
+                            [None, None] => true,
+                            _ => false,
+                        }
                 }
                 _ => false,
             };

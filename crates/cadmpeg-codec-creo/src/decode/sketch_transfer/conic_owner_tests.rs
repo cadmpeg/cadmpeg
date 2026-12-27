@@ -108,6 +108,10 @@ fn definition(circles: bool, selector: u32) -> FeatureDefinition {
 }
 
 fn emit(definition: &FeatureDefinition) -> Vec<SectionEntity> {
+    emit_with_solved(definition, &BTreeSet::new())
+}
+
+fn emit_with_solved(definition: &FeatureDefinition, solved: &BTreeSet<u32>) -> Vec<SectionEntity> {
     let scan = crate::container::scan_bytes_ok(crate::test_support::build_prt("conic-owner", &[]));
     let mut ir = cadmpeg_ir::document::CadIr::empty();
     let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
@@ -136,7 +140,7 @@ fn emit(definition: &FeatureDefinition) -> Vec<SectionEntity> {
                 unique_saved_ids: &empty_ids,
                 ambiguous_segment_ids: &ambiguous,
                 complete_segment_table: table.is_complete(),
-                solved: &empty_ids,
+                solved,
                 retained_circle_source: None,
                 segment_geometries: &empty_solved_geometries,
                 resolved_segment_geometries: &empty_solved_geometries,
@@ -277,6 +281,15 @@ fn complete_conic_owners_emit_conic_for_every_uninterpreted_selector() {
             .iter()
             .all(|entity| emitted_kind(entity) == "conic"));
     }
+}
+
+#[test]
+fn a_conic_of_the_solved_entity_table_is_no_construction_geometry() {
+    let construction: Vec<_> = emit_with_solved(&definition(false, 0), &BTreeSet::from([41]))
+        .iter()
+        .map(|entity| (entity.id.as_str().ends_with("41"), entity.construction))
+        .collect();
+    assert_eq!(construction, [(true, false), (false, true)]);
 }
 
 #[test]

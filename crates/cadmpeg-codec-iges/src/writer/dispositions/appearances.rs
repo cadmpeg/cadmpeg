@@ -170,7 +170,7 @@ impl AppearanceDrops {
 }
 
 fn holds_everywhere(binding: &AppearanceBinding) -> bool {
-    binding.target.path.is_none() && binding.target.state.is_none()
+    binding.target.current().is_some()
 }
 
 fn binding_drop(

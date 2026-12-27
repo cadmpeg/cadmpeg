@@ -73,7 +73,7 @@ fn assert_support_failure(ir: &CadIr, fails: bool) {
         ProceduralCurveDefinition::Spring(payload) => payload.support_context(),
         _ => panic!("support context"),
     };
-    let sides = super::super::cache_support_endpoint_failures(
+    let sides = crate::eval::carrier_ends::cache_support_endpoint_failures(
         &ctx,
         &index,
         &ir.geometry.curves[0],

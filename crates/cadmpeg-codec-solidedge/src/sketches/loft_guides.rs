@@ -4,7 +4,7 @@
 
 use cadmpeg_core::decode::View;
 
-use super::{pattern_profile, sweep_list, LOFT_GUIDE_COUNT_BASE, LOFT_SECTION_STRIDE};
+use super::{pattern_profile, strided_ids, sweep_list, LOFT_GUIDE_COUNT_BASE, LOFT_SECTION_STRIDE};
 use super::{LOFT_GUIDE_FIRST, PROFILE_AFTER_NAME};
 use crate::layout::{operand_end, operand_slot, sweep_list_header};
 use crate::psm::{Cluster, Object, TypeTable};
@@ -70,18 +70,13 @@ fn listed_guides(
     count_at: usize,
     count: u32,
 ) -> Vec<Result<u32, ()>> {
-    let mut words = Vec::new();
-    let mut at = count_at.checked_add(LOFT_GUIDE_FIRST);
-    for _ in 0..count {
-        let word = at
-            .and_then(|at| View::u32_le_at(object.bytes, at))
-            .filter(|id| pattern_profile::names_profile(cluster, types, *id))
-            .ok_or(());
-        words.push(word);
-        if word.is_err() {
-            break;
-        }
-        at = at.and_then(|at| at.checked_add(LOFT_SECTION_STRIDE));
+    let first = count_at.checked_add(LOFT_GUIDE_FIRST);
+    let (ids, stopped_early) = strided_ids(object, first, Some(count), |id| {
+        pattern_profile::names_profile(cluster, types, id)
+    });
+    let mut words: Vec<Result<u32, ()>> = ids.into_iter().map(Ok).collect();
+    if stopped_early {
+        words.push(Err(()));
     }
     words
 }

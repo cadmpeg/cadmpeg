@@ -19,6 +19,7 @@ crate::ids::id_type!(
 /// Nonempty embedded asset bytes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct AssetData(#[serde(with = "crate::bytes")] Vec<u8>);
 
 #[cfg(feature = "schema")]
@@ -67,6 +68,7 @@ impl<'de> Deserialize<'de> for AssetData {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum AssetContent {
     /// Content embedded in the decoded document.
     Embedded {
@@ -82,9 +84,10 @@ pub enum AssetContent {
 }
 
 /// A document resource referenced by model, drawing, or presentation entities.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "AssetWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct Asset {
     /// Stable asset identity.
     pub id: AssetId,
@@ -104,6 +107,8 @@ pub struct Asset {
     )]
     pub native_ref: Option<Identity>,
 }
+
+entity_schema!(Asset, Asset);
 
 fn deserialize_uri<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
@@ -365,5 +370,3 @@ mod tests {
 cadmpeg_core::named_optional_field!(deserialize_native_ref, Identity, "native_ref");
 cadmpeg_core::named_optional_field!(deserialize_asset_wire_name, String, "name");
 cadmpeg_core::named_optional_field!(deserialize_asset_wire_media_type, String, "media_type");
-
-mod identity_rewrite;

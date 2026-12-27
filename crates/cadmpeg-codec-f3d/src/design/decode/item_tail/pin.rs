@@ -7,6 +7,7 @@ use cadmpeg_core::decode::View;
 
 use super::ItemTails;
 use crate::design::assembly::OPERAND_PATH_LOCATOR_TYPE_GUID;
+use crate::design::decode::scopes::shared_frames::zero_run_end;
 use crate::design::decode::text::{fixed_guid_end, occurrence_key_text};
 use crate::layout::{
     assembly_operand_path_wrapper as wrapper, indexed_design_record_header as header,
@@ -37,11 +38,7 @@ impl ItemTails<'_> {
             .types
             .iter()
             .filter(|registered| {
-                registered.version == PIN_TYPE_VERSION
-                    && registered
-                        .type_guid
-                        .as_str()
-                        .eq_ignore_ascii_case(PIN_TYPE_GUID)
+                registered.version == PIN_TYPE_VERSION && registered.is_type(PIN_TYPE_GUID)
             })
             .flat_map(|registered| registered.entities.values().copied())
             .collect::<HashSet<u64>>();
@@ -61,7 +58,11 @@ impl ItemTails<'_> {
 
     fn pinned_path(&self, pin: u64) -> Option<Vec<DesignOccurrenceKey>> {
         let record = self.record(pin)?;
-        zeros(record, prefix::ZERO_RUN_9, prefix::EXTENSION)?;
+        zero_run_end(
+            record,
+            prefix::ZERO_RUN_9,
+            prefix::EXTENSION - prefix::ZERO_RUN_9,
+        )?;
         let shift = match record.get(prefix::EXTENSION)? {
             0 => 0,
             1 if View::u32_le_at(record, prefix::EXTENSION + 1)? == 0 => EXTENSION_WORD,
@@ -81,7 +82,11 @@ impl ItemTails<'_> {
         {
             return None;
         }
-        zeros(tail, locator_tail::ZERO_TAIL, locator_tail::LEN)?;
+        zero_run_end(
+            tail,
+            locator_tail::ZERO_TAIL,
+            locator_tail::LEN - locator_tail::ZERO_TAIL,
+        )?;
         let holder = self.typed(
             local_reference_target(tail, locator_tail::WRAPPER_REFERENCE, false)?,
             WRAPPER_TYPE_GUID,
@@ -90,7 +95,11 @@ impl ItemTails<'_> {
         {
             return None;
         }
-        zeros(holder, wrapper::ZERO_RUN_10, wrapper::CONSTANT_ONE_BYTE)?;
+        zero_run_end(
+            holder,
+            wrapper::ZERO_RUN_10,
+            wrapper::CONSTANT_ONE_BYTE - wrapper::ZERO_RUN_10,
+        )?;
         path_keys(self.typed(
             local_reference_target(holder, wrapper::PATH_REFERENCE, false)?,
             TYPED_OCCURRENCE_PATH_TYPE_GUID,
@@ -113,17 +122,8 @@ impl ItemTails<'_> {
     }
 }
 
-fn zeros(bytes: &[u8], from: usize, to: usize) -> Option<()> {
-    bytes
-        .get(from..to)?
-        .iter()
-        .all(|byte| *byte == 0)
-        .then_some(())
-}
-
 fn path_keys(path: &[u8]) -> Option<Vec<DesignOccurrenceKey>> {
-    let count_at = header::LEN + PATH_ZEROS;
-    zeros(path, header::LEN, count_at)?;
+    let count_at = zero_run_end(path, header::LEN, PATH_ZEROS)?;
     let count = usize::try_from(View::u32_le_at(path, count_at)?).ok()?;
     if !(1..=MAX_PATH_KEYS).contains(&count) {
         return None;

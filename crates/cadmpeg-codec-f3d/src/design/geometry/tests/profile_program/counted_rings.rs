@@ -344,7 +344,7 @@ fn counted_selection_after(
         super::super::super::arrangement_regions_matching_counted_rings(
             sketch,
             entities,
-            &rings,
+            (&rings, false),
             (&std::collections::HashSet::new(), later),
             PROFILE_PROGRAM_TOLERANCE,
             &ProfileGeometryWork::new(),
@@ -516,7 +516,7 @@ fn inscribed_circle_four_corners_with_tangent_roundoff_and_node_at_zero_resolve(
     assert_eq!(selected.regions.len(), 4);
     assert!(!selected
         .assumptions
-        .holds(RingAssumptions::COINCIDENT_CIRCLE_PIECE));
+        .holds(ProfileNotes::COINCIDENT_CIRCLE_PIECE));
 
     let mut reordered = rings;
     reordered.reverse();
@@ -557,7 +557,7 @@ fn coincident_triangle_with_endpoint_roundoff_resolves_and_real_gap_stays_unreso
     let selected = counted_selection(&sketch, &entities, &[ring])
         .expect("coincident triangle with roundoff touch resolves");
     assert_eq!(selected.regions.len(), 1);
-    assert!(selected.assumptions.holds(RingAssumptions::COINCIDENT));
+    assert!(selected.assumptions.holds(ProfileNotes::COINCIDENT));
 
     let mut gapped = entities;
     gapped[2] = line_entity(&sketch.id, "top", (0.0, 8.0), (4.0 - 1.0e-3, 8.0));
@@ -606,7 +606,7 @@ fn counted_coincident_ring_cuts_a_line_at_an_arc_end_short_by_roundoff() {
     let selected = counted_selection(&sketch, &entities, &[quarter_disc_ring(&entities, [1, 2])])
         .expect("the arc end cuts the line into two pieces");
     assert_eq!(selected.regions.len(), 1);
-    assert!(selected.assumptions.holds(RingAssumptions::COINCIDENT));
+    assert!(selected.assumptions.holds(ProfileNotes::COINCIDENT));
     assert!(selected.identity_unique);
 
     let whole = quarter_disc_ring(&entities, [1, 1]);
@@ -696,7 +696,7 @@ fn multi_region_twin_circle_pi_cancellation_resolves_with_assumption_flag() {
     assert_eq!(selected.regions.len(), 2);
     assert!(selected
         .assumptions
-        .holds(RingAssumptions::COINCIDENT_CIRCLE_PIECE));
+        .holds(ProfileNotes::COINCIDENT_CIRCLE_PIECE));
 
     let mut unpaired = rings;
     unpaired[0].retain(|(entity, _, words)| !(entity.id() == entities[0].id() && *words == [4, 5]));

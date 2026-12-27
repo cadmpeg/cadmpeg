@@ -2457,7 +2457,7 @@ anchor = "and three `f64` at offset 37, the unit plane normal."
 [[record]]
 name = "references_collection"
 kind = "byte"
-parsed_by = "crates/cadmpeg-codec-solidedge/src/assembly/collection.rs"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/collection.rs"
 section = "9.1"
 anchor = "The cluster-0 object of class `References Collection Object` lists the"
 size = 20
@@ -2750,49 +2750,6 @@ anchor = "the total referenced\ndocument count, and the total occurrence count."
 offset = 36
 size = 12
 note = "Trailing header bytes before the first site record."
-
-[[record]]
-name = "constraint_entry"
-kind = "byte"
-parsed_by = "crates/cadmpeg-codec-solidedge/src/assembly/relations.rs"
-section = "9.5"
-anchor = "`n` entries of five"
-size = 5
-
-[[record.field]]
-name = "object"
-offset = 0
-type = "u32"
-source = "spec"
-anchor = "bytes. An entry is a `u32` relation identifier and one zero byte."
-
-[[record.field]]
-name = "mark"
-offset = 4
-type = "u8"
-value = 0
-source = "spec"
-anchor = "bytes. An entry is a `u32` relation identifier and one zero byte."
-
-[[record]]
-name = "constraints_collection"
-kind = "byte"
-parsed_by = "crates/cadmpeg-codec-solidedge/src/assembly/relations.rs"
-section = "9.5"
-anchor = "The cluster-0 object of class `Constraints Collection Object` lists the"
-size = 20
-
-[[record.gap]]
-offset = 0
-size = 16
-note = "§9.5 states no field before the relation count."
-
-[[record.field]]
-name = "count"
-offset = 16
-type = "u32"
-source = "spec"
-anchor = "relations of an assembly document. The `u32` at object offset 16 is the"
 
 [[record]]
 name = "assembly_ground"
@@ -9099,7 +9056,7 @@ kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/body_records.rs"
 section = "12.3"
 anchor = "A `CLSID_JMPartOwner` object that owns bodies holds a `u32` count `N`"
-size = 60
+size = 59
 
 [[record.gap]]
 offset = 0
@@ -9108,7 +9065,7 @@ note = "§12.3 states no field before the entry count."
 
 [[record.gap]]
 offset = 37
-size = 23
+size = 22
 note = "§12.3 states no field between the entry count and the first entry."
 
 [[record.field]]
@@ -9236,7 +9193,7 @@ anchor = "8 zero bytes follow the header"
 [[record]]
 name = "group_member_slots"
 kind = "byte"
-parsed_by = "crates/cadmpeg-codec-solidedge/src/features/part_groups.rs"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/part_groups.rs"
 section = "4.2"
 anchor = "Such a group names no carrier. It stores these fields after the end of its"
 size = 48
@@ -9279,7 +9236,7 @@ anchor = "| 44 + 20·`k` | `u32` identifier of member `k`, from 0 to `c` − 1 |
 [[record]]
 name = "group_mirror_slots"
 kind = "byte"
-parsed_by = "crates/cadmpeg-codec-solidedge/src/features/part_groups.rs"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/part_groups.rs"
 section = "4.2"
 anchor = "A mirror group can store the function name `JMMirrorCopyFunction`"
 size = 104

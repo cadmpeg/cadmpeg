@@ -3,11 +3,12 @@ use std::f64::consts::{PI, TAU};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_ir::geometry::{CurveGeometry as IrCurve, SurfaceGeometry as IrSurface};
+use cadmpeg_ir::math::array::{distance, scale};
 
 use super::{
     analytic_chart, bspline_chart, edge_curve, pcurve, CarrierRefusal, UvMap, MILLIMETRES_PER_METRE,
 };
-use crate::brep::eval::{curve_interval, curve_point, distance, scale, surface_point};
+use crate::brep::eval::{curve_interval, curve_point, surface_point};
 use crate::brep::model::{
     BsplineCurve, BsplineSurface, Conic, CurveGeometry, SurfaceGeometry, Torus,
 };

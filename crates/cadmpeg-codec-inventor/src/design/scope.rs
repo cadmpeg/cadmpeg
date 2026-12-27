@@ -7,14 +7,13 @@
 //! document model names the `PmBrepSegmentType` segment and the flat-pattern
 //! model names the `MbBrepSegmentType` segment.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
 use serde::{Deserialize, Serialize};
 
-use crate::feature::node::{Node, NodeKind};
 use crate::pmdc::{flags_extension, inventor_id, reference_list, PmDcReference, PmDcReferenceList};
 use crate::reader::Cursor;
 use crate::record_identity::{Located, RecordIdentity, RecordPayload};
@@ -352,6 +351,46 @@ pub(crate) fn resolve_scopes(
         }
         by_root.insert((token, root.identity.record_ordinal), (role, root));
     }
+    let tables_by_key: HashMap<(&str, u32), &PmDcParameterTable> = tables
+        .iter()
+        .map(|table| {
+            (
+                (
+                    table.identity.segment_token.as_str(),
+                    table.identity.record_ordinal,
+                ),
+                table,
+            )
+        })
+        .collect();
+    let mut secondary_claims = HashMap::<(&str, u32, u32), usize>::new();
+    for table in tables {
+        let token = table.identity.segment_token.as_str();
+        if document_roots.get(token) != Some(&1) || !table.names.is_empty() {
+            continue;
+        }
+        let Some(root_ordinal) = table.context.record_ordinal() else {
+            continue;
+        };
+        let Some((BrepSegmentRole::Document, root)) = by_root.get(&(token, root_ordinal)) else {
+            continue;
+        };
+        if root.parameter_table.record_ordinal() == Some(table.identity.record_ordinal) {
+            continue;
+        }
+        let unique_members: HashSet<u32> = table
+            .members
+            .references()
+            .iter()
+            .copied()
+            .filter_map(PmDcReference::record_ordinal)
+            .collect();
+        for ordinal in unique_members {
+            *secondary_claims
+                .entry((token, root_ordinal, ordinal))
+                .or_default() += 1;
+        }
+    }
     let mut scopes = ParameterScopes::default();
     for table in tables {
         let token = table.identity.segment_token.as_str();
@@ -364,16 +403,79 @@ pub(crate) fn resolve_scopes(
         let Some((role, root)) = by_root.get(&(token, root_ordinal)) else {
             continue;
         };
-        let scope = match role {
-            BrepSegmentRole::Document => ParameterScope::Document,
+        match role {
+            BrepSegmentRole::Document => {
+                if !table.names.is_empty()
+                    || root.parameter_table.record_ordinal() == Some(table.identity.record_ordinal)
+                {
+                    scopes.insert(
+                        token,
+                        table.identity.record_ordinal,
+                        ParameterScope::Document,
+                        &table.names,
+                    );
+                } else if let Some(primary) = root
+                    .parameter_table
+                    .record_ordinal()
+                    .and_then(|ordinal| tables_by_key.get(&(token, ordinal)).copied())
+                    .filter(|primary| primary.context.record_ordinal() == Some(root_ordinal))
+                {
+                    let primary_members: HashSet<u32> = primary
+                        .members
+                        .references()
+                        .iter()
+                        .copied()
+                        .filter_map(PmDcReference::record_ordinal)
+                        .collect();
+                    let secondary_members: HashSet<u32> = table
+                        .members
+                        .references()
+                        .iter()
+                        .copied()
+                        .filter_map(PmDcReference::record_ordinal)
+                        .collect();
+                    let mut name_counts = HashMap::<u32, usize>::new();
+                    for entry in &primary.names {
+                        if let Some(ordinal) = entry.reference.record_ordinal() {
+                            *name_counts.entry(ordinal).or_default() += 1;
+                        }
+                    }
+                    let delegated: Vec<PmDcNamedReference> = primary
+                        .names
+                        .iter()
+                        .filter(|entry| {
+                            let Some(ordinal) = entry.reference.record_ordinal() else {
+                                return false;
+                            };
+                            secondary_members.contains(&ordinal)
+                                && !primary_members.contains(&ordinal)
+                                && name_counts.get(&ordinal) == Some(&1)
+                                && secondary_claims.get(&(token, root_ordinal, ordinal)) == Some(&1)
+                        })
+                        .cloned()
+                        .collect();
+                    if !delegated.is_empty() {
+                        scopes.insert(
+                            token,
+                            table.identity.record_ordinal,
+                            ParameterScope::Document,
+                            &delegated,
+                        );
+                    }
+                }
+            }
             BrepSegmentRole::FlatPattern => {
                 if root.parameter_table.record_ordinal() != Some(table.identity.record_ordinal) {
                     continue;
                 }
-                ParameterScope::FlatPattern(model_feature_id(root)?)
+                scopes.insert(
+                    token,
+                    table.identity.record_ordinal,
+                    ParameterScope::FlatPattern(model_feature_id(root)?),
+                    &table.names,
+                );
             }
-        };
-        scopes.insert(token, table.identity.record_ordinal, scope, &table.names);
+        }
     }
     Ok(scopes)
 }
@@ -408,50 +510,6 @@ pub(crate) fn resolve_assembly_scopes(
             &table.names,
         );
     }
-}
-
-pub(crate) fn project_model_nodes(
-    ctx: &DecodeContext<'_>,
-    roots: &[PmDcModelRoot],
-    segments: &[BrepSegmentName],
-    first_ordinal: u64,
-) -> Result<Vec<Node>, CodecError> {
-    let mut document_roots = HashMap::<&str, usize>::new();
-    for root in roots {
-        if root_role(root, segments) == Some(BrepSegmentRole::Document) {
-            *document_roots
-                .entry(root.identity.segment_token.as_str())
-                .or_default() += 1;
-        }
-    }
-    let mut nodes = Vec::new();
-    let mut ordinal = first_ordinal;
-    for root in roots {
-        if root_role(root, segments) != Some(BrepSegmentRole::FlatPattern)
-            || document_roots.get(root.identity.segment_token.as_str()) != Some(&1)
-        {
-            continue;
-        }
-        ctx.charge_entities(1, "project Inventor flat-pattern feature")?;
-        nodes.push(Node {
-            id: model_feature_id(root)?,
-            record: root.id(),
-            ordinal,
-            name: None,
-            suppressed: None,
-            placed: false,
-            below_end: false,
-            flat_pattern: true,
-            holder: crate::feature::history::WorkGeometryHolder::User,
-            inputs: Vec::new(),
-            shown: None,
-            kind: NodeKind::FlatPattern,
-        });
-        ordinal = ordinal
-            .checked_add(1)
-            .ok_or_else(|| CodecError::malformed("Inventor feature ordinal overflows"))?;
-    }
-    Ok(nodes)
 }
 
 #[cfg(test)]

@@ -9,9 +9,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::CodecError;
 
-use super::super::state::{RefGraph, State};
-use super::super::walk::Bottom;
-use super::super::{records, Arena, Located, Resolver};
 use super::cost::history;
 use crate::design::evaluation::{EvaluationStatus, StateBase, StateContent, StateDelta};
 use crate::design::refs::RecordRef;
@@ -19,12 +16,15 @@ use crate::document::{CadIr, Topology};
 use crate::ids::{PointId, VertexId};
 use crate::index::ModelIndex;
 use crate::math::Point3;
+use crate::queries::design::{DesignRecords, PositionKey};
+use crate::queries::states::state::{RefGraph, State};
+use crate::queries::states::walk::Bottom;
+use crate::queries::states::{records, Arena, Located, Resolver};
 use crate::report::check::{Check, Finding};
 use crate::schema::EntitySchema;
 use crate::test_support::renamed_topology;
 use crate::units::FinitePoint3;
 use crate::validate::design::fixture::{design_findings, document, family_findings, id};
-use crate::validate::design::records::{DesignRecords, PositionKey};
 use crate::validate::nested_finding;
 use crate::validate::topology::nested;
 

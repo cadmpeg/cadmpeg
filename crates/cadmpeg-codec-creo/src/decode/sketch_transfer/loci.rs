@@ -40,6 +40,9 @@ enum PointLocusKind {
     Center,
 }
 
+/// The place of the section point `point_id`: the first row that has it as its
+/// point, an end, or its center. All rows that share a point identifier have
+/// one point there.
 pub(super) fn section_point_locus(
     definition: &crate::feature::definitions::FeatureDefinition,
     sketch: &SketchId,
@@ -47,7 +50,7 @@ pub(super) fn section_point_locus(
 ) -> Option<SketchLocus> {
     let segments = definition.segments.as_ref()?;
     let unique_entities = |external_id| segments.rows.get(external_id).is_some();
-    let candidates = segments
+    let mut candidates = segments
         .rows
         .ordinary()
         .filter(|segment| unique_entities(segment.external_id))
@@ -158,7 +161,7 @@ pub(super) fn section_point_locus(
                     .flatten()
                 }),
         );
-    let (external_id, kind) = crate::decode::uniqueness::exactly_one(candidates)?;
+    let (external_id, kind) = candidates.next()?;
     let entity = super::super::sketch_ids::sketch_entity_id(sketch, external_id)?;
     Some(match kind {
         PointLocusKind::Entity => SketchLocus::Entity(entity),
@@ -692,17 +695,18 @@ pub(in super::super) fn section_degenerate_axis_line(
     ) {
         return false;
     }
-    let expected_kind = match segment.vertical_horizontal {
-        Some(0) => 2,
-        Some(1) => 1,
-        _ => return false,
+    let Some(fixed) = segment
+        .vertical_horizontal
+        .and_then(SectionAxis::from_selector)
+    else {
+        return false;
     };
     let unary_orientation = complete_section_skamps(definition).any(|skamp| {
-        matches!(
-            (skamp.kind, skamp.items.as_slice()),
-            (kind, [item])
-                if kind == expected_kind && item.entity_id == segment.external_id && item.sense == 0
-        )
+        SectionAxis::from_incidence(skamp.kind) == Some(fixed)
+            && matches!(
+                skamp.items.as_slice(),
+                [item] if item.entity_id == segment.external_id && item.sense == 0
+            )
     });
     let symmetry_axis = complete_section_skamps(definition).any(|skamp| {
         matches!(
@@ -1007,11 +1011,9 @@ pub(in super::super) fn section_skamp_line_midpoint_sources(
         section_skamp_incidence_point(definition, item)
     };
     let candidate =
-        crate::decode::uniqueness::exactly_one(
-            [(first, second), (second, first)].into_iter().filter_map(
-                |(target_item, point_item)| Some((target(target_item)?, point(point_item)?)),
-            ),
-        )?;
+        crate::uniqueness::exactly_one([(first, second), (second, first)].into_iter().filter_map(
+            |(target_item, point_item)| Some((target(target_item)?, point(point_item)?)),
+        ))?;
     Some(candidate)
 }
 
@@ -1023,17 +1025,16 @@ pub(in super::super) fn section_skamp_arc_midpoint_source(
     let (35, [first, second]) = (skamp.kind, skamp.items.as_slice()) else {
         return None;
     };
-    let candidate = crate::decode::uniqueness::exactly_one(
-        [(first, second), (second, first)]
-            .into_iter()
-            .filter_map(|(target, point)| {
+    let candidate =
+        crate::uniqueness::exactly_one([(first, second), (second, first)].into_iter().filter_map(
+            |(target, point)| {
                 (target.sense == 0 && section_skamp_is_arc(definition, target)).then_some(())?;
                 Some((
                     section_skamp_incidence_point(definition, point)?,
                     section_skamp_arc_midpoint(definition, target, coordinates)?,
                 ))
-            }),
-    )?;
+            },
+        ))?;
     Some(candidate)
 }
 
@@ -1324,7 +1325,14 @@ mod tests {
                 },
             ),
         );
-        assert_eq!(section_point_locus(&ambiguous, &sketch, 0), None);
+        assert_eq!(
+            section_point_locus(&ambiguous, &sketch, 0),
+            Some(SketchLocus::Entity(cadmpeg_test_support::ids::mint::<
+                SketchEntityId,
+            >(
+                "creo:featdefs:sketch_entity#917:33"
+            )))
+        );
     }
 
     #[test]

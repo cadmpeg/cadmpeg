@@ -51,16 +51,18 @@ pub(crate) fn state(
             ("owner-body-key", AttributeValue::Integer(owner.into())),
         ] {
             ir.model.attributes.push(SourceAttribute {
-                id: AttributeId::compose(
-                    &cadmpeg_ir::identity_namespace!("solidedge", "display", "mesh-owner"),
-                    cadmpeg_ir::ids::IdentityKey::encode_key_text(&format!(
-                        "{}:{name}",
-                        mesh.tessellation.as_str()
-                    )),
-                ),
-                target: AttributeTarget::Tessellation(mesh.tessellation.clone()).into(),
-                name: name.to_owned(),
                 values: vec![Some(value)],
+                ..SourceAttribute::new(
+                    AttributeId::compose(
+                        &cadmpeg_ir::identity_namespace!("solidedge", "display", "mesh-owner"),
+                        cadmpeg_ir::ids::IdentityKey::encode_key_text(&format!(
+                            "{}:{name}",
+                            mesh.tessellation.as_str()
+                        )),
+                    ),
+                    AttributeTarget::Tessellation(mesh.tessellation.clone()).into(),
+                    name.to_owned(),
+                )
             });
         }
     }
@@ -87,10 +89,7 @@ fn partition_bodies<'s>(
             Ok(brep::body_identifiers(&brep::index_nodes(&records)?))
         })?;
         for identifier in identifiers.unwrap_or_default() {
-            found
-                .entry(identifier)
-                .and_modify(|owner| *owner = None)
-                .or_insert(Some(path));
+            cadmpeg_core::decode::insert_unique(&mut found, identifier, path);
         }
     }
     Ok(found)

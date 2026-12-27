@@ -17,7 +17,7 @@ use super::native_records::{
 };
 use super::records::double_xar::CreoDoubleXarTableRecord;
 use super::records::{expanded_section_records, CreoPrimitiveScalarArrayRecord};
-use super::uniqueness::UniqueById;
+use crate::uniqueness::UniqueById;
 
 pub(super) fn attach_expanded_sections(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,

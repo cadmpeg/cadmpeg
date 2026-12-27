@@ -505,7 +505,7 @@ fn construction_mapping(
     }
 }
 
-pub(crate) fn subset_intervals(subset: &SubsetSurfaceConstruction) -> Option<[[[f64; 2]; 2]; 2]> {
+pub fn subset_intervals(subset: &SubsetSurfaceConstruction) -> Option<[[[f64; 2]; 2]; 2]> {
     let interval = |range: DirectedParameterRange, sense| {
         let range = range.finite_endpoints();
         let [start, end] = range.map(FiniteReal::get);

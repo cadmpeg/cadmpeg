@@ -10,8 +10,8 @@ use cadmpeg_core::CodecError;
 
 use super::{duplicate_record, SourceFidelity};
 use crate::codec::member::Moved;
+use crate::identity_hash::FastBuildHasher;
 use crate::ids::{ProductDefinitionId, UnknownId};
-use crate::index::FastBuildHasher;
 use crate::provenance::{SourceOwner, StreamName};
 
 impl SourceFidelity {

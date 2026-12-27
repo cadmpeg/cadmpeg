@@ -12,9 +12,8 @@ use cadmpeg_ir::physics::{MassProperties, PhysicalMaterial, PhysicsTarget};
 use cadmpeg_ir::topology::{Body, BodyKind};
 use cadmpeg_ir::{AnnotationBuilder, CadIr};
 
-use crate::appearance::bind_material;
+use crate::appearance_binding::bind_material;
 use crate::container::scene_tree::{SceneNode, SceneTree};
-use crate::decode::ModelingGraphScope;
 use crate::design_v11::current::body_of_one_solid;
 use crate::native::display::{display_name, BlockDisplay};
 use crate::native::entity_record::CatiaEntityRecord;
@@ -23,6 +22,7 @@ use crate::native::material::{
     stored_name, Described, StoredDensity, StoredName, StoredRendering, MATERIAL_FIELD,
 };
 use crate::native::{CatiaCatalog, CatiaNative};
+use crate::object_graph::ModelingGraphScope;
 
 pub(crate) struct Part<'n> {
     catalog: Option<&'n CatiaCatalog>,
@@ -403,12 +403,9 @@ pub(crate) fn state_materials(
                 Some(StoredDensity::Absent) | None => None,
             };
             let physical = PhysicalMaterial {
-                id: id.clone(),
                 name: Some(name.to_owned()),
                 density,
-                static_friction: None,
-                dynamic_friction: None,
-                restitution: None,
+                ..PhysicalMaterial::new(id.clone())
             };
             match description.map(|description| &description.rendering) {
                 Some(StoredRendering::Stated(rendering)) => {

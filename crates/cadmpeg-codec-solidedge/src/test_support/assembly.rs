@@ -245,7 +245,7 @@ pub(crate) fn document_of(files: &[(String, Vec<u8>)]) -> Vec<u8> {
     document(&borrowed)
 }
 
-fn assembly_streams(
+pub(crate) fn assembly_streams(
     listed: &[u32],
     occurrences: &[OccurrenceSpec],
     sites: &[SiteSpec<'_>],

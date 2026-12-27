@@ -30,13 +30,14 @@ pub(super) fn project<'a>(
     let mut freedoms = HashMap::new();
     for motion in motions {
         if let Some(stream) = native_stream(&motion.id) {
-            freedoms
-                .entry((stream, motion.joint_record_index))
-                .and_modify(|stored| *stored = None)
-                .or_insert(match motion.freedoms.as_slice() {
+            cadmpeg_core::decode::insert_unique_with(
+                &mut freedoms,
+                (stream, motion.joint_record_index),
+                || match motion.freedoms.as_slice() {
                     [freedom] => Some(freedom.value),
                     _ => None,
-                });
+                },
+            );
         }
     }
     let mut joint_scopes = HashMap::new();
@@ -48,10 +49,11 @@ pub(super) fn project<'a>(
             continue;
         };
         if let Some(Some(freedom)) = freedoms.get(&(stream, joint_index)) {
-            joint_scopes
-                .entry((stream, joint_index))
-                .and_modify(|stored| *stored = None)
-                .or_insert(Some((scope, *freedom)));
+            cadmpeg_core::decode::insert_unique(
+                &mut joint_scopes,
+                (stream, joint_index),
+                (scope, *freedom),
+            );
         }
     }
 

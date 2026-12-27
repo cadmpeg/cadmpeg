@@ -2,8 +2,9 @@
 //! Parse the legacy class-415 Extrude grammar variants.
 
 use super::extrude::frame_layouts::{ScopeFrame, CLASS_415_DISTANCE, CLASS_415_TO_FACE};
-use super::prologue_fields::{unit_normal_at, zeros_in};
+use super::prologue_fields::unit_normal_at;
 use super::shared_frames::marked_record_reference;
+use super::shared_frames::zeros_in;
 use crate::layout::legacy_class_415_one_sided_to_face_extrude_prefix as to_face;
 use crate::layout::legacy_class_415_symmetric_extrude_prefix as symmetric;
 use cadmpeg_core::decode::View;

@@ -160,12 +160,7 @@ pub(crate) fn derived_origin(
     associative: Option<bool>,
     native_ref: Option<Identity>,
 ) -> StoredOrigin {
-    let document = |definition| {
-        Some(DefinitionRef {
-            definition,
-            configuration: None,
-        })
-    };
+    let document = |definition| Some(DefinitionRef::new(definition));
     let (source, document) = match source {
         LinkSource::Elements(source) => (Some(source), None),
         LinkSource::Document(definition) => (None, document(definition)),
@@ -181,11 +176,9 @@ pub(crate) fn derived_origin(
     StoredOrigin::Linked(Box::new(Link {
         source,
         document,
-        transform: None,
-        scale: None,
         associative,
-        state: None,
         native_ref,
+        ..Link::new()
     }))
 }
 
@@ -200,10 +193,9 @@ pub(crate) fn source_selection(
     definition: &ProductDefinitionId,
 ) -> Option<SetSelection> {
     let context = || {
-        Some(PickContext::Definition(DefinitionRef {
-            definition: definition.clone(),
-            configuration: None,
-        }))
+        Some(PickContext::Definition(DefinitionRef::new(
+            definition.clone(),
+        )))
     };
     let mut picks = Vec::with_capacity(bodies.len() + sketches.len());
     let mut seen_bodies = BTreeSet::new();

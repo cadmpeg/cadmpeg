@@ -15,7 +15,6 @@ use cadmpeg_f3d_native::bytes::Reference;
 
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
-use crate::layout::combine_body_node_prefix as combine_node;
 use crate::layout::combine_body_selection_prefix as combine_selection;
 use crate::layout::combine_compact_operation_prefix as combine_compact;
 use crate::layout::combine_extended_reference_operation_prefix as combine_extended;
@@ -61,21 +60,19 @@ impl MiddleLists {
         scope: &DesignParameterScope,
         class_types: &HashMap<u32, &SegmentType>,
     ) -> Self {
-        let is_base = |guid: &str| guid.eq_ignore_ascii_case(COMBINE_BASE_TYPE_GUID);
         let derived = scope
             .class_tag
             .as_str()
             .parse()
             .ok()
             .and_then(|class_tag: u32| class_types.get(&class_tag))
-            .and_then(|row| row.base_type_guid.value())
-            .is_some_and(|base| is_base(base.as_str()));
+            .is_some_and(|row| row.has_base(COMBINE_BASE_TYPE_GUID));
         if !derived {
             return Self::Unstated;
         }
         let mut versions = class_types
             .values()
-            .filter(|row| is_base(row.type_guid.as_str()))
+            .filter(|row| row.is_type(COMBINE_BASE_TYPE_GUID))
             .map(|row| row.version);
         match (versions.next(), versions.next()) {
             (Some(1), None) => Self::Two,
@@ -924,27 +921,16 @@ fn browser_node(
     let [node_at, node_end] = records.offsets(record_index) else {
         return None;
     };
-    if bytes
-        .get(*node_at + combine_node::ZERO_RUN_10..*node_at + combine_node::GUID_CODE_UNIT_COUNT)?
-        != [0; 10]
-    {
-        return None;
-    }
-    let guid_end = fixed_guid_end(bytes, *node_at + combine_node::GUID_CODE_UNIT_COUNT)?;
-    let mut cursor = guid_end.checked_add(2)?;
-    if !matches!(bytes.get(guid_end..cursor)?, [0 | 1, 0 | 1]) {
-        return None;
-    }
-    let body_entity_suffix = u32::try_from(take_reference(bytes, &mut cursor)?.local()?.0).ok()?;
-    let creating_scope_record_index =
-        u32::try_from(take_reference(bytes, &mut cursor)?.local()?.0).ok()?;
-    if cursor != *node_end {
+    let record = bytes.get(*node_at..*node_end)?;
+    let payload = super::super::presentation::parse_browser_node_payload(record)?;
+    let creating_scope = payload.creating_scope?;
+    if payload.end_offset != record.len() {
         return None;
     }
     Some(DesignCombineBodyNode {
         record_index,
-        body_entity_suffix,
-        creating_scope_record_index,
+        body_entity_suffix: u32::try_from(payload.entity_suffix).ok()?,
+        creating_scope_record_index: u32::try_from(creating_scope).ok()?,
     })
 }
 

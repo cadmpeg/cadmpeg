@@ -9,7 +9,7 @@ use crate::test_support::test_drawing_and_trimming::{
     wrong_typed_network_instance_file,
 };
 use crate::test_support::test_owned::{
-    owned_test_file, owned_test_file_with_global, OwnedTestEntity,
+    owned_spec, owned_test_file, owned_test_file_with_global, OwnedTestEntity,
 };
 use crate::test_support::{
     assert_lossless, code_count, decode, decode_container, iges_arena, record_where,
@@ -407,6 +407,49 @@ fn decode_reports_product_occurrence_depth_truncation() {
             "IGES product occurrence expansion reached its configured nesting-depth limit"
         );
         assert_eq!(source_tag(loss), Some("directory_entry:D259"));
+    }
+}
+
+#[test]
+fn an_instance_that_contains_itself_is_reported_where_the_expansion_stops() {
+    for (file, occurrences, cyclic) in [
+        (
+            "\
+FIRST@00000200 308,1,5HFIRST,1,7;
+SECOND@00000200 308,1,6HSECOND,1,7;
+OUTER 408,1,0,0,0,1;
+INNER 408,3,0,0,0,1;",
+            2,
+            vec!["directory_entry:D7"],
+        ),
+        (
+            "\
+FIRST@00000200 308,1,5HFIRST,1,7;
+INFIRST 408,1,0,0,0,1;
+SECOND@00000200 308,1,6HSECOND,1,3;
+INSECOND 408,5,0,0,0,1;",
+            0,
+            vec!["directory_entry:D3", "directory_entry:D7"],
+        ),
+    ] {
+        let result = decode_container(owned_spec(file));
+        assert_eq!(
+            iges_arena(&result, "product_occurrences").len(),
+            occurrences
+        );
+        let expansion = &iges_arena(&result, "product_occurrence_expansion")[0];
+        assert_eq!(
+            expansion.fields().unwrap()["issues"],
+            cadmpeg_core::json!(["cycle"])
+        );
+        let tags = result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code.local_code() == "occurrence.expansion-cyclic")
+            .filter_map(source_tag)
+            .collect::<Vec<_>>();
+        assert_eq!(tags, cyclic);
     }
 }
 

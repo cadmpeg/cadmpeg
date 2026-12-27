@@ -10,12 +10,14 @@
 //! [`LossNote`] in this crate: it fixes the loss category and severity from
 //! the code, and it leaves only the per-instance message to the caller.
 
+use std::collections::BTreeMap;
+
 use cadmpeg_ir::report::loss::{
     LossKind, LossNamespace, LossNote, LossTaxonomy, NamespacedLossKind,
 };
 use cadmpeg_ir::report::Severity;
 
-use crate::brep::resolve::ENDPOINT_TOLERANCE;
+use crate::tolerance::ENDPOINT_TOLERANCE;
 
 const NAMESPACE: LossNamespace<'static> = cadmpeg_ir::loss_namespace!("pvz");
 
@@ -75,6 +77,10 @@ pub(crate) enum PvzLossCode {
     ExactFaceUnboundedOmitted,
     ExactCoedgeDegenerateOmitted,
     ExactHeadBitsUnknown,
+    /// An edge record coincides with more than one other record (§8.20).
+    ExactEdgePartnerAssumed,
+    /// A closed shell inside another one was read as a void (§8.20).
+    ExactShellVoidAssumed,
 }
 }
 
@@ -120,6 +126,8 @@ impl PvzLossCode {
             Self::ExactFaceUnboundedOmitted => "exact.face-unbounded-omitted",
             Self::ExactCoedgeDegenerateOmitted => "exact.coedge-degenerate-omitted",
             Self::ExactHeadBitsUnknown => "exact.head-bits-unknown",
+            Self::ExactEdgePartnerAssumed => "exact.edge-partner-assumed",
+            Self::ExactShellVoidAssumed => "exact.shell-void-assumed",
         }
     }
 
@@ -162,7 +170,9 @@ impl PvzLossCode {
             | Self::ExactEdgeUsesMerged
             | Self::ExactFaceUnboundedOmitted
             | Self::ExactCoedgeDegenerateOmitted
-            | Self::ExactHeadBitsUnknown => Severity::Warning,
+            | Self::ExactHeadBitsUnknown
+            | Self::ExactEdgePartnerAssumed
+            | Self::ExactShellVoidAssumed => Severity::Warning,
             Self::ExactSurfaceUntyped => Severity::Error,
         }
     }
@@ -213,12 +223,58 @@ impl PvzLossCode {
             Self::ExactEdgeUsesMerged => LossTaxonomy::DecodeDiagnostic,
             Self::ExactFaceUnboundedOmitted => LossTaxonomy::GeometryNotTransferred,
             Self::ExactCoedgeDegenerateOmitted => LossTaxonomy::TopologyNotTransferred,
-            Self::ExactHeadBitsUnknown => LossTaxonomy::DecodeDiagnostic,
+            Self::ExactHeadBitsUnknown
+            | Self::ExactEdgePartnerAssumed
+            | Self::ExactShellVoidAssumed => LossTaxonomy::DecodeDiagnostic,
         }
     }
 
-    pub(crate) fn tally_message(self, member: &str, count: usize) -> String {
-        let what = match self {
+    /// What a [`LossTally`] counts under this code.
+    fn counted(self) -> String {
+        match self {
+            Self::StructureDefinitionAttributes => {
+                "typed definitions carry bytes after their name whose meaning is an open item \
+                 (PVZ-04); the bytes were not transferred"
+                    .to_owned()
+            }
+            Self::StructureOccurrenceAttributes => {
+                "occurrences carry placement flags or extension bytes whose meaning is an open \
+                 item (PVZ-05); the placements were transferred without them"
+                    .to_owned()
+            }
+            Self::StructureOccurrenceUndecoded => {
+                "occurrences use an undefined placement encoding and were not placed".to_owned()
+            }
+            Self::StructureBoundsNotTransferred => {
+                "geometry elements carry bounds; the model has no definition bounds field, so the \
+                 bounds were not transferred (PVZ-27)"
+                    .to_owned()
+            }
+            Self::StructurePropertyAttributes => {
+                "typed properties carry three bytes after their value whose meaning is an open \
+                 item (PVZ-09); the bytes were not transferred"
+                    .to_owned()
+            }
+            Self::GeometryPreambleUndecoded => {
+                "geometry members carry the 19-byte preamble block whose fields are an open item \
+                 (PVZ-11); the block was not transferred"
+                    .to_owned()
+            }
+            Self::AttributeAppearanceTail => {
+                "appearance references carry a 17-byte tail whose meaning is an open item \
+                 (PVZ-12); the tails were not transferred"
+                    .to_owned()
+            }
+            Self::TessellationPatchFields => {
+                "tessellation patch headers carry face_ref, flag, and refs fields whose meaning is \
+                 an open item (PVZ-14); the fields were not transferred"
+                    .to_owned()
+            }
+            Self::TessellationTextureCoordinates => {
+                "tessellation vertices carry texture coordinates; the texture binding is an open \
+                 item (PVZ-17), so the coordinates were not transferred"
+                    .to_owned()
+            }
             Self::ExactRecordUninterpreted => {
                 "exact-stream records with no settled meaning not transferred (tag 0x0a and \
                  undefined tags)"
@@ -257,9 +313,18 @@ impl PvzLossCode {
             Self::ExactCoedgeDegenerateOmitted => {
                 "coedges on collapsed singular edges left out of their loops".to_owned()
             }
+            Self::ExactEdgePartnerAssumed => {
+                "edge records coincide with more than one other record; each was joined to the \
+                 nearest one"
+                    .to_owned()
+            }
+            Self::ExactShellVoidAssumed => {
+                "closed shells lie inside another closed shell; each was written as a void of it, \
+                 because the stream stores no face side"
+                    .to_owned()
+            }
             other => format!("instances of {}", other.code()),
-        };
-        format!("geometry member {member:?}: {count} {what}")
+        }
     }
 
     #[must_use]
@@ -281,6 +346,33 @@ impl PvzLossCode {
     #[must_use]
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         LossNote::new(self.kind(), message).with_severity(self.severity())
+    }
+}
+
+/// Counts of the losses that repeat, one note for each code.
+#[derive(Debug, Default)]
+pub(crate) struct LossTally {
+    counts: BTreeMap<PvzLossCode, usize>,
+}
+
+impl LossTally {
+    pub(crate) fn add(&mut self, code: PvzLossCode, count: usize) {
+        if count > 0 {
+            *self.counts.entry(code).or_default() += count;
+        }
+    }
+
+    pub(crate) fn merge(&mut self, other: &Self) {
+        for (code, count) in &other.counts {
+            self.add(*code, *count);
+        }
+    }
+
+    /// The notes, each with `scope` before its count.
+    pub(crate) fn notes<'a>(&'a self, scope: &'a str) -> impl Iterator<Item = LossNote> + 'a {
+        self.counts
+            .iter()
+            .map(move |(code, count)| code.note(format!("{scope}{count} {}", code.counted())))
     }
 }
 
@@ -332,6 +424,8 @@ mod tests {
                 "exact.face-unbounded-omitted",
                 "exact.coedge-degenerate-omitted",
                 "exact.head-bits-unknown",
+                "exact.edge-partner-assumed",
+                "exact.shell-void-assumed",
             ]
         );
     }

@@ -4,6 +4,7 @@
 use super::shared_frames::exact_indexed_header_at;
 use super::shared_frames::exact_same_segment_record_reference;
 use super::shared_frames::rigid_transform_at;
+use super::shared_frames::zeros_in;
 use crate::design::assembly::{
     path_keys_allow_wrapper_gap, typed_path_wrapper_gap, RigidGroupLocatorLayout,
 };
@@ -349,36 +350,28 @@ fn exact_assembly_operand_path_envelope(
         }
         let (locator_length, scope_backlink, wrapper_reference, constant_two, zero_tail) =
             if let Some(layout) = group_layout.filter(|layout| layout.wide && assemble) {
-                if bytes
-                    .get(
-                        locator_at.checked_add(wide_locator::ZERO_RUN_28)?
-                            ..locator_at.checked_add(wide_locator::PREFIX_WORD)?,
+                if !zeros_in(
+                    bytes,
+                    locator_at.checked_add(wide_locator::ZERO_RUN_28)?
+                        ..locator_at.checked_add(wide_locator::PREFIX_WORD)?,
+                ) || !matches!(
+                    View::u32_le_at(bytes, locator_at.checked_add(wide_locator::PREFIX_WORD)?)?,
+                    crate::layout::assembly_locator_prefix_two::WORD_VALUE
+                        | crate::layout::assembly_locator_prefix_three::WORD_VALUE
+                ) || !zeros_in(
+                    bytes,
+                    locator_at.checked_add(wide_locator::ZERO_RUN_13)?
+                        ..locator_at.checked_add(layout.construction_reference)?,
+                ) || if layout.null_construction {
+                    bytes.get(locator_at.checked_add(layout.construction_reference)?)? != &0
+                } else {
+                    exact_same_segment_record_reference(
+                        bytes,
+                        locator_at.checked_add(layout.construction_reference)?,
                     )?
-                    .iter()
-                    .any(|byte| *byte != 0)
-                    || !matches!(
-                        View::u32_le_at(bytes, locator_at.checked_add(wide_locator::PREFIX_WORD)?)?,
-                        crate::layout::assembly_locator_prefix_two::WORD_VALUE
-                            | crate::layout::assembly_locator_prefix_three::WORD_VALUE
-                    )
-                    || bytes
-                        .get(
-                            locator_at.checked_add(wide_locator::ZERO_RUN_13)?
-                                ..locator_at.checked_add(layout.construction_reference)?,
-                        )?
-                        .iter()
-                        .any(|byte| *byte != 0)
-                    || if layout.null_construction {
-                        bytes.get(locator_at.checked_add(layout.construction_reference)?)? != &0
-                    } else {
-                        exact_same_segment_record_reference(
-                            bytes,
-                            locator_at.checked_add(layout.construction_reference)?,
-                        )?
-                        .0 == 0
-                    }
-                    || bytes.get(locator_at.checked_add(layout.scope_backlink.checked_sub(1)?)?)
-                        != Some(&0)
+                    .0 == 0
+                } || bytes.get(locator_at.checked_add(layout.scope_backlink.checked_sub(1)?)?)
+                    != Some(&0)
                 {
                     return None;
                 }
@@ -387,22 +380,17 @@ fn exact_assembly_operand_path_envelope(
                 }
                 layout.offsets()
             } else if wide {
-                if bytes
-                    .get(
-                        locator_at.checked_add(wide_locator::ZERO_RUN_28)?
-                            ..locator_at.checked_add(wide_locator::PREFIX_WORD)?,
-                    )?
-                    .iter()
-                    .any(|byte| *byte != 0)
-                    || View::u32_le_at(bytes, locator_at.checked_add(wide_locator::PREFIX_WORD)?)?
-                        != 3
-                    || bytes
-                        .get(
-                            locator_at.checked_add(wide_locator::ZERO_RUN_13)?
-                                ..locator_at.checked_add(wide_locator::NONZERO_RECORD_REFERENCE)?,
-                        )?
-                        .iter()
-                        .any(|byte| *byte != 0)
+                if !zeros_in(
+                    bytes,
+                    locator_at.checked_add(wide_locator::ZERO_RUN_28)?
+                        ..locator_at.checked_add(wide_locator::PREFIX_WORD)?,
+                ) || View::u32_le_at(bytes, locator_at.checked_add(wide_locator::PREFIX_WORD)?)?
+                    != 3
+                    || !zeros_in(
+                        bytes,
+                        locator_at.checked_add(wide_locator::ZERO_RUN_13)?
+                            ..locator_at.checked_add(wide_locator::NONZERO_RECORD_REFERENCE)?,
+                    )
                     || exact_same_segment_record_reference(
                         bytes,
                         locator_at.checked_add(wide_locator::NONZERO_RECORD_REFERENCE)?,
@@ -469,13 +457,11 @@ fn exact_assembly_operand_path_envelope(
                 layout.offsets()
             } else if variable_reference {
                 if locator_class_tag != "390"
-                    || bytes
-                        .get(
-                            locator_at.checked_add(variable_path_locator::ZERO_SEPARATOR)?
-                                ..locator_at.checked_add(variable_path_locator::SCOPE_BACKLINK)?,
-                        )?
-                        .iter()
-                        .any(|byte| *byte != 0)
+                    || !zeros_in(
+                        bytes,
+                        locator_at.checked_add(variable_path_locator::ZERO_SEPARATOR)?
+                            ..locator_at.checked_add(variable_path_locator::SCOPE_BACKLINK)?,
+                    )
                     || rigid_transform_at(
                         bytes,
                         locator_at.checked_add(variable_path_locator::TRANSFORM)?,
@@ -769,9 +755,7 @@ fn exact_assembly_operand_path(
                     });
                     position = after_guid;
                 }
-                if View::u32_le_at(bytes, position)? != 2
-                    || !bytes.get(position + 4..end)?.iter().all(|byte| *byte == 0)
-                {
+                if View::u32_le_at(bytes, position)? != 2 || !zeros_in(bytes, position + 4..end) {
                     return None;
                 }
             }
@@ -934,7 +918,7 @@ fn exact_assembly_operand_path(
                                 }
                                 occurrence_lists.push(list);
                             }
-                            if !bytes.get(position..limit)?.iter().all(|byte| *byte == 0) {
+                            if !zeros_in(bytes, position..limit) {
                                 return None;
                             }
                         }

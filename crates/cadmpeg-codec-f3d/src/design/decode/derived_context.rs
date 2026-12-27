@@ -4,6 +4,7 @@
 //! stored as one `DerivedContext` record", and f3d-open-items.md, DR-4548 and
 //! DR-4764).
 
+use crate::design::decode::scopes::shared_frames::zero_run_end;
 use std::collections::BTreeSet;
 
 use cadmpeg_core::container::ContainerRole;
@@ -235,13 +236,7 @@ impl Fields<'_> {
     }
 
     fn zeros(&mut self, count: usize) -> Option<()> {
-        let end = self.at.checked_add(count)?;
-        self.frame
-            .get(self.at..end)?
-            .iter()
-            .all(|byte| *byte == 0)
-            .then_some(())?;
-        self.at = end;
+        self.at = zero_run_end(self.frame, self.at, count)?;
         Some(())
     }
 
@@ -631,12 +626,7 @@ fn parse_operation(
 fn base_form(types: &[SegmentTypeData]) -> Option<DerivedContextForm> {
     let mut versions = types
         .iter()
-        .filter(|row| {
-            row.type_guid
-                .as_str()
-                .eq_ignore_ascii_case(EXTERNAL_DERIVE_TYPE)
-                && row.module == DESIGN_MODULE_FUSION
-        })
+        .filter(|row| row.is_type(EXTERNAL_DERIVE_TYPE) && row.module == DESIGN_MODULE_FUSION)
         .map(|row| row.version);
     let version = versions.next()?;
     versions
@@ -668,13 +658,8 @@ fn layout(row: &SegmentTypeData, bases: Bases) -> Option<Layout> {
     if let Some(version) = ExternalDeriveVersion::of(row) {
         return OperationLayout::new(version, bases.operation).map(Layout::Operation);
     }
-    let context = row.module == DESIGN_MODULE_FUSION
-        && row.type_guid.as_str().eq_ignore_ascii_case(CONTEXT_TYPE)
-        && row.version == CONTEXT_VERSION
-        && row
-            .base_type_guid
-            .value()
-            .is_some_and(|base| base.as_str().eq_ignore_ascii_case(EXTERNAL_DERIVE_TYPE));
+    let context = row.is_registered_as((CONTEXT_TYPE, CONTEXT_VERSION, DESIGN_MODULE_FUSION))
+        && row.has_base(EXTERNAL_DERIVE_TYPE);
     bases.context.filter(|_| context).map(Layout::Context)
 }
 

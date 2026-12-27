@@ -80,10 +80,7 @@ pub(crate) fn owner_places(
         let Some(stream) = native_stream(owner.id()) else {
             continue;
         };
-        by_index
-            .entry((stream, owner.record_index()))
-            .and_modify(|found| *found = None)
-            .or_insert(Some(owner));
+        cadmpeg_core::decode::insert_unique(&mut by_index, (stream, owner.record_index()), owner);
     }
     parameters
         .iter()
@@ -412,25 +409,19 @@ fn record(
         );
     }
     DesignParameter {
-        id: parameter.id.clone(),
-        scope,
         owner: owner.cloned().map(ParameterOwner::Feature),
-        position: None,
         name: Some(name),
         kind: Some(kind),
         unit,
-        definition: ParameterDefinition::Unset,
         value,
         display: parameter.display.map(|display| match display {
             Display::Diameter => DimensionDisplay::Diameter,
             Display::Radius => DimensionDisplay::Radius,
         }),
-        tolerance: None,
-        decimals: None,
         comment: parameter.comment.clone(),
-        native_options: NativeOptions::new(),
         source_settings,
         native_ref: native_record_id(parameter.record.clone()),
+        ..DesignParameter::new(parameter.id.clone(), scope, ParameterDefinition::Unset)
     }
 }
 

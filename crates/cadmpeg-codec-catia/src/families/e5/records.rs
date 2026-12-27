@@ -21,6 +21,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveAngle, PositiveLength, PositiveReal};
+use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
 
@@ -978,38 +979,10 @@ pub(super) fn expand_nurbs_axis(
     })
 }
 
-fn radius_scaled_right_handed(
-    axis_u: [f64; 3],
-    axis_v: [f64; 3],
-    axis_w: [f64; 3],
-    radius: f64,
-) -> bool {
-    let length = |row: [f64; 3]| (row[0] * row[0] + row[1] * row[1] + row[2] * row[2]).sqrt();
-    if !relative_close(length(axis_u), radius, SPHERE_CHART_RELATIVE)
-        || !relative_close(length(axis_v), radius, SPHERE_CHART_RELATIVE)
-        || !relative_close(length(axis_w), radius, SPHERE_CHART_RELATIVE)
-    {
-        return false;
-    }
-    let dot = |left: [f64; 3], right: [f64; 3]| {
-        left[0] * right[0] + left[1] * right[1] + left[2] * right[2]
-    };
-    let squared = radius * radius;
-    if dot(axis_u, axis_v).abs() > SPHERE_CHART_RELATIVE * squared
-        || dot(axis_v, axis_w).abs() > SPHERE_CHART_RELATIVE * squared
-        || dot(axis_w, axis_u).abs() > SPHERE_CHART_RELATIVE * squared
-    {
-        return false;
-    }
-    let cross = [
-        axis_u[1] * axis_v[2] - axis_u[2] * axis_v[1],
-        axis_u[2] * axis_v[0] - axis_u[0] * axis_v[2],
-        axis_u[0] * axis_v[1] - axis_u[1] * axis_v[0],
-    ];
-    let expected = [axis_w[0] * radius, axis_w[1] * radius, axis_w[2] * radius];
-    relative_close(cross[0], expected[0], SPHERE_CHART_RELATIVE)
-        && relative_close(cross[1], expected[1], SPHERE_CHART_RELATIVE)
-        && relative_close(cross[2], expected[2], SPHERE_CHART_RELATIVE)
+fn radius_scaled_right_handed(axes: [[f64; 3]; 3], radius: f64) -> bool {
+    let units = axes.map(|axis| Vector3::from(axis.map(|value| value / radius)));
+    Transform::from_columns(units)
+        .is_some_and(|chart| chart.rigid_mirrored(2.0 * SPHERE_CHART_RELATIVE) == Some(false))
 }
 
 fn e5_sphere(data: &[u8], record: E5Record) -> Option<(SurfaceGeometry, [FiniteReal; 2])> {
@@ -1034,7 +1007,7 @@ fn e5_sphere(data: &[u8], record: E5Record) -> Option<(SurfaceGeometry, [FiniteR
     let axis_u = axis(axis_u);
     let axis_v = axis(axis_v);
     let axis_w = axis(axis_w);
-    if !radius_scaled_right_handed(axis_u, axis_v, axis_w, radius) {
+    if !radius_scaled_right_handed([axis_u, axis_v, axis_w], radius) {
         return None;
     }
     let azimuth = [azimuth[0].get(), azimuth[1].get()];
@@ -1197,29 +1170,8 @@ fn left_handed_frame(
     frame_v: [FiniteReal; 3],
     axis: [FiniteReal; 3],
 ) -> Option<bool> {
-    if !orthogonal_unit_rows(frame_u, frame_v) {
-        return None;
-    }
-    let row = |values: [FiniteReal; 3]| [values[0].get(), values[1].get(), values[2].get()];
-    let frame_u = row(frame_u);
-    let frame_v = row(frame_v);
-    let axis = row(axis);
-    let length = (axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]).sqrt();
-    let dot = |left: [f64; 3], right: [f64; 3]| {
-        left[0] * right[0] + left[1] * right[1] + left[2] * right[2]
-    };
-    if (length - 1.0).abs() > E5_PLANE_AXIS_TOLERANCE
-        || dot(axis, frame_u).abs() > E5_PLANE_AXIS_TOLERANCE
-        || dot(axis, frame_v).abs() > E5_PLANE_AXIS_TOLERANCE
-    {
-        return None;
-    }
-    let cross = [
-        frame_u[1] * frame_v[2] - frame_u[2] * frame_v[1],
-        frame_u[2] * frame_v[0] - frame_u[0] * frame_v[2],
-        frame_u[0] * frame_v[1] - frame_u[1] * frame_v[0],
-    ];
-    Some(dot(axis, cross) < 0.0)
+    let columns = [frame_u, frame_v, axis].map(|row| row.map(FiniteReal::get).into());
+    Transform::from_columns(columns)?.rigid_mirrored(2.0 * E5_PLANE_AXIS_TOLERANCE)
 }
 
 /// A 185-byte cone chart. `frame_u`, `frame_v`, and `axis` are orthogonal unit

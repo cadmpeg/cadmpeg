@@ -105,6 +105,7 @@ fn freecad_volumes() {
         ("geometry_topology.FCStd", "#Revolved:", 198.0 * PI),
         ("core_operations.FCStd", "#Mirror:", 90.0 * PI),
         ("core_operations.FCStd", "#Loft:", 224.0 * PI),
+        ("core_operations.FCStd", "#Sweep:", 72.0 * PI),
         ("geometry_topology.FCStd", "#Swept:", 80.0 * PI),
     ] {
         let report = reports

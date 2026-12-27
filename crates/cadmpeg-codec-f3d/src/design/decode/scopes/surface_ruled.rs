@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `SurfaceRuled` operation scopes.
 
-use super::point_direction::{point_direction_carrier_at, PointDirectionBoundary};
-use crate::design::decode::operands::entity_selections::sole_identity_selection;
+use super::point_direction::{
+    point_direction_carrier_at, selector_identity, PointDirectionBoundary,
+};
+use super::shared_frames::{marked_record_reference, marked_reference_run, MARKED_REFERENCE_LEN};
 use crate::design::decode::text::fixed_relaxed_guid_text;
 use crate::layout::{surface_ruled_controls as controls, surface_ruled_scope_header as header};
 use crate::metastream::IndexedRecordOffsets;
@@ -15,7 +17,6 @@ use cadmpeg_f3d_native::records::feature::surface_ops::{
     DesignRuledSurfaceOperation,
 };
 
-const LOCAL_REFERENCE_LEN: usize = 11;
 const NULL_GUID: &str = "00000000-0000-0000-0000-000000000000";
 
 pub(super) fn exact_ruled_surface_operation(
@@ -117,11 +118,9 @@ fn boolean(byte: u8) -> Option<bool> {
 }
 
 fn references(view: &mut View<'_>) -> Option<Vec<u32>> {
-    let stored = view.u32_le()?;
-    let count = view.counted(u64::from(stored), LOCAL_REFERENCE_LEN)?.get();
-    let run = view.take(count.checked_mul(LOCAL_REFERENCE_LEN)?)?;
-    run.chunks_exact(LOCAL_REFERENCE_LEN)
-        .map(|reference| local_reference_target(reference, 0, false))
+    marked_reference_run(view)?
+        .chunks_exact(MARKED_REFERENCE_LEN)
+        .map(|reference| marked_record_reference(reference, 0))
         .collect()
 }
 
@@ -181,16 +180,8 @@ pub(super) fn direction(
             carrier_record_index: carrier,
             selector_record_index,
             vector,
-            frame: decoded.frame(bytes, version, |record| {
-                Some((
-                    *records.offsets(record).first()?,
-                    types.get(u64::from(record))?,
-                ))
-            }),
-            selection: records
-                .offsets(selector_record_index)
-                .first()
-                .and_then(|start| sole_identity_selection(bytes, selector_record_index, *start)),
+            frame: decoded.stream_frame(bytes, version, records, types),
+            selection: selector_identity(bytes, records, selector_record_index),
         }),
     )
 }

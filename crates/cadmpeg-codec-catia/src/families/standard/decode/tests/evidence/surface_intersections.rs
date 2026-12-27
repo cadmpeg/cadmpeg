@@ -39,10 +39,10 @@ fn standard_planar_spline_edge_solves_line_and_retains_intersection_construction
         ));
     }
     for index in 0..2 {
-        ir.geometry.surfaces.push(Surface {
-            id: SurfaceId::mint(format!("catia:test:surface#surface-{index}"))
+        ir.geometry.surfaces.push(Surface::new(
+            SurfaceId::mint(format!("catia:test:surface#surface-{index}"))
                 .expect("identity grammar"),
-            geometry: test_geometry::plane(
+            test_geometry::plane(
                 Point3::new(0.0, 0.0, 0.0),
                 if index == 0 {
                     Vector3::new(0.0, 0.0, 1.0)
@@ -51,8 +51,7 @@ fn standard_planar_spline_edge_solves_line_and_retains_intersection_construction
                 },
                 Vector3::new(1.0, 0.0, 0.0),
             ),
-            source_object: None,
-        });
+        ));
     }
     let support = StandardCurveSupport {
         pos: 12,
@@ -139,25 +138,23 @@ fn standard_sphere_plane_spline_edge_derives_unbounded_circle_carrier() {
     let plane_id =
         SurfaceId::mint("catia:test:surface#plane".to_string()).expect("identity grammar");
     ir.geometry.surfaces.extend([
-        Surface {
-            id: sphere_id.clone(),
-            geometry: sphere_surface(
+        Surface::new(
+            sphere_id.clone(),
+            sphere_surface(
                 Point3::new(1.0, 2.0, 3.0),
                 Vector3::new(0.0, 0.0, 1.0),
                 Vector3::new(1.0, 0.0, 0.0),
                 2.0,
             ),
-            source_object: None,
-        },
-        Surface {
-            id: plane_id.clone(),
-            geometry: test_geometry::plane(
+        ),
+        Surface::new(
+            plane_id.clone(),
+            test_geometry::plane(
                 Point3::new(1.0, 3.0, 3.0),
                 Vector3::new(0.0, 1.0, 0.0),
                 Vector3::new(1.0, 0.0, 0.0),
             ),
-            source_object: None,
-        },
+        ),
     ]);
     let support = StandardCurveSupport {
         pos: 12,
@@ -213,25 +210,23 @@ fn standard_cylinder_plane_spline_edge_derives_ellipse_carrier() {
     let plane_id =
         SurfaceId::mint("catia:test:surface#plane".to_string()).expect("identity grammar");
     ir.geometry.surfaces.extend([
-        Surface {
-            id: cylinder_id.clone(),
-            geometry: cylinder_surface(
+        Surface::new(
+            cylinder_id.clone(),
+            cylinder_surface(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 1.0, 0.0),
                 Vector3::new(1.0, 0.0, 0.0),
                 2.0,
             ),
-            source_object: None,
-        },
-        Surface {
-            id: plane_id.clone(),
-            geometry: test_geometry::plane(
+        ),
+        Surface::new(
+            plane_id.clone(),
+            test_geometry::plane(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, sqrt_three / 2.0, -0.5),
                 Vector3::new(1.0, 0.0, 0.0),
             ),
-            source_object: None,
-        },
+        ),
     ]);
     let support = StandardCurveSupport {
         pos: 12,
@@ -432,12 +427,10 @@ fn same_surface_spline_requires_an_exact_ruled_surface_generator() {
     };
     let solve = |geometry, points: [Point3; 2]| {
         let mut ir = CadIr::empty();
-        ir.geometry.surfaces.push(Surface {
-            id: SurfaceId::mint("catia:test:surface#surface".to_string())
-                .expect("identity grammar"),
+        ir.geometry.surfaces.push(Surface::new(
+            SurfaceId::mint("catia:test:surface#surface".to_string()).expect("identity grammar"),
             geometry,
-            source_object: None,
-        });
+        ));
         ir.geometry
             .points
             .extend(points.into_iter().enumerate().map(|(index, position)| {
@@ -547,11 +540,7 @@ fn a_plane_along_the_axis_cuts_a_cylinder_in_a_line() {
             let id = SurfaceId::mint(format!("catia:test:surface#{index}")).expect("surface id");
             indices.insert(id.clone(), index);
             bindings.push((id.clone(), true, 0));
-            ir.geometry.surfaces.push(Surface {
-                id,
-                geometry,
-                source_object: None,
-            });
+            ir.geometry.surfaces.push(Surface::new(id, geometry));
         }
         for (index, end) in ends.into_iter().enumerate() {
             ir.geometry.points.push(Point::new(
@@ -628,16 +617,15 @@ fn equal_intersecting_cylinders_have_conic_sections_at_oblique_angles() {
             let id = SurfaceId::mint(format!("catia:test:surface#{index}")).expect("surface id");
             indices.insert(id.clone(), index);
             bindings.push((id.clone(), true, 0));
-            ir.geometry.surfaces.push(Surface {
+            ir.geometry.surfaces.push(Surface::new(
                 id,
-                geometry: cylinder_surface(
+                cylinder_surface(
                     Point3::new(0.0, 0.0, 0.0),
                     axis,
                     Vector3::new(0.0, 1.0, 0.0),
                     radius,
                 ),
-                source_object: None,
-            });
+            ));
         }
         let support = StandardCurveSupport {
             pos: 0,

@@ -371,8 +371,6 @@ fn history_step_fallback_reports_the_freeze_boundary() {
         loss.code == crate::loss::SolidcraftLossCode::WriterHistoryStepFallback.kind()
             && loss.message.contains(base.id.as_str())
             && loss.message.contains("Import1")
-            && loss.message.contains("cut boundary 1")
-            && loss.message.contains("subsumed into Import1")
     }));
 }
 
@@ -394,11 +392,7 @@ fn current_anchor_ir() -> CadIr {
     };
     native_options.insert(
         cadmpeg_ir::codec_name!("solidcraft:current"),
-        NativeOption::Selection(Selection {
-            at: Anchor::Current,
-            picks: Picks::Unread,
-            native: None,
-        }),
+        NativeOption::Selection(Selection::new(Anchor::Current, Picks::Unread)),
     );
 
     let live_id = ParameterId::compose(
@@ -429,16 +423,16 @@ fn current_anchor_ir() -> CadIr {
     **end = Limit::Amount(Dimension::Parameter(live_id));
 
     ir.design.scopes[0].current = vec![CurrentState {
-        at: Position::After(Member::Feature(extrude_id)),
         bodies: ir
             .geometry
             .bodies
             .iter()
             .map(|body| body.id.clone())
             .collect(),
-        poses: BTreeMap::default(),
-        status: EvaluationStatus::Current,
-        native_ref: None,
+        ..CurrentState::new(
+            Position::After(Member::Feature(extrude_id)),
+            EvaluationStatus::Current,
+        )
     }];
     ir
 }

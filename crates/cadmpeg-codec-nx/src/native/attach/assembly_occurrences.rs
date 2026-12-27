@@ -14,7 +14,7 @@ use cadmpeg_ir::products::{
 };
 use cadmpeg_ir::report::loss::LossNote;
 
-use crate::decode::ids::IdScope;
+use crate::ids::IdScope;
 use crate::loss::NxLossCode;
 use crate::native::assembly_children::AssemblyChildren;
 use crate::native::assembly_placement::AssemblyPlacement;

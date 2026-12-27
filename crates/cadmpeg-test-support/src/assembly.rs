@@ -7,7 +7,6 @@ use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ops::assembly::Place;
-use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::document::EntityRewrite;
 use cadmpeg_ir::examples::unit_cube;
@@ -99,16 +98,7 @@ pub fn push_placing_timeline(ir: &mut CadIr, occurrence: &OccurrenceId, built: b
     let member = Member::Feature(feature.clone());
     ir.design.features.push(crate::design::bare_feature(
         feature,
-        FeatureOperation::Place(Box::new(Place {
-            occurrence: occurrence.clone(),
-            placement: None,
-            scale: None,
-            base: None,
-            constraints: Vec::new(),
-            packaged: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        })),
+        FeatureOperation::Place(Box::new(Place::new(occurrence.clone()))),
     ));
     ir.design.containers.push(Container::Ordered {
         id: timeline.clone(),

@@ -538,7 +538,7 @@ fn a_chain_through_a_construction_object_names_its_assumption() {
         .iter()
         .map(|feature| feature.id.clone())
         .collect();
-    assert_eq!(ids, [20, 31, 7].map(crate::features::feature_id));
+    assert_eq!(ids, [20, 31, 7].map(crate::feature_list::feature_id));
     let assumed: Vec<_> = result
         .report()
         .losses
@@ -636,7 +636,7 @@ fn a_pattern_group_without_a_carrier_is_a_folder_and_names_its_assumption() {
         .iter()
         .map(|feature| feature.id.clone())
         .collect();
-    assert_eq!(ids, [31, 7, 9].map(crate::features::feature_id));
+    assert_eq!(ids, [31, 7, 9].map(crate::feature_list::feature_id));
     let (Container::Ordered { folders, .. }, _) = timeline_of(&single) else {
         panic!("the timeline is an ordered container");
     };

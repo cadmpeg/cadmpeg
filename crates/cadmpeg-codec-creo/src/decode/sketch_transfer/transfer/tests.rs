@@ -111,6 +111,41 @@ fn a_saved_spline_without_a_unique_identifier_is_one_section_curve() {
     );
 }
 
+#[test]
+fn an_incomplete_saved_spline_of_an_unplaced_section_is_reported() {
+    let mut scan = empty_section_scan();
+    scan.features.definitions[0]
+        .saved_section
+        .as_mut()
+        .expect("saved section")
+        .entities = vec![crate::feature::definitions::FeatureSavedEntity::Spline(
+        crate::feature::definitions::FeatureSavedSpline {
+            entity_id: Some(4),
+            declared_point_count: Some(5),
+            interpolation_points: [0.0, 1.0, 2.0, 3.0].map(|u| [u, u * u, 0.0]).to_vec(),
+            interpolation_points_body: Vec::new(),
+            endpoint_tangents: None,
+            parameters: None,
+            offset: 10,
+        },
+    )];
+    assert!(scan.features.section_transforms.is_empty());
+    let mut losses = Vec::new();
+    crate::decode::with_service_context(|ctx| {
+        super::transfer_sketches(
+            ctx,
+            &scan,
+            &mut cadmpeg_ir::document::CadIr::empty(),
+            &mut cadmpeg_ir::AnnotationBuilder::new(),
+            &mut losses,
+            &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
+        )
+    })
+    .expect("transfer the sketches");
+    let code = crate::loss::CreoLossCode::SectionSplineUnresolved.kind();
+    assert_eq!(losses.iter().filter(|loss| loss.code == code).count(), 1);
+}
+
 fn equation_scan() -> (crate::container::ContainerScan<'static>, usize) {
     let mut scan = empty_section_scan();
     let definition = &mut scan.features.definitions[0];
