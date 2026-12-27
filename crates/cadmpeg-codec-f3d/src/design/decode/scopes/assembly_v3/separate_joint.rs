@@ -202,3 +202,6 @@ fn names_paths(
     }
     Some(())
 }
+
+#[cfg(test)]
+mod tests;
