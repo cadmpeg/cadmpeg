@@ -860,28 +860,19 @@ fn an_offset_work_plane_resolves_a_matching_sketch_profile_parent_and_rejects_mi
             y_axis: UnitVector3::normalized(Vector3::new(-1.0, 0.0, 0.0)).unwrap(),
             z_axis: UnitVector3::normalized(Vector3::new(normal[0], normal[1], normal[2])).unwrap(),
         };
-        document.sketches.records.push(Sketch {
-            id: sketch_id.clone(),
-            owner: sketch_feature_id,
-            name: None,
-            plane: SketchPlane::Placed(Box::new(cadmpeg_ir::design::construction::Construction {
+        document.sketches.records.push(Sketch::new(
+            sketch_id.clone(),
+            sketch_feature_id,
+            SketchPlane::Placed(Box::new(cadmpeg_ir::design::construction::Construction {
                 inputs: Vec::new(),
                 after: Vec::new(),
                 solution: None,
                 mode: None,
                 resolved: Some(sk_frame),
-                resolved_in: BTreeMap::default(),
+                resolved_in: std::collections::BTreeMap::default(),
             })),
-            origin: None,
-            solve: SketchSolve {
-                state: None,
-                status: cadmpeg_ir::design::evaluation::EvaluationStatus::Current,
-            },
-            loops: Vec::new(),
-            native_options: BTreeMap::default(),
-            source_settings: BTreeMap::default(),
-            native_ref: None,
-        });
+            SketchSolve::new(cadmpeg_ir::design::evaluation::EvaluationStatus::Current),
+        ));
         document = document.parameter(
             "AlongDistance",
             length.clone(),

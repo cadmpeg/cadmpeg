@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded polynomial approximation of a native rolling-ball face carrier.
 
-use super::bezier::{quintic_poles, segment_knots, BezierPatch};
+use super::bezier::{quintic_poles, segment_knots};
 use super::interval_parameter;
 use super::parameter_cache::memoize;
 
@@ -9,20 +9,14 @@ use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::{self, admission::EvaluationAdmission};
 use cadmpeg_ir::geometry::nurbs::bezier::value;
-use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
+use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
-use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::SurfaceGeometry;
 use cadmpeg_ir::index::ModelIndex;
-use cadmpeg_ir::math::solve::solve_dense;
 use cadmpeg_ir::math::Point3;
 
 use crate::wire::records::{ConsolidatedFamily, ConsolidatedRecord};
 
-const HOLDOUT_STEPS: u8 = 20;
-// resource-cap: MAX_FIT_ERROR_MM = N
-const MAX_FIT_ERROR_MM: f64 = 0.001;
-const MIN_PIVOT: f64 = 1.0e-12;
 const LOOP_CLOSURE_MM: f64 = 0.001;
 const LOOP_ORIENTATION_SAMPLES: usize = 40;
 const MIN_LOOP_UV_AREA: f64 = 1.0e-10;
@@ -137,48 +131,6 @@ fn chart_v(value: f64, bounds: Option<[f64; 2]>) -> Option<f64> {
     Some(value.clamp(lower, upper))
 }
 
-pub(super) fn fit(
-    ir: &CadIr,
-    carrier: &SurfaceGeometry,
-    u_range: [f64; 2],
-    v_range: [f64; 2],
-) -> Option<NurbsSurface> {
-    if !u_range
-        .iter()
-        .chain(v_range.iter())
-        .all(|value| value.is_finite())
-        || u_range[0] >= u_range[1]
-        || v_range[0] >= v_range[1]
-    {
-        return None;
-    }
-    let evaluate = &surface_evaluator(ir, carrier);
-    let row = |step: u8, steps: u8| {
-        let u = interval_parameter(u_range, f64::from(step) / f64::from(steps));
-        move |v| evaluate(u, v).map(Point3::from)
-    };
-    let rows = [row(0, 3), row(1, 3), row(2, 3), row(3, 3)];
-    let patch = BezierPatch::through(&rows, v_range, quintic_poles)?;
-    for i in 0..=HOLDOUT_STEPS {
-        let row = row(i, HOLDOUT_STEPS);
-        for j in 0..=HOLDOUT_STEPS {
-            let [s, t] = [i, j].map(|step| f64::from(step) / f64::from(HOLDOUT_STEPS));
-            let error = row(interval_parameter(v_range, t))?.distance(patch.point(s, t));
-            if !error.is_finite() || error > MAX_FIT_ERROR_MM {
-                return None;
-            }
-        }
-    }
-    let rows = patch.0.map(|row| row.map(Point3::from).to_vec()).to_vec();
-    NurbsSurface::new(
-        NurbsSurfaceAxis::new(3, segment_knots(&u_range, 3), false),
-        NurbsSurfaceAxis::new(5, segment_knots(&v_range, 5), false),
-        NurbsPoleGrid::Polynomial { rows },
-        false,
-    )
-    .ok()
-}
-
 pub(super) fn fit_edge(
     ir: &CadIr,
     carrier: &SurfaceGeometry,
@@ -276,7 +228,7 @@ pub(super) fn fit_edge_with_error_seeded(
     tolerance: f64,
 ) -> Option<NurbsCurve> {
     let initial_spans = seeded_initial_spans(range, seed_knots)?;
-    let (knots, poles) = fit_bezier_lanes_seeded(&initial_spans, evaluate, tolerance)?;
+    let (knots, poles) = fit_bezier_lanes(&initial_spans, evaluate, tolerance)?;
     let points = poles
         .into_iter()
         .map(|[x, y, z]| Point3::new(x, y, z))
@@ -312,15 +264,7 @@ fn seeded_initial_spans([lo, hi]: [f64; 2], seed_knots: &[f64]) -> Option<Vec<[f
     Some(spans)
 }
 
-pub(super) fn fit_bezier_lanes<const N: usize>(
-    range: [f64; 2],
-    evaluate: impl Fn(f64) -> Option<[f64; N]>,
-    tolerance: f64,
-) -> Option<(Vec<f64>, Vec<[f64; N]>)> {
-    fit_bezier_lanes_seeded(&[range], evaluate, tolerance)
-}
-
-fn fit_bezier_lanes_seeded<const N: usize>(
+fn fit_bezier_lanes<const N: usize>(
     initial_spans: &[[f64; 2]],
     evaluate: impl Fn(f64) -> Option<[f64; N]>,
     tolerance: f64,
@@ -512,295 +456,8 @@ pub(super) fn closed_patch(
     (closed.len() == 1).then(|| closed.remove(0))
 }
 
-const RECTANGULAR_U_DEGREE: usize = 5;
-const RECTANGULAR_V_DEGREE: usize = 5;
-const RECTANGULAR_U_SPANS: usize = 4;
-const RECTANGULAR_V_SPANS: usize = 2;
-// resource-cap: MAX_NATIVE_FIT_STATIONS = 4
-const MAX_NATIVE_FIT_STATIONS: usize = 64;
-const RECTANGULAR_V_POLES: usize = 9;
-const RECTANGULAR_HOLDOUT_U: usize = 60;
-const RECTANGULAR_HOLDOUT_V: usize = 30;
-pub(super) struct FittedRectangularPatch {
-    pub(super) surface: NurbsSurface,
-    pub(super) max_curve: NurbsCurve,
-    pub(super) upper_curve: NurbsCurve,
-    pub(super) min_curve: NurbsCurve,
-    pub(super) lower_curve: NurbsCurve,
-}
-
-fn basis_row(knots: &[f64], count: usize, t: f64) -> Option<Vec<f64>> {
-    let basis = eval::SpanBasis::at(knots, count, t)?;
-    let mut values = basis.values().peekable();
-    Some(
-        (0..count)
-            .map(|index| {
-                values
-                    .next_if(|value| value.0 == index)
-                    .map_or(0.0, |value| value.1)
-            })
-            .collect(),
-    )
-}
-
-fn knot_vector(low: f64, high: f64, spans: usize) -> Option<Vec<f64>> {
-    let mut knots = vec![low; 6];
-    for i in 1..spans {
-        let knot = low + (high - low) * (f64_from_index(i)?) / (f64_from_index(spans)?);
-        knots.extend([knot; 3]);
-    }
-    knots.extend([high; 6]);
-    Some(knots)
-}
-
-pub(super) fn fit_rectangular_patch(
-    definition: &ProceduralSurfaceDefinition,
-    [u_min, u_max]: [f64; 2],
-) -> Option<FittedRectangularPatch> {
-    let ProceduralSurfaceDefinition::RollingBallJet(stations) = definition else {
-        return None;
-    };
-    let uniform = knot_vector(u_min, u_max, RECTANGULAR_U_SPANS)?;
-    fit_patch_with_knots(definition, [u_min, u_max], uniform).or_else(|| {
-        let interior = stations
-            .stations()
-            .iter()
-            .map(|station| station.knot.get())
-            .filter(|knot| *knot > u_min && *knot < u_max)
-            .take(MAX_NATIVE_FIT_STATIONS + 1)
-            .collect::<Vec<_>>();
-        if interior.len() > MAX_NATIVE_FIT_STATIONS {
-            return None;
-        }
-        let mut knots = Vec::new();
-        knots.extend([u_min; 6]);
-        for knot in interior {
-            knots.extend([knot; 3]);
-        }
-        knots.extend([u_max; 6]);
-        fit_patch_with_knots(definition, [u_min, u_max], knots)
-    })
-}
-
-fn fit_patch_with_knots(
-    definition: &ProceduralSurfaceDefinition,
-    [u_min, u_max]: [f64; 2],
-    ku: Vec<f64>,
-) -> Option<FittedRectangularPatch> {
-    let u_poles = ku.len().checked_sub(RECTANGULAR_U_DEGREE + 1)?;
-    let eval_at = |u: f64, v: f64| -> Option<[f64; 3]> {
-        let pt = eval::rolling_ball_jet_point(definition, u.clamp(u_min, u_max), v)
-            .ok()?
-            .get();
-        Some([pt.x, pt.y, pt.z])
-    };
-    let kv = knot_vector(0.0, 1.0, RECTANGULAR_V_SPANS)?;
-    let mut gu = Vec::with_capacity(u_poles);
-    for i in 0..u_poles {
-        let sum: f64 = ku[i + 1..=i + 5].iter().sum();
-        gu.push(sum / 5.0);
-    }
-    let mut gv = Vec::with_capacity(RECTANGULAR_V_POLES);
-    for j in 0..RECTANGULAR_V_POLES {
-        let sum: f64 = kv[j + 1..=j + 5].iter().sum();
-        gv.push(sum / 5.0);
-    }
-    let rows = |knots: &[f64], sites: &[f64]| {
-        sites
-            .iter()
-            .map(|site| basis_row(knots, sites.len(), *site))
-            .collect::<Option<Vec<_>>>()
-    };
-    let mut bu = rows(&ku, &gu)?;
-    let mut bv = rows(&kv, &gv)?;
-    let mut samples = (0..u_poles)
-        .map(|_| [[0.0; 3]; RECTANGULAR_V_POLES])
-        .collect::<Vec<_>>();
-    for (i, u) in gu.iter().enumerate() {
-        for (j, v) in gv.iter().enumerate() {
-            samples[i][j] = eval_at(*u, *v)?;
-        }
-    }
-    let mut intermediate = samples
-        .iter()
-        .map(|row| row.iter().flatten().copied().collect::<Vec<_>>())
-        .collect::<Vec<_>>();
-    solve_dense(&mut bu, &mut intermediate, MIN_PIVOT)?;
-    let mut along_v = (0..RECTANGULAR_V_POLES)
-        .map(|j| {
-            intermediate
-                .iter()
-                .flat_map(|row| row[3 * j..3 * j + 3].iter().copied())
-                .collect::<Vec<_>>()
-        })
-        .collect::<Vec<_>>();
-    solve_dense(&mut bv, &mut along_v, MIN_PIVOT)?;
-    let poles = (0..u_poles)
-        .map(|i| {
-            std::array::from_fn::<_, RECTANGULAR_V_POLES, _>(|j| {
-                std::array::from_fn::<_, 3, _>(|axis| along_v[j][3 * i + axis])
-            })
-        })
-        .collect::<Vec<_>>();
-    let holdout_v = (0..=RECTANGULAR_HOLDOUT_V)
-        .map(|j| {
-            let v = f64_from_index(j)? / f64_from_index(RECTANGULAR_HOLDOUT_V)?;
-            Some((v, basis_row(&kv, RECTANGULAR_V_POLES, v)?))
-        })
-        .collect::<Option<Vec<_>>>()?;
-    for i in 0..=RECTANGULAR_HOLDOUT_U {
-        let u = u_min
-            + (u_max - u_min) * (f64_from_index(i)?) / (f64_from_index(RECTANGULAR_HOLDOUT_U)?);
-        let u_weights = basis_row(&ku, u_poles, u)?;
-        for (v, v_weights) in &holdout_v {
-            let v = *v;
-            let actual = eval_at(u, v)?;
-            let mut fitted = [0.0; 3];
-            for (r, uw) in u_weights.iter().enumerate() {
-                for (c, vw) in v_weights.iter().enumerate() {
-                    let w = uw * vw;
-                    for axis in 0..3 {
-                        fitted[axis] += w * poles[r][c][axis];
-                    }
-                }
-            }
-            let err = (0..3)
-                .map(|axis| (actual[axis] - fitted[axis]).powi(2))
-                .sum::<f64>()
-                .sqrt();
-            if !err.is_finite() || err > MAX_FIT_ERROR_MM {
-                return None;
-            }
-        }
-    }
-    let max_points = (0..RECTANGULAR_V_POLES)
-        .map(|j| {
-            Point3::new(
-                poles[u_poles - 1][j][0],
-                poles[u_poles - 1][j][1],
-                poles[u_poles - 1][j][2],
-            )
-        })
-        .collect();
-    let upper_points = (0..u_poles)
-        .map(|i| Point3::new(poles[i][8][0], poles[i][8][1], poles[i][8][2]))
-        .collect();
-    let min_points = (0..RECTANGULAR_V_POLES)
-        .map(|j| Point3::new(poles[0][j][0], poles[0][j][1], poles[0][j][2]))
-        .collect();
-    let lower_points = (0..u_poles)
-        .map(|i| Point3::new(poles[i][0][0], poles[i][0][1], poles[i][0][2]))
-        .collect();
-
-    let max_curve = NurbsCurve::from_lanes(
-        u32::try_from(RECTANGULAR_V_DEGREE).ok()?,
-        kv.clone(),
-        max_points,
-        None,
-        false,
-    )
-    .ok()?;
-    let upper_curve = NurbsCurve::from_lanes(
-        u32::try_from(RECTANGULAR_U_DEGREE).ok()?,
-        ku.clone(),
-        upper_points,
-        None,
-        false,
-    )
-    .ok()?;
-    let min_curve = NurbsCurve::from_lanes(
-        u32::try_from(RECTANGULAR_V_DEGREE).ok()?,
-        kv.clone(),
-        min_points,
-        None,
-        false,
-    )
-    .ok()?;
-    let lower_curve = NurbsCurve::from_lanes(
-        u32::try_from(RECTANGULAR_U_DEGREE).ok()?,
-        ku.clone(),
-        lower_points,
-        None,
-        false,
-    )
-    .ok()?;
-
-    let surface_points = poles
-        .iter()
-        .map(|row| {
-            row.iter()
-                .map(|point| Point3::new(point[0], point[1], point[2]))
-                .collect()
-        })
-        .collect();
-    let surface = NurbsSurface::new(
-        NurbsSurfaceAxis::new(u32::try_from(RECTANGULAR_U_DEGREE).ok()?, ku, false),
-        NurbsSurfaceAxis::new(u32::try_from(RECTANGULAR_V_DEGREE).ok()?, kv, false),
-        NurbsPoleGrid::Polynomial {
-            rows: surface_points,
-        },
-        false,
-    )
-    .ok()?;
-    Some(FittedRectangularPatch {
-        surface,
-        max_curve,
-        upper_curve,
-        min_curve,
-        lower_curve,
-    })
-}
-
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn rectangular_patch_fits_a_range_that_ends_at_or_below_zero() {
-        use cadmpeg_ir::geometry::blends::{
-            RollingBallJetDerivative, RollingBallJetSite, RollingBallJetStation,
-            RollingBallJetStations,
-        };
-        use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-        use cadmpeg_ir::math::Point3;
-        use cadmpeg_ir::scalar::FiniteReal;
-        use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
-
-        let finite = |value| FiniteReal::new(value).expect("finite");
-        let point = |x, y, z| FinitePoint3::new(Point3::new(x, y, z)).expect("finite");
-        let derivative = |x| {
-            let along = FiniteVector3::from_components(finite(x), finite(0.0), finite(0.0));
-            RollingBallJetDerivative {
-                first_limit: along,
-                second_limit: along,
-                center: along,
-                angle: finite(0.0),
-            }
-        };
-        for range in [[-1.0, 0.0], [-2.0, -1.0], [1.0, 2.0]] {
-            let stations = range
-                .map(|u| RollingBallJetStation {
-                    knot: finite(u),
-                    multiplicity: 6,
-                    site: RollingBallJetSite {
-                        first_limit: point(u, 1.0, 0.0),
-                        second_limit: point(u, 0.0, 1.0),
-                        center: point(u, 0.0, 0.0),
-                        angle: finite(std::f64::consts::FRAC_PI_2),
-                        first_derivative: derivative(1.0),
-                        second_derivative: derivative(0.0),
-                    },
-                })
-                .to_vec();
-            let jet = RollingBallJetStations::from_parts(5, stations).expect("jet");
-            let patch = super::fit_rectangular_patch(
-                &ProceduralSurfaceDefinition::RollingBallJet(jet),
-                range,
-            )
-            .expect("a straight quarter pipe fits");
-            let end = patch.max_curve.control_points()[0];
-            assert!(end.distance(Point3::new(range[1], 1.0, 0.0)) < 1.0e-9);
-        }
-    }
-
     #[test]
     fn lifted_edge_shares_its_adaptive_span_endpoints() {
         use super::{

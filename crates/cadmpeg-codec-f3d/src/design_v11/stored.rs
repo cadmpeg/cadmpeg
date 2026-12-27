@@ -16,6 +16,7 @@ use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::records::feature::base_feature::{
     DesignBaseFeatureConstruction, DesignMovedBody,
 };
+use cadmpeg_f3d_native::records::sketch_placement::placements_agree;
 
 pub(super) mod consumed;
 
@@ -134,9 +135,12 @@ fn moved(
     else {
         return operation;
     };
-    let map = first
-        .map()
-        .filter(|map| moved.iter().all(|body| body.map().as_ref() == Some(map)));
+    let map = first.map().filter(|map| {
+        moved.iter().all(|body| {
+            body.map()
+                .is_some_and(|other| placements_agree(*map, other))
+        })
+    });
     let transform = map.and_then(crate::design::components::neutral_motion);
     if transform.is_none() {
         source.unread.push(UNREAD_PLACEMENT);
@@ -148,12 +152,8 @@ fn moved(
         .collect();
     *origin = StoredOrigin::Linked(Box::new(Link {
         source: Some(source.selection(picks, "the moved bodies")),
-        document: None,
         transform,
-        scale: None,
-        associative: None,
-        state: None,
-        native_ref: None,
+        ..Link::new()
     }));
     native_options.insert(
         cadmpeg_ir::codec_name!("f3d:source_removed"),
@@ -323,14 +323,10 @@ pub(super) fn inline_mesh(source: &mut Source<'_>) -> Option<FeatureOperation> {
 pub(super) fn form(source: &Source<'_>) -> Option<FeatureOperation> {
     let subds = source.read.cages(&source.scope.form_cages)?;
     (!subds.is_empty()).then(|| {
-        FeatureOperation::Form(Box::new(Form {
-            cage: Topology {
-                subds,
-                ..Topology::default()
-            },
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        }))
+        FeatureOperation::Form(Box::new(Form::new(Topology {
+            subds,
+            ..Topology::default()
+        })))
     })
 }
 

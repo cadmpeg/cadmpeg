@@ -264,6 +264,8 @@ fn a_cut_paste_without_entries_takes_its_sources_from_its_groups() {
     let unplaced = |value| DesignMovedBody::unplaced(source(value));
     let shift = crate::test_support::translation(3.0, 0.0, 0.0);
     let apart = placements(shift.try_into().unwrap());
+    let last_place = crate::test_support::translation(1.0e-12, 0.0, 0.0);
+    let near = placements(last_place.try_into().unwrap());
     let between = |object, placements| Placement::Between {
         object,
         placements: Box::new(placements),
@@ -275,6 +277,7 @@ fn a_cut_paste_without_entries_takes_its_sources_from_its_groups() {
             [equal(), between(50, apart)],
             [placed(91), DesignMovedBody::between(source(92), apart)],
         ),
+        ([between(50, near), equal()], [placed(91), placed(92)]),
         ([between(49, apart), equal()], [unplaced(91), placed(92)]),
         ([Placement::Unread, equal()], [unplaced(91), placed(92)]),
     ] {

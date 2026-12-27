@@ -53,10 +53,11 @@ fn charted_quarter_circle() -> ProjectedBrep {
 
 /// [`charted_quarter_circle`] with the chart points at `radii` from the axis.
 fn quarter_circle_charted_at(radii: [f64; 9]) -> ProjectedBrep {
-    let surface = |name: &str, geometry: SolvedSurfaceGeometry| Surface {
-        id: SurfaceId::mint(key(name)).unwrap(),
-        source_object: None,
-        geometry: SurfaceGeometry::Solved(geometry),
+    let surface = |name: &str, geometry: SolvedSurfaceGeometry| {
+        Surface::new(
+            SurfaceId::mint(key(name)).unwrap(),
+            SurfaceGeometry::Solved(geometry),
+        )
     };
     let floor = surface(
         "floor",
@@ -102,7 +103,7 @@ fn quarter_circle_charted_at(radii: [f64; 9]) -> ProjectedBrep {
     .unwrap();
     let side = |surface: &Surface| IntcurveSupportSide {
         surface: Some(surface.id.clone()),
-        pcurve: None,
+        ..IntcurveSupportSide::new()
     };
     let context = IntcurveSupportContext::try_new(
         [side(&floor), side(&tube)],
@@ -124,15 +125,13 @@ fn quarter_circle_charted_at(radii: [f64; 9]) -> ProjectedBrep {
             cache: Some(LegacyCache::try_new(STATED_FIT_TOLERANCE).unwrap()),
         },
     ));
-    brep.curves.push(Curve {
-        id: curve.clone(),
-        parameter_range: None,
-        source_object: None,
-        geometry: CurveGeometry::Procedural {
+    brep.curves.push(Curve::new(
+        curve.clone(),
+        CurveGeometry::Procedural {
             construction,
             cache: Some(SolvedCurveGeometry::Nurbs(chart)),
         },
-    });
+    ));
     let ends = [0.3, 1.1];
     for (index, angle) in ends.iter().enumerate() {
         let position = on_circle(*angle);
@@ -141,24 +140,25 @@ fn quarter_circle_charted_at(radii: [f64; 9]) -> ProjectedBrep {
             FinitePoint3::new(position).unwrap(),
             None,
         ));
-        brep.vertices.push(Vertex {
-            id: VertexId::mint(key(&format!("v{index}"))).unwrap(),
-            point: PointId::mint(key(&format!("p{index}"))).unwrap(),
-            tolerance: None,
-        });
+        brep.vertices.push(Vertex::new(
+            VertexId::mint(key(&format!("v{index}"))).unwrap(),
+            PointId::mint(key(&format!("p{index}"))).unwrap(),
+        ));
     }
     brep.edges.push(Edge {
-        id: EdgeId::mint(key("edge")).unwrap(),
-        carrier: EdgeCarrier::new(
-            Some(curve),
-            Some([ends[0] * RADIUS + 0.01, ends[1] * RADIUS - 0.01]),
-        )
-        .unwrap(),
         ends: Some(EdgeEnds::new(
             VertexId::mint(key("v0")).unwrap(),
             VertexId::mint(key("v1")).unwrap(),
         )),
         tolerance: cadmpeg_ir::scalar::PositiveLength::new(STATED_FIT_TOLERANCE),
+        ..Edge::new(
+            EdgeId::mint(key("edge")).unwrap(),
+            EdgeCarrier::new(
+                Some(curve),
+                Some([ends[0] * RADIUS + 0.01, ends[1] * RADIUS - 0.01]),
+            )
+            .unwrap(),
+        )
     });
     brep
 }
@@ -279,33 +279,27 @@ fn floor_face_on_quarter_circle() -> ProjectedBrep {
     let lp = LoopId::mint(key("floor-loop")).unwrap();
     let coedge = CoedgeId::mint(key("floor-coedge")).unwrap();
     let pcurve = PcurveId::mint(key("floor-pcurve")).unwrap();
-    brep.faces.push(Face {
-        id: face.clone(),
-        shell: ShellId::mint(key("shell")).unwrap(),
-        surface: brep.surfaces[0].id.clone(),
-        sense: Sense::Forward,
-        loops: FaceLoops::unspecified(vec![lp.clone()]),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+    brep.faces.push(Face::new(
+        face.clone(),
+        ShellId::mint(key("shell")).unwrap(),
+        brep.surfaces[0].id.clone(),
+        Sense::Forward,
+        FaceLoops::unspecified(vec![lp.clone()]),
+    ));
     brep.loops.push(Loop {
         id: lp.clone(),
         face,
         boundary: LoopBoundary::Ring(LoopRing::new(vec![coedge.clone()], Vec::new()).unwrap()),
     });
     brep.coedges.push(Coedge {
-        id: coedge.clone(),
-        owner_loop: lp,
-        edge: EdgeId::mint(key("edge")).unwrap(),
-        radial_next: coedge,
-        sense: Sense::Forward,
-        pcurves: vec![PcurveUse {
-            pcurve: pcurve.clone(),
-            isoparametric: None,
-            parameter_range: None,
-        }],
-        use_curve: None,
+        pcurves: vec![PcurveUse::new(pcurve.clone())],
+        ..Coedge::new(
+            coedge.clone(),
+            lp,
+            EdgeId::mint(key("edge")).unwrap(),
+            coedge,
+            Sense::Forward,
+        )
     });
     brep.pcurves.push(Pcurve {
         id: pcurve,
@@ -469,12 +463,10 @@ fn a_copy_of_a_chart_past_its_end_refines_onto_the_same_supports() {
     .unwrap();
     let stored = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(chart));
     for name in ["copy", "unsupported", "plain"] {
-        brep.curves.push(Curve {
-            id: CurveId::mint(key(name)).unwrap(),
-            parameter_range: None,
-            source_object: None,
-            geometry: stored.clone(),
-        });
+        brep.curves.push(Curve::new(
+            CurveId::mint(key(name)).unwrap(),
+            stored.clone(),
+        ));
     }
     let bounded = |second: &str| BoundedChart {
         supports: [
@@ -553,10 +545,11 @@ fn chart_on_two_tangent_blends(outer_first: bool) -> (ProjectedBrep, f64, f64) {
         .unwrap()
     };
     let spine_angles: Vec<f64> = (0..=8).map(|index| f64::from(index) * 0.2).collect();
-    let solved = |name: &str, geometry: SolvedSurfaceGeometry| Surface {
-        id: SurfaceId::mint(key(name)).unwrap(),
-        source_object: None,
-        geometry: SurfaceGeometry::Solved(geometry),
+    let solved = |name: &str, geometry: SolvedSurfaceGeometry| {
+        Surface::new(
+            SurfaceId::mint(key(name)).unwrap(),
+            SurfaceGeometry::Solved(geometry),
+        )
     };
     let floor = solved(
         "floor",
@@ -603,12 +596,10 @@ fn chart_on_two_tangent_blends(outer_first: bool) -> (ProjectedBrep, f64, f64) {
         ),
     ] {
         let spine_id = CurveId::mint(key(&format!("{name}-spine"))).unwrap();
-        brep.curves.push(Curve {
-            id: spine_id.clone(),
-            parameter_range: None,
-            source_object: None,
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(spine)),
-        });
+        brep.curves.push(Curve::new(
+            spine_id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(spine)),
+        ));
         let construction = ProceduralSurfaceId::mint(key(&format!("{name}-blend"))).unwrap();
         let blend = BlendSurfacePayload::try_new(
             supports.map(|support| {
@@ -630,20 +621,19 @@ fn chart_on_two_tangent_blends(outer_first: bool) -> (ProjectedBrep, f64, f64) {
             ProceduralSurfaceDefinition::Blend(blend),
             None,
         ));
-        brep.surfaces.push(Surface {
-            id: SurfaceId::mint(key(name)).unwrap(),
-            source_object: None,
-            geometry: SurfaceGeometry::Procedural {
+        brep.surfaces.push(Surface::new(
+            SurfaceId::mint(key(name)).unwrap(),
+            SurfaceGeometry::Procedural {
                 construction,
                 cache: None,
             },
-        });
+        ));
     }
     let chart = polyline(contact_ring, contact_height, &[0.3, 0.63, 0.96, 1.29]);
     let range = [0.3 * contact_ring, 1.29 * contact_ring];
     let side = |surface: &SurfaceId| IntcurveSupportSide {
         surface: Some(surface.clone()),
-        pcurve: None,
+        ..IntcurveSupportSide::new()
     };
     let mut sides = [side(&inner), side(&outer)];
     if outer_first {
@@ -661,15 +651,13 @@ fn chart_on_two_tangent_blends(outer_first: bool) -> (ProjectedBrep, f64, f64) {
             cache: Some(LegacyCache::try_new(STATED_FIT_TOLERANCE).unwrap()),
         },
     ));
-    brep.curves.push(Curve {
-        id: CurveId::mint(key("contact-curve")).unwrap(),
-        parameter_range: None,
-        source_object: None,
-        geometry: CurveGeometry::Procedural {
+    brep.curves.push(Curve::new(
+        CurveId::mint(key("contact-curve")).unwrap(),
+        CurveGeometry::Procedural {
             construction,
             cache: Some(SolvedCurveGeometry::Nurbs(chart)),
         },
-    });
+    ));
     (brep, contact_ring, contact_height)
 }
 

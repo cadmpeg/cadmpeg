@@ -24,15 +24,7 @@ fn body(key: &str) -> BodyId {
 fn bound(mut document: Document, keys: &[&str], pairs: &[(u64, &str)]) -> Document {
     document.ir.geometry.bodies = keys
         .iter()
-        .map(|key| Body {
-            id: body(key),
-            kind: cadmpeg_ir::topology::BodyKind::Solid,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
-        })
+        .map(|key| Body::new(body(key), cadmpeg_ir::topology::BodyKind::Solid))
         .collect();
     document.records.design_body_bindings = pairs
         .iter()
@@ -438,11 +430,12 @@ fn a_mesh_import_assumes_the_state_that_an_unsettled_scope_names() {
 
 #[test]
 fn a_form_states_its_cages_where_every_one_is_read() {
-    let cage = |key: u32| SubdSurface {
-        id: SubdId::mint(format!("f3d:form:subd#{key}")).unwrap(),
-        scheme: cadmpeg_ir::subd::SubdScheme::TSpline,
-        source_object: None,
-        cage: cadmpeg_ir::subd::SubdCage::default(),
+    let cage = |key: u32| {
+        SubdSurface::new(
+            SubdId::mint(format!("f3d:form:subd#{key}")).unwrap(),
+            cadmpeg_ir::subd::SubdScheme::TSpline,
+            cadmpeg_ir::subd::SubdCage::default(),
+        )
     };
     let form = |named: &[u32]| {
         let mut scope = scope(DesignFeatureKind::Form);
@@ -708,6 +701,32 @@ fn bodies_that_move_by_different_maps_leave_the_placement_unstated() {
     };
     assert_eq!(link.transform, None);
     assert!(stated.lost("the placement of the moved bodies"));
+}
+
+#[test]
+fn maps_that_differ_in_the_last_places_are_one_placement() {
+    let shift = crate::test_support::translation;
+    for (second, stated_transform) in [(3.0 + 1.0e-12, true), (3.0 + 1.0e-6, false)] {
+        let sources = [
+            (6, Some(shift(3.0, 0.0, 0.0))),
+            (7, Some(shift(second, 0.0, 0.0))),
+        ];
+        let document = moving(&[8, 9], &sources);
+        let stated = bound(document, &["b", "c"], &[(8, "b"), (9, "c")]).stated();
+        let FeatureOperation::Stored {
+            origin: StoredOrigin::Linked(link),
+            ..
+        } = &stated.operation
+        else {
+            panic!("expected linked bodies")
+        };
+        assert_eq!(link.transform.is_some(), stated_transform, "{second}");
+        assert_eq!(
+            stated.lost("the placement of the moved bodies"),
+            !stated_transform,
+            "{second}"
+        );
+    }
 }
 
 #[test]

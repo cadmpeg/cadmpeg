@@ -680,3 +680,36 @@ fn a_definition_unit_system_names_units_of_their_quantities() {
         assert_eq!(matched, error_on("part", "definition"), "{what}");
     }
 }
+
+#[test]
+fn the_first_of_two_evaluations_of_one_id_holds_the_listed_body() {
+    use crate::design::evaluation::{
+        Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
+    };
+    use crate::design::refs::Evaluated;
+
+    let other: BodyId = id("body", "other");
+    let mut ir = with_simplified();
+    listed_mut(&mut ir, "part").bodies.push(other.clone());
+    let mut record = ir.geometry.bodies[0].clone();
+    record.id = other.clone();
+    let mut first = StateDelta::default();
+    first.records.bodies.push(record);
+    for delta in [first, StateDelta::default()] {
+        ir.design.evaluations.push(Evaluation {
+            id: id("evaluation", "large"),
+            scope: definition("part"),
+            configuration: None,
+            of: Evaluated::Tool(fixture::feature("extrude")),
+            status: EvaluationStatus::Current,
+            content: Some(StateContent {
+                base: StateBase::Empty,
+                delta,
+            }),
+            native_ref: None,
+        });
+    }
+    assert!(ir
+        .stored_listed_bodies()
+        .contains(&(definition("part"), other)));
+}

@@ -989,3 +989,35 @@ fn hole_start_face_keeps_the_rollback_surface_witness() {
     assert_eq!(witness["direction"], json!({"x":0.0,"y":0.0,"z":1.0}));
     crate::test_support::review::validate(result);
 }
+
+#[test]
+fn the_expansion_of_a_compressed_query_counts_against_the_session() {
+    use base64::Engine;
+    use std::io::Write;
+    let size = 1024 * 1024;
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(&vec![b'0'; size]).unwrap();
+    let data = base64::engine::general_purpose::STANDARD.encode(encoder.finish().unwrap());
+    let query = json!({"deterministicIds":["edge"],
+        "queryString":format!("query=qCompressed(1.0,\"&{size:x}${data}\",id);")});
+    let decoded = |count: usize| {
+        let bytes = edit(&fixture("plate-fillet"), |path, value| {
+            if path.ends_with("features.json") {
+                parameter(&mut value["features"][2], "entities")["queries"] =
+                    json!(vec![query.clone(); count]);
+            }
+        });
+        let mut policy = DecodePolicy::default();
+        policy.limits.max_decompressed_bytes_total = 32 * 1024 * 1024;
+        let arena = DecodeArena::new();
+        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+        admission_only(&ctx, root).map(|_| ())
+    };
+    decoded(1).unwrap();
+    let refused = decoded(40);
+    assert!(
+        matches!(&refused, Err(CodecError::ResourceLimit(limit))
+            if limit.dimension == cadmpeg_core::decode::ResourceDimension::DecompressedBytes),
+        "{refused:?}"
+    );
+}

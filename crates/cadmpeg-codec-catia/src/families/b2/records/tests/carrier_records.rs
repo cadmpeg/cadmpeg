@@ -163,11 +163,14 @@ fn a_cone_starts_at_the_circle_of_its_reference_radius() {
         let native = crate::families::b2::records::b2_cone_point(&cone, [3.0 * azimuth, slant])
             .expect("a point of the native chart");
         assert!(native.distance(expected) < 1.0e-12, "{native:?}");
-        let height = (slant - 2.0) * cone.axial_per_slant();
+        let [neutral_azimuth, height] = cone.chart().point([3.0 * azimuth, slant]);
         let on_surface =
             cone.surface.radius().get() + height * cone.surface.half_angle().get().tan();
         assert!((on_surface - radius).abs() < 1.0e-12, "{on_surface}");
-        assert_eq!(cone.azimuth_sense(), turn);
+        assert!(
+            (neutral_azimuth - turn * azimuth).abs() < 1.0e-12,
+            "{neutral_azimuth}"
+        );
     }
 }
 

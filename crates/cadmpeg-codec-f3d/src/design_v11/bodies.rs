@@ -86,14 +86,13 @@ pub(super) fn thicken(
         },
     });
     FeatureOperation::Thicken(Box::new(Thicken {
-        faces,
         thickness,
         join: stored
             .and_then(|stored| stored.rounded_corners)
             .map(super::body::offset_join),
         boolean,
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Thicken::new(faces)
     }))
 }
 
@@ -157,6 +156,7 @@ fn motion(stored: &DesignMoveOperation, source: &mut Source<'_>) -> Transformati
     Transformation {
         steps: vec![step],
         resolved: fixed,
+        ..Transformation::new()
     }
 }
 
@@ -194,11 +194,8 @@ pub(super) fn assume_references(
 
 fn transform_bodies(bodies: SetSelection, transformation: Transformation) -> FeatureOperation {
     FeatureOperation::TransformBodies(Box::new(TransformBodies {
-        bodies,
-        transformation,
         mode: Some(TransformMode::Move),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..TransformBodies::new(bodies, transformation)
     }))
 }
 
@@ -411,28 +408,22 @@ pub(super) fn scale(stored: &DesignScaleOperation, source: &mut Source<'_>) -> F
                 center: Some(Locus::Point(Box::new(center))),
                 factors: Some(factors),
             }],
-            resolved: None,
+            ..Transformation::new()
         },
     )
 }
 
 pub(super) fn remove_bodies(source: &mut Source<'_>) -> FeatureOperation {
     FeatureOperation::DeleteBodies(Box::new(DeleteBodies {
-        bodies: bodies(source, "the removed bodies"),
         retain: Some(Retention::DeleteSelected),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..DeleteBodies::new(bodies(source, "the removed bodies"))
     }))
 }
 
 fn offset(sets: Vec<OffsetSet>, result: OffsetResult) -> FeatureOperation {
     FeatureOperation::Offset(Box::new(Offset {
         sets,
-        result,
-        join: None,
-        face_meeting: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Offset::new(result)
     }))
 }
 
@@ -478,7 +469,13 @@ pub(super) fn offset_faces(
     if distance.is_none() {
         source.unstated("the distance");
     }
-    offset(vec![OffsetSet { faces, distance }], OffsetResult::Move {})
+    offset(
+        vec![OffsetSet {
+            distance,
+            ..OffsetSet::new(faces)
+        }],
+        OffsetResult::Move {},
+    )
 }
 
 pub(super) fn offset_surface(
@@ -512,10 +509,14 @@ pub(super) fn offset_surface(
         source.unstated("the distance");
     }
     offset(
-        vec![OffsetSet { faces, distance }],
+        vec![OffsetSet {
+            distance,
+            ..OffsetSet::new(faces)
+        }],
         OffsetResult::Copy(SheetOutput {
             solid: Some(Solidify::Sheet),
             boolean: Some(Boolean::NewBody),
+            ..SheetOutput::new()
         }),
     )
 }
@@ -579,10 +580,8 @@ pub(super) fn replace_faces(
         }
     };
     FeatureOperation::ReplaceFaces(Box::new(ReplaceFaces {
-        faces,
-        replacement,
         native_options,
-        source_settings: NativeOptions::new(),
+        ..ReplaceFaces::new(faces, replacement)
     }))
 }
 

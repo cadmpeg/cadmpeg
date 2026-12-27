@@ -161,6 +161,30 @@ fn loft_fixture() -> (PmDcFeature, Vec<PmDcFeatureProperty>) {
 }
 
 #[test]
+fn the_qualifier_of_an_operand_reference_does_not_change_the_record() {
+    let (mut source, mut properties) = loft_fixture();
+    for slot in [0, 1, 2, 9, 10, 13] {
+        let index = source.properties.references()[slot].index();
+        crate::test_support::split::set_slot(&mut source, slot, PmDcReference::from_packed(index));
+    }
+    for section in [6, 7] {
+        properties[section].edit(|property| {
+            if let PmDcFeaturePropertyKind::LoftSection {
+                condition,
+                parameters,
+                ..
+            } = &mut property.kind
+            {
+                for reference in parameters.iter_mut().chain([condition]) {
+                    *reference = PmDcReference::from_packed(reference.index());
+                }
+            }
+        });
+    }
+    assert!(loft_sections(&source, lookup(&properties)).is_some());
+}
+
+#[test]
 fn loft_join_and_cut_map_to_their_booleans() {
     let (source, mut properties) = loft_fixture();
     set_enum(

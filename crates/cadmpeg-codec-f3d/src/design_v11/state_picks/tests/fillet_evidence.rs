@@ -103,11 +103,6 @@ fn make_fillet_candidate_ir(
     );
     if let Some((eval_feat, extra_topo)) = extra_eval {
         ir.design.evaluations.push(Evaluation {
-            id: EvaluationId::mint("f3d:design:evaluation#other").unwrap(),
-            scope: scope_def.clone(),
-            configuration: None,
-            of: Evaluated::State(Position::After(Member::Feature(eval_feat.clone()))),
-            status: EvaluationStatus::Current,
             content: Some(StateContent {
                 base: StateBase::Empty {},
                 delta: StateDelta {
@@ -115,7 +110,12 @@ fn make_fillet_candidate_ir(
                     ..StateDelta::default()
                 },
             }),
-            native_ref: None,
+            ..Evaluation::new(
+                EvaluationId::mint("f3d:design:evaluation#other").unwrap(),
+                scope_def.clone(),
+                Evaluated::State(Position::After(Member::Feature(eval_feat.clone()))),
+                EvaluationStatus::Current,
+            )
         });
     }
     let mut grp = group(0, 200, seed_records, DesignOperandRole::BODIES_B);
@@ -332,45 +332,42 @@ fn resolves_fillet_alias_propagation_and_structured_unresolved_evidence_with_rou
     let e30b = EntityRef::Edge(EdgeId::mint("f3d:brep/b.smbh/brep:entity#30").unwrap());
     assert_eq!(
         mixed_picks.as_slice()[0].resolution,
-        Some(PickResolution::Unresolved(UnresolvedPick {
-            reason: UnresolvedPickReason::NotFound,
-            candidates: None,
-        }))
+        Some(PickResolution::Unresolved(UnresolvedPick::new(
+            UnresolvedPickReason::NotFound
+        )))
     );
     assert_eq!(
         mixed_picks.as_slice()[1].resolution,
         Some(PickResolution::Unresolved(UnresolvedPick {
-            reason: UnresolvedPickReason::ConflictingIdentities,
             candidates: Some(vec![e20, e21.clone()]),
+            ..UnresolvedPick::new(UnresolvedPickReason::ConflictingIdentities)
         }))
     );
     assert_eq!(
         mixed_picks.as_slice()[2].resolution,
         Some(PickResolution::Unresolved(UnresolvedPick {
-            reason: UnresolvedPickReason::MultipleCandidates,
             candidates: Some(vec![e21, e22]),
+            ..UnresolvedPick::new(UnresolvedPickReason::MultipleCandidates)
         }))
     );
     assert_eq!(
         mixed_picks.as_slice()[3].resolution,
-        Some(PickResolution::Unresolved(UnresolvedPick {
-            reason: UnresolvedPickReason::DifferentEvaluation,
-            candidates: None,
-        }))
+        Some(PickResolution::Unresolved(UnresolvedPick::new(
+            UnresolvedPickReason::DifferentEvaluation
+        )))
     );
     assert_eq!(
         mixed_picks.as_slice()[4].resolution,
         Some(PickResolution::Unresolved(UnresolvedPick {
-            reason: UnresolvedPickReason::MultipleCandidates,
             candidates: Some(vec![e30a, e30b]),
+            ..UnresolvedPick::new(UnresolvedPickReason::MultipleCandidates)
         }))
     );
     assert_eq!(
         mixed_picks.as_slice()[5].resolution,
-        Some(PickResolution::Unresolved(UnresolvedPick {
-            reason: UnresolvedPickReason::DifferentEvaluation,
-            candidates: None,
-        }))
+        Some(PickResolution::Unresolved(UnresolvedPick::new(
+            UnresolvedPickReason::DifferentEvaluation
+        )))
     );
     assert!(mixed_picks
         .as_slice()
@@ -707,7 +704,6 @@ fn assert_multiple_edge_candidates(pick: &cadmpeg_ir::design::selection::Picked,
     assert_eq!(
         pick.resolution,
         Some(PickResolution::Unresolved(UnresolvedPick {
-            reason: UnresolvedPickReason::MultipleCandidates,
             candidates: Some(
                 slots
                     .map(|slot| EntityRef::Edge(
@@ -715,6 +711,7 @@ fn assert_multiple_edge_candidates(pick: &cadmpeg_ir::design::selection::Picked,
                     ))
                     .to_vec()
             ),
+            ..UnresolvedPick::new(UnresolvedPickReason::MultipleCandidates)
         }))
     );
 }
@@ -738,10 +735,9 @@ fn changed_reference_pick_without_candidates_stays_not_found() {
     assert!(pick.resolved.is_none());
     assert_eq!(
         pick.resolution,
-        Some(PickResolution::Unresolved(UnresolvedPick {
-            reason: UnresolvedPickReason::NotFound,
-            candidates: None,
-        }))
+        Some(PickResolution::Unresolved(UnresolvedPick::new(
+            UnresolvedPickReason::NotFound
+        )))
     );
 }
 

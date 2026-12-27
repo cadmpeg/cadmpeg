@@ -48,9 +48,9 @@ pub(super) fn oblique_extrusion(unknown_cache: bool) -> CadIr {
     let curve = CurveId::mint("test:model:curve#extrusion-directrix").unwrap();
     let construction =
         ProceduralSurfaceId::mint("test:model:surface-construction#extrusion").unwrap();
-    ir.geometry.curves.push(Curve {
-        id: curve.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+    ir.geometry.curves.push(Curve::new(
+        curve.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
             NurbsCurve::new(
                 1,
                 vec![0.0, 0.0, 1.0, 1.0],
@@ -63,9 +63,7 @@ pub(super) fn oblique_extrusion(unknown_cache: bool) -> CadIr {
             )
             .unwrap(),
         )),
-        parameter_range: None,
-        source_object: None,
-    });
+    ));
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
         construction.clone(),
         ProceduralSurfaceDefinition::Extrusion(ExtrusionSurfaceConstruction::legacy(
@@ -374,24 +372,26 @@ fn a_clamped_quadratic_bspline_pad_matches_closed_form_volume_area_and_moments()
         (top_curve.clone(), height),
         (directrix.clone(), 0.0),
     ] {
-        ir.geometry.curves.push(Curve {
+        ir.geometry.curves.push(Curve::new(
             id,
-            geometry: CurveGeometry::Solved(clamped_quadratic_bspline(z)),
-            parameter_range: None,
-            source_object: None,
-        });
+            CurveGeometry::Solved(clamped_quadratic_bspline(z)),
+        ));
     }
     ir.geometry.edges.push(Edge {
-        id: bottom_edge,
-        carrier: EdgeCarrier::new(Some(bottom_curve), Some([0.0, 3.0])).unwrap(),
         ends: Some(EdgeEnds::new(v_low.clone(), v_low)),
         tolerance: Some(PositiveLength::new(1.0e-7).unwrap()),
+        ..Edge::new(
+            bottom_edge,
+            EdgeCarrier::new(Some(bottom_curve), Some([0.0, 3.0])).unwrap(),
+        )
     });
     ir.geometry.edges.push(Edge {
-        id: top_edge,
-        carrier: EdgeCarrier::new(Some(top_curve), Some([0.0, 3.0])).unwrap(),
         ends: Some(EdgeEnds::new(v_high.clone(), v_high)),
         tolerance: Some(PositiveLength::new(1.0e-7).unwrap()),
+        ..Edge::new(
+            top_edge,
+            EdgeCarrier::new(Some(top_curve), Some([0.0, 3.0])).unwrap(),
+        )
     });
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
         construction.clone(),

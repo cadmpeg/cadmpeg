@@ -106,7 +106,7 @@ pub(super) fn read_groups(
         bodies.push(match &group.placement {
             Placement::Kept => DesignMovedBody::placed(group.source, None),
             Placement::Between { object, placements } if *object == u64::from(owner.record) => {
-                if placements.target.value == placements.source.value {
+                if placements.target.value.agrees_with(placements.source.value) {
                     DesignMovedBody::placed(group.source, None)
                 } else {
                     DesignMovedBody::between(group.source, **placements)

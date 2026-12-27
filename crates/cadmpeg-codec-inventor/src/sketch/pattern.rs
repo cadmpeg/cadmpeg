@@ -20,6 +20,8 @@ use cadmpeg_ir::design::ops::sketch::{
     Operand, Planar, PlanarCurve, SketchPattern, SketchPatternAxis, SketchPatternDirection,
     SketchPatternInstance, SketchPatternLayout, SketchRelation,
 };
+use cadmpeg_ir::math::planar::same_circle;
+use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::FiniteReal;
 
 use super::read::ReadEntity;
@@ -30,6 +32,7 @@ use super::{
 use crate::pmdc::{reference_list, state_content_header, PmDcReference};
 use crate::reader::Cursor;
 use crate::record_identity::{Located, RecordPayload};
+use crate::units::MM_PER_CM;
 
 pub(crate) const TYPE: [u8; 16] = [
     0x63, 0x7d, 0xc9, 0x72, 0x64, 0x4f, 0x10, 0xae, 0x9b, 0xfa, 0x39, 0x8b, 0xe8, 0x61, 0xdd, 0x47,
@@ -187,7 +190,7 @@ fn transfer_one<'a>(
     let line = read(pattern.line)?;
     let (reversed, unit) = direction(pattern, raw(pattern.line)?, line)?;
     let (spacing_parameter, spacing) = parameter(token, pattern.spacing_parameter)?;
-    let spacing_mm = pattern.spacing_cm.get() * 10.0;
+    let spacing_mm = pattern.spacing_cm.get() * MM_PER_CM;
     if spacing_mm <= TOLERANCE_MM || (spacing.get() - spacing_mm).abs() > TOLERANCE_MM {
         return None;
     }
@@ -351,8 +354,12 @@ fn moved(seed: &ReadEntity, copy: &ReadEntity, by: [f64; 2]) -> bool {
                 ..
             },
         ) => {
-            near([from.u, from.v], [to.u, to.v])
-                && (from_radius.get() - to_radius.get()).abs() <= TOLERANCE_MM
+            let from = Point2::new(from.u + by[0], from.v + by[1]);
+            same_circle(
+                (from, from_radius.get()),
+                (to.get(), to_radius.get()),
+                TOLERANCE_MM,
+            )
         }
         _ => false,
     }

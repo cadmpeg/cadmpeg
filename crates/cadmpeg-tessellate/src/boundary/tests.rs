@@ -8,15 +8,13 @@ use super::{junction_closure, Sampler, Traced};
 
 fn coedge() -> Coedge {
     let id = CoedgeId::mint("test:model:coedge#0").unwrap();
-    Coedge {
-        id: id.clone(),
-        owner_loop: LoopId::mint("test:model:loop#0").unwrap(),
-        edge: EdgeId::mint("test:model:edge#0").unwrap(),
-        radial_next: id,
-        sense: Sense::Forward,
-        pcurves: Vec::new(),
-        use_curve: None,
-    }
+    Coedge::new(
+        id.clone(),
+        LoopId::mint("test:model:loop#0").unwrap(),
+        EdgeId::mint("test:model:edge#0").unwrap(),
+        id,
+        Sense::Forward,
+    )
 }
 
 fn traced(coedge: &Coedge, uv: Vec<[f64; 2]>, points: Vec<Point3>) -> Traced<'_> {
@@ -149,12 +147,10 @@ fn the_nearest_parameter_stays_in_its_domain() {
     )
     .unwrap();
     let mut ir = cadmpeg_ir::CadIr::empty();
-    ir.geometry.curves.push(Curve {
-        id: id.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)),
-        source_object: None,
-        parameter_range: None,
-    });
+    ir.geometry.curves.push(Curve::new(
+        id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)),
+    ));
     let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
     let work = cadmpeg_core::decode::WorkBudget::new(1 << 20);
     let options = crate::Options::default();

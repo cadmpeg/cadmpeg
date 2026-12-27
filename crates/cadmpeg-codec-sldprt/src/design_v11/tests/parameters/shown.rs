@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Dimensions that take a length that a display object of their feature shows.
 
+use crate::test_support::carchive::{stop_walk, walk_of};
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
 
 use super::*;
@@ -31,13 +32,9 @@ fn wall_of(
     let span = objects.span(&histories[0].features[0]).unwrap();
     let mut exact = ExactProfiles::default();
     let displayed = displayed.iter().map(|length| (span.start, *length));
-    exact.insert_displayed(&lanes[0].id, displayed.collect());
+    walk_of(&mut exact, &lanes[0].id).displayed = displayed.collect();
     if stopped {
-        let stop = crate::carchive::WalkStop {
-            at: span.start + 1,
-            counter: 0,
-        };
-        exact.insert_walk_stop(&lanes[0].id, Some(stop));
+        stop_walk(&mut exact, &lanes[0].id, span.start + 1);
     }
     let configurations = std::collections::HashMap::default();
     let mut decoded = Decoded::new(&read, lanes, &configurations);

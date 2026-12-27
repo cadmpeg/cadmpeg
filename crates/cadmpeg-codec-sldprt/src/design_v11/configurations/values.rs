@@ -15,11 +15,11 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
 use super::Configurations;
+use crate::design_read::configurations::ConfigurationSamples;
 use crate::design_read::parameters::ParameterValue as Stated;
 use crate::design_read::ConfigurationValues;
 use crate::design_v11::equations;
 use crate::design_v11::parameters::{literal_like, same_value, stored_literal, typed_cache};
-use crate::history::configuration::ConfigurationSamples;
 use crate::loss::SldprtLossCode;
 
 pub(in crate::design_v11) fn project(
@@ -161,6 +161,7 @@ pub(in crate::design_v11) fn project(
                 ParameterOverride {
                     expression,
                     value: Some(value.clone()),
+                    ..ParameterOverride::new()
                 },
             );
             Some(value)
@@ -297,8 +298,8 @@ pub(crate) fn state_samples(
             .insert(
                 id,
                 ParameterOverride {
-                    expression: None,
                     value: Some(value),
+                    ..ParameterOverride::new()
                 },
             );
     }

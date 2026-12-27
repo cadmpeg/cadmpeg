@@ -109,7 +109,7 @@ fn a_resource_limit_below_a_polycurve_stays_a_resource_limit() {
     use super::{decoded_nurbs, line_nurbs, test_association, CandidateError};
     use cadmpeg_ir::scalar::FiniteReal;
 
-    let curve = crate::curves::DecodedCurve::Compound {
+    let curve = crate::decoded_curve::DecodedCurve::Compound {
         children: vec![(FiniteReal::ZERO, decoded_nurbs(line_nurbs(0.0, 1.0, false)))],
         end_parameter: FiniteReal::ONE,
         scale: super::MillimeterScale::IDENTITY,
