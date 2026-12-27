@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::classification::PrincipalPlane;
-use crate::design_read::nodes::{self, Plane as NodePlane, PlaneReference, Role};
+use crate::design_read::nodes::{Plane as NodePlane, PlaneReference, Role};
 use crate::records::FeatureInputLane;
 use crate::resolved_features::curves::lane_sketch_plane_frames;
 use crate::resolved_features::datums::same_plane;
@@ -30,7 +30,7 @@ fn front_offset_pair(distance: f64) {
             ..Plane::default()
         };
         let datums = placed(&histories, [("sldprt:history:feature#0:offset", plane)]);
-        let nodes = nodes::read(&histories, &datums, &[]).expect("synthetic history");
+        let nodes = crate::node_read::read(&histories, &datums, &[]).expect("synthetic history");
         assert!(matches!(
             nodes[0].role,
             Role::Plane(NodePlane::Principal(PrincipalPlane::Front))
@@ -89,7 +89,8 @@ fn serialized_support_offset_preserves_model_frame_and_polarity() {
         };
         let histories = [history(vec![front, offset, top, right])];
         let datums = placed(&histories, [("sldprt:history:feature#0:offset", plane)]);
-        let nodes = nodes::read(&histories, &datums, &[]).expect("synthetic support frame");
+        let nodes =
+            crate::node_read::read(&histories, &datums, &[]).expect("synthetic support frame");
         assert!(matches!(
             &nodes[1].role,
             Role::Plane(NodePlane::Offset {
@@ -129,7 +130,7 @@ fn offset_plane_stating(plane: Plane) -> (f64, Vec<cadmpeg_ir::report::loss::Los
         plane_record("sldprt:history:feature#0:offset", 7, 3, Some("6mm")),
     ])];
     let datums = placed(&histories, [("sldprt:history:feature#0:offset", plane)]);
-    let nodes = nodes::read(&histories, &datums, &[]).expect("synthetic offset plane");
+    let nodes = crate::node_read::read(&histories, &datums, &[]).expect("synthetic offset plane");
     let Role::Plane(NodePlane::Offset { distance, .. }) = &nodes[3].role else {
         panic!("offset plane");
     };

@@ -2,6 +2,16 @@
 //! `SolidWorks` parametric construction-history records.
 #![deny(clippy::disallowed_methods)]
 
+use crate::classification::classify_type_token;
+use crate::classification::classify_xml_element;
+use crate::classification::native_object_class;
+use crate::classification::FeatureClass;
+use crate::classification::FeatureInputClassRole;
+use crate::classification::FeatureInputRelationFamily;
+use crate::classification::NativeClassKind;
+use crate::classification::PrincipalPlane;
+use crate::sole::unanimous;
+use cadmpeg_core::text::is_decimal_digits;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use crate::brep::feature_source::FeatureSourceId;
@@ -1043,26 +1053,6 @@ impl FeatureInputRelationInstance {
     }
 }
 
-/// Native sketch-relation family.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum FeatureInputRelationFamily {
-    /// Diameter of one circular sketch entity.
-    CircleDiameter,
-    /// Distance between two line loci.
-    LineLineDistance,
-    /// Distance between two point loci.
-    PointPointDistance,
-    /// Distance between a point locus and a line locus.
-    PointLineDistance,
-    /// Horizontal distance between two point loci.
-    PointPointHorizontalDistance,
-    /// Vertical distance between two point loci.
-    PointPointVerticalDistance,
-    /// Angle between two entity loci.
-    Angle,
-}
-
 /// One native entity-reference cell in a feature-input stream.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct FeatureInputReference {
@@ -1402,8 +1392,8 @@ impl FeatureInputClass {
 }
 
 mod feature_class_wire {
-    use super::FeatureInputClassRole;
     use crate::classification::native_object_class;
+    use crate::classification::FeatureInputClassRole;
     use serde::{ser::SerializeMap, Deserialize, Deserializer, Serializer};
 
     #[derive(Deserialize)]
@@ -1436,31 +1426,6 @@ mod feature_class_wire {
     }
 
     cadmpeg_core::named_optional_field!(deserialize_role, FeatureInputClassRole, "role");
-}
-
-/// Design-intent role declared by a feature-input class.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum FeatureInputClassRole {
-    /// Modeling operation or construction feature.
-    Feature,
-    /// Sketch container.
-    Sketch,
-    /// Sketch geometry handle.
-    SketchEntity,
-    /// Geometric sketch relation.
-    SketchConstraint,
-    /// Driving or driven dimension.
-    Dimension,
-    /// Scalar feature parameter.
-    Parameter,
-    /// Reference to another model object.
-    Reference,
-    /// Supporting serialization object.
-    Auxiliary,
-    /// Class with no typed role.
-    #[default]
-    Native,
 }
 
 /// One typed sketch-entity marker inside a native feature-input stream.
@@ -2348,6 +2313,108 @@ impl SketchRelationKind {
     }
 }
 
+pub(crate) fn is_dissected_profile_feature(feature: &crate::records::Feature) -> bool {
+    feature.properties.get("Description") == Some(&feature.name)
+        && feature
+            .name
+            .rsplit_once('<')
+            .and_then(|(_, suffix)| suffix.strip_suffix('>'))
+            .is_some_and(is_decimal_digits)
+}
+
+pub(crate) fn variable_fillet_dimension_index_for_feature(
+    feature: &crate::records::Feature,
+    name: &str,
+) -> Option<usize> {
+    if name == "D1" && !feature.parameters.contains_key("D01") {
+        // SW2013-era lanes use D1 for the second variable-radius control.
+        return Some(1);
+    }
+    let suffix = name.strip_prefix("D0")?;
+    if suffix.is_empty() {
+        return Some(0);
+    }
+    if suffix.starts_with('0') || !suffix.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    suffix.parse().ok()
+}
+
+pub(crate) fn classify(feature: &Feature) -> Option<FeatureClass> {
+    let evidence = [
+        classify_input_class(feature.input_class.as_deref()),
+        classify_xml_element(&feature.xml_tag),
+        classify_type_token(&feature.kind),
+    ];
+    unanimous(evidence.into_iter().flatten())
+}
+
+pub(crate) fn principal_plane(feature: &Feature) -> Option<PrincipalPlane> {
+    if native_object_class(feature.input_class.as_deref()?) != NativeClassKind::ReferencePlane
+        || !feature.parameters.is_empty()
+        || !feature.properties.is_empty()
+    {
+        return None;
+    }
+    match feature.source_value()? {
+        2 => Some(PrincipalPlane::Front),
+        3 => Some(PrincipalPlane::Top),
+        4 => Some(PrincipalPlane::Right),
+        _ => None,
+    }
+}
+
+pub(crate) fn principal_plane_with_siblings(
+    feature: &Feature,
+    siblings: &[Feature],
+) -> Option<PrincipalPlane> {
+    let is_builtin_plane = |candidate: &Feature| {
+        classify(candidate) == Some(FeatureClass::ReferencePlane)
+            && candidate.parameters.is_empty()
+            && candidate.properties.is_empty()
+    };
+    let complete_triplet = |start: u32| {
+        (start..start + 3).all(|source| {
+            siblings.iter().any(|candidate| {
+                candidate.source_value() == Some(source) && is_builtin_plane(candidate)
+            })
+        })
+    };
+    let start = if complete_triplet(2) {
+        2
+    } else if complete_triplet(3) {
+        return None;
+    } else {
+        return principal_plane(feature);
+    };
+    if !is_builtin_plane(feature) {
+        return None;
+    }
+    match feature.source_value()?.checked_sub(start)? {
+        0 => Some(PrincipalPlane::Front),
+        1 => Some(PrincipalPlane::Top),
+        2 => Some(PrincipalPlane::Right),
+        _ => None,
+    }
+}
+
+pub(crate) fn makes_curve(record: &Feature) -> bool {
+    record.input_class.as_deref() == Some("moRefCurve_c")
+        || matches!(
+            classify(record),
+            Some(
+                FeatureClass::Helix
+                    | FeatureClass::ProjectedCurve
+                    | FeatureClass::CompositeCurve
+                    | FeatureClass::EquationCurve
+            )
+        )
+}
+
+fn classify_input_class(class: Option<&str>) -> Option<FeatureClass> {
+    native_object_class(class?).feature()
+}
+
 #[cfg(test)]
 mod tests {
     use super::PmiDimension;
@@ -2487,7 +2554,10 @@ mod tests {
             "name": "sgEntHandle", "role": "sketch_entity"
         });
         let class: super::FeatureInputClass = json::from_value(wire.clone()).unwrap();
-        assert_eq!(class.role(), super::FeatureInputClassRole::SketchEntity);
+        assert_eq!(
+            class.role(),
+            crate::classification::FeatureInputClassRole::SketchEntity
+        );
         assert_eq!(json::to_value(class).unwrap(), wire);
         let mut inconsistent = wire;
         inconsistent["role"] = cadmpeg_core::json!("feature");

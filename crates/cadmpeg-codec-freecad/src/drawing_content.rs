@@ -17,7 +17,7 @@ use crate::loss::FreecadLossCode;
 use crate::native::stored_property;
 use crate::native::{ObjectRecord, PropertyRecord};
 
-pub(crate) use dimension::Measurement;
+use crate::annotation::pmi::Measurement;
 
 type Properties<'a> = HashMap<&'a str, Vec<&'a PropertyRecord>>;
 

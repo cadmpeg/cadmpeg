@@ -173,8 +173,8 @@ fn retained_body(
     let mut body = ExportBody::new(
         bytes,
         EntityCensus {
-            basis: CensusBasis::IrArenas,
             counts: ir.census(),
+            ..EntityCensus::new(CensusBasis::IrArenas)
         },
         write_path,
         ArenaCoverage::Complete,

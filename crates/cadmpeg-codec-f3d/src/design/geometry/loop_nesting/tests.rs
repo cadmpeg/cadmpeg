@@ -45,17 +45,13 @@ fn divide(
     entities: &[SketchEntity],
     regions: &[SketchProfileRegion],
 ) -> Option<Vec<SketchProfileRegion>> {
-    crate::test_support::with_decode_context(|ctx| {
-        atomic_loop_regions(
-            sketch,
-            entities,
-            regions,
-            TOLERANCE,
-            &ProfileGeometryWork::new(),
-            ctx,
-        )
-    })
-    .unwrap()
+    atomic_loop_regions(
+        sketch,
+        entities,
+        regions,
+        TOLERANCE,
+        &ProfileGeometryWork::new(),
+    )
 }
 
 #[test]
@@ -121,21 +117,23 @@ fn loops_of_lines_and_arcs_lie_apart_when_they_neither_meet_nor_nest() {
         ("around", circle((3.0, 0.0), 20.0), false),
     ] {
         assert_eq!(
-            loops_lie_apart(vec![slot(), other.clone()]),
+            loops_lie_apart(vec![slot(), other.clone()], TOLERANCE),
             apart,
             "{name}"
         );
-        assert_eq!(loops_lie_apart(vec![other, slot()]), apart, "{name}");
+        assert_eq!(
+            loops_lie_apart(vec![other, slot()], TOLERANCE),
+            apart,
+            "{name}"
+        );
     }
     let far = || circle((40.0, 0.0), 1.0);
-    assert!(loops_lie_apart(vec![
-        slot(),
-        far(),
-        circle((50.0, 0.0), 1.0)
-    ]));
-    assert!(!loops_lie_apart(vec![
-        slot(),
-        far(),
-        circle((41.5, 0.0), 1.0)
-    ]));
+    assert!(loops_lie_apart(
+        vec![slot(), far(), circle((50.0, 0.0), 1.0)],
+        TOLERANCE
+    ));
+    assert!(!loops_lie_apart(
+        vec![slot(), far(), circle((41.5, 0.0), 1.0)],
+        TOLERANCE
+    ));
 }

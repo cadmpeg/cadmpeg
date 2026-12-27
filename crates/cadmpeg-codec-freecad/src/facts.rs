@@ -21,11 +21,10 @@ use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveLength};
 use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
-use crate::annotation::{bool_property, optional_vector_property};
 use crate::enumeration::Enumeration;
 use crate::native::{
-    id_key, model_id, native_id, stored_property, LinkTarget, PropertyBody, PropertyRecord,
-    ValueRecord,
+    id_key, model_id, native_id, parse_bool, stored_property, LinkTarget, PropertyBody,
+    PropertyRecord, ValueRecord,
 };
 use crate::property_type::link_form;
 
@@ -391,4 +390,26 @@ pub(crate) fn option(property: &PropertyRecord) -> Option<NativeOption> {
         "App::PropertyIntegerList" => items("I", "v", &integer),
         _ => None,
     }
+}
+
+pub(crate) fn optional_vector_property(
+    properties: &[&PropertyRecord],
+    name: &str,
+) -> Option<FiniteVector<3>> {
+    let property = typed_property(properties, name, &["App::PropertyVector"])?;
+    vector_value(property.values().first()?)
+}
+
+pub(crate) fn bool_property(properties: &[&PropertyRecord], name: &str) -> Option<bool> {
+    let property = typed_property(properties, name, &["App::PropertyBool"])?;
+    parse_bool(attribute(property, "Bool")?)
+}
+
+pub(crate) fn typed_property<'a>(
+    properties: &[&'a PropertyRecord],
+    name: &str,
+    type_names: &[&str],
+) -> Option<&'a PropertyRecord> {
+    stored_property(properties, name)
+        .filter(|property| type_names.contains(&property.type_name.as_str()))
 }

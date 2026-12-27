@@ -31,12 +31,15 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FiniteVector, NonzeroVector};
 use cadmpeg_ir::CadIr;
 
-use super::{neutral_drawing_id, role_of, source_links, LinkTargets, Role};
+use super::source_links;
 use crate::annotation::hosts::Hosts;
-use crate::annotation::{bool_property, optional_scalar_property, optional_vector_property};
+use crate::annotation::optional_scalar_property;
 use crate::design::{draft, is_design_object};
+use crate::drawing_roles::{neutral_drawing_id, role_of, LinkTargets, Role};
 use crate::enumeration::Enumeration;
-use crate::facts::{attribute, link_targets, link_text, point, Facts};
+use crate::facts::{
+    attribute, bool_property, link_targets, link_text, optional_vector_property, point, Facts,
+};
 use crate::loss::FreecadLossCode;
 use crate::native::{id_key, stored_property, DrawingRecord, ObjectRecord, PropertyRecord};
 

@@ -16,7 +16,7 @@ use super::equations_scalar::{
 };
 use super::skamp::SectionPointSource;
 use crate::decode::quadratic::Coefficient;
-use crate::decode::sketch_transfer::constraints::disabled_equation_ids;
+use crate::decode::sketch_transfer::constraints::equation_incidences;
 
 const EPS_DIMENSION_BINDING: f64 = 1.0e-9;
 const EPS_DISTANCE_AGREEMENT: f64 = 1.0e-9;
@@ -36,6 +36,7 @@ pub(in crate::decode) struct SectionFunctionSixDistance {
     pub(in crate::decode) second: u32,
     pub(in crate::decode) radius: SectionScalarVariable,
     distance: SectionSixDistance,
+    pub(in crate::decode) active: Option<bool>,
     pub(in crate::decode) equation_id: u32,
     pub(in crate::decode) offset: usize,
 }
@@ -54,10 +55,6 @@ impl SectionFunctionSixDistance {
             SectionSixDistance::Inactive(distance) => distance,
             SectionSixDistance::ActiveIncomplete => None,
         }
-    }
-
-    pub(in crate::decode) fn active(self) -> bool {
-        !matches!(self.distance, SectionSixDistance::Inactive(_))
     }
 }
 
@@ -80,7 +77,7 @@ pub(in crate::decode) fn section_equation_function_six_distance_rows(
     let Some((variables, equations)) = complete_section_equations(definition) else {
         return Vec::new();
     };
-    let disabled = disabled_equation_ids(definition);
+    let incidences = equation_incidences(definition);
     let scalar_equality_values = section_equation_scalar_equality_values(definition);
     let row = |ordinal: Option<u32>| {
         usize::try_from(ordinal?)
@@ -131,7 +128,7 @@ pub(in crate::decode) fn section_equation_function_six_distance_rows(
             if radius_value.is_some() && stored_distance.is_none() {
                 return None;
             }
-            let active = !disabled.contains(&equation.equation_id);
+            let active = incidences.activity(equation.equation_id);
             let first_point = coordinates
                 .get(&first_u.key)
                 .and_then(|point| Some([point[0]?, point[1]?]));
@@ -139,7 +136,13 @@ pub(in crate::decode) fn section_equation_function_six_distance_rows(
                 .get(&second_u.key)
                 .and_then(|point| Some([point[0]?, point[1]?]));
             let points_complete = first_point.is_some() && second_point.is_some();
-            let distance = if active {
+            let distance = if active == Some(false) {
+                SectionSixDistance::Inactive(if points_complete {
+                    stored_distance
+                } else {
+                    None
+                })
+            } else {
                 match (first_point, second_point) {
                     (Some(first), Some(second)) => {
                         let delta = [second[0] - first[0], second[1] - first[1]];
@@ -155,18 +158,13 @@ pub(in crate::decode) fn section_equation_function_six_distance_rows(
                     }
                     _ => SectionSixDistance::ActiveIncomplete,
                 }
-            } else {
-                SectionSixDistance::Inactive(if points_complete {
-                    stored_distance
-                } else {
-                    None
-                })
             };
             Some(SectionFunctionSixDistance {
                 first: first_u.key,
                 second: second_u.key,
                 radius: (radius.variable_type, radius.key),
                 distance,
+                active,
                 equation_id: equation.equation_id,
                 offset: equation.offset,
             })
@@ -183,7 +181,7 @@ pub(in crate::decode) struct SectionUnsignedCoordinateDistance {
     pub(in crate::decode) value: f64,
     pub(in crate::decode) equation_id: u32,
     pub(in crate::decode) offset: usize,
-    pub(in crate::decode) active: bool,
+    pub(in crate::decode) active: Option<bool>,
 }
 
 #[derive(Clone, Copy)]
@@ -194,7 +192,7 @@ pub(in crate::decode) struct SectionRadiusDimension {
     pub(in crate::decode) value: PositiveLength,
     pub(in crate::decode) equation_id: u32,
     pub(in crate::decode) offset: usize,
-    pub(in crate::decode) active: bool,
+    pub(in crate::decode) active: Option<bool>,
 }
 
 fn section_equation_dimension_scalar_value(
@@ -230,7 +228,7 @@ pub(super) fn section_equation_unsigned_coordinate_distances(
 ) -> Vec<SectionUnsignedCoordinateDistance> {
     section_equation_unsigned_coordinate_distance_rows(definition, ambiguous_point_ids)
         .into_iter()
-        .filter(|constraint| constraint.active)
+        .filter(|constraint| constraint.active != Some(false))
         .collect::<Vec<_>>()
 }
 
@@ -241,7 +239,7 @@ pub(in crate::decode) fn section_equation_unsigned_coordinate_distance_rows(
     let Some((variables, equations)) = complete_section_equations(definition) else {
         return Vec::new();
     };
-    let disabled = disabled_equation_ids(definition);
+    let incidences = equation_incidences(definition);
     let Some(dimensions) = definition
         .dimensions
         .as_ref()
@@ -295,7 +293,7 @@ pub(in crate::decode) fn section_equation_unsigned_coordinate_distance_rows(
                 value,
                 equation_id: equation.equation_id,
                 offset: equation.offset,
-                active: !disabled.contains(&equation.equation_id),
+                active: incidences.activity(equation.equation_id),
             })
         })
         .collect::<Vec<_>>()
@@ -307,7 +305,7 @@ pub(in crate::decode) fn section_equation_radius_dimensions(
     let Some((variables, equations)) = complete_section_equations(definition) else {
         return Vec::new();
     };
-    let disabled = disabled_equation_ids(definition);
+    let incidences = equation_incidences(definition);
     let Some(dimensions) = definition
         .dimensions
         .as_ref()
@@ -368,7 +366,7 @@ pub(in crate::decode) fn section_equation_radius_dimensions(
                 value: PositiveLength::new(value)?,
                 equation_id: equation.equation_id,
                 offset: equation.offset,
-                active: !disabled.contains(&equation.equation_id),
+                active: incidences.activity(equation.equation_id),
             })
         })
         .collect::<Vec<_>>()
@@ -381,7 +379,7 @@ pub(in crate::decode) struct SectionPointOnLineConstraint {
     pub(in crate::decode) second: u32,
     pub(in crate::decode) equation_id: u32,
     pub(in crate::decode) offset: usize,
-    pub(in crate::decode) active: bool,
+    pub(in crate::decode) active: Option<bool>,
 }
 
 pub(super) fn section_equation_point_on_line_constraints(
@@ -390,7 +388,7 @@ pub(super) fn section_equation_point_on_line_constraints(
 ) -> Vec<(u32, u32, u32)> {
     section_equation_point_on_line_constraint_rows(definition, ambiguous_point_ids)
         .into_iter()
-        .filter(|constraint| constraint.active)
+        .filter(|constraint| constraint.active != Some(false))
         .map(|constraint| (constraint.target, constraint.first, constraint.second))
         .collect::<Vec<_>>()
 }
@@ -402,7 +400,7 @@ pub(in crate::decode) fn section_equation_point_on_line_constraint_rows(
     let Some((variables, equations)) = complete_section_equations(definition) else {
         return Vec::new();
     };
-    let disabled = disabled_equation_ids(definition);
+    let incidences = equation_incidences(definition);
     let scalar_equality_values = section_equation_scalar_equality_values(definition);
     equations.rows_without_opaque_values(variables)
         .filter(|equation| equation.function_id == 35 && equation.arguments.len() == 9)
@@ -470,7 +468,7 @@ pub(in crate::decode) fn section_equation_point_on_line_constraint_rows(
                 second: second_u.key,
                 equation_id: equation.equation_id,
                 offset: equation.offset,
-                active: !disabled.contains(&equation.equation_id),
+                active: incidences.activity(equation.equation_id),
             })
         }).collect::<Vec<_>>()
 }
@@ -481,7 +479,7 @@ pub(in crate::decode) struct SectionEqualLengthConstraint {
     pub(in crate::decode) second: [u32; 2],
     pub(in crate::decode) equation_id: u32,
     pub(in crate::decode) offset: usize,
-    pub(in crate::decode) active: bool,
+    pub(in crate::decode) active: Option<bool>,
 }
 
 pub(super) fn section_equation_equal_length_constraints(
@@ -490,7 +488,7 @@ pub(super) fn section_equation_equal_length_constraints(
 ) -> Vec<SectionEqualLengthConstraint> {
     section_equation_equal_length_constraint_rows(definition, ambiguous_point_ids)
         .into_iter()
-        .filter(|constraint| constraint.active)
+        .filter(|constraint| constraint.active != Some(false))
         .collect::<Vec<_>>()
 }
 
@@ -501,7 +499,7 @@ pub(in crate::decode) fn section_equation_equal_length_constraint_rows(
     let Some((variables, equations)) = complete_section_equations(definition) else {
         return Vec::new();
     };
-    let disabled = disabled_equation_ids(definition);
+    let incidences = equation_incidences(definition);
     let scalar_equality_values = section_equation_scalar_equality_values(definition);
     equations.rows_without_opaque_values(variables)
         .filter(|equation| equation.function_id == 33 && equation.arguments.len() == 9)
@@ -561,7 +559,7 @@ pub(in crate::decode) fn section_equation_equal_length_constraint_rows(
                 second: [third_u.key, fourth_u.key],
                 equation_id: equation.equation_id,
                 offset: equation.offset,
-                active: !disabled.contains(&equation.equation_id),
+                active: incidences.activity(equation.equation_id),
             })
         }).collect::<Vec<_>>()
 }

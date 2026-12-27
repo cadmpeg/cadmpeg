@@ -346,11 +346,10 @@ pub(super) fn curve_geometry(curve: &Value, points: &[Option<SketchPoint>]) -> O
         }
         "ellipse" => {
             let (centre, major) = (at("c")?, at("m")?);
-            let axes = EllipseAxes {
-                angle: angle_of(centre, major),
-                radii: [distance(centre, major), curve.get("r")?.as_f64()?],
-                range: None,
-            }
+            let axes = EllipseAxes::new(
+                angle_of(centre, major),
+                [distance(centre, major), curve.get("r")?.as_f64()?],
+            )
             .major_first();
             PlanarCurve::Ellipse {
                 center: make::point2(centre)?,

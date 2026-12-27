@@ -73,7 +73,7 @@ pub(crate) fn project(
         return Ok(HashSet::new());
     }
     let mut parameters = Parameters::new(Graph::new(ir, objects, properties, entries), ir);
-    let scope = crate::product::document_definition_id()?;
+    let scope = crate::native::document_definition_id()?;
     let scoped = ir.design.scopes.iter().any(|item| item.definition == scope);
     let mut bits = BTreeMap::new();
     let mut controllers = Vec::new();

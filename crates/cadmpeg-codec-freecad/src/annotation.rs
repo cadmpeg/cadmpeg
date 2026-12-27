@@ -11,13 +11,11 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::pmi::display::NumberFormat;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::FiniteVector;
 
 use crate::enumeration::Enumeration;
-use crate::facts::{attribute, vector_value};
+use crate::facts::{attribute, typed_property};
 use crate::native::{
-    parse_bool, stored_property, AnnotationRuntimeType, ObjectRecord, PropertyRecord,
-    SemanticAnnotationRecord,
+    AnnotationRuntimeType, ObjectRecord, PropertyRecord, SemanticAnnotationRecord,
 };
 
 pub(crate) fn transfer(
@@ -106,28 +104,6 @@ pub(crate) fn optional_scalar_property(
 ) -> Option<FiniteReal> {
     let property = typed_property(properties, name, type_names)?;
     FiniteReal::new(attribute(property, "Float")?.parse().ok()?)
-}
-
-pub(crate) fn optional_vector_property(
-    properties: &[&PropertyRecord],
-    name: &str,
-) -> Option<FiniteVector<3>> {
-    let property = typed_property(properties, name, &["App::PropertyVector"])?;
-    vector_value(property.values().first()?)
-}
-
-pub(crate) fn bool_property(properties: &[&PropertyRecord], name: &str) -> Option<bool> {
-    let property = typed_property(properties, name, &["App::PropertyBool"])?;
-    parse_bool(attribute(property, "Bool")?)
-}
-
-fn typed_property<'a>(
-    properties: &[&'a PropertyRecord],
-    name: &str,
-    type_names: &[&str],
-) -> Option<&'a PropertyRecord> {
-    stored_property(properties, name)
-        .filter(|property| type_names.contains(&property.type_name.as_str()))
 }
 
 fn texts(

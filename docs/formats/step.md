@@ -354,15 +354,18 @@ one of these target namespaces:
 The [edition-5 schema](https://standards.iso.org/iso/ts/10303/-4442/ed-5/tech/xml-schema/domain_model/DomainModel.xsd)
 is the governing declaration of that edition.
 
-CADIR decision: alternate-encoding detection accepts a BO-Model or Domain Model
-marker only when the XML document element has local name `Uos` and its root
-start tag binds one of the published namespace URIs of that model with an
-`xmlns` attribute. The namespace URI is compared as an exact value. A prefix
-spelling, `xsi:schemaLocation`, filename, XML declaration, text, comment,
-attribute value, or namespace declaration on a child element does not identify
-either exchange. The codec refuses a Domain Model document as
-`step:ap242-domain-model-xml` and reads none of its graph. XML validation and
-schema selection remain outside this bounded marker check.
+CADIR decision: detection accepts a BO-Model or Domain Model marker only when
+the XML document element has local name `Uos` and its root start tag binds one
+of the published namespace URIs of that model with an `xmlns` attribute. The
+namespace URI is compared as an exact value. A prefix spelling,
+`xsi:schemaLocation`, filename, XML declaration, text, comment, attribute
+value, or namespace declaration on a child element does not identify either
+exchange. The codec decodes a BO-Model document as `step:ap242-bo-model-xml`
+and a Domain Model document as `step:ap242-domain-model-xml` for header
+metadata, product definitions, assembly occurrences, placement transforms, and
+external part references (`Storage::External`). Unsupported root elements and
+relationship types record `step/decode.opaque-record-preserved`. Full XML Schema
+validation remains outside this bounded reader.
 
 The BO-Model XML identity system is local to each XML document. In the common
 schema, `uid` has XML Schema type `ID` and `uidRef` has type `IDREF`; they
@@ -397,19 +400,20 @@ navigation in an existing assembly; it does not create or replace the target
 assembly. The practice's Part 28 XML EER scope exclusion also means that an
 ordinary BO-Model `uid`/`uidRef` reference is not an EER.
 
-CADIR decision: the STEP codec classifies a document by its published BO-Model
-namespace and refuses it as an alternate encoding. It does not discover a
-same-stem XML file or infer an association from `FILE_NAME`, filename suffix,
-XML prefix, `Uos`, XML `uid`, XML `Id`, text value, or serialization order. It
-does not compose a BO-Model graph with a Part 21 graph and does not let XML
-values override Part 21 values. A caller that composes the documents must
-provide the explicit resource binding, the declared XML schema edition, an
-identity map for the domain fields it chooses to connect, and a conflict
-policy. CADIR retains both source graphs and source identities. No source
-representation has default precedence. A neutral value is projected only
-when the caller's mapping identifies one semantic field and the source values
-agree. A missing mapping or conflicting values retains both source values,
-emits a composition conflict, and selects no neutral value.
+CADIR decision: the STEP codec classifies and decodes a BO-Model or Domain
+Model XML document independently by its published namespace. It reads
+`Uos/Header` metadata, `Part`/`PartVersion`/`PartView` definitions,
+`NextAssemblyOccurrenceUsage` and `PromissoryUsage` assembly edges,
+`CartesianTransformation` and `AxisPlacement` placement transforms scaled by
+`ExchangeContext.DefaultUnit`, and external file links from
+`ExternalGeometricModel`, `DigitalFile`, `FileLocations`, and
+`DocumentAssignment`. It does not discover a same-stem XML file, read linked
+external files, or infer an association from `FILE_NAME`, filename suffix, XML
+prefix, `Uos`, XML `uid`, XML `Id`, text value, or serialization order. It does
+not compose an XML graph with a Part 21 graph and does not let XML values
+override Part 21 values. A caller that composes separate documents must provide
+the explicit resource binding, the declared XML schema edition, an identity map
+for the domain fields it chooses to connect, and a conflict policy.
 
 CADIR decision: a source holds one Part 21 exchange in one of three forms. The
 first form that the source has applies:

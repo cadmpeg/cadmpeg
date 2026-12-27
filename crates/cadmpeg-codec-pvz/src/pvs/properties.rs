@@ -10,6 +10,7 @@ use super::atom::{uleb_index, StringPool};
 use super::element::Element;
 use super::{family, Definition, Property, Residue};
 use crate::layout::token;
+use crate::loss::PvzLossCode;
 
 /// Type of a descriptor-`0x92` property set whose payload is the cursor step.
 const SET_WITH_STEP: u16 = 0x01;
@@ -55,15 +56,7 @@ pub(super) fn apply(
             local.element(set);
             continue;
         };
-        cursor = cursor
-            .checked_add(step)
-            .filter(|next| (1..=definitions.len()).contains(next))
-            .ok_or_else(|| {
-                CodecError::malformed(format_args!(
-                    "property set in stream {stream:?} advances past the {} definitions",
-                    definitions.len()
-                ))
-            })?;
+        cursor = advance(cursor, step, definitions.len())?;
         let index = cursor - 1;
         for property in set.children() {
             let typed = if property.is(family::PROPERTY, token::DESC_U8_LENGTH, None) {
@@ -89,7 +82,7 @@ pub(super) fn apply(
                 )));
             }
             if typed {
-                local.typed_properties += 1;
+                local.tally.add(PvzLossCode::StructurePropertyAttributes, 1);
             }
             assigned.push((
                 index,
@@ -101,11 +94,27 @@ pub(super) fn apply(
             ));
         }
     }
+    assign(definitions, assigned);
+    residue.absorb(local);
+    Ok(())
+}
+
+/// The one-based cursor after a property set that steps by `step`.
+pub(super) fn advance(cursor: usize, step: usize, definitions: usize) -> Result<usize, CodecError> {
+    cursor
+        .checked_add(step)
+        .filter(|next| (1..=definitions).contains(next))
+        .ok_or_else(|| {
+            CodecError::malformed(format_args!(
+                "property set advances past the {definitions} definitions"
+            ))
+        })
+}
+
+pub(super) fn assign(definitions: &mut [Definition], assigned: Vec<(usize, Property)>) {
     for (index, property) in assigned {
         if let Some(definition) = definitions.get_mut(index) {
             definition.properties.push(property);
         }
     }
-    residue.absorb(local);
-    Ok(())
 }

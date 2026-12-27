@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The straight edge between two patches of one stored cylinder.
 
+use crate::decode::analytic::equations::CylinderEquation;
 use crate::decode::surfaces::intersection_resolve::curve_contains_points;
 use crate::surface::PositionalCylinderFrame;
 use crate::uniqueness::exactly_one;
@@ -93,14 +94,13 @@ pub(in crate::decode) fn shared_generator(
             .zip(right)
             .all(|(left, right)| (left - right).abs() <= tolerance && (left - right).is_finite())
     };
-    let axes = patches.each_ref().map(|patch| patch.frame.frame().axis());
-    let origins = patches.each_ref().map(|patch| patch.frame.frame().origin());
-    let offset = std::array::from_fn(|i| origins[1][i] - origins[0][i]);
-    let along = dot(offset, axes[0]);
-    ((radii[0] - radii[1]).abs() <= tolerance
-        && (dot(axes[0], axes[1]).abs() - 1.0).abs() <= EPS_GENERATOR_ANGLE
-        && agrees(offset, axes[0].map(|component| component * along)))
-    .then_some(())?;
+    let [first, second] = patches.each_ref().map(|patch| CylinderEquation {
+        origin: patch.frame.frame().origin(),
+        axis: patch.frame.frame().axis(),
+        ref_direction: patch.frame.frame().ref_direction(),
+        radius: patch.frame.radius().get(),
+    });
+    first.is_same(&second).then_some(())?;
     let mut orders = [true; 2];
     let mut inward = [[0.0; 3]; 2];
     for ((patch, path), inward) in patches.iter().zip(paths).zip(&mut inward) {
@@ -131,7 +131,7 @@ pub(in crate::decode) fn shared_generator(
         .unwrap_or(0);
     let line = LineCurve::try_new(
         Point3::from(patches[witness].point(paths[witness][0])),
-        Vector3::from(axes[witness]),
+        Vector3::from(patches[witness].frame.frame().axis()),
     )
     .ok()?;
     let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Line(line));
@@ -140,7 +140,7 @@ pub(in crate::decode) fn shared_generator(
 
 #[cfg(test)]
 mod tests {
-    use super::{shared_generator, CylinderPatch};
+    use super::{shared_generator, CylinderEquation, CylinderPatch};
     use crate::test_support::positional_cylinder_frame;
     use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
     use std::f64::consts::PI;
@@ -168,6 +168,30 @@ mod tests {
             panic!("shared generator");
         };
         assert_eq!(<[f64; 3]>::from(line.origin().get()), POINTS[0]);
+    }
+
+    #[test]
+    fn patches_with_tilted_axes_share_no_cylinder() {
+        let tilted = CylinderPatch {
+            frame: positional_cylinder_frame(
+                [0.0; 3],
+                [0.0, 1.0e-5, 1.0],
+                [1.0, 0.0, 0.0],
+                2.0,
+                None,
+            ),
+            ..patch([-1.0, 0.0])
+        };
+        let equation = |patch: &CylinderPatch| CylinderEquation {
+            origin: patch.frame.frame().origin(),
+            axis: patch.frame.frame().axis(),
+            ref_direction: patch.frame.frame().ref_direction(),
+            radius: patch.frame.radius().get(),
+        };
+        let upright = patch([0.0, 1.0]);
+        assert!(equation(&upright).is_same(&equation(&upright)));
+        assert!(!equation(&upright).is_same(&equation(&tilted)));
+        assert!(shared_generator(&[upright, tilted], [path(0.0); 2], POINTS).is_none());
     }
 
     #[test]
