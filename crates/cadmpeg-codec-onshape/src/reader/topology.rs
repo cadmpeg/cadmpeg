@@ -130,6 +130,8 @@ pub(crate) struct State {
     vertices: BTreeMap<String, Option<[f64; 3]>>,
     owners: BTreeMap<String, String>,
 }
+type EdgeIndex = (BTreeMap<String, Vec<usize>>, BTreeSet<String>);
+
 pub(crate) struct Inputs<'a> {
     bundle: &'a Bundle<'a>,
     prefix: &'a str,
@@ -137,7 +139,7 @@ pub(crate) struct Inputs<'a> {
     sketch_planes: Mapping<BTreeMap<&'a str, Option<&'a Value>>>,
     snapshot: Option<Value>,
     creators: std::cell::OnceCell<BTreeMap<String, Vec<(usize, &'a str)>>>,
-    edge_index: std::cell::OnceCell<(BTreeMap<String, Vec<usize>>, BTreeSet<String>)>,
+    edge_index: std::cell::OnceCell<EdgeIndex>,
     final_topology: Option<Value>,
     indices: BTreeSet<usize>,
     features: &'a [Value],
@@ -502,7 +504,7 @@ impl<'a> Inputs<'a> {
                 (by_edge, sketch_entities)
             });
             for native in missing {
-                let found = by_edge.get(native).map(Vec::as_slice).unwrap_or(&[]);
+                let found = by_edge.get(native).map_or(&[][..], Vec::as_slice);
                 let sketch = sketch_entities.contains(native);
                 state.absent_edges.insert(
                     native.to_owned(),
@@ -1098,8 +1100,7 @@ fn load_response(
     for (edge_id, edge) in &edges {
         let adjacent = edge_faces
             .get(edge_id.as_str())
-            .map(Vec::as_slice)
-            .unwrap_or(&[]);
+            .map_or(&[][..], Vec::as_slice);
         match sample_with_adjacent(edge, adjacent) {
             Ok(sample) => samples.push(sample),
             Err(reason) => report.push_coded(

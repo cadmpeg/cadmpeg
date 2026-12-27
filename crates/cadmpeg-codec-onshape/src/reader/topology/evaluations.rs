@@ -38,12 +38,35 @@ impl Inputs<'_> {
             .flat_map(|s| &s.current)
             .map(|state| state.at.clone())
             .collect();
+        let start = Position::Start(
+            ContainerId::mint(id("container", "Part Studio")).map_err(CodecError::malformed)?,
+        );
         let feature_positions: std::collections::HashMap<String, usize> = ir
             .design
             .features
             .iter()
             .enumerate()
             .map(|(i, f)| (f.id.as_str().to_owned(), i))
+            .collect();
+        let effective_current: Vec<Position> = current
+            .iter()
+            .map(|at| {
+                let mut pos = at.clone();
+                while let Position::After(Member::Feature(ref fid)) = pos {
+                    let Some(&index) = feature_positions.get(fid.as_str()) else {
+                        break;
+                    };
+                    if !ir.design.features[index].is_stateless() {
+                        break;
+                    }
+                    pos = if index == 0 {
+                        start.clone()
+                    } else {
+                        Position::After(Member::Feature(ir.design.features[index - 1].id.clone()))
+                    };
+                }
+                pos
+            })
             .collect();
         let mut emitted: BTreeSet<Option<String>> = BTreeSet::new();
         let mut name_index = NameIndex::default();
@@ -55,9 +78,7 @@ impl Inputs<'_> {
         );
         let mut owners = Owners::new();
         let mut decoded_state: Option<Position> = None;
-        let mut previous = Position::Start(
-            ContainerId::mint(id("container", "Part Studio")).map_err(CodecError::malformed)?,
-        );
+        let mut previous = start;
         for (ordinal, feature) in self.features.iter().enumerate() {
             let Some(native) = feature.get("featureId").and_then(Value::as_str) else {
                 continue;
@@ -125,7 +146,7 @@ impl Inputs<'_> {
                     ),
                 }
             }
-            if decoded_state.as_ref() == Some(&previous) {
+            if decoded_state.as_ref() == Some(&previous) && !effective_current.contains(&previous) {
                 resolve_feature_picks(&mut ir.design.features[feature_index], &name_index)?;
             }
             if changes_state {
@@ -514,7 +535,7 @@ fn add<T: serde::de::DeserializeOwned>(arena: &mut Vec<T>, value: Value) -> Resu
 }
 
 fn validated_carrier<T: serde::de::DeserializeOwned + serde::Serialize>(
-    value: Value,
+    value: &Value,
     missing: &str,
 ) -> Result<Value, String> {
     let validated: T =
@@ -574,7 +595,7 @@ fn carrier(
                 .ok_or_else(|| "geometry has no finite direction".to_owned())?;
             let cylinder = json!({"kind":"cylinder","origin":xyz(origin),"axis":along(axis),"ref_direction":reference(axis),"radius":crate::reader::number(row,"radius")?*1000.0});
             validated_carrier::<cadmpeg_ir::geometry::SurfaceGeometry>(
-                cylinder,
+                &cylinder,
                 "validated cylinder has no solved carrier",
             )?
         }
@@ -589,7 +610,7 @@ fn carrier(
             };
             let circle = json!({"kind":"circle","center":xyz(point("origin")?),"axis":along(axis),"ref_direction":reference(axis),"radius":crate::reader::number(row,"radius")?*1000.0});
             validated_carrier::<cadmpeg_ir::geometry::CurveGeometry>(
-                circle,
+                &circle,
                 "validated circle has no solved carrier",
             )?
         }
@@ -600,7 +621,7 @@ fn carrier(
                 "major_radius":crate::reader::number(row,"majorRadius")?*1000.0,
                 "minor_radius":crate::reader::number(row,"minorRadius")?*1000.0});
             validated_carrier::<cadmpeg_ir::geometry::CurveGeometry>(
-                ellipse,
+                &ellipse,
                 "validated ellipse has no solved carrier",
             )?
         }

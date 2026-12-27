@@ -367,8 +367,8 @@ pub(super) fn profile(queries: &[Value], inputs: &topology::Inputs<'_>) -> Mappi
         .map_err(|_| "the sketch-region recovery state is already in use")?;
     let mut sketch: Option<SketchId> = None;
     let mut regions: Vec<TrimmedRegion> = Vec::new();
-    let mut region_buckets: BTreeMap<(usize, usize, Option<(String, bool)>), Vec<usize>> =
-        BTreeMap::new();
+    type RegionBucketKey = (usize, usize, Option<(String, bool)>);
+    let mut region_buckets: BTreeMap<RegionBucketKey, Vec<usize>> = BTreeMap::new();
     let mut resolved_picks: BTreeMap<&str, TrimmedRegion> = BTreeMap::new();
     let mut assumed_crossing_picks = Vec::new();
     let mut inferred_boundary_picks = Vec::new();
@@ -691,22 +691,22 @@ fn edge_enters(edge: &Edge, ring: &Ring, budget: &mut Budget) -> Mapping<bool> {
     let roundoff = boundary_roundoff(std::slice::from_ref(edge));
     let on_boundary = |point: [f64; 2]| {
         met.iter()
-            .any(|side| matches!(side.conic(), Ok(None)) && on_segment(side, point))
+            .any(|side| side.conic().is_none() && on_segment(side, point))
     };
-    let inside = |point: [f64; 2]| ring.contains(point).unwrap_or(true);
-    if edge.conic()?.is_some() {
+    let inside = |point: [f64; 2]| ring.contains(point);
+    if edge.conic().is_some() {
         return conic_enters(edge, &met, on_boundary, inside, roundoff);
     }
     let mut touched = Vec::new();
     for side in &met {
-        if side.conic()?.is_some() {
+        if side.conic().is_some() {
             let Ok(points) = contacts(edge, side) else {
                 return Ok(true);
             };
             touched.extend(points);
         }
     }
-    let cuts = line_cuts(edge, met.iter().copied(), touched, roundoff)?;
+    let cuts = line_cuts(edge, met.iter().copied(), touched, roundoff);
     Ok(cuts.windows(2).any(|pair| {
         let t = f64::midpoint(pair[0], pair[1]);
         let middle = [
@@ -785,12 +785,12 @@ fn divider_clear(
         f64::midpoint(divider.a[1], divider.b[1]),
     ];
     budget.work(outer.edges.len())?;
-    if !outer.contains(middle)? {
+    if !outer.contains(middle) {
         return Ok(true);
     }
     for hole in holes {
         budget.work(hole.edges.len())?;
-        if hole.contains(middle)? {
+        if hole.contains(middle) {
             return Ok(true);
         }
     }
@@ -813,7 +813,7 @@ fn ring_holds(outer: &Ring, inner: &Ring, budget: &mut Budget) -> Mapping<bool> 
     )?;
     admit_separate_rings(inner, outer)?;
     budget.work(outer.edges.len())?;
-    outer.contains(inner.edges.first().ok_or("the sketch region is empty")?.0.a)
+    Ok(outer.contains(inner.edges.first().ok_or("the sketch region is empty")?.0.a))
 }
 
 fn has_exterior_vertex(inner: &Ring, outer: &Ring, budget: &mut Budget) -> Mapping<bool> {
@@ -822,7 +822,7 @@ fn has_exterior_vertex(inner: &Ring, outer: &Ring, budget: &mut Budget) -> Mappi
         let mut high = f64::NEG_INFINITY;
         for (edge, _) in &outer.edges {
             budget.work(1)?;
-            let [from, to] = edge.projection(axis, edge.conic()?);
+            let [from, to] = edge.projection(axis, edge.conic());
             low = low.min(from);
             high = high.max(to);
         }
@@ -1215,7 +1215,7 @@ fn walk_boundary(
         }
         let others = pool.iter().map(|(_, other)| other);
         let listed = edges.iter().flat_map(|edge| [edge.a, edge.b]);
-        let cuts = line_cuts(line, others, listed, roundoff)?;
+        let cuts = line_cuts(line, others, listed, roundoff);
         for pair in cuts.windows(2) {
             budget.work(1)?;
             let mut piece = Edge::from_solved(entity, None)?;
@@ -1355,7 +1355,7 @@ fn conic_enters(
     inside: impl Fn([f64; 2]) -> bool,
     roundoff: f64,
 ) -> Mapping<bool> {
-    let Some(conic) = curve.conic()? else {
+    let Some(conic) = curve.conic() else {
         return Ok(false);
     };
     let [from, to] = curve.range;
@@ -1398,11 +1398,11 @@ fn line_cuts<'a>(
     others: impl IntoIterator<Item = &'a Edge>,
     points: impl IntoIterator<Item = [f64; 2]>,
     roundoff: f64,
-) -> Mapping<Vec<f64>> {
+) -> Vec<f64> {
     let delta = [line.b[0] - line.a[0], line.b[1] - line.a[1]];
     let length = distance(line.a, line.b);
     if length <= roundoff {
-        return Ok(Vec::new());
+        return Vec::new();
     }
     let mut cuts = vec![0.0, 1.0];
     let on_line = |point: &[f64; 2]| on_segment(line, *point);
@@ -1425,7 +1425,7 @@ fn line_cuts<'a>(
     cuts.extend(points.into_iter().filter(on_line).map(parameter));
     cuts.sort_by(f64::total_cmp);
     cuts.dedup_by(|a, b| (*a - *b).abs() * length <= roundoff);
-    Ok(cuts)
+    cuts
 }
 
 fn interior_line_trees(
@@ -1449,7 +1449,7 @@ fn interior_line_trees(
             continue;
         }
         let delta = [line.b[0] - line.a[0], line.b[1] - line.a[1]];
-        let cuts = line_cuts(line, curves, [], roundoff)?;
+        let cuts = line_cuts(line, curves, [], roundoff);
         for (&from, &to) in cuts.iter().zip(cuts.iter().skip(1)) {
             let at = |t: f64| [line.a[0] + t * delta[0], line.a[1] + t * delta[1]];
             let mid = at(f64::midpoint(from, to));
@@ -2205,7 +2205,7 @@ impl Edge {
     }
 
     fn trim_conic(&mut self, [from, to]: [f64; 2]) {
-        let Some(conic) = self.conic().ok().flatten() else {
+        let Some(conic) = self.conic() else {
             return;
         };
         let (a, b) = conic.vectors();
@@ -2356,8 +2356,8 @@ impl Conic {
 }
 
 impl Edge {
-    fn conic(&self) -> Mapping<Option<Conic>> {
-        Ok(self.conic)
+    fn conic(&self) -> Option<Conic> {
+        self.conic
     }
 
     fn projection(&self, axis: [f64; 2], conic: Option<Conic>) -> [f64; 2] {
@@ -2436,8 +2436,8 @@ fn trig_bounds(c: f64, s: f64, [from, to]: [f64; 2]) -> [f64; 2] {
 }
 
 fn separated(a: &Edge, b: &Edge) -> Mapping<bool> {
-    let ca = a.conic()?;
-    let cb = b.conic()?;
+    let ca = a.conic();
+    let cb = b.conic();
     let conics = ca.into_iter().chain(cb);
     let scale = extent(
         [a.a, a.b, b.a, b.b]
@@ -2533,7 +2533,7 @@ fn conic_separated(edge: &Edge, source: Conic, target: Conic, scale: f64) -> boo
 }
 
 fn on_curve(edge: &Edge, point: [f64; 2]) -> Mapping<bool> {
-    let Some(conic) = edge.conic()? else {
+    let Some(conic) = edge.conic() else {
         let delta = [edge.b[0] - edge.a[0], edge.b[1] - edge.a[1]];
         let length = dot(delta, delta);
         if length == 0.0 {
@@ -2605,7 +2605,7 @@ fn circular(conic: Conic) -> bool {
 }
 
 fn tangent_contact(first: &Edge, second: &Edge) -> Mapping<Option<[f64; 2]>> {
-    match (first.conic()?, second.conic()?) {
+    match (first.conic(), second.conic()) {
         (Some(conic), None) | (None, Some(conic)) => {
             let line = match (first.conic, second.conic) {
                 (Some(_), None) => second,
@@ -2699,7 +2699,7 @@ fn conic_contact(round: Conic, other: Conic) -> Option<[f64; 2]> {
 }
 
 fn carrier_intersections(first: &Edge, second: &Edge) -> Mapping<Vec<[f64; 2]>> {
-    let candidates = match (first.conic()?, second.conic()?) {
+    let candidates = match (first.conic(), second.conic()) {
         (None, None) => {
             let da = [first.b[0] - first.a[0], first.b[1] - first.a[1]];
             let db = [second.b[0] - second.a[0], second.b[1] - second.a[1]];
@@ -2893,13 +2893,13 @@ fn region(mut edges: Vec<Edge>) -> Mapping<TrimmedRegion> {
     let outer = rings.remove(*outer_index);
     for (i, hole) in rings.iter().enumerate() {
         admit_separate_rings(&outer, hole)?;
-        if !outer.contains(hole.edges.first().ok_or("empty hole")?.0.a)? {
+        if !outer.contains(hole.edges.first().ok_or("empty hole")?.0.a) {
             return Err("the sketch-region hole lies outside its outer boundary".into());
         }
         for other in &rings[..i] {
             admit_separate_rings(other, hole)?;
-            if other.contains(hole.edges.first().ok_or("empty hole")?.0.a)?
-                || hole.contains(other.edges.first().ok_or("empty hole")?.0.a)?
+            if other.contains(hole.edges.first().ok_or("empty hole")?.0.a)
+                || hole.contains(other.edges.first().ok_or("empty hole")?.0.a)
             {
                 return Err("the selected sketch-region holes are nested".into());
             }
@@ -2951,7 +2951,7 @@ fn endpoint_contact(first: &Edge, second: &Edge, roundoff: f64) -> Mapping<bool>
                 .iter()
                 .any(|second| distance(*second, point) <= roundoff)
     };
-    match (first.conic()?, second.conic()?) {
+    match (first.conic(), second.conic()) {
         (None, None) => {
             let first_delta = [first.b[0] - first.a[0], first.b[1] - first.a[1]];
             let second_delta = [second.b[0] - second.a[0], second.b[1] - second.a[1]];
@@ -3053,7 +3053,7 @@ impl Ring {
             Ok(cross(a, b).atan2(dot(a, b)))
         };
         for (edge, reverse) in &self.edges {
-            let (mut start, mut end, mut turn) = if let Some(conic) = edge.conic()? {
+            let (mut start, mut end, mut turn) = if let Some(conic) = edge.conic() {
                 let (a, b) = conic.vectors();
                 let tangent = |t: f64| {
                     [
@@ -3099,7 +3099,7 @@ impl Ring {
         Ok(turns > 0.0)
     }
 
-    fn contains(&self, [point_x, point_y]: [f64; 2]) -> Mapping<bool> {
+    fn contains(&self, [point_x, point_y]: [f64; 2]) -> bool {
         let mut crossings = 0;
         for (edge, _) in &self.edges {
             let Some(conic) = edge.conic else {
@@ -3160,7 +3160,7 @@ impl Ring {
                 }
             }
         }
-        Ok(crossings % 2 == 1)
+        crossings % 2 == 1
     }
 }
 
@@ -3291,13 +3291,7 @@ fn exterior_region(
                 .checked_mul(witnesses.len())
                 .ok_or(BUDGET_LOSS)?,
         )?;
-        if witnesses
-            .iter()
-            .map(|w| ring.contains(w.a))
-            .collect::<Mapping<Vec<_>>>()?
-            .iter()
-            .all(|v| *v)
-        {
+        if witnesses.iter().all(|w| ring.contains(w.a)) {
             candidates.push(index);
         }
     }
