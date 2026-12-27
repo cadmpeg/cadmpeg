@@ -8,10 +8,9 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::{annotations::AnnotationStorage, AnnotationBuilder};
 
-use super::face_carriers::{bind_owned_carriers, CarrierOwner};
+use super::face_carriers::{bind_owned_carriers, CarrierOwner, StatedBounds};
 use super::{has_unknown_surface, StandardConsolidatedSource};
 use crate::families::b2::counted_owner_tail::CountedOwnerBounds;
-use crate::families::standard::records::StandardFaceBounds;
 
 const CHART_PARAMETER_TOLERANCE: f64 = 1.0e-9;
 
@@ -20,7 +19,7 @@ pub(super) fn bind_counted_owner_surfaces(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl AnnotationStorage>,
     source: StandardConsolidatedSource<'_>,
-    face_bounds: &[Option<StandardFaceBounds>],
+    face_bounds: &StatedBounds<'_>,
     budget: &WorkBudget,
     carriers: &[crate::families::a5a8::records::FreeformSurface],
 ) -> Result<usize, CodecError> {

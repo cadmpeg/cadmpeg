@@ -879,7 +879,9 @@ fn emit_faces(
         }
         let loops = classify_surface_boundaries(&face.geometry, &boundaries, refusal);
         match solid.mesh_face_start {
-            Some(start) => face_families.record_mesh_bound(face_id.clone(), start, ordinal)?,
+            Some(start) => {
+                face_families.record_mesh_bound(face_id.clone(), start, ordinal, face_index)?
+            }
             None => face_families.record_point_run(face_id.clone(), face_index)?,
         }
         ir.geometry.faces.push(Face::new(

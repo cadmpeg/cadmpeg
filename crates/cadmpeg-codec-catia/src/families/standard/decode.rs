@@ -28,7 +28,7 @@ use edge_geometry::{
 };
 use face_carriers::{
     bind_owned_carriers, boundary_witnesses, unknown_faces, write_carriers, CarrierOwner,
-    UnknownFace,
+    StatedBounds, UnknownFace,
 };
 use object_streams::ObjectStreams;
 use stored_boundaries::{BoundaryAssumptions, StoredBoundaries};
@@ -2042,10 +2042,7 @@ fn try_decode_standard_populations<'a>(
             .map_err(|_| CodecError::malformed("standard population index does not fit in u32"))?;
         output
             .face_families
-            .rescope_standard_population(population_index, |id| {
-                FaceId::mint(rescope_standard_id(id.as_str(), &scope))
-                    .map_err(CodecError::malformed)
-            })?;
+            .rescope_standard_population(population_index, |id| rescope_standard_id(id, &scope))?;
         merged.face_families.extend(output.face_families);
         let mut rewriter = StandardPopulationMergeScope {
             scope: &scope,
@@ -2909,6 +2906,10 @@ fn try_decode_standard_population<'a>(
         Err(error @ cadmpeg_core::CodecError::ResourceLimit(_)) => return Some(Err(error)),
         Err(_) => return None,
     };
+    let stated_bounds = StatedBounds {
+        families: &face_families,
+        of_rows: &face_bounds,
+    };
     let owner_binding_budget =
         cadmpeg_core::decode::WorkBudget::new(MAX_BINDING_OPERATIONS);
     consolidated_curve_bindings.standard_face_surfaces += match bind_standard_a5_owner_surfaces(
@@ -2919,7 +2920,7 @@ fn try_decode_standard_population<'a>(
             data: &scan.data,
             records: consolidated_records,
         },
-        &face_bounds,
+        &stated_bounds,
         &owner_binding_budget,
         a5_carriers,
     ) {
@@ -2956,7 +2957,7 @@ fn try_decode_standard_population<'a>(
                 data: &scan.data,
                 records: consolidated_records,
             },
-            &face_bounds,
+            &stated_bounds,
             &owner_binding_budget,
             a5_carriers,
         ) {
@@ -2965,7 +2966,7 @@ fn try_decode_standard_population<'a>(
             Err(_) => return None,
         };
     let withheld_spline_surfaces =
-        disjoint_splines::withhold_disjoint_spline_surfaces(&mut ir, &face_bounds);
+        disjoint_splines::withhold_disjoint_spline_surfaces(&mut ir, &stated_bounds);
     shared.ensure_owners(&scan.data);
     let shared_owners_ref = shared.owners.borrow();
     let shared_owners = shared_owners_ref.as_ref()?;
@@ -2998,7 +2999,7 @@ fn try_decode_standard_population<'a>(
         ctx,
         &mut ir,
         &places,
-        &face_bounds,
+        &stated_bounds,
         &attached.sampled_edges,
         &mut annotations,
         refusal,
@@ -3903,6 +3904,7 @@ fn attach_standard_faces(
     )?;
     annotations.derived(&body_id, "kind")?;
     admission.charge()?;
+    families.record_standard_body(body_id.clone(), 0);
     ir.geometry
         .bodies
         .push(Body::new(body_id.clone(), BodyKind::Sheet));
@@ -5869,7 +5871,7 @@ fn bind_standard_a5_owner_surfaces(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
     source: StandardConsolidatedSource<'_>,
-    face_bounds: &[Option<crate::families::standard::records::StandardFaceBounds>],
+    face_bounds: &StatedBounds<'_>,
     budget: &WorkBudget,
     carriers: &[crate::families::a5a8::records::FreeformSurface],
 ) -> Result<usize, cadmpeg_core::CodecError> {

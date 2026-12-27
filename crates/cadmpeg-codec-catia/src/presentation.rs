@@ -5,16 +5,17 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::{MassPropertiesId, PhysicalMaterialId, ProductDefinitionId};
 use cadmpeg_ir::physics::{MassProperties, PhysicalMaterial, PhysicsTarget};
-use cadmpeg_ir::topology::{Body, BodyKind};
+use cadmpeg_ir::topology::BodyKind;
 use cadmpeg_ir::{AnnotationBuilder, CadIr};
 
 use crate::appearance_binding::bind_material;
 use crate::container::scene_tree::{SceneNode, SceneTree};
 use crate::design_v11::current::body_of_one_solid;
+use crate::face_family::FaceFamilies;
 use crate::native::display::{display_name, BlockDisplay};
 use crate::native::entity_record::CatiaEntityRecord;
 use crate::native::feature_tree::{part_root, CatiaFeatureContainer};
@@ -136,7 +137,7 @@ pub(crate) fn places(
     ir: &CadIr,
     tree: Option<&SceneTree>,
     part: Option<&Part<'_>>,
-    face_starts: &[usize],
+    families: &FaceFamilies,
 ) -> Vec<Place> {
     let Some(part) = part else {
         return ir
@@ -181,10 +182,12 @@ pub(crate) fn places(
         .bodies
         .iter()
         .map(|body| {
-            let chain = standard_population_index(body.id.as_str())
-                .and_then(|population| tree?.chain_at(*face_starts.get(population)?))
+            let population = families.body_population(&body.id);
+            let chain = population
+                .and_then(|population| tree?.chain_at(*families.population_starts.get(population)?))
                 .unwrap_or_default();
-            let outside = is_outside_populations(body);
+            let outside =
+                population.is_none() && matches!(body.kind, BodyKind::Solid | BodyKind::Sheet);
             let set = set_of_chain(part, &chain);
             let owner = set.or_else(|| hybrid.filter(|_| outside)).or_else(|| {
                 chain.iter().map(|node| node.entity_id).find(|entity| {
@@ -210,23 +213,6 @@ fn set_of_chain(part: &Part<'_>, chain: &[SceneNode]) -> Option<u32> {
         .rev()
         .map(|node| node.entity_id)
         .find(|entity| part.is_set(*entity))
-}
-
-fn is_outside_populations(body: &Body) -> bool {
-    !body.id.as_str().starts_with("catia:standard:")
-        && matches!(body.kind, BodyKind::Solid | BodyKind::Sheet)
-}
-
-fn standard_population_index(id: &str) -> Option<usize> {
-    let rest = id.strip_prefix("catia:standard:")?;
-    if rest == "body#unbound-points" {
-        return None;
-    }
-    if let Some(rest) = rest.strip_prefix("population-") {
-        rest.split('/').next()?.parse().ok()
-    } else {
-        Some(0)
-    }
 }
 
 pub(crate) fn state_bodies(

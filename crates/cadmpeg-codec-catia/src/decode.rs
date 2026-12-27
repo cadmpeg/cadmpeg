@@ -679,13 +679,20 @@ fn finish_decode(
     };
     let mut appearances = Appearances::default();
     let mut row_colors = match face_rows {
-        Some(rows) => crate::appearance::bind_faces(ctx, &mut ir, &mut appearances, rows)?,
+        Some(rows) => {
+            crate::appearance::bind_faces(ctx, &mut ir, &mut appearances, &face_families, rows)?
+        }
         None => crate::appearance::RowColors::default(),
     };
     if row_colors.bound == 0 && scan.variant == crate::variant::Variant::E5Stream {
         let stores = scan.main_data_streams(ctx)?;
-        let of_other =
-            crate::appearance::bind_faces_of_one_store(ctx, &mut ir, &mut appearances, &stores)?;
+        let of_other = crate::appearance::bind_faces_of_one_store(
+            ctx,
+            &mut ir,
+            &mut appearances,
+            &face_families,
+            &stores,
+        )?;
         row_colors = of_other.unwrap_or(row_colors);
     }
     if row_colors.unbound != 0 {
@@ -2541,7 +2548,7 @@ fn finish_decode(
             named: &named,
             displays: &displays,
             scope: &modeling_graph_scope,
-            face_starts: &face_families.population_starts,
+            face_families: &face_families,
             product: structure.as_ref(),
             selected: &selections.faces,
         },
@@ -2901,7 +2908,7 @@ struct PresentationSource<'a, 'n> {
     named: &'a NamedRecords<'n>,
     displays: &'a [BlockDisplay<'a>],
     scope: &'a ModelingGraphScope,
-    face_starts: &'a [usize],
+    face_families: &'a crate::face_family::FaceFamilies,
     product: Option<&'a Structure>,
     selected: &'a crate::design_v11::SelectedFaces,
 }
@@ -2920,12 +2927,12 @@ fn transfer_presentation(
         named,
         displays,
         scope,
-        face_starts,
+        face_families,
         product,
         selected,
     } = *stated;
     let part = presentation::Part::read(native, displays, scope);
-    let places = presentation::places(ir, tree, part.as_ref(), face_starts);
+    let places = presentation::places(ir, tree, part.as_ref(), face_families);
     if let Some(part) = &part {
         let mut stated = cadmpeg_ir::AnnotationBuilder::resume(std::mem::take(annotations));
         presentation::state_bodies(ctx, ir, &mut stated, part, &places)?;
