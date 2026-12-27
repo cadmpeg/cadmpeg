@@ -423,23 +423,30 @@ fn reports_feature_output_only_when_no_design_state_names_it() {
         visible: None,
         unstated: None,
     });
-    stored
-        .design
-        .evaluations
-        .push(cadmpeg_ir::design::evaluation::Evaluation {
-            id: mint("inventor:design:evaluation#result"),
-            scope: ir.model.product_definitions[0].id.clone(),
-            configuration: None,
-            of: cadmpeg_ir::design::refs::Evaluated::State(Position::After(Member::Feature(
-                node.id.clone(),
-            ))),
-            status: EvaluationStatus::Current,
-            content: Some(cadmpeg_ir::design::evaluation::StateContent {
-                base: cadmpeg_ir::design::evaluation::StateBase::Empty,
-                delta,
-            }),
-            native_ref: None,
-        });
+    let start = cadmpeg_ir::design::evaluation::Evaluation {
+        id: mint("inventor:design:evaluation#start"),
+        scope: ir.model.product_definitions[0].id.clone(),
+        configuration: None,
+        of: cadmpeg_ir::design::refs::Evaluated::State(Position::Start(mint(
+            "inventor:design:container#timeline",
+        ))),
+        status: EvaluationStatus::Current,
+        content: Some(cadmpeg_ir::design::evaluation::StateContent {
+            base: cadmpeg_ir::design::evaluation::StateBase::Empty,
+            delta,
+        }),
+        native_ref: None,
+    };
+    let mut after = start.clone();
+    after.id = mint("inventor:design:evaluation#result");
+    after.of = cadmpeg_ir::design::refs::Evaluated::State(Position::After(Member::Feature(
+        node.id.clone(),
+    )));
+    after.content = Some(cadmpeg_ir::design::evaluation::StateContent {
+        base: cadmpeg_ir::design::evaluation::StateBase::Evaluation(start.id.clone()),
+        delta: cadmpeg_ir::design::evaluation::StateDelta::default(),
+    });
+    stored.design.evaluations.extend([start, after]);
     let held = crate::feature::history_bodies::HeldBody {
         id: mint("inventor:native:held#result"),
         feature: node.id.clone(),
@@ -450,7 +457,7 @@ fn reports_feature_output_only_when_no_design_state_names_it() {
         identifier: 0,
         stated: true,
     };
-    for (max_state_chain_depth, unread) in [(1, 0), (0, 1)] {
+    for (max_state_chain_depth, unread) in [(2, 0), (1, 1)] {
         losses.clear();
         omissions::charge(
             (
