@@ -43,7 +43,7 @@ pub(super) fn unit(v: V3) -> Option<V3> {
 }
 
 /// A unit vector perpendicular to `axis`.
-pub(super) fn perpendicular(axis: V3) -> V3 {
+pub(crate) fn perpendicular(axis: V3) -> V3 {
     let least = if axis[0].abs() <= axis[1].abs() && axis[0].abs() <= axis[2].abs() {
         [1.0, 0.0, 0.0]
     } else if axis[1].abs() <= axis[2].abs() {

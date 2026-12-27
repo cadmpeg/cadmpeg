@@ -520,7 +520,17 @@ pub(crate) fn prepare_opened(
     if let Some(faceted) = faceted(&document, target.selection.format, source)
         .map_err(|error| ApplicationError::from(error).with_load(&document))?
     {
-        document.ir = faceted;
+        for loss in &faceted.losses {
+            eprintln!(
+                "warning: {}: {}",
+                cadmpeg_ir::report::strictness::code_name(&loss.code),
+                loss.message
+            );
+        }
+        document.ir = faceted.ir;
+        if let LoadOrigin::Decoded { report, .. } = &mut document.origin {
+            report.losses.extend(faceted.losses);
+        }
     }
     let validation = match validate_loaded_with_demand(
         inputs,
@@ -561,7 +571,7 @@ fn faceted(
     document: &LoadedDocument,
     target: Format,
     source: &SourceRequest<'_>,
-) -> Result<Option<cadmpeg_ir::CadIr>, cadmpeg_core::CodecError> {
+) -> Result<Option<cadmpeg_registry::Faceted>, cadmpeg_core::CodecError> {
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let ctx = cadmpeg_core::decode::DecodeContext::for_loaded_input_with_demand(
         &arena,

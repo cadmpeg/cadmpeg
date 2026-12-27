@@ -12,6 +12,7 @@ mod collect;
 mod decode;
 mod encode;
 mod facet;
+mod history;
 mod loss;
 mod mesh;
 mod read;
@@ -19,7 +20,7 @@ mod write;
 
 pub use decode::{decode, inspect, Namespaces};
 pub use encode::encode;
-pub use facet::faceted;
+pub use facet::{faceted, FacetOptions, Faceted};
 pub use loss::MeshLossCode;
 pub use mesh::{unit_normal, Mesh};
 pub use read::{malformed, number, point, probe, stated_name, ReadFile, MAX_NESTING};

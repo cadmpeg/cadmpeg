@@ -68,6 +68,8 @@
 //! one model need distinct scopes. Entities are appended to the arenas in
 //! creation order; the caller runs [`CadIr::finalize`] afterwards.
 
+pub(crate) use shape::perpendicular;
+
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, IdentityKey};

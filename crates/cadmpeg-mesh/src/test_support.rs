@@ -55,7 +55,9 @@ pub(crate) fn document(mesh: Mesh) -> CadIr {
 }
 
 pub(crate) fn faceted(ir: &CadIr) -> CadIr {
-    within(|ctx| crate::faceted(ctx, ir.clone())).expect("facet mesh")
+    within(|ctx| crate::faceted(ctx, ir.clone(), crate::FacetOptions::default()))
+        .expect("facet mesh")
+        .ir
 }
 
 pub(crate) fn shown(ir: &CadIr) -> Vec<Mesh> {

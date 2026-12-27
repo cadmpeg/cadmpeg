@@ -15,6 +15,10 @@ pub enum MeshLossCode {
     SourceMaterialOmitted,
     /// A facet names an absent or non-finite vertex.
     SourceFacetSkipped,
+    /// Triangles became curved faces or features that the file does not state.
+    SourceShapeRecognized,
+    /// A mesh gives no body.
+    SourceMeshSkipped,
     /// A face does not mesh.
     WriterFaceUnmeshed,
     /// A face is coarser than the limits.
@@ -41,6 +45,13 @@ impl MeshLossCode {
                 "source.facet-skipped",
                 LossTaxonomy::NoncanonicalSourceSyntax,
             ),
+            Self::SourceShapeRecognized => (
+                "source.shape-recognized",
+                LossTaxonomy::GeometryAgreementSampled,
+            ),
+            Self::SourceMeshSkipped => {
+                ("source.mesh-skipped", LossTaxonomy::GeometryNotTransferred)
+            }
             Self::WriterFaceUnmeshed => {
                 ("writer.face-unmeshed", LossTaxonomy::GeometryNotTransferred)
             }
