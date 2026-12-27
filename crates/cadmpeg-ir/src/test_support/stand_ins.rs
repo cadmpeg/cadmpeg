@@ -19,7 +19,6 @@ use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
 use serde_json::Value;
-use std::collections::BTreeMap;
 
 pub fn fixture() -> Value {
     let mut ir = document();
@@ -78,62 +77,39 @@ pub fn fixture() -> Value {
         rollback: Some(Rollback::End),
         placement: None,
     });
-    design.sketches.push(Sketch {
-        loops: Vec::new(),
-        id: id("sketch", "profile"),
-        owner: id("feature", "sketch"),
-        name: None,
-        plane: SketchPlane::Block,
-        origin: None,
-        solve: SketchSolve {
-            state: None,
-            status: EvaluationStatus::Current,
-        },
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-        native_ref: None,
-    });
+    design.sketches.push(Sketch::new(
+        id("sketch", "profile"),
+        id("feature", "sketch"),
+        SketchPlane::Block,
+        SketchSolve::new(EvaluationStatus::Current),
+    ));
     let point = |x: f64| FinitePoint2::new(crate::math::Point2::new(x, 0.0)).unwrap();
-    design.sketch_entities.push(SketchEntity::<Planar> {
-        id: id("sketch-entity", "line"),
-        sketch: id("sketch", "profile"),
-        definition: EntityDefinition::Free(PlanarCurve::Line {
+    design.sketch_entities.push(SketchEntity::<Planar>::new(
+        id("sketch-entity", "line"),
+        id("sketch", "profile"),
+        EntityDefinition::Free(PlanarCurve::Line {
             start: point(0.0),
             end: point(1.0),
         }),
-        roles: Vec::new(),
-        construction: None,
-        centerline: None,
-        native: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-        native_ref: None,
-    });
-    design.sketch_constraints.push(SketchConstraint::<Planar> {
-        id: id("sketch-constraint", "horizontal"),
-        sketch: id("sketch", "profile"),
-        relation: SketchRelation::Horizontal {
-            a: Operand::Entity(id("sketch-entity", "line")),
-            b: None,
-        },
-        name: None,
-        active: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-        native_ref: None,
-    });
+    ));
+    design
+        .sketch_constraints
+        .push(SketchConstraint::<Planar>::new(
+            id("sketch-constraint", "horizontal"),
+            id("sketch", "profile"),
+            SketchRelation::Horizontal {
+                a: Operand::Entity(id("sketch-entity", "line")),
+                b: None,
+            },
+        ));
     design.arrangements.push(Arrangement {
-        id: id("arrangement", "shown"),
-        scope: id("definition", "part"),
         name: NonBlankString::new("shown"),
         kind: Some(ArrangementKind::Display),
-        configuration: None,
-        overrides: Overrides::default(),
-        appearances: Vec::new(),
-        moves: Vec::new(),
-        nested: Vec::new(),
-        native_ref: None,
-        unstated: None,
+        ..Arrangement::new(
+            id("arrangement", "shown"),
+            id("definition", "part"),
+            Overrides::default(),
+        )
     });
     let mut width = parameter("width", crate::design::units::ValueKind::Boolean);
     width.owner = Some(crate::design::parameter::ParameterOwner::Feature(id(

@@ -4,13 +4,13 @@
 use std::borrow::Cow;
 
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::topology::shell_volume::{turn_about, ShellVolume};
+use cadmpeg_ir::topology::shell_volume::{
+    largest_triangle_center, point_containment, ShellContainment, ShellVolume,
+};
 
 use crate::mesh_index::corner_reach;
 
 pub(crate) type Triangle = [[f64; 3]; 3];
-
-const INSIDE_TURN: f64 = 0.5;
 
 /// A closed shell that encloses space, as the triangles of its faces.
 #[derive(Debug)]
@@ -60,11 +60,8 @@ impl<'a> ClosedShell<'a> {
     }
 
     fn holds(&self, point: Point3) -> bool {
-        let turns = self
-            .triangles()
-            .map(|triangle| turn_about(triangle.map(Point3::from), point))
-            .sum::<f64>();
-        turns.abs() > INSIDE_TURN
+        let triangles = self.triangles().map(|triangle| triangle.map(Point3::from));
+        point_containment(triangles, point) == ShellContainment::Inside
     }
 
     /// Those of `shells` that enclose this one, the smallest first, whichever
@@ -92,16 +89,6 @@ impl<'a> ClosedShell<'a> {
 
     /// The middle of the largest triangle.
     fn point(&self) -> Option<Point3> {
-        self.triangles()
-            .map(|triangle| {
-                let [a, b, c] = triangle.map(Point3::from);
-                let area = b.vector_from(a).cross(c.vector_from(a)).norm();
-                (area, triangle)
-            })
-            .max_by(|left, right| left.0.total_cmp(&right.0))
-            .map(|(_, [a, b, c])| {
-                let [x, y, z] = [0, 1, 2].map(|axis| (a[axis] + b[axis] + c[axis]) / 3.0);
-                Point3::new(x, y, z)
-            })
+        largest_triangle_center(self.triangles().map(|triangle| triangle.map(Point3::from)))
     }
 }

@@ -644,145 +644,162 @@ mod consolidated_revolution_binding_tests {
     }
 }
 
+/// The scalars that state an analytic surface. A cone has its apex as position.
+#[derive(Debug, Clone, Copy)]
+struct AnalyticScalars {
+    form: std::mem::Discriminant<SolvedSurfaceGeometry>,
+    position: [f64; 3],
+    axis: [f64; 3],
+    reference: [f64; 3],
+    sizes: [f64; 2],
+}
+
+type AnalyticKey = (
+    std::mem::Discriminant<SolvedSurfaceGeometry>,
+    [[u64; 3]; 2],
+    [u64; 2],
+);
+
+impl AnalyticScalars {
+    fn of(surface: &SurfaceGeometry) -> Option<Self> {
+        let SurfaceGeometry::Solved(solved) = surface else {
+            return None;
+        };
+        let (position, frame, sizes) = match solved {
+            SolvedSurfaceGeometry::Cylinder(cylinder) => (
+                cylinder.origin().get(),
+                cylinder.frame(),
+                [cylinder.radius().get(), 0.0],
+            ),
+            SolvedSurfaceGeometry::Cone(cone)
+                if cone.radius().get() == 0.0 && cone.ratio().get() == 1.0 =>
+            {
+                let half_angle = cone.half_angle().get();
+                (cone.origin().get(), cone.frame(), [half_angle, 0.0])
+            }
+            SolvedSurfaceGeometry::Sphere(sphere) => (
+                sphere.center().get(),
+                sphere.frame(),
+                [sphere.radius().get(), 0.0],
+            ),
+            SolvedSurfaceGeometry::Torus(torus) => (
+                torus.center().get(),
+                torus.frame(),
+                [torus.major_radius().get(), torus.minor_radius().get()],
+            ),
+            _ => return None,
+        };
+        Some(Self {
+            form: std::mem::discriminant(solved),
+            position: position.into(),
+            axis: (*frame.axis().as_raw()).into(),
+            reference: (*frame.reference().as_raw()).into(),
+            sizes,
+        })
+    }
+
+    /// The scalars as a standard surface record states them, in binary32.
+    fn narrowed(self) -> Option<Self> {
+        let narrow = |value| f32_from_f64(value).map(f64::from);
+        let [x, y, z] = self.position;
+        let [first, second] = self.sizes;
+        let axis = axis_from_xy(
+            f32_from_f64(self.axis[0])?,
+            f32_from_f64(self.axis[1])?,
+            self.axis[2],
+        )?;
+        Some(Self {
+            position: [narrow(x)?, narrow(y)?, narrow(z)?],
+            axis: (*axis.as_raw()).into(),
+            sizes: [narrow(first)?, narrow(second)?],
+            ..self
+        })
+    }
+
+    /// What a standard surface has in common with its record. A standard sphere
+    /// states no axis.
+    fn key(&self, sphere: bool) -> AnalyticKey {
+        let axis = if sphere { [0.0; 3] } else { self.axis };
+        (
+            self.form,
+            [self.position, axis].map(value_bits),
+            self.sizes.map(f64::to_bits),
+        )
+    }
+
+    /// Whether `other` states the same surface up to the rounding of binary64.
+    fn agrees(&self, other: &Self) -> bool {
+        const ROUNDING: f64 = 1.0e-12;
+        let scalars = |of: &Self| {
+            let (position, axis, reference) = (of.position, of.axis, of.reference);
+            position
+                .into_iter()
+                .chain(axis)
+                .chain(reference)
+                .chain(of.sizes)
+        };
+        let near = |(left, right): (f64, f64)| {
+            (left - right).abs() <= ROUNDING * left.abs().max(right.abs()).max(1.0)
+        };
+        self.form == other.form && scalars(self).zip(scalars(other)).all(near)
+    }
+}
+
+/// Give each standard analytic surface the geometry of its exact record. The
+/// map holds the place of the record for each surface that changed. Records
+/// that state one surface count as one; a surface with two different records
+/// stays as it is.
 fn refine_consolidated_analytic_surfaces(
     bytes: &[u8],
     records: &[ConsolidatedRecord],
     surfaces: &mut [Option<SurfaceGeometry>],
 ) -> HashMap<usize, usize> {
-    fn unique_by_key<K: Eq + std::hash::Hash, T>(
-        candidates: impl Iterator<Item = T>,
-        key: impl Fn(&T) -> Option<K>,
-    ) -> HashMap<K, Option<T>> {
-        cadmpeg_core::decode::unique_index(
-            candidates.filter_map(|candidate| Some((key(&candidate)?, candidate))),
-        )
-    }
-    fn exactly_one<'a, K: Eq + std::hash::Hash, T>(
-        unique: &'a HashMap<K, Option<T>>,
-        key: &K,
-    ) -> Option<&'a T> {
-        unique.get(key)?.as_ref()
-    }
+    use crate::families::b2::records as b2;
 
-    let quantized = |value: f64| f32_from_f64(value).map(|value| f64::from(value).to_bits());
-    let quantized_point = |stored: Point3| {
-        let narrowed = |value| f32_from_f64(value).map(f64::from);
-        Some(value_bits([
-            narrowed(stored.x)?,
-            narrowed(stored.y)?,
-            narrowed(stored.z)?,
-        ]))
+    let is_sphere = |surface: &SurfaceGeometry| {
+        matches!(
+            surface,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(_))
+        )
     };
-    let quantized_axis = |stored: Vector3| {
-        let axis = axis_from_xy(f32_from_f64(stored.x)?, f32_from_f64(stored.y)?, stored.z)?;
-        Some(value_bits(*axis.as_raw()))
-    };
-    let cylinders = unique_by_key(
-        crate::families::b2::records::b2_cylinders_from_records(bytes, records),
-        |cylinder| {
-            let surface = cylinder.carrier.surface;
-            Some((
-                quantized_point(surface.origin().get())?,
-                quantized_axis(*surface.frame().axis().as_raw())?,
-                quantized(surface.radius().get())?,
-            ))
-        },
-    );
-    let cones = unique_by_key(
-        crate::families::b2::records::b2_cones_from_records(bytes, records),
-        |cone| {
-            let surface = cone.surface_from_apex()?;
-            Some((
-                quantized_point(surface.origin().get())?,
-                quantized_axis(cone.frame.axis().get().into())?,
-                quantized(surface.half_angle().get())?,
-            ))
-        },
-    );
-    let spheres = unique_by_key(
-        crate::families::b2::records::b2_spheres_from_records(bytes, records),
-        |sphere| {
-            Some((
-                quantized_point(sphere.center.get())?,
-                quantized(sphere.radius.get())?,
-            ))
-        },
-    );
-    let tori = unique_by_key(
-        crate::families::b2::records::b2_tori_from_records(bytes, records),
-        |torus| {
-            Some((
-                quantized_point(torus.center.get())?,
-                quantized_axis(torus.frame.axis().get().into())?,
-                quantized(torus.major_radius.get())?,
-                quantized(torus.minor_radius.get())?,
-            ))
-        },
-    );
-    let mut refined = HashMap::new();
-    for (index, surface) in surfaces.iter_mut().enumerate() {
-        let replacement = match surface.as_ref() {
-            Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface))) => {
-                let key = (
-                    value_bits(cylinder_surface.origin().get()),
-                    value_bits(*cylinder_surface.frame().axis().as_raw()),
-                    cylinder_surface.radius().get().to_bits(),
-                );
-                exactly_one(&cylinders, &key)
-                    .map(|cylinder| (cylinder.surface_geometry(), cylinder.pos))
-            }
-            Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface)))
-                if {
-                    let radius = cone_surface.radius().get();
-                    let ratio = cone_surface.ratio().get();
-                    radius == 0.0 && ratio == 1.0
-                } =>
-            {
-                let key = (
-                    value_bits(cone_surface.origin().get()),
-                    value_bits(*cone_surface.frame().axis().as_raw()),
-                    cone_surface.half_angle().get().to_bits(),
-                );
-                exactly_one(&cones, &key)
-                    .and_then(|cone| Some((cone.surface_from_apex()?, cone.pos)))
-                    .map(|(cone, pos)| {
-                        (
-                            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone)),
-                            pos,
-                        )
-                    })
-            }
-            Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere_surface))) => {
-                let key = (
-                    value_bits(sphere_surface.center().get()),
-                    sphere_surface.radius().get().to_bits(),
-                );
-                exactly_one(&spheres, &key).map(|sphere| {
-                    (
-                        crate::families::b2::records::b2_sphere_geometry(sphere),
-                        sphere.pos,
-                    )
-                })
-            }
-            Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface))) => {
-                let key = (
-                    value_bits(torus_surface.center().get()),
-                    value_bits(*torus_surface.frame().axis().as_raw()),
-                    torus_surface.major_radius().get().to_bits(),
-                    torus_surface.minor_radius().get().to_bits(),
-                );
-                exactly_one(&tori, &key).map(|torus| {
-                    (
-                        crate::families::b2::records::b2_torus_geometry(torus),
-                        torus.pos,
-                    )
-                })
-            }
-            _ => None,
+    let cylinders = b2::b2_cylinders_from_records(bytes, records)
+        .map(|cylinder| (cylinder.surface_geometry(), cylinder.pos));
+    let cones = b2::b2_cones_from_records(bytes, records).filter_map(|cone| {
+        let surface = SolvedSurfaceGeometry::Cone(cone.surface_from_apex()?);
+        Some((SurfaceGeometry::Solved(surface), cone.pos))
+    });
+    let spheres = b2::b2_spheres_from_records(bytes, records)
+        .map(|sphere| (b2::b2_sphere_geometry(&sphere), sphere.pos));
+    let tori = b2::b2_tori_from_records(bytes, records)
+        .map(|torus| (b2::b2_torus_geometry(&torus), torus.pos));
+    let mut exact =
+        HashMap::<AnalyticKey, Option<(AnalyticScalars, SurfaceGeometry, usize)>>::new();
+    for (surface, pos) in cylinders.chain(cones).chain(spheres).chain(tori) {
+        let Some(stated) = AnalyticScalars::of(&surface) else {
+            continue;
         };
-        if let Some((geometry, source_pos)) = replacement {
-            *surface = Some(geometry);
-            refined.insert(index, source_pos);
+        let Some(narrowed) = stated.narrowed() else {
+            continue;
+        };
+        let known = exact
+            .entry(narrowed.key(is_sphere(&surface)))
+            .or_insert_with(|| Some((stated, surface, pos)));
+        if known
+            .as_ref()
+            .is_some_and(|(known, ..)| !known.agrees(&stated))
+        {
+            *known = None;
+        }
+    }
+    let mut refined = HashMap::new();
+    for (index, slot) in surfaces.iter_mut().enumerate() {
+        let Some(surface) = slot else { continue };
+        let Some(coarse) = AnalyticScalars::of(surface) else {
+            continue;
+        };
+        if let Some(Some((_, geometry, pos))) = exact.get(&coarse.key(is_sphere(surface))) {
+            *surface = geometry.clone();
+            refined.insert(index, *pos);
         }
     }
     refined
@@ -854,14 +871,32 @@ mod consolidated_analytic_refinement_tests {
             })
         );
 
-        bytes.extend_from_slice(&bytes.clone());
-        let mut ambiguous = vec![Some(coarse)];
+        // A second record of the same surface changes nothing.
+        let one = bytes.clone();
+        bytes.extend_from_slice(&one);
+        let mut repeated = vec![Some(coarse.clone())];
+        assert_eq!(
+            refine_consolidated_analytic_surfaces(
+                &bytes,
+                &crate::wire::records::consolidated_records(&bytes),
+                &mut repeated,
+            ),
+            [(0, 0)].into()
+        );
+        assert_eq!(repeated, unique);
+
+        // Another center with the same binary32 value is another surface.
+        let mut other = one;
+        other[5..13].copy_from_slice(&(exact_x + 1.0e-9).to_le_bytes());
+        bytes.extend_from_slice(&other);
+        let mut ambiguous = vec![Some(coarse.clone())];
         assert!(refine_consolidated_analytic_surfaces(
             &bytes,
             &crate::wire::records::consolidated_records(&bytes),
             &mut ambiguous,
         )
         .is_empty());
+        assert_eq!(ambiguous, [Some(coarse)]);
     }
 
     #[test]
@@ -920,6 +955,46 @@ mod consolidated_analytic_refinement_tests {
                 ))]
             );
         }
+    }
+
+    #[test]
+    fn two_cylinder_records_that_differ_by_rounding_are_one_cylinder() {
+        let height = 204.742_192_348_499_3_f64;
+        let turn = std::f64::consts::TAU * 2.0;
+        let record = |height: f64, frame: [f64; 3]| {
+            let mut scalars = frame.to_vec();
+            scalars.extend([2.0, 0.0, turn, -4.0, 5.0]);
+            crate::test_support::test_b2::b2_cylinder_record(
+                [1.0, height, 3.0],
+                0x19,
+                &scalars,
+                &[0x07],
+            )
+        };
+        let coarse_height =
+            f64::from(cadmpeg_core::convert::f32_from_f64(height).expect("fixture value fits f32"));
+        let coarse = Some(cylinder_surface(
+            Point3::new(1.0, coarse_height, 3.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            2.0,
+        ));
+        let refined = |second: Vec<u8>| {
+            let mut bytes = record(height, [1.0, 0.0, 1.0]);
+            bytes.extend(second);
+            let records = crate::wire::records::consolidated_records(&bytes);
+            assert_eq!(
+                crate::families::b2::records::b2_cylinders_from_records(&bytes, &records).count(),
+                2
+            );
+            refine_consolidated_analytic_surfaces(&bytes, &records, &mut [coarse.clone()])
+        };
+        assert_eq!(
+            refined(record(height.next_down(), [1.0, 0.0, 1.0])),
+            [(0, 0)].into()
+        );
+        // The same cylinder with another reference direction has another chart.
+        assert!(refined(record(height, [0.6, 0.8, 1.0])).is_empty());
     }
 
     #[test]

@@ -79,10 +79,7 @@ fn real(value: f64) -> FiniteReal {
 }
 
 fn design_ref(key: u32) -> ParameterRef {
-    ParameterRef {
-        target: RefTarget::Parameter(parameter_id(key)),
-        through: None,
-    }
+    ParameterRef::new(RefTarget::Parameter(parameter_id(key)))
 }
 
 fn after(key: u32) -> Position {
@@ -150,27 +147,18 @@ fn setup(key: u32, steps: &[u32]) -> Setup {
 }
 
 fn toolpath(key: u32, operation: u32) -> Toolpath {
-    Toolpath {
-        id: id("toolpath", key),
-        operation: operation_id(operation),
-        feature: None,
-        configuration: None,
-        status: EvaluationStatus::Current,
-        content: ToolpathContent::Native(
+    Toolpath::new(
+        id("toolpath", key),
+        operation_id(operation),
+        EvaluationStatus::Current,
+        ToolpathContent::Native(
             cadmpeg_core::text::NonBlankString::new(format!("toolpath-{key}")).unwrap(),
         ),
-    }
+    )
 }
 
 fn state(key: u32, of: ProcessStateOf) -> ProcessState {
-    ProcessState {
-        id: id("process-state", key),
-        of,
-        configuration: None,
-        status: EvaluationStatus::Current,
-        content: None,
-        feature: None,
-    }
+    ProcessState::new(id("process-state", key), of, EvaluationStatus::Current)
 }
 
 fn machined() -> CadIr {
@@ -191,13 +179,7 @@ fn machined() -> CadIr {
         active_configuration: None,
         active_arrangements: BTreeSet::new(),
         occurrences: BTreeMap::new(),
-        current: vec![CurrentState {
-            at: after(2),
-            bodies: Vec::new(),
-            poses: BTreeMap::new(),
-            status: EvaluationStatus::Current,
-            native_ref: None,
-        }],
+        current: vec![CurrentState::new(after(2), EvaluationStatus::Current)],
         unproduced: BTreeSet::new(),
         unstated: None,
     });
@@ -236,14 +218,16 @@ fn machined() -> CadIr {
         machining(4),
     ];
     process.parameters = vec![ProcessParameter {
-        id: process_parameter_id(1),
-        owner: ProcessOwner::Operation(operation_id(1)),
-        name: NonBlankString::new("depth").unwrap(),
         kind: Some(ValueKind::Quantity(Quantity::LENGTH)),
-        definition: ProcessDefinition::Expression(Expression::Neutral(Neutral(
-            parse("$0 * 3", &[ParamRef::Design(design_ref(1))], &[]).unwrap(),
-        ))),
         value: Some(ParameterValue::Number(real(30.0))),
+        ..ProcessParameter::new(
+            process_parameter_id(1),
+            ProcessOwner::Operation(operation_id(1)),
+            NonBlankString::new("depth").unwrap(),
+            ProcessDefinition::Expression(Expression::Neutral(Neutral(
+                parse("$0 * 3", &[ParamRef::Design(design_ref(1))], &[]).unwrap(),
+            ))),
+        )
     }];
     process.toolpaths = (1..=4).map(|key| toolpath(key, key)).collect();
     process.states = (1..=4)
@@ -371,11 +355,7 @@ fn a_choice_selected_by_a_dependent_parameter_loses_its_value() {
 #[test]
 fn an_operation_that_selects_from_a_stale_state_is_stale() {
     let mut document = machined();
-    document.process.setups[1].fixtures = Some(Selection {
-        at: Anchor::Current,
-        picks: Picks::Unread,
-        native: None,
-    });
+    document.process.setups[1].fixtures = Some(Selection::new(Anchor::Current, Picks::Unread));
     document
         .set_dimension(&parameter_id(1), literal(20.0))
         .unwrap();
@@ -391,12 +371,11 @@ fn a_bound_pmi_dimension_loses_its_cached_fit_deviations() {
         lower: real(0.0),
     };
     let fit = |cached: FitDeviations| Tolerance::Fit {
-        fit: LimitsAndFits {
-            form_variance: cadmpeg_core::nonblank_literal!("H"),
-            zone: FitZone::Hole,
-            grade: cadmpeg_core::nonblank_literal!("7"),
-            source: None,
-        },
+        fit: LimitsAndFits::new(
+            cadmpeg_core::nonblank_literal!("H"),
+            FitZone::Hole,
+            cadmpeg_core::nonblank_literal!("7"),
+        ),
         mate: None,
         deviations: Some(cached),
     };
@@ -460,31 +439,23 @@ fn machined_in_two_configurations(delta: StateDelta) -> CadIr {
     let scope = definition();
     for key in [1, 2] {
         document.design.configurations.push(DesignConfiguration {
-            id: configuration(key),
-            scope: scope.clone(),
             name: Some(NonBlankString::new(format!("c{key}")).unwrap()),
-            position: None,
-            parent: None,
-            comment: None,
-            overrides: Overrides::default(),
-            active_arrangements: BTreeSet::new(),
-            materials: Vec::new(),
-            unstated: None,
-            native_ref: None,
+            ..DesignConfiguration::new(configuration(key), scope.clone(), Overrides::default())
         });
     }
     document.design.scopes[0].active_configuration = Some(configuration(1));
     document.design.evaluations.push(Evaluation {
-        id: id("evaluation", 2),
-        scope,
         configuration: Some(configuration(2)),
-        of: Evaluated::State(after(2)),
-        status: EvaluationStatus::Current,
         content: Some(StateContent {
             base: StateBase::Empty,
             delta,
         }),
-        native_ref: None,
+        ..Evaluation::new(
+            id("evaluation", 2),
+            scope,
+            Evaluated::State(after(2)),
+            EvaluationStatus::Current,
+        )
     });
     document
 }
@@ -523,15 +494,7 @@ fn switching_the_active_configuration_rebases_process_states() {
 
 #[test]
 fn a_configuration_switch_that_moves_a_body_keeps_its_owner_in_process_states() {
-    let body = || Body {
-        unstated: None,
-        id: id("body", 1),
-        kind: BodyKind::Solid,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-    };
+    let body = || Body::new(id("body", 1), BodyKind::Solid);
     let holding = |owners: BTreeMap<BodyId, Option<ProductDefinitionId>>| {
         let mut delta = StateDelta::default();
         delta.records.bodies.push(body());

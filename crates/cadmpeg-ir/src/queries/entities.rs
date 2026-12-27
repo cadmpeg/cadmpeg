@@ -1162,13 +1162,12 @@ fn set_all<K: Ord + Clone, V: Clone>(map: &BTreeMap<K, V>) -> BTreeMap<K, Option
 impl State {
     pub(crate) fn delta(&self) -> StateDelta {
         StateDelta {
-            records: self.records.clone(),
-            removed: Vec::new(),
             names: set_all(&self.names),
             owners: set_all(&self.owners),
             members: set_all(&self.members),
             instance_bodies: set_all(&self.instance_bodies),
             poses: set_all(&self.poses),
+            ..StateDelta::new(self.records.clone())
         }
     }
 

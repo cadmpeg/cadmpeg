@@ -767,25 +767,15 @@ fn a_record_past_the_expression_bound_is_given_up() {
     let shallow: crate::design::expr::Neutral =
         json::from_value(json!({"text": "1", "refs": [], "measures": []})).unwrap();
     let parameter = |id: &str| DesignParameter {
-        id: crate::design::ids::ParameterId::mint(id).unwrap(),
-        scope: crate::ids::ProductDefinitionId::mint("synthetic:test:product-definition#root")
-            .unwrap(),
-        owner: None,
-        position: None,
-        name: None,
         kind: Some(crate::design::units::ValueKind::Text),
-        unit: None,
-        definition: ParameterDefinition::Expression(crate::design::expr::Expression::Neutral(
-            shallow.clone(),
-        )),
-        value: None,
-        display: None,
-        tolerance: None,
-        decimals: None,
-        comment: None,
-        native_options: std::collections::BTreeMap::new(),
-        source_settings: std::collections::BTreeMap::new(),
-        native_ref: None,
+        ..DesignParameter::new(
+            crate::design::ids::ParameterId::mint(id).unwrap(),
+            crate::ids::ProductDefinitionId::mint("synthetic:test:product-definition#root")
+                .unwrap(),
+            ParameterDefinition::Expression(crate::design::expr::Expression::Neutral(
+                shallow.clone(),
+            )),
+        )
     };
     let mut ir = unit_cube().unwrap();
     ir.design.parameters.extend([

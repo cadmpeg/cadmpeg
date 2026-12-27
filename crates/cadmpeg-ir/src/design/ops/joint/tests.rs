@@ -71,13 +71,10 @@ fn the_sense_a_solver_keeps_follows_from_the_placed_frames() {
     .unwrap();
     let on =
         |id: &str| JointConnector::on_component(Some(path(&[id])), Anchor::Current, shifted(1.0));
-    let mut joint = Joint {
-        connectors: [on("test:model:occurrence#a"), on("test:model:occurrence#b")],
-        kind: JointKind::Parallel,
-        alignment: None,
-        native_options: std::collections::BTreeMap::new(),
-        source_settings: std::collections::BTreeMap::new(),
-    };
+    let mut joint = Joint::new(
+        [on("test:model:occurrence#a"), on("test:model:occurrence#b")],
+        JointKind::Parallel,
+    );
     let over = |id: &OccurrenceId| {
         Some(if id.as_str().ends_with("#a") {
             Transform::identity()
@@ -112,22 +109,20 @@ fn moving(motion: JointMotion, alignment: Option<Alignment>, angle: Option<Angle
         JointConnector::on_component(Some(path(&[id])), Anchor::Current, Transform::identity())
     };
     Joint {
-        connectors: [on("test:model:occurrence#a"), on("test:model:occurrence#b")],
-        kind: JointKind::Motion {
-            motion,
-            axes: None,
-            offset: JointOffset {
-                x: None,
-                y: None,
-                z: None,
-                angle: angle.map(Dimension::Literal),
-            },
-            limits: Vec::new(),
-            drives: Vec::new(),
-        },
         alignment,
-        native_options: std::collections::BTreeMap::new(),
-        source_settings: std::collections::BTreeMap::new(),
+        ..Joint::new(
+            [on("test:model:occurrence#a"), on("test:model:occurrence#b")],
+            JointKind::Motion {
+                motion,
+                axes: None,
+                offset: JointOffset {
+                    angle: angle.map(Dimension::Literal),
+                    ..JointOffset::new()
+                },
+                limits: Vec::new(),
+                drives: Vec::new(),
+            },
+        )
     }
 }
 
@@ -252,8 +247,8 @@ fn a_range_holds_a_bound_and_is_not_reversed() {
     assert_eq!(
         Bounds::literal(None, Some(length(2.0))),
         Ok(Some(Bounds {
-            min: None,
             max: Some(Dimension::Literal(length(2.0))),
+            ..Bounds::new()
         }))
     );
     assert!(Bounds::literal(Some(length(2.0)), Some(length(2.0))).is_ok());

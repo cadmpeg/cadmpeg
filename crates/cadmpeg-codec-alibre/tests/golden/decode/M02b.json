@@ -140,92 +140,148 @@
                 },
                 "connectors": [
                   {
-                    "at": {
-                      "kind": "current"
-                    },
-                    "kind": "entity",
-                    "picks": {
-                      "kind": "named",
-                      "value": [
-                        {
-                          "context": {
-                            "kind": "occurrence",
-                            "value": [
-                              {
-                                "occurrence": {
-                                  "kind": "occurrence",
-                                  "value": "alibre:model:occurrence#103"
+                    "after": [],
+                    "inputs": [
+                      {
+                        "reference": {
+                          "kind": "picks",
+                          "value": {
+                            "at": {
+                              "kind": "current"
+                            },
+                            "picks": {
+                              "kind": "named",
+                              "value": [
+                                {
+                                  "context": {
+                                    "kind": "occurrence",
+                                    "value": [
+                                      {
+                                        "occurrence": {
+                                          "kind": "occurrence",
+                                          "value": "alibre:model:occurrence#103"
+                                        }
+                                      }
+                                    ]
+                                  },
+                                  "native": {
+                                    "codec": "alibre",
+                                    "value": {
+                                      "kind": "text",
+                                      "value": "[{512,0,1,0,3,FF}]"
+                                    }
+                                  },
+                                  "target": {
+                                    "kind": "entity",
+                                    "value": {
+                                      "kind": "generated",
+                                      "value": {
+                                        "feature": "alibre:m1@step:feature#159",
+                                        "kind": "face",
+                                        "role": {
+                                          "kind": "start"
+                                        }
+                                      }
+                                    }
+                                  }
                                 }
-                              }
-                            ]
-                          },
-                          "native": {
-                            "codec": "alibre",
-                            "value": {
-                              "kind": "text",
-                              "value": "[{512,0,1,0,3,FF}]"
-                            }
-                          },
-                          "target": {
-                            "kind": "entity",
-                            "value": {
-                              "kind": "generated",
-                              "value": {
-                                "feature": "alibre:m1@step:feature#159",
-                                "kind": "face",
-                                "role": {
-                                  "kind": "start"
-                                }
-                              }
+                              ]
                             }
                           }
                         }
-                      ]
-                    }
+                      }
+                    ],
+                    "kind": "plane",
+                    "resolved": {
+                      "normal": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": -1.0
+                      },
+                      "origin": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 0.0
+                      },
+                      "x_axis": {
+                        "x": 1.0,
+                        "y": 0.0,
+                        "z": 0.0
+                      }
+                    },
+                    "resolved_in": {}
                   },
                   {
-                    "at": {
-                      "kind": "current"
-                    },
-                    "kind": "entity",
-                    "picks": {
-                      "kind": "named",
-                      "value": [
-                        {
-                          "context": {
-                            "kind": "occurrence",
-                            "value": [
-                              {
-                                "occurrence": {
-                                  "kind": "occurrence",
-                                  "value": "alibre:model:occurrence#102"
+                    "after": [],
+                    "inputs": [
+                      {
+                        "reference": {
+                          "kind": "picks",
+                          "value": {
+                            "at": {
+                              "kind": "current"
+                            },
+                            "picks": {
+                              "kind": "named",
+                              "value": [
+                                {
+                                  "context": {
+                                    "kind": "occurrence",
+                                    "value": [
+                                      {
+                                        "occurrence": {
+                                          "kind": "occurrence",
+                                          "value": "alibre:model:occurrence#102"
+                                        }
+                                      }
+                                    ]
+                                  },
+                                  "native": {
+                                    "codec": "alibre",
+                                    "value": {
+                                      "kind": "text",
+                                      "value": "[{512,0,1,0,3,BF}]"
+                                    }
+                                  },
+                                  "target": {
+                                    "kind": "entity",
+                                    "value": {
+                                      "kind": "generated",
+                                      "value": {
+                                        "feature": "alibre:m0@step:feature#216",
+                                        "kind": "face",
+                                        "role": {
+                                          "kind": "end"
+                                        }
+                                      }
+                                    }
+                                  }
                                 }
-                              }
-                            ]
-                          },
-                          "native": {
-                            "codec": "alibre",
-                            "value": {
-                              "kind": "text",
-                              "value": "[{512,0,1,0,3,BF}]"
-                            }
-                          },
-                          "target": {
-                            "kind": "entity",
-                            "value": {
-                              "kind": "generated",
-                              "value": {
-                                "feature": "alibre:m0@step:feature#216",
-                                "kind": "face",
-                                "role": {
-                                  "kind": "end"
-                                }
-                              }
+                              ]
                             }
                           }
                         }
-                      ]
-                    }
+                      }
+                    ],
+                    "kind": "plane",
+                    "resolved": {
+                      "normal": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 1.0
+                      },
+                      "origin": {
+                        "x": -1.2111523905001707e-16,
+                        "y": 0.0,
+                        "z": 10.0
+                      },
+                      "x_axis": {
+                        "x": 1.0,
+                        "y": 0.0,
+                        "z": 0.0
+                      }
+                    },
+                    "resolved_in": {}
                   }
                 ],
                 "kind": {
@@ -288,98 +344,144 @@
               "value": {
                 "connectors": [
                   {
-                    "at": {
-                      "kind": "current"
-                    },
-                    "kind": "entity",
-                    "picks": {
-                      "kind": "named",
-                      "value": [
-                        {
-                          "context": {
-                            "kind": "occurrence",
-                            "value": [
-                              {
-                                "occurrence": {
-                                  "kind": "occurrence",
-                                  "value": "alibre:model:occurrence#103"
+                    "after": [],
+                    "inputs": [
+                      {
+                        "reference": {
+                          "kind": "picks",
+                          "value": {
+                            "at": {
+                              "kind": "current"
+                            },
+                            "picks": {
+                              "kind": "named",
+                              "value": [
+                                {
+                                  "context": {
+                                    "kind": "occurrence",
+                                    "value": [
+                                      {
+                                        "occurrence": {
+                                          "kind": "occurrence",
+                                          "value": "alibre:model:occurrence#103"
+                                        }
+                                      }
+                                    ]
+                                  },
+                                  "native": {
+                                    "codec": "alibre",
+                                    "value": {
+                                      "kind": "text",
+                                      "value": "[{512,0,1,0,3,LF,1}]"
+                                    }
+                                  },
+                                  "target": {
+                                    "kind": "entity",
+                                    "value": {
+                                      "kind": "generated",
+                                      "value": {
+                                        "feature": "alibre:m1@step:feature#159",
+                                        "generator": {
+                                          "kind": "sketch_entity",
+                                          "value": "alibre:m1@step:sketch-entity#128"
+                                        },
+                                        "kind": "face",
+                                        "role": {
+                                          "kind": "side"
+                                        }
+                                      }
+                                    }
+                                  }
                                 }
-                              }
-                            ]
-                          },
-                          "native": {
-                            "codec": "alibre",
-                            "value": {
-                              "kind": "text",
-                              "value": "[{512,0,1,0,3,LF,1}]"
-                            }
-                          },
-                          "target": {
-                            "kind": "entity",
-                            "value": {
-                              "kind": "generated",
-                              "value": {
-                                "feature": "alibre:m1@step:feature#159",
-                                "generator": {
-                                  "kind": "sketch_entity",
-                                  "value": "alibre:m1@step:sketch-entity#128"
-                                },
-                                "kind": "face",
-                                "role": {
-                                  "kind": "side"
-                                }
-                              }
+                              ]
                             }
                           }
                         }
-                      ]
-                    }
+                      }
+                    ],
+                    "kind": "axis",
+                    "resolved": {
+                      "direction": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 1.0
+                      },
+                      "origin": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 0.0
+                      }
+                    },
+                    "resolved_in": {}
                   },
                   {
-                    "at": {
-                      "kind": "current"
-                    },
-                    "kind": "entity",
-                    "picks": {
-                      "kind": "named",
-                      "value": [
-                        {
-                          "context": {
-                            "kind": "occurrence",
-                            "value": [
-                              {
-                                "occurrence": {
-                                  "kind": "occurrence",
-                                  "value": "alibre:model:occurrence#102"
+                    "after": [],
+                    "inputs": [
+                      {
+                        "reference": {
+                          "kind": "picks",
+                          "value": {
+                            "at": {
+                              "kind": "current"
+                            },
+                            "picks": {
+                              "kind": "named",
+                              "value": [
+                                {
+                                  "context": {
+                                    "kind": "occurrence",
+                                    "value": [
+                                      {
+                                        "occurrence": {
+                                          "kind": "occurrence",
+                                          "value": "alibre:model:occurrence#102"
+                                        }
+                                      }
+                                    ]
+                                  },
+                                  "native": {
+                                    "codec": "alibre",
+                                    "value": {
+                                      "kind": "text",
+                                      "value": "[{512,0,2,0,3,LF,65537}]"
+                                    }
+                                  },
+                                  "target": {
+                                    "kind": "entity",
+                                    "value": {
+                                      "kind": "generated",
+                                      "value": {
+                                        "feature": "alibre:m0@step:feature#218",
+                                        "index": 65537,
+                                        "kind": "face",
+                                        "role": {
+                                          "kind": "other",
+                                          "value": "alibre:LF"
+                                        }
+                                      }
+                                    }
+                                  }
                                 }
-                              }
-                            ]
-                          },
-                          "native": {
-                            "codec": "alibre",
-                            "value": {
-                              "kind": "text",
-                              "value": "[{512,0,2,0,3,LF,65537}]"
-                            }
-                          },
-                          "target": {
-                            "kind": "entity",
-                            "value": {
-                              "kind": "generated",
-                              "value": {
-                                "feature": "alibre:m0@step:feature#218",
-                                "index": 65537,
-                                "kind": "face",
-                                "role": {
-                                  "kind": "other",
-                                  "value": "alibre:LF"
-                                }
-                              }
+                              ]
                             }
                           }
                         }
-                      ]
-                    }
+                      }
+                    ],
+                    "kind": "axis",
+                    "resolved": {
+                      "direction": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": -1.0
+                      },
+                      "origin": {
+                        "x": -1.2111523905001707e-16,
+                        "y": 0.0,
+                        "z": 10.0
+                      }
+                    },
+                    "resolved_in": {}
                   }
                 ],
                 "kind": {
@@ -9015,7 +9117,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "8e2f33f6e80656fe3911de918839a7a6ffd9992fc0bd955945c0b56cffe438fe",
+    "content_digest": "7c3bd0acfc65530c07895a0bf42ede22bd7e2a4e9da3179c2f94a5484fc19ff8",
     "decode_digest": "6a371f3283b1d682938234521183a10af7dba505b1ad955df0917a2b0cc21314",
     "file_digests": {
       "alibre:xref:product-definition#m0": "12957dc3b1666b015a74c36b5b7f92a6cd229b64f263fcc2776022f26dd01b0a",

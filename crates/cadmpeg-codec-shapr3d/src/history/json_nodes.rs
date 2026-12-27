@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use cadmpeg_core::decode::View;
 use serde_json::Value;
 
-use super::tree::HistoryNode;
+use super::tree::{node_ids, HistoryNode};
 use super::value::TypedValue;
 
 // resource-cap: MAX_LITERAL_DEPTH = 2
@@ -78,14 +78,7 @@ fn parse_id_array(value: Option<&Value>) -> Result<Vec<i64>, String> {
     let arr = value
         .and_then(Value::as_array)
         .ok_or_else(|| "expected JSON array of node identifiers".to_owned())?;
-    let mut out = Vec::with_capacity(arr.len());
-    for item in arr {
-        let id = item
-            .as_i64()
-            .ok_or_else(|| "node identifier array contains non-integer entry".to_owned())?;
-        out.push(id);
-    }
-    Ok(out)
+    node_ids(arr.iter().map(Value::as_i64))
 }
 
 struct LitReader<'a> {

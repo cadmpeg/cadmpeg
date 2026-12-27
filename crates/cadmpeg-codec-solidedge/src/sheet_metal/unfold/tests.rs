@@ -9,7 +9,9 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::options::NativeOption;
 
 use super::bends::bend_faces;
-use crate::test_support::{bends_proxy, kind_document, BendSpec, Operand};
+use crate::test_support::{
+    bends_proxy, face_record, kind_document, topology_proxy, BendSpec, Operand,
+};
 
 const EPS_VALUE: f64 = 1e-9;
 /// Bytes after the function name of the bends proxy of an unfold (§15.6).
@@ -92,6 +94,49 @@ fn a_refold_is_stated_without_operands() {
         SheetMetalKind::Refold { bends: None }
     ));
     assert_eq!(codes(&result), ["sheet-metal.bend-operand-unread"]);
+}
+
+/// §15.6: the proxy at 68 bytes of an unfold selects the stationary face and
+/// the one at 96 bytes the bends; the proxy of a refold selects the bends.
+#[test]
+fn the_topology_proxies_state_the_stationary_face_and_the_bends() {
+    use cadmpeg_ir::design::ops::sheet_metal::BendSet;
+    use cadmpeg_ir::design::selection::Picks;
+    let record = face_record(23, [0.0, 0.0, 0.0], 0.003);
+    let proxy = &topology_proxy(6, 7, 1, &record)[8..];
+    for (function, after) in [
+        ("JMUnfoldFunction", 68),
+        ("JMUnfoldFunction", UNFOLD_BENDS),
+        ("JMRefoldFunction", 68),
+    ] {
+        let result = decode_bends(function, proxy, after);
+        let (fixed, bends) = match kind(&result) {
+            SheetMetalKind::Unfold { fixed, bends } => (fixed.as_ref(), bends.as_ref()),
+            SheetMetalKind::Refold { bends } => (None, bends.as_ref()),
+            other => panic!("expected an unfold or a refold, found {other:?}"),
+        };
+        let bends = bends.map(|bends| match bends {
+            BendSet::Selected(selection) => selection,
+            BendSet::All => panic!("expected selected bends"),
+        });
+        let is_fixed = function == "JMUnfoldFunction" && after == 68;
+        let (stated, other) = if is_fixed {
+            (fixed, bends)
+        } else {
+            (bends, fixed)
+        };
+        let Some(Picks::Named(members)) = stated.map(|selection| &selection.picks) else {
+            panic!("expected a selection of {function} at {after}, found {stated:?}");
+        };
+        assert_eq!(members.as_slice().len(), 1);
+        assert!(other.is_none());
+        let unread = codes(&result).contains(&"sheet-metal.bend-operand-unread".to_owned());
+        assert_eq!(unread, function == "JMUnfoldFunction");
+        assert_eq!(
+            crate::test_support::design_errors(&result),
+            Vec::<String>::new()
+        );
+    }
 }
 
 #[test]

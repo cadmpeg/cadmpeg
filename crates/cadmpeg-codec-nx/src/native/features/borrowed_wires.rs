@@ -7,13 +7,13 @@ use serde::ser::{SerializeMap, SerializeSeq};
 use serde::Serialize;
 
 use super::{
-    ColumnIndexRowKind, FeatureBlockConstruction, FeatureBlockDimensions, FeatureBodyReference,
-    FeatureBooleanOperation, FeatureDatumCsysConstruction, FeatureDatumCsysDescriptor,
-    FeatureExtrudeConstructionProfile, FeatureExtrudePayloadHeader, FeatureInputBlockIdentityGroup,
-    FeatureInputColumnTarget, FeatureInputColumnTargetRow, FeatureOperationBodyMember,
-    FeatureOperationBodyOperand, FeatureOperationObjectReference, FeatureParameterUse,
-    FeaturePayloadScalar, FeatureScalarPayload, FeatureSketchConstructionInputs,
-    FeatureSketchPayloadScalarLane, FeatureSketchPointUse, OffsetStoreNamedPoint,
+    ColumnIndexRowKind, FeatureBlockConstruction, FeatureBlockDimensions, FeatureBooleanOperation,
+    FeatureDatumCsysConstruction, FeatureDatumCsysDescriptor, FeatureExtrudeConstructionProfile,
+    FeatureExtrudePayloadHeader, FeatureInputBlockIdentityGroup, FeatureInputColumnTarget,
+    FeatureInputColumnTargetRow, FeatureOperationBodyMember, FeatureOperationBodyOperand,
+    FeatureOperationObjectReference, FeatureParameterUse, FeaturePayloadScalar,
+    FeatureScalarPayload, FeatureSketchConstructionInputs, FeatureSketchPayloadScalarLane,
+    FeatureSketchPointUse, OffsetStoreNamedPoint,
 };
 use crate::om::reference_index::PayloadIndexToken;
 use crate::om::scalar_run::{FramedScalarRun, ScalarFrame};
@@ -101,21 +101,6 @@ impl Serialize for FeatureOperationObjectReference {
         wire.serialize_entry("object_index_source_offset", &self.frame.object_offset())?;
         wire.serialize_entry("byte_len", &u64::from(self.frame.byte_len()))?;
         wire.serialize_entry("source_offset", &self.frame.offset())?;
-        wire.end()
-    }
-}
-
-impl Serialize for FeatureBodyReference {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut wire = serializer.serialize_map(None)?;
-        wire.serialize_entry("id", &self.id)?;
-        wire.serialize_entry("operation_label", &self.operation_label)?;
-        if let Some(ordinal) = self.ordinal {
-            wire.serialize_entry("ordinal", &ordinal)?;
-        }
-        wire.serialize_entry("body_object_index", &self.body.value())?;
-        wire.serialize_entry("raw_body_object_index", &NativeBytes::from(self.body.raw()))?;
-        wire.serialize_entry("source_offset", &self.source_offset)?;
         wire.end()
     }
 }
