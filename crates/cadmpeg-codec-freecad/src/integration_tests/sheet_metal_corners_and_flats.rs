@@ -293,7 +293,7 @@ fn driven_zero_corner_relief_offset_reports_operand_not_transferred() {
                 .split_once("</ExpressionEngine>")
                 .expect("end ExpressionEngine");
             let driven = format!(
-                r#"<ExpressionEngine count="1"><Expression path="{offset}" expression="0mm"/></ExpressionEngine>"#
+                r#"<ExpressionEngine count="1"><Expression path="{offset}" expression="Size - Size"/></ExpressionEngine>"#
             );
             format!("{before}{marker}{prop_start}{driven}{prop_end}</Object>{after}").into_bytes()
         });
