@@ -71,7 +71,7 @@ impl<'a> StoredShapes<'a> {
             records
                 .edges(edge)
                 .into_iter()
-                .flat_map(|edge| edge.vertices())
+                .flat_map(cadmpeg_ir::topology::Edge::vertices)
                 .map(move |vertex| (body, vertex.as_str()))
         });
         let free = geometry.shells.iter().flat_map(|shell| {

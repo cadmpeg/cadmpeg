@@ -1695,7 +1695,7 @@ fn collect_blend_dependency_curves(
             dependencies.insert(construction.clone());
             let definition = records
                 .procedural_curves(construction.as_str())
-                .map(|curve| curve.definition())?;
+                .map(cadmpeg_ir::geometry::ProceduralCurve::definition)?;
             match definition {
                 ProceduralCurveDefinition::Intersection { context, .. } => {
                     for side in context.sides() {
@@ -1724,7 +1724,7 @@ fn collect_blend_dependency_curves(
             };
             let definition = records
                 .procedural_surfaces(construction.as_str())
-                .map(|surface| surface.definition())?;
+                .map(cadmpeg_ir::geometry::ProceduralSurface::definition)?;
             match definition {
                 ProceduralSurfaceDefinition::Blend(blend) => {
                     if let Some(spine) = blend.spine() {

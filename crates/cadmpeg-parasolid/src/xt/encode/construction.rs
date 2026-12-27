@@ -113,7 +113,7 @@ impl<'a> NamedCarriers<'a> {
             let record = SurfaceRecord::of(
                 records
                     .procedural_surfaces(construction.as_str())
-                    .map(|procedural| procedural.definition())?,
+                    .map(cadmpeg_ir::geometry::ProceduralSurface::definition)?,
             )
             .ok()?;
             Some((CarrierId::Surface(&surface.id), record.names().collect()))
@@ -129,7 +129,7 @@ impl<'a> NamedCarriers<'a> {
             let record = SurfaceCurveRecord::of(
                 records
                     .procedural_curves(construction.as_str())
-                    .map(|procedural| procedural.definition())?,
+                    .map(cadmpeg_ir::geometry::ProceduralCurve::definition)?,
             )?;
             let names = vec![CarrierId::Surface(record.surface)];
             Some((CarrierId::Curve(&curve.id), names))

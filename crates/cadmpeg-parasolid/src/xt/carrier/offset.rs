@@ -2487,7 +2487,7 @@ fn surfaces_with_terminal<'a>(
     let definition = |construction: &cadmpeg_ir::ids::ProceduralSurfaceId| {
         records
             .procedural_surfaces(construction.as_str())
-            .map(|procedural| procedural.definition())
+            .map(cadmpeg_ir::geometry::ProceduralSurface::definition)
     };
     let surface_of = |id: &SurfaceId| {
         records

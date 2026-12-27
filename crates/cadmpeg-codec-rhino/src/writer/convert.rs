@@ -1777,9 +1777,9 @@ pub(super) fn convert_scope(
             for coedge in &face_coedges {
                 let edge = records.edges(coedge.edge.as_str());
                 let edge_range = edge
-                    .and_then(|edge| edge.param_range())
+                    .and_then(cadmpeg_ir::topology::Edge::param_range)
                     .map(cadmpeg_ir::units::FiniteVector::get);
-                let singular = edge.is_some_and(|edge| super::is_singular_edge(edge));
+                let singular = edge.is_some_and(super::is_singular_edge);
                 let rule = if singular && rule == PcurveRule::Plane {
                     PcurveRule::AsIs
                 } else {

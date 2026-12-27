@@ -464,7 +464,7 @@ fn evidence(
         for coedge in face_loops
             .iter()
             .filter_map(|lid| records.loops(lid.as_str()))
-            .flat_map(|loop_| loop_.coedges())
+            .flat_map(cadmpeg_ir::topology::Loop::coedges)
         {
             if solid.unknown {
                 break;

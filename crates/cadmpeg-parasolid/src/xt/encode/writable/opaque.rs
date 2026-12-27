@@ -129,7 +129,7 @@ impl<'a> OpaqueCarriers<'a> {
                 };
                 let Some(definition) = records
                     .procedural_surfaces(construction.as_str())
-                    .map(|procedural| procedural.definition())
+                    .map(cadmpeg_ir::geometry::ProceduralSurface::definition)
                 else {
                     continue;
                 };
@@ -151,7 +151,7 @@ impl<'a> OpaqueCarriers<'a> {
                 };
                 let Some(definition) = records
                     .procedural_curves(construction.as_str())
-                    .map(|procedural| procedural.definition())
+                    .map(cadmpeg_ir::geometry::ProceduralCurve::definition)
                 else {
                     continue;
                 };

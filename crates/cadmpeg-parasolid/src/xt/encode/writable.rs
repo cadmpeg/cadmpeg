@@ -536,7 +536,7 @@ fn restated_offset_extensions(ir: &CadIr) -> Vec<String> {
     let definition = |id: &ProceduralSurfaceId| {
         records
             .procedural_surfaces(id.as_str())
-            .map(|procedural| procedural.definition())
+            .map(cadmpeg_ir::geometry::ProceduralSurface::definition)
     };
     let surface_of = |id: &SurfaceId| {
         records
@@ -1096,7 +1096,7 @@ fn without_unwritten_orphans(ir: Cow<'_, CadIr>) -> (Cow<'_, CadIr>, Vec<Omitted
                     .procedural_construction()
                     .and_then(|construction| records
                         .procedural_curves(construction.as_str())
-                        .map(|procedural| procedural.definition())),
+                        .map(cadmpeg_ir::geometry::ProceduralCurve::definition)),
                 Some(ProceduralCurveDefinition::SurfaceCurve { .. })
             );
             omitted.push(OmittedCarrier {

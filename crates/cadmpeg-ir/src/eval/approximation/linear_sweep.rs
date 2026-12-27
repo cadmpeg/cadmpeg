@@ -117,7 +117,7 @@ impl<'ir> LinearSweep<'ir> {
             ProceduralSurfaceDefinition::Extrusion(extrusion) => {
                 let directrix_interval = extrusion
                     .parameter_interval()
-                    .map(|interval| interval.endpoints());
+                    .map(crate::topology::IncreasingParameterInterval::endpoints);
                 let surface_interval = procedural
                     .directrix_carrier_interval()
                     .map(|interval| interval.map(FiniteReal::get));

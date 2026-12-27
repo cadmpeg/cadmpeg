@@ -327,7 +327,7 @@ pub fn redrawn_pcurves(
         let chart = *loops.get(&coedge.owner_loop)?;
         let edge_range = records
             .edges(coedge.edge.as_str())
-            .and_then(|edge| edge.param_range());
+            .and_then(cadmpeg_ir::topology::Edge::param_range);
         Some(
             coedge
                 .pcurves

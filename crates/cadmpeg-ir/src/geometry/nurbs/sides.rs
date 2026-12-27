@@ -189,9 +189,9 @@ mod tests {
     fn the_end_rows_of_an_unclamped_closed_patch_are_one_curve() {
         let ctx = cadmpeg_core::decode::test_support::service_decode_context();
         let columns = 7;
-        for degree in [2_u32, 3, 5] {
+        for degree_count in [2_usize, 3, 5] {
             let period = 11;
-            let degree_count = degree as usize;
+            let degree = u32::try_from(degree_count).unwrap();
             let row = |at: usize| {
                 let at = f64::from(u32::try_from(at % period).unwrap());
                 let turn = at / 11.0 * std::f64::consts::TAU;

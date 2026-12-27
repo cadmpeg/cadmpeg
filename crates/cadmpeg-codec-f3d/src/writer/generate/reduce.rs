@@ -2206,7 +2206,7 @@ fn unwritable_faces(ir: &CadIr) -> BTreeMap<String, Vec<(String, String)>> {
             face.loops
                 .stated()
                 .filter_map(|id| records.loops(id.as_str()))
-                .flat_map(|row| row.coedges())
+                .flat_map(cadmpeg_ir::topology::Loop::coedges)
                 .filter_map(|coedge| {
                     records
                         .coedges(coedge.as_str())

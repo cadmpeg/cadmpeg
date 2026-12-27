@@ -220,6 +220,14 @@ fn every_key_of_a_private_map_gets_its_own_replacement() {
 
 #[test]
 fn integer_attributes_that_spell_text_are_cleared() {
+    fn numbers(value: &Value) -> Vec<u64> {
+        match value {
+            Value::Array(items) => items.iter().flat_map(numbers).collect(),
+            Value::Object(fields) => fields.values().flat_map(numbers).collect(),
+            value => value.as_u64().into_iter().collect(),
+        }
+    }
+
     let mut value = cadmpeg_core::json!({"attributes": [{"values": [
         {"kind": "integer", "value": 75}, {"kind": "integer", "value": 97},
         {"kind": "integer", "value": 114}, {"kind": "integer", "value": 108},
@@ -232,13 +240,6 @@ fn integer_attributes_that_spell_text_are_cleared() {
         &Tokens::default(),
         &mut BTreeMap::new(),
     );
-    fn numbers(value: &Value) -> Vec<u64> {
-        match value {
-            Value::Array(items) => items.iter().flat_map(numbers).collect(),
-            Value::Object(fields) => fields.values().flat_map(numbers).collect(),
-            value => value.as_u64().into_iter().collect(),
-        }
-    }
     assert_eq!(numbers(&value["attributes"][0]), [0; 4]);
     assert_eq!(numbers(&value["attributes"][1]), [5, 7]);
 }

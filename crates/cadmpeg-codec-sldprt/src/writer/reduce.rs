@@ -424,7 +424,7 @@ pub(super) fn cache_tolerances_omitted(
         let tolerance = match &surface.geometry {
             SurfaceGeometry::Procedural { construction, .. } => topology_records
                 .procedural_surfaces(construction.as_str())
-                .and_then(|surface| surface.cache_fit_tolerance()),
+                .and_then(cadmpeg_ir::geometry::ProceduralSurface::cache_fit_tolerance),
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
                 nurbs.cache_fit_tolerance()
             }
@@ -442,7 +442,7 @@ pub(super) fn cache_tolerances_omitted(
         let tolerance = match &curve.geometry {
             CurveGeometry::Procedural { construction, .. } => topology_records
                 .procedural_curves(construction.as_str())
-                .and_then(|curve| curve.cache_fit_tolerance()),
+                .and_then(cadmpeg_ir::geometry::ProceduralCurve::cache_fit_tolerance),
             CurveGeometry::Solved(_) => placed.get(curve.id.as_str()).copied(),
         };
         if let Some(tolerance) = tolerance {

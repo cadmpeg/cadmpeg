@@ -4353,7 +4353,7 @@ fn bounded_chart_supports(
         .filter_map(|(curve, construction, fit_tolerance)| {
             let ProceduralCurveDefinition::Intersection { context, .. } = records
                 .procedural_curves(construction.as_str())
-                .map(|procedural| procedural.definition())?
+                .map(cadmpeg_ir::geometry::ProceduralCurve::definition)?
             else {
                 return None;
             };
