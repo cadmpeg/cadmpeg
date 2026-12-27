@@ -78,7 +78,13 @@ fn a_coincident_exterior_and_an_island_settled_by_flags_select_both_atomic_regio
     );
     let selected = with_resolution(&entities, |work, resolution| {
         let selected = resolve(
-            "stream", &profile, &sketch, &curves, &entities, resolution, false,
+            "stream",
+            &profile,
+            &sketch,
+            &curves,
+            &entities,
+            resolution,
+            Reading::STATED,
         )?;
         work.finish_selection();
         assert!(work.losses().is_empty());
@@ -144,7 +150,13 @@ fn an_island_of_opposed_coincident_lines_stays_unread() {
     );
     let selected = with_resolution(&entities, |_, resolution| {
         resolve(
-            "stream", &profile, &sketch, &curves, &entities, resolution, false,
+            "stream",
+            &profile,
+            &sketch,
+            &curves,
+            &entities,
+            resolution,
+            Reading::STATED,
         )
     });
     assert!(selected.is_none());

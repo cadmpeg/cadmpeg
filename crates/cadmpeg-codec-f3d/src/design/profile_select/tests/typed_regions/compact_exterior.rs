@@ -251,8 +251,7 @@ fn plate_group_regions(island_copies: bool) -> Option<Vec<SketchProfileRegion>> 
         .unwrap();
     let work = ProfileGeometryWork::new();
     let scope_histories = HashMap::new();
-    let mut resolution =
-        planar_resolution(&[], &placements, &curves, &sketches, &entities).path_resolution();
+    let mut resolution = planar_resolution(&[], &placements, &curves, &sketches, &entities).paths;
     resolution.profile_curves = &selections;
     let selected = crate::test_support::with_decode_context(|ctx| {
         let scoped = ExtrudeProfileResolution {
@@ -267,11 +266,14 @@ fn plate_group_regions(island_copies: bool) -> Option<Vec<SketchProfileRegion>> 
             ctx,
         }
         .scoped(&[]);
-        super::super::super::resolve_profile_curve_arrangement_regions_with_policy(
+        super::super::super::resolve_profile_curve_arrangement_regions(
             &group,
             &resolution,
             scoped,
-            false,
+            super::super::super::ArrangementReading {
+                allow_assumptions: false,
+                unions: true,
+            },
         )
     })
     .unwrap();
