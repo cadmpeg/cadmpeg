@@ -1200,13 +1200,14 @@ fn binary_bspline_refuses_knot_multiplicity_above_degree_plus_one() {
 
 #[test]
 fn text_and_binary_bspline_treat_degree_70_alike() {
+    use std::fmt::Write;
     let poles = (0..71)
         .map(|i| [f64::from(i), 0.0, 0.0])
         .collect::<Vec<_>>();
     let bin = binary_bspline_curve_bytes(70, &poles, &[(0.0, 71), (1.0, 71)]);
     let mut text = String::from("7 0 0 70 71 2");
     for pole in &poles {
-        text.push_str(&format!(" {} {} {}", pole[0], pole[1], pole[2]));
+        let _ = write!(text, " {} {} {}", pole[0], pole[1], pole[2]);
     }
     text.push_str(" 0 71 1 71");
     let text_res = read_curve(&mut TextLexer::new(&text), 0, 1);

@@ -265,9 +265,10 @@ pub(super) fn read_surface(
 ) -> Result<TextSurface, CodecError> {
     within_nesting(source, depth, "surface")?;
     Ok(match source.family_code("surface type")? {
-        kind @ 1..=5 => {
-            read_analytic_surface(source, u8::try_from(kind).expect("1..=5 fits in u8"))?
-        }
+        kind @ 1..=5 => read_analytic_surface(
+            source,
+            u8::try_from(kind).map_err(|_| CodecError::malformed("surface kind overflow"))?,
+        )?,
         6 => TextSurface::Extrusion {
             direction: read_direction(source, "extrusion direction")?,
             directrix: nested(

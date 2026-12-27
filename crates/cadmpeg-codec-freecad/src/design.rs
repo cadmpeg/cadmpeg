@@ -473,7 +473,7 @@ pub(crate) fn transfer(
         &mut features,
     );
     clone::settle(&ir.geometry, &mut features);
-    append_varset_parameters(ctx, &mut reads, objects, &properties_by_owner)?;
+    append_varset_parameters(&mut reads, objects, &properties_by_owner)?;
     component_parameters::append(
         &mut reads,
         objects,
@@ -1477,7 +1477,6 @@ fn is_property_bag(object: &ObjectRecord, properties: &[&PropertyRecord]) -> boo
 /// Appends one scope-level parameter (`owner: None`) for each dynamic scalar
 /// property of every `App::VarSet` object.
 fn append_varset_parameters(
-    ctx: &DecodeContext<'_>,
     reads: &mut Vec<StoredParameter>,
     objects: &[ObjectRecord],
     properties_by_owner: &HashMap<&str, Vec<&PropertyRecord>>,
@@ -1498,7 +1497,8 @@ fn append_varset_parameters(
                 }
             )
         }) {
-            let Some((value, fallback_text)) = dynamic_scalar_value(ctx, property)? else {
+            let Some((value, fallback_text)) = component_parameters::dynamic_component(property)
+            else {
                 continue;
             };
             let (engine, expression) = match expression_binding(owned, &property.name) {
@@ -1533,13 +1533,6 @@ fn append_varset_parameters(
 }
 
 /// Reads a scalar value and its source literal text from a dynamic property.
-pub(super) fn dynamic_scalar_value(
-    _ctx: &DecodeContext<'_>,
-    property: &PropertyRecord,
-) -> Result<Option<(StoredValue, String)>, CodecError> {
-    Ok(component_parameters::dynamic_component(property))
-}
-
 pub(crate) fn has_real_angle(kind: &str) -> bool {
     matches!(kind, "Part::Revolution" | "PartDesign::PolarPattern")
 }
@@ -4064,6 +4057,7 @@ fn feature_id(object: &ObjectRecord) -> Result<FeatureId, CodecError> {
         .map_err(CodecError::malformed)
 }
 
+#[derive(Clone, Copy)]
 enum ParameterPlace<'a> {
     Property(&'a str),
     Constraint(usize),

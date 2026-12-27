@@ -174,6 +174,8 @@ impl Read {
     }
 }
 
+const WINDOW_BYTES: usize = 128 * 1024 * 1024;
+
 pub(crate) fn read<'p>(
     ctx: &DecodeContext<'_>,
     properties: &'p [PropertyRecord],
@@ -193,7 +195,6 @@ pub(crate) fn read<'p>(
         let record = crate::native::native_child_id("shape-payload", &property.id, "carrier");
         output.losses.push(shape_given_up(record, property, error)?);
     }
-    const WINDOW_BYTES: usize = 128 * 1024 * 1024;
     let workers = parallelism().min(jobs.jobs.len());
     let checkpoint = ctx.checkpoint();
     let run = |worker: &DecodeContext<'_>, job: &PayloadJob<'_, '_>| {

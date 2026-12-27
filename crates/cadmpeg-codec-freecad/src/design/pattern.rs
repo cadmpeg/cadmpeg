@@ -456,7 +456,7 @@ pub(super) fn read_legacy_draft_array(
             &["App::PropertyInteger", "App::PropertyIntegerConstraint"],
             1,
         )?;
-        Ok::<_, Option<CodecError>>(raw.and_then(admitted_count).ok_or(None)?)
+        raw.and_then(admitted_count).ok_or(None)
     };
     let read_vector = |owned: &[&PropertyRecord], name: &str, types: &[&str]| {
         let vector = crate::native::property(owned, name)
