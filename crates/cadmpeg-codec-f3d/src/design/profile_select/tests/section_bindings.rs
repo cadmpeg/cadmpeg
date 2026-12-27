@@ -152,8 +152,7 @@ fn an_open_loft_section_accepts_three_sides_of_a_closed_rectangle() {
         ..super::planar_resolution(&[], &placements, &curves, &sketches, &entities)
     };
     let (section, unresolved) = bind_loft(&archive, &[], &resolution);
-    let ProfileRef::Planar(PlanarProfileRef::SketchEntities { entities: got, .. }) = section
-    else {
+    let ProfileRef::Planar(PlanarProfileRef::SketchEntities { entities: got, .. }) = section else {
         panic!("three rectangle sides form an open chain: {section:?}");
     };
     assert_eq!(got.len(), 3);
