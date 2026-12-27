@@ -4,9 +4,11 @@ use cadmpeg_core::json;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::ToolDisposition;
 use cadmpeg_ir::design::options::BooleanOp;
+use cadmpeg_ir::report::loss::LossKind;
 use serde_json::Value;
 
 use super::*;
+use crate::loss::InventorLossCode;
 use crate::test_support::{combine::document, test_fixtures::parse};
 
 #[test]
@@ -102,8 +104,8 @@ fn body_selector_validation_checks_decoded_member_links() {
     });
 }
 
-/// The local codes of the losses that name a retained feature.
-fn operand_losses(bytes: Vec<u8>) -> Vec<String> {
+/// The codes of the losses that name a retained feature.
+fn operand_losses(bytes: Vec<u8>) -> Vec<LossKind> {
     let decoded = InventorCodec
         .decode(&mut std::io::Cursor::new(bytes), &DecodeOptions::default())
         .expect("feature decode");
@@ -116,8 +118,8 @@ fn operand_losses(bytes: Vec<u8>) -> Vec<String> {
         .report()
         .losses
         .iter()
-        .map(|loss| loss.code.local_code().to_owned())
-        .filter(|code| code.ends_with("-operands-native"))
+        .map(|loss| loss.code.clone())
+        .filter(|code| code.local_code().ends_with("-operands-native"))
         .collect()
 }
 
@@ -128,32 +130,37 @@ fn a_feature_whose_operands_are_refused_charges_the_loss_of_its_family_once() {
         (
             "1a7d751fd2119c54a00020803603c8c9",
             20,
-            "feature.hole-operands-native",
+            InventorLossCode::FeatureHoleOperandsNative,
         ),
         (
             "12963cb8d1118a2860008bb801f31bb0",
             10,
-            "feature.shell-operands-native",
+            InventorLossCode::FeatureShellOperandsNative,
         ),
         (
             "336723c07e40eacb2eff669e9add87f8",
             4,
-            "feature.combine-operands-native",
+            InventorLossCode::FeatureCombineOperandsNative,
         ),
         (
             "608ba39ed6117473279943ad7fbe0b63",
             6,
-            "feature.stitch-operands-native",
+            InventorLossCode::FeatureStitchOperandsNative,
+        ),
+        (
+            "686e16d3334f637161a6a19bdd3d2be8",
+            4,
+            InventorLossCode::FeatureDeleteFaceOperandsNative,
         ),
         (
             "07bf96d3344d4745cb00a48531198cd7",
             9,
-            "feature.bend-part-operands-native",
+            InventorLossCode::FeatureBendPartOperandsNative,
         ),
     ] {
         assert_eq!(
             operand_losses(feature_document(class, &vec![0; slots], Vec::new())),
-            [code]
+            [code.kind()]
         );
     }
 }
@@ -183,6 +190,6 @@ fn a_face_deletion_with_an_unread_heal_mode_keeps_its_faces() {
             .report()
             .losses
             .iter()
-            .any(|loss| loss.code.local_code() == "feature.delete-face-heal-unread"));
+            .any(|loss| loss.code == InventorLossCode::FeatureDeleteFaceHealUnread.kind()));
     }
 }

@@ -8,6 +8,7 @@ use cadmpeg_ir::report::Severity;
 use crate::design::ASSEMBLY_ROOT_TYPE;
 use crate::feature::WORK_PLANE_TYPE;
 use crate::label::FEATURE_LABEL_TYPE;
+use crate::loss::InventorLossCode;
 use crate::sketch::spatial::{WORK_AXIS_TYPE, WORK_POINT_TYPE};
 use crate::test_support::base_envelope::{kind, label};
 use crate::test_support::reference_list::push_reference_list;
@@ -96,27 +97,30 @@ const VISIBILITY_OFF_TYPE: &str = "2123c271d21187a9a0002ea976d456c9";
 
 /// The visibility losses of an assembly whose `UFRxDoc` names the active view
 /// `Default`.
-fn visibility_losses(records: &[([u8; 16], Vec<u8>)], version: u8) -> Vec<(String, usize)> {
+fn visibility_losses(
+    records: &[([u8; 16], Vec<u8>)],
+    version: u8,
+) -> Vec<(InventorLossCode, usize)> {
     let (ufrx, _) = crate::external_reference::tests::fixture_for_kind(14, true);
     let bytes = with_ufrx(assembly_with_design_views(records, version), &ufrx);
     let (_, report, _) = InventorCodec
         .decode(&mut std::io::Cursor::new(&bytes), &DecodeOptions::default())
         .expect("assembly decode")
         .into_parts();
-    let codes = |code: &str| {
+    let codes = |code: InventorLossCode| {
         report
             .losses
             .iter()
-            .filter(|loss| loss.code.local_code() == code)
+            .filter(|loss| loss.code == code.kind())
             .count()
     };
-    assert_eq!(codes("assembly.component-external"), 1);
+    assert_eq!(codes(InventorLossCode::AssemblyComponentExternal), 1);
     [
-        "assembly.visibility-unread",
-        "assembly.design-view-unmatched",
+        InventorLossCode::AssemblyVisibilityUnread,
+        InventorLossCode::AssemblyDesignViewUnmatched,
     ]
     .into_iter()
-    .map(|code| (code.to_owned(), codes(code)))
+    .map(|code| (code, codes(code)))
     .filter(|(_, count)| *count != 0)
     .collect()
 }
@@ -137,7 +141,7 @@ fn hidden_occurrence() -> ([u8; 16], Vec<u8>) {
 
 #[test]
 fn visibility_records_without_one_active_representation_charge_a_loss() {
-    let unmatched = [("assembly.design-view-unmatched".to_owned(), 1)];
+    let unmatched = [(InventorLossCode::AssemblyDesignViewUnmatched, 1)];
     assert!(visibility_losses(&[representation("Default"), hidden_occurrence()], 18).is_empty());
     assert!(visibility_losses(&[representation("Other")], 18).is_empty());
     assert_eq!(
@@ -166,6 +170,6 @@ fn a_schema_26_visibility_record_charges_a_loss() {
     record.push(0);
     assert_eq!(
         visibility_losses(&[(kind(VISIBILITY_OFF_TYPE), record)], 10),
-        [("assembly.visibility-unread".to_owned(), 1)]
+        [(InventorLossCode::AssemblyVisibilityUnread, 1)]
     );
 }

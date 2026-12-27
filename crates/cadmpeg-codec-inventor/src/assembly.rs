@@ -2235,7 +2235,11 @@ mod tests {
                 assert_eq!(rows[0], [1.0, 0.0, 0.0, 12.5]);
                 assert_eq!(occurrence.suppressed, None);
                 assert!(projection.unbuilt_placements.is_empty());
-                assert_eq!(projection.state_unlinked, 1);
+                assert_eq!(
+                    crate::decode::instance_state_loss(projection.state_unlinked)
+                        .map(|loss| loss.code),
+                    Some(crate::loss::InventorLossCode::AssemblyInstanceStateUnlinked.kind())
+                );
                 Ok(())
             },
         )

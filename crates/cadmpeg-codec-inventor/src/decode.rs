@@ -1815,10 +1815,7 @@ fn decode_container<'a>(
                 assembly_projection.view_unmatched,
                 |count| format!("Retained {count} visibility record(s) in native records: the document does not name exactly one stored design-view representation as active, so no occurrence is stated as hidden."),
             ));
-            losses.extend(InventorLossCode::AssemblyInstanceStateUnlinked.counted(
-                assembly_projection.state_unlinked,
-                |count| format!("Placed {count} component instance(s) by the transform of the instance record: the graphics placement that joins the state record is missing or ambiguous, so suppression and grounding are not known."),
-            ));
+            losses.extend(instance_state_loss(assembly_projection.state_unlinked));
             losses.extend(suppression_assumed_loss(
                 assembly_projection.suppressed_flagged,
             ));
@@ -3072,6 +3069,12 @@ pub(crate) fn nested_visibility_loss(nested_hidden: usize) -> Option<LossNote> {
     InventorLossCode::AssemblyVisibilityNestedNative.counted(nested_hidden, |nested_hidden| format!(
             "Retained {nested_hidden} hidden occurrence(s) below a root occurrence in native records."
         ))
+}
+
+pub(crate) fn instance_state_loss(unlinked: usize) -> Option<LossNote> {
+    InventorLossCode::AssemblyInstanceStateUnlinked.counted(unlinked, |unlinked| format!(
+        "Placed {unlinked} component instance(s) by the transform of the instance record: the graphics placement that joins the state record is missing or ambiguous, so suppression and grounding are not known."
+    ))
 }
 
 pub(crate) fn suppression_assumed_loss(suppressed: usize) -> Option<LossNote> {
