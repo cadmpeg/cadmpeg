@@ -1,4 +1,3 @@
-use super::shared_frames::zeros_in;
 use crate::design::decode::text::{fixed_guid_end, fixed_relaxed_guid_text, fixed_utf16_ascii_eq};
 use crate::layout::base_feature_class_377_prefix as class_377;
 use crate::layout::base_feature_class_452_262_compact as class_452_compact;
@@ -6,8 +5,9 @@ use crate::layout::base_feature_class_452_262_expanded as class_452_expanded;
 use crate::loss::F3dLossCode;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::empty_prologue_end;
 use cadmpeg_f3d_native::bytes::property_block::{Property, PropertyBlock, PropertyValue};
-use cadmpeg_f3d_native::bytes::Utf16Controls;
+use cadmpeg_f3d_native::bytes::{zeros_in, Utf16Controls};
 use cadmpeg_f3d_native::records::feature::base_feature::DesignBaseFeatureConstruction;
 use cadmpeg_f3d_native::records::feature::base_feature::DesignBaseFeatureEntry;
 use cadmpeg_f3d_native::records::feature::base_feature::DesignLegacyBaseFeatureBody;
@@ -593,8 +593,6 @@ use crate::layout::base_feature_suffix_result_body as suffix_layout;
 use crate::layout::base_feature_typed_reference_zero_body as typed_zero_body;
 use crate::layout::base_feature_wide_shifted_zero_body as shifted_zero_body;
 use crate::layout::base_feature_wide_zero_body as wide_zero_body;
-use crate::layout::timeline_body_owner_marked_prefix as owner_marked_prefix;
-use crate::layout::timeline_body_owner_prefix as owner_prefix;
 use crate::layout::timeline_owned_paste_source_pairs as paste_pairs;
 use crate::layout::timeline_paste_name_prefix as name_prefix;
 use cadmpeg_f3d_native::records::feature::base_feature::DesignBaseFeatureResults;
@@ -907,23 +905,7 @@ fn parse_timeline_body_owner(
         Some(end) => bytes.get(..end)?,
         None => bytes,
     };
-    let count_at = if bytes
-        .get(start + owner_prefix::ZERO_RUN_10..start + owner_prefix::BODY_COUNT)?
-        == [0; 10]
-    {
-        start + owner_prefix::BODY_COUNT
-    } else if bytes
-        .get(start + owner_marked_prefix::ZERO_RUN_9..start + owner_marked_prefix::MARKER)?
-        == [0; 9]
-        && bytes.get(start + owner_marked_prefix::MARKER) == Some(&1)
-        && bytes
-            .get(start + owner_marked_prefix::ZERO_U32..start + owner_marked_prefix::BODY_COUNT)?
-            == [0; 4]
-    {
-        start + owner_marked_prefix::BODY_COUNT
-    } else {
-        return None;
-    };
+    let count_at = empty_prologue_end(bytes, start)?;
     let body_count = usize::try_from(View::u32_le_at(bytes, count_at)?).ok()?;
     if body_count == 0 {
         return None;

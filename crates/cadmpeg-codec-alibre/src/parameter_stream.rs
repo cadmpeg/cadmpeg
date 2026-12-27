@@ -6,9 +6,9 @@ use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 
-const VALUE_TOLERANCE: f64 = 1e-12;
+use crate::units::CM_TO_MM;
 
-const CM_TO_MM: f64 = 10.0;
+const VALUE_TOLERANCE: f64 = 1e-12;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Stored {

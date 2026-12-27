@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! ACT registry records: tables, channels, entities and the root component and layout.
 
+use crate::bytes::zeros_in;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use cadmpeg_core::decode::u64_from_index;
@@ -102,7 +103,7 @@ pub struct ActStreamResidue {
 
 impl ActStreamResidue {
     pub fn new(bytes: Vec<u8>, offset: u64) -> Result<Self, String> {
-        if bytes.iter().all(|byte| *byte == 0) {
+        if zeros_in(&bytes, 0..bytes.len()) {
             return Err("channel_class_tail must contain non-padding bytes".into());
         }
         if u64::try_from(bytes.len())

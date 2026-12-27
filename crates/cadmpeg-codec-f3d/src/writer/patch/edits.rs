@@ -14,7 +14,7 @@ use cadmpeg_f3d_native::history_records::{
 use cadmpeg_f3d_native::records::{
     act::{ActComponentLink, ActEntity},
     identity::RecordedValue,
-    sketch_geometry::SketchCurveGeometry,
+    sketch_geometry::{curves_by_record, SketchCurveGeometry},
 };
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::geometry::blends::BlendRadiusLaw;
@@ -1854,10 +1854,11 @@ pub(super) fn validate_sketch_point_edits(
 ) -> Result<StreamEdits, CodecError> {
     let target_native = native.target;
     let [baseline, target] = native.rows(|native| &native.sketch_points);
-    let curves = target_native.map_or(&[][..], |native| &native.sketch_curve_identities);
+    let curves =
+        curves_by_record(target_native.map_or(&[][..], |native| &native.sketch_curve_identities));
     for point in target {
         point
-            .validate_for_write(curves)
+            .validate_for_write(&curves)
             .map_err(CodecError::Malformed)?;
     }
     stream_edits(

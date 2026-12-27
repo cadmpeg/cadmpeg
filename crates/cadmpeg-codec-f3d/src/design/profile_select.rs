@@ -551,15 +551,22 @@ fn own_ring_profile(
     Ok(own)
 }
 
-/// The regions over which the stored step of `scope` changes material, when
-/// the stored rings do not contradict them.
+/// The regions over which a stored step changes material.
+struct ChangedMaterial {
+    profile: crate::design::profiles::PlanarProfileRef,
+    contradicts_rings: bool,
+}
+
+/// The regions over which the stored step of `scope` changes material. The
+/// stored rings can contradict them only for a new body, which shows its
+/// whole profile.
 fn changed_material_profile(
     scope: &DesignParameterScope,
     sketch: Option<&crate::design::sketches::Sketch>,
     travel: &crate::design::extrude_travel::ExtrudeTravel,
     selection: &SketchCurveSelectionResolution<'_>,
     resolution: &ExtrudeProfileResolution<'_>,
-) -> Result<Option<crate::design::profiles::PlanarProfileRef>, CodecError> {
+) -> Result<Option<ChangedMaterial>, CodecError> {
     let histories = histories_of_scope(&scope.id, resolution.scope_histories, resolution.histories);
     let states = scope.history_state_id().zip(
         cadmpeg_f3d_native::history_records::states::effective_scope_previous_history_state_id(
@@ -576,11 +583,18 @@ fn changed_material_profile(
             .filter(|operand| operand.planar_region_selection().is_some());
         let checked =
             transition_check::of_extrude(&shown, operand, scope, sketch, selection, scoped)?;
-        match checked {
-            Checked::Agrees => return Ok(Some(shown)),
-            Checked::Assumed(assumed) if assumed == shown => return Ok(Some(shown)),
-            Checked::Assumed(_) | Checked::Stored(_) | Checked::Refused | Checked::Unread => {}
-        }
+        let contradicts_rings = match checked {
+            Checked::Agrees => false,
+            Checked::Assumed(assumed) if assumed == shown => false,
+            Checked::Refused if travel.operation == DesignExtrudeOperation::NewBody => true,
+            Checked::Assumed(_) | Checked::Stored(_) | Checked::Refused | Checked::Unread => {
+                return Ok(None)
+            }
+        };
+        return Ok(Some(ChangedMaterial {
+            profile: shown,
+            contradicts_rings,
+        }));
     }
     Ok(None)
 }
@@ -2093,7 +2107,9 @@ fn bind_one_extrude_profile_selection_indexed(
                         PlanarProfileRef::sketch_regions(sketch.id.clone(), regions)
                             .ok()
                             .filter(|selected| {
-                                cut_away.as_ref().is_none_or(|(shown, _)| shown == selected)
+                                cut_away
+                                    .as_ref()
+                                    .is_none_or(|(shown, _)| shown.profile == *selected)
                             })
                     {
                         resolution.profile_work.assume(assumptions);
@@ -2160,13 +2176,24 @@ fn bind_one_extrude_profile_selection_indexed(
         }
         if stays_native(profile) {
             let shown = if cut { cut_away } else { material()? };
-            let shown = shown.map(|(shown, assumptions)| (ProfileRef::Planar(shown), assumptions));
-            if let Some((selected, assumptions)) = shown.filter(|(shown, _)| !unstated(shown)) {
+            let shown = shown
+                .filter(|(shown, _)| !shown.contradicts_rings || profile_places.is_none())
+                .map(|(shown, assumptions)| {
+                    let rings = if shown.contradicts_rings {
+                        "the stored rings contradict them or cannot be compared with them, and a new body shows its whole profile"
+                    } else {
+                        "no stored ring contradicts them"
+                    };
+                    (ProfileRef::Planar(shown.profile), assumptions, rings)
+                });
+            if let Some((selected, assumptions, rings)) =
+                shown.filter(|(shown, ..)| !unstated(shown))
+            {
                 resolution.profile_work.assume(assumptions);
                 *profile = selected;
                 *inferred = true;
                 losses.push(crate::loss::F3dLossCode::FeatureProfileTransitionRegionAssumed.note(
-                    format!("Feature {feature_id} takes its profile from the regions over which its stored step changes material; over every other region of its Sketch the step leaves material or air in its reach, and no stored ring contradicts them (DR-4294).")
+                    format!("Feature {feature_id} takes its profile from the regions over which its stored step changes material; over every other region of its Sketch the step leaves material or air in its reach; {rings} (DR-4294).")
                 ));
             }
         }

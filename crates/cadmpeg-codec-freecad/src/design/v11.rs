@@ -75,7 +75,7 @@ pub(crate) mod unfolds;
 pub(crate) struct Assembly<'a> {
     pub(crate) nodes: &'a ProductNodes,
     pub(crate) joints: &'a [JointRecord],
-    pub(crate) topology: &'a [crate::brep::topology_transfer::TopologyOccurrence],
+    pub(crate) topology: &'a [cadmpeg_brep::topology_transfer::TopologyOccurrence],
 }
 
 pub(crate) struct Document<'a> {
