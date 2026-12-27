@@ -58,7 +58,7 @@ impl Apex {
 
 pub(super) fn trim(
     ctx: &DecodeContext<'_>,
-    chart: &FaceChart<'_>,
+    chart: &FaceChart<'_, '_>,
     face: &Face,
     face_loops: &[Vec<&Coedge>],
 ) -> Result<Option<(Vec<Trace>, Apex)>, ResourceLimit> {

@@ -22,9 +22,10 @@ use cadmpeg_ir::design::selection::{
     SetSelection, Witness,
 };
 use cadmpeg_ir::design::walk::{VisitMut, WalkMut};
-use cadmpeg_ir::geometry::{Curve, InlineCurve};
-use cadmpeg_ir::ids::{CurveId, EdgeId, FaceId, PointId, VertexId};
-use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Vertex};
+use cadmpeg_ir::geometry::InlineCurve;
+use cadmpeg_ir::ids::{EdgeId, FaceId, VertexId};
+use cadmpeg_ir::index::records::TopologyRecords;
+use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds};
 use cadmpeg_ir::units::FinitePoint3;
 use serde_json::Value;
 
@@ -38,12 +39,8 @@ struct Records<'a> {
     faces: HashMap<Vec<i64>, Vec<&'a FaceId>>,
     edges: HashMap<&'a FaceId, Vec<&'a EdgeId>>,
     beside: HashMap<&'a EdgeId, Vec<&'a FaceId>>,
-    ends: HashMap<&'a EdgeId, &'a EdgeEnds>,
     around: HashMap<&'a VertexId, HashSet<&'a FaceId>>,
-    edge_by_id: HashMap<&'a EdgeId, &'a Edge>,
-    curves: HashMap<&'a CurveId, &'a Curve>,
-    vertices: HashMap<&'a VertexId, &'a Vertex>,
-    points: HashMap<&'a PointId, FinitePoint3>,
+    topology: TopologyRecords<'a>,
 }
 
 impl<'a> Records<'a> {
@@ -65,55 +62,23 @@ impl<'a> Records<'a> {
                 named.push(&identity.target);
             }
         }
-        let loops = state
-            .records
-            .loops
-            .iter()
-            .map(|record| (&record.id, &record.face))
-            .collect::<HashMap<_, _>>();
-        let ends = state
-            .records
-            .edges
-            .iter()
-            .filter_map(|edge| Some((&edge.id, edge.ends.as_ref()?)))
-            .collect::<HashMap<_, _>>();
-        let edge_by_id = state
-            .records
-            .edges
-            .iter()
-            .map(|edge| (&edge.id, edge))
-            .collect::<HashMap<_, _>>();
-        let curves = state
-            .records
-            .curves
-            .iter()
-            .map(|curve| (&curve.id, curve))
-            .collect::<HashMap<_, _>>();
-        let vertices = state
-            .records
-            .vertices
-            .iter()
-            .map(|vertex| (&vertex.id, vertex))
-            .collect::<HashMap<_, _>>();
-        let points = state
-            .records
-            .points
-            .iter()
-            .map(|point| (&point.id, point.position()))
-            .collect::<HashMap<_, _>>();
+        let topology = TopologyRecords::new(&state.records);
         let mut edges = HashMap::<_, Vec<_>>::new();
         let mut beside = HashMap::<_, Vec<_>>::new();
         let mut around = HashMap::<_, HashSet<_>>::new();
         for coedge in &state.records.coedges {
-            let Some(&face) = loops.get(&coedge.owner_loop) else {
+            let Some(face) = topology
+                .loops(coedge.owner_loop.as_str())
+                .map(|owner| &owner.face)
+            else {
                 continue;
             };
             edges.entry(face).or_default().push(&coedge.edge);
             beside.entry(&coedge.edge).or_default().push(face);
-            for vertex in ends
-                .get(&coedge.edge)
+            for vertex in topology
+                .edges(coedge.edge.as_str())
                 .into_iter()
-                .flat_map(|ends| [&ends.start, &ends.end])
+                .flat_map(Edge::vertices)
             {
                 around.entry(vertex).or_default().insert(face);
             }
@@ -122,12 +87,8 @@ impl<'a> Records<'a> {
             faces,
             edges,
             beside,
-            ends,
             around,
-            edge_by_id,
-            curves,
-            vertices,
-            points,
+            topology,
         }
     }
 
@@ -171,26 +132,29 @@ impl<'a> Records<'a> {
             .collect()
     }
 
+    fn ends(&self, edge: &EdgeId) -> Option<&'a EdgeEnds> {
+        self.topology.edges(edge.as_str())?.ends.as_ref()
+    }
+
     fn ends_at(&self, edge: &EdgeId, first: &[&FaceId], second: &[&FaceId]) -> bool {
         let meets = |vertex: &VertexId, faces: &[&FaceId]| {
             self.around
                 .get(vertex)
                 .is_some_and(|around| faces.iter().any(|face| around.contains(face)))
         };
-        self.ends.get(edge).is_some_and(|ends| {
+        self.ends(edge).is_some_and(|ends| {
             let (start, end) = (&ends.start, &ends.end);
             meets(start, first) && meets(end, second) || meets(start, second) && meets(end, first)
         })
     }
 
-    fn corner(&self, state: &HeldState, edge: &EdgeId) -> Result<Option<Corner>, ResourceLimit> {
+    fn corner(&self, edge: &EdgeId) -> Result<Option<Corner>, ResourceLimit> {
         let Some(&[first, second]) = self.beside.get(edge).map(Vec::as_slice) else {
             return Ok(None);
         };
         let normal = |id: &FaceId| {
-            let face = state.records.faces.iter().find(|face| &face.id == id)?;
-            let mut surfaces = state.records.surfaces.iter();
-            let surface = surfaces.find(|surface| surface.id == face.surface)?;
+            let face = self.topology.faces(id.as_str())?;
+            let surface = self.topology.surfaces(face.surface.as_str())?;
             match Carrier::of(surface.geometry.solved()?)? {
                 Carrier::Plane { normal, .. } => Some(normal),
                 Carrier::Cylinder { .. } => None,
@@ -223,7 +187,7 @@ impl<'a> Records<'a> {
         let edges = self.between(self.faces(first), self.faces(second));
         let vertices = edges
             .iter()
-            .filter_map(|edge| self.ends.get(edge))
+            .filter_map(|edge| self.ends(edge))
             .flat_map(|ends| [&ends.start, &ends.end])
             .filter(|vertex| {
                 self.around
@@ -235,12 +199,12 @@ impl<'a> Records<'a> {
     }
 
     fn vertex_point(&self, vertex: &VertexId) -> Option<FinitePoint3> {
-        let point_id = &self.vertices.get(vertex)?.point;
-        self.points.get(point_id).copied()
+        let vertex = self.topology.vertices(vertex.as_str())?;
+        Some(self.topology.points(vertex.point.as_str())?.position())
     }
 
     fn edge_witness(&self, edge_id: &EdgeId) -> Result<Option<Witness>, ResourceLimit> {
-        let Some(edge) = self.edge_by_id.get(edge_id) else {
+        let Some(edge) = self.topology.edges(edge_id.as_str()) else {
             return Ok(None);
         };
         let endpoints = edge.ends.as_ref().and_then(|ends| {
@@ -249,7 +213,9 @@ impl<'a> Records<'a> {
                 self.vertex_point(&ends.end)?,
             ])
         });
-        let curve = edge.curve().and_then(|id| self.curves.get(id).copied());
+        let curve = edge
+            .curve()
+            .and_then(|id| self.topology.curves(id.as_str()));
         let mut witness = Witness::of_edge(edge, curve, endpoints)?;
         witness.curves = curve
             .and_then(|curve| curve.geometry.solved())
@@ -665,7 +631,7 @@ impl<'a> Resolve<'a> {
 
     fn diagnose_edge_witness(&self, edge_id: &EdgeId) -> &'static str {
         let records = self.records();
-        let Some(edge) = records.edge_by_id.get(edge_id) else {
+        let Some(edge) = records.topology.edges(edge_id.as_str()) else {
             return "the resolved edge is not in the stored input state";
         };
         let curve_id = match &edge.carrier {
@@ -674,7 +640,7 @@ impl<'a> Resolve<'a> {
                 return "the resolved edge carries no curve";
             }
         };
-        let Some(curve) = records.curves.get(curve_id).copied() else {
+        let Some(curve) = records.topology.curves(curve_id.as_str()) else {
             return "the resolved edge's carrier curve is not in the stored input state";
         };
         if curve.geometry.solved().is_none() {
@@ -701,7 +667,7 @@ impl<'a> Resolve<'a> {
             let Some(edge) = sole(edges) else {
                 return Ok(None);
             };
-            corners.push(records.corner(self.state, edge)?);
+            corners.push(records.corner(edge)?);
         }
         Ok(Some(
             corners

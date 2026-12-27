@@ -144,16 +144,15 @@ pub(super) fn check_design<'a>(
     ops::check_operations(records, findings);
     overrides::check(records, findings);
     target_states::check(ir, findings);
-    parameter_records::check_parameter_records(records, findings);
+    parameter_records::check_parameter_records(ctx, records, findings)?;
     programs::check_programs(records, findings);
     expressions::check_expressions(ctx, records, findings)?;
-    dimensions::check_dimensions(records, findings);
     tolerances::check_tolerances(records, findings);
 
     let _depth = ctx.enter_nested("IR design validation")?;
     let (held, dangling) = collect(ctx, ir, &index)?;
-    caches::check_caches(&index.records, &held, findings);
-    dimensions::check_bound_dimensions(&index.records, &held, findings);
+    caches::check_caches(ctx, &index.records, &held, findings)?;
+    dimensions::check_dimensions(&index.records, &held, findings);
     index.add_dependencies(&held);
     sheet_metal::check(&index, findings);
     selections::check_dependency_cycles(&index, findings);

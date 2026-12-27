@@ -343,6 +343,21 @@ The 130-byte form omits the trailing start and end angles the 148-byte form carr
 | 2 | `ref_times_r_major` | `sab_vector3d` | little | spec | `ref × r_major` (magnitude = major radius) |
 | 3 | `ratio` | `sab_f64` | little | spec | `ratio = r_minor/r_major` |
 
+## `tcoedge_extension`
+
+Spec §5.2 · layout: ordered slots (no stated byte offsets) · size: not stated
+
+Fields after the tolerant-coedge parameter interval. Save formats 218 to 224 end after the selected fields; save format 225 and later adds the final LONG.
+
+Parsed by:
+- `crates/cadmpeg-asm/src/brep/geometry.rs`
+
+| # | Slot | Type | Endian | Src | Meaning |
+| -: | ---- | ---- | ------ | --- | ------- |
+| 0 | `target` | `token_stream` | little | spec | One nullable ENTITY_REF at the stream's reference width. |
+| 1 | `selected_fields` | `token_stream` | little | spec | LONG selector zero has no curve payload. Selector one stores a sense Boolean, one balanced intcurve subtype, then FALSE FALSE or TRUE DOUBLE TRUE DOUBLE. |
+| 2 | `final_field` | `token_stream` | little | spec | Save format 225 and later: one nonnegative LONG at the stream's integer width, followed by record end. Zero is the default. |
+
 ## Not tabulated
 
 | Area | Spec | Reason |

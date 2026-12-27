@@ -1369,41 +1369,28 @@ impl<'a> TopologyResolver<'a> {
                     .unwrap_or(PickTarget::Native { within: None });
                 (
                     Picked {
-                        target,
-                        context: None,
                         native,
-                        domain: None,
-                        witness: None,
                         resolved: Some(entities),
-                        resolution: None,
+                        ..Picked::new(target)
                     },
                     false,
                 )
             }
             ResolvedRef::PrincipalPlane { .. } | ResolvedRef::PrincipalAxis { .. } => (
                 Picked {
-                    target: PickTarget::Native { within: None },
-                    context: None,
                     native,
-                    domain: None,
-                    witness: None,
-                    resolved: None,
-                    resolution: None,
+                    ..Picked::new(PickTarget::Native { within: None })
                 },
                 false,
             ),
             ResolvedRef::Unresolved { reason, candidates } => (
                 Picked {
-                    target: PickTarget::Native { within: None },
-                    context: None,
                     native,
-                    domain: None,
-                    witness: None,
-                    resolved: None,
                     resolution: Some(PickResolution::Unresolved(UnresolvedPick {
                         candidates: (!candidates.is_empty()).then_some(candidates),
                         ..UnresolvedPick::new(reason)
                     })),
+                    ..Picked::new(PickTarget::Native { within: None })
                 },
                 true,
             ),

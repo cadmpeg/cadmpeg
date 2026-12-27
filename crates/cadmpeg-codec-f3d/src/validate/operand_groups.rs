@@ -126,7 +126,10 @@ pub(super) fn validate_body_recipe_operands<'a>(
         &mut expected_operands,
         &native.construction_recipes,
         &native.design_parameter_scopes,
-        &native.design_component_naming_spaces,
+        history::combine_tools::ComponentSources {
+            naming_spaces: &native.design_component_naming_spaces,
+            bindings: &native.design_body_bindings,
+        },
         &native.asm_histories,
         &mut losses,
     );
