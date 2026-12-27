@@ -105,7 +105,7 @@ const SPLINE_LIST_MARK: usize = SENSE + 4;
 const TYPE_ONE_SPLINE_MARK: u16 = 0xffff;
 const SPLINE_POINT_LIST: usize = SENSE + 6;
 const CLASS_DECLARATION: [u8; 2] = [0xff, 0xff];
-const REFERENCE_BIT: u16 = 0x8000;
+pub(super) const REFERENCE_BIT: u16 = 0x8000;
 const FIT_POINT_HANDLE_LEN: usize = 12;
 /// The two u16 flags and the u32 after a fit-point list.
 const FIT_POINT_LIST_TAIL: usize = 8;

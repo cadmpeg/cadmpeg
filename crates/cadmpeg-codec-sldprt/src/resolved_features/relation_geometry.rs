@@ -2493,7 +2493,7 @@ pub(crate) fn project_relation_bindings_with_cache(
         }
     }
     super::relation_table::project_relation_tables_with_cache(
-        cache,
+        input_lanes.context,
         constraints,
         &placement.sketches_by_feature,
         sketch_entities,
