@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::super::{PlaneFrame, Sampled};
-use super::{changed_regions, outlines, Change};
+use super::{changed_regions, outlines, Change, ChangedRegions};
 use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides, TravelStart};
 use crate::design::geometry::{
     sketch_geometry_parameter_range, AtomicSketchRegion, ProfileGeometryWork,
@@ -273,6 +273,20 @@ fn regions_in_component(
     names: Option<&RingNames>,
     places: Option<&DesignProfilePlaces>,
 ) -> Option<(Vec<SketchProfileRegion>, usize)> {
+    let shown = shown_in_component(entities, [before, after], travel, names, places)?;
+    let PlanarProfileRef::SketchRegions { regions, .. } = shown.profile else {
+        panic!("sketch regions");
+    };
+    Some((regions.as_slice().to_vec(), shown.ruled_out))
+}
+
+fn shown_in_component(
+    entities: &[SketchEntity],
+    [before, after]: [(AsmHistoricalTopology, Vec<AsmEntityVersion>); 2],
+    travel: &ExtrudeTravel,
+    names: Option<&RingNames>,
+    places: Option<&DesignProfilePlaces>,
+) -> Option<ChangedRegions> {
     let states = [(2, after), (1, before)]
         .into_iter()
         .map(|(state, (topology, versions))| {
@@ -294,7 +308,7 @@ fn regions_in_component(
         false,
         states,
     );
-    let shown = crate::test_support::with_decode_context(|ctx| {
+    crate::test_support::with_decode_context(|ctx| {
         let work = ProfileGeometryWork::new();
         changed_regions(
             (&sketch(), places),
@@ -312,11 +326,7 @@ fn regions_in_component(
             names,
         )
     })
-    .unwrap()?;
-    let PlanarProfileRef::SketchRegions { regions, .. } = shown.profile else {
-        panic!("sketch regions");
-    };
-    Some((regions.as_slice().to_vec(), shown.ruled_out))
+    .unwrap()
 }
 
 fn middle_cell() -> Vec<BTreeSet<String>> {
@@ -1536,7 +1546,7 @@ fn a_region_too_thin_for_a_point_stays_without_work() {
         };
         let outlines = outlines(&sampled, resolution).unwrap().unwrap();
         let read = (sampled.as_slice(), outlines.as_slice());
-        let (shown, idle) = super::picked(&change, &through, read, resolution, Some(&names))?;
+        let (shown, idle, _) = super::picked(&change, &through, read, resolution, Some(&names))?;
         Some((shown.first()?.region, shown.len(), idle))
     });
     assert_eq!(shown, Some((0, 1, vec![1])));

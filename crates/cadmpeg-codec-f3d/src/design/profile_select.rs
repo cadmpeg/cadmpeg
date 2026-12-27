@@ -606,7 +606,7 @@ fn changed_material_profile(
             Checked::Agrees => false,
             Checked::Assumed(assumed) if assumed == shown.profile => false,
             Checked::Refused
-                if travel.operation == DesignExtrudeOperation::NewBody && shown.ruled_out == 0 =>
+                if travel.operation == DesignExtrudeOperation::NewBody && !shown.uses_names() =>
             {
                 true
             }
@@ -2136,8 +2136,7 @@ fn bind_one_extrude_profile_selection_indexed(
                             .ok()
                             .filter(|selected| {
                                 cut_away.as_ref().is_none_or(|(changed, _)| {
-                                    changed.shown.ruled_out > 0
-                                        || changed.shown.profile == *selected
+                                    changed.shown.uses_names() || changed.shown.profile == *selected
                                 })
                             })
                     {
@@ -2213,16 +2212,23 @@ fn bind_one_extrude_profile_selection_indexed(
                     } else {
                         "no stored ring contradicts them"
                     };
-                    let ChangedRegions { profile, ruled_out } = changed.shown;
-                    (ProfileRef::Planar(profile), ruled_out, assumptions, rings)
+                    let ChangedRegions {
+                        profile,
+                        ruled_out,
+                        bounded,
+                    } = changed.shown;
+                    let idle = (ruled_out, bounded);
+                    (ProfileRef::Planar(profile), idle, assumptions, rings)
                 });
-            if let Some((selected, ruled_out, assumptions, rings)) =
+            if let Some((selected, (ruled_out, bounded), assumptions, rings)) =
                 shown.filter(|(shown, ..)| !unstated(shown))
             {
                 resolution.profile_work.assume(assumptions);
                 *profile = selected;
                 *inferred = true;
-                let others = if ruled_out == 0 {
+                let others = if ruled_out == 0 && bounded == 0 {
+                    "over every other region of its Sketch the step leaves material or air in its reach".to_owned()
+                } else if ruled_out == 0 {
                     "over every other region of its Sketch the step leaves material or air in its reach, or a stored hole ring bounds the region".to_owned()
                 } else {
                     format!("{ruled_out} further region(s) of its Sketch, over which the step has nothing to change, are assumed to be no part of it, because its stored rings name no curve on a side of each that is older than a named curve")

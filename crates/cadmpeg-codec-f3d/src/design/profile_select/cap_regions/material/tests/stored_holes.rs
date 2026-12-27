@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Regions without work for the step that a stored hole ring bounds.
 
-use super::{body, lines, names, regions_with_names, Block};
+use super::{body, lines, names, shown_in_component, Block};
 use crate::design::extrude_travel::{TravelEnd, TravelSides};
 use crate::design::profile_select::ring_names::RingNames;
-use crate::design::profiles::SketchProfileRegion;
+use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use crate::test_support::extrusion::travel;
 use cadmpeg_f3d_native::history_records::fast_map::FastSet;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
@@ -16,7 +16,9 @@ const INNER: [&str; 4] = ["inner-bottom", "inner-left", "inner-right", "inner-to
 
 /// The hole of a Cut through a frame around a square of air, when the stored
 /// hole ring holds `ring`, each curve with the length of its parameter range.
-fn hole_of_frame(ring: &[(&str, f64)]) -> Option<(Vec<BTreeSet<String>>, usize)> {
+/// Also how many regions the omitted curves rule out, and whether names decide
+/// a region.
+fn hole_of_frame(ring: &[(&str, f64)]) -> Option<(Vec<BTreeSet<String>>, usize, bool)> {
     let entities = lines(&[
         ("bottom", (0.0, 0.0), (7.0, 0.0)),
         ("right", (7.0, 0.0), (7.0, 4.0)),
@@ -55,7 +57,11 @@ fn hole_of_frame(ring: &[(&str, f64)]) -> Option<(Vec<BTreeSet<String>>, usize)>
         TravelSides::One(TravelEnd::ThroughAll),
     );
     let states = [&around[..], &[]].map(|blocks| (body(blocks), Vec::new()));
-    let (regions, ruled_out) = regions_with_names(&entities, states, &through, Some(&rings))?;
+    let shown = shown_in_component(&entities, states, &through, Some(&rings), None)?;
+    let (ruled_out, uses_names) = (shown.ruled_out, shown.uses_names());
+    let PlanarProfileRef::SketchRegions { regions, .. } = shown.profile else {
+        panic!("sketch regions");
+    };
     let [SketchProfileRegion::Trimmed {
         outer_boundary,
         hole_boundaries,
@@ -65,7 +71,7 @@ fn hole_of_frame(ring: &[(&str, f64)]) -> Option<(Vec<BTreeSet<String>>, usize)>
     };
     assert_eq!(names(outer_boundary.as_slice()), named_set(OUTER));
     let holes = hole_boundaries.iter().map(|hole| names(hole.as_slice()));
-    Some((holes.collect(), ruled_out))
+    Some((holes.collect(), ruled_out, uses_names))
 }
 
 fn named_set(names: [&str; 4]) -> BTreeSet<String> {
@@ -75,7 +81,10 @@ fn named_set(names: [&str; 4]) -> BTreeSet<String> {
 #[test]
 fn a_region_that_a_stored_hole_ring_bounds_is_not_picked() {
     let whole = INNER.map(|name| (name, 1.0));
-    assert_eq!(hole_of_frame(&whole), Some((vec![named_set(INNER)], 0)));
+    assert_eq!(
+        hole_of_frame(&whole),
+        Some((vec![named_set(INNER)], 0, true))
+    );
     assert_eq!(hole_of_frame(&whole[1..]), None);
     let mut longer = whole;
     longer[2].1 = 2.0;
