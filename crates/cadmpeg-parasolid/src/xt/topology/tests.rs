@@ -808,6 +808,19 @@ fn face_record(xmt: u16, next_face: u16, shell: u16) -> Vec<u8> {
 }
 
 #[test]
+fn a_hollow_body_keeps_both_shells_in_the_region_chain() {
+    let mut stream = shell_record(0x100, 0x101, 1);
+    put_ref(&mut stream, 12, 0x102); // Link the outer shell to the cavity.
+    stream.extend(face_record(0x101, 1, 0x100));
+    stream.extend(shell_record(0x102, 0x103, 1));
+    stream.extend(face_record(0x103, 1, 0x102));
+
+    let graph = Graph::parse(&stream, &FixtureLayout);
+    assert_eq!(graph.body_shape_shells().count(), 2);
+    assert_eq!(graph.body_shape_face_count(), 2);
+}
+
+#[test]
 fn cyclic_shell_face_chains_are_rejected_in_one_lap() {
     const SHELLS: u16 = 1024;
     let mut stream = Vec::new();
