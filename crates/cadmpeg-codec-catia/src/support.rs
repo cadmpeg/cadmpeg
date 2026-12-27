@@ -96,6 +96,10 @@ pub(crate) struct Support<'index, 'ir> {
     spline: Option<OffsetNurbs<'ir>>,
 }
 
+fn miss(found: Option<Foot>, point: Point3) -> f64 {
+    found.map_or(f64::INFINITY, |foot| foot.point.distance(point))
+}
+
 impl<'index, 'ir> Support<'index, 'ir> {
     pub(crate) fn new(index: &'index ModelIndex<'ir>, surface: &'ir Surface) -> Option<Self>
     where
@@ -244,6 +248,30 @@ impl<'index, 'ir> Support<'index, 'ir> {
         point: Point3,
         near: Option<Foot>,
     ) -> Result<Option<Foot>, ResourceLimit> {
+        let mut found = self.foot_beside(ctx, point, near)?;
+        for axis in 0..2 {
+            let Some(stopped) = found.filter(|_| miss(found, point) > SEAM_GAP_MM) else {
+                break;
+            };
+            let Some(across) = self.across_seam(ctx, &stopped, axis)? else {
+                continue;
+            };
+            let other = self.descend(ctx, point, across)?;
+            if miss(other, point) < miss(found, point) {
+                found = other;
+            }
+        }
+        Ok(found)
+    }
+
+    /// The foot on the side of the seam where the search from `near` arrives.
+    /// A curve in the parameters of the surface cannot step across a seam.
+    pub(crate) fn foot_beside(
+        &self,
+        ctx: &DecodeContext<'_>,
+        point: Point3,
+        near: Option<Foot>,
+    ) -> Result<Option<Foot>, ResourceLimit> {
         let near = near.map(|foot| foot.uv);
         let start = match &self.carrier {
             Carrier::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) if near.is_none() => {
@@ -266,29 +294,12 @@ impl<'index, 'ir> Support<'index, 'ir> {
             Some(start) => self.descend(ctx, point, start)?,
             None => None,
         };
-        let miss = |found: &Option<Foot>| {
-            found
-                .as_ref()
-                .map_or(f64::INFINITY, |foot| foot.point.distance(point))
-        };
-        if miss(&found) > SEARCHED_MM {
+        if miss(found, point) > SEARCHED_MM {
             for start in self.nearest_seeds(ctx, point)? {
                 let other = self.descend(ctx, point, start)?;
-                if miss(&other) < miss(&found) {
+                if miss(other, point) < miss(found, point) {
                     found = other;
                 }
-            }
-        }
-        for axis in 0..2 {
-            let Some(stopped) = found.filter(|_| miss(&found) > SEAM_GAP_MM) else {
-                break;
-            };
-            let Some(across) = self.across_seam(ctx, &stopped, axis)? else {
-                continue;
-            };
-            let other = self.descend(ctx, point, across)?;
-            if miss(&other) < miss(&found) {
-                found = other;
             }
         }
         Ok(found)
