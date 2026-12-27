@@ -7,8 +7,8 @@ use crate::container::ContainerScan;
 use crate::layout::compact_selection_envelope_prefix as selection_prefix;
 use crate::layout::{
     form_class_325_cage_entry, form_class_325_cage_table, form_class_328_cage_group,
-    form_class_328_metadata_group, form_class_328_reference_entry, form_class_328_scope,
-    form_class_350_member_owner_tail, form_serializer_frame_132,
+    form_class_328_metadata_group, form_class_328_scope, form_class_350_member_owner_tail,
+    form_serializer_frame_132,
 };
 use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};

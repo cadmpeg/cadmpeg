@@ -4,7 +4,6 @@
 use super::derived_instance::relations;
 use super::shared_frames::zero_run_end;
 use cadmpeg_f3d_native::bytes::empty_prologue_end;
-use cadmpeg_f3d_native::bytes::zeros_in;
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::{bounded_len, u64_from_index, DecodeContext, View};
@@ -15,7 +14,7 @@ use crate::design::decode::meta::StreamTypes;
 use crate::design::{design_feature_family, DesignFeatureFamily};
 use crate::layout::{
     component_pattern_copy_entry as entry_layout, derived_instance_matrix as matrix_layout,
-    derived_instance_reference as reference_layout, indexed_design_record_header as header_layout,
+    derived_instance_reference as reference_layout,
 };
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_f3d_native::bytes::{lp_utf16_bounded, take_reference};

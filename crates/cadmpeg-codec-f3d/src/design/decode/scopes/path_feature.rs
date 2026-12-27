@@ -35,7 +35,6 @@ use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::View;
 use cadmpeg_f3d_native::bytes::{empty_prologue_end, located_references_at};
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
-use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_f3d_native::records::feature::path_features;
 use cadmpeg_f3d_native::records::feature::path_features::{
     DesignPathFeatureConstruction, DesignSweepBodyForm as SweepForm,

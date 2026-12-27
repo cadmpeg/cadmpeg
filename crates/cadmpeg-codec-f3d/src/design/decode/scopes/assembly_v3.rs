@@ -18,8 +18,7 @@ use crate::layout::assembly_version_four_guid_scope as four_guid;
 use crate::layout::assembly_version_four_prologue as four;
 use crate::layout::assembly_version_three_prefix as prefix;
 use crate::metastream::IndexedRecordOffsets;
-use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
-use cadmpeg_core::CodecError;
+use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_f3d_native::bytes::skip_empty_prologue;
 use cadmpeg_f3d_native::bytes::{local_reference_target, lp_ascii_filtered_view};
 use cadmpeg_f3d_native::records::feature::assembly::{
@@ -502,7 +501,6 @@ fn parse_with_layout(
     let mut view = View::over_retained(bytes).child(start, end)?;
     view.take(crate::layout::indexed_design_record_header::LEN)?;
     skip_empty_prologue(&mut view)?;
-    let property_count_len = view.position().checked_sub(start + prefix::LEN)?;
     let facing = match view.u8()? {
         0 => DesignJointFrameSense::Aligned,
         1 => DesignJointFrameSense::Opposed,
@@ -681,14 +679,13 @@ fn parse_with_layout(
 }
 
 pub(super) fn alignment(
-    ctx: &DecodeContext<'_>,
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
     owners: &[DesignParameterOwner],
     types: &StreamTypes<'_>,
     grammar: &ScopeGrammar,
-) -> Result<Option<DesignAssemblyAlignment>, CodecError> {
+) -> Option<DesignAssemblyAlignment> {
     let mut lanes = Vec::new();
     for index in [
         grammar.owners[0],
@@ -696,10 +693,7 @@ pub(super) fn alignment(
         grammar.owners[3],
         grammar.owners[1],
     ] {
-        let Some(owner) = scope.sole_owner_at(index, owners) else {
-            return Ok(None);
-        };
-        lanes.push(owner);
+        lanes.push(scope.sole_owner_at(index, owners)?);
     }
     let alignment_owners = lanes
         .iter()
@@ -736,7 +730,7 @@ pub(super) fn alignment(
     };
     let additional_owner_run =
         (grammar.additional_owners.count.value != 0).then(|| grammar.additional_owners.clone());
-    Ok(DesignAssemblyAlignment::try_new(
+    DesignAssemblyAlignment::try_new(
         lanes[0].evaluated_value().get(),
         [
             lanes[1].evaluated_value().get(),
@@ -755,7 +749,7 @@ pub(super) fn alignment(
         alignment
     })
     .ok()
-    .filter(|alignment| valid_alignment(scope, alignment, types, owners)))
+    .filter(|alignment| valid_alignment(scope, alignment, types, owners))
 }
 
 pub(crate) fn alignment_layout(

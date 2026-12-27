@@ -115,6 +115,7 @@ use cadmpeg_f3d_native::records::feature::scope_layout::{
 use cadmpeg_f3d_native::records::feature::{
     assembly, coil, direct_face, scope, scope::DesignParameterScope,
 };
+use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -1373,14 +1374,13 @@ fn decode_header_chunk(
         }
         {
             let mut construction = exact_assembly_alignment_with_types(
-                ctx,
                 bytes,
                 records,
                 &scope,
                 parameter_owners,
                 stream_types,
                 assemble_grammar.as_ref(),
-            )?;
+            );
             if let Some(alignment) = &mut construction {
                 losses.extend(super::assembly_v3::separate_joint::bind(
                     &super::assembly_v3::separate_joint::Sources {

@@ -12,7 +12,6 @@ use crate::design::test_support::{indexed_record_offsets_for_test, parameter_own
 use crate::loss::F3dLossCode;
 use crate::test_support::{
     indexed_header, lp_utf16, push_reference_u64, translation, typed_local_reference,
-    with_decode_context,
 };
 use cadmpeg_core::decode::View;
 use cadmpeg_f3d_native::records::feature::assembly::DesignJointFrameSense;
@@ -145,18 +144,14 @@ fn aligned_scope(bytes: &[u8], owners: [u32; 8]) -> DesignParameterScope {
         })
         .collect::<Vec<_>>();
     let grammar = assembly_v3::parse(bytes, &scope, &types).expect("the grammar of version 3");
-    let alignment = with_decode_context(|ctx| {
-        exact_assembly_alignment_with_types(
-            ctx,
-            bytes,
-            &offsets,
-            &scope,
-            &owners,
-            &types,
-            Some(&grammar),
-        )
-    })
-    .unwrap();
+    let alignment = exact_assembly_alignment_with_types(
+        bytes,
+        &offsets,
+        &scope,
+        &owners,
+        &types,
+        Some(&grammar),
+    );
     let DesignScopePayloadMut::Assemble(slot) = scope.payload_mut() else {
         panic!("an Assemble scope")
     };

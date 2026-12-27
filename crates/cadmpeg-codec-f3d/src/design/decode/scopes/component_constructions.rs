@@ -4,7 +4,6 @@ use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_f3d_native::bytes::empty_prologue_end;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
 use cadmpeg_f3d_native::bytes::typed_local_reference;
-use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 
 use super::derived_instance::{relations, Relation};
 use super::occurrence_transfer::scope_prefix;

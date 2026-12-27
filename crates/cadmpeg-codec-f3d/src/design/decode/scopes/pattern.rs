@@ -1064,7 +1064,7 @@ fn exact_rectangular_pattern_distribution(
         compute_option: block.compute_option,
         seed_kind: block.seed_kind,
         body_references: Located {
-            value: u32::try_from(bodies).ok()?,
+            value: u32::try_from(bodies.len()).ok()?,
             offset: u64::try_from(head + layout::BODY_COUNT).ok()?,
         },
         untyped_body_references,

@@ -2,7 +2,7 @@
 //! The places and the extent codes of the current reference-aware Extrude
 //! prologue (§3.1), for its decoder and for the native check.
 
-use cadmpeg_core::decode::{index_from_u64, u64_from_index, View};
+use cadmpeg_core::decode::{index_from_u64, u64_from_index};
 use cadmpeg_f3d_native::bytes::empty_prologue_end;
 
 use super::specified_color;

@@ -3,7 +3,6 @@
 use cadmpeg_core::decode::{bounded_len, u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::empty_prologue_end;
-use cadmpeg_f3d_native::bytes::zeros_in;
 
 use super::parameter_scope::ItemForm;
 use crate::design::decode::scope_tables::SCOPE_MEMBER_BYTE;
