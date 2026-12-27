@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Synthetic selector records that state their operands as generator attributes.
 
-/// The feature source that a synthetic selector names.
 pub(crate) const SELECTOR_SOURCE: u32 = 9;
-/// The key that closes a synthetic selector.
 pub(crate) const SELECTOR_KEY: u32 = 7;
 
-/// Fields of a synthetic direct selector.
 #[derive(Clone)]
 pub(crate) struct DirectSelector {
     pub(crate) state: u32,
@@ -33,8 +30,6 @@ impl DirectSelector {
         }
     }
 
-    /// The record through its suffix byte, which the direct and the entity
-    /// selector share.
     pub(crate) fn head(&self, version: u8) -> Vec<u8> {
         let mut bytes = Vec::new();
         bytes.extend_from_slice(&0_u32.to_le_bytes());

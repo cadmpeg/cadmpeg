@@ -25,34 +25,25 @@ pub(super) struct ReferenceProvenance {
     pub(super) source_name: String,
 }
 
-/// What a stored quantity is.
 #[derive(Debug, Clone)]
 pub(super) enum Kind {
-    /// A variable of the Part Studio.
     Variable {
         display_unit: Option<String>,
         description: Option<String>,
         active: bool,
         reference: Option<ReferenceProvenance>,
     },
-    /// The quantity of a feature with this `FeatureScript` role.
     Quantity(&'static str),
-    /// A dimension of a sketch.
     SketchDimension,
 }
 
-/// The stored row of a quantity.
 #[derive(Debug, Clone)]
 pub(super) struct Row {
     pub(super) expression: Option<String>,
     pub(super) units: Option<String>,
     pub(super) value: Option<f64>,
-    /// The position of the feature in the history.
     pub(super) feature: usize,
-    /// Timeline slot for variable resolution (`None` for pre-timeline tables,
-    /// `Some(ordinal)` for feature parameters).
     pub(super) timeline: Option<usize>,
-    /// The position of the row in its list.
     pub(super) index: usize,
 }
 
@@ -69,7 +60,6 @@ impl Row {
         }
     }
 
-    /// The row with `value` where the source row states no value.
     pub(super) fn with_value(mut self, value: Option<f64>) -> Self {
         self.value = self.value.or(value);
         self
@@ -81,15 +71,12 @@ impl Row {
     }
 }
 
-/// One stored quantity: a variable, a quantity of a feature, or a dimension
-/// of a sketch.
 #[derive(Debug, Clone)]
 pub(super) struct Parameter {
     pub(super) id: ParameterId,
     pub(super) owner: Option<FeatureId>,
     pub(super) name: String,
     pub(super) dimension: Dimension,
-    /// Its evaluated value.
     pub(super) value: Option<f64>,
     pub(super) definition: Definition,
     pub(super) kind: Kind,
@@ -97,12 +84,10 @@ pub(super) struct Parameter {
 }
 
 impl Parameter {
-    /// Whether its value follows from an expression the reader evaluates.
     pub(super) fn evaluated(&self) -> bool {
-        !self.definition.dependencies.is_empty() || self.definition.expression.contains('(')
+        !self.definition.dependencies.is_empty() || self.definition.computed
     }
 
-    /// Whether this parameter defines an active Part Studio variable binding.
     pub(super) fn is_active_variable(&self) -> bool {
         match &self.kind {
             Kind::Variable { active, .. } => *active,

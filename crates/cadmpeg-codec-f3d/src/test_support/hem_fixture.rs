@@ -17,14 +17,10 @@ const AGGREGATE_GROUP: u32 = 1530;
 const WRAPPER: u32 = 1540;
 const FIRST_OWNER: u32 = 1600;
 
-/// The controls of the hem. Lengths are in millimetres.
 #[derive(Clone, Copy)]
 pub(crate) struct Hem {
     pub(crate) version: u32,
-    /// Whether the scope is registered under another type.
     pub(crate) other_type: bool,
-    /// Whether the frame names its result and stores a zero separator, which
-    /// does not close in the grammar of its version.
     pub(crate) unclosed: bool,
     pub(crate) position: u32,
     pub(crate) flipped: bool,
@@ -37,7 +33,6 @@ pub(crate) struct Hem {
 }
 
 impl Hem {
-    /// The parameters in the order of the owner slots.
     fn parameters(self) -> [Option<Parameter>; 5] {
         let length = |source_kind, millimetres: Option<f64>| {
             millimetres.map(|stated| Parameter {
@@ -62,7 +57,6 @@ impl Hem {
     }
 }
 
-/// An archive whose one timeline item is `hem`.
 pub(crate) fn f3d_with_hem(smbh: &[u8], hem: Hem) -> Vec<u8> {
     let rule = Rule::new(1);
     let mut references = vec![
@@ -73,7 +67,6 @@ pub(crate) fn f3d_with_hem(smbh: &[u8], hem: Hem) -> Vec<u8> {
         AGGREGATE_GROUP + 3,
         WRAPPER,
     ];
-    // Zero bytes up to the operation at scope offset 85.
     let mut body = vec![0; 74];
     body.extend_from_slice(&hem.position.to_le_bytes());
     body.extend_from_slice(&1_u32.to_le_bytes());
@@ -99,7 +92,6 @@ pub(crate) fn f3d_with_hem(smbh: &[u8], hem: Hem) -> Vec<u8> {
         body.extend_from_slice(&2_u32.to_le_bytes());
     }
     body.extend_from_slice(&[0; 6]);
-    // One result, the separator, and the two groups.
     body.extend_from_slice(&1_u32.to_le_bytes());
     if hem.unclosed {
         push_reference_u64(&mut body, u64::from(WRAPPER));

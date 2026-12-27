@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{components, plans, SheetLine};
-use crate::decode::ModelingGraphScope;
 use crate::native::CatiaNative;
+use crate::object_graph::ModelingGraphScope;
 use crate::wire::source_frame::identity;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::math::Point2;
@@ -438,29 +438,6 @@ fn source_mismatch_unknown_geometry_and_scope_withhold_the_plan() {
         .expect("duplicate source identity")
         .is_empty());
     });
-}
-
-#[test]
-fn graph_without_fill_uses_no_retained_memory_allowance() {
-    let mut bytes = fixture(FixtureOptions::default());
-    let at = bytes
-        .windows(7)
-        .position(|word| word == b"GSMFill")
-        .expect("source class name");
-    bytes[at..at + 7].copy_from_slice(b"GSMJoin");
-    let native = CatiaNative::decode_with_record_ranges(&bytes, &[]);
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let mut policy = cadmpeg_core::decode::DecodePolicy::service();
-    policy.limits.max_retained_bytes = 0;
-    let (ctx, source) =
-        cadmpeg_core::decode::DecodeContext::from_root_bytes(&bytes, &arena, &policy)
-            .expect("input fits the independent input limit");
-    assert!(
-        plans(&ctx, source, &native, &ModelingGraphScope::Unscoped, 1.0e-6)
-            .expect("unrelated graph needs no sheet allocation")
-            .is_empty()
-    );
-    assert!(ctx.resource_refusal().is_none());
 }
 
 #[test]

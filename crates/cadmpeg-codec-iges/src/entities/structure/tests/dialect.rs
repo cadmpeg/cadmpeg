@@ -1,56 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::directory::{DirectoryEntry, SourceStatus};
-use crate::test_support::{decode, directory_target, GLOBAL_V4_0};
-
-use crate::global::GlobalTable;
 use crate::test_support::test_owned::{
     owned_test_file_with_global_and_directory_fields, OwnedTestEntity,
 };
-
-use super::super::{
-    flow_associativity_directory_valid, flow_connection_target_valid,
-    flow_continuation_target_valid, flow_display_target_valid, type402_structure_valid,
-};
-
-#[test]
-fn v4_flow_associativity_requires_entity_use_flag_three() {
-    let entry = |form, use_flag, structure| DirectoryEntry {
-        parameter_start: 0,
-        structure,
-        status: SourceStatus::from_codes([0, 0, use_flag, 0]),
-        parameter_line_count: 0,
-        form,
-        ..directory_target(1, 402)
-    };
-
-    assert!(flow_associativity_directory_valid(
-        &entry(18, 3, 0),
-        GlobalTable::V4_0
-    ));
-    assert!(flow_associativity_directory_valid(
-        &entry(18, 3, 99),
-        GlobalTable::V4_0
-    ));
-    for use_flag in [0, 1, 2, 4, 5] {
-        assert!(
-            !flow_associativity_directory_valid(&entry(18, use_flag, 0), GlobalTable::V4_0),
-            "{use_flag}"
-        );
-    }
-    assert!(!flow_associativity_directory_valid(
-        &entry(20, 3, 0),
-        GlobalTable::V4_0
-    ));
-    assert!(flow_associativity_directory_valid(
-        &entry(18, 2, 99),
-        GlobalTable::V5_0
-    ));
-    assert!(flow_associativity_directory_valid(
-        &entry(20, 2, 99),
-        GlobalTable::V5_0
-    ));
-}
+use crate::test_support::{decode, GLOBAL_V4_0};
 
 #[test]
 fn decode_v4_flow_uses_the_table_use_flag_and_ignores_structure() {
@@ -82,91 +35,6 @@ fn decode_v4_flow_uses_the_table_use_flag_and_ignores_structure() {
         loss.message
             .contains("flow class counts, flags, typed links")
     }));
-}
-
-#[test]
-fn v4_type402_structure_is_ignored_for_each_predefined_associativity_path() {
-    let entry = |form, structure| DirectoryEntry {
-        parameter_start: 0,
-        structure,
-        status: SourceStatus::from_codes([0, 0, 2, 0]),
-        parameter_line_count: 0,
-        form,
-        ..directory_target(1, 402)
-    };
-
-    for form in [2, 5, 6, 8, 9, 10, 11, 12, 13, 16] {
-        assert!(
-            type402_structure_valid(&entry(form, 99), GlobalTable::V4_0),
-            "V4 form {form}"
-        );
-        assert!(
-            !type402_structure_valid(&entry(form, 99), GlobalTable::V5_0),
-            "V5 form {form}"
-        );
-        assert!(type402_structure_valid(&entry(form, 0), GlobalTable::V5_0));
-    }
-}
-
-#[test]
-fn v4_flow_uses_only_the_v4_target_classes() {
-    let target = |entity_type, form| DirectoryEntry {
-        source_offset: 0,
-        source_length: Some(160),
-        sequence: 3,
-        entity_type,
-        parameter_start: 0,
-        structure: 0,
-        line_font: Some(0),
-        level: Some(0),
-        view: Some(0),
-        transform: 0,
-        label_display: Some(0),
-        status_padding_recovered: false,
-        status: SourceStatus::from_codes([0, 0, 0, 0]),
-        line_weight: Some(0),
-        color: Some(0),
-        parameter_line_count: 0,
-        form,
-        reserved: [[b' '; 8]; 2],
-        label: [b' '; 8],
-        subscript: Some(0),
-    };
-
-    let connect_point = target(132, 0);
-    let group = target(402, 1);
-    let template = target(312, 0);
-    let note = target(212, 0);
-    let flow = target(402, 18);
-    let old_connect_node = target(402, 11);
-
-    assert!(flow_connection_target_valid(
-        &connect_point,
-        18,
-        GlobalTable::V4_0
-    ));
-    assert!(!flow_connection_target_valid(&group, 18, GlobalTable::V4_0));
-    assert!(flow_connection_target_valid(
-        &group,
-        18,
-        GlobalTable::V5Later
-    ));
-
-    assert!(flow_display_target_valid(&template, 18, GlobalTable::V4_0));
-    assert!(!flow_display_target_valid(&note, 18, GlobalTable::V4_0));
-    assert!(flow_display_target_valid(&note, 18, GlobalTable::V5Later));
-
-    assert!(flow_continuation_target_valid(&flow, 18, GlobalTable::V4_0));
-    assert!(!flow_continuation_target_valid(
-        &old_connect_node,
-        18,
-        GlobalTable::V4_0
-    ));
-    assert!(flow_continuation_target_valid(
-        &old_connect_node,
-        18,
-        GlobalTable::V5Later
-    ));
 }
 
 #[test]

@@ -14,34 +14,37 @@ use super::super::sketch::intersect::section_point_in_model;
 use super::super::sketch::radii::trim_segment_id;
 use super::super::sketch::skamp::complete_section_segment_rows;
 use super::super::uniqueness::{
-    unique_feature_definition_for_transform, unique_feature_section_transform,
+    unique_feature_definition_for_transform, unique_section_transforms,
 };
 use super::extent::resolved_feature_extrusion_span;
+use super::generator::{chart_paths, shared_generator, CylinderPatch};
 use super::nurbs::{
     extruded_geometry_surface, extruded_nurbs_surface, placed_section_nurbs, saved_spline_nurbs,
     translated_nurbs_curve,
 };
 use crate::container::ContainerScan;
-use crate::curve::TwoChartPcurveSamples;
+use crate::curve::{ChartPaths, TwoChartPcurveSamples};
+use crate::decode::analytic::equations::CarrierEquation;
 use crate::decode::analytic::pcurves::{
     linear_pcurve_carrier, unresolved_plane_chart_ids, ModelSurfaceIndex,
 };
+use crate::decode::analytic::stored_samples::{self, EPS_STORED_SAMPLE};
 use crate::decode::operation::RevolutionAxis;
 use crate::decode::sketch_transfer::identity::semantic_saved_section_entities;
-use crate::decode::source_carriers::SourceUnitCarriers;
+use crate::decode::source_carriers::{CarrierRecord, SourceUnitCarriers};
 use crate::decode::surfaces::intersection_resolve::curve_contains_points;
 use crate::decode::surfaces::prototypes::unique_surface_prototype_associations;
-use crate::lane_refusal::JoinedLaneRecords;
 use crate::loss::CreoLossCode;
 use crate::scalar;
-use crate::vecmath::normalize;
-use crate::vecmath::{dot, points_agree_within};
+use crate::vecmath::{dot, normalize, normalize_with_length, points_agree_within};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::eval::edge_range::{conic_angle, sampled_arc_runs_forward};
 use cadmpeg_ir::geometry::analytic::CircleCurve;
+use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
-    Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
+    CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
     SurfaceGeometry,
 };
 
@@ -54,17 +57,37 @@ const EPS_RADIAL_SPEED: f64 = 1.0e-10;
 const EPS_AXIAL_RATE: f64 = 1.0e-10;
 const EPS_MAJOR_RADIUS: f64 = 1.0e-10;
 use crate::decode::section::SectionGeometry;
+use cadmpeg_ir::geometry::revolved::revolved_circle;
 use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::{AnnotationBuilder, Exactness, SourceObjectAssociation};
+use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::{AnnotationBuilder, Exactness};
 use std::collections::BTreeSet;
 
 fn push_saved_spline_loss(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-    message: impl std::fmt::Display,
+    spline: &crate::feature::definitions::FeatureSavedSpline,
+    reason: impl std::fmt::Display,
 ) {
-    let message = format!("{message}");
+    let message = format!("Saved section spline at offset {} {reason}", spline.offset);
     losses.push(crate::loss::CreoLossCode::SectionSplineUnresolved.note(message));
+}
+
+/// The curve of a saved spline. A spline that forms none is a loss.
+fn saved_spline_curve(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    spline: &crate::feature::definitions::FeatureSavedSpline,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Result<Option<NurbsCurve>, cadmpeg_core::CodecError> {
+    Ok(saved_spline_nurbs(ctx, spline)?
+        .map_err(|reason| {
+            push_saved_spline_loss(
+                losses,
+                spline,
+                format_args!("cannot form a NURBS curve: {reason}"),
+            );
+        })
+        .ok())
 }
 
 pub(in super::super) fn revolved_section_surface(
@@ -161,40 +184,18 @@ pub(in super::super) fn revolved_section_surface(
         SectionGeometry::Arc { center, radius, .. }
         | SectionGeometry::Circle { center, radius } => {
             let center = section_point_in_model(transform, [center.u, center.v]);
-            let (on_axis, radial) = project(center);
-            let major_radius = Vector3::from(radial).norm();
-            let reference = normalize(radial).or_else(|| {
-                [transform.u_axis(), transform.v_axis()]
-                    .into_iter()
-                    .find_map(|candidate| {
-                        let axial = dot(candidate, axis);
-                        normalize(std::array::from_fn(|index| {
-                            candidate[index] - axial * axis[index]
-                        }))
-                    })
-            })?;
-            if major_radius <= EPS_MAJOR_RADIUS {
-                Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
-                    cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
-                        point(center),
-                        Vector3::from(axis),
-                        Vector3::from(reference),
-                        radius.get(),
-                    )
-                    .ok()?,
-                )))
-            } else {
-                Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
-                    cadmpeg_ir::geometry::analytic::TorusSurface::try_new(
-                        point(on_axis),
-                        Vector3::from(axis),
-                        Vector3::from(reference),
-                        major_radius,
-                        radius.get(),
-                    )
-                    .ok()?,
-                )))
-            }
+            let axis = UnitVector3::new(Vector3::from(axis))?;
+            let side = [transform.u_axis(), transform.v_axis()]
+                .into_iter()
+                .find_map(|side| axis.perpendicular_direction(Vector3::from(side)))?;
+            revolved_circle(
+                FinitePoint3::new(point(center))?,
+                *radius,
+                (point(axis_origin), axis),
+                side,
+                EPS_MAJOR_RADIUS,
+            )
+            .map(SurfaceGeometry::Solved)
         }
         _ => None,
     }
@@ -268,16 +269,7 @@ pub(in super::super) fn transfer_saved_spline_curves(
     source_carriers: &mut SourceUnitCarriers,
 ) -> Result<usize, cadmpeg_core::CodecError> {
     let mut transferred = 0;
-    for transform in &scan.features.section_transforms {
-        if unique_feature_section_transform(
-            &scan.features.section_transforms,
-            transform.definition_id,
-            transform.offset,
-        )
-        .is_none()
-        {
-            continue;
-        }
+    for transform in unique_section_transforms(&scan.features.section_transforms) {
         let Some(definition) =
             unique_feature_definition_for_transform(&scan.features.definitions, transform)
         else {
@@ -289,27 +281,7 @@ pub(in super::super) fn transfer_saved_spline_curves(
                 _ => None,
             })
         {
-            let mut refusal = crate::lane_refusal::LaneRefusals::new();
-            let Some(nurbs) = saved_spline_nurbs(ctx, spline, &mut refusal)? else {
-                let records = refusal.take_records();
-                if records.is_empty() {
-                    push_saved_spline_loss(
-                        losses,
-                        format_args!(
-                            "Saved section spline at offset {} cannot form a NURBS curve.",
-                            spline.offset
-                        ),
-                    );
-                } else {
-                    push_saved_spline_loss(
-                        losses,
-                        format_args!(
-                            "Saved section spline at offset {} cannot form a NURBS curve: {}",
-                            spline.offset,
-                            JoinedLaneRecords(&records)
-                        ),
-                    );
-                }
+            let Some(nurbs) = saved_spline_curve(ctx, spline, losses)? else {
                 continue;
             };
             let suffix = if let Some(entity_id) = spline.entity_id {
@@ -321,39 +293,27 @@ pub(in super::super) fn transfer_saved_spline_curves(
                 &crate::identity::FEATDEFS_SAVED_SPLINE_CURVE,
                 format_args!("{}:{suffix}", definition.identity.id()),
             )?;
-            if ir.geometry.curves.iter().any(|curve| curve.id == curve_id) {
-                continue;
-            }
             let Some(placed) = placed_section_nurbs(transform, &nurbs) else {
+                push_saved_spline_loss(
+                    losses,
+                    spline,
+                    "has a pole with no finite place in the model.",
+                );
                 continue;
             };
-            annotate(
-                annotations,
-                &curve_id,
-                "FeatDefs",
-                cadmpeg_core::decode::u64_from_index(spline.offset),
-                "placed_saved_interpolation_spline",
-                Exactness::Derived,
-            )?;
-            ctx.charge_entities(1, "admit Creo model curves")?;
-            source_carriers.admit_curve(
+            transferred += usize::from(source_carriers.admit_row_curve(
                 ctx,
                 ir,
-                Curve {
-                    parameter_range: None,
-                    id: curve_id,
-                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(placed)),
-                    source_object: Some(SourceObjectAssociation {
-                        geometry_role: None,
-                        format: cadmpeg_ir::codec_id!("creo"),
-                        object_id: crate::identity::source_object_id_checked(format_args!(
-                            "FeatDefs:saved_spline#{suffix}"
-                        ))?,
-                        instance_path: Vec::new(),
-                    }),
+                annotations,
+                curve_id,
+                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(placed)),
+                CarrierRecord {
+                    section: "FeatDefs",
+                    offset: spline.offset,
+                    tag: "placed_saved_interpolation_spline",
+                    object: format_args!("FeatDefs:saved_spline#{suffix}"),
                 },
-            )?;
-            transferred += 1;
+            )?);
         }
     }
     Ok(transferred)
@@ -365,105 +325,18 @@ pub(in super::super) fn revolved_nurbs_surface(
     record: &dyn std::fmt::Display,
     refusal: &mut crate::lane_refusal::LaneRefusals,
 ) -> Option<NurbsSurface> {
-    let axis_direction = normalize([axis.direction.x, axis.direction.y, axis.direction.z])?;
-    let axis_origin = [axis.origin.x, axis.origin.y, axis.origin.z];
-    let angular_poles = [
-        [1.0, 0.0],
-        [1.0, 1.0],
-        [0.0, 1.0],
-        [-1.0, 1.0],
-        [-1.0, 0.0],
-        [-1.0, -1.0],
-        [0.0, -1.0],
-        [1.0, -1.0],
-        [1.0, 0.0],
-    ];
-    let diagonal_weight = std::f64::consts::FRAC_1_SQRT_2;
-    let angular_weights = [
-        1.0,
-        diagonal_weight,
-        1.0,
-        diagonal_weight,
-        1.0,
-        diagonal_weight,
-        1.0,
-        diagonal_weight,
-        1.0,
-    ];
-    let mut control_points = Vec::new();
-    let mut weights = Vec::new();
-    for index in 0..directrix.pole_count() {
-        let point = directrix.pole_rows().point_at(index)?;
-        let relative = [
-            point.x - axis_origin[0],
-            point.y - axis_origin[1],
-            point.z - axis_origin[2],
-        ];
-        let axial_distance = dot(relative, axis_direction);
-        let center: [f64; 3] = std::array::from_fn(|component| {
-            axis_origin[component] + axial_distance * axis_direction[component]
-        });
-        let radial = [
-            point.x - center[0],
-            point.y - center[1],
-            point.z - center[2],
-        ];
-        let tangent = <[f64; 3]>::from(
-            cadmpeg_ir::math::Vector3::from(axis_direction)
-                .cross(cadmpeg_ir::math::Vector3::from(radial)),
-        );
-        let directrix_weight = directrix
-            .pole_rows()
-            .weight_at(index)
-            .map_or(1.0, |weight| weight);
-        let mut point_row = Vec::new();
-        let mut weight_row = Vec::new();
-        for ([radial_scale, tangent_scale], angular_weight) in
-            angular_poles.into_iter().zip(angular_weights)
-        {
-            point_row.push(Point3::new(
-                center[0] + radial_scale * radial[0] + tangent_scale * tangent[0],
-                center[1] + radial_scale * radial[1] + tangent_scale * tangent[1],
-                center[2] + radial_scale * radial[2] + tangent_scale * tangent[2],
-            ));
-            weight_row.push(directrix_weight * angular_weight);
-        }
-        control_points.push(point_row);
-        weights.push(weight_row);
-    }
-    let mut u_knots = Vec::new();
-    u_knots.extend_from_slice(directrix.knots().as_slice());
-    let angular_knots = [
-        0.0,
-        0.0,
-        0.0,
-        std::f64::consts::FRAC_PI_2,
-        std::f64::consts::FRAC_PI_2,
-        std::f64::consts::PI,
-        std::f64::consts::PI,
-        3.0 * std::f64::consts::FRAC_PI_2,
-        3.0 * std::f64::consts::FRAC_PI_2,
-        std::f64::consts::TAU,
-        std::f64::consts::TAU,
-        std::f64::consts::TAU,
-    ];
-    let mut v_knots = Vec::new();
-    v_knots.extend(angular_knots);
-    match NurbsSurface::from_lanes(
-        cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(directrix.degree(), u_knots, false),
-        cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(2, v_knots, false),
-        cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(control_points, Some(weights)),
-        false,
-    ) {
-        Ok(surface) => Some(surface),
-        Err(error) => {
+    let (direction, _) =
+        normalize_with_length([axis.direction.x, axis.direction.y, axis.direction.z])?;
+    let turn = [0.0, std::f64::consts::TAU];
+    let turn = RationalArc::circular(turn, turn)?;
+    NurbsSurface::revolved(directrix, axis.origin.get(), direction, turn, false)
+        .map_err(|error| {
             refusal.note(
                 format_args!("creo revolved NURBS surface record for {record}"),
                 &error,
             );
-            None
-        }
-    }
+        })
+        .ok()
 }
 
 pub(in super::super) struct RevolvedSectionCircle {
@@ -471,6 +344,12 @@ pub(in super::super) struct RevolvedSectionCircle {
     axis: Vector3,
     ref_direction: Vector3,
     radius: f64,
+}
+
+impl RevolvedSectionCircle {
+    pub(super) fn leaves_along(&self, direction: Vector3) -> bool {
+        self.axis.cross(self.ref_direction).dot(direction) > 0.0
+    }
 }
 
 impl TryFrom<RevolvedSectionCircle> for CurveGeometry {
@@ -543,16 +422,7 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
 ) -> Result<usize, cadmpeg_core::CodecError> {
     let schema_classes = crate::decode::sketch_transfer::recipe::FeatureSchemaClasses::new(scan);
     let mut transferred = 0;
-    for transform in &scan.features.section_transforms {
-        if unique_feature_section_transform(
-            &scan.features.section_transforms,
-            transform.definition_id,
-            transform.offset,
-        )
-        .is_none()
-        {
-            continue;
-        }
+    for transform in unique_section_transforms(&scan.features.section_transforms) {
         let Some(definition) =
             unique_feature_definition_for_transform(&scan.features.definitions, transform)
         else {
@@ -594,35 +464,19 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
                 &crate::identity::VISIBGEOM_SURFACE,
                 surface_id,
             )?;
-            if ir.geometry.surfaces.iter().any(|surface| surface.id == id) {
-                continue;
-            }
-            annotate(
-                annotations,
-                &id,
-                "FeatDefs",
-                cadmpeg_core::decode::u64_from_index(segment.offset),
-                "protextrude_section_carrier",
-                Exactness::Derived,
-            )?;
-            ctx.charge_entities(1, "admit Creo model surfaces")?;
-            source_carriers.admit_surface(
+            transferred += usize::from(source_carriers.admit_row_surface(
                 ctx,
                 ir,
-                Surface {
-                    id,
-                    geometry,
-                    source_object: Some(SourceObjectAssociation {
-                        geometry_role: None,
-                        format: cadmpeg_ir::codec_id!("creo"),
-                        object_id: crate::identity::source_object_id_checked(format_args!(
-                            "VisibGeom:{surface_id}"
-                        ))?,
-                        instance_path: Vec::new(),
-                    }),
+                annotations,
+                id,
+                geometry,
+                CarrierRecord {
+                    section: "FeatDefs",
+                    offset: segment.offset,
+                    tag: "protextrude_section_carrier",
+                    object: format_args!("VisibGeom:{surface_id}"),
                 },
-            )?;
-            transferred += 1;
+            )?);
         }
 
         for (internal_id, section_geometry, offset) in
@@ -656,35 +510,19 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
                 &crate::identity::VISIBGEOM_SURFACE,
                 native_surface_id,
             )?;
-            if ir.geometry.surfaces.iter().any(|surface| surface.id == id) {
-                continue;
-            }
-            annotate(
-                annotations,
-                &id,
-                "FeatDefs",
-                cadmpeg_core::decode::u64_from_index(offset),
-                "protextrude_saved_section_carrier",
-                Exactness::Derived,
-            )?;
-            ctx.charge_entities(1, "admit Creo model surfaces")?;
-            source_carriers.admit_surface(
+            transferred += usize::from(source_carriers.admit_row_surface(
                 ctx,
                 ir,
-                Surface {
-                    id,
-                    geometry,
-                    source_object: Some(SourceObjectAssociation {
-                        geometry_role: None,
-                        format: cadmpeg_ir::codec_id!("creo"),
-                        object_id: crate::identity::source_object_id_checked(format_args!(
-                            "VisibGeom:{native_surface_id}"
-                        ))?,
-                        instance_path: Vec::new(),
-                    }),
+                annotations,
+                id,
+                geometry,
+                CarrierRecord {
+                    section: "FeatDefs",
+                    offset,
+                    tag: "protextrude_saved_section_carrier",
+                    object: format_args!("VisibGeom:{native_surface_id}"),
                 },
-            )?;
-            transferred += 1;
+            )?);
         }
 
         let splines = semantic_saved_section_entities(definition)
@@ -720,33 +558,20 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
             .normal()
             .map(|value| value * (span.upper() - span.lower()));
         for (native_surface_id, internal_id, spline) in splines {
-            let mut refusal = crate::lane_refusal::LaneRefusals::new();
-            let Some(section_curve) = saved_spline_nurbs(ctx, spline, &mut refusal)? else {
-                let records = refusal.take_records();
-                if records.is_empty() {
-                    push_saved_spline_loss(
-                        losses,
-                        format_args!(
-                            "Saved section spline at offset {} cannot form a NURBS curve.",
-                            spline.offset
-                        ),
-                    );
-                } else {
-                    push_saved_spline_loss(
-                        losses,
-                        format_args!(
-                            "Saved section spline at offset {} cannot form a NURBS curve: {}",
-                            spline.offset,
-                            JoinedLaneRecords(&records)
-                        ),
-                    );
-                }
+            let Some(section_curve) = saved_spline_curve(ctx, spline, losses)? else {
                 continue;
             };
-            let Some(placed) = placed_section_nurbs(transform, &section_curve) else {
-                continue;
-            };
-            let Some(directrix) = translated_nurbs_curve(&placed, lower_translation) else {
+            let Some(directrix) = placed_section_nurbs(transform, &section_curve)
+                .and_then(|placed| translated_nurbs_curve(&placed, lower_translation))
+            else {
+                push_saved_spline_loss(
+                    losses,
+                    spline,
+                    format_args!(
+                        "is a directrix of feature {feature_id} with a pole that has no finite \
+                         place in the model."
+                    ),
+                );
                 continue;
             };
             let mut refusal = crate::lane_refusal::LaneRefusals::new();
@@ -761,10 +586,11 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
             )
             else {
                 for record in refusal.take_records() {
-                    push_saved_spline_loss(losses, format_args!(
-                        "Extruded section spline at offset {} states no surface carrier: {record}",
-                        spline.offset
-                    ));
+                    push_saved_spline_loss(
+                        losses,
+                        spline,
+                        format_args!("forms no extruded surface carrier: {record}"),
+                    );
                 }
                 continue;
             };
@@ -777,57 +603,29 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
                 &crate::identity::FEATURE_EXTRUSION_DIRECTRIX,
                 format_args!("{feature_id}:{internal_id}"),
             )?;
-            if !ir.geometry.curves.iter().any(|curve| curve.id == curve_id) {
-                annotate(
-                    annotations,
-                    &curve_id,
-                    "FeatDefs",
-                    cadmpeg_core::decode::u64_from_index(spline.offset),
-                    "protextrude_spline_directrix",
-                    Exactness::Derived,
-                )?;
-                ctx.charge_entities(1, "admit Creo model curves")?;
-                source_carriers.admit_curve(
-                    ctx,
-                    ir,
-                    Curve {
-                        parameter_range: None,
-                        id: curve_id.clone(),
-                        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(directrix)),
-                        source_object: Some(SourceObjectAssociation {
-                            geometry_role: None,
-                            format: cadmpeg_ir::codec_id!("creo"),
-                            object_id: crate::identity::source_object_id_checked(format_args!(
-                                "FeatDefs:saved_spline#{internal_id}"
-                            ))?,
-                            instance_path: Vec::new(),
-                        }),
-                    },
-                )?;
-            }
+            source_carriers.admit_row_curve(
+                ctx,
+                ir,
+                annotations,
+                curve_id.clone(),
+                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(directrix)),
+                CarrierRecord {
+                    section: "FeatDefs",
+                    offset: spline.offset,
+                    tag: "protextrude_spline_directrix",
+                    object: format_args!("FeatDefs:saved_spline#{internal_id}"),
+                },
+            )?;
             let surface_id = crate::identity::compose_checked::<SurfaceId>(
                 &crate::identity::VISIBGEOM_SURFACE,
                 native_surface_id,
             )?;
-            if ir
-                .geometry
-                .surfaces
-                .iter()
-                .any(|item| item.id == surface_id)
-            {
+            if source_carriers.holds_surface(&surface_id) {
                 continue;
             }
             let procedural_id = crate::identity::compose_checked::<ProceduralSurfaceId>(
                 &crate::identity::FEATURE_EXTRUSION_CONSTRUCTION,
                 format_args!("{feature_id}:{internal_id}"),
-            )?;
-            annotate(
-                annotations,
-                &surface_id,
-                "FeatDefs",
-                cadmpeg_core::decode::u64_from_index(spline.offset),
-                "protextrude_spline_surface",
-                Exactness::Derived,
             )?;
             annotate(
                 annotations,
@@ -837,30 +635,24 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
                 "protextrude_spline_surface_construction",
                 Exactness::Derived,
             )?;
-            ctx.charge_entities(1, "admit Creo model surfaces")?;
-            source_carriers.admit_surface(
+            source_carriers.admit_row_surface(
                 ctx,
                 ir,
-                Surface {
-                    id: surface_id.clone(),
-                    geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
-                    source_object: Some(SourceObjectAssociation {
-                        geometry_role: None,
-                        format: cadmpeg_ir::codec_id!("creo"),
-                        object_id: crate::identity::source_object_id_checked(format_args!(
-                            "VisibGeom:{native_surface_id}"
-                        ))?,
-                        instance_path: Vec::new(),
-                    }),
+                annotations,
+                surface_id.clone(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
+                CarrierRecord {
+                    section: "FeatDefs",
+                    offset: spline.offset,
+                    tag: "protextrude_spline_surface",
+                    object: format_args!("VisibGeom:{native_surface_id}"),
                 },
             )?;
             let Some((lower_knot, upper_knot)) = directrix_range else {
                 push_saved_spline_loss(
                     losses,
-                    format_args!(
-                    "Extrusion directrix for feature {feature_id} at offset {} has no knot range",
-                    spline.offset
-                ),
+                    spline,
+                    format_args!("is a directrix of feature {feature_id} with no knot range."),
                 );
                 continue;
             };
@@ -1082,15 +874,13 @@ pub(in crate::decode) fn transfer_envelope_replay_surfaces(
             continue;
         }
         let mut candidates = Vec::new();
-        for (prototype, first, section, (start, end)) in &associations {
+        for (prototype, first, section, frame) in &associations {
             if first.feature_id != row.feature_id
                 || first.kind != row.kind
                 || first.offset >= row.offset
                 || prototype.record().offset >= row.offset
+                || !frame.contains(&row.offset)
             {
-                continue;
-            }
-            if !(*start..*end).contains(&row.offset) {
                 continue;
             }
             candidates.push((first, section));
@@ -1099,7 +889,7 @@ pub(in crate::decode) fn transfer_envelope_replay_surfaces(
             &crate::identity::VISIBGEOM_SURFACE,
             row.id,
         )?;
-        if ir.geometry.surfaces.iter().any(|surface| surface.id == id) {
+        if source_carriers.holds_surface(&id) {
             continue;
         }
         let [(first, section)] = candidates.as_slice() else {
@@ -1134,34 +924,19 @@ pub(in crate::decode) fn transfer_envelope_replay_surfaces(
         {
             continue;
         }
-        annotate(
-            annotations,
-            &id,
-            section.name(),
-            cadmpeg_core::decode::u64_from_index(row.offset),
-            "angular_envelope_carrier_replay",
-            Exactness::Derived,
-        )?;
-        ctx.charge_entities(1, "admit Creo sweep envelope replay surfaces")?;
-        source_carriers.admit_surface(
+        transferred += usize::from(source_carriers.admit_row_surface(
             ctx,
             ir,
-            Surface {
-                id,
-                geometry,
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: crate::identity::source_object_id_checked(format_args!(
-                        "{}:{}",
-                        section.name(),
-                        row.id
-                    ))?,
-                    instance_path: Vec::new(),
-                }),
+            annotations,
+            id,
+            geometry,
+            CarrierRecord {
+                section: section.name(),
+                offset: row.offset,
+                tag: "angular_envelope_carrier_replay",
+                object: format_args!("{}:{}", section.name(), row.id),
             },
-        )?;
-        transferred += 1;
+        )?);
     }
     if transferred != 0 {
         losses.push(CreoLossCode::CarrierSweepEnvelopeReplays.note(format!(
@@ -1175,12 +950,9 @@ const EPS_SAMPLE_POINT: f64 = 1.0e-9;
 const EPS_SAMPLE_PARAMETER: f64 = 1.0e-9;
 const EPS_SAMPLE_ANGLE: f64 = 1.0e-9;
 
-fn finite_points_agree(left: [f64; 3], right: [f64; 3], tolerance: f64) -> bool {
-    left.into_iter().chain(right).all(f64::is_finite) && points_agree_within(left, right, tolerance)
-}
-
 fn points_agree(left: [f64; 3], right: [f64; 3]) -> bool {
-    finite_points_agree(left, right, EPS_SAMPLE_POINT)
+    left.into_iter().chain(right).all(f64::is_finite)
+        && points_agree_within(left, right, EPS_SAMPLE_POINT)
 }
 
 fn circle_agrees(left: &CurveGeometry, right: &CurveGeometry) -> bool {
@@ -1201,12 +973,7 @@ fn circle_agrees(left: &CurveGeometry, right: &CurveGeometry) -> bool {
 
 fn owner_is_protrusion(scan: &ContainerScan, curve_id: u32) -> bool {
     let classes = crate::decode::sketch_transfer::recipe::FeatureSchemaClasses::new(scan);
-    let mut rows = scan
-        .curves
-        .topology_rows
-        .iter()
-        .filter(|row| row.id == curve_id);
-    let (Some(row), None) = (rows.next(), rows.next()) else {
+    let Some(row) = scan.curves.topology_row(curve_id) else {
         return false;
     };
     classes.get(row.feature_id) == Some(crate::feature::schema::SchemaClass::Protrusion)
@@ -1225,35 +992,11 @@ fn paired_points(
     let [Some(first), Some(second)] = record.faces.map(|face| index.unique(face)) else {
         return Ok(None);
     };
-    let mut points = ctx.alloc_filled(
-        record.samples.len(),
-        [0.; 3],
-        "map Creo sweep chart samples",
-    )?;
-    for (sample, point) in record.samples.iter().zip(&mut points) {
-        let mut pair = [[0.; 3]; 2];
-        for ((surface, uv), output) in [first, second].into_iter().zip(sample).zip(&mut pair) {
-            let Some(mapped) =
-                cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::surface_point(
-                    ctx,
-                    source_carriers.surface_geometry(surface),
-                    uv[0],
-                    uv[1],
-                ))?
-            else {
-                return Ok(None);
-            };
-            *output = [mapped.get().x, mapped.get().y, mapped.get().z];
-        }
-        if !finite_points_agree(pair[0], pair[1], EPS_ANGULAR_SAMPLE_POINT) {
-            return Ok(None);
-        }
-        *point = pair[0];
-    }
-    Ok(Some(points))
+    let charts = [first, second].map(|surface| source_carriers.surface_geometry(surface));
+    stored_samples::record_points(ctx, record, charts, |_, [first, second]| {
+        points_agree_within(first, second, EPS_STORED_SAMPLE).then_some(first)
+    })
 }
-
-const EPS_ANGULAR_SAMPLE_POINT: f64 = 1.0e-5;
 
 fn admit_angular_chart_pair(
     ctx: &DecodeContext<'_>,
@@ -1280,91 +1023,25 @@ fn admit_angular_chart_pair(
     Ok(admitted)
 }
 
-fn angular_point_on_carrier(
-    point: [f64; 3],
-    carrier: crate::decode::analytic::equations::CarrierEquation,
-) -> bool {
-    use crate::decode::analytic::equations::CarrierEquation;
-    let tolerance = EPS_ANGULAR_SAMPLE_POINT;
-    let dot = |left: [f64; 3], right: [f64; 3]| {
-        left[0] * right[0] + left[1] * right[1] + left[2] * right[2]
+fn angular_point_on_carrier(point: [f64; 3], carrier: CarrierEquation) -> bool {
+    let Some((distance, radius)) = carrier.distance_and_radius(point) else {
+        return false;
     };
-    let normalize = |vector: [f64; 3]| {
-        let magnitude = dot(vector, vector).sqrt();
-        (magnitude > 1.0e-15).then(|| vector.map(|value| value / magnitude))
+    let size = match carrier {
+        CarrierEquation::Plane(plane) => plane
+            .origin
+            .into_iter()
+            .chain(point)
+            .map(f64::abs)
+            .fold(1.0, f64::max),
+        _ => radius.unwrap_or(1.0).max(1.0),
     };
-    let cross = |left: [f64; 3], right: [f64; 3]| {
-        [
-            left[1] * right[2] - left[2] * right[1],
-            left[2] * right[0] - left[0] * right[2],
-            left[0] * right[1] - left[1] * right[0],
-        ]
-    };
-    match carrier {
-        CarrierEquation::Plane(plane) => {
-            let residual = dot(plane.normal, point) - dot(plane.normal, plane.origin);
-            residual.abs()
-                <= tolerance
-                    * plane
-                        .origin
-                        .into_iter()
-                        .chain(point)
-                        .map(f64::abs)
-                        .fold(1.0, f64::max)
-        }
-        CarrierEquation::Cylinder(cylinder) => {
-            let Some(axis) = normalize(cylinder.axis) else {
-                return false;
-            };
-            let relative: [f64; 3] =
-                std::array::from_fn(|index| point[index] - cylinder.origin[index]);
-            let axial = dot(relative, axis);
-            let radial: [f64; 3] =
-                std::array::from_fn(|index| relative[index] - axial * axis[index]);
-            (radial[0].hypot(radial[1]).hypot(radial[2]) - cylinder.radius).abs()
-                <= tolerance * cylinder.radius.max(1.0)
-        }
-        CarrierEquation::Cone(cone) => {
-            let (Some(axis), Some(x_axis)) =
-                (normalize(cone.axis()), normalize(cone.ref_direction()))
-            else {
-                return false;
-            };
-            let y_axis = cross(axis, x_axis);
-            let relative: [f64; 3] =
-                std::array::from_fn(|index| point[index] - cone.origin()[index]);
-            let axial = dot(relative, axis);
-            let radius = cone.radius() + axial * cone.half_angle().tan();
-            let radial_x = dot(relative, x_axis);
-            let radial_y = dot(relative, y_axis) / cone.ratio();
-            (radial_x.hypot(radial_y) - radius.abs()).abs() <= tolerance * radius.abs().max(1.0)
-        }
-        CarrierEquation::Sphere(sphere) => {
-            let relative: [f64; 3] =
-                std::array::from_fn(|index| point[index] - sphere.center[index]);
-            (relative[0].hypot(relative[1]).hypot(relative[2]) - sphere.radius).abs()
-                <= tolerance * sphere.radius.max(1.0)
-        }
-        CarrierEquation::Torus(torus) => {
-            let Some(axis) = normalize(torus.axis) else {
-                return false;
-            };
-            let relative: [f64; 3] =
-                std::array::from_fn(|index| point[index] - torus.center[index]);
-            let axial = dot(relative, axis);
-            let radial: [f64; 3] =
-                std::array::from_fn(|index| relative[index] - axial * axis[index]);
-            let tube_distance =
-                (radial[0].hypot(radial[1]).hypot(radial[2]) - torus.major_radius).hypot(axial);
-            (tube_distance - torus.minor_radius).abs()
-                <= tolerance * torus.minor_radius.max(torus.major_radius).max(1.0)
-        }
-    }
+    distance.abs() <= EPS_STORED_SAMPLE * size
 }
 
 fn endpoints_on_incident_carriers(
     points: [[f64; 3]; 2],
-    carriers: &[Vec<crate::decode::analytic::equations::CarrierEquation>; 2],
+    carriers: &[Vec<CarrierEquation>; 2],
 ) -> bool {
     points.into_iter().zip(carriers).all(|(point, incident)| {
         incident
@@ -1380,12 +1057,7 @@ fn angular_endpoints_agree_with_topology(
     surfaces: &[Surface],
     source_carriers: &SourceUnitCarriers,
 ) -> Result<bool, CodecError> {
-    let mut rows = scan
-        .curves
-        .topology_rows
-        .iter()
-        .filter(|row| row.id == record.curve_id);
-    let (Some(row), None) = (rows.next(), rows.next()) else {
+    let Some(row) = scan.curves.topology_row(record.curve_id) else {
         return Ok(false);
     };
     let Some(points) = paired_points(ctx, record, surfaces, source_carriers)? else {
@@ -1429,7 +1101,7 @@ pub(in crate::decode) fn admit_angular_constraints(
     source_carriers: &SourceUnitCarriers,
     mut losses: Option<&mut Vec<cadmpeg_ir::report::loss::LossNote>>,
 ) -> Result<bool, CodecError> {
-    let unresolved = unresolved_plane_chart_ids(scan);
+    let unresolved = unresolved_plane_chart_ids(scan, source_carriers);
     if !admit_angular_chart_pair(
         ctx,
         record,
@@ -1472,65 +1144,41 @@ pub(in crate::decode) fn orient_sampled_circle(
     {
         return None;
     }
-    let center: [f64; 3] = circle.center().get().into();
-    let reference = normalize(std::array::from_fn(|i| endpoints[0][i] - center[i]))?;
-    let original_axis = *circle.frame().axis().as_raw();
-    let original_axis = [original_axis.x, original_axis.y, original_axis.z];
-    let closed = points_agree(endpoints[0], endpoints[1]);
-    let mut selected = None;
-    for sign in [1., -1.] {
-        let axis = original_axis.map(|v| v * sign);
-        let transverse = <[f64; 3]>::from(
-            cadmpeg_ir::math::Vector3::from(axis).cross(cadmpeg_ir::math::Vector3::from(reference)),
-        );
-        let angle = |point: [f64; 3]| {
-            let relative = std::array::from_fn(|i| point[i] - center[i]);
-            dot(relative, transverse)
-                .atan2(dot(relative, reference))
-                .rem_euclid(std::f64::consts::TAU)
-        };
-        let span = if closed {
-            std::f64::consts::TAU
+    let center = circle.center().get();
+    let reference = Vector3::from(normalize(
+        Point3::from(endpoints[0]).vector_from(center).into(),
+    )?);
+    let from_start = |axis: Vector3| {
+        CircleCurve::try_new(center, axis, reference, circle.radius().get())
+            .ok()
+            .map(SolvedCurveGeometry::Circle)
+    };
+    let axis = *circle.frame().axis().as_raw();
+    let along = from_start(axis)?;
+    let end = |circle: &SolvedCurveGeometry| {
+        if points_agree(endpoints[0], endpoints[1]) {
+            Some(std::f64::consts::TAU)
         } else {
-            angle(endpoints[1])
-        };
-        if span <= EPS_SAMPLE_ANGLE {
-            continue;
+            conic_angle(circle, endpoints[1].into())
+                .map(|angle| angle.rem_euclid(std::f64::consts::TAU))
         }
-        let mut previous = 0.;
-        let mut valid = true;
-        for step in 1..samples.len() - 1 {
-            let index = if forward {
-                step
-            } else {
-                samples.len() - 1 - step
-            };
-            let current = angle(samples[index]);
-            if current <= previous + EPS_SAMPLE_ANGLE || current >= span - EPS_SAMPLE_ANGLE {
-                valid = false;
-                break;
-            }
-            previous = current;
-        }
-        if !valid {
-            continue;
-        }
-        if selected.is_some() {
-            return None;
-        }
-        let oriented = CircleCurve::try_new(
-            Point3::from(center),
-            Vector3::from(axis),
-            Vector3::from(reference),
-            circle.radius().get(),
-        )
-        .ok()?;
-        selected = Some((
-            CurveGeometry::Solved(SolvedCurveGeometry::Circle(oriented)),
-            [0., span],
-        ));
+    };
+    let mut angles = samples[1..samples.len() - 1]
+        .iter()
+        .map(|&sample| conic_angle(&along, sample.into()))
+        .collect::<Option<Vec<_>>>()?;
+    if !forward {
+        angles.reverse();
     }
-    selected
+    let ends = [0.0, end(&along)? % std::f64::consts::TAU];
+    let turned =
+        if sampled_arc_runs_forward(ends, &angles, std::f64::consts::TAU, EPS_SAMPLE_ANGLE)? {
+            along
+        } else {
+            from_start(axis.scale(-1.0))?
+        };
+    let span = end(&turned)?;
+    (span > EPS_SAMPLE_ANGLE).then_some((CurveGeometry::Solved(turned), [0., span]))
 }
 
 fn circle_on_surface(circle: &CircleCurve, surface: &SurfaceGeometry) -> bool {
@@ -1540,16 +1188,15 @@ fn circle_on_surface(circle: &CircleCurve, surface: &SurfaceGeometry) -> bool {
     let radius = circle.radius().get();
     let vector = |v: &Vector3| [v.x, v.y, v.z];
     let length = |v: [f64; 3]| v[0].hypot(v[1]).hypot(v[2]);
+    let cross_len = |a: [f64; 3], b: [f64; 3]| {
+        length(<[f64; 3]>::from(Vector3::from(a).cross(Vector3::from(b))))
+    };
     let relative = |origin: Point3| {
         let origin: [f64; 3] = origin.into();
         let offset: [f64; 3] = std::array::from_fn(|i| center[i] - origin[i]);
         offset.into_iter().all(f64::is_finite).then_some(offset)
     };
-    let parallel = |other: [f64; 3]| {
-        length(<[f64; 3]>::from(
-            cadmpeg_ir::math::Vector3::from(axis).cross(cadmpeg_ir::math::Vector3::from(other)),
-        )) <= EPS_SAMPLE_ANGLE
-    };
+    let parallel = |other: [f64; 3]| cross_len(axis, other) <= EPS_SAMPLE_ANGLE;
     let tolerance = |offset: [f64; 3], scale: f64| {
         EPS_SAMPLE_POINT
             * offset
@@ -1572,11 +1219,24 @@ fn circle_on_surface(circle: &CircleCurve, surface: &SurfaceGeometry) -> bool {
             };
             let tolerance = tolerance(offset, cylinder.radius().get());
             parallel(other_axis)
-                && length(<[f64; 3]>::from(
-                    cadmpeg_ir::math::Vector3::from(offset)
-                        .cross(cadmpeg_ir::math::Vector3::from(other_axis)),
-                )) <= tolerance
+                && cross_len(offset, other_axis) <= tolerance
                 && (radius - cylinder.radius().get()).abs() <= tolerance
+        }
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone)) => {
+            if (cone.ratio().get() - 1.0).abs() > EPS_SAMPLE_POINT {
+                return false;
+            }
+            let other_axis = vector(cone.frame().axis().as_raw());
+            let Some(offset) = relative(cone.origin().get()) else {
+                return false;
+            };
+            let axial = dot(offset, other_axis);
+            let expected_radius = cone.radius().get() + axial * cone.half_angle().get().tan();
+            let tolerance = tolerance(offset, expected_radius.abs());
+            expected_radius > 0.0
+                && parallel(other_axis)
+                && cross_len(offset, other_axis) <= tolerance
+                && (radius - expected_radius).abs() <= tolerance
         }
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus)) => {
             let other_axis = vector(torus.frame().axis().as_raw());
@@ -1588,10 +1248,7 @@ fn circle_on_surface(circle: &CircleCurve, surface: &SurfaceGeometry) -> bool {
             let tolerance = tolerance(offset, major.max(minor));
             let height = dot(offset, other_axis);
             if parallel(other_axis) {
-                length(<[f64; 3]>::from(
-                    cadmpeg_ir::math::Vector3::from(offset)
-                        .cross(cadmpeg_ir::math::Vector3::from(other_axis)),
-                )) <= tolerance
+                cross_len(offset, other_axis) <= tolerance
                     && ((radius - major).hypot(height) - minor).abs() <= tolerance
             } else {
                 dot(axis, other_axis).abs() <= EPS_SAMPLE_ANGLE
@@ -1606,20 +1263,21 @@ fn circle_on_surface(circle: &CircleCurve, surface: &SurfaceGeometry) -> bool {
 }
 
 fn chart_circle(
-    ctx: &DecodeContext<'_>,
     record: &TwoChartPcurveSamples,
     path: usize,
     surface: &SurfaceGeometry,
-) -> Result<Option<CurveGeometry>, CodecError> {
+) -> Option<CurveGeometry> {
     if record.samples.len() < 3
         || !matches!(
             surface,
             SurfaceGeometry::Solved(
-                SolvedSurfaceGeometry::Cylinder(_) | SolvedSurfaceGeometry::Torus(_)
+                SolvedSurfaceGeometry::Cylinder(_)
+                    | SolvedSurfaceGeometry::Cone(_)
+                    | SolvedSurfaceGeometry::Torus(_)
             )
         )
     {
-        return Ok(None);
+        return None;
     }
     let mut endpoints = [
         record.samples[0][path],
@@ -1629,19 +1287,14 @@ fn chart_circle(
         record.samples.iter().all(|sample| {
             (sample[path][*coordinate] - endpoints[0][*coordinate]).abs() <= EPS_SAMPLE_PARAMETER
         })
-    });
-    let Some(constant) = constant else {
-        return Ok(None);
-    };
+    })?;
     endpoints[1][constant] = endpoints[0][constant];
-    Ok(
-        linear_pcurve_carrier(ctx, surface, endpoints)?.filter(|candidate| {
-            matches!(
-                candidate,
-                CurveGeometry::Solved(SolvedCurveGeometry::Circle(_))
-            )
-        }),
-    )
+    linear_pcurve_carrier(surface, endpoints).filter(|candidate| {
+        matches!(
+            candidate,
+            CurveGeometry::Solved(SolvedCurveGeometry::Circle(_))
+        )
+    })
 }
 
 fn sampled_carrier(
@@ -1659,8 +1312,7 @@ fn sampled_carrier(
         let Some(surface) = index.unique(face) else {
             return Ok(None);
         };
-        let Some(candidate) =
-            chart_circle(ctx, record, path, source_carriers.surface_geometry(surface))?
+        let Some(candidate) = chart_circle(record, path, source_carriers.surface_geometry(surface))
         else {
             continue;
         };
@@ -1704,6 +1356,7 @@ pub(in crate::decode) fn transfer_sampled_sweep_circles(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     source_carriers: &mut SourceUnitCarriers,
 ) -> Result<usize, CodecError> {
+    let chart_paths = ChartPaths::new(&scan.curves.two_chart_pcurves);
     let mut transferred = 0;
     for record in &scan.curves.two_chart_pcurves {
         if !scan
@@ -1722,14 +1375,7 @@ pub(in crate::decode) fn transfer_sampled_sweep_circles(
         {
             continue;
         }
-        if scan
-            .curves
-            .two_chart_pcurves
-            .iter()
-            .filter(|candidate| candidate.curve_id == record.curve_id)
-            .count()
-            != 1
-        {
+        if chart_paths.of(record.curve_id).len() != 1 {
             losses.push(CreoLossCode::SampledPcurveCarrierUnresolved.note(format!("Curve {} at byte {} has multiple complete sweep sample paths; its circular construction remains native",record.curve_id,record.offset)));
             continue;
         }
@@ -1737,7 +1383,7 @@ pub(in crate::decode) fn transfer_sampled_sweep_circles(
             &crate::identity::VISIBGEOM_CURVE,
             record.curve_id,
         )?;
-        if ir.geometry.curves.iter().any(|curve| curve.id == id) {
+        if source_carriers.holds_curve(&id) {
             continue;
         }
         let index = ModelSurfaceIndex::new(&ir.geometry.surfaces);
@@ -1745,8 +1391,7 @@ pub(in crate::decode) fn transfer_sampled_sweep_circles(
         for (path, face) in record.faces.into_iter().enumerate() {
             if let Some(surface) = index.unique(face) {
                 circular |=
-                    chart_circle(ctx, record, path, source_carriers.surface_geometry(surface))?
-                        .is_some();
+                    chart_circle(record, path, source_carriers.surface_geometry(surface)).is_some();
             }
         }
         if !circular {
@@ -1757,34 +1402,19 @@ pub(in crate::decode) fn transfer_sampled_sweep_circles(
             losses.push(CreoLossCode::SampledPcurveCarrierUnresolved.note(format!("Curve {} at byte {} has no unique circular sweep construction from its complete paired charts",record.curve_id,record.offset)));
             continue;
         };
-        annotate(
-            annotations,
-            &id,
-            "VisibGeom",
-            cadmpeg_core::decode::u64_from_index(record.offset),
-            "sampled_sweep_circle",
-            Exactness::Derived,
-        )?;
-        ctx.charge_entities(1, "admit Creo sampled sweep circles")?;
-        source_carriers.admit_curve(
+        transferred += usize::from(source_carriers.admit_row_curve(
             ctx,
             ir,
-            Curve {
-                id,
-                geometry,
-                parameter_range: None,
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: crate::identity::source_object_id_checked(format_args!(
-                        "VisibGeom:{}",
-                        record.curve_id
-                    ))?,
-                    instance_path: Vec::new(),
-                }),
+            annotations,
+            id,
+            geometry,
+            CarrierRecord {
+                section: "VisibGeom",
+                offset: record.offset,
+                tag: "sampled_sweep_circle",
+                object: format_args!("VisibGeom:{}", record.curve_id),
             },
-        )?;
-        transferred += 1;
+        )?);
     }
     if transferred != 0 {
         losses.push(CreoLossCode::CarrierSampledSweepCircles.note(format!(
@@ -1796,7 +1426,7 @@ pub(in crate::decode) fn transfer_sampled_sweep_circles(
 
 pub(in crate::decode) enum SampledCircleRange {
     Unrelated,
-    Refused(cadmpeg_ir::report::loss::LossNote),
+    Refused(Box<cadmpeg_ir::report::loss::LossNote>),
     Admitted([f64; 2]),
 }
 
@@ -1804,16 +1434,19 @@ pub(in crate::decode) fn sampled_sweep_circle_range(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
     geometry: &mut CurveGeometry,
-    incidence: (u32, [u32; 2]),
+    (records, faces): (&[&TwoChartPcurveSamples], [u32; 2]),
     surfaces: &[Surface],
     endpoints: [[f64; 3]; 2],
     source_carriers: &SourceUnitCarriers,
 ) -> Result<SampledCircleRange, CodecError> {
+    let Some(record) = records.iter().find(|record| record.samples.len() > 2) else {
+        return Ok(SampledCircleRange::Unrelated);
+    };
     if !scan
         .curves
         .angular_two_chart_curve_ids
-        .contains(&incidence.0)
-        || !owner_is_protrusion(scan, incidence.0)
+        .contains(&record.curve_id)
+        || !owner_is_protrusion(scan, record.curve_id)
         || !matches!(
             geometry,
             CurveGeometry::Solved(SolvedCurveGeometry::Circle(_))
@@ -1821,36 +1454,27 @@ pub(in crate::decode) fn sampled_sweep_circle_range(
     {
         return Ok(SampledCircleRange::Unrelated);
     }
-    let Some(record) = scan
-        .curves
-        .two_chart_pcurves
-        .iter()
-        .find(|record| record.curve_id == incidence.0 && record.samples.len() >= 3)
-    else {
-        return Ok(SampledCircleRange::Unrelated);
-    };
     if !admit_angular_constraints(ctx, scan, record, surfaces, source_carriers, None)? {
         return Ok(SampledCircleRange::Unrelated);
     }
     if sampled_carrier(ctx, record, surfaces, source_carriers)?.is_none() {
         return Ok(SampledCircleRange::Unrelated);
     }
-    match sampled_sweep_circle_range_impl(
-        ctx,
-        scan,
-        geometry,
-        incidence,
-        surfaces,
-        endpoints,
-        source_carriers,
-    )? {
-        Some(range) => Ok(SampledCircleRange::Admitted(range)),
-        None => Ok(SampledCircleRange::Refused(
-            CreoLossCode::SampledPcurveCarrierUnresolved.note(format!(
+    let points =
+        if records.len() == 1 && (record.faces == faces || record.faces == [faces[1], faces[0]]) {
+            paired_points(ctx, record, surfaces, source_carriers)?
+        } else {
+            None
+        };
+    match points.and_then(|points| orient_sampled_circle(geometry, &points, endpoints)) {
+        Some((oriented, range)) => {
+            *geometry = oriented;
+            Ok(SampledCircleRange::Admitted(range))
+        }
+        None => Ok(SampledCircleRange::Refused(Box::new(CreoLossCode::SampledPcurveCarrierUnresolved.note(format!(
                 "Curve {} at byte {} has no unique ordered circular sweep interval; its interval remains native",
                 record.curve_id, record.offset
-            )),
-        )),
+            ))))),
     }
 }
 
@@ -1858,17 +1482,15 @@ pub(in crate::decode) fn sampled_hole_circle_range(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
     geometry: &mut CurveGeometry,
-    incidence: (u32, [u32; 2]),
+    (records, faces): (&[&TwoChartPcurveSamples], [u32; 2]),
     surfaces: &[Surface],
     endpoints: [[f64; 3]; 2],
     source_carriers: &SourceUnitCarriers,
 ) -> Result<SampledCircleRange, CodecError> {
-    let mut rows = scan
-        .curves
-        .topology_rows
-        .iter()
-        .filter(|row| row.id == incidence.0);
-    let (Some(row), None) = (rows.next(), rows.next()) else {
+    let Some(record) = records.first() else {
+        return Ok(SampledCircleRange::Unrelated);
+    };
+    let Some(row) = scan.curves.topology_row(record.curve_id) else {
         return Ok(SampledCircleRange::Unrelated);
     };
     let classes = crate::decode::sketch_transfer::recipe::FeatureSchemaClasses::new(scan);
@@ -1878,21 +1500,13 @@ pub(in crate::decode) fn sampled_hole_circle_range(
     {
         return Ok(SampledCircleRange::Unrelated);
     }
-    let mut records = scan
-        .curves
-        .two_chart_pcurves
-        .iter()
-        .filter(|record| record.curve_id == row.id);
-    let Some(record) = records.next() else {
-        return Ok(SampledCircleRange::Unrelated);
-    };
     let candidate = (|| -> Result<Option<(CurveGeometry, [f64; 2])>, CodecError> {
         let row_faces = row.faces.map(|face| face.map(std::num::NonZeroU32::get));
-        let face_pair = incidence.1.map(Some);
-        if records.next().is_some()
+        let face_pair = faces.map(Some);
+        if records.len() > 1
             || (row_faces != face_pair && row_faces != [face_pair[1], face_pair[0]])
             || record.samples.len() < 3
-            || (record.faces != incidence.1 && record.faces != [incidence.1[1], incidence.1[0]])
+            || (record.faces != faces && record.faces != [faces[1], faces[0]])
         {
             return Ok(None);
         }
@@ -1902,52 +1516,52 @@ pub(in crate::decode) fn sampled_hole_circle_range(
                 .unique(id)
                 .map(|surface| source_carriers.surface_geometry(surface))
         });
-        let cylinder = match kinds {
+        let (revolved_face, is_cone) = match kinds {
             [Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(_))), Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_)))] => {
-                record.faces[0]
+                (record.faces[0], false)
             }
             [Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_))), Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(_)))] => {
-                record.faces[1]
+                (record.faces[1], false)
+            }
+            [Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(_))), Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_)))] => {
+                (record.faces[0], true)
+            }
+            [Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_))), Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(_)))] => {
+                (record.faces[1], true)
             }
             _ => return Ok(None),
         };
-        let Some(cylinder_surface) = index.unique(cylinder) else {
+        let Some(revolved_surface) = index.unique(revolved_face) else {
             return Ok(None);
         };
-        let bounded_owner = if cylinder_surface
-            .id
-            .as_str()
-            .starts_with("creo:visibgeom:surface#")
-        {
-            let mut owners = scan
-                .surfaces
-                .rows
-                .iter()
-                .filter(|surface| surface.id == cylinder);
-            let parameter =
-                crate::surface::unique_surface_parameter(&scan.surfaces.parameters, cylinder);
-            matches!((owners.next(), owners.next()), (Some(owner), None)
-                if owner.feature_id == row.feature_id && owner.kind == crate::surface::SurfaceKind::Cylinder)
-                && parameter
+        let sid = revolved_surface.id.as_str();
+        let bounded_owner = if sid.starts_with("creo:visibgeom:surface#") {
+            let mut owners = scan.surfaces.rows.iter().filter(|s| s.id == revolved_face);
+            let expected = if is_cone {
+                crate::surface::SurfaceKind::Cone
+            } else {
+                crate::surface::SurfaceKind::Cylinder
+            };
+            matches!((owners.next(), owners.next()), (Some(o), None) if o.feature_id == row.feature_id && o.kind == expected)
+                && (is_cone
+                    || crate::surface::unique_surface_parameter(
+                        &scan.surfaces.parameters,
+                        revolved_face,
+                    )
                     .and_then(crate::surface::SurfaceParameterRecord::positional_cylinder_frame)
                     .and_then(|frame| frame.length())
-                    .is_some()
-        } else if cylinder_surface
-            .id
-            .as_str()
-            .starts_with("creo:actdatums:surface#")
-        {
+                    .is_some())
+        } else if !is_cone && sid.starts_with("creo:actdatums:surface#") {
             let mut owners = scan
                 .planes
                 .datum_cylinders
                 .iter()
-                .filter(|surface| surface.id == cylinder);
-            matches!((owners.next(), owners.next()), (Some(owner), None)
-                if owner.feature_id == row.feature_id && owner.frame.length().is_some())
+                .filter(|s| s.id == revolved_face);
+            matches!((owners.next(), owners.next()), (Some(o), None) if o.feature_id == row.feature_id && o.frame.length().is_some())
         } else {
             false
         };
-        let unresolved = unresolved_plane_chart_ids(scan);
+        let unresolved = unresolved_plane_chart_ids(scan, source_carriers);
         if !bounded_owner
             || record.faces.iter().any(|face| unresolved.contains(face))
             || sampled_carrier(ctx, record, surfaces, source_carriers)?.is_none()
@@ -1964,206 +1578,41 @@ pub(in crate::decode) fn sampled_hole_circle_range(
             *geometry = oriented;
             Ok(SampledCircleRange::Admitted(range))
         }
-        None => Ok(SampledCircleRange::Refused(CreoLossCode::HoleCircleIntervalUnresolved.note(
+        None => Ok(SampledCircleRange::Refused(Box::new(CreoLossCode::HoleCircleIntervalUnresolved.note(
             format!("Hole curve {} at byte {} retains an unresolved owned plane/cylinder sample pair or ordered circle interval", record.curve_id, record.offset)
-        ))),
+        )))),
     }
 }
 
-fn sampled_sweep_circle_range_impl(
-    ctx: &DecodeContext<'_>,
-    scan: &ContainerScan,
-    geometry: &mut CurveGeometry,
-    incidence: (u32, [u32; 2]),
-    surfaces: &[Surface],
-    endpoints: [[f64; 3]; 2],
-    source_carriers: &SourceUnitCarriers,
-) -> Result<Option<[f64; 2]>, CodecError> {
-    if !owner_is_protrusion(scan, incidence.0)
-        || !matches!(
-            geometry,
-            CurveGeometry::Solved(SolvedCurveGeometry::Circle(_))
-        )
-    {
-        return Ok(None);
-    }
-    if scan
-        .curves
-        .two_chart_pcurves
-        .iter()
-        .filter(|record| record.curve_id == incidence.0)
-        .count()
-        != 1
-    {
-        return Ok(None);
-    }
-    let mut selected: Option<(CurveGeometry, [f64; 2])> = None;
-    for record in scan
-        .curves
-        .two_chart_pcurves
-        .iter()
-        .filter(|record| record.curve_id == incidence.0)
-    {
-        if record.faces != incidence.1 && record.faces != [incidence.1[1], incidence.1[0]] {
-            return Ok(None);
-        }
-        if sampled_carrier(ctx, record, surfaces, source_carriers)?.is_none() {
-            return Ok(None);
-        }
-        let Some(points) = paired_points(ctx, record, surfaces, source_carriers)? else {
-            return Ok(None);
-        };
-        let Some(candidate) = orient_sampled_circle(geometry, &points, endpoints) else {
-            return Ok(None);
-        };
-        if selected.as_ref().is_some_and(|previous| {
-            !circle_agrees(&previous.0, &candidate.0)
-                || previous
-                    .1
-                    .into_iter()
-                    .zip(candidate.1)
-                    .any(|(a, b)| (a - b).abs() > EPS_SAMPLE_ANGLE)
-        }) {
-            return Ok(None);
-        }
-        selected = Some(candidate);
-    }
-    if let Some((candidate, range)) = selected {
-        *geometry = candidate;
-        Ok(Some(range))
-    } else {
-        Ok(None)
-    }
+const EPS_HOLE_GENERATOR_RADIUS: f64 = 1.0e-9;
+
+fn hole_generator(
+    (curve_id, offset): (u32, usize),
+    patches: &[CylinderPatch; 2],
+    paths: [[[f64; 2]; 2]; 2],
+    points: [[f64; 3]; 2],
+) -> Result<CurveGeometry, Box<cadmpeg_ir::report::loss::LossNote>> {
+    shared_generator(patches, paths, points).ok_or_else(|| {
+        Box::new(CreoLossCode::HoleGeneratorUnresolved.note(format!(
+            "Hole curve {curve_id} at byte {offset} retains an unresolved shared cylinder-boundary generator or endpoint path"
+        )))
+    })
 }
 
-const EPS_HOLE_GENERATOR_POSITION: f64 = 1.0e-9;
-const EPS_HOLE_GENERATOR_ANGLE: f64 = 1.0e-10;
-
-pub(in crate::decode) struct HoleGeneratorProof {
-    pub(in crate::decode) curve_id: u32,
-    pub(in crate::decode) offset: usize,
-    pub(in crate::decode) frames: [crate::surface::PositionalCylinderFrame; 2],
-    pub(in crate::decode) bounds: [[[f64; 2]; 2]; 2],
-    pub(in crate::decode) paths: [[[f64; 2]; 2]; 2],
-}
-
-impl HoleGeneratorProof {
-    pub(in crate::decode) fn geometry(
-        &self,
-        points: [[f64; 3]; 2],
-    ) -> Result<CurveGeometry, Box<cadmpeg_ir::report::loss::LossNote>> {
-        self.prove(points).ok_or_else(|| Box::new(CreoLossCode::HoleGeneratorUnresolved.note(format!(
-            "Hole curve {} at byte {} retains an unresolved shared cylinder-boundary generator or endpoint path", self.curve_id, self.offset
-        ))))
-    }
-
-    fn prove(&self, points: [[f64; 3]; 2]) -> Option<CurveGeometry> {
-        let radii = self.frames.each_ref().map(|frame| frame.radius().get());
-        let scale = radii
-            .into_iter()
-            .chain(
-                self.bounds
-                    .map(|bounds| (bounds[1][1] - bounds[1][0]).abs()),
-            )
-            .fold(1.0, f64::max);
-        let tolerance = EPS_HOLE_GENERATOR_POSITION * scale;
-        let agrees = |a: [f64; 3], b: [f64; 3]| {
-            a.into_iter()
-                .zip(b)
-                .all(|(a, b)| a.is_finite() && b.is_finite() && (a - b).abs() <= tolerance)
-        };
-        ((radii[0] - radii[1]).abs() <= tolerance).then_some(())?;
-        let axes = self.frames.each_ref().map(|frame| frame.frame().axis());
-        ((dot(axes[0], axes[1]).abs() - 1.0).abs() <= EPS_HOLE_GENERATOR_ANGLE).then_some(())?;
-        let origins = self.frames.each_ref().map(|frame| frame.frame().origin());
-        let relative = std::array::from_fn(|i| origins[1][i] - origins[0][i]);
-        let along = dot(relative, axes[0]);
-        agrees(relative, axes[0].map(|value| value * along)).then_some(())?;
-        let mut alignment = [true; 2];
-        let mut boundary_points = [[0.0; 3]; 2];
-        let mut inward = [[0.0; 3]; 2];
-        for index in 0..2 {
-            let [angular, axial] = self.bounds[index];
-            let span = angular[1] - angular[0];
-            (span > EPS_HOLE_GENERATOR_ANGLE
-                && span < std::f64::consts::TAU - EPS_HOLE_GENERATOR_ANGLE
-                && axial[1] > axial[0])
-                .then_some(())?;
-            let delta = (self.paths[index][1][0] - self.paths[index][0][0]).abs();
-            (delta <= EPS_HOLE_GENERATOR_ANGLE && radii[index] * delta <= tolerance)
-                .then_some(())?;
-            let u = self.frames[index].frame().ref_direction();
-            let v = <[f64; 3]>::from(
-                cadmpeg_ir::math::Vector3::from(axes[index])
-                    .cross(cadmpeg_ir::math::Vector3::from(u)),
-            );
-            let radial = |angle: f64| {
-                std::array::from_fn::<_, 3, _>(|i| {
-                    radii[index] * (u[i] * angle.cos() + v[i] * angle.sin())
-                })
-            };
-            let at = |uv: [f64; 2]| {
-                let radial = radial(uv[0]);
-                std::array::from_fn::<_, 3, _>(|i| {
-                    origins[index][i] + radial[i] + axes[index][i] * uv[1]
-                })
-            };
-            for uv in self.paths[index] {
-                let angle = (uv[0] - angular[0]).rem_euclid(std::f64::consts::TAU);
-                (uv.into_iter().all(f64::is_finite)
-                    && (angle <= span + EPS_HOLE_GENERATOR_ANGLE
-                        || angle >= std::f64::consts::TAU - EPS_HOLE_GENERATOR_ANGLE)
-                    && uv[1] >= axial[0] - tolerance
-                    && uv[1] <= axial[1] + tolerance)
-                    .then_some(())?;
-            }
-            let mapped = self.paths[index].map(at);
-            alignment[0] &= agrees(mapped[0], points[0]) && agrees(mapped[1], points[1]);
-            alignment[1] &= agrees(mapped[0], points[1]) && agrees(mapped[1], points[0]);
-            let edge = crate::decode::uniqueness::exactly_one((0..2).filter(|edge| {
-                let radial = radial(angular[*edge]);
-                points.iter().all(|point| {
-                    let relative = std::array::from_fn(|i| point[i] - origins[index][i]);
-                    let height = dot(relative, axes[index]);
-                    agrees(
-                        relative,
-                        std::array::from_fn(|i| radial[i] + axes[index][i] * height),
-                    )
-                })
-            }))?;
-            let angle = angular[edge];
-            let radial = radial(angle);
-            boundary_points[index] = std::array::from_fn(|i| origins[index][i] + radial[i]);
-            inward[index] = std::array::from_fn(|i| {
-                (-u[i] * angle.sin() + v[i] * angle.cos()) * if edge == 0 { 1.0 } else { -1.0 }
-            });
-        }
-        matches!(alignment, [true, false] | [false, true]).then_some(())?;
-        (dot(inward[0], inward[1]) <= -1.0 + EPS_HOLE_GENERATOR_ANGLE).then_some(())?;
-        let line = cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-            Point3::from(boundary_points[0]),
-            Vector3::from(axes[0]),
-        )
-        .ok()?;
-        let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Line(line));
-        curve_contains_points(&geometry, points).then_some(geometry)
-    }
-}
-
-fn hole_generator_frame(
+fn hole_generator_patch(
     scan: &ContainerScan<'_>,
     face: u32,
     owner: u32,
     surface: &Surface,
     source: &SourceUnitCarriers,
-) -> Option<(crate::surface::PositionalCylinderFrame, [[f64; 2]; 2])> {
+) -> Option<CylinderPatch> {
     let (frame, bounds) = if surface.id.as_str().starts_with("creo:visibgeom:surface#") {
         let row = crate::surface::unique_surface_row(&scan.surfaces.rows, face)?;
         (row.feature_id == owner && row.kind == crate::surface::SurfaceKind::Cylinder)
             .then_some(())?;
         let parameter = crate::surface::unique_surface_parameter(&scan.surfaces.parameters, face)?;
         let frame = parameter.positional_cylinder_frame()?;
-        let cache = scalar::ScalarCache::from_section_checked(&parameter.body);
+        let cache = scalar::ScalarCache::from_section(&parameter.body);
         let bounds = crate::surface::cylinder_frame_readers::bounded_rotation_parameter_bounds(
             &parameter.body,
             frame,
@@ -2171,16 +1620,17 @@ fn hole_generator_frame(
         )?;
         (frame, bounds)
     } else if surface.id.as_str().starts_with("creo:actdatums:surface#") {
-        let datum = crate::decode::uniqueness::exactly_one(
+        let datum = crate::uniqueness::exactly_one(
             scan.planes
                 .datum_cylinders
                 .iter()
                 .filter(|datum| datum.id == face),
         )?;
         (datum.feature_id == owner).then_some(())?;
-        let section = crate::decode::uniqueness::exactly_one(scan.framing.sections.iter().filter(
-            |section| section.name() == "ActDatums" && section.contains(datum.offset_in_payload),
-        ))?;
+        let section =
+            crate::uniqueness::exactly_one(scan.framing.sections.iter().filter(|section| {
+                section.name() == "ActDatums" && section.contains(datum.offset_in_payload)
+            }))?;
         let payload = crate::container::section_region(&scan.framing.data, section)?;
         let offset = datum.offset_in_payload.checked_sub(section.offset())?;
         let bounds = crate::surface::cylinder_frame_readers::counted_rotation_parameter_bounds(
@@ -2209,9 +1659,9 @@ fn hole_generator_frame(
     )
     .then_some(())?;
     ((frame.radius().get() - cylinder.radius().get()).abs()
-        <= EPS_HOLE_GENERATOR_POSITION * frame.radius().get().max(1.))
+        <= EPS_HOLE_GENERATOR_RADIUS * frame.radius().get().max(1.))
     .then_some(())?;
-    Some((frame, bounds))
+    Some(CylinderPatch { frame, bounds })
 }
 
 pub(in crate::decode) fn transfer_hole_generators(
@@ -2232,25 +1682,18 @@ pub(in crate::decode) fn transfer_hole_generators(
     let mut candidates =
         ctx.alloc_filled(rows.clone().count(), None, "stage Creo hole generators")?;
     for (row, candidate) in rows.zip(&mut candidates) {
-        if crate::decode::uniqueness::exactly_one(
-            scan.curves
-                .topology_rows
-                .iter()
-                .filter(|other| other.id == row.id),
-        )
-        .is_none()
-        {
+        if scan.curves.topology_row(row.id).is_none() {
             continue;
         }
         let id =
             crate::identity::compose_checked::<CurveId>(&crate::identity::VISIBGEOM_CURVE, row.id)?;
-        if ir.geometry.curves.iter().any(|curve| curve.id == id) {
+        if source.holds_curve(&id) {
             continue;
         }
         let Some(points) = points.get(&row.id).copied() else {
             continue;
         };
-        let record = crate::decode::uniqueness::exactly_one(
+        let record = crate::uniqueness::exactly_one(
             scan.curves
                 .parameters
                 .iter()
@@ -2263,72 +1706,31 @@ pub(in crate::decode) fn transfer_hole_generators(
         let [Some(first), Some(second)] = faces else {
             continue;
         };
-        let frames = [first, second].map(|face| {
-            hole_generator_frame(scan, face, row.feature_id, index.unique(face)?, source)
+        let patches = [first, second].map(|face| {
+            hole_generator_patch(scan, face, row.feature_id, index.unique(face)?, source)
         });
-        let [Some(first), Some(second)] = frames else {
+        let [Some(first), Some(second)] = patches else {
             continue;
         };
-        let mut body = record.body.as_slice();
-        if body.first() == Some(&0xfc) {
-            let (count, start) = crate::psb::compact_int(body, 1);
-            if count != 2 || start <= 1 {
-                continue;
-            }
-            let Some(remainder) = body.get(start..) else {
-                continue;
-            };
-            body = remainder;
-        }
-        let Some(frame) = scalar::decode_pcurve_scalar_frame(body, &scalar::ScalarCache::default())
-        else {
+        let Some(paths) = chart_paths(&record.body) else {
             continue;
         };
-        let values = frame.values;
-        let proof = HoleGeneratorProof {
-            curve_id: row.id,
-            offset: record.offset,
-            frames: [first.0, second.0],
-            bounds: [first.1, second.1],
-            paths: [
-                [[values[0], values[1]], [values[4], values[5]]],
-                [[values[2], values[3]], [values[6], values[7]]],
-            ],
-        };
-        match proof.geometry(points) {
+        match hole_generator((row.id, record.offset), &[first, second], paths, points) {
             Ok(geometry) => *candidate = Some((id, row.id, record.offset, geometry)),
             Err(loss) => losses.push(*loss),
         }
     }
     let mut transferred = BTreeSet::new();
     for (id, curve, offset, geometry) in candidates.into_iter().flatten() {
-        crate::decode::native::annotate(
-            annotations,
-            &id,
-            "VisibGeom",
-            cadmpeg_core::decode::u64_from_index(offset),
-            "bounded_hole_generator",
-            Exactness::Derived,
-        )?;
-        ctx.charge_entities(1, "admit Creo hole generators")?;
-        source.admit_curve(
-            ctx,
-            ir,
-            Curve {
-                id: id.clone(),
-                parameter_range: None,
-                geometry,
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: crate::identity::source_object_id_checked(format_args!(
-                        "VisibGeom:{curve}"
-                    ))?,
-                    instance_path: Vec::new(),
-                }),
-            },
-        )?;
-        transferred.insert(id);
+        let record = CarrierRecord {
+            section: "VisibGeom",
+            offset,
+            tag: "bounded_hole_generator",
+            object: format_args!("VisibGeom:{curve}"),
+        };
+        if source.admit_row_curve(ctx, ir, annotations, id.clone(), geometry, record)? {
+            transferred.insert(id);
+        }
     }
     Ok(transferred)
 }

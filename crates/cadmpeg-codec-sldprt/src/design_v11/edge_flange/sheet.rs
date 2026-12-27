@@ -3,23 +3,17 @@
 //! test of an edge flange's pick points against its edges. All lengths are in
 //! millimetres.
 
+use crate::sole::{same_ends, unanimous_by};
+use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::array::cross;
-use std::collections::HashMap;
-
-use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
-use cadmpeg_ir::topology::{Coedge, Edge, Face, Loop, Point, Vertex};
+use cadmpeg_ir::topology::Face;
 
 pub(super) type Vec3 = [f64; 3];
 
-/// The greatest distance between a point and the edge or plane it lies on.
 pub(super) const PICK_TOLERANCE: f64 = 1.0e-3;
-/// The greatest difference of two radii or two positions along an edge that
-/// are one.
 const BEND_TOLERANCE: f64 = 1.0e-3;
-/// The greatest difference from `1` of the cosine of the angle between two
-/// directions that are parallel.
 const PARALLEL_SLACK: f64 = 1.0e-9;
-/// The least length of a profile segment or a normal.
 const LEAST_LENGTH: f64 = 1.0e-9;
 
 pub(super) fn sub(a: Vec3, b: Vec3) -> Vec3 {
@@ -47,7 +41,6 @@ pub(super) fn midpoint(a: Vec3, b: Vec3) -> Vec3 {
     scale(add(a, b), 0.5)
 }
 
-/// A plane of the sheet: a point on it and its unit normal.
 #[derive(Debug, Clone, Copy)]
 struct Plane {
     point: Vec3,
@@ -60,17 +53,14 @@ impl Plane {
     }
 }
 
-/// One edge of the sheet's prism and the two planes that meet in it.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct SheetEdge {
     pub(super) start: Vec3,
     pub(super) end: Vec3,
     planes: [usize; 2],
-    /// The edge joins the two faces of the sheet's thickness.
     vertical: bool,
 }
 
-/// The prism of a closed polygon profile and a thickness vector.
 #[derive(Debug, Clone)]
 pub(super) struct Sheet {
     planes: Vec<Plane>,
@@ -78,8 +68,6 @@ pub(super) struct Sheet {
 }
 
 impl Sheet {
-    /// The sheet of the polygon `ring` (its corners in order) whose
-    /// thickness runs along `thickness`, which is not in the ring's plane.
     pub(super) fn new(ring: &[Vec3], thickness: Vec3) -> Option<Self> {
         let count = ring.len();
         if count < 3 {
@@ -127,17 +115,12 @@ impl Sheet {
         Some(Self { planes, edges })
     }
 
-    /// The edges that hold `on_edge` and lie between two planes, one of which
-    /// holds `faces[0]` and the other `faces[1]`.
     pub(super) fn picked(&self, faces: [Vec3; 2], on_edge: Vec3) -> Vec<SheetEdge> {
         self.edges
             .iter()
             .filter(|edge| {
-                on_segment(on_edge, edge.start, edge.end) && {
-                    let [first, second] = edge.planes.map(|at| self.planes[at]);
-                    (first.holds(faces[0]) && second.holds(faces[1]))
-                        || (first.holds(faces[1]) && second.holds(faces[0]))
-                }
+                let planes = edge.planes.map(|at| &self.planes[at]);
+                on_segment(on_edge, edge.start, edge.end) && same_ends(planes, faces, Plane::holds)
             })
             .copied()
             .collect()
@@ -150,7 +133,6 @@ impl SheetEdge {
     }
 }
 
-/// Whether `point` lies on the segment from `start` to `end`.
 fn on_segment(point: Vec3, start: Vec3, end: Vec3) -> bool {
     let along = sub(end, start);
     let length = dot(along, along);
@@ -166,117 +148,72 @@ fn on_segment(point: Vec3, start: Vec3, end: Vec3) -> bool {
     dot(off, off).sqrt() <= PICK_TOLERANCE
 }
 
-/// The B-rep arenas that the bend test reads.
-pub(crate) struct Brep<'a> {
-    pub(crate) surfaces: &'a [Surface],
-    pub(crate) faces: &'a [Face],
-    pub(crate) loops: &'a [Loop],
-    pub(crate) coedges: &'a [Coedge],
-    pub(crate) edges: &'a [Edge],
-    pub(crate) vertices: &'a [Vertex],
-    pub(crate) points: &'a [Point],
+/// The least and the greatest position along `direction` from `start` of the
+/// vertices of the edges around `face`.
+fn span(
+    records: &TopologyRecords<'_>,
+    face: &Face,
+    start: Vec3,
+    direction: Vec3,
+) -> Option<(f64, f64)> {
+    face.loops.boundary()?;
+    let points = records.edge_points(face)?;
+    let along = points.into_iter().map(|point| {
+        let position = point.position().get();
+        dot(sub([position.x, position.y, position.z], start), direction)
+    });
+    along.fold(None, |span, along| {
+        let (low, high) = span.unwrap_or((along, along));
+        Some((low.min(along), high.max(along)))
+    })
 }
 
-/// The B-rep records by identity.
-struct Index<'a> {
-    surfaces: HashMap<&'a str, &'a Surface>,
-    loops: HashMap<&'a str, &'a Loop>,
-    coedges: HashMap<&'a str, &'a Coedge>,
-    edges: HashMap<&'a str, &'a Edge>,
-    vertices: HashMap<&'a str, &'a Vertex>,
-    points: HashMap<&'a str, &'a Point>,
+/// The length of an edge, and the part of it that a bend covers.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct BendSpan {
+    /// The length of the edge.
+    pub(super) length: f64,
+    /// The start of the bend, from the start of the edge.
+    pub(super) low: f64,
+    /// The end of the bend, from the start of the edge.
+    pub(super) high: f64,
 }
 
-impl<'a> Index<'a> {
-    fn new(brep: &Brep<'a>) -> Self {
-        Self {
-            surfaces: brep
-                .surfaces
-                .iter()
-                .map(|item| (item.id.as_str(), item))
-                .collect(),
-            loops: brep
-                .loops
-                .iter()
-                .map(|item| (item.id.as_str(), item))
-                .collect(),
-            coedges: brep
-                .coedges
-                .iter()
-                .map(|item| (item.id.as_str(), item))
-                .collect(),
-            edges: brep
-                .edges
-                .iter()
-                .map(|item| (item.id.as_str(), item))
-                .collect(),
-            vertices: brep
-                .vertices
-                .iter()
-                .map(|item| (item.id.as_str(), item))
-                .collect(),
-            points: brep
-                .points
-                .iter()
-                .map(|item| (item.id.as_str(), item))
-                .collect(),
-        }
+impl BendSpan {
+    /// Whether the bend runs the whole edge from one end to the other.
+    pub(super) fn is_full(&self) -> bool {
+        self.low.abs() <= BEND_TOLERANCE && (self.high - self.length).abs() <= BEND_TOLERANCE
     }
 
-    /// The least and the greatest position along `direction` from `start` of
-    /// the vertices of the edges around `face`.
-    fn span(&self, face: &Face, start: Vec3, direction: Vec3) -> Option<(f64, f64)> {
-        let mut span: Option<(f64, f64)> = None;
-        for loop_id in face.loops.boundary()?.iter() {
-            let item = self.loops.get(loop_id.as_str())?;
-            for coedge in item.coedges() {
-                let edge = self
-                    .edges
-                    .get(self.coedges.get(coedge.as_str())?.edge.as_str())?;
-                for vertex in edge.vertices() {
-                    let point = self
-                        .points
-                        .get(self.vertices.get(vertex.as_str())?.point.as_str())?;
-                    let position = point.position().get();
-                    let along = dot(sub([position.x, position.y, position.z], start), direction);
-                    span = Some(match span {
-                        Some((low, high)) => (low.min(along), high.max(along)),
-                        None => (along, along),
-                    });
-                }
-            }
-        }
-        span
+    fn same(&self, other: &Self) -> bool {
+        (self.low - other.low).abs() <= BEND_TOLERANCE
+            && (self.high - other.high).abs() <= BEND_TOLERANCE
     }
 }
 
-/// Whether `brep` holds the bend of a flange on the edge from `start` to
-/// `end`: a cylindrical face of radius `inner` and one of radius `inner` plus
-/// `thickness`, each with its axis parallel to the edge and no further from
-/// the edge than twice the outer radius, and each running the whole edge from
-/// one end to the other.
-pub(super) fn bend_spans_edge(
-    brep: &Brep<'_>,
+/// The part of the edge from `start` to `end` that the bend of a flange on it
+/// covers in `brep`: a cylindrical face of radius `inner` and one of radius
+/// `inner` plus `thickness`, each with its axis parallel to the edge and no
+/// further from the edge than twice the outer radius, cover it alike. A bend
+/// over the whole edge comes before a shorter one, and two different shorter
+/// ones state none.
+pub(super) fn bend_span(
+    brep: &TopologyRecords<'_>,
     start: Vec3,
     end: Vec3,
     inner: f64,
     thickness: f64,
-) -> bool {
-    let Some(direction) = unit(sub(end, start)) else {
-        return false;
-    };
+) -> Option<BendSpan> {
+    let direction = unit(sub(end, start))?;
     let length = dot(sub(end, start), direction);
     let reach = 2.0 * (inner + thickness);
-    let index = Index::new(brep);
     let spans = |radius: f64| {
-        brep.faces.iter().any(|face| {
-            let Some(surface) = index.surfaces.get(face.surface.as_str()) else {
-                return false;
-            };
+        brep.geometry().faces.iter().filter_map(move |face| {
+            let surface = brep.surfaces(face.surface.as_str())?;
             let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)) =
                 &surface.geometry
             else {
-                return false;
+                return None;
             };
             let axis = cylinder.frame().axis().as_raw();
             let axis = [axis.x, axis.y, axis.z];
@@ -284,17 +221,21 @@ pub(super) fn bend_spans_edge(
             let origin = [origin.x, origin.y, origin.z];
             let across = sub(origin, start);
             let off = sub(across, scale(direction, dot(across, direction)));
-            (cylinder.radius().get() - radius).abs() <= BEND_TOLERANCE
+            let bends = (cylinder.radius().get() - radius).abs() <= BEND_TOLERANCE
                 && dot(axis, direction).abs() >= 1.0 - PARALLEL_SLACK
-                && dot(off, off).sqrt() <= reach
-                && index
-                    .span(face, start, direction)
-                    .is_some_and(|(low, high)| {
-                        low.abs() <= BEND_TOLERANCE && (high - length).abs() <= BEND_TOLERANCE
-                    })
+                && dot(off, off).sqrt() <= reach;
+            let (low, high) = bends.then(|| span(brep, face, start, direction))??;
+            Some(BendSpan { length, low, high })
         })
     };
-    spans(inner) && spans(inner + thickness)
+    let outer = spans(inner + thickness).collect::<Vec<_>>();
+    let covered = spans(inner)
+        .filter(|span| outer.iter().any(|other| other.same(span)))
+        .collect::<Vec<_>>();
+    if let Some(full) = covered.iter().find(|span| span.is_full()) {
+        return Some(*full);
+    }
+    unanimous_by(covered, BendSpan::same)
 }
 
 #[cfg(test)]

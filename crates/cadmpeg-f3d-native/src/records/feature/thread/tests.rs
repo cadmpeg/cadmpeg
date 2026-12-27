@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use crate::records::feature::thread::{
+    DesignThreadConstruction, DesignThreadConstructionWire, DesignThreadDiameters,
+};
+use cadmpeg_core::serde_erase::json;
+
+fn thread_wire() -> serde_json::Value {
+    cadmpeg_core::json!({"form":"standard", "class":"6g", "designation_offset":38, "designation":"M1", "nominal_size_text":"1.0", "nominal_size":1.0, "profile":"ISO Metric profile", "major_diameter":1.0, "minor_diameter":0.5, "pitch":0.1, "pitch_diameter":0.75, "modeled":false, "angle":60.0, "face_group_record_indices":[10]})
+}
+
+#[test]
+fn thread_construction_native_writer_refuses_retained_limit_before_record_completion() {
+    #[derive(serde::Serialize)]
+    struct Record<'a> {
+        id: &'static str,
+        construction: &'a DesignThreadConstruction,
+    }
+
+    let construction: DesignThreadConstruction = json::from_value(thread_wire()).unwrap();
+    let record = Record {
+        id: "f3d:design:thread#1",
+        construction: &construction,
+    };
+    cadmpeg_test_support::native_serialization::assert_native_limit(
+        &record,
+        cadmpeg_core::json!({"id": record.id, "construction": thread_wire()}),
+    );
+}
+
+#[test]
+fn thread_diameters_require_strict_order_and_positive_finite_values() {
+    assert!(DesignThreadDiameters::new(1.0, 0.5, 0.75).is_some());
+    for (major, minor, pitch) in [(1.0, 1.0, 1.0), (1.0, 0.75, 0.5), (0.75, 0.5, 1.0)] {
+        assert!(DesignThreadDiameters::new(major, minor, pitch).is_none());
+    }
+    for invalid in [0.0, -1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        for lane in 0..4 {
+            let mut wire: DesignThreadConstructionWire = json::from_value(thread_wire()).unwrap();
+            *[
+                &mut wire.major_diameter,
+                &mut wire.minor_diameter,
+                &mut wire.pitch_diameter,
+                &mut wire.pitch,
+            ][lane] = invalid;
+            assert!(DesignThreadConstruction::try_from(wire).is_err());
+        }
+    }
+}
+
+#[test]
+fn numbered_inch_size_retains_decimal_and_number() {
+    use super::DesignThreadNominalSize;
+
+    let size = DesignThreadNominalSize::try_from("0.216(#12)".to_owned()).unwrap();
+    assert_eq!(size.value(), Some(0.216));
+    let mut wire = thread_wire();
+    wire["nominal_size_text"] = cadmpeg_core::json!("0.216(#12)");
+    wire["nominal_size"] = cadmpeg_core::json!(0.216);
+    let construction: DesignThreadConstruction =
+        cadmpeg_core::serde_erase::json::from_value(wire.clone()).unwrap();
+    assert_eq!(
+        cadmpeg_core::serde_erase::json::to_value(construction).unwrap(),
+        wire
+    );
+    for text in [
+        "0(#12)",
+        "-0.216(#12)",
+        "0.216(#)",
+        "0.216(#x)",
+        "0.216(#12",
+        "1/8(#12)",
+        "NaN(#12)",
+    ] {
+        assert!(DesignThreadNominalSize::try_from(text.to_owned()).is_err());
+    }
+}

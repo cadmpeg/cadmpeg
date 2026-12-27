@@ -2,18 +2,17 @@
 
 use std::collections::BTreeMap;
 
-use crate::records::bodies::DesignBodyBinding;
-use crate::records::entity_header::SegmentTypeData;
+use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
+use cadmpeg_f3d_native::records::entity_header::SegmentTypeData;
 
 pub(super) struct OwnerTypes<'a> {
     registered: BTreeMap<(&'a str, u64), Option<&'a SegmentTypeData>>,
-    /// The records between a Body container and its component definition.
     joined: BTreeMap<(&'a str, u64), Option<&'a SegmentTypeData>>,
 }
 
 impl<'a> OwnerTypes<'a> {
     pub(super) fn new(
-        native: &'a crate::native::F3dNative,
+        native: &'a cadmpeg_f3d_native::native::F3dNative,
         decode: &cadmpeg_core::decode::DecodeContext<'_>,
     ) -> Result<Self, cadmpeg_core::CodecError> {
         let mut registered: BTreeMap<(&str, u64), Option<&SegmentTypeData>> = BTreeMap::new();
@@ -22,7 +21,7 @@ impl<'a> OwnerTypes<'a> {
             .iter()
             .filter(|data| crate::design::decode::component_bodies::ownership_type(data))
         {
-            let Some(segment) = crate::ids::design_segment(data.id()) else {
+            let Some(segment) = cadmpeg_f3d_native::ids::design_segment(data.id()) else {
                 continue;
             };
             for entity in data.entities.values() {
@@ -35,10 +34,7 @@ impl<'a> OwnerTypes<'a> {
                         "validate Fusion component ownership type index",
                     )?;
                 }
-                registered
-                    .entry((segment, *entity))
-                    .and_modify(|entry| *entry = None)
-                    .or_insert(Some(data));
+                cadmpeg_core::decode::insert_unique(&mut registered, (segment, *entity), data);
             }
         }
         let mut joined: BTreeMap<(&str, u64), Option<&SegmentTypeData>> = BTreeMap::new();
@@ -47,14 +43,11 @@ impl<'a> OwnerTypes<'a> {
             .iter()
             .filter(|data| crate::design::decode::component_bodies::roster_type(data))
         {
-            let Some(segment) = crate::ids::design_segment(data.id()) else {
+            let Some(segment) = cadmpeg_f3d_native::ids::design_segment(data.id()) else {
                 continue;
             };
             for entity in data.entities.values() {
-                joined
-                    .entry((segment, *entity))
-                    .and_modify(|entry| *entry = None)
-                    .or_insert(Some(data));
+                cadmpeg_core::decode::insert_unique(&mut joined, (segment, *entity), data);
             }
         }
         Ok(Self { registered, joined })
@@ -67,7 +60,7 @@ impl<'a> OwnerTypes<'a> {
         if binding.component_owner_unresolved {
             return false;
         }
-        let Some(segment) = crate::ids::design_segment(binding.id()) else {
+        let Some(segment) = cadmpeg_f3d_native::ids::design_segment(binding.id()) else {
             return false;
         };
         let lookup = |entity| {

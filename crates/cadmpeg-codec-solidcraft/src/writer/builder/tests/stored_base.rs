@@ -5,10 +5,10 @@
 //! binary is present, and fails when `SOLIDCRAFT_CLI` names a missing file.
 
 use super::*;
-use crate::test_support::solidcraft_cli;
 use crate::test_support::with_expr;
-use cadmpeg_ir::codec::write::{Consumption, EncodeInput};
+use crate::test_support::{solidcraft_cli, without_assumed_joints};
 use cadmpeg_ir::design::feature::StoredOrigin;
+use cadmpeg_ir::design::ops::sketch::DefiningRole;
 use cadmpeg_ir::design::options::{NativeOption, Targets};
 use cadmpeg_ir::topology::BodyKind;
 use cadmpeg_test_support::solidcraft::feature;
@@ -37,15 +37,6 @@ fn stored(bodies: Vec<cadmpeg_ir::ids::BodyId>) -> FeatureOperation {
 
 fn remember_records(ir: &mut CadIr, feature: &str, records: cadmpeg_ir::document::Topology) {
     ir.design.evaluations.push(Evaluation {
-        id: format!("synthetic:test:evaluation#{feature}")
-            .try_into()
-            .unwrap(),
-        scope: ir.design.scopes[0].definition.clone(),
-        configuration: None,
-        of: Evaluated::State(Position::After(Member::Feature(design::feature_id(
-            feature,
-        )))),
-        status: EvaluationStatus::Current,
         content: Some(StateContent {
             base: StateBase::Empty,
             delta: StateDelta {
@@ -53,7 +44,16 @@ fn remember_records(ir: &mut CadIr, feature: &str, records: cadmpeg_ir::document
                 ..Default::default()
             },
         }),
-        native_ref: None,
+        ..Evaluation::new(
+            format!("synthetic:test:evaluation#{feature}")
+                .try_into()
+                .unwrap(),
+            ir.design.scopes[0].definition.clone(),
+            Evaluated::State(Position::After(Member::Feature(design::feature_id(
+                feature,
+            )))),
+            EvaluationStatus::Current,
+        )
     });
 }
 
@@ -114,22 +114,16 @@ fn append_body(
 fn cut_target(body: cadmpeg_ir::ids::BodyId) -> Boolean {
     Boolean::Apply {
         op: BooleanOp::Cut,
-        targets: Some(Targets::Selected(Selection {
-            at: Anchor::Input,
-            picks: Picks::Named(
+        targets: Some(Targets::Selected(Selection::new(
+            Anchor::Input,
+            Picks::Named(
                 Members::new(vec![Picked {
-                    target: PickTarget::Native { within: None },
-                    context: None,
-                    native: None,
-                    domain: None,
-                    witness: None,
                     resolved: Some(vec![EntityRef::Body(body)]),
-                    resolution: None,
+                    ..Picked::new(PickTarget::Native { within: None })
                 }])
                 .unwrap(),
             ),
-            native: None,
-        })),
+        ))),
     }
 }
 
@@ -153,7 +147,7 @@ fn volumes(report: &Value) -> Vec<f64> {
 
 fn strip_cache(bytes: &[u8]) -> Vec<u8> {
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes.to_vec())).unwrap();
-    let mut out = ZipWriter::new(Cursor::new(Vec::new()));
+    let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for index in 0..archive.len() {
         let mut file = archive.by_index(index).unwrap();
         let name = file.name().unwrap().into_owned();
@@ -162,7 +156,7 @@ fn strip_cache(bytes: &[u8]) -> Vec<u8> {
         }
         out.start_file(
             name,
-            SimpleFileOptions::default().compression_method(file.compression()),
+            zip::write::SimpleFileOptions::default().compression_method(file.compression()),
         )
         .unwrap();
         std::io::copy(&mut file, &mut out).unwrap();
@@ -303,6 +297,36 @@ fn a_sheet_stored_body_is_an_import() {
 }
 
 #[test]
+fn suppressed_stored_import_does_not_advance_body_counter() {
+    let mut ir = design::cube();
+    let body = ir.geometry.bodies[0].id.clone();
+    design::push_feature(&mut ir, "Base", stored(vec![body]));
+    remember_after(&mut ir, "Base");
+    design::feature(&mut ir, "Base").suppressed = Some(Dimension::Literal(true));
+    design::push_sketch(
+        &mut ir,
+        "Sketch",
+        design::frame(UnitVector3::Z_AXIS),
+        design::polygon(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]]),
+    );
+    design::push_extrusion(&mut ir, "Pad", "Sketch", Boolean::NewBody, 10.0);
+    let target = Boolean::Apply {
+        op: BooleanOp::Cut,
+        targets: Some(Targets::Selected(design::picked(
+            PickTarget::FeatureResult(design::feature_id("Pad")),
+        ))),
+    };
+    design::push_extrusion(&mut ir, "Cut", "Sketch", target, 4.0);
+    let (output, _, imported, _, losses) = document(&ir, Encoding::Json, Some(exporter())).unwrap();
+    assert!(!imported);
+    assert!(losses.iter().all(|loss| {
+        loss.code != crate::loss::SolidcraftLossCode::WriterHistoryStepFallback.kind()
+    }));
+    assert_eq!(feature(&output, "Base")["suppressed"], json!(true));
+    assert_eq!(feature(&output, "Cut")["targets"], json!(["Body1"]));
+}
+
+#[test]
 fn a_stored_solid_imports_the_cube_in_both_encodings() {
     let mut ir = design::cube();
     let body = ir.geometry.bodies[0].id.clone();
@@ -319,24 +343,12 @@ fn a_stored_solid_imports_the_cube_in_both_encodings() {
         .as_str()
         .unwrap()
         .starts_with("ISO-10303-21;"));
-    let written = write(
-        EncodeInput::new(&ir, None),
-        Encoding::Json,
-        Consumption::NotConsumed,
-        Some(exporter()),
-    )
-    .unwrap();
+    let written = exported(&ir, Encoding::Json, exporter());
     assert!(written
         .notes
         .iter()
         .any(|note| note == "feature outcomes: 0 live native, 1 stored import"));
-    let container = write(
-        EncodeInput::new(&ir, None),
-        Encoding::Container,
-        Consumption::NotConsumed,
-        Some(exporter()),
-    )
-    .unwrap();
+    let container = exported(&ir, Encoding::Container, exporter());
     let mut archive = zip::ZipArchive::new(Cursor::new(&container.bytes)).unwrap();
     let mut text = String::new();
     archive
@@ -453,13 +465,7 @@ fn two_stored_features_use_distinct_step_blobs() {
         feature(&output, "Base")["id"],
         feature(&output, "Boss")["id"]
     );
-    let written = write(
-        EncodeInput::new(&ir, None),
-        Encoding::Container,
-        Consumption::NotConsumed,
-        Some(exporter()),
-    )
-    .unwrap();
+    let written = exported(&ir, Encoding::Container, exporter());
     assert!(written
         .notes
         .iter()
@@ -480,6 +486,20 @@ fn distance_plate(lock_top: bool) -> Value {
         design::frame(UnitVector3::Z_AXIS),
         design::polygon(&[[0.0, 0.0], [20.0, 0.0], [20.0, 5.0], [0.0, 5.0]]),
     );
+    for (name, at, before, after) in [
+        ("p0", [0.0, 0.0], "Sketch-3", "Sketch-0"),
+        ("p1", [20.0, 0.0], "Sketch-0", "Sketch-1"),
+        ("p2", [20.0, 5.0], "Sketch-1", "Sketch-2"),
+        ("p3", [0.0, 5.0], "Sketch-2", "Sketch-3"),
+    ] {
+        design::push_defining_point(
+            &mut ir,
+            "Sketch",
+            name,
+            at,
+            &[(before, DefiningRole::End), (after, DefiningRole::Start)],
+        );
+    }
     let line = |key: &str| cadmpeg_ir::design::ops::sketch::Operand::Entity(design::entity_id(key));
     design::push_constraint(
         &mut ir,
@@ -681,6 +701,7 @@ fn face_offset_plate() -> Value {
     design::push_extrusion(&mut ir, "Extrude2", "Sketch2", Boolean::NewBody, 2.0);
     let (output, _, imported, _, losses) = document(&ir, Encoding::Json, None).unwrap();
     assert!(!imported);
+    let losses = without_assumed_joints(losses);
     assert!(losses.is_empty(), "{losses:?}");
     let plane = &feature(&output, "Plane")["plane"];
     assert_eq!(plane["type"], "offset");
@@ -780,7 +801,6 @@ fn a_coincident_face_datum_stays_refused() {
 fn stored_feature_refuses_stale_current_rolled_back_tail_and_multi_region_body() {
     use cadmpeg_ir::design::container::{Container, Rollback};
 
-    // 1. Rolled-back trailing feature with no After(Base) state must fail closed.
     let mut rolled_back = design::cube();
     let body = rolled_back.geometry.bodies[0].id.clone();
     design::push_feature(&mut rolled_back, "Base", stored(vec![body.clone()]));
@@ -808,7 +828,6 @@ fn stored_feature_refuses_stale_current_rolled_back_tail_and_multi_region_body()
         Err(CodecError::NotImplemented(_))
     ));
 
-    // 2. Multi-region body (2 regions on one BodyId) must fail closed in stored import.
     let mut multi_region = design::cube();
     let body = multi_region.geometry.bodies[0].id.clone();
     let mut extra_region = multi_region.geometry.regions[0].clone();
@@ -819,7 +838,6 @@ fn stored_feature_refuses_stale_current_rolled_back_tail_and_multi_region_body()
         .to_string();
     assert!(err.contains("exactly one region"), "{err}");
 
-    // 3. Stale scope.current must fail closed even when no later feature exists.
     let mut stale = design::cube();
     let body = stale.geometry.bodies[0].id.clone();
     design::push_feature(&mut stale, "Base", stored(vec![body.clone()]));
@@ -827,16 +845,52 @@ fn stored_feature_refuses_stale_current_rolled_back_tail_and_multi_region_body()
     stale.design.scopes[0]
         .current
         .push(cadmpeg_ir::design::evaluation::CurrentState {
-            at: Position::After(Member::Feature(design::feature_id("Base"))),
-            status: EvaluationStatus::Stale,
             bodies: vec![body],
-            poses: BTreeMap::new(),
-            native_ref: None,
+            ..cadmpeg_ir::design::evaluation::CurrentState::new(
+                Position::After(Member::Feature(design::feature_id("Base"))),
+                EvaluationStatus::Stale,
+            )
         });
     assert!(matches!(
         document(&stale, Encoding::Json, Some(exporter())),
         Err(CodecError::NotImplemented(_))
     ));
+}
+
+#[test]
+fn the_features_of_a_placed_container_are_frozen() {
+    use cadmpeg_ir::design::container::Container;
+
+    let mut ir = design::cube();
+    design::push_sketch(
+        &mut ir,
+        "Sketch",
+        design::frame(UnitVector3::Z_AXIS),
+        design::polygon(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]]),
+    );
+    design::push_extrusion(&mut ir, "Extrude", "Sketch", Boolean::NewBody, 10.0);
+    let (live, _, imported, _, _) = document(&ir, Encoding::Json, Some(exporter())).unwrap();
+    assert!(!imported);
+    assert_eq!(live["features"].as_array().unwrap().len(), 2);
+
+    let Container::Ordered { placement, .. } = &mut ir.design.containers[0] else {
+        panic!("ordered root");
+    };
+    let mut moved = design::frame(UnitVector3::Z_AXIS);
+    moved.origin =
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(5.0, 0.0, 0.0)).unwrap();
+    *placement = Some(Box::new(
+        cadmpeg_ir::design::construction::Construction::new(Vec::new(), Some(moved)),
+    ));
+    let (frozen, _, imported, _, losses) = document(&ir, Encoding::Json, Some(exporter())).unwrap();
+    assert!(imported);
+    let features = frozen["features"].as_array().unwrap();
+    assert_eq!(features.len(), 1);
+    assert_eq!(features[0]["name"], "Import1");
+    assert!(losses.iter().any(|loss| {
+        loss.code == crate::loss::SolidcraftLossCode::WriterHistoryStepFallback.kind()
+            && loss.message.contains("no placement for the container")
+    }));
 }
 
 #[test]

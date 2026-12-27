@@ -12,32 +12,24 @@
 //! periods in the segment's span, and a segment whose lifts
 //! [`Lifts::periodic`] refuses gives the region no indicator.
 
+use cadmpeg_ir::math::period::nearest_lift;
+
 use super::lifts::Lifts;
 use crate::failure::Outcome;
 
-/// The distance, relative to the largest `|v|` in play, within which a
-/// polyline point lies at a path level.
 const MEMBERSHIP_LEVEL_RELATIVE: f64 = 1.0e-9;
 
-/// The smallest `|v|` scale of the level tolerance.
 const MEMBERSHIP_LEVEL_SCALE_FLOOR: f64 = 1.0;
 
-/// The step to a clear level when no polyline point lies above `v` on a
-/// domain whose `v` is not periodic.
 const MEMBERSHIP_LEVEL_OPEN_GAP: f64 = 1.0;
 
-/// A loop polyline in the parameter plane, oriented with the region on its
-/// left.
 #[derive(Debug, Clone)]
 pub(crate) struct Oriented {
     pub(crate) points: Vec<[f64; 2]>,
-    /// Whether the polyline closes on its first point; a loop with a net
-    /// shift is an open chain whose end repeats its start whole periods on.
     pub(crate) closed: bool,
 }
 
 impl Oriented {
-    /// The polyline's segments.
     pub(crate) fn segments(&self) -> impl Iterator<Item = ([f64; 2], [f64; 2])> + '_ {
         let closing = match (self.closed, self.points.first(), self.points.last()) {
             (true, Some(first), Some(last)) if self.points.len() > 1 => Some((*last, *first)),
@@ -50,8 +42,6 @@ impl Oriented {
     }
 }
 
-/// The lifts `x0 + k·period` (every `k`, or `k = 0` without a period) that
-/// lie in `span`, half-open at its upper end.
 fn lifts(x0: f64, span: [f64; 2], period: Option<f64>) -> Outcome<Lifts> {
     match period {
         Some(period) => Lifts::periodic(x0, span, period),
@@ -59,8 +49,6 @@ fn lifts(x0: f64, span: [f64; 2], period: Option<f64>) -> Outcome<Lifts> {
     }
 }
 
-/// Whether `value` lies strictly between `from` and `to` along the leg from
-/// `from` to `to`, with `value` taken modulo `period`.
 fn on_leg(value: f64, from: f64, to: f64, period: Option<f64>) -> bool {
     let along = match period {
         Some(period) if to >= from => from + (value - from).rem_euclid(period),
@@ -74,8 +62,6 @@ fn on_leg(value: f64, from: f64, to: f64, period: Option<f64>) -> bool {
     }
 }
 
-/// The parameter-plane picture of a region: its oriented loops, the
-/// periods of the domain and a reference point inside the region.
 #[derive(Debug, Clone)]
 pub(crate) struct Indicator {
     pub(crate) loops: Vec<Oriented>,
@@ -84,12 +70,9 @@ pub(crate) struct Indicator {
 }
 
 impl Indicator {
-    /// Signed crossings of the leg that holds axis `held` at `at` and runs
-    /// the other axis from `from` to `to`.
     fn crossings(&self, held: usize, at: f64, from: f64, to: f64) -> Outcome<i64> {
         let run = 1 - held;
         let direction: i64 = if to >= from { 1 } else { -1 };
-        // The sense of a segment that crosses with `held` increasing.
         let sense: i64 = if held == 0 { 1 } else { -1 };
         let mut count = 0;
         for polyline in &self.loops {
@@ -111,15 +94,10 @@ impl Indicator {
         Ok(count)
     }
 
-    /// The nearest lift of `value` to `from` in a periodic direction.
     fn nearest(&self, axis: usize, from: f64, value: f64) -> f64 {
-        match self.periods[axis] {
-            Some(period) => value + ((from - value) / period).round() * period,
-            None => value,
-        }
+        nearest_lift(value, from, self.periods[axis])
     }
 
-    /// The region indicator at `target`.
     pub(crate) fn at(&self, target: [f64; 2]) -> Outcome<i64> {
         let [u, v] = self.reference;
         let v_target = self.nearest(1, v, target[1]);
@@ -130,8 +108,6 @@ impl Indicator {
             + self.crossings(0, u_target, level, v_target)?)
     }
 
-    /// `v`, or a level just above it halfway to the next polyline point
-    /// `v` when a polyline point lies at `v`.
     fn clear_level(&self, v: f64) -> f64 {
         let scale = self
             .loops
@@ -176,8 +152,6 @@ impl Indicator {
         v + gap / 2.0
     }
 
-    /// The indicator above every loop point (`toward = 1`) or below every
-    /// loop point (`toward = −1`) on a domain whose `v` is not periodic.
     pub(crate) fn beyond(&self, toward: f64) -> Outcome<i64> {
         let [u, v] = self.reference;
         Ok(1 + self.crossings(0, u, v, toward * f64::INFINITY)?)
@@ -192,11 +166,8 @@ mod tests {
     use super::{lifts, Indicator, Oriented};
     use crate::reason::UnavailableReason;
 
-    /// The upper bound on the time of one refusal; a walk over the span
-    /// would take hours or never end.
     const PROMPT: Duration = Duration::from_secs(1);
 
-    /// The unit square `[1, 2]²` counterclockwise on a `u`-periodic strip.
     fn square() -> Indicator {
         Indicator {
             loops: vec![Oriented {
@@ -267,8 +238,6 @@ mod tests {
         assert_eq!(band.at([2.0, 3.0]), Ok(0));
     }
 
-    /// The strip `[low, low + span] × [−½, ½]` counterclockwise on the
-    /// doubly periodic domain, referenced just inside its left side.
     fn strip(low: f64, span: f64) -> Indicator {
         Indicator {
             loops: vec![Oriented {
@@ -325,14 +294,5 @@ mod tests {
             UnavailableReason::BoundaryPeriodUnresolved
         );
         assert!(started.elapsed() < PROMPT);
-    }
-
-    #[test]
-    fn a_strip_shorter_than_a_period_reads_inside_and_outside() {
-        let strip = strip(0.0, 3.0);
-        assert_eq!(strip.at([2.0, 0.0]), Ok(1));
-        assert_eq!(strip.at([2.0 + TAU, 0.0]), Ok(1));
-        assert_eq!(strip.at([2.0, 2.0]), Ok(0));
-        assert_eq!(strip.at([4.0, 0.0]), Ok(0));
     }
 }

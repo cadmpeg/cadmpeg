@@ -1,0 +1,195 @@
+{
+  "entries": [
+    {
+      "name": "Document.xml",
+      "payload_len": 71836,
+      "payload_sha256": "b8a7fb6fb4aeef4014b3f934da60a978ff42de1da9c7dc85c26fc3846c506460"
+    },
+    {
+      "name": "Arc.Shape.brp",
+      "payload_len": 921,
+      "payload_sha256": "7261b5addf746d67ada803bda9df2dbde61039d8a757e91506c1a75a592444c4"
+    },
+    {
+      "name": "ArcPlane.Shape.brp",
+      "payload_len": 666,
+      "payload_sha256": "6d8cbb03cf6437ab0161464385e118c0454c360ae205ef0e613c68fda6fe5cc9"
+    },
+    {
+      "name": "ArcPlaneTurned.Shape.brp",
+      "payload_len": 668,
+      "payload_sha256": "181e9ab037f1731a08793d9081624f1f408dea9b981a17eae1c6d06e09272c67"
+    },
+    {
+      "name": "Ellipse.Shape.brp",
+      "payload_len": 943,
+      "payload_sha256": "e091671e3ee4e77f4ce092b3055e8228d9152bffea1f932c1c278871a7c3166a"
+    },
+    {
+      "name": "EllipsePlane.Shape.brp",
+      "payload_len": 667,
+      "payload_sha256": "45fa48b6bf432406dd0c153bb95e47c5f199ba3250f6858c46fc28edd3392100"
+    },
+    {
+      "name": "EllipsePlaneTurned.Shape.brp",
+      "payload_len": 668,
+      "payload_sha256": "7d754653fd1a85871343f5f1ca8aba35cd84b44ee403762a76dff5875df56406"
+    },
+    {
+      "name": "Parabola.Shape.brp",
+      "payload_len": 922,
+      "payload_sha256": "e357aff453efc1c29d58148f552c7f015a5ef659f1f547a0abaee613f728a35f"
+    },
+    {
+      "name": "ParabolaPlane.Shape.brp",
+      "payload_len": 670,
+      "payload_sha256": "f35c7fab816622388c48a2441e93c98b9efdb80a194bc2a9e2160bd1d06cfbcd"
+    },
+    {
+      "name": "ParabolaPlaneTurned.Shape.brp",
+      "payload_len": 670,
+      "payload_sha256": "992ac489e2e98ffba20a9dc0b9f60c8d44701ddc27879118ac6135a7bbb81c47"
+    },
+    {
+      "name": "Hyperbola.Shape.brp",
+      "payload_len": 945,
+      "payload_sha256": "a9a89eae6764dc25b69a3d22a3e8541498552a1f88794bb0ff127f85615f575f"
+    },
+    {
+      "name": "HyperbolaPlane.Shape.brp",
+      "payload_len": 669,
+      "payload_sha256": "526e88c111d1ee769d975b3634226b38c0c5276372165221dddbd96a60a65bd3"
+    },
+    {
+      "name": "HyperbolaPlaneTurned.Shape.brp",
+      "payload_len": 667,
+      "payload_sha256": "a015fb188b060e6a19ead4e94a0fc9acbb941a5bd845aa7c3024eb28a2535af0"
+    },
+    {
+      "name": "Spline.Shape.brp",
+      "payload_len": 1138,
+      "payload_sha256": "c2aa4d5cd735e7f42c0bcee23f3e2abce51a380e346c48deec146fdbc8c0d588"
+    },
+    {
+      "name": "SplinePlane.Shape.brp",
+      "payload_len": 672,
+      "payload_sha256": "b69096eedc1ac7e64bf8e8c611f030b85e4ca17b2441aae6bcd7d72379204184"
+    },
+    {
+      "name": "SplinePlaneTurned.Shape.brp",
+      "payload_len": 668,
+      "payload_sha256": "574eed89ebda44e5fcc9163e1d22395102924bdf657db5662826de0ff5a8376f"
+    },
+    {
+      "name": "Box.Shape.brp",
+      "payload_len": 8940,
+      "payload_sha256": "9ff3d6758d4719f81871a56c628176147a67742a72ea86c1634e9a5b06cdd31a"
+    },
+    {
+      "name": "AlongPlane.Shape.brp",
+      "payload_len": 667,
+      "payload_sha256": "7c07bc3a73c194421bb74e8c1eab56db7b062db312bc1adef732e57c5b1a99c9"
+    },
+    {
+      "name": "AgainstPlane.Shape.brp",
+      "payload_len": 667,
+      "payload_sha256": "7593f0012fe1f197daed700ff088f59a11a1657124123aef4e69bfc59cddf4fd"
+    }
+  ],
+  "report": {
+    "census": {
+      "basis": "ir_arenas",
+      "counts": {
+        "appearance_bindings": 0,
+        "appearances": 0,
+        "articulations": 0,
+        "assets": 0,
+        "attributes": 0,
+        "bodies": 6,
+        "coedges": 24,
+        "colliders": 0,
+        "curves": 17,
+        "declared_measures": 0,
+        "design.arrangements": 0,
+        "design.configurations": 0,
+        "design.containers": 1,
+        "design.evaluations": 0,
+        "design.features": 18,
+        "design.parameters": 27,
+        "design.programs": 0,
+        "design.publications": 0,
+        "design.scopes": 1,
+        "design.sheet_metal_rules": 0,
+        "design.sketch_constraints": 0,
+        "design.sketch_entities": 0,
+        "design.sketches": 0,
+        "design.spatial_sketch_constraints": 0,
+        "design.spatial_sketch_entities": 0,
+        "design.spatial_sketches": 0,
+        "design.spreadsheets": 0,
+        "drawings": 0,
+        "edges": 17,
+        "faces": 6,
+        "loops": 6,
+        "mass_properties": 0,
+        "native.fcstd.applications": 19,
+        "native.fcstd.attachments": 18,
+        "native.fcstd.byte_coverage": 1,
+        "native.fcstd.document": 1,
+        "native.fcstd.entries": 19,
+        "native.fcstd.extensions": 13,
+        "native.fcstd.logical_ledger": 623,
+        "native.fcstd.objects": 19,
+        "native.fcstd.physical_ledger": 134,
+        "native.fcstd.properties": 302,
+        "native.fcstd.string_tables": 1,
+        "occurrences": 0,
+        "pcurves": 24,
+        "physical_materials": 0,
+        "physics_scenes": 0,
+        "pmi": 0,
+        "point_clouds": 0,
+        "points": 18,
+        "presentation_layers": 0,
+        "procedural_curves": 0,
+        "procedural_surfaces": 0,
+        "process.features": 0,
+        "process.groups": 0,
+        "process.machines": 0,
+        "process.operations": 0,
+        "process.parameters": 0,
+        "process.presets": 0,
+        "process.programs": 0,
+        "process.setups": 0,
+        "process.states": 0,
+        "process.toolpaths": 0,
+        "process.tools": 0,
+        "product_definitions": 1,
+        "regions": 6,
+        "rigid_bodies": 0,
+        "shells": 6,
+        "solver_settings": 0,
+        "subds": 0,
+        "surfaces": 6,
+        "surfaces_unknown_geometry": 0,
+        "tessellations": 0,
+        "vertices": 18
+      }
+    },
+    "identity": {
+      "kind": "native",
+      "target": "fcstd:schema-4"
+    },
+    "losses": [],
+    "notes": [
+      "semantic FCStd archive written for fcstd:schema-4 (SchemaVersion=4 FileVersion=1)",
+      "unsupported retained entries and unedited XML records were preserved"
+    ],
+    "write_path": {
+      "fidelity": {
+        "kind": "not_consumed"
+      },
+      "kind": "patched"
+    }
+  }
+}

@@ -6,62 +6,47 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::error::readable;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::feature::{Feature, FeatureOperation, Link, StoredOrigin};
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation, StoredOrigin};
 use cadmpeg_ir::design::ids::SketchId;
-use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
-use cadmpeg_ir::design::selection::{
-    Anchor, DefinitionRef, Members, PickContext, PickTarget, Picked, Picks, SetSelection,
-};
+use cadmpeg_ir::design::selection::SetSelection;
 use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
-use serde::Deserialize;
 
 use super::F3zSession;
 use crate::design::decode::external_derive::{
     decode_external_derives, DesignExternalDerive, EXTERNAL_DERIVE_TYPE,
 };
+use crate::design_v11::derived_context::{derived_origin, source_selection, LinkSource};
 use crate::loss::F3dLossCode;
-use crate::records::feature::derived_base::is_derived_base_kind;
-use crate::records::identity::Located;
 use crate::xref::message_name;
+use cadmpeg_f3d_native::records::feature::derived_base::is_derived_base_kind;
 
 pub(super) mod single;
 
-/// The derive records of one archive member and the members its Redirections
-/// table lists as derived sources.
 struct Document {
     asset_guid: Option<String>,
     derives: Vec<DesignExternalDerive>,
     sources: Vec<String>,
 }
 
-/// The derive records of the model root and of the members it reaches through
-/// derives, with the archive member each names.
 #[derive(Default)]
 pub(super) struct Followed {
-    /// The model root's member path.
     root: String,
-    /// The derive records of each member that holds one, with the target
-    /// member of each, by member path.
     documents: BTreeMap<String, Vec<(DesignExternalDerive, String)>>,
-    /// The identity of each followed source member.
     identities: BTreeMap<String, ExternalDocument>,
-    /// The definition and placement scope of each source member that the
-    /// merge read.
     merged: BTreeMap<String, (ProductDefinitionId, String)>,
 }
 
 impl Followed {
-    /// The followed source members, in path order.
     pub(super) fn member_paths(&self) -> Vec<String> {
         self.identities.keys().cloned().collect()
     }
 
-    /// Records the definition and scope the merge gave the member `path`.
     pub(super) fn record_merged(
         &mut self,
         path: &str,
@@ -72,23 +57,8 @@ impl Followed {
     }
 }
 
-cadmpeg_core::named_optional_field!(deserialize_label, Located<String>, "label");
+use cadmpeg_f3d_native::native::ScopeRow;
 
-/// A scope row of the Design stream, as far as the join reads it.
-#[derive(Deserialize)]
-struct ScopeRow {
-    id: String,
-    record_index: u64,
-    #[serde(default)]
-    kind: String,
-    /// The custom label that the scope tail stores.
-    #[serde(default, deserialize_with = "deserialize_label")]
-    label: Option<Located<String>>,
-}
-
-/// The name of the timeline item of `derive`, whose derived base scopes are
-/// `scopes`: the first custom label of a scope, else the name that the derive
-/// record stores.
 fn item_name<'a>(derive: &'a DesignExternalDerive, scopes: &[&'a ScopeRow]) -> Option<&'a str> {
     scopes
         .iter()
@@ -122,14 +92,9 @@ fn read_document(
                 sources,
             })
         });
-    match read {
-        Ok(document) => Ok(Some(document)),
-        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-        Err(_) => Ok(None),
-    }
+    readable(read)
 }
 
-/// The member among `candidates` whose Design asset GUID is `guid`.
 fn locate(
     ctx: &DecodeContext<'_>,
     session: &F3zSession<'_>,
@@ -154,8 +119,6 @@ fn locate(
     Ok(None)
 }
 
-/// Resolves each derive record of the model root, and of each member it
-/// reaches, to the archive member that holds its source document.
 pub(super) fn resolve(
     ctx: &DecodeContext<'_>,
     session: &F3zSession<'_>,
@@ -207,8 +170,6 @@ pub(super) fn resolve(
     Ok(followed)
 }
 
-/// The scope rows of the Design streams by the placement scope of their
-/// member (`None` for the root) and record index.
 fn scope_ids(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -218,11 +179,10 @@ fn scope_ids(
     let Some(namespace) = ir.native.own(token) else {
         return Ok(scopes);
     };
-    let rows: Vec<ScopeRow> = namespace
-        .arena_as_for_decode(ctx, "design_parameter_scopes")
-        .map_err(CodecError::from)?;
+    let rows =
+        cadmpeg_f3d_native::native::load_scope_rows(ctx, namespace).map_err(CodecError::from)?;
     for row in rows {
-        let member = crate::ids::member_key(&row.id).map(str::to_owned);
+        let member = cadmpeg_f3d_native::ids::member_key(&row.id).map(str::to_owned);
         scopes
             .entry(member)
             .or_default()
@@ -231,70 +191,6 @@ fn scope_ids(
     Ok(scopes)
 }
 
-/// The selection of the source elements of the document `definition`: one
-/// native pick for each body record index in `bodies`, named by its record
-/// index in that document, and one sketch pick for each sketch of `sketches`.
-/// A source element that the derive names twice is picked once. `None` when
-/// the derive names none.
-fn source_selection(
-    bodies: &[u64],
-    sketches: &[SketchId],
-    definition: &ProductDefinitionId,
-) -> Option<SetSelection> {
-    let context = || {
-        Some(PickContext::Definition(DefinitionRef {
-            definition: definition.clone(),
-            configuration: None,
-        }))
-    };
-    let mut picks = Vec::with_capacity(bodies.len() + sketches.len());
-    let mut seen_bodies = Vec::new();
-    for target in bodies {
-        if seen_bodies.contains(target) {
-            continue;
-        }
-        seen_bodies.push(*target);
-        picks.push(Picked {
-            target: PickTarget::Native { within: None },
-            context: context(),
-            native: Some(NativeName {
-                codec: cadmpeg_ir::codec_id!("f3d"),
-                value: NativeNameValue::Integers(vec![i64::try_from(*target).ok()?]),
-            }),
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
-        });
-    }
-    let mut seen_sketches = Vec::new();
-    for sketch in sketches {
-        if seen_sketches.contains(&sketch) {
-            continue;
-        }
-        seen_sketches.push(sketch);
-        picks.push(Picked {
-            target: PickTarget::Sketch(sketch.clone()),
-            context: context(),
-            native: None,
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
-        });
-    }
-    if picks.is_empty() {
-        return None;
-    }
-    Some(SetSelection {
-        at: Anchor::Current,
-        picks: Picks::Named(Members::new(picks).ok()?),
-        native: None,
-    })
-}
-
-/// The sketches that the merge read from the member scope `scope` and that
-/// the records `targets` of that member name.
 fn merged_sketches(ir: &cadmpeg_ir::CadIr, scope: &str, targets: &[u64]) -> Vec<SketchId> {
     let mut found = Vec::new();
     for target in targets {
@@ -305,7 +201,7 @@ fn merged_sketches(ir: &cadmpeg_ir::CadIr, scope: &str, targets: &[u64]) -> Vec<
                     .native_ref
                     .as_ref()
                     .map(Identity::as_str)
-                    .and_then(crate::ids::member_key)
+                    .and_then(cadmpeg_f3d_native::ids::member_key)
                     == Some(scope)
         });
         if let (Some(sketch), None) = (matching.next(), matching.next()) {
@@ -315,8 +211,6 @@ fn merged_sketches(ir: &cadmpeg_ir::CadIr, scope: &str, targets: &[u64]) -> Vec<
     found
 }
 
-/// Gives the native timeline item of the derive record `record_index` the
-/// stored operation of a derive link, and returns whether it did.
 fn link_timeline_item(features: &mut [Feature], record_index: u32, source: &SetSelection) -> bool {
     let suffix = format!(":{record_index}");
     for feature in features {
@@ -342,15 +236,11 @@ fn link_timeline_item(features: &mut [Feature], record_index: u32, source: &SetS
         feature.definition.operation = FeatureOperation::Stored {
             bodies: None,
             tessellations: Vec::new(),
-            origin: StoredOrigin::Linked(Box::new(Link {
-                source: Some(source.clone()),
-                document: None,
-                transform: None,
-                scale: None,
-                associative: Some(true),
-                state: None,
-                native_ref: feature.native_ref.clone(),
-            })),
+            origin: derived_origin(
+                LinkSource::Elements(source.clone()),
+                Some(true),
+                feature.native_ref.clone(),
+            ),
             native_options: native_options.clone(),
             source_settings: source_settings.clone(),
         };
@@ -359,9 +249,6 @@ fn link_timeline_item(features: &mut [Feature], record_index: u32, source: &SetS
     false
 }
 
-/// Gives each stored feature of `features` whose native record is in `wanted`
-/// a link to `definition`, with the body selection `source` where the derive
-/// states one, and returns the native records it linked.
 fn link_features(
     features: &mut [Feature],
     wanted: &[&String],
@@ -385,33 +272,23 @@ fn link_features(
         if !matches!(origin, StoredOrigin::Base {}) {
             continue;
         }
-        *origin = StoredOrigin::Linked(Box::new(Link {
-            source: source.cloned(),
-            document: source.is_none().then(|| DefinitionRef {
-                definition: definition.clone(),
-                configuration: None,
-            }),
-            transform: None,
-            scale: None,
-            associative: Some(true),
-            state: None,
-            native_ref: Some(native_ref.clone()),
-        }));
+        let named = source.cloned().map_or_else(
+            || LinkSource::Document(definition.clone()),
+            LinkSource::Elements,
+        );
+        *origin = derived_origin(named, Some(true), Some(native_ref.clone()));
         linked.push(native_ref.as_str().to_owned());
     }
     linked
 }
 
-/// The position in `features` of the native timeline item of the derive record
-/// `record_index` of the document with the placement scope `member` (`None` for
-/// the root).
 fn timeline_item(features: &[Feature], member: Option<&str>, record_index: u32) -> Option<usize> {
     let suffix = format!(":{record_index}");
     features.iter().position(|feature| {
         let own = feature
             .native_ref
             .as_ref()
-            .and_then(|native| crate::ids::member_key(native.as_str()));
+            .and_then(|native| cadmpeg_f3d_native::ids::member_key(native.as_str()));
         own == member
             && feature.id.as_str().ends_with(&suffix)
             && matches!(
@@ -424,8 +301,6 @@ fn timeline_item(features: &[Feature], member: Option<&str>, record_index: u32) 
     })
 }
 
-/// The position in `features` of the one feature whose native record is in
-/// `scopes`; `None` where none or several are.
 fn scope_feature(features: &[Feature], scopes: &[&str]) -> Option<usize> {
     let mut found = features
         .iter()
@@ -441,8 +316,6 @@ fn scope_feature(features: &[Feature], scopes: &[&str]) -> Option<usize> {
     found.next().is_none().then_some(at)
 }
 
-/// The number of source elements of `derive` that are neither a body nor a
-/// sketch, which its link does not state.
 fn other_elements(derive: &DesignExternalDerive) -> usize {
     derive
         .source_targets
@@ -454,10 +327,6 @@ fn other_elements(derive: &DesignExternalDerive) -> usize {
         .len()
 }
 
-/// Gives each followed source member that the merge did not read an external
-/// definition, and links the stored feature of each derive scope to the
-/// definition of its source member. The timeline item of a derive takes the
-/// custom label of its scope, else the name that the derive record stores.
 pub(super) fn apply(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -537,8 +406,6 @@ pub(super) fn apply(
             ) {
                 feature.name = Some(name.to_owned());
             }
-            // The link names a sketch that the merge did not read by its record
-            // index, as it names a body.
             let source_scope = followed.merged.get(to).map(|(_, scope)| scope.as_str());
             let mut targets = derive.body_targets.clone();
             let mut sketches = Vec::new();
@@ -581,36 +448,35 @@ pub(super) fn apply(
                 }
             }
             for native_ref in &linked {
-                let feature = ir.design.features.iter().find(|feature| {
+                let Some(feature) = ir.design.features.iter().find(|feature| {
                     feature.native_ref.as_ref().map(Identity::as_str) == Some(native_ref.as_str())
-                });
-                let prefix = feature.map(|feature| format!("feature {}:", feature.id));
+                }) else {
+                    continue;
+                };
+                let prefix = format!("feature {}:", feature.id);
                 *losses = losses
                     .drain(..)
                     .filter_map(|loss| {
-                        if loss.code != F3dLossCode::FeatureDesignOperandOmitted.kind() {
+                        if loss.code != F3dLossCode::FeatureDesignOperandOmitted.kind()
+                            || !loss.message.starts_with(&prefix)
+                        {
                             return Some(loss);
                         }
-                        if prefix
-                            .as_ref()
-                            .is_some_and(|prefix| loss.message.starts_with(prefix))
-                        {
-                            if loss.message.ends_with("the source of the derived bodies.") {
-                                return None;
-                            }
-                            if loss
-                                .message
-                                .contains("the source and the frame of the derived bodies")
-                            {
-                                return Some(F3dLossCode::FeatureDesignOperandOmitted.note(
-                                    loss.message.replace(
-                                        "the source and the frame of the derived bodies",
-                                        "the frame of the derived bodies",
-                                    ),
-                                ));
-                            }
+                        if loss.message.ends_with("the source of the derived bodies.") {
+                            return None;
                         }
-                        (!loss.message.contains(native_ref.as_str())).then_some(loss)
+                        if loss
+                            .message
+                            .contains("the source and the frame of the derived bodies")
+                        {
+                            return Some(F3dLossCode::FeatureDesignOperandOmitted.note(
+                                loss.message.replace(
+                                    "the source and the frame of the derived bodies",
+                                    "the frame of the derived bodies",
+                                ),
+                            ));
+                        }
+                        Some(loss)
                     })
                     .collect();
             }

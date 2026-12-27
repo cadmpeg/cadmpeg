@@ -8,20 +8,20 @@
 use std::path::PathBuf;
 
 use anyhow::Result;
-use cadmpeg_ir::design::edit::{
-    DependencyEdgeKind, DependencyImpact, DependencyNode, DesignDependencies,
-};
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
+use cadmpeg_ir::design::refs::Evaluated;
 use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::queries::history::query::{DependencyImpact, DesignDependencies};
+use cadmpeg_ir::queries::history::{DependencyEdgeKind, DependencyNode};
 use cadmpeg_ir::CadIr;
 use cadmpeg_registry::InputCatalog;
 use clap::Args;
 
-use super::history::position_text;
 use super::semantic::{self, Cell, Table};
 use crate::application::refusal::ApplicationError;
-use crate::design_projection::{select_feature, select_parameter, select_scope, DesignIndex};
+use crate::design_projection::{
+    position_text, select_feature, select_parameter, select_scope, DesignIndex,
+};
 
 const HEADER: &[&str] = &["scope", "kind", "id", "name", "via"];
 
@@ -57,7 +57,6 @@ pub(crate) struct DependentsArgs {
     decode: super::load::QueryDecodeArgs,
 }
 
-/// Runs `query dependents`.
 pub(super) fn run(inputs: &InputCatalog, args: &DependentsArgs) -> Result<(), ApplicationError> {
     let ir = semantic::load_design(inputs, &args.file, &args.decode, "dependents")?;
     render(&ir, args).map_err(ApplicationError::from)
@@ -116,9 +115,6 @@ impl Query<'_> {
         self.scope.is_none_or(|wanted| scope == Some(wanted))
     }
 
-    /// Whether an evaluation of `of` belongs in the result. Downstream, the
-    /// evaluation's state reads a reached feature. Upstream, the state is
-    /// not the seed's own output.
     fn keeps(&self, impact: &DependencyImpact, of: &Evaluated) -> bool {
         if !self.upstream {
             return self.dependencies.invalidates(&impact.features, of);
@@ -126,12 +122,7 @@ impl Query<'_> {
         let DependencyNode::Feature(seed) = self.seed else {
             return true;
         };
-        match of {
-            Evaluated::Tool(id) | Evaluated::State(Position::After(Member::Feature(id))) => {
-                id != seed
-            }
-            Evaluated::State(_) => true,
-        }
+        of.feature() != Some(seed)
     }
 
     fn table(&self, impact: &DependencyImpact) -> Table {
@@ -173,17 +164,11 @@ impl Query<'_> {
             {
                 continue;
             }
-            let feature = match &record.of {
-                Evaluated::Tool(id) | Evaluated::State(Position::After(Member::Feature(id))) => {
-                    Some(id)
-                }
-                Evaluated::State(_) => None,
-            };
             hits.push(Hit {
                 rank: 2,
                 scope: Some(record.scope.as_str().to_owned()),
                 id: record.id.as_str().to_owned(),
-                name: feature.and_then(name_of),
+                name: record.of.feature().and_then(name_of),
                 via: "transitive",
                 kind: "evaluation",
             });
@@ -194,15 +179,11 @@ impl Query<'_> {
             {
                 continue;
             }
-            let feature = match position {
-                Position::After(Member::Feature(id)) => Some(id),
-                Position::After(Member::Container(_)) | Position::Start(_) => None,
-            };
             hits.push(Hit {
                 rank: 3,
                 scope: Some(scope.as_str().to_owned()),
                 id: position_text(position),
-                name: feature.and_then(name_of),
+                name: position.feature().and_then(name_of),
                 via: "transitive",
                 kind: "current_state",
             });

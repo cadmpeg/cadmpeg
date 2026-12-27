@@ -77,6 +77,18 @@
         "code": {
           "kind": "namespaced",
           "value": {
+            "code": "export.texture-external",
+            "kind": "reference_graph_not_closed",
+            "namespace": "usd"
+          }
+        },
+        "message": "1 texture images and MDL modules are named by a path that the output does not hold: ./wood.png",
+        "severity": "info"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
             "code": "export.vertex-precision",
             "kind": "mesh_vertex_precision",
             "namespace": "usd"

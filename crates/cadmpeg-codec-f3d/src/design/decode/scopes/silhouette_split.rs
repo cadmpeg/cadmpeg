@@ -1,20 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::point_direction::{point_direction_carrier_at, PointDirectionBoundary};
-use crate::bytes::local_reference_target;
-use crate::design::decode::text::fixed_guid_end;
-use crate::layout::{
-    silhouette_split_scope_header as header, silhouette_split_selection_prefix as selection,
+use super::point_direction::{
+    point_direction_carrier_at, selector_identity, PointDirectionBoundary,
 };
+use crate::design::decode::text::fixed_guid_end;
+use crate::layout::silhouette_split_selection_prefix as selection;
 use crate::loss::F3dLossCode;
 use crate::metastream::IndexedRecordOffsets;
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::silhouette_split::{DesignSilhouetteDirection, DesignSilhouetteSplit};
-use crate::records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::local_reference_target;
+use cadmpeg_f3d_native::bytes::{empty_prologue_end, marked_references};
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::silhouette_split::{
+    DesignSilhouetteDirection, DesignSilhouetteSplit,
+};
+use cadmpeg_f3d_native::records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID;
 use cadmpeg_ir::report::loss::LossNote;
-use std::collections::HashMap;
 
 pub(super) const TYPE_GUID: &str = "D1C361B7-FA73-4D59-9406-066780667135";
 
@@ -25,12 +27,12 @@ pub(super) fn decode(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-    types: &HashMap<u64, (&str, u32)>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Option<DesignSilhouetteSplit>, CodecError> {
     if !types
-        .get(&u64::from(scope.record_index))
-        .is_some_and(|(guid, version)| guid.eq_ignore_ascii_case(TYPE_GUID) && *version == 0)
+        .get(u64::from(scope.record_index))
+        .is_some_and(|(guid, version)| guid.eq_ignore_ascii_case(TYPE_GUID) && version == 0)
     {
         return Ok(None);
     }
@@ -45,6 +47,7 @@ pub(super) fn decode(
     };
     Ok(Some(DesignSilhouetteSplit {
         mode_word,
+        planar_cut: false,
         carrier: direction_carrier(ctx, bytes, records, types, carrier, selector)?,
     }))
 }
@@ -72,18 +75,9 @@ fn prefix(bytes: &[u8], scope: &DesignParameterScope) -> Option<(u32, u32, u32)>
     let start = usize::try_from(scope.byte_offset()).ok()?;
     let table_at = usize::try_from(count_at).ok()?;
     let bytes = bytes.get(..table_at)?;
-    let fixed_header = bytes.get(start..)?.get(..header::LEN)?;
-    if fixed_header[header::ZERO_RUN..header::PROPERTY_FLAG] != [0; 9] {
-        return None;
-    }
     let mut view = View::over_retained(bytes);
-    view.seek(start.checked_add(header::LEN)?)?;
-    match fixed_header[header::PROPERTY_FLAG] {
-        0 => {}
-        1 if view.u32_le()? == 0 => {}
-        _ => return None,
-    }
-    let fixed = view.take(selection::LEN)?;
+    view.seek(empty_prologue_end(bytes, start)?)?;
+    let fixed = view.take(selection::BROWSER_COUNT)?;
     if fixed[selection::ZERO_RUN..selection::CARRIER] != [0; 8]
         || local_reference_target(fixed, selection::CARRIER, false) != Some(carrier)
         || View::u32_le_at(fixed, selection::ZERO_WORD)? != 0
@@ -91,14 +85,8 @@ fn prefix(bytes: &[u8], scope: &DesignParameterScope) -> Option<(u32, u32, u32)>
         return None;
     }
     let mode_word = View::u32_le_at(fixed, selection::RESULT_MODE)?;
-    let browser_count = View::u32_le_at(fixed, selection::BROWSER_COUNT)?;
-    let count = view
-        .counted(u64::from(browser_count), LOCAL_REFERENCE_LEN)?
-        .get();
-    let browser = view.take(count.checked_mul(LOCAL_REFERENCE_LEN)?)?;
-    if !browser.chunks_exact(LOCAL_REFERENCE_LEN).all(|reference| {
-        local_reference_target(reference, 0, false).is_some_and(|target| target != 0)
-    }) || view.u32_le()? != 0
+    if marked_references(&mut view)?.contains(&0)
+        || view.u32_le()? != 0
         || view.u32_le()? != 1
         || local_reference_target(view.take(LOCAL_REFERENCE_LEN)?, 0, false) != Some(group)
     {
@@ -113,14 +101,14 @@ fn direction_carrier(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
     records: &IndexedRecordOffsets,
-    types: &HashMap<u64, (&str, u32)>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
     carrier: u32,
     selector: u32,
 ) -> Result<Option<DesignSilhouetteDirection>, CodecError> {
-    let Some((guid, version)) = types.get(&u64::from(carrier)) else {
+    let Some((guid, version)) = types.get(u64::from(carrier)) else {
         return Ok(None);
     };
-    if !guid.eq_ignore_ascii_case(POINT_DIRECTION_TYPE_GUID) || *version != 4 {
+    if !guid.eq_ignore_ascii_case(POINT_DIRECTION_TYPE_GUID) || version != 4 {
         return Ok(None);
     }
     let mut frames = records.frames(carrier);
@@ -133,7 +121,7 @@ fn direction_carrier(
         start,
         PointDirectionBoundary::Indexed(end),
         carrier,
-        *version,
+        version,
     )?
     else {
         return Ok(None);
@@ -141,7 +129,9 @@ fn direction_carrier(
     let [input] = decoded.inputs.as_slice() else {
         return Ok(None);
     };
-    if !decoded.inputs_complete || input.value.local() != Some((u64::from(selector), None)) {
+    if !decoded.inputs_complete
+        || input.value.local().map(|(target, _)| target) != Some(u64::from(selector))
+    {
         return Ok(None);
     }
     let (Some(position), Some(direction), Some(reference_type)) =
@@ -153,8 +143,7 @@ fn direction_carrier(
         position,
         direction,
         reference_type,
+        frame: decoded.stream_frame(bytes, version, records, types),
+        selection: selector_identity(bytes, records, selector),
     }))
 }
-
-#[cfg(test)]
-mod tests;

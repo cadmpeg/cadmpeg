@@ -16,15 +16,25 @@ pub(crate) enum IronCadLossCode {
     KernelUnrecognized,
     KernelPrologueUnreadable,
     KernelDialectUnverified,
+    HeaderMetadataUnresolved,
+    HeaderToleranceUnresolved,
     DialectLayerCollision,
     ParasolidBodyPartial,
+    ParasolidAttributeUnresolved,
     BodyRecordsRetained,
     BodyExtensionsRetained,
     BodyPartitionUnread,
     FeatureShapeRetained,
     FaceBoundaryUnstated,
+    FacesNotEmitted,
     SurfaceUntyped,
+    CurveUndecoded,
+    CurveApproximated,
+    PcurveUndecoded,
+    UseCurveIntervalInvalid,
     HelixAxisAssumed,
+    IntersectionWayAssumed,
+    GeometrySupportChartUnresolved,
     PlacementBoundByOrder,
     PlacementBoundByIdentity,
     PlacementUnbound,
@@ -64,6 +74,14 @@ impl IronCadLossCode {
                 "source.kernel-dialect-unverified",
                 LossTaxonomy::SourceDialectUnverified,
             ),
+            Self::HeaderMetadataUnresolved => (
+                "header.metadata-unresolved",
+                LossTaxonomy::NoncanonicalSourceSyntax,
+            ),
+            Self::HeaderToleranceUnresolved => (
+                "header.tolerance-unresolved",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
             Self::DialectLayerCollision => (
                 "source.dialect-layer-collision",
                 LossTaxonomy::DecodeDiagnostic,
@@ -71,6 +89,10 @@ impl IronCadLossCode {
             Self::ParasolidBodyPartial => (
                 "body.parasolid-partial",
                 LossTaxonomy::GeometryNotTransferred,
+            ),
+            Self::ParasolidAttributeUnresolved => (
+                "metadata.attribute-unresolved",
+                LossTaxonomy::MetadataNotTransferred,
             ),
             Self::BodyRecordsRetained => ("body.records-retained", LossTaxonomy::RecordNotTyped),
             Self::BodyExtensionsRetained => (
@@ -89,10 +111,38 @@ impl IronCadLossCode {
                 "face.boundary-unstated",
                 LossTaxonomy::TopologyNotTransferred,
             ),
+            Self::FacesNotEmitted => (
+                "topology.faces-not-emitted",
+                LossTaxonomy::TopologyNotTransferred,
+            ),
             Self::SurfaceUntyped => ("surface.untyped", LossTaxonomy::GeometryNotTransferred),
+            Self::CurveUndecoded => (
+                "geometry.procedural-curve-undecoded",
+                LossTaxonomy::ProceduralReduced,
+            ),
+            Self::CurveApproximated => (
+                "geometry.procedural-curve-approximated",
+                LossTaxonomy::ProceduralReduced,
+            ),
+            Self::PcurveUndecoded => (
+                "geometry.pcurve-undecoded",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
+            Self::UseCurveIntervalInvalid => (
+                "geometry.use-curve-interval-invalid",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
             Self::HelixAxisAssumed => (
                 "geometry.helix-axis-assumed",
                 LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::IntersectionWayAssumed => (
+                "geometry.intersection-way-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::GeometrySupportChartUnresolved => (
+                "geometry.support-chart-unresolved",
+                LossTaxonomy::GeometryNotTransferred,
             ),
             Self::PlacementBoundByOrder => {
                 ("placement.bound-by-order", LossTaxonomy::DecodeDiagnostic)

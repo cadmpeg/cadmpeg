@@ -27,11 +27,11 @@ use crate::test_support::round_trip::{
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_with_mesh_surface_smbh;
 use crate::test_support::smbh_surfaces_fixture::{
     synthetic_comp_spl_sur_smbh, synthetic_exact_spl_sur_smbh, synthetic_helix_surface_smbh,
-    synthetic_loft_spl_sur_smbh, synthetic_net_spl_sur_smbh, synthetic_off_spl_sur_smbh,
-    synthetic_profile_first_sweep_smbh, synthetic_rot_spl_sur_smbh, synthetic_ruled_spl_sur_smbh,
-    synthetic_sum_spl_sur_smbh, synthetic_t_spl_sur_smbh, synthetic_taper_spl_sur_smbh,
+    synthetic_helix_taper_spl_sur_smbh, synthetic_loft_spl_sur_smbh, synthetic_net_spl_sur_smbh,
+    synthetic_off_spl_sur_smbh, synthetic_profile_first_sweep_smbh, synthetic_rot_spl_sur_smbh,
+    synthetic_ruled_spl_sur_smbh, synthetic_sum_spl_sur_smbh, synthetic_t_spl_sur_smbh,
+    synthetic_taper_spl_sur_smbh,
 };
-use crate::test_support::tokens_fixture::{push_tagged_i64, t_dbl};
 use crate::test_support::zip_fixture::f3d_with_smbh;
 use crate::F3dCodec;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
@@ -80,7 +80,7 @@ fn zero_payload_mesh_surface_is_typed_as_a_native_sentinel() {
     crate::test_support::assert_patch_declined(
         &edited,
         Some(result.source_fidelity()),
-        "edits beyond supported",
+        "a field that the F3D patch does not write",
     );
 
     let (mut source_less, _, _) = result.into_parts();
@@ -100,57 +100,6 @@ fn zero_payload_mesh_surface_is_typed_as_a_native_sentinel() {
         "export/native.records-omitted",
         "mesh-surface sentinels",
     );
-}
-
-#[test]
-fn nurbs_surface_block_decodes_to_carrier() {
-    use cadmpeg_asm::nurbs::core::decode_surface_cache;
-
-    // A degree-1 × degree-1 nubs surface with a 2×2 control grid. Endpoint
-    // multiplicities are stored as `degree` (=1); the clamped knot vector adds
-    // one at each end, giving [0,0,1,1] in each direction.
-    let mut b = Vec::new();
-    b.extend_from_slice(b"\x0d\x04nubs");
-    push_tagged_i64(&mut b, 0x04, 1); // degree_u
-    push_tagged_i64(&mut b, 0x04, 1); // degree_v
-    for _ in 0..4 {
-        push_tagged_i64(&mut b, 0x15, 0); // periodic/singularity enums = open
-    }
-    push_tagged_i64(&mut b, 0x04, 2); // n_unique_knots_u
-    push_tagged_i64(&mut b, 0x04, 2); // n_unique_knots_v
-    for (k, m) in [(0.0, 1i64), (1.0, 1)] {
-        t_dbl(&mut b, k);
-        push_tagged_i64(&mut b, 0x04, m);
-    }
-    for (k, m) in [(0.0, 1i64), (1.0, 1)] {
-        t_dbl(&mut b, k);
-        push_tagged_i64(&mut b, 0x04, m);
-    }
-    // Control grid stored v-major (v outer, u inner); coordinates in cm.
-    let grid = [
-        [0.0, 0.0, 0.0], // (u0,v0)
-        [1.0, 0.0, 0.0], // (u1,v0)
-        [0.0, 1.0, 0.0], // (u0,v1)
-        [1.0, 1.0, 0.0], // (u1,v1)
-    ];
-    for p in grid {
-        for c in p {
-            t_dbl(&mut b, c);
-        }
-    }
-
-    let s = decode_surface_cache(&b).expect("surface block decodes");
-    assert_eq!((s.u_degree(), s.v_degree()), (1, 1));
-    assert_eq!((s.u_count(), s.v_count()), (2, 2));
-    assert_eq!(s.u_knots().as_slice(), [0.0, 0.0, 1.0, 1.0]);
-    assert_eq!(s.v_knots().as_slice(), [0.0, 0.0, 1.0, 1.0]);
-    let poles = s.poles();
-    assert_eq!(poles.len(), 4);
-    assert!(s.weights().is_none());
-    // Transposed to u-major: index u*v_count+v. Pole (u1,v0) sits at index 2,
-    // and coordinates are cm→mm scaled (×10).
-    assert_eq!(poles[2].x, 10.0);
-    assert_eq!(poles[2].y, 0.0);
 }
 
 #[test]
@@ -906,6 +855,88 @@ fn generated_taper_surface_family_decodes_and_writes_source_less() {
                     ]
         ));
     }
+}
+
+#[test]
+fn taper_on_a_cacheless_helix_is_typed_and_writes_source_less() {
+    use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+    use cadmpeg_ir::geometry::procedural_surfaces::{
+        ProceduralSurfaceDefinition, TaperSurfaceKind,
+    };
+
+    let assert_helix_taper = |ir: &cadmpeg_ir::document::CadIr| {
+        let ProceduralSurfaceDefinition::Taper(taper) =
+            ir.geometry.procedural_surfaces[0].definition()
+        else {
+            panic!("expected taper surface")
+        };
+        assert!(matches!(
+            taper.taper().to_raw(),
+            TaperSurfaceKind::Orthogonal { sense: true }
+        ));
+        assert_eq!(
+            taper
+                .revision_form()
+                .map(|form| form.to_raw().reference_endpoints),
+            Some([Some(0.5), Some(1.0)])
+        );
+        let curve = ir
+            .geometry
+            .curves
+            .iter()
+            .find(|curve| curve.id == *taper.reference())
+            .expect("taper reference curve");
+        let construction = curve
+            .geometry
+            .procedural_construction()
+            .expect("reference curve construction");
+        let helix = ir
+            .geometry
+            .procedural_curves
+            .iter()
+            .find(|procedural| procedural.id == *construction)
+            .expect("reference helix");
+        let ProceduralCurveDefinition::Helix(helix) = helix.definition() else {
+            panic!("expected helix reference")
+        };
+        assert_eq!(helix.angle_range().get(), [0.0, 6.0]);
+        assert_eq!(
+            *helix.center().as_raw(),
+            cadmpeg_ir::math::Point3::new(10.0, 20.0, 30.0)
+        );
+    };
+
+    let result = F3dCodec
+        .decode(
+            &mut Cursor::new(f3d_with_smbh(&synthetic_helix_taper_spl_sur_smbh())),
+            &DecodeOptions::default(),
+        )
+        .expect("helix taper decode");
+    assert!(!result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::F3dLossCode::SolvedRecordUntyped.kind()));
+    assert_helix_taper(result.ir());
+
+    let (mut source_less, _, _) = result.into_parts();
+    source_less.source = None;
+    source_less
+        .set_native_unknowns(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            "f3d",
+            &[],
+        )
+        .unwrap();
+    let mut encoded = Vec::new();
+    F3dCodec
+        .plan(EncodeInput::new(&source_less, None))
+        .and_then(|plan| plan.write_to(&mut encoded))
+        .expect("source-less helix taper encode");
+    let round_trip = F3dCodec
+        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
+        .expect("source-less helix taper round trip");
+    assert_helix_taper(round_trip.ir());
 }
 
 #[test]

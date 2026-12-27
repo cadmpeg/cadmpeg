@@ -12,7 +12,6 @@ const MAX_LOCATION_TERMS: usize = 65_536;
 // resource-cap: MAX_LOCATION_WORK = 4
 const MAX_LOCATION_WORK: usize = 16_777_216;
 
-/// A local canonicalization bound or a decode failure.
 #[derive(Debug)]
 pub(crate) enum LocationIdentityError {
     Bounded,
@@ -25,7 +24,6 @@ impl From<CodecError> for LocationIdentityError {
     }
 }
 
-/// Ordered elementary datum identities with signed composition powers.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct LocationIdentity(Vec<(usize, i64)>);
 
@@ -36,6 +34,38 @@ impl LocationIdentity {
 
     pub(crate) fn term_count(&self) -> usize {
         self.0.len()
+    }
+
+    pub(crate) fn without_identity_datums(&self, locations: &[TextLocation]) -> Option<Self> {
+        let mut terms: Vec<(usize, i64)> = Vec::new();
+        for &(datum, power) in &self.0 {
+            let is_identity = datum
+                .checked_sub(1)
+                .and_then(|index| locations.get(index))
+                .is_some_and(|location| {
+                    location
+                        .transform
+                        .rows()
+                        .into_iter()
+                        .flatten()
+                        .zip(Transform::identity().rows().into_iter().flatten())
+                        .all(|(left, right)| left == right)
+                });
+            if is_identity {
+                continue;
+            }
+            if let Some(last) = terms.last_mut().filter(|last| last.0 == datum) {
+                let sum = last.1.checked_add(power)?;
+                if sum == 0 {
+                    terms.pop();
+                } else {
+                    last.1 = sum;
+                }
+            } else {
+                terms.push((datum, power));
+            }
+        }
+        Some(Self(terms))
     }
 
     pub(crate) fn transform(&self, locations: &[TextLocation]) -> Result<Transform, CodecError> {

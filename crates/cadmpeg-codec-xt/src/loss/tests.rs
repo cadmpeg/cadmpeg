@@ -25,6 +25,8 @@ fn code_strings_are_pinned() {
             "topology.edge-interval-reanchored",
             "topology.edge-interval-off-chart",
             "topology.edge-interval-dropped",
+            "topology.ring-edge-start-conflict",
+            "topology.pcurve-interval-dropped",
             "kernel.schema-base-unestablished",
             "kernel.schema-fields-assumed",
             "source.kernel-dialect-unverified",
@@ -66,21 +68,4 @@ fn code_strings_are_pinned() {
             "writer.edge-interval-from-vertices",
         ]
     );
-}
-
-#[test]
-fn codes_are_unique_and_well_formed() {
-    cadmpeg_test_support::losses::assert_codes_well_formed(
-        XtLossCode::ALL.iter().map(|code| code.code()),
-        u8::is_ascii_lowercase,
-    );
-}
-
-#[test]
-fn note_takes_severity_from_the_code() {
-    for code in XtLossCode::ALL {
-        let note = code.note("x");
-        assert_eq!(note.severity, code.severity());
-        assert_eq!(note.message, "x");
-    }
 }

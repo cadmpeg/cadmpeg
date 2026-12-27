@@ -10,6 +10,7 @@
 //! across thread counts.
 
 use cadmpeg_core::decode::{DecodeContext, DecodeTrace};
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 
@@ -17,33 +18,43 @@ use super::dense::{RecordKind, RecordTableView, FLAG_HAS_BSPLINE_MARKER, FLAG_HA
 use super::geometry::{
     analytic_procedural_surface, procedural_surface_definition_is_exact_carrier,
 };
-use super::{Carriers, FastMap, FastSet};
+use super::Carriers;
+use crate::fast_hash::{FastMap, FastSet};
 use crate::nurbs;
 use crate::nurbs::proc_curve::{DecodedProceduralCurve, HelixDefinition};
 use crate::nurbs::proc_surface::DecodedProceduralSurface;
 use crate::sab::{Record, Token};
 
-/// One pre-decoded carrier outcome with the exact trace of its decode.
 pub(super) struct PreDecoded<T> {
     pub(super) value: Option<T>,
     pub(super) trace: DecodeTrace,
 }
 
-/// Pre-decoded surface carrier data for a single `spline` record position.
+impl<T: Clone> PreDecoded<T> {
+    pub(super) fn or_decode(
+        pre: Option<&Self>,
+        ctx: &DecodeContext<'_>,
+        decode: impl FnOnce() -> Option<Result<T, CodecError>>,
+    ) -> Option<Result<T, CodecError>> {
+        match pre {
+            Some(pre) if ctx.accept_trace(&pre.trace) => pre.value.clone().map(Ok),
+            _ => decode(),
+        }
+    }
+}
+
 pub(super) struct PreDecodedSurface {
     pub(super) procedural: Option<PreDecoded<DecodedProceduralSurface>>,
     pub(super) cache: Option<PreDecoded<NurbsSurface>>,
     pub(super) untyped: bool,
 }
 
-/// Pre-decoded 3D curve carrier data for a single curve record position.
 pub(super) struct PreDecodedCurve {
     pub(super) procedural: Option<PreDecoded<DecodedProceduralCurve>>,
     pub(super) cacheless: Option<PreDecoded<HelixDefinition>>,
     pub(super) isoline: Option<PreDecoded<NurbsCurve>>,
 }
 
-/// Pre-decoded carriers keyed by record position (and pcurve selector).
 pub(super) struct PreDecodedCarriers {
     pub(super) surfaces: FastMap<usize, PreDecodedSurface>,
     pub(super) curves: FastMap<usize, PreDecodedCurve>,
@@ -274,15 +285,12 @@ fn predecode_surface(
     let untyped = surf_kind == RecordKind::Spline && !has_procedural;
     let cache = if !exact_cacheless && !has_surface_geo {
         let (res, trace) = local.record_trace(|| {
-            if untyped {
-                nurbs::core::untyped_surface_cache_resolving_refs(
-                    local,
-                    &surf_rec.tokens,
-                    token_table,
-                )
+            let fit = if untyped {
+                nurbs::core::SurfaceCacheFit::OnCache
             } else {
-                nurbs::core::surface_cache_resolving_refs(local, &surf_rec.tokens, token_table)
-            }
+                nurbs::core::SurfaceCacheFit::OnConstruction
+            };
+            nurbs::core::surface_cache_resolving_refs(local, &surf_rec.tokens, token_table, fit)
         });
         if local.resource_refusal().is_some() {
             return None;

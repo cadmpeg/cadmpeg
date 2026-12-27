@@ -5,47 +5,22 @@
 use cadmpeg_core::CodecError;
 
 use super::{encode, unsupported, Crate};
+use crate::text::half;
 use crate::text::syntax::{Dictionary, DictionaryValue, ListOp, Numbers, Packed, Reference, Value};
-use crate::text::value::{typed, Components, Typed};
+use crate::text::value::{
+    round_f32, round_to, typed, Component, Components, Shape, Typed, ValueType,
+};
+use crate::usdc::integers::Width;
 use crate::usdc::value::{
-    half, type_number, value_kind, Component, Shape, COMPRESSED_BIT, MIN_COMPRESSED_ARRAY,
+    ty, ARRAY_BIT, COMPRESSED_BIT, INLINED_BIT, LIST_EXPLICIT, LIST_VECTORS, MIN_COMPRESSED_ARRAY,
+    TYPE_SHIFT,
 };
 
-const ARRAY_BIT: u64 = 1 << 63;
-const INLINED_BIT: u64 = 1 << 62;
-const TYPE_SHIFT: u32 = 48;
-/// The most distinct values of a real array stored as a table.
 // resource-cap: MAX_REAL_TABLE = N
 const MAX_REAL_TABLE: usize = 1024;
-/// A real array is stored as a table when its element count exceeds its
-/// distinct values this many times.
 const REAL_TABLE_RATIO: usize = 4;
 
-/// Value types of the representations this writer builds (spec §9.6).
-pub(super) mod ty {
-    pub(in crate::usdc) const BOOL: u8 = 1;
-    pub(in crate::usdc) const STRING: u8 = 10;
-    pub(in crate::usdc) const TOKEN: u8 = 11;
-    pub(in crate::usdc) const DICTIONARY: u8 = 31;
-    pub(in crate::usdc) const TOKEN_LIST_OP: u8 = 32;
-    pub(in crate::usdc) const STRING_LIST_OP: u8 = 33;
-    pub(in crate::usdc) const PATH_LIST_OP: u8 = 34;
-    pub(in crate::usdc) const REFERENCE_LIST_OP: u8 = 35;
-    pub(in crate::usdc) const TOKEN_VECTOR: u8 = 41;
-    pub(in crate::usdc) const SPECIFIER: u8 = 42;
-    pub(in crate::usdc) const PERMISSION: u8 = 43;
-    pub(in crate::usdc) const VARIABILITY: u8 = 44;
-    pub(in crate::usdc) const VARIANT_SELECTIONS: u8 = 45;
-    pub(in crate::usdc) const TIME_SAMPLES: u8 = 46;
-    pub(in crate::usdc) const DOUBLE_VECTOR: u8 = 48;
-    pub(in crate::usdc) const LAYER_OFFSET_VECTOR: u8 = 49;
-    pub(in crate::usdc) const STRING_VECTOR: u8 = 50;
-    pub(in crate::usdc) const VALUE_BLOCK: u8 = 51;
-    pub(in crate::usdc) const PAYLOAD_LIST_OP: u8 = 55;
-}
-
-/// The representation of type `ty` with `payload`.
-pub(super) fn rep(ty: u8, payload: u64, array: bool, inlined: bool) -> u64 {
+pub(in crate::usdc) fn rep(ty: u8, payload: u64, array: bool, inlined: bool) -> u64 {
     let mut out = (u64::from(ty) << TYPE_SHIFT) | payload;
     if array {
         out |= ARRAY_BIT;
@@ -56,75 +31,17 @@ pub(super) fn rep(ty: u8, payload: u64, array: bool, inlined: bool) -> u64 {
     out
 }
 
-/// The crate value type of a text type name: role types store their
-/// component type (spec §7.2).
-fn crate_type(name: &str) -> Option<u8> {
-    for (role, count) in [
-        ("point3", 3),
-        ("normal3", 3),
-        ("vector3", 3),
-        ("color3", 3),
-        ("color4", 4),
-        ("texCoord2", 2),
-        ("texCoord3", 3),
-    ] {
-        if let Some(suffix) = name.strip_prefix(role) {
-            let precision = match suffix {
-                "h" => "half",
-                "f" => "float",
-                "d" => "double",
-                _ => return None,
-            };
-            return type_number(&format!("{precision}{count}"));
-        }
-    }
-    match name {
-        "frame4d" => type_number("matrix4d"),
-        // A time code is a double before 0.9.0.
-        "timecode" => type_number("double"),
-        _ => type_number(name),
-    }
+/// The value type that stores a value of text type `name`: a time code is a
+/// double before 0.9.0.
+fn stored_type(name: &str) -> Option<ValueType> {
+    ValueType::parse(if name == "timecode" { "double" } else { name })
 }
 
-/// The binary16 bits nearest `value`, ties to even.
-fn half_bits(value: f64) -> u16 {
-    let single = crate::text::value::round_f32(value);
-    let bits = single.to_bits();
-    let sign = u16::try_from((bits >> 16) & 0x8000).unwrap_or(0);
-    let exponent = i32::try_from((bits >> 23) & 0xFF).unwrap_or(0);
-    let mantissa = bits & 0x007F_FFFF;
-    if exponent == 0xFF {
-        let nan = if mantissa == 0 { 0 } else { 0x0200 };
-        return sign | 0x7C00 | nan;
-    }
-    let unbiased = exponent - 127;
-    if unbiased > 15 {
-        return sign | 0x7C00;
-    }
-    let (shift, implicit) = if unbiased >= -14 {
-        (13, (1 << 23) | mantissa)
-    } else {
-        let extra = u32::try_from(-14 - unbiased).unwrap_or(32);
-        if extra > 11 {
-            return sign;
-        }
-        (13 + extra, (1 << 23) | mantissa)
-    };
-    let shifted = implicit >> shift;
-    let remainder = implicit & ((1 << shift) - 1);
-    let halfway = 1 << (shift - 1);
-    let rounded = if remainder > halfway || (remainder == halfway && shifted & 1 == 1) {
-        shifted + 1
-    } else {
-        shifted
-    };
-    let magnitude = if unbiased >= -14 {
-        let biased = u32::try_from(unbiased + 15).unwrap_or(0);
-        (biased << 10) + (rounded - (1 << 10))
-    } else {
-        rounded
-    };
-    sign | u16::try_from(magnitude).unwrap_or(0x7C00)
+/// `values` in an integer type.
+fn narrowed<T: TryFrom<i128>>(values: &[i128]) -> Result<Vec<T>, CodecError> {
+    let narrow = |value: &i128| T::try_from(*value);
+    let narrowed: Result<Vec<T>, _> = values.iter().map(narrow).collect();
+    narrowed.map_err(|_| unsupported("an integer outside its type"))
 }
 
 impl Crate {
@@ -132,15 +49,14 @@ impl Crate {
         cadmpeg_core::decode::u64_from_index(self.out.len())
     }
 
-    /// A text value of the declared type `type_name`.
     pub(super) fn typed_value(
         &mut self,
         value: &Value,
         type_name: &str,
         array: bool,
     ) -> Result<u64, CodecError> {
-        if let (true, Value::Packed(packed), Some(ty)) = (array, value, crate_type(type_name)) {
-            if let Some(rep) = self.direct(packed, ty)? {
+        if let (true, Value::Packed(packed), Some(kind)) = (array, value, stored_type(type_name)) {
+            if let Some(rep) = self.direct(packed, kind)? {
                 return Ok(rep);
             }
         }
@@ -149,16 +65,13 @@ impl Crate {
         self.typed(&typed, type_name)
     }
 
-    fn direct(&mut self, packed: &Packed, ty: u8) -> Result<Option<u64>, CodecError> {
-        let Some(kind) = value_kind(ty) else {
-            return Ok(None);
-        };
+    fn direct(&mut self, packed: &Packed, kind: ValueType) -> Result<Option<u64>, CodecError> {
         let width = packed.width;
         if width == 0 || kind.shape.components() != width || kind.shape == Shape::Quaternion {
             return Ok(None);
         }
         let start = self.here();
-        let mut repr = rep(ty, start, true, false);
+        let mut repr = rep(kind.number, start, true, false);
         let count = |out: &mut Vec<u8>, n: usize| {
             out.extend_from_slice(&cadmpeg_core::decode::u64_from_index(n / width).to_le_bytes());
         };
@@ -176,7 +89,7 @@ impl Crate {
                 }
                 count(&mut self.out, values.len());
                 if width == 1 && values.len() >= MIN_COMPRESSED_ARRAY {
-                    encode::indices(values, &mut self.out)?;
+                    encode::integers(values, &mut self.out)?;
                     repr |= COMPRESSED_BIT;
                 } else {
                     self.out.reserve(values.len() * 4);
@@ -193,8 +106,9 @@ impl Crate {
                 }
                 count(&mut self.out, *len);
                 if *len >= MIN_COMPRESSED_ARRAY {
-                    encode::sequence32(
-                        std::iter::repeat_n(value.cast_signed(), *len),
+                    encode::deltas(
+                        std::iter::repeat_n(*value, *len),
+                        Width::Bits32,
                         &mut self.out,
                     )?;
                     repr |= COMPRESSED_BIT;
@@ -231,9 +145,9 @@ impl Crate {
     }
 
     fn typed(&mut self, typed: &Typed, type_name: &str) -> Result<u64, CodecError> {
-        let ty = crate_type(type_name)
+        let kind = stored_type(type_name)
             .ok_or_else(|| unsupported(&format!("the value type {type_name}")))?;
-        let kind = value_kind(ty).ok_or_else(|| unsupported(type_name))?;
+        let ty = kind.number;
         let quaternion = kind.shape == Shape::Quaternion;
         let components = match &typed.components {
             Components::Texts(texts) => {
@@ -263,11 +177,11 @@ impl Crate {
                         .or_else(|_| i32::try_from(value).map(i32::cast_unsigned))
                         .map_err(|_| unsupported("an integer outside its type"))?
                 }
-                (Lane::Reals(values), Component::F16) => {
-                    u32::from(half_bits(values.first().copied().unwrap_or(0.0)))
-                }
+                (Lane::Reals(values), Component::F16) => u32::from(half::encode(round_f32(
+                    values.first().copied().unwrap_or(0.0),
+                ))),
                 (Lane::Reals(values), _) => {
-                    crate::text::value::round_f32(values.first().copied().unwrap_or(0.0)).to_bits()
+                    round_f32(values.first().copied().unwrap_or(0.0)).to_bits()
                 }
             };
             return Ok(rep(ty, u64::from(bits), false, true));
@@ -336,18 +250,16 @@ impl Crate {
             }
             (Lane::Reals(values), Component::F16) => {
                 self.out
-                    .extend_from_slice(&half_bits(values[at]).to_le_bytes());
+                    .extend_from_slice(&half::encode(round_f32(values[at])).to_le_bytes());
             }
             (Lane::Reals(values), Component::F32) => self
                 .out
-                .extend_from_slice(&crate::text::value::round_f32(values[at]).to_le_bytes()),
+                .extend_from_slice(&round_f32(values[at]).to_le_bytes()),
             (Lane::Reals(values), _) => self.out.extend_from_slice(&values[at].to_le_bytes()),
         }
         Ok(())
     }
 
-    /// A vector at its offset: a `uint64` count, then each item as
-    /// `write` appends it.
     fn counted_vector<T>(
         &mut self,
         ty: u8,
@@ -407,7 +319,6 @@ impl Crate {
         rep(ty::VARIANT_SELECTIONS, start, false, false)
     }
 
-    /// The dictionary record of `dictionary`, after the values it boxes.
     fn dictionary_record(&mut self, dictionary: &Dictionary) -> Result<Vec<u8>, CodecError> {
         let mut entries = Vec::new();
         for entry in &dictionary.entries {
@@ -426,7 +337,6 @@ impl Crate {
             .to_vec();
         for (key, value) in entries {
             record.extend_from_slice(&key.to_le_bytes());
-            // The boxed representation follows its offset.
             record.extend_from_slice(&8_i64.to_le_bytes());
             record.extend_from_slice(&value.to_le_bytes());
         }
@@ -443,63 +353,32 @@ impl Crate {
         Ok(rep(ty::DICTIONARY, start, false, false))
     }
 
-    /// A list operation of type `ty` whose parts are the items each list
-    /// operation keyword states; `None` is the explicit list.
     pub(super) fn list_op(
         &mut self,
         ty: u8,
         parts: &[(Option<ListOp>, Vec<ListItem<'_>>)],
     ) -> Result<u64, CodecError> {
-        const EXPLICIT: u8 = 1;
-        const EXPLICIT_ITEMS: u8 = 1 << 1;
-        const ADDED: u8 = 1 << 2;
-        const DELETED: u8 = 1 << 3;
-        const ORDERED: u8 = 1 << 4;
-        const PREPENDED: u8 = 1 << 5;
-        const APPENDED: u8 = 1 << 6;
-        let mut slots: [Option<Vec<u8>>; 6] = Default::default();
         let mut header = 0;
+        let mut vectors: [Option<(usize, Vec<u8>)>; 6] = Default::default();
         for (op, items) in parts {
-            let (bit, slot) = match op {
-                None => (EXPLICIT | EXPLICIT_ITEMS, 0),
-                Some(ListOp::Add) => (ADDED, 1),
-                Some(ListOp::Prepend) => (PREPENDED, 2),
-                Some(ListOp::Append) => (APPENDED, 3),
-                Some(ListOp::Delete) => (DELETED, 4),
-                Some(ListOp::Reorder) => (ORDERED, 5),
-            };
-            header |= bit;
-            let mut bytes = Vec::new();
-            for item in items {
-                self.list_item(item, &mut bytes)?;
+            for ((bit, stored), vector) in LIST_VECTORS.iter().zip(&mut vectors) {
+                if stored != op {
+                    continue;
+                }
+                header |= bit | if op.is_none() { LIST_EXPLICIT } else { 0 };
+                let (count, bytes) = vector.get_or_insert_default();
+                *count += items.len();
+                for item in items {
+                    self.list_item(item, bytes)?;
+                }
             }
-            let entry = slots[slot].get_or_insert_with(Vec::new);
-            entry.extend_from_slice(&bytes);
         }
-        let counts: Vec<usize> = parts
-            .iter()
-            .fold([0_usize; 6], |mut counts, (op, items)| {
-                let slot = match op {
-                    None => 0,
-                    Some(ListOp::Add) => 1,
-                    Some(ListOp::Prepend) => 2,
-                    Some(ListOp::Append) => 3,
-                    Some(ListOp::Delete) => 4,
-                    Some(ListOp::Reorder) => 5,
-                };
-                counts[slot] += items.len();
-                counts
-            })
-            .to_vec();
         let start = self.here();
         self.out.push(header);
-        for (slot, bytes) in slots.iter().enumerate() {
-            if let Some(bytes) = bytes {
-                self.out.extend_from_slice(
-                    &cadmpeg_core::decode::u64_from_index(counts[slot]).to_le_bytes(),
-                );
-                self.out.extend_from_slice(bytes);
-            }
+        for (count, bytes) in vectors.iter().flatten() {
+            self.out
+                .extend_from_slice(&cadmpeg_core::decode::u64_from_index(*count).to_le_bytes());
+            self.out.extend_from_slice(bytes);
         }
         Ok(rep(ty, start, false, false))
     }
@@ -554,25 +433,14 @@ impl Crate {
     }
 }
 
-/// The bytes of `value` as a `component` real.
 fn real_bytes(value: f64, component: Component) -> Vec<u8> {
     match component {
-        Component::F16 => half_bits(value).to_le_bytes().to_vec(),
-        Component::F32 => crate::text::value::round_f32(value).to_le_bytes().to_vec(),
+        Component::F16 => half::encode(round_f32(value)).to_le_bytes().to_vec(),
+        Component::F32 => round_f32(value).to_le_bytes().to_vec(),
         _ => value.to_le_bytes().to_vec(),
     }
 }
 
-/// `value` as a reader of a `component` real reads it back.
-fn stored_real(value: f64, component: Component) -> f64 {
-    match component {
-        Component::F16 => half(half_bits(value)),
-        Component::F32 => f64::from(crate::text::value::round_f32(value)),
-        _ => value,
-    }
-}
-
-/// The 32-bit integer equal to the stored `value`.
 fn exact_integer(value: f64) -> Option<i32> {
     cadmpeg_core::convert::truncate_f64_to_i32(value).filter(|integer| {
         f64::from(*integer) == value && (value != 0.0 || value.is_sign_positive())
@@ -582,46 +450,24 @@ fn exact_integer(value: f64) -> Option<i32> {
 /// The compressed array data (spec §9.7) of a scalar array of `component`
 /// with `lane` elements, or `None` when no compressed form holds it.
 fn compressed(lane: &Lane, component: Component) -> Result<Option<Vec<u8>>, CodecError> {
-    let range = || unsupported("an integer outside its type");
     let mut out = cadmpeg_core::decode::u64_from_index(lane.len())
         .to_le_bytes()
         .to_vec();
     match (lane, component) {
         (Lane::Integers(values), Component::I32) => {
-            let values = values
-                .iter()
-                .map(|value| i32::try_from(*value).map_err(|_| range()))
-                .collect::<Result<Vec<_>, _>>()?;
-            encode::integers(&values, &mut out)?;
+            encode::integers(&narrowed::<i32>(values)?, &mut out)?;
         }
         (Lane::Integers(values), Component::U32) => {
-            let values = values
-                .iter()
-                .map(|value| {
-                    u32::try_from(*value)
-                        .map(u32::cast_signed)
-                        .map_err(|_| range())
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            encode::integers(&values, &mut out)?;
+            encode::integers(&narrowed::<u32>(values)?, &mut out)?;
         }
         (Lane::Integers(values), Component::I64) => {
-            let values = values
-                .iter()
-                .map(|value| i64::try_from(*value).map_err(|_| range()))
-                .collect::<Result<Vec<_>, _>>()?;
-            encode::wide_integers(&values, &mut out)?;
+            let values = narrowed::<i64>(values)?;
+            encode::deltas(values.iter().copied(), Width::Bits64, &mut out)?;
         }
         (Lane::Integers(values), Component::U64) => {
-            let values = values
-                .iter()
-                .map(|value| {
-                    u64::try_from(*value)
-                        .map(u64::cast_signed)
-                        .map_err(|_| range())
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            encode::wide_integers(&values, &mut out)?;
+            let values = narrowed::<u64>(values)?;
+            let values = values.iter().map(|value| value.cast_signed());
+            encode::deltas(values, Width::Bits64, &mut out)?;
         }
         (Lane::Reals(values), Component::F16 | Component::F32 | Component::F64) => {
             if !compress_reals(values, component, &mut out)? {
@@ -645,7 +491,7 @@ fn compress_reals(
     let mut indices = Vec::new();
     let mut tabulate = true;
     for &v in values {
-        let value = stored_real(v, component);
+        let value = round_to(v, component);
         if integral {
             if let Some(i) = exact_integer(value) {
                 integers.push(i);
@@ -685,9 +531,7 @@ fn compress_reals(
     Ok(true)
 }
 
-/// The flat components of a value, as the crate stores them.
 enum Lane {
-    /// String or token indices.
     Indices(Vec<u32>),
     Integers(Vec<i128>),
     Reals(Vec<f64>),
@@ -703,12 +547,10 @@ impl Lane {
     }
 }
 
-/// One item of a list operation.
 pub(super) enum ListItem<'a> {
     Token(&'a str),
     String(&'a str),
     Path(&'a str),
-    /// A reference, or a payload when the flag is set.
     Reference(&'a Reference, bool),
 }
 

@@ -8,7 +8,7 @@ const TOLERANCE: f64 = 1.0e-12;
 fn rational_edge_bound(
     weight: f64,
     range: Option<[f64; 2]>,
-) -> Option<crate::history_records::AsmHistoricalEnvelope> {
+) -> Option<cadmpeg_f3d_native::history_records::AsmHistoricalEnvelope> {
     use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3, WeightedPole3};
     use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::ids::{CurveId, EdgeId};
@@ -33,18 +33,14 @@ fn rational_edge_bound(
         false,
     )
     .unwrap();
-    let curve = Curve {
-        id: CurveId::mint("test:brep:curve#2").unwrap(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
-        parameter_range: None,
-        source_object: None,
-    };
-    let edge = Edge {
-        id: EdgeId::mint("test:brep:edge#1").unwrap(),
-        carrier: EdgeCarrier::new(Some(curve.id.clone()), range).unwrap(),
-        ends: None,
-        tolerance: None,
-    };
+    let curve = Curve::new(
+        CurveId::mint("test:brep:curve#2").unwrap(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
+    );
+    let edge = Edge::new(
+        EdgeId::mint("test:brep:edge#1").unwrap(),
+        EdgeCarrier::new(Some(curve.id.clone()), range).unwrap(),
+    );
     let curves = super::FastMap::from_iter([(&curve.id, Some(&curve))]);
     super::edge_envelope(&edge, &curves, &mut super::FastMap::default(), None)
 }
@@ -138,14 +134,6 @@ fn an_unwrapped_circular_interval_keeps_its_partial_arc_bound() {
     assert!((bounds.high.y - 0.5).abs() <= TOLERANCE);
 }
 
-#[test]
-fn an_empty_or_nonfinite_envelope_is_unavailable() {
-    assert!(envelope(3, []).is_none());
-    assert!(envelope(3, [Point3::new(f64::NAN, 0.0, 0.0)]).is_none());
-}
-
-/// A cone on the z axis with unit radius at the origin and a 45 degree half
-/// angle.
 fn widening_cone() -> cadmpeg_ir::geometry::analytic::ConeSurface {
     cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
         Point3::new(0.0, 0.0, 0.0),

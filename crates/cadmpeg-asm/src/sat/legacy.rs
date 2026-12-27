@@ -8,9 +8,6 @@ use cadmpeg_ir::units::reference::ReferenceRule;
 use cadmpeg_ir::units::UnitVector3;
 use Slot::{DLen, DLenSentinel, OptB, Sense, Sides, Sub, UvSense, VLen, VUnit, B, D, L, P, R, S};
 
-/// These subtype layouts start with the solved block, with an optional `full`
-/// cache form. The remaining construction context stays lexical when its layout
-/// is not represented by the modern native construction grammar.
 pub(super) fn cache_tail(
     cur: &mut Cur<'_, '_, '_>,
     out: &mut Vec<Token>,
@@ -46,7 +43,7 @@ pub(super) fn type_record(
     scale: f64,
     save_format: u32,
     out: &mut Vec<Token>,
-) -> Result<bool, TypedRecordFailure> {
+) -> Result<Option<bool>, TypedRecordFailure> {
     let shapes: &[&[Slot]] = match head {
         "body" | "lump" | "loop" => &[&[R, R, R]],
         "wire" => &[&[R, R, R, R, B]],
@@ -87,7 +84,7 @@ pub(super) fn type_record(
         "spline" => &[&[Sense, Sub]],
         "intcurve" => &[&[Sense, Sub]],
         "pcurve" => &[&[L, R, D, D], &[L, Sense, Sub, D, D]],
-        _ => return Ok(false),
+        _ => return Ok(None),
     };
     for slots in shapes {
         let mut cur = Cur {
@@ -98,12 +95,11 @@ pub(super) fn type_record(
             failure: None,
             resource: None,
             ctx,
+            used_legacy_cache_tail: false,
         };
         out.clear();
         let matched = (|| {
             take_slot(&mut cur, R, out)?;
-            // No entity id or pattern reference exists in these layouts.
-            // Null markers keep the downstream field positions uniform.
             cur.push_token(out, Token::Long(-1));
             if head != "transform" {
                 cur.push_token(out, Token::Ref(-1));
@@ -155,8 +151,6 @@ pub(super) fn type_record(
                     take_slot(&mut cur, *slot, out)?;
                 }
                 if matches!(head, "edge" | "tedge") && save_format < 500 && index < 2 {
-                    // These saves carry no endpoint parameters. An absent
-                    // marker is not a numeric parameter estimate.
                     cur.push_token(out, Token::False);
                 }
                 if head == "shell" && save_format < 107 && index == 2 {
@@ -167,8 +161,6 @@ pub(super) fn type_record(
                 cur.push_token(out, Token::False);
             }
             if head == "plane" && save_format < 103 {
-                // The plane stores no chart axis. A unit axis keeps the
-                // coordinates of the plane in the length unit of the stream.
                 let Some(Token::Vector3([x, y, z])) = out.last() else {
                     return None;
                 };
@@ -202,15 +194,13 @@ pub(super) fn type_record(
         match (cur.resource, cur.failure) {
             (Some(error), _) => return Err(TypedRecordFailure::Resource(error)),
             (_, Some(error)) => return Err(TypedRecordFailure::Type(error)),
-            _ if matched => return Ok(true),
+            _ if matched => return Ok(Some(cur.used_legacy_cache_tail)),
             _ => {}
         }
     }
-    Ok(false)
+    Ok(None)
 }
 
-/// Read the ACIS base extension separately from the shared entity fields.
-/// Later ACIS records also carry class-specific tails after those fields.
 pub(super) fn type_extended_record(
     ctx: &DecodeContext<'_>,
     head: &str,
@@ -218,11 +208,11 @@ pub(super) fn type_extended_record(
     scale: f64,
     save_format: u32,
     out: &mut Vec<Token>,
-) -> Result<bool, TypedRecordFailure> {
+) -> Result<Option<bool>, TypedRecordFailure> {
     if !matches!(prims.get(2), Some(Prim::Integer(_)))
         || !matches!(prims.get(3), Some(Prim::Ref(_)))
     {
-        return Ok(false);
+        return Ok(None);
     }
     for slots in super::head_shapes(head) {
         let mut cur = Cur {
@@ -233,6 +223,7 @@ pub(super) fn type_extended_record(
             failure: None,
             resource: None,
             ctx,
+            used_legacy_cache_tail: false,
         };
         out.clear();
         let matched = (|| {
@@ -263,11 +254,11 @@ pub(super) fn type_extended_record(
         match (cur.resource, cur.failure) {
             (Some(error), _) => return Err(TypedRecordFailure::Resource(error)),
             (_, Some(error)) => return Err(TypedRecordFailure::Type(error)),
-            _ if matched => return Ok(true),
+            _ if matched => return Ok(Some(cur.used_legacy_cache_tail)),
             _ => {}
         }
     }
-    Ok(false)
+    Ok(None)
 }
 
 #[cfg(test)]

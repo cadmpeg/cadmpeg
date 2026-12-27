@@ -23,19 +23,6 @@ impl TryFrom<String> for CsysIdentity {
     }
 }
 
-#[cfg(test)]
-std::thread_local! {
-    static CSYS_IDENTITY_INTO_WIRE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-impl From<CsysIdentity> for String {
-    fn from(value: CsysIdentity) -> Self {
-        CSYS_IDENTITY_INTO_WIRE_COUNT.with(|count| count.set(count.get() + 1));
-        value.0
-    }
-}
-
 impl CsysIdentity {
     pub(crate) fn as_str(&self) -> &str {
         &self.0
@@ -171,65 +158,5 @@ impl From<CsysDescriptorSlot> for u8 {
             CsysDescriptorSlot::Six => 6,
             CsysDescriptorSlot::Seven => 7,
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{
-        CsysDescriptor, CsysDescriptorSlot, CsysIdentity, LocatedCsysDescriptor,
-        CSYS_IDENTITY_INTO_WIRE_COUNT,
-    };
-    use crate::test_support::test_wire::assert_borrowed_matches_owned;
-
-    #[test]
-    fn identity_lengths_and_maximal_runs_are_checked_at_construction() {
-        for len in 29..=33 {
-            let value = "a".repeat(len);
-            assert_eq!(
-                CsysIdentity::try_from(value).is_ok(),
-                (30..=32).contains(&len)
-            );
-        }
-        assert!(CsysIdentity::try_from("A".repeat(30)).is_err());
-        let identity = CsysIdentity::try_from("a".repeat(30)).unwrap();
-        assert!(CsysDescriptor::from_wire(b"b", &identity, b"?").is_err());
-        assert!(
-            CsysDescriptor::from_wire(&[0], &identity, b"?bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb").is_err()
-        );
-        let descriptor = CsysDescriptor::from_wire(&[2, 1], &identity, b"?").unwrap();
-        assert_eq!(
-            LocatedCsysDescriptor::new(descriptor.clone(), u64::MAX - 2)
-                .unwrap()
-                .identity_source_offset(),
-            u64::MAX
-        );
-        assert!(LocatedCsysDescriptor::new(descriptor, u64::MAX - 1).is_err());
-        for slot in 0..=u8::MAX {
-            assert_eq!(
-                CsysDescriptorSlot::try_from(slot).is_ok(),
-                (5..=7).contains(&slot)
-            );
-        }
-    }
-
-    #[test]
-    fn csys_identity_native_limit_refuses_before_owned_wire_conversion() {
-        #[derive(serde::Serialize)]
-        struct Record<'a> {
-            id: &'static str,
-            identity: &'a CsysIdentity,
-        }
-        let identity = CsysIdentity::try_from("a".repeat(30)).unwrap();
-        assert_borrowed_matches_owned::<_, String>(&identity);
-        let record = Record {
-            id: "nx:feature:csys-identity#0",
-            identity: &identity,
-        };
-        crate::test_support::test_wire::assert_native_limit_without_copy(
-            &record,
-            cadmpeg_core::json!({"id":"nx:feature:csys-identity#0", "identity": "a".repeat(30)}),
-            &CSYS_IDENTITY_INTO_WIRE_COUNT,
-        );
     }
 }

@@ -6,14 +6,16 @@ use super::{
     blend_surface_definition_with_index, curve_fit_tolerance_with_index,
     support_pair_edge_with_index, RailCandidate, RAIL_ORDER_STATIONS,
 };
-use crate::xt::emitted::replay_solves::{CompactInputKey, StateVersion};
+use crate::xt::emitted::replay_solves::{CompactInputKey, KeySink, StateVersion};
 use cadmpeg_ir::geometry::{
     procedural_curves::ProceduralCurveDefinition, procedural_surfaces::ProceduralSurfaceDefinition,
     CurveGeometry,
 };
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
-use cadmpeg_ir::index::{FastBuildHasher, ModelIndex, StandardIndex};
+use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::topology::owners::loops_from_faces;
 use std::collections::HashMap;
 
 pub(crate) type Samples<'a> = HashMap<&'a SurfaceId, Vec<Point3>, FastBuildHasher>;
@@ -30,13 +32,7 @@ pub(crate) fn settled_blend_points_for_surfaces<'a>(
             face_surface.insert(&face.id, &face.surface);
         }
     }
-    let mut loop_surface: HashMap<&'a cadmpeg_ir::ids::LoopId, &'a SurfaceId, FastBuildHasher> =
-        HashMap::with_hasher(FastBuildHasher::default());
-    for loop_ in &ir.geometry.loops {
-        if let Some(&surface) = face_surface.get(&loop_.face) {
-            loop_surface.insert(&loop_.id, surface);
-        }
-    }
+    let loop_surface = loops_from_faces(&face_surface, &ir.geometry.loops);
     let mut out: Samples<'a> = HashMap::with_hasher(FastBuildHasher::default());
     for coedge in &ir.geometry.coedges {
         let Some(&surface) = loop_surface.get(&coedge.owner_loop) else {
@@ -168,7 +164,6 @@ impl Inputs<'_, '_> {
     }
 
     fn support(&mut self, id: &SurfaceId, depth: usize) -> Option<()> {
-        // Deep or cyclic constructions use the evaluator directly.
         if depth > 8 {
             return None;
         }

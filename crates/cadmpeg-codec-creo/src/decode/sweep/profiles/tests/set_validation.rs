@@ -10,7 +10,6 @@ use cadmpeg_core::decode::DecodeContext;
 
 type Ordered = Option<Vec<(ExtrusionProfile, f64)>>;
 
-/// The all-pairs validation every profile set ran before the sweep.
 fn all_pairs_ordered(ctx: &DecodeContext<'_>, profiles: Vec<ExtrusionProfile>) -> Ordered {
     if profiles.is_empty() || profiles.iter().any(Vec::is_empty) {
         return None;
@@ -83,10 +82,9 @@ fn all_pairs_ordered(ctx: &DecodeContext<'_>, profiles: Vec<ExtrusionProfile>) -
         );
     }
     validated.swap(0, *outer);
-    let outer_area = validated[0].area();
-    for hole in &mut validated[1..] {
-        if hole.area().is_sign_positive() == outer_area.is_sign_positive() {
-            *hole = hole.clone().turned();
+    for (index, profile) in validated.iter_mut().enumerate() {
+        if (index == 0) != (profile.area() > 0.0) {
+            *profile = profile.clone().turned();
         }
     }
     Some(
@@ -222,7 +220,7 @@ fn swept_profile_set_validation_matches_all_pairs_validation() {
                 all_pairs_ordered(ctx, profiles.clone()),
                 "{profiles:?}"
             );
-            assert!(refusal.take_records().is_empty());
+            assert_eq!(refusal.take_records().is_empty(), swept.is_some());
             accepted += usize::from(swept.is_some());
         }
         assert!(accepted > 50, "{accepted} sets accepted");

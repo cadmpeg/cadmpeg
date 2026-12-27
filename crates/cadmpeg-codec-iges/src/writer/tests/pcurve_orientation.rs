@@ -13,9 +13,6 @@ use cadmpeg_ir::CadIr;
 #[test]
 fn a_pcurve_end_whose_support_point_overflows_is_refused_as_non_finite() {
     test_ctx!(ctx);
-    // The plane's origin is the largest finite x coordinate: the pcurve end
-    // u = MAX maps to a point without a finite x, and the start u = -MAX
-    // maps to the model origin.
     let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
         cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
             Point3::new(f64::MAX, 0.0, 0.0),
@@ -51,11 +48,7 @@ fn a_pcurve_end_whose_support_point_overflows_is_refused_as_non_finite() {
         coedge: None,
     };
     let error = context
-        .map(&[PcurveUse {
-            pcurve: id,
-            isoparametric: None,
-            parameter_range: None,
-        }])
+        .map(&[PcurveUse::new(id)])
         .expect_err("the end has no finite point");
     assert_eq!(
         error.to_string(),
@@ -66,8 +59,6 @@ fn a_pcurve_end_whose_support_point_overflows_is_refused_as_non_finite() {
     );
 }
 
-/// The error the orientation context states for the single use of a line
-/// pcurve over `[-1, 1]` on `surface`.
 fn line_pcurve_end_error(surface: &SurfaceGeometry, line: LinePcurve) -> String {
     test_ctx!(ctx);
     let id = PcurveId::mint("test:iges:pcurve#overflow").expect("identity grammar");
@@ -94,31 +85,17 @@ fn line_pcurve_end_error(surface: &SurfaceGeometry, line: LinePcurve) -> String 
         coedge: None,
     };
     context
-        .map(&[PcurveUse {
-            pcurve: id,
-            isoparametric: None,
-            parameter_range: None,
-        }])
+        .map(&[PcurveUse::new(id)])
         .expect_err("the end has no finite point")
         .to_string()
 }
 
 fn origin_plane() -> SolvedSurfaceGeometry {
-    SolvedSurfaceGeometry::Plane(
-        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("valid PlaneSurface fixture"),
-    )
+    cadmpeg_test_support::model::xy_plane()
 }
 
 #[test]
 fn a_pcurve_end_whose_placed_support_point_overflows_is_refused_as_non_finite() {
-    // The placement adds the largest finite x coordinate: the pcurve end
-    // u = MAX maps to a point without a finite x, and the start u = -MAX
-    // maps to the model origin.
     let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Transformed(
         cadmpeg_ir::geometry::PlacedSurface::try_new(
             Box::new(origin_plane()),
@@ -144,8 +121,6 @@ fn a_pcurve_end_whose_placed_support_point_overflows_is_refused_as_non_finite() 
 
 #[test]
 fn a_pcurve_end_whose_line_point_overflows_is_refused_as_non_finite() {
-    // The line reaches u = MAX + MAX at its end and u = 0 at its start; the
-    // plane maps the end to a point without a finite coordinate.
     let line = LinePcurve::try_new(Point2::new(f64::MAX, 0.0), Point2::new(f64::MAX, 0.0))
         .expect("valid LinePcurve fixture");
     assert_eq!(
@@ -159,10 +134,6 @@ fn a_pcurve_end_whose_line_point_overflows_is_refused_as_non_finite() {
 
 #[test]
 fn a_pcurve_on_an_extrusion_whose_directrix_acceleration_overflows_maps_to_finite_points() {
-    // The directrix is the circle of radius 2 about (-2, 0, 0) stretched by
-    // MAX in x: at angle 0 its point is the origin and its acceleration
-    // overflows. The extrusion point reads the directrix point alone, so the
-    // pcurve (0, 1 + t) over [-1, 1] maps to the origin and to (0, 0, 2).
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
     use cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction;
     use cadmpeg_ir::geometry::{
@@ -175,10 +146,9 @@ fn a_pcurve_on_an_extrusion_whose_directrix_acceleration_overflows_maps_to_finit
         .expect("identity grammar");
     let id = PcurveId::mint("test:iges:pcurve#extrusion").expect("identity grammar");
     let mut ir = CadIr::empty();
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: directrix.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Transformed(
+    ir.geometry.curves.push(Curve::new(
+        directrix.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Transformed(
             PlacedCurve::try_new(
                 Box::new(SolvedCurveGeometry::Circle(
                     cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
@@ -198,8 +168,7 @@ fn a_pcurve_on_an_extrusion_whose_directrix_acceleration_overflows_maps_to_finit
             )
             .expect("valid PlacedCurve fixture"),
         )),
-        source_object: None,
-    });
+    ));
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
         construction.clone(),
         ProceduralSurfaceDefinition::Extrusion(
@@ -244,11 +213,7 @@ fn a_pcurve_on_an_extrusion_whose_directrix_acceleration_overflows_maps_to_finit
     };
     assert_eq!(
         context
-            .map(&[PcurveUse {
-                pcurve: id,
-                isoparametric: None,
-                parameter_range: None,
-            }])
+            .map(&[PcurveUse::new(id)])
             .map_err(|error| error.to_string()),
         Ok(vec![(
             Point3::new(0.0, 0.0, 0.0),

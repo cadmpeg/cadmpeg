@@ -41,7 +41,7 @@ fn generated_source_less_closed_circle_edge_without_range_spans_one_revolution()
 }
 
 #[test]
-fn generated_source_less_closed_edge_off_its_carrier_start_without_range_drops_its_body() {
+fn generated_source_less_closed_edge_off_its_carrier_start_spans_one_revolution_from_its_vertex() {
     let mut source_less = cadmpeg_test_support::solids::solid_cylinder();
     let bottom = source_less
         .geometry
@@ -58,12 +58,24 @@ fn generated_source_less_closed_edge_off_its_carrier_start_without_range_drops_i
         )
         .expect("circle"),
     ));
-    crate::test_support::assert_written_with_loss(
+    let round_trip = round_trip::write_and_decode(
         &source_less,
-        None,
-        &crate::loss::F3dLossCode::WriterBodyOmitted
-            .kind()
-            .to_string(),
-        "requires a parameter range",
+        "source-less cylinder encode",
+        "source-less cylinder round trip",
+    );
+    let turn = std::f64::consts::TAU;
+    let from_vertex = [0.75 * turn, 1.75 * turn];
+    assert!(
+        round_trip.ir().geometry.edges.iter().any(|edge| {
+            edge.param_range().is_some_and(|range| {
+                range
+                    .get()
+                    .into_iter()
+                    .zip(from_vertex)
+                    .all(|(value, expected)| (value - expected).abs() <= 1.0e-12)
+            })
+        }),
+        "{:#?}",
+        round_trip.ir().geometry.edges
     );
 }

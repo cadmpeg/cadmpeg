@@ -165,16 +165,6 @@ fn a_catmull_rom_curve_interpolates_its_inner_points() {
 }
 
 #[test]
-fn invalid_counts_are_rejected_per_curve() {
-    let read = curves(
-        "BasisCurves",
-        "int[] curveVertexCounts = [5, 4]\npoint3f[] points = [(0, 0, 0), (1, 0, 0), (2, 0, 0), (3, 0, 0), (4, 0, 0), (0, 1, 0), (1, 1, 0), (2, 1, 0), (3, 1, 0)]",
-    );
-    assert_eq!(read.curves.len(), 1);
-    assert_eq!((read.broken, read.unread), (1, 0));
-}
-
-#[test]
 fn nurbs_curves_split_their_flat_arrays() {
     let read = curves(
         "NurbsCurves",
@@ -188,4 +178,40 @@ fn nurbs_curves_split_their_flat_arrays() {
     let line = &read.curves[1];
     assert_eq!(line.knots, [0.0, 0.0, 2.0, 2.0]);
     assert_eq!(line.range, Some([0.0, 1.0]));
+}
+
+#[test]
+fn a_nurbs_curve_batch_with_a_wrong_weight_count_is_unreadable() {
+    let body = "int[] curveVertexCounts = [4]\nint[] order = [2]\ndouble[] knots = [0, 0, 1, 2, 3, 3]\npoint3f[] points = [(0, 0, 0), (1, 0, 0), (2, 0, 0), (3, 0, 0)]\ndouble[] pointWeights = [1, 2, 1]";
+    let text = format!("#usda 1.0\ndef NurbsCurves \"C\"\n{{\n{body}\n}}\n");
+    with_layer(&text, |stage, issues| {
+        assert_eq!(
+            nurbs_curves(&stage.prims[0], issues),
+            Err(cadmpeg_ir::unknown::part::Cause::Unreadable)
+        );
+    });
+}
+
+#[test]
+fn no_curve_is_read_after_a_curve_with_no_vertex_count() {
+    let points = "point3f[] points = [(0, 0, 0), (1, 0, 0), (2, 0, 0), (3, 0, 0)]";
+    for counts in ["[-1, 4]", "[9, 4]"] {
+        let batch = curves(
+            "NurbsCurves",
+            &format!("int[] curveVertexCounts = {counts}\nint[] order = [2, 2]\ndouble[] knots = [7, 7, 8, 9, 10, 10, 0, 0, 1, 2, 3, 3]\n{points}"),
+        );
+        assert_eq!((batch.curves.len(), batch.broken), (0, 2), "{counts}");
+        let batch = curves(
+            "BasisCurves",
+            &format!(
+                "int[] curveVertexCounts = {counts}\nuniform token type = \"linear\"\n{points}"
+            ),
+        );
+        assert_eq!((batch.curves.len(), batch.broken), (0, 2), "{counts}");
+    }
+    let batch = curves(
+        "NurbsCurves",
+        &format!("int[] curveVertexCounts = [2, 2]\nint[] order = [-1, 2]\ndouble[] knots = [0, 0, 1, 1]\n{points}"),
+    );
+    assert_eq!((batch.curves.len(), batch.broken), (0, 2));
 }

@@ -8,7 +8,7 @@
 //! subset runs on its local parameter, which is 0 at its first trim and runs in
 //! its sense.
 
-use super::FastMap;
+use crate::fast_hash::FastMap;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry};
@@ -34,8 +34,6 @@ fn shift_curve(curve: &mut Curve, shift: f64) -> Result<(), CodecError> {
     Ok(())
 }
 
-/// Move each subset's spline cache and every interval on the subset onto its
-/// local parameter.
 pub(super) fn localize_subsets(
     curves: &mut [Curve],
     edges: &mut [Edge],

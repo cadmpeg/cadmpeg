@@ -3,8 +3,9 @@
 
 use crate::design_read::nodes::{Node, Role};
 use crate::records::FeatureHistory;
-/// Bind each sketch feature to the only sketch of its name, or the only sketch
-/// feature to the only sketch, and identify features that repeat it.
+use crate::sole::sole;
+use cadmpeg_core::text::NamedCount;
+
 pub(crate) fn bind_unique_sketch_feature(
     nodes: &mut [Node],
     sketches: &[crate::design_read::sketches::Sketch],
@@ -30,15 +31,13 @@ pub(crate) fn bind_unique_sketch_feature(
         {
             continue;
         }
-        let mut matches = sketches
-            .iter()
-            .filter(|sketch| sketch.name.as_deref() == Some(name));
-        let Some(sketch) = matches.next() else {
+        let Some(sketch) = sole(
+            sketches
+                .iter()
+                .filter(|sketch| sketch.name.as_deref() == Some(name)),
+        ) else {
             continue;
         };
-        if matches.next().is_some() {
-            continue;
-        }
         bound.push((index, sketch));
     }
     if bound.is_empty() {
@@ -49,8 +48,6 @@ pub(crate) fn bind_unique_sketch_feature(
     for &(index, sketch) in &bound {
         nodes[index].role = Role::Sketch(Some(sketch.id.clone()));
     }
-    // A sketch that reuses another sketch's contours can hold no geometry of
-    // its own.
     let profileless = |node: &Node| {
         matches!(&node.role, Role::Sketch(Some(id)) if sketches
             .iter()
@@ -69,18 +66,14 @@ pub(crate) fn bind_unique_sketch_feature(
             continue;
         };
         let alias = native_features.get(nodes[index].native_ref.as_str());
-        let mut candidates = sketch_nodes.iter().copied().filter(|&base| {
+        let Some(base) = sole(sketch_nodes.iter().copied().filter(|&base| {
             nodes[base].name.as_deref() == Some(base_name)
                 && alias
                     .zip(native_features.get(nodes[base].native_ref.as_str()))
                     .is_some_and(|(alias, base)| repeats_sketch_record(alias, base))
-        });
-        let Some(base) = candidates.next() else {
+        })) else {
             continue;
         };
-        if candidates.next().is_some() {
-            continue;
-        }
         let dependency = nodes[base].id.clone();
         nodes[index].references.push(dependency);
         if bound.iter().any(|(index, _)| *index == base) {
@@ -89,8 +82,6 @@ pub(crate) fn bind_unique_sketch_feature(
     }
 }
 
-/// Whether the sketch record `alias` repeats the record `base`: both have the
-/// same XML element tag, feature-input class, parameters, and content.
 pub(crate) fn repeats_sketch_record(
     alias: &crate::records::Feature,
     base: &crate::records::Feature,
@@ -98,14 +89,13 @@ pub(crate) fn repeats_sketch_record(
     let compatible_class = alias.input_class == base.input_class
         || (alias.input_class.is_none()
             && base.input_class.as_deref() == Some("moProfileFeature_c")
-            && crate::resolved_features::component_paths::is_dissected_profile_feature(alias));
+            && crate::records::is_dissected_profile_feature(alias));
     alias.xml_tag == base.xml_tag
         && compatible_class
         && alias.parameters == base.parameters
         && alias.content == base.content
 }
 
-/// The base name of a sketch alias `<base><n>`, for decimal `n`.
 pub(crate) fn sketch_alias_base_name(name: &str) -> Option<&str> {
     let (base, suffix) = name.rsplit_once('<')?;
     let ordinal = suffix.strip_suffix('>')?;
@@ -113,9 +103,6 @@ pub(crate) fn sketch_alias_base_name(name: &str) -> Option<&str> {
         .then_some(base)
 }
 
-/// The note naming each sketch feature that repeats another sketch while its
-/// own sketch closes no profile: it takes every contour of the sketch it
-/// repeats, where its contour chooser can take some of them.
 pub(crate) fn reused_contours_note(
     nodes: &[Node],
     sketches: &[crate::design_read::sketches::Sketch],
@@ -128,13 +115,12 @@ pub(crate) fn reused_contours_note(
                 .iter()
                 .any(|sketch| &sketch.id == id && sketch.profiles.is_empty()))
         })
-        .map(|node| node.id.as_str())
-        .collect::<Vec<_>>();
+        .map(|node| node.id.as_str());
+    let reused = NamedCount::of(reused);
     (!reused.is_empty()).then(|| {
         crate::loss::SldprtLossCode::SketchReuseContoursAssumed.note(format!(
-            "{} sketch feature(s) reuse the contours of another sketch through a contour chooser that the decoder does not read; each takes every contour of that sketch: {}",
-            reused.len(),
-            reused.join(", ")
+            "{} sketch feature(s) reuse the contours of another sketch through a contour chooser that the decoder does not read; each takes every contour of that sketch: {reused}",
+            reused.count()
         ))
     })
 }

@@ -72,7 +72,7 @@ These targets exercise format detection, container inspection, and full decoding
 | ACIS / ASM | `sat_container` |
 | Creo View | `pvz_container` |
 | OpenUSD | `usd_container`, `usd_crate`, `usd_package` |
-| Other codecs | `solidedge_codec`, `ironcad_codec`, `xt_codec` |
+| Other codecs | `solidedge_codec`, `ironcad_codec`, `xt_codec`, `jt_codec`, `dwg_codec`, `zw3d_codec`, `plasticity_codec`, `onshape_codec`, `vwx_codec` |
 
 ### Native writing and round-trip
 
@@ -82,6 +82,7 @@ These targets exercise format detection, container inspection, and full decoding
 | `f3d_roundtrip` | Decodes an `.f3d` archive, replays it through the native writer, and decodes the result. |
 | `iges_writer` | Selects IGES 5.1, 5.2, or 5.3 from its control byte and runs source-less planning, topology synthesis, unknown-stub omission, inspection, semantic re-decode, validation, and byte-exact replay. |
 | `usd_roundtrip` | Decodes a USDA layer, writes it as USDA 1.0, and decodes the result. |
+| `xt_roundtrip` | Decodes a Parasolid transmit file, writes it, and decodes the result. |
 
 ### Focused parser targets
 
@@ -89,7 +90,7 @@ Focused parser harnesses invoke their crate's `::fuzz` entry points, except the 
 
 | Domain | Targets | Notes |
 | --- | --- | --- |
-| Kernel | `acis_header`, `asm_acis_interned`, `parasolid_native` | Shared ACIS/ASM and Parasolid parsers. |
+| Kernel | `acis_header`, `sab_solved_records`, `parasolid_native` | Shared ACIS/ASM and Parasolid parsers. |
 | F3D | `f3d_asm_header`, `f3d_sab_frame`, `f3d_nurbs_surfaces`, `f3d_nurbs_curves`, `f3d_nurbs_pcurves` | ASM header, SAB framing, and NURBS carriers. |
 | SolidWorks | `sldprt_parasolid`, `sldprt_container_scan`, `sldprt_entity`, `sldprt_xt_stream` | Container scan, entity records, and Parasolid/XT streams. |
 | CATIA V5 | `catia_geometry_vertices`, `catia_geometry_surfaces`, `catia_a8_surfaces`, `catia_a5_surfaces`, `catia_b5`, `catia_e5`, `catia_zero_entity`, `catia_container_dir`, `catia_e5_orientation`, `catia_value_block`, `catia_catalog`, `catia_object_graph`, `catia_topology`, `catia_naming_report`, `catia_legacy_run`, `catia_display_tables` | Directory, catalog, object graph, topology, surface records, naming reports, legacy runs, and display meshes. |
@@ -122,7 +123,7 @@ Focused parser harnesses invoke their crate's `::fuzz` entry points, except the 
 | `step_reader` | Exercises public STEP inspection on arbitrary bytes. |
 | `step_decode` | Exercises public STEP semantic decoding on arbitrary bytes. |
 | `step_geometry_degenerate` | Parses IR and exercises STEP export with any degenerate geometry present. |
-| `decode_pipeline_mutated` | Uses the first byte to mutate remaining container bytes, then runs F3D, Inventor, FreeCAD, SolidWorks, CATIA, Creo, NX, Rhino, IGES, SAT, and STEP detection, inspection, and decoding. |
+| `decode_pipeline_mutated` | Uses the first byte to mutate remaining container bytes, then runs detection, inspection, and decoding for every registered container codec. |
 
 Every harness treats a panic, abort, sanitizer finding, or libFuzzer timeout as a failure. Parse and validation errors are expected outcomes for malformed inputs and are discarded, because the harness contract is robustness rather than acceptance.
 

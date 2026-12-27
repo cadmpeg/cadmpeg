@@ -1,43 +1,38 @@
 // SPDX-License-Identifier: Apache-2.0
 //! TLV records of the exact-geometry stream (§8.2 to §8.16).
 
-use cadmpeg_core::decode::{index_from_u32, DecodeContext, ParseError, View};
+use cadmpeg_core::decode::{index_from_u32, u64_from_index, DecodeContext, ParseError, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::unknown::part::Cause;
 
 use super::model::{
-    BsplineCurve, BsplineSurface, Coedge, Conic, CurveGeometry, EdgeCurve, ExactModel, Face, Loop,
-    OpaqueRecord, Pcurve, Precision, SingularUse, SurfaceGeometry, SurfaceRecord, Torus, Vec2,
+    BsplineCurve, BsplineSurface, Coedge, Conic, CurveGeometry, EdgeCurve, ExactModel, Face,
+    LeftOutFace, Loop, LoopDefect, OpaqueRecord, Pcurve, Precision, RecordKind, SingularUse,
+    SurfaceGeometry, SurfaceRecord, Torus, UnknownBits, UnreadRecord, Vec2,
 };
 use crate::layout::token::{
     EXACT_COEDGE, EXACT_EDGE_CURVE, EXACT_LOOP, EXACT_PCURVE, EXACT_SINGULAR_USE, EXACT_SURFACE,
-    STREAM_EDGE_TESSELLATION as TAG_STREAM_INDEX, STREAM_EXACT_F32, STREAM_EXACT_F64,
+    STREAM_EXACT_F32, STREAM_EXACT_F64,
 };
 use crate::layout::{coedge_record, loop_record};
+use crate::tlv;
 
 /// Loop and singular-use terminator (§8.14).
 const TAG_TERMINATOR: u32 = 0;
 
 /// Loop marker of an outer loop (§8.11).
 const LOOP_OUTER: i32 = -2;
-/// Index value that names no record.
 const NO_INDEX: u32 = u32::MAX;
-/// Stream index record payload length.
-const STREAM_INDEX_LEN: usize = 4;
-/// Largest admitted B-spline degree of a surface, curve, or pcurve record.
 // resource-cap: MAX_BSPLINE_DEGREE = 1
 pub(crate) const MAX_BSPLINE_DEGREE: usize = 20;
 
-/// Surface `flags` bit that adds the u-range pair.
 const SURFACE_U_RANGE: u8 = 0x80;
-/// B-spline surface `flags` bit that makes the surface periodic in u.
 const SURFACE_U_PERIODIC: u8 = 0x08;
-/// B-spline surface `flags` bit that makes the surface periodic in v.
 const SURFACE_V_PERIODIC: u8 = 0x10;
-/// Surface `marker` bit that adds the v-range pair.
 const SURFACE_V_RANGE: u8 = 0x01;
-/// Curve and pcurve `flags` bit that adds a parameter-range pair.
 const CURVE_RANGE: u8 = 0x08;
-/// Byte that ends a record.
+const CURVE_UNRANGED: u8 = 0x02;
+const PCURVE_ANY_TYPE: u8 = 0x04;
 const RECORD_END: u8 = 0x00;
 
 /// Surface type codes (§8.3).
@@ -64,7 +59,6 @@ enum Section {
     Curves,
 }
 
-/// Reads one exact-geometry stream payload.
 pub(super) fn read_stream(
     ctx: &DecodeContext<'_>,
     stream_id: u32,
@@ -81,40 +75,17 @@ pub(super) fn read_stream(
     };
     let mut cursor = payload;
     let mut builder = StreamBuilder::new(precision);
-    let (tag, mut body) = next_record(&mut cursor)?;
-    if tag != TAG_STREAM_INDEX || body.remaining() != STREAM_INDEX_LEN {
-        return Err(CodecError::malformed(format_args!(
-            "exact stream {stream_id:#010x} does not open with its stream index record"
-        )));
-    }
-    let version = body.req_u32_le()?;
-    if version != precision.version() {
-        return Err(CodecError::malformed(format_args!(
-            "exact stream {stream_id:#010x} stores exact version {version}, not {}",
-            precision.version()
-        )));
-    }
-    while !cursor.is_empty() {
-        let (tag, body) = next_record(&mut cursor)?;
-        builder.record(ctx, tag, body)?;
+    tlv::stream_index(&mut cursor, stream_id)?;
+    while let Some(record) = tlv::next(&mut cursor)? {
+        builder.record(ctx, record.tag, record.payload)?;
     }
     builder.finish()
-}
-
-/// Splits the next TLV record off `cursor`.
-fn next_record<'a>(cursor: &mut View<'a>) -> Result<(u32, View<'a>), ParseError> {
-    let tag = cursor.req_u32_le()?;
-    let length = index_from_u32(cursor.req_u32_le()?);
-    let body = cursor.req_take_child(length)?;
-    Ok((tag, body))
 }
 
 /// Record scope that the next terminator closes (§8.14).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Scope {
-    /// The loop with this global index.
     Loop(usize),
-    /// A singular edge use.
     SingularUse,
 }
 
@@ -136,6 +107,8 @@ impl StreamBuilder {
                 edges: Vec::new(),
                 pcurves: Vec::new(),
                 opaque: Vec::new(),
+                unknown_bits: Vec::new(),
+                unread: Vec::new(),
             },
             section: Section::Faces,
             open: None,
@@ -161,14 +134,25 @@ impl StreamBuilder {
         }
         match tag {
             tag if tag == u32::from(EXACT_SURFACE) => {
-                self.require_face_section(tag, offset)?;
-                let surface = read_surface(ctx, self.precision(), body)?;
+                self.enter(Section::Faces, tag, offset)?;
+                let (precision, index) = (self.precision(), self.model.faces.len());
+                let mut unknown = Vec::new();
+                let read = read_surface(ctx, precision, index, body, &mut unknown);
+                let surface =
+                    match self.keep(ctx, (RecordKind::Surface, index), body, unknown, read)? {
+                        Ok(surface) => surface,
+                        Err(surface_type) => SurfaceRecord {
+                            geometry: SurfaceGeometry::Undefined { surface_type },
+                            embedded: None,
+                        },
+                    };
                 ctx.charge_entities(1, "pvz exact face")?;
                 self.model.faces.push(Face {
                     surface,
                     loops: Vec::new(),
                     singular_uses: Vec::new(),
                     offset,
+                    left_out: None,
                 });
             }
             EXACT_LOOP => self.open_loop(ctx, body)?,
@@ -181,13 +165,23 @@ impl StreamBuilder {
             }
             tag if tag == u32::from(EXACT_EDGE_CURVE) => {
                 self.enter(Section::Curves, tag, offset)?;
-                let geometry = read_curve::<3>(ctx, self.precision(), body)?;
+                let (precision, index) = (self.precision(), self.model.edges.len());
+                let mut unknown = Vec::new();
+                let read = read_curve::<3>(ctx, precision, index, body, &mut unknown);
+                let geometry = self
+                    .keep(ctx, (RecordKind::EdgeCurve, index), body, unknown, read)?
+                    .unwrap_or_else(|curve_type| CurveGeometry::Undefined { curve_type });
                 ctx.charge_entities(1, "pvz exact edge curve")?;
                 self.model.edges.push(EdgeCurve { geometry, offset });
             }
             tag if tag == u32::from(EXACT_PCURVE) => {
                 self.enter(Section::Curves, tag, offset)?;
-                let geometry = read_curve::<2>(ctx, self.precision(), body)?;
+                let (precision, index) = (self.precision(), self.model.pcurves.len());
+                let mut unknown = Vec::new();
+                let read = read_curve::<2>(ctx, precision, index, body, &mut unknown);
+                let geometry = self
+                    .keep(ctx, (RecordKind::Pcurve, index), body, unknown, read)?
+                    .unwrap_or_else(|curve_type| CurveGeometry::Undefined { curve_type });
                 ctx.charge_entities(1, "pvz exact pcurve")?;
                 self.model.pcurves.push(Pcurve { geometry, offset });
             }
@@ -204,14 +198,38 @@ impl StreamBuilder {
         Ok(())
     }
 
-    fn require_face_section(&self, tag: u32, offset: usize) -> Result<(), CodecError> {
-        if self.section != Section::Faces || self.open.is_some() {
-            return Err(CodecError::malformed(format_args!(
-                "exact-stream record {tag:#x} at offset {offset} is outside the face section \
-                 or inside an open loop"
-            )));
-        }
-        Ok(())
+    fn keep<T>(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        (kind, index): (RecordKind, usize),
+        body: View<'_>,
+        unknown: Vec<UnknownBits>,
+        read: Result<T, CodecError>,
+    ) -> Result<Result<T, u8>, CodecError> {
+        let error = match read {
+            Ok(value) => {
+                self.model.unknown_bits.extend(unknown);
+                return Ok(Ok(value));
+            }
+            Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => return Err(error),
+            Err(error) => error,
+        };
+        let record_type = match body.window().first().copied() {
+            Some(CURVE_COMPOSITE) if kind == RecordKind::EdgeCurve => return Err(error),
+            Some(record_type) => record_type,
+            None => return Err(error),
+        };
+        let reason = error.to_string();
+        ctx.retain_bytes(u64_from_index(reason.len()), "pvz exact unread record")?;
+        self.model.unread.push(UnreadRecord {
+            kind,
+            index,
+            offset: body.start(),
+            record_type,
+            cause: Cause::Unreadable.of(&error),
+            reason,
+        });
+        Ok(Err(record_type))
     }
 
     fn enter(&mut self, section: Section, tag: u32, offset: usize) -> Result<(), CodecError> {
@@ -234,7 +252,7 @@ impl StreamBuilder {
 
     fn open_loop(&mut self, ctx: &DecodeContext<'_>, mut body: View<'_>) -> Result<(), CodecError> {
         let offset = body.start();
-        self.require_face_section(EXACT_LOOP, offset)?;
+        self.enter(Section::Faces, EXACT_LOOP, offset)?;
         let face = self.current_face(EXACT_LOOP, offset)?;
         if body.remaining() != loop_record::LEN {
             return Err(record_length(EXACT_LOOP, offset));
@@ -242,19 +260,17 @@ impl StreamBuilder {
         let marker = body.req_i32_le()?;
         let index = self.model.loops.len();
         let inner = marker != LOOP_OUTER;
-        if marker < 0 && inner {
-            return Err(CodecError::NotImplemented(format!(
-                "loop marker {marker} at offset {offset} is a negative marker other than \
-                 {LOOP_OUTER}"
-            )));
-        }
-        if inner {
-            let first = self
-                .model
-                .faces
-                .get(face)
-                .and_then(|record| record.loops.first().copied());
-            if first.is_none() || usize::try_from(marker).ok() != first {
+        if let Some(record) = self.model.faces.get_mut(face) {
+            if marker < 0 && inner && record.left_out.is_none() {
+                record.left_out = Some(LeftOutFace {
+                    reason: LoopDefect::Marker(marker),
+                    offset,
+                    edges: Vec::new(),
+                });
+            }
+            let first = record.loops.first().copied();
+            let names_first = first.is_some() && usize::try_from(marker).ok() == first;
+            if inner && !names_first && record.left_out.is_none() {
                 return Err(CodecError::malformed(format_args!(
                     "loop marker {marker} at offset {offset} does not name the first loop of its \
                      face"
@@ -304,7 +320,7 @@ impl StreamBuilder {
 
     fn singular_use(&mut self, ctx: &DecodeContext<'_>, body: View<'_>) -> Result<(), CodecError> {
         let offset = body.start();
-        self.require_face_section(EXACT_SINGULAR_USE, offset)?;
+        self.enter(Section::Faces, EXACT_SINGULAR_USE, offset)?;
         let face = self.current_face(EXACT_SINGULAR_USE, offset)?;
         let mut fields = Fields::new(body, self.precision());
         let edge = index_from_u32(fields.view.req_u32_le()?);
@@ -325,10 +341,35 @@ impl StreamBuilder {
             ));
         }
         let mut model = self.model;
+        require_a_surface(&model)?;
         check_indexes(&model)?;
         resolve_edge_indexes(&mut model)?;
+        leave_out_faces(&mut model);
         Ok(model)
     }
+}
+
+fn require_a_surface(model: &ExactModel) -> Result<(), CodecError> {
+    let mut surfaces = model
+        .unread
+        .iter()
+        .filter(|record| record.kind == RecordKind::Surface);
+    if surfaces.clone().count() < model.faces.len() {
+        return Ok(());
+    }
+    let Some(first) = surfaces.next() else {
+        return Ok(());
+    };
+    let message = format!(
+        "none of the {} surface records reads; the first, at offset {}: {}",
+        model.faces.len(),
+        first.offset,
+        first.reason
+    );
+    Err(match first.cause {
+        Cause::Undecoded => CodecError::NotImplemented(message),
+        Cause::Unreadable => CodecError::Malformed(message),
+    })
 }
 
 fn optional_index(value: u32) -> Option<usize> {
@@ -383,8 +424,34 @@ fn resolve_edge_indexes(model: &mut ExactModel) -> Result<(), CodecError> {
     Ok(())
 }
 
-/// Checks every pcurve index and composite member index against the target
-/// section count.
+fn leave_out_faces(model: &mut ExactModel) {
+    let ExactModel { faces, loops, .. } = model;
+    for face in faces {
+        if face.left_out.is_none() {
+            let empty = face
+                .loops
+                .iter()
+                .filter_map(|index| loops.get(*index))
+                .find(|record| record.coedges.is_empty());
+            face.left_out = empty.map(|record| LeftOutFace {
+                reason: LoopDefect::NoCoedge,
+                offset: record.offset,
+                edges: Vec::new(),
+            });
+        }
+        let Some(left_out) = face.left_out.as_mut() else {
+            continue;
+        };
+        for index in face.loops.drain(..) {
+            if let Some(record) = loops.get_mut(index) {
+                left_out
+                    .edges
+                    .extend(record.coedges.drain(..).filter_map(|coedge| coedge.edge));
+            }
+        }
+    }
+}
+
 fn check_indexes(model: &ExactModel) -> Result<(), CodecError> {
     let edges = model.edges.len();
     let pcurves = model.pcurves.len();
@@ -423,7 +490,6 @@ fn check_indexes(model: &ExactModel) -> Result<(), CodecError> {
     Ok(())
 }
 
-/// Scalar field reader over one record payload.
 struct Fields<'a> {
     view: View<'a>,
     precision: Precision,
@@ -461,8 +527,6 @@ impl<'a> Fields<'a> {
         }
     }
 
-    /// A `u32` element count whose elements of `scalars` scalars each must
-    /// fit in the unread payload.
     fn count(&mut self, scalars: usize, what: &str) -> Result<usize, CodecError> {
         let offset = self.view.position();
         let count = self.view.req_u32_le()?;
@@ -492,7 +556,6 @@ impl<'a> Fields<'a> {
         Ok(values)
     }
 
-    /// Reads the record end byte and requires the payload to end there.
     fn finish(mut self, tag: u32, offset: usize) -> Result<(), CodecError> {
         if self.view.req_u8()? != RECORD_END || !self.view.is_empty() {
             return Err(record_length(tag, offset));
@@ -500,7 +563,6 @@ impl<'a> Fields<'a> {
         Ok(())
     }
 
-    /// Requires the payload to end here, with no end byte.
     fn finish_bare(self, tag: u32, offset: usize) -> Result<(), CodecError> {
         if self.view.is_empty() {
             Ok(())
@@ -510,10 +572,38 @@ impl<'a> Fields<'a> {
     }
 }
 
+const fn known_surface_flags(surface_type: u8) -> u8 {
+    match surface_type {
+        SURFACE_BSPLINE => SURFACE_U_RANGE | SURFACE_U_PERIODIC | SURFACE_V_PERIODIC,
+        _ => SURFACE_U_RANGE,
+    }
+}
+
+const fn stated_curve_flags(curve_type: u8, edge_curve: bool, flags: u8) -> u8 {
+    let conic = matches!(curve_type, CURVE_CIRCLE | CURVE_ELLIPSE);
+    let mut stated = if edge_curve { 0 } else { PCURVE_ANY_TYPE };
+    if conic || (!edge_curve && curve_type == CURVE_BSPLINE) {
+        stated |= CURVE_RANGE;
+    }
+    if matches!(curve_type, CURVE_COMPOSITE | CURVE_BSPLINE) || (conic && flags & CURVE_RANGE == 0)
+    {
+        stated |= CURVE_UNRANGED;
+    }
+    stated
+}
+
+fn keep_unknown_bits(unknown: &mut Vec<UnknownBits>, bits: UnknownBits) {
+    if bits.flags != 0 || bits.marker != 0 {
+        unknown.push(bits);
+    }
+}
+
 fn read_surface(
     ctx: &DecodeContext<'_>,
     precision: Precision,
+    index: usize,
     body: View<'_>,
+    unknown: &mut Vec<UnknownBits>,
 ) -> Result<SurfaceRecord, CodecError> {
     let offset = body.start();
     let mut fields = Fields::new(body, precision);
@@ -522,6 +612,16 @@ fn read_surface(
     let marker = fields.view.req_u8()?;
     let has_u = flags & SURFACE_U_RANGE != 0;
     let has_v = marker & SURFACE_V_RANGE != 0;
+    keep_unknown_bits(
+        unknown,
+        UnknownBits {
+            kind: RecordKind::Surface,
+            index,
+            offset,
+            flags: flags & !known_surface_flags(surface_type),
+            marker: marker & !SURFACE_V_RANGE,
+        },
+    );
     let geometry = match surface_type {
         SURFACE_PLANE => SurfaceGeometry::Plane {
             origin: fields.vector()?,
@@ -582,31 +682,39 @@ fn read_surface(
     };
     fields.optional_pair(has_u)?;
     fields.optional_pair(has_v)?;
-    let embedded = read_analytic_tail(ctx, fields, offset)?;
+    let embedded = read_analytic_tail(ctx, fields, index, offset, unknown)?;
     Ok(SurfaceRecord { geometry, embedded })
 }
 
-/// Reads the tail of an analytic surface record: one end byte, or an
-/// embedded B-spline that ends at the end of the payload (§8.10).
 fn read_analytic_tail(
     ctx: &DecodeContext<'_>,
     mut fields: Fields<'_>,
+    index: usize,
     offset: usize,
+    unknown: &mut Vec<UnknownBits>,
 ) -> Result<Option<BsplineSurface>, CodecError> {
     if fields.view.remaining() == 1 {
         fields.finish(u32::from(EXACT_SURFACE), offset)?;
         return Ok(None);
     }
-    let head = [
-        fields.view.req_u8()?,
-        fields.view.req_u8()?,
-        fields.view.req_u8()?,
-    ];
-    if head != [SURFACE_BSPLINE, 0, 0] {
+    let surface_type = fields.view.req_u8()?;
+    let flags = fields.view.req_u8()?;
+    let marker = fields.view.req_u8()?;
+    if surface_type != SURFACE_BSPLINE {
         return Err(CodecError::malformed(format_args!(
-            "analytic surface record at offset {offset} has an embedded head {head:02x?}"
+            "analytic surface record at offset {offset} embeds a surface of type {surface_type}"
         )));
     }
+    keep_unknown_bits(
+        unknown,
+        UnknownBits {
+            kind: RecordKind::EmbeddedSurface,
+            index,
+            offset,
+            flags,
+            marker,
+        },
+    );
     let rational = read_rational(&mut fields, offset)?;
     let surface = read_bspline_body(ctx, &mut fields, rational, offset)?;
     fields.finish_bare(u32::from(EXACT_SURFACE), offset)?;
@@ -623,7 +731,6 @@ fn read_rational(fields: &mut Fields<'_>, offset: usize) -> Result<bool, CodecEr
     }
 }
 
-/// Order and knot vector of one parameter direction.
 fn read_knot_axis(
     ctx: &DecodeContext<'_>,
     fields: &mut Fields<'_>,
@@ -635,9 +742,6 @@ fn read_knot_axis(
     Ok((order, knots))
 }
 
-/// Reads `count` knots of a B-spline of `order` after checking the order
-/// against [`MAX_BSPLINE_DEGREE`] and the count against the order. The knots
-/// are finite and do not decrease.
 fn read_knots(
     ctx: &DecodeContext<'_>,
     fields: &mut Fields<'_>,
@@ -715,11 +819,12 @@ fn read_bspline_body(
     })
 }
 
-/// Reads one edge-curve (`N` = 3) or pcurve (`N` = 2) record.
 fn read_curve<const N: usize>(
     ctx: &DecodeContext<'_>,
     precision: Precision,
+    index: usize,
     body: View<'_>,
+    unknown: &mut Vec<UnknownBits>,
 ) -> Result<CurveGeometry<N>, CodecError> {
     let offset = body.start();
     let tag = u32::from(if N == 3 {
@@ -732,6 +837,20 @@ fn read_curve<const N: usize>(
     let curve_type = fields.view.req_u8()?;
     let flags = fields.view.req_u8()?;
     let ranged = flags & CURVE_RANGE != 0;
+    keep_unknown_bits(
+        unknown,
+        UnknownBits {
+            kind: if edge_curve {
+                RecordKind::EdgeCurve
+            } else {
+                RecordKind::Pcurve
+            },
+            index,
+            offset,
+            flags: flags & !stated_curve_flags(curve_type, edge_curve, flags),
+            marker: 0,
+        },
+    );
     let geometry = match curve_type {
         CURVE_CIRCLE if edge_curve => CurveGeometry::Circle(read_conic(&mut fields, ranged)?),
         CURVE_ELLIPSE => CurveGeometry::Ellipse(read_conic(&mut fields, ranged)?),

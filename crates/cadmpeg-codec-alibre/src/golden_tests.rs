@@ -34,8 +34,6 @@ fn inputs() -> Vec<(String, Vec<u8>)> {
         .collect()
 }
 
-/// Decodes with the committed component files beside the input, as an
-/// assembly resolves its parts.
 fn decode_beside_corpus(bytes: &[u8]) -> Result<DecodeResult, DecodeFailure> {
     let files = crate::integration_tests::assembly::Files::corpus();
     with_companions(&AlibreCodec, bytes, &files)
@@ -66,8 +64,6 @@ fn golden_output_is_deterministic() {
     harness().check_determinism_inputs(&inputs(), &branches());
 }
 
-/// A geometry-depth decode agrees with the full decode outside the design
-/// arenas. This codec has no geometry-depth cut, so every input delivers full.
 #[test]
 fn geometry_depth_agrees_with_full_depth() {
     let summary =

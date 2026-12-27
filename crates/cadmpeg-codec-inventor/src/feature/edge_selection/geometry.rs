@@ -19,18 +19,14 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
-use super::{generated, is_edge, matched_qualified, EdgeName, Selector};
+use super::historical::EdgeKey;
+use super::{is_edge, EdgeName, Selector};
+use crate::units::MM_PER_CM;
 
-const CM_TO_MM: f64 = 10.0;
 const EPS_EDGE_REVISION_POINT_MM: f64 = 1.0e-5;
-/// Unit length of the ellipse axis and its orthogonality to the major axis.
 const EPS_ELLIPSE_FRAME: f64 = 1.0e-6;
-/// Slack in radians when an edge interval is tested against the stored
-/// parameter bounds of its ellipse.
 const EPS_ELLIPSE_RANGE: f64 = 1.0e-9;
 
-/// Largest difference between the components of two unit tangents that are
-/// the same direction.
 const EPS_SAME_TANGENT: f64 = 1.0e-6;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -42,9 +38,6 @@ pub(crate) struct EdgeGeometry {
 }
 
 impl EdgeGeometry {
-    /// Whether both edges have the same start, end, interior point, and
-    /// tangent: the points within the kernel linear tolerance of the vertex
-    /// proof and the tangents within `EPS_SAME_TANGENT`.
     pub(super) fn same_as(&self, other: &Self) -> bool {
         let near = |a: FinitePoint3, b: FinitePoint3| {
             a.as_raw().distance(*b.as_raw()) <= EPS_EDGE_REVISION_POINT_MM
@@ -66,7 +59,7 @@ fn position(record: &Record) -> Option<FinitePoint3> {
     let Token::Position([x, y, z]) = record.chunk(3)? else {
         return None;
     };
-    FinitePoint3::new(Point3::new(x * CM_TO_MM, y * CM_TO_MM, z * CM_TO_MM))
+    FinitePoint3::new(Point3::new(x * MM_PER_CM, y * MM_PER_CM, z * MM_PER_CM))
 }
 
 fn endpoints(
@@ -86,10 +79,6 @@ fn endpoints(
     Some((endpoint(3)?, endpoint(5)?))
 }
 
-/// Distance in millimetres within which a carrier endpoint equals the vertex
-/// at edge slot `slot`: the kernel linear tolerance, widened to the stored
-/// tolerance of a tolerant vertex. That tolerance is the vertex's last
-/// tolerance slot, in centimetres, when it is set (positive).
 fn vertex_tolerance(edge: &Record, records: &HashMap<i64, &Record>, slot: usize) -> f64 {
     let stored = (|| {
         let vertex = records.get(&edge.ref_at(slot)?)?;
@@ -99,16 +88,13 @@ fn vertex_tolerance(edge: &Record, records: &HashMap<i64, &Record>, slot: usize)
         let Token::Double(tolerance) = vertex.chunk(8)? else {
             return None;
         };
-        (tolerance.is_finite() && *tolerance > 0.0).then_some(tolerance * CM_TO_MM)
+        (tolerance.is_finite() && *tolerance > 0.0).then_some(tolerance * MM_PER_CM)
     })();
     stored.map_or(EPS_EDGE_REVISION_POINT_MM, |tolerance| {
         tolerance.max(EPS_EDGE_REVISION_POINT_MM)
     })
 }
 
-/// Geometry of a stored edge revision on a straight, elliptical, or spline
-/// carrier, and whether it samples a fitted spline approximation. Only a
-/// decode-session resource refusal is an error.
 pub(super) fn revision(
     ctx: &DecodeContext<'_>,
     edge: &Record,
@@ -126,10 +112,6 @@ pub(super) fn revision(
     })
 }
 
-/// The optional parameter bounds of an `ellipse` carrier. After the ratio the
-/// carrier stores two optional range endpoints, each a false Boolean (absent)
-/// or a true Boolean followed by a double. A carrier that stores nothing after
-/// the ratio has no bounds. Stored bounds are ordered.
 fn ellipse_range(curve: &Record) -> Option<(Option<f64>, Option<f64>)> {
     let mut slot = 7;
     let mut ends = [None, None];
@@ -158,17 +140,6 @@ fn ellipse_range(curve: &Record) -> Option<(Option<f64>, Option<f64>)> {
     Some((ends[0], ends[1]))
 }
 
-/// Geometry of an edge revision on an `intcurve` carrier, sampled on its
-/// stored B-spline. The carrier point at edge parameter `t` is the stored
-/// B-spline (polynomial or rational) at `s * t`, where `s` is -1 when exactly
-/// one of the carrier sense and the edge sense is reversed and +1 otherwise.
-/// The scaled first and last parameters must lie in the knot domain, and each
-/// carrier point must equal its stored vertex. An exact cache has fit
-/// tolerance zero. Another construction stores a fitted approximation with a
-/// positive fit tolerance: its carrier points must equal the vertices within
-/// that tolerance, and the flag of the result is set. A periodic spline and an
-/// edge whose vertices coincide are refused: the vertices of a closed edge do
-/// not fix the sense of its parameters.
 fn spline(
     ctx: &DecodeContext<'_>,
     edge: &Record,
@@ -266,11 +237,6 @@ fn spline(
     }))
 }
 
-/// Geometry of an edge revision on an ellipse carrier. The carrier point at
-/// parameter `u` is `center + major * cos(u) + ratio * (normal x major) * sin(u)`;
-/// the edge sense negates the stored edge parameters. Each parameter endpoint
-/// must equal its stored vertex. The edge interval, on the carrier
-/// parameter, lies within the carrier bounds.
 fn ellipse(edge: &Record, records: &HashMap<i64, &Record>) -> Option<EdgeGeometry> {
     let (start, end) = endpoints(edge, records)?;
     let curve = records.get(&edge.ref_at(8)?)?;
@@ -325,9 +291,9 @@ fn ellipse(edge: &Record, records: &HashMap<i64, &Record>) -> Option<EdgeGeometr
         let u = sign * t;
         let offset = major.scale(u.cos()) + minor.scale(u.sin());
         FinitePoint3::new(Point3::new(
-            (center.x + offset.x) * CM_TO_MM,
-            (center.y + offset.y) * CM_TO_MM,
-            (center.z + offset.z) * CM_TO_MM,
+            (center.x + offset.x) * MM_PER_CM,
+            (center.y + offset.y) * MM_PER_CM,
+            (center.z + offset.z) * MM_PER_CM,
         ))
     };
     let near = |a: FinitePoint3, b: FinitePoint3, tolerance: f64| {
@@ -375,9 +341,9 @@ pub(super) fn line(edge: &Record, records: &HashMap<i64, &Record>) -> Option<Edg
     }
     let at = |t: f64| {
         FinitePoint3::new(Point3::new(
-            (x + sign * t * dx) * CM_TO_MM,
-            (y + sign * t * dy) * CM_TO_MM,
-            (z + sign * t * dz) * CM_TO_MM,
+            (x + sign * t * dx) * MM_PER_CM,
+            (y + sign * t * dy) * MM_PER_CM,
+            (z + sign * t * dz) * MM_PER_CM,
         ))
     };
     let near = |a: FinitePoint3, b: FinitePoint3, tolerance: f64| {
@@ -399,49 +365,33 @@ pub(super) fn line(edge: &Record, records: &HashMap<i64, &Record>) -> Option<Edg
 pub(super) fn selected(
     records: &[Record],
     selectors: &[Selector],
-    names: &HashMap<u32, Option<EdgeName>>,
+    names: &HashMap<EdgeKey, Option<EdgeName>>,
     schema: u32,
-) -> HashMap<u32, EdgeGeometry> {
-    let by_index = records
-        .iter()
-        .filter_map(|r| Some((i64::try_from(r.index).ok()?, r)))
-        .collect::<HashMap<_, _>>();
-    let mut matches = HashMap::<(u32, u32), std::collections::HashSet<i64>>::new();
-    let mut generated_names = HashMap::<i64, std::collections::HashSet<EdgeName>>::new();
-    for record in records {
-        if let Some((source, key, owner, _qualifier)) = matched_qualified(record, schema) {
-            if by_index.get(&owner).is_some_and(|record| is_edge(record)) {
-                matches.entry((source, key)).or_default().insert(owner);
-            }
-        }
-        if let Some((owner, name, _tail_assumed)) = generated(record, schema) {
-            generated_names.entry(owner).or_default().insert(name);
-        }
-    }
+) -> HashMap<EdgeKey, EdgeGeometry> {
+    let by_index = super::records_by_index(records);
+    let matches = super::MatchedOwners::of(records, schema, 0, |owner| {
+        by_index.get(&owner).is_some_and(|record| is_edge(record))
+    });
     let mut out = HashMap::new();
     for selector in selectors {
-        let Some(Some(name)) = names.get(&selector.source) else {
+        if !matches!(names.get(&selector.edge), Some(Some(_))) {
+            continue;
+        }
+        let Some(owners) = matches.get(selector.edge.source, selector.key) else {
             continue;
         };
-        let Some(owners) = matches.get(&(selector.source, selector.key)) else {
-            continue;
-        };
+        let mut owners = owners.keys().copied().collect::<Vec<_>>();
+        owners.sort_unstable();
         let samples = owners
             .iter()
-            .map(|owner| {
-                let generated = generated_names.get(owner)?;
-                if generated.len() != 1 || !generated.contains(name) {
-                    return None;
-                }
-                line(by_index.get(owner)?, &by_index)
-            })
+            .map(|owner| line(by_index.get(owner)?, &by_index))
             .collect::<Option<Vec<_>>>();
         let Some(samples) = samples else {
             continue;
         };
         if let Some(first) = samples.first() {
-            if samples.iter().all(|sample| sample == first) {
-                out.insert(selector.source, first.clone());
+            if samples.iter().all(|sample| first.same_as(sample)) {
+                out.insert(selector.edge, first.clone());
             }
         }
     }
@@ -449,4 +399,4 @@ pub(super) fn selected(
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

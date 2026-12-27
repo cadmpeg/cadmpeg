@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The records of an occurrence pin (f3d.md §3.1, "Occurrence pins").
 
-use crate::records::entity_header::PIN_TYPE_GUID;
-use crate::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID;
-use crate::records::feature::assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID;
 use crate::test_support::assembly_fixture::{redirections_json, XREF_ROLE};
 use crate::test_support::body_map_fixture::f3d_with_breps_design_and_assets;
 use crate::test_support::streams_fixture::design_metastream_with_records;
@@ -11,12 +8,12 @@ use crate::test_support::timeline_fixture::{append_timeline, TIMELINE_TYPE};
 use crate::test_support::{
     legacy_attributed_external_placement, lp_ascii, lp_utf16, push_reference_u64,
 };
+use cadmpeg_f3d_native::records::entity_header::PIN_TYPE_GUID;
+use cadmpeg_f3d_native::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID;
+use cadmpeg_f3d_native::records::feature::assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID;
 
-/// The record index of the pin. Its other records follow it.
 pub(crate) const PIN: u64 = 900;
-/// The key of the occurrence that [`f3d_with_pin_into_linked_design`] places.
 pub(crate) const LINKED_OCCURRENCE_KEY: &str = "66666666-7777-8888-9999-aaaaaaaaaaaa";
-/// The record of that occurrence.
 const LINKED_OCCURRENCE: u64 = 10;
 const LOCATOR: u64 = 901;
 const PATH: u64 = 902;
@@ -25,32 +22,26 @@ const RESULTS: u64 = 904;
 const TIMESTAMPS: u64 = 905;
 const COMPANION: u64 = 906;
 
-/// Bytes of an extension of zero and of one that a zero u32 follows.
 #[derive(Clone, Copy)]
 pub(crate) enum Extension {
     Null,
     Counted,
 }
 
-/// A pin and its state.
 #[derive(Clone, Copy)]
 pub(crate) struct Pin {
     pub(crate) keys: &'static [&'static str],
     pub(crate) state: PinState,
 }
 
-/// The state that the item tail of a pin stores.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PinState {
     Active,
     Suppressed,
     RolledBack,
-    /// The pin has no item tail.
     Unread,
 }
 
-/// One record: its type, its type version, its index, and its bytes after the
-/// class tag.
 pub(crate) type PinRecord = (&'static str, u32, u64, Vec<u8>);
 
 fn body(index: u64, zeros: usize) -> Vec<u8> {
@@ -88,7 +79,6 @@ fn pin_record(pin: Pin, extension: Extension) -> Vec<u8> {
     bytes
 }
 
-/// The locator of type version 3 (62 bytes) or 5 (87 bytes).
 fn locator(version: u32) -> Vec<u8> {
     let mut bytes = if version == 3 {
         let mut bytes = body(LOCATOR, 6);
@@ -136,7 +126,6 @@ fn wrapper() -> Vec<u8> {
     bytes
 }
 
-/// The records of `pin`, the pin first.
 pub(crate) fn records(pin: Pin, extension: Extension, locator_version: u32) -> Vec<PinRecord> {
     vec![
         (PIN_TYPE_GUID, 1, PIN, pin_record(pin, extension)),
@@ -174,7 +163,6 @@ pub(crate) fn records(pin: Pin, extension: Extension, locator_version: u32) -> V
     ]
 }
 
-/// The bytes of a record with the class tag `tag`.
 pub(crate) fn tagged(tag: usize, bytes: &[u8]) -> Vec<u8> {
     let mut record = Vec::new();
     lp_ascii(&mut record, &tag.to_string());
@@ -182,8 +170,6 @@ pub(crate) fn tagged(tag: usize, bytes: &[u8]) -> Vec<u8> {
     record
 }
 
-/// The design `root.f3d`, whose one occurrence places the design `target` and
-/// whose timeline holds `pin`.
 pub(crate) fn f3d_with_pin_into_linked_design(target: &str, pin: Pin) -> Vec<u8> {
     let mut bulk = legacy_attributed_external_placement(XREF_ROLE, false, None);
     bulk[4..7].copy_from_slice(b"256");

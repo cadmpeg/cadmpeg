@@ -2,10 +2,11 @@
 //! Copious point, linear-path, and presentation tuple projection.
 
 use super::free_edge::{FreeEdge, FreeSpan};
-use super::geometry::entry_transform;
+use super::geometry::{entry_transform, points_coincide};
 use super::push_attributed_loss;
 use cadmpeg_ir::unknown::part::Cause;
 
+use crate::copious_form::expected_interpretation;
 use crate::directory::{DirectoryEntry, UseFlag};
 use crate::global::{GlobalTable, ProjectedGlobal};
 use crate::parameter::ParameterRecord;
@@ -42,8 +43,6 @@ fn copious_note(entry: &DirectoryEntry, reason: fmt::Arguments<'_>) -> LossNote 
     )
 }
 
-/// Pushes the loss of a copious entity that the projection gives up for
-/// `cause`.
 fn push_copious_loss(
     losses: &mut Vec<LossNote>,
     entry: &DirectoryEntry,
@@ -80,32 +79,16 @@ impl CopiousProjectionOutcome {
     }
 }
 
-pub(crate) fn expected_interpretation(form: i64) -> Option<i64> {
-    match form {
-        1 | 11 | 20 | 21 | 31..=38 | 40 | 63 => Some(1),
-        2 | 12 => Some(2),
-        3 | 13 => Some(3),
-        _ => None,
-    }
-}
-
 fn presentation_form(form: i64) -> bool {
     matches!(form, 20 | 21 | 31..=38 | 40)
 }
 
-/// Whether a Type 106 entity of `form` carries model geometry: points or a
-/// path.
 pub(crate) fn geometry_form(form: i64) -> bool {
     expected_interpretation(form).is_some() && !presentation_form(form)
 }
 
 fn presentation_use_flag_valid(form: i64, use_flag: Option<UseFlag>) -> bool {
     !presentation_form(form) || use_flag == Some(UseFlag::Annotation)
-}
-
-fn points_coincident(left: Point3, right: Point3, resolution: f64) -> bool {
-    let distance = left.distance(right);
-    distance == 0.0 || distance < resolution
 }
 
 fn has_forbidden_form_63_duplicate(points: &[Point3], resolution: f64) -> bool {
@@ -169,7 +152,7 @@ fn has_forbidden_form_63_duplicate(points: &[Point3], resolution: f64) -> bool {
                     let Some(&(previous, previous_point)) = cells.get(&neighbor) else {
                         continue;
                     };
-                    if points_coincident(point, previous_point, resolution)
+                    if points_coincide(point, previous_point, resolution)
                         && !allowed_endpoint_pair(previous, index)
                     {
                         return true;
@@ -329,36 +312,32 @@ pub(super) fn project(
             || (matches!(entry.form, 11..=13)
                 && tuple_count == 1
                 && matches!(global.global_table(), GlobalTable::V4_0));
-        let transform = match entry_transform(
-            entry,
-            &entries,
-            &records,
-            factor,
-            global.real_precision(),
-            ctx,
-        ) {
-            Ok(transform) => transform,
-            Err(error) => {
-                let message = error.non_resource()?;
-                let stem = crate::ids::Stem::directory(entry.sequence);
-                let record: Option<cadmpeg_ir::ids::Identity> = if presentation_form(entry.form) {
-                    None
-                } else if projects_as_points {
-                    (tuple_count == 1).then(|| crate::ids::point(&stem.tail_index(1_usize)).into())
-                } else {
-                    Some(crate::ids::curve(&stem).into())
-                };
-                super::give_up_needing(
-                    &mut losses,
-                    entry,
-                    record,
-                    message.needs(),
-                    message.cause(),
-                    copious_note(entry, format_args!("{message}")),
-                );
-                continue;
-            }
-        };
+        let transform =
+            match entry_transform(entry, &entries, &records, global.matrix_context(), ctx) {
+                Ok(transform) => transform,
+                Err(error) => {
+                    let message = error.non_resource()?;
+                    let stem = crate::ids::Stem::directory(entry.sequence);
+                    let record: Option<cadmpeg_ir::ids::Identity> = if presentation_form(entry.form)
+                    {
+                        None
+                    } else if projects_as_points {
+                        (tuple_count == 1)
+                            .then(|| crate::ids::point(&stem.tail_index(1_usize)).into())
+                    } else {
+                        Some(crate::ids::curve(&stem).into())
+                    };
+                    super::give_up_needing(
+                        &mut losses,
+                        entry,
+                        record,
+                        message.needs(),
+                        message.cause(),
+                        copious_note(entry, format_args!("{message}")),
+                    );
+                    continue;
+                }
+            };
         let (tuple_start, tuple_width, common_z) = match interpretation {
             1 => {
                 let Some(z) = record.number(3).and_then(FiniteReal::new) else {
@@ -470,11 +449,9 @@ pub(super) fn project(
                     .push(Point::new(point.clone(), position, None));
 
                 ctx.charge_entities(1, "iges_geometry_copious")?;
-                ir.geometry.vertices.push(Vertex {
-                    id: vertex.clone(),
-                    point,
-                    tolerance: None,
-                });
+                ir.geometry
+                    .vertices
+                    .push(Vertex::new(vertex.clone(), point));
 
                 free_vertices.push(vertex);
             }
@@ -483,9 +460,7 @@ pub(super) fn project(
         }
         let points: Vec<_> = positions.iter().map(|position| position.get()).collect();
         let resolution = global.minimum_resolution_mm();
-        if entry.form == 63 && !points_coincident(points[0], points[points.len() - 1], resolution) {
-            // The Global coincidence rule tests the closure against a
-            // positive field 19; a zero resolution states no tolerance.
+        if entry.form == 63 && !points_coincide(points[0], points[points.len() - 1], resolution) {
             let cause = if resolution > 0.0 {
                 Cause::Unreadable
             } else {

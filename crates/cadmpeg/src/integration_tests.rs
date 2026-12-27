@@ -116,9 +116,9 @@ fn planar_pcurve_recovers_a_solid_for_each_geometry_writer() {
         ),
     });
     ir.geometry.coedges[coedge].pcurves.push(PcurveUse {
-        pcurve,
         isoparametric: Some(first.u == last.u || first.v == last.v),
         parameter_range: Some(DirectedParameterRange::new([0.0, 1.0]).unwrap()),
+        ..PcurveUse::new(pcurve)
     });
     ir.geometry.edges[0].carrier = EdgeCarrier::Free;
     ir.geometry.curves.retain(|curve| curve.id != old_curve);
@@ -130,6 +130,7 @@ fn planar_pcurve_recovers_a_solid_for_each_geometry_writer() {
 
 #[cfg(all(feature = "step", feature = "iges"))]
 mod box_pass;
+mod help;
 mod repro;
 
 #[cfg(all(

@@ -12,8 +12,6 @@ use super::PropertyRecord;
 use crate::native::LinkTarget;
 use crate::product::ParentMap;
 
-/// A `PartDesign::Body`: the features it holds, in the order its membership
-/// list names them, and its `Tip` where the Body holds it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ReadBody {
     pub(super) children: Vec<FeatureId>,
@@ -29,7 +27,7 @@ pub(super) fn read(
     if !super::body_membership_carrier_is_valid(properties) {
         return None;
     }
-    let children = super::body_membership_property(properties)
+    let children = crate::native::body_membership_property(properties)
         .map(PropertyRecord::links)
         .unwrap_or_default()
         .iter()
@@ -50,7 +48,7 @@ enum Tip {
 }
 
 fn read_tip(properties: &[&PropertyRecord], feature_ids: &HashMap<&str, FeatureId>) -> Tip {
-    let Some(property) = super::property(properties, "Tip") else {
+    let Some(property) = crate::native::property(properties, "Tip") else {
         return Tip::Valid(None);
     };
     if property.type_name != "App::PropertyLink" {
@@ -75,7 +73,6 @@ fn read_tip(properties: &[&PropertyRecord], feature_ids: &HashMap<&str, FeatureI
     }
 }
 
-/// The feature a `PartDesign::FeatureBase` copies.
 pub(super) fn read_base(
     properties: &[&PropertyRecord],
     feature_ids: &HashMap<&str, FeatureId>,
@@ -101,7 +98,6 @@ pub(super) enum ReadImportFormat {
     Brep,
 }
 
-/// An imported shape and the file it names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ReadImport {
     pub(super) path: String,
@@ -113,7 +109,7 @@ pub(super) fn read_import(
     kind: &str,
     properties: &[&PropertyRecord],
 ) -> Result<Option<ReadImport>, CodecError> {
-    let property = required!(super::property(properties, "FileName"));
+    let property = required!(crate::native::property(properties, "FileName"));
     let path = required!(super::string_property_value(ctx, property)?);
     let format = match kind {
         "Part::ImportStep" => ReadImportFormat::Step,

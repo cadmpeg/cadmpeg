@@ -23,7 +23,6 @@ fn decode(bytes: &[u8]) -> DecodeResult {
         .expect("decode the fixture")
 }
 
-/// The Combine assumption losses of `result`.
 fn combine_assumptions(result: &DecodeResult) -> Vec<&LossNote> {
     let codes = [
         F3dLossCode::FeatureCombineKeptToolsJoinAssumed.kind(),
@@ -56,6 +55,74 @@ fn an_archive_root_states_the_evaluations_that_its_document_states_alone() {
     assert!(unread.is_empty(), "{unread:#?}");
 }
 
+fn design_losses(result: &DecodeResult) -> Vec<(&str, &str)> {
+    let families = [
+        "configuration.",
+        "design.",
+        "feature.",
+        "history.",
+        "parameter.",
+        "sketch.",
+    ];
+    let mut losses: Vec<_> = result
+        .report()
+        .losses
+        .iter()
+        .map(|loss| (loss.code.local_code(), loss.message.as_str()))
+        .filter(|(code, _)| families.iter().any(|family| code.starts_with(family)))
+        .collect();
+    losses.sort_unstable();
+    losses
+}
+
+#[test]
+fn an_archive_states_the_design_that_its_root_document_states_alone() {
+    for (name, document) in [
+        (
+            "1WireRGBWController",
+            &include_bytes!("../../../../corpus/f3d/1WireRGBWController.f3d")[..],
+        ),
+        (
+            "chamfer_mixed_sets",
+            &include_bytes!("../../../../corpus/f3d/chamfer_mixed_sets.f3d")[..],
+        ),
+        (
+            "combine_keep_tools",
+            &include_bytes!("../../../../corpus/f3d/combine_keep_tools.f3d")[..],
+        ),
+        (
+            "edge_flange_two_mitered",
+            &include_bytes!("../../../../corpus/f3d/edge_flange_two_mitered.f3d")[..],
+        ),
+        (
+            "fillet_three_edges_at_corner",
+            &include_bytes!("../../../../corpus/f3d/fillet_three_edges_at_corner.f3d")[..],
+        ),
+        (
+            "mirror_body_combine",
+            &include_bytes!("../../../../corpus/f3d/mirror_body_combine.f3d")[..],
+        ),
+        (
+            "thin_extrude_two_sided",
+            &include_bytes!("../../../../corpus/f3d/thin_extrude_two_sided.f3d")[..],
+        ),
+    ] {
+        let alone = decode(document);
+        let archived = decode(&f3z_archive("root.f3d", &[("root.f3d", document)]));
+        assert!(
+            archived.ir().design == alone.ir().design,
+            "{name}: the design differs"
+        );
+        assert_eq!(design_losses(&archived), design_losses(&alone), "{name}");
+        let archived = archived.source_fidelity().annotations.exactness();
+        for feature in &alone.ir().design.features {
+            let id = feature.id.as_str();
+            let stated = alone.source_fidelity().annotations.exactness().get(id);
+            assert_eq!(archived.get(id), stated, "{name}: {id}");
+        }
+    }
+}
+
 #[test]
 fn a_demand_without_stored_states_omits_them_and_keeps_the_rest() {
     let document = include_bytes!("../../../../corpus/f3d/combine_join_control.f3d");
@@ -83,8 +150,6 @@ fn a_demand_without_stored_states_omits_them_and_keeps_the_rest() {
     }
 }
 
-/// `features` with the entities each pick resolves to removed, since those
-/// are entities of the stored states.
 fn unbound(features: &[Feature]) -> serde_json::Value {
     fn strip(value: &mut serde_json::Value) {
         match value {
@@ -104,8 +169,6 @@ fn unbound(features: &[Feature]) -> serde_json::Value {
     value
 }
 
-/// Whether `bytes` decodes under `ceiling` decompressed bytes in total, with
-/// `decode`.
 fn decodes_within(
     bytes: &[u8],
     ceiling: u64,
@@ -123,9 +186,6 @@ fn decodes_within(
     }
 }
 
-/// The least total of decompressed bytes under which `bytes` decodes. The
-/// decode of the codec and of the archive session agree at that ceiling and
-/// below it.
 fn least_decompression(bytes: &[u8]) -> u64 {
     let codec =
         |reader: &mut Cursor<&[u8]>, options: &DecodeOptions| F3dCodec.decode(reader, options);
@@ -150,9 +210,6 @@ fn least_decompression(bytes: &[u8]) -> u64 {
     decoded
 }
 
-/// The open of the archive expands and scans the root's metadata, and the
-/// composition expands and scans its history BREPs again for the walk of its
-/// states.
 #[test]
 fn an_archive_charges_the_walk_of_its_root_to_the_composition() {
     let document = include_bytes!("../../../../corpus/f3d/combine_join_control.f3d");
@@ -243,8 +300,6 @@ fn an_archive_member_states_the_evaluation_chain_that_its_document_states_alone(
     assert!(unread.is_empty(), "{unread:#?}");
 }
 
-/// The root component of a member is the definition that its archive states
-/// for the member, and owns the bodies that its timeline consumed.
 #[test]
 fn an_archive_member_keeps_the_consumed_bodies_of_its_root_component() {
     const MEMBER: &str = "ac2fc58b-0603-450c-92c1-0229de7d6590.f3d";
@@ -295,7 +350,6 @@ fn an_archive_member_keeps_the_consumed_bodies_of_its_root_component() {
         .any(|loss| loss.code == F3dLossCode::HistoryStateBodyOmitted.kind()));
 }
 
-/// `evaluation` as a JSON value, with its scope set to `definition`.
 fn evaluation_value(
     evaluation: &cadmpeg_ir::design::evaluation::Evaluation,
     definition: &cadmpeg_ir::ids::ProductDefinitionId,
@@ -305,15 +359,10 @@ fn evaluation_value(
     cadmpeg_core::serde_erase::json::to_value(&evaluation).expect("serialize the evaluation")
 }
 
-/// `value` with each F3D identity of the root document given the identity
-/// prefix of the archive member `part.f3d`.
 fn prefixed(value: &serde_json::Value) -> serde_json::Value {
     in_member(value, "part.f3d", &[])
 }
 
-/// `value` with each F3D identity of the root document given the identity
-/// prefix of the archive member `member`, or the identity that `stated` pairs
-/// with it.
 fn in_member(
     value: &serde_json::Value,
     member: &str,

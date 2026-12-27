@@ -28,38 +28,30 @@ use super::{
     HistoryPolyEdge, HistoryRecord, ObjectReference, SubdEdgeChain, Value,
 };
 use crate::chunks::ArchiveVersion;
-use crate::curves::{DecodedGeometry, GeometryError};
+use crate::curves::DecodedGeometry;
+use crate::geometry_error::GeometryError;
 use crate::loss::RhinoLossCode;
 use crate::mesh::MeshExpand;
 use crate::settings::MillimeterScale;
 use crate::surfaces::DecodedSurface;
-use crate::wire::Uuid;
+use crate::wire::{is_unset, Uuid};
 
 mod objects;
 pub(crate) mod options;
 
 pub(crate) use objects::{NativeObject, PendingNative};
-pub(crate) use options::is_unset;
 
-use options::{
-    boolean, codec_name, integer, pick, real_list, scalar, text_or_blank, unset, uuid, Options,
-    Space,
-};
+use options::{boolean, codec_name, integer, pick, real_list, scalar, unset, uuid, Options, Space};
 
-/// The bodies each object of the object table committed, keyed by the
-/// object's UUID, for the objects whose UUID no other object holds.
 pub(crate) type ObjectBodies = HashMap<Uuid, Vec<BodyId>>;
 
-/// What the values of the history records are read with.
 #[derive(Clone, Copy)]
 pub(crate) struct Source<'a> {
     pub(crate) expand: MeshExpand<'a>,
     pub(crate) archive: ArchiveVersion,
-    /// `None` where the document binds no length unit.
     pub(crate) scale: Option<MillimeterScale>,
 }
 
-/// The design of one document.
 pub(crate) struct Design {
     pub(crate) features: Vec<Feature>,
     pub(crate) containers: Vec<Container>,
@@ -114,11 +106,11 @@ pub(crate) fn project(
             produced.sort();
             produced.dedup();
             current.push(CurrentState {
-                at: Position::After(Member::Feature(id.clone())),
                 bodies: produced,
-                poses: BTreeMap::default(),
-                status: EvaluationStatus::Current,
-                native_ref: None,
+                ..CurrentState::new(
+                    Position::After(Member::Feature(id.clone())),
+                    EvaluationStatus::Current,
+                )
             });
             members.insert(Member::Feature(id.clone()));
             let mut values = Values {
@@ -208,18 +200,11 @@ pub(crate) fn project(
         );
     }
     let mut scope = DesignScope {
-        definition: root,
         roots,
-        active_configuration: None,
-        active_arrangements: BTreeSet::default(),
-        occurrences: BTreeMap::default(),
         current,
-        unproduced: BTreeSet::default(),
-        unstated: None,
+        ..DesignScope::new(root)
     };
-    let spanned = ir.spanned_definitions(&scope.definition);
-    scope.unproduced =
-        ir.unproduced_bodies(&scope, |definition| spanned.contains(definition.as_str()));
+    scope.unproduced = ir.unproduced_bodies(&scope);
     Ok(Design {
         features,
         containers,
@@ -228,21 +213,13 @@ pub(crate) fn project(
     })
 }
 
-/// The stored values a feature does not state, by cause.
 #[derive(Default)]
 struct Unread {
-    /// Embedded geometry with no native form, or whose form holds only some
-    /// of its stored values.
     unformed: usize,
-    /// Embedded geometry with no coordinate unit.
     unbound: usize,
-    /// Embedded geometry of a readable class whose decode failed.
     failed: usize,
-    /// Values of a type with no grammar.
     opaque: usize,
-    /// Edge chains whose redundant counts disagree.
     chains: usize,
-    /// Repairs of optional channels of a stated geometry.
     repairs: usize,
 }
 
@@ -295,29 +272,22 @@ impl Unread {
     }
 }
 
-/// The record that lists each object among its descendants: `Some` where
-/// exactly one record does, `None` where several do.
 pub(super) fn producers(records: &[HistoryRecord]) -> HashMap<&Uuid, Option<usize>> {
     let mut producers = HashMap::new();
     for (index, record) in records.iter().enumerate() {
         for descendant in distinct(&record.descendants) {
-            producers
-                .entry(descendant)
-                .and_modify(|producer| *producer = None)
-                .or_insert(Some(index));
+            cadmpeg_core::decode::insert_unique(&mut producers, descendant, index);
         }
     }
     producers
 }
 
-/// The non-nil ids of a list, first occurrence of each.
 fn distinct(ids: &[Uuid]) -> impl Iterator<Item = &Uuid> {
     let mut seen = HashSet::new();
     ids.iter()
         .filter(move |id| !id.is_nil() && seen.insert(**id))
 }
 
-/// What the records of one document say about the objects they name.
 struct History<'a> {
     objects: &'a ObjectBodies,
     producers: HashMap<&'a Uuid, Option<usize>>,
@@ -326,8 +296,6 @@ struct History<'a> {
 }
 
 impl History<'_> {
-    /// The bodies of `object` where `record` is the one record that lists it
-    /// among its descendants.
     fn produced(&self, object: &Uuid, record: usize) -> Vec<BodyId> {
         match self.producers.get(object) {
             Some(Some(producer)) if *producer == record => {
@@ -337,7 +305,6 @@ impl History<'_> {
         }
     }
 
-    /// The one other record that produces `object`.
     fn producer(&self, object: &Uuid, record: usize) -> Option<usize> {
         self.producers
             .get(object)
@@ -356,8 +323,6 @@ impl History<'_> {
         }
     }
 
-    /// A pick of an object by its UUID. It resolves to the object's bodies,
-    /// unless several records produce the object.
     fn pick(&self, object: &Uuid) -> Result<Picked, CodecError> {
         let bodies = match self.producers.get(object) {
             Some(None) => None,
@@ -382,15 +347,13 @@ impl History<'_> {
                 self.pick(object)
             })
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(NativeOption::Selection(Selection {
+        Ok(NativeOption::Selection(Selection::new(
             at,
-            picks: Picks::Named(Members::new(picks).map_err(CodecError::malformed)?),
-            native: None,
-        }))
+            Picks::Named(Members::new(picks).map_err(CodecError::malformed)?),
+        )))
     }
 }
 
-/// The options of one history record under construction.
 struct Values<'h, 'a, 'c, 'd> {
     options: Options<'c, 'd>,
     history: &'h History<'a>,
@@ -424,8 +387,6 @@ impl Values<'_, '_, '_, '_> {
         Ok(())
     }
 
-    /// Each value the record stores, under its value id: `value_<id>`, or
-    /// `value_<id>_<n>` for its n-th repeat.
     fn record(&mut self, record: &HistoryRecord) -> Result<(), CodecError> {
         let mut repeats = HashMap::<i32, usize>::new();
         for value in &record.values {
@@ -483,7 +444,7 @@ impl Values<'_, '_, '_, '_> {
             Value::Strings(values) => list(
                 values
                     .iter()
-                    .map(|value| text_or_blank(value.clone()))
+                    .map(|value| NativeOption::text(value.as_str()))
                     .collect(),
             ),
             Value::Uuids(values) => list(values.iter().map(uuid).collect()),
@@ -603,8 +564,6 @@ impl Values<'_, '_, '_, '_> {
         })
     }
 
-    /// One embedded geometry: its class, and its values where the class is a
-    /// point, a point cloud, a curve or a surface. A null object has no key.
     fn geometry(&mut self, prefix: &str, value: &EmbeddedGeometry) -> Result<(), CodecError> {
         if value.class_id.is_nil() {
             return Ok(());
@@ -625,7 +584,7 @@ impl Values<'_, '_, '_, '_> {
                 self.unread.unformed += 1;
                 Ok(())
             }
-            Err(GeometryError::Codec(error)) => Err(error),
+            Err(GeometryError::Codec(error @ CodecError::ResourceLimit(_))) => Err(error),
             Err(_) => {
                 self.unread.failed += 1;
                 Ok(())
@@ -643,8 +602,9 @@ impl Values<'_, '_, '_, '_> {
         let data = self.source.expand.data();
         let range = value.class_data_range.clone();
         let archive = self.source.archive;
-        if value.class_id == crate::curve_on_surface::CLASS {
-            let value = crate::curve_on_surface::decode(ctx, data, range, scale, archive, 0)?;
+        if value.class_id == crate::curves::curve_on_surface::CLASS {
+            let value =
+                crate::curves::curve_on_surface::decode(ctx, data, range, scale, archive, 0)?;
             let options = &mut self.options;
             options
                 .text(&format!("{prefix}.form"), "curve_on_surface")
@@ -693,7 +653,7 @@ impl Values<'_, '_, '_, '_> {
             DecodedGeometry::Curve { curve } => options
                 .curve(prefix, &curve, Space::Model)
                 .map(|()| Stated::Whole),
-            DecodedGeometry::Surface { surface } => options
+            DecodedGeometry::Surface { surface, .. } => options
                 .surface(prefix, &surface, scale)
                 .map(|()| surface_stated(value.class_id, &surface)),
         }
@@ -701,15 +661,11 @@ impl Values<'_, '_, '_, '_> {
     }
 }
 
-/// How much of an embedded geometry its keys hold.
 enum Stated {
     Whole,
     Part,
 }
 
-/// The keys of a surface hold its carrier: not the clipping of a clipping
-/// plane, and not the construction of a surface of revolution or a sum
-/// surface.
 fn surface_stated(class: Uuid, surface: &DecodedSurface) -> Stated {
     match surface {
         DecodedSurface::Typed { .. } if class != crate::surfaces::CLIPPING_PLANE_SURFACE => {
@@ -737,7 +693,6 @@ fn evaluation(
     Ok(())
 }
 
-/// The stored color bytes: red, green, blue, and alpha (0 is opaque).
 fn color(value: [u8; 4]) -> NativeOption {
     NativeOption::List(
         value
@@ -762,7 +717,7 @@ fn source_settings(record: &HistoryRecord) -> Result<NativeOptions, CodecError> 
     if let Some(record_type) = record.record_type {
         settings.insert(
             codec_name("record_type")?,
-            text_or_blank(record_type.name().to_owned()),
+            NativeOption::text(record_type.name()),
         );
     }
     if let Some(copy_on_replace) = record.copy_on_replace {
@@ -780,19 +735,9 @@ fn native_feature(
 ) -> Feature {
     Feature {
         unstated,
-        id,
         name,
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation,
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
         native_ref: cadmpeg_ir::native::native_record_id(native_ref),
+        ..Feature::new(id, FeatureDefinition::new(operation))
     }
 }
 

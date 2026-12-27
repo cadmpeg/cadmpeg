@@ -116,9 +116,25 @@ mod tests {
         let mut rectangle = polygon(&[(0., 0.), (3., 0.), (3., 2.), (0., 2.)]);
         rectangle.swap(0, 2);
         check(&rectangle).unwrap();
-        assert!(check(&polygon(&[(0., 0.), (3., 2.), (3., 0.), (0., 2.)])).is_err());
-        assert!(check(&polygon(&[(0., 0.), (3., 0.), (1., 0.), (0., 2.)])).is_err());
+        let bowtie = check(&polygon(&[(0., 0.), (3., 2.), (3., 0.), (0., 2.)]))
+            .expect_err("self-intersecting bowtie must be refused");
+        assert!(
+            matches!(&bowtie, CodecError::NotImplemented(reason) if reason.contains("self-intersecting profile")),
+            "{bowtie}"
+        );
+        // Vertex (1, 0) also touches the non-adjacent bottom edge, which is checked before the
+        // shared-endpoint collinear overlap check.
+        let overlap = check(&polygon(&[(0., 0.), (3., 0.), (1., 0.), (0., 2.)]))
+            .expect_err("overlapping collinear edges must be refused");
+        assert!(
+            matches!(&overlap, CodecError::NotImplemented(reason) if reason.contains("self-intersecting profile")),
+            "{overlap}"
+        );
         rectangle.extend(polygon(&[(1., 0.5), (2., 0.5), (2., 1.)]));
-        assert!(check(&rectangle).is_err());
+        let disconnected = check(&rectangle).expect_err("disconnected inner loop must be refused");
+        assert!(
+            matches!(&disconnected, CodecError::NotImplemented(reason) if reason.contains("disconnected or nested profile loops")),
+            "{disconnected}"
+        );
     }
 }

@@ -3,6 +3,7 @@
 
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_ir::transform::Turn;
 use cadmpeg_ir::units::{FinitePoint3, OrthonormalFrame3, UnitVector3};
 
 use crate::psb;
@@ -114,19 +115,8 @@ fn decode_local_system(
 }
 
 fn valid_local_system(m: &[f64; 12]) -> bool {
-    if !m.iter().all(|v| v.is_finite()) {
-        return false;
-    }
-    let x = Vector3::new(m[0], m[3], m[6]);
-    let y = Vector3::new(m[1], m[4], m[7]);
-    let z = Vector3::new(m[2], m[5], m[8]);
-    let axes = [x, y, z];
-    axes.iter()
-        .all(|axis| (axis.dot(*axis) - 1.0).abs() <= EPS_FRAME_UNIT)
-        && x.dot(y).abs() <= EPS_FRAME_UNIT
-        && x.dot(z).abs() <= EPS_FRAME_UNIT
-        && y.dot(z).abs() <= EPS_FRAME_UNIT
-        && (x.cross(y).dot(z) - 1.0).abs() <= EPS_FRAME_UNIT
+    crate::vecmath::local_system_transform(*m)
+        .is_some_and(|transform| transform.rigid_mirrored(EPS_FRAME_UNIT) == Some(false))
 }
 
 fn direction_slot_scalar(
@@ -233,8 +223,8 @@ fn decode_arc_z_rail(
             return false;
         }
         let sweep = t1_val - t0;
-        let expected = rotate_unit_vector(u1, z_local, sweep);
-        let diff = *expected.as_raw() - *u2.as_raw();
+        let expected = Turn::new(z_local, sweep).vector(*u1.as_raw());
+        let diff = expected - *u2.as_raw();
         diff.dot(diff).sqrt() <= EPS_SWEEP_AGREEMENT
     };
     let t1 = if matches_sweep(t1_candidate) {
@@ -260,7 +250,7 @@ fn decode_arc_z_rail(
     let ref_direction = if t0 == 0.0 {
         start_dir
     } else {
-        rotate_unit_vector(start_dir, axis, -t0)
+        UnitVector3::normalized(Turn::new(axis, -t0).vector(*start_dir.as_raw()))?
     };
     OrthonormalFrame3::from_units(axis, ref_direction)?;
 
@@ -424,12 +414,4 @@ fn transform_unit(m: &[f64; 12], v: Vector3) -> Option<UnitVector3> {
         m[6] * v.x + m[7] * v.y + m[8] * v.z,
     );
     UnitVector3::normalized_with_length(world).map(|(unit, _)| unit)
-}
-
-fn rotate_unit_vector(v: UnitVector3, axis: UnitVector3, angle: f64) -> UnitVector3 {
-    let (s, c) = angle.sin_cos();
-    let v_raw = *v.as_raw();
-    let k = *axis.as_raw();
-    let rotated = v_raw.scale(c) + k.cross(v_raw).scale(s) + k.scale(k.dot(v_raw) * (1.0 - c));
-    UnitVector3::normalized_with_length(rotated).map_or(v, |(unit, _)| unit)
 }

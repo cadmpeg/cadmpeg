@@ -1,25 +1,172 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Cache the topology indexes used by historical face and edge recipes.
 use super::cache::SnapshotCache;
-use super::loop_index::LoopIndex;
 use super::selection::EdgeContextIndex;
-use super::topology_rows::KeyedRows;
-use crate::history_records::{AsmHistoricalCoedge, AsmHistoricalRelation, AsmHistoricalTopology};
-use std::collections::{HashMap, HashSet};
-
-type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
-type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
+use cadmpeg_f3d_native::history_records::face_points::{FaceBoundaries, LazyFaceBoundaries};
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_f3d_native::history_records::keyed_rows::{unique_rows, LazyKeyedRows};
+use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
+use std::cell::{OnceCell, RefCell};
+#[cfg(test)]
+use std::ops::Range;
+use std::rc::Rc;
 
 pub(super) type EdgeEndpoints = FastMap<i64, Option<[i64; 2]>>;
 
-pub(super) type BoundaryEdges = FastMap<i64, FastSet<i64>>;
+struct LazyBoundarySource {
+    faces: LazyKeyedRows<i64>,
+    boundaries: LazyFaceBoundaries,
+    scratch: RefCell<Vec<i64>>,
+}
+
+impl LazyBoundarySource {
+    fn new(topology: &AsmHistoricalTopology) -> Self {
+        Self {
+            faces: LazyKeyedRows::new(&topology.faces),
+            boundaries: LazyFaceBoundaries::new(topology),
+            scratch: RefCell::new(Vec::new()),
+        }
+    }
+
+    fn compute_edges(&self, face: i64) -> Option<Box<[i64]>> {
+        let mut edges = self.scratch.borrow_mut();
+        edges.clear();
+        self.boundaries.visit_complete_edges(face, |edge| {
+            edges.push(edge);
+            Some(())
+        })?;
+        edges.sort_unstable();
+        edges.dedup();
+        Some(edges.as_slice().into())
+    }
+}
+
+type BoundarySlots = Box<[OnceCell<Option<Box<[i64]>>>]>;
+
+enum BoundaryEdgesInner {
+    Lazy {
+        source: Rc<LazyBoundarySource>,
+        slots: OnceCell<BoundarySlots>,
+    },
+    #[cfg(test)]
+    Eager {
+        edges: Vec<i64>,
+        ranges: FastMap<i64, Range<usize>>,
+    },
+}
+
+pub(super) struct BoundaryEdges {
+    inner: BoundaryEdgesInner,
+}
+
+impl Default for BoundaryEdges {
+    fn default() -> Self {
+        Self::new(&AsmHistoricalTopology::default())
+    }
+}
+
+impl BoundaryEdges {
+    pub(super) fn new(topology: &AsmHistoricalTopology) -> Self {
+        Self {
+            inner: BoundaryEdgesInner::Lazy {
+                source: Rc::new(LazyBoundarySource::new(topology)),
+                slots: OnceCell::new(),
+            },
+        }
+    }
+
+    pub(super) fn get(&self, face: i64) -> Option<&[i64]> {
+        match &self.inner {
+            BoundaryEdgesInner::Lazy { source, slots } => {
+                let slots = slots.get_or_init(|| {
+                    source.faces.ensure_dense();
+                    source.boundaries.face_loops.ensure_dense();
+                    source.boundaries.loop_coedges.ensure_dense();
+                    source.boundaries.coedges.ensure_dense();
+                    (0..source.faces.rows().len())
+                        .map(|_| OnceCell::new())
+                        .collect()
+                });
+                let rank = source.faces.first_rank(face)?;
+                slots[rank]
+                    .get_or_init(|| source.compute_edges(face))
+                    .as_deref()
+            }
+            #[cfg(test)]
+            BoundaryEdgesInner::Eager { edges, ranges } => edges.get(ranges.get(&face)?.clone()),
+        }
+    }
+
+    pub(super) fn contains(&self, face: i64) -> bool {
+        self.get(face).is_some()
+    }
+
+    pub(super) fn iter(&self) -> impl Iterator<Item = (i64, &[i64])> {
+        let items: Vec<(i64, &[i64])> = match &self.inner {
+            BoundaryEdgesInner::Lazy { source, .. } => {
+                let mut seen = FastSet::default();
+                source
+                    .faces
+                    .rows()
+                    .iter()
+                    .copied()
+                    .filter(|&face| seen.insert(face))
+                    .filter_map(|face| Some((face, self.get(face)?)))
+                    .collect()
+            }
+            #[cfg(test)]
+            BoundaryEdgesInner::Eager { edges, ranges } => ranges
+                .iter()
+                .map(|(&face, range)| (face, &edges[range.clone()]))
+                .collect(),
+        };
+        items.into_iter()
+    }
+
+    pub(super) fn shared(&self, left: i64, right: i64) -> impl Iterator<Item = i64> + '_ {
+        let mut right = self
+            .get(right)
+            .unwrap_or_default()
+            .iter()
+            .copied()
+            .peekable();
+        self.get(left)
+            .unwrap_or_default()
+            .iter()
+            .copied()
+            .filter(move |edge| {
+                while right.next_if(|other| other < edge).is_some() {}
+                right.next_if_eq(edge).is_some()
+            })
+    }
+}
+
+/// The last boundary of a repeated face counts.
+#[cfg(test)]
+impl FromIterator<(i64, Vec<i64>)> for BoundaryEdges {
+    fn from_iter<I: IntoIterator<Item = (i64, Vec<i64>)>>(faces: I) -> Self {
+        let mut edges = Vec::new();
+        let mut ranges: FastMap<i64, Range<usize>> = FastMap::default();
+        for (face, mut face_edges) in faces {
+            let start = edges.len();
+            face_edges.sort_unstable();
+            face_edges.dedup();
+            edges.extend(face_edges);
+            let end = edges.len();
+            ranges.insert(face, start..end);
+        }
+        Self {
+            inner: BoundaryEdgesInner::Eager { edges, ranges },
+        }
+    }
+}
 
 #[derive(Default)]
 pub(super) struct TopologyQueryCache<'a> {
     pub(super) vertices: SnapshotCache<'a, AsmHistoricalTopology, VertexBoundaryIndex>,
     pub(super) endpoints: SnapshotCache<'a, AsmHistoricalTopology, EdgeEndpoints>,
     pub(super) boundaries: SnapshotCache<'a, AsmHistoricalTopology, FaceBoundaries<'a>>,
-    pub(super) loops: SnapshotCache<'a, AsmHistoricalTopology, LoopIndex<'a>>,
+    pub(super) loops: SnapshotCache<'a, AsmHistoricalTopology, LazyFaceBoundaries>,
     pub(super) edge_contexts: SnapshotCache<'a, AsmHistoricalTopology, EdgeContextIndex<'a>>,
     pub(super) face_recipes:
         SnapshotCache<'a, AsmHistoricalTopology, super::face_recipe::FaceRecipeIndex>,
@@ -32,7 +179,7 @@ pub(super) struct VertexBoundaryIndex {
 }
 impl VertexBoundaryIndex {
     pub(super) fn new(topology: &AsmHistoricalTopology) -> Self {
-        let boundaries = complete_face_boundaries(topology);
+        let boundaries = BoundaryEdges::new(topology);
         let vertices = topology.vertices.iter().copied().collect::<FastSet<_>>();
 
         let faces = topology.faces.iter().copied().collect::<FastSet<_>>();
@@ -45,76 +192,18 @@ impl VertexBoundaryIndex {
 }
 
 pub(super) fn endpoint_index(topology: &AsmHistoricalTopology) -> EdgeEndpoints {
-    let mut endpoints = FastMap::default();
-    for edge in &topology.edge_vertices {
-        endpoints
-            .entry(edge.edge)
-            .and_modify(|value| *value = None)
-            .or_insert(Some([edge.start_vertex, edge.end_vertex]));
-    }
-    endpoints
-}
-
-/// The rows of one state that lead from a face over its loops and coedges to
-/// its boundary edges.
-pub(super) struct FaceBoundaries<'a> {
-    pub(super) face_loops: KeyedRows<'a, AsmHistoricalRelation>,
-    pub(super) loop_coedges: KeyedRows<'a, AsmHistoricalRelation>,
-    pub(super) coedges: KeyedRows<'a, AsmHistoricalCoedge>,
-}
-
-impl<'a> FaceBoundaries<'a> {
-    pub(super) fn new(topology: &'a AsmHistoricalTopology) -> Self {
-        Self {
-            face_loops: KeyedRows::new(&topology.face_loops),
-            loop_coedges: KeyedRows::new(&topology.loop_coedges),
-            coedges: KeyedRows::new(&topology.coedge_topology),
-        }
-    }
-
-    /// The edge of each coedge in the loops of `face`, once per coedge. A row
-    /// that the state lacks gives no edge.
-    pub(super) fn stated_edges(&self, face: i64) -> impl Iterator<Item = i64> + '_ {
-        self.face_loops
-            .members(face)
-            .unwrap_or_default()
+    unique_rows(
+        topology
+            .edge_vertices
             .iter()
-            .flat_map(move |&loop_| self.loop_coedges.members(loop_).unwrap_or_default())
-            .filter_map(move |&coedge| self.coedges.get(coedge))
-            .map(|coedge| coedge.edge)
-    }
-
-    /// The boundary edges of `face`, or `None` where the state lacks or
-    /// repeats a row that leads to one of them.
-    fn complete_edges(&self, face: i64) -> Option<FastSet<i64>> {
-        let mut edges = FastSet::default();
-        for &loop_ in &self.face_loops.sole(face)?.member_refs {
-            for &coedge in &self.loop_coedges.sole(loop_)?.member_refs {
-                edges.insert(self.coedges.sole(coedge)?.edge);
-            }
-        }
-        Some(edges)
-    }
-}
-
-/// The boundary edges of each face of `topology` that has them complete.
-pub(super) fn complete_face_boundaries(topology: &AsmHistoricalTopology) -> BoundaryEdges {
-    let boundaries = FaceBoundaries {
-        face_loops: KeyedRows::indexed(&topology.face_loops),
-        loop_coedges: KeyedRows::indexed(&topology.loop_coedges),
-        coedges: KeyedRows::indexed(&topology.coedge_topology),
-    };
-    topology
-        .faces
-        .iter()
-        .filter_map(|&face| Some((face, boundaries.complete_edges(face)?)))
-        .collect()
+            .map(|edge| (edge.edge, [edge.start_vertex, edge.end_vertex])),
+    )
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{complete_face_boundaries, FaceBoundaries};
-    use crate::history_records::{
+    use super::{BoundaryEdges, FaceBoundaries};
+    use cadmpeg_f3d_native::history_records::{
         AsmHistoricalCoedge, AsmHistoricalRelation, AsmHistoricalTopology,
     };
 
@@ -133,7 +222,7 @@ mod tests {
             radial_next: coedge,
         };
         let topology = AsmHistoricalTopology {
-            faces: vec![1, 2, 3, 4],
+            faces: vec![1, 2, 3, 4].into(),
             face_loops: vec![
                 relation(1, &[10]),
                 relation(2, &[20, 21]),
@@ -159,9 +248,12 @@ mod tests {
             .into(),
             ..Default::default()
         };
-        let complete = complete_face_boundaries(&topology);
-        assert_eq!(complete.len(), 1);
-        assert_eq!(complete[&1], [5, 6].into_iter().collect());
+        let complete = BoundaryEdges::new(&topology);
+        assert_eq!(complete.iter().collect::<Vec<_>>(), [(1, &[5, 6][..])]);
+        assert_eq!(
+            [1, 2, 5].map(|face| complete.contains(face)),
+            [true, false, false]
+        );
 
         let boundaries = FaceBoundaries::new(&topology);
         let stated = |face| boundaries.stated_edges(face).collect::<Vec<_>>();
@@ -170,5 +262,72 @@ mod tests {
         assert_eq!(stated(3), [8]);
         assert_eq!(stated(4), [9]);
         assert!(stated(5).is_empty());
+    }
+
+    #[test]
+    fn two_faces_share_the_edges_of_both_boundaries() {
+        let boundaries = BoundaryEdges::from_iter([
+            (1, vec![7, 3, 5, 3]),
+            (2, vec![9, 5, 7, 8]),
+            (3, vec![4]),
+            (4, vec![]),
+        ]);
+        let shared = |left, right| boundaries.shared(left, right).collect::<Vec<_>>();
+        assert_eq!(boundaries.get(1), Some(&[3, 5, 7][..]));
+        assert_eq!(shared(1, 2), [5, 7]);
+        assert_eq!(shared(2, 1), [5, 7]);
+        assert!(shared(1, 3).is_empty());
+        assert!(shared(1, 4).is_empty());
+        assert!(shared(1, 9).is_empty());
+        assert_eq!(boundaries.get(4), Some(&[][..]));
+    }
+
+    #[test]
+    fn single_probe_boundary_rows_match_sorted_unsorted_and_duplicate_faces() {
+        let relation = |owner_ref, member_refs: &[i64]| AsmHistoricalRelation {
+            owner_ref,
+            member_refs: member_refs.to_vec(),
+        };
+        let coedge = |coedge, edge| AsmHistoricalCoedge {
+            coedge,
+            owner_loop: 0,
+            edge,
+            next: coedge,
+            previous: coedge,
+            radial_next: coedge,
+        };
+        let mut topology = AsmHistoricalTopology {
+            faces: vec![1, 1, 2, 3].into(),
+            face_loops: vec![relation(1, &[10]), relation(2, &[20]), relation(3, &[30])].into(),
+            loop_coedges: vec![
+                relation(10, &[100, 101]),
+                relation(20, &[200]),
+                relation(30, &[300]),
+                relation(30, &[301]),
+            ]
+            .into(),
+            coedge_topology: vec![
+                coedge(100, 5),
+                coedge(101, 6),
+                coedge(200, 7),
+                coedge(300, 8),
+                coedge(301, 9),
+            ]
+            .into(),
+            ..Default::default()
+        };
+        let sorted = BoundaryEdges::new(&topology);
+        topology.faces.reverse();
+        topology.face_loops.reverse();
+        topology.loop_coedges.reverse();
+        topology.coedge_topology.reverse();
+        let unsorted = BoundaryEdges::new(&topology);
+        for face in [1, 2, 3, 4] {
+            assert_eq!(sorted.get(face), unsorted.get(face));
+        }
+        assert_eq!(sorted.get(1), Some(&[5, 6][..]));
+        assert_eq!(sorted.get(2), Some(&[7][..]));
+        assert_eq!(sorted.get(3), None);
+        assert_eq!(sorted.get(4), None);
     }
 }

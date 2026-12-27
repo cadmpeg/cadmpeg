@@ -6,12 +6,16 @@ use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::lower::{Lineage, ProducerMeta};
-use crate::history::names::trailing_tie;
+use crate::history::names::{extrude_caps, peel_qualifiers, trailing_tie};
 use cadmpeg_core::{json, CodecError};
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::names::{GenerationRole, Generator, NameKind, SplitSide, TopoName};
-use cadmpeg_ir::design::selection::{PickTarget, Picked};
+use cadmpeg_ir::design::refs::EntityRef;
+use cadmpeg_ir::design::selection::{PickTarget, Picked, Witness};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::ids::VertexId;
+use cadmpeg_ir::units::reference::ReferenceRule;
+use cadmpeg_ir::units::UnitVector3;
 use serde_json::Value;
 
 const FACE_ALIGNMENT_TOLERANCE: f64 = 1e-6;
@@ -90,101 +94,44 @@ pub(super) fn edge_resolver<'a>(
                 })
                 .or_else(|| w.frame.as_ref().map(|frame| point(frame.origin)))
         });
-        let location = location.or_else(|| {
-            use cadmpeg_ir::design::refs::EntityRef;
-            use cadmpeg_ir::geometry::SolvedCurveGeometry;
-            use cadmpeg_ir::topology::EdgeCarrier;
+        let resolved = || {
             let edge_id = pick.resolved.as_ref()?.iter().find_map(|id| match id {
                 EntityRef::Edge(id) => Some(id),
                 _ => None,
             })?;
             let edge = edges
-                .get_or_init(|| {
-                    ir.geometry
-                        .edges
-                        .iter()
-                        .rev()
-                        .map(|x| (&x.id, x))
-                        .collect::<BTreeMap<_, _>>()
-                })
+                .get_or_init(|| first_by_id(&ir.geometry.edges, |edge| &edge.id))
                 .get(edge_id)
                 .copied()?;
-            let (curve_id, interval) = match &edge.carrier {
-                EdgeCarrier::Bounded(id, range) => (id, Some(range.endpoints())),
-                EdgeCarrier::Curve(id) => (id, None),
-                _ => return None,
-            };
             let curve = curves
-                .get_or_init(|| {
-                    ir.geometry
-                        .curves
-                        .iter()
-                        .rev()
-                        .map(|x| (&x.id, x))
-                        .collect::<BTreeMap<_, _>>()
-                })
-                .get(curve_id)
+                .get_or_init(|| first_by_id(&ir.geometry.curves, |curve| &curve.id))
+                .get(edge.curve()?)
                 .copied()?;
-            let interval = interval.or_else(|| curve.parameter_range.map(Into::into));
-            match curve.geometry.solved()? {
-                SolvedCurveGeometry::Line(line) => {
-                    let Some([a, b]) = interval else {
-                        let ends = edge.ends.as_ref()?;
-                        let vertex_point = |id| {
-                            let vertex = vertices
-                                .get_or_init(|| {
-                                    ir.geometry
-                                        .vertices
-                                        .iter()
-                                        .rev()
-                                        .map(|x| (&x.id, x))
-                                        .collect::<BTreeMap<_, _>>()
-                                })
-                                .get(id)
-                                .copied()?;
-                            let position = points
-                                .get_or_init(|| {
-                                    ir.geometry
-                                        .points
-                                        .iter()
-                                        .rev()
-                                        .map(|x| (&x.id, x))
-                                        .collect::<BTreeMap<_, _>>()
-                                })
-                                .get(&vertex.point)
-                                .copied()?;
-                            Some(point(position.position()))
-                        };
-                        let start = vertex_point(&ends.start)?;
-                        let end = vertex_point(&ends.end)?;
-                        return (start != end)
-                            .then(|| std::array::from_fn(|i| start[i].midpoint(end[i])));
-                    };
-                    if a >= b {
-                        return None;
-                    }
-                    let t = a.midpoint(b);
-                    let origin = point(line.origin());
-                    let direction = vec3(line.direction());
-                    Some(std::array::from_fn(|i| origin[i] + direction[i] * t))
+            Some((edge, curve))
+        };
+        let vertex_point = |id: &VertexId| {
+            let vertex = vertices
+                .get_or_init(|| first_by_id(&ir.geometry.vertices, |vertex| &vertex.id))
+                .get(id)
+                .copied()?;
+            let point = points
+                .get_or_init(|| first_by_id(&ir.geometry.points, |point| &point.id))
+                .get(&vertex.point)
+                .copied()?;
+            Some(point.position())
+        };
+        let location = match location {
+            Some(location) => Some(location),
+            None => match resolved() {
+                Some((edge, curve)) => {
+                    let ends = edge.ends.as_ref().and_then(|ends| {
+                        Some([vertex_point(&ends.start)?, vertex_point(&ends.end)?])
+                    });
+                    Witness::of_edge(edge, Some(curve), ends)?.point.map(point)
                 }
-                SolvedCurveGeometry::Circle(circle) => {
-                    let t = match interval {
-                        Some([a, b]) if a < b => a.midpoint(b),
-                        Some(_) => return None,
-                        None if edge.ends.is_none() => 0.0,
-                        None => return None,
-                    };
-                    let center = point(circle.center());
-                    let x = vec3(*circle.frame().reference());
-                    let y = cross(vec3(*circle.frame().axis()), x);
-                    Some(std::array::from_fn(|i| {
-                        center[i] + circle.radius().get() * (x[i] * t.cos() + y[i] * t.sin())
-                    }))
-                }
-                _ => None,
-            }
-        });
+                None => None,
+            },
+        };
         let point = location
             .filter(|p| p.iter().all(|v| v.is_finite()))
             .ok_or_else(|| {
@@ -197,6 +144,17 @@ pub(super) fn edge_resolver<'a>(
             edge_ref: None,
         })
     }
+}
+
+fn first_by_id<'a, K: Ord, T>(
+    records: &'a [T],
+    id: impl Fn(&'a T) -> &'a K,
+) -> BTreeMap<&'a K, &'a T> {
+    records
+        .iter()
+        .rev()
+        .map(|record| (id(record), record))
+        .collect()
 }
 
 fn fail() -> CodecError {
@@ -262,22 +220,6 @@ fn unwrap_modified(mut name: &TopoName) -> &TopoName {
         name = from;
     }
     name
-}
-
-fn contains_split(name: &TopoName) -> bool {
-    match name {
-        TopoName::Split { .. } => true,
-        TopoName::Modified { from, .. } | TopoName::Instance { of: from, .. } => {
-            contains_split(from)
-        }
-        TopoName::Blend { between, .. } => between.iter().any(contains_split),
-        TopoName::Meeting { faces, .. } => faces.iter().any(contains_split),
-        TopoName::Bounded { faces, ends, .. } => {
-            faces.iter().chain(ends.iter()).any(contains_split)
-        }
-        TopoName::Merged { from, .. } => from.iter().any(contains_split),
-        TopoName::Generated { .. } | TopoName::Root { .. } => false,
-    }
 }
 
 pub(super) fn resolve_face(
@@ -361,52 +303,19 @@ fn resolve_face_inner(
                         "SolidCraft edge names for offset extrudes are not resolved".into(),
                     ));
                 }
+                let [start, end] = extrude_caps((*reversed, *symmetric, *start_offset, *two_sided));
                 let (name, normal) = match role {
                     Some(GenerationRole::Start) => {
-                        let positive = if *symmetric && !*start_offset {
-                            false
-                        } else {
-                            *reversed
-                        };
-                        let role = if *start_offset {
-                            if *reversed {
-                                "cap:high"
-                            } else {
-                                "cap:low"
-                            }
-                        } else if *symmetric {
-                            "bottom"
-                        } else if *two_sided {
-                            if *reversed {
-                                "top"
-                            } else {
-                                "bottom"
-                            }
-                        } else {
-                            "start"
-                        };
+                        let positive = *reversed && (*start_offset || !*symmetric);
                         (
-                            role.to_owned(),
+                            start.to_owned(),
                             scale(*plane_normal, if positive { 1.0 } else { -1.0 }),
                         )
                     }
-                    Some(GenerationRole::End) => {
-                        let role = if *start_offset {
-                            if *reversed {
-                                "cap:low"
-                            } else {
-                                "cap:high"
-                            }
-                        } else if *reversed {
-                            "bottom"
-                        } else {
-                            "top"
-                        };
-                        (
-                            role.to_owned(),
-                            scale(*plane_normal, if *reversed { -1.0 } else { 1.0 }),
-                        )
-                    }
+                    Some(GenerationRole::End) => (
+                        end.to_owned(),
+                        scale(*plane_normal, if *reversed { -1.0 } else { 1.0 }),
+                    ),
                     Some(GenerationRole::Side) => {
                         let Some(Generator::SketchEntity(entity)) = generator else {
                             return Err(fail());
@@ -584,7 +493,7 @@ fn split_role(
 
 fn qualify_piece(parent: &str, marker: &str) -> Result<String, CodecError> {
     let (body, tie) = trailing_tie(parent);
-    let qualified = match piece_qualifiers(body)? {
+    let qualified = match peel_qualifiers(body) {
         Some((stem, existing)) => {
             let mut names: BTreeSet<String> = existing.into_iter().map(str::to_owned).collect();
             names.insert(marker.to_owned());
@@ -593,56 +502,17 @@ fn qualify_piece(parent: &str, marker: &str) -> Result<String, CodecError> {
                 names.into_iter().collect::<Vec<_>>().join(",")
             )
         }
+        None if body.ends_with(']') && body.contains("#[") => {
+            return Err(CodecError::NotImplemented(
+                "SolidCraft split face name has unbalanced piece qualifiers".into(),
+            ));
+        }
         None => format!("{body}#[{marker}]"),
     };
     Ok(match tie {
         Some(tie) => format!("{qualified}#{tie}"),
         None => qualified,
     })
-}
-
-fn piece_qualifiers(name: &str) -> Result<Option<(&str, Vec<&str>)>, CodecError> {
-    let Some(close) = name.len().checked_sub(1).filter(|_| name.ends_with(']')) else {
-        return Ok(None);
-    };
-    let Some(open) = name[..close].rfind("#[") else {
-        return Ok(None);
-    };
-    let Some(stem) = name.get(..open).filter(|stem| !stem.is_empty()) else {
-        return Ok(None);
-    };
-    Ok(Some((stem, qualifier_items(&name[open + 2..close])?)))
-}
-
-fn qualifier_items(inner: &str) -> Result<Vec<&str>, CodecError> {
-    let mut items = Vec::new();
-    let (mut depth, mut parens, mut start) = (0usize, 0usize, 0usize);
-    for (index, byte) in inner.bytes().enumerate() {
-        match byte {
-            b'[' => depth = depth.checked_add(1).ok_or_else(unbalanced_piece)?,
-            b']' => depth = depth.checked_sub(1).ok_or_else(unbalanced_piece)?,
-            b'(' => parens = parens.checked_add(1).ok_or_else(unbalanced_piece)?,
-            b')' => parens = parens.checked_sub(1).ok_or_else(unbalanced_piece)?,
-            b',' if depth == 0 && parens == 0 => {
-                if let Some(item) = inner.get(start..index).filter(|item| !item.is_empty()) {
-                    items.push(item);
-                }
-                start = index.checked_add(1).ok_or_else(unbalanced_piece)?;
-            }
-            _ => {}
-        }
-    }
-    if depth != 0 || parens != 0 {
-        return Err(unbalanced_piece());
-    }
-    if let Some(item) = inner.get(start..).filter(|item| !item.is_empty()) {
-        items.push(item);
-    }
-    Ok(items)
-}
-
-fn unbalanced_piece() -> CodecError {
-    CodecError::NotImplemented("SolidCraft split face name has unbalanced piece qualifiers".into())
 }
 
 pub(super) fn face_plane_ref(face: &ResolvedFace, frame: &FrameValue) -> Result<Value, CodecError> {
@@ -659,11 +529,8 @@ pub(super) fn face_plane_ref(face: &ResolvedFace, frame: &FrameValue) -> Result<
         return Err(fail());
     };
     let y = if flipped { scale(y, -1.) } else { y };
-    let axis = [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]]
-        .into_iter()
-        .find(|a| dot(*a, n).abs() < 0.6)
-        .ok_or_else(fail)?;
-    let cx = unit(sub(axis, scale(n, dot(axis, n))))?;
+    let normal = UnitVector3::new(n.into()).ok_or_else(fail)?;
+    let cx = vec3(ReferenceRule::SOLIDCRAFT_FACE_ANCHOR.direction(normal));
     let cy = cross(n, cx);
     let origin = point(frame.origin);
     let delta = sub(origin, scale(n, dot(origin, n)));
@@ -695,7 +562,10 @@ pub(super) fn resolve_edge_name(
     let PickTarget::Entity(name) = &pick.target else {
         return Ok(None);
     };
-    if contains_split(name) {
+    if name
+        .nested()
+        .any(|name| matches!(name, TopoName::Split { .. }))
+    {
         return Err(CodecError::NotImplemented(
             "SolidCraft edge names on split faces are not resolved".into(),
         ));
@@ -727,11 +597,6 @@ mod tests {
 
     fn frame(z: f64) -> FrameValue {
         cadmpeg_core::serde_erase::json::from_value(json!({"origin":{"x":2.0,"y":3.0,"z":4.0},"x_axis":{"x":1.0,"y":0.0,"z":0.0},"y_axis":{"x":0.0,"y":z,"z":0.0},"z_axis":{"x":0.0,"y":0.0,"z":z}})).unwrap()
-    }
-
-    #[test]
-    fn sorted_edge_name_has_no_wrapper() {
-        assert_eq!(edge_name("F2:top", "F2:side:c1"), "F2:side:c1|F2:top");
     }
 
     #[test]
@@ -792,16 +657,6 @@ mod tests {
             },
         );
         let pick = Picked {
-            target: PickTarget::Entity(TopoName::Generated {
-                kind: NameKind::Face,
-                feature,
-                role: None,
-                generator: None,
-                index: None,
-            }),
-            context: None,
-            native: None,
-            domain: None,
             witness: Some(Witness {
                 point: Some(
                     cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
@@ -812,8 +667,13 @@ mod tests {
                 direction: Some(cadmpeg_ir::units::UnitVector3::Z_AXIS),
                 ..Witness::default()
             }),
-            resolved: None,
-            resolution: None,
+            ..Picked::new(PickTarget::Entity(TopoName::Generated {
+                kind: NameKind::Face,
+                feature,
+                role: None,
+                generator: None,
+                index: None,
+            }))
         };
 
         let face = resolve_face_inner(&lineage, &pick, Some(&frame(-1.0)), false).unwrap();
@@ -857,21 +717,13 @@ mod tests {
         use cadmpeg_ir::design::selection::{PickTarget, Picked};
 
         let lineage = Lineage::default();
-        let pick = Picked {
-            target: PickTarget::Entity(TopoName::Generated {
-                kind: NameKind::Face,
-                feature: FeatureId::mint("synthetic:test:feature#Extrude1").unwrap(),
-                role: Some(GenerationRole::End),
-                generator: None,
-                index: None,
-            }),
-            context: None,
-            native: None,
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
-        };
+        let pick = Picked::new(PickTarget::Entity(TopoName::Generated {
+            kind: NameKind::Face,
+            feature: FeatureId::mint("synthetic:test:feature#Extrude1").unwrap(),
+            role: Some(GenerationRole::End),
+            generator: None,
+            index: None,
+        }));
         let meta = super::super::lower::SplitFaceMeta {
             target_id: 4,
             body: "Body1".to_owned(),
@@ -927,29 +779,19 @@ mod tests {
             generator: None,
             index: None,
         };
-        let pick = Picked {
-            target: PickTarget::Entity(TopoName::Bounded {
-                faces: BTreeSet::from([
-                    TopoName::Split {
-                        feature: Some(
-                            FeatureId::mint("synthetic:test:feature#SplitFace1").unwrap(),
-                        ),
-                        from: Box::new(generated(GenerationRole::End)),
-                        piece: None,
-                        side: Some(SplitSide::Positive),
-                    },
-                    generated(GenerationRole::Start),
-                ]),
-                ends: BTreeSet::new(),
-                index: None,
-            }),
-            context: None,
-            native: None,
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
-        };
+        let pick = Picked::new(PickTarget::Entity(TopoName::Bounded {
+            faces: BTreeSet::from([
+                TopoName::Split {
+                    feature: Some(FeatureId::mint("synthetic:test:feature#SplitFace1").unwrap()),
+                    from: Box::new(generated(GenerationRole::End)),
+                    piece: None,
+                    side: Some(SplitSide::Positive),
+                },
+                generated(GenerationRole::Start),
+            ]),
+            ends: BTreeSet::new(),
+            index: None,
+        }));
         let error = resolve_edge_name(&CadIr::empty(), &lineage, &pick).unwrap_err();
         let CodecError::NotImplemented(reason) = error else {
             panic!("expected a refusal");

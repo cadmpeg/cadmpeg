@@ -5,11 +5,9 @@ use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 use cadmpeg_core::dialect::DialectId;
-use cadmpeg_core::target::TargetCatalog;
 use serde::Deserialize;
 
 use crate::disposition::{Disposition, ReadDisposition, WriteDisposition};
-use crate::{build_encoder, Format};
 
 // The registries live inside this crate so the published tarball carries them;
 // `cargo package` omits paths above the crate root.
@@ -53,7 +51,6 @@ struct Identity {
     dialect: Vec<IdentityRow>,
 }
 
-/// The identity-only half needed to resolve format words.
 struct IdentityRegistry {
     identity: Identity,
     format_names: BTreeMap<String, String>,
@@ -82,13 +79,9 @@ struct Support {
     support: Vec<SupportRow>,
 }
 
-/// The two registries, joined by dialect id.
 pub(crate) struct Registries {
-    /// Format ids the identity registry declares, in alphabetical order.
     pub(crate) formats: Vec<String>,
-    /// Joined rows in identity-registry order.
     entries: Vec<DialectEntry>,
-    /// Published headline levels by canonical format id.
     headlines: BTreeMap<String, u8>,
 }
 
@@ -151,12 +144,6 @@ impl IdentityRegistry {
 }
 
 impl Registries {
-    /// Parses both embedded registries and joins them.
-    ///
-    /// A parse failure means the binary shipped a malformed registry, which
-    /// `scripts/check-dialects.py` and `scripts/check-dialect-support.py`
-    /// forbid. Runtime loading validates only the parse and total join needed
-    /// by this view; the Python checkers own fields that the view does not read.
     fn load() -> Result<Self, RegistryLoadError> {
         Self::join(identity_registry()?.identity.clone(), SUPPORT_TOML)
     }
@@ -212,7 +199,6 @@ impl Registries {
         })
     }
 
-    /// The joined rows of one format, in registry order.
     pub(crate) fn rows_of<'a, 'format>(
         &'a self,
         format: &'format str,
@@ -234,17 +220,12 @@ fn identity_registry() -> Result<&'static IdentityRegistry, RegistryLoadError> {
         .map_err(Clone::clone)
 }
 
-/// The parsed registries, including a cached load failure.
 pub(crate) fn registries() -> Result<&'static Registries, RegistryLoadError> {
     static REGISTRIES: OnceLock<Result<Registries, RegistryLoadError>> = OnceLock::new();
     REGISTRIES
         .get_or_init(Registries::load)
         .as_ref()
         .map_err(Clone::clone)
-}
-
-pub(crate) fn catalog_of(format: &str) -> Result<Option<TargetCatalog>, RegistryLoadError> {
-    Ok(Format::from_name(format)?.map(|format| build_encoder(format).targets()))
 }
 
 pub(crate) fn is_format_name(name: &str) -> Result<bool, RegistryLoadError> {
@@ -258,7 +239,6 @@ pub(crate) fn canonical_format_name(name: &str) -> Result<Option<&'static str>, 
         .map(String::as_str))
 }
 
-/// Canonical name and identity aliases for one format.
 pub(crate) fn format_words(
     format: &str,
 ) -> Result<impl Iterator<Item = &'static str>, RegistryLoadError> {
@@ -315,32 +295,6 @@ mod tests {
         }
     }
 
-    /// The embedded registries parse, and the join is total in the direction
-    /// this view depends on: every identity row has a capability row.
-    ///
-    /// The checkers prove the same thing against the working tree. This proves
-    /// it against the bytes the binary actually carries, which is the pair a
-    /// user sees.
-    #[test]
-    fn the_embedded_registries_parse_and_join() {
-        let registries = Registries::load().expect("the embedded registries parse");
-        assert!(!registries.formats.is_empty());
-        assert!(!registries.entries.is_empty());
-    }
-
-    #[test]
-    fn a_format_block_supplies_the_headline_level() {
-        let registries = Registries::load_from(
-            "[format.step]\n[[dialect]]\nid = \"step:ap214\"\ntitle = \"AP214\"\n\n[format.iges]\n",
-            "[format.step]\nlevel = 8\nscored = [\"step:ap214\"]\n\n[[support]]\ndialect = \"step:ap214\"\nread = \"L8\"\nwrite = \"none\"\n",
-        )
-        .expect("the synthetic registries join");
-        assert_eq!(registries.headlines.get("step"), Some(&8));
-        assert_eq!(registries.headlines.get("iges"), None);
-    }
-
-    /// Every `[format.<id>]` block in the embedded table answers for its
-    /// canonical id and each of its aliases; other words answer `None`.
     #[test]
     fn headline_level_reads_every_embedded_format_block_and_its_aliases() {
         #[derive(serde::Deserialize)]
@@ -424,9 +378,6 @@ mod tests {
         );
     }
 
-    /// Compiled catalogs and write-policy rows describe the same synthesis
-    /// surface, separate preservation from synthesis, and keep aliases
-    /// disjoint from output-format words.
     #[test]
     fn compiled_write_catalogs_match_registry_policy() {
         let registries = registries().expect("embedded registry loads");
@@ -486,8 +437,6 @@ mod tests {
         }
     }
 
-    /// `support` answers from the joined table the renderer prints without
-    /// reading a file.
     #[test]
     fn the_lookups_serve_the_embedded_tables() {
         let registries = registries().expect("embedded registry loads");

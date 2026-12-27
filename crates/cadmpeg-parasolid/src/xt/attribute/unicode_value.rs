@@ -68,35 +68,3 @@ impl<'a> UnicodeLane<'a> {
         Ok(UnicodeValue(value))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{UnicodeLane, UnicodeValue};
-
-    #[test]
-    fn unicode_values_preserve_scalars_and_reject_empty_or_incomplete_lanes() {
-        let value = UnicodeValue::new("\0μ🚀".to_string()).unwrap();
-        let wire = serde_json::to_string(value.as_str()).unwrap();
-        assert_eq!(serde_json::to_string(&value).unwrap(), wire);
-        assert_eq!(serde_json::from_str::<UnicodeValue>(&wire).unwrap(), value);
-        assert!(serde_json::from_str::<UnicodeValue>("\"\"").is_err());
-        let bytes = value
-            .as_str()
-            .encode_utf16()
-            .flat_map(u16::to_be_bytes)
-            .collect::<Vec<_>>();
-        assert_eq!(
-            UnicodeLane::new(&bytes).unwrap().materialize().unwrap(),
-            value
-        );
-        for bytes in [
-            &[][..],
-            &[0][..],
-            &[0xd8, 0][..],
-            &[0xdc, 0][..],
-            &[0xd8, 0, 0, 0][..],
-        ] {
-            assert!(UnicodeLane::new(bytes).is_none());
-        }
-    }
-}

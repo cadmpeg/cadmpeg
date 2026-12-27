@@ -13,8 +13,6 @@ const TAIL: &str = "ENDSEC;END-ISO-10303-21;";
 const LEVELS: u64 = 40;
 const TOP: u64 = LEVELS + 1;
 
-/// `#1` is `bottom`; `#2` to `#{TOP}` each name the one before twice, so a
-/// walk that revisits shared records takes `2^LEVELS` steps.
 fn doubling_exchange(bottom: &str, root: &str) -> Exchange {
     let mut source = format!("{HEADER}#1={bottom};");
     for id in 2..=TOP {

@@ -13,25 +13,22 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
 use cadmpeg_ir::design::ops::surface::CurveDefinition;
 use cadmpeg_ir::design::options::NativeOptions;
-use cadmpeg_ir::design::selection::{Anchor, PickTarget, PrincipalEntity};
+use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked, PrincipalEntity};
 
-use super::placements::{principal, Placed};
+use super::placements::principal;
 use super::selections::{self, Reach};
+use crate::operation::Placed;
 use crate::operation::{Definition, Input, Pick, PrincipalPlane, Reference, Target};
 
 pub(super) fn datum(element: DatumElement, native_options: NativeOptions) -> FeatureOperation {
     FeatureOperation::Datum(Box::new(Datum {
-        element,
-        link: None,
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Datum::new(element)
     }))
 }
 
-/// An origin plane's construction: one `Coincident` input on the matching
-/// principal plane.
 pub(super) fn origin(plane: PrincipalPlane, at: Anchor) -> Result<DatumElement, CodecError> {
-    let pick = selections::picked(PickTarget::Principal {
+    let pick = Picked::new(PickTarget::Principal {
         entity: match plane {
             PrincipalPlane::Xy => PrincipalEntity::XyPlane,
             PrincipalPlane::Yz => PrincipalEntity::YzPlane,
@@ -45,8 +42,7 @@ pub(super) fn origin(plane: PrincipalPlane, at: Anchor) -> Result<DatumElement, 
             relation: Relation::Coincident,
         }),
         reference: Some(InputReference::Picks(selections::named(at, vec![pick])?)),
-        value: None,
-        reversed: None,
+        ..ConstructionInput::new()
     };
     Ok(DatumElement::Plane(Construction::new(
         vec![input],
@@ -68,7 +64,6 @@ const fn construction<K: ConstructionKind>(
     }
 }
 
-/// State `definition` as the construction of `element`.
 pub(super) fn define(
     element: &mut DatumElement,
     definition: &Definition,
@@ -87,7 +82,6 @@ pub(super) fn define(
     Ok(())
 }
 
-/// State `definition` as the construction of the line `curve`.
 pub(super) fn define_line(
     curve: &mut CurveDefinition,
     definition: &Definition,
@@ -99,8 +93,6 @@ pub(super) fn define_line(
     }
 }
 
-/// State the inputs and the value of `definition` in `target`, which stays as
-/// it is where the definition states neither.
 fn fill<K: ConstructionKind>(
     target: &mut Construction<K>,
     definition: &Definition,
@@ -133,6 +125,7 @@ fn inputs(stated: &[Input], reach: Reach<'_>) -> Result<Vec<ConstructionInput>, 
                     .transpose()?,
                 value: input.value.clone(),
                 reversed: input.reversed,
+                ..ConstructionInput::new()
             })
         })
         .collect()
@@ -150,7 +143,6 @@ fn reference(stated: &Reference, reach: Reach<'_>) -> Result<InputReference, Cod
     })
 }
 
-/// The input that lays a sketch on `support`.
 pub(super) fn on_support(
     support: &Target,
     reach: Reach<'_>,
@@ -163,7 +155,6 @@ pub(super) fn on_support(
         reference: Some(InputReference::Picks(
             reach.picks(&[Pick::Record(support.clone())])?,
         )),
-        value: None,
-        reversed: None,
+        ..ConstructionInput::new()
     })
 }

@@ -15,39 +15,33 @@ fn frame(bytes: &mut Vec<u8>, class: u8, payload: &[u8]) {
     bytes.extend_from_slice(payload);
 }
 
-fn chamfer_stream() -> Vec<u8> {
-    let mut bytes = Vec::new();
-    let mut plane = vec![0x84, 0x00];
-    for value in [
-        1.0_f64, 2.0, 3.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, -2.0, 2.0, -3.0, 3.0,
-    ] {
-        plane.extend(value.to_le_bytes());
-    }
-    frame(&mut bytes, 0x27, &plane);
-    for reference in [0x05, 0x09] {
-        let mut offset = vec![reference, reference];
-        offset.extend(0.0_f64.to_le_bytes());
-        offset.push(0x15);
-        for value in [-2.0_f64, 2.0, -3.0, 3.0] {
-            offset.extend(value.to_le_bytes());
-        }
-        frame(&mut bytes, 0x30, &offset);
-    }
-    for _ in 0..2 {
-        let mut line = vec![0x05, 0x0d];
-        line.extend(0.0_f64.to_le_bytes());
-        frame(&mut bytes, 0x18, &line);
-    }
-    let mut chamfer = vec![
-        0x85, 0x15, 0x11, 0x0d, 0x09, 0x05, 0x09, 0x01, 0x01, 0x05, 0x05, 0x0d,
-    ];
-    chamfer.extend(1.0_f64.to_le_bytes());
-    chamfer.extend(1.0_f64.to_le_bytes());
-    frame(&mut bytes, 0x3b, &chamfer);
-    bytes
+fn numbers(values: &[f64]) -> Vec<u8> {
+    values.iter().flat_map(|v| v.to_le_bytes()).collect()
 }
 
-fn carrier_point(bytes: &[u8]) -> Option<Point3> {
+fn cylinder_payload() -> Vec<u8> {
+    let mut cylinder = numbers(&[0.0, 0.0, 0.0]);
+    cylinder.push(0);
+    cylinder.extend(numbers(&[
+        1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 2.0, 0.0, 12.0, -3.0, 3.0,
+    ]));
+    cylinder.push(7);
+    cylinder
+}
+
+fn carrier_point(bytes: &[u8], index: usize, uv: [f64; 2]) -> Option<Point3> {
+    with_carrier(bytes, index, &BTreeMap::new(), |carrier, _, _| {
+        let carrier = carrier?;
+        carrier.evaluate(carrier.point(uv))
+    })
+}
+
+fn with_carrier<T>(
+    bytes: &[u8],
+    index: usize,
+    tensors: &BTreeMap<usize, NurbsSurface>,
+    check: impl FnOnce(Option<Carrier<'_>>, &mut LaneRefusals, &BTreeSet<usize>) -> T,
+) -> T {
     let records = consolidated_records(bytes);
     let source = Source {
         bytes,
@@ -61,62 +55,211 @@ fn carrier_point(bytes: &[u8]) -> Option<Point3> {
             }
         },
         physical: Some,
-        tensors: &BTreeMap::new(),
+        tensors,
+        referenced_tensors: RefCell::default(),
         rolling: RollingSupports::default(),
     };
     let ir = CadIr::empty();
     let carriers = BTreeMap::new();
     let mut refusal = LaneRefusals::new();
-    source
-        .carrier(&ir, 5, &carriers, &mut refusal)?
-        .evaluate([0.5, 0.75])
+    let carrier = source.carrier(&ir, index, &carriers, &mut refusal);
+    let referenced = source.referenced_tensors.borrow();
+    check(carrier, &mut refusal, &referenced)
 }
 
 #[test]
-fn chamfer_retains_its_plane_result_with_offset_supports() {
-    let bytes = chamfer_stream();
-    assert_eq!(carrier_point(&bytes), Some(Point3::new(1.5, 2.75, 3.0)));
+fn an_offset_without_a_readable_result_is_the_offset_of_its_support() {
+    let mut bytes = Vec::new();
+    let mut offset = vec![0x09, 0x03];
+    offset.extend(numbers(&[0.5]));
+    offset.push(0x05);
+    offset.extend(numbers(&[0.0, 12.0, -3.0, 3.0]));
+    frame(&mut bytes, 0x30, &offset);
+    frame(&mut bytes, 0x28, &cylinder_payload());
+
+    let point = carrier_point(&bytes, 0, [2.0, 1.0]).expect("a point of the offset cylinder");
+
+    let expected = Point3::new(2.5 * 1.0_f64.cos(), 2.5 * 1.0_f64.sin(), 1.0);
+    assert!(point.distance(expected) < 1e-12, "{point:?}");
+}
+
+fn turned_payload(class: u8, handed: f64) -> Vec<u8> {
+    use std::f64::consts::{PI, TAU};
+    let frame = [
+        1.0, 2.0, 3.0, 1.0, 0.0, 0.0, 0.0, handed, 0.0, 0.0, 0.0, 1.0,
+    ];
+    let shape: &[f64] = match class {
+        0x29 => &[0.6, 4.0, 0.0, 2.0, -1.0, 3.0, 4.0, 1.0, 0.0, 0.0, TAU],
+        _ => &[
+            5.0, 2.0, 0.0, TAU, 0.0, TAU, -PI, PI, -PI, PI, 5.0, 2.0, 0.0,
+        ],
+    };
+    numbers(&[&frame, shape].concat())
 }
 
 #[test]
-fn chamfer_requires_matching_result_kind_and_resolved_support_types() {
-    let bytes = chamfer_stream();
-    let records = consolidated_records(&bytes);
-    let start = records[5].payload().expect("chamfer payload").start;
-    let mut wrong_result = bytes.clone();
-    wrong_result[start + 6] = 0x05;
-    assert_eq!(carrier_point(&wrong_result), None);
-    let mut wrong_support = bytes.clone();
-    wrong_support[records[1].range().expect("support frame").start + 2] = 0x18;
-    assert_eq!(carrier_point(&wrong_support), None);
-    let mut unresolved = bytes;
-    unresolved[start + 2] = 0xfd;
-    assert_eq!(carrier_point(&unresolved), None);
+fn a_cone_or_torus_offset_lies_along_the_normal_of_the_stored_chart() {
+    for (class, handed) in [(0x29, 1.0), (0x29, -1.0), (0x2b, 1.0), (0x2b, -1.0)] {
+        let mut bytes = Vec::new();
+        let mut offset = vec![0x09, 0x03];
+        offset.extend(numbers(&[0.5]));
+        offset.push(0x05);
+        offset.extend(numbers(&[0.0, 2.0, 0.0, 3.0]));
+        frame(&mut bytes, 0x30, &offset);
+        frame(&mut bytes, class, &turned_payload(class, handed));
+        let point = |index, u, v| carrier_point(&bytes, index, [u, v]).expect("carrier point");
+
+        let [u, v, step] = [1.5, 0.75, 1.0e-5];
+        let along_u = point(1, u + step, v).vector_from(point(1, u - step, v));
+        let along_v = point(1, u, v + step).vector_from(point(1, u, v - step));
+        let normal = along_u.cross(along_v);
+        let expected = point(1, u, v).translated(normal, 0.5 / normal.norm());
+
+        let found = point(0, u, v);
+        assert!(
+            found.distance(expected) < 1.0e-8,
+            "{class:x} {handed}: {found:?}"
+        );
+    }
+}
+
+#[test]
+fn an_offset_whose_result_has_another_class_is_the_reported_offset_of_its_support() {
+    let mut bytes = Vec::new();
+    let mut offset = vec![0x07, 0x03];
+    offset.extend(numbers(&[0.5]));
+    offset.push(0x05);
+    offset.extend(numbers(&[0.0, 12.0, -3.0, 3.0]));
+    frame(&mut bytes, 0x30, &offset);
+    frame(&mut bytes, 0x28, &cylinder_payload());
+    frame(&mut bytes, 0x2b, &turned_payload(0x2b, 1.0));
+
+    let (point, codes) = with_carrier(&bytes, 0, &BTreeMap::new(), |carrier, refusal, _| {
+        let carrier = carrier.expect("the offset of the support");
+        let notes = refusal.take_notes().into_iter();
+        (
+            carrier.evaluate(carrier.point([2.0, 1.0])),
+            notes.map(|note| note.code).collect::<Vec<_>>(),
+        )
+    });
+
+    let expected = Point3::new(2.5 * 1.0_f64.cos(), 2.5 * 1.0_f64.sin(), 1.0);
+    assert!(point.expect("a point of the offset").distance(expected) < 1e-12);
+    assert_eq!(
+        codes,
+        [crate::loss::CatiaLossCode::GeometryOffsetResultClassDisagrees.kind()]
+    );
+}
+
+#[test]
+fn a_copy_of_a_base_that_is_not_a_spline_is_reported() {
+    let mut bytes = Vec::new();
+    frame(&mut bytes, 0x28, &cylinder_payload());
+    let mut copy = vec![0x05];
+    copy.extend(numbers(&[0.0, 0.0, 1.0, 1.0]));
+    copy.extend([1_u32; 4].map(u32::to_le_bytes).concat());
+    copy.extend(numbers(&[
+        1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 5.0,
+    ]));
+    frame(&mut bytes, 0x3d, &copy);
+
+    let codes = with_carrier(&bytes, 1, &BTreeMap::new(), |carrier, refusal, _| {
+        assert!(carrier.is_none());
+        let notes = refusal.take_notes().into_iter();
+        notes.map(|note| note.code).collect::<Vec<_>>()
+    });
+
+    assert_eq!(
+        codes,
+        [crate::loss::CatiaLossCode::GeometrySurfaceCopyUnresolved.kind()]
+    );
+}
+
+#[test]
+fn a_directrix_along_a_spline_parameter_is_exact() {
+    use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurfaceAxis};
+    let mut bytes = Vec::new();
+    let mut extrusion = vec![0x03];
+    extrusion.extend(numbers(&[0.0, 0.0, 1.0, 0.0, 3.0, 1.0, 0.0, 0.0, 2.0]));
+    extrusion.extend([0x05, 0x05]);
+    frame(&mut bytes, 0x2c, &extrusion);
+    let mut wrapper = vec![0x81, 0x03, 0x0f];
+    wrapper.extend(numbers(&[0.0, 2.0]));
+    frame(&mut bytes, 0x24, &wrapper);
+    let mut line = vec![0x03, 0x02, 0x00];
+    line.extend(numbers(&[1.0, 0.0, 3.0]));
+    frame(&mut bytes, 0x18, &line);
+    let tensor_at = bytes.len();
+    bytes.extend([0xa5, 0x03, 0x34, 0, 0, 0, 0, 5]);
+    let rows = [0.0, 1.0, 2.0, 3.0].map(|x: f64| {
+        [0.0, 2.0]
+            .map(|z| Point3::new(x, x * (3.0 - x), z))
+            .to_vec()
+    });
+    let tensor = NurbsSurface::new(
+        NurbsSurfaceAxis::new(3, vec![0.0, 0.0, 0.0, 0.0, 3.0, 3.0, 3.0, 3.0], false),
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 2.0, 2.0], false),
+        NurbsPoleGrid::from_lanes(rows.to_vec(), None).expect("grid"),
+        false,
+    )
+    .expect("surface");
+
+    let tensors = BTreeMap::from([(tensor_at, tensor.clone())]);
+    with_carrier(&bytes, 0, &tensors, |carrier, refusal, referenced| {
+        let carrier = carrier.expect("sweep");
+        assert_eq!(*referenced, BTreeSet::from([tensor_at]));
+        assert!(matches!(carrier, Carrier::OwnedTensor(_)));
+        assert!(refusal.take_notes().is_empty());
+        let point = carrier.evaluate(carrier.point([1.25, 0.5])).expect("point");
+        let on_curve =
+            eval::decode::nurbs_surface_point(EvaluationAdmission::Standard, &tensor, 1.25, 1.0)
+                .expect("curve point")
+                .get();
+        let expected = on_curve.translated(cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0), 0.5);
+        assert!(point.distance(expected) < 1e-12, "{point:?}");
+    });
+}
+
+#[test]
+fn a_directrix_on_a_cylinder_turns_by_its_arc_length_over_the_radius() {
+    let mut bytes = Vec::new();
+    let mut extrusion = vec![0x03];
+    extrusion.extend(numbers(&[0.0, 0.0, 1.0, 0.0, 3.0, 1.0, 0.0, 0.0, 2.0]));
+    extrusion.extend([0x05, 0x05]);
+    frame(&mut bytes, 0x2c, &extrusion);
+    let mut wrapper = vec![0x81, 0x03, 0x0f];
+    wrapper.extend(numbers(&[0.0, 2.0]));
+    frame(&mut bytes, 0x24, &wrapper);
+    let mut line = vec![0x03, 0x02, 0x00];
+    line.extend(numbers(&[1.0, 0.0, 3.0]));
+    frame(&mut bytes, 0x18, &line);
+    frame(&mut bytes, 0x28, &cylinder_payload());
+
+    let end = carrier_point(&bytes, 0, [2.0, 0.5]).expect("a point of the sweep");
+
+    let expected = Point3::new(2.0 * 1.0_f64.cos(), 2.0 * 1.0_f64.sin(), 1.5);
+    assert!(end.distance(expected) < 1e-3, "{end:?}, not {expected:?}");
 }
 
 #[test]
 fn cyclic_extrusion_and_surface_copy_returns_none_without_overflow() {
     let mut bytes = Vec::new();
-    // Record 0: b2 03 2c extrusion referencing wrapper 1.
-    let mut ext = vec![0x03]; // OwnedChild(0) -> record 1
+    let mut ext = vec![0x03];
     for value in [0.0_f64, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0] {
         ext.extend(value.to_le_bytes());
     }
     ext.extend([0x05, 0x05]);
     frame(&mut bytes, 0x2c, &ext);
-    // Record 1: b2 03 24 wrapper referencing pcurve 2 over [0, 1].
     let mut wrapper = vec![0x81, 0x03, 0x0f];
     wrapper.extend(0.0_f64.to_le_bytes());
     wrapper.extend(1.0_f64.to_le_bytes());
     frame(&mut bytes, 0x24, &wrapper);
-    // Record 2: b2 03 18 line pcurve referencing surface copy 3.
     let mut line = vec![0x03, 0x01, 0x00];
     for value in [0.0_f64, 0.0, 1.0] {
         line.extend(value.to_le_bytes());
     }
     frame(&mut bytes, 0x18, &line);
-    // Record 3: b2 03 3d surface copy referencing extrusion 0.
-    let mut copy = vec![0x0d]; // BackwardDistance(3) -> record 0
+    let mut copy = vec![0x0d];
     for value in [0.0_f64, 0.0, 1.0, 1.0] {
         copy.extend(value.to_le_bytes());
     }
@@ -144,84 +287,13 @@ fn cyclic_extrusion_and_surface_copy_returns_none_without_overflow() {
         },
         physical: Some,
         tensors: &BTreeMap::new(),
+        referenced_tensors: RefCell::default(),
         rolling: RollingSupports::default(),
     };
     let ir = CadIr::empty();
     let carriers = BTreeMap::new();
     let mut refusal = LaneRefusals::new();
     assert!(source.carrier(&ir, 0, &carriers, &mut refusal).is_none());
-}
-
-#[test]
-fn sphere_bridge_matches_construction_radius_not_geometric_radius() {
-    let sphere_bytes = |radius: f64, construction_radius: f64| {
-        let mut bytes = Vec::new();
-        // Record 0: b2 03 2a sphere with distinct geometric and construction radii.
-        let mut sphere = Vec::new();
-        let chart_origin = construction_radius * (0.5 - std::f64::consts::PI);
-        for value in [
-            0.0_f64,
-            0.0,
-            0.0,
-            radius,
-            0.0,
-            0.0,
-            0.0,
-            radius,
-            0.0,
-            0.0,
-            0.0,
-            radius,
-            radius,
-            0.0,
-            1.0,
-            -std::f64::consts::FRAC_PI_2,
-            0.0,
-            construction_radius,
-            chart_origin,
-        ] {
-            sphere.extend(value.to_le_bytes());
-        }
-        frame(&mut bytes, 0x2a, &sphere);
-        bytes
-    };
-    let with_bridge = |bridge_radius: f64| {
-        let mut bytes = sphere_bytes(10.0, 7.0);
-        let mut bridge = vec![0x85, 0x05, 0x05, 0x05, 0x05, 0x05];
-        bridge.extend(3_u16.to_le_bytes());
-        bridge.extend(1_u16.to_le_bytes());
-        bridge.extend(bridge_radius.to_le_bytes());
-        bridge.extend(1_i16.to_le_bytes());
-        bridge.extend((-1_i16).to_le_bytes());
-        bridge.extend([0; 8]);
-        bridge.extend(0_u16.to_le_bytes());
-        bridge.extend(4_u16.to_le_bytes());
-        frame(&mut bytes, 0x37, &bridge);
-        bytes
-    };
-    let resolve_bridge = |bytes: &[u8]| {
-        let records = consolidated_records(bytes);
-        let source = Source {
-            bytes,
-            records: &records,
-            resolve: |index: usize, reference: AllocationReference| {
-                let value = usize::try_from(reference.value).ok()?;
-                match reference.encoding {
-                    AllocationReferenceEncoding::BackwardDistance => index.checked_sub(value),
-                    _ => None,
-                }
-            },
-            physical: Some,
-            tensors: &BTreeMap::new(),
-            rolling: RollingSupports::default(),
-        };
-        let ir = CadIr::empty();
-        let carriers = BTreeMap::new();
-        let mut refusal = LaneRefusals::new();
-        source.carrier(&ir, 1, &carriers, &mut refusal).map(|_| ())
-    };
-    assert!(resolve_bridge(&with_bridge(7.0)).is_some());
-    assert!(resolve_bridge(&with_bridge(10.0)).is_none());
 }
 
 #[test]
@@ -272,24 +344,28 @@ fn affine_surface_copy_accepts_unequal_orthogonal_scales_and_reflections_and_rej
             },
             physical: Some,
             tensors: &tensors,
+            referenced_tensors: RefCell::default(),
             rolling: RollingSupports::default(),
         };
         let ir = CadIr::empty();
         let carriers = BTreeMap::new();
         let mut refusal = LaneRefusals::new();
-        source
-            .affine_surface_copy(
-                &ir,
-                1,
-                payload(bytes, &records[1]).expect("copy payload"),
-                &carriers,
-                &mut refusal,
-                &mut BTreeSet::new(),
-            )
-            .map(|carrier| match carrier {
-                Carrier::OwnedTensor(surface) => *surface,
-                _ => panic!("expected owned tensor"),
-            })
+        let copy = source.affine_surface_copy(
+            &ir,
+            1,
+            payload(bytes, &records[1]).expect("copy payload"),
+            &carriers,
+            &mut refusal,
+            &mut BTreeSet::new(),
+        );
+        assert_eq!(
+            copy.is_some(),
+            source.referenced_tensors.borrow().contains(&0)
+        );
+        copy.map(|carrier| match carrier {
+            Carrier::OwnedTensor(surface) => *surface,
+            _ => panic!("expected owned tensor"),
+        })
     };
     let scaled = check(&build(
         0.0,

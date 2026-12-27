@@ -16,18 +16,14 @@ use super::{
 };
 use crate::loss::InventorLossCode;
 
-/// The record type of a circle parameter.
 pub(super) const TYPE: [u8; 16] = [
     0x6d, 0x37, 0xc7, 0x43, 0xb5, 0x48, 0x53, 0xfb, 0x86, 0xf9, 0x13, 0x92, 0x00, 0x29, 0xb0, 0xd0,
 ];
 
-/// Whether `constraint` is a circle parameter whose roles hold for the sketch
-/// `sketch` that lists it: the maps are empty, the parameter reference is
-/// non-null, and the entity reference selects a circular entity of that sketch.
 fn roles_hold(
     constraint: &PmDcSketchConstraint,
     sketch: &PmDcSketch,
-    entities: &HashMap<(&str, u32), &PmDcSketchEntity>,
+    entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
 ) -> bool {
     let PmDcSketchConstraintKind::CircleParameter { entity, .. } = constraint.kind else {
         return false;
@@ -36,7 +32,7 @@ fn roles_hold(
     let Some(entity) = entity
         .index()
         .checked_sub(1)
-        .and_then(|ordinal| entities.get(&(sketch.identity.segment_token.as_str(), ordinal)))
+        .and_then(|ordinal| *entities.get(&(sketch.identity.segment_token.as_str(), ordinal))?)
     else {
         return false;
     };
@@ -55,8 +51,6 @@ fn roles_hold(
             .is_some_and(|index| entity.sketch.index() == index)
 }
 
-/// The keys of the circle parameters that the sketches of `inventory` list
-/// once each and whose roles hold.
 pub(super) fn admitted_keys(inventory: &SketchInventory) -> HashSet<(&str, u32)> {
     let constraints = inventory
         .constraints
@@ -80,32 +74,15 @@ pub(super) fn admitted_keys(inventory: &SketchInventory) -> HashSet<(&str, u32)>
     if constraints.is_empty() {
         return HashSet::new();
     }
-    let entities = inventory
-        .entities
-        .iter()
-        .map(|entity| {
-            (
-                (
-                    entity.identity.segment_token.as_str(),
-                    entity.identity.record_ordinal,
-                ),
-                entity,
-            )
-        })
-        .collect::<HashMap<_, _>>();
-    let mut listers: HashMap<(&str, u32), usize> = HashMap::new();
-    for sketch in &inventory.sketches {
-        for ordinal in sketch
-            .entities
-            .references()
-            .iter()
-            .filter_map(|reference| reference.record_ordinal())
-        {
-            *listers
-                .entry((sketch.identity.segment_token.as_str(), ordinal))
-                .or_insert(0) += 1;
-        }
-    }
+    let entities = crate::record_identity::record_index(&inventory.entities);
+    let listed_once =
+        cadmpeg_core::decode::unique_keys(inventory.sketches.iter().flat_map(|sketch| {
+            let token = sketch.identity.segment_token.as_str();
+            let references = sketch.entities.references();
+            references
+                .iter()
+                .filter_map(move |reference| Some((token, reference.record_ordinal()?)))
+        }));
     let mut admitted = HashSet::new();
     for sketch in &inventory.sketches {
         for ordinal in sketch
@@ -115,7 +92,7 @@ pub(super) fn admitted_keys(inventory: &SketchInventory) -> HashSet<(&str, u32)>
             .filter_map(|reference| reference.record_ordinal())
         {
             let key = (sketch.identity.segment_token.as_str(), ordinal);
-            if listers.get(&key) == Some(&1)
+            if listed_once.contains(&key)
                 && constraints
                     .get(&key)
                     .is_some_and(|constraint| roles_hold(constraint, sketch, &entities))
@@ -127,7 +104,6 @@ pub(super) fn admitted_keys(inventory: &SketchInventory) -> HashSet<(&str, u32)>
     admitted
 }
 
-/// The loss for circle parameter records that stay native.
 pub(crate) fn loss(constraints: &[PmDcSketchConstraint]) -> Option<LossNote> {
     let count = constraints
         .iter()
@@ -138,9 +114,7 @@ pub(crate) fn loss(constraints: &[PmDcSketchConstraint]) -> Option<LossNote> {
             )
         })
         .count();
-    (count != 0).then(|| {
-        InventorLossCode::SketchCircleParameterNative.note(format!(
+    InventorLossCode::SketchCircleParameterNative.counted(count, |count| format!(
             "Retained {count} Inventor circle parameter record(s): the record stores no curve, its parameter role stays unresolved, and the circle that it names remains an ordinary sketch entity."
         ))
-    })
 }

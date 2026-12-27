@@ -223,6 +223,7 @@ impl<'de, T: TryFrom<Vec<u8>>> Deserialize<'de> for NativeBytes<T> {
                 if !text.len().is_multiple_of(2)
                     || !text.bytes().all(|byte| byte.is_ascii_hexdigit())
                 {
+                    super::privacy::refused_payload(text);
                     return Err(E::custom(
                         "native bytes must be an even-length hexadecimal string",
                     ));
@@ -243,14 +244,6 @@ impl<'de, T: TryFrom<Vec<u8>>> Deserialize<'de> for NativeBytes<T> {
 }
 
 impl<T> crate::schema::rewrite::typed::RewriteIdentities for NativeBytes<T> {
-    fn rewrite_native_value(
-        _ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-        _value: &mut serde_json::Value,
-        _map: &mut crate::schema::rewrite::typed::IdentityMap<'_>,
-    ) -> Result<(), cadmpeg_core::CodecError> {
-        Ok(())
-    }
-
     fn visit_identity_references(
         &self,
         _ctx: &cadmpeg_core::decode::DecodeContext<'_>,

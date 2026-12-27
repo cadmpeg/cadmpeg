@@ -27,6 +27,9 @@ jobs:
   fuzz-smoke:
     name: fuzz target smoke build (rust nightly)
     runs-on: ubuntu-latest
+    timeout-minutes: 360
+    outputs:
+      saved: ${{ steps.persist-corpus.outcome == 'success' && 'true' || 'false' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
@@ -112,13 +115,17 @@ jobs:
           # cargo-fuzz default of 1. Both `build` and `run` must pass the same
           # value so `run` reuses the binary just built.
           failed=0
+          failed_targets=()
+          ran=0
           for t in $(cargo +nightly fuzz list --fuzz-dir crates/cadmpeg-fuzz); do
             if [ ! -f "crates/cadmpeg-fuzz/fuzz_targets/${t}.rs" ]; then
               continue
             fi
+            ran=$((ran + 1))
             seed_dir="crates/cadmpeg-fuzz/seeds/$t"
             corpus_dir="crates/cadmpeg-fuzz/corpus/$t"
-            mkdir -p "$corpus_dir"
+            artifact_dir="crates/cadmpeg-fuzz/artifacts/$t"
+            mkdir -p "$corpus_dir" "$artifact_dir"
             extra=()
             dict="crates/cadmpeg-fuzz/dictionaries/${t}.dict"
             if [ ! -f "$dict" ]; then
@@ -137,19 +144,31 @@ jobs:
             if ! cargo +nightly fuzz build "$t" --fuzz-dir crates/cadmpeg-fuzz --codegen-units 16; then
               echo "fuzz target $t failed to build" >&2
               failed=1
+              failed_targets+=("$t (build)")
             elif ! cargo +nightly fuzz run "$t" "${run_dirs[@]}" --fuzz-dir crates/cadmpeg-fuzz --codegen-units 16 -- \
-              -max_total_time=60 -rss_limit_mb=2048 "${extra[@]}"; then
+              -max_total_time=60 -rss_limit_mb=2048 -artifact_prefix="${artifact_dir}/" "${extra[@]}"; then
               echo "fuzz target $t failed" >&2
               failed=1
+              failed_targets+=("$t (run)")
             fi
             bin="crates/cadmpeg-fuzz/target/x86_64-unknown-linux-gnu/release/$t"
             if [ -e "$bin" ]; then
               find crates/cadmpeg-fuzz/target/x86_64-unknown-linux-gnu/release -samefile "$bin" -delete
             fi
           done
+          echo "fuzz smoke ran ${ran} target(s)"
+          if [ "${#failed_targets[@]}" -gt 0 ]; then
+            echo "failing fuzz targets:"
+            printf '  %s\n' "${failed_targets[@]}"
+            if [ -d crates/cadmpeg-fuzz/artifacts ]; then
+              echo "crash artifacts:"
+              find crates/cadmpeg-fuzz/artifacts -type f | sort
+            fi
+          fi
           exit "$failed"
 
       - name: Save fuzz corpus
+        id: corpus-check
         if: always()
         run: |
           set -euo pipefail
@@ -160,10 +179,17 @@ jobs:
             echo "corpus exceeds 1 GiB; not caching"
             rm -rf crates/cadmpeg-fuzz/corpus
             mkdir -p crates/cadmpeg-fuzz/corpus
+            echo "should_save=false" >> "$GITHUB_OUTPUT"
+          elif [ -z "$(find crates/cadmpeg-fuzz/corpus -type f -print -quit)" ]; then
+            echo "corpus is empty; not caching"
+            echo "should_save=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_save=true" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Persist fuzz corpus
-        if: always()
+        id: persist-corpus
+        if: always() && steps.corpus-check.outputs.should_save == 'true'
         uses: actions/cache/save@v6
         with:
           path: crates/cadmpeg-fuzz/corpus
@@ -175,6 +201,24 @@ jobs:
         with:
           name: fuzz-artifacts
           path: crates/cadmpeg-fuzz/artifacts/
+          if-no-files-found: ignore
+
+  prune-fuzz-corpus:
+    needs: [fuzz-smoke]
+    if: ${{ always() && needs.fuzz-smoke.outputs.saved == 'true' }}
+    name: delete older fuzz corpus caches
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Delete older fuzz corpus caches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh cache list --ref "$GITHUB_REF" --key fuzz-corpus- --sort created_at --order desc \
+            --limit 100 --json id --jq '.[2:][].id' | xargs -r -n1 gh cache delete
 
   schedule-alert:
     needs: [fuzz-smoke]

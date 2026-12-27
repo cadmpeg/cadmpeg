@@ -93,8 +93,6 @@ fn a_surface_row_is_placed_by_the_body_that_uses_it() {
     assert_eq!(point(axis_point), [5.0, -2.0, 7.0]);
 }
 
-/// The cylinder side with a second body whose face uses the same surface
-/// under another placement.
 fn shared_by_two_placements() -> (CadIr, SurfaceId) {
     let (mut ir, surface) = seam_cut_side(Sense::Forward);
     let mut face = ir.geometry.faces[0].clone();
@@ -111,17 +109,12 @@ fn shared_by_two_placements() -> (CadIr, SurfaceId) {
         .regions
         .push(Region::new(region.clone(), body.clone(), vec![shell]));
     ir.geometry.bodies.push(Body {
-        id: body,
-        kind: BodyKind::Sheet,
         transform: Transform::affine([
             [1.0, 0.0, 0.0, 40.0],
             [0.0, 1.0, 0.0, 0.0],
             [0.0, 0.0, 1.0, 0.0],
         ]),
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
+        ..Body::new(body, BodyKind::Sheet)
     });
     ir.finalize();
     (ir, surface)
@@ -148,7 +141,6 @@ fn a_surface_shared_by_bodies_with_different_placements_has_no_placed_parameters
     assert_eq!(*row.status(), RowStatus::Unavailable);
 }
 
-/// The cylinder side with a plane surface no face uses.
 fn with_unused_plane() -> (CadIr, SurfaceId) {
     let (mut ir, _) = seam_cut_side(Sense::Forward);
     let mut builder_surface = ir.geometry.surfaces[0].clone();
@@ -190,16 +182,13 @@ fn a_surface_no_face_uses_is_reported_as_stored() {
     assert_eq!(*row.placement(), RowPlacement::Stored {});
 }
 
-/// The cylinder side moved onto the parallel offset of its cylinder by
-/// 1 mm: an unknown carrier with a construction and no solved cache.
 fn offset_side() -> (CadIr, SurfaceId, SurfaceId) {
     let (mut ir, cylinder) = seam_cut_side(Sense::Forward);
     let offset = SurfaceId::mint("test:model:surface#offset").expect("identity");
-    ir.geometry.surfaces.push(Surface {
-        id: offset.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-        source_object: None,
-    });
+    ir.geometry.surfaces.push(Surface::new(
+        offset.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+    ));
     let definition = ParallelOffsetSurfaceConstruction::try_new(cylinder.clone(), 1.0, Some(false))
         .expect("finite distance");
     ir.geometry
@@ -218,9 +207,6 @@ fn offset_side() -> (CadIr, SurfaceId, SurfaceId) {
     (ir, offset, cylinder)
 }
 
-/// The offset carrier has no evaluator result: its row has no parameters
-/// and states why. Its support is named by no face, so the row is in the
-/// stored space: the face reaches it only through the construction.
 #[test]
 fn a_procedural_surface_row_states_why_it_has_no_parameters() {
     let (ir, offset, cylinder) = offset_side();

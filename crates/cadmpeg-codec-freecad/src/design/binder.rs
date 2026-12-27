@@ -13,7 +13,6 @@ use super::operand::Links;
 use super::PropertyRecord;
 use crate::native::LinkTarget;
 
-/// The object a binder links.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum ReadBinderTarget {
     Feature(FeatureId),
@@ -24,35 +23,28 @@ pub(super) enum ReadBinderTarget {
     Native(NonBlankString),
 }
 
-/// One `Support` link.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ReadBinderSource {
     pub(super) target: ReadBinderTarget,
     pub(super) subelements: Vec<NonBlankString>,
 }
 
-/// The object that a sub-shape binder is placed in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ReadBinderContext {
     pub(super) target: ReadBinderTarget,
     pub(super) object: NonBlankString,
-    /// The path from the object to the binder, which ends in a point.
     pub(super) path: Option<NonBlankString>,
 }
 
-/// The offset of a sub-shape binder and its controls. A distance of nothing is
-/// no offset.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct ReadBinderOffset {
     pub(super) distance: FiniteReal,
-    /// The index of `OffsetJoinType`, at most 2 where there is an offset.
     pub(super) join: u64,
     pub(super) fill: bool,
     pub(super) open_result: bool,
     pub(super) intersection: bool,
 }
 
-/// `BindMode`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ReadBindMode {
     Synchronized,
@@ -60,7 +52,6 @@ pub(super) enum ReadBindMode {
     Detached,
 }
 
-/// `BindCopyOnChange`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ReadCopyOnChange {
     Disabled,
@@ -68,7 +59,6 @@ pub(super) enum ReadCopyOnChange {
     Mutated,
 }
 
-/// What a sub-shape binder makes of the shapes it copies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct ReadBinderResult {
     pub(super) fuse: bool,
@@ -76,23 +66,16 @@ pub(super) struct ReadBinderResult {
     pub(super) refine: bool,
 }
 
-/// What the `Placement` of a sub-shape binder does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ReadBinderPlacement {
-    /// It moves the copy.
     Moves,
-    /// The binder computes it: below `_Version` 1, in a group.
     Follows,
-    /// It takes the place of the location of the one shape that a binder that
-    /// is not relative copies.
     Replaces,
 }
 
-/// What a sub-shape binder states beside its sources.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct ReadSubShape {
     pub(super) mode: ReadBindMode,
-    /// What `Placement` does to the copy.
     pub(super) placement: ReadBinderPlacement,
     pub(super) relative: bool,
     pub(super) copy_on_change: ReadCopyOnChange,
@@ -109,7 +92,6 @@ pub(super) enum ReadBinderForm {
     SubShape(Box<ReadSubShape>),
 }
 
-/// One binder.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReadBinder {
     pub(super) sources: Vec<ReadBinderSource>,
@@ -123,7 +105,7 @@ pub(super) fn read(
     links: &Links<'_>,
     grouped: bool,
 ) -> Result<Option<ReadBinder>, CodecError> {
-    let support = required!(super::property(properties, "Support"));
+    let support = required!(crate::native::property(properties, "Support"));
     let mut sources = Vec::new();
     for link in support
         .links()
@@ -154,8 +136,6 @@ pub(super) fn read(
     Ok(Some(ReadBinder { sources, form }))
 }
 
-/// The controls of a sub-shape binder that copies `shapes` shapes. `grouped`
-/// tells whether a group holds the binder.
 fn read_sub_shape(
     ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
@@ -165,7 +145,7 @@ fn read_sub_shape(
 ) -> Result<Option<ReadSubShape>, CodecError> {
     let flag = |name: &str, absent: bool| super::bool_selector(ctx, properties, name, absent);
     let relative = required!(flag("Relative", true)?);
-    let selector = |name: &str| super::enumeration_selector(ctx, properties, name, 0);
+    let selector = |name: &str| super::enumeration_selector(properties, name, 0);
     let distance = required!(super::finite_float_selector(
         ctx,
         properties,
@@ -173,7 +153,7 @@ fn read_sub_shape(
         "App::PropertyFloat",
         FiniteReal::ZERO,
     )?);
-    let join = required!(selector("OffsetJoinType")?);
+    let join = required!(selector("OffsetJoinType"));
     let fill = required!(flag("OffsetFill", false)?);
     let open_result = required!(flag("OffsetOpenResult", false)?);
     let intersection = required!(flag("OffsetIntersection", false)?);
@@ -217,7 +197,7 @@ fn read_sub_shape(
         None => None,
     };
     Ok(Some(ReadSubShape {
-        mode: match required!(selector("BindMode")?) {
+        mode: match required!(selector("BindMode")) {
             0 => ReadBindMode::Synchronized,
             1 => ReadBindMode::Frozen,
             2 => ReadBindMode::Detached,
@@ -235,7 +215,7 @@ fn read_sub_shape(
             ReadBinderPlacement::Moves
         },
         relative,
-        copy_on_change: match required!(selector("BindCopyOnChange")?) {
+        copy_on_change: match required!(selector("BindCopyOnChange")) {
             0 => ReadCopyOnChange::Disabled,
             1 => ReadCopyOnChange::Enabled,
             2 => ReadCopyOnChange::Mutated,

@@ -13,23 +13,20 @@ use cadmpeg_ir::{ContainerKind, ContainerSummary};
 use crate::detect::Header;
 use crate::text::syntax::{Layer, MetaItem, MetaValue, PrimSpec, Value};
 
-/// Name of the entry that describes the layer itself.
 const LAYER_ENTRY: &str = "layer";
-/// Entry attribute holding the header line.
 const ATTRIBUTE_HEADER: &str = "header";
-/// Entry attribute counting prim specifications.
 const ATTRIBUTE_PRIMS: &str = "prim_specs";
-/// Entry attribute counting property specifications.
 const ATTRIBUTE_PROPERTIES: &str = "property_specs";
-/// Entry attribute naming how the layer names an asset.
 const ATTRIBUTE_ARC: &str = "arc";
 
 pub(crate) fn inspect<'a>(
     ctx: &DecodeContext<'a>,
     root: View<'a>,
 ) -> Result<ContainerSummary, CodecError> {
-    let mut source = crate::usdz::source::source(ctx, root)?;
-    let layer = crate::usdz::source::parse(ctx, &mut source)?;
+    let mut source = crate::usdz::source::source(ctx, root, None)?;
+    let layer = crate::usdz::source::parse(ctx, &mut source, None)?;
+    let given_up = source.given_up.take().map(|part| part.loss());
+    source.losses.extend(given_up);
     let bytes = source.layer.window();
     let mut attributes = BTreeMap::new();
     let header = match &source.header {
@@ -134,7 +131,6 @@ pub(crate) fn inspect<'a>(
     ))
 }
 
-/// The text of a scalar layer metadata value.
 fn scalar_text(item: &MetaItem) -> Option<String> {
     if item.list_op.is_some() {
         return None;

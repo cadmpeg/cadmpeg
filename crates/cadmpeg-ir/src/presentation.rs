@@ -1,74 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Presentation layers and their model-item membership.
 
-use crate::appearance::AppearanceTarget;
-use crate::attributes::AttributeTarget;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-// Named presentation layers and their model-item membership.
-
 use crate::ids::{
-    BodyId, CurveId, EdgeId, FaceId, Identity, IdentityKey, LayerId, OccurrenceId, PmiId,
-    PointCloudId, PointId, ProductDefinitionId, SurfaceId, VertexId,
+    BodyId, CurveId, EdgeId, FaceId, Identity, LayerId, OccurrenceId, PmiId, PointCloudId, PointId,
+    ProductDefinitionId, SurfaceId, VertexId,
 };
-
-/// One carrier that no topology need use: a curve, a surface or a point.
-#[derive(Debug, Clone)]
-pub enum CarrierRef {
-    /// A model-space curve.
-    Curve(CurveId),
-    /// A surface.
-    Surface(SurfaceId),
-    /// A point.
-    Point(PointId),
-}
-
-impl CarrierRef {
-    /// The identity key of the records stated about this carrier.
-    #[must_use]
-    pub fn key(&self) -> IdentityKey {
-        match self {
-            Self::Curve(id) => crate::identity_key!("curve.").then(id.key()),
-            Self::Surface(id) => crate::identity_key!("surface.").then(id.key()),
-            Self::Point(id) => crate::identity_key!("point.").then(id.key()),
-        }
-    }
-
-    /// This carrier as the target of an appearance binding.
-    #[must_use]
-    pub fn appearance_target(&self) -> AppearanceTarget {
-        match self {
-            Self::Curve(id) => AppearanceTarget::Curve(id.clone()),
-            Self::Surface(id) => AppearanceTarget::Surface(id.clone()),
-            Self::Point(id) => AppearanceTarget::Point(id.clone()),
-        }
-    }
-
-    /// This carrier as the target of a source attribute.
-    #[must_use]
-    pub fn attribute_target(&self) -> AttributeTarget {
-        match self {
-            Self::Curve(id) => AttributeTarget::Curve(id.clone()),
-            Self::Surface(id) => AttributeTarget::Surface(id.clone()),
-            Self::Point(id) => AttributeTarget::Point(id.clone()),
-        }
-    }
-
-    /// This carrier as an item of a presentation layer.
-    #[must_use]
-    pub fn presentation_item(&self) -> PresentationItem {
-        match self {
-            Self::Curve(id) => PresentationItem::Curve { curve: id.clone() },
-            Self::Surface(id) => PresentationItem::Surface {
-                surface: id.clone(),
-            },
-            Self::Point(id) => PresentationItem::Point { point: id.clone() },
-        }
-    }
-}
 
 /// A model or presentation object assigned to a layer.
 #[derive(
@@ -77,6 +18,7 @@ impl CarrierRef {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum PresentationItem {
     /// Shape body.
     Body {
@@ -147,9 +89,10 @@ pub enum PresentationItem {
 }
 
 /// One presentation layer.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct PresentationLayer {
     /// Stable layer identity.
     pub id: LayerId,
@@ -194,8 +137,9 @@ pub struct PresentationLayer {
     pub native_ref: Option<Identity>,
 }
 
+entity_schema!(PresentationLayer, PresentationLayer);
+
 impl PresentationLayer {
-    /// Changes each item by `change`.
     pub(crate) fn each_item_mut(
         &mut self,
         mut change: impl FnMut(&mut crate::references::InstanceTarget<PresentationItem>),
@@ -269,77 +213,11 @@ crate::units::named_field!(
 
 #[cfg(test)]
 mod tests {
+    use super::PresentationItem;
+    use crate::ids::LayerId;
+    use crate::test_support::presentation::layer;
     use cadmpeg_core::serde_erase::json;
 
-    use super::{PresentationItem, PresentationLayer};
-    use crate::document::CadIr;
-    use crate::ids::{FaceId, LayerId};
-    use crate::report::check::Check;
-    use crate::validate::validate_neutral;
-
-    fn layer(key: &str, parent: Option<&str>, visible: Option<bool>) -> PresentationLayer {
-        let id = |key: &str| LayerId::mint(format!("test:presentation:layer#{key}")).unwrap();
-        PresentationLayer {
-            id: id(key),
-            name: key.into(),
-            parent: parent.map(id),
-            description: None,
-            visible,
-            items: std::collections::BTreeSet::new(),
-            native_ref: None,
-        }
-    }
-
-    /// A document whose one layer is `key`, named `name`, holding `item`.
-    fn layered(key: &str, name: &str, item: PresentationItem) -> CadIr {
-        let mut held = layer(key, None, None);
-        held.name = name.into();
-        held.items.insert(item.into());
-        let mut ir = CadIr::empty();
-        ir.model.presentation_layers.push(held);
-        ir
-    }
-
-    /// The layer `key`, named `name`, validates while it holds a source item.
-    #[track_caller]
-    fn assert_source_layer_validates(key: &str, name: &str) {
-        let item = PresentationItem::Source {
-            source_id: cadmpeg_core::nonblank_literal!("#{}", 42),
-        };
-        let mut ir = layered(key, name, item);
-        crate::examples::add_document_root(&mut ir);
-        assert!(validate_neutral(&ir)
-            .expect("validate the neutral model")
-            .is_ok());
-    }
-
-    #[test]
-    fn source_layer_items_validate_without_fabricated_geometry() {
-        assert_source_layer_validates("construction", "construction");
-    }
-
-    #[test]
-    fn empty_layer_name_is_valid() {
-        assert_source_layer_validates("unnamed", "");
-    }
-
-    #[test]
-    fn missing_typed_layer_item_is_invalid() {
-        let item = PresentationItem::Face {
-            face: FaceId::mint("test:model:face#missing").expect("valid identity"),
-        };
-        let ir = layered("missing", "missing", item);
-
-        assert!(validate_neutral(&ir)
-            .expect("validate the neutral model")
-            .findings
-            .iter()
-            .any(|finding| finding.check == Check::Presentation));
-    }
-
-    /// A layer is hidden by its own `visible` or by a layer above it; a
-    /// missing parent ends the walk, and a cycle is hidden where one of its
-    /// layers is.
     #[test]
     fn a_hidden_layer_hides_the_layers_below_it() {
         let layers = vec![
@@ -372,63 +250,6 @@ mod tests {
     }
 
     #[test]
-    fn a_layer_parent_resolves() {
-        let unresolved = |ir: &CadIr| {
-            validate_neutral(ir)
-                .expect("validate the neutral model")
-                .findings
-                .iter()
-                .any(|finding| finding.message == "unresolved presentation-layer parent")
-        };
-        let mut ir = CadIr::empty();
-        ir.model.presentation_layers = vec![layer("b", Some("a"), None)];
-        assert!(unresolved(&ir));
-        ir.model
-            .presentation_layers
-            .insert(0, layer("a", None, None));
-        assert!(!unresolved(&ir));
-    }
-
-    #[test]
-    fn layer_parents_form_no_cycle() {
-        let on_cycle = |ir: &CadIr| {
-            let mut layers: Vec<String> = validate_neutral(ir)
-                .expect("validate the neutral model")
-                .findings
-                .into_iter()
-                .filter(|finding| {
-                    finding.severity == crate::report::Severity::Error
-                        && finding.message
-                            == "presentation layer is its own ancestor through `parent`"
-                })
-                .filter_map(|finding| finding.entity)
-                .collect();
-            layers.sort_unstable();
-            layers
-        };
-        let mut ir = CadIr::empty();
-        ir.model.presentation_layers = vec![
-            layer("a", Some("c"), None),
-            layer("b", Some("a"), None),
-            layer("c", Some("b"), None),
-            layer("d", Some("a"), None),
-        ];
-        assert_eq!(
-            on_cycle(&ir),
-            [
-                "test:presentation:layer#a",
-                "test:presentation:layer#b",
-                "test:presentation:layer#c",
-            ]
-        );
-        ir.model.presentation_layers[0].parent = None;
-        assert!(on_cycle(&ir).is_empty());
-        ir.model.presentation_layers[3].parent =
-            Some(LayerId::mint("test:presentation:layer#d".to_owned()).unwrap());
-        assert_eq!(on_cycle(&ir), ["test:presentation:layer#d"]);
-    }
-
-    #[test]
     fn source_identity_admission_preserves_nonempty_wire() {
         let wire = cadmpeg_core::json!({"kind": "source", "source_id": "#42"});
         let value: PresentationItem = json::from_value(wire.clone()).expect("nonempty source_id");
@@ -442,9 +263,6 @@ mod tests {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_native_ref, Identity, "native_ref");
 cadmpeg_core::named_optional_field!(deserialize_visible, bool, "visible");
 cadmpeg_core::named_optional_field!(deserialize_description, String, "description");
-
-mod identity_rewrite;

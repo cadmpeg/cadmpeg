@@ -20,8 +20,6 @@ fn model(bytes: &[u8], name: &str) -> serde_json::Value {
     cadmpeg_core::json!({ "geometry": &result.ir().geometry, "model": &result.ir().model })
 }
 
-/// The text fixture a binary fixture `<stem>_<major>_<minor>_<patch>` was
-/// written from.
 fn text_stem(name: &str) -> &str {
     let mut stem = name;
     for _ in 0..3 {
@@ -176,8 +174,6 @@ fn inherit_writes_an_off_catalog_source_as_the_default() {
     );
 }
 
-/// A model written as a USDC layer reads back as the same model as when it
-/// is written as a USDA layer.
 #[test]
 fn a_written_crate_layer_reads_as_its_text_layer() {
     use cadmpeg_ir::codec::write::target::TargetRequest;
@@ -198,8 +194,6 @@ fn a_written_crate_layer_reads_as_its_text_layer() {
     }
 }
 
-/// A USDC layer, whose numeric arrays the writer holds beside the layer
-/// text, is the USDC layer of the USDA text the writer writes.
 #[test]
 fn a_crate_layer_is_the_crate_layer_of_the_written_text() {
     use cadmpeg_ir::codec::write::target::TargetRequest;
@@ -217,7 +211,7 @@ fn a_crate_layer_is_the_crate_layer_of_the_written_text() {
     for (name, ir) in models {
         let text = crate::test_support::encode_bytes(&ir, TargetRequest::Explicit("usda-1.0"));
         let from_text = crate::test_support::with_context(&text, |ctx| {
-            let layer = crate::text::grammar::parse_layer(ctx, &text).expect("parse");
+            let layer = crate::test_support::parse_layer(ctx, &text).expect("parse");
             crate::usdc::write::write(&layer).expect("write").0
         });
         let written = crate::test_support::encode_bytes(&ir, TargetRequest::Explicit("usdc"));
@@ -225,14 +219,12 @@ fn a_crate_layer_is_the_crate_layer_of_the_written_text() {
     }
 }
 
-/// A field whose value has no USDC form is left out of its spec and named,
-/// and the layer reads back with the rest of the spec.
 #[test]
 fn a_field_with_no_crate_form_is_left_out_and_named() {
     use crate::text::syntax::{AttributeField, PropertySpec};
     let text = "#usda 1.0\ndef Xform \"A\"\n{\n    float a = AnimationBlock\n    double b.spline = {\n        1: 0,\n    }\n    float c = 2\n}\n";
     let (bytes, left_out) = crate::test_support::with_context(text.as_bytes(), |ctx| {
-        let layer = crate::text::grammar::parse_layer(ctx, text.as_bytes()).expect("parse");
+        let layer = crate::test_support::parse_layer(ctx, text.as_bytes()).expect("parse");
         crate::usdc::write::write(&layer).expect("write")
     });
     assert_eq!(left_out, ["/A.a default", "/A.b spline"]);
@@ -255,17 +247,13 @@ fn a_field_with_no_crate_form_is_left_out_and_named() {
     assert_eq!(fields, [("a", false), ("b", false), ("c", true)]);
 }
 
-/// A value representation that sets an unused bit is refused.
 #[test]
 fn a_representation_with_an_unused_bit_is_refused() {
     let text = "#usda 1.0\ndef Xform \"A\"\n{\n    double value.timeSamples = {\n        0: 1.5,\n    }\n}\n";
     let mut bytes = crate::test_support::with_context(text.as_bytes(), |ctx| {
-        let layer = crate::text::grammar::parse_layer(ctx, text.as_bytes()).expect("parse");
+        let layer = crate::test_support::parse_layer(ctx, text.as_bytes()).expect("parse");
         crate::usdc::write::write(&layer).expect("write").0
     });
-    // The sample is a `double` representation in the value bytes, which
-    // precede the compressed structural sections; its payload is the offset
-    // of the value.
     let value = bytes
         .windows(8)
         .position(|value| value == 1.5_f64.to_le_bytes())

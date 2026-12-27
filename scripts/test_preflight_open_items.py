@@ -152,6 +152,96 @@ class OpenItemsCheck(harness.FixtureCase):
         self.pull_request("")
         self.assertIsNone(check.pr_number(self.repo.context()))
 
+    def test_split_preserves_existing_base_ids_for_claim_check(self) -> None:
+        self.pull_request("3340")
+        self.repo.commit({
+            PATH: "# Open items\n\n## 1. Records\n",
+            "docs/formats/f3d-open-items/1-records/DR-88.md": item("DR-88. Old item"),
+            "docs/formats/f3d-open-items/1-records/DR-89.md": item("DR-89. Another item"),
+        })
+        self.assertEqual(harness.statuses(self.results()), ["PASS"])
+
+    def test_item_file_collides_with_upstream_inline_heading(self) -> None:
+        self.repo.commit({ITEM: item("DR-90. Current revision")})
+        self.repo.checkout("upstream")
+        self.repo.commit({PATH: document("DR-88. Old item", "DR-89. Another item",
+                                         "DR-90. Inline upstream", "DR-91. Extra")})
+        self.repo.checkout("topic")
+        results = self.results()
+        self.assertEqual(harness.statuses(results), ["FAIL"])
+        self.assertIn(f"collides with upstream's {PATH} \"Inline upstream\"; next free is DR-92",
+                      results[0].details[0])
+
+    def test_inline_doc_collides_with_upstream_item_file(self) -> None:
+        self.repo.commit({PATH: document("DR-88. Old item", "DR-89. Another item",
+                                         "DR-90. Inline topic")})
+        self.repo.checkout("upstream")
+        self.repo.commit({
+            PATH: "# Open items\n\n## 1. Records\n",
+            "docs/formats/f3d-open-items/1-records/DR-88.md": item("DR-88. Old item"),
+            "docs/formats/f3d-open-items/1-records/DR-89.md": item("DR-89. Another item"),
+            OTHER: item("DR-90. Split upstream"),
+            "docs/formats/f3d-open-items/2-scopes/DR-91.md": item("DR-91. Extra"),
+        })
+        self.repo.checkout("topic")
+        results = self.results()
+        self.assertEqual(harness.statuses(results), ["FAIL"])
+        self.assertIn(f"collides with upstream's {OTHER} \"Split upstream\"; next free is DR-92",
+                      results[0].details[0])
+
+    def test_inline_doc_and_item_file_duplicate_in_same_branch_fails(self) -> None:
+        self.repo.commit({
+            PATH: document("DR-88. Old item", "DR-89. Another item", "DR-90. Inline"),
+            ITEM: item("DR-90. File copy"),
+        })
+        results = self.results()
+        self.assertEqual(harness.statuses(results), ["FAIL", "FAIL"])
+        joined = "\n".join(result.details[0] for result in results)
+        self.assertIn("DR-90", joined)
+        self.assertIn("next free is DR-91", joined)
+
+    def test_inline_edit_of_base_item_file_keeps_base_id(self) -> None:
+        self.repo.checkout("upstream")
+        self.repo.commit({
+            PATH: "# Open items\n\n## 1. Records\n",
+            "docs/formats/f3d-open-items/1-records/DR-88.md": item("DR-88. Old item"),
+        })
+        self.repo.branch("inline-back")
+        self.pull_request("3340")
+        self.repo.commit({
+            PATH: document("DR-88. Old item edited inline"),
+            "docs/formats/f3d-open-items/1-records/DR-88.md": None,
+        })
+        self.assertEqual(harness.statuses(self.results()), ["PASS"])
+
+    def test_item_already_in_split_upstream_skips_claim_check(self) -> None:
+        self.pull_request("3340")
+        self.repo.commit({PATH: document("DR-88. Old item", "DR-89. Another item",
+                                         "DR-90. Shared")})
+        self.repo.checkout("upstream")
+        self.repo.commit({
+            PATH: "# Open items\n\n## 1. Records\n",
+            "docs/formats/f3d-open-items/1-records/DR-88.md": item("DR-88. Old item"),
+            "docs/formats/f3d-open-items/1-records/DR-89.md": item("DR-89. Another item"),
+            ITEM: item("DR-90. Shared"),
+        })
+        self.repo.checkout("topic")
+        self.assertEqual(harness.statuses(self.results()), ["PASS"])
+
+    def test_moving_item_between_sections_or_to_inline_keeps_base_id(self) -> None:
+        self.repo.checkout("upstream")
+        self.repo.commit({
+            PATH: "# Open items\n\n## 1. Records\n",
+            "docs/formats/f3d-open-items/1-records/DR-88.md": item("DR-88. Old item"),
+        })
+        self.repo.branch("postsplit")
+        self.pull_request("3340")
+        self.repo.commit({
+            "docs/formats/f3d-open-items/1-records/DR-88.md": None,
+            "docs/formats/f3d-open-items/2-scopes/DR-88.md": item("DR-88. Moved item"),
+        })
+        self.assertEqual(harness.statuses(self.results()), ["PASS"])
+
 
 class TreeCheck(unittest.TestCase):
     def setUp(self) -> None:

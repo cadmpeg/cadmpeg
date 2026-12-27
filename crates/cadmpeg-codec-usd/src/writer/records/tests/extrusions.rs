@@ -23,23 +23,16 @@ use cadmpeg_test_support::solids::{solid_cylinder, CYLINDER_HEIGHT};
 use super::super::{export, Chart, Exporter};
 use crate::brep::{AnalyticCurve, AnalyticSurface, Reference};
 
-/// The record of a surface, its chart, and the analytic surfaces and
-/// curves that the export holds after it.
 type SideRecord = (Reference, Chart, Vec<AnalyticSurface>, Vec<AnalyticCurve>);
 
-/// The bottom circle of [`solid_cylinder`].
 fn bottom() -> CurveId {
     CurveId::mint("test:model:curve#bottom".to_owned()).expect("identity")
 }
 
-/// The sweep of the bottom circle up to the top of [`solid_cylinder`].
 fn up() -> Vector3 {
     Vector3::new(0.0, 0.0, CYLINDER_HEIGHT)
 }
 
-/// [`solid_cylinder`] whose side surface is `definition`, with record
-/// bounds `bounds`. The cylinder of the side is its solved cache when
-/// `cached` is true.
 fn side_on(
     definition: ProceduralSurfaceDefinition,
     bounds: Option<RecordBounds>,
@@ -69,7 +62,6 @@ fn side_on(
     ir
 }
 
-/// `ir` with `cache` as the solved cache of its procedural side surface.
 fn with_side_cache(mut ir: CadIr, cache: SolvedSurfaceGeometry) -> CadIr {
     let side = ir
         .geometry
@@ -84,8 +76,6 @@ fn with_side_cache(mut ir: CadIr, cache: SolvedSurfaceGeometry) -> CadIr {
     ir
 }
 
-/// The side cylinder of [`solid_cylinder`] stretched to twice its height,
-/// which no similarity maps to a cylinder record.
 fn stretched_side() -> SolvedSurfaceGeometry {
     let ir = solid_cylinder();
     let side = ir
@@ -108,7 +98,6 @@ fn stretched_side() -> SolvedSurfaceGeometry {
     )
 }
 
-/// An extrusion of the bottom circle along `direction`.
 fn extrusion(
     interval: Option<[f64; 2]>,
     direction: Vector3,
@@ -127,8 +116,6 @@ fn extrusion(
     )
 }
 
-/// An extrusion of the bottom circle up the side, with no interval and no
-/// cache contract.
 fn plain_extrusion() -> ProceduralSurfaceDefinition {
     extrusion(None, up(), None, None)
 }
@@ -139,7 +126,6 @@ fn linear_sweep() -> ProceduralSurfaceDefinition {
     )
 }
 
-/// A revision form whose directrix is not reversed.
 fn revision_form() -> RevisionSurfaceForm {
     RevisionSurfaceForm {
         revision: PositiveI64::new(1).expect("positive revision"),
@@ -154,8 +140,6 @@ fn revision_form() -> RevisionSurfaceForm {
     }
 }
 
-/// The record of the side surface of `ir`, its chart, and the analytic
-/// surfaces and curves that the record writes.
 fn side_record(ir: &CadIr) -> Option<SideRecord> {
     let index = ModelIndex::new_model_only(ir);
     let mut exporter = Exporter::new(&index);
@@ -169,8 +153,6 @@ fn side_record(ir: &CadIr) -> Option<SideRecord> {
     ))
 }
 
-/// The count of faces of the body of `ir` that [`export`] writes with no
-/// surface record, and whether the B-rep stays valid.
 fn unwritten_faces(ir: &CadIr) -> (usize, bool) {
     let index = ModelIndex::new_model_only(ir);
     let mut tessellator =

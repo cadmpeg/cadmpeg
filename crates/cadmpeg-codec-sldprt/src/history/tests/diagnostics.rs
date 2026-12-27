@@ -38,7 +38,6 @@ fn unresolved_dependencies_remain_on_the_native_record() {
     );
 }
 
-/// The histories that a decode reads from `payload`.
 fn histories_of(payload: &[u8]) -> Vec<crate::records::FeatureHistory> {
     super::parsed_histories("swXmlContents/KeyWords", payload).0
 }
@@ -48,7 +47,7 @@ fn reserved_and_layer_ids_are_no_duplicate_object_identity() {
     let payload = br#"<Keywords Name="Part"><Feature Name="A" Type="Folder" id="-1"/><Reference Name="B" Type="Part" id="-1"/><Feature Name="C" Type="Notes" id="3"/><Layer Name="D" id="3"/><Feature Name="E" Type="Notes" id="4"/></Keywords>"#;
     let histories = histories_of(payload);
     assert_eq!(histories.len(), 1);
-    assert!(crate::writer::validate_feature_graph(&histories[0].features).is_ok());
+    assert!(crate::history::validate_feature_graph(&histories[0].features).is_ok());
     assert!(histories[0]
         .properties
         .iter()
@@ -64,7 +63,7 @@ fn reserved_and_layer_ids_are_no_duplicate_object_identity() {
 fn a_repeated_object_id_stays_a_duplicate_beside_reserved_and_layer_ids() {
     let payload = br#"<Keywords Name="Part"><Feature Name="A" Type="Folder" id="-1"/><Layer Name="B" id="3"/><Feature Name="C" Type="Notes" id="3"/><Feature Name="D" Type="Notes" id="3"/></Keywords>"#;
     let histories = histories_of(payload);
-    assert!(crate::writer::validate_feature_graph(&histories[0].features).is_err());
+    assert!(crate::history::validate_feature_graph(&histories[0].features).is_err());
     let spans = crate::history::project::duplicate_history_source_diagnostics(&histories);
     assert_eq!(spans.len(), 1);
     assert!(spans[0].starts_with("source 3 at "), "{spans:?}");

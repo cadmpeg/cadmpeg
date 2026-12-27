@@ -6,7 +6,6 @@ use super::test_object_graph::{
     object_graph_from_records, object_graph_record,
 };
 
-/// The point pair of [`placed_sketch_catpart`].
 pub(crate) fn placed_sketch_pair() -> Vec<u8> {
     let mut pair = vec![0x91, 0x85, 0xe8, 0xe4, 0x07, 0x37, 0x83, 0x81, 0xe6];
     pair.extend_from_slice(&5.75_f64.to_le_bytes());
@@ -16,7 +15,6 @@ pub(crate) fn placed_sketch_pair() -> Vec<u8> {
     pair
 }
 
-/// A part whose one sketch record holds a placement frame and a point pair.
 pub(crate) fn placed_sketch_catpart() -> Vec<u8> {
     let frame = [
         0x3d, 0x86, 0xe8, 0xe0, 0x07, 0x37, 0x8a, 0x81, 0xe8, 0xe7, 0xe8, 0xe8, 0xe8, 0xe7, 0xe8,

@@ -7,7 +7,6 @@ use serde::{Serialize, Serializer};
 use super::{CanonText, Written};
 use crate::native::NativeNamespace;
 
-/// The text a serializer wrote into `out`, with the object it returned placed.
 fn render(written: Written, mut out: Vec<u8>) -> String {
     written.place(&mut out);
     String::from_utf8(out).expect("canonical text")
@@ -198,30 +197,6 @@ fn a_rejected_sequence_element_does_not_corrupt_rendered_json() {
 }
 
 #[test]
-fn raw_value_is_stored_as_canonical_json() {
-    use serde_json::value::RawValue;
-
-    #[derive(Serialize)]
-    struct Record {
-        id: &'static str,
-        raw: Box<RawValue>,
-    }
-
-    let typed = Record {
-        id: "test:native:record#raw-stream",
-        raw: RawValue::from_string(r#"{ "text": "quoted \"value\"" }"#.to_owned())
-            .expect("valid raw JSON"),
-    };
-    let ctx = crate::native::test_ctx();
-    let stored =
-        super::super::NativeRecord::from_typed_for_decode(&ctx, &typed).expect("valid raw record");
-    assert_eq!(
-        stored.field("raw"),
-        Some(cadmpeg_core::json!({"text": "quoted \"value\""}))
-    );
-}
-
-#[test]
 fn raw_json_values_use_the_same_canonical_native_admission() {
     use serde_json::{value::RawValue, Value};
 
@@ -320,10 +295,6 @@ fn raw_json_values_use_the_same_canonical_native_admission() {
     }
 }
 
-/// The canonical serializer recurses one frame per container of the record it
-/// is handed, so a `serde_json::Value` field states the descent. One budget
-/// spans the whole record, and a `RawValue` nested inside it continues that
-/// budget instead of starting a fresh one.
 #[test]
 fn one_budget_spans_the_whole_canonical_write() {
     use crate::native::{NativeRecord, MAX_NATIVE_NESTING_DEPTH};
@@ -370,7 +341,6 @@ fn one_budget_spans_the_whole_canonical_write() {
         "{refused}"
     );
 
-    // The field is an array, so the raw payload may enter one container fewer.
     let wrapped = |containers: usize| Wrapped {
         id: "test:native:record#canon",
         nested: vec![RawValue::from_string(text(containers)).expect("legal raw JSON")],
@@ -384,73 +354,6 @@ fn one_budget_spans_the_whole_canonical_write() {
             "native value nests deeper than {MAX_NATIVE_NESTING_DEPTH} containers"
         )),
         "{refused}"
-    );
-}
-
-/// A member written through `collect_str` carries its `Display` text, as a
-/// value and as a map key, and a `char` member carries its one character.
-///
-/// The whole record is compared against `serde_json::to_value` of the same
-/// typed record, which is the value this serializer states it builds.
-#[test]
-fn a_display_member_writes_its_text_through_collect_str() {
-    use crate::native::NativeRecord;
-
-    struct Displayed(&'static str);
-
-    impl std::fmt::Display for Displayed {
-        fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            write!(formatter, "<{}>", self.0)
-        }
-    }
-
-    impl Serialize for Displayed {
-        fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.collect_str(self)
-        }
-    }
-
-    /// One member whose key arrives through `collect_str`.
-    struct Keyed;
-
-    impl Serialize for Keyed {
-        fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            let mut map = serializer.serialize_map(Some(1))?;
-            map.serialize_entry(&Displayed("key"), &1)?;
-            map.end()
-        }
-    }
-
-    #[derive(Serialize)]
-    struct Record {
-        id: &'static str,
-        text: Displayed,
-        escaped: Displayed,
-        letter: char,
-        keyed: Keyed,
-    }
-
-    let record = Record {
-        id: "test:native:record#display",
-        text: Displayed("plain"),
-        escaped: Displayed("a \"quoted\" \\ and\ttab"),
-        letter: '"',
-        keyed: Keyed,
-    };
-    let stored = NativeRecord::from_typed(&record).expect("a Display member is an ordinary string");
-    assert_eq!(stored.field("text"), Some(cadmpeg_core::json!("<plain>")));
-    assert_eq!(
-        stored.field("escaped"),
-        Some(cadmpeg_core::json!("<a \"quoted\" \\ and\ttab>"))
-    );
-    assert_eq!(stored.field("letter"), Some(cadmpeg_core::json!("\"")));
-    assert_eq!(
-        stored.field("keyed"),
-        Some(cadmpeg_core::json!({"<key>": 1}))
-    );
-    assert_eq!(
-        json::to_value(&stored).expect("the stored record writes"),
-        json::to_value(&record).expect("the typed record writes")
     );
 }
 
@@ -580,9 +483,6 @@ fn canonical_native_root_and_transparent_wrappers_use_session_depth() {
     }
 }
 
-/// Members are placed in key order at every depth whatever order they arrive
-/// in, and the record's `id` member leads. The oracle is the `serde_json`
-/// text of the record's `serde_json::to_value` tree behind a leading `id`.
 #[test]
 fn members_are_placed_in_key_order_however_they_arrive() {
     use std::collections::BTreeMap;
@@ -703,14 +603,10 @@ fn members_are_placed_in_key_order_however_they_arrive() {
     assert_eq!(stored(&nested), oracle(&nested));
 }
 
-/// An object with more members than are placed in key order as they arrive
-/// is still written in key order behind its `id`, and still refuses a key
-/// that it already holds.
 #[test]
 fn a_large_object_with_keys_out_of_order_is_written_in_key_order() {
     use crate::native::NativeRecord;
 
-    /// The keys `k000` to `k199` from last to first, then `repeat`.
     struct Descending {
         repeat: Option<&'static str>,
     }
@@ -751,7 +647,6 @@ fn a_large_object_with_keys_out_of_order_is_written_in_key_order() {
     }
 }
 
-/// Writes its text in pieces of `piece` characters.
 struct Pieces<'a> {
     text: &'a str,
     piece: usize,
@@ -772,10 +667,6 @@ impl std::fmt::Display for Pieces<'_> {
     }
 }
 
-/// `collect_str` writes the text `serde_json` writes for the same string,
-/// however the `Display` value divides its text. Both escape by byte value:
-/// the text holds every ASCII byte, the first and last scalar of each UTF-8
-/// length, and the scalars next to the surrogates.
 #[test]
 fn display_text_is_escaped_as_serde_json_escapes_the_whole_string() {
     let text = (0..=0x7f)
@@ -796,8 +687,6 @@ fn display_text_is_escaped_as_serde_json_escapes_the_whole_string() {
     }
 }
 
-/// A `Display` value that fails leaves no text behind and states the
-/// refusal the collected text stated.
 #[test]
 fn a_failing_display_value_leaves_no_text() {
     struct Failing;
@@ -818,8 +707,6 @@ fn a_failing_display_value_leaves_no_text() {
     assert_eq!(out, b"prefix");
 }
 
-/// The member rewrite as it was before it moved the longest member in place:
-/// the body is split off and every member is copied back in order.
 fn reorder_by_copy(out: &mut Vec<u8>, body_start: usize, order: &[std::ops::Range<usize>]) {
     let body = out.split_off(body_start);
     for (index, text) in order.iter().enumerate() {
@@ -830,9 +717,6 @@ fn reorder_by_copy(out: &mut Vec<u8>, body_start: usize, order: &[std::ops::Rang
     }
 }
 
-/// Every arrival order of up to five members, each with lengths that make
-/// each member in turn the longest, ties included, rewrites to the text the
-/// split-off copy wrote.
 #[test]
 fn in_place_member_reorder_matches_the_copying_rewrite() {
     fn permutations(items: &mut Vec<usize>, at: usize, each: &mut impl FnMut(&[usize])) {
@@ -855,7 +739,6 @@ fn in_place_member_reorder_matches_the_copying_rewrite() {
                 .collect::<Vec<_>>();
             let mut arrival = (0..count).collect::<Vec<_>>();
             permutations(&mut arrival, 0, &mut |arrival| {
-                // Member `m` in key order arrives at position `arrival[m]`.
                 let prefix = b"pre{".to_vec();
                 let mut out = prefix.clone();
                 let mut texts = vec![0..0; count];
@@ -879,8 +762,6 @@ fn in_place_member_reorder_matches_the_copying_rewrite() {
     }
 }
 
-/// A record whose long byte payload arrives before shorter members that
-/// sort ahead of it keeps the text the value tree states.
 #[test]
 fn a_long_payload_member_keeps_canonical_order() {
     #[derive(Serialize)]

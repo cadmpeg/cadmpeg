@@ -6,25 +6,21 @@ use std::collections::{HashMap, HashSet};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::configuration::{DesignConfiguration, ParameterOverride};
-use cadmpeg_ir::design::edit::{evaluate, kind_value, EditError};
+use cadmpeg_ir::design::dimension::ParameterRef;
 use cadmpeg_ir::design::expr::{Expression, Neutral};
+use cadmpeg_ir::design::expr_eval::{evaluate, kind_value};
 use cadmpeg_ir::design::ids::{ConfigurationId, ParameterId};
-use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue};
+use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
+use cadmpeg_ir::document::Design;
 use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::queries::EditError;
 use cadmpeg_ir::report::strictness::Strictness;
 
 use super::carriers::{history_value, scalar_number, write_scalar};
-use super::text::references;
 use super::{Edit, Patcher, Unwritable};
-use crate::design_read::configurations::Configuration;
-use crate::history::configuration::configuration_lane_assignments;
-use crate::records::FeatureInputScalarRole;
-use crate::resolved_features::relation_geometry::is_reference_relation_parameter;
-use crate::resolved_features::scalars::FeatureObjects;
 use crate::writer::patch_active_configuration_xml;
+use cadmpeg_check::edit::Editor;
 
-/// The value of `parameter` that `own` states: the cache, else the value of
-/// a literal.
 fn override_value(parameter: &DesignParameter, own: &ParameterOverride) -> Option<ParameterValue> {
     own.value.clone().or_else(|| match &own.expression {
         Some(Expression::Neutral(Neutral(node))) => {
@@ -35,21 +31,37 @@ fn override_value(parameter: &DesignParameter, own: &ParameterOverride) -> Optio
     })
 }
 
-/// The value of `parameter` in `configuration`, where no other parameter
-/// decides it.
+/// The value of the parameter in the configuration: its own one, or the one of
+/// the base where the configuration changes nothing that its formula uses.
 fn value_in(
+    design: &Design,
+    places: &HashMap<&ParameterId, usize>,
     parameter: &DesignParameter,
     configuration: &DesignConfiguration,
 ) -> Option<ParameterValue> {
-    match configuration.overrides.parameters.get(&parameter.id) {
-        Some(own) => override_value(parameter, own),
-        None if references(parameter).is_some() => None,
-        None => parameter.value.clone(),
+    let own = &configuration.overrides.parameters;
+    if let Some(own) = own.get(&parameter.id) {
+        return override_value(parameter, own);
     }
+    let mut seen = HashSet::new();
+    let mut used = vec![parameter];
+    while let Some(parameter) = used.pop() {
+        let ParameterDefinition::Expression(formula) = &parameter.definition else {
+            continue;
+        };
+        for id in (formula.references().into_iter()).filter_map(ParameterRef::local) {
+            if own.contains_key(id) {
+                return None;
+            }
+            if seen.insert(id) {
+                used.extend(places.get(id).map(|&at| &design.parameters[at]));
+            }
+        }
+    }
+    parameter.value.clone()
 }
 
 impl Patcher<'_> {
-    /// The names, parameter values and active configurations that differ.
     pub(super) fn configurations(&mut self) -> Result<(), CodecError> {
         let (read, stored) = (&self.read.design, &self.stored.design);
         let configurations = read
@@ -67,14 +79,15 @@ impl Patcher<'_> {
         for (i, parameter) in stored.parameters.iter().enumerate() {
             based.entry(&parameter.scope).or_default().push(i);
         }
-        let lanes = configuration_lane_assignments(
-            self.source.configurations.iter().map(Configuration::slot),
-            &self.native.feature_input_lanes,
-        )
-        .into_iter()
-        .rev()
-        .map(|(i, lane)| (self.source.configurations[i].id.clone(), lane))
-        .collect::<HashMap<_, _>>();
+        let places = stored.parameters.iter().enumerate();
+        let places = places.map(|(i, parameter)| (&parameter.id, i));
+        let places = places.collect::<HashMap<_, _>>();
+        let lanes = self
+            .lanes
+            .iter()
+            .rev()
+            .map(|&(i, lane)| (self.source.configurations[i].id.clone(), lane))
+            .collect::<HashMap<_, _>>();
         for (at, before) in stored.configurations.iter().enumerate() {
             let Some(&configuration) = configurations.get(&before.id) else {
                 continue;
@@ -88,7 +101,7 @@ impl Patcher<'_> {
                 }
                 self.settle(
                     Edit::ConfigurationName(before.id.clone()),
-                    format!("design.configurations[{}].name", before.id),
+                    ("configurations", before.id.as_str(), ".name"),
                     written,
                 )?;
             }
@@ -97,7 +110,7 @@ impl Patcher<'_> {
                     at,
                     before,
                     configuration,
-                    indices,
+                    (indices, &places),
                     active.contains(&before.id),
                     lanes.get(&before.id).copied(),
                 )?;
@@ -119,25 +132,26 @@ impl Patcher<'_> {
             };
             self.settle(
                 Edit::ActiveConfiguration(before.definition.clone()),
-                format!("design.scopes[{}].active_configuration", before.definition),
+                (
+                    "scopes",
+                    before.definition.as_str(),
+                    ".active_configuration",
+                ),
                 written,
             )?;
         }
         Ok(())
     }
 
-    /// The parameter values that differ in the configuration at `at`: those
-    /// it states, and those of the base that an edit changes.
     fn configuration_values(
         &mut self,
         at: usize,
         before: &DesignConfiguration,
         configuration: &DesignConfiguration,
-        indices: &[usize],
+        (indices, places): (&[usize], &HashMap<&ParameterId, usize>),
         active: bool,
         lane: Option<usize>,
     ) -> Result<(), CodecError> {
-        let mut scalars = None;
         for &i in indices {
             let stored = &self.stored.design.parameters[i];
             let replayed = &self.replayed.design.parameters[i];
@@ -146,33 +160,45 @@ impl Patcher<'_> {
             if !stated && (active || stored == replayed) {
                 continue;
             }
-            let value = value_in(replayed, configuration);
-            if !stated && value == value_in(stored, before) {
+            let value = value_in(&self.replayed.design, places, replayed, configuration);
+            let old = value_in(&self.stored.design, places, stored, before);
+            if !stated && value == old && (value.is_some() || stored.value == replayed.value) {
                 continue;
             }
-            let written = match &value {
+            let scalars =
+                lane.and_then(|lane| Some((lane, self.scalars[lane].get(&stored.id)?.as_slice())));
+            if !stated && scalars.is_none() {
+                continue;
+            }
+            let written = match (&value, scalars) {
                 _ if active => Err("the active configuration states no value of its own".into()),
-                Some(value) => {
-                    let places = scalars.get_or_insert_with(|| {
-                        lane.map(|lane| self.configuration_scalars(lane))
-                            .unwrap_or_default()
-                    });
-                    Self::write_configuration_value(
-                        &mut self.native,
-                        places.get(&stored.id).copied(),
-                        replayed,
-                        value,
-                    )
+                (None, _) => Err("no literal states its value".into()),
+                (_, None) => Err("no stored scalar of the configuration states it".into()),
+                (Some(value), Some((lane, [at]))) => {
+                    Self::write_configuration_value(&mut self.native, (lane, *at), replayed, value)
                 }
-                None => Err("no literal states its value".into()),
+                (_, Some(_)) => Err("several stored scalars of the configuration state it".into()),
             };
             if !stated {
-                match written {
-                    Err(Unwritable::Session(limit)) => return Err(limit.into()),
-                    Ok(()) | Err(Unwritable::Edit(_)) => continue,
+                match &written {
+                    Ok(()) => continue,
+                    // The configuration then differs from the base by its own number.
+                    Err(Unwritable::Edit(_))
+                        if old.is_some() && scalars.is_some_and(|(_, at)| at.len() == 1) =>
+                    {
+                        let configuration = &mut self.replayed.design.configurations[at];
+                        let kept = ParameterOverride {
+                            value: old,
+                            ..ParameterOverride::new()
+                        };
+                        configuration
+                            .overrides
+                            .parameters
+                            .insert(stored.id.clone(), kept);
+                    }
+                    Err(_) => {}
                 }
-            }
-            if written.is_ok() {
+            } else if written.is_ok() {
                 let overrides = &mut self.replayed.design.configurations[at].overrides.parameters;
                 match own {
                     Some(own) => overrides.insert(stored.id.clone(), own.clone()),
@@ -183,9 +209,10 @@ impl Patcher<'_> {
             }
             self.settle(
                 Edit::ConfigurationValue(before.id.clone(), stored.id.clone()),
-                format!(
-                    "design.configurations[{}].overrides.parameters.{}",
-                    before.id, stored.id
+                (
+                    "configurations",
+                    before.id.as_str(),
+                    &format!(".overrides.parameters.{}", stored.id),
                 ),
                 written,
             )?;
@@ -224,8 +251,6 @@ impl Patcher<'_> {
         Ok(())
     }
 
-    /// Whether each document XML of the source takes `name` for its active
-    /// configuration.
     fn document_names_active(&self, name: &str) -> Result<(), Unwritable> {
         for section in self.image.scan.sections() {
             patch_active_configuration_xml(self.ctx, section.payload(), name)??;
@@ -233,87 +258,18 @@ impl Patcher<'_> {
         Ok(())
     }
 
-    /// Writes `value` to the scalar that states `parameter` in the lane of
-    /// `configuration`.
     fn write_configuration_value(
         native: &mut crate::native::SldprtNative,
-        place: Option<(usize, usize)>,
+        (lane, scalar): (usize, usize),
         parameter: &DesignParameter,
         value: &ParameterValue,
     ) -> Result<(), Unwritable> {
-        let (lane, scalar) =
-            place.ok_or("no stored scalar of the configuration states the parameter")?;
         let value = history_value(parameter.kind.as_ref(), value)
             .ok_or("the decoder reads no such value")?;
         let number = scalar_number(&value).ok_or("a stored scalar holds a number")?;
         Ok(write_scalar(native, lane, scalar, number)?)
     }
 
-    /// Index unambiguous scalars by parameter for one configuration lane.
-    fn configuration_scalars(&self, lane_index: usize) -> HashMap<ParameterId, (usize, usize)> {
-        let read = &self.source;
-        let lane = &self.native.feature_input_lanes[lane_index];
-        let names = lane
-            .names
-            .iter()
-            .map(|name| (name.id.as_str(), name.value.as_str()))
-            .collect::<HashMap<_, _>>();
-        let objects = FeatureObjects::new(&self.native.feature_histories, lane);
-        let starts = objects.in_order();
-        let mut candidates = HashMap::new();
-        for (at, scalar) in lane.scalars.iter().enumerate() {
-            let Ok(offset) = usize::try_from(scalar.offset) else {
-                continue;
-            };
-            let next = objects.before(offset).len();
-            if next == 0 || starts.get(next).is_some_and(|(start, _)| *start == offset) {
-                continue;
-            }
-            let Some(&name) = names.get(scalar.name.as_str()) else {
-                continue;
-            };
-            let driving = match scalar.role {
-                FeatureInputScalarRole::Driving => true,
-                FeatureInputScalarRole::Native => false,
-                FeatureInputScalarRole::Display => continue,
-            };
-            candidates
-                .entry((next - 1, name))
-                .and_modify(|entry: &mut (bool, Option<usize>)| {
-                    if driving && !entry.0 {
-                        *entry = (true, Some(at));
-                    } else if driving == entry.0 {
-                        entry.1 = None;
-                    }
-                })
-                .or_insert((driving, Some(at)));
-        }
-        let positions = starts
-            .iter()
-            .enumerate()
-            .rev()
-            .map(|(i, (_, f))| (f.id.as_str(), i))
-            .collect::<HashMap<_, _>>();
-        let nodes = read
-            .nodes
-            .iter()
-            .rev()
-            .map(|n| (&n.id, n.native_ref.as_str()))
-            .collect::<HashMap<_, _>>();
-        read.parameters
-            .iter()
-            .filter_map(|p| {
-                if is_reference_relation_parameter(&p.properties) {
-                    return None;
-                }
-                let position = positions.get(nodes.get(p.owner.as_ref()?)?)?;
-                let at = candidates.get(&(*position, p.name.as_str()))?.1?;
-                Some((p.id.clone(), (lane_index, at)))
-            })
-            .collect()
-    }
-
-    /// Makes `active` the active configuration of the scope at `at`.
     fn write_active_configuration(
         &mut self,
         at: usize,
@@ -328,9 +284,7 @@ impl Patcher<'_> {
             .and_then(|configuration| configuration.name.as_deref())
             .ok_or("no stored history record states the configuration")?;
         self.document_names_active(name)?;
-        let replayed = self
-            .replayed
-            .edit(&Strictness::default())
+        let replayed = Editor::new(&mut self.replayed, &Strictness::default())
             .and_then(|mut editor| editor.set_active_configuration(scope, active));
         match replayed {
             Ok(()) => {}

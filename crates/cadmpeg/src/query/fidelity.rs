@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 
 use crate::application::artifact_store::{FileDestination, OptionalFileDestination};
 use anyhow::{bail, Context, Result};
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::source_fidelity::arena_class_name;
 use cadmpeg_registry::InputCatalog;
 use clap::Args;
@@ -67,7 +68,6 @@ impl FidelityArgs {
     }
 }
 
-/// One complete fidelity query operation.
 #[derive(Debug, Clone, Copy)]
 pub(in crate::query) enum FidelityMode<'a> {
     Table,
@@ -75,14 +75,12 @@ pub(in crate::query) enum FidelityMode<'a> {
     Extract { stream: &'a str, sink: Sink<'a> },
 }
 
-/// Destination for extracted retained bytes.
 #[derive(Debug, Clone, Copy)]
 pub(in crate::query) enum Sink<'a> {
     File(&'a FileDestination),
     Stdout,
 }
 
-/// Runs `query fidelity` against one artifact.
 pub(super) fn run(inputs: &InputCatalog, file: &Path, mode: FidelityMode<'_>) -> Result<()> {
     super::load::refuse_native(
         inputs,
@@ -201,7 +199,6 @@ fn class_names(classes: &BTreeSet<cadmpeg_core::decode::ArenaClass>) -> Vec<&'st
     classes.iter().copied().map(arena_class_name).collect()
 }
 
-/// Comma-separated arena classes, or `-` for none.
 fn class_list(classes: &BTreeSet<cadmpeg_core::decode::ArenaClass>) -> String {
     if classes.is_empty() {
         return "-".to_owned();
@@ -209,7 +206,6 @@ fn class_list(classes: &BTreeSet<cadmpeg_core::decode::ArenaClass>) -> String {
     class_names(classes).join(",")
 }
 
-/// Reassembles one stream's retained bytes and writes them byte-exactly.
 fn extract(
     input: &Path,
     payload: &cadmpeg_ir::SourceFidelity,
@@ -236,11 +232,9 @@ fn extract(
             .collect();
         streams.sort_unstable();
         streams.dedup();
-        let shown: Vec<&str> = streams.iter().take(SHOWN).copied().collect();
         bail!(
-            "no retained record has stream {stream:?}; retained streams: {}{}",
-            shown.join(", "),
-            if streams.len() > SHOWN { ", …" } else { "" }
+            "no retained record has stream {stream:?}; retained streams: {}",
+            NamedCount::showing(SHOWN).with(&streams)
         );
     }
     let mut matched = Vec::new();

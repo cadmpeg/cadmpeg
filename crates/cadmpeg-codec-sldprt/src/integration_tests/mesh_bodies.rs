@@ -9,7 +9,6 @@ use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::tessellation::Meshed;
 use cadmpeg_parasolid::test_support::sequence::topology_sequence;
 
-/// The losses that state an unusable MESH body or carrier.
 fn mesh_body_losses(result: &cadmpeg_test_support::EditableDecodeResult) -> usize {
     result
         .report()
@@ -19,7 +18,6 @@ fn mesh_body_losses(result: &cadmpeg_test_support::EditableDecodeResult) -> usiz
         .count()
 }
 
-/// Asserts that `result` decodes the one body of the mesh tetrahedron.
 #[track_caller]
 fn assert_decodes_the_tetrahedron(result: &cadmpeg_test_support::EditableDecodeResult) {
     assert!(result.report().geometry_transferred());
@@ -40,7 +38,6 @@ fn assert_decodes_the_tetrahedron(result: &cadmpeg_test_support::EditableDecodeR
     assert_valid(result);
 }
 
-/// Asserts that the one untransferred-mesh loss of `result` names `source`.
 #[track_caller]
 fn assert_one_mesh_body_loss(result: &cadmpeg_test_support::EditableDecodeResult, source: &str) {
     let mesh_losses = cadmpeg_test_support::losses::charged_local(
@@ -102,8 +99,6 @@ fn received_parasolid_mesh_file_pairs_with_partition_and_decodes() {
     let result = decode(source);
     assert_decodes_the_tetrahedron(&result);
 
-    // Without the following `: MESH FILE`, the received MESH reports
-    // `geometry.mesh-body-not-transferred`.
     let mut without_mesh_file = outer_header();
     without_mesh_file.extend(make_block(0x41, "Contents/Config-0-Partition", &transmit));
     let missing_result = decode(without_mesh_file);

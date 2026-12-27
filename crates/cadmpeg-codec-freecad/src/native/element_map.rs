@@ -2,7 +2,7 @@
 //! Admitted native element-map nodes and persistent-name bindings.
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// One persisted element map owned by an exact-shape property.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -121,7 +121,6 @@ impl TryFrom<Vec<ElementMapNodeWire>> for ElementMapNodes {
     fn try_from(wire_nodes: Vec<ElementMapNodeWire>) -> Result<Self, Self::Error> {
         let mut nodes = Vec::new();
         for (position, wire) in wire_nodes.into_iter().enumerate() {
-            // Every position is below the vector's representable length.
             let expected_index = position + 1;
             if wire.index != expected_index {
                 return Err(format!(
@@ -164,7 +163,6 @@ impl From<ElementMapNodes> for Vec<ElementMapNode> {
 }
 
 impl ElementMapNodes {
-    /// Construct one root from legacy name groups, which have no child maps.
     pub(crate) fn from_root_names(
         map_id: u64,
         groups: BTreeMap<String, Vec<Vec<ElementMappedName>>>,
@@ -183,12 +181,10 @@ impl ElementMapNodes {
         }])
     }
 
-    /// Returns the owning shape map.
     pub(crate) fn root(&self) -> &ElementMapNode {
         &self.0[self.0.len() - 1]
     }
 
-    /// Add a topology binding without exposing child-map descriptors for mutation.
     pub(crate) fn bind_root_topology(&mut self, indexed_name: &str, source_index: usize, id: &str) {
         let index = self.0.len() - 1;
         for group in &mut self.0[index].groups {
@@ -206,79 +202,133 @@ impl ElementMapNodes {
         }
     }
 
-    /// Resolve the mapped native name for 1-based `(indexed_name, source_index)`
-    /// from the root map, walking child-map descriptors where present.
-    pub(crate) fn resolve_name(&self, indexed_name: &str, source_index: usize) -> Option<String> {
-        let root = self.0.len().checked_sub(1)?;
-        self.resolve_in_node(root, indexed_name, source_index, 0)
-    }
-
-    fn resolve_in_node(
-        &self,
-        node_index: usize,
-        indexed_name: &str,
-        source_index: usize,
-        depth: usize,
-    ) -> Option<String> {
-        if depth > self.0.len() || source_index == 0 {
-            return None;
-        }
-        let group = self
-            .0
-            .get(node_index)?
-            .groups
-            .iter()
-            .find(|group| group.indexed_name == indexed_name)?;
-        if let Some(name) = group
-            .names
-            .get(source_index)
-            .and_then(|entries| entries.first())
-            .map(|entry| entry.resolved.as_deref().unwrap_or(entry.encoded.as_str()))
-            .filter(|name| !name.is_empty())
-        {
-            return Some(name.to_owned());
-        }
-        for descriptor in &group.children {
-            let mut fields = descriptor.split_ascii_whitespace();
-            let [Some(index), Some(offset), Some(count), Some(_tag), Some(map_index), Some(postfix), Some(_string_ids)] =
-                std::array::from_fn(|_| fields.next())
-            else {
-                continue;
-            };
-            let (Ok(index), Ok(offset), Ok(count), Ok(map_index)) = (
-                index.parse::<usize>(),
-                offset.parse::<usize>(),
-                count.parse::<usize>(),
-                map_index.parse::<usize>(),
-            ) else {
-                continue;
-            };
-            let Some(end) = offset.checked_add(count) else {
-                continue;
-            };
-            if count == 0 || source_index <= offset || source_index > end {
-                continue;
-            }
-            let Some(child_index) = source_index
-                .checked_sub(offset)
-                .and_then(|value| value.checked_sub(1))
-                .and_then(|value| value.checked_add(index))
-            else {
-                continue;
-            };
-            let suffix = if postfix == "0" { "" } else { postfix };
-            if map_index == 0 {
-                return Some(format!("{indexed_name}{child_index}{suffix}"));
-            }
-            let base = self.resolve_in_node(map_index - 1, indexed_name, child_index, depth + 1)?;
-            return Some(format!("{base}{suffix}"));
-        }
-        None
-    }
-
-    /// Returns nodes in serialized order.
     pub(crate) fn iter(&self) -> std::slice::Iter<'_, ElementMapNode> {
         self.0.iter()
+    }
+}
+
+/// The persistent names of one element map, indexed by node and kind.
+pub(crate) struct NameResolver<'a> {
+    root: usize,
+    groups: HashMap<(usize, &'a str), GroupIndex<'a>>,
+}
+
+struct GroupIndex<'a> {
+    names: &'a [Vec<ElementMappedName>],
+    /// By start. The stored order decides between children that overlap.
+    children: Vec<ChildRange<'a>>,
+}
+
+struct ChildRange<'a> {
+    order: usize,
+    offset: usize,
+    end: usize,
+    /// The largest `end` up to here.
+    reach: usize,
+    index: usize,
+    map: Option<usize>,
+    postfix: &'a str,
+}
+
+impl<'a> ChildRange<'a> {
+    fn read(order: usize, descriptor: &'a str) -> Option<Self> {
+        let mut fields = descriptor.split_ascii_whitespace();
+        let mut number = || fields.next()?.parse::<usize>().ok();
+        let (index, offset, count) = (number()?, number()?, number()?);
+        let _tag = fields.next()?;
+        let map = fields.next()?.parse::<usize>().ok()?;
+        let postfix = fields.next()?;
+        let end = offset.checked_add(count)?;
+        index.checked_add(count)?;
+        (count > 0).then_some(Self {
+            order,
+            offset,
+            end,
+            reach: end,
+            index,
+            map: map.checked_sub(1),
+            postfix: if postfix == "0" { "" } else { postfix },
+        })
+    }
+}
+
+impl GroupIndex<'_> {
+    fn child(&self, source_index: usize) -> Option<&ChildRange<'_>> {
+        let after = self
+            .children
+            .partition_point(|child| child.offset < source_index);
+        self.children[..after]
+            .iter()
+            .rev()
+            .take_while(|child| child.reach >= source_index)
+            .filter(|child| child.end >= source_index)
+            .min_by_key(|child| child.order)
+    }
+}
+
+impl<'a> NameResolver<'a> {
+    pub(crate) fn new(nodes: &'a ElementMapNodes) -> Self {
+        let mut groups = HashMap::new();
+        for (node, group) in nodes
+            .iter()
+            .enumerate()
+            .flat_map(|(index, node)| node.groups.iter().map(move |group| (index, group)))
+        {
+            groups
+                .entry((node, group.indexed_name.as_str()))
+                .or_insert_with(|| {
+                    let mut children = group
+                        .children
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(order, descriptor)| ChildRange::read(order, descriptor))
+                        .collect::<Vec<_>>();
+                    children.sort_by_key(|child| child.offset);
+                    let mut reach = 0;
+                    for child in &mut children {
+                        reach = reach.max(child.end);
+                        child.reach = reach;
+                    }
+                    GroupIndex {
+                        names: &group.names,
+                        children,
+                    }
+                });
+        }
+        Self {
+            root: nodes.0.len() - 1,
+            groups,
+        }
+    }
+
+    pub(crate) fn resolve(&self, indexed_name: &str, source_index: usize) -> Option<String> {
+        let mut node = self.root;
+        let mut element = source_index;
+        let mut postfixes = Vec::new();
+        let mut name = loop {
+            if element == 0 {
+                return None;
+            }
+            let group = self.groups.get(&(node, indexed_name))?;
+            let own = group
+                .names
+                .get(element)
+                .and_then(|entries| entries.first())
+                .map(|entry| entry.resolved.as_deref().unwrap_or(&entry.encoded))
+                .filter(|name| !name.is_empty());
+            if let Some(own) = own {
+                break own.to_owned();
+            }
+            let child = group.child(element)?;
+            element = element - child.offset - 1 + child.index;
+            postfixes.push(child.postfix);
+            let Some(map) = child.map else {
+                break format!("{indexed_name}{element}");
+            };
+            node = map;
+        };
+        name.extend(postfixes.into_iter().rev());
+        Some(name)
     }
 }
 
@@ -289,12 +339,9 @@ impl std::ops::Index<usize> for ElementMapNodes {
     }
 }
 
-/// One map node, including recursively referenced child maps.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ElementMapNode {
-    /// Native node identity.
     pub(crate) map_id: u64,
-    /// Ordered indexed-element groups.
     pub(crate) groups: Vec<ElementMapGroup>,
 }
 

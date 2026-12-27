@@ -14,7 +14,6 @@ use crate::quadrature::{gauss_kronrod_nodes, integrate, integrate_panels, Target
 use crate::reason::UnavailableReason;
 use crate::value::Method;
 
-/// The length of a curve interval.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Length {
     pub(crate) value: f64,
@@ -22,9 +21,6 @@ pub(crate) struct Length {
     pub(crate) method: Method,
 }
 
-/// Exact piecewise chord length of a degree-1 polynomial NURBS curve over
-/// `[low, high]`, returning `Ok(None)` when outside its unwrapped domain or
-/// non-finite.
 fn linear_polynomial_nurbs_length(
     eval: &Eval<'_, '_>,
     chart: &CurveChart<'_>,
@@ -194,8 +190,8 @@ pub(crate) fn curve_length(
 mod tests {
     use super::curve_length;
     use crate::budget::{PassAllowance, WorkProfile};
+    use crate::cached_values::Placement;
     use crate::canonical::curve::CurveChart;
-    use crate::canonical::placement::Placement;
     use crate::context::Eval;
     use crate::quadrature::{integrate, Target};
     use crate::test_support::builders::service_context;
@@ -207,12 +203,10 @@ mod tests {
     use cadmpeg_ir::scalar::NonZeroReal;
 
     fn make_curve(geometry: NurbsCurve) -> Curve {
-        Curve {
-            id: CurveId::mint("test:length:curve#c1").unwrap(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(geometry)),
-            parameter_range: None,
-            source_object: None,
-        }
+        Curve::new(
+            CurveId::mint("test:length:curve#c1").unwrap(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(geometry)),
+        )
     }
 
     #[test]

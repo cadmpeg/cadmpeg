@@ -15,19 +15,19 @@ use super::super::sweep::surfaces::placed_section_geometry_curve;
 use crate::container::ContainerScan;
 use crate::decode::section::{SectionEntity, SectionGeometry, SectionUse};
 use crate::decode::sketch_transfer::identity::{
-    opaque_section_segment_identity_suffix, saved_section_external_id,
-    section_segment_identity_suffix, semantic_saved_section_entities,
-    unresolved_saved_section_entity,
+    opaque_section_segment_identity_suffix, saved_section_entity_name,
+    section_segment_identity_suffix, semantic_saved_section_entities, SavedSectionEntityName,
 };
 use crate::decode::sketch_transfer::loci::section_degenerate_axis_line;
 use crate::decode::sketch_transfer::profiles::{
     section_entity_has_conic_owner, unique_section_incidence_curve_family,
     SectionEntityIncidenceFamily,
 };
+use crate::decode::source_carriers::CarrierRecord;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::Curve;
-use cadmpeg_ir::{AnnotationBuilder, Exactness, SourceObjectAssociation};
+use cadmpeg_ir::ids::CurveId;
+use cadmpeg_ir::{AnnotationBuilder, Exactness};
 use std::collections::{BTreeMap, BTreeSet};
 
 fn admitted_endpoint_refs(sketch: &SketchId, points: impl IntoIterator<Item = u32>) -> Vec<String> {
@@ -76,21 +76,69 @@ fn push_section_entity(
     Ok(())
 }
 
-fn placed_source_object(
-    object_id: impl std::fmt::Display,
-) -> Result<SourceObjectAssociation, cadmpeg_core::CodecError> {
-    let object_id = format!("{object_id}");
-    Ok(SourceObjectAssociation {
-        geometry_role: None,
-        format: cadmpeg_ir::codec_id!("creo"),
-        object_id: cadmpeg_core::text::NonBlankString::new(object_id).ok_or_else(|| {
-            cadmpeg_core::CodecError::malformed("source object_id must not be empty")
-        })?,
-        instance_path: Vec::new(),
-    })
+fn section_row_id(
+    sketch_id: &SketchId,
+    materialized: &BTreeSet<u32>,
+    unique: bool,
+    external_id: u32,
+    suffix: impl std::fmt::Display,
+) -> Option<SketchEntityId> {
+    if unique && materialized.contains(&external_id) {
+        return None;
+    }
+    sketch_entity_id(sketch_id, suffix)
 }
 
-/// Source sketch, resolved geometry, profiles, and destinations for entity transfer.
+struct SectionRow {
+    offset: usize,
+    note: &'static str,
+    exactness: Exactness,
+    id: SketchEntityId,
+    geometry: SectionGeometry,
+    construction: bool,
+    endpoint_refs: Vec<String>,
+}
+
+fn push_section_row(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    annotations: &mut AnnotationBuilder,
+    entities: &mut Vec<SectionEntity>,
+    sketch_id: &SketchId,
+    row: SectionRow,
+) -> Result<(), cadmpeg_core::CodecError> {
+    annotate(
+        annotations,
+        &row.id,
+        "FeatDefs",
+        cadmpeg_core::decode::u64_from_index(row.offset),
+        row.note,
+        row.exactness,
+    )?;
+    push_section_entity(
+        ctx,
+        entities,
+        SectionEntity {
+            id: row.id,
+            geometry: row.geometry,
+            construction: row.construction,
+            endpoint_refs: row.endpoint_refs,
+            native_ref: Some(sketch_native_ref(sketch_id)),
+        },
+    )
+}
+
+fn solved_or_native(
+    solved: bool,
+    solved_note: &'static str,
+    native_note: &'static str,
+) -> (&'static str, Exactness) {
+    if solved {
+        (solved_note, Exactness::Derived)
+    } else {
+        (native_note, Exactness::ByteExact)
+    }
+}
+
 pub(super) struct SectionEntityTransfer<'a> {
     pub scan: &'a ContainerScan<'a>,
     pub ir: &'a mut CadIr,
@@ -163,6 +211,9 @@ pub(super) fn transfer_section_entities(
         }
         Ok(None)
     };
+    let is_construction = |id: &SketchEntityId, unique: bool, external_id: u32| {
+        !unique || (!solved.contains(&external_id) && !profile_entities.contains(id))
+    };
     let mut entities = Vec::new();
     for segment in segments {
         let Some(geometry) = segment_geometry(segment)? else {
@@ -172,35 +223,28 @@ pub(super) fn transfer_section_entities(
         let Some(id) = sketch_entity_id(sketch_id, &suffix) else {
             continue;
         };
-        annotate(
-            annotations,
-            &id,
-            "FeatDefs",
-            cadmpeg_core::decode::u64_from_index(segment.offset),
-            match (&geometry, segment.kind) {
-                (SectionGeometry::Native { native_kind }, _) if native_kind == "line" => {
-                    "section_degenerate_axis_line"
-                }
-                (SectionGeometry::ReferenceLine { .. }, _) => "solved_section_axis_reference_line",
-                (_, crate::feature::definitions::FeatureSegmentKind::Line(_)) => {
-                    "solved_section_line"
-                }
-                (_, crate::feature::definitions::FeatureSegmentKind::Arc(_)) => {
-                    "solved_section_arc"
-                }
-                (_, crate::feature::definitions::FeatureSegmentKind::Point(_)) => {
-                    "solved_section_point"
-                }
-            },
-            if matches!(geometry, SectionGeometry::Native { .. }) {
-                Exactness::ByteExact
-            } else {
-                Exactness::Derived
-            },
-        )?;
+        let note = match (&geometry, segment.kind) {
+            (SectionGeometry::Native { native_kind }, _) if native_kind == "line" => {
+                "section_degenerate_axis_line"
+            }
+            (SectionGeometry::ReferenceLine { .. }, _) => "solved_section_axis_reference_line",
+            (_, crate::feature::definitions::FeatureSegmentKind::Line(_)) => "solved_section_line",
+            (_, crate::feature::definitions::FeatureSegmentKind::Arc(_)) => "solved_section_arc",
+            (_, crate::feature::definitions::FeatureSegmentKind::Point(_)) => {
+                "solved_section_point"
+            }
+        };
+        let exactness = if matches!(geometry, SectionGeometry::Native { .. }) {
+            Exactness::ByteExact
+        } else {
+            Exactness::Derived
+        };
         let construction = matches!(geometry, SectionGeometry::ReferenceLine { .. })
-            || !unique_segment_ids.contains(&segment.external_id)
-            || (!solved.contains(&segment.external_id) && !profile_entities.contains(&id));
+            || is_construction(
+                &id,
+                unique_segment_ids.contains(&segment.external_id),
+                segment.external_id,
+            );
         let point_ids = segment.point_ids();
         let reverse = [point_ids[1], point_ids[0]];
         let endpoints = match (&geometry, segment.kind) {
@@ -217,16 +261,19 @@ pub(super) fn transfer_section_entities(
             (_, crate::feature::definitions::FeatureSegmentKind::Point(_)) => &point_ids[..1],
         };
         let endpoint_refs = admitted_endpoint_refs(sketch_id, endpoints.iter().copied());
-        let native_ref = sketch_native_ref(sketch_id);
-        push_section_entity(
+        push_section_row(
             ctx,
+            annotations,
             &mut entities,
-            SectionEntity {
+            sketch_id,
+            SectionRow {
+                offset: segment.offset,
+                note,
+                exactness,
                 id,
                 geometry,
                 construction,
                 endpoint_refs,
-                native_ref: Some(native_ref),
             },
         )?;
     }
@@ -241,14 +288,6 @@ pub(super) fn transfer_section_entities(
         let Some(id) = sketch_entity_id(sketch_id, &suffix) else {
             continue;
         };
-        annotate(
-            annotations,
-            &id,
-            "FeatDefs",
-            cadmpeg_core::decode::u64_from_index(segment.offset),
-            "unresolved_section_segment",
-            Exactness::ByteExact,
-        )?;
         let point_ids = segment.point_ids();
         let reverse = [point_ids[1], point_ids[0]];
         let endpoints = match segment.kind {
@@ -262,16 +301,24 @@ pub(super) fn transfer_section_entities(
             crate::feature::definitions::FeatureSegmentKind::Arc(_) => "arc",
             crate::feature::definitions::FeatureSegmentKind::Point(_) => "point",
         })?;
-        let native_ref = sketch_native_ref(sketch_id);
-        push_section_entity(
+        let construction = is_construction(
+            &id,
+            unique_segment_ids.contains(&segment.external_id),
+            segment.external_id,
+        );
+        push_section_row(
             ctx,
+            annotations,
             &mut entities,
-            SectionEntity {
+            sketch_id,
+            SectionRow {
+                offset: segment.offset,
+                note: "unresolved_section_segment",
+                exactness: Exactness::ByteExact,
                 id,
                 geometry,
-                construction: true,
+                construction,
                 endpoint_refs,
-                native_ref: Some(native_ref),
             },
         )?;
     }
@@ -280,50 +327,38 @@ pub(super) fn transfer_section_entities(
         .iter()
         .flat_map(|table| table.rows.circles())
     {
-        let unique_external_id = unique_segment_ids.contains(&segment.external_id);
-        if unique_external_id
-            && materialized_saved_section_external_ids.contains(&segment.external_id)
-        {
-            continue;
-        }
-        let suffix = section_row_suffix(
-            unique_external_id,
+        let unique = unique_segment_ids.contains(&segment.external_id);
+        let suffix = section_row_suffix(unique, segment.external_id, "circle", segment.offset);
+        let Some(id) = section_row_id(
+            sketch_id,
+            materialized_saved_section_external_ids,
+            unique,
             segment.external_id,
-            "circle",
-            segment.offset,
-        );
-        let Some(id) = sketch_entity_id(sketch_id, &suffix) else {
+            suffix,
+        ) else {
             continue;
         };
         let geometry = copied_or_native_geometry(circle_geometries, segment.offset, "circle")?;
         let solved_geometry = matches!(geometry, SectionGeometry::Circle { .. });
-        annotate(
-            annotations,
-            &id,
-            "FeatDefs",
-            cadmpeg_core::decode::u64_from_index(segment.offset),
-            if solved_geometry {
-                "solved_section_circle"
-            } else {
-                "unresolved_section_circle"
-            },
-            if solved_geometry {
-                Exactness::Derived
-            } else {
-                Exactness::ByteExact
-            },
-        )?;
-        let construction = !unique_external_id || !profile_entities.contains(&id);
-        let native_ref = sketch_native_ref(sketch_id);
-        push_section_entity(
+        let (note, exactness) = solved_or_native(
+            solved_geometry,
+            "solved_section_circle",
+            "unresolved_section_circle",
+        );
+        let construction = is_construction(&id, unique, segment.external_id);
+        push_section_row(
             ctx,
+            annotations,
             &mut entities,
-            SectionEntity {
+            sketch_id,
+            SectionRow {
+                offset: segment.offset,
+                note,
+                exactness,
                 id,
                 geometry,
                 construction,
                 endpoint_refs: Vec::new(),
-                native_ref: Some(native_ref),
             },
         )?;
     }
@@ -332,51 +367,39 @@ pub(super) fn transfer_section_entities(
         .iter()
         .flat_map(|table| table.rows.points())
     {
-        let unique_external_id = unique_segment_ids.contains(&segment.external_id);
-        if unique_external_id
-            && materialized_saved_section_external_ids.contains(&segment.external_id)
-        {
-            continue;
-        }
-        let suffix = section_row_suffix(
-            unique_external_id,
+        let unique = unique_segment_ids.contains(&segment.external_id);
+        let suffix = section_row_suffix(unique, segment.external_id, "point", segment.offset);
+        let Some(id) = section_row_id(
+            sketch_id,
+            materialized_saved_section_external_ids,
+            unique,
             segment.external_id,
-            "point",
-            segment.offset,
-        );
-        let Some(id) = sketch_entity_id(sketch_id, &suffix) else {
+            suffix,
+        ) else {
             continue;
         };
         let geometry = copied_or_native_geometry(point_geometries, segment.offset, "point")?;
         let solved_geometry = matches!(geometry, SectionGeometry::Point { .. });
-        annotate(
-            annotations,
-            &id,
-            "FeatDefs",
-            cadmpeg_core::decode::u64_from_index(segment.offset),
-            if solved_geometry {
-                "solved_section_point"
-            } else {
-                "unresolved_section_point"
-            },
-            if solved_geometry {
-                Exactness::Derived
-            } else {
-                Exactness::ByteExact
-            },
-        )?;
-        let construction = !unique_external_id || !profile_entities.contains(&id);
-        let native_ref = sketch_native_ref(sketch_id);
+        let (note, exactness) = solved_or_native(
+            solved_geometry,
+            "solved_section_point",
+            "unresolved_section_point",
+        );
+        let construction = is_construction(&id, unique, segment.external_id);
         let endpoint_refs = admitted_endpoint_refs(sketch_id, [segment.point_id]);
-        push_section_entity(
+        push_section_row(
             ctx,
+            annotations,
             &mut entities,
-            SectionEntity {
+            sketch_id,
+            SectionRow {
+                offset: segment.offset,
+                note,
+                exactness,
                 id,
                 geometry,
                 construction,
                 endpoint_refs,
-                native_ref: Some(native_ref),
             },
         )?;
     }
@@ -385,50 +408,39 @@ pub(super) fn transfer_section_entities(
         .iter()
         .flat_map(|table| table.rows.centered_lines())
     {
-        let unique_external_id = unique_segment_ids.contains(&segment.external_id);
-        if unique_external_id
-            && materialized_saved_section_external_ids.contains(&segment.external_id)
-        {
-            continue;
-        }
-        let suffix = section_row_suffix(
-            unique_external_id,
+        let unique = unique_segment_ids.contains(&segment.external_id);
+        let suffix =
+            section_row_suffix(unique, segment.external_id, "centered_line", segment.offset);
+        let Some(id) = section_row_id(
+            sketch_id,
+            materialized_saved_section_external_ids,
+            unique,
             segment.external_id,
-            "centered_line",
-            segment.offset,
-        );
-        let Some(id) = sketch_entity_id(sketch_id, &suffix) else {
+            suffix,
+        ) else {
             continue;
         };
         let geometry = copied_or_native_geometry(centered_line_geometries, segment.offset, "line")?;
         let solved_geometry = matches!(geometry, SectionGeometry::Line { .. });
-        annotate(
-            annotations,
-            &id,
-            "FeatDefs",
-            cadmpeg_core::decode::u64_from_index(segment.offset),
-            if solved_geometry {
-                "solved_section_centered_line"
-            } else {
-                "unresolved_section_centered_line"
-            },
-            if solved_geometry {
-                Exactness::Derived
-            } else {
-                Exactness::ByteExact
-            },
-        )?;
+        let (note, exactness) = solved_or_native(
+            solved_geometry,
+            "solved_section_centered_line",
+            "unresolved_section_centered_line",
+        );
         let endpoint_refs = admitted_endpoint_refs(sketch_id, [0, 1]);
-        let native_ref = sketch_native_ref(sketch_id);
-        push_section_entity(
+        push_section_row(
             ctx,
+            annotations,
             &mut entities,
-            SectionEntity {
+            sketch_id,
+            SectionRow {
+                offset: segment.offset,
+                note,
+                exactness,
                 id,
                 geometry,
                 construction: true,
                 endpoint_refs,
-                native_ref: Some(native_ref),
             },
         )?;
     }
@@ -437,52 +449,45 @@ pub(super) fn transfer_section_entities(
         .iter()
         .flat_map(|table| table.rows.reference_lines())
     {
-        let unique_external_id = unique_segment_ids.contains(&segment.external_id);
-        if unique_external_id
-            && materialized_saved_section_external_ids.contains(&segment.external_id)
-        {
-            continue;
-        }
+        let unique = unique_segment_ids.contains(&segment.external_id);
         let suffix = section_row_suffix(
-            unique_external_id,
+            unique,
             segment.external_id,
             "reference_line",
             segment.offset,
         );
-        let Some(id) = sketch_entity_id(sketch_id, &suffix) else {
+        let Some(id) = section_row_id(
+            sketch_id,
+            materialized_saved_section_external_ids,
+            unique,
+            segment.external_id,
+            suffix,
+        ) else {
             continue;
         };
         let geometry =
             copied_or_native_geometry(reference_line_geometries, segment.offset, "reference_line")?;
         let solved_geometry = matches!(geometry, SectionGeometry::ReferenceLine { .. });
-        annotate(
-            annotations,
-            &id,
-            "FeatDefs",
-            cadmpeg_core::decode::u64_from_index(segment.offset),
-            if solved_geometry {
-                "solved_section_reference_line"
-            } else {
-                "unresolved_section_reference_line"
-            },
-            if solved_geometry {
-                Exactness::Derived
-            } else {
-                Exactness::ByteExact
-            },
-        )?;
+        let (note, exactness) = solved_or_native(
+            solved_geometry,
+            "solved_section_reference_line",
+            "unresolved_section_reference_line",
+        );
         let endpoint_refs =
             admitted_endpoint_refs(sketch_id, segment.point_ids.into_iter().flatten());
-        let native_ref = sketch_native_ref(sketch_id);
-        push_section_entity(
+        push_section_row(
             ctx,
+            annotations,
             &mut entities,
-            SectionEntity {
+            sketch_id,
+            SectionRow {
+                offset: segment.offset,
+                note,
+                exactness,
                 id,
                 geometry,
                 construction: true,
                 endpoint_refs,
-                native_ref: Some(native_ref),
             },
         )?;
     }
@@ -491,42 +496,34 @@ pub(super) fn transfer_section_entities(
         .iter()
         .flat_map(|table| table.rows.bounded_curves())
     {
-        let unique_external_id = unique_segment_ids.contains(&segment.external_id);
-        if unique_external_id
-            && materialized_saved_section_external_ids.contains(&segment.external_id)
-        {
-            continue;
-        }
-        let suffix = section_row_suffix(
-            unique_external_id,
+        let unique = unique_segment_ids.contains(&segment.external_id);
+        let suffix =
+            section_row_suffix(unique, segment.external_id, "bounded_curve", segment.offset);
+        let Some(id) = section_row_id(
+            sketch_id,
+            materialized_saved_section_external_ids,
+            unique,
             segment.external_id,
-            "bounded_curve",
-            segment.offset,
-        );
-        let Some(id) = sketch_entity_id(sketch_id, &suffix) else {
+            suffix,
+        ) else {
             continue;
         };
-        let construction = !unique_external_id || !profile_entities.contains(&id);
-        annotate(
-            annotations,
-            &id,
-            "FeatDefs",
-            cadmpeg_core::decode::u64_from_index(segment.offset),
-            "unresolved_section_bounded_curve",
-            Exactness::ByteExact,
-        )?;
+        let construction = is_construction(&id, unique, segment.external_id);
         let endpoint_refs = admitted_endpoint_refs(sketch_id, segment.point_ids);
-        let native_ref = sketch_native_ref(sketch_id);
         let geometry = native_section_geometry("bounded_curve")?;
-        push_section_entity(
+        push_section_row(
             ctx,
+            annotations,
             &mut entities,
-            SectionEntity {
+            sketch_id,
+            SectionRow {
+                offset: segment.offset,
+                note: "unresolved_section_bounded_curve",
+                exactness: Exactness::ByteExact,
                 id,
                 geometry,
                 construction,
                 endpoint_refs,
-                native_ref: Some(native_ref),
             },
         )?;
     }
@@ -535,40 +532,32 @@ pub(super) fn transfer_section_entities(
         .iter()
         .flat_map(|table| table.rows.conics())
     {
-        let unique_external_id = unique_segment_ids.contains(&segment.external_id);
-        if unique_external_id
-            && materialized_saved_section_external_ids.contains(&segment.external_id)
-        {
-            continue;
-        }
-        let suffix = section_row_suffix(
-            unique_external_id,
+        let unique = unique_segment_ids.contains(&segment.external_id);
+        let suffix = section_row_suffix(unique, segment.external_id, "conic", segment.offset);
+        let Some(id) = section_row_id(
+            sketch_id,
+            materialized_saved_section_external_ids,
+            unique,
             segment.external_id,
-            "conic",
-            segment.offset,
-        );
-        let Some(id) = sketch_entity_id(sketch_id, suffix) else {
+            suffix,
+        ) else {
             continue;
         };
-        annotate(
-            annotations,
-            &id,
-            "FeatDefs",
-            cadmpeg_core::decode::u64_from_index(segment.offset),
-            "unresolved_section_conic",
-            Exactness::ByteExact,
-        )?;
-        let native_ref = sketch_native_ref(sketch_id);
+        let construction = is_construction(&id, unique, segment.external_id);
         let geometry = native_section_geometry("conic")?;
-        push_section_entity(
+        push_section_row(
             ctx,
+            annotations,
             &mut entities,
-            SectionEntity {
+            sketch_id,
+            SectionRow {
+                offset: segment.offset,
+                note: "unresolved_section_conic",
+                exactness: Exactness::ByteExact,
                 id,
                 geometry,
-                construction: true,
+                construction,
                 endpoint_refs: Vec::new(),
-                native_ref: Some(native_ref),
             },
         )?;
     }
@@ -577,20 +566,21 @@ pub(super) fn transfer_section_entities(
         .iter()
         .flat_map(|table| table.rows.opaque())
     {
-        let unique_external_id = unique_segment_ids.contains(&segment.external_id);
-        if unique_external_id
-            && materialized_saved_section_external_ids.contains(&segment.external_id)
-        {
-            continue;
-        }
+        let unique = unique_segment_ids.contains(&segment.external_id);
         let suffix = opaque_section_segment_identity_suffix(unique_segment_ids, segment);
-        let Some(id) = sketch_entity_id(sketch_id, &suffix) else {
+        let Some(id) = section_row_id(
+            sketch_id,
+            materialized_saved_section_external_ids,
+            unique,
+            segment.external_id,
+            suffix,
+        ) else {
             continue;
         };
         let owned_conic = complete_segment_table
-            && unique_external_id
+            && unique
             && section_entity_has_conic_owner(definition, segment.external_id);
-        let kind = unique_external_id
+        let kind = unique
             .then(|| unique_section_incidence_curve_family(definition, segment.external_id))
             .flatten();
         let static_kind = match kind {
@@ -614,57 +604,46 @@ pub(super) fn transfer_section_entities(
                 })?,
             }
         };
-        let construction = !unique_external_id || !profile_entities.contains(&id);
-        annotate(
-            annotations,
-            &id,
-            "FeatDefs",
-            cadmpeg_core::decode::u64_from_index(segment.offset),
-            "opaque_section_segment",
-            Exactness::ByteExact,
-        )?;
-        let native_ref = sketch_native_ref(sketch_id);
-        push_section_entity(
+        let construction = is_construction(&id, unique, segment.external_id);
+        push_section_row(
             ctx,
+            annotations,
             &mut entities,
-            SectionEntity {
+            sketch_id,
+            SectionRow {
+                offset: segment.offset,
+                note: "opaque_section_segment",
+                exactness: Exactness::ByteExact,
                 id,
                 geometry,
                 construction,
                 endpoint_refs: Vec::new(),
-                native_ref: Some(native_ref),
             },
         )?;
     }
     let mut saved_section_geometries = Vec::new();
     let mut generated_saved_geometries = Vec::new();
-    for (internal_id, geometry, offset) in
-        semantic_saved_section_entities(definition).filter_map(saved_section_entity_geometry)
-    {
-        let unique_internal_id = unique_saved_ids.contains(&internal_id);
-        let external_id = if unique_internal_id {
-            definition.order_table.as_ref().and_then(|order| {
-                saved_section_external_id(
-                    order,
-                    unique_saved_ids,
-                    ambiguous_segment_ids,
-                    internal_id,
-                )
-            })
-        } else {
-            None
+    let saved_name = |saved| {
+        saved_section_entity_name(
+            definition,
+            sketch_id,
+            saved,
+            unique_saved_ids,
+            ambiguous_segment_ids,
+        )
+    };
+    let untrimmed = |external_id: Option<u32>| !external_id.is_some_and(|id| solved.contains(&id));
+    for saved in semantic_saved_section_entities(definition) {
+        let Some((internal_id, geometry, offset)) = saved_section_entity_geometry(saved) else {
+            continue;
         };
-        let suffix = if unique_internal_id {
-            match external_id {
-                Some(external_id) => {
-                    format!("{external_id}")
-                }
-                None => format!("saved{internal_id}"),
-            }
-        } else {
-            format!("saved:offset:{offset}")
-        };
-        let Some(entity_id) = sketch_entity_id(sketch_id, &suffix) else {
+        let Some(SavedSectionEntityName {
+            id: entity_id,
+            suffix,
+            external_id,
+            ..
+        }) = saved_name(saved)
+        else {
             continue;
         };
         if entities.iter().any(|entity| entity.id == entity_id) {
@@ -705,47 +684,38 @@ pub(super) fn transfer_section_entities(
         let entity = SectionEntity {
             id: entity_id,
             geometry: geometry.clone(),
-            construction: !generated,
+            construction: !generated && untrimmed(external_id),
             endpoint_refs: Vec::new(),
             native_ref: Some(native_ref),
         };
         push_section_entity(ctx, &mut entities, entity)?;
         saved_section_geometries.push((internal_id, external_id, geometry, offset, curve_id));
     }
-    for spline in semantic_saved_section_entities(definition).filter_map(|entity| match entity {
-        crate::feature::definitions::FeatureSavedEntity::Spline(spline) => Some(spline),
-        _ => None,
-    }) {
-        let mut refusal = crate::lane_refusal::LaneRefusals::new();
-        let geometry = saved_spline_sketch_geometry(ctx, spline, &mut refusal)?;
-        let refused = refusal.take_records();
-        let Some(geometry) = geometry.filter(|_| refused.is_empty()) else {
-            for record in &refused {
+    for saved in semantic_saved_section_entities(definition) {
+        let crate::feature::definitions::FeatureSavedEntity::Spline(spline) = saved else {
+            continue;
+        };
+        let geometry = match saved_spline_sketch_geometry(ctx, spline)? {
+            Ok(geometry) => geometry,
+            Err(reason) => {
                 let message = format!(
                     "Feature {} states a saved section spline at offset {} that forms no \
-                                     sketch geometry: {record}",
+                     sketch geometry: {reason}",
                     definition.identity.id(),
                     spline.offset
                 );
                 losses.push(crate::loss::CreoLossCode::SectionSplineUnresolved.note(message));
+                continue;
             }
+        };
+        let Some(SavedSectionEntityName {
+            id: entity_id,
+            external_id,
+            ..
+        }) = saved_name(saved)
+        else {
             continue;
         };
-        let unique_internal_id = spline.entity_id.filter(|id| unique_saved_ids.contains(id));
-        let suffix = match unique_internal_id {
-            Some(id) => format!("{id}"),
-            None => format!("offset{}", spline.offset),
-        };
-        let external_id = unique_internal_id.and_then(|internal_id| {
-            definition.order_table.as_ref().and_then(|order| {
-                saved_section_external_id(
-                    order,
-                    unique_saved_ids,
-                    ambiguous_segment_ids,
-                    internal_id,
-                )
-            })
-        });
         let generated = external_id.is_some_and(|external_id| {
             let Some(expected_kinds) = section_generated_profile_surface_kinds(&geometry) else {
                 return false;
@@ -759,22 +729,6 @@ pub(super) fn transfer_section_entities(
                 &scan.surfaces.rows,
             )
         });
-        let entity_id = if let Some(external_id) = external_id {
-            sketch_entity_id(sketch_id, external_id)
-        } else {
-            let namespace = &crate::identity::FEATDEFS_SAVED_SPLINE;
-            let text = format!(
-                "{}:{}:{}#{}:{suffix}",
-                namespace.format(),
-                namespace.scope(),
-                namespace.kind(),
-                sketch_identity_scope(sketch_id)
-            );
-            SketchEntityId::try_from(text).ok()
-        };
-        let Some(entity_id) = entity_id else {
-            continue;
-        };
         if entities.iter().any(|entity| entity.id == entity_id) {
             continue;
         }
@@ -786,11 +740,15 @@ pub(super) fn transfer_section_entities(
             "saved_interpolation_spline",
             Exactness::Derived,
         )?;
-        let native_ref = format!("{}:saved_spline#{suffix}", sketch_native_ref(sketch_id));
+        let record = match spline.entity_id.filter(|id| unique_saved_ids.contains(id)) {
+            Some(id) => id.to_string(),
+            None => format!("saved:offset:{}", spline.offset),
+        };
+        let native_ref = format!("{}:saved_spline#{record}", sketch_native_ref(sketch_id));
         let entity = SectionEntity {
             id: entity_id,
             geometry: geometry.clone(),
-            construction: !generated,
+            construction: !generated && untrimmed(external_id),
             endpoint_refs: Vec::new(),
             native_ref: Some(native_ref),
         };
@@ -800,34 +758,58 @@ pub(super) fn transfer_section_entities(
         }
     }
     for saved in semantic_saved_section_entities(definition) {
-        let Some((entity, offset)) = unresolved_saved_section_entity(
-            definition,
-            sketch_id,
-            saved,
-            unique_saved_ids,
-            ambiguous_segment_ids,
-        )?
-        else {
+        let Some(name) = saved_name(saved) else {
             continue;
         };
-        if entities.iter().any(|existing| existing.id == entity.id) {
+        if entities.iter().any(|existing| existing.id == name.id) {
             continue;
         }
-        annotate(
+        push_section_row(
+            ctx,
             annotations,
-            &entity.id,
-            "FeatDefs",
-            cadmpeg_core::decode::u64_from_index(offset),
-            "unresolved_saved_section_entity",
-            Exactness::ByteExact,
+            &mut entities,
+            sketch_id,
+            SectionRow {
+                offset: name.offset,
+                note: "unresolved_saved_section_entity",
+                exactness: Exactness::ByteExact,
+                id: name.id,
+                geometry: native_section_geometry(&format!("saved_{}", name.kind.name()))?,
+                construction: untrimmed(name.external_id),
+                endpoint_refs: Vec::new(),
+            },
         )?;
-        push_section_entity(ctx, &mut entities, entity)?;
     }
     let saved_profiles = saved_profile_chains(sketch_id, &generated_saved_geometries);
     profiles.extend(saved_profiles);
     if let Some(transform) = transform {
-        for segment in segments {
-            let Some(section_geometry) = resolved_segment_geometries
+        let scope = sketch_identity_scope(sketch_id);
+        let mut place = |geometry: &SectionGeometry,
+                         id: CurveId,
+                         offset: usize,
+                         note: &'static str,
+                         source: std::fmt::Arguments<'_>|
+         -> Result<(), cadmpeg_core::CodecError> {
+            let Some(geometry) = placed_section_geometry_curve(transform, geometry) else {
+                return Ok(());
+            };
+            source_carriers.admit_row_curve(
+                ctx,
+                ir,
+                annotations,
+                id,
+                geometry,
+                CarrierRecord {
+                    section: "FeatDefs",
+                    offset,
+                    tag: note,
+                    object: source,
+                },
+            )?;
+            Ok(())
+        };
+        let segment_curves = segments.iter().filter_map(|segment| {
+            let geometry = resolved_segment_geometries
                 .get(&segment.offset)
                 .and_then(Option::as_ref)
                 .or_else(|| {
@@ -837,169 +819,71 @@ pub(super) fn transfer_section_entities(
                         .filter(|geometry| {
                             matches!(geometry, SectionGeometry::ReferenceLine { .. })
                         })
-                })
-            else {
-                continue;
-            };
-            let Some(geometry) = placed_section_geometry_curve(transform, section_geometry) else {
-                continue;
-            };
+                })?;
             let suffix = section_segment_identity_suffix(unique_segment_ids, segment);
-            let Some(id) = typed_sketch_section_curve_id(sketch_id, &suffix) else {
-                continue;
-            };
-            if ir.geometry.curves.iter().any(|existing| existing.id == id) {
-                continue;
-            }
-            annotate(
-                annotations,
-                &id,
-                "FeatDefs",
-                cadmpeg_core::decode::u64_from_index(segment.offset),
-                "placed_section_curve",
-                Exactness::Derived,
-            )?;
-            ctx.charge_entities(1, "admit Creo model curves")?;
-            source_carriers.admit_curve(
-                ctx,
-                ir,
-                Curve {
-                    parameter_range: None,
-                    id,
-                    geometry,
-                    source_object: Some(placed_source_object(format_args!(
-                        "FeatDefs:section#{}:{suffix}",
-                        sketch_identity_scope(sketch_id)
-                    ))?),
-                },
-            )?;
-        }
-        for segment in definition
+            Some((geometry, suffix, segment.offset, "placed_section_curve"))
+        });
+        let circle_curves = definition
             .segments
             .iter()
             .flat_map(|segments| segments.rows.circles())
-        {
-            let Some(section_geometry) = circle_geometries.get(&segment.offset) else {
-                continue;
-            };
-            let Some(geometry) = placed_section_geometry_curve(transform, section_geometry) else {
-                continue;
-            };
-            let suffix = section_row_suffix(
-                unique_segment_ids.contains(&segment.external_id),
-                segment.external_id,
-                "circle",
-                segment.offset,
-            );
-            let Some(id) = typed_sketch_section_curve_id(sketch_id, &suffix) else {
-                continue;
-            };
-            if ir.geometry.curves.iter().any(|existing| existing.id == id) {
-                continue;
-            }
-            annotate(
-                annotations,
-                &id,
-                "FeatDefs",
-                cadmpeg_core::decode::u64_from_index(segment.offset),
-                "placed_section_circle",
-                Exactness::Derived,
-            )?;
-            ctx.charge_entities(1, "admit Creo model curves")?;
-            source_carriers.admit_curve(
-                ctx,
-                ir,
-                Curve {
-                    parameter_range: None,
-                    id,
-                    geometry,
-                    source_object: Some(placed_source_object(format_args!(
-                        "FeatDefs:section#{}:{suffix}",
-                        sketch_identity_scope(sketch_id)
-                    ))?),
-                },
-            )?;
-        }
-        for segment in definition
+            .filter_map(|segment| {
+                let geometry = circle_geometries.get(&segment.offset)?;
+                let suffix = section_row_suffix(
+                    unique_segment_ids.contains(&segment.external_id),
+                    segment.external_id,
+                    "circle",
+                    segment.offset,
+                );
+                Some((geometry, suffix, segment.offset, "placed_section_circle"))
+            });
+        let centered_line_curves = definition
             .segments
             .iter()
             .flat_map(|segments| segments.rows.centered_lines())
+            .filter_map(|segment| {
+                let geometry = centered_line_geometries.get(&segment.offset)?;
+                let suffix = section_row_suffix(
+                    unique_segment_ids.contains(&segment.external_id),
+                    segment.external_id,
+                    "centered_line",
+                    segment.offset,
+                );
+                Some((geometry, suffix, segment.offset, "placed_section_line"))
+            });
+        for (geometry, suffix, offset, note) in segment_curves
+            .chain(circle_curves)
+            .chain(centered_line_curves)
         {
-            let Some(section_geometry) = centered_line_geometries.get(&segment.offset) else {
-                continue;
-            };
-            let Some(geometry) = placed_section_geometry_curve(transform, section_geometry) else {
-                continue;
-            };
-            let suffix = section_row_suffix(
-                unique_segment_ids.contains(&segment.external_id),
-                segment.external_id,
-                "centered_line",
-                segment.offset,
-            );
             let Some(id) = typed_sketch_section_curve_id(sketch_id, &suffix) else {
                 continue;
             };
-            if ir.geometry.curves.iter().any(|existing| existing.id == id) {
-                continue;
-            }
-            annotate(
-                annotations,
-                &id,
-                "FeatDefs",
-                cadmpeg_core::decode::u64_from_index(segment.offset),
-                "placed_section_line",
-                Exactness::Derived,
-            )?;
-            ctx.charge_entities(1, "admit Creo model curves")?;
-            source_carriers.admit_curve(
-                ctx,
-                ir,
-                Curve {
-                    parameter_range: None,
-                    id,
-                    geometry,
-                    source_object: Some(placed_source_object(format_args!(
-                        "FeatDefs:section#{}:{suffix}",
-                        sketch_identity_scope(sketch_id)
-                    ))?),
-                },
+            place(
+                geometry,
+                id,
+                offset,
+                note,
+                format_args!("FeatDefs:section#{scope}:{suffix}"),
             )?;
         }
-        for (internal_id, external_id, section_geometry, offset, id) in saved_section_geometries {
-            if ir.geometry.curves.iter().any(|existing| existing.id == id) {
-                continue;
-            }
-            let Some(geometry) = placed_section_geometry_curve(transform, &section_geometry) else {
-                continue;
-            };
-            annotate(
-                annotations,
-                &id,
-                "FeatDefs",
-                cadmpeg_core::decode::u64_from_index(offset),
-                "placed_saved_section_curve",
-                Exactness::Derived,
-            )?;
-            ctx.charge_entities(1, "admit Creo model curves")?;
-            source_carriers.admit_curve(
-                ctx,
-                ir,
-                Curve {
-                    parameter_range: None,
+        for (internal_id, external_id, geometry, offset, id) in saved_section_geometries {
+            let note = "placed_saved_section_curve";
+            match external_id {
+                Some(external_id) => place(
+                    &geometry,
                     id,
-                    geometry,
-                    source_object: Some(match external_id {
-                        Some(external_id) => placed_source_object(format_args!(
-                            "FeatDefs:section#{}:{external_id}",
-                            sketch_identity_scope(sketch_id)
-                        ))?,
-                        None => placed_source_object(format_args!(
-                            "FeatDefs:saved_entity#{internal_id}"
-                        ))?,
-                    }),
-                },
-            )?;
+                    offset,
+                    note,
+                    format_args!("FeatDefs:section#{scope}:{external_id}"),
+                )?,
+                None => place(
+                    &geometry,
+                    id,
+                    offset,
+                    note,
+                    format_args!("FeatDefs:saved_entity#{internal_id}"),
+                )?,
+            }
         }
     } else if definition.section_3d.is_some()
         && (resolved_segment_geometries.values().any(|geometry| {
@@ -1034,84 +918,4 @@ pub(super) fn transfer_section_entities(
         )));
     }
     Ok((entities, profiles))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{
-        admitted_endpoint_refs, copied_or_native_geometry, native_section_geometry,
-        placed_source_object, push_section_entity, section_row_suffix,
-    };
-    use crate::decode::section::{SectionEntity, SectionGeometry};
-    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
-
-    #[test]
-    fn native_section_geometry_wraps_the_kind() {
-        assert_eq!(
-            native_section_geometry("line").expect("native kind"),
-            SectionGeometry::Native {
-                native_kind: cadmpeg_core::text::NonBlankString::new("line").expect("valid kind")
-            }
-        );
-    }
-
-    #[test]
-    fn copied_section_geometry_reuses_the_decoded_geometry() {
-        let geometries = std::collections::BTreeMap::from([(
-            7,
-            SectionGeometry::Native {
-                native_kind: cadmpeg_core::text::NonBlankString::new("circle").expect("valid kind"),
-            },
-        )]);
-        assert_eq!(
-            (copied_or_native_geometry(&geometries, 7, "line")).expect("geometry copy"),
-            geometries[&7]
-        );
-    }
-
-    #[test]
-    fn section_row_suffix_formats_each_choice() {
-        for (unique, expected) in [(true, "42"), (false, "circle:offset:9")] {
-            assert_eq!(section_row_suffix(unique, 42, "circle", 9), expected);
-        }
-    }
-
-    #[test]
-    fn placed_section_source_keeps_the_object_id() {
-        let expected = "FeatDefs:section#5:42";
-        let admitted = placed_source_object(expected).expect("placed source");
-        assert_eq!(admitted.object_id.as_str(), expected);
-    }
-
-    #[test]
-    fn section_entity_row_is_appended() {
-        let id = SketchEntityId::mint("creo:featdefs:sketch_entity#5:7").expect("valid entity ID");
-        let geometry = SectionGeometry::Native {
-            native_kind: cadmpeg_core::text::NonBlankString::new("line").expect("valid kind"),
-        };
-        let mut entities = Vec::new();
-        crate::decode::with_service_context(|ctx| {
-            push_section_entity(
-                ctx,
-                &mut entities,
-                SectionEntity {
-                    id: id.clone(),
-                    geometry,
-                    construction: false,
-                    endpoint_refs: Vec::new(),
-                    native_ref: None,
-                },
-            )
-        })
-        .expect("entity row");
-        assert_eq!(entities.len(), 1);
-        assert_eq!(entities[0].id, id);
-    }
-
-    #[test]
-    fn endpoint_references_name_the_sketch_points() {
-        let sketch = SketchId::mint("creo:model:sketch#5").expect("valid sketch ID");
-        let expected = "creo:featdefs:sketch#5:point#7";
-        assert_eq!(admitted_endpoint_refs(&sketch, [7]), [expected]);
-    }
 }

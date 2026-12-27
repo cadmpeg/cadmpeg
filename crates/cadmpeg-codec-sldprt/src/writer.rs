@@ -1,89 +1,88 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Semantic SLDPRT writer for analytic B-reps.
 
-use cadmpeg_core::serde_erase::json;
-use std::cell::OnceCell;
+use crate::parasolid::XT_PRODUCT_LABEL;
+use cadmpeg_core::error::readable;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::io::Write;
 
-use std::sync::OnceLock;
-
 mod accounting;
 mod body_drop;
+mod body_records;
 mod default_properties;
+pub(crate) mod digests;
 mod envelope;
+pub(crate) mod history_text;
 pub(crate) mod keywords_text;
 mod materials;
 mod metadata_owners;
 pub(crate) mod native;
+mod partition_patch;
 pub(crate) mod patch;
 mod reduce;
 mod stale;
 pub(crate) mod target;
+mod write_prepare;
 
 pub(crate) use accounting::{Held, Unwritten, UnwrittenAttributes};
 
-use crate::decode::retired_states;
 use crate::design_read::configurations::Configuration;
 use crate::design_read::parameters::Parameter;
 use crate::design_read::DesignRead;
 use crate::native::SldprtNative;
+use crate::retired_states;
 use cadmpeg_core::convert::f32_from_f64;
 use cadmpeg_core::decode::tree::XmlDocument;
 use cadmpeg_core::decode::{index_from_u32, DecodeArena, DecodeContext};
+use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::xml::{push_xml, XmlPlace};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationTarget;
-use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_ir::attributes::AttributeValue;
-use cadmpeg_ir::codec::write::capacity::{TextCapacity, TextUnit};
+use cadmpeg_ir::codec::write::kept_source::{admitted, ReadFailure, ReadOnce};
 use cadmpeg_ir::codec::write::{edit_dropped_note, ArenaDisposition, ArenaDispositions};
 use cadmpeg_ir::design::evaluation::StateDelta;
 use cadmpeg_ir::design::ids::ConfigurationId;
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::display::DisplayIndex;
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::native::NativeToken;
+use cadmpeg_ir::report::export::LoweringReport;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 use cadmpeg_ir::schema::EntityKind;
 use cadmpeg_ir::source_fidelity::CodecDigests;
 use cadmpeg_ir::tessellation::Meshed;
-use cadmpeg_ir::topology::{BodyKind, Color};
+use cadmpeg_ir::topology::BodyKind;
 use cadmpeg_ir::Annotations;
+use cadmpeg_lower::capacity::{TextCapacity, TextUnit};
 use cadmpeg_parasolid::precision;
 
 use crate::SourceRecord;
 
 use cadmpeg_parasolid::xt::encode::{
-    writable_model, write_transmit_header, write_transmit_stream, EmitterProfile,
+    writable_model, write_transmit_header, write_transmit_stream, EmitterProfile, PartStructure,
     SchemaDiscriminant,
 };
 
+use self::body_records::BodyRecords;
+use self::digests::LocalDigest;
 use crate::container::MARKER;
+use crate::sole::sole;
+use crate::stored::{finite_f64, IR_TO_NATIVE, NATIVE_TO_IR};
 
-/// BODY `resolution_size` the SLDPRT emitter states, in native metres.
 const TYPED_BODY_RESOLUTION_SIZE: f64 = 1000.0;
-/// BODY `resolution_linear` the SLDPRT emitter states, in native metres.
 const TYPED_BODY_LINEAR_RESOLUTION: f64 = 1.0e-8;
 
-/// The maximum node type of base schema 11000, which the embedded header of
-/// a written bodiless deltas stream states.
 const BASE_11000_MAXIMUM_NODE_TYPE: u16 = 183;
 
-/// Product name the shared XT emitter states in its refusals.
-pub(crate) const XT_PRODUCT_LABEL: &str = "SLDPRT";
-
-/// Identity prefix of the derived sphere-seam curves a write omits.
 pub(crate) const DERIVED_SEAM_CURVE_PREFIX: &str = "sldprt:brep:curve#sphere-seam-face:";
 
-/// The values the shared XT emitter states for one SLDPRT stream.
-pub(crate) fn emitter_profile(
-    schema: SchemaDiscriminant,
-    length_scale: f64,
-) -> EmitterProfile<'static> {
+pub(crate) fn emitter_profile(schema: SchemaDiscriminant) -> EmitterProfile<'static> {
     EmitterProfile {
         schema,
-        length_scale,
+        length_scale: IR_TO_NATIVE,
         body_resolution_size: TYPED_BODY_RESOLUTION_SIZE,
         body_linear_resolution: TYPED_BODY_LINEAR_RESOLUTION,
         first_use_marker: Some(0xff),
@@ -91,30 +90,14 @@ pub(crate) fn emitter_profile(
         refused_body_kinds: &[BodyKind::Wire, BodyKind::General],
         color_attribute_family: "SDL/TYSA_COLOUR",
         color_attribute_code: 8001,
+        inherited_face_colours: false,
         product_label: XT_PRODUCT_LABEL,
         derived_seam_curve_prefix: Some(DERIVED_SEAM_CURVE_PREFIX),
         line_edge_trims: false,
+        exact_edge_pcurves: true,
     }
 }
 
-/// The partition transmit stream of `ir`: its procedural carriers stated as
-/// their solved caches, written as one neutral-binary node sequence.
-fn partition_stream(ir: &CadIr, profile: &EmitterProfile<'_>) -> Result<Vec<u8>, CodecError> {
-    if let Some(face) = ir
-        .geometry
-        .faces
-        .iter()
-        .find(|face| face.loops.boundary().is_none())
-    {
-        return Err(CodecError::NotImplemented(format!(
-            "SLDPRT writes no partial face: {}",
-            face.id
-        )));
-    }
-    write_transmit_stream(&writable_model(ir)?.ir, profile)
-}
-
-/// The schema a scope declares: a sheet body selects `SCH_SW_32001_11000`.
 fn schema_discriminant(ir: &CadIr) -> SchemaDiscriminant {
     if ir
         .geometry
@@ -128,16 +111,6 @@ fn schema_discriminant(ir: &CadIr) -> SchemaDiscriminant {
     }
 }
 
-pub(crate) const SWOBJECTS_LOCAL_DIGEST_ATTRIBUTE: &str = "sldprt_swobjects_local_sha256";
-pub(crate) const SWOBJECTS_MATERIAL_LOCAL_DIGEST_ATTRIBUTE: &str =
-    "sldprt_swobjects_material_local_sha256";
-pub(crate) const SWOBJECTS_METADATA_IDENTITY_LOCAL_DIGEST_ATTRIBUTE: &str =
-    "sldprt_swobjects_metadata_identity_local_sha256";
-pub(crate) const PMI_LOCAL_DIGEST_ATTRIBUTE: &str = "sldprt_pmi_local_sha256";
-pub(crate) const LINEAR_TOLERANCE_LOCAL_DIGEST_ATTRIBUTE: &str =
-    "sldprt_linear_tolerance_local_sha256";
-
-/// Opaque solved carriers require a retained native partition.
 pub(crate) fn requires_native_partition(ir: &CadIr) -> bool {
     ir.geometry.curves.iter().any(|curve| {
         matches!(
@@ -152,32 +125,21 @@ pub(crate) fn requires_native_partition(ir: &CadIr) -> bool {
     })
 }
 
-/// What one semantic write produced.
 pub(crate) struct SemanticOutput {
-    /// The dialect classified from the final section payloads through the same
-    /// `swSolidWorks` envelope parser that decode uses, so a re-decode of the
-    /// bytes classifies exactly the dialect stored in the serialized export
-    /// report's `identity.target` field.
     pub(crate) dialect: cadmpeg_core::dialect::DialectId,
-    /// Which model arenas the written document carries.
     pub(crate) coverage: ArenaDispositions,
-    /// The metadata attributes the write did not write, each with why.
+    pub(crate) regenerated_brep: bool,
     pub(crate) unwritten: UnwrittenAttributes,
-    /// The design the written part reads back as, where a design edit is
-    /// written.
     pub(crate) expected: Option<patch::Expected>,
-    /// The write's other losses.
     pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
+    pub(crate) lowering: Option<LoweringReport>,
 }
 
-/// The retained source image decoded again: what a write compares the
-/// document with.
 pub(crate) struct RetainedSource {
     pub(crate) decoded: cadmpeg_ir::codec::Decoded,
-    /// What the decode read of the design.
     pub(crate) read: DesignRead,
     pub(crate) native: Option<SldprtNative>,
-    comparison: OnceLock<Result<cadmpeg_ir::codec::DecodeResult, SourceReadError>>,
+    pub(crate) comparison: ReadOnce<cadmpeg_ir::codec::DecodeResult>,
 }
 
 impl RetainedSource {
@@ -185,62 +147,29 @@ impl RetainedSource {
         &self,
         ctx: &DecodeContext<'_>,
     ) -> Result<&cadmpeg_ir::codec::DecodeResult, CodecError> {
-        self.comparison
-            .get_or_init(|| {
-                let arena = DecodeArena::new();
-                ctx.with_arena(&arena, |ctx| {
-                    cadmpeg_ir::codec::DecodeResult::from_decoded_without_digests(
-                        ctx,
-                        self.decoded.clone(),
-                        <crate::SldprtCodec as cadmpeg_ir::codec::CodecBackend>::FORMAT,
-                        &cadmpeg_ir::report::strictness::Strictness::default(),
-                    )
-                })
-                .map_err(|failure| match failure {
-                    cadmpeg_ir::codec::DecodeFailure::Codec(error) => error.into(),
-                    other => SourceReadError::Malformed(other.to_string()),
-                })
+        self.comparison.get_or_read(|| {
+            let arena = DecodeArena::new();
+            ctx.with_arena(&arena, |ctx| {
+                admitted(
+                    ctx,
+                    self.decoded.clone(),
+                    <crate::SldprtCodec as cadmpeg_ir::codec::CodecBackend>::FORMAT,
+                )
             })
-            .as_ref()
-            .map_err(|error| error.clone().into())
+        })
     }
 }
 
 pub(crate) struct SourceInput<'a> {
     bytes: &'a [u8],
-    image: OnceCell<Result<RetainedImage<'a>, SourceReadError>>,
-}
-
-#[derive(Clone)]
-pub(crate) enum SourceReadError {
-    Resource(cadmpeg_core::decode::ResourceLimit),
-    Malformed(String),
-}
-
-impl From<CodecError> for SourceReadError {
-    fn from(error: CodecError) -> Self {
-        match error {
-            CodecError::ResourceLimit(limit) => Self::Resource(limit),
-            CodecError::Malformed(message) => Self::Malformed(message),
-            other => Self::Malformed(other.to_string()),
-        }
-    }
-}
-
-impl From<SourceReadError> for CodecError {
-    fn from(error: SourceReadError) -> Self {
-        match error {
-            SourceReadError::Resource(limit) => Self::ResourceLimit(limit),
-            SourceReadError::Malformed(message) => Self::Malformed(message),
-        }
-    }
+    image: ReadOnce<RetainedImage<'a>>,
 }
 
 impl<'a> SourceInput<'a> {
     pub(crate) fn new(bytes: &'a [u8]) -> Self {
         Self {
             bytes,
-            image: OnceCell::new(),
+            image: ReadOnce::default(),
         }
     }
 
@@ -249,20 +178,17 @@ impl<'a> SourceInput<'a> {
     }
 
     pub(crate) fn image(&self, ctx: &DecodeContext<'_>) -> Result<&RetainedImage<'a>, CodecError> {
-        self.image
-            .get_or_init(|| {
-                let root = ctx.open_input(self.bytes, "SLDPRT retained source image")?;
-                let arena = DecodeArena::new();
-                let scan = ctx.with_arena(&arena, |ctx| crate::container::scan(ctx, root))?;
-                Ok(RetainedImage {
-                    scan,
-                    partitions: std::cell::RefCell::default(),
-                    baseline: OnceCell::new(),
-                    properties: crate::metadata::PropertyReads::default(),
-                })
+        self.image.get_or_read(|| {
+            let root = ctx.open_input(self.bytes, "SLDPRT retained source image")?;
+            let arena = DecodeArena::new();
+            let scan = ctx.with_arena(&arena, |ctx| crate::container::scan(ctx, root))?;
+            Ok(RetainedImage {
+                scan,
+                partitions: std::cell::RefCell::default(),
+                baseline: ReadOnce::default(),
+                properties: crate::metadata::PropertyReads::default(),
             })
-            .as_ref()
-            .map_err(|error| error.clone().into())
+        })
     }
 
     pub(crate) fn baseline(
@@ -277,12 +203,12 @@ impl<'a> SourceInput<'a> {
 pub(crate) struct RetainedImage<'a> {
     pub(crate) scan: crate::container::ContainerScan<'a>,
     partitions: std::cell::RefCell<HashMap<PartitionStreams, PartitionRead>>,
-    baseline: OnceCell<Result<RetainedSource, SourceReadError>>,
+    pub(crate) baseline: ReadOnce<RetainedSource>,
     pub(crate) properties: crate::metadata::PropertyReads,
 }
 
 type PartitionStreams = Vec<(cadmpeg_ir::ids::UnknownId, usize)>;
-type PartitionRead = Result<std::rc::Rc<crate::brep::site::Brep>, SourceReadError>;
+type PartitionRead = Result<std::rc::Rc<crate::brep::site::Brep>, ReadFailure>;
 
 impl RetainedImage<'_> {
     pub(crate) fn has_member(&self, id: &str, stream: &str, payload: &[u8]) -> bool {
@@ -326,43 +252,8 @@ impl RetainedImage<'_> {
             .clone()
             .map_err(Into::into)
     }
-
-    pub(crate) fn baseline(
-        &self,
-        ctx: &DecodeContext<'_>,
-        token: NativeToken,
-    ) -> Result<&RetainedSource, CodecError> {
-        self.baseline
-            .get_or_init(|| {
-                let arena = DecodeArena::new();
-                let (mut decoded, read) = ctx.with_arena(&arena, |ctx| {
-                    crate::decode::decode_retained(ctx, token, self)
-                })?;
-                sort_arenas(&mut decoded.ir);
-                let native = decoded
-                    .ir
-                    .native
-                    .own(token)
-                    .map(|namespace| {
-                        SldprtNative::load_in(ctx, namespace, decoded.ir.tolerances.linear)
-                    })
-                    .transpose()
-                    .map_err(CodecError::from)?;
-                Ok(RetainedSource {
-                    decoded,
-                    read,
-                    native,
-                    comparison: OnceLock::new(),
-                })
-            })
-            .as_ref()
-            .map_err(|error| error.clone().into())
-    }
 }
 
-/// Writes a patched document onto its retained source records, or
-/// synthesizes it where there are none. `digests` are the codec digests the
-/// decode recorded, and `source_image` is the retained source image.
 pub(crate) fn write_semantic_with_records(
     patch: patch::Patch,
     (annotations, digests): (&Annotations, &CodecDigests),
@@ -402,19 +293,27 @@ pub(crate) fn write_semantic_with_records(
             digests,
             histories,
         },
+        ctx,
     )?;
     content_losses.extend(reduce::active_configuration(&mut configurations));
     content_losses.extend(reduce::unwritable_carriers(&mut normalized, false)?);
+    let mut fit_tolerances = HashMap::new();
     if crate::writer_transform::places_bodies(&normalized) {
-        // A body whose placement cannot be baked into its geometry is left
-        // out with the records it owns.
         let baked = body_drop::encode_without_unwritable_bodies(&normalized, None, |ir| {
             let mut baked = ir.clone();
-            crate::writer_transform::bake(&mut baked)?;
-            Ok(baked)
+            let restated = crate::writer_transform::bake(ctx, &mut baked)?;
+            Ok((baked, restated))
         })?;
         content_losses.extend(baked.losses);
-        normalized = baked.partitions;
+        let (placed, restated) = baked.partitions;
+        normalized = placed;
+        fit_tolerances = restated.fit_tolerances;
+        content_losses.extend(cadmpeg_ir::codec::write::value_unwritable(
+            "SLDPRT",
+            "writes these coedges of placed bodies without their own curve, which has no solved \
+             form to place",
+            restated.coedges,
+        ));
     }
     sort_arenas(&mut normalized);
     let assigned = assign_configuration_indices(&mut configurations)?;
@@ -446,12 +345,11 @@ pub(crate) fn write_semantic_with_records(
     let mut unwritten = UnwrittenAttributes::default();
     let mut losses = edit_losses;
     losses.extend(content_losses);
-    // `export:value.unwritable` entries: texts cut to their field's width.
     let mut cut = Vec::new();
     fit_feature_input_renames(&mut renames, &mut cut);
     let saved_properties = default_properties::PropertyReads::default();
     let stored = saved_properties.read(retained_records, annotations, source_image, ctx)?;
-    for (id, held) in default_properties::unwritten(&normalized, &stored) {
+    for (id, held) in default_properties::unwritten(&normalized, &stored, histories)? {
         unwritten.record(&id, Unwritten::SavedProperty, held);
     }
     let retained_partition = retained_partition(
@@ -463,17 +361,16 @@ pub(crate) fn write_semantic_with_records(
         ctx,
     )?;
     let linear_resolution = precision::written_linear_resolution(normalized.tolerances.linear);
-    // The IR stores canonical millimetres; Parasolid stores metres.
-    let length_scale = 0.001;
     let patched_partition = if retained_partition.is_none()
-        && crate::codec_digests::baseline(digests, LINEAR_TOLERANCE_LOCAL_DIGEST_ATTRIBUTE)
-            == Some(linear_tolerance_local_sha256(&normalized)?.as_str())
+        && LocalDigest::LinearTolerance.matches(ctx, digests, &normalized)?
     {
-        crate::writer_patch::patch_partition(
+        crate::writer::partition_patch::patch_partition(
             &normalized,
             annotations,
-            source_image,
-            length_scale,
+            source_image
+                .zip(source)
+                .map(|(image, source)| Ok::<_, CodecError>((image, source.comparison(ctx)?.ir())))
+                .transpose()?,
             ctx,
         )?
     } else {
@@ -487,9 +384,7 @@ pub(crate) fn write_semantic_with_records(
     if let Some(native) = native.as_mut() {
         losses.extend(keywords_text::readable_keywords(&read, native));
     }
-    let validation = cadmpeg_ir::validate::validate_neutral(&normalized)?;
     let ir = &normalized;
-    losses.extend(reduce::invalid_records(ir, &validation));
     if !retain_native_brep {
         losses.extend(reduce::edge_ranges_omitted(ir, annotations, ctx)?);
         losses.extend(reduce::producer_attributes_omitted(ir, &configurations));
@@ -514,11 +409,9 @@ pub(crate) fn write_semantic_with_records(
         if source_scan
             .is_some_and(|scan| crate::container::select_active_parasolid_site(scan).is_none())
         {
-            // The source holds no partition either.
             Vec::new()
         } else {
-            let generated =
-                faceless_partitions(ir, &configurations, (length_scale, written_resolution))?;
+            let generated = faceless_partitions(ir, &configurations, written_resolution)?;
             bodiless_partitions.extend(generated.bodiless);
             losses.extend(generated.losses);
             generated.sections
@@ -530,14 +423,14 @@ pub(crate) fn write_semantic_with_records(
             "the body is not written",
         ));
         let encoded = body_drop::encode_without_unwritable_bodies(ir, None, |ir| {
-            generated_partitions(ir, &configurations, (length_scale, written_resolution))
+            generated_partitions(ir, &configurations, written_resolution)
         })?;
         losses.extend(encoded.losses);
         if let Some(reduced) = &encoded.reduced {
             losses.extend(reduce::empty_output(reduced, &configurations));
         }
         let written = encoded.reduced.as_ref().unwrap_or(ir);
-        losses.extend(reduce::cache_tolerances_omitted(written));
+        losses.extend(reduce::cache_tolerances_omitted(written, &fit_tolerances));
         losses.extend(reduce::unchained_face_loops(written));
         encodable = encoded.reduced;
         let generated = encoded.partitions;
@@ -577,13 +470,8 @@ pub(crate) fn write_semantic_with_records(
         written: BTreeMap::new(),
     };
     let replay_swobjects = if owners.replay() {
-        let baseline = crate::codec_digests::baseline(digests, SWOBJECTS_LOCAL_DIGEST_ATTRIBUTE);
-        let current = swobjects_local_sha256(ctx, ir)?;
-        if baseline != Some(current.as_str()) {
-            let material_baseline =
-                crate::codec_digests::baseline(digests, SWOBJECTS_MATERIAL_LOCAL_DIGEST_ATTRIBUTE);
-            let material = swobjects_material_local_sha256(ctx, ir)?;
-            if material_baseline != Some(material.as_str()) {
+        if !LocalDigest::Swobjects.matches(ctx, digests, ir)? {
+            if !LocalDigest::SwobjectsMaterial.matches(ctx, digests, ir)? {
                 losses.extend(materials::retained_materials_kept(
                     ir,
                     source.map(|source| &source.decoded.ir),
@@ -594,7 +482,6 @@ pub(crate) fn write_semantic_with_records(
                 annotations,
                 &owners,
                 &mut retained_swobjects,
-                length_scale,
                 &mut unwritten,
             );
         }
@@ -622,8 +509,7 @@ pub(crate) fn write_semantic_with_records(
     } else {
         false
     };
-    let (objects, units) =
-        metadata_payloads(ir, length_scale, replay_swobjects, &mut unwritten, &mut cut);
+    let (objects, units) = metadata_payloads(ir, replay_swobjects, &mut unwritten);
     if replay_swobjects {
         generated_partition_sections
             .extend(retained_swobjects.iter().map(|(name, _)| name.clone()));
@@ -636,6 +522,7 @@ pub(crate) fn write_semantic_with_records(
         }
         cut.extend(materials.cut);
         losses.extend(materials.omitted);
+        losses.extend(materials.opaque);
         if !objects.is_empty() {
             sections.push(("SWObjects/DocumentMetadata".into(), objects));
         }
@@ -674,44 +561,39 @@ pub(crate) fn write_semantic_with_records(
                 members.push(&mut sections, &mut unwritten, section, payload);
             }
         } else {
-            let (payload, omitted) = match tessellation_payload(ir, length_scale) {
-                Ok(written) => written,
-                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                Err(error) => {
-                    let ids = ir
-                        .model
-                        .tessellations
-                        .iter()
-                        .map(|tessellation| tessellation.id.as_str());
-                    let stored = retained_records.iter().any(|record| {
-                        annotations
-                            .provenance
-                            .get(record.id.as_str())
-                            .is_some_and(|provenance| provenance.stream() == DISPLAY_LISTS)
-                    });
-                    if stored {
-                        losses.push(edit_dropped_note(
-                            EntityKind::Tessellation,
-                            format!(
-                                "SLDPRT member {DISPLAY_LISTS} keeps its stored tessellations: \
-                                 the display-list table cannot hold the tessellations {} \
-                                 ({error}).",
-                                ids.collect::<Vec<_>>().join(", ")
-                            ),
-                        ));
-                    } else {
-                        losses.extend(cadmpeg_ir::codec::write::value_unwritable(
-                            "SLDPRT",
-                            &format!(
-                                "writes no display-list table, which cannot hold these \
-                                 tessellations ({error})"
-                            ),
-                            ids,
-                        ));
-                    }
-                    (Vec::new(), Vec::new())
+            let DisplayLists {
+                payload,
+                omitted,
+                unwritable,
+            } = tessellation_payload(ir)?;
+            let stored = payload.is_empty()
+                && retained_records.iter().any(|record| {
+                    annotations
+                        .provenance
+                        .get(record.id.as_str())
+                        .is_some_and(|provenance| provenance.stream() == DISPLAY_LISTS)
+                });
+            for (error, ids) in unwritable {
+                if stored {
+                    losses.push(edit_dropped_note(
+                        EntityKind::Tessellation,
+                        format!(
+                            "SLDPRT member {DISPLAY_LISTS} keeps its stored tessellations: the \
+                             display-list table cannot hold the tessellations {} ({error}).",
+                            ids.join(", ")
+                        ),
+                    ));
+                } else {
+                    losses.extend(cadmpeg_ir::codec::write::value_unwritable(
+                        "SLDPRT",
+                        &format!(
+                            "leaves these tessellations out of the display-list table, which \
+                             cannot hold them ({error})"
+                        ),
+                        ids,
+                    ));
                 }
-            };
+            }
             if !omitted.is_empty() {
                 losses.push(
                     crate::loss::SldprtLossCode::WriterTessellationMetadataOmitted.note(format!(
@@ -753,7 +635,7 @@ pub(crate) fn write_semantic_with_records(
                 )
             })?;
         let source_blocks = retained_blocks(retained_records, annotations, &section);
-        match crate::history::write::keywords::history_member(
+        match crate::writer::history_text::keywords::history_member(
             history,
             &section,
             &retained_histories,
@@ -854,10 +736,13 @@ pub(crate) fn write_semantic_with_records(
         })
         .transpose()?
         .filter(|_| document_envelope.is_none());
+    let mut lowering = None;
     if synthesized {
         let mut plan = native::plan::Plan::of(ir);
+        let mut stored_bodies = Vec::new();
         match native_skeleton(ir, &plan, written_resolution) {
             Ok(skeleton) => {
+                stored_bodies = skeleton.stored_bodies;
                 sections.extend(skeleton.streams);
                 losses.extend(skeleton.losses);
                 envelope_configuration = None;
@@ -873,6 +758,9 @@ pub(crate) fn write_semantic_with_records(
             stale.configurations.insert(plan.configuration.clone());
         }
         losses.extend(plan.losses(ir));
+        if !ir.design.features.is_empty() {
+            lowering = Some(plan.lowering(ir, stored_bodies)?);
+        }
         marked.extend(stale::mark_sections(
             ctx,
             &mut sections,
@@ -941,16 +829,17 @@ pub(crate) fn write_semantic_with_records(
     Ok(SemanticOutput {
         dialect: written_dialect,
         coverage,
+        regenerated_brep: regenerated,
         unwritten,
         expected,
         losses,
+        lowering,
     })
 }
 
-/// The streams of the native object structure of a generated part and the
-/// losses they state.
 struct NativeSkeleton {
     streams: Vec<(String, Vec<u8>)>,
+    stored_bodies: Vec<NonBlankString>,
     losses: Vec<cadmpeg_ir::report::loss::LossNote>,
 }
 
@@ -967,7 +856,6 @@ fn native_skeleton(
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| "Part1".to_owned());
     let features = plan.features.as_slice();
-    // The body a native extrusion makes is not also written as a stored body.
     let extruded = features
         .iter()
         .any(|feature| matches!(feature, native::Feature::Extrusion(_)));
@@ -1002,11 +890,16 @@ fn native_skeleton(
         })
         .collect::<Vec<_>>();
     let losses = native_skeleton_losses(!features.is_empty(), &origin_relations, extruded);
-    Ok(NativeSkeleton { streams, losses })
+    Ok(NativeSkeleton {
+        streams,
+        stored_bodies: bodies
+            .iter()
+            .filter_map(|body| NonBlankString::new(&body.name))
+            .collect(),
+        losses,
+    })
 }
 
-/// The part name a `sw_name` attribute states: its last path component
-/// without the `.sldprt` extension.
 fn native_part_name(name: &str) -> String {
     let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
     let stem = base
@@ -1017,7 +910,6 @@ fn native_part_name(name: &str) -> String {
     stem.to_owned()
 }
 
-/// The losses of a written native skeleton.
 fn native_skeleton_losses(
     features: bool,
     origin_relations: &[String],
@@ -1075,26 +967,6 @@ fn native_skeleton_losses(
     losses
 }
 
-/// What the semantic writer does with each model arena.
-/// `subds` are `Dropped`: `WriterSubdOmitted` names every subdivision surface.
-///
-/// `retained_brep` states that the retained Parasolid partition was replayed
-/// because `brep_local_sha256` still matches. Only that partition carries
-/// pcurves and procedural constructions: the generated and patched partitions
-/// do not encode them. `pmi` is `Reported`: the retained SWIFT block carries
-/// the PMI its baseline digests and the Keywords history its notes,
-/// `WriterPmiOmitted` names PMI that neither holds, and `export:edit.dropped`
-/// names PMI that differs from what they hold. Design
-/// records reach the output through the native history lanes, synchronized
-/// from the neutral arenas declared `Written`; the other document arenas are
-/// not read.
-/// `appearances`, `appearance_bindings` and `attributes` are `Reported` because
-/// `WriterUnboundAppearancesOmitted`, `WriterAppearanceBindingsOmitted`, and
-/// `WriterAttributesOmitted` with `export:edit.dropped` account for their
-/// withheld records, respectively.
-/// `curves` is `Reported` unless `retained_brep` is true because
-/// `WriterSphereSeamCurvesOmitted` accounts for withheld degenerate sphere-seam curves.
-/// `tessellations` is `Reported`: PMI meshes are omitted and named.
 fn semantic_coverage(retained_brep: bool) -> ArenaDispositions {
     use ArenaDisposition::{Dropped, Omitted, Reported, Written};
     let brep_carried = if retained_brep { Written } else { Omitted };
@@ -1138,19 +1010,24 @@ fn semantic_coverage(retained_brep: bool) -> ArenaDispositions {
     }
 }
 
-/// What a synthesis does with each arena: its plan names each design record
-/// it does not write.
 fn synthesis_coverage() -> ArenaDispositions {
-    use ArenaDisposition::Reported;
+    use ArenaDisposition::{Omitted, Reported};
     ArenaDispositions {
-        design: cadmpeg_ir::codec::write::DesignArenaDispositions::uniform(Reported),
+        design: cadmpeg_ir::codec::write::DesignArenaDispositions {
+            scopes: Reported,
+            containers: Reported,
+            features: Reported,
+            sketches: Reported,
+            sketch_entities: Reported,
+            sketch_constraints: Reported,
+            parameters: Reported,
+            configurations: Reported,
+            ..cadmpeg_ir::codec::write::DesignArenaDispositions::uniform(Omitted)
+        },
         ..semantic_coverage(false)
     }
 }
 
-/// What a stored part written for an edited document carries: it may
-/// represent a record of any arena, and the write charges a loss for the
-/// edits it does not carry.
 pub(crate) fn stored_part_coverage() -> ArenaDispositions {
     use ArenaDisposition::Reported;
     ArenaDispositions {
@@ -1193,8 +1070,6 @@ pub(crate) fn stored_part_coverage() -> ArenaDispositions {
     }
 }
 
-/// Give each configuration the distinct name and partition index SLDPRT
-/// stores, and return an entry for each one the writer assigned.
 fn assign_configuration_indices(
     configurations: &mut [Configuration],
 ) -> Result<Vec<String>, CodecError> {
@@ -1248,7 +1123,6 @@ fn assign_configuration_indices(
     Ok(assigned)
 }
 
-/// The name of the configuration row that states the active state of `ir`.
 fn active_configuration_name(ir: &CadIr, configurations: &[Configuration]) -> String {
     configurations
         .iter()
@@ -1264,26 +1138,14 @@ fn generated_solidworks_xml(ir: &CadIr, active: &str) -> Vec<u8> {
         .and_then(|source| source.attributes.get("sw_name"))
         .map_or("", String::as_str);
     let mut output = String::from("<?xml version=\"1.0\"?><swSolidWorks><swModel swName=\"");
-    push_xml_attribute_value(&mut output, model);
+    push_xml(&mut output, model, XmlPlace::Attribute);
     output.push_str("\" swConfigurationName=\"");
-    push_xml_attribute_value(&mut output, active);
+    push_xml(&mut output, active, XmlPlace::Attribute);
     output.push_str("\"/></swSolidWorks>");
     output.into_bytes()
 }
 
-fn push_xml_attribute_value(output: &mut String, value: &str) {
-    for character in value.chars() {
-        match character {
-            '&' => output.push_str("&amp;"),
-            '"' => output.push_str("&quot;"),
-            '<' => output.push_str("&lt;"),
-            '>' => output.push_str("&gt;"),
-            _ => output.push(character),
-        }
-    }
-}
-
-fn sort_arenas(ir: &mut CadIr) {
+pub(crate) fn sort_arenas(ir: &mut CadIr) {
     ir.geometry.bodies.sort_by(|a, b| a.id.cmp(&b.id));
     ir.geometry.regions.sort_by(|a, b| a.id.cmp(&b.id));
     ir.geometry.shells.sort_by(|a, b| a.id.cmp(&b.id));
@@ -1311,13 +1173,6 @@ fn sort_arenas(ir: &mut CadIr) {
         .sort_by(|left, right| left.id.cmp(&right.id));
 }
 
-/// `retained` and a record of each member of the source image that no
-/// retained record holds, with the provenance the decode notes for a retained
-/// member; `None` when every member has a record. A record holds the member
-/// of its id, or else a member of its provenance stream. A part decoded with
-/// no face keeps records of its source image and active Parasolid site; with
-/// these records the write carries or names each of its other members as it
-/// does for a part with faces.
 fn member_records<'a>(
     scan: &'a crate::container::ContainerScan<'_>,
     retained: &[SourceRecord<'a>],
@@ -1375,14 +1230,6 @@ fn member_records<'a>(
     Ok(Some((records, annotations)))
 }
 
-/// The retained Parasolid partition to replay, when the decoded B-rep is
-/// untouched since the decode that recorded its baseline.
-///
-/// The comparison is bitwise against the `brep_local_sha256` codec digest,
-/// which is what an edit-detection question needs and all it can be; see
-/// [`crate::decode::brep_local_sha256`]. A document without the digest — one
-/// synthesized rather than decoded, or written without its sidecar — has no
-/// partition to replay and is written out in full.
 fn retained_partition(
     ir: &CadIr,
     configurations: &[Configuration],
@@ -1391,10 +1238,7 @@ fn retained_partition(
     native: Option<&SldprtNative>,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<(String, Vec<u8>)>, CodecError> {
-    let Some(expected) = crate::codec_digests::baseline(digests, "brep_local_sha256") else {
-        return Ok(None);
-    };
-    if crate::decode::brep_local_sha256(ctx, ir)? != expected {
+    if !LocalDigest::Brep.matches(ctx, digests, ir)? {
         return Ok(None);
     }
     let Some(scan) = source_scan else {
@@ -1430,8 +1274,6 @@ fn remapped_partition_section(
     Some(format!("Contents/Config-{new_index}-Partition"))
 }
 
-/// Each section's time/date word: the next one the source stores for a
-/// member of its name, `None` past them.
 fn section_type_ids(
     source_scan: Option<&crate::container::ContainerScan<'_>>,
     sections: &[(String, Vec<u8>)],
@@ -1453,33 +1295,8 @@ fn section_type_ids(
         .collect()
 }
 
-/// The digest of the linear tolerance of `ir`, which the BODY records of a
-/// patched partition keep (`parasolid.md` §4).
-pub(crate) fn linear_tolerance_local_sha256(ir: &CadIr) -> Result<String, CodecError> {
-    let bytes = json::to_vec(&ir.tolerances.linear).map_err(|error| {
-        CodecError::malformed(format_args!("cannot hash SLDPRT linear tolerance: {error}"))
-    })?;
-    Ok(cadmpeg_ir::hash::sha256_hex(&bytes))
-}
-
-/// The digest of the PMI that the SWIFT block supplies.
-pub(crate) fn pmi_local_sha256(ir: &CadIr) -> Result<String, CodecError> {
-    let supplied = ir
-        .model
-        .pmi
-        .iter()
-        .filter(|pmi| crate::swift::supplies(pmi))
-        .collect::<Vec<_>>();
-    let bytes = json::to_vec(&supplied)
-        .map_err(|error| CodecError::malformed(format_args!("cannot hash SLDPRT PMI: {error}")))?;
-    Ok(cadmpeg_ir::hash::sha256_hex(&bytes))
-}
-
-/// Named member payloads.
 type Sections = Vec<(String, Vec<u8>)>;
 
-/// The partitions the writer generates, the sections of those that hold no
-/// body, and the losses of the stored states they write.
 #[derive(Default)]
 pub(crate) struct Generated {
     pub(crate) sections: Sections,
@@ -1487,9 +1304,6 @@ pub(crate) struct Generated {
     losses: Vec<cadmpeg_ir::report::loss::LossNote>,
 }
 
-/// The `export:value.unwritable` note of a document linear tolerance
-/// `linear` that the written BODY nodes, each storing `written` (metres), do
-/// not state.
 fn linear_tolerance_unstated(
     linear: PositiveLength,
     written: Option<f64>,
@@ -1515,45 +1329,68 @@ fn linear_tolerance_unstated(
     cadmpeg_ir::codec::write::value_unwritable("SLDPRT", &reason, ["tolerances.linear"])
 }
 
-/// The partitions the writer generates from the document's bodies, each
-/// BODY storing `linear_resolution` (metres).
 fn generated_partitions(
     ir: &CadIr,
     configurations: &[Configuration],
-    (length_scale, linear_resolution): (f64, f64),
+    linear_resolution: f64,
 ) -> Result<Generated, CodecError> {
     if ir.geometry.faces.is_empty() {
-        return faceless_partitions(ir, configurations, (length_scale, linear_resolution));
+        return faceless_partitions(ir, configurations, linear_resolution);
     }
     if !configurations.is_empty() {
-        return configuration_partitions(ir, configurations, (length_scale, linear_resolution));
+        return configuration_partitions(ir, configurations, linear_resolution);
     }
-    Ok(Generated {
-        sections: vec![partition(ir, 0, length_scale, linear_resolution)?],
-        ..Generated::default()
-    })
+    let mut generated = Generated::default();
+    push_partition(ir, 0, linear_resolution, &mut generated)?;
+    Ok(generated)
 }
 
-/// The `Config-<index>-Partition` section that holds the bodies of
-/// `document`.
-fn partition(
+fn push_partition(
     document: &CadIr,
     index: u32,
-    length_scale: f64,
     linear_resolution: f64,
-) -> Result<(String, Vec<u8>), CodecError> {
-    let mut profile = emitter_profile(schema_discriminant(document), length_scale);
+    generated: &mut Generated,
+) -> Result<(), CodecError> {
+    if let Some(face) = document
+        .geometry
+        .faces
+        .iter()
+        .find(|face| face.loops.boundary().is_none())
+    {
+        return Err(CodecError::NotImplemented(format!(
+            "SLDPRT writes no partial face: {}",
+            face.id
+        )));
+    }
+    let writable = writable_model(document)?;
+    if let Some(body) = writable.opaque.bodies.first() {
+        return Err(CodecError::NotImplemented(format!(
+            "SLDPRT has no record for the surface of any face of body {body}"
+        )));
+    }
+    let mut profile = emitter_profile(schema_discriminant(&writable.ir));
     profile.body_linear_resolution = linear_resolution;
-    Ok((
-        format!("Contents/Config-{index}-Partition"),
-        partition_stream(document, &profile)?,
-    ))
+    let stream = writable.transmit_stream(&profile, &PartStructure::default())?;
+    generated
+        .losses
+        .extend(reduce::opaque_carriers(&writable.opaque));
+    generated
+        .losses
+        .extend(cadmpeg_ir::codec::write::value_unwritable(
+            "SLDPRT",
+            "states a face colour as red, green and blue and writes each of these faces opaque",
+            profile.faces_without_opacity(&writable.ir),
+        ));
+    generated
+        .sections
+        .push((format!("Contents/Config-{index}-Partition"), stream));
+    Ok(())
 }
 
 pub(crate) fn configuration_partitions(
     ir: &CadIr,
     configurations: &[Configuration],
-    (length_scale, linear_resolution): (f64, f64),
+    linear_resolution: f64,
 ) -> Result<Generated, CodecError> {
     let configured = configurations
         .iter()
@@ -1586,6 +1423,8 @@ pub(crate) fn configuration_partitions(
         .iter()
         .map(|body| &body.id)
         .collect::<HashSet<_>>();
+    let records = BodyRecords::new(&ir.geometry);
+    let display = DisplayIndex::of(ir);
     for configuration in configurations {
         let stored = match configuration.bodies.as_deref() {
             Some(_) => None,
@@ -1608,18 +1447,17 @@ pub(crate) fn configuration_partitions(
                     &state,
                     configuration,
                     index,
-                    (length_scale, linear_resolution),
+                    linear_resolution,
                     &mut generated,
                 )?;
             }
             None if !bodies.is_empty() => {
-                let section = partition(
-                    &partition_document(ir, &bodies)?,
+                push_partition(
+                    &partition_document(ir, &records, &display, &bodies)?,
                     index,
-                    length_scale,
                     linear_resolution,
+                    &mut generated,
                 )?;
-                generated.sections.push(section);
             }
             None => {
                 let section = bodiless_partition(index, &mut generated.bodiless)?;
@@ -1630,30 +1468,30 @@ pub(crate) fn configuration_partitions(
     Ok(generated)
 }
 
-/// The partition of configuration `index` written from `state`, the state the
-/// design stores for `configuration`. The bodies the encoder cannot write are
-/// left out and named with the configuration, as the current bodies are, and
-/// a state left with no body is written as a partition that holds none.
 fn stored_partition(
     state: &CadIr,
     configuration: &Configuration,
     index: u32,
-    (length_scale, linear_resolution): (f64, f64),
+    linear_resolution: f64,
     generated: &mut Generated,
 ) -> Result<(), CodecError> {
     let encoded =
         body_drop::encode_without_unwritable_bodies(state, Some(&configuration.id), |state| {
-            if state.geometry.bodies.is_empty() {
-                return Ok(None);
+            let mut stored = Generated::default();
+            if !state.geometry.bodies.is_empty() {
+                push_partition(state, index, linear_resolution, &mut stored)?;
             }
-            partition(state, index, length_scale, linear_resolution).map(Some)
+            Ok(stored)
         })?;
     generated.losses.extend(encoded.losses);
-    let section = match encoded.partitions {
-        Some(section) => section,
-        None => bodiless_partition(index, &mut generated.bodiless)?,
-    };
-    generated.sections.push(section);
+    let stored = encoded.partitions;
+    if stored.sections.is_empty() {
+        let section = bodiless_partition(index, &mut generated.bodiless)?;
+        generated.sections.push(section);
+    } else {
+        generated.sections.extend(stored.sections);
+        generated.losses.extend(stored.losses);
+    }
     Ok(())
 }
 
@@ -1677,8 +1515,6 @@ pub(super) fn reserve_configuration_index(
     }
 }
 
-/// The state the design stores for a configuration whose body list the
-/// decoder moved into its evaluation.
 fn stored_state<'a>(
     ir: &'a CadIr,
     configuration: &Configuration,
@@ -1689,8 +1525,6 @@ fn stored_state<'a>(
     retired_states::stored_state(ir, configuration.native_ref.as_deref()?)
 }
 
-/// A document of the geometry of the [`stored_state`] of a configuration:
-/// all that [`brep_body`] reads. Its faces carry their own colours.
 fn stored_document(ir: &CadIr, configuration: &Configuration) -> Option<CadIr> {
     let (_, state) = stored_state(ir, configuration)?;
     let mut subset = CadIr::empty();
@@ -1699,15 +1533,10 @@ fn stored_document(ir: &CadIr, configuration: &Configuration) -> Option<CadIr> {
     Some(subset)
 }
 
-/// The partitions of a document whose geometry holds no face: one per
-/// indexed configuration, or `Config-0`. A configuration whose evaluation
-/// holds the state the design stores for it writes that state, as
-/// [`configuration_partitions`] does; every other partition holds no body.
-/// A file with no partition is not an SLDPRT part its readers detect.
 fn faceless_partitions(
     ir: &CadIr,
     configurations: &[Configuration],
-    (length_scale, linear_resolution): (f64, f64),
+    linear_resolution: f64,
 ) -> Result<Generated, CodecError> {
     let mut indices = BTreeMap::<u32, Option<(CadIr, &Configuration)>>::new();
     for configuration in configurations {
@@ -1730,7 +1559,7 @@ fn faceless_partitions(
                     &state,
                     configuration,
                     index,
-                    (length_scale, linear_resolution),
+                    linear_resolution,
                     &mut generated,
                 )?;
             }
@@ -1743,15 +1572,13 @@ fn faceless_partitions(
     Ok(generated)
 }
 
-/// The partition of configuration `index` that holds no body, recorded in
-/// `bodiless`.
 fn bodiless_partition(
     index: u32,
     bodiless: &mut Vec<String>,
 ) -> Result<(String, Vec<u8>), CodecError> {
     let section = format!("Contents/Config-{index}-Partition");
-    let profile = emitter_profile(SchemaDiscriminant::SchSw33103, 1.0);
-    let mut payload = partition_stream(&CadIr::empty(), &profile)?;
+    let profile = emitter_profile(SchemaDiscriminant::SchSw33103);
+    let mut payload = write_transmit_stream(&CadIr::empty(), &profile)?;
     payload.extend(write_transmit_header(
         "deltas body",
         "SCH_SW_33103_11000",
@@ -1761,9 +1588,8 @@ fn bodiless_partition(
     Ok((section, payload))
 }
 
-/// `ir` with the geometry of the `selected` bodies only.
 fn body_subset(ir: &CadIr, selected: &[cadmpeg_ir::ids::BodyId]) -> Result<CadIr, CodecError> {
-    let geometry = geometry_subset(&ir.geometry, selected)?;
+    let geometry = BodyRecords::new(&ir.geometry).subset(selected)?;
     let selected = selected.iter().collect::<HashSet<_>>();
     let mut subset = ir.clone();
     subset.geometry = geometry;
@@ -1774,16 +1600,18 @@ fn body_subset(ir: &CadIr, selected: &[cadmpeg_ir::ids::BodyId]) -> Result<CadIr
     Ok(subset)
 }
 
-/// A document of what [`partition`] reads of the `selected` bodies: their
-/// geometry, the document tolerances, and the tessellations that a MESH record
-/// can state.
 fn partition_document(
     ir: &CadIr,
+    records: &BodyRecords<'_>,
+    display: &DisplayIndex<'_>,
     selected: &[cadmpeg_ir::ids::BodyId],
 ) -> Result<CadIr, CodecError> {
     let mut document = CadIr::empty();
     document.tolerances = ir.tolerances;
-    document.geometry = geometry_subset(&ir.geometry, selected)?;
+    document.geometry = records.subset(selected)?;
+    for face in &mut document.geometry.faces {
+        face.color = display.stated(&face.id).and_then(|look| look.color);
+    }
     let polygonal = document
         .geometry
         .surfaces
@@ -1819,114 +1647,6 @@ fn partition_document(
     Ok(document)
 }
 
-/// The `selected` bodies of `geometry` with the topology and carriers that they
-/// reach. Subdivision surfaces and procedural constructions stay whole.
-fn geometry_subset(
-    geometry: &Topology,
-    selected: &[cadmpeg_ir::ids::BodyId],
-) -> Result<Topology, CodecError> {
-    fn kept<T: Clone>(records: &[T], keep: impl Fn(&T) -> bool) -> Vec<T> {
-        records
-            .iter()
-            .filter(|record| keep(record))
-            .cloned()
-            .collect()
-    }
-
-    let selected = selected.iter().collect::<HashSet<_>>();
-    let body_ids = geometry
-        .bodies
-        .iter()
-        .map(|body| &body.id)
-        .collect::<HashSet<_>>();
-    if let Some(id) = selected.iter().find(|id| !body_ids.contains(*id)) {
-        return Err(CodecError::malformed(format_args!(
-            "configuration references missing body {}",
-            id.as_str()
-        )));
-    }
-    let bodies = kept(&geometry.bodies, |body| selected.contains(&body.id));
-    let regions = kept(&geometry.regions, |region| selected.contains(&region.body));
-    let shell_ids = regions
-        .iter()
-        .flat_map(cadmpeg_ir::topology::Region::stated_shells)
-        .collect::<HashSet<_>>();
-    let shells = kept(&geometry.shells, |shell| shell_ids.contains(&shell.id));
-    let faces = kept(&geometry.faces, |face| shell_ids.contains(&face.shell));
-    let loop_ids = faces
-        .iter()
-        .flat_map(|face| face.loops.stated())
-        .collect::<HashSet<_>>();
-    let loops = kept(&geometry.loops, |loop_| loop_ids.contains(&loop_.id));
-    let coedge_ids = loops
-        .iter()
-        .flat_map(cadmpeg_ir::topology::Loop::coedges)
-        .collect::<HashSet<_>>();
-    let coedges = kept(&geometry.coedges, |coedge| coedge_ids.contains(&coedge.id));
-    let mut edge_ids = coedges
-        .iter()
-        .map(|coedge| &coedge.edge)
-        .collect::<HashSet<_>>();
-    edge_ids.extend(
-        shells
-            .iter()
-            .flat_map(cadmpeg_ir::topology::Shell::wire_edges),
-    );
-    let edges = kept(&geometry.edges, |edge| edge_ids.contains(&edge.id));
-    let mut vertex_ids = edges
-        .iter()
-        .flat_map(cadmpeg_ir::topology::Edge::vertices)
-        .collect::<HashSet<_>>();
-    vertex_ids.extend(
-        shells
-            .iter()
-            .flat_map(cadmpeg_ir::topology::Shell::free_vertices),
-    );
-    vertex_ids.extend(loops.iter().flat_map(cadmpeg_ir::topology::Loop::vertices));
-    let vertices = kept(&geometry.vertices, |vertex| vertex_ids.contains(&vertex.id));
-    let point_ids = vertices
-        .iter()
-        .map(|vertex| &vertex.point)
-        .collect::<HashSet<_>>();
-    let points = kept(&geometry.points, |point| point_ids.contains(&point.id));
-    let surface_ids = faces
-        .iter()
-        .map(|face| &face.surface)
-        .collect::<HashSet<_>>();
-    let surfaces = kept(&geometry.surfaces, |surface| {
-        surface_ids.contains(&surface.id)
-    });
-    let curve_ids = edges
-        .iter()
-        .filter_map(|edge| edge.curve())
-        .collect::<HashSet<_>>();
-    let curves = kept(&geometry.curves, |curve| curve_ids.contains(&curve.id));
-    let pcurve_ids = coedges
-        .iter()
-        .flat_map(|coedge| coedge.pcurves.iter().map(|use_| &use_.pcurve))
-        .collect::<HashSet<_>>();
-    let pcurves = kept(&geometry.pcurves, |pcurve| pcurve_ids.contains(&pcurve.id));
-    Ok(Topology {
-        bodies,
-        regions,
-        shells,
-        faces,
-        loops,
-        coedges,
-        edges,
-        vertices,
-        points,
-        surfaces,
-        curves,
-        pcurves,
-        subds: geometry.subds.clone(),
-        procedural_surfaces: geometry.procedural_surfaces.clone(),
-        procedural_curves: geometry.procedural_curves.clone(),
-    })
-}
-
-/// The bytes of each retained source block of `section`, `None` for a block
-/// the source fidelity holds no bytes of.
 fn retained_blocks<'a>(
     records: &[SourceRecord<'a>],
     annotations: &Annotations,
@@ -1945,28 +1665,20 @@ fn retained_blocks<'a>(
         .collect()
 }
 
-/// What the writer patches into the retained blocks it writes.
 #[derive(Clone, Copy)]
 struct RetainedBlockPatches<'a> {
-    /// The active configuration name in the document XML.
     active_configuration: bool,
-    /// The PMI records of these parameters; other records keep their bytes.
     edited_parameters: &'a HashSet<cadmpeg_ir::design::ids::ParameterId>,
     configurations: &'a [Configuration],
     parameters: &'a [Parameter],
-    /// The native records of the output.
     native: Option<&'a SldprtNative>,
-    /// The configurations, by name, whose stale mark the write sets.
     stale: &'a BTreeSet<String>,
-    /// The encode session the patches parse in.
     source: Option<&'a RetainedImage<'a>>,
     member_reads: &'a default_properties::PropertyReads,
     ctx: &'a DecodeContext<'a>,
     token: NativeToken,
 }
 
-/// The retained blocks the output holds as stored, and the retained blocks it
-/// omits.
 fn opaque_blocks(
     ir: &CadIr,
     records: &[SourceRecord<'_>],
@@ -2053,12 +1765,9 @@ fn opaque_blocks(
             )?);
         }
         if let Some(active_name) = active_name {
-            // The patch writes no edit that a document refuses.
-            if let Ok(Some(patched)) =
-                patch_active_configuration_xml(patches.ctx, &payload, active_name)?
-            {
-                payload = patched;
-            }
+            let patched = patch_active_configuration_xml(patches.ctx, &payload, active_name)?;
+            let patched = patched.map_err(|why| CodecError::NotImplemented(why.into()))?;
+            payload = patched.unwrap_or(payload);
         }
         if !patches.stale.is_empty() {
             if let Some((patched, names)) = stale::mark(patches.ctx, &payload, patches.stale)? {
@@ -2089,34 +1798,20 @@ fn opaque_blocks(
     })
 }
 
-/// [`opaque_blocks`]'s result.
 struct OpaqueBlocks {
-    /// The blocks written as stored, with their streams.
     blocks: Vec<(String, Vec<u8>)>,
-    /// The ids of retained blocks of a generated stream past the number of
-    /// members the write generates for it.
     replaced: Vec<String>,
-    /// Each retained block whose bytes the source fidelity does not hold,
-    /// as its id and stream.
     unavailable: Vec<String>,
-    /// The losses of the edited records that keep their stored bytes.
     kept_edits: Vec<cadmpeg_ir::report::loss::LossNote>,
-    /// The configurations whose stale mark the written blocks set.
     marked: BTreeSet<String>,
 }
 
-/// The patchable metadata members of one write, as the source stores them,
-/// and the attribute ids the patch wrote into each.
 struct MetadataMembers {
     originals: BTreeMap<String, Vec<u8>>,
     written: BTreeMap<String, Vec<String>>,
 }
 
 impl MetadataMembers {
-    /// Add `generated` as member `name`. Where the patch already wrote that
-    /// member, the generated payload replaces it unless it equals the
-    /// original or the patched payload; each attribute the patch wrote into a
-    /// replaced member is charged.
     fn push(
         &self,
         sections: &mut Vec<(String, Vec<u8>)>,
@@ -2147,15 +1842,11 @@ impl MetadataMembers {
     }
 }
 
-/// Patch each metadata attribute into its retained member in `sections`,
-/// and record each one the patch does not write. Returns the attribute ids
-/// written into each member.
 fn patch_retained_swobjects_metadata(
     ir: &CadIr,
     annotations: &Annotations,
     owners: &metadata_owners::MetadataOwners,
     sections: &mut [(String, Vec<u8>)],
-    length_scale: f64,
     unwritten: &mut UnwrittenAttributes,
 ) -> BTreeMap<String, Vec<String>> {
     use std::cmp::Reverse;
@@ -2167,7 +1858,6 @@ fn patch_retained_swobjects_metadata(
         }
         let provenance = annotations.provenance.get(attribute.id.as_str());
         if let Some(reason) = unwritable(attribute) {
-            // The retained bytes stay only where the output holds the member.
             let held = provenance.map_or(Held::Nothing, |provenance| {
                 owners
                     .unpatched(provenance.stream())
@@ -2177,8 +1867,7 @@ fn patch_retained_swobjects_metadata(
             continue;
         }
         let Some(provenance) = provenance else {
-            // No retained record holds it, and none can be inserted.
-            let reason = MetadataRecord::project(attribute, length_scale, |_| Ok(()))
+            let reason = MetadataRecord::project(attribute, |_| Ok(()))
                 .err()
                 .unwrap_or(Unwritten::NoSerializer);
             unwritten.record(attribute.id.as_str(), reason, Held::Nothing);
@@ -2216,14 +1905,13 @@ fn patch_retained_swobjects_metadata(
         };
         let result = usize::try_from(offset)
             .map_err(|_| Unwritten::RetainedMismatch)
-            .and_then(|offset| patch_retained_record(payload, offset, attribute, length_scale));
+            .and_then(|offset| patch_retained_record(payload, offset, attribute));
         match result {
             Ok(()) => written.entry(stream).or_default().push(id.to_owned()),
             Err(reason) => unwritten.record(id, reason, Held::Source),
         }
     }
 
-    // A record the document no longer states keeps its retained bytes.
     let stated = metadata_attributes(ir)
         .into_iter()
         .map(|attribute| attribute.id.as_str())
@@ -2244,13 +1932,10 @@ fn patch_retained_swobjects_metadata(
     written
 }
 
-/// Write `attribute` into its retained record at `offset` of `payload`, or
-/// leave the record untouched and say why it was not written.
 fn patch_retained_record(
-    payload: &mut Vec<u8>,
+    payload: &mut [u8],
     offset: usize,
     attribute: &cadmpeg_ir::attributes::SourceAttribute,
-    length_scale: f64,
 ) -> Result<(), Unwritten> {
     if attribute.name == "configuration_manager"
         && crate::metadata::configuration_manager::values(payload, offset).is_some_and(|values| {
@@ -2259,17 +1944,9 @@ fn patch_retained_record(
     {
         return Ok(());
     }
-    // The retained record's token and unit-name marker are checked once
-    // the values have the record's shape and before they are admitted.
-    let retained = |token: &'static [u8]| {
-        require_token(payload, offset, token)?;
-        if token == UNIT_NAME_TOKEN {
-            resident_unit_name_len(payload, offset + token.len())?;
-        }
-        Ok(())
-    };
+    let retained = |token: &'static [u8]| require_token(payload, offset, token);
     let mismatch = |_: CodecError| Unwritten::RetainedMismatch;
-    match MetadataRecord::project(attribute, length_scale, retained)? {
+    match MetadataRecord::project(attribute, retained)? {
         MetadataRecord::BoundingEnvelope(values) => {
             let [Some(AttributeValue::Vector(current))] = attribute.values.as_slice() else {
                 return Err(Unwritten::Unrepresentable);
@@ -2281,7 +1958,6 @@ fn patch_retained_record(
                 &values,
                 &current,
                 4,
-                length_scale,
             )
             .map_err(mismatch)
         }
@@ -2303,7 +1979,6 @@ fn patch_retained_record(
                 &values,
                 &current,
                 3,
-                length_scale,
             )
             .map_err(mismatch)
         }
@@ -2329,7 +2004,7 @@ fn patch_retained_record(
             let source_values = center.into_iter().chain(upper).chain(lower).chain([radius]);
             let mut bytes = Vec::with_capacity(80);
             for ((value, current), original) in source_values.zip(ir_values).zip(resident) {
-                let value = if original * (1.0 / length_scale) == current {
+                let value = if original * NATIVE_TO_IR == current {
                     original
                 } else {
                     value
@@ -2354,14 +2029,11 @@ fn patch_retained_record(
             else {
                 return Err(Unwritten::NoSerializer);
             };
-            // The Part edit cannot change root ownership or scalar form.
             if offset != resident.token_offset
                 || trailing_word.is_some() != resident.trailing_word.is_some()
             {
                 return Err(Unwritten::NoSerializer);
             }
-            // The trailing word lies past the first, so a truncated record
-            // fails before anything is written.
             if let Some(word) = trailing_word {
                 overwrite_bytes(
                     payload,
@@ -2373,29 +2045,6 @@ fn patch_retained_record(
             overwrite_bytes(payload, resident.body_offset, &first_word.to_le_bytes())
                 .map_err(mismatch)
         }
-        MetadataRecord::SourceLinearUnitName {
-            units,
-            byte_len,
-            cut,
-        } => {
-            if cut.is_some() {
-                return Err(Unwritten::Unrepresentable);
-            }
-            let marker = offset + UNIT_NAME_TOKEN.len();
-            let old_len = resident_unit_name_len(payload, marker).map_err(mismatch)?;
-            if usize::from(byte_len) != old_len {
-                // The writer cannot resize a retained unit name.
-                return Err(Unwritten::NoSerializer);
-            }
-            let end = marker
-                .checked_add(4 + old_len)
-                .filter(|end| *end <= payload.len())
-                .ok_or(Unwritten::RetainedMismatch)?;
-            let mut replacement = vec![0xff, 0xfe, 0xff, byte_len];
-            replacement.extend(units.into_iter().flat_map(u16::to_le_bytes));
-            payload.splice(marker..end, replacement);
-            Ok(())
-        }
         MetadataRecord::SourceLinearUnitCode(_) => Err(Unwritten::NoSerializer),
     }
 }
@@ -2406,26 +2055,22 @@ fn patch_retained_metadata_reals(
     values: &[f64],
     current: &[f64],
     scaled: usize,
-    length_scale: f64,
 ) -> Result<(), CodecError> {
     if values.len() != current.len() || scaled > values.len() {
         return Err(CodecError::Malformed(
             "invalid retained metadata real fields".into(),
         ));
     }
-    // Every field is read before any is written, so a refused record is
-    // left as it was.
     let mut writes = Vec::with_capacity(values.len());
     for (index, (&value, &current)) in values.iter().zip(current).enumerate() {
         let offset = index
             .checked_mul(8)
             .and_then(|relative| start.checked_add(relative))
             .ok_or_else(|| CodecError::Malformed("retained metadata offset overflow".into()))?;
-        let original = cadmpeg_core::decode::View::f64_le_at(payload, offset)
-            .filter(|value| value.is_finite())
+        let original = finite_f64(payload, offset)
             .ok_or_else(|| CodecError::Malformed("invalid retained metadata real".into()))?;
         let projected = if index < scaled {
-            original * (1.0 / length_scale)
+            original * NATIVE_TO_IR
         } else {
             original
         };
@@ -2437,18 +2082,6 @@ fn patch_retained_metadata_reals(
         overwrite_bytes(payload, offset, &value.to_le_bytes())?;
     }
     Ok(())
-}
-
-/// The byte length of the retained unit name after its marker at `marker`.
-fn resident_unit_name_len(payload: &[u8], marker: usize) -> Result<usize, CodecError> {
-    if payload.get(marker..marker + 3) != Some(&[0xff, 0xfe, 0xff]) {
-        return Err(CodecError::Malformed(
-            "retained SLDPRT unit-name marker does not match its provenance".into(),
-        ));
-    }
-    Ok(usize::from(*payload.get(marker + 3).ok_or_else(|| {
-        CodecError::Malformed("truncated retained SLDPRT unit name".into())
-    })?))
 }
 
 fn require_token(payload: &[u8], offset: usize, token: &[u8]) -> Result<(), CodecError> {
@@ -2471,11 +2104,6 @@ fn overwrite_bytes(payload: &mut [u8], offset: usize, bytes: &[u8]) -> Result<()
     Ok(())
 }
 
-/// `payload`, a `swSolidWorks` document of one model, with `name` as its
-/// active configuration, parsed in the session `ctx`. `Ok(None)` where
-/// `payload` is no `swSolidWorks` document; `Err` names why the document
-/// keeps its stored active configuration. The outer `Err` is the session's
-/// resource refusal.
 fn patch_active_configuration_xml(
     ctx: &DecodeContext<'_>,
     payload: &[u8],
@@ -2484,21 +2112,19 @@ fn patch_active_configuration_xml(
     let Some(text) = crate::container::xml_text(payload) else {
         return Ok(Ok(None));
     };
-    let document = match ctx.parse_xml(&text, "SLDPRT active configuration patch") {
-        Ok(document) => document,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => return Ok(Ok(None)),
+    let Some(document) = readable(ctx.parse_xml(&text, "SLDPRT active configuration patch"))?
+    else {
+        return Ok(Ok(None));
     };
-    Ok(active_configuration_patched(&document, &text, name))
+    Ok(active_configuration_patched(&document, &text, name)
+        .map(|patched| patched.map(|text| crate::container::xml_bytes(payload, &text))))
 }
 
-/// `text`, parsed as `document`, with `name` as its active configuration
-/// ([`patch_active_configuration_xml`]).
 fn active_configuration_patched(
     document: &XmlDocument<'_>,
     text: &str,
     name: &str,
-) -> Result<Option<Vec<u8>>, &'static str> {
+) -> Result<Option<String>, &'static str> {
     if document.root_element().tag_name().name() != "swSolidWorks" {
         return Ok(None);
     }
@@ -2523,10 +2149,10 @@ fn active_configuration_patched(
     let mut output = String::with_capacity(text.len() + name.len());
     output.push_str(&text[..range.start]);
     output.push_str("swConfigurationName=\"");
-    push_xml_attribute_value(&mut output, name);
+    push_xml(&mut output, name, XmlPlace::Attribute);
     output.push('"');
     output.push_str(&text[range.end..]);
-    Ok(Some(output.into_bytes()))
+    Ok(Some(output))
 }
 
 /// A feature-input object name: a `CString` whose u8 count counts UTF-16
@@ -2534,22 +2160,15 @@ fn active_configuration_patched(
 const FEATURE_INPUT_OBJECT_NAME: TextCapacity =
     TextCapacity::new("feature-input object name", TextUnit::Utf16CodeUnit, 255);
 
-/// The resident unit name of `moLengthUserUnits_c`: a u8 byte count of
-/// UTF-16 code units.
-const UNIT_NAME: TextCapacity = TextCapacity::new("unit name", TextUnit::Utf16CodeUnit, 127);
-
 /// Every text field this writer fits to its width (§3.4). The widths test
 /// checks each against its stored count.
 #[cfg(test)]
 pub(crate) const CAPACITY_FIELDS: &[TextCapacity] = &[
     materials::MATERIAL_NAME,
     FEATURE_INPUT_OBJECT_NAME,
-    UNIT_NAME,
-    crate::resolved_features::write_prepare::GENERATED_NAME,
+    crate::writer::write_prepare::GENERATED_NAME,
 ];
 
-/// Cut each rename to [`FEATURE_INPUT_OBJECT_NAME`]. A rename whose cut is
-/// blank is not written.
 fn fit_feature_input_renames(renames: &mut Vec<patch::FeatureInputRename>, cut: &mut Vec<String>) {
     renames.retain_mut(|rename| {
         let fitted = FEATURE_INPUT_OBJECT_NAME.fit(rename.value.as_str());
@@ -2570,13 +2189,6 @@ fn fit_feature_input_renames(renames: &mut Vec<patch::FeatureInputRename>, cut: 
     });
 }
 
-/// The member a feature-input lane is written to. A lane with provenance goes
-/// to the stream it was decoded from, with the configuration index the write
-/// gave the lane. A lane with no provenance goes to the
-/// member its family names: a config-objects lane is the whole
-/// `Contents/Config-N` member, any other lane of a configuration is its
-/// `Config-N-ResolvedFeatures` member. The family name also serves a lane
-/// whose source stream names no configuration but whose document gives it one.
 fn lane_section(lane: &crate::records::FeatureInputLane, annotations: &Annotations) -> String {
     let family_section = |configuration: &str| {
         if crate::resolved_features::assembly::is_supplemental_config_lane(lane) {
@@ -2600,11 +2212,6 @@ fn lane_section(lane: &crate::records::FeatureInputLane, annotations: &Annotatio
     }
 }
 
-/// The payload written for `lane`. A lane equal to `stored`, the lane of the
-/// same id in the decoded source, is the decoder's reading of its own bytes,
-/// so nothing in it is edited: it is written as stored, with the renamed
-/// object names spliced in. Every other lane is checked against its payload
-/// and the lanes `beside` it first.
 fn lane_payload(
     lane: &crate::records::FeatureInputLane,
     stored: Option<&crate::records::FeatureInputLane>,
@@ -2622,14 +2229,6 @@ fn lane_payload(
     resolved_feature_payload(lane, histories, beside, renames, ctx, linear)
 }
 
-/// The bytes written for one feature-input lane.
-///
-/// Every object-name record states the payload bytes at its own offset, so the
-/// lane is written as it stands. `renames` carries the write-side object-name
-/// changes that `synchronize_feature_input_names` derived from the neutral
-/// feature names; `splice_renamed_names` writes each one into the emitted
-/// payload. The sketches that the lanes `beside` represent own no detached
-/// run of `lane`. `linear` is the document's linear tolerance.
 fn resolved_feature_payload(
     lane: &crate::records::FeatureInputLane,
     histories: &[crate::records::FeatureHistory],
@@ -2638,72 +2237,40 @@ fn resolved_feature_payload(
     ctx: &DecodeContext<'_>,
     linear: cadmpeg_ir::scalar::PositiveLength,
 ) -> Result<Vec<u8>, CodecError> {
-    const MARKER: &[u8] = &[0xff, 0xff, 0x1f, 0x00, 0x03];
-    let expected_classes =
-        crate::resolved_features::names::class_declarations(&lane.native_payload, &lane.id)?;
-    if lane.classes != expected_classes {
-        return Err(CodecError::NotImplemented(format!(
-            "feature-input lane {} has edited class declarations",
+    use crate::layout::current_geometry_locus_arc_handle_point as marker;
+    use crate::native::lanes::{self, Difference};
+    use crate::resolved_features::SKETCH_MARKER;
+
+    let edited = |difference: Difference| {
+        let records = match difference {
+            // An object-name record states the payload bytes at its offset, the
+            // value included.
+            Difference::NameValue(detail) => {
+                return CodecError::malformed(format_args!(
+                    "feature-input name value does not match its native payload: {detail}"
+                ))
+            }
+            Difference::Classes => "class declarations",
+            Difference::NameStructure => "object-name structure",
+            Difference::Scalars(_) => "named scalars",
+            Difference::RelationBindings => "relation bindings",
+            Difference::RelationInstances => "relation instances",
+            Difference::References => "reference cells",
+        };
+        CodecError::NotImplemented(format!(
+            "feature-input lane {} has edited {records}",
             lane.id
-        )));
-    }
-    // Every field of an object-name record, the value included, states the
-    // payload bytes at `offset`.
-    let expected_names =
-        crate::resolved_features::names::object_names(ctx, &lane.native_payload, &lane.id)?;
-    if lane.names.len() != expected_names.len()
-        || lane
-            .names
-            .iter()
-            .zip(&expected_names)
-            .any(|(actual, expected)| {
-                actual.id != expected.id
-                    || actual.parent != expected.parent
-                    || actual.ordinal != expected.ordinal
-                    || actual.offset != expected.offset
-                    || actual.object_id != expected.object_id
-            })
-    {
-        return Err(CodecError::NotImplemented(format!(
-            "feature-input lane {} has edited object-name structure",
-            lane.id
-        )));
-    }
-    if let Some((index, actual, expected)) =
-        lane.names.iter().zip(&expected_names).enumerate().find_map(
-            |(index, (actual, expected))| {
-                (actual.value != expected.value).then_some((index, actual, expected))
-            },
-        )
-    {
-        return Err(CodecError::malformed(format_args!(
-            "feature-input name value does not match its native payload: lane {} name {index} states {:?}, its payload states {:?}",
-            lane.id, actual.value, expected.value
-        )));
+        ))
+    };
+    if let Some(difference) = lanes::declared_difference(lane) {
+        return Err(edited(difference));
     }
     let mut expected_lane = lane.clone();
-    // Reconstruct marker identities from bytes before binding history ownership.
-    // Cloning the supplied markers would make the comparison below circular.
     expected_lane.sketch_entities = crate::resolved_features::markers::admit_sketch_input_entities(
         &lane.native_payload,
         &lane.id,
     )?;
-    expected_lane.scalars = crate::resolved_features::scalars::named_scalars(
-        &lane.native_payload,
-        &lane.id,
-        &lane.names,
-    )?;
-    crate::resolved_features::parameter_classes::recover_lane_real_cells(&mut expected_lane);
-    expected_lane.relation_bindings = crate::resolved_features::markers::relation_bindings(
-        &lane.id,
-        &lane.classes,
-        &expected_lane.scalars,
-        &[],
-    )?;
-    expected_lane.references = crate::resolved_features::markers::reference_cells(
-        &expected_lane.scalars,
-        &expected_lane.classes,
-    )?;
+    lanes::derive_scalar_records(&mut expected_lane)?;
     crate::resolved_features::bindings::bind_scalar_operands_beside(
         ctx,
         histories,
@@ -2711,32 +2278,8 @@ fn resolved_feature_payload(
         beside,
         linear,
     )?;
-    if !crate::resolved_features::scalars::scalar_indices_match(
-        &lane.scalars,
-        &expected_lane.scalars,
-    ) {
-        return Err(CodecError::NotImplemented(format!(
-            "feature-input lane {} has edited named scalars",
-            lane.id
-        )));
-    }
-    if lane.relation_bindings != expected_lane.relation_bindings {
-        return Err(CodecError::NotImplemented(format!(
-            "feature-input lane {} has edited relation bindings",
-            lane.id
-        )));
-    }
-    if lane.relation_instances != expected_lane.relation_instances {
-        return Err(CodecError::NotImplemented(format!(
-            "feature-input lane {} has edited relation instances",
-            lane.id
-        )));
-    }
-    if lane.references != expected_lane.references {
-        return Err(CodecError::NotImplemented(format!(
-            "feature-input lane {} has edited reference cells",
-            lane.id
-        )));
+    if let Some(difference) = lanes::derived_difference(lane, &expected_lane) {
+        return Err(edited(difference));
     }
     if lane.sketch_entities.len() != expected_lane.sketch_entities.len() {
         return Err(CodecError::NotImplemented(format!(
@@ -2771,8 +2314,6 @@ fn resolved_feature_payload(
         .iter()
         .zip(&expected_lane.sketch_entities)
     {
-        // All decoder-supported layouts can replay an unchanged marker. Writing
-        // current-family offsets into legacy markers would alter unrelated bytes.
         if !marker_fields_edited(entity, expected_entity) {
             continue;
         }
@@ -2788,31 +2329,14 @@ fn resolved_feature_payload(
         let offset = usize::try_from(entity.offset()).map_err(|_| {
             CodecError::Malformed("feature-input offset exceeds address space".into())
         })?;
-        let marker_end = offset
-            .checked_add(MARKER.len())
-            .ok_or_else(|| CodecError::Malformed("feature-input offset overflow".into()))?;
-        if payload.get(offset..marker_end) != Some(MARKER) {
+        let head = payload.get(offset..);
+        if !head.is_some_and(|head| head.starts_with(SKETCH_MARKER)) {
             return Err(CodecError::NotImplemented(
                 "editing this feature-input marker layout is not implemented".into(),
             ));
         }
-        let field_start = offset
-            .checked_add(17)
-            .ok_or_else(|| CodecError::Malformed("feature-input offset overflow".into()))?;
-        let field_end = offset
-            .checked_add(21)
-            .ok_or_else(|| CodecError::Malformed("feature-input offset overflow".into()))?;
-        let field = payload.get_mut(field_start..field_end).ok_or_else(|| {
-            CodecError::Malformed("feature-input type field exceeds retained payload".into())
-        })?;
+        let field = marker_field(&mut payload, offset + marker::NATIVE_KIND, 4)?;
         let code = entity.kind().native_code().to_le_bytes();
-        // The scanned kind of a marker is not always the kind whose code is
-        // stored (the scan's code-to-kind reading is not `native_code`'s
-        // inverse), and decode reclassifies some markers from their
-        // neighbourhood (`bindings.rs`), only ever into `Point` or
-        // `LineOrCircle`. Where the marker's kind is the scanned one or such a
-        // reclassification, the payload keeps its own code. A marker's kind is
-        // not edited by any writer path, so this reads no edit as unchanged.
         if field != code {
             let scanned = match &mut scanned {
                 Some(scanned) => scanned,
@@ -2834,15 +2358,7 @@ fn resolved_feature_payload(
             }
         }
         if let Some(value) = entity.state_value {
-            let state_start = offset
-                .checked_add(48)
-                .ok_or_else(|| CodecError::Malformed("feature-input offset overflow".into()))?;
-            let state_end = state_start
-                .checked_add(8)
-                .ok_or_else(|| CodecError::Malformed("feature-input offset overflow".into()))?;
-            let state = payload.get_mut(state_start..state_end).ok_or_else(|| {
-                CodecError::Malformed("feature-input state field exceeds retained payload".into())
-            })?;
+            let state = marker_field(&mut payload, offset + marker::STATE_VALUE, 8)?;
             state.copy_from_slice(&value.get().to_le_bytes());
         }
         if let Some(coordinates) = entity.coordinates_m {
@@ -2854,37 +2370,23 @@ fn resolved_feature_payload(
                 ));
             };
             // Unchanged coordinates stay as stored, wherever the layout keeps
-            // them. A change is written at +66 and +74, and only to a layout
-            // that keeps its pair there.
+            // them. A change is written only to a layout that keeps its pair
+            // at the fields of the table.
             if stored == coordinates {
                 continue;
             }
-            let at_66 = (
-                cadmpeg_core::decode::View::f64_le_at(&lane.native_payload, offset + 66),
-                cadmpeg_core::decode::View::f64_le_at(&lane.native_payload, offset + 74),
-            );
-            if at_66 != (Some(stored[0]), Some(stored[1])) {
+            let pair = offset + marker::COORDINATE_FIRST;
+            let held = [pair, pair + 8]
+                .map(|at| cadmpeg_core::decode::View::f64_le_at(&lane.native_payload, at));
+            if held != stored.get().map(Some) {
                 return Err(CodecError::NotImplemented(format!(
                     "feature-input lane {} edits the coordinates of sketch marker {}, whose layout keeps them elsewhere",
                     lane.id,
                     entity.id()
                 )));
             }
-            for (relative, value) in [(66usize, coordinates[0]), (74, coordinates[1])] {
-                let start = offset.checked_add(relative).ok_or_else(|| {
-                    CodecError::Malformed("feature-input coordinate offset overflow".into())
-                })?;
-                let end = start.checked_add(8).ok_or_else(|| {
-                    CodecError::Malformed("feature-input coordinate offset overflow".into())
-                })?;
-                payload
-                    .get_mut(start..end)
-                    .ok_or_else(|| {
-                        CodecError::Malformed(
-                            "feature-input coordinate field exceeds retained payload".into(),
-                        )
-                    })?
-                    .copy_from_slice(&value.to_le_bytes());
+            for (at, value) in [pair, pair + 8].into_iter().zip(coordinates.get()) {
+                marker_field(&mut payload, at, 8)?.copy_from_slice(&value.to_le_bytes());
             }
         }
     }
@@ -2893,8 +2395,12 @@ fn resolved_feature_payload(
     Ok(payload)
 }
 
-/// Writes each of `renames` that names an object of `lane` into `payload`,
-/// the lane's payload.
+fn marker_field(payload: &mut [u8], at: usize, length: usize) -> Result<&mut [u8], CodecError> {
+    payload.get_mut(at..at + length).ok_or_else(|| {
+        CodecError::Malformed("feature-input marker field exceeds retained payload".into())
+    })
+}
+
 fn splice_renamed_names(
     lane: &crate::records::FeatureInputLane,
     payload: &mut Vec<u8>,
@@ -2913,8 +2419,6 @@ fn splice_renamed_names(
             Ok((name, rename))
         })
         .collect::<Result<Vec<_>, CodecError>>()?;
-    // Descending offset order: a spliced name changes the length of the payload
-    // after it, and every remaining name sits before the one just written.
     lane_renames.sort_by_key(|(name, _)| std::cmp::Reverse(name.offset));
     let name_marker = crate::resolved_features::names::name_marker(&lane.native_payload);
     for (name, rename) in lane_renames {
@@ -2943,10 +2447,6 @@ fn splice_renamed_names(
     Ok(())
 }
 
-/// Whether `entity` states a field the lane writer writes differently from
-/// the marker read from the payload. Decode reclassifies some markers into
-/// `Point` or `LineOrCircle` from their neighbourhood; the payload keeps its
-/// own code for them.
 fn marker_fields_edited(
     entity: &crate::records::SketchInputEntity,
     admitted: &crate::records::SketchInputEntity,
@@ -2957,9 +2457,6 @@ fn marker_fields_edited(
         || (entity.kind() != admitted.kind() && !matches!(entity.kind(), Point | LineOrCircle))
 }
 
-/// The record position a `sldprt:metadata:*` identifier carries: the ordinal of
-/// the section the record was read from and its byte offset inside that
-/// section's payload.
 fn metadata_source_position(id: &str) -> Option<(u64, u64)> {
     let (section, offset) = id.rsplit_once('#')?.1.split_once(':')?;
     Some((section.parse().ok()?, offset.parse().ok()?))
@@ -2969,17 +2466,13 @@ const BOUNDING_ENVELOPE_TOKEN: &[u8] = b"moBBoxCenterData_c";
 const DEFAULT_REFERENCE_PLANE_TOKEN: &[u8] = b"moDefaultRefPlnData_c";
 const TRANSFORMED_REFERENCE_PLANE_TOKEN: &[u8] = b"moTransRefPlaneData_c";
 const PART_RECORD_TOKEN: &[u8] = b"moPart_c";
-const UNIT_NAME_TOKEN: &[u8] = b"moLengthUserUnits_c";
 
-/// One `SWObjects` metadata attribute admitted for writing. Its values have
-/// the shape the record states, and each length, multiplied into source
-/// units, is finite. Both metadata writers take their bytes from here.
 enum MetadataRecord {
-    /// Four envelope lengths in source units.
     BoundingEnvelope([f64; 4]),
-    /// The plane origin in source units and its six unitless frame values.
-    DefaultReferencePlane { origin: [f64; 3], frame: [f64; 6] },
-    /// Stored center, upper and lower corners, and radius in source units.
+    DefaultReferencePlane {
+        origin: [f64; 3],
+        frame: [f64; 6],
+    },
     TransformedReferenceEnclosure {
         center: [f64; 3],
         upper: [f64; 3],
@@ -2990,26 +2483,12 @@ enum MetadataRecord {
         first_word: u32,
         trailing_word: Option<u32>,
     },
-    /// Source linear unit code.
     SourceLinearUnitCode(i64),
-    /// A non-empty UTF-16 unit name and its byte length.
-    SourceLinearUnitName {
-        units: Vec<u16>,
-        byte_len: u8,
-        /// The `export:value.unwritable` entry when the name was cut.
-        cut: Option<String>,
-    },
 }
 
 impl MetadataRecord {
-    /// Admit one metadata attribute, or say why it has no record.
-    ///
-    /// The values' shape is checked first. `retained` then receives the
-    /// record's `SWObjects` token, and the values are admitted after it
-    /// returns; its refusal is [`Unwritten::RetainedMismatch`].
     fn project(
         attribute: &cadmpeg_ir::attributes::SourceAttribute,
-        length_scale: f64,
         retained: impl FnOnce(&'static [u8]) -> Result<(), CodecError>,
     ) -> Result<Self, Unwritten> {
         use cadmpeg_ir::attributes::AttributeValue;
@@ -3024,7 +2503,7 @@ impl MetadataRecord {
                 };
                 let values = ratios::<4>(values).ok_or(invalid)?;
                 retained(BOUNDING_ENVELOPE_TOKEN)?;
-                Self::BoundingEnvelope(scaled(values, length_scale).ok_or(invalid)?)
+                Self::BoundingEnvelope(values.map(|value| value * IR_TO_NATIVE))
             }
             "default_reference_plane" => {
                 let [Some(AttributeValue::Vector(origin)), Some(AttributeValue::Vector(frame))] =
@@ -3036,7 +2515,7 @@ impl MetadataRecord {
                     return Err(invalid);
                 };
                 retained(DEFAULT_REFERENCE_PLANE_TOKEN)?;
-                let origin = scaled(origin, length_scale).ok_or(invalid)?;
+                let origin = origin.map(|value| value * IR_TO_NATIVE);
                 Self::DefaultReferencePlane { origin, frame }
             }
             "transformed_reference_enclosure" => {
@@ -3045,14 +2524,14 @@ impl MetadataRecord {
                 else {
                     return Err(invalid);
                 };
-                let (Some(center), Some(upper), Some(lower), Some([radius])) = (
-                    ratios::<3>(center).and_then(|v| scaled(v, length_scale)),
-                    ratios::<3>(upper).and_then(|v| scaled(v, length_scale)),
-                    ratios::<3>(lower).and_then(|v| scaled(v, length_scale)),
-                    scaled([radius.get()], length_scale),
-                ) else {
+                let (Some(center), Some(upper), Some(lower)) =
+                    (ratios::<3>(center), ratios::<3>(upper), ratios::<3>(lower))
+                else {
                     return Err(invalid);
                 };
+                let [center, upper, lower] =
+                    [center, upper, lower].map(|point| point.map(|value| value * IR_TO_NATIVE));
+                let radius = radius.get() * IR_TO_NATIVE;
                 let values = [
                     center[0], center[1], center[2], upper[0], upper[1], upper[2], lower[0],
                     lower[1], lower[2], radius,
@@ -3085,9 +2564,6 @@ impl MetadataRecord {
                         .map_err(|_| Unwritten::TooWide)?,
                 }
             }
-            // No serializer owns the version-specific manager fields or
-            // their scalar roles, so the record is neither edited nor
-            // generated.
             "configuration_manager" => return Err(Unwritten::NoSerializer),
             "source_linear_unit_code" => {
                 let [Some(AttributeValue::Integer(code))] = values else {
@@ -3095,46 +2571,16 @@ impl MetadataRecord {
                 };
                 Self::SourceLinearUnitCode(*code)
             }
-            "source_linear_unit_name" => {
-                let [Some(AttributeValue::String(name))] = values else {
-                    return Err(invalid);
-                };
-                retained(UNIT_NAME_TOKEN)?;
-                let fitted = UNIT_NAME.fit(name);
-                if fitted.units == 0 {
-                    return Err(invalid);
-                }
-                let units = fitted.text.encode_utf16().collect::<Vec<_>>();
-                // The resident u16 vector occupies two bytes per unit.
-                let byte_len = u8::try_from(units.len() * 2).map_err(|_| Unwritten::TooWide)?;
-                Self::SourceLinearUnitName {
-                    units,
-                    byte_len,
-                    cut: fitted.unwritable_entry(attribute.id.as_str()),
-                }
-            }
             _ => return Err(Unwritten::UnknownName),
         })
     }
 }
 
-/// `N` unitless values, or `None` for another count.
 fn ratios<const N: usize>(values: &[FiniteReal]) -> Option<[f64; N]> {
     let values: &[FiniteReal; N] = values.try_into().ok()?;
     Some(values.map(FiniteReal::get))
 }
 
-/// Each value multiplied by `scale`, or `None` when a product is not finite.
-fn scaled<const N: usize>(values: [f64; N], scale: f64) -> Option<[f64; N]> {
-    let products = values.map(|value| value * scale);
-    products
-        .iter()
-        .all(|product| product.is_finite())
-        .then_some(products)
-}
-
-/// Why no metadata record can hold `attribute`, judged from the attribute
-/// alone: a null at some position, or a target other than the document.
 fn unwritable(attribute: &cadmpeg_ir::attributes::SourceAttribute) -> Option<Unwritten> {
     if attribute.values.iter().any(Option::is_none) {
         Some(Unwritten::NoValue)
@@ -3145,10 +2591,6 @@ fn unwritable(attribute: &cadmpeg_ir::attributes::SourceAttribute) -> Option<Unw
     }
 }
 
-/// This codec's document attributes, ordered by source payload position.
-///
-/// Arena order is by identifier name; writing that order would move every
-/// record and rename attributes minted from byte offsets.
 fn metadata_attributes(ir: &CadIr) -> Vec<&cadmpeg_ir::attributes::SourceAttribute> {
     let mut positioned = Vec::new();
     for attribute in &ir.model.attributes {
@@ -3167,17 +2609,10 @@ fn metadata_attributes(ir: &CadIr) -> Vec<&cadmpeg_ir::attributes::SourceAttribu
         .collect()
 }
 
-/// The generated `SWObjects` metadata records and the `Units` member.
-///
-/// With `retained_swobjects` the retained section holds every record but the
-/// unit code, replayed or patched in place, so only the unit code is
-/// generated. An attribute already in `unwritten` is not generated.
 fn metadata_payloads(
     ir: &CadIr,
-    length_scale: f64,
     retained_swobjects: bool,
     unwritten: &mut UnwrittenAttributes,
-    cut: &mut Vec<String>,
 ) -> (Vec<u8>, Option<Vec<u8>>) {
     let mut objects = Vec::new();
     let mut unit_code = None;
@@ -3192,7 +2627,7 @@ fn metadata_payloads(
             unwritten.record(id, reason, Held::Nothing);
             continue;
         }
-        match MetadataRecord::project(attribute, length_scale, |_| Ok(())) {
+        match MetadataRecord::project(attribute, |_| Ok(())) {
             Ok(MetadataRecord::BoundingEnvelope(values)) => {
                 objects.extend_from_slice(BOUNDING_ENVELOPE_TOKEN);
                 objects.extend_from_slice(&1u32.to_le_bytes());
@@ -3206,23 +2641,11 @@ fn metadata_payloads(
                     objects.extend_from_slice(&value.to_le_bytes());
                 }
             }
-            // The enclosure's opaque serializer prologue and the Part root
-            // serializer exist only as retained bytes.
             Ok(
                 MetadataRecord::TransformedReferenceEnclosure { .. }
                 | MetadataRecord::PartRecord { .. },
             ) => unwritten.record(id, Unwritten::NoSerializer, Held::Nothing),
             Ok(MetadataRecord::SourceLinearUnitCode(code)) => unit_code = Some(code),
-            Ok(MetadataRecord::SourceLinearUnitName {
-                units,
-                byte_len,
-                cut: name_cut,
-            }) => {
-                cut.extend(name_cut);
-                objects.extend_from_slice(UNIT_NAME_TOKEN);
-                objects.extend_from_slice(&[0xff, 0xfe, 0xff, byte_len]);
-                objects.extend(units.into_iter().flat_map(u16::to_le_bytes));
-            }
             Err(reason) => unwritten.record(id, reason, Held::Nothing),
         }
     }
@@ -3233,44 +2656,10 @@ fn metadata_payloads(
     (objects, units)
 }
 
-pub(crate) fn swobjects_local_sha256(
-    ctx: &DecodeContext<'_>,
-    ir: &CadIr,
-) -> Result<String, CodecError> {
-    let mut attributes = metadata_attributes(ir);
-    attributes.retain(|attribute| attribute.name != "source_linear_unit_code");
-    let views = (attributes, materials::swobjects_materials(ir).digest_view());
-    Ok(cadmpeg_ir::hash::canonical_json_sha256(ctx, &views)?)
-}
-
-pub(crate) fn swobjects_material_local_sha256(
-    ctx: &DecodeContext<'_>,
-    ir: &CadIr,
-) -> Result<String, CodecError> {
-    let materials = materials::swobjects_materials(ir).digest_view();
-    Ok(cadmpeg_ir::hash::canonical_json_sha256(ctx, &materials)?)
-}
-
-pub(crate) fn swobjects_metadata_identity_local_sha256(
-    ctx: &DecodeContext<'_>,
-    ir: &CadIr,
-) -> Result<String, CodecError> {
-    let identities = metadata_attributes(ir)
-        .into_iter()
-        .filter(|attribute| attribute.name != "source_linear_unit_code")
-        .map(|attribute| (&attribute.id, attribute.name.as_str()))
-        .collect::<Vec<_>>();
-    Ok(cadmpeg_ir::hash::canonical_json_sha256(ctx, &identities)?)
-}
-
-/// The member that holds the display-list table.
 const DISPLAY_LISTS: &str = "Contents/DisplayLists";
 
 type RetainedDisplaySections = Vec<(String, Vec<u8>)>;
 
-/// The stored display members, where the document's tessellations and
-/// appearances are the decoded source's and each tessellation names one
-/// member of the source. `None` otherwise: the writer generates the display.
 fn retained_display_sections(
     ir: &CadIr,
     baseline: Option<&cadmpeg_ir::codec::Decoded>,
@@ -3309,10 +2698,7 @@ fn retained_display_sections(
         if !names.insert(name.to_owned()) {
             continue;
         }
-        let mut sources = scan.sections().filter(|source| source.name() == Some(name));
-        let (Some(source), None) = (sources.next(), sources.next()) else {
-            return None;
-        };
+        let source = sole(scan.sections().filter(|source| source.name() == Some(name)))?;
         result.push((name.to_owned(), source.payload().to_vec()));
     }
     Some(result)
@@ -3321,10 +2707,7 @@ fn retained_display_sections(
 fn retained_history_sections<'a>(
     baseline: &'a RetainedSource,
     scan: &crate::container::ContainerScan<'_>,
-) -> Result<Vec<crate::history::write::keywords::RetainedHistory<'a>>, CodecError> {
-    // Compare the same source-only decode stage that supplied the caller's
-    // native records. In particular, decoding infers configuration source
-    // indices from the active partition after parsing the Keywords XML.
+) -> Result<Vec<crate::writer::history_text::keywords::RetainedHistory<'a>>, CodecError> {
     let Some(native) = &baseline.native else {
         return Ok(Vec::new());
     };
@@ -3354,209 +2737,165 @@ fn retained_history_sections<'a>(
         .collect()
 }
 
-/// Validate the history feature graph.
-///
-/// A history feature is identified by its record and, in the `KeyWords`
-/// stream, by its element tag and `id`. One `id` can name elements of
-/// different tags.
-pub(crate) fn validate_feature_graph(
-    features: &[crate::records::Feature],
-) -> Result<(), CodecError> {
-    let mut tagged_sources = HashSet::new();
-    let mut by_source = HashMap::new();
-    for feature in features {
-        if let Some(id) = feature.object_identity() {
-            if !tagged_sources.insert((feature.xml_tag.as_str(), id)) {
-                return Err(CodecError::Malformed("duplicate feature source id".into()));
-            }
-            by_source
-                .entry(id)
-                .and_modify(|unique: &mut Option<&crate::records::Feature>| *unique = None)
-                .or_insert(Some(feature));
-        }
-    }
-    let mut by_record = HashMap::new();
-    for feature in features {
-        by_record.insert(feature.id.as_str(), feature);
-    }
-    if by_record.len() != features.len() {
-        return Err(CodecError::Malformed("duplicate feature record id".into()));
-    }
-    for feature in features {
-        let mut seen = HashSet::new();
-        let mut parent = feature.tree_parent.as_ref();
-        while let Some(link) = parent {
-            let node = match link.record_id() {
-                Some(id) => by_record.get(id).copied().ok_or_else(|| {
-                    CodecError::Malformed("feature references missing tree parent".into())
-                })?,
-                None => {
-                    let source = link.source_id().ok_or_else(|| {
-                        CodecError::Malformed("feature references missing parent".into())
-                    })?;
-                    // The reserved marker names no object, so no chain runs through it.
-                    if source == crate::records::FeatureSource::Reserved {
-                        break;
-                    }
-                    match by_source.get(&source) {
-                        Some(Some(node)) => *node,
-                        Some(None) => {
-                            return Err(CodecError::Malformed(
-                                "feature parent source id names more than one feature".into(),
-                            ));
-                        }
-                        None => {
-                            return Err(CodecError::Malformed(
-                                "feature references missing parent".into(),
-                            ));
-                        }
-                    }
-                }
-            };
-            if !seen.insert(node.id.as_str()) {
-                return Err(CodecError::Malformed("feature tree cycle".into()));
-            }
-            parent = node.tree_parent.as_ref();
-        }
-    }
-    Ok(())
+struct DisplayLists {
+    payload: Vec<u8>,
+    omitted: Vec<String>,
+    unwritable: BTreeMap<String, Vec<String>>,
 }
 
-/// The display-list member, and the meshes whose auxiliary channels it does
-/// not hold.
-fn tessellation_payload(
-    ir: &CadIr,
-    length_scale: f64,
-) -> Result<(Vec<u8>, Vec<String>), CodecError> {
-    type AuxiliaryWriter = fn(&mut Vec<u8>, &[u32]) -> Result<(), CodecError>;
-    let meshes = ir
+fn tessellation_payload(ir: &CadIr) -> Result<DisplayLists, CodecError> {
+    let mut lists = DisplayLists {
+        payload: Vec::new(),
+        omitted: Vec::new(),
+        unwritable: BTreeMap::new(),
+    };
+    for mesh in ir
         .model
         .tessellations
         .iter()
-        .filter(|mesh| {
-            !matches!(
-                mesh.of,
-                cadmpeg_ir::tessellation::Meshed::Presentation { .. }
-            )
-        })
-        .map(sequential_tessellation)
-        .collect::<Result<Vec<_>, _>>()?;
-    let mut omitted = Vec::new();
-    let mut out = b"uoTempBodyTessData_c".to_vec();
-    out.extend_from_slice(&[0; 8]);
-    out.extend_from_slice(b"uoTempFaceTessData_c");
-    let (triangle_count, strip_count) = match meshes.first() {
-        Some(mesh) => (
-            u32::try_from(mesh.triangle_count()).map_err(|_| {
-                CodecError::NotImplemented("tessellation triangle count overflow".into())
-            })?,
-            u32::try_from(mesh.strip_lengths().len()).map_err(|_| {
-                CodecError::NotImplemented("tessellation strip count overflow".into())
-            })?,
-        ),
-        None => (0, 0),
-    };
-    out.extend_from_slice(&triangle_count.to_le_bytes());
-    out.extend_from_slice(&strip_count.to_le_bytes());
-    for mesh in &meshes {
-        let strips = mesh
-            .strip_lengths()
-            .iter()
-            .flat_map(|run| run.to_le_bytes())
-            .collect::<Vec<_>>();
-        descriptor(&mut out, 4, 8, 2, mesh.strip_lengths().len(), &strips)?;
-        let mut positions = Vec::with_capacity(mesh.vertex_count() * 12);
-        for point in mesh.vertices() {
-            for value in [point.x, point.y, point.z] {
-                positions.extend_from_slice(
-                    &tessellation_f32(value * length_scale, "position")?.to_le_bytes(),
-                );
-            }
-        }
-        descriptor(&mut out, 12, 100, 2, mesh.vertex_count(), &positions)?;
-        let mut normals = Vec::with_capacity(mesh.vertex_normals().len() * 12);
-        for normal in mesh.vertex_normals() {
-            for value in [normal.x, normal.y, normal.z] {
-                normals.extend_from_slice(&tessellation_f32(value, "normal")?.to_le_bytes());
-            }
-        }
-        descriptor(&mut out, 12, 100, 2, mesh.vertex_normals().len(), &normals)?;
-        // `has_core_tessellation_channels` matches at least three channels, so
-        // the remainder after the core three is the complete auxiliary run.
-        // The display-list table carries exactly three auxiliary channels; a
-        // run of another shape is left out whole and the table's defaults are
-        // written.
-        let auxiliary_start = usize::from(has_core_tessellation_channels(mesh.channels())) * 3;
-        let auxiliary = &mesh.channels()[auxiliary_start..];
-        let strip_lengths = mesh
-            .strip_lengths()
-            .iter()
-            .map(|run| usize::try_from(*run))
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|_| CodecError::Malformed("tessellation strip length overflow".into()))?;
-        let auxiliary = if auxiliary.is_empty()
-            || crate::tessellation::auxiliary_channels_are_consistent(&strip_lengths, auxiliary)
-        {
-            auxiliary
-        } else {
-            omitted.push(mesh.id.as_str().to_owned());
-            &[]
-        };
-        for channel in auxiliary {
-            let Some(kind) = channel
-                .kind()
-                .strip_prefix("sldprt:")
-                .and_then(|text| text.parse().ok())
-            else {
-                return Err(CodecError::Malformed(
-                    "auxiliary tessellation channel kind is not this codec's".into(),
+        .filter(|mesh| !matches!(mesh.of, Meshed::Presentation { .. }))
+    {
+        let written = lists.payload.len();
+        let channels_written = sequential_tessellation(mesh).and_then(|mesh| {
+            if mesh.triangle_count() == 0 {
+                return Err(CodecError::NotImplemented(
+                    "a tessellation without triangles ends the table".into(),
                 ));
-            };
-            let Some(flags) = channel.flags() else {
-                return Err(CodecError::Malformed(
-                    "auxiliary tessellation channel states no flag word".into(),
-                ));
-            };
-            descriptor(
-                &mut out,
-                channel.item_size(),
-                kind,
-                flags,
-                index_from_u32(channel.count()),
-                channel.data(),
-            )?;
-        }
-        let list_c = mesh
-            .strip_lengths()
-            .iter()
-            .map(|run| {
-                run.checked_mul(2)
-                    .and_then(|value| value.checked_sub(2))
-                    .ok_or_else(|| {
-                        CodecError::NotImplemented(
-                            "tessellation strip is too short or too large".into(),
-                        )
-                    })
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let append: [AuxiliaryWriter; 3] = [
-            |out, _| descriptor(out, 4, 8, 2, 0, &[]),
-            |out, list_c| {
-                let data = list_c
-                    .iter()
-                    .flat_map(|value| value.to_le_bytes())
-                    .collect::<Vec<_>>();
-                descriptor(out, 4, 8, 2, list_c.len(), &data)
-            },
-            |out, _| descriptor(out, 1, 8, 2, 0, &[]),
-        ];
-        // The run is empty or the exact three the table carries, so the
-        // synthesized defaults fill in only for a mesh that states none.
-        for append in append.iter().skip(auxiliary.len()) {
-            append(&mut out, &list_c)?;
+            }
+            if written == 0 {
+                display_list_header(&mut lists.payload, &mesh)?;
+            }
+            display_list_table(&mut lists.payload, &mesh)
+        });
+        match channels_written {
+            Ok(true) => {}
+            Ok(false) => lists.omitted.push(mesh.id.as_str().to_owned()),
+            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+            Err(error) => {
+                lists.payload.truncate(written);
+                lists
+                    .unwritable
+                    .entry(error.to_string())
+                    .or_default()
+                    .push(mesh.id.as_str().to_owned());
+            }
         }
     }
-    Ok((out, omitted))
+    Ok(lists)
+}
+
+fn display_list_header(
+    out: &mut Vec<u8>,
+    mesh: &cadmpeg_ir::tessellation::Tessellation,
+) -> Result<(), CodecError> {
+    let triangle_count = u32::try_from(mesh.triangle_count())
+        .map_err(|_| CodecError::NotImplemented("tessellation triangle count overflow".into()))?;
+    let strip_count = u32::try_from(mesh.strip_lengths().len())
+        .map_err(|_| CodecError::NotImplemented("tessellation strip count overflow".into()))?;
+    out.extend_from_slice(b"uoTempBodyTessData_c");
+    out.extend_from_slice(&[0; 8]);
+    out.extend_from_slice(b"uoTempFaceTessData_c");
+    out.extend_from_slice(&triangle_count.to_le_bytes());
+    out.extend_from_slice(&strip_count.to_le_bytes());
+    Ok(())
+}
+
+fn display_list_table(
+    out: &mut Vec<u8>,
+    mesh: &cadmpeg_ir::tessellation::Tessellation,
+) -> Result<bool, CodecError> {
+    type AuxiliaryWriter = fn(&mut Vec<u8>, &[u32]) -> Result<(), CodecError>;
+    let strips = mesh
+        .strip_lengths()
+        .iter()
+        .flat_map(|run| run.to_le_bytes())
+        .collect::<Vec<_>>();
+    descriptor(out, 4, 8, 2, mesh.strip_lengths().len(), &strips)?;
+    let mut positions = Vec::with_capacity(mesh.vertex_count() * 12);
+    for point in mesh.vertices() {
+        for value in [point.x, point.y, point.z] {
+            positions.extend_from_slice(
+                &tessellation_f32(value * IR_TO_NATIVE, "position")?.to_le_bytes(),
+            );
+        }
+    }
+    descriptor(out, 12, 100, 2, mesh.vertex_count(), &positions)?;
+    let mut normals = Vec::with_capacity(mesh.vertex_normals().len() * 12);
+    for normal in mesh.vertex_normals() {
+        for value in [normal.x, normal.y, normal.z] {
+            normals.extend_from_slice(&tessellation_f32(value, "normal")?.to_le_bytes());
+        }
+    }
+    descriptor(out, 12, 100, 2, mesh.vertex_normals().len(), &normals)?;
+    let auxiliary_start = usize::from(has_core_tessellation_channels(mesh.channels())) * 3;
+    let auxiliary = &mesh.channels()[auxiliary_start..];
+    let strip_lengths = mesh
+        .strip_lengths()
+        .iter()
+        .map(|run| usize::try_from(*run))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| CodecError::Malformed("tessellation strip length overflow".into()))?;
+    let mut channels_written = true;
+    let auxiliary = if auxiliary.is_empty()
+        || crate::tessellation::auxiliary_channels_are_consistent(&strip_lengths, auxiliary)
+    {
+        auxiliary
+    } else {
+        channels_written = false;
+        &[]
+    };
+    for channel in auxiliary {
+        let Some(kind) = channel
+            .kind()
+            .strip_prefix("sldprt:")
+            .and_then(|text| text.parse().ok())
+        else {
+            return Err(CodecError::Malformed(
+                "auxiliary tessellation channel kind is not this codec's".into(),
+            ));
+        };
+        let Some(flags) = channel.flags() else {
+            return Err(CodecError::Malformed(
+                "auxiliary tessellation channel states no flag word".into(),
+            ));
+        };
+        descriptor(
+            out,
+            channel.item_size(),
+            kind,
+            flags,
+            index_from_u32(channel.count()),
+            channel.data(),
+        )?;
+    }
+    let list_c = mesh
+        .strip_lengths()
+        .iter()
+        .map(|run| {
+            run.checked_mul(2)
+                .and_then(|value| value.checked_sub(2))
+                .ok_or_else(|| {
+                    CodecError::NotImplemented(
+                        "tessellation strip is too short or too large".into(),
+                    )
+                })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let append: [AuxiliaryWriter; 3] = [
+        |out, _| descriptor(out, 4, 8, 2, 0, &[]),
+        |out, list_c| {
+            let data = list_c
+                .iter()
+                .flat_map(|value| value.to_le_bytes())
+                .collect::<Vec<_>>();
+            descriptor(out, 4, 8, 2, list_c.len(), &data)
+        },
+        |out, _| descriptor(out, 1, 8, 2, 0, &[]),
+    ];
+    for append in append.iter().skip(auxiliary.len()) {
+        append(out, &list_c)?;
+    }
+    Ok(channels_written)
 }
 
 fn has_core_tessellation_channels(
@@ -3660,18 +2999,16 @@ fn sequential_tessellation(
             |strips| cadmpeg_ir::tessellation::TessellationMesh::ShadedStrips { strips },
         )
     };
-    // The display list holds no face grouping, texture or feature-edge
-    // record; the export accounting charges each.
     mesh.clone()
         .with_triangle_groups(Vec::new())
         .and_then(|mesh| mesh.with_texture_assignments(Vec::new()))
         .and_then(|mesh| mesh.with_texture_coordinates(Vec::new()))
         .and_then(|mesh| mesh.with_feature_edges(Vec::new()))
+        .and_then(|mesh| mesh.with_colors(None))
         .and_then(|mesh| mesh.with_mesh(rows, channels))
         .map_err(|err| CodecError::Malformed(err.to_string()))
 }
 
-/// Cut a corner-expanded vertex run into one three-vertex strip per triangle.
 fn strip_rows<V: Clone>(
     vertices: &[V],
 ) -> Result<Option<cadmpeg_ir::tessellation::Strips<V>>, CodecError> {
@@ -3711,49 +3048,6 @@ fn descriptor(
     Ok(())
 }
 
-/// The colour of each face that states one: its own colour, else that of its
-/// first face appearance binding with a base colour.
-pub(crate) fn face_colors(ir: &CadIr) -> HashMap<cadmpeg_ir::ids::FaceId, Color> {
-    face_colors_and_unwritten_bindings(ir).0
-}
-
-/// The face colours, and the face appearance bindings the colours do not
-/// hold: one whose appearance is missing or states no base colour, or whose
-/// colour differs from one the face already states.
-pub(super) fn face_colors_and_unwritten_bindings(
-    ir: &CadIr,
-) -> (HashMap<cadmpeg_ir::ids::FaceId, Color>, Vec<String>) {
-    let appearances = ir
-        .model
-        .appearances
-        .iter()
-        .map(|appearance| (&appearance.id, appearance))
-        .collect::<HashMap<_, _>>();
-    let mut colors = ir
-        .geometry
-        .faces
-        .iter()
-        .filter_map(|face| face.color.map(|color| (face.id.clone(), color)))
-        .collect::<HashMap<_, _>>();
-    let mut unwritten = Vec::new();
-    for binding in &ir.model.appearance_bindings {
-        let AppearanceTarget::Face(face) = &binding.target.entity else {
-            continue;
-        };
-        let Some(color) = appearances
-            .get(&binding.appearance)
-            .and_then(|appearance| appearance.base_color)
-        else {
-            unwritten.push(binding.id.as_str().to_owned());
-            continue;
-        };
-        if *colors.entry(face.clone()).or_insert(color) != color {
-            unwritten.push(binding.id.as_str().to_owned());
-        }
-    }
-    (colors, unwritten)
-}
-
 pub(crate) fn block(payload: &[u8], section: &str, type_id: u32) -> Result<Vec<u8>, CodecError> {
     use flate2::write::DeflateEncoder;
     let mut encoder = DeflateEncoder::new(Vec::new(), flate2::Compression::default());
@@ -3786,10 +3080,12 @@ pub(crate) fn block(payload: &[u8], section: &str, type_id: u32) -> Result<Vec<u
 
 #[cfg(test)]
 mod nurbs_write_tests {
-    use super::{pmi_local_sha256, PMI_LOCAL_DIGEST_ATTRIBUTE};
+    use super::digests::LocalDigest;
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::hash::digest::Sha256Digest;
     use cadmpeg_ir::source_fidelity::CodecDigests;
+    use cadmpeg_test_support::ids::mint;
 
     fn held(retained: bool, digests: &CodecDigests) -> super::reduce::HeldPmi<'_> {
         super::reduce::HeldPmi {
@@ -3801,10 +3097,13 @@ mod nurbs_write_tests {
 
     #[test]
     fn pmi_without_its_baseline_is_dropped_and_named_and_an_edit_of_it_is_named() {
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
         let mut ir = CadIr::empty();
         ir.model.pmi.push(cadmpeg_ir::PmiAnnotation {
             unstated: None,
-            id: cadmpeg_ir::ids::PmiId::mint("sldprt:model:pmi#A1").expect("identity grammar"),
+            id: mint::<cadmpeg_ir::ids::PmiId>("sldprt:model:pmi#A1"),
             name: Some("datum A".into()),
             visible: None,
             targets: vec![cadmpeg_ir::PmiTarget::unresolved(
@@ -3819,13 +3118,16 @@ mod nurbs_write_tests {
             native_options: cadmpeg_ir::design::options::NativeOptions::new(),
             source_settings: cadmpeg_ir::design::options::NativeOptions::new(),
         });
-        let hash = pmi_local_sha256(&ir).expect("PMI baseline hash");
+        let hash = LocalDigest::Pmi.of(&ctx, &ir).expect("PMI baseline hash");
+        let compact =
+            cadmpeg_core::serde_erase::json::to_vec(&ir.model.pmi).expect("PMI annotations");
+        assert_eq!(hash, cadmpeg_ir::hash::sha256_hex(&compact));
         let digests = CodecDigests::from([(
-            cadmpeg_core::nonblank_const!(PMI_LOCAL_DIGEST_ATTRIBUTE),
+            LocalDigest::Pmi.key(),
             Sha256Digest::try_from(hash).expect("SHA-256 digest"),
         )]);
         assert!(
-            super::reduce::unwritable_content(&mut ir, held(true, &digests))
+            super::reduce::unwritable_content(&mut ir, held(true, &digests), &ctx)
                 .expect("PMI digest")
                 .is_empty()
         );
@@ -3837,24 +3139,25 @@ mod nurbs_write_tests {
             panic!("datum definition");
         };
         *identification = cadmpeg_core::text::NonBlankString::new("B");
-        let losses =
-            super::reduce::unwritable_content(&mut ir, held(true, &digests)).expect("PMI digest");
+        let losses = super::reduce::unwritable_content(&mut ir, held(true, &digests), &ctx)
+            .expect("PMI digest");
         assert_eq!(losses.len(), 1);
         assert_eq!(losses[0].code.local_code(), "edit.dropped");
         assert!(losses[0].message.contains("sldprt:model:pmi#A1"));
         assert_eq!(ir.model.pmi.len(), 1);
 
-        // Without the retained SWIFT block, no PMI is written.
         let mut unretained = ir.clone();
-        let losses = super::reduce::unwritable_content(&mut unretained, held(false, &digests))
-            .expect("PMI digest");
+        let losses =
+            super::reduce::unwritable_content(&mut unretained, held(false, &digests), &ctx)
+                .expect("PMI digest");
         assert_eq!(losses.len(), 1);
         assert_eq!(losses[0].code.local_code(), "writer.pmi-omitted");
         assert!(losses[0].message.contains("sldprt:model:pmi#A1"));
         assert!(unretained.model.pmi.is_empty());
 
-        let losses = super::reduce::unwritable_content(&mut ir, held(true, &CodecDigests::new()))
-            .expect("PMI digest");
+        let losses =
+            super::reduce::unwritable_content(&mut ir, held(true, &CodecDigests::new()), &ctx)
+                .expect("PMI digest");
         assert_eq!(losses.len(), 1);
         assert_eq!(losses[0].code.local_code(), "writer.pmi-omitted");
         assert!(losses[0].message.contains("sldprt:model:pmi#A1"));

@@ -13,20 +13,12 @@ use super::{Context, ASSET_SETTINGS, LIGHTING, NAMED_VIEWS, ZERO_RECORD};
 use crate::design::decode::up_axis::{stored_pair, SCENE_SCALE_VALUE, Z_UP_PAIR};
 use crate::layout;
 
-/// The extents of the `TOP`, `FRONT` and `RIGHT` cameras.
 const FIXED_EXTENT: f64 = 0.4;
-/// `HOME` extent over the projected box height.
 const HEIGHT_MARGIN: f64 = 1.095;
-/// `HOME` extent over the projected box width.
 const WIDTH_MARGIN: f64 = 1.08;
-/// The eye distance over the larger extent: the larger extent fills the
-/// field of view `2 atan(0.2)`.
 const EYE_DISTANCE: f64 = 2.5;
-/// The scene radius over half the box diagonal.
 const RADIUS_MARGIN: f64 = 1.0023;
-/// The front direction of the Z-up form, stored in `AssetSettings` twice.
 const FRONT: [f64; 3] = Z_UP_PAIR.0;
-/// The up direction of the `FRONT`, `RIGHT` and `HOME` cameras of the Z-up form.
 const UP: [f64; 3] = Z_UP_PAIR.1;
 
 /// `v`, a Z-up direction or offset, as the document of `axis` stores it: the
@@ -38,13 +30,11 @@ fn oriented(axis: Option<UpAxis>, v: [f64; 3]) -> [f64; 3] {
         Some(UpAxis::Z) | None => v,
     }
 }
-/// The box a design with no measured body box is fitted to.
 const UNIT_BOX: BodyBox = BodyBox {
     min: [0.0; 3],
     max: [1.0; 3],
 };
 
-/// A camera's view block: extents, eye, target and up direction.
 pub(super) struct View {
     pub(super) extents: [f64; 2],
     pub(super) eye: [f64; 3],
@@ -53,8 +43,6 @@ pub(super) struct View {
 }
 
 impl View {
-    /// The `HOME` view of `fitted`: its centre seen along `(1, -1, 1)` with
-    /// up `(0, 0, 1)`, the extents fitting its projection.
     pub(super) fn home(fitted: &BodyBox, axis: Option<UpAxis>) -> Self {
         let sqrt3 = 3f64.sqrt();
         let normal = oriented(axis, [1.0 / sqrt3, -1.0 / sqrt3, 1.0 / sqrt3]);
@@ -95,7 +83,6 @@ fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
-/// The box `HOME` fits: the union of the measured body boxes.
 pub(super) fn fitted_box(ctx: &Context<'_>) -> Option<BodyBox> {
     ctx.values
         .boxes

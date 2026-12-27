@@ -21,8 +21,8 @@ use crate::design::sketches::{
     SketchConstraint, SketchConstraintDefinition as Kind, SketchEntity as Stored,
 };
 use crate::loss::F3dLossCode;
-use crate::records::sketch_geometry::{SketchText as Record, SketchTextLayout};
-use cadmpeg_core::collections::unique_values;
+use cadmpeg_core::decode::unique_index;
+use cadmpeg_f3d_native::records::sketch_geometry::{SketchText as Record, SketchTextLayout};
 
 pub(super) struct Layouts<'a> {
     records: HashMap<&'a SketchEntityId, Option<&'a SketchConstraint>>,
@@ -31,7 +31,7 @@ pub(super) struct Layouts<'a> {
 
 impl<'a> Layouts<'a> {
     pub(super) fn new(held: &PlanarRecords<'a>) -> Self {
-        let records = unique_values(held.constraints.iter().filter_map(|constraint| {
+        let records = unique_index(held.constraints.iter().filter_map(|constraint| {
             match &constraint.definition {
                 Kind::TextFrame { text, .. } | Kind::TextPath { text, .. } => {
                     Some((text, *constraint))
@@ -111,19 +111,16 @@ impl<'a> Layouts<'a> {
                 return native("has an occupied anchor identity", losses);
             }
             out.entities.push(SketchEntity {
-                id: anchor,
-                sketch: entity.sketch.clone(),
-                definition: EntityDefinition::Free(PlanarCurve::Point(placement.anchor)),
                 roles: vec![EntityRole {
                     of: id.clone(),
                     role: DefiningRole::Anchor,
                 }],
                 construction: Some(true),
-                centerline: None,
-                native: None,
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
-                native_ref: None,
+                ..SketchEntity::new(
+                    anchor,
+                    entity.sketch.clone(),
+                    EntityDefinition::Free(PlanarCurve::Point(placement.anchor)),
+                )
             });
         }
         if let Some(Some(constraint)) = relation {
@@ -157,7 +154,10 @@ impl<'a> Layouts<'a> {
             )));
         }
         (
-            EntityForm::Text(Box::new(SketchText { text, layout })),
+            EntityForm::Text(Box::new(SketchText {
+                layout,
+                ..SketchText::new(text)
+            })),
             options,
         )
     }
@@ -173,7 +173,7 @@ fn content(stored: &Record, scope: &Scope<'_>) -> Result<TextContent, String> {
             first_reference: Some(index),
             ..
         } => {
-            let parameter = crate::ids::neutral_parameter_id_of(&stored.id, index);
+            let parameter = cadmpeg_f3d_native::ids::neutral_parameter_id_of(&stored.id, index);
             let value = scope.records.stored_value(&parameter, Quantity::LENGTH);
             if !value.is_some_and(|v| scalar_close(v.get(), stored.height.get()))
                 || !scope.parameters.iter().any(|p| {
@@ -205,7 +205,6 @@ fn content(stored: &Record, scope: &Scope<'_>) -> Result<TextContent, String> {
         }
     };
     Ok(TextContent {
-        content: NonBlankString::new(stored.text.clone()).ok_or("has blank content")?,
         font: Some(
             NonBlankString::new(stored.font_family.clone()).ok_or("has a blank font family")?,
         ),
@@ -218,10 +217,6 @@ fn content(stored: &Record, scope: &Scope<'_>) -> Result<TextContent, String> {
         angle: stored.placement().map(|p| Dimension::Literal(p.rotation)),
         horizontal,
         vertical,
-        horizontal_box: None,
-        vertical_box: None,
-        tracking: None,
-        oblique: None,
-        filled: None,
+        ..TextContent::new(NonBlankString::new(stored.text.clone()).ok_or("has blank content")?)
     })
 }

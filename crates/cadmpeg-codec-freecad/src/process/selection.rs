@@ -20,21 +20,14 @@ use crate::native::ObjectRecord;
 
 fn pick(target: PickTarget, native: Option<NonBlankString>) -> Picked {
     Picked {
-        target,
-        context: None,
         native: native.map(|name| NativeName {
             codec: codec_id!("fcstd"),
             value: NativeNameValue::Text(name),
         }),
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
+        ..Picked::new(target)
     }
 }
 
-/// A pick of the whole of an object: the result of its design record, or the
-/// object by name.
 pub(super) fn object_pick(graph: &Graph<'_>, object: &ObjectRecord) -> Option<Picked> {
     Some(match graph.design(object) {
         Some(NativeOwner::Feature(id)) => pick(PickTarget::FeatureResult(id.clone()), None),
@@ -46,8 +39,6 @@ pub(super) fn object_pick(graph: &Graph<'_>, object: &ObjectRecord) -> Option<Pi
     })
 }
 
-/// A pick of a subelement of an object, or of the whole object where `sub` is
-/// empty, with the workpiece that places the object.
 pub(super) fn entry(
     graph: &Graph<'_>,
     workpieces: &Workpieces<'_>,
@@ -63,13 +54,15 @@ pub(super) fn entry(
                 Some(place) => place.source.clone(),
                 None => graph.design(object).cloned(),
             };
-            pick(PickTarget::Native { within }, Some(sub))
+            match graph.frame_part(within.as_ref(), sub.as_str()) {
+                Some(part) => pick(part, None),
+                None => pick(PickTarget::Native { within }, Some(sub)),
+            }
         }
     };
     Some((place.map(|place| place.index), picked))
 }
 
-/// The entries as one selection for each workpiece, in source order.
 pub(super) fn source(entries: Vec<(Option<u32>, Picked)>) -> Option<GeometrySource> {
     let mut grouped: Vec<(Option<u32>, Vec<Picked>)> = Vec::new();
     for (workpiece, pick) in entries {
@@ -83,28 +76,26 @@ pub(super) fn source(entries: Vec<(Option<u32>, Picked)>) -> Option<GeometrySour
         .map(|(workpiece, picks)| {
             Some(WorkpieceSelection {
                 workpiece,
-                selection: ordered_selection(picks)?,
+                ..WorkpieceSelection::new(ordered_selection(picks)?)
             })
         })
         .collect::<Option<Vec<_>>>()?;
     (!selections.is_empty()).then_some(GeometrySource::Selection(selections))
 }
 
-/// Fixed points in setup space.
 pub(super) fn points(points: Vec<FinitePoint3>) -> GeometrySource {
     GeometrySource::Points(
         points
             .into_iter()
-            .map(|point| ProcessConstruction {
-                workpiece: None,
-                construction: Construction::<kinds::Point> {
+            .map(|point| {
+                ProcessConstruction::new(Construction::<kinds::Point> {
                     inputs: Vec::new(),
                     after: Vec::new(),
                     solution: None,
                     mode: None,
                     resolved: Some(point),
                     resolved_in: BTreeMap::new(),
-                },
+                })
             })
             .collect(),
     )

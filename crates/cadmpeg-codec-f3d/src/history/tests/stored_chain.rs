@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The stored order of a Fusion history chain (f3d.md §3.1, "History chain").
 
-use cadmpeg_asm::history::{delta_state_offsets, read_delta_state_header, DeltaStateHeaderRead};
+use cadmpeg_asm::history::{delta_state_offsets, read_delta_state};
 use cadmpeg_asm::kernel_header::RefWidth;
 use cadmpeg_asm::nurbs::reader::take_tagged_int;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::View;
 
-use crate::history::PREAMBLE;
+use cadmpeg_f3d_native::history_records::framing::PREAMBLE;
 
-/// The `.smbh` history stream of the Fusion archive `archive`.
 fn history_stream(archive: &'static [u8]) -> Vec<u8> {
     crate::test_support::with_decode_context(|ctx| {
         let scan =
@@ -41,14 +40,10 @@ fn a_stored_chain_of_five_states_stands_in_node_index_order() {
         .collect::<Option<Vec<_>>>()
         .expect("four preamble references");
     assert_eq!(references, [-1, 0, 1, -1]);
-    // Identity, previous, next and node references in stream order: the
-    // head state first, the root state second, and a state between them
-    // last.
     let headers = delta_state_offsets(&stream)
         .into_iter()
         .map(|offset| {
-            let DeltaStateHeaderRead::Framed(header) =
-                read_delta_state_header(&stream, offset, RefWidth::Four)
+            let Ok(Some((header, _))) = read_delta_state(&stream, offset, RefWidth::Four, |_| {})
             else {
                 panic!("a framed delta_state at {offset}");
             };

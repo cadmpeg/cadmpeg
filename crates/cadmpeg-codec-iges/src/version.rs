@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Global field 23 declarations and their relationship to parser grammars.
 
-use crate::global::GlobalTable;
 use crate::IgesVersion;
 
 /// Whether field 23 selected a Global table this codec verified for the version
 /// the source declared, and if not, why not.
 ///
-/// Distinct from [`GlobalTable`], which names the grammar actually used. This
+/// Distinct from [`GlobalTable`](crate::global::GlobalTable), which names the grammar actually used. This
 /// names the relationship between that grammar and the declaration: a decode
 /// can use the shared 5.1--5.3 grammar because the file names one of those
 /// versions, because field 23 was unreadable, or because field 23 named a value
@@ -17,11 +16,9 @@ pub(crate) enum DialectRecovery<'a> {
     /// Field 23 names a version whose Global table this codec verified against
     /// that version's own specification. The only state that charges no loss.
     Verified,
-    /// The Global table was not verified for the source declaration.
     Unverified(UnverifiedDialectRecovery<'a>),
 }
 
-/// Why the selected Global table was not verified for the source declaration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum UnverifiedDialectRecovery<'a> {
     /// Field 23 does not read as an integer; the specification default stood in.
@@ -51,10 +48,6 @@ pub(crate) enum VersionFlag {
     V5_3 = 11,
 }
 
-// `ALL` is the whole table, in table order: walking the successor chain from the
-// first entry visits every entry exactly once, so a variant missing from `ALL`
-// -- which `exact` would then answer `None` for, and `effective` would clamp --
-// runs the walk off the end of the array and fails to compile.
 const _: () = {
     let mut index = 0;
     let mut expected = VersionFlag::MIN;
@@ -90,10 +83,6 @@ impl VersionFlag {
     ];
     const MIN: i64 = 1;
 
-    /// The entry after this one in the version table.
-    ///
-    /// Exhaustive over the variants, so a new version must state its place and
-    /// the const block above then proves `ALL` carries it.
     const fn next(self) -> Option<Self> {
         match self {
             Self::V1_0 => Some(Self::AnsiY1426M1981),
@@ -110,7 +99,6 @@ impl VersionFlag {
         }
     }
 
-    /// Returns the exact table entry, without applying postprocessor recovery.
     pub(crate) const fn exact(value: i64) -> Option<Self> {
         let mut index = 0;
         while index < Self::ALL.len() {
@@ -161,20 +149,6 @@ impl VersionFlag {
             Self::V5_1 => "5.1",
             Self::V5_2 => "5.2",
             Self::V5_3 => "5.3",
-        }
-    }
-
-    pub(crate) const fn global_table(self) -> GlobalTable {
-        match self {
-            Self::V4_0 => GlobalTable::V4_0,
-            Self::V5_0 => GlobalTable::V5_0,
-            Self::V5_1 | Self::V5_2 | Self::V5_3 => GlobalTable::V5Later,
-            Self::V1_0
-            | Self::AnsiY1426M1981
-            | Self::V2_0
-            | Self::V3_0
-            | Self::AsmeAnsiY1426M1987
-            | Self::AsmeY1426M1989 => GlobalTable::Legacy,
         }
     }
 

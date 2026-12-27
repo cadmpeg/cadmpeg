@@ -12,15 +12,13 @@ use cadmpeg_ir::units::FiniteVector;
 use crate::mesh::MeshExpand;
 
 use crate::chunks::{chunk_at, ArchiveVersion, FramingError};
-use crate::objects::parse_class_wrapper;
+use crate::class_wrapper::parse_class_wrapper;
 use crate::wire::Uuid;
 use cadmpeg_core::decode::collect::ExactVec;
 
 const ANONYMOUS: u32 = 0x4000_8000;
 const ITEM_CAP: usize = 1 << 20;
 
-/// Lower bound on one polyedge segment's on-disk size (97-byte body layout
-/// before the anonymous chunk header; see [`segment`]).
 const MIN_SEGMENT_BYTES: usize = 97;
 pub(crate) const CURVE_CLASS: Uuid = Uuid::from_canonical([
     0x39, 0xff, 0x3d, 0xd3, 0xfe, 0x0f, 0x48, 0x07, 0x9d, 0x59, 0x18, 0x5f, 0x0d, 0x73, 0xc0, 0xe4,
@@ -51,25 +49,12 @@ pub(crate) struct PersistentReference {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct HistoryReference {
-    pub(crate) curve: crate::history::ObjectReference,
-    pub(crate) sub_domain: [f64; 2],
-    pub(crate) domains: Option<EdgeDomains>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PolyEdge<R, P = f64, D = [f64; 2]> {
     pub(crate) parameters: Vec<P>,
     pub(crate) segments: Vec<Segment<R, D>>,
 }
 
 pub(crate) type PersistentPolyEdge = PolyEdge<PersistentReference, FiniteReal, FiniteVector<2>>;
-
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct HistoryPolyEdge {
-    pub(crate) polyedge: PolyEdge<HistoryReference>,
-    pub(crate) evaluation_mode: i32,
-}
 
 fn refused(offset: usize, error: &CodecError) -> FramingError {
     match error {
@@ -116,11 +101,6 @@ fn req_bool(view: &mut View<'_>) -> Result<bool, FramingError> {
     }
 }
 
-/// Reads a committed 32-bit count and proves it against the remaining window as
-/// a [`BoundedCount`] over `width`-byte elements under the codec-local
-/// `ITEM_CAP`.
-///
-/// [`BoundedCount`]: cadmpeg_core::decode::BoundedCount
 fn counted(
     view: &mut View<'_>,
     width: usize,

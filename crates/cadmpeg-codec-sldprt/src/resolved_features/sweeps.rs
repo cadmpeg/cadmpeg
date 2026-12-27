@@ -1,11 +1,12 @@
 //! Owned sweep path references and generated circular sections.
 
-mod paths;
+pub(crate) mod paths;
 pub(super) mod read;
 pub(super) mod section;
 
 use super::scalars::LaneObjects;
 use super::selections::{header_word_source_at, short_component_source_at};
+use super::stream_votes::StreamVotes;
 use super::terminations::sweep_source_feature;
 use crate::design_read::nodes::{Node, Role};
 use crate::design_read::sketches::{Sketch, SketchEntity};
@@ -13,7 +14,7 @@ use crate::design_read::spatial_sketches::SpatialSketchEntity;
 use crate::design_read::SweepPath;
 use crate::loss::SldprtLossCode;
 use crate::records::{Feature, FeatureHistory, FeatureInputLane};
-use crate::sole::{sole, unanimous};
+use crate::sole::{sole, unanimous_by};
 use cadmpeg_ir::design::ids::{SketchEntityId, SpatialSketchEntityId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveLength;
@@ -25,13 +26,6 @@ pub(crate) struct Geometry<'a> {
     pub(crate) spatial_entities: &'a mut Vec<SpatialSketchEntity>,
 }
 
-/// The positions in `entities` of the entities that `curves` select, in path
-/// order. A curve selects the one entity that `represents` it, else the
-/// `entity` that it states, which `entities` gains when it lacks the
-/// identifier. `same` gives whether two entities of one identifier agree.
-///
-/// A curve that several entities represent and an entity that two curves
-/// select bind no path, and `entities` stays as it is.
 fn bind<E, G>(
     entities: &mut Vec<E>,
     curves: Vec<paths::Curve<G>>,
@@ -131,7 +125,7 @@ fn bind_path(
                     entity.sketch == *sketch
                         && entity.construction != Some(true)
                         && entity.native_ref.as_deref() == Some(curve.native.as_str())
-                        && entity.geometry == curve.geometry
+                        && paths::same_line(&entity.geometry, &curve.geometry)
                 },
                 |curve| {
                     let id = SpatialSketchEntityId::mint(identifier(sketch.as_str(), curve.offset))
@@ -175,21 +169,20 @@ fn assumptions<G>(read: &paths::ReadPath<G>) -> Vec<paths::Assumption> {
     assumed
 }
 
-fn same_curves<G: PartialEq>(
+fn same_curves<G>(
     left: Option<paths::ReadPath<G>>,
     right: Option<paths::ReadPath<G>>,
+    same: impl Fn(&G, &G) -> bool,
 ) -> bool {
-    match (left, right) {
-        (Some(left), Some(right)) => {
-            left.orientation_assumed == right.orientation_assumed
-                && left
-                    .curves
-                    .iter()
-                    .map(|curve| &curve.geometry)
-                    .eq(right.curves.iter().map(|curve| &curve.geometry))
-        }
-        _ => false,
-    }
+    left.zip(right).is_some_and(|(left, right)| {
+        left.orientation_assumed == right.orientation_assumed
+            && left.curves.len() == right.curves.len()
+            && left
+                .curves
+                .iter()
+                .zip(&right.curves)
+                .all(|(left, right)| same(&left.geometry, &right.geometry))
+    })
 }
 
 fn agrees<'map>(
@@ -203,16 +196,17 @@ fn agrees<'map>(
         Role::Sketch(_) => same_curves(
             paths::planar(first, native, classes(first.id.as_str())),
             paths::planar(other, native, classes(other.id.as_str())),
+            paths::same_curve,
         ),
-        Role::SpatialSketch(_) => {
-            same_curves(paths::spatial(first, native), paths::spatial(other, native))
-        }
+        Role::SpatialSketch(_) => same_curves(
+            paths::spatial(first, native),
+            paths::spatial(other, native),
+            paths::same_line,
+        ),
         _ => false,
     }
 }
 
-/// The placements of a sweep's component sources that no stored surface
-/// confirms.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct SourceForms {
     /// The section it uses, or its path, names its sketch at prefix +41.
@@ -221,8 +215,6 @@ struct SourceForms {
     section_header: bool,
 }
 
-/// The unconfirmed placements through which a lane names the sketches of the
-/// sweep `record`.
 fn source_forms(record: &Feature, lanes: &LaneObjects<'_>) -> SourceForms {
     let mut forms = SourceForms::default();
     for (lane, objects) in lanes.iter() {
@@ -244,8 +236,6 @@ fn source_forms(record: &Feature, lanes: &LaneObjects<'_>) -> SourceForms {
     forms
 }
 
-/// The path operand each lane that holds `record` states, and whether a lane
-/// stores a wire contact that states no unique path.
 fn votes<'a>(
     record: &Feature,
     lanes: &LaneObjects<'a>,
@@ -265,43 +255,62 @@ fn votes<'a>(
     (votes, retained)
 }
 
-/// The operand of the first of `votes`, when every other vote states the same.
-fn agreed_operand<'v>(votes: &'v [(&FeatureInputLane, read::Read)]) -> Option<&'v read::Operand> {
-    unanimous(
-        votes
-            .iter()
-            .map(|(_, read)| read.operand().map(read::Operand::stated)),
-    )??;
-    votes.first()?.1.operand()
+/// The lane and the operand that give the path: the lanes that name a source
+/// name one.
+fn agreed_operand<'v, 'a>(
+    votes: &'v [(&'a FeatureInputLane, read::Read)],
+) -> Option<(&'a FeatureInputLane, &'v read::Operand)> {
+    let mut stored = votes
+        .iter()
+        .filter_map(|(lane, read)| Some((*lane, read.operand()?)))
+        .peekable();
+    if stored.clone().all(|(_, operand)| operand.source.is_none()) {
+        return stored.next();
+    }
+    unanimous_by(
+        stored.filter(|(_, operand)| operand.source.is_some()),
+        |(_, left), (_, right)| left.source == right.source,
+    )
 }
 
-/// The operands of a sweep that its lanes store.
+#[derive(Clone)]
 pub(crate) struct SweepOperands {
-    /// The record whose sketch or curve is the path.
     pub(crate) path: Option<String>,
-    /// The radius of a generated circular section.
     pub(crate) radius: Option<PositiveLength>,
 }
 
-/// The operands of the sweep `record` that every lane that holds it stores.
+impl SweepOperands {
+    /// Take what this lane does not store from what the lanes together state.
+    pub(crate) fn inherit(&mut self, base: &Self) {
+        self.path = self.path.take().or_else(|| base.path.clone());
+        self.radius = self.radius.or(base.radius);
+    }
+}
+
 pub(crate) fn operands(
     record: &Feature,
     histories: &[FeatureHistory],
     lanes: &[FeatureInputLane],
+    streams: &StreamVotes,
 ) -> Option<SweepOperands> {
     let (votes, _) = votes(record, &LaneObjects::new(histories, lanes));
-    let operand = agreed_operand(&votes)?;
+    let stored = || {
+        votes
+            .iter()
+            .filter_map(|(lane, read)| Some((*lane, read.operand()?)))
+    };
+    stored().next()?;
     Some(SweepOperands {
-        path: operand
-            .source
+        path: streams
+            .stored(stored().map(|(lane, operand)| (lane, operand.source)))
             .and_then(|source| sweep_source_feature(source, record, histories))
             .map(|feature| feature.id.clone()),
-        radius: operand.radius_mm.and_then(PositiveLength::new),
+        radius: streams
+            .stored(stored().map(|(lane, operand)| (lane, operand.radius_mm)))
+            .and_then(PositiveLength::new),
     })
 }
 
-/// Read the sweeps of `nodes`, adding to `geometry` the path curves that its
-/// sketches lack.
 pub(crate) fn sweeps<'map>(
     nodes: &[Node],
     histories: &[FeatureHistory],
@@ -348,19 +357,17 @@ pub(crate) fn sweeps<'map>(
             continue;
         }
         let (votes, retained) = votes(record, &lanes);
-        let Some((lane, first)) = votes.first() else {
-            continue;
-        };
-        if first.operand().is_none() {
-            if retained {
-                losses.push(SldprtLossCode::FeatureSweepPathRetained.note(format!(
-                    "{} retains its unreadable sweep path records.",
-                    node.id
-                )));
-            }
+        if retained {
+            losses.push(SldprtLossCode::FeatureSweepPathRetained.note(format!(
+                "{} retains its unreadable sweep path records.",
+                node.id
+            )));
             continue;
         }
-        let Some(operand) = agreed_operand(&votes) else {
+        if votes.iter().all(|(_, read)| read.operand().is_none()) {
+            continue;
+        }
+        let Some((lane, operand)) = agreed_operand(&votes) else {
             losses.push(SldprtLossCode::FeatureSweepPathRetained.note(format!(
                 "{} retains disagreeing sweep path records.",
                 node.id
@@ -386,7 +393,7 @@ pub(crate) fn sweeps<'map>(
             let native = producer.native_ref.as_str();
             if votes
                 .iter()
-                .skip(1)
+                .filter(|(other, read)| read.operand().is_some() && other.id != lane.id)
                 .any(|(other, _)| !agrees(producer, native, lane, other, classes))
             {
                 return None;

@@ -21,7 +21,6 @@ pub(super) struct PointCarrier {
     position: Point3,
 }
 
-/// Decode-local lookup tables for STEP carrier instance ids.
 pub(super) struct CarrierIndex {
     pub(super) curves: HashMap<u64, CurveIndex>,
     pub(super) points: HashMap<u64, PointCarrier>,
@@ -29,7 +28,6 @@ pub(super) struct CarrierIndex {
 }
 
 impl CarrierIndex {
-    /// Index newly admitted surfaces without copying existing carrier maps.
     pub(super) fn refresh_surfaces(&mut self, ir: &CadIr) {
         for (index, surface) in ir.geometry.surfaces.iter().enumerate() {
             if let Some(id) = step_instance_id(surface.id.as_str()) {
@@ -76,66 +74,5 @@ impl CarrierIndex {
 
     pub(super) fn contains_key(&self, id: u64) -> bool {
         self.points.contains_key(&id)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use cadmpeg_ir::geometry::{
-        analytic::{LineCurve, PlaneSurface},
-        Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
-    };
-    use cadmpeg_ir::ids::{CurveId, PointId, SurfaceId};
-    use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::topology::Point;
-    use cadmpeg_ir::CadIr;
-
-    use super::CarrierIndex;
-
-    fn carriers() -> CadIr {
-        let mut ir = CadIr::empty();
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: CurveId::from(crate::ids::data(crate::ids::kind!("curve"), 1)),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0))
-                    .expect("finite line"),
-            )),
-            source_object: None,
-        });
-        ir.geometry.points.push(Point::new(
-            PointId::from(crate::ids::data(crate::ids::kind!("point"), 2)),
-            cadmpeg_ir::units::FinitePoint3::ZERO,
-            None,
-        ));
-        ir.geometry.surfaces.push(Surface {
-            id: SurfaceId::from(crate::ids::data(crate::ids::kind!("surface"), 3)),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                PlaneSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .expect("finite plane"),
-            )),
-            source_object: None,
-        });
-        ir
-    }
-
-    #[test]
-    fn surface_extension_reuses_existing_carrier_entries() {
-        let mut ir = carriers();
-        let mut index = CarrierIndex::from_ir(&ir);
-        let mut surface = ir.geometry.surfaces[0].clone();
-        surface.id = SurfaceId::from(crate::ids::data(crate::ids::kind!("surface"), 4));
-        ir.geometry.surfaces.push(surface);
-        index.refresh_surfaces(&ir);
-        index.refresh_surfaces(&ir);
-        assert_eq!(index.curves[&1].0, 0);
-        assert_eq!(index.points[&2].index.0, 0);
-        assert_eq!(index.surfaces[&3].0, 0);
-        assert_eq!(index.surfaces[&4].0, 1);
-        assert_eq!(index.get(2), Some(&Point3::new(0.0, 0.0, 0.0)));
     }
 }

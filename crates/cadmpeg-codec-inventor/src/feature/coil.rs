@@ -3,14 +3,15 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use cadmpeg_core::decode::unique_index;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::{
-    ClassId, FeatureInventory, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty,
+    FeatureInventory, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty,
     PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily,
 };
+use crate::label::ClassId;
 use crate::loss::InventorLossCode;
+use crate::units::point_mm;
 
 pub(crate) const CLASS_BYTES: [u8; 16] = [
     0xda, 0x14, 0x19, 0xb4, 0xd2, 0x11, 0xda, 0xd0, 0x60, 0x00, 0x12, 0xa9, 0x9d, 0xcc, 0xef, 0xb0,
@@ -69,16 +70,8 @@ pub(crate) fn admission<'a>(
             && record.identity.type_id.as_str() == crate::pmdc::type_id_string(expected))
         .then_some(record)
     };
-    if !slot(0, super::PART_OPERATION_TYPE).is_some_and(|record| {
-        matches!(
-            record.kind,
-            PmDcFeaturePropertyKind::Enumeration {
-                family: PmDcFeatureEnumFamily::PartOperation,
-                type_value: 5,
-                value: 1,
-            }
-        )
-    }) {
+    if slot(0, super::PART_OPERATION_TYPE).and_then(PmDcFeatureProperty::part_operation) != Some(1)
+    {
         return Err(NativeReason::Operation);
     }
     if !slot(1, super::BOUNDARY_PATCH_TYPE).is_some_and(|record| {
@@ -92,7 +85,7 @@ pub(crate) fn admission<'a>(
     }) {
         return Err(NativeReason::Profile);
     }
-    if !slot(2, super::WORK_AXIS_TYPE).is_some_and(|record| {
+    if !slot(2, crate::sketch::spatial::WORK_AXIS_TYPE).is_some_and(|record| {
         matches!(
             &record.kind,
             PmDcFeaturePropertyKind::WorkAxis {
@@ -119,15 +112,7 @@ pub(crate) fn native_losses(
     {
         return Vec::new();
     }
-    let properties = unique_index(inventory.properties.iter().map(|record| {
-        (
-            (
-                record.identity.segment_token.as_str(),
-                record.identity.record_ordinal,
-            ),
-            record,
-        )
-    }));
+    let properties = crate::record_identity::record_index(&inventory.properties);
     let placed = nodes
         .native()
         .map(|(node, _)| node.record.as_str())
@@ -166,9 +151,6 @@ pub(crate) fn native_losses(
         .collect()
 }
 
-#[cfg(test)]
-pub(crate) mod tests;
-
 pub(super) const EXTENT_TYPE: [u8; 16] = [
     0xb8, 0x0c, 0xb1, 0x4f, 0xd2, 0x11, 0x58, 0xd6, 0x60, 0x00, 0x13, 0xa9, 0x9d, 0xcc, 0xef, 0xb0,
 ];
@@ -197,7 +179,7 @@ pub(super) fn parse_extent(
 pub(super) fn project(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     source: &PmDcFeature,
-    label: &super::PmDcFeatureLabel,
+    label: &crate::label::PmDcFeatureLabel,
     index: &super::ProjectionIndex<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Option<Result<super::FeatureResult, cadmpeg_core::CodecError>> {
@@ -212,15 +194,7 @@ pub(super) fn project(
         PmDcFeaturePropertyKind::Boolean { value, .. } => Some(value),
         _ => None,
     };
-    let PmDcFeaturePropertyKind::Enumeration {
-        family: PmDcFeatureEnumFamily::PartOperation,
-        type_value: 5,
-        value,
-    } = property(0)?.kind
-    else {
-        return None;
-    };
-    let op = output_operation(value)?;
+    let op = super::operation::BodyBoolean::from_code(property(0)?.part_operation()?)?;
     let PmDcFeaturePropertyKind::Enumeration {
         family: PmDcFeatureEnumFamily::Auxiliary,
         type_value: 3,
@@ -262,10 +236,8 @@ pub(super) fn project(
         Operation::Coil {
             profile: boundary.resolve(index),
             helix: Box::new(Helix {
-                placement,
-                start: None,
-                shape,
                 hand: Some(Dimension::Literal(hand(boolean(4)?))),
+                ..Helix::new(placement, shape)
             }),
             op,
             options,
@@ -336,17 +308,6 @@ fn shape(
     })
 }
 
-fn output_operation(value: u16) -> Option<super::operation::BodyBoolean> {
-    use super::operation::BodyBoolean;
-    Some(match value {
-        1 => BodyBoolean::NewBody,
-        2 => BodyBoolean::Cut,
-        3 => BodyBoolean::Join,
-        4 => BodyBoolean::Intersect,
-        _ => return None,
-    })
-}
-
 fn hand(counterclockwise: bool) -> cadmpeg_ir::design::options::Hand {
     use cadmpeg_ir::design::options::Hand;
     if counterclockwise {
@@ -364,17 +325,13 @@ fn axis_frame(
     cadmpeg_ir::design::construction::Construction<cadmpeg_ir::design::construction::kinds::Frame>,
 > {
     use cadmpeg_ir::design::construction::Construction;
-    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::math::Vector3;
     use cadmpeg_ir::units::{reference::ReferenceRule, FinitePoint3, UnitVector3};
     let origin = origin.map(cadmpeg_ir::scalar::FiniteReal::get);
     let span = span.map(cadmpeg_ir::scalar::FiniteReal::get);
     let sign = if reversed { -1.0 } else { 1.0 };
     let z = UnitVector3::normalized(Vector3::new(span[0] * sign, span[1] * sign, span[2] * sign))?;
-    let origin = FinitePoint3::new(Point3::new(
-        origin[0] * 10.0,
-        origin[1] * 10.0,
-        origin[2] * 10.0,
-    ))?;
+    let origin = FinitePoint3::new(point_mm(&origin))?;
     let x = ReferenceRule::INVENTOR_COIL.direction(z);
     Some(Construction {
         resolved: Some(cadmpeg_ir::design::construction::FrameValue::from_axes(

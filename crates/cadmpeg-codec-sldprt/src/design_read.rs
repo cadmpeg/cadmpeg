@@ -2,7 +2,7 @@
 //! What the decode reads of a part's design: the codec's own records, from
 //! which the design layer is stated.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_ir::design::ids::{ConfigurationId, ParameterId};
 use cadmpeg_ir::design::ids::{SketchEntityId, SpatialSketchEntityId};
@@ -21,11 +21,9 @@ use relations::SketchConstraint;
 use sketches::{Sketch, SketchEntity, SketchText};
 use spatial_sketches::{SpatialSketch, SpatialSketchConstraint, SpatialSketchEntity};
 
-/// The parameter values that each configuration's own lane states.
 pub(crate) type ConfigurationValues =
     HashMap<ConfigurationId, BTreeMap<ParameterId, ParameterValue>>;
 
-/// The exact selection read from a sweep's path record.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum SweepPath {
     Direct,
@@ -37,7 +35,6 @@ pub(crate) enum SweepPath {
 #[derive(Debug, Default, Clone, PartialEq)]
 pub(crate) struct DesignRead {
     pub(crate) nodes: Vec<Node>,
-    /// The nodes of each configuration that its own lane enriches.
     pub(crate) configuration_nodes: HashMap<ConfigurationId, Vec<Node>>,
     pub(crate) sweep_paths: HashMap<String, SweepPath>,
     pub(crate) configuration_sweep_paths: HashMap<ConfigurationId, HashMap<String, SweepPath>>,
@@ -45,15 +42,55 @@ pub(crate) struct DesignRead {
     pub(crate) parameters: Vec<Parameter>,
     pub(crate) values: ConfigurationValues,
     pub(crate) sketches: Vec<Sketch>,
+    pub(crate) sketch_supports: HashMap<String, String>,
     pub(crate) sketch_entities: Vec<SketchEntity>,
     pub(crate) sketch_texts: Vec<SketchText>,
     pub(crate) sketch_constraints: Vec<SketchConstraint>,
     pub(crate) spatial_sketches: Vec<SpatialSketch>,
     pub(crate) spatial_sketch_entities: Vec<SpatialSketchEntity>,
     pub(crate) spatial_sketch_constraints: Vec<SpatialSketchConstraint>,
-    /// The suppression flag fields that the archive walk of each lane read,
-    /// by lane id.
-    pub(crate) flag_fields: HashMap<String, crate::resolved_features::suppression::WalkedFields>,
-    /// The start class tags and the end specs that the archive walk of each lane read.
-    pub(crate) walked_starts: crate::resolved_features::extrusion_start::WalkedStartTags,
+    pub(crate) flag_fields: HashMap<String, crate::carchive::WalkedFields>,
+    pub(crate) walked_starts: crate::design_read::WalkedStartTags,
+}
+
+impl DesignRead {
+    pub(crate) fn sketch_record_ids(&self) -> HashSet<&str> {
+        self.sketches
+            .iter()
+            .map(|sketch| sketch.id.as_str())
+            .chain(
+                self.sketch_entities
+                    .iter()
+                    .map(|entity| entity.id().as_str()),
+            )
+            .chain(
+                self.sketch_constraints
+                    .iter()
+                    .map(|constraint| constraint.id.as_str()),
+            )
+            .chain(
+                self.spatial_sketches
+                    .iter()
+                    .map(|sketch| sketch.id.as_str()),
+            )
+            .chain(
+                self.spatial_sketch_entities
+                    .iter()
+                    .map(|entity| entity.id().as_str()),
+            )
+            .chain(
+                self.spatial_sketch_constraints
+                    .iter()
+                    .map(|constraint| constraint.id.as_str()),
+            )
+            .collect()
+    }
+}
+
+#[derive(Debug, Default, Clone, PartialEq)]
+pub(crate) struct WalkedStartTags {
+    pub(crate) tags: std::collections::HashMap<String, Vec<u16>>,
+    pub(crate) ends: std::collections::HashMap<String, Vec<crate::carchive::reader::WalkedEndSpec>>,
+    pub(crate) starts: std::collections::HashMap<String, Vec<crate::carchive::reader::WalkedStart>>,
+    pub(crate) types: std::collections::HashMap<String, Vec<(usize, u32)>>,
 }

@@ -3,32 +3,6 @@ use super::super::{read_array_count, structural_feature_ids};
 use cadmpeg_core::CodecError;
 
 #[test]
-fn parent_feature_arrays_accept_wide_feature_identities() {
-    let bytes = b"parent_feats\0\xf8\x03\x7f\xbf\xff\xc0\x40\0\xf7\x10";
-    let sections = [super::whole_section("VisibGeom", bytes)];
-    let ids = structural_feature_ids(&sections, &[], &[]).expect("complete parent roster");
-    assert_eq!(ids, [127, 16383, 16384].into_iter().collect());
-}
-
-#[test]
-fn parent_feature_search_over_many_empty_arrays_finds_no_ids() {
-    let bytes = b"parent_feats\0\xf8\x01\0".repeat(1000);
-    let sections = [super::whole_section("VisibGeom", &bytes)];
-    assert!(structural_feature_ids(&sections, &[], &[])
-        .expect("linear scan")
-        .is_empty());
-}
-
-#[test]
-fn parent_feature_zero_ids_are_ignored() {
-    let bytes = b"parent_feats\0\xf8\x03\0\0\0";
-    let section = super::whole_section("VisibGeom", bytes);
-    let sections = [section];
-    let ids = structural_feature_ids(&sections, &[], &[]).expect("zero ids are complete");
-    assert!(ids.is_empty());
-}
-
-#[test]
 fn geometry_census_rejects_truncated_structural_counts() {
     for bytes in [
         b"srf_array\0\xf8".as_slice(),

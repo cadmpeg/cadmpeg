@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The features of the timelines of a design, read from its parameter scopes.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::{SketchId, SpatialSketchId};
@@ -12,32 +12,29 @@ use crate::design::feature_project::scope_order::authored_scope_ordinals_for_str
 use crate::design::feature_project::scope_order::ScopeOrder;
 use crate::design::sketch_names::exact_scope_placement;
 use crate::design::{design_feature_family, DesignFeatureFamily};
-use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
 use crate::record_ids::{neutral_feature_id, neutral_sketch_id, neutral_spatial_sketch_id};
-use crate::records::entity_header::DesignFeatureTimeline;
-use crate::records::feature::item_name::DesignItemName;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::sketch_placement::DesignSketchPlacement;
+use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
+use cadmpeg_f3d_native::records::feature::item_name::DesignItemName;
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignFeatureKind, DesignParameterScope, DesignScopeTailFlags,
+};
+use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
 
 #[cfg(test)]
 mod tests;
 
-/// One feature of a timeline.
 #[derive(Debug, Clone)]
 pub(crate) struct Feature<'a> {
     pub(crate) scope: &'a DesignParameterScope,
     pub(crate) id: FeatureId,
-    /// The position of the feature in its stream.
     pub(crate) ordinal: u64,
     pub(crate) name: String,
     pub(crate) suppressed: bool,
-    /// The ids of the planar and of the spatial sketch that a Sketch scope
-    /// places, one of which the design states.
     pub(crate) sketch: Option<(SketchId, SpatialSketchId)>,
 }
 
-/// The authored position of the scopes of every stream that states an order.
 pub(crate) fn ordinals<'a>(
     scopes: &'a [DesignParameterScope],
     timelines: &[DesignFeatureTimeline],
@@ -53,19 +50,20 @@ pub(crate) fn ordinals<'a>(
         if let Ok(found) = authored_scope_ordinals_for_stream(&stream, timelines) {
             order.positions.extend(found.positions);
             order.datum_envelopes.extend(found.datum_envelopes);
+            order.leaders.extend(found.leaders);
+            order.items.extend(found.items);
         }
     }
     order
 }
 
-/// The feature of each scope that `ordinals` positions, in the order of
-/// `scopes`.
 pub(crate) fn read<'a>(
     scopes: &'a [DesignParameterScope],
     ordinals: &ScopeOrder<'_>,
     placements: &[DesignSketchPlacement],
     losses: &mut Vec<LossNote>,
 ) -> Vec<Feature<'a>> {
+    let leaders = leaders(scopes, ordinals);
     scopes
         .iter()
         .filter_map(|scope| {
@@ -74,6 +72,16 @@ pub(crate) fn read<'a>(
             let placement = (scope.kind() == DesignFeatureKind::Sketch)
                 .then(|| exact_scope_placement(scope, placements))
                 .flatten();
+            if let Some(item) = leaders.get(scope.id.as_str()) {
+                return Some(Feature {
+                    scope,
+                    id: neutral_feature_id(scope),
+                    ordinal,
+                    name: name(item, &mut Vec::new()),
+                    suppressed: suppressed(item, &mut Vec::new()),
+                    sketch: None,
+                });
+            }
             Some(Feature {
                 scope,
                 id: neutral_feature_id(scope),
@@ -93,7 +101,44 @@ pub(crate) fn read<'a>(
         .collect()
 }
 
-/// The ids of the scopes that are features of a timeline.
+fn leaders<'a>(
+    scopes: &'a [DesignParameterScope],
+    ordinals: &ScopeOrder<'_>,
+) -> HashMap<&'a str, &'a DesignParameterScope> {
+    if ordinals.leaders.is_empty() {
+        return HashMap::new();
+    }
+    let by_record = scopes
+        .iter()
+        .filter_map(|scope| Some(((native_stream(&scope.id)?, scope.record_index), scope)))
+        .collect::<HashMap<_, _>>();
+    scopes
+        .iter()
+        .filter_map(|scope| {
+            let stream = native_stream(&scope.id)?;
+            let item = ordinals.leaders.get(&(stream, scope.record_index))?;
+            Some((scope.id.as_str(), *by_record.get(&(stream, *item))?))
+        })
+        .collect()
+}
+
+pub(crate) fn linked_features(
+    scopes: &[DesignParameterScope],
+    ordinals: &ScopeOrder<'_>,
+) -> BTreeMap<FeatureId, BTreeSet<FeatureId>> {
+    let leaders = leaders(scopes, ordinals);
+    let mut linked = BTreeMap::<_, BTreeSet<_>>::new();
+    for scope in scopes {
+        if let Some(item) = leaders.get(scope.id.as_str()) {
+            linked
+                .entry(neutral_feature_id(item))
+                .or_default()
+                .insert(neutral_feature_id(scope));
+        }
+    }
+    linked
+}
+
 pub(crate) fn scope_ids(
     scopes: &[DesignParameterScope],
     timelines: &[DesignFeatureTimeline],
@@ -112,9 +157,6 @@ pub(crate) fn scope_ids(
         .collect()
 }
 
-/// The name of the timeline item of `scope`. A composed name is charged where
-/// Fusion shows other words than the kind spelling. The names of canvases,
-/// decals and pasted occurrences come from other records.
 fn name(scope: &DesignParameterScope, losses: &mut Vec<LossNote>) -> String {
     if let Some(name) = stored_name(scope) {
         return name;
@@ -147,7 +189,6 @@ fn name(scope: &DesignParameterScope, losses: &mut Vec<LossNote>) -> String {
     name
 }
 
-/// The name that the records of `scope` store.
 pub(crate) fn stored_name(scope: &DesignParameterScope) -> Option<String> {
     scope
         .display_name
@@ -160,7 +201,6 @@ pub(crate) fn stored_name(scope: &DesignParameterScope) -> Option<String> {
         .or_else(|| paste_copy::timeline_name(scope))
 }
 
-/// The loss of the name `name` that no record of `scope` stores.
 pub(crate) fn composed_name_loss(scope: &DesignParameterScope, name: &str) -> LossNote {
     F3dLossCode::FeatureConstructionNameComposed.note(format!(
         "{} scope {} stores no name and takes the composed name {name:?}; Fusion composes a default name in the language of the reading session.",
@@ -169,10 +209,46 @@ pub(crate) fn composed_name_loss(scope: &DesignParameterScope, name: &str) -> Lo
     ))
 }
 
-/// Whether the feature of `scope` is suppressed.
+/// The loss notes of the assumptions under which the feature that `subject`
+/// names is read from `flags`. `stateless` tells whether the feature commits
+/// no history state (f3d.md §3.1, "In every form, the state bytes").
+pub(crate) fn tail_flag_assumption_notes(
+    flags: &DesignScopeTailFlags,
+    subject: &str,
+    stateless: bool,
+) -> Vec<LossNote> {
+    let wide = flags.wide_state.map(|state| {
+        let state = state.into_inner();
+        let bytes = (0..3)
+            .filter(|byte| state[*byte] > 1)
+            .map(|byte| format!("{} at state byte {byte}", state[byte]))
+            .collect::<Vec<_>>()
+            .join(" and ");
+        F3dLossCode::FeatureStateByteAboveOne.note(format!(
+            "{subject} stores {bytes}; a state byte that is not zero is read as set (open item DR-1032)"
+        ))
+    });
+    let assumed = flags.unevaluated || !(flags.rolled_back || stateless);
+    let active = (flags.no_result && assumed && !flags.suppressed()).then(|| {
+        let code = if flags.unevaluated {
+            F3dLossCode::FeatureUnevaluatedStateAssumed
+        } else {
+            F3dLossCode::FeatureNoResultActiveAssumed
+        };
+        code.note(format!(
+            "{subject} stores the no-result flag and no suppression state byte; it is read as an active feature with no current result"
+        ))
+    });
+    wide.into_iter().chain(active).collect()
+}
+
 pub(crate) fn suppressed(scope: &DesignParameterScope, losses: &mut Vec<LossNote>) -> bool {
     if let Some(flags) = scope.tail_flags {
-        losses.extend(flags.assumption_notes(&format!("scope {}", scope.id)));
+        losses.extend(tail_flag_assumption_notes(
+            &flags,
+            &format!("scope {}", scope.id),
+            scope.commits_no_history_state(),
+        ));
     }
     scope
         .stated_suppression()
@@ -184,10 +260,6 @@ pub(crate) fn suppressed(scope: &DesignParameterScope, losses: &mut Vec<LossNote
         })
 }
 
-/// Whether a scope of this family whose tail stores no timeline state and whose
-/// current and preceding history-state identities are null is suppressed. An
-/// active scope of these families changes ASM topology and carries both
-/// identities.
 fn stateless_scope_is_suppressed(family: DesignFeatureFamily) -> bool {
     matches!(
         family,

@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Errors returned by codec parsing and resource enforcement.
 
-use crate::decode::{ResourceLimit, SourceLocation};
-use crate::dialect::DialectLayers;
+pub(crate) mod resource;
+
+use self::resource::{ResourceLimit, SourceLocation};
+use crate::dialect::{DialectLayers, DuplicateDialectLayer};
 use crate::target::TargetRefusal;
 
 /// Errors a codec can raise.
@@ -98,6 +100,20 @@ impl CodecError {
     }
 }
 
+/// The value that `read` gives. `None` where the source is damaged. A resource
+/// limit is no damage and stays an error.
+///
+/// # Errors
+///
+/// Returns the [`CodecError::ResourceLimit`] of `read`.
+pub fn readable<T>(read: Result<T, CodecError>) -> Result<Option<T>, CodecError> {
+    match read {
+        Ok(value) => Ok(Some(value)),
+        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
+        Err(_) => Ok(None),
+    }
+}
+
 impl From<TargetRefusal> for CodecError {
     fn from(refusal: TargetRefusal) -> Self {
         Self::UnsupportedTarget(Box::new(refusal))
@@ -113,49 +129,8 @@ impl From<crate::text::NamedEntryError> for CodecError {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use std::collections::BTreeMap;
-
-    use super::CodecError;
-    use crate::dialect::{DialectLayers, DialectMatch};
-
-    #[test]
-    fn malformed_constructor_formats_the_message_once() {
-        let error = CodecError::malformed(format_args!("field {} is invalid", 7));
-
-        assert_eq!(error.to_string(), "malformed container: field 7 is invalid");
-    }
-
-    #[test]
-    fn a_dialect_refusal_keeps_the_identification_it_refused() {
-        let error = CodecError::UnsupportedDialect {
-            dialects: Box::new(
-                DialectLayers::of(
-                    DialectMatch::refused(crate::dialect_id!("acis:save-format-binary-other"))
-                        .with_declared(BTreeMap::from([(
-                            crate::nonblank_literal!("save_format"),
-                            "700".to_owned(),
-                        )])),
-                )
-                .with(DialectMatch::refused(crate::dialect_id!("sat:binary")))
-                .expect("distinct dialect layer keys"),
-            ),
-            message: "save format 700 has no read grammar".into(),
-        };
-
-        assert_eq!(
-            error.to_string(),
-            "unsupported acis dialect acis:save-format-binary-other: save format 700 has no read grammar"
-        );
-        let CodecError::UnsupportedDialect { dialects, .. } = &error else {
-            panic!("the variant just built is the one matched");
-        };
-        assert_eq!(
-            dialects.primary().dialect().as_str(),
-            "acis:save-format-binary-other"
-        );
-        assert_eq!(dialects.primary().declared()["save_format"], "700");
-        assert_eq!(dialects.iter().count(), 2);
+impl From<DuplicateDialectLayer> for CodecError {
+    fn from(DuplicateDialectLayer(layer): DuplicateDialectLayer) -> Self {
+        Self::malformed(format_args!("duplicate dialect layer key: {layer:?}"))
     }
 }

@@ -8,57 +8,52 @@ use cadmpeg_core::decode::{index_from_u32, View};
 use cadmpeg_core::CodecError;
 
 use super::attributes::AppearanceTable;
-use super::tlv::{self, Record};
 use super::MemberResidue;
 use crate::layout::{patch_header_head as patch_header, token, vertex_block_head as vertex_block};
+use crate::loss::PvzLossCode;
 use crate::read::{at, f32x3, record};
+use crate::tlv::{self, Record};
 
 /// Patch-header appearance value for "no appearance" (§5.3).
 const NO_APPEARANCE: u32 = 0xffff_ffff;
+/// Patch-header face reference value for "no exact face" (§6.2).
+const NO_FACE_REF: u32 = 0xffff_ffff;
+/// Offset of `face_ref` within a patch header (§6.2).
+const PATCH_FACE_REF: usize = 4;
+/// Offset of `flag` within a patch header (§6.2).
+const PATCH_FLAG: usize = 8;
 /// Vertex layout bit 0: a normal follows the position.
 const LAYOUT_NORMAL: u8 = 0x01;
 /// Vertex layout bit 2: a texture coordinate follows.
 const LAYOUT_TEXTURE: u8 = 0x04;
-/// Bytes of a position, and of a normal.
 const VECTOR_LEN: usize = 12;
-/// Bytes of a texture coordinate.
 const TEXTURE_LEN: usize = 8;
-/// Bytes of one primitive vertex index.
 const INDEX_LEN: usize = 4;
 /// Tag of the edge header that opens a line group (§6.1, §7.2); the
 /// singular-use record of the exact stream (§8.13) has the same tag.
 const LINE_GROUP_HEADER: u32 = token::EXACT_SINGULAR_USE;
 
-/// One triangle mesh: the patches of a member that share an appearance and
-/// a vertex layout.
 #[derive(Debug, Default)]
 pub(crate) struct Mesh {
-    /// The `base_index` of the shared appearance, if any.
     pub(crate) appearance: Option<u32>,
-    /// Positions in stored metres.
     pub(crate) positions: Vec<[f32; 3]>,
-    /// One normal per position, when the vertex layout carries normals.
     pub(crate) normals: Option<Vec<[f32; 3]>>,
     pub(crate) triangles: Vec<[u32; 3]>,
-    /// Triangle ordinals of each patch, by patch ordinal in the stream.
     pub(crate) patches: Vec<(usize, Vec<u32>)>,
 }
 
-/// The vertex block that triangle primitives currently index.
 struct Block {
     mesh: usize,
     base: u32,
     count: u32,
 }
 
-/// The patch whose records are being read.
 struct Patch {
     ordinal: usize,
     appearance: Option<u32>,
     block: Option<Block>,
 }
 
-/// Reads the surface tessellation stream.
 pub(crate) fn read(
     mut stream: View<'_>,
     stream_id: u32,
@@ -139,6 +134,8 @@ fn patch_appearance(
     let mut payload = record.payload;
     let head = crate::read::record(&mut payload, patch_header::LEN)?;
     let index = at(head, patch_header::APPEARANCE)?.req_u32_le()?;
+    let face_ref = at(head, PATCH_FACE_REF)?.req_u32_le()?;
+    let flag = at(head, PATCH_FLAG)?.req_u8()?;
     let ref_count = at(head, patch_header::REF_COUNT)?.req_u32_le()?;
     let refs_len = index_from_u32(ref_count).checked_mul(INDEX_LEN);
     if refs_len != Some(payload.remaining()) {
@@ -148,7 +145,9 @@ fn patch_appearance(
             payload.remaining()
         )));
     }
-    residue.patch_headers += 1;
+    if face_ref != NO_FACE_REF || flag != 0 || ref_count != 0 {
+        residue.tally.add(PvzLossCode::TessellationPatchFields, 1);
+    }
     if index == NO_APPEARANCE {
         return Ok(None);
     }
@@ -221,7 +220,9 @@ fn read_vertices(
         }
     }
     if texture {
-        residue.texture_vertices += vertices;
+        residue
+            .tally
+            .add(PvzLossCode::TessellationTextureCoordinates, vertices);
     }
     Ok(Block {
         mesh: index,

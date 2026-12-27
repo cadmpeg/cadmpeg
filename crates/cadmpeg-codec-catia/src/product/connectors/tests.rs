@@ -51,8 +51,6 @@ fn a_row_with_another_shape_is_not_a_row() {
     assert_eq!(row(&other, 0), None);
 }
 
-/// The descriptor of an element is a stored identity, or one byte for a proxy
-/// that has lost its element.
 #[test]
 fn a_proxy_states_its_point_without_an_element() {
     let families = [("_Reference", vec![3], Carrier::Missing)];
@@ -68,8 +66,6 @@ fn a_proxy_states_its_point_without_an_element() {
     }
 }
 
-/// The bytes of a second proxy in an attached stream are no record of the
-/// graph that names the proxy class.
 #[test]
 fn a_proxy_outside_the_graph_of_the_proxy_class_is_not_read() {
     let families = [

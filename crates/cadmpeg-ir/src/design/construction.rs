@@ -18,10 +18,10 @@ use serde::{Deserialize, Serialize};
 use super::dimension::Dimension;
 use super::names::{CodecId, CodecName, NativeNameValue};
 use super::options::NativeOptions;
-use super::selection::OrderedSelection;
-use crate::design::ids::ConfigurationId;
+use super::selection::{OrderedSelection, PickTarget, Picks, PrincipalEntity};
+use crate::design::ids::{ConfigurationId, ContainerId};
 use crate::math::portable::Portable;
-use crate::math::{Point3, Vector3};
+use crate::math::{Point2, Point3, Vector3};
 use crate::scalar::{Angle, FiniteReal, Length, PositiveLength};
 use crate::transform::Transform;
 use crate::units::{FinitePoint3, FiniteVector3};
@@ -62,8 +62,8 @@ pub enum Kind {
 }
 
 impl Kind {
-    /// The kind's name in a finding.
-    pub(crate) const fn name(self) -> &'static str {
+    #[doc(hidden)]
+    pub const fn name(self) -> &'static str {
         match self {
             Self::Point => "point",
             Self::Direction => "direction",
@@ -106,7 +106,8 @@ macro_rules! each_kind {
 }
 
 impl<'a> ConstructionView<'a> {
-    pub(crate) const fn kind(self) -> Kind {
+    #[doc(hidden)]
+    pub const fn kind(self) -> Kind {
         match self {
             Self::Point(_) => Kind::Point,
             Self::Direction(_) => Kind::Direction,
@@ -117,23 +118,28 @@ impl<'a> ConstructionView<'a> {
         }
     }
 
-    pub(crate) fn inputs(self) -> &'a [ConstructionInput] {
+    #[doc(hidden)]
+    pub fn inputs(self) -> &'a [ConstructionInput] {
         each_kind!(self, construction => &construction.inputs)
     }
 
-    pub(crate) fn after(self) -> &'a [PostStep] {
+    #[doc(hidden)]
+    pub fn after(self) -> &'a [PostStep] {
         each_kind!(self, construction => &construction.after)
     }
 
-    pub(crate) fn solution(self) -> Option<u32> {
+    #[doc(hidden)]
+    pub fn solution(self) -> Option<u32> {
         each_kind!(self, construction => construction.solution)
     }
 
-    pub(crate) fn has_resolved(self) -> bool {
+    #[doc(hidden)]
+    pub fn has_resolved(self) -> bool {
         each_kind!(self, construction => construction.resolved.is_some())
     }
 
-    pub(crate) fn resolved_in(self) -> Vec<&'a ConfigurationId> {
+    #[doc(hidden)]
+    pub fn resolved_in(self) -> Vec<&'a ConfigurationId> {
         each_kind!(self, construction => construction.resolved_in.keys().collect())
     }
 }
@@ -243,6 +249,61 @@ impl<K: ConstructionKind> Construction<K> {
             resolved_in: BTreeMap::new(),
         }
     }
+
+    /// The value a writer builds the construction from: its resolved value,
+    /// where it states no input, or one whose role the decoder did not
+    /// determine (`cadir-v11.md` §5.9, Unread roles).
+    #[must_use]
+    pub fn built_from_value(&self) -> Option<&K::Value> {
+        let fixed = self.after.is_empty()
+            && self.solution.is_none()
+            && self.mode.is_none()
+            && self.resolved_in.is_empty()
+            && matches!(
+                self.inputs.as_slice(),
+                [] | [ConstructionInput { role: None, .. }]
+            );
+        self.resolved.as_ref().filter(|_| fixed)
+    }
+
+    /// The construction that takes its value `resolved` from the elements
+    /// that `selection` picks, by `relation` where the source states it.
+    #[must_use]
+    pub fn on_pick(
+        relation: Option<Relation>,
+        selection: OrderedSelection,
+        resolved: Option<K::Value>,
+    ) -> Self {
+        Self::new(
+            vec![ConstructionInput::whole(relation, selection)],
+            resolved,
+        )
+    }
+}
+
+impl Construction<kinds::Direction> {
+    /// The construction with its result reversed by a source flag. `flip` is
+    /// true in the active configuration.
+    #[must_use]
+    pub fn flipped(mut self, flip: Dimension<bool>) -> Self {
+        self.resolved = self.resolved.map(UnitVector3::reversed);
+        self.after.push(PostStep::Flip(flip));
+        self
+    }
+}
+
+impl Construction<kinds::Axis> {
+    /// The construction with its result's direction reversed by a source
+    /// flag. `flip` is true in the active configuration.
+    #[must_use]
+    pub fn flipped(mut self, flip: Dimension<bool>) -> Self {
+        self.resolved = self.resolved.map(|axis| AxisValue {
+            origin: axis.origin,
+            direction: axis.direction.reversed(),
+        });
+        self.after.push(PostStep::Flip(flip));
+        self
+    }
 }
 
 impl<K: ConstructionKind> Default for Construction<K> {
@@ -317,9 +378,10 @@ impl<K: ConstructionKind> From<ConstructionWire<K>> for Construction<K> {
 }
 
 /// One constraint of a construction.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct ConstructionInput {
     /// The subject and the relation. `None` states a reference or value
     /// whose role the decoder did not determine.
@@ -357,14 +419,42 @@ impl ConstructionInput {
     /// The picks that the whole subject is coincident with.
     #[must_use]
     pub fn coincident(reference: OrderedSelection) -> Self {
+        Self::whole(Some(Relation::Coincident), reference)
+    }
+
+    fn whole(relation: Option<Relation>, reference: OrderedSelection) -> Self {
         Self {
-            role: Some(InputRole {
+            role: relation.map(|relation| InputRole {
                 subject: Subject::Whole,
-                relation: Relation::Coincident,
+                relation,
             }),
             reference: Some(InputReference::Picks(reference)),
             value: None,
             reversed: None,
+        }
+    }
+
+    /// The one principal element that the input picks, and the container
+    /// whose origin it belongs to. `None` where the input picks several
+    /// elements or another kind of element, a part of the element, or an
+    /// element of another definition or occurrence.
+    ///
+    /// The state of the selection does not count: a principal element is the
+    /// same in every state.
+    #[must_use]
+    pub fn principal(&self) -> Option<(PrincipalEntity, Option<&ContainerId>)> {
+        let Some(InputReference::Picks(selection)) = &self.reference else {
+            return None;
+        };
+        let Picks::Named(picks) = &selection.picks else {
+            return None;
+        };
+        match picks.as_slice() {
+            [pick] if pick.context.is_none() && pick.domain.is_none() => match &pick.target {
+                PickTarget::Principal { entity, container } => Some((*entity, container.as_ref())),
+                _ => None,
+            },
+            _ => None,
         }
     }
 }
@@ -378,6 +468,7 @@ impl ConstructionInput {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum InputReference {
     /// A selection.
     Picks(OrderedSelection),
@@ -390,6 +481,7 @@ pub enum InputReference {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum AnyConstruction {
     /// A point construction.
     Point(Construction<kinds::Point>),
@@ -406,7 +498,8 @@ pub enum AnyConstruction {
 }
 
 impl AnyConstruction {
-    pub(crate) const fn view(&self) -> ConstructionView<'_> {
+    #[doc(hidden)]
+    pub const fn view(&self) -> ConstructionView<'_> {
         match self {
             Self::Point(construction) => ConstructionView::Point(construction),
             Self::Direction(construction) => ConstructionView::Direction(construction),
@@ -422,6 +515,9 @@ impl AnyConstruction {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct InputRole {
     /// The part of the result that the input constrains.
     pub subject: Subject,
@@ -530,6 +626,7 @@ pub enum Relation {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum ScalarDimension {
     /// A length.
     Length(Dimension<Length>),
@@ -587,6 +684,7 @@ pub enum ScalarDimension {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum PostStep {
     /// A half turn about the frame's Y axis where the value is true.
     Flip(Dimension<bool>),
@@ -620,6 +718,7 @@ pub enum PostStep {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum FrameAxis {
     /// The X axis.
     X,
@@ -631,9 +730,10 @@ pub enum FrameAxis {
 
 /// The source's name for its construction method, tagged with its codec,
 /// with the method options the source stores beside it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct SourceMode {
     /// The codec.
     pub codec: CodecId,
@@ -652,6 +752,9 @@ pub struct SourceMode {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct AxisValue {
     /// A point on the line.
     pub origin: FinitePoint3,
@@ -664,6 +767,9 @@ pub struct AxisValue {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct PlaneValue {
     /// A point on the plane.
     pub origin: FinitePoint3,
@@ -690,6 +796,9 @@ impl PlaneValue {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct FrameValue {
     /// The origin.
     pub origin: FinitePoint3,
@@ -714,6 +823,15 @@ impl FrameValue {
             && self.z_axis == UnitVector3::Z_AXIS
     }
 
+    /// The point of the model at the coordinates `point` along the x and the y
+    /// axis of the frame.
+    #[must_use]
+    pub fn model_point(&self, point: Point2) -> Point3 {
+        let offset =
+            Vector3::from(self.x_axis).scale(point.u) + Vector3::from(self.y_axis).scale(point.v);
+        self.origin.get().translated(offset, 1.0)
+    }
+
     /// The frame of an affine transform: its translation and its columns, or
     /// `None` where a column has no unit direction.
     #[must_use]
@@ -727,6 +845,16 @@ impl FrameValue {
             y_axis: column(1)?,
             z_axis: column(2)?,
         })
+    }
+
+    /// The affine map the frame states: its axes as columns, then its
+    /// origin.
+    #[must_use]
+    pub fn to_transform(&self) -> Transform {
+        let [x, y, z] = [self.x_axis, self.y_axis, self.z_axis]
+            .map(|axis| FiniteVector3::from(axis).components());
+        let origin = self.origin.coordinates();
+        Transform::from_finite_rows([0, 1, 2].map(|row| [x[row], y[row], z[row], origin[row]]))
     }
 
     /// The right-handed frame whose z axis is `normal` and whose x axis is
@@ -784,6 +912,9 @@ impl FrameValue {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum CurveValue {
     /// A line segment.
     Segment {

@@ -134,7 +134,7 @@
         "product_occurrences": [
           {
             "definition_uuid": "61616161-6161-6161-6161-616161616161",
-            "id": "rhino:product:occurrence#record-000000",
+            "id": "rhino:product:occurrence#record-000000-offset-582",
             "links": [
               "rhino:object:record#000000",
               "rhino:product:definition#61616161-6161-6161-6161-616161616161"
@@ -316,25 +316,13 @@
         },
         "message": "CRC mismatch at offset 582 for typecode 0x20008070: expected 0x0, got 0x9d88d481",
         "severity": "error"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "container.scan-diagnostic",
-            "kind": "decode_diagnostic",
-            "namespace": "rhino"
-          }
-        },
-        "message": "object at 582 has nil object UUID",
-        "severity": "warning"
       }
     ],
     "notes": [
       "decoded 1/1 Rhino object records; retained metadata/digests for 1 records and complete bytes for 1; document cap 268435456 bytes, per-record cap 16777216 bytes"
     ],
     "transfer": {
-      "geometry_transferred": true,
+      "geometry_transferred": false,
       "kind": "design"
     },
     "transfer_ledger": {

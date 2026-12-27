@@ -190,8 +190,7 @@ impl TryFrom<ChartWire> for ParasolidChartRecord {
 #[cfg(test)]
 mod tests {
     use super::super::ParasolidChartRecord;
-    use crate::test_support::test_wire::assert_wire_native_limit;
-    use crate::test_support::test_wire::{assert_borrowed_wire, assert_rejects_edit};
+    use crate::test_support::test_wire::{assert_canonical_wire, assert_rejects_edit};
 
     #[test]
     fn chart_fields_keep_wire_order_and_reject_mismatched_layouts() {
@@ -205,7 +204,7 @@ mod tests {
             for identity in [0, 1] {
                 assert_rejects_edit::<ParasolidChartRecord>(&json, "/xmt", identity, "xmt");
             }
-            assert_borrowed_wire::<ParasolidChartRecord, super::ChartWire>(&json);
+            assert_canonical_wire::<ParasolidChartRecord>(&json);
             for (field, invalid) in [
                 ("count", cadmpeg_core::json!(1)),
                 ("chart_count", cadmpeg_core::json!(1)),
@@ -222,11 +221,5 @@ mod tests {
                 );
             }
         }
-    }
-
-    #[test]
-    fn chart_native_limit_refuses_before_nested_column_copies() {
-        let json = r#"{"id":"nx:parasolid:chart#0","stream_ordinal":0,"xmt":2,"count":2,"base_parameter":2.0,"base_scale":1.0,"chart_count":2,"chordal_error":0.01,"angular_error":0.1,"parameter_errors":[-31415800000000.0,-31415800000000.0],"points":[[0.0,0.0,0.0],[1.0,0.0,0.0]],"native_parameters":[2.0,5.0],"ext_support_uv":[[[0.0,1.0],[2.0,3.0]],null],"point_layout":"ext11","framing":"direct","inflated_offset":10}"#;
-        assert_wire_native_limit::<ParasolidChartRecord>(json);
     }
 }

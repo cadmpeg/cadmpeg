@@ -7,8 +7,8 @@ use cadmpeg_ir::hash::finite_json::to_json_value;
 use cadmpeg_ir::native::bytes::NativeBytes;
 use serde::{Deserialize, Serialize};
 
-use crate::families::b5::graph::{object_frame, object_frame_lead};
 use crate::families::b5::parameter_map::{self, SampledParameterMap};
+use crate::families::object_frames::{object_frame_lead, ObjectFrame};
 use crate::wire::records::{
     consolidated_frame_lead, parse_consolidated_record, ConsolidatedRecord, SourceExtent,
 };
@@ -93,23 +93,23 @@ pub(super) fn derive(
                     continue;
                 }
                 let source_offset = logical_start + position;
-                if let Some((end, family, class, object_id)) = object_frame(data, position) {
-                    if family == 0xa8 && class == 0x25 && data[position + 1] == 0x03 {
-                        let payload = &data[position + 11..end];
+                if let Some(frame) = ObjectFrame::at(data, position) {
+                    if frame.family == 0xa8 && frame.class == 0x25 && data[position + 1] == 0x03 {
+                        let payload = &data[frame.payload_start()..frame.end];
                         if let Some(map) = parameter_map::parse(payload) {
                             let record = CatiaSampledParameterMap {
                                 id: format!("catia:a8:sampled-parameter-map#{:00}", output.len()),
                                 source_index: u64_from_index(source_index),
                                 source_offset: u64_from_index(source_offset),
                                 byte_offset: u64_from_index(range.start + position),
-                                object_id,
+                                object_id: frame.object_id,
                                 payload: (payload).to_vec().into(),
                                 data: map,
                             };
                             output.push(record);
                         }
                     }
-                    position = end;
+                    position = frame.end;
                     continue;
                 }
                 if let Some(record) = parse_consolidated_record(data, position, data.len()) {
@@ -118,8 +118,6 @@ pub(super) fn derive(
                         continue;
                     }
                 }
-                // A consolidated frame may continue in the next physical extent.
-                // Only a frame starting at this peer position can suppress it.
                 if matches!(data[position], 0xa5..=0xa7 | 0xb2..=0xb4) {
                     let index = consolidated.partition_point(|record| {
                         (record.source_index(), record.source_range().start)

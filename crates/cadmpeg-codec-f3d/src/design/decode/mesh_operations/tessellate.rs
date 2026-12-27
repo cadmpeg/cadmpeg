@@ -3,6 +3,7 @@ use crate::layout::mesh_tessellate_operand as operand;
 use crate::layout::mesh_tessellate_scope_prefix as prefix;
 use cadmpeg_core::decode::{bounded_count, DecodeContext};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::zeros_in;
 
 const TAIL: [u8; 6] = [1, 1, 0, 0, 0, 0];
 
@@ -18,7 +19,6 @@ pub(crate) struct MeshTessellateScope {
     pub(crate) owners: [Option<u32>; 4],
     pub(crate) operand_count: Option<u32>,
     pub(crate) operands: Vec<Option<u32>>,
-    /// The operation joins triangle pairs into quads.
     pub(crate) quads: Option<bool>,
     pub(crate) refinement: Option<u8>,
     pub(crate) tail_error: Option<MeshOperationFraming>,
@@ -89,10 +89,7 @@ pub(crate) fn read_scope(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
 ) -> Result<Result<MeshTessellateScope, MeshOperationFraming>, CodecError> {
-    if bytes
-        .get(prefix::ZERO_RUN_9..prefix::FLAG)
-        .is_none_or(|run| run.iter().any(|byte| *byte != 0))
-    {
+    if !zeros_in(bytes, prefix::ZERO_RUN_9..prefix::FLAG) {
         return Ok(Err(MeshOperationFraming("tessellate scope prefix")));
     }
     if bytes.get(prefix::FLAG) != Some(&prefix::FLAG_VALUE) {
@@ -167,10 +164,7 @@ pub(crate) fn read_scope(
 }
 
 pub(crate) fn read_operand(bytes: &[u8]) -> Result<MeshTessellateOperand, MeshOperationFraming> {
-    if bytes
-        .get(operand::ZERO_RUN_10..operand::GROUP_REFERENCE)
-        .is_none_or(|run| run.iter().any(|byte| *byte != 0))
-    {
+    if !zeros_in(bytes, operand::ZERO_RUN_10..operand::GROUP_REFERENCE) {
         return Err(MeshOperationFraming("tessellation operand prefix"));
     }
     let mut cursor = Cursor {

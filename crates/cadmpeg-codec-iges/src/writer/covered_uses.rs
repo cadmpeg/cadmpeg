@@ -9,18 +9,17 @@ use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeneralForm, PcurveMetadata};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::ids::PcurveId;
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::topology::{Loop, LoopBoundary, LoopRing, PcurveUse};
 use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::CadIr;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Applies `visit` to each parameter curve use of the pole uses of `loop_`.
 pub(super) fn visit_pole_uses(loop_: &mut Loop, mut visit: impl FnMut(&mut PcurveUse)) {
     visit_pole_use_lists(loop_, |uses| uses.iter_mut().for_each(&mut visit));
 }
 
-/// Applies `visit` to the parameter curve uses of each pole use of `loop_`.
 pub(super) fn visit_pole_use_lists(loop_: &mut Loop, mut visit: impl FnMut(&mut Vec<PcurveUse>)) {
     match &mut loop_.boundary {
         LoopBoundary::Vertex { pcurves, .. } => visit(pcurves),
@@ -36,7 +35,6 @@ pub(super) fn visit_pole_use_lists(loop_: &mut Loop, mut visit: impl FnMut(&mut 
     }
 }
 
-/// `pcurve` over `range`.
 pub(super) fn over(pcurve: &Pcurve, id: PcurveId, range: FiniteVector<2>) -> Pcurve {
     let covered = match &pcurve.metadata {
         PcurveMetadata::General { form } => {
@@ -55,24 +53,16 @@ pub(super) fn over(pcurve: &Pcurve, id: PcurveId, range: FiniteVector<2>) -> Pcu
     }
 }
 
-/// The document with each parameter curve use whose interval differs from
-/// the range of its curve moved to a copy of the curve over that interval.
-/// Uses of one curve over one interval share one copy.
 pub(super) fn covered_pcurve_uses(ir: &CadIr) -> Cow<'_, CadIr> {
-    let pcurves = ir
-        .geometry
-        .pcurves
-        .iter()
-        .map(|pcurve| (pcurve.id.as_str(), pcurve))
-        .collect::<BTreeMap<_, _>>();
+    let records = TopologyRecords::new(&ir.geometry);
     let restricts = |pcurve_use: &PcurveUse| {
         let Some(used) = pcurve_use.parameter_range else {
             return false;
         };
         let [start, end] = used.endpoints();
         start != end
-            && pcurves
-                .get(pcurve_use.pcurve.as_str())
+            && records
+                .pcurves(pcurve_use.pcurve.as_str())
                 .is_some_and(|pcurve| {
                     pcurve.parameter_range().is_none_or(|range| {
                         let range = range.get();
@@ -118,11 +108,11 @@ pub(super) fn covered_pcurve_uses(ir: &CadIr) -> Cow<'_, CadIr> {
         let Some(range) = FiniteVector::new([low, high]) else {
             return;
         };
-        if pcurves.contains_key(id.as_str()) {
+        if records.pcurves(id.as_str()).is_some() {
             return;
         }
-        let Some(copy) = pcurves
-            .get(source)
+        let Some(copy) = records
+            .pcurves(source)
             .map(|pcurve| over(pcurve, id.clone(), range))
         else {
             return;
@@ -150,7 +140,6 @@ pub(super) fn covered_pcurve_uses(ir: &CadIr) -> Cow<'_, CadIr> {
     Cow::Owned(covered)
 }
 
-/// The parameter curves that a use or a curve-bounded surface references.
 pub(super) fn referenced_pcurves(geometry: &Topology) -> BTreeSet<String> {
     let uses = geometry
         .coedges

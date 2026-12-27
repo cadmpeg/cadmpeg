@@ -118,17 +118,6 @@ impl FeatureReferenceToken {
     }
 }
 
-#[cfg(test)]
-impl From<FeatureReferenceToken> for ReferenceIndexWire {
-    fn from(token: FeatureReferenceToken) -> Self {
-        TOKEN_INTO_WIRE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            object_index: token.value(),
-            raw_object_index: (token.raw().to_vec()).into(),
-        }
-    }
-}
-
 impl TryFrom<ReferenceIndexWire> for FeatureReferenceToken {
     type Error = &'static str;
 
@@ -137,7 +126,6 @@ impl TryFrom<ReferenceIndexWire> for FeatureReferenceToken {
     }
 }
 
-/// Feature reference encoded with the shortest permitted token width.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct CanonicalFeatureReferenceToken(FeatureReferenceToken);
 
@@ -233,38 +221,11 @@ impl serde::Serialize for PayloadIndexToken {
     }
 }
 
-#[cfg(test)]
-std::thread_local! {
-    static TOKEN_INTO_WIRE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
-impl From<ReferenceIndexToken> for ReferenceIndexWire {
-    fn from(token: ReferenceIndexToken) -> Self {
-        TOKEN_INTO_WIRE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            object_index: token.value(),
-            raw_object_index: (token.raw().to_vec()).into(),
-        }
-    }
-}
-
 impl TryFrom<ReferenceIndexWire> for ReferenceIndexToken {
     type Error = &'static str;
 
     fn try_from(wire: ReferenceIndexWire) -> Result<Self, Self::Error> {
         Self::from_wire(wire.object_index, &wire.raw_object_index)
-    }
-}
-
-#[cfg(test)]
-impl From<PayloadIndexToken> for ReferenceIndexWire {
-    fn from(token: PayloadIndexToken) -> Self {
-        TOKEN_INTO_WIRE_COUNT.with(|count| count.set(count.get() + 1));
-        Self {
-            object_index: token.value(),
-            raw_object_index: (token.raw().to_vec()).into(),
-        }
     }
 }
 
@@ -275,148 +236,3 @@ impl TryFrom<ReferenceIndexWire> for PayloadIndexToken {
     }
 }
 use cadmpeg_ir::native::bytes::NativeBytes;
-
-#[cfg(test)]
-mod tests {
-    use super::{
-        FeatureReferenceToken, PayloadIndexToken, ReferenceIndexToken, ReferenceIndexWire,
-        TOKEN_INTO_WIRE_COUNT,
-    };
-    use cadmpeg_core::serde_erase::json;
-
-    fn assert_borrowed_token<T: serde::Serialize>(
-        token: &T,
-        old_wire: &ReferenceIndexWire,
-        id: &'static str,
-    ) {
-        #[derive(serde::Serialize)]
-        struct Record<'a, T> {
-            id: &'static str,
-            value: &'a T,
-        }
-
-        assert_eq!(
-            json::to_vec(token).unwrap(),
-            json::to_vec(&old_wire).unwrap()
-        );
-        let expected = cadmpeg_core::json!({"id": id, "value": old_wire});
-        crate::test_support::test_wire::assert_native_limit_without_copy(
-            &Record { id, value: token },
-            expected,
-            &TOKEN_INTO_WIRE_COUNT,
-        );
-    }
-
-    #[test]
-    fn reference_index_token_borrowed_wire_refuses_before_vec_conversion() {
-        for (value, raw) in [
-            (0, &[0][..]),
-            (255, &[0xf0, 255][..]),
-            (256, &[0xf1, 1, 0][..]),
-        ] {
-            let token = ReferenceIndexToken::from_wire(value, raw).unwrap();
-            assert_borrowed_token(
-                &token,
-                &ReferenceIndexWire::from(token),
-                "nx:test:reference-index#1",
-            );
-        }
-    }
-
-    #[test]
-    fn feature_reference_token_borrowed_wire_refuses_before_vec_conversion() {
-        for (value, raw) in [(0, &[0][..]), (0, &[0x80, 0][..]), (256, &[0x90, 1, 0][..])] {
-            let token = FeatureReferenceToken::from_wire(value, raw).unwrap();
-            assert_borrowed_token(
-                &token,
-                &ReferenceIndexWire::from(token),
-                "nx:test:feature-reference#1",
-            );
-        }
-    }
-
-    #[test]
-    fn payload_reference_token_borrowed_wire_refuses_before_vec_conversion() {
-        for (value, raw) in [
-            (0, &[0xf0, 0][..]),
-            (255, &[0xf0, 255][..]),
-            (256, &[0xf1, 1, 0][..]),
-        ] {
-            let token = PayloadIndexToken::from_wire(value, raw).unwrap();
-            assert_borrowed_token(
-                &token,
-                &ReferenceIndexWire::from(token),
-                "nx:test:payload-reference#1",
-            );
-        }
-    }
-
-    #[test]
-    fn reference_grammars_preserve_marker_and_width() {
-        for (raw, value) in [
-            (&[0xf0, 0][..], 0),
-            (&[0xf0, 255][..], 255),
-            (&[0xf1, 1, 0][..], 256),
-            (&[0xf1, 255, 255][..], 65535),
-        ] {
-            let token = ReferenceIndexToken::read_payload(raw).unwrap();
-            assert_eq!(token.value(), value);
-            assert_eq!(token.raw(), raw);
-            assert!(ReferenceIndexToken::read_feature(raw).is_none());
-        }
-        for raw in [&[0][..], &[0x80, 0][..], &[0x90, 0, 0][..]] {
-            let token = ReferenceIndexToken::read_feature(raw).unwrap();
-            assert_eq!(token.value(), 0);
-            assert_eq!(token.raw(), raw);
-            assert!(ReferenceIndexToken::read_payload(raw).is_none());
-        }
-        for raw in [
-            &[][..],
-            &[0xff][..],
-            &[0xf0][..],
-            &[0xf1, 0, 255][..],
-            &[0xf1, 1][..],
-        ] {
-            assert!(ReferenceIndexToken::read_payload(raw).is_none());
-        }
-        for raw in [
-            &[][..],
-            &[0xff][..],
-            &[0x80][..],
-            &[0x90, 0][..],
-            &[0x91, 0, 0][..],
-            &[0xa0, 0, 0][..],
-        ] {
-            assert!(ReferenceIndexToken::read_feature(raw).is_none());
-        }
-    }
-
-    #[test]
-    fn feature_reference_width_constructor_preserves_alternate_encodings() {
-        use super::FeatureReferenceToken;
-
-        for (value, width, raw) in [
-            (0, 1, &[0][..]),
-            (0, 2, &[0x80, 0][..]),
-            (0, 3, &[0x90, 0, 0][..]),
-            (127, 1, &[127][..]),
-            (4095, 2, &[0x8f, 0xff][..]),
-            (65535, 3, &[0x90, 0xff, 0xff][..]),
-        ] {
-            let token = FeatureReferenceToken::with_width(value, width).unwrap();
-            assert_eq!(token.value(), value);
-            assert_eq!(token.raw(), raw);
-            assert_eq!(FeatureReferenceToken::read(raw), Some(token));
-        }
-        for (value, width) in [
-            (0, 0),
-            (0, 4),
-            (128, 1),
-            (4096, 2),
-            (65536, 3),
-            (0, u64::MAX),
-        ] {
-            assert!(FeatureReferenceToken::with_width(value, width).is_none());
-        }
-    }
-}

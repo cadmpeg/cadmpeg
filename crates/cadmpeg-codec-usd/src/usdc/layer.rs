@@ -10,30 +10,20 @@ use std::collections::BTreeSet;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
-use super::sections::{PathNode, Structure, FIELD_RUN_END};
+use super::join_path;
+use super::sections::{
+    malformed, PathNode, Structure, ATTRIBUTE, FIELD_RUN_END, PRIM, PSEUDO_ROOT, RELATIONSHIP,
+    VARIANT, VARIANT_SET,
+};
 use super::value::{real, Datum, Item, ListOpValue, Unpacker};
 use crate::text::grammar::DOCUMENTATION_KEY;
 use crate::text::syntax::{
     AttributeField, AttributeSpec, AttributeValue, Dictionary, DictionaryEntry, DictionaryValue,
-    Layer, MetaItem, MetaValue, Number, PathList, PrimBody, PrimSpec, PropertySpec, Reference,
-    RelationshipField, RelationshipSpec, Specifier, SubLayer, TimeSample, Value, Variability,
-    Variant, VariantSet,
+    Layer, ListOp, MetaItem, MetaValue, Number, PathList, PrimBody, PrimSpec, PropertySpec,
+    Reference, RelationshipField, RelationshipSpec, Specifier, SubLayer, TimeSample, Value,
+    Variability, Variant, VariantSet,
 };
 
-/// Spec types (spec §9.5).
-const ATTRIBUTE: u32 = 1;
-const PRIM: u32 = 6;
-const PSEUDO_ROOT: u32 = 7;
-const RELATIONSHIP: u32 = 8;
-const VARIANT: u32 = 10;
-const VARIANT_SET: u32 = 11;
-
-fn malformed(what: &str) -> CodecError {
-    CodecError::malformed(format_args!("corrupt USDC layer: {what}"))
-}
-
-/// A number literal: integral values carry their exact integer, as their
-/// text form does.
 fn number(float: f64) -> Number {
     let integer = (float.is_finite() && float.fract() == 0.0)
         .then(|| cadmpeg_core::convert::truncate_f64_to_i64(float))
@@ -42,20 +32,6 @@ fn number(float: f64) -> Number {
     Number { float, integer }
 }
 
-/// The text form of the path of `node` under `parent`.
-fn join(parent: &str, element: &str, property: bool) -> String {
-    if property {
-        format!("{parent}.{element}")
-    } else if parent == "/" {
-        format!("/{element}")
-    } else if element.starts_with(['{', '[']) || parent.ends_with('}') {
-        format!("{parent}{element}")
-    } else {
-        format!("{parent}/{element}")
-    }
-}
-
-/// The text form of every path of the table.
 fn path_strings(
     ctx: &DecodeContext<'_>,
     structure: &Structure<'_>,
@@ -97,7 +73,7 @@ fn path_strings(
                         .tokens
                         .get(*element)
                         .ok_or_else(|| malformed("a path element names no token"))?;
-                    join(parent, element, *property)
+                    join_path(parent, element, *property)
                 }
             };
             ctx.retain_bytes(
@@ -110,13 +86,10 @@ fn path_strings(
     Ok(out)
 }
 
-/// One spec with its decoded fields.
 struct Node {
     spec_type: u32,
-    /// The last path element.
     element: String,
     fields: Vec<(String, Datum)>,
-    /// Child specs, in path-table order.
     children: Vec<usize>,
 }
 
@@ -127,21 +100,12 @@ impl Node {
     }
 }
 
-/// A token list field, or an empty list.
-fn names(datum: Option<Datum>) -> Vec<String> {
-    match datum {
-        Some(Datum::Tokens(names) | Datum::Strings(names)) => names,
-        _ => Vec::new(),
-    }
-}
-
 struct Builder<'s, 'a> {
     ctx: &'s DecodeContext<'a>,
     nodes: Vec<Option<Node>>,
     unread: &'s mut BTreeSet<&'static str>,
 }
 
-/// The value text of a token or string value.
 fn text(datum: Datum) -> Option<String> {
     match datum {
         Datum::Value {
@@ -152,61 +116,104 @@ fn text(datum: Datum) -> Option<String> {
     }
 }
 
-fn list_values(items: Vec<Item>) -> Vec<Value> {
-    items
-        .into_iter()
-        .filter_map(|item| match item {
-            Item::Value(value) => Some(value),
-            Item::Path(path) => Some(Value::Path(path)),
-            Item::Reference(_) => None,
-        })
-        .collect()
+fn names(datum: Datum) -> Option<Vec<String>> {
+    match datum {
+        Datum::Tokens(names) | Datum::Strings(names) => Some(names),
+        _ => None,
+    }
 }
 
-fn item_paths(items: Vec<Item>) -> Vec<String> {
-    items
-        .into_iter()
-        .filter_map(|item| match item {
-            Item::Path(path) => Some(path),
-            _ => None,
-        })
-        .collect()
+fn flag(datum: Datum) -> Option<bool> {
+    match datum {
+        Datum::Value {
+            value: Value::Identifier(word),
+            ..
+        } => Some(word == "true"),
+        _ => None,
+    }
 }
 
-fn item_strings(items: Vec<Item>) -> Vec<String> {
-    items
-        .into_iter()
-        .filter_map(|item| match item {
-            Item::Value(Value::String(text)) => Some(text),
-            _ => None,
-        })
-        .collect()
+fn varying(datum: &Datum) -> Option<bool> {
+    match datum {
+        Datum::Variability(0) => Some(true),
+        Datum::Variability(1) => Some(false),
+        _ => None,
+    }
 }
 
-fn item_references(items: Vec<Item>) -> Vec<Reference> {
-    items
-        .into_iter()
-        .filter_map(|item| match item {
-            Item::Reference(reference) => Some(reference),
-            _ => None,
-        })
-        .collect()
+fn specifier(datum: &Datum) -> Option<Specifier> {
+    match datum {
+        Datum::Specifier(0) => Some(Specifier::Def),
+        Datum::Specifier(1) => Some(Specifier::Over),
+        Datum::Specifier(2) => Some(Specifier::Class),
+        _ => None,
+    }
 }
 
-/// One metadata item per part of a list operation.
-fn list_items(
+fn path_lists(datum: Datum) -> Option<Vec<(Option<ListOp>, PathList)>> {
+    let Datum::ListOp(list) = datum else {
+        return None;
+    };
+    let lists = list.parts.into_iter().map(|(list_op, items)| {
+        let paths: Vec<String> = every(items, item_path)?;
+        let list = if paths.is_empty() {
+            PathList::None
+        } else {
+            PathList::Paths(paths)
+        };
+        Some((list_op, list))
+    });
+    lists.collect()
+}
+
+/// What `take` gives for each item, or `None` when one item has another kind.
+fn every<T>(items: Vec<Item>, take: fn(Item) -> Option<T>) -> Option<Vec<T>> {
+    items.into_iter().map(take).collect()
+}
+
+fn item_value(item: Item) -> Option<Value> {
+    match item {
+        Item::Value(value) => Some(value),
+        Item::Path(path) => Some(Value::Path(path)),
+        Item::Reference(_) => None,
+    }
+}
+
+fn item_path(item: Item) -> Option<String> {
+    match item {
+        Item::Path(path) => Some(path),
+        _ => None,
+    }
+}
+
+fn item_string(item: Item) -> Option<String> {
+    match item {
+        Item::Value(Value::String(text)) => Some(text),
+        _ => None,
+    }
+}
+
+fn item_reference(item: Item) -> Option<Reference> {
+    match item {
+        Item::Reference(reference) => Some(reference),
+        _ => None,
+    }
+}
+
+fn list_items<T>(
     key: &str,
     list: ListOpValue<Item>,
-    value: impl Fn(Vec<Item>) -> MetaValue,
-) -> Vec<MetaItem> {
-    list.parts
-        .into_iter()
-        .map(|(list_op, items)| MetaItem {
+    take: fn(Item) -> Option<T>,
+    value: impl Fn(Vec<T>) -> MetaValue,
+) -> Option<Vec<MetaItem>> {
+    let items = list.parts.into_iter().map(|(list_op, items)| {
+        Some(MetaItem {
             list_op,
             key: key.to_owned(),
-            value: value(items),
+            value: value(every(items, take)?),
         })
-        .collect()
+    });
+    items.collect()
 }
 
 fn item(key: &str, value: MetaValue) -> Vec<MetaItem> {
@@ -217,120 +224,140 @@ fn item(key: &str, value: MetaValue) -> Vec<MetaItem> {
     }]
 }
 
-fn pairs(dictionary: Dictionary) -> Vec<(String, String)> {
-    dictionary
-        .entries
-        .into_iter()
-        .filter_map(|entry| match entry.value {
-            DictionaryValue::Typed {
-                value: Value::String(text),
-                ..
-            } => Some((entry.key, text)),
-            _ => None,
-        })
-        .collect()
+fn pairs(dictionary: Dictionary) -> Option<Vec<(String, String)>> {
+    let entries = dictionary.entries.into_iter();
+    let pairs = entries.map(|entry| match entry.value {
+        DictionaryValue::Typed {
+            value: Value::String(text),
+            ..
+        } => Some((entry.key, text)),
+        _ => None,
+    });
+    pairs.collect()
 }
 
-impl Builder<'_, '_> {
-    /// The metadata items of field `key`.
-    fn metadata(&mut self, key: &str, datum: Datum) -> Vec<MetaItem> {
-        match (key, datum) {
-            ("documentation", datum) => match text(datum) {
-                Some(doc) => item("doc", MetaValue::Value(Value::String(doc))),
-                None => Vec::new(),
-            },
-            ("comment", datum) => match text(datum) {
-                Some(comment) => item(DOCUMENTATION_KEY, MetaValue::Value(Value::String(comment))),
-                None => Vec::new(),
-            },
-            ("references", Datum::ListOp(list)) => list_items(key, list, |items| {
-                MetaValue::References(item_references(items))
-            }),
-            ("payload", Datum::ListOp(list)) => list_items(key, list, |items| {
-                MetaValue::Payloads(item_references(items))
-            }),
-            ("payload", Datum::Payload(payload)) => item(key, MetaValue::Payloads(vec![payload])),
-            ("inherits" | "specializes", Datum::ListOp(list)) => {
-                list_items(key, list, |items| MetaValue::Paths(item_paths(items)))
-            }
-            ("variantSetNames", Datum::ListOp(list)) => list_items("variantSets", list, |items| {
-                MetaValue::Names(item_strings(items))
-            }),
-            ("variantSelection", Datum::Selections(selections)) => item(
-                "variants",
-                MetaValue::Dictionary(Dictionary {
-                    entries: selections
-                        .into_iter()
-                        .map(|(set, variant)| DictionaryEntry {
-                            key: set,
-                            value: DictionaryValue::Typed {
-                                type_name: "string".to_owned(),
-                                array: false,
-                                value: Value::String(variant),
-                            },
-                        })
-                        .collect(),
-                }),
-            ),
-            ("relocates" | "layerRelocates", Datum::Relocates(pairs)) => {
-                item("relocates", MetaValue::Relocates(pairs))
-            }
-            ("prefixSubstitutions" | "suffixSubstitutions", Datum::Dictionary(dictionary)) => {
-                item(key, MetaValue::StringMap(pairs(dictionary)))
-            }
-            ("permission", Datum::Permission(permission)) => item(
-                key,
-                MetaValue::Identifier(Some(
-                    if permission == 0 { "public" } else { "private" }.to_owned(),
-                )),
-            ),
-            ("symmetryFunction" | "displayUnit", datum) => item(
-                key,
-                MetaValue::Identifier(text(datum).filter(|name| !name.is_empty())),
-            ),
-            (_, datum) => self.generic(key, datum),
+/// The metadata items of field `key`, or `None` when the value has no
+/// reading for the field.
+fn metadata(key: &str, datum: Datum) -> Option<Vec<MetaItem>> {
+    let list = |values: Vec<Value>| MetaValue::Value(Value::List(values));
+    let string = |text: String| MetaValue::Value(Value::String(text));
+    Some(match (key, datum) {
+        (_, Datum::Block) => item(key, MetaValue::None),
+        ("documentation", datum) => item("doc", string(text(datum)?)),
+        ("comment", datum) => item(DOCUMENTATION_KEY, string(text(datum)?)),
+        ("references", Datum::ListOp(list)) => {
+            list_items(key, list, item_reference, MetaValue::References)?
         }
-    }
-
-    fn generic(&mut self, key: &str, datum: Datum) -> Vec<MetaItem> {
-        let list = |values: Vec<Value>| MetaValue::Value(Value::List(values));
-        let value = match datum {
-            Datum::Value { value, .. } => MetaValue::Value(value),
-            Datum::Dictionary(dictionary) => MetaValue::Dictionary(dictionary),
-            Datum::ListOp(list_op) => {
-                return list_items(key, list_op, |items| {
-                    MetaValue::Value(Value::List(list_values(items)))
-                });
-            }
-            Datum::Paths(paths) => list(paths.into_iter().map(Value::Path).collect()),
-            Datum::Tokens(texts) | Datum::Strings(texts) => {
-                list(texts.into_iter().map(Value::String).collect())
-            }
-            Datum::Doubles(values) => list(
-                values
+        ("payload", Datum::ListOp(list)) => {
+            list_items(key, list, item_reference, MetaValue::Payloads)?
+        }
+        ("payload", Datum::Payload(payload)) => item(key, MetaValue::Payloads(vec![payload])),
+        ("inherits" | "specializes", Datum::ListOp(list)) => {
+            list_items(key, list, item_path, MetaValue::Paths)?
+        }
+        ("variantSetNames", Datum::ListOp(list)) => {
+            list_items("variantSets", list, item_string, MetaValue::Names)?
+        }
+        ("variantSelection", Datum::Selections(selections)) => item(
+            "variants",
+            MetaValue::Dictionary(Dictionary {
+                entries: selections
                     .into_iter()
-                    .map(|value| Value::Number(number(value)))
+                    .map(|(set, variant)| DictionaryEntry {
+                        key: set,
+                        value: DictionaryValue::Typed {
+                            type_name: "string".to_owned(),
+                            array: false,
+                            value: Value::String(variant),
+                        },
+                    })
                     .collect(),
-            ),
-            Datum::Selections(pairs) => MetaValue::StringMap(pairs),
-            Datum::Relocates(pairs) => MetaValue::Relocates(pairs),
-            Datum::Block => MetaValue::None,
-            Datum::Unread(what) => {
-                self.unread.insert(what);
-                return Vec::new();
-            }
+            }),
+        ),
+        ("relocates" | "layerRelocates", Datum::Relocates(pairs)) => {
+            item("relocates", MetaValue::Relocates(pairs))
+        }
+        ("prefixSubstitutions" | "suffixSubstitutions", Datum::Dictionary(dictionary)) => {
+            item(key, MetaValue::StringMap(pairs(dictionary)?))
+        }
+        ("permission", Datum::Permission(permission)) => item(
+            key,
+            MetaValue::Identifier(Some(
+                if permission == 0 { "public" } else { "private" }.to_owned(),
+            )),
+        ),
+        ("symmetryFunction" | "displayUnit", datum) => item(
+            key,
+            MetaValue::Identifier(Some(text(datum)?).filter(|name| !name.is_empty())),
+        ),
+        (
+            "references"
+            | "payload"
+            | "inherits"
+            | "specializes"
+            | "variantSetNames"
+            | "variantSelection"
+            | "relocates"
+            | "layerRelocates"
+            | "prefixSubstitutions"
+            | "suffixSubstitutions"
+            | "permission",
+            _,
+        ) => return None,
+        (_, Datum::Value { value, .. }) => item(key, MetaValue::Value(value)),
+        (_, Datum::Dictionary(dictionary)) => item(key, MetaValue::Dictionary(dictionary)),
+        (_, Datum::ListOp(list_op)) => list_items(key, list_op, item_value, list)?,
+        (_, Datum::Paths(paths)) => item(key, list(paths.into_iter().map(Value::Path).collect())),
+        (_, Datum::Tokens(texts) | Datum::Strings(texts)) => {
+            item(key, list(texts.into_iter().map(Value::String).collect()))
+        }
+        (_, Datum::Doubles(values)) => {
+            let numbers = values.into_iter().map(|value| Value::Number(number(value)));
+            item(key, list(numbers.collect()))
+        }
+        (_, Datum::Selections(pairs)) => item(key, MetaValue::StringMap(pairs)),
+        (_, Datum::Relocates(pairs)) => item(key, MetaValue::Relocates(pairs)),
+        (
+            _,
             Datum::LayerOffsets(_)
             | Datum::Specifier(_)
             | Datum::Permission(_)
             | Datum::Variability(_)
             | Datum::TimeSamples(_)
             | Datum::Payload(_)
-            | Datum::AnimationBlock => {
-                self.unread.insert("metadata value");
-                return Vec::new();
-            }
+            | Datum::AnimationBlock
+            | Datum::Unread(_),
+        ) => return None,
+    })
+}
+
+impl Builder<'_, '_> {
+    /// What `read` gives for field `name` of `node`. A value that it does not
+    /// take is reported as not read.
+    fn field<T>(
+        &mut self,
+        node: &mut Node,
+        name: &'static str,
+        read: impl FnOnce(Datum) -> Option<T>,
+    ) -> Option<T> {
+        self.read(node.take(name)?, name, read)
+    }
+
+    fn read<T>(
+        &mut self,
+        datum: Datum,
+        name: &'static str,
+        read: impl FnOnce(Datum) -> Option<T>,
+    ) -> Option<T> {
+        let what = match &datum {
+            Datum::Unread(what) => *what,
+            _ => name,
         };
-        item(key, value)
+        let value = read(datum);
+        if value.is_none() {
+            self.unread.insert(what);
+        }
+        value
     }
 
     fn take(&mut self, index: usize) -> Result<Node, CodecError> {
@@ -340,8 +367,6 @@ impl Builder<'_, '_> {
             .ok_or_else(|| malformed("a spec is reached twice"))
     }
 
-    /// The children of `node` that `accept` admits, in the order `order`
-    /// names them, then the rest in table order.
     fn ordered(&self, node: &Node, accept: impl Fn(&Node) -> bool, order: &[String]) -> Vec<usize> {
         let mut ranks = std::collections::HashMap::with_capacity(order.len());
         for (rank, name) in order.iter().enumerate() {
@@ -368,16 +393,14 @@ impl Builder<'_, '_> {
     fn body(&mut self, node: &mut Node) -> Result<PrimBody, CodecError> {
         let ctx = self.ctx;
         let _depth = ctx.enter_nested("usdc_prim_nesting")?;
-        let child_names = names(node.take("primChildren"));
-        let property_names = names(node.take("properties"));
-        let set_names = names(node.take("variantSetChildren"));
+        let [child_names, property_names, set_names] =
+            ["primChildren", "properties", "variantSetChildren"]
+                .map(|name| self.field(node, name, names).unwrap_or_default());
         let mut body = PrimBody::default();
-        if let Some(order) = node.take("primOrder") {
-            body.child_orders.push(names(Some(order)));
-        }
-        if let Some(order) = node.take("propertyOrder") {
-            body.property_orders.push(names(Some(order)));
-        }
+        body.child_orders
+            .extend(self.field(node, "primOrder", names));
+        body.property_orders
+            .extend(self.field(node, "propertyOrder", names));
         for child in self.ordered(node, |spec| spec.spec_type == PRIM, &child_names) {
             let child = self.take(child)?;
             body.children.push(self.prim(child)?);
@@ -398,9 +421,9 @@ impl Builder<'_, '_> {
         for set in self.ordered(node, |spec| spec.spec_type == VARIANT_SET, &set_names) {
             let mut set = self.take(set)?;
             let set_name = variant_name(&set.element).to_owned();
-            let variant_names = names(set.take("variantChildren"));
-            // A variant path is a child of the prim path, not of the variant
-            // set path.
+            let variant_names = self
+                .field(&mut set, "variantChildren", names)
+                .unwrap_or_default();
             let in_set = |spec: &Node| {
                 spec.spec_type == VARIANT && variant_set_name(&spec.element) == set_name
             };
@@ -426,20 +449,18 @@ impl Builder<'_, '_> {
     fn remaining_metadata(&mut self, node: &mut Node) -> Vec<MetaItem> {
         let mut out = Vec::new();
         for (key, datum) in std::mem::take(&mut node.fields) {
-            out.extend(self.metadata(&key, datum));
+            let items = self.read(datum, "metadata value", |datum| metadata(&key, datum));
+            out.extend(items.into_iter().flatten());
         }
         out
     }
 
     fn prim(&mut self, mut node: Node) -> Result<PrimSpec, CodecError> {
-        let specifier = match node.take("specifier") {
-            Some(Datum::Specifier(0)) => Specifier::Def,
-            Some(Datum::Specifier(2)) => Specifier::Class,
-            _ => Specifier::Over,
-        };
-        let type_name = node
-            .take("typeName")
-            .and_then(text)
+        let specifier = self
+            .field(&mut node, "specifier", |datum| specifier(&datum))
+            .unwrap_or(Specifier::Over);
+        let type_name = self
+            .field(&mut node, "typeName", text)
             .filter(|name| !name.is_empty());
         let body = self.body(&mut node)?;
         Ok(PrimSpec {
@@ -453,37 +474,36 @@ impl Builder<'_, '_> {
     }
 
     fn attribute(&mut self, mut node: Node, out: &mut Vec<PropertySpec>) {
-        let declared = node.take("typeName").and_then(text).unwrap_or_default();
+        let declared = self.field(&mut node, "typeName", text).unwrap_or_default();
         let (type_name, array) = match declared.strip_suffix("[]") {
             Some(base) => (base.to_owned(), true),
             None => (declared, false),
         };
-        let custom = matches!(node.take("custom"), Some(Datum::Value { value: Value::Identifier(word), .. }) if word == "true");
-        let variability = match node.take("variability") {
-            Some(Datum::Variability(1)) => Variability::Uniform,
+        let custom = self.field(&mut node, "custom", flag).unwrap_or(false);
+        let variability = match self.field(&mut node, "variability", |datum| varying(&datum)) {
+            Some(false) => Variability::Uniform,
             _ => Variability::Varying,
         };
         let default = node
             .take("default")
             .and_then(|datum| self.attribute_value(datum));
-        let samples = match node.take("timeSamples") {
-            Some(Datum::TimeSamples(samples)) => Some(
-                samples
-                    .into_iter()
-                    .filter_map(|(time, datum)| {
-                        Some(TimeSample {
-                            time: number(time),
-                            value: self.attribute_value(datum)?,
-                        })
+        let samples = self
+            .field(&mut node, "timeSamples", |datum| match datum {
+                Datum::TimeSamples(samples) => Some(samples),
+                _ => None,
+            })
+            .map(|samples| {
+                let read = |(time, datum)| {
+                    Some(TimeSample {
+                        time: number(time),
+                        value: self.attribute_value(datum)?,
                     })
-                    .collect::<Vec<_>>(),
-            ),
-            _ => None,
-        };
-        let connections = match node.take("connectionPaths") {
-            Some(Datum::ListOp(list)) => list.parts,
-            _ => Vec::new(),
-        };
+                };
+                samples.into_iter().filter_map(read).collect::<Vec<_>>()
+            });
+        let connections = self
+            .field(&mut node, "connectionPaths", path_lists)
+            .unwrap_or_default();
         if node.take("spline").is_some() {
             self.unread.insert("spline");
         }
@@ -520,13 +540,7 @@ impl Builder<'_, '_> {
                 metadata.take().unwrap_or_default(),
             ));
         }
-        for (list_op, items) in connections {
-            let paths = item_paths(items);
-            let list = if paths.is_empty() {
-                PathList::None
-            } else {
-                PathList::Paths(paths)
-            };
+        for (list_op, list) in connections {
             out.push(spec(
                 list_op,
                 AttributeField::Connect(list),
@@ -536,34 +550,27 @@ impl Builder<'_, '_> {
     }
 
     fn attribute_value(&mut self, datum: Datum) -> Option<AttributeValue> {
-        match datum {
+        let list = |values: Vec<Value>| AttributeValue::Value(Value::List(values));
+        self.read(datum, "attribute value", |datum| match datum {
             Datum::Value { value, .. } => Some(AttributeValue::Value(value)),
             Datum::Block => Some(AttributeValue::None),
             Datum::AnimationBlock => Some(AttributeValue::AnimationBlock),
-            Datum::Tokens(texts) | Datum::Strings(texts) => Some(AttributeValue::Value(
-                Value::List(texts.into_iter().map(Value::String).collect()),
-            )),
-            Datum::Doubles(values) => Some(AttributeValue::Value(Value::List(
-                values.into_iter().map(real).collect(),
-            ))),
-            Datum::Unread(what) => {
-                self.unread.insert(what);
-                None
+            Datum::Tokens(texts) | Datum::Strings(texts) => {
+                Some(list(texts.into_iter().map(Value::String).collect()))
             }
-            _ => {
-                self.unread.insert("attribute value");
-                None
-            }
-        }
+            Datum::Doubles(values) => Some(list(values.into_iter().map(real).collect())),
+            _ => None,
+        })
     }
 
     fn relationship(&mut self, mut node: Node, out: &mut Vec<PropertySpec>) {
-        let custom = matches!(node.take("custom"), Some(Datum::Value { value: Value::Identifier(word), .. }) if word == "true");
-        let varying = matches!(node.take("variability"), Some(Datum::Variability(0)));
-        let targets = match node.take("targetPaths") {
-            Some(Datum::ListOp(list)) => list.parts,
-            _ => Vec::new(),
-        };
+        let custom = self.field(&mut node, "custom", flag).unwrap_or(false);
+        let varying = self
+            .field(&mut node, "variability", |datum| varying(&datum))
+            .unwrap_or(false);
+        let targets = self
+            .field(&mut node, "targetPaths", path_lists)
+            .unwrap_or_default();
         node.take("targetChildren");
         let mut metadata = Some(self.remaining_metadata(&mut node));
         let spec = |list_op, field, metadata| {
@@ -584,13 +591,7 @@ impl Builder<'_, '_> {
                 metadata.take().unwrap_or_default(),
             ));
         }
-        for (list_op, items) in targets {
-            let paths = item_paths(items);
-            let list = if paths.is_empty() {
-                PathList::None
-            } else {
-                PathList::Paths(paths)
-            };
+        for (list_op, list) in targets {
             out.push(spec(
                 list_op,
                 RelationshipField::Targets(list),
@@ -600,13 +601,15 @@ impl Builder<'_, '_> {
     }
 
     fn layer(&mut self, mut root: Node) -> Result<Layer, CodecError> {
-        let root_names = names(root.take("primChildren"));
-        let root_order = root.take("primOrder").map(|order| names(Some(order)));
-        let sublayers = names(root.take("subLayers"));
-        let offsets = match root.take("subLayerOffsets") {
-            Some(Datum::LayerOffsets(offsets)) => offsets,
-            _ => Vec::new(),
-        };
+        let [root_names, sublayers] = ["primChildren", "subLayers"]
+            .map(|name| self.field(&mut root, name, names).unwrap_or_default());
+        let root_order = self.field(&mut root, "primOrder", names);
+        let offsets = self
+            .field(&mut root, "subLayerOffsets", |datum| match datum {
+                Datum::LayerOffsets(offsets) => Some(offsets),
+                _ => None,
+            })
+            .unwrap_or_default();
         let mut metadata = Vec::new();
         if !sublayers.is_empty() {
             let layers = sublayers
@@ -637,11 +640,11 @@ impl Builder<'_, '_> {
             metadata,
             prims,
             root_order,
+            cut: false,
         })
     }
 }
 
-/// The variant set a variant element `{set=var}` names.
 fn variant_set_name(element: &str) -> &str {
     element
         .strip_prefix('{')
@@ -649,8 +652,6 @@ fn variant_set_name(element: &str) -> &str {
         .map_or(element, |(set, _)| set)
 }
 
-/// The name a variant or variant-set element states: `var` of
-/// `{set=var}`, or `set` of `{set=}`.
 fn variant_name(element: &str) -> &str {
     let Some(inner) = element
         .strip_prefix('{')
@@ -665,8 +666,6 @@ fn variant_name(element: &str) -> &str {
     }
 }
 
-/// Builds the parsed layer of `structure`, and names the kinds of value it
-/// did not read.
 pub(super) fn build(
     ctx: &DecodeContext<'_>,
     structure: &Structure<'_>,
@@ -741,6 +740,16 @@ pub(super) fn build(
         }
         None => Layer::default(),
     };
+    // A connection or target spec repeats a path of its property's list.
+    let stated = |node: &Node| {
+        matches!(
+            node.spec_type,
+            ATTRIBUTE | PRIM | PSEUDO_ROOT | RELATIONSHIP | VARIANT | VARIANT_SET
+        )
+    };
+    if builder.nodes.iter().flatten().any(stated) {
+        unread.insert("specs outside the layer tree");
+    }
     Ok((layer, unread))
 }
 

@@ -12,19 +12,11 @@ use crate::geometry::{Curve, ProceduralSurface, Surface};
 use crate::ids::{CurveId, ProceduralSurfaceId, SurfaceId};
 
 fn bilinear(domain: [f64; 2], scale: f64) -> NurbsSurface {
-    NurbsSurface::from_lanes(
-        NurbsSurfaceAxis::new(1, vec![domain[0], domain[0], domain[1], domain[1]], false),
-        NurbsSurfaceAxis::new(1, vec![0., 0., 1., 1.], false),
-        NurbsSurfaceLanes::new(
-            vec![
-                vec![Point3::new(0., 0., 0.), Point3::new(0., scale, 0.)],
-                vec![Point3::new(scale, 0., 0.), Point3::new(scale, scale, 0.)],
-            ],
-            None,
-        ),
-        false,
+    crate::test_support::nurbs::bilinear_surface(
+        [domain[0], domain[0], domain[1], domain[1]],
+        scale,
+        scale,
     )
-    .unwrap()
 }
 fn fixture(scale: f64) -> (crate::CadIr, SurfaceId) {
     let profile_id =
@@ -36,10 +28,9 @@ fn fixture(scale: f64) -> (crate::CadIr, SurfaceId) {
         .expect("valid identity");
     let mut ir = CadIr::empty();
     ir.geometry.curves = vec![
-        Curve {
-            parameter_range: None,
-            id: profile_id.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+        Curve::new(
+            profile_id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
                 NurbsCurve::from_lanes(
                     1,
                     vec![0.0, 0.0, 1.0, 1.0],
@@ -49,12 +40,10 @@ fn fixture(scale: f64) -> (crate::CadIr, SurfaceId) {
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        },
-        Curve {
-            parameter_range: None,
-            id: spine_id.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+        ),
+        Curve::new(
+            spine_id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
                 NurbsCurve::from_lanes(
                     1,
                     vec![0.0, 0.0, 1.0, 1.0],
@@ -64,26 +53,22 @@ fn fixture(scale: f64) -> (crate::CadIr, SurfaceId) {
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        },
+        ),
     ];
-    ir.geometry.surfaces.push(Surface {
-        id: surface_id.clone(),
-        geometry: SurfaceGeometry::Procedural {
+    ir.geometry.surfaces.push(Surface::new(
+        surface_id.clone(),
+        SurfaceGeometry::Procedural {
             construction: construction_id.clone(),
             cache: None,
         },
-        source_object: None,
-    });
+    ));
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
         construction_id,
         ProceduralSurfaceDefinition::Sweep(
             crate::geometry::surface_payloads::SweepSurfacePayload::try_new(
                 profile_id,
                 spine_id,
-                Some(Box::new(SweepSurfaceConstruction {
-                    primary_kind: 0,
-                    cache: Some(crate::geometry::legacy_cache::CacheContract::Revision {
+                Some(Box::new(SweepSurfaceConstruction { cache: Some(crate::geometry::legacy_cache::CacheContract::Revision {
                         form: SweepRevisionForm {
                             revision: crate::scalar::PositiveI64::new(22601)
                                 .expect("positive revision"),
@@ -94,8 +79,7 @@ fn fixture(scale: f64) -> (crate::CadIr, SurfaceId) {
                                 RevisionSurfaceParameterization::default(),
                             ),
                         },
-                    }),
-                    layout: SweepSurfaceLayout::LawDriven {
+                    }), ..SweepSurfaceConstruction::new(0, SweepSurfaceLayout::LawDriven {
                         mode: -2,
                         profile_range: [-scale, 0.0],
                         profile_frame: Some((
@@ -139,10 +123,7 @@ fn fixture(scale: f64) -> (crate::CadIr, SurfaceId) {
                             }],
                         },
                         trailing_flag: false,
-                    },
-                    discontinuities: std::array::from_fn(|_| Vec::new()),
-                    discontinuity_flag: false,
-                })),
+                    }, std::array::from_fn(|_| Vec::new()), false) })),
             )
             .unwrap(),
         ),

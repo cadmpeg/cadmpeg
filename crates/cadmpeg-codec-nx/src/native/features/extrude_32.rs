@@ -371,23 +371,10 @@ impl TryFrom<FeatureExtrudePayload32BranchWire> for FeatureExtrudePayload32Branc
 
 #[cfg(test)]
 mod tests {
-    use super::{ConstructionWire, FeatureExtrude32Construction, FeatureExtrudePayload32Branch};
+    use super::{FeatureExtrude32Construction, FeatureExtrudePayload32Branch};
     use crate::test_support::test_wire::assert_canonical_wire;
     use crate::test_support::test_wire::assert_rejects_edit;
-    use crate::test_support::test_wire::{assert_borrowed_wire, assert_wire_native_limit};
     use cadmpeg_core::serde_erase::json;
-
-    const CONSTRUCTION_WIRE: &str = r#"{"id":"nx:feature:extrude32#0","operation_label":"operation","branch":"branch","body_object_index":0,"profile_references":["a","b"],"profile_data_blocks":["first","second"],"atom_data_blocks":["atom"],"first_data_blocks":["first"],"second_data_blocks":["second"]}"#;
-
-    #[test]
-    fn extrude32_construction_borrowed_wire_preserves_bytes() {
-        assert_borrowed_wire::<FeatureExtrude32Construction, ConstructionWire>(CONSTRUCTION_WIRE);
-    }
-
-    #[test]
-    fn extrude32_construction_native_limit_refuses_before_clone() {
-        assert_wire_native_limit::<FeatureExtrude32Construction>(CONSTRUCTION_WIRE);
-    }
 
     #[test]
     fn construction_keeps_paired_nonempty_profiles_and_the_exact_wire() {

@@ -1,0 +1,146 @@
+{
+  "entries": [
+    {
+      "name": "Document.xml",
+      "payload_len": 17574,
+      "payload_sha256": "efcd5322ddb5ca7f6702c66d1aa11be4da75592b4791e95a67e21bddd0ab03f4"
+    },
+    {
+      "name": "FilletBox.Shape.brp",
+      "payload_len": 8938,
+      "payload_sha256": "91fb563e42f334271e92c9358a9006218ff4d2bfa13cbf82542dea977c5be0bf"
+    },
+    {
+      "name": "ChamferBox.Shape.brp",
+      "payload_len": 8939,
+      "payload_sha256": "2229044938518ead4a048e949a3e81e6c43d6e719088fb39099e40b5bf2e228c"
+    },
+    {
+      "name": "Edges",
+      "payload_len": 64,
+      "payload_sha256": "2431997595480c298fd3b17cad00f6948459499365c3fbe662373029f5aaffd2"
+    },
+    {
+      "name": "Fillet.Shape.brp",
+      "payload_len": 35335,
+      "payload_sha256": "156d0c778bc645cb8329532b0ff1393aa6ac36a12d775b8b534206ed0bd5dbc0"
+    },
+    {
+      "name": "Fillet.Shape.Map.txt",
+      "payload_len": 1163,
+      "payload_sha256": "f48df77d6a9e11ef27522ea1ba0f9fba82ae32db8392ad811d52f0629ba1702f"
+    },
+    {
+      "name": "Edges1",
+      "payload_len": 64,
+      "payload_sha256": "095d5533a44d82e946c496b6d08d75c59414964a1d675bce807d8e764a240daa"
+    },
+    {
+      "name": "Chamfer.Shape.brp",
+      "payload_len": 15660,
+      "payload_sha256": "02b800a7553c35b9378dc383a481c49c1b565b9f3570f3f16b351537cf6e6a44"
+    },
+    {
+      "name": "Chamfer.Shape.Map.txt",
+      "payload_len": 1107,
+      "payload_sha256": "df809111aabd6d0b95312e60e55e442c7088703f3ff2d68073a3f7bb767bd336"
+    }
+  ],
+  "report": {
+    "census": {
+      "basis": "ir_arenas",
+      "counts": {
+        "appearance_bindings": 0,
+        "appearances": 0,
+        "articulations": 0,
+        "assets": 0,
+        "attributes": 0,
+        "bodies": 4,
+        "coedges": 132,
+        "colliders": 0,
+        "curves": 86,
+        "declared_measures": 0,
+        "design.arrangements": 0,
+        "design.configurations": 0,
+        "design.containers": 1,
+        "design.evaluations": 0,
+        "design.features": 4,
+        "design.parameters": 6,
+        "design.programs": 0,
+        "design.publications": 0,
+        "design.scopes": 1,
+        "design.sheet_metal_rules": 0,
+        "design.sketch_constraints": 0,
+        "design.sketch_entities": 0,
+        "design.sketches": 0,
+        "design.spatial_sketch_constraints": 0,
+        "design.spatial_sketch_entities": 0,
+        "design.spatial_sketches": 0,
+        "design.spreadsheets": 0,
+        "drawings": 0,
+        "edges": 66,
+        "faces": 30,
+        "loops": 30,
+        "mass_properties": 0,
+        "native.fcstd.applications": 4,
+        "native.fcstd.attachments": 4,
+        "native.fcstd.byte_coverage": 1,
+        "native.fcstd.document": 1,
+        "native.fcstd.element_maps": 2,
+        "native.fcstd.entries": 9,
+        "native.fcstd.extensions": 2,
+        "native.fcstd.logical_ledger": 165,
+        "native.fcstd.objects": 4,
+        "native.fcstd.physical_ledger": 64,
+        "native.fcstd.properties": 78,
+        "native.fcstd.string_tables": 1,
+        "occurrences": 0,
+        "pcurves": 132,
+        "physical_materials": 0,
+        "physics_scenes": 0,
+        "pmi": 0,
+        "point_clouds": 0,
+        "points": 44,
+        "presentation_layers": 0,
+        "procedural_curves": 11,
+        "procedural_surfaces": 0,
+        "process.features": 0,
+        "process.groups": 0,
+        "process.machines": 0,
+        "process.operations": 0,
+        "process.parameters": 0,
+        "process.presets": 0,
+        "process.programs": 0,
+        "process.setups": 0,
+        "process.states": 0,
+        "process.toolpaths": 0,
+        "process.tools": 0,
+        "product_definitions": 1,
+        "regions": 4,
+        "rigid_bodies": 0,
+        "shells": 4,
+        "solver_settings": 0,
+        "subds": 0,
+        "surfaces": 36,
+        "surfaces_unknown_geometry": 0,
+        "tessellations": 0,
+        "vertices": 44
+      }
+    },
+    "identity": {
+      "kind": "native",
+      "target": "fcstd:schema-4"
+    },
+    "losses": [],
+    "notes": [
+      "semantic FCStd archive written for fcstd:schema-4 (SchemaVersion=4 FileVersion=1)",
+      "unsupported retained entries and unedited XML records were preserved"
+    ],
+    "write_path": {
+      "fidelity": {
+        "kind": "not_consumed"
+      },
+      "kind": "patched"
+    }
+  }
+}

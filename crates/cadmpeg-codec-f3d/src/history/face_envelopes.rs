@@ -1,28 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Retain conservative geometry envelopes for transition certificates.
 
-use crate::history_records::AsmHistoricalEnvelope;
 use cadmpeg_asm::brep::AsmBrep;
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
+use cadmpeg_f3d_native::history_records::AsmHistoricalEnvelope;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::FiniteVector;
-use std::collections::HashMap;
 use std::f64::consts::{PI, TAU};
 use std::hash::Hash;
-
-type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
 
 fn index<'a, K: Eq + Hash + 'a, V: 'a>(
     rows: impl Iterator<Item = (&'a K, &'a V)>,
 ) -> FastMap<&'a K, Option<&'a V>> {
     let mut result = FastMap::default();
-    for (key, value) in rows {
-        result
-            .entry(key)
-            .and_modify(|row| *row = None)
-            .or_insert(Some(value));
-    }
+    cadmpeg_core::decode::extend_unique(&mut result, rows);
     result
 }
 
@@ -230,11 +223,7 @@ fn cone_envelope(
         .origin()
         .get()
         .translated(axis, -cone.radius().get() / slope);
-    let u = axis
-        .cross(Vector3::new(1.0, 0.0, 0.0))
-        .unit()
-        .or_else(|| axis.cross(Vector3::new(0.0, 1.0, 0.0)).unit())?;
-    let v = axis.cross(u);
+    let [u, v] = cone.frame().axis().derived_basis().map(Vector3::from);
     let excludes_apex = [u, v].into_iter().any(|radial| {
         let values: Vec<_> = [bounds.low.x, bounds.high.x]
             .into_iter()

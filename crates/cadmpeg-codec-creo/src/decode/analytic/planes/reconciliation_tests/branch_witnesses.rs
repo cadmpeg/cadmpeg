@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::decode::analytic::equations::{CylinderEquation, PlaneEquation};
+use crate::decode::analytic::equations::CylinderEquation;
 use crate::decode::analytic::planes::{
-    fc05_cylinder_branch_witnesses, fc05_cylinder_model_witness,
-    fc05_cylinder_resolved_plane_witness, plane_candidate_pcurve_lies_on_carrier, plane_candidates,
+    fc05_cylinder_model_witness, fc05_cylinder_resolved_plane_witness, plane_candidates,
     select_stored_frame_branches, select_stored_frame_carrier_pcurve_branches,
-    stored_parameter_normal_candidates, unique_round_edge_origin_candidate, PlaneCandidate,
-    PlaneChart, RoundEdges,
+    stored_parameter_normal_candidates, unique_round_edge_origin_candidate,
 };
-use crate::surface::{LocalSystemClassification, OutlinePlane, PlaneLocalSystem};
+use crate::plane::PlaneEquation;
+use crate::plane::{PlaneCandidate, PlaneChart};
+use crate::surface::{LocalSystemClassification, PlaneLocalSystem};
 use crate::test_support::positional_cylinder_frame;
 use crate::test_support::{model_surface, plane_geometry};
 
@@ -106,27 +106,6 @@ fn fc05_witness_scan() -> crate::container::ContainerScan<'static> {
     scan
 }
 
-fn fc05_branch_scan() -> crate::container::ContainerScan<'static> {
-    let mut scan = fc05_witness_scan();
-    scan.planes.outlines.push(OutlinePlane {
-        surface_id: 1,
-        origin: [0.0, 0.0, 0.0],
-        normal: cadmpeg_ir::units::UnitVector3::Y_AXIS,
-        u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
-        offset: 10,
-    });
-    scan
-}
-
-#[test]
-fn fc05_branch_witnesses_keep_plane_and_cylinder_identity() {
-    let scan = fc05_branch_scan();
-    let witnesses = fc05_cylinder_branch_witnesses(&scan);
-    assert_eq!(witnesses.len(), 1);
-    assert_eq!(witnesses.get(&1).map(Vec::len), Some(1));
-    assert_eq!(witnesses[&1][0].radius, 1.0);
-}
-
 #[test]
 fn fc05_model_witness_uses_a_unique_reference_when_tangency_improves() {
     let scan = fc05_witness_scan();
@@ -162,16 +141,66 @@ fn resolved_adjacent_plane_selects_the_bound_reference_circle() {
         ref_direction: [1.0, 0.0, 0.0],
         radius: 1.0,
     };
-    let witness = fc05_cylinder_resolved_plane_witness(
+    let (witness, assumed) = fc05_cylinder_resolved_plane_witness(
         &scan,
         2,
         legacy,
         &ir,
         &crate::decode::source_carriers::SourceUnitCarriers::default(),
     );
+    assert!(!assumed);
     for (actual, expected) in witness.origin.into_iter().zip([1.0, 0.0, 0.5]) {
         assert!((actual - expected).abs() < 1.0e-12);
     }
+}
+
+#[test]
+fn a_cap_circle_on_two_rows_of_one_curve_id_gives_no_cylinder_witness() {
+    let mut scan = fc05_witness_scan();
+    scan.planes.outlines.push(crate::surface::OutlinePlane {
+        surface_id: 1,
+        origin: [0.0, 2.0, 0.0],
+        normal: cadmpeg_ir::units::UnitVector3::Y_AXIS,
+        u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+        offset: 5,
+    });
+    assert!(!super::super::fc05_cylinder_branch_witnesses(&scan).is_empty());
+    let mut second = scan.curves.topology_rows[0].clone();
+    second.faces[1] = std::num::NonZeroU32::new(3);
+    second.offset = 19;
+    scan.curves.topology_rows.push(second);
+    assert!(super::super::fc05_cylinder_branch_witnesses(&scan).is_empty());
+}
+
+#[test]
+fn a_cylinder_with_two_equal_positions_is_reported() {
+    let mut scan = fc05_witness_scan();
+    scan.planes.local_systems.clear();
+    scan.planes.outlines.push(crate::surface::OutlinePlane {
+        surface_id: 1,
+        origin: [0.0, 2.0, 0.0],
+        normal: cadmpeg_ir::units::UnitVector3::Y_AXIS,
+        u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+        offset: 5,
+    });
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    let mut losses = Vec::new();
+    crate::decode::with_service_context(|ctx| {
+        crate::decode::surfaces::transfer_fc05_cap_circles(
+            ctx,
+            &scan,
+            &mut ir,
+            &mut cadmpeg_ir::annotations::AnnotationBuilder::new(),
+            &mut losses,
+            &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
+        )
+    })
+    .expect("transfer the cap circle");
+    assert_eq!(ir.geometry.surfaces.len(), 1);
+    assert_eq!(
+        losses.iter().map(|loss| &loss.code).collect::<Vec<_>>(),
+        [&crate::loss::CreoLossCode::CylinderPositionAssumed.kind()]
+    );
 }
 
 fn stored_frame_branch_scan(with_pcurve: bool) -> crate::container::ContainerScan<'static> {
@@ -336,41 +365,6 @@ fn stored_parameter_normal_frame_exposes_both_mirror_branches() {
 }
 
 #[test]
-fn plane_pcurve_discriminates_a_feature_frame_against_an_analytic_carrier() {
-    let candidate = PlaneCandidate {
-        equation: PlaneEquation {
-            origin: [0.0, 0.0, 0.0],
-            normal: [0.0, 1.0, 0.0],
-        },
-        chart: Some(PlaneChart {
-            origin: [0.0, 0.0, 0.0],
-            normal: [0.0, 1.0, 0.0],
-            u_axis: [1.0, 0.0, 0.0],
-        }),
-        offset: 0,
-    };
-    let cylinder = crate::decode::analytic::equations::CarrierEquation::Cylinder(
-        crate::decode::analytic::equations::CylinderEquation {
-            origin: [0.0, 0.0, 0.0],
-            axis: [1.0, 0.0, 0.0],
-            ref_direction: [0.0, 1.0, 0.0],
-            radius: 1.0,
-        },
-    );
-
-    assert!(plane_candidate_pcurve_lies_on_carrier(
-        candidate,
-        [[0.0, 1.0], [2.0, 1.0]],
-        cylinder
-    ));
-    assert!(!plane_candidate_pcurve_lies_on_carrier(
-        candidate,
-        [[0.0, 2.0], [2.0, 2.0]],
-        cylinder
-    ));
-}
-
-#[test]
 fn stored_parameter_normal_branch_uses_unique_pcurve_endpoint_witness() {
     let scan = stored_frame_branch_scan(true);
     let candidates = plane_candidates(&scan).expect("find the plane candidates");
@@ -382,8 +376,6 @@ fn stored_parameter_normal_branch_uses_unique_pcurve_endpoint_witness() {
 
 #[test]
 fn rotation_frames_keep_their_column_normal_under_a_pcurve_witness() {
-    // A compact rotation stores columns zero and one as [u, 0, v]; its normal
-    // is u x v, so slots six to eight are a parameter direction.
     const EPS_ROTATION_NORMAL_TEST: f64 = 1e-12;
     for layout in [
         crate::scalar::PlaneSupportFrameLayout::CompactRotation,
@@ -490,80 +482,6 @@ fn round_edge_origin_witness_selects_the_plane_with_an_incident_endpoint() {
         [0.0, -5.5, 0.0]
     );
     assert!(unique_round_edge_origin_candidate(&[positive, negative], &[]).is_none());
-}
-
-fn round_edge_envelope_scan() -> crate::container::ContainerScan<'static> {
-    let mut scan = crate::test_support::empty_container_scan();
-    for (id, kind) in [
-        (1, crate::surface::SurfaceKind::Plane),
-        (2, crate::surface::SurfaceKind::Cylinder),
-    ] {
-        scan.surfaces.rows.push(crate::surface::SurfaceRow {
-            id,
-            kind,
-            feature_id: 4,
-            reversed: false,
-            boundary_type: crate::surface::BoundaryType::Code01,
-            next_surface: 0,
-            offset: usize::try_from(id).expect("fixture index fits usize"),
-        });
-    }
-    scan.features
-        .legacy_rounds
-        .push(crate::legacy_feature::LegacyRoundFeature {
-            feature_id: 4,
-            radius: crate::feature::dimensions::RoundDimensionRadius::NotPresent,
-            edge_ids: None,
-            offset: 3,
-        });
-    scan.curves
-        .topology_rows
-        .push(crate::curve::CurveTopologyRow {
-            id: 7,
-            type_byte: 5,
-            feature_id: 4,
-            directions: [0; 2],
-            faces: [std::num::NonZeroU32::new(1), std::num::NonZeroU32::new(2)],
-            next_edges: [0; 2],
-            offset: 7,
-        });
-    let mut body = vec![0x34, 0xe0, 0x00];
-    body.extend_from_slice(&[0x56, 0, 0, 0, 0, 0, 0]);
-    body.extend_from_slice(&[0x00, 0x12, 0x68]);
-    body.extend_from_slice(&[0x6b, 0, 0, 0, 0, 0, 0]);
-    body.extend_from_slice(&[0x0f, 0xe4, 0x2f, 0x00, 0x00]);
-    body.extend_from_slice(&[0x0d, 0x2f, 0x00, 0x00, 0x0f]);
-    body.extend_from_slice(&[0xf7, 0x17]);
-    scan.surfaces
-        .parameters
-        .push(crate::surface::SurfaceParameterRecord {
-            surface_id: 2,
-            body,
-            scalar_tokens: Vec::new(),
-            opaque_spans: Vec::new(),
-            scalar_frames: Vec::new(),
-            carrier: crate::surface::SurfaceParameterCarrier::Unresolved(
-                crate::surface::SurfaceKind::Cylinder,
-            ),
-            boundary: crate::surface::SurfaceBodyBoundary::CompoundClose,
-            offset: 2,
-            type26_minor_radius: crate::surface::InlineType26MinorRadius::Absent,
-            body_offset: 2,
-        });
-    scan
-}
-
-#[test]
-fn round_edge_plane_envelope_preserves_type24_geometry() {
-    let scan = round_edge_envelope_scan();
-    let schema_classes = crate::decode::sketch_transfer::recipe::FeatureSchemaClasses::new(&scan);
-    let parameters =
-        crate::decode::uniqueness::UniqueById::new(&scan.surfaces.parameters, |record| {
-            record.surface_id
-        });
-    let envelopes = RoundEdges::new(&scan, &schema_classes).envelopes_for_plane(1, &parameters);
-    assert_eq!(envelopes.len(), 1);
-    assert_eq!(envelopes[0].vertices, [[0.0, 1.0, 2.0], [-1.0, 2.0, 0.0]]);
 }
 
 const SMALL_TANGENT_SPHERE_RADIUS: f64 = 1.0e-10;

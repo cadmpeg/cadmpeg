@@ -49,7 +49,6 @@ fn prefix_in_stream(
     )
 }
 
-/// Require a rotation in the direction slots and read the remaining slots.
 fn complete_rotation(
     body: &[u8],
     cache: &ScalarCache,
@@ -174,7 +173,7 @@ pub(crate) fn cylinder_prefix(
         },
     )?;
     repeated.then_some(())?;
-    super::orthogonal_plane_columns(&values)?;
+    super::has_orthonormal_columns(&values).then_some(())?;
     Some(
         complete_rotation(
             body,

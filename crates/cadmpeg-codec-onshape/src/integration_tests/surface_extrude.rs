@@ -29,7 +29,6 @@ fn as_surface(feature: &mut Value, operation: &str) {
     boolean["value"] = json!(operation);
 }
 
-/// A blind surface extrude of an open two-line chain, or of a circle.
 fn surface(open: bool, symmetric: bool, operation: &str) -> Vec<u8> {
     edit(&stored_thin(false, false, false), |path, response| {
         if !path.ends_with("features.json") {
@@ -106,7 +105,7 @@ fn surface_curves_keep_sheet_output_and_span() {
 }
 
 #[test]
-fn added_surface_curves_join_their_sheet() {
+fn added_surface_curves_are_sewn_into_their_sheets() {
     for open in [true, false] {
         let result = decode(&surface(open, false, "ADD"));
         let operation = design_operation(result.ir(), "Plate");
@@ -114,7 +113,7 @@ fn added_surface_curves_join_their_sheet() {
         let output = &operation["value"]["output"];
         assert_eq!(output["body"]["kind"], "sheet");
         assert_eq!(output["boolean"]["kind"], "apply");
-        assert_eq!(output["boolean"]["op"]["kind"], "join");
+        assert_eq!(output["boolean"]["op"]["kind"], "sew");
     }
 }
 
@@ -182,8 +181,6 @@ fn a_whole_sketch_surface_profile_keeps_both_surface_operations() {
     }
 }
 
-/// A sheet extrude, `between`, and a split of `target` by the sheet. `states` lists the bodies
-/// before each feature that follows the sheet extrude.
 fn split(suppressed: bool, between: &[Value], states: &[&[&str]]) -> DecodeResult {
     let bytes = members(&surface(true, false, "NEW"), |members| {
         let path = format!("{STUDIO}/features.json");

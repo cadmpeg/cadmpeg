@@ -8,7 +8,8 @@
 
 use std::f64::consts::TAU;
 
-use cadmpeg_ir::draft::ModelDraft;
+use cadmpeg_check::draft::ModelDraft;
+use cadmpeg_ir::design::regions::linear_form::Side;
 use cadmpeg_ir::geometry::analytic::{
     CircleCurve, ConeSurface, CylinderSurface, LineCurve, PlaneSurface, SphereSurface, TorusSurface,
 };
@@ -31,19 +32,12 @@ use super::frame::{rotate_about, turn, unit, Frame};
 use super::profile::{Profile, Segment, PROFILE_RELATIVE_RESOLUTION};
 use crate::ids::{self, kind};
 
-/// A sweep angle within this many radians of a full turn is a full turn.
 const FULL_TURN_TOLERANCE: f64 = 1.0e-12;
 
-/// An extruded arc sweeps a circular cylinder when the cosine between its
-/// circle's axis and the direction is within this of one.
 const ARC_AXIS_PARALLEL_TOLERANCE: f64 = 1.0e-9;
 
-/// A face ring: `(edge, coedge sense)` in traversal order, and each pole
-/// occurrence as the ring position of the coedge it follows and the pole
-/// vertex.
 type PoledRing = (Vec<(usize, Sense)>, Vec<(usize, usize)>);
 
-/// A body under construction for one CSG item.
 pub(super) struct SolidBuilder {
     item: u64,
     serial: u64,
@@ -59,7 +53,6 @@ pub(super) struct SolidBuilder {
     coedges: Vec<Coedge>,
 }
 
-/// The built body: its draft and every identity it holds.
 pub(super) struct BuiltSolid {
     pub(super) draft: ModelDraft,
     pub(super) body: BodyId,
@@ -68,8 +61,6 @@ pub(super) struct BuiltSolid {
 }
 
 impl SolidBuilder {
-    /// A builder for the body of item `item`. Two points closer than
-    /// `tolerance` are one vertex.
     pub(super) fn new(item: u64, tolerance: f64) -> Self {
         Self {
             item,
@@ -96,7 +87,6 @@ impl SolidBuilder {
         ShellId::from(ids::csg(kind!("shell"), self.item))
     }
 
-    /// The vertex at `position`, shared with an earlier vertex there.
     pub(super) fn vertex(&mut self, position: Point3) -> Result<usize, String> {
         if let Some(index) = self
             .positions
@@ -111,11 +101,7 @@ impl SolidBuilder {
         let point = PointId::from(ids::csg(kind!("point"), key.clone()));
         let vertex = VertexId::from(ids::csg(kind!("vertex"), key));
         self.points.push(Point::new(point.clone(), finite, None));
-        self.vertices.push(Vertex {
-            id: vertex,
-            point,
-            tolerance: None,
-        });
+        self.vertices.push(Vertex::new(vertex, point));
         self.positions.push(position);
         Ok(self.positions.len() - 1)
     }
@@ -127,30 +113,23 @@ impl SolidBuilder {
     fn curve(&mut self, geometry: SolvedCurveGeometry) -> CurveId {
         let key = self.key();
         let curve = CurveId::from(ids::csg(kind!("curve"), key));
-        self.curves.push(Curve {
-            parameter_range: None,
-            id: curve.clone(),
-            geometry: CurveGeometry::Solved(geometry),
-            source_object: None,
-        });
+        self.curves
+            .push(Curve::new(curve.clone(), CurveGeometry::Solved(geometry)));
         curve
     }
 
     fn edge(&mut self, carrier: EdgeCarrier, start: usize, end: usize) -> usize {
         let key = self.key();
         self.edges.push(Edge {
-            id: EdgeId::from(ids::csg(kind!("edge"), key)),
-            carrier,
             ends: Some(EdgeEnds::new(
                 self.vertices[start].id.clone(),
                 self.vertices[end].id.clone(),
             )),
-            tolerance: None,
+            ..Edge::new(EdgeId::from(ids::csg(kind!("edge"), key)), carrier)
         });
         self.edges.len() - 1
     }
 
-    /// A straight edge from `start` to `end`.
     pub(super) fn line(&mut self, start: usize, end: usize) -> Result<usize, String> {
         let from = self.position(start);
         let offset = self.position(end).vector_from(from);
@@ -191,7 +170,6 @@ impl SolidBuilder {
         Ok(self.edge(carrier, start, end))
     }
 
-    /// The edge of `segment` from vertex `start` to vertex `end`.
     pub(super) fn segment_edge(
         &mut self,
         segment: &Segment,
@@ -209,8 +187,6 @@ impl SolidBuilder {
         }
     }
 
-    /// A face on `geometry` whose rings list `(edge, coedge sense)` in
-    /// traversal order; the first ring is the outer one.
     pub(super) fn face(
         &mut self,
         geometry: SolvedSurfaceGeometry,
@@ -221,8 +197,6 @@ impl SolidBuilder {
         self.face_with_poles(geometry, sense, rings)
     }
 
-    /// [`Self::face`] whose rings also list their pole occurrences: the ring
-    /// position of the coedge each pole follows, and the pole vertex.
     pub(super) fn face_with_poles(
         &mut self,
         geometry: SolvedSurfaceGeometry,
@@ -232,11 +206,10 @@ impl SolidBuilder {
         let key = self.key();
         let surface = SurfaceId::from(ids::csg(kind!("surface"), key.clone()));
         let face = FaceId::from(ids::csg(kind!("face"), key));
-        self.surfaces.push(Surface {
-            id: surface.clone(),
-            geometry: SurfaceGeometry::Solved(geometry),
-            source_object: None,
-        });
+        self.surfaces.push(Surface::new(
+            surface.clone(),
+            SurfaceGeometry::Solved(geometry),
+        ));
         let mut loop_ids = Vec::new();
         for (ring, poles) in rings {
             let loop_key = self.key();
@@ -245,23 +218,19 @@ impl SolidBuilder {
             for (edge, coedge_sense) in ring {
                 let coedge_key = self.key();
                 let coedge = CoedgeId::from(ids::csg(kind!("coedge"), coedge_key));
-                self.coedges.push(Coedge {
-                    id: coedge.clone(),
-                    owner_loop: loop_id.clone(),
-                    edge: self.edges[edge].id.clone(),
-                    radial_next: coedge.clone(),
-                    sense: coedge_sense,
-                    pcurves: Vec::new(),
-                    use_curve: None,
-                });
+                self.coedges.push(Coedge::new(
+                    coedge.clone(),
+                    loop_id.clone(),
+                    self.edges[edge].id.clone(),
+                    coedge.clone(),
+                    coedge_sense,
+                ));
                 coedges.push(coedge);
             }
             let vertex_uses = poles
                 .into_iter()
-                .map(|(after, vertex)| AnchoredVertexUse {
-                    vertex: self.vertices[vertex].id.clone(),
-                    after: coedges[after].clone(),
-                    pcurves: Vec::new(),
+                .map(|(after, vertex)| {
+                    AnchoredVertexUse::new(self.vertices[vertex].id.clone(), coedges[after].clone())
                 })
                 .collect();
             let ring = LoopRing::new(coedges, vertex_uses).map_err(|error| error.to_string())?;
@@ -278,21 +247,11 @@ impl SolidBuilder {
             None => FaceLoops::unspecified(Vec::new()),
         };
         let shell = self.shell_id();
-        self.faces.push(Face {
-            id: face,
-            shell,
-            surface,
-            sense,
-            loops,
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+        self.faces
+            .push(Face::new(face, shell, surface, sense, loops));
         Ok(())
     }
 
-    /// The solid body of every face built so far. Edges that bound no face
-    /// and their curves are dropped.
     pub(super) fn finish(mut self, name: Option<String>) -> Result<BuiltSolid, String> {
         cadmpeg_ir::topology::radial_rings::link(&mut self.coedges);
         let used: std::collections::BTreeSet<&EdgeId> =
@@ -314,7 +273,7 @@ impl SolidBuilder {
         ];
         let faces = self.faces.len();
         let mut draft = ModelDraft::new();
-        let failed = |error: cadmpeg_ir::draft::DraftError| error.to_string();
+        let failed = |error: cadmpeg_check::draft::DraftError| error.to_string();
         for point in self.points {
             identities.push(cadmpeg_ir::annotations::AnnotationKey::from(&point.id));
             draft.insert(point).map_err(failed)?;
@@ -355,13 +314,8 @@ impl SolidBuilder {
             .map_err(failed)?;
         draft
             .insert(Body {
-                id: body.clone(),
-                kind: BodyKind::Solid,
-                transform: None,
                 name,
-                color: None,
-                visible: None,
-                unstated: None,
+                ..Body::new(body.clone(), BodyKind::Solid)
             })
             .map_err(failed)?;
         Ok(BuiltSolid {
@@ -373,12 +327,10 @@ impl SolidBuilder {
     }
 }
 
-/// The part of `vector` perpendicular to the unit vector `normal`.
 fn in_plane(vector: Vector3, normal: Vector3) -> Vector3 {
     vector - normal.scale(normal.dot(vector))
 }
 
-/// Whether `sweep` radians is a full turn.
 pub(super) fn full_turn(sweep: f64) -> bool {
     sweep >= TAU - FULL_TURN_TOLERANCE
 }
@@ -399,7 +351,6 @@ fn plane(origin: Point3, normal: Vector3) -> Result<SolvedSurfaceGeometry, Strin
         .map_err(str::to_owned)
 }
 
-/// The edges of every profile loop, in loop order.
 fn loop_edges(
     builder: &mut SolidBuilder,
     loops: &[Vec<Segment>],
@@ -417,8 +368,6 @@ fn loop_edges(
     Ok(edges)
 }
 
-/// The vertex at the start of each segment of a loop; a segment ends at the
-/// next segment's start vertex.
 fn loop_vertices(
     builder: &mut SolidBuilder,
     profile_loop: &[Segment],
@@ -429,7 +378,6 @@ fn loop_vertices(
         .collect()
 }
 
-/// The ring that traverses every loop edge forward.
 fn forward_rings(edges: &[Vec<usize>]) -> Vec<Vec<(usize, Sense)>> {
     edges
         .iter()
@@ -437,7 +385,6 @@ fn forward_rings(edges: &[Vec<usize>]) -> Vec<Vec<(usize, Sense)>> {
         .collect()
 }
 
-/// The rings that traverse every loop edge backward, in reverse order.
 fn backward_rings(edges: &[Vec<usize>]) -> Vec<Vec<(usize, Sense)>> {
     edges
         .iter()
@@ -450,8 +397,6 @@ fn backward_rings(edges: &[Vec<usize>]) -> Vec<Vec<(usize, Sense)>> {
         .collect()
 }
 
-/// The solid swept by translating `profile` along the unit `direction` by
-/// `depth`. The profile's plane must not contain the direction.
 pub(super) fn extrude(
     builder: &mut SolidBuilder,
     profile: &Profile,
@@ -558,8 +503,6 @@ pub(super) fn extrude(
     Ok(())
 }
 
-/// The ring of a swept side face: the profile segment backward, the start
-/// rail forward, the moved segment forward, and the end rail backward.
 fn side_ring(
     segment: usize,
     start_rail: usize,
@@ -574,7 +517,6 @@ fn side_ring(
     ]
 }
 
-/// The axis of a revolution: a point and a unit direction.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Axis {
     pub(super) point: Point3,
@@ -621,9 +563,10 @@ pub(super) fn revolve(
         if offset.dot(sweep_direction).abs() > tolerance {
             return Err("the profile plane does not contain the revolution axis".to_owned());
         }
-        if axis.radial(*point).dot(away) < -tolerance {
-            return Err("the profile crosses the revolution axis".to_owned());
-        }
+    }
+    let distances = samples.iter().map(|point| axis.radial(*point).dot(away));
+    if Side::of_values(distances, tolerance) == Side::Both {
+        return Err("the profile crosses the revolution axis".to_owned());
     }
     let profile = meridian(profile, axis, away, tolerance).oriented(sweep_direction.scale(-1.0));
     let full = full_turn(angle);
@@ -735,7 +678,6 @@ pub(super) fn revolve(
     Ok(())
 }
 
-/// The diagonal of the box that holds `points`.
 fn diagonal(points: &[Point3]) -> f64 {
     let mut low = [f64::INFINITY; 3];
     let mut high = [f64::NEG_INFINITY; 3];
@@ -751,9 +693,6 @@ fn diagonal(points: &[Point3]) -> f64 {
         .sqrt()
 }
 
-/// The profile in the half-plane of `axis` toward `away`, with each
-/// distance from the axis and each height along it merged with an equal one
-/// within `tolerance`, and a distance within `tolerance` of zero on the axis.
 fn meridian(profile: &Profile, axis: Axis, away: Vector3, tolerance: f64) -> Profile {
     let mut radii = vec![0.0];
     let mut heights = Vec::new();
@@ -797,8 +736,6 @@ fn meridian(profile: &Profile, axis: Axis, away: Vector3, tolerance: f64) -> Pro
     profile.mapped(axis.point, axis.direction.cross(away), place, on_axis)
 }
 
-/// The surface that `segment` sweeps about `axis`, and the face sense that
-/// points it out of the solid.
 fn revolved_surface(
     segment: &Segment,
     axis: Axis,
@@ -873,8 +810,6 @@ fn revolved_surface(
     }
 }
 
-/// The planar profile in the frame's xz half-plane `x ≥ 0` through the
-/// points `(x, z)`, in order, as straight segments.
 pub(super) fn polygon_profile(frame: &Frame, corners: &[[f64; 2]]) -> Profile {
     let points: Vec<Point3> = corners
         .iter()
@@ -883,7 +818,6 @@ pub(super) fn polygon_profile(frame: &Frame, corners: &[[f64; 2]]) -> Profile {
     closed_polyline(frame.origin, frame.y, &points)
 }
 
-/// The profile in the frame's xy plane through the points `(x, y)`.
 pub(super) fn base_polygon(frame: &Frame, corners: &[[f64; 2]]) -> Profile {
     let points: Vec<Point3> = corners
         .iter()
@@ -892,8 +826,6 @@ pub(super) fn base_polygon(frame: &Frame, corners: &[[f64; 2]]) -> Profile {
     closed_polyline(frame.origin, frame.z, &points)
 }
 
-/// The profile with straight segments from each of `points` to the next and
-/// from the last to the first.
 fn closed_polyline(origin: Point3, normal: Vector3, points: &[Point3]) -> Profile {
     let count = points.len();
     let loop_segments = (0..count)
@@ -909,7 +841,6 @@ fn closed_polyline(origin: Point3, normal: Vector3, points: &[Point3]) -> Profil
     }
 }
 
-/// The disc of `radius` about the frame origin in its xy plane.
 pub(super) fn disc_profile(frame: &Frame, radius: f64) -> Profile {
     Profile {
         origin: frame.origin,
@@ -924,8 +855,6 @@ pub(super) fn disc_profile(frame: &Frame, radius: f64) -> Profile {
     }
 }
 
-/// The half-disc of `radius` about the frame origin in its xz half-plane
-/// `x ≥ 0`, bounded by the z axis.
 pub(super) fn half_disc_profile(frame: &Frame, radius: f64) -> Profile {
     let south = frame.point(0.0, 0.0, -radius);
     let north = frame.point(0.0, 0.0, radius);
@@ -948,8 +877,6 @@ pub(super) fn half_disc_profile(frame: &Frame, radius: f64) -> Profile {
     }
 }
 
-/// The disc of `radius` about frame point `(x, 0, z)` in the frame's xz
-/// plane.
 pub(super) fn tube_profile(frame: &Frame, center_x: f64, radius: f64) -> Profile {
     let center = frame.point(center_x, 0.0, 0.0);
     Profile {
@@ -965,7 +892,6 @@ pub(super) fn tube_profile(frame: &Frame, center_x: f64, radius: f64) -> Profile
     }
 }
 
-/// The revolution axis along the frame's z axis.
 pub(super) fn frame_axis(frame: &Frame) -> Axis {
     Axis {
         point: frame.origin,

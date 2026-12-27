@@ -15,6 +15,7 @@ use super::{
     refusal::{require, PlateError, PlateRefusal, Refuse},
     style::Style,
 };
+use crate::feature::edge_selection::historical::{self, EdgeKey};
 use crate::feature::maps::ProfileRead;
 use crate::feature::node::Node;
 use crate::feature::operation::{
@@ -23,10 +24,12 @@ use crate::feature::operation::{
 };
 use crate::feature::result::FeatureResult;
 use crate::feature::{
-    body_result, edge_selection::historical, feature_result, length_reference, resolve_property,
-    FeatureInventory, HistoryItem, PmDcFeature, PmDcFeatureLabel, PmDcFeatureProperty,
-    PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, ProjectionIndex,
+    body_result, feature_result, length_reference, resolve_property, FeatureInventory, HistoryItem,
+    PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily,
+    ProjectionIndex,
 };
+use crate::label::PmDcFeatureLabel;
+use crate::record_identity::records_by_id;
 use crate::sketch::read::SketchAxes;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -126,7 +129,6 @@ pub(crate) fn style<'a>(styles: &'a [Style], token: &str) -> Option<&'a Style> {
     candidates.next().is_none().then_some(first)
 }
 
-/// Whether a plate slot holds the null reference.
 fn slot_is_null(source: &PmDcFeature, slot: usize) -> bool {
     source
         .properties
@@ -135,12 +137,6 @@ fn slot_is_null(source: &PmDcFeature, slot: usize) -> bool {
         .is_some_and(|reference| reference.index() == 0)
 }
 
-/// The edge collections that hold the attachment edges of a plate.
-///
-/// A plate with a slot-12 selection list selects its edges through that list.
-/// A 17-property plate with a null slot 12 and a slot-5 edge collection of one
-/// edge item selects the joined edge through that collection. A plate with
-/// null slots 5 and 12 stores no attachment selection.
 fn attachment_collections<'a>(
     source: &PmDcFeature,
     index: &'a ProjectionIndex<'a>,
@@ -168,40 +164,13 @@ fn attachment_collections<'a>(
     }
     let selection = crate::feature::slot_property(source, SELECTION_LIST_SLOT, index)
         .refuse(PlateRefusal::SelectionList)?;
-    let PmDcFeaturePropertyKind::References {
-        family: PmDcFeatureReferenceFamily::SheetMetalAttachmentSelections,
-        items,
-    } = &selection.kind
-    else {
-        return Err(PlateRefusal::SelectionList);
-    };
-    let mut collections = Vec::new();
-    for reference in items.references() {
-        let wrapper = resolve_property(token, reference.index(), index)
-            .refuse(PlateRefusal::SelectionList)?;
-        let Some(super::SheetMetalProperty::EdgeSelection { edges: collection }) =
-            operands::sheet(wrapper)
-        else {
-            return Err(PlateRefusal::SelectionList);
-        };
-        let collection = resolve_property(token, collection.index(), index)
-            .refuse(PlateRefusal::SelectionList)?;
-        if !matches!(
-            collection.kind,
-            PmDcFeaturePropertyKind::References {
-                family: PmDcFeatureReferenceFamily::EdgeCollection,
-                ..
-            }
-        ) {
-            return Err(PlateRefusal::SelectionList);
-        }
-        collections.push(collection);
-    }
+    let collections = operands::attachment_list(selection, |reference| {
+        resolve_property(token, reference.index(), index)
+    })
+    .refuse(PlateRefusal::SelectionList)?;
     Ok((selection, collections))
 }
 
-/// The selected edges as generated edge names, when every edge item names
-/// one distinct generated edge.
 fn generated_attachment(
     collections: &[&PmDcFeatureProperty],
     index: &ProjectionIndex<'_>,
@@ -224,80 +193,65 @@ fn generated_attachment(
     Some(edges)
 }
 
-/// The selected edges as stored input revisions: each edge item names a
-/// direct selector whose matching attribute selects one edge geometry, and
-/// no two selectors select the same owner.
 fn historical_attachment(
     source: &PmDcFeature,
     collections: &[&PmDcFeatureProperty],
     index: &ProjectionIndex<'_>,
     inventory: &FeatureInventory,
-) -> Result<Option<Vec<InputEdge>>, CodecError> {
+) -> Option<Vec<InputEdge>> {
     let token = source.identity.segment_token.as_str();
     let mut owners = HashSet::new();
     let mut selectors = HashSet::new();
     let mut body = None::<&historical::StoredSelector>;
     let mut edges = Vec::new();
     for collection in collections {
-        let Some(selected) = historical::selection_sources(collection, |reference| {
+        let selected = historical::selection_sources(collection, |reference| {
             resolve_property(token, reference.index(), index)
-        }) else {
-            return Ok(None);
-        };
-        for (item, selected) in selected {
+        })?;
+        for (item, source) in selected {
+            let selected =
+                EdgeKey::new(item, source).filter(|selected| selectors.insert(*selected))?;
             let key = (token.to_owned(), selected);
-            if !selectors.insert(selected) {
-                return Ok(None);
-            }
             let stored: Vec<_> = inventory
                 .edge_inputs
                 .selectors
                 .iter()
-                .filter(|selector| selector.source == selected)
+                .filter(|selector| selector.key() == Some(selected))
                 .collect();
             if let [selector] = stored.as_slice() {
-                if !selector.selects_item(item)
-                    || body.is_some_and(|body| !body.same_body(selector))
-                {
-                    return Ok(None);
+                if body.is_some_and(|body| !body.same_body(selector)) {
+                    return None;
                 }
                 body = Some(selector);
             }
             let Some(edge) = inventory.edge_inputs.historical.get(&key) else {
                 if stored.len() != 1 {
-                    return Ok(None);
+                    return None;
                 }
-                let Some(sample) = inventory.edge_inputs.geometry.get(&key) else {
-                    return Ok(None);
-                };
+                let sample = inventory.edge_inputs.geometry.get(&key)?;
                 edges.push(InputEdge {
-                    id: historical::edge_id(token, selected)?,
                     selector: selected,
                     sample: sample.clone(),
                 });
                 continue;
             };
-            if edge.item != item
-                || !owners.insert(edge.owner)
+            if !owners.insert(edge.owner)
                 || !inventory
                     .edge_inputs
                     .historical_generators
                     .contains_key(&key)
             {
-                return Ok(None);
+                return None;
             }
             edges.push(InputEdge {
-                id: historical::edge_id(token, selected)?,
                 selector: selected,
                 sample: edge.geometry.clone(),
             });
         }
     }
-    Ok(Some(edges))
+    Some(edges)
 }
 
-/// The attachment edges of a plate. A generated edge name proves the edge
-/// and its producer; otherwise every edge needs a stored input revision.
 fn attachment(
     source: &PmDcFeature,
     index: &ProjectionIndex<'_>,
@@ -311,7 +265,7 @@ fn attachment(
             native: selection.id(),
         });
     }
-    let edges = historical_attachment(source, &collections, index, inventory)?
+    let edges = historical_attachment(source, &collections, index, inventory)
         .refuse(PlateRefusal::EdgeName)?;
     require(!edges.is_empty(), PlateRefusal::EdgeName)?;
     Ok(EdgeRead::Historical {
@@ -323,11 +277,11 @@ fn attachment(
 fn attachment_geometry(
     attachment: &EdgeRead,
     token: &str,
-    inputs: &[u32],
+    inputs: &[EdgeKey],
     inventory: &FeatureInventory,
 ) -> bool {
-    inputs.iter().all(|source| {
-        let key = (token.to_owned(), *source);
+    inputs.iter().all(|input| {
+        let key = (token.to_owned(), *input);
         match attachment {
             EdgeRead::Generated { .. } => true,
             EdgeRead::Historical { .. } => {
@@ -388,7 +342,6 @@ pub(in crate::feature) fn project_plate(
     Ok(result)
 }
 
-/// The result of a plate or its paired bend, from the slot its form assigns.
 fn form_result(
     ctx: &DecodeContext<'_>,
     source: &PmDcFeature,
@@ -435,7 +388,7 @@ pub(in crate::feature) fn project_partial_plate(
         source, 3, index,
     )?)
     .ok()?;
-    let side = crate::feature::plate_side(source, index);
+    let side = crate::feature::slot_property(source, 2, index).and_then(operands::plate_side);
     let result = match plate_result(ctx, source, index)? {
         Ok(result) => result,
         Err(error) => return Some(Err(error)),
@@ -500,28 +453,18 @@ fn plate_attachment<'a>(
     let slots = source.properties.references();
     let form = operands::PlateForm::of(source)?;
     if form == operands::PlateForm::Collection
-        && !matches!(
-            property(slots[16]).map(|property| &property.kind),
-            Some(PmDcFeaturePropertyKind::Enumeration {
-                family: crate::feature::PmDcFeatureEnumFamily::PartOperation,
-                type_value: 5,
-                value: 3,
-            })
-        )
+        && property(slots[16]).and_then(PmDcFeatureProperty::part_operation) != Some(3)
     {
         return None;
     }
     let attachment = property(slots[4])?;
     matches!(
         operands::sheet(attachment),
-        Some(super::SheetMetalProperty::Attachment { .. })
+        Some(super::SheetMetalProperty::Attachment(_))
     )
     .then_some(attachment)
 }
 
-/// The one plate of `walls` that stores no attachment selection and whose wall
-/// the bend `source` joins to the sheet. `walls` gives the design feature of
-/// each plate record that precedes the bend.
 fn unattached_plate(
     source: &PmDcFeature,
     index: &ProjectionIndex<'_>,
@@ -597,15 +540,11 @@ fn plate_values(
         |reference| resolve_property(token, reference.index(), index),
         |reference| length_reference(token, reference.index(), index),
         |reference| {
-            let record = index
+            index
                 .directions
                 .get(&(token, reference.record_ordinal()?))?
-                .as_ref()?;
-            cadmpeg_ir::units::UnitVector3::normalized(cadmpeg_ir::math::Vector3::new(
-                record.direction[0].get(),
-                record.direction[1].get(),
-                record.direction[2].get(),
-            ))
+                .as_ref()?
+                .unit()
         },
         cadmpeg_ir::units::UnitVector3::normalized(*axes.normal.as_raw())
             .refuse(PlateRefusal::Profile)?,
@@ -614,9 +553,6 @@ fn plate_values(
     )
 }
 
-/// The bend between the plate of record `plate` and the sheet it attaches to,
-/// when the plate record joins its attachment edges and the bend record
-/// repeats the operands of the plate.
 fn bend_record<'a>(
     id: &FeatureId,
     plate: &Operation,
@@ -649,8 +585,8 @@ pub(in crate::feature) fn reject_unresolved_inputs(
     inventory: &FeatureInventory,
     refusals: &mut Refusals,
 ) -> Result<usize, CodecError> {
-    let sources = source_index(inventory);
-    let properties = property_index(inventory);
+    let sources = records_by_id(&inventory.features);
+    let properties = crate::record_identity::record_index(&inventory.properties);
     let generators = generator_index(inventory);
     let producers: HashMap<_, _> = projected
         .iter()
@@ -678,7 +614,7 @@ pub(in crate::feature) fn reject_unresolved_inputs(
                             .edge_inputs
                             .selectors
                             .iter()
-                            .filter(|selector| selector.source == edge.selector)
+                            .filter(|selector| selector.key() == Some(edge.selector))
                             .count()
                             == 1
                     });
@@ -710,24 +646,19 @@ pub(in crate::feature) fn reject_unresolved_inputs(
     Ok(rejected)
 }
 
-/// The features that generate the historical attachment edges of a plate:
-/// the generator array of each edge's direct selector, as feature and pattern
-/// feature records of the plate's segment.
 fn historical_producers(
     plate: &Node,
     inventory: &FeatureInventory,
-    sources: &HashMap<String, &PmDcFeature>,
-    properties: &HashMap<(&str, u32), &PmDcFeatureProperty>,
+    sources: &HashMap<String, Option<&PmDcFeature>>,
+    properties: &HashMap<(&str, u32), Option<&PmDcFeatureProperty>>,
     by_source: &HashMap<(&str, u32), Option<&crate::record_identity::RecordIdentity>>,
 ) -> Result<Option<Vec<FeatureId>>, CodecError> {
-    let Some(&source) = sources.get(&plate.record) else {
+    let Some(&Some(source)) = sources.get(&plate.record) else {
         return Ok(None);
     };
     let token = source.identity.segment_token.as_str();
     let Some(selected) = operands::selection_sources(source, |reference| {
-        properties
-            .get(&(token, reference.record_ordinal()?))
-            .copied()
+        *properties.get(&(token, reference.record_ordinal()?))?
     }) else {
         return Ok(None);
     };
@@ -740,55 +671,43 @@ fn historical_producers(
                 .edge_inputs
                 .selectors
                 .iter()
-                .filter(|s| s.source == selected)
+                .filter(|selector| selector.key() == Some(selected))
                 .count()
                 == 1
         {
             continue;
         }
-        let Some(generators) = inventory
-            .edge_inputs
-            .historical_generators
-            .get(&(token.to_owned(), selected))
-        else {
+        let Some(generators) = inventory.edge_inputs.historical_generators.get(&key) else {
             return Ok(None);
         };
         for generator in generators {
             let Some(&Some(identity)) = by_source.get(&(token, *generator)) else {
                 return Ok(None);
             };
-            features.push(crate::feature::history_feature_id(identity)?);
+            features.push(crate::record_identity::history_feature_id(identity)?);
         }
     }
     Ok(Some(features))
 }
 
-/// The first refused check of each attached plate that stays native, by
-/// source record id.
 #[derive(Debug, Default)]
 pub(in crate::feature) struct Refusals(BTreeMap<String, PlateRefusal>);
 
 impl Refusals {
-    /// Whether the plate record `source` has a refusal.
     pub(in crate::feature) fn contains(&self, source: &str) -> bool {
         self.0.contains_key(source)
     }
 
-    /// Keep the first refusal of a plate record.
     pub(in crate::feature) fn insert(&mut self, source: String, refusal: PlateRefusal) {
         self.0.entry(source).or_insert(refusal);
     }
 
-    /// Record a refusal for a projected attached plate. Other operations have
-    /// no plate refusal.
     fn record(&mut self, operation: Option<&Operation>, node: &Node, refusal: PlateRefusal) {
         if let Some(Operation::AttachedPlate { .. }) = operation {
             self.insert(node.record.clone(), refusal);
         }
     }
 
-    /// One loss note for each plate that stays native, and for each wall
-    /// whose attachment stays unread, in the final features.
     pub(in crate::feature) fn losses(
         &self,
         nodes: crate::feature::node::Nodes<'_>,
@@ -834,29 +753,6 @@ impl Refusals {
     }
 }
 
-fn source_index(inventory: &FeatureInventory) -> HashMap<String, &PmDcFeature> {
-    inventory
-        .features
-        .iter()
-        .rev()
-        .map(|f| (f.id().clone(), f))
-        .collect()
-}
-
-fn property_index(inventory: &FeatureInventory) -> HashMap<(&str, u32), &PmDcFeatureProperty> {
-    inventory
-        .properties
-        .iter()
-        .rev()
-        .map(|p| {
-            (
-                (p.identity.segment_token.as_str(), p.identity.record_ordinal),
-                p,
-            )
-        })
-        .collect()
-}
-
 fn generator_index(
     inventory: &FeatureInventory,
 ) -> HashMap<(&str, u32), Option<&crate::record_identity::RecordIdentity>> {
@@ -879,7 +775,7 @@ fn retain_native(
     ctx: &DecodeContext<'_>,
     item: &mut HistoryItem<'_>,
     operations: &mut Operations,
-    sources: &HashMap<String, &PmDcFeature>,
+    sources: &HashMap<String, Option<&PmDcFeature>>,
 ) -> Result<(), CodecError> {
     if !sources.contains_key(&item.node.record) {
         return Err(CodecError::malformed(
@@ -900,11 +796,7 @@ pub(in crate::feature) fn reject_incomplete_pairs(
     inventory: &FeatureInventory,
     refusals: &mut Refusals,
 ) -> Result<usize, CodecError> {
-    let sources: HashMap<_, _> = inventory
-        .features
-        .iter()
-        .map(|f| (f.id().clone(), f))
-        .collect();
+    let sources = records_by_id(&inventory.features);
     let mut by_plate = HashMap::<_, Vec<_>>::new();
     for item in projected.iter().filter(|item| item.neutral) {
         if let Some(Operation::Bend(bend)) = item.operation(operations) {
@@ -954,24 +846,20 @@ pub(in crate::feature) fn reject_incomplete_pairs(
 }
 
 fn bend_pairs(inventory: &FeatureInventory) -> HashMap<(&str, u32), Option<u32>> {
-    let classes = unique_index(inventory.labels.iter().filter_map(|label| {
-        Some((
-            (
-                label.identity.segment_token.as_str(),
-                label.header.owner.record_ordinal()?,
-            ),
-            label.class_id(),
-        ))
-    }));
+    let labels = crate::label::labels_by_owner(&inventory.labels);
+    let is_of = |token, ordinal, class| matches!(labels.get(&(token, ordinal)), Some(Some(label)) if label.class_id() == class);
     unique_index(inventory.features.iter().filter_map(|bend| {
         let token = bend.identity.segment_token.as_str();
-        if classes.get(&(token, bend.identity.record_ordinal)) != Some(&Some(super::BEND_CLASS)) {
+        if !is_of(token, bend.identity.record_ordinal, super::BEND_CLASS) {
             return None;
         }
         let mut plates = inventory.features.iter().filter(|plate| {
             plate.identity.segment_token.as_str() == token
-                && classes.get(&(token, plate.identity.record_ordinal))
-                    == Some(&Some(crate::feature::PLATE_CLASS_ID))
+                && is_of(
+                    token,
+                    plate.identity.record_ordinal,
+                    crate::feature::PLATE_CLASS_ID,
+                )
                 && operands::bend(plate, bend, |reference| {
                     inventory.properties.iter().find(|property| {
                         property.identity.segment_token.as_str() == token
@@ -995,17 +883,7 @@ pub(in crate::feature) fn project_bends(
     inventory: &FeatureInventory,
 ) -> Result<usize, CodecError> {
     let pairs = bend_pairs(inventory);
-    let sources: HashMap<_, _> = inventory
-        .features
-        .iter()
-        .rev()
-        .map(|f| {
-            (
-                (f.identity.segment_token.as_str(), f.identity.record_ordinal),
-                f,
-            )
-        })
-        .collect();
+    let sources = crate::record_identity::record_index(&inventory.features);
     let mut positions = HashMap::<_, Vec<_>>::new();
     for (at, item) in projected.iter().enumerate() {
         positions
@@ -1018,7 +896,7 @@ pub(in crate::feature) fn project_bends(
         let Some(plate) = plate else {
             continue;
         };
-        let (Some(&plate_source), Some(&bend_source)) =
+        let (Some(&Some(plate_source)), Some(&Some(bend_source))) =
             (sources.get(&(token, plate)), sources.get(&(token, bend)))
         else {
             continue;

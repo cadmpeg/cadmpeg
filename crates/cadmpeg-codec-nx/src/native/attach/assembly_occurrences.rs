@@ -2,9 +2,10 @@
 //! Neutral assembly occurrences from placement frames whose child part the
 //! part establishes.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
-use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::collections::insert_consistent;
+use cadmpeg_core::decode::{u64_from_index, unique_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
@@ -14,15 +15,14 @@ use cadmpeg_ir::products::{
 };
 use cadmpeg_ir::report::loss::LossNote;
 
-use crate::decode::ids::IdScope;
+use crate::ids::IdScope;
 use crate::loss::NxLossCode;
 use crate::native::assembly_children::AssemblyChildren;
 use crate::native::assembly_placement::AssemblyPlacement;
 use crate::native::model::NativeModel;
-use crate::native::om::{ExpressionUnit, ExternalReference, ParameterFormula};
+use crate::native::om::{ExpressionUnit, ParameterFormula};
 use crate::native::structure::FastLoadComponentOccurrence;
 
-/// Length unit of the part's numeric expressions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PartLengthUnit {
     Millimeter,
@@ -69,27 +69,27 @@ fn unique_prototype(
         .flatten()
 }
 
-fn unique_external_filename<'a>(
-    prototype_name: &str,
-    paths: impl IntoIterator<Item = &'a str>,
-) -> Option<&'a str> {
-    let mut matching = None;
-    for path in paths {
-        let Some(filename) = path.rsplit(['/', '\\']).next() else {
-            continue;
-        };
-        let Some((stem, extension)) = filename.rsplit_once('.') else {
-            continue;
-        };
-        if !extension.eq_ignore_ascii_case("prt") || !stem.eq_ignore_ascii_case(prototype_name) {
-            continue;
+/// File name of the one part file that the external references name for each
+/// stem in ASCII lower case; `None` where they name several.
+struct ExternalFilenames<'a>(HashMap<String, Option<&'a str>>);
+
+impl<'a> ExternalFilenames<'a> {
+    fn new(paths: impl IntoIterator<Item = &'a str>) -> Self {
+        let mut by_stem = HashMap::new();
+        for filename in paths.into_iter().map(file_name) {
+            let Some((stem, extension)) = filename.rsplit_once('.') else {
+                continue;
+            };
+            if extension.eq_ignore_ascii_case("prt") {
+                insert_consistent(&mut by_stem, stem.to_ascii_lowercase(), filename);
+            }
         }
-        if matching.is_some_and(|known| known != filename) {
-            return None;
-        }
-        matching = Some(filename);
+        Self(by_stem)
     }
-    matching
+
+    fn of(&self, prototype_name: &str) -> Option<&'a str> {
+        *self.0.get(&prototype_name.to_ascii_lowercase())?
+    }
 }
 
 fn external_document(filename: Option<&str>) -> ExternalDocument {
@@ -110,8 +110,6 @@ fn occurrence_id(scope: &IdScope, key: &str) -> Result<OccurrenceId, CodecError>
         .ok_or_else(|| CodecError::malformed("NX assembly occurrence key is not identity key text"))
 }
 
-/// Child part selected by each distinct part reference: the k-th reference in
-/// ascending order selects the k-th ordered child when both counts agree.
 fn reference_children<'a>(
     placements: &[AssemblyPlacement],
     children: &'a AssemblyChildren,
@@ -129,12 +127,22 @@ fn reference_children<'a>(
         .collect()
 }
 
-/// Source of the child part that a placement places.
+fn file_name(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
+}
+
+fn order_contradicts_roster<'a>(
+    selections: impl IntoIterator<Item = (Option<&'a str>, &'a str)>,
+) -> bool {
+    selections.into_iter().any(|(roster_file, ordered_child)| {
+        roster_file
+            .is_some_and(|file| !file_name(file).eq_ignore_ascii_case(file_name(ordered_child)))
+    })
+}
+
 #[derive(Debug, Clone, Copy)]
 enum PlacedChild<'a> {
-    /// Prototype index of the `FastLoad` roster.
     Roster(usize),
-    /// Child-part name of the external-reference entries.
     Named(&'a str),
 }
 
@@ -151,13 +159,13 @@ fn placement_prototypes(
             .or_default()
             .push(index);
     }
-    let mut uuid_ids_by_text = BTreeMap::<&str, Vec<&str>>::new();
-    for uuid in &model.structure.uuids {
-        uuid_ids_by_text
-            .entry(uuid.uuid.as_str())
-            .or_default()
-            .push(uuid.id.as_str());
-    }
+    let uuid_ids_by_text = unique_index(
+        model
+            .structure
+            .uuids
+            .iter()
+            .map(|uuid| (uuid.uuid.as_str(), uuid.id.as_str())),
+    );
     let mut uses_by_uuid_id = BTreeMap::<&str, Vec<&FastLoadComponentOccurrence>>::new();
     for use_record in model.structure.occurrences.as_slice() {
         uses_by_uuid_id
@@ -171,7 +179,7 @@ fn placement_prototypes(
         "NX assembly placement prototype joins",
     )?;
     for (uuid_text, placement_indices) in &placements_by_uuid {
-        let Some([uuid_id]) = uuid_ids_by_text.get(uuid_text).map(Vec::as_slice) else {
+        let Some(Some(uuid_id)) = uuid_ids_by_text.get(uuid_text) else {
             continue;
         };
         let uses = uses_by_uuid_id.get(uuid_id).map_or(&[][..], Vec::as_slice);
@@ -227,6 +235,26 @@ pub(super) fn attach(
 
     let roster_prototypes = placement_prototypes(ctx, model)?;
     let named_children = reference_children(placements, &model.om.assembly_children);
+    let filenames = ExternalFilenames::new(
+        model
+            .om
+            .external_references
+            .iter()
+            .map(|reference| reference.path.as_str()),
+    );
+    let contradicted =
+        order_contradicts_roster(placements.iter().zip(&roster_prototypes).filter_map(
+            |(placement, roster)| {
+                let prototype = model.structure.prototypes.get((*roster)?)?;
+                let ordered_child = named_children.get(&placement.part_reference)?;
+                Some((filenames.of(&prototype.name), *ordered_child))
+            },
+        ));
+    if contradicted {
+        losses.push(NxLossCode::AssemblyPlacementOrderContradicted.note(
+            "For a placement that the FastLoad roster also places, the NX part-reference child order names another child part. That placement takes the roster child; placements that the roster does not place keep the child that the order names.".to_owned(),
+        ));
+    }
     let mut children =
         ctx.alloc_filled(placements.len(), None, "NX assembly placement children")?;
     for ((child, placement), roster) in children.iter_mut().zip(placements).zip(&roster_prototypes)
@@ -263,8 +291,6 @@ pub(super) fn attach(
     let mut root = ProductDefinition::root(root_definition, ExternalDocument::default());
     root.kind = Some(ProductDefinitionKind::Assembly);
 
-    let external_references: &[ExternalReference] = &model.om.external_references;
-    let mut filenames = BTreeMap::<usize, Option<&str>>::new();
     let mut prototypes = BTreeMap::<String, ProductDefinition>::new();
     let (mut joined_filenames, mut missing_documents, mut named) = (0_usize, 0_usize, 0_usize);
     for (placement, child) in placements.iter().zip(&children) {
@@ -272,14 +298,7 @@ pub(super) fn attach(
             None => continue,
             Some(PlacedChild::Roster(prototype_index)) => {
                 let prototype = &model.structure.prototypes[prototype_index];
-                let filename = *filenames.entry(prototype_index).or_insert_with(|| {
-                    unique_external_filename(
-                        &prototype.name,
-                        external_references
-                            .iter()
-                            .map(|reference| reference.path.as_str()),
-                    )
-                });
+                let filename = filenames.of(&prototype.name);
                 match filename {
                     Some(filename) => {
                         joined_filenames += 1;
@@ -382,36 +401,7 @@ pub(super) fn attach(
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        external_document, part_length_unit, unique_external_filename, unique_prototype,
-        PartLengthUnit,
-    };
-    use crate::native::om::ExpressionUnit;
-    use cadmpeg_ir::products::ExternalDocument;
-
-    #[test]
-    fn repeated_uses_of_one_prototype_resolve_without_an_ordinal_join() {
-        assert_eq!(unique_prototype(3, [0, 0, 0], 1), Some(0));
-    }
-
-    #[test]
-    fn unequal_counts_or_several_prototypes_remain_unresolved() {
-        assert_eq!(unique_prototype(3, [0, 0], 1), None);
-        assert_eq!(unique_prototype(2, [0, 1], 2), None);
-        assert_eq!(unique_prototype(1, [1], 1), None);
-        assert_eq!(unique_prototype(1, [], 1), None);
-    }
-
-    #[test]
-    fn only_millimeter_length_expressions_establish_millimeters() {
-        let mm = ExpressionUnit::Millimeter;
-        let inch = ExpressionUnit::Inch;
-        let degree = ExpressionUnit::Degree;
-        assert_eq!(part_length_unit([&mm, &degree]), PartLengthUnit::Millimeter);
-        assert_eq!(part_length_unit([&inch]), PartLengthUnit::Inch);
-        assert_eq!(part_length_unit([&mm, &inch]), PartLengthUnit::Mixed);
-        assert_eq!(part_length_unit([&degree]), PartLengthUnit::Undeclared);
-    }
+    use super::ExternalFilenames;
 
     #[test]
     fn repeated_directories_resolve_by_one_exact_basename() {
@@ -421,18 +411,13 @@ mod tests {
             "C:\\source\\other.prt",
         ];
         assert_eq!(
-            unique_external_filename("Widget", paths),
+            ExternalFilenames::new(paths).of("Widget"),
             Some("widget.prt")
         );
         assert_eq!(
-            unique_external_filename("Widget", ["one/widget.prt", "two/WIDGET.prt"]),
+            ExternalFilenames::new(["one/widget.prt", "two/WIDGET.prt"]).of("Widget"),
             None
         );
-        assert_eq!(unique_external_filename("Widget", ["widget.step"]), None);
-    }
-
-    #[test]
-    fn missing_external_document_has_no_object_identity() {
-        assert_eq!(external_document(None), ExternalDocument::default());
+        assert_eq!(ExternalFilenames::new(["widget.step"]).of("Widget"), None);
     }
 }

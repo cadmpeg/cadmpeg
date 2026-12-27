@@ -2,8 +2,6 @@
 //! The v11 operation of one feature-tree node: the operation family its
 //! native class establishes, or the native operation where none does.
 
-use std::collections::HashMap;
-
 use crate::classification::PrincipalPlane;
 use cadmpeg_ir::design::construction::{
     Construction, ConstructionInput, ConstructionKind, InputReference, InputRole, Relation, Subject,
@@ -17,39 +15,28 @@ use cadmpeg_ir::design::selection::{
     Anchor, Members, PickTarget, Picked, Picks, PrincipalEntity, Selection,
 };
 
-use crate::classification::{classify, principal_plane_with_siblings, FeatureClass};
-use crate::history::classify::principal_plane_in_history;
-use crate::records::{Feature, FeatureSource};
+use crate::classification::FeatureClass;
+use crate::history::classify::PrincipalPlanes;
+use crate::records::classify;
+use crate::records::Feature;
 
 use super::ops::source::SourceForm;
 
-/// The class of the native base body, whose stored geometry is the feature's
-/// definition.
 pub(super) const BASE_BODY_CLASS: &str = "moBaseBody_c";
 
-/// The class of a planar surface, which makes the plane through its boundary.
 pub(super) const PLANAR_SURFACE_CLASS: &str = "moPlanarSurface_c";
 
-/// The class of a body split, which cuts bodies into pieces.
 pub(super) const BODY_SPLIT_CLASS: &str = "moSplit_c";
 
-/// The operation of `feature`, a node of `history` that is a feature.
-///
-/// A family whose operands this unit does not read is `Unresolved`. Base
-/// bodies enter the stored-geometry projection as `Native`. A planar surface
-/// is a patch and a body split is a split. A node of no established class is
-/// `Native`.
 pub(super) fn operation(
     feature: &Feature,
     history: &[Feature],
-    by_source: &HashMap<FeatureSource, &Feature>,
+    principal_planes: &PrincipalPlanes<'_>,
 ) -> FeatureOperation {
     if super::sheet_native::is_flat_record(feature, history) {
-        return FeatureOperation::SheetMetal(Box::new(SheetMetal {
-            kind: SheetMetalKind::FlatPattern { fixed: None },
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        }));
+        return FeatureOperation::SheetMetal(Box::new(SheetMetal::new(
+            SheetMetalKind::FlatPattern { fixed: None },
+        )));
     }
     match feature.input_class.as_deref() {
         Some(BASE_BODY_CLASS) => return native(feature),
@@ -60,9 +47,7 @@ pub(super) fn operation(
     if let Some(family) = source_family(feature) {
         return unresolved(family);
     }
-    if let Some(plane) = principal_plane_with_siblings(feature, history)
-        .or_else(|| principal_plane_in_history(feature, by_source, history))
-    {
+    if let Some(plane) = principal_planes.of(feature) {
         return principal_plane(plane);
     }
     match classify(feature) {
@@ -74,12 +59,9 @@ pub(super) fn operation(
 /// The datum of the Origin feature (§6.2): one point coincident with the
 /// definition's principal origin.
 pub(super) fn origin() -> FeatureOperation {
-    FeatureOperation::Datum(Box::new(Datum {
-        element: DatumElement::Points(vec![principal(PrincipalEntity::Origin)]),
-        link: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    }))
+    FeatureOperation::Datum(Box::new(Datum::new(DatumElement::Points(vec![principal(
+        PrincipalEntity::Origin,
+    )]))))
 }
 
 /// The principal entity a built-in reference plane lists (§6.2): Front is
@@ -96,41 +78,26 @@ pub(super) fn principal_entity(plane: PrincipalPlane) -> PrincipalEntity {
 /// The datum of a built-in reference plane (§6.2): one plane coincident
 /// with the definition's principal plane.
 fn principal_plane(plane: PrincipalPlane) -> FeatureOperation {
-    FeatureOperation::Datum(Box::new(Datum {
-        element: DatumElement::Plane(principal(principal_entity(plane))),
-        link: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    }))
+    FeatureOperation::Datum(Box::new(Datum::new(DatumElement::Plane(principal(
+        principal_entity(plane),
+    )))))
 }
 
-/// A construction with one `Whole` `Coincident` input on a principal entity
-/// of the definition, and no steps.
 pub(super) fn principal<K: ConstructionKind>(entity: PrincipalEntity) -> Construction<K> {
-    let pick = Picked {
-        target: PickTarget::Principal {
-            entity,
-            container: None,
-        },
-        context: None,
-        native: None,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
-    };
+    let pick = Picked::new(PickTarget::Principal {
+        entity,
+        container: None,
+    });
     let input = ConstructionInput {
         role: Some(InputRole {
             subject: Subject::Whole,
             relation: Relation::Coincident,
         }),
-        reference: Some(InputReference::Picks(Selection {
-            at: Anchor::Input,
-            picks: Members::new(vec![pick]).map_or(Picks::Unread, Picks::Named),
-            native: None,
-        })),
-        value: None,
-        reversed: None,
+        reference: Some(InputReference::Picks(Selection::new(
+            Anchor::Input,
+            Members::new(vec![pick]).map_or(Picks::Unread, Picks::Named),
+        ))),
+        ..ConstructionInput::new()
     };
     Construction {
         inputs: vec![input],
@@ -146,7 +113,6 @@ fn unresolved(family: OperationFamily) -> FeatureOperation {
     FeatureOperation::unresolved(family)
 }
 
-/// The native operation of `feature`, written `sldprt:<type>`.
 fn native(feature: &Feature) -> FeatureOperation {
     let native_kind = if feature.input_class.as_deref() == Some("moSplitBody_c") {
         "moSplitBody_c"
@@ -169,7 +135,6 @@ fn native(feature: &Feature) -> FeatureOperation {
     }
 }
 
-/// The family of a class whose record states a construction of the source's own (`ops::source`).
 fn source_family(feature: &Feature) -> Option<OperationFamily> {
     SourceForm::of(feature).map(SourceForm::family)
 }
@@ -228,38 +193,4 @@ fn family(feature: &Feature, class: FeatureClass) -> Option<OperationFamily> {
         FeatureClass::Flex => OperationFamily::Flex,
         FeatureClass::Pattern => OperationFamily::Pattern,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::test_support::history::bare_feature;
-
-    use super::native;
-    use crate::records::Feature;
-    use cadmpeg_ir::design::feature::{FeatureOperation, TimelineMarker};
-
-    fn record(class: &str) -> Feature {
-        Feature {
-            ordinal: 7,
-            name: "Node".into(),
-            kind: "Localized".into(),
-            input_class: Some(class.into()),
-            ..bare_feature("sldprt:history:feature#7")
-        }
-    }
-
-    #[test]
-    fn weldment_and_save_bodies_records_state_their_timeline_markers() {
-        for (class, expected) in [
-            ("moWeldmentFeature_c", Some(TimelineMarker::Weldment)),
-            ("moCreateAssemFeat_c", Some(TimelineMarker::BodyExport)),
-            ("moSketchBitmap_c", Some(TimelineMarker::ReferenceImage)),
-            ("moMacroFeature_c", None),
-        ] {
-            let FeatureOperation::Native { marker, .. } = native(&record(class)) else {
-                panic!("{class}: native")
-            };
-            assert_eq!(marker, expected, "{class}");
-        }
-    }
 }

@@ -14,17 +14,12 @@ use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, NativeOptions, SolidOutput, SymmetricMeasure, Targets,
 };
 use cadmpeg_ir::design::selection::Anchor;
-use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{Angle, Length, NonZeroLength};
 use cadmpeg_ir::units::UnitVector3;
 
 use crate::decode::operation::{self, Effect, ExtrudeExtent, Travel};
 
 use super::{selections, Projected, Stated};
-
-/// The largest departure from ±1 of the cosine between the travel and the
-/// section normal at which the travel is the section normal.
-const PARALLEL: f64 = 1e-9;
 
 fn output(effect: Effect, solid: Option<bool>) -> SolidOutput {
     let apply = |op| Boolean::Apply {
@@ -45,6 +40,7 @@ fn output(effect: Effect, solid: Option<bool>) -> SolidOutput {
             Effect::Cut => Some(apply(BooleanOp::Cut)),
             Effect::Unread => None,
         },
+        ..SolidOutput::new()
     }
 }
 
@@ -54,24 +50,15 @@ pub(super) fn amount(value: NonZeroLength) -> Option<Dimension<Length>> {
 
 fn span(value: ExtrudeExtent) -> Option<Span<Length>> {
     Some(match value {
-        ExtrudeExtent::OneSided(length) => Span::Between {
-            start: Box::new(Limit::AtOrigin),
-            end: Box::new(Limit::Amount(amount(length)?)),
-        },
-        ExtrudeExtent::TwoSided { first, second } => Span::Between {
-            start: Box::new(Limit::Amount(amount(second)?)),
-            end: Box::new(Limit::Amount(amount(first)?)),
-        },
-        ExtrudeExtent::Symmetric(total) => Span::Symmetric {
-            amount: Some(amount(total)?),
-            measure: Some(SymmetricMeasure::Total),
-            limit: None,
-        },
+        ExtrudeExtent::OneSided(length) => Span::one_side(Limit::Amount(amount(length)?)),
+        ExtrudeExtent::TwoSided { first, second } => Span::between(
+            Limit::Amount(amount(second)?),
+            Limit::Amount(amount(first)?),
+        ),
+        ExtrudeExtent::Symmetric(total) => Span::symmetric(amount(total)?, SymmetricMeasure::Total),
     })
 }
 
-/// The travel's sense against a resolved section normal, or its vector when
-/// the section frame is unread. A conflicting travel remains unstated.
 fn direction(value: Travel, holder: &FeatureId, stated: &Stated<'_>) -> Option<ExtrudeDirection> {
     let Travel::Vector(vector) = value else {
         return None;
@@ -79,9 +66,10 @@ fn direction(value: Travel, holder: &FeatureId, stated: &Stated<'_>) -> Option<E
     let travel = UnitVector3::normalized_nonzero(vector.into())?;
     match stated.profile_frame(holder) {
         Some(frame) => {
-            let cosine = Vector3::from(travel).dot(Vector3::from(frame.z_axis));
-            ((cosine.abs() - 1.0).abs() <= PARALLEL).then_some(ExtrudeDirection::ProfileNormal {
-                reversed: Some(Dimension::Literal(cosine < 0.0)),
+            ExtrudeDirection::reversal_against_normal(travel, frame.z_axis).map(|reversed| {
+                ExtrudeDirection::ProfileNormal {
+                    reversed: Some(Dimension::Literal(reversed)),
+                }
             })
         }
         None => Some(ExtrudeDirection::Along {
@@ -110,18 +98,11 @@ pub(super) fn extrude(
             || output.body.is_none()
             || output.boolean.is_none(),
         operation: FeatureOperation::Extrude(Box::new(Extrude {
-            profile: selections::profile(&value.profile, holder, stated),
-            loops: None,
             direction,
             origin,
             span,
-            draft: None,
-            fit: None,
-            outside: None,
-            sheet_cut: None,
-            output,
             native_options,
-            source_settings: NativeOptions::new(),
+            ..Extrude::new(selections::profile(&value.profile, holder, stated), output)
         })),
     }
 }
@@ -139,10 +120,9 @@ pub(super) fn revolve(
         })))
     });
     let span = value.angle.and_then(|angle| {
-        Some(Span::Between {
-            start: Box::new(Limit::AtOrigin),
-            end: Box::new(Limit::Amount(Dimension::Literal(Angle::new(angle.get())?))),
-        })
+        Some(Span::one_side(Limit::Amount(Dimension::Literal(
+            Angle::new(angle.get())?,
+        ))))
     });
     let output = output(value.effect, value.solid);
     Projected {
@@ -151,14 +131,10 @@ pub(super) fn revolve(
             || output.body.is_none()
             || output.boolean.is_none(),
         operation: FeatureOperation::Revolve(Box::new(Revolve {
-            profile: selections::profile(&value.profile, holder, stated),
-            loops: None,
             axis,
             span,
-            fit: None,
-            output,
             native_options,
-            source_settings: NativeOptions::new(),
+            ..Revolve::new(selections::profile(&value.profile, holder, stated), output)
         })),
     }
 }

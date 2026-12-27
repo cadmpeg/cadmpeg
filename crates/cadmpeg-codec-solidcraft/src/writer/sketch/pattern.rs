@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Map a complete indexed grid or turn to the copy relations used on rebuild.
 
+use super::super::expr::{parts_copies, pitch_total, turn_degrees};
 use super::{
-    configured_value, indexed_point, point_id, push_named, refuse, scalar, unit_direction,
-    Construct, EntityIndices,
+    configured_value, indexed_point, point_id, push_named, refuse, scalar, unit_direction, weld,
+    welded, Construct, EntityIndices, SketchEntityMap,
 };
+use crate::history::{rounded_turn, COUNT_EXTENT};
 use cadmpeg_core::{json, CodecError};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::SketchEntityId;
@@ -18,14 +20,8 @@ use cadmpeg_ir::scalar::{Angle, Length};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-// Millimetres. Allow trigonometric roundoff when matching transformed points.
 const POINT_AGREEMENT_MM: f64 = 1.0e-7;
-// Millimetres. Copies must retain the seed radius up to storage roundoff.
 const RADIUS_AGREEMENT_MM: f64 = 1.0e-8;
-// Degrees. SolidCraft rejects zero angular spans up to this limit.
-const MIN_SPAN_DEG: f64 = 1.0e-9;
-// Degrees. SolidCraft divides a full turn by the count instead of count minus one.
-const FULL_TURN_BAND_DEG: f64 = 1.0e-9;
 
 fn count(ctx: &Construct<'_>, dim: &Dimension<u32>) -> Result<(u32, Option<String>), CodecError> {
     let bad = || refuse("pattern needs an integer count in 1 to 500");
@@ -151,21 +147,17 @@ fn layout(
                 Some(a) => dimension(ctx, a, Angle::get, " rad")?,
                 None => (std::f64::consts::TAU, None),
             };
+            let unspoken =
+                || refuse("circular pattern span cannot represent the specified spacing");
             if pitch {
-                if expression.is_some() || binding.is_some() {
-                    let pitch = expression.unwrap_or_else(|| format!("{total} rad"));
-                    let quantity = binding.clone().unwrap_or_else(|| n.to_string());
-                    expression = Some(format!("({pitch}) * ({quantity} - 1)"));
-                }
-                total *= f64::from(n - 1);
+                (total, expression) = pitch_total((n, binding.as_deref()), (total, expression))
+                    .ok_or_else(unspoken)?;
             }
-            let degrees = total.to_degrees();
-            let full = (degrees.abs() - 360.0).abs() < FULL_TURN_BAND_DEG;
-            if degrees.abs() <= MIN_SPAN_DEG || degrees.abs() > 360.0 || (full && angle.is_some()) {
-                return Err(refuse(
-                    "circular pattern span cannot represent the specified spacing",
-                ));
+            if expression.is_none() {
+                total = rounded_turn(total);
             }
+            let degrees = turn_degrees(total).ok_or_else(unspoken)?;
+            let full = degrees.abs() >= 360.0;
             if let Some(name) = binding {
                 record["count_expression"] = json!(name);
             }
@@ -238,13 +230,12 @@ fn layout(
                     expressions[format!("count{suffix}")] = json!(name);
                 }
                 let (mut step, parameter) = dimension(ctx, length, Length::get, " mm")?;
-                if step.abs() >= 1.0e9 || (n > 1 && step == 0.0) || (span && step <= 0.0) {
+                if !parts_copies(Some(n), step) || (span && step <= 0.0) {
                     return Err(refuse("invalid pattern distance"));
                 }
                 if span {
                     let extent = parameter.unwrap_or_else(|| format!("{step} mm"));
-                    kind[format!("row{suffix}")] =
-                        json!({"distance":"count_extent","extent":extent});
+                    kind[format!("row{suffix}")] = json!({"distance":COUNT_EXTENT,"extent":extent});
                     step = if n == 1 { 0.0 } else { step / f64::from(n - 1) };
                 } else if let Some(name) = parameter {
                     expressions[format!("spacing{suffix}")] = json!(name);
@@ -278,6 +269,41 @@ fn entity<'a>(
         .0
         .get(id)
         .ok_or_else(|| refuse("missing pattern entity"))
+}
+
+pub(super) fn join_copies(
+    patterns: &[&SketchPattern<Planar>],
+    map: &SketchEntityMap,
+    points: &[[f64; 2]],
+    welds: &mut BTreeMap<usize, usize>,
+) {
+    let roles = |id: &SketchEntityId| {
+        let entity = map.0.get(id);
+        entity.map_or([None; 4], |of| [of.point, of.start, of.end, of.center])
+    };
+    let join = |welds: &mut BTreeMap<usize, usize>, a: usize, b: usize| {
+        let ([x, y], [u, v]) = (points[a], points[b]);
+        (x - u).hypot(y - v) <= POINT_AGREEMENT_MM && weld(welds, a, b)
+    };
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for pattern in patterns {
+            for copy in &pattern.instances {
+                let (mut copies, mut seeds) = (BTreeMap::new(), BTreeMap::new());
+                let entities = pattern.seeds.iter().zip(&copy.entities);
+                for (p, q) in entities
+                    .flat_map(|(seed, copy)| roles(seed).into_iter().zip(roles(copy)))
+                    .filter_map(|(p, q)| p.zip(q))
+                {
+                    let kept = *copies.entry(welded(welds, p)).or_insert(q);
+                    changed |= join(welds, kept, q);
+                    let kept = *seeds.entry(welded(welds, q)).or_insert(p);
+                    changed |= join(welds, kept, p);
+                }
+            }
+        }
+    }
 }
 
 pub(super) fn lower(
@@ -369,7 +395,7 @@ pub(super) fn lower(
             }
             let seed = &ctx.curves[a];
             let result = &ctx.curves[b];
-            if ["type", "construction", "centerline"]
+            if ["type", "construction", "centerline", "infinite"]
                 .iter()
                 .any(|&key| seed[key] != result[key])
             {

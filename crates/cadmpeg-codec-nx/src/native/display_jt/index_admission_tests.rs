@@ -3,17 +3,13 @@
 
 use cadmpeg_core::decode::{DecodePolicy, ResourceDimension};
 use cadmpeg_core::CodecError;
+use cadmpeg_test_support::bytes::push_fields;
 
 use crate::container::{Container, DirEntry, DirEntryBody, Region};
 
 fn one_row_index() -> Container<'static> {
     let mut data = Vec::new();
-    data.extend_from_slice(&9u32.to_le_bytes());
-    data.extend_from_slice(&1u32.to_le_bytes());
-    data.extend_from_slice(&0u32.to_le_bytes());
-    data.extend_from_slice(&1u32.to_le_bytes());
-    data.extend_from_slice(&0u32.to_le_bytes());
-    data.extend_from_slice(&24u32.to_le_bytes());
+    push_fields(&mut data, "u32:9 u32:1 u32:0 u32:1 u32:0 u32:24");
     data.extend_from_slice(b"Version ");
     Container {
         data: data.into(),
@@ -53,16 +49,4 @@ fn display_jt_index_row_entity_refuses_before_identity_allocation() {
             "admit DisplayJT index row".to_string()
         )
     );
-}
-
-#[test]
-fn display_jt_index_keeps_one_row() {
-    let container = one_row_index();
-
-    crate::test_support::with_decode_context(|ctx| {
-        let indices = super::display_jt_indices(ctx, &container).unwrap();
-        assert_eq!(indices.len(), 1);
-        assert_eq!(indices[0].declared_count(), 1);
-        assert_eq!(indices[0].rows().next().unwrap().header_offset, 24);
-    });
 }

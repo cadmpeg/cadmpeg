@@ -6,19 +6,17 @@ use std::collections::{HashMap, HashSet};
 use cadmpeg_core::decode::tree::XmlDocument;
 use cadmpeg_core::CodecError;
 
-use crate::container::unique_section;
 use crate::native::{
     DynamicPropertyMeta, ExtensionRecord, LinkTarget, LinkTargetWire, ObjectRecord, PropertyFamily,
     PropertyRecord, ValueRecord,
 };
+use crate::property_type::{is_xlink_type, link_form, property_family, LinkForm};
 
 // resource-cap: MAX_OBJECTS = 2
 const MAX_OBJECTS: usize = 1_000_000;
 // resource-cap: MAX_PROPERTY_VALUE_XML_BYTES = 2
 const MAX_PROPERTY_VALUE_XML_BYTES: usize = 16 * 1024 * 1024;
 
-/// Persistence vocabulary follows the numeric schema value, independently of
-/// whether its source spelling matches a catalog discriminant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Vocabulary {
     Features,
@@ -50,30 +48,20 @@ struct DependencyInfo {
     order: usize,
 }
 
-/// Recovered persistence graph.
 pub(crate) struct Graph {
-    /// Declared objects.
     pub(crate) objects: Vec<ObjectRecord>,
-    /// Dynamic extensions.
     pub(crate) extensions: Vec<ExtensionRecord>,
-    /// Document and object properties.
     pub(crate) properties: Vec<PropertyRecord>,
-    /// Diagnostics for source-only persistence metadata.
     pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
 }
 
-/// The properties one unreadable archive entry removes from the graph.
 #[derive(Debug, Default)]
 pub(crate) struct UnreadableDrops {
-    /// Ids of the dropped properties.
     pub(crate) records: Vec<String>,
 }
 
 const EXACT_SHAPE_TYPE: &str = "Part::PropertyPartShape";
 
-/// The side files a Geometry property needs to hold its value: the entry
-/// of an exact shape's direct `Part` carrier, or of a mesh or point-cloud
-/// value root. A geometry list stores its value inline.
 fn payload_side_files(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     property: &PropertyRecord,
@@ -86,7 +74,6 @@ fn payload_side_files(
     if property.type_name == EXACT_SHAPE_TYPE {
         return match crate::brep::direct_shape_entry(ctx, property) {
             Ok(entry) => Ok(entry.into_iter().collect()),
-            // The shape read names the carrier that it cannot read.
             Err(error) if crate::brep::pipeline::costs_one_shape(&error) => Ok(Vec::new()),
             Err(error) => Err(error),
         };
@@ -96,8 +83,6 @@ fn payload_side_files(
         .collect())
 }
 
-/// Drops every Geometry property whose payload is in an unreadable archive
-/// entry. The owning object keeps every other property it read.
 pub(crate) fn drop_unreadable(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     graph: &mut Graph,
@@ -131,12 +116,6 @@ pub(crate) fn drop_unreadable(
     Ok(drops)
 }
 
-/// Required property payload references must resolve, except the one an exact
-/// shape names: a missing shape entry is a loss and the other shapes stay.
-/// Missing naming sidecars stay in exact value XML, but cannot enter the
-/// admitted reference graph.
-/// An entry in `given_up` is absent because the decode gave it up; that
-/// give-up states the loss, so the reference to it adds no note.
 pub(crate) fn resolve_side_entries(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     properties: &mut [PropertyRecord],
@@ -187,28 +166,18 @@ pub(crate) fn resolve_side_entries(
     Ok(())
 }
 
-/// Whether a value attribute `attribute` of a property of type `type_name`
-/// names an archive entry.
 pub(crate) fn names_side_entry(type_name: &str, attribute: &str) -> bool {
     (matches!(attribute, "file" | "File") && !is_xlink_type(type_name))
         || (property_family(type_name) == PropertyFamily::File
             && matches!(attribute, "name" | "Name"))
 }
 
-/// Recover the persistence graph from an already admitted document.
 pub(crate) fn parse_document(
     xml: &XmlDocument<'_>,
     schema: Vocabulary,
 ) -> Result<Graph, CodecError> {
     let root = xml.root_element();
     let mut losses = Vec::new();
-    // Schema 2 is its own element vocabulary. Every other declared schema, and
-    // every undeclared one, is read with the Objects/ObjectData/Object
-    // vocabulary: the nearest declared strategy is attempted rather than
-    // refused on a discriminant allowlist, and the attempt is self-limiting
-    // because an element vocabulary that does not fit fails below exactly as a
-    // corrupt schema-4 document does. `crate::dialect` charges the
-    // dialect-unverified loss for the undeclared case.
     let (declarations_tag, data_tag, record_tag) = schema.tags();
     let objects_node = required_section(root, declarations_tag)?;
     let data_node = required_section(root, data_tag)?;
@@ -525,7 +494,6 @@ pub(crate) fn parse_document(
     })
 }
 
-/// XML element boundaries and identities own the population, not its redundant count.
 fn check_count(
     node: roxmltree::Node<'_, '_>,
     field: &str,
@@ -558,9 +526,6 @@ fn parse_properties(
         .children()
         .filter(|node| node.has_tag_name("_Property"))
         .collect::<Vec<_>>();
-    // `FreeCAD` restores the `_Property` elements, then the `Property`
-    // elements, each into the property of its name, so the element of a
-    // name it restores last sets that property.
     let mut last = HashMap::new();
     for (index, node) in transient_property_nodes
         .iter()
@@ -630,8 +595,15 @@ fn parse_properties(
         let name = retained_attr(node, "name")?;
         let type_name = retained_attr(node, "type")?;
         let mut payload_error = None;
-        let links = if link_grammar(&type_name).is_some() {
-            match parse_link_targets(node, &type_name) {
+        let links = {
+            let links = if type_name == "App::PropertyEnumeration" {
+                crate::enumeration::check(node)
+                    .map(|()| Vec::new())
+                    .map_err(CodecError::malformed)
+            } else {
+                parse_link_targets(node, &type_name)
+            };
+            match links {
                 Ok(links) => links,
                 Err(CodecError::Malformed(detail)) => {
                     losses.push(
@@ -644,11 +616,7 @@ fn parse_properties(
                 }
                 Err(error) => return Err(error),
             }
-        } else {
-            Vec::new()
         };
-        // Nested value elements copy overlapping XML ranges, so their total
-        // is bounded per property. A larger payload stays as its exact XML.
         let value_xml_bytes = node
             .descendants()
             .filter(|value| payload_error.is_none() && value.is_element() && *value != node)
@@ -739,33 +707,20 @@ pub(crate) fn retained_xml(
     crate::native::RetainedXml::from_source(&xml.source()[range], start)
 }
 
-pub(crate) fn validate_link_property(
-    property: roxmltree::Node<'_, '_>,
-    type_name: &str,
-) -> Result<(), CodecError> {
-    let grammar_type = if type_name == "App::PropertyPlacementLink" {
-        "App::PropertyLink"
-    } else {
-        type_name
-    };
-    parse_link_targets(property, grammar_type).map(|_| ())
-}
-
-fn parse_link_targets(
+pub(crate) fn parse_link_targets(
     property: roxmltree::Node<'_, '_>,
     type_name: &str,
 ) -> Result<Vec<Option<LinkTarget>>, CodecError> {
-    let grammar = link_grammar(type_name);
-    let Some(grammar) = grammar else {
+    let Some(grammar) = link_form(type_name) else {
         return Ok(Vec::new());
     };
-    let root = single_value_element(property, grammar.root_tag(), type_name)?;
+    let root = single_value_element(property, grammar.root(), type_name)?;
     match grammar {
-        LinkGrammar::Link => {
+        LinkForm::Link => {
             reject_nested_link_value(root)?;
             Ok(vec![local_link(root, "value", Vec::new())?])
         }
-        LinkGrammar::LinkList => {
+        LinkForm::LinkList => {
             let children = counted_children(root, "Link", type_name)?;
             let mut targets = Vec::new();
             for node in children {
@@ -774,7 +729,7 @@ fn parse_link_targets(
             }
             Ok(targets)
         }
-        LinkGrammar::LinkSub => {
+        LinkForm::LinkSub => {
             let children = counted_children(root, "Sub", type_name)?;
             let mut subelements = Vec::new();
             for node in children {
@@ -783,7 +738,7 @@ fn parse_link_targets(
             }
             Ok(vec![local_link(root, "value", subelements)?])
         }
-        LinkGrammar::LinkSubList => {
+        LinkForm::LinkSubList => {
             let children = counted_children(root, "Link", type_name)?;
             let mut targets = Vec::new();
             for node in children {
@@ -793,8 +748,8 @@ fn parse_link_targets(
             }
             Ok(targets)
         }
-        LinkGrammar::XLink => Ok(vec![xlink(root)?]),
-        LinkGrammar::XLinkSubList => {
+        LinkForm::XLink => Ok(vec![xlink(root)?]),
+        LinkForm::XLinkSubList => {
             let children = counted_children(root, "XLink", type_name)?;
             let mut targets = Vec::new();
             for node in children {
@@ -814,54 +769,11 @@ fn reject_nested_link_value(node: roxmltree::Node<'_, '_>) -> Result<(), CodecEr
     Ok(())
 }
 
-#[derive(Clone, Copy)]
-enum LinkGrammar {
-    Link,
-    LinkList,
-    LinkSub,
-    LinkSubList,
-    XLink,
-    XLinkSubList,
-}
-
-impl LinkGrammar {
-    fn root_tag(self) -> &'static str {
-        match self {
-            Self::Link => "Link",
-            Self::LinkList => "LinkList",
-            Self::LinkSub => "LinkSub",
-            Self::LinkSubList => "LinkSubList",
-            Self::XLink => "XLink",
-            Self::XLinkSubList => "XLinkSubList",
-        }
-    }
-}
-
-fn link_grammar(type_name: &str) -> Option<LinkGrammar> {
-    let grammar = match type_name {
-        "App::PropertyLink"
-        | "App::PropertyLinkChild"
-        | "App::PropertyLinkGlobal"
-        | "App::PropertyLinkHidden" => LinkGrammar::Link,
-        "App::PropertyLinkList"
-        | "App::PropertyLinkListChild"
-        | "App::PropertyLinkListGlobal"
-        | "App::PropertyLinkListHidden" => LinkGrammar::LinkList,
-        "App::PropertyLinkSub"
-        | "App::PropertyLinkSubChild"
-        | "App::PropertyLinkSubGlobal"
-        | "App::PropertyLinkSubHidden" => LinkGrammar::LinkSub,
-        "App::PropertyLinkSubList"
-        | "App::PropertyLinkSubListChild"
-        | "App::PropertyLinkSubListGlobal"
-        | "App::PropertyLinkSubListHidden" => LinkGrammar::LinkSubList,
-        "App::PropertyXLink" | "App::PropertyXLinkSub" | "App::PropertyXLinkSubHidden" => {
-            LinkGrammar::XLink
-        }
-        "App::PropertyXLinkSubList" | "App::PropertyXLinkList" => LinkGrammar::XLinkSubList,
-        _ => return None,
-    };
-    Some(grammar)
+pub(crate) fn sole_element<'a, 'input>(
+    node: roxmltree::Node<'a, 'input>,
+) -> Option<roxmltree::Node<'a, 'input>> {
+    let mut elements = node.children().filter(roxmltree::Node::is_element);
+    elements.next().filter(|_| elements.next().is_none())
 }
 
 fn single_value_element<'a, 'input>(
@@ -869,16 +781,11 @@ fn single_value_element<'a, 'input>(
     tag: &str,
     type_name: &str,
 ) -> Result<roxmltree::Node<'a, 'input>, CodecError> {
-    let mut elements = property.children().filter(roxmltree::Node::is_element);
-    let value = elements.next().ok_or_else(|| {
-        CodecError::malformed(format_args!("{type_name} requires one {tag} value"))
-    })?;
-    if !value.has_tag_name(tag) || elements.next().is_some() {
-        return Err(CodecError::malformed(format_args!(
-            "{type_name} requires exactly one {tag} value"
-        )));
-    }
-    Ok(value)
+    sole_element(property)
+        .filter(|value| value.has_tag_name(tag))
+        .ok_or_else(|| {
+            CodecError::malformed(format_args!("{type_name} requires exactly one {tag} value"))
+        })
 }
 
 fn counted_children<'a, 'input>(
@@ -1013,88 +920,6 @@ fn reject_link_aliases(node: roxmltree::Node<'_, '_>, allowed: &[&str]) -> Resul
     Ok(())
 }
 
-pub(crate) fn property_family(type_name: &str) -> PropertyFamily {
-    match type_name {
-        "App::PropertyPythonObject" => PropertyFamily::PythonObject,
-        "App::PropertyExpression" | "App::PropertyExpressionEngine" => PropertyFamily::Expression,
-        "App::PropertyLink"
-        | "App::PropertyLinkChild"
-        | "App::PropertyLinkGlobal"
-        | "App::PropertyLinkHidden"
-        | "App::PropertyLinkList"
-        | "App::PropertyLinkListChild"
-        | "App::PropertyLinkListGlobal"
-        | "App::PropertyLinkListHidden"
-        | "App::PropertyLinkSub"
-        | "App::PropertyLinkSubChild"
-        | "App::PropertyLinkSubGlobal"
-        | "App::PropertyLinkSubHidden"
-        | "App::PropertyLinkSubList"
-        | "App::PropertyLinkSubListChild"
-        | "App::PropertyLinkSubListGlobal"
-        | "App::PropertyLinkSubListHidden"
-        | "App::PropertyXLink"
-        | "App::PropertyXLinkList"
-        | "App::PropertyXLinkSub"
-        | "App::PropertyXLinkSubHidden"
-        | "App::PropertyXLinkSubList" => PropertyFamily::Link,
-        "App::PropertyFile" | "App::PropertyFileIncluded" => PropertyFamily::File,
-        "Part::PropertyPartShape"
-        | "Part::PropertyGeometryList"
-        | "Mesh::PropertyMeshKernel"
-        | "Points::PropertyPointKernel" => PropertyFamily::Geometry,
-        "App::PropertyPlacement" | "App::PropertyPlacementList" => PropertyFamily::Placement,
-        "App::PropertyMatrix" => PropertyFamily::Matrix,
-        "App::PropertyVector" | "App::PropertyVectorList" => PropertyFamily::Vector,
-        "App::PropertyEnumeration" => PropertyFamily::Enumeration,
-        "App::PropertyAcceleration"
-        | "App::PropertyAngle"
-        | "App::PropertyArea"
-        | "App::PropertyDistance"
-        | "App::PropertyForce"
-        | "App::PropertyLength"
-        | "App::PropertyPressure"
-        | "App::PropertyQuantity"
-        | "App::PropertyQuantityConstraint"
-        | "App::PropertySpeed"
-        | "App::PropertyVolume" => PropertyFamily::Quantity,
-        "App::PropertyMap" => PropertyFamily::Map,
-        "App::PropertyBoolList"
-        | "App::PropertyFloatList"
-        | "App::PropertyIntegerList"
-        | "App::PropertyIntegerSet"
-        | "App::PropertyStringList"
-        | "Part::PropertyTopoShapeList"
-        | "Sketcher::PropertyConstraintList"
-        | "TechDraw::PropertyCenterLineList"
-        | "TechDraw::PropertyCosmeticEdgeList"
-        | "TechDraw::PropertyCosmeticVertexList"
-        | "TechDraw::PropertyGeomFormatList" => PropertyFamily::List,
-        "App::PropertyPath"
-        | "App::PropertyString"
-        | "App::PropertyUUID"
-        | "Path::PropertyPath" => PropertyFamily::String,
-        "App::PropertyBool"
-        | "App::PropertyFloat"
-        | "App::PropertyFloatConstraint"
-        | "App::PropertyInteger"
-        | "App::PropertyIntegerConstraint"
-        | "App::PropertyPercent" => PropertyFamily::Scalar,
-        _ => PropertyFamily::Unknown,
-    }
-}
-
-pub(crate) fn is_xlink_type(type_name: &str) -> bool {
-    matches!(
-        type_name,
-        "App::PropertyXLink"
-            | "App::PropertyXLinkList"
-            | "App::PropertyXLinkSub"
-            | "App::PropertyXLinkSubHidden"
-            | "App::PropertyXLinkSubList"
-    )
-}
-
 fn required_section<'a, 'input>(
     root: roxmltree::Node<'a, 'input>,
     tag: &str,
@@ -1122,6 +947,21 @@ fn required_attr<'a>(node: roxmltree::Node<'a, '_>, name: &str) -> Result<&'a st
 
 fn bool_attr(value: Option<&str>) -> Option<bool> {
     value.map(|value| matches!(value, "1" | "true" | "True" | "TRUE"))
+}
+
+pub(crate) fn unique_section<'a, 'input>(
+    root: roxmltree::Node<'a, 'input>,
+    tag: &str,
+) -> Result<Option<roxmltree::Node<'a, 'input>>, CodecError> {
+    let mut sections = root.children().filter(|node| node.has_tag_name(tag));
+    let first = sections.next();
+    if sections.next().is_some() {
+        Err(CodecError::malformed(format_args!(
+            "Document.xml has duplicate {tag} sections"
+        )))
+    } else {
+        Ok(first)
+    }
 }
 
 #[cfg(test)]

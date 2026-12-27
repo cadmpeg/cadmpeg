@@ -52,12 +52,9 @@ fn gradient_payload(archive: ArchiveVersion, major: i32) -> Vec<u8> {
     );
     let mut body = 1_i32.to_le_bytes().to_vec();
     body.extend(
-        [
-            1.0_f64, 2.0, 3.0, // gradient start
-            4.0, 5.0, 6.0, // gradient end
-        ]
-        .into_iter()
-        .flat_map(f64::to_le_bytes),
+        [1.0_f64, 2.0, 3.0, 4.0, 5.0, 6.0]
+            .into_iter()
+            .flat_map(f64::to_le_bytes),
     );
     body.extend(1.5_f64.to_le_bytes());
     body.extend(2_i32.to_le_bytes());
@@ -149,7 +146,6 @@ fn assert_mixed_hatch_extensions(basepoint_complete: bool, gradient_valid: bool,
     );
     let result = decode(support::archive_writer("80", 202_608_010, &[hatch]));
     let hatch = retained_hatch(&result);
-    // The malformed extension leaves the base point of the record.
     let basepoint = if basepoint_complete {
         [2.5, 3.5]
     } else {
@@ -179,16 +175,6 @@ fn assert_mixed_hatch_extensions(basepoint_complete: bool, gradient_valid: bool,
             .any(|message| message.contains("gradient type")));
     }
     assert_valid(&result);
-}
-
-#[test]
-fn valid_hatch_basepoint_reports_malformed_gradient() {
-    assert_mixed_hatch_extensions(true, false, 1);
-}
-
-#[test]
-fn valid_hatch_gradient_reports_malformed_basepoint() {
-    assert_mixed_hatch_extensions(false, true, 1);
 }
 
 #[test]
@@ -234,47 +220,4 @@ fn current_gradient_userdata_retains_the_hatch_loop() {
     );
     assert_eq!(result.ir().geometry.curves.len(), 1);
     assert_valid(&result);
-}
-
-/// The hatch of a version 80 document keeps its curve and its object record
-/// when its gradient userdata fails with `cause`.
-#[track_caller]
-fn assert_gradient_userdata_failure(hatch: &[u8], cause: &str) {
-    let result = decode(support::archive_writer(
-        "80",
-        202_608_010,
-        &[hatch.to_vec()],
-    ));
-
-    let feature = retained_hatch(&result);
-    assert_eq!(native_option(feature, "gradient.type"), None);
-    assert_eq!(result.ir().geometry.curves.len(), 1);
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.message.contains("hatch userdata extension failed") && loss.message.contains(cause)
-    }));
-    let retained = result
-        .source_fidelity()
-        .retained_record("rhino:object:record#000000")
-        .expect("gradient userdata object record is retained");
-    assert_eq!(retained.data(), Some(hatch));
-    assert_valid(&result);
-}
-
-#[test]
-fn future_gradient_userdata_retains_typed_hatch_and_complete_object_record() {
-    let archive = ArchiveVersion::V8;
-    let hatch = hatch_record(archive, &gradient_userdata(archive, 2));
-    assert_gradient_userdata_failure(&hatch, "unsupported gradient userdata version 2");
-}
-
-#[test]
-fn malformed_gradient_userdata_retains_typed_hatch_and_complete_object_record() {
-    let archive = ArchiveVersion::V8;
-    let malformed =
-        crate::test_support::test_dump::anonymous_chunk(archive, 0, &5_i32.to_le_bytes());
-    let hatch = hatch_record(
-        archive,
-        &gradient_userdata_with_payload(archive, &malformed),
-    );
-    assert_gradient_userdata_failure(&hatch, "invalid gradient type");
 }

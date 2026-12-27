@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Counted `THRU_CURVE` frames with positions derived from token widths.
 
-use super::branch_items::BranchItems;
+use super::branch_items::{read_terminal, BranchItems};
 use super::operation_record::OperationPayload;
 use super::reference_index::PayloadIndexToken;
 use super::surface_envelope::thru_curve_payload_references;
@@ -126,17 +126,8 @@ fn thru_curve_payload_branch(
     at: usize,
 ) -> Option<(ThruCurveBranch<()>, usize)> {
     let mode = NonZeroU8::new(*record.payload().get(at)?)?;
-    (*record.payload().get(at + 1)? == 0x01).then_some(())?;
-    let declared_count @ 2.. = *record.payload().get(at + 2)? else {
-        return None;
-    };
-    let mut cursor = at + 3;
-    let mut members = Vec::new();
-    for _ in 1..declared_count {
-        let token = PayloadIndexToken::read(record.payload().get(cursor..)?)?;
-        cursor += token.raw().len();
-        members.push((token, ()));
-    }
+    let (members, mut cursor) = BranchItems::read(record.payload(), at + 1)?;
+    let declared_count = members.declared_count();
     (record.payload().get(cursor..cursor + 2) == Some(&[0x01, declared_count])).then_some(())?;
     cursor += 2;
     let standard_len = usize::from(declared_count) + 3;
@@ -147,15 +138,11 @@ fn thru_curve_payload_branch(
         record.payload().get(cursor..cursor + 18)?
     };
     let lane_len = lane.len();
+    let members = members.map_indexed(|_, token| (token, ())).into_vec();
     let members = ThruCurveBranchItems::from_parts(members, lane).ok()?;
     cursor += lane_len;
-    (record.payload().get(cursor..cursor + 3) == Some(&[0xff, 0x01, 0x02])).then_some(())?;
-    cursor += 3;
-    let token = PayloadIndexToken::read(record.payload().get(cursor..)?)?;
-    cursor += token.raw().len();
-    let terminal = (token, ());
-    (*record.payload().get(cursor)? == 0x00).then_some(())?;
-    cursor += 1;
+    let (terminal, mut cursor) = read_terminal(record.payload(), cursor)?;
+    let terminal = (terminal, ());
     let suffix: [u8; 2] = record.payload().get(cursor..cursor + 2)?.try_into().ok()?;
     let suffix = ThruCurveBranchSuffix::try_from(suffix).ok()?;
     cursor += 2;
@@ -170,8 +157,6 @@ fn thru_curve_payload_branch(
     ))
 }
 
-/// Decode the exact counted branch group after a bounded `THRU_CURVE`
-/// reference envelope.
 pub(crate) fn thru_curve_payload_branch_group(
     record: OperationPayload<'_>,
 ) -> Option<ThruCurveGroup<()>> {

@@ -70,10 +70,8 @@ pub(super) fn mark_supports(
             let object_id = cadmpeg_core::text::NonBlankString::new(format!("#{id}"))
                 .ok_or_else(|| CodecError::malformed("STEP source support identity is blank"))?;
             *source = Some(SourceObjectAssociation {
-                format: cadmpeg_ir::codec_id!("step"),
                 geometry_role: Some(role),
-                object_id,
-                instance_path: Vec::new(),
+                ..SourceObjectAssociation::new(cadmpeg_ir::codec_id!("step"), object_id)
             });
         } else if let Some(source) = source {
             source.geometry_role = Some(role);
@@ -82,9 +80,6 @@ pub(super) fn mark_supports(
     Ok(())
 }
 
-// EXPRESS geometry, placements and topology define their referenced geometry.
-// Root item collections and presentation are separate: they do not establish
-// construction ownership merely by referring to a carrier.
 fn construction(name: &str) -> bool {
     matches!(
         name,

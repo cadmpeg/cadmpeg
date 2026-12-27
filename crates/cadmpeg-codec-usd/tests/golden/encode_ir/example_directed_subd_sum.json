@@ -82,7 +82,19 @@
             "namespace": "usd"
           }
         },
-        "message": "2 curves with no line, conic, or NURBS form on a stated or whole range and 1 surfaces that no face uses were not written",
+        "message": "0 curves with no line, conic, or NURBS form on a stated or whole range and 1 surfaces that no face and no construction uses were not written",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "export.carrier-not-written",
+            "kind": "geometry_not_transferred",
+            "namespace": "usd"
+          }
+        },
+        "message": "2 curves, surfaces and points only support a construction or a parameter curve, or their source states them as supports, and they were not written",
         "severity": "warning"
       },
       {

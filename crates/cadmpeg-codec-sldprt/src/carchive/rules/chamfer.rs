@@ -40,8 +40,6 @@ fn chamfer_edge_lead(r: &Reader<'_>) -> Res<Option<usize>> {
     )
 }
 
-/// The zero bytes that end at the class tag of a chamfered edge, where that tag stands within
-/// [`CHAMFER_EDGE_ZEROS_MAX`] bytes of the read position.
 fn zero_run_to_edge(r: &Reader<'_>) -> Res<Option<usize>> {
     let mut zeros = 0;
     while zeros < CHAMFER_EDGE_ZEROS_MAX && r.zeros(r.p + zeros, 1) {
@@ -53,8 +51,6 @@ fn zero_run_to_edge(r: &Reader<'_>) -> Res<Option<usize>> {
     Ok(None)
 }
 
-/// The lead of a chamfer's edge: the stated lead, or the zero bytes that end at a chamfered edge.
-/// The second form goes to `runs`, which the chamfer states as one assumption.
 fn edge_lead(r: &Reader<'_>, runs: &mut Vec<usize>) -> Res<Option<usize>> {
     if let Some(pre) = chamfer_edge_lead(r)? {
         return Ok(Some(pre));
@@ -66,8 +62,6 @@ fn edge_lead(r: &Reader<'_>, runs: &mut Vec<usize>) -> Res<Option<usize>> {
     Ok(Some(zeros))
 }
 
-/// The assumption that a chamfer's zero-run edge leads record: one for the whole chamfer, with the
-/// number of edges they lead and the shortest and longest run.
 fn note_edge_zero_runs(r: &mut Reader<'_>, at: usize, runs: &[usize]) {
     let (Some(&min), Some(&max)) = (runs.iter().min(), runs.iter().max()) else {
         return;
@@ -89,28 +83,21 @@ fn lead_flag(r: &Reader<'_>, len: usize) -> Option<u8> {
     r.byte(tail - 1).ok()
 }
 
-/// The bytes after the flag byte of a chamfered edge's lead.
 const EDGE_LEAD_TAIL: [u8; 2] = [0x0a, 0x01];
 /// The bytes `00 0a 00` that can stand before a chamfer's edge component.
 const CHAMFER_EDGE_LEAD: [u8; 3] = [0, 0x0a, 0];
 /// The zero bytes after a chamfer's last edge, before the u32 that precedes its end block.
 const CHAMFER_END_ZEROS: usize = 66;
-/// The zero bytes in the shorter form of that run.
 const CHAMFER_END_ZEROS_SHORT: usize = 62;
 /// The zero bytes after the end block of a chamfer with the shorter zero run, before the next
 /// object.
 const CHAMFER_SHORT_TAIL: usize = 5;
-/// The largest u32 a chamfer writes before its end block.
 const CHAMFER_END_WORD_MAX: u32 = 2;
 /// The largest u32 before the four zero bytes of a chamfer's word lead.
 const CHAMFER_WORD_LEAD_MAX: u32 = 4;
-/// The classes that a chamfer's word lead can stand before.
 const CHAMFER_WORD_LEAD_CLASSES: &[&str] = &["moCompEdge_c", "moCompFace_c", "moCompLoop_c"];
-/// The bytes of the head of a chamfer's end block.
 const CHAMFER_END_HEAD: usize = 26;
-/// The zero bytes after a chamfer's end block, before the next object.
 const CHAMFER_END_TAILS: [usize; 2] = [6, 10];
-/// The most zero bytes that a chamfer writes before a chamfered edge.
 const CHAMFER_EDGE_ZEROS_MAX: usize = 64;
 
 /// Whether a chamfer's surface-identity lead stands at `p`: a u32, u32 `1` and the same u32, the
@@ -150,8 +137,6 @@ fn read_identity_tail(r: &mut Reader<'_>, count: u32) -> Res<u16> {
     Ok(refs)
 }
 
-/// Whether a chamfer's surface-identity tail stands at `p`. A lead whose counts or references do
-/// not read leaves the reader where it started, so the edge lead is read in its place.
 fn identity_tail(r: &mut Reader<'_>) -> Res<bool> {
     let Some(count) = identity_lead(r) else {
         return Ok(false);
@@ -163,7 +148,6 @@ fn identity_tail(r: &mut Reader<'_>) -> Res<bool> {
     Ok(refs.is_ok())
 }
 
-/// `Chamfer_c`.
 pub(crate) fn chamfer(r: &mut Reader<'_>) -> Res<V> {
     let mut n = feature(r, "Fillet_c")?;
     r.skip(58);
@@ -278,13 +262,11 @@ fn end(r: &mut Reader<'_>) -> Res<u32> {
     }
     if !short {
         if let Some(z) = (0..FILLET_END.len()).find(|&z| r.zeros(r.p, z) && objat(r, r.p + z)) {
-            // Zero bytes in place of the end block.
             r.skip(z);
             return Ok(word);
         }
     }
     if r.eq(r.p, &[6, 0, 0, 0, 0, 0]) && isclass(r, r.p + CHAMFER_END_HEAD, DISPLAY)? {
-        // The head of the end block, then the chamfer's display objects.
         r.skip(CHAMFER_END_HEAD);
         let mut dims = Vec::new();
         displays(r, &mut dims)?;
@@ -298,7 +280,6 @@ fn end(r: &mut Reader<'_>) -> Res<u32> {
         .checked_sub(r.p)
         .is_some_and(|rest| r.zeros(r.p, rest))
     {
-        // Zero bytes to the end of the stream.
         r.p = r.len();
         return Ok(word);
     }

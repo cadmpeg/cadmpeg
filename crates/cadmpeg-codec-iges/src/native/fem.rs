@@ -3,15 +3,17 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
+use super::directory_entity;
+
 use crate::directory::DirectoryEntry;
 use crate::graph::expectation::{ExpectationLabel, ReferenceExpectation};
 use crate::graph::ParameterResolver;
 use crate::parameter::ParameterRecord;
+use crate::profile::general_note_form_admitted;
 use cadmpeg_core::CodecError;
 use serde::Serialize;
 use std::collections::BTreeMap;
 
-const FEM_NOTE_FORMS: &[i64] = &[0, 1, 2, 3, 4, 5, 6, 7, 8, 100, 101, 102, 105];
 const FEM_RESULT_FORM_MAX: i64 = 34;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -132,10 +134,6 @@ fn is_fem(entry: &DirectoryEntry) -> bool {
             && (0..=FEM_RESULT_FORM_MAX).contains(&entry.form))
 }
 
-fn source_entity(sequence: u32) -> String {
-    format!("iges:entity:directory#{sequence}")
-}
-
 fn record_integer(record: Option<&ParameterRecord>, index: usize) -> Option<i64> {
     record.and_then(|record| record.integer(index))
 }
@@ -172,7 +170,7 @@ fn entity_id(kind: &str, sequence: u32) -> String {
 }
 
 fn resolved_id(resolved: Option<u32>) -> Option<String> {
-    resolved.map(source_entity)
+    resolved.map(directory_entity)
 }
 
 fn resolve_type(
@@ -199,7 +197,7 @@ fn resolve_note(
         index,
         raw_pointer,
         ReferenceExpectation::Named(ExpectationLabel::Type212GeneralNote),
-        |target| target.entity_type == 212 && FEM_NOTE_FORMS.contains(&target.form),
+        |target| target.entity_type == 212 && general_note_form_admitted(target.form),
     ))
 }
 
@@ -226,7 +224,7 @@ fn node(
     let sequence = entry.sequence;
     NativeFemEntity::Node {
         id: entity_id("node", sequence),
-        source_entity: source_entity(sequence),
+        source_entity: directory_entity(sequence),
         form: entry.form,
         node_number: entry.subscript,
         coordinates: [
@@ -278,7 +276,7 @@ fn finite_element(
     let element_type = count.and_then(|count| record_string(record, 3 + count));
     NativeFemEntity::FiniteElement {
         id: entity_id("element", sequence),
-        source_entity: source_entity(sequence),
+        source_entity: directory_entity(sequence),
         form: entry.form,
         element_number: entry.subscript,
         topology_type: record_integer(record, 1),
@@ -365,7 +363,7 @@ fn nodal_displacement_rotation(
     };
     NativeFemEntity::NodalDisplacementRotation {
         id: entity_id("nodal-displacement-rotation", sequence),
-        source_entity: source_entity(sequence),
+        source_entity: directory_entity(sequence),
         form: entry.form,
         declared_case_count,
         case_descriptions,
@@ -435,7 +433,7 @@ fn nodal_results(
     };
     Ok(NativeFemEntity::NodalResults {
         id: entity_id("nodal-results", sequence),
-        source_entity: source_entity(sequence),
+        source_entity: directory_entity(sequence),
         form: entry.form,
         analysis_case_number: entry.subscript,
         analysis_note: resolve_note(resolver, sequence, 1, record_integer(record, 1)),
@@ -529,7 +527,7 @@ fn element_results(
     };
     NativeFemEntity::ElementResults {
         id: entity_id("element-results", sequence),
-        source_entity: source_entity(sequence),
+        source_entity: directory_entity(sequence),
         form: entry.form,
         analysis_case_number: entry.subscript,
         analysis_note: resolve_note(resolver, sequence, 1, record_integer(record, 1)),
@@ -566,7 +564,8 @@ fn nodal_load_constraint(
                     ),
                     |target| {
                         (target.entity_type == 406 && target.form == 11)
-                            || (target.entity_type == 212 && FEM_NOTE_FORMS.contains(&target.form))
+                            || (target.entity_type == 212
+                                && general_note_form_admitted(target.form))
                     },
                 )))
             })
@@ -576,7 +575,7 @@ fn nodal_load_constraint(
     };
     Ok(NativeFemEntity::NodalLoadConstraint {
         id: entity_id("nodal-load-constraint", sequence),
-        source_entity: source_entity(sequence),
+        source_entity: directory_entity(sequence),
         form: entry.form,
         declared_case_count,
         load_constraint_type: record_integer(record, 2),

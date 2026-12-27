@@ -5,9 +5,6 @@ fn planar_native_marker_refuses_nesting_limit() {
     assert_owned_loci_refusal(project_native_marker_with_policy);
 }
 
-/// A marker relation of a feature whose linked point is an entity of a
-/// second sketch, as the unbound marker sketch of a feature that stays bound
-/// to its stream sketch.
 fn project_marker_with_foreign_point(
     kind: crate::records::SketchRelationKind,
 ) -> Vec<crate::design_read::relations::SketchConstraint> {

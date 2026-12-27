@@ -14,13 +14,13 @@ use cadmpeg_ir::transform::Transform;
 use super::body::Source;
 use super::read;
 use crate::loss::F3dLossCode;
-use crate::records::feature::base_feature::{DesignBaseFeatureConstruction, DesignMovedBody};
-use crate::records::sketch_placement::SketchPlacementMatrix;
+use cadmpeg_f3d_native::records::feature::base_feature::{
+    DesignBaseFeatureConstruction, DesignMovedBody,
+};
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 
 pub(super) mod consumed;
 
-/// The operand that a Base Feature leaves unstated where its bodies are not
-/// in the current geometry.
 const UNREAD_BODIES: &str = "the bodies of the base feature";
 
 fn bodies(bodies: Vec<BodyId>) -> FeatureOperation {
@@ -33,8 +33,6 @@ fn bodies(bodies: Vec<BodyId>) -> FeatureOperation {
     }
 }
 
-/// A base feature contributes the bodies that its entities bind, else the
-/// bodies of its history transition. A paste stores a source for each body.
 pub(super) fn base(
     stored: Option<&DesignBaseFeatureConstruction>,
     source: &mut Source<'_>,
@@ -114,9 +112,6 @@ pub(super) fn base(
     })
 }
 
-/// `operation` with the link of its bodies to the bodies that a paste object
-/// takes out of their component. No field of a link states that its source
-/// leaves the design, so this is a native option.
 fn moved(
     moved: &[DesignMovedBody],
     mut operation: FeatureOperation,
@@ -138,7 +133,7 @@ fn moved(
         .iter()
         .all(|body| map(body) == map(first))
         .then(|| match map(first) {
-            Some(transform) => crate::design::components::neutral_affine(transform),
+            Some(transform) => crate::design::components::neutral_motion(transform),
             None => Some(Transform::identity()),
         })
         .flatten();
@@ -152,12 +147,8 @@ fn moved(
         .collect();
     *origin = StoredOrigin::Linked(Box::new(Link {
         source: Some(source.selection(picks, "the moved bodies")),
-        document: None,
         transform,
-        scale: None,
-        associative: None,
-        state: None,
-        native_ref: None,
+        ..Link::new()
     }));
     native_options.insert(
         cadmpeg_ir::codec_name!("f3d:source_removed"),
@@ -166,8 +157,6 @@ fn moved(
     operation
 }
 
-/// The source suffixes and the maps of moved bodies whose results are not in
-/// the current geometry.
 fn moved_options(moved: &[DesignMovedBody]) -> NativeOptions {
     let mut options = NativeOptions::new();
     if moved.is_empty() {
@@ -221,7 +210,6 @@ fn outputs(source: &Source<'_>) -> Option<FeatureOperation> {
         .map(bodies)
 }
 
-/// The derived base scopes of one feature each name a result body.
 pub(super) fn derived_base(source: &mut Source<'_>) -> Option<FeatureOperation> {
     let results = source.read.derived_bases(source.scope).and_then(|group| {
         group
@@ -229,27 +217,54 @@ pub(super) fn derived_base(source: &mut Source<'_>) -> Option<FeatureOperation> 
             .map(|scope| Some(u64::from(scope.derived_base_owner?.result_body?.value)))
             .collect::<Option<Vec<_>>>()
     });
-    let operation = results
+    let mut operation = results
         .and_then(|results| source.read.bound_bodies(source.scope, results))
         .map(bodies)
         .or_else(|| outputs(source))?;
-    let stored = source.scope.derived_base_source.as_ref();
-    source
-        .unread
-        .push(if stored.is_some_and(|stored| stored.snapshot.is_some()) {
-            "the source of the derived bodies"
-        } else {
-            "the source and the frame of the derived bodies"
+    let snapshot = source
+        .scope
+        .derived_base_source
+        .as_ref()
+        .is_some_and(|stored| stored.snapshot.is_some());
+    let link = source
+        .read
+        .derived_context(source.scope)
+        .map(|(context, led)| {
+            let part = led.len() < context.scopes.len();
+            (super::derived_context::linked(context, &led), part)
         });
+    match (&mut operation, link) {
+        (FeatureOperation::Stored { origin: base, .. }, Some((link, part))) => {
+            *base = link.origin;
+            source.assume(F3dLossCode::FeatureDerivedSourceAssumed, link.assumed);
+            source.mark(link.field, cadmpeg_ir::Exactness::Inferred);
+            source.unread.extend(link.unread);
+            for element in link.unstated {
+                source.unstated(element);
+            }
+            if part {
+                source
+                    .unread
+                    .push("the sources of the other scopes of the derive record");
+            }
+            if !snapshot {
+                source.unread.push(super::derived_context::UNREAD_FRAME);
+            }
+            source
+                .unread
+                .push(super::derived_context::UNREAD_ASSOCIATIVITY);
+        }
+        _ if snapshot => source.unread.push("the source of the derived bodies"),
+        _ => source
+            .unread
+            .push("the source and the frame of the derived bodies"),
+    }
     if source.read.partly_captured(source.scope) {
         source.unread.push("the bodies of the other components");
     }
     Some(operation)
 }
 
-/// A mesh import contributes a mesh for each of its bodies. The mesh of a body
-/// that a later operation changed is that operation's. The import keeps the
-/// mesh of a body whose state a scope without a settled effect names.
 pub(super) fn meshes(source: &mut Source<'_>) -> Option<FeatureOperation> {
     let meshes = source.read.meshes(source.scope);
     let tessellations = meshes
@@ -287,7 +302,6 @@ pub(super) fn meshes(source: &mut Source<'_>) -> Option<FeatureOperation> {
     })
 }
 
-/// A mesh that the scope stores in its Design stream.
 pub(super) fn inline_mesh(source: &mut Source<'_>) -> Option<FeatureOperation> {
     let id = source
         .read
@@ -304,18 +318,13 @@ pub(super) fn inline_mesh(source: &mut Source<'_>) -> Option<FeatureOperation> {
     })
 }
 
-/// A form states its control cages where the decoder reads every one.
 pub(super) fn form(source: &Source<'_>) -> Option<FeatureOperation> {
     let subds = source.read.cages(&source.scope.form_cages)?;
     (!subds.is_empty()).then(|| {
-        FeatureOperation::Form(Box::new(Form {
-            cage: Topology {
-                subds,
-                ..Topology::default()
-            },
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        }))
+        FeatureOperation::Form(Box::new(Form::new(Topology {
+            subds,
+            ..Topology::default()
+        })))
     })
 }
 

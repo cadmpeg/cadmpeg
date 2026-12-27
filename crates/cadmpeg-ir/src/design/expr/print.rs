@@ -68,6 +68,24 @@ pub fn format_number(value: f64) -> Result<String, ExprError> {
     })
 }
 
+/// The shortest decimal whose canonical value equals `value` to 15 significant
+/// digits (§5.12), and `number` where no decimal of up to 17 digits does.
+/// `number` is `value` in the literal's unit, and `canonical` converts a number
+/// in that unit to the canonical unit.
+pub fn shortest_decimal(number: f64, value: f64, canonical: impl Fn(f64) -> f64) -> f64 {
+    /// The largest relative difference of two values that have the same 15
+    /// significant digits, with room for its rounding.
+    const NEAR: f64 = 1.1e-14;
+    let digits = format!("{value:.14e}");
+    (0..17)
+        .filter_map(|places| format!("{number:.places$e}").parse::<f64>().ok())
+        .find(|candidate| {
+            let found = canonical(*candidate);
+            (found - value).abs() <= NEAR * value.abs() && format!("{found:.14e}") == digits
+        })
+        .unwrap_or(number)
+}
+
 /// A unit in expression notation, such as `mm` or `kg*m^2`.
 #[must_use]
 pub fn format_unit(unit: &Unit) -> String {
@@ -145,26 +163,15 @@ const fn binary_mark(op: BinaryOp) -> &'static str {
     }
 }
 
-/// What is left to print, taken from the end of the printer's work stack.
 enum Step<'a, N> {
-    /// Prints a node where its context binds at the precedence, in
-    /// parentheses if it binds looser.
     Show(&'a N, u8),
-    /// Prints a node.
     Raw(&'a N),
-    /// Writes fixed text.
     Text(&'static str),
-    /// Writes an operator between spaces.
     Mark(&'static str),
-    /// Prints the remaining operations of a left-associative chain whose
-    /// operators bind at `at`, the next one last.
     Chain {
         at: u8,
         operations: Vec<(&'static str, &'a N)>,
     },
-    /// Writes `if(` and the cases of a ladder from its first, then its
-    /// `otherwise`, each later case as an `if` nested in the last argument
-    /// of the one before, as the text spells it.
     Ladder(&'a [(N, N)], &'a N),
 }
 
@@ -236,8 +243,6 @@ impl<R: PartialEq + Clone> Printer<R> {
         self.text.push(' ');
     }
 
-    /// Writes a leaf, or the text a node writes before its first operand and
-    /// the steps that print the rest.
     fn raw<'a>(
         &mut self,
         node: &'a Node<R>,
@@ -372,9 +377,6 @@ impl<R: PartialEq + Clone> Printer<R> {
     }
 }
 
-/// Pushes the steps that print a run of one left-associative level: its
-/// first operand, then `operations`, given last first, each operator before
-/// its operand.
 fn chain<'a, N>(
     at: u8,
     first: &'a N,
@@ -385,8 +387,6 @@ fn chain<'a, N>(
     work.push(Step::Show(first, at));
 }
 
-/// Pushes the steps that print `args`, separated by commas, and the closing
-/// parenthesis.
 fn arguments<'a, R>(args: &'a [Node<R>], work: &mut Vec<Step<'a, Node<R>>>) {
     work.push(Step::Text(")"));
     for (i, arg) in args.iter().enumerate().rev() {

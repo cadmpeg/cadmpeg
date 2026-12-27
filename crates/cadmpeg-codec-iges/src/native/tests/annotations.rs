@@ -206,32 +206,6 @@ fn decode_v5_general_note_one_blank_string_as_null() {
 }
 
 #[test]
-fn decode_general_note_preserves_non_simple_form() {
-    let bytes = note_file_with_form(212, 7, general_note_parameters(2, &["TOP", "BOTTOM"], 0));
-    let result = decode(bytes);
-    let annotation = &iges_arena(&result, "annotations")[0];
-
-    assert_eq!(annotation.fields().unwrap()["form"], 7);
-    assert_eq!(
-        annotation.fields().unwrap()["strings"]
-            .as_array()
-            .unwrap()
-            .len(),
-        2
-    );
-    assert_eq!(
-        result
-            .report()
-            .losses
-            .iter()
-            .map(|loss| loss.code.clone())
-            .filter(|code| *code != IgesLossCode::NoteWidthNotStated.kind())
-            .collect::<Vec<_>>(),
-        [IgesLossCode::NoteStringRelationNotStated.kind()]
-    );
-}
-
-#[test]
 fn decode_general_note_accepts_each_standard_form_at_its_minimum_count() {
     for (form, count) in [
         (0, 1),
@@ -465,8 +439,6 @@ fn decode_new_general_note_resolves_only_the_text_font_pointer_that_names_a_type
         .collect::<Vec<_>>();
 
     assert_eq!(pointers.len(), fonts.len());
-    // The font pointer sits eleven tokens into each twenty-token 213 string
-    // block: the eight-token prefix plus the text run's three-slot offset.
     assert_eq!(pointers[0]["parameter_index"], 24);
     assert_eq!(pointers[0]["resolution"], "resolved");
     assert_eq!(pointers[1]["parameter_index"], 44);

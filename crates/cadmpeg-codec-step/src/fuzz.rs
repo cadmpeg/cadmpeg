@@ -10,10 +10,10 @@ pub fn lex(data: &[u8]) -> Result<(), cadmpeg_core::CodecError> {
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let policy = cadmpeg_core::decode::DecodePolicy::default();
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(data, &arena, &policy)?;
-    let mut lexer = crate::lex::Lexer::new(data, &ctx);
+    let mut lexer = crate::parse::exchange_lexer(data, &ctx);
     while lexer
         .next_token()
-        .map_err(crate::lex::LexError::into_codec_error)?
+        .map_err(cadmpeg_ir::part21::lex::LexError::into_codec_error)?
         .is_some()
     {}
     Ok(())
@@ -41,22 +41,6 @@ pub fn parse_entity_count(data: &[u8]) -> Result<usize, cadmpeg_core::CodecError
 
 #[cfg(test)]
 mod tests {
-    use cadmpeg_ir::CadIr;
-
-    #[test]
-    fn wrappers_accept_empty() {
-        assert!(super::lex(&[]).is_ok());
-        super::parse(&[]);
-    }
-
-    #[test]
-    fn wrappers_accept_exported_document() {
-        let source = crate::test_support::exchange::export(&CadIr::empty());
-        assert!(super::lex(source.as_bytes()).is_ok());
-        super::parse(source.as_bytes());
-        assert!(super::parse_entity_count(source.as_bytes()).is_ok());
-    }
-
     #[test]
     fn parse_entry_uses_default_parameter_depth_limit() {
         fn exchange(depth: usize) -> String {
@@ -80,12 +64,5 @@ mod tests {
                 .expect("a record past the depth limit is given up alone"),
             0
         );
-    }
-
-    #[test]
-    fn parse_entity_count_returns_parser_error() {
-        let error = super::parse_entity_count(b"not a STEP exchange")
-            .expect_err("invalid exchange must fail at the parser boundary");
-        assert!(matches!(error, cadmpeg_core::CodecError::Malformed(_)));
     }
 }

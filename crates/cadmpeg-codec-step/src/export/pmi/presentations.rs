@@ -18,14 +18,13 @@ use cadmpeg_ir::CadIr;
 
 use super::dimensions::shows;
 use super::{DrawingPlacement, Plan, Writer};
+use crate::dialect::StepSchema;
 use crate::export::drawing::flat_placement;
+use crate::export::representations::Uses;
 use crate::geometry;
-use crate::loss::StepLossCode;
-use crate::options::StepSchema;
+use crate::loss::{told, StepLossCode};
 use crate::writer::{refs, string, Emitter, Ref};
 
-/// The carriers that only a presentation draws. They are in no representation
-/// of the shape.
 #[derive(Default)]
 pub(in crate::export) struct Drawn<'a> {
     pub(in crate::export) curves: HashSet<&'a str>,
@@ -82,8 +81,6 @@ fn presentations_of(annotations: &[PmiAnnotation]) -> HashMap<&str, &Presentatio
     presentations.collect()
 }
 
-/// The placement of `presentation` in a plane or on a drawing, or at a point.
-/// An offset from another presentation is added to the point of that one.
 fn settled(
     presentations: &HashMap<&str, &Presentation>,
     presentation: &Presentation,
@@ -129,7 +126,6 @@ fn settled(
     Err("a presentation is offset from one that states no frame")
 }
 
-/// The text alignment of an anchor.
 fn alignment(anchor: TextAnchor) -> String {
     let vertical = match anchor.vertical {
         VerticalAnchor::Top => "top",
@@ -145,14 +141,12 @@ fn alignment(anchor: TextAnchor) -> String {
     format!("{vertical} {horizontal}")
 }
 
-/// The presentations in the coordinates of one shape, and what each depicts.
 #[derive(Default)]
 struct Space {
     items: Vec<Ref>,
     links: Vec<(Ref, Vec<Ref>)>,
 }
 
-/// One draughting model and its associations.
 #[derive(Default)]
 struct Model {
     items: Vec<Ref>,
@@ -248,8 +242,6 @@ impl<'a> Writer<'_, 'a> {
         self.hide(&hidden);
     }
 
-    /// The shape of the one definition that the targets of a presentation are
-    /// of, or else that of what it depicts.
     fn space(&self, annotation: &PmiAnnotation, presentation: &Presentation) -> Option<Ref> {
         let targets = &annotation.targets;
         let named = targets
@@ -263,7 +255,6 @@ impl<'a> Writer<'_, 'a> {
         }
     }
 
-    /// Draws `presentation` and returns its callout or its one occurrence.
     fn drawn(
         &mut self,
         annotation: &'a PmiAnnotation,
@@ -349,8 +340,6 @@ impl<'a> Writer<'_, 'a> {
         Some(item)
     }
 
-    /// Lists `item` in the annotation plane of its presentation. A text with no
-    /// point and no rotation in the plane states the plane by its own placement.
     fn place(
         &mut self,
         annotation: &'a PmiAnnotation,
@@ -402,7 +391,6 @@ impl<'a> Writer<'_, 'a> {
         }
     }
 
-    /// The text of a presentation on a sheet or a view, at `placement`.
     fn drawn_flat(
         &mut self,
         annotation: &'a PmiAnnotation,
@@ -429,7 +417,6 @@ impl<'a> Writer<'_, 'a> {
         ))
     }
 
-    /// The placement of a text in the space of the model.
     fn text_placement(&mut self, placement: &Placement) -> Option<Ref> {
         match placement {
             Placement::Point(point) => {
@@ -492,7 +479,6 @@ impl<'a> Writer<'_, 'a> {
         curves
     }
 
-    /// The polyline of a leader, from its tip.
     fn leader(&mut self, plane: &Transform, path: &[FiniteVector<2>]) -> Option<Ref> {
         let path = path.iter().map(|point| in_space(plane, point));
         let path = path.collect::<Vec<_>>();
@@ -563,7 +549,6 @@ impl<'a> Writer<'_, 'a> {
         }
     }
 
-    /// The records that `presentation` depicts and those of its targets.
     fn definitions(
         &mut self,
         annotation: &'a PmiAnnotation,
@@ -583,7 +568,7 @@ impl<'a> Writer<'_, 'a> {
         let mut targets = Vec::new();
         for target in &annotation.targets {
             let product = match &target.entity {
-                PmiTarget::Product { product } if target.path.is_none() => {
+                PmiTarget::Product { product } if target.current().is_some() => {
                     self.b.definition_shapes.get(product.as_str())
                 }
                 _ => None,
@@ -618,14 +603,10 @@ impl<'a> Writer<'_, 'a> {
             items: space.items,
             links: Vec::new(),
         }];
-        let mut by_item = HashMap::<Ref, usize>::new();
-        let mut by_definition = HashMap::<Ref, usize>::new();
+        let mut uses = Uses::default();
         for (item, definitions) in space.links {
             for definition in definitions {
-                let next = by_item.entry(item).or_default();
-                let of_definition = by_definition.entry(definition).or_default();
-                let index = (*next).max(*of_definition);
-                (*next, *of_definition) = (index + 1, index + 1);
+                let index = uses.further([item, definition]);
                 if index == models.len() {
                     models.push(Model::default());
                 }
@@ -672,14 +653,14 @@ impl<'a> Writer<'_, 'a> {
             self.b.emitter.emit("INVISIBILITY", &refs(&items));
         } else {
             let schema = self.b.schema.file_schema();
-            self.b.loss(
+            self.b.losses.extend(told(
                 StepLossCode::HiddenPmiVisibilityUnsupported,
-                format!(
-                    "{} hidden PMI annotation visibility assignment(s) are unsupported by {schema}; this write target does not emit INVISIBILITY: {}",
-                    hidden.len(),
-                    super::listed(hidden.iter().map(|(id, _)| *id))
+                "hidden PMI annotation visibility assignment(s)",
+                &format!(
+                    "are unsupported by {schema}; this write target does not emit INVISIBILITY"
                 ),
-            );
+                hidden.iter().map(|(id, _)| id),
+            ));
         }
     }
 }
@@ -707,12 +688,10 @@ pub(in crate::export) fn occurrence(
     e.emit_raw(entity, &format!("({})", parts.join(" ")))
 }
 
-/// The style that states nothing.
 fn style(e: &mut Emitter) -> Ref {
     e.emit_interned("PRESENTATION_STYLE_ASSIGNMENT", "(NULL_STYLE(.NULL.))")
 }
 
-/// A text literal. Without a family its font has no name.
 pub(in crate::export) fn literal(
     e: &mut Emitter,
     text: &str,
@@ -740,7 +719,6 @@ pub(in crate::export) fn literal(
     )
 }
 
-/// The point of `plane` with the coordinates `at`.
 fn in_space(plane: &Transform, at: &FiniteVector<2>) -> [f64; 3] {
     let [u, v] = *at.as_raw();
     plane

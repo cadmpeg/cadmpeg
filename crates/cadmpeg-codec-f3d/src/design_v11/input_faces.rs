@@ -1,24 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Face witnesses in the input state after stored base geometry.
 
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{insert_unique, DecodeContext, ResourceLimits};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::evaluation::StateBase;
+use cadmpeg_ir::design::evaluation::CurrentState;
 use cadmpeg_ir::design::feature::{FeatureOperation, StoredOrigin};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
 use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks};
-#[cfg(test)]
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::geometry::{parallel, InlineSurface, SolvedSurfaceGeometry, Surface};
 use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::queries::state_view::StateChains;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{Body, Face, Region, Shell};
 use cadmpeg_ir::units::Tolerances;
 use cadmpeg_ir::CadIr;
 
-use crate::history_records::fast_map::{FastBuildHasher, FastMap, FastSet};
 use crate::loss::F3dLossCode;
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 
 pub(super) fn resolve(
     ctx: &DecodeContext<'_>,
@@ -108,7 +109,7 @@ pub(super) fn resolve(
         let state = eval_index.and_then(|idx| {
             resolver
                 .as_mut()
-                .and_then(|r| r.resolve(idx, ctx.policy().limits.max_state_chain_depth))
+                .and_then(|r| r.resolve(idx, &ctx.policy().limits))
         });
         let FeatureOperation::Thread(thread) = &ir.design.features[index].definition.operation
         else {
@@ -157,12 +158,9 @@ pub(super) fn resolve(
     Ok(())
 }
 
-/// 5-arena indexed view of a resolved evaluation state (`bodies`, `regions`,
-/// `shells`, `faces`, `surfaces`).
 struct FaceState<'a> {
     bodies: FastMap<&'a str, &'a Body>,
-    regions: FastMap<&'a str, &'a Region>,
-    shells: FastMap<&'a str, &'a Shell>,
+    owners: cadmpeg_ir::topology::owners::BodyOwners<'a>,
     faces: Vec<&'a Face>,
     face_unique: FastMap<&'a str, Option<&'a Face>>,
     surfaces: FastMap<&'a str, Option<&'a Surface>>,
@@ -176,38 +174,21 @@ impl<'a> FaceState<'a> {
         for body in &topology.bodies {
             bodies.insert(body.id.as_str(), body);
         }
-        let mut regions =
-            FastMap::with_capacity_and_hasher(topology.regions.len(), FastBuildHasher::default());
-        for region in &topology.regions {
-            regions.insert(region.id.as_str(), region);
-        }
-        let mut shells =
-            FastMap::with_capacity_and_hasher(topology.shells.len(), FastBuildHasher::default());
-        for shell in &topology.shells {
-            shells.insert(shell.id.as_str(), shell);
-        }
         let mut faces = Vec::with_capacity(topology.faces.len());
         let mut face_unique =
             FastMap::with_capacity_and_hasher(topology.faces.len(), FastBuildHasher::default());
         for face in &topology.faces {
             faces.push(face);
-            face_unique
-                .entry(face.id.as_str())
-                .and_modify(|slot| *slot = None)
-                .or_insert(Some(face));
+            insert_unique(&mut face_unique, face.id.as_str(), face);
         }
         let mut surfaces =
             FastMap::with_capacity_and_hasher(topology.surfaces.len(), FastBuildHasher::default());
         for surface in &topology.surfaces {
-            surfaces
-                .entry(surface.id.as_str())
-                .and_modify(|slot| *slot = None)
-                .or_insert(Some(surface));
+            insert_unique(&mut surfaces, surface.id.as_str(), surface);
         }
         Self {
             bodies,
-            regions,
-            shells,
+            owners: topology.body_owners(),
             faces,
             face_unique,
             surfaces,
@@ -215,70 +196,26 @@ impl<'a> FaceState<'a> {
     }
 
     fn owner_body(&self, face: &Face) -> Option<&'a Body> {
-        let shell = self.shells.get(face.shell.as_str())?;
-        let region = self.regions.get(shell.region.as_str())?;
-        self.bodies.get(region.body.as_str()).copied()
+        let body_id = self.owners.of_face(face)?;
+        self.bodies.get(body_id.as_str()).copied()
     }
 }
 
 struct FaceStates<'a> {
-    ir: &'a CadIr,
-    eval_by_id: FastMap<&'a str, usize>,
-    scope_by_id: FastMap<&'a str, usize>,
+    geometry: &'a Topology,
+    chains: StateChains<'a, &'a CurrentState>,
 }
 
 impl<'a> FaceStates<'a> {
     fn new(ir: &'a CadIr) -> Self {
-        let mut eval_by_id = FastMap::with_capacity_and_hasher(
-            ir.design.evaluations.len(),
-            FastBuildHasher::default(),
-        );
-        for (index, eval) in ir.design.evaluations.iter().enumerate() {
-            eval_by_id.entry(eval.id.as_str()).or_insert(index);
-        }
-        let mut scope_by_id =
-            FastMap::with_capacity_and_hasher(ir.design.scopes.len(), FastBuildHasher::default());
-        for (index, scope) in ir.design.scopes.iter().enumerate() {
-            scope_by_id
-                .entry(scope.definition.as_str())
-                .or_insert(index);
-        }
         Self {
-            ir,
-            eval_by_id,
-            scope_by_id,
+            geometry: &ir.geometry,
+            chains: ir.state_chains(),
         }
     }
 
-    fn resolve(&mut self, start_idx: usize, limit: u64) -> Option<FaceState<'a>> {
-        let mut chain = Vec::new();
-        let mut visiting = FastSet::with_hasher(FastBuildHasher::default());
-        let mut cur = start_idx;
-        let root = loop {
-            if !visiting.insert(cur) {
-                return None;
-            }
-            let eval = &self.ir.design.evaluations[cur];
-            let content = eval.content.as_ref()?;
-            chain.push(cur);
-            if !u64::try_from(chain.len()).is_ok_and(|len| len <= limit) {
-                return None;
-            }
-            match &content.base {
-                StateBase::Empty => break None,
-                StateBase::Current(at) => {
-                    let &scope_idx = self.scope_by_id.get(eval.scope.as_str())?;
-                    let current_idx = self.ir.design.scopes[scope_idx]
-                        .current
-                        .iter()
-                        .position(|entry| &entry.at == at)?;
-                    break Some((scope_idx, current_idx));
-                }
-                StateBase::Evaluation(base) => {
-                    cur = *self.eval_by_id.get(base.as_str())?;
-                }
-            }
-        };
+    fn resolve(&mut self, index: usize, limits: &ResourceLimits) -> Option<FaceState<'a>> {
+        let chain = self.chains.chain(index, limits).ok()?;
 
         let mut bodies: FastMap<&'a str, &'a Body> =
             FastMap::with_hasher(FastBuildHasher::default());
@@ -292,10 +229,9 @@ impl<'a> FaceStates<'a> {
         let mut surfaces: FastMap<&'a str, &'a Surface> =
             FastMap::with_hasher(FastBuildHasher::default());
 
-        if let Some((scope_idx, current_idx)) = root {
-            let current = &self.ir.design.scopes[scope_idx].current[current_idx];
+        if let Some(current) = chain.root {
             if !current.bodies.is_empty() {
-                let geom = &self.ir.geometry;
+                let geom = self.geometry;
                 let mut body_ids: FastSet<&'a str> = FastSet::with_capacity_and_hasher(
                     current.bodies.len(),
                     FastBuildHasher::default(),
@@ -343,57 +279,50 @@ impl<'a> FaceStates<'a> {
             }
         }
 
-        let mut face_dups: FastSet<&'a str> = FastSet::with_hasher(FastBuildHasher::default());
-        let mut surface_dups: FastSet<&'a str> = FastSet::with_hasher(FastBuildHasher::default());
-        if root.is_some() {
-            let geom = &self.ir.geometry;
-            let mut seen_faces: FastSet<&'a str> = FastSet::with_hasher(FastBuildHasher::default());
-            for face in &geom.faces {
-                if faces.contains_key(face.id.as_str()) && !seen_faces.insert(face.id.as_str()) {
-                    face_dups.insert(face.id.as_str());
+        let mut stored_faces = FastMap::<&str, Option<()>>::default();
+        let mut stored_surfaces = FastMap::<&str, Option<()>>::default();
+        if chain.root.is_some() {
+            for face in &self.geometry.faces {
+                if faces.contains_key(face.id.as_str()) {
+                    insert_unique(&mut stored_faces, face.id.as_str(), ());
                 }
             }
-            let mut seen_surfaces: FastSet<&'a str> =
-                FastSet::with_hasher(FastBuildHasher::default());
-            for surface in &geom.surfaces {
-                if surfaces.contains_key(surface.id.as_str())
-                    && !seen_surfaces.insert(surface.id.as_str())
-                {
-                    surface_dups.insert(surface.id.as_str());
+            for surface in &self.geometry.surfaces {
+                if surfaces.contains_key(surface.id.as_str()) {
+                    insert_unique(&mut stored_surfaces, surface.id.as_str(), ());
                 }
             }
         }
 
-        for eval_idx in chain.into_iter().rev() {
-            let content = self.ir.design.evaluations[eval_idx].content.as_ref()?;
-            for removed in &content.delta.removed {
+        for delta in chain.deltas() {
+            for removed in &delta.removed {
                 let id = removed.id();
                 bodies.remove(id);
                 regions.remove(id);
                 shells.remove(id);
                 if faces.remove(id).is_some() {
-                    face_dups.remove(id);
+                    stored_faces.remove(id);
                 }
                 if surfaces.remove(id).is_some() {
-                    surface_dups.remove(id);
+                    stored_surfaces.remove(id);
                 }
             }
-            for body in &content.delta.records.bodies {
+            for body in &delta.records.bodies {
                 bodies.insert(body.id.as_str(), body);
             }
-            for region in &content.delta.records.regions {
+            for region in &delta.records.regions {
                 regions.insert(region.id.as_str(), region);
             }
-            for shell in &content.delta.records.shells {
+            for shell in &delta.records.shells {
                 shells.insert(shell.id.as_str(), shell);
             }
-            for face in &content.delta.records.faces {
+            for face in &delta.records.faces {
                 let id = face.id.as_str();
                 if faces.insert(id, face).is_none() {
                     face_order.push(id);
                 }
             }
-            for surface in &content.delta.records.surfaces {
+            for surface in &delta.records.surfaces {
                 surfaces.insert(surface.id.as_str(), surface);
             }
         }
@@ -403,22 +332,26 @@ impl<'a> FaceStates<'a> {
             FastMap::with_capacity_and_hasher(faces.len(), FastBuildHasher::default());
         for id in face_order {
             if let Some(face) = faces.get(id).copied() {
-                ordered_faces.push(face);
-                let val = (!face_dups.contains(id)).then_some(face);
-                face_unique.insert(id, val);
+                let val = (stored_faces.get(id) != Some(&None)).then_some(face);
+                if face_unique.insert(id, val).is_none() {
+                    ordered_faces.push(face);
+                }
             }
         }
         let mut surface_unique =
             FastMap::with_capacity_and_hasher(surfaces.len(), FastBuildHasher::default());
         for (id, surface) in surfaces {
-            let val = (!surface_dups.contains(id)).then_some(surface);
+            let val = (stored_surfaces.get(id) != Some(&None)).then_some(surface);
             surface_unique.insert(id, val);
         }
 
+        let owners = cadmpeg_ir::topology::owners::BodyOwners::from_refs(
+            regions.values().copied(),
+            shells.values().copied(),
+        );
         Some(FaceState {
             bodies,
-            regions,
-            shells,
+            owners,
             faces: ordered_faces,
             face_unique,
             surfaces: surface_unique,

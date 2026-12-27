@@ -15,13 +15,13 @@ categories = ["encoding", "parser-implementations", "graphics"]
 exclude = ["tests/golden/**"]
 
 [dependencies]
+cadmpeg-check.workspace = true
 cadmpeg-asm.workspace = true
 cadmpeg-container.workspace = true
 cadmpeg-core.workspace = true
 cadmpeg-derive.workspace = true
 cadmpeg-ir.workspace = true
 cadmpeg-protein.workspace = true
-encoding_rs.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 

@@ -1,0 +1,1 @@
+A FreeCAD drawing dimension between two vertices, two edges, or a vertex and an edge has its value and the points that it measures between. A horizontal or vertical distance in a turned view has its value too. Before, these dimensions had a `fcstd/drawing.dimension-geometry-not-transferred` loss.

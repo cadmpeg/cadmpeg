@@ -30,12 +30,9 @@ fn cached_subset_retains_local_parameters_for_points_derivatives_and_inversion()
     for sense in [true, false] {
         let mut ir = CadIr::empty();
         for id in [&source, &subset] {
-            ir.geometry.curves.push(Curve {
-                parameter_range: None,
-                id: id.clone(),
-                geometry: line.clone(),
-                source_object: None,
-            });
+            ir.geometry
+                .curves
+                .push(Curve::new(id.clone(), line.clone()));
         }
         ir.geometry
             .add_procedural_curve(
@@ -108,23 +105,63 @@ fn cached_subset_retains_local_parameters_for_points_derivatives_and_inversion()
 }
 
 #[test]
+fn a_replica_inverts_a_far_point_within_the_largest_tolerance() {
+    let source = CurveId::mint("test:model:curve#source").unwrap();
+    let replica = CurveId::mint("test:model:curve#replica").unwrap();
+    let line = CurveGeometry::Solved(SolvedCurveGeometry::Line(
+        crate::geometry::analytic::LineCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap(),
+    ));
+    let mut ir = CadIr::empty();
+    for id in [&source, &replica] {
+        ir.geometry
+            .curves
+            .push(Curve::new(id.clone(), line.clone()));
+    }
+    ir.geometry
+        .add_procedural_curve(
+            &replica,
+            ProceduralCurve::new(
+                ProceduralCurveId::mint("test:model:procedural-curve#replica").unwrap(),
+                ProceduralCurveDefinition::Replica {
+                    source,
+                    transform: crate::transform::Transform::identity(),
+                },
+            ),
+        )
+        .unwrap();
+    let parameter = model_curve_parameter_near_point_with_tolerance(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        &crate::index::ModelIndex::build(&ir),
+        &replica,
+        Point3::new(3.0, 40.0, 0.0),
+        0.0,
+        NonNegativeLength::new(f64::MAX).unwrap(),
+    )
+    .expect("find the model curve parameter near the point")
+    .map(crate::scalar::FiniteReal::get);
+    assert_eq!(parameter, Some(3.0));
+}
+
+#[test]
 fn subset_curve_over_wide_interval_maps_finite_local_parameter() {
     let source = CurveId::mint("test:model:curve#wide-source").unwrap();
     let subset = CurveId::mint("test:model:curve#wide-subset").unwrap();
     let mut ir = CadIr::empty();
     for id in [&source, &subset] {
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: id.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+        ir.geometry.curves.push(Curve::new(
+            id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(
                 crate::geometry::analytic::LineCurve::try_new(
                     Point3::new(0.0, 0.0, 0.0),
                     Vector3::new(1.0, 0.0, 0.0),
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        });
+        ));
     }
     ir.geometry
         .add_procedural_curve(

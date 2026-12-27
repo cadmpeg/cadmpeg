@@ -22,7 +22,6 @@ fn authored_drawing_keeps_page_view_dimension_and_note() {
             .find(|d| d.id.as_str().ends_with(&format!("#{name}:entity")))
             .unwrap()
     };
-    // The dimension, note, and symbol are semantic annotations.
     assert_eq!(model.drawings.len(), 3);
     let DrawingDefinition::Sheet(page) = &drawing("Page").definition else {
         panic!("sheet")

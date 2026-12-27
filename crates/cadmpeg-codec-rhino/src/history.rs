@@ -6,9 +6,9 @@ use std::collections::HashSet;
 use std::ops::Range;
 
 use crate::chunks::{checked_count_bytes, chunk_at, ArchiveVersion, BoundedReader, FramingError};
-use crate::container::{OpaqueRecord, Record};
-use crate::objects::{next_class_wrapper, parse_class_wrapper};
-use crate::polyedge::{EdgeDomains, HistoryPolyEdge, HistoryReference, PolyEdge, Segment};
+use crate::class_wrapper::{next_class_wrapper, parse_class_wrapper};
+use crate::polyedge::{EdgeDomains, PolyEdge, Segment};
+use crate::records::{OpaqueRecord, Record};
 use crate::settings::{point, utf16_retained, vector, xform, Point3, Vector3, Xform};
 use crate::wire::{uuid, Uuid};
 use cadmpeg_core::decode::DecodeContext;
@@ -63,7 +63,6 @@ pub(crate) enum Value {
 }
 
 impl Value {
-    /// The stored type code.
     const fn type_code(&self) -> i32 {
         match self {
             Self::None => 0,
@@ -94,7 +93,6 @@ pub(crate) struct EmbeddedGeometry {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SubdEdgeChain {
     subd_id: Uuid,
-    /// `None` where the redundant counts of the chain disagree.
     edges: Option<Vec<SubdEdge>>,
 }
 
@@ -102,6 +100,19 @@ pub(crate) struct SubdEdgeChain {
 struct SubdEdge {
     id: u32,
     reversed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct HistoryReference {
+    pub(crate) curve: crate::history::ObjectReference,
+    pub(crate) sub_domain: [f64; 2],
+    pub(crate) domains: Option<EdgeDomains>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct HistoryPolyEdge {
+    pub(crate) polyedge: PolyEdge<HistoryReference>,
+    pub(crate) evaluation_mode: i32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -183,12 +194,9 @@ pub(crate) struct HistoryRecord {
     copy_on_replace: Option<bool>,
 }
 
-/// Result of scanning the history-record table.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct HistoryScan {
-    /// Valid history records in source order.
     pub(crate) records: Vec<HistoryRecord>,
-    /// Complete records whose registered class payload was not admitted.
     pub(crate) opaque_records: Vec<OpaqueRecord>,
 }
 
@@ -249,8 +257,6 @@ fn array<'a, T>(
     Ok(values)
 }
 
-/// Reads the counted list that fills the chunk `list`, then moves `parent` to
-/// `next`, the offset after the chunk.
 fn chunk_list<'a, T>(
     parent: &mut BoundedReader<'_>,
     mut list: BoundedReader<'a>,
@@ -706,7 +712,6 @@ fn parse_record(
     })
 }
 
-/// Decodes valid built-in records and isolates malformed records at table boundaries.
 pub(crate) fn parse_records(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -714,25 +719,17 @@ pub(crate) fn parse_records(
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
     table_typecode: u32,
-) -> Result<HistoryScan, CodecError> {
+) -> Result<HistoryScan, FramingError> {
     let mut result = HistoryScan::default();
     for record in records {
-        match parse_record(ctx, bytes, record, archive, warnings) {
-            Ok(value) => {
-                result.records.push(value);
-            }
-            Err(FramingError::Resource(limit)) => return Err(CodecError::ResourceLimit(limit)),
-            Err(error) => {
-                warnings.push(format_args!(
-                    "history record at {} degraded: {error}",
-                    record.range.start
-                ));
-
-                result.opaque_records.push(OpaqueRecord {
-                    table_typecode,
-                    record: record.clone(),
-                });
-            }
+        let parsed = parse_record(ctx, bytes, record, archive, warnings);
+        let label = format!("history record at {} degraded", record.range.start);
+        match warnings.optional(parsed, None, label)? {
+            Some(value) => result.records.push(value),
+            None => result.opaque_records.push(OpaqueRecord {
+                table_typecode,
+                record: record.clone(),
+            }),
         }
     }
     Ok(result)
@@ -744,18 +741,13 @@ pub(crate) enum ProjectionError {
     Codec(CodecError),
 }
 
-/// The identity key of each record: its UUID where no earlier record holds
-/// it and it is not nil, else its source offset.
 fn record_keys(records: &[HistoryRecord]) -> Vec<String> {
     let mut seen = HashSet::new();
     records
         .iter()
         .map(|record| {
-            if !record.id.is_nil() && seen.insert(record.id) {
-                format!("{}", record.id)
-            } else {
-                format!("offset-{}", record.source_range.start)
-            }
+            let place = format_args!("offset-{}", record.source_range.start);
+            crate::wire::record_key(&mut seen, record.id, place)
         })
         .collect()
 }
@@ -768,10 +760,6 @@ fn native_record_id(key: &str) -> String {
     format!("rhino:history:record#{key}")
 }
 
-/// Fills the native `history_records` arena. Design features are stated by
-/// [`v11::project`].
-///
-/// Returns the count of antecedents that several records produce.
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     token: NativeToken,

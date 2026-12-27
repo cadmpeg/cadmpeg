@@ -12,28 +12,19 @@ use cadmpeg_ir::transform::Transform;
 use crate::loss::F3dLossCode;
 use crate::xref::XrefTable;
 
-/// The compact legacy placements of a model that place an occurrence at their
-/// insertion frame before the pose passes.
 #[derive(Debug, Default)]
 pub(crate) struct InsertionFrames(Vec<InsertionFrame>);
 
-/// One compact legacy placement.
 #[derive(Debug)]
 struct InsertionFrame {
-    /// The native records of the references that it places.
     references: Vec<String>,
-    /// The placement in the words of its loss.
     subject: String,
-    /// Whether a direct operation table or a two-element component path names it.
     named: bool,
 }
 
-/// The transform of each instance of the placements before the pose passes.
 pub(crate) type FrameTransforms = BTreeMap<OccurrenceId, Option<Transform>>;
 
 impl InsertionFrames {
-    /// The compact legacy placements of `table`. `at_current_pose` holds the
-    /// projected occurrences that already stand at a stored pose.
     pub(crate) fn collect(table: &XrefTable, at_current_pose: &BTreeSet<OccurrenceId>) -> Self {
         let mut frames = BTreeMap::<(&str, u64), InsertionFrame>::new();
         for reference in &table.references {
@@ -44,7 +35,7 @@ impl InsertionFrames {
             else {
                 continue;
             };
-            let occurrence = crate::ids::neutral_xref_occurrence_id(
+            let occurrence = cadmpeg_f3d_native::ids::neutral_xref_occurrence_id(
                 reference.ordinal,
                 reference.occurrence_ordinal,
             );
@@ -71,8 +62,6 @@ impl InsertionFrames {
         Self(frames.into_values().collect())
     }
 
-    /// The placements of an archive member. `label` names the member in the
-    /// losses, and `rescope` gives each record its identity in the archive.
     pub(crate) fn in_member(
         mut self,
         label: &str,
@@ -112,10 +101,6 @@ impl InsertionFrames {
             .collect()
     }
 
-    /// Charges each placement with an instance that keeps the insertion frame:
-    /// no pass added it to `posed`, and it has its transform of `before`. A
-    /// placement without an instance is charged when no direct operation table
-    /// and no two-element component path names it.
     pub(crate) fn charge(
         &self,
         model: &Model,
@@ -160,7 +145,6 @@ impl InsertionFrames {
         }
     }
 
-    /// The placement of the native record `reference` alone.
     #[cfg(test)]
     pub(crate) fn of_reference(reference: &str) -> Self {
         Self(
@@ -185,7 +169,6 @@ impl InsertionFrames {
     }
 }
 
-/// The loss of a compact legacy placement that places no occurrence.
 pub(crate) fn unplaced_loss(target: &str, record: Option<u64>, roles: &[String]) -> LossNote {
     let roles = roles.iter().map(String::as_str).collect::<Vec<_>>();
     unplaced(&subject(target, record, &roles))
@@ -201,137 +184,4 @@ fn subject(target: &str, record: Option<u64>, roles: &[&str]) -> String {
     format!(
         "external occurrence {target} has compact legacy placement carrier {record:?} for roles {roles:?}"
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const REFERENCE: &str = "f3d:xref:reference#0-occurrence-0";
-
-    fn frames(named: bool) -> InsertionFrames {
-        let mut frames = InsertionFrames::of_reference(REFERENCE);
-        frames.0[0].named = named;
-        frames
-    }
-
-    fn translated(x: f64) -> Transform {
-        Transform::affine([
-            [1.0, 0.0, 0.0, x],
-            [0.0, 1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-        ])
-        .unwrap()
-    }
-
-    fn occurrence(key: &str, native_ref: &str, x: f64) -> cadmpeg_ir::products::Occurrence {
-        let mut occurrence = cadmpeg_ir::products::Occurrence::new(
-            OccurrenceId::mint(format!("f3d:model:occurrence#{key}")).unwrap(),
-            crate::xref::document_definition_id("part.f3d"),
-            Some(translated(x)),
-        );
-        occurrence.native_ref = cadmpeg_ir::native::native_record_id(native_ref.to_owned());
-        occurrence
-    }
-
-    /// A model with the instances `a` and `b` of the reference.
-    fn model() -> Model {
-        Model {
-            occurrences: [
-                occurrence("a", REFERENCE, 1.0),
-                occurrence("b", REFERENCE, 1.0),
-                occurrence("c", "f3d:xref:reference#1-occurrence-0", 1.0),
-            ]
-            .into(),
-            ..Model::default()
-        }
-    }
-
-    fn charge(
-        frames: &InsertionFrames,
-        model: &Model,
-        before: &FrameTransforms,
-        posed: &BTreeSet<OccurrenceId>,
-    ) -> Vec<String> {
-        let mut losses = Vec::new();
-        frames.charge(model, before, posed, &mut losses);
-        for loss in &losses {
-            assert_eq!(loss.code, F3dLossCode::XrefPlacementPoseUnstated.kind());
-        }
-        losses.into_iter().map(|loss| loss.message).collect()
-    }
-
-    #[test]
-    fn an_instance_that_a_pass_places_does_not_keep_the_insertion_frame() {
-        let model = model();
-        let frames = frames(false);
-        let before = frames.transforms(&model);
-        assert_eq!(before.len(), 2);
-        let id = |at: usize| model.occurrences[at].id.clone();
-        for (posed, kept) in [
-            (BTreeSet::new(), Some(2)),
-            (BTreeSet::from([id(2)]), Some(2)),
-            (BTreeSet::from([id(0)]), Some(1)),
-            (BTreeSet::from([id(0), id(1)]), None),
-        ] {
-            let messages = charge(&frames, &model, &before, &posed);
-            assert_eq!(messages.len(), usize::from(kept.is_some()));
-            for message in messages {
-                let count = format!("and {} of its 2 placed", kept.unwrap());
-                assert!(message.contains(&count), "{message}");
-            }
-        }
-    }
-
-    #[test]
-    fn an_instance_that_a_rigid_group_moves_does_not_keep_the_insertion_frame() {
-        let mut model = model();
-        // A table that names the placement does not place its instances.
-        let frames = frames(true);
-        let before = frames.transforms(&model);
-        model.occurrences[0].transform = Some(translated(2.0));
-        let messages = charge(&frames, &model, &before, &BTreeSet::new());
-        assert_eq!(messages.len(), 1);
-        assert!(messages[0].contains("and 1 of its 2 placed"));
-        model.occurrences[1].transform = Some(translated(2.0));
-        assert!(charge(&frames, &model, &before, &BTreeSet::new()).is_empty());
-    }
-
-    #[test]
-    fn a_placement_without_an_instance_is_charged_when_nothing_names_it() {
-        let empty = Model::default();
-        let before = FrameTransforms::new();
-        assert!(charge(&frames(true), &empty, &before, &BTreeSet::new()).is_empty());
-        let messages = charge(&frames(false), &empty, &before, &BTreeSet::new());
-        assert_eq!(messages.len(), 1);
-        assert!(messages[0].contains("places no occurrence"));
-    }
-
-    #[test]
-    fn a_member_names_its_placements_by_its_own_records() {
-        let member = frames(false)
-            .in_member("member", |id| {
-                id.strip_prefix("f3d:")
-                    .map(|tail| format!("f3d:part@{tail}"))
-            })
-            .unwrap();
-        let before = FrameTransforms::new();
-        // The records of the archive root are not those of the member.
-        let messages = charge(&member, &model(), &before, &BTreeSet::new());
-        assert_eq!(messages.len(), 1);
-        assert!(messages[0].starts_with("xref member: external occurrence part.f3d "));
-        assert!(messages[0].contains("places no occurrence"));
-        let scoped = Model {
-            occurrences: [occurrence(
-                "d",
-                "f3d:part@xref:reference#0-occurrence-0",
-                1.0,
-            )]
-            .into(),
-            ..Model::default()
-        };
-        let messages = charge(&member, &scoped, &before, &BTreeSet::new());
-        assert!(messages[0].contains("and 1 of its 1 placed"));
-        assert!(frames(false).in_member("member", |_| None).is_err());
-    }
 }

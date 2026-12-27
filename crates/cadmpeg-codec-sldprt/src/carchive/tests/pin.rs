@@ -8,11 +8,8 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::CodecError;
 use std::collections::BTreeMap;
 
-/// A `swVersion` of a compound-file part.
 const VERSION: u32 = 7000;
 
-/// The class map of a `Config-0` stream whose last class index is 7, so the
-/// earliest opening count is 9.
 fn config_map() -> BTreeMap<u32, String> {
     BTreeMap::from([
         (2, "moPart_c".to_owned()),
@@ -21,7 +18,6 @@ fn config_map() -> BTreeMap<u32, String> {
     ])
 }
 
-/// A class-index scan of `Config-0` that ends at each of `counts` with `map`.
 fn scan_ending_at(
     counts: &'static [u32],
     map: fn() -> BTreeMap<u32, String>,
@@ -33,8 +29,6 @@ fn scan_ending_at(
     }
 }
 
-/// The pin of `stream` on `map` under `policy`, with `scan`, and
-/// whether it left the retained bytes of its context unchanged.
 fn counted(
     stream: &[u8],
     map: &BTreeMap<u32, String>,
@@ -48,7 +42,6 @@ fn counted(
     (count, ctx.retained_bytes_available() == before)
 }
 
-/// The pin of `stream` where no scan of `Config-0` ends at a candidate.
 fn pinned(stream: &[u8]) -> CompoundCount {
     counted(
         stream,
@@ -115,8 +108,6 @@ fn a_map_that_reaches_the_probe_counter_pins_none() {
     );
 }
 
-/// The tag `0x4000` names the angle class from the probe counter only, so
-/// the walk from the candidate 9 stops there, before the pinning tag 9.
 #[test]
 fn a_candidate_whose_walk_stops_before_the_tag_pins_none() {
     let stream = compound_parameters(&[
@@ -134,9 +125,6 @@ fn a_candidate_whose_walk_stops_before_the_tag_pins_none() {
     );
 }
 
-/// The tag 11 gives candidates 11 and 8; 8 lies below the last class index 7
-/// plus the two indices of its declaration. Were 8 walked, its scan would
-/// also end at its count, and 11 would not reconcile.
 #[test]
 fn a_candidate_below_the_last_class_index_plus_two_is_no_candidate() {
     let stream = compound_parameters(&[
@@ -156,8 +144,6 @@ fn a_candidate_below_the_last_class_index_plus_two_is_no_candidate() {
     );
 }
 
-/// The tag 12 gives candidates 12 and 9, and both walks read past it; the
-/// walk from 9 reads furthest.
 #[test]
 fn a_pinned_count_does_not_reconcile_where_another_candidate_does() {
     let stream = compound_parameters(&[
@@ -198,10 +184,6 @@ fn a_pinned_count_does_not_reconcile_where_the_scan_map_pins_another() {
     assert!(matches!(count, CompoundCount::Pinned(9)), "{count:?}");
 }
 
-/// The tag 11 names `gcCurvatureObject_c` from count 9, whose walk reads five
-/// f64 and moves past the end of the stream, and `moNodeName_c` from count
-/// 11, whose walk reads the name to the end of the stream. Were the first walk
-/// scored as reading to the end, the two would tie.
 #[test]
 fn a_walk_that_moves_past_the_end_of_the_stream_does_not_count() {
     let mut stream = vec![0, 0];
@@ -210,7 +192,6 @@ fn a_walk_that_moves_past_the_end_of_the_stream_does_not_count() {
     stream.extend(declaration("gcCurvatureObject_c"));
     stream.extend_from_slice(&[0; 48]);
     stream.extend_from_slice(&(0x8000_u16 | 0xb).to_le_bytes());
-    // A name of 44 bytes, fewer than the 48 bytes of a curvature body.
     stream.extend(cstring(&"N".repeat(20)));
     assert!(
         matches!(pinned(&stream), CompoundCount::Pinned(11)),
@@ -219,9 +200,6 @@ fn a_walk_that_moves_past_the_end_of_the_stream_does_not_count() {
     );
 }
 
-/// `candidates` declared angle parameters, three indices apart, and a tag
-/// that names the last of them from count 9, so every candidate is at least
-/// 9.
 fn declared_angles(candidates: u16) -> Vec<u8> {
     let objects = std::iter::repeat_n((ANGLE, false), usize::from(candidates))
         .chain([(Written::Tagged(9 + 3 * (candidates - 1)), false)])
@@ -229,8 +207,6 @@ fn declared_angles(candidates: u16) -> Vec<u8> {
     compound_parameters(&objects)
 }
 
-/// With 64 candidates every walk runs; each reads to the end of the stream,
-/// so the two highest tie. With 65 none runs.
 #[test]
 fn a_tag_that_gives_more_than_64_candidates_pins_none() {
     let walked = pinned(&declared_angles(64));

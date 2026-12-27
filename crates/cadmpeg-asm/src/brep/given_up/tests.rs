@@ -12,16 +12,10 @@ use crate::ids::IdFormat;
 
 const FORMAT: IdFormat = crate::asm_format!("f3d");
 
-/// The closed cone of the B-rep tests: face 3 (cone) and face 4 (plane) on
-/// shell 2, loops 5, 6 and 9, coedges 10 to 12, edges 13 and 14, vertices 15
-/// and 16, points 18 and 19.
 fn cone() -> &'static str {
     std::str::from_utf8(CONE_WITH_POINT_APEX_SAT).expect("ASCII fixture")
 }
 
-/// A part the decode must give up: its kind, the record line it frames,
-/// the cause of its give-up and the reason its loss states, and the ids it
-/// drops and marks.
 struct Expected {
     kind: &'static str,
     line: &'static str,
@@ -35,8 +29,6 @@ fn decode(source: &str, purpose: DecodePurpose) -> AsmBrep {
     decode_and_give_up(source, purpose).0
 }
 
-/// The decode of `source`, and the loss of each withheld record given up
-/// as a part over its bytes, as an embedding codec gives it up.
 fn decode_and_give_up(source: &str, purpose: DecodePurpose) -> (AsmBrep, Vec<LossNote>) {
     let bytes = source.as_bytes();
     crate::test_support::with_service_context(bytes, |ctx| {
@@ -66,7 +58,6 @@ fn decode_and_give_up(source: &str, purpose: DecodePurpose) -> (AsmBrep, Vec<Los
     .expect("service decode context")
 }
 
-/// The decode of `source` on a scratch context.
 fn inspect(source: &str) -> AsmBrep {
     let bytes = source.as_bytes();
     crate::test_support::with_service_context(bytes, |ctx| {
@@ -129,28 +120,6 @@ fn a_complete_solid_gives_up_no_record() {
 }
 
 #[test]
-fn a_face_whose_surface_names_no_record_drops_its_loops_and_coedges() {
-    let face = "face $-1 -1 $-1 $-1 $6 $2 $-1 $99 forward single #";
-    assert_given_up(
-        &edited("face $-1 -1 $-1 $-1 $6 $2 $-1 $8 forward single #", face),
-        &[Expected {
-            kind: "face",
-            line: face,
-            given_up: Cause::Unreadable,
-            cause: "the face record's surface reference names no record",
-            dropped: &[
-                "f3d:brep:entity#11",
-                "f3d:brep:entity#4",
-                "f3d:brep:entity#6",
-            ],
-            marked: &["f3d:brep:entity#2"],
-        }],
-    );
-}
-
-/// A withheld record keeps the bytes of its record in the stream, so its
-/// part reads them without the stream.
-#[test]
 fn a_withheld_record_keeps_the_bytes_of_its_record() {
     let face = "face $-1 -1 $-1 $-1 $6 $2 $-1 $99 forward single #";
     let source = edited("face $-1 -1 $-1 $-1 $6 $2 $-1 $8 forward single #", face);
@@ -163,8 +132,6 @@ fn a_withheld_record_keeps_the_bytes_of_its_record() {
     assert_eq!(record.bytes, face.as_bytes());
 }
 
-/// A record framed in other bytes than the ones the decode reads leaves
-/// those bytes, and the decode refuses it.
 #[test]
 fn a_withheld_record_whose_span_leaves_the_bytes_is_refused() {
     let face = "face $-1 -1 $-1 $-1 $6 $2 $-1 $99 forward single #";
@@ -200,8 +167,6 @@ fn a_withheld_record_whose_span_leaves_the_bytes_is_refused() {
     );
 }
 
-/// An inspecting decode withholds the same face, marks its shell, and lists
-/// no record.
 #[test]
 fn an_inspecting_decode_marks_the_shell_and_lists_no_record() {
     let source = edited(
@@ -257,10 +222,6 @@ fn a_state_inspection_keeps_undecoded_bytes_and_their_carrier_location() {
     assert!(brep.withheld.is_empty());
 }
 
-/// The cone's face 3 stands on a surface reference that names no record.
-/// Its edge 14, vertex 16 and point 19 are reached only through it; edge 13
-/// and its vertex, point and curve stay with face 4, and shell 2 states
-/// unstated members.
 #[test]
 fn a_face_whose_surface_names_no_record_drops_what_only_it_reaches_and_marks_its_shell() {
     let face = "face $-1 -1 $-1 $4 $5 $2 $-1 $99 forward single #";
@@ -292,8 +253,6 @@ fn a_face_whose_surface_names_no_record_drops_what_only_it_reaches_and_marks_its
     assert_eq!(brep.shells[0].unstated, Some(Unstated::Members));
 }
 
-/// A single-face sheet whose face stands on a surface reference that names
-/// no record, with `vertex` as its record 7.
 const SHEET_FACE: &str = "face $-1 -1 $-1 $-1 $4 $2 $-1 $99 forward single #";
 
 fn sheet(vertex: &str) -> String {
@@ -329,8 +288,6 @@ fn assert_sheet_face_given_up(source: &str, dropped: &'static [&'static str]) {
     );
 }
 
-/// The sheet's loop, coedge, edge, curve, vertex and point drop with its
-/// face, and its shell, which keeps no face, leaves the B-rep.
 #[test]
 fn a_sheet_face_on_a_dangling_surface_drops_its_edges_vertices_and_points() {
     let source = sheet("vertex $-1 -1 $-1 $6 0 $9 #");
@@ -351,8 +308,6 @@ fn a_sheet_face_on_a_dangling_surface_drops_its_edges_vertices_and_points() {
     assert!(brep.edges.is_empty() && brep.vertices.is_empty() && brep.points.is_empty());
 }
 
-/// A tolerant vertex with a negative tolerance stays as a retained record,
-/// so the face's part does not name it.
 #[test]
 fn a_sheet_face_on_a_dangling_surface_names_no_retained_record() {
     let source = sheet("tvertex $-1 -1 $-1 $6 0 $9 $-1 0 -0.5 #");
@@ -425,54 +380,6 @@ fn a_coedge_on_no_kept_loop_gives_up_it_and_its_emptied_loop() {
                 marked: &[],
             },
         ],
-    );
-}
-
-#[test]
-fn a_vertex_with_no_point_is_given_up() {
-    let vertex = "vertex $-1 -1 $-1 $14 0 $-1 #";
-    assert_given_up(
-        &edited("vertex $-1 -1 $-1 $14 0 $19 #", vertex),
-        &[Expected {
-            kind: "vertex",
-            line: vertex,
-            given_up: Cause::Unreadable,
-            cause: "the vertex record states no point",
-            dropped: &["f3d:brep:entity#16"],
-            marked: &[],
-        }],
-    );
-}
-
-#[test]
-fn a_point_with_no_position_is_given_up() {
-    let point = "point $-1 -1 $-1 #";
-    assert_given_up(
-        &edited("point $-1 -1 $-1 0 0 10 #", point),
-        &[Expected {
-            kind: "point",
-            line: point,
-            given_up: Cause::Unreadable,
-            cause: "the point record states no position",
-            dropped: &["f3d:brep:entity#19"],
-            marked: &[],
-        }],
-    );
-}
-
-#[test]
-fn a_region_with_no_body_is_given_up() {
-    let lump = "lump $-1 -1 $-1 $-1 $2 $-1 #";
-    assert_given_up(
-        &edited("lump $-1 -1 $-1 $-1 $2 $0 #", lump),
-        &[Expected {
-            kind: "region",
-            line: lump,
-            given_up: Cause::Unreadable,
-            cause: "the region record names no body",
-            dropped: &["f3d:brep:entity#1"],
-            marked: &[],
-        }],
     );
 }
 

@@ -4,10 +4,7 @@
 
 use std::cell::Cell;
 
-/// A line, then `levels` tolerant intersections. Each intersection reads
-/// two axis revolutions of the curve below, so a point of the top curve
-/// reads the bottom line `2^levels` times.
-pub(crate) fn doubling_model(levels: usize) -> (crate::CadIr, crate::ids::CurveId) {
+pub fn doubling_model(levels: usize) -> (crate::CadIr, crate::ids::CurveId) {
     use crate::geometry::intersection_curves::{
         TolerantIntersectionConstruction, TolerantIntersectionParameterization,
     };
@@ -22,17 +19,17 @@ pub(crate) fn doubling_model(levels: usize) -> (crate::CadIr, crate::ids::CurveI
     use crate::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId};
     use crate::math::{Point2, Point3, Vector3};
 
-    let line = |id: &CurveId| Curve {
-        parameter_range: None,
-        id: id.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
-            crate::geometry::analytic::LineCurve::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .unwrap(),
-        )),
-        source_object: None,
+    let line = |id: &CurveId| {
+        Curve::new(
+            id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(
+                crate::geometry::analytic::LineCurve::try_new(
+                    Point3::new(0.0, 0.0, 0.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                )
+                .unwrap(),
+            )),
+        )
     };
     let pcurve = PcurveGeometry::Line(
         LinePcurve::try_new(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)).unwrap(),
@@ -44,9 +41,9 @@ pub(crate) fn doubling_model(levels: usize) -> (crate::CadIr, crate::ids::CurveI
         let supports = [0, 1]
             .map(|side| SurfaceId::mint(format!("test:model:surface#{level}-{side}")).unwrap());
         for (side, support) in supports.iter().enumerate() {
-            ir.geometry.surfaces.push(Surface {
-                id: support.clone(),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            ir.geometry.surfaces.push(Surface::new(
+                support.clone(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                     crate::geometry::analytic::PlaneSurface::try_new(
                         Point3::new(0.0, 0.0, 0.0),
                         Vector3::new(0.0, 0.0, 1.0),
@@ -54,8 +51,7 @@ pub(crate) fn doubling_model(levels: usize) -> (crate::CadIr, crate::ids::CurveI
                     )
                     .unwrap(),
                 )),
-                source_object: None,
-            });
+            ));
             ir.geometry
                 .add_procedural_surface(
                     support,
@@ -110,14 +106,10 @@ pub(crate) fn doubling_model(levels: usize) -> (crate::CadIr, crate::ids::CurveI
 }
 
 thread_local! {
-    /// The work slice of one evaluation of each validation pass that this
-    /// thread starts, where a test sets one.
-    pub(crate) static EVALUATION_CAP: Cell<Option<usize>> = const { Cell::new(None) };
+    pub static EVALUATION_CAP: Cell<Option<usize>> = const { Cell::new(None) };
 }
 
-/// Runs `run` with `cap` as the work slice of one evaluation of each
-/// validation pass it starts.
-pub(crate) fn with_evaluation_cap<T>(cap: usize, run: impl FnOnce() -> T) -> T {
+pub fn with_evaluation_cap<T>(cap: usize, run: impl FnOnce() -> T) -> T {
     struct Restore(Option<usize>);
     impl Drop for Restore {
         fn drop(&mut self) {

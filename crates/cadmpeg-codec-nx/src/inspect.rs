@@ -7,13 +7,12 @@ use cadmpeg_core::container::{CompressionMethod, ContainerRole, EntryStorage, Ve
 use cadmpeg_core::{CodecError, ContainerEntry};
 use cadmpeg_ir::ContainerSummary;
 
-use crate::{container, decode, parasolid};
+use crate::scan::Scan;
+use crate::{container, parasolid};
 use cadmpeg_parasolid::xt::node_kind::NodeKind;
 use cadmpeg_parasolid::xt::topology;
 
-/// Build the container summary: one entry per catalogued directory stream, plus
-/// one per embedded Parasolid stream, and the shared container notes.
-pub(super) fn summarize(scan: &decode::Scan) -> Result<ContainerSummary, CodecError> {
+pub(super) fn summarize(scan: &Scan) -> Result<ContainerSummary, CodecError> {
     let mut entries = Vec::new();
 
     for entry in &scan.container.entries {
@@ -191,12 +190,13 @@ pub(super) fn summarize(scan: &decode::Scan) -> Result<ContainerSummary, CodecEr
 
     notes.extend(storage_notes);
     let container_kind = classification.container_kind();
-    let (dialects, dialect_losses) = classification.into_report_parts();
+    let (dialects, mut losses) = classification.into_report_parts();
+    losses.extend(scan.container.deviation_losses());
     Ok(ContainerSummary::classified(
         dialects,
         container_kind,
         entries,
-        dialect_losses,
+        losses,
         notes,
     ))
 }
@@ -233,14 +233,13 @@ mod tests {
     fn deltas_inspection_counts_only_owned_instances() {
         let file = crate::test_support::test_prt::single_part_prt();
         crate::test_support::with_decode_context(|_ctx| {
-            let scan = crate::decode::Scan {
+            let scan = crate::scan::Scan {
                 container: crate::container::scan_bytes(file).unwrap(),
                 streams: vec![crate::test_support::deltas_stream::stream(
                     cadmpeg_parasolid::test_support::test_pmarks::complete(
                         cadmpeg_parasolid::test_support::owned_deltas::body_stream(36),
                     ),
                 )],
-                untyped: std::cell::RefCell::default(),
             };
             let summary = super::summarize(&scan).unwrap();
             let attributes = &summary.entries.last().unwrap().attributes;

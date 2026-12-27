@@ -4,8 +4,8 @@
 use super::blends::RollingBallJetStations;
 use super::helix::HelixSurfaceConstruction;
 use super::legacy_cache::{
-    clear_revision_form_tolerance, write_contract_tolerance, CacheContractError, FitTolerance,
-    LegacyCache, LegacyCacheSlot, RevisionCacheWrite, ToleranceWrite, NO_LEGACY_SLOT,
+    write_contract_tolerance, CacheContractError, FitTolerance, LegacyCache, LegacyCacheSlot,
+    RevisionCacheWrite, ToleranceWrite, NO_LEGACY_SLOT,
 };
 use super::revision_forms::{
     RevisionCacheForm, RevisionCompoundLoftConstruction, RevisionG2BlendConstruction,
@@ -23,8 +23,6 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// Mutually exclusive legacy and revision-gated exact-spline layouts.
-// A source states raw scalars; an `ExactSurfacePayload` holds the admitted
-// spline, whose scalars are `FiniteReal` values.
 #[derive(
     Debug,
     Clone,
@@ -36,6 +34,7 @@ use serde::{Deserialize, Serialize};
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 #[cfg_attr(feature = "schema", schemars(bound = "R: JsonSchema + Serialize"))]
+#[derive(cadmpeg_derive::Identities)]
 pub enum ExactSpline<R = f64> {
     /// Pre-revision record. Its U and V ranges are the construction's
     /// `parameter_ranges`.
@@ -66,6 +65,7 @@ pub enum ExactSpline<R = f64> {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[derive(cadmpeg_derive::Identities)]
 pub enum ProceduralSurfaceDefinition {
     /// Exact native NURBS surface with retained parameter fields.
     Exact(super::surface_payloads::ExactSurfacePayload),
@@ -345,10 +345,6 @@ impl ProceduralSurfaceDefinition {
         }
     }
 
-    /// Write the fit tolerance of the revision-gated solved cache.
-    ///
-    /// The narrow write route: the borrow of the cache form stays inside this
-    /// method, so no construction lends its admitted interior for writing.
     pub(super) fn write_revision_fit_tolerance(
         &mut self,
         write: ToleranceWrite,
@@ -393,6 +389,17 @@ impl ProceduralSurfaceDefinition {
             | Self::Ruled { .. }
             | Self::RollingBallJet(_)
             | Self::Unknown { .. } => RevisionCacheWrite::NoForm,
+        }
+    }
+
+    /// The support and signed distance of a uniform offset. The offset runs
+    /// along the oriented unit normal of the support.
+    #[must_use]
+    pub fn uniform_offset(&self) -> Option<(&SurfaceId, FiniteReal)> {
+        match self {
+            Self::Offset(payload) => Some((payload.support(), payload.distance())),
+            Self::ParallelOffset(payload) => Some((payload.support(), payload.distance())),
+            _ => None,
         }
     }
 
@@ -447,32 +454,49 @@ impl ProceduralSurfaceDefinition {
         }
     }
 
-    /// Mutable legacy solved-cache slot of this construction, absent when the
-    /// layout states none.
-    ///
-    /// The one write route to the legacy cache: both the setter and the raise
-    /// go through it, so a construction cannot answer them differently.
     pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<LegacyCacheSlot<'_>> {
         match self {
             Self::Exact(payload) => payload.legacy_cache_slot_mut(),
-            Self::Compound(payload) => Some(payload.legacy_cache_slot_mut()),
-            Self::Taper(payload) => payload.legacy_cache_slot_mut(),
+            Self::Compound(payload) => {
+                Some(LegacyCacheSlot::Optional(payload.legacy_cache_slot_mut()))
+            }
+            Self::Taper(payload) => payload
+                .legacy_cache_slot_mut()
+                .map(LegacyCacheSlot::Optional),
             Self::Loft(payload) => payload.legacy_cache_slot_mut(),
-            Self::CompoundLoft(payload) => Some(payload.legacy_cache_slot_mut()),
-            Self::ScaledCompoundLoft(payload) => Some(payload.legacy_cache_slot_mut()),
-            Self::Skin(payload) => Some(payload.legacy_cache_slot_mut()),
+            Self::CompoundLoft(payload) => {
+                Some(LegacyCacheSlot::Optional(payload.legacy_cache_slot_mut()))
+            }
+            Self::ScaledCompoundLoft(payload) => {
+                Some(LegacyCacheSlot::Optional(payload.legacy_cache_slot_mut()))
+            }
+            Self::Skin(payload) => Some(LegacyCacheSlot::Optional(payload.legacy_cache_slot_mut())),
             Self::Law(payload) => payload.legacy_cache_slot_mut(),
-            Self::Net(payload) => Some(payload.legacy_cache_slot_mut()),
-            Self::G2Blend(payload) => Some(payload.legacy_cache_slot_mut()),
-            Self::Extrusion(payload) => payload.legacy_cache_slot_mut(),
-            Self::Revolution(payload) => payload.legacy_cache_slot_mut(),
-            Self::Sum(payload) => payload.legacy_cache_slot_mut(),
+            Self::Net(payload) => Some(LegacyCacheSlot::Optional(payload.legacy_cache_slot_mut())),
+            Self::G2Blend(payload) => {
+                Some(LegacyCacheSlot::Optional(payload.legacy_cache_slot_mut()))
+            }
+            Self::Extrusion(payload) => payload
+                .legacy_cache_slot_mut()
+                .map(LegacyCacheSlot::Optional),
+            Self::Revolution(payload) => payload
+                .legacy_cache_slot_mut()
+                .map(LegacyCacheSlot::Optional),
+            Self::Sum(payload) => payload
+                .legacy_cache_slot_mut()
+                .map(LegacyCacheSlot::Optional),
             Self::Sweep(payload) => payload.legacy_cache_slot_mut(),
-            Self::TSpline { construction } => construction.legacy_cache_slot_mut(),
+            Self::TSpline { construction } => construction
+                .legacy_cache_slot_mut()
+                .map(LegacyCacheSlot::Optional),
             Self::Deformable(payload) => payload.legacy_cache_slot_mut(),
             Self::Offset(payload) => payload.legacy_cache_slot_mut(),
-            Self::Subset(payload) => Some(payload.legacy_cache_slot_mut()),
-            Self::Blend(payload) => payload.legacy_cache_slot_mut(),
+            Self::Subset(payload) => {
+                Some(LegacyCacheSlot::Optional(payload.legacy_cache_slot_mut()))
+            }
+            Self::Blend(payload) => payload
+                .legacy_cache_slot_mut()
+                .map(LegacyCacheSlot::Optional),
             Self::Ruled { cache, .. } | Self::Unknown { cache, .. } => {
                 Some(LegacyCacheSlot::Optional(cache))
             }
@@ -516,11 +540,10 @@ impl ProceduralSurfaceDefinition {
         if let Self::VariableBlend(payload) = self {
             return payload.construction().cache.fit_tolerance();
         }
-        match self.revision_cache() {
-            Some(RevisionCacheForm::SolvedCache { fit_tolerance }) => Some(*fit_tolerance),
-            Some(RevisionCacheForm::Parameterization(_)) => None,
-            None => self.legacy_cache().map(|cache| cache.fit_tolerance()),
-        }
+        self.revision_cache().map_or_else(
+            || self.legacy_cache().map(|cache| cache.fit_tolerance()),
+            RevisionCacheForm::fit_tolerance,
+        )
     }
 
     /// Change the effective fit tolerance without permitting a parameterized
@@ -532,18 +555,12 @@ impl ProceduralSurfaceDefinition {
         if let Self::VariableBlend(payload) = self {
             return payload.write_cache_fit_tolerance(value);
         }
-        if self.owns_revision_cache() {
-            return match value {
-                Some(value) => self
-                    .write_revision_fit_tolerance(ToleranceWrite::State(value))
-                    .into_set_result(),
-                None => clear_revision_form_tolerance(self.revision_cache()),
-            };
-        }
-        self.set_legacy_cache(value.map(LegacyCache::new))
+        self.write_revision_fit_tolerance(ToleranceWrite::State(value))
+            .or_legacy(value.is_some(), || {
+                self.set_legacy_cache(value.map(LegacyCache::new))
+            })
     }
 
-    /// Scale only the fit tolerance already carried by this construction.
     pub(super) fn scale_cache_fit_tolerance(
         &mut self,
         scale: crate::scalar::PositiveReal,
@@ -551,15 +568,11 @@ impl ProceduralSurfaceDefinition {
         if let Self::VariableBlend(payload) = self {
             return payload.scale_cache_fit_tolerance(scale);
         }
-        match self.write_revision_fit_tolerance(ToleranceWrite::Scale(scale)) {
-            RevisionCacheWrite::Written | RevisionCacheWrite::Parameterized => Ok(()),
-            RevisionCacheWrite::NoForm => self
-                .legacy_cache_slot_mut()
-                .map_or(Ok(()), |mut slot| slot.scale_fit_tolerance(scale)),
-            RevisionCacheWrite::InvalidValue(value) => {
-                Err(CacheContractError::InvalidValue { value })
-            }
-        }
+        self.write_revision_fit_tolerance(ToleranceWrite::Scale(scale))
+            .or_legacy(false, || {
+                self.legacy_cache_slot_mut()
+                    .map_or(Ok(()), |mut slot| slot.scale_fit_tolerance(scale))
+            })
     }
 }
 
@@ -586,8 +599,6 @@ pub(super) fn set_variable_blend_cache(
 }
 
 /// Subtype-specific tail of a native taper spline surface.
-// A source states raw values; a `TaperSurfaceConstruction` holds the admitted
-// tail, whose scalars and draft vector are checked.
 #[derive(
     Debug,
     Clone,
@@ -599,6 +610,7 @@ pub(super) fn set_variable_blend_cache(
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum TaperSurfaceKind<R = f64, V = Vector3> {
     /// Standard taper without a subtype-specific tail.
     Standard {},

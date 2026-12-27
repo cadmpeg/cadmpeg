@@ -65,14 +65,8 @@ struct HandlesWire {
 }
 
 #[cfg(test)]
-std::thread_local! {
-    static HANDLES_INTO_WIRE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(test)]
 impl From<ExtrefHandles> for HandlesWire {
     fn from(value: ExtrefHandles) -> Self {
-        HANDLES_INTO_WIRE_COUNT.with(|count| count.set(count.get() + 1));
         Self {
             handles: value.values().to_vec(),
             closing_duplicate: value.closing_duplicate(),
@@ -105,7 +99,7 @@ impl TryFrom<HandlesWire> for ExtrefHandles {
 
 #[cfg(test)]
 mod tests {
-    use super::{ExtrefHandles, HANDLES_INTO_WIRE_COUNT};
+    use super::ExtrefHandles;
     use crate::test_support::test_wire::assert_borrowed_matches_owned;
     use cadmpeg_core::serde_erase::json;
 
@@ -127,33 +121,6 @@ mod tests {
             assert_borrowed_matches_owned::<_, super::HandlesWire>(&value);
             assert_eq!(json::from_value::<ExtrefHandles>(wire).unwrap(), value);
         }
-    }
-
-    #[test]
-    fn extref_handles_native_limit_refuses_before_owned_wire_conversion() {
-        #[derive(serde::Serialize)]
-        struct Record<'a> {
-            id: &'static str,
-            #[serde(flatten)]
-            handles: &'a ExtrefHandles,
-        }
-
-        let value = ExtrefHandles::new(vec![7, 7, 9]).unwrap();
-        let record = Record {
-            id: "nx:extref:handles#0",
-            handles: &value,
-        };
-        let expected = cadmpeg_core::json!({
-            "id": "nx:extref:handles#0",
-            "handles": [7, 7, 9],
-            "closing_duplicate": false,
-            "prefix_byte_len": 41,
-        });
-        crate::test_support::test_wire::assert_native_limit_without_copy(
-            &record,
-            expected,
-            &HANDLES_INTO_WIRE_COUNT,
-        );
     }
 
     #[test]

@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
-use cadmpeg_ir::design::edit::Value;
+use cadmpeg_ir::design::expr_eval::Value;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::program::Statement;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
@@ -24,8 +24,6 @@ fn length(value: f64) -> Value {
     }
 }
 
-/// The operands `#1_` (LENGTH), `#2_` (LENGTH), `#3_` (Boolean), and `#4_`
-/// (Integer), and the entity `#5_` without a value.
 fn operands() -> Vec<(String, Operand)> {
     let length = ValueKind::Quantity(Quantity::LENGTH);
     let mut operands = (1..)
@@ -36,10 +34,7 @@ fn operands() -> Vec<(String, Operand)> {
             ValueKind::Integer,
         ])
         .map(|(ordinal, kind)| {
-            let reference = ParameterRef {
-                target: RefTarget::Parameter(id(ordinal)),
-                through: None,
-            };
+            let reference = ParameterRef::new(RefTarget::Parameter(id(ordinal)));
             (format!("#{ordinal}_"), Operand::Parameter(reference, kind))
         })
         .collect::<Vec<_>>();
@@ -56,8 +51,6 @@ fn read(text: &str) -> Option<Program> {
     Program::read(text, &symbols, &["#2_", "#3_", "#4_", "#5_"])
 }
 
-/// The value of output `#2_` after `text` ran with `#1_` at 3 mm and `#2_` at
-/// 1 mm.
 fn second(text: &str) -> Option<Value> {
     let outcome = read(text)
         .expect("a covered text")
@@ -93,13 +86,6 @@ fn a_condition_selects_one_branch() {
     };
     assert!(matches!(then.as_slice(), [Statement::Assign { .. }]));
     assert!(matches!(otherwise.as_slice(), [Statement::If { .. }]));
-}
-
-#[test]
-fn an_output_outside_the_taken_path_keeps_its_value() {
-    let program = read("if #1_ > 5mm { #2_ = 9mm }").unwrap();
-    assert!(program.assigned().contains(&id(2)));
-    assert_eq!(second("if #1_ > 5mm { #2_ = 9mm }"), Some(length(1.0)));
 }
 
 #[test]

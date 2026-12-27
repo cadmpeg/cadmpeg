@@ -400,7 +400,6 @@ fn line_numeric_trim_uses_vector_magnitude_and_length_unit() {
         .any(|curve| match curve.definition() { cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Subset(matched_payload) => matches!((&matched_payload.parameter_range().endpoints(),), ([start, end],) if (start - 2.0).abs() < 1.0e-12 && (end - 2.0).abs() < 1.0e-12), _ => false }));
 }
 
-/// Decodes the unit circle `#24` with `records`, which state the curve `#40`.
 #[track_caller]
 fn decode_trimmed_circle(records: &str) -> DecodeResult {
     decode_inline(&format!(
@@ -415,7 +414,6 @@ fn decode_trimmed_circle(records: &str) -> DecodeResult {
     ))
 }
 
-/// The parameter range of the subset curve that `#40` states.
 #[track_caller]
 fn trimmed_curve_range(result: &DecodeResult) -> ParameterInterval {
     result
@@ -516,6 +514,38 @@ fn trimmed_curve_reports_a_fallback_when_the_preferred_form_is_absent() {
             .count(),
         1
     );
+}
+
+#[test]
+fn a_trimmed_curve_without_a_master_representation_uses_the_selectors_it_has() {
+    let result = decode_trimmed_circle(
+        "#31=CARTESIAN_POINT('',(0.,1.,0.));
+#40=TRIMMED_CURVE('',#24,(PARAMETER_VALUE(0.)),(#31),.T.,$);",
+    );
+    let [start, end] = trimmed_curve_range(&result).endpoints();
+    assert!(start.abs() < 1.0e-12);
+    assert!((end - std::f64::consts::FRAC_PI_2).abs() < 1.0e-12);
+    assert!(has_loss(
+        &result.report().losses,
+        StepLossCode::TrimSelectorAssumed.kind(),
+        &[]
+    ));
+    assert_valid(result.ir());
+}
+
+#[test]
+fn a_preferred_selector_that_gives_no_parameter_leaves_the_other() {
+    let result = decode_trimmed_circle(
+        "#40=TRIMMED_CURVE('',#24,(#21,PARAMETER_VALUE(0.)),(#21,PARAMETER_VALUE(1.)),.T.,.CARTESIAN.);",
+    );
+    let [start, end] = trimmed_curve_range(&result).endpoints();
+    assert!(start.abs() < 1.0e-12);
+    assert!((end - 1.0).abs() < 1.0e-12);
+    assert!(has_loss(
+        &result.report().losses,
+        StepLossCode::TrimSelectorAssumed.kind(),
+        &[]
+    ));
 }
 
 #[test]

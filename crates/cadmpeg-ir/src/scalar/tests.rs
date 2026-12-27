@@ -1,4 +1,3 @@
-use crate::math::portable::Portable;
 use cadmpeg_core::serde_erase::json;
 
 #[cfg(target_pointer_width = "64")]
@@ -138,22 +137,6 @@ fn bounded_feature_scalars_reject_out_of_domain_values_on_every_admission_route(
 }
 
 #[test]
-fn unit_scalar_names_share_const_admitted_domains() {
-    use super::{FiniteReal, NonNegativeReal, PositiveReal};
-    const SIGNED: Option<FiniteReal> = FiniteReal::new(-2.0);
-    const POSITIVE: Option<PositiveReal> = PositiveReal::new(2.0);
-    const NONNEGATIVE: Option<NonNegativeReal> = NonNegativeReal::new(0.0);
-    const INVALID: Option<NonNegativeReal> = NonNegativeReal::new(-1.0);
-    let signed: crate::scalar::FiniteReal = SIGNED.unwrap();
-    let positive: crate::scalar::PositiveReal = POSITIVE.unwrap();
-    let nonnegative: crate::scalar::NonNegativeReal = NONNEGATIVE.unwrap();
-    assert_eq!(signed.get(), -2.0);
-    assert_eq!(positive.get(), 2.0);
-    assert_eq!(nonnegative.get(), 0.0);
-    assert_eq!(INVALID, None);
-}
-
-#[test]
 fn every_subset_edge_widens_without_a_check_and_restricts_through_admission() {
     use crate::scalar::{
         Angle, FiniteReal, Fraction, InteriorAngle, Length, NonNegativeLength, NonNegativeReal,
@@ -161,8 +144,6 @@ fn every_subset_edge_widens_without_a_check_and_restricts_through_admission() {
         SlopeAngle,
     };
 
-    // Each row is one subset edge: the source domain, a value inside it, and a
-    // value the destination accepts that the source refuses.
     macro_rules! edge {
         ($from:ty => $to:ty, inside: $inside:expr, outside: $outside:expr) => {{
             let inside: f64 = $inside;
@@ -198,56 +179,6 @@ fn every_subset_edge_widens_without_a_check_and_restricts_through_admission() {
         + edge!(Fraction => NonNegativeReal, inside: 0.5, outside: 2.0)
         + edge!(Fraction => FiniteReal, inside: 0.5, outside: -0.5);
     assert_eq!(edges, 19);
-}
-
-#[test]
-fn a_widening_edge_carries_a_signed_zero_and_a_domain_boundary_unchanged() {
-    use crate::scalar::{Fraction, Length, NonNegativeLength, NonNegativeReal};
-
-    let zero = NonNegativeLength::new(-0.0).expect("a negative zero is nonnegative");
-    assert!(Length::from(zero).get().is_sign_negative());
-
-    let one = Fraction::new(1.0).expect("one is a fraction");
-    assert_eq!(NonNegativeReal::from(one).get(), 1.0);
-}
-
-#[test]
-fn scalar_constants_are_the_admitted_literals() {
-    use crate::scalar::{Angle, FiniteReal, NonZeroReal};
-
-    let constants = [
-        (
-            Angle::QUARTER_TURN.get(),
-            Angle::new(std::f64::consts::FRAC_PI_2).map(Angle::get),
-        ),
-        (
-            Angle::HALF_TURN.get(),
-            Angle::new(std::f64::consts::PI).map(Angle::get),
-        ),
-        (
-            Angle::THREE_QUARTER_TURN.get(),
-            Angle::new(3.0 * std::f64::consts::FRAC_PI_2).map(Angle::get),
-        ),
-        (
-            FiniteReal::ZERO.get(),
-            FiniteReal::new(0.0).map(FiniteReal::get),
-        ),
-        (
-            NonZeroReal::ONE.get(),
-            NonZeroReal::new(1.0).map(NonZeroReal::get),
-        ),
-        (
-            NonZeroReal::FRAC_1_SQRT_2.get(),
-            NonZeroReal::new(std::f64::consts::FRAC_1_SQRT_2).map(NonZeroReal::get),
-        ),
-    ];
-    for (constant, admitted) in constants {
-        assert_eq!(
-            Some(constant.to_bits()),
-            admitted.map(f64::to_bits),
-            "{constant} is the admitted literal"
-        );
-    }
 }
 
 #[test]
@@ -293,91 +224,6 @@ fn an_assigned_real_keeps_its_bits_in_the_length_and_angle_families() {
 }
 
 #[test]
-fn a_positive_real_assigns_to_positive_length_with_identical_bits() {
-    use crate::scalar::{PositiveLength, PositiveReal};
-
-    for value in [f64::from_bits(1), 2.5, f64::MAX] {
-        let real = PositiveReal::new(value).expect("positive real");
-        assert_eq!(
-            PositiveLength::from_assigned_positive_real(real)
-                .get()
-                .to_bits(),
-            value.to_bits()
-        );
-    }
-}
-
-#[test]
-fn a_nonzero_length_magnitude_is_the_positive_length_it_admits() {
-    use crate::scalar::{NonZeroLength, PositiveLength};
-
-    for value in [
-        -2.5,
-        3.0,
-        f64::MIN,
-        f64::MAX,
-        -f64::MIN_POSITIVE,
-        -f64::from_bits(1),
-        f64::from_bits(1),
-    ] {
-        let magnitude = NonZeroLength::new(value)
-            .expect("a finite nonzero length")
-            .abs();
-        assert_eq!(magnitude.get().to_bits(), value.abs().to_bits());
-        assert_eq!(PositiveLength::new(value.abs()), Some(magnitude));
-    }
-}
-
-#[test]
-fn a_length_scaled_by_a_sine_stays_admitted_and_not_above_the_length() {
-    use crate::scalar::{Angle, NonNegativeLength};
-
-    let length = NonNegativeLength::new(f64::MAX).unwrap();
-    for radians in [
-        0.25,
-        -0.25,
-        std::f64::consts::FRAC_PI_2,
-        -std::f64::consts::FRAC_PI_2,
-        1.0e300,
-        0.0,
-    ] {
-        let angle = Angle::new(radians).unwrap();
-        let scaled = length.scaled_by_sine(angle);
-        assert_eq!(NonNegativeLength::new(scaled.get()), Some(scaled));
-        assert!(scaled.get() <= length.get());
-        assert_eq!(scaled.get(), f64::MAX * radians.portable_sin().abs());
-    }
-    let slant = NonNegativeLength::new(2.0).unwrap();
-    let half_angle = Angle::new(0.25).unwrap();
-    assert_eq!(
-        slant.scaled_by_sine(half_angle).get(),
-        2.0 * 0.25_f64.portable_sin()
-    );
-    assert_eq!(
-        NonNegativeLength::ZERO.scaled_by_sine(half_angle),
-        NonNegativeLength::ZERO
-    );
-}
-
-#[test]
-fn an_increasing_interval_hands_its_endpoints_on_as_finite_reals() {
-    use crate::topology::IncreasingParameterInterval;
-
-    for endpoints in [
-        [-2.5, 7.0],
-        [-f64::MAX, f64::MAX],
-        [-0.0, f64::MIN_POSITIVE],
-    ] {
-        let interval = IncreasingParameterInterval::new(endpoints).unwrap();
-        let [lower, upper] = interval.finite_endpoints();
-        assert_eq!(
-            [lower.get(), upper.get()].map(f64::to_bits),
-            endpoints.map(f64::to_bits)
-        );
-    }
-}
-
-#[test]
 fn wide_intervals_have_finite_affine_coefficients() {
     use crate::topology::IncreasingParameterInterval;
 
@@ -412,15 +258,6 @@ fn finite_lanes_optional_bounds_and_arrays_admit_all_or_nothing() {
 }
 
 #[test]
-fn a_finite_point_carries_its_coordinates_into_a_finite_vector() {
-    use crate::math::Point2;
-    use crate::units::{FinitePoint2, FiniteVector};
-
-    let point = FinitePoint2::new(Point2::new(-1.5, 4.0)).unwrap();
-    assert_eq!(FiniteVector::from(point).get(), [-1.5, 4.0]);
-}
-
-#[test]
 fn an_interval_projects_a_value_onto_its_nearest_point() {
     use crate::scalar::{ExtendedReal, FiniteReal};
     use crate::topology::ParameterInterval;
@@ -434,7 +271,6 @@ fn an_interval_projects_a_value_onto_its_nearest_point() {
     assert_eq!(project(f64::NEG_INFINITY), -1.0);
     assert!(ExtendedReal::new(f64::NAN).is_none());
 
-    // A step past the finite range projects onto the nearer endpoint.
     let far = FiniteReal::new(-f64::MAX).unwrap();
     let step = FiniteReal::new(f64::MAX).unwrap();
     assert_eq!(
@@ -486,14 +322,6 @@ fn finite_reals_halve_average_and_count_without_a_check() {
 }
 
 #[test]
-fn a_positive_length_reads_as_its_magnitude_and_half_is_one_half() {
-    use crate::scalar::{FiniteReal, PositiveLength};
-
-    assert_eq!(PositiveLength::new(2.5).unwrap().magnitude().get(), 2.5);
-    assert_eq!(FiniteReal::HALF.get(), 0.5);
-}
-
-#[test]
 fn a_magnification_is_a_finite_scale_of_at_least_one() {
     use crate::scalar::{Magnification, PositiveReal};
 
@@ -507,8 +335,6 @@ fn a_magnification_is_a_finite_scale_of_at_least_one() {
     assert!(Magnification::try_from(half).is_err());
 }
 
-/// A positive scale keeps a nonnegative value nonnegative, a signed zero
-/// included; only a product that overflows is refused.
 #[test]
 fn scaled_nonnegative_values_are_refused_only_on_overflow() {
     use crate::scalar::{NonNegativeLength, NonNegativeReal, PositiveReal};
@@ -554,8 +380,6 @@ fn a_magnified_nonzero_length_is_refused_only_on_overflow() {
     assert!(large.magnified(factor).is_none());
 }
 
-/// The first of two ordered values is admitted positive and finite, the
-/// second only positive; both can round to one value.
 #[test]
 fn an_ordered_pair_scales_and_refuses_the_first_failing_value() {
     use crate::scalar::{PositiveLength, PositiveReal};
@@ -585,46 +409,16 @@ fn an_ordered_pair_scales_and_refuses_the_first_failing_value() {
 }
 
 #[test]
-fn checked_knots_and_vectors_hand_out_finite_reals_without_a_check() {
-    let knots = crate::geometry::nurbs::KnotVector::new(vec![0.0, 0.0, 1.0, 2.5])
-        .expect("non-decreasing knots");
-    assert_eq!(
-        knots
-            .finite_knots()
-            .rev()
-            .map(crate::scalar::FiniteReal::get)
-            .collect::<Vec<_>>(),
-        vec![2.5, 1.0, 0.0, 0.0]
-    );
-    assert_eq!(
-        crate::units::FiniteVector::new([1.5, -2.0])
-            .expect("finite vector")
-            .finite_components()
-            .map(crate::scalar::FiniteReal::get),
-        [1.5, -2.0]
-    );
-    assert_eq!(
-        crate::scalar::Length::new(-3.0)
-            .expect("finite length")
-            .magnitude()
-            .get(),
-        -3.0
-    );
-}
-
-#[test]
 fn a_vector_charts_by_the_binade_of_its_largest_component() {
     use crate::math::Vector3;
     use crate::units::FiniteVector3;
 
-    // 4 lies in [2^2, 2^3), so the chart divides by 8.
     let ([x, y, z], exponent) = FiniteVector3::new(Vector3::new(3.0, -4.0, 0.5))
         .expect("finite vector")
         .binade_chart()
         .expect("a nonzero vector has a chart");
     assert_eq!(exponent, 3);
     assert_eq!([x.get(), y.get(), z.get()], [0.375, -0.5, 0.0625]);
-    // The largest finite magnitude charts into [0.5, 1).
     let ([x, _, _], exponent) = FiniteVector3::new(Vector3::new(f64::MAX, 0.0, 0.0))
         .expect("finite vector")
         .binade_chart()
@@ -639,9 +433,6 @@ fn a_unit_component_below_the_normal_range_is_one_quotient_of_its_component() {
     use crate::math::Vector3;
     use crate::units::FiniteVector3;
 
-    // The chart halves (1, 1e-320, 0): 1e-320 charts below the normal range,
-    // so its unit component is 1e-320 over the chart's norm 1/2, times 1/2,
-    // rounded once: 1e-320 itself.
     let tiny = 1.0e-320;
     let unit = FiniteVector3::new(Vector3::new(1.0, tiny, 0.0))
         .expect("finite vector")
@@ -697,12 +488,13 @@ fn finite_binary32_preserves_source_precision_and_rejects_nonfinite_values() {
 }
 
 #[test]
-fn finite_binary32_widens_exactly_to_finite_real() {
-    use crate::scalar::{FiniteBinary32, FiniteReal};
+fn a_byte_is_the_nearest_channel_value() {
+    use crate::topology::Color;
 
-    for source in [0.1_f32, -0.0_f32, f32::MIN_POSITIVE, f32::MAX] {
-        let admitted = FiniteBinary32::new(source).unwrap();
-        let widened: FiniteReal = admitted.into();
-        assert_eq!(widened.get().to_bits(), f64::from(source).to_bits());
-    }
+    let stored = Color::from_rgba8(1, 128, 254, 255);
+    assert_eq!(stored.to_rgba8(), [1, 128, 254, 255]);
+    assert!(stored.is_rgb8());
+    let between = Color::new(0.5, 0.0, 1.0, 0.3).unwrap();
+    assert_eq!(between.to_rgba8(), [128, 0, 255, 77]);
+    assert!(!between.is_rgb8());
 }

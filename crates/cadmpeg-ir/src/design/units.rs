@@ -32,11 +32,53 @@ pub struct UnitFactor {
     pub power: NonZeroI8,
 }
 
+impl From<UnitSymbol> for Unit {
+    fn from(symbol: UnitSymbol) -> Self {
+        const FIRST: NonZeroI8 = match NonZeroI8::new(1) {
+            Some(power) => power,
+            None => NonZeroI8::MAX,
+        };
+        Self(vec![UnitFactor {
+            symbol,
+            power: FIRST,
+        }])
+    }
+}
+
+impl Unit {
+    /// The factor from the unit to the canonical unit of its quantity, and
+    /// that quantity; `None` where an exponent of the quantity overflows.
+    #[must_use]
+    pub fn canonical(&self) -> Option<(f64, Quantity)> {
+        self.0
+            .iter()
+            .try_fold((1.0, Quantity::REAL), |(factor, quantity), item| {
+                let (scale, of) = item.symbol.canonical();
+                let power = item.power.get();
+                Some((
+                    factor * scale.powi(i32::from(power)),
+                    quantity.combined(of, power)?,
+                ))
+            })
+    }
+
+    /// The symbol of a unit of one symbol to the first power, `None` for any
+    /// other unit.
+    #[must_use]
+    pub fn symbol(&self) -> Option<UnitSymbol> {
+        match self.0.as_slice() {
+            [factor] if factor.power.get() == 1 => Some(factor.symbol),
+            _ => None,
+        }
+    }
+}
+
 /// A unit symbol. Its wire name is the symbol that canonical expression
 /// text writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum UnitSymbol {
     /// Nanometre.
     Nm,
@@ -177,9 +219,12 @@ impl UnitSymbol {
 
 /// The authoring unit system of a definition: the units the source document
 /// displays and types values in.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct UnitSystem {
     /// The length unit.
     pub length: UnitSymbol,
@@ -238,6 +283,9 @@ pub enum ValueKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Quantity {
     /// The exponent of length.
     pub length: i8,
@@ -326,7 +374,6 @@ macro_rules! checked_quantity {
         impl TryFrom<f64> for $name {
             type Error = &'static str;
 
-            /// Admits a value within the quantity's domain.
             fn try_from($value: f64) -> Result<Self, Self::Error> {
                 Self::new($value).ok_or($error)
             }

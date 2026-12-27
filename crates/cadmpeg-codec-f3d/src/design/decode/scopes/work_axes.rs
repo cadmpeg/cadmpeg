@@ -1,15 +1,23 @@
-use super::point_data::{PointDataVersion, POINT_DATA_TYPE_GUID};
-use crate::bytes::reference_fields::{read_reference_fields, ReadField};
+use super::point_data::{PointDataMember, PointDataVersion};
+use super::point_direction::{point_direction_members, PointDirectionMember};
+use crate::design::decode::meta::ORIGIN_AXIS_TYPE_GUID;
+use crate::layout::{work_axis_scope_body as scope_body, work_axis_scope_prefix as scope_prefix};
 use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
-use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::work_axes::{
+use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, View};
+use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::property_block::{PropertyBlock, PropertyType};
+use cadmpeg_f3d_native::bytes::reference_fields::{read_reference_fields, ReadField};
+use cadmpeg_f3d_native::bytes::take_reference;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::work_axes::{
     AxisCarrierPrefix, AxisCarrierProperty, AxisCarrierPropertyValue, AxisEndpoint,
     AxisEndpointReading, AxisReference, AxisReferenceRun, DesignWorkAxisCandidate,
     DesignWorkAxisConstruction, DesignWorkAxisSource,
 };
-use crate::records::feature::work_geometry::{PointDirectionVersion, POINT_DIRECTION_TYPE_GUID};
-use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, View};
-use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::feature::work_geometry::POINT_DATA_TYPE_GUID;
+use cadmpeg_f3d_native::records::feature::work_geometry::{
+    PointDirectionVersion, POINT_DIRECTION_TYPE_GUID,
+};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use std::collections::{HashMap, HashSet};
@@ -52,9 +60,6 @@ impl<'a> Reader<'a> {
         })
     }
 
-    /// Records a failure over `start..end`. A failure that starts inside the
-    /// previous failure comes from a read past it, so the previous cause and
-    /// text state both. An adjacent failure of another cause is its own part.
     fn fail(&mut self, start: usize, end: usize, cause: Cause, error: CodecError) {
         if let Some(previous) = self.failures.last_mut().filter(|previous| {
             previous.end > start
@@ -72,12 +77,7 @@ impl<'a> Reader<'a> {
     }
 
     fn tail(&mut self, start: usize, cause: Cause, message: &'static str) {
-        self.fail(
-            start,
-            self.view.end(),
-            cause,
-            crate::loss::give_up_error(cause, message),
-        );
+        self.fail(start, self.view.end(), cause, cause.error(message));
         self.view.seek_to_end();
     }
 
@@ -193,10 +193,7 @@ impl<'a> Reader<'a> {
                 leading_at,
                 self.view.end(),
                 Cause::Undecoded,
-                crate::loss::give_up_error(
-                    Cause::Undecoded,
-                    "WorkAxis carrier leading block layout is assumed",
-                ),
+                Cause::Undecoded.error("WorkAxis carrier leading block layout is assumed"),
             ),
             ReadField::Absent | ReadField::Unread => return Ok(false),
         }
@@ -272,15 +269,15 @@ impl<'a> Reader<'a> {
             let value = match prefix.properties[index]
                 .intrinsic_type
                 .value()
-                .map(String::as_str)
+                .and_then(|name| PropertyType::named(name.as_str()))
             {
-                Some("IntrinsicMetaTypeuint64") => match self.read(View::req_u64_le) {
+                Some(PropertyType::Unsigned) => match self.read(View::req_u64_le) {
                     ReadField::Value(value) => {
                         ReadField::Value(AxisCarrierPropertyValue::Unsigned(value))
                     }
                     _ => ReadField::Unread,
                 },
-                Some("IntrinsicMetaTypedouble") => match self.real() {
+                Some(PropertyType::Real) => match self.real() {
                     ReadField::Value(value) => {
                         ReadField::Value(AxisCarrierPropertyValue::Real(value))
                     }
@@ -462,21 +459,26 @@ fn point_direction(
     )? {
         return Ok(());
     }
-    let bounding_box_index = reader.read(View::req_u32_le);
-    candidate.origin = reader.reals();
-    candidate.displacement = reader.reals();
-    let point_parameters = reader.reals();
-    let reference_type = reader.read(View::req_u32_le);
-    let tangent_prefix = if version.tangent_prefix {
-        reader.read(View::req_u8)
-    } else {
-        ReadField::Absent
-    };
-    let tangent = if version.tangent {
-        reader.reals()
-    } else {
-        [ReadField::Absent; 3]
-    };
+    let mut bounding_box_index = ReadField::Absent;
+    let mut point_parameters = [ReadField::Absent; 2];
+    let mut reference_type = ReadField::Absent;
+    let mut tangent_prefix = ReadField::Absent;
+    let mut tangent = [ReadField::Absent; 3];
+    for member in point_direction_members(version) {
+        match member {
+            PointDirectionMember::BoundingBoxIndex => {
+                bounding_box_index = reader.read(View::req_u32_le);
+            }
+            PointDirectionMember::Position => candidate.origin = reader.reals(),
+            PointDirectionMember::Direction => candidate.displacement = reader.reals(),
+            PointDirectionMember::Parameters => point_parameters = reader.reals(),
+            PointDirectionMember::ReferenceType => {
+                reference_type = reader.read(View::req_u32_le);
+            }
+            PointDirectionMember::TangentPrefix => tangent_prefix = reader.read(View::req_u8),
+            PointDirectionMember::Tangent => tangent = reader.reals(),
+        }
+    }
     candidate.source = Some(DesignWorkAxisSource::PointDirection {
         bounding_box_index,
         point_parameters,
@@ -503,45 +505,41 @@ fn point_data(
     if !reader.prefix(ctx, &mut reading.prefix, record_index)? {
         return Ok(());
     }
-    reading.bounding_box_index = if version.has_bounding_box_index() {
-        reader.read(View::req_u32_le)
-    } else {
-        ReadField::Absent
-    };
-    reading.parameters = reader.reals();
-    reading.pick_point_parameter = if version.has_pick_point_parameter() {
-        let start = reader.view.position();
-        let end = reader.view.end() - reader.source.start();
-        let read = read_reference_fields(
-            &reader.source.window()[..end],
-            start - reader.source.start(),
-        );
-        let complete = read.fields.complete;
-        let field = ReadField::Value(read.fields.into_owned());
-        if !complete {
-            reading.pick_point_parameter = field;
-            reader.tail(
-                start,
-                Cause::Undecoded,
-                "unreadable WorkAxis endpoint pick parameter",
-            );
-            return Ok(());
+    for member in version.members() {
+        match member {
+            PointDataMember::BoundingBoxIndex => {
+                reading.bounding_box_index = reader.read(View::req_u32_le);
+            }
+            PointDataMember::Parameters => reading.parameters = reader.reals(),
+            PointDataMember::PickPointParameter => {
+                let start = reader.view.position();
+                let end = reader.view.end() - reader.source.start();
+                let read = read_reference_fields(
+                    &reader.source.window()[..end],
+                    start - reader.source.start(),
+                );
+                let complete = read.fields.complete;
+                reading.pick_point_parameter = ReadField::Value(read.fields.into_owned());
+                if !complete {
+                    reader.tail(
+                        start,
+                        Cause::Undecoded,
+                        "unreadable WorkAxis endpoint pick parameter",
+                    );
+                    return Ok(());
+                }
+                reader
+                    .view
+                    .seek(reader.source.start() + read.end)
+                    .ok_or_else(|| CodecError::malformed("endpoint reference escaped its frame"))?;
+            }
+            PointDataMember::Position => reading.position = reader.reals(),
+            PointDataMember::ReferenceType => {
+                reading.reference_type = reader.read(View::req_u32_le);
+            }
+            PointDataMember::Tangent => reading.tangent = reader.reals(),
         }
-        reader
-            .view
-            .seek(reader.source.start() + read.end)
-            .ok_or_else(|| CodecError::malformed("endpoint reference escaped its frame"))?;
-        field
-    } else {
-        ReadField::Absent
-    };
-    reading.position = reader.reals();
-    reading.reference_type = reader.read(View::req_u32_le);
-    reading.tangent = if version.has_tangent() {
-        reader.reals()
-    } else {
-        [ReadField::Absent; 3]
-    };
+    }
     reading.inputs = reader.references(ctx)?;
     reading.complete = reading.inputs.complete() && reader.failures.is_empty();
     Ok(())
@@ -549,7 +547,7 @@ fn point_data(
 
 #[derive(Clone, Copy)]
 pub(super) struct WorkAxisRegistrations<'a> {
-    pub(super) entities: &'a HashMap<u64, (&'a str, u32)>,
+    pub(super) entities: &'a crate::design::decode::meta::StreamTypes<'a>,
     pub(super) classes: &'a HashMap<u32, (&'a str, u32)>,
 }
 
@@ -615,6 +613,21 @@ fn scope_member_matches(
         })
 }
 
+/// The constructed axis entity that the scope record at `start` references.
+fn axis_entity(
+    bytes: &[u8],
+    start: usize,
+    registrations: WorkAxisRegistrations<'_>,
+) -> Option<u32> {
+    let block = PropertyBlock::read(bytes, start.checked_add(scope_prefix::PROPERTY_PRESENCE)?)?;
+    let mut at = block.end().checked_add(scope_body::AXIS_ENTITY_MARKER)?;
+    let (target, _) = take_reference(bytes, &mut at)?.into_local()?;
+    let (guid, _) = registrations.entities.get(target)?;
+    guid.eq_ignore_ascii_case(ORIGIN_AXIS_TYPE_GUID)
+        .then(|| u32::try_from(target).ok())
+        .flatten()
+}
+
 pub(super) fn decode_work_axis(
     ctx: &DecodeContext<'_>,
     source: View<'_>,
@@ -625,10 +638,13 @@ pub(super) fn decode_work_axis(
     given_up: &mut Vec<GivenUpPart>,
 ) -> Result<DesignWorkAxisConstruction, CodecError> {
     let mut evidence = DesignWorkAxisConstruction::default();
-    let scope_present = usize::try_from(scope.byte_offset())
-        .ok()
-        .and_then(|at| crate::metastream::indexed_record_header_at(source.window(), at))
-        .is_some_and(|header| header.record_index == scope.record_index);
+    let scope_at = usize::try_from(scope.byte_offset()).ok().filter(|at| {
+        crate::metastream::indexed_record_header_at(source.window(), *at)
+            .is_some_and(|header| header.record_index == scope.record_index)
+    });
+    let scope_present = scope_at.is_some();
+    evidence.axis_entity =
+        scope_at.and_then(|start| axis_entity(source.window(), start, registrations));
     if let Some(references) = scope
         .reference_members()
         .located_rows()
@@ -658,10 +674,7 @@ pub(super) fn decode_work_axis(
         .filter_map(|candidate| candidate.record_index)
         .collect::<HashSet<_>>();
     for (ordinal, record_index) in scope.reference_members().values().enumerate() {
-        let registered = registrations
-            .entities
-            .get(&u64::from(*record_index))
-            .copied();
+        let registered = registrations.entities.get(u64::from(*record_index));
         if registered.is_some_and(|(guid, _)| !guid.eq_ignore_ascii_case(POINT_DIRECTION_TYPE_GUID))
         {
             continue;
@@ -724,7 +737,7 @@ pub(super) fn decode_work_axis(
                     let Ok(target) = u32::try_from(target) else {
                         continue;
                     };
-                    let registered = registrations.entities.get(&u64::from(target)).copied();
+                    let registered = registrations.entities.get(u64::from(target));
                     if registered
                         .is_some_and(|(guid, _)| !guid.eq_ignore_ascii_case(POINT_DATA_TYPE_GUID))
                         || inline

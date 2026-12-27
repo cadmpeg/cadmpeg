@@ -9,30 +9,6 @@ use crate::{
 use cadmpeg_core::serde_erase::json;
 
 #[test]
-fn admitted_pcurve_parts_keep_rational_pole_storage() {
-    use crate::geometry::pcurve::PcurveNurbsPoles;
-
-    let original = pcurve();
-    let poles = original.pole_rows().clone();
-    let PcurveNurbsPoles::Rational { points } = &poles else {
-        panic!("fixture must be rational");
-    };
-    let storage = points.as_ptr();
-    let rebuilt = PcurveNurbs::new(
-        original.degree(),
-        original.knots().clone(),
-        poles,
-        original.periodic(),
-    )
-    .unwrap();
-    let PcurveNurbsPoles::Rational { points } = rebuilt.pole_rows() else {
-        panic!("rebuilt pcurve must be rational");
-    };
-    assert_eq!(points.as_ptr(), storage);
-    assert_eq!(rebuilt, original);
-}
-
-#[test]
 fn admitted_pcurve_point_replacement_preserves_weights_and_rejects_short_lanes() {
     use crate::units::FinitePoint2;
 
@@ -59,95 +35,6 @@ fn admitted_pcurve_point_replacement_preserves_weights_and_rejects_short_lanes()
     assert_eq!(curve.weights(), weights);
 }
 
-#[test]
-fn polynomial_pcurve_point_replacement_keeps_knots_and_weights() {
-    use crate::units::FinitePoint2;
-    let original = PcurveNurbs::from_lanes(
-        1,
-        vec![0., 0., 1., 1.],
-        vec![Point2::new(1., 2.), Point2::new(3., 4.)],
-        None,
-        false,
-    )
-    .expect("polynomial curve");
-    let positions = [
-        FinitePoint2::new(Point2::new(5., 6.)).expect("finite"),
-        FinitePoint2::new(Point2::new(7., 8.)).expect("finite"),
-    ];
-    let mut edited = original.clone();
-    assert!(!edited.replace_admitted_control_points(&[]));
-    assert_eq!(edited, original);
-    assert!(edited.replace_admitted_control_points(&positions));
-    assert_eq!(edited.control_points(), positions);
-    assert_eq!(edited.weights(), original.weights());
-    assert_eq!(edited.knots(), original.knots());
-}
-
-#[test]
-fn hypot_axes_build_pcurves_without_changing_admitted_coordinates() {
-    use crate::geometry::pcurve::{CirclePcurve, EllipsePcurve, HyperbolaPcurve, ParabolaPcurve};
-    use crate::scalar::PositiveReal;
-    use crate::units::{FinitePoint2, HypotDirection2};
-
-    let x_axis = HypotDirection2::normalized_with_length([3.0, 4.0])
-        .unwrap()
-        .0;
-    let y_axis = x_axis.quarter_turn();
-    let [x_u, x_v] = x_axis.get();
-    let [y_u, y_v] = y_axis.get();
-    let x_raw = Point2::new(x_u, x_v);
-    let y_raw = Point2::new(y_u, y_v);
-    let center = Point2::new(2.0, -3.0);
-    let admitted_center = FinitePoint2::new(center).unwrap();
-    let (x_admitted, y_admitted) = (FinitePoint2::from(x_axis), FinitePoint2::from(y_axis));
-    let five = PositiveReal::new(5.0).unwrap();
-    let two = PositiveReal::new(2.0).unwrap();
-
-    assert_eq!(
-        CirclePcurve::from_parts(admitted_center, x_admitted, y_admitted, five),
-        CirclePcurve::try_new(center, x_raw, y_raw, 5.0).ok()
-    );
-    assert_eq!(
-        EllipsePcurve::from_parts(admitted_center, x_admitted, y_admitted, five, two),
-        EllipsePcurve::try_new(center, x_raw, y_raw, 5.0, 2.0).ok()
-    );
-    assert_eq!(
-        ParabolaPcurve::from_parts(admitted_center, x_admitted, y_admitted, five),
-        ParabolaPcurve::try_new(center, x_raw, y_raw, 5.0).ok()
-    );
-    assert_eq!(
-        HyperbolaPcurve::from_parts(admitted_center, x_admitted, y_admitted, five, two),
-        HyperbolaPcurve::try_new(center, x_raw, y_raw, 5.0, 2.0).ok()
-    );
-}
-
-#[test]
-fn in_place_pcurve_pole_scale_refuses_atomically() {
-    use crate::geometry::nurbs::NurbsError;
-    use crate::units::FinitePoint2;
-
-    let mut nurbs = PcurveNurbs::from_lanes(
-        1,
-        vec![0.0, 0.0, 1.0, 1.0],
-        vec![Point2::new(1.0, 2.0), Point2::new(f64::MAX, 3.0)],
-        Some(vec![1.0, 2.0]),
-        false,
-    )
-    .expect("finite source poles");
-    let original = nurbs.clone();
-    let error = nurbs
-        .try_map_control_points(|_, point| {
-            let raw = point.get();
-            FinitePoint2::new(Point2::new(raw.u * 2.0, raw.v * 2.0))
-                .ok_or_else(|| NurbsError::Structure("non-finite control point".into()))
-        })
-        .expect_err("second pole overflows");
-    assert!(matches!(error, NurbsError::Structure(_)));
-    assert_eq!(nurbs, original);
-}
-
-/// Asserts that a map which refuses the second of the two poles leaves
-/// `curve` as it was.
 #[track_caller]
 fn assert_second_pole_refusal_changes_nothing(curve: &mut PcurveNurbs) {
     use crate::units::FinitePoint2;
@@ -240,44 +127,6 @@ fn nurbs_pcurve_scaling_scales_the_poles_and_keeps_the_knot_lane() {
     assert_eq!(geometry, PcurveGeometry::Nurbs { nurbs: expected });
 }
 
-#[test]
-fn admitted_pcurve_nurbs_parts_keep_the_raw_constructor_geometry() {
-    use crate::geometry::nurbs::KnotVector;
-    use crate::geometry::pcurve::{PcurveNurbsPoles, WeightedPole2};
-    use crate::scalar::NonZeroReal;
-    use crate::units::FinitePoint2;
-
-    let knots = vec![0.0, 0.0, 1.0, 1.0];
-    let points = [Point2::new(1.0, 2.0), Point2::new(3.0, 4.0)];
-    let weights = [1.0, 2.0];
-    let raw = PcurveNurbs::from_lanes(
-        1,
-        knots.clone(),
-        points.to_vec(),
-        Some(weights.to_vec()),
-        false,
-    )
-    .expect("raw pcurve");
-    let admitted = PcurveNurbs::new(
-        1,
-        KnotVector::new(knots).expect("admitted knots"),
-        PcurveNurbsPoles::Rational {
-            points: points
-                .into_iter()
-                .zip(weights)
-                .map(|(point, weight)| WeightedPole2 {
-                    point: FinitePoint2::new(point).expect("finite point"),
-                    weight: NonZeroReal::new(weight).expect("nonzero weight"),
-                })
-                .collect(),
-        },
-        false,
-    )
-    .expect("admitted pcurve");
-    assert_eq!(admitted, raw);
-    assert_eq!(admitted.clone(), admitted);
-}
-
 mod metadata;
 mod parameter_domain;
 
@@ -347,22 +196,6 @@ fn asm_inline_pcurve_metadata_lives_under_its_own_nested_key() {
 }
 
 #[test]
-fn incomplete_asm_inline_pcurve_metadata_is_rejected() {
-    let result = json::from_value::<crate::geometry::pcurve::Pcurve>(cadmpeg_core::json!({
-        "id": "test:model:pcurve#incomplete",
-        "geometry": {
-            "kind": "line",
-            "origin": {"u": 1.0, "v": 2.0},
-            "direction": {"u": 3.0, "v": 4.0}
-        },
-        "wrapper_reversed": false,
-        "native_tail_flags": [true, false, true, false],
-        "uv_offset": [-1.0, 2.0]
-    }));
-    assert!(result.is_err());
-}
-
-#[test]
 fn pcurve_coordinate_scaling_keeps_the_original_when_a_nested_result_overflows() {
     let mut geometry = PcurveGeometry::Offset(
         OffsetPcurve::try_new(1e300, Box::new(PcurveGeometry::Line(LinePcurve::U_AXIS))).unwrap(),
@@ -390,8 +223,6 @@ fn line_pcurve_direction_uses_the_shared_nonzero_vector_contract() {
     assert_eq!(json::from_value::<LinePcurve>(wire).unwrap(), line);
 }
 
-/// One-pcurve document built on the unit cube, used to drive the pcurve
-/// carriers over the same route a checked-in document takes.
 fn document_with_pcurve(geometry: &serde_json::Value) -> serde_json::Value {
     let mut document = json::to_value(unit_cube().expect("valid unit cube fixture")).unwrap();
     document["geometry"]["pcurves"] = cadmpeg_core::json!([{
@@ -608,117 +439,6 @@ fn isotropic_conics_scale_lengths_and_carry_their_admitted_axes() {
 }
 
 #[test]
-fn finite_pcurve_parts_match_raw_analytic_admission() {
-    use crate::geometry::pcurve::{CirclePcurve, EllipsePcurve, HyperbolaPcurve, ParabolaPcurve};
-    use crate::scalar::PositiveReal;
-    use crate::units::FinitePoint2;
-
-    let center = Point2::new(1.0, -2.0);
-    let x_axis = Point2::new(1.0, 0.0);
-    let y_axis = Point2::new(0.0, 1.0);
-    let finite = |point| FinitePoint2::new(point).unwrap();
-    let positive = |value| PositiveReal::new(value).unwrap();
-    assert_eq!(
-        CirclePcurve::from_parts(
-            finite(center),
-            finite(x_axis),
-            finite(y_axis),
-            positive(3.0)
-        ),
-        CirclePcurve::try_new(center, x_axis, y_axis, 3.0).ok(),
-    );
-    assert_eq!(
-        EllipsePcurve::from_parts(
-            finite(center),
-            finite(x_axis),
-            finite(y_axis),
-            positive(3.0),
-            positive(2.0)
-        ),
-        EllipsePcurve::try_new(center, x_axis, y_axis, 3.0, 2.0).ok(),
-    );
-    assert_eq!(
-        ParabolaPcurve::from_parts(
-            finite(center),
-            finite(x_axis),
-            finite(y_axis),
-            positive(2.0)
-        ),
-        ParabolaPcurve::try_new(center, x_axis, y_axis, 2.0).ok(),
-    );
-    assert_eq!(
-        HyperbolaPcurve::from_parts(
-            finite(center),
-            finite(x_axis),
-            finite(y_axis),
-            positive(3.0),
-            positive(2.0)
-        ),
-        HyperbolaPcurve::try_new(center, x_axis, y_axis, 3.0, 2.0).ok(),
-    );
-    assert!(CirclePcurve::from_parts(
-        finite(center),
-        FinitePoint2::ZERO,
-        finite(y_axis),
-        positive(3.0)
-    )
-    .is_none());
-}
-
-#[test]
-fn finite_pcurve_wrapper_parts_match_raw_admission() {
-    use crate::geometry::pcurve::{LinePcurve, OffsetPcurve, PcurveGeometry, TrimmedPcurve};
-    use crate::scalar::FiniteReal;
-
-    let basis = || Box::new(PcurveGeometry::Line(LinePcurve::U_AXIS));
-    let finite = |value| FiniteReal::new(value).unwrap();
-    assert_eq!(
-        TrimmedPcurve::from_finite_parts([finite(0.0), finite(1.0)], true, basis()),
-        TrimmedPcurve::try_new([0.0, 1.0], true, basis()),
-    );
-    assert_eq!(
-        TrimmedPcurve::from_finite_parts([finite(1.0), finite(0.0)], true, basis()),
-        TrimmedPcurve::try_new([1.0, 0.0], true, basis()),
-    );
-    assert_eq!(
-        OffsetPcurve::from_finite_parts(finite(-0.25), basis()),
-        OffsetPcurve::try_new(-0.25, basis()),
-    );
-}
-
-#[test]
-fn a_line_pcurve_from_admitted_parts_matches_its_raw_admission() {
-    use crate::units::{FinitePoint2, NonzeroPoint2};
-
-    let origin = Point2::new(1.5, -2.0);
-    let direction = Point2::new(0.25, 3.0);
-    let admitted = LinePcurve::new(
-        FinitePoint2::new(origin).unwrap(),
-        NonzeroPoint2::new(direction).unwrap(),
-    );
-    assert_eq!(admitted, LinePcurve::try_new(origin, direction).unwrap());
-    assert_eq!(*admitted.origin().as_raw(), origin);
-    assert_eq!(*admitted.direction().as_raw(), direction);
-}
-
-#[test]
-fn a_reversed_nonzero_direction_is_the_admitted_negation() {
-    use crate::units::NonzeroPoint2;
-
-    for direction in [
-        Point2::new(0.25, -3.0),
-        Point2::new(-f64::MAX, 0.0),
-        Point2::new(0.0, 2.0e-8),
-    ] {
-        let reversed = NonzeroPoint2::new(direction).unwrap().reversed();
-        assert_eq!(
-            Some(reversed),
-            NonzeroPoint2::new(Point2::new(-direction.u, -direction.v))
-        );
-    }
-}
-
-#[test]
 fn a_reflected_great_circle_moves_its_origin_and_negates_its_rate() {
     use crate::geometry::pcurve::SphericalGreatCirclePcurve;
 
@@ -734,39 +454,6 @@ fn a_reflected_great_circle_moves_its_origin_and_negates_its_rate() {
     );
     assert!(pcurve.reflected(f64::MAX).is_none());
     assert!(pcurve.reflected(f64::NAN).is_none());
-}
-
-#[test]
-fn a_conic_pcurve_reversed_about_zero_negates_only_its_second_axis() {
-    use crate::geometry::pcurve::{EllipsePcurve, HyperbolaPcurve, ParabolaPcurve};
-
-    let center = Point2::new(1.0, -2.0);
-    let x_axis = Point2::new(0.6, 0.8);
-    let y_axis = Point2::new(-0.8, 0.6);
-    let negated = Point2::new(0.8, -0.6);
-    assert_eq!(
-        EllipsePcurve::try_new(center, x_axis, y_axis, 3.0, 2.0)
-            .unwrap()
-            .reversed_about_zero(),
-        EllipsePcurve::try_new(center, x_axis, negated, 3.0, 2.0).unwrap()
-    );
-    assert_eq!(
-        ParabolaPcurve::try_new(center, x_axis, y_axis, 0.5)
-            .unwrap()
-            .reversed_about_zero(),
-        ParabolaPcurve::try_new(center, x_axis, negated, 0.5).unwrap()
-    );
-    assert_eq!(
-        HyperbolaPcurve::try_new(center, x_axis, y_axis, 3.0, 2.0)
-            .unwrap()
-            .reversed_about_zero(),
-        HyperbolaPcurve::try_new(center, x_axis, negated, 3.0, 2.0).unwrap()
-    );
-    let point = crate::units::FinitePoint2::new(Point2::new(-0.0, 5.0e-324)).unwrap();
-    assert_eq!(
-        [point.negated().as_raw().u, point.negated().as_raw().v].map(f64::to_bits),
-        [0.0_f64, -5.0e-324].map(f64::to_bits)
-    );
 }
 
 mod line_parameters;

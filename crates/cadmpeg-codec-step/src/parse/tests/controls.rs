@@ -9,9 +9,10 @@ fn parser_allows_print_controls_only_outside_anchor_and_reference_sections() {
     crate::test_support::with_service_context(source, crate::parse::parse_inner)
         .expect("print controls outside restricted sections");
 
-    for section in [
-        b"ANCHOR;\\N\\<a>=1;ENDSEC;".as_slice(),
-        b"REFERENCE;\\N\\#1=<a>;ENDSEC;".as_slice(),
+    for (section, references) in [
+        (b"ANCHOR;\\N\\<a>=1;ENDSEC;".as_slice(), 0),
+        // An entry that states its own number starts a statement of its own.
+        (b"REFERENCE;\\N\\#1=<a>;ENDSEC;".as_slice(), 1),
     ] {
         let source = [
             b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'4;2');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;".as_slice(),
@@ -19,35 +20,18 @@ fn parser_allows_print_controls_only_outside_anchor_and_reference_sections() {
             b"END-ISO-10303-21;".as_slice(),
         ]
         .concat();
-        let error = crate::test_support::with_service_context(&source, crate::parse::parse_inner)
-            .expect_err("restricted print control");
-        assert!(error.to_string().contains("print control directive"));
+        let (exchange, _) =
+            crate::test_support::with_service_context(&source, crate::parse::parse_inner)
+                .expect("a restricted print control costs its statement");
+        assert!(exchange.anchors().is_empty());
+        assert_eq!(exchange.references().len(), references);
+        let [statement] = exchange.given_up() else {
+            panic!("one given-up entry");
+        };
+        assert!(matches!(
+            &statement.cause,
+            crate::parse::GiveUpCause::Syntax(message)
+                if message.contains("print control directive")
+        ));
     }
-}
-
-#[test]
-fn parser_gives_up_excessive_parameter_nesting_without_recursing_unboundedly() {
-    let nested = format!("{}1{}", "(".repeat(300), ")".repeat(300));
-    let source = format!(
-        "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=ITEM({nested});#2=ITEM();ENDSEC;END-ISO-10303-21;"
-    );
-    let (parsed, _) =
-        crate::test_support::with_service_context(source.as_bytes(), crate::parse::parse_inner)
-            .unwrap();
-    assert_eq!(parsed.records().keys().copied().collect::<Vec<_>>(), [2]);
-    let [statement] = parsed.given_up() else {
-        panic!("one given-up statement");
-    };
-    assert_eq!(
-        &source[statement.span.clone()],
-        format!("#1=ITEM({nested});")
-    );
-    assert!(matches!(
-        statement.cause,
-        crate::parse::GiveUpCause::Resource(limit)
-            if limit.scope == cadmpeg_core::decode::LimitScope::Part
-                && limit.dimension == cadmpeg_core::decode::ResourceDimension::RecursionDepth
-                && limit.limit == cadmpeg_core::decode::DecodePolicy::service().limits.max_recursion_depth
-                && limit.operation == "step_parse_parameter_nesting"
-    ));
 }

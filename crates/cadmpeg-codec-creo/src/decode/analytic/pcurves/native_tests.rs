@@ -4,18 +4,17 @@ use crate::test_support::model_surface;
 use crate::test_support::plane_geometry;
 use crate::test_support::sphere_geometry;
 use crate::test_support::torus_geometry;
-use cadmpeg_core::decode::test_support::service_decode_context;
-use cadmpeg_test_support::edit;
 
-use super::{solve_pcurve_vertex_domains, solve_pcurve_vertex_domains_with_authoritative_points};
-use crate::decode::analytic::edges::nonperiodic_nurbs_endpoint_points;
+use super::{
+    solve_pcurve_vertex_domains, solve_pcurve_vertex_domains_with_authoritative_points,
+    ContradictedVertex,
+};
 use crate::decode::analytic::pcurve_geometry::{
-    meridian_circle_pcurve, ruled_generator_line_pcurve, surface_of_revolution_parallel_pcurve,
+    pieces_between_poles, planar_curve_pcurve, revolved_curve_pcurve,
 };
 use crate::decode::analytic::pcurves::{
     directed_pcurve_points, linear_pcurve_carrier, mapped_pcurve_endpoints,
-    oriented_native_pcurve_endpoints, planar_curve_pcurve, unique_oriented_native_pcurve,
-    OrientedNativePcurve,
+    unique_oriented_native_pcurve, OrientedNativePcurve,
 };
 use crate::lane_refusal::LaneRefusals;
 use cadmpeg_ir::document::CadIr;
@@ -34,50 +33,6 @@ fn line_pcurve_frame(pcurve: &PcurveGeometry) -> (Point2, Point2) {
         panic!("line pcurve: {pcurve:#?}");
     };
     (*line.origin().as_raw(), *line.direction().as_raw())
-}
-
-fn path_activity() -> super::PcurvePathActivity {
-    let mut scan = crate::test_support::empty_container_scan();
-    scan.topology.loops.push(crate::test_support::closed_loop(
-        std::num::NonZeroU32::new(5),
-        vec![crate::topology::HalfEdgeId {
-            curve_id: 7,
-            side: crate::topology::Side::Zero,
-        }],
-    ));
-    scan.curves
-        .topology_rows
-        .push(crate::curve::CurveTopologyRow {
-            id: 7,
-            type_byte: 0,
-            feature_id: 0,
-            directions: [0x01, 0xf6],
-            faces: [std::num::NonZeroU32::new(5), None],
-            next_edges: [7, 0],
-            offset: 0,
-        });
-    scan.curves
-        .prototype_topology
-        .push(crate::curve::CurvePrototypeTopology {
-            curve_id: 8,
-            faces: [std::num::NonZeroU32::new(6), None],
-            next_edges: [8, 0],
-            offset: 0,
-        });
-    super::PcurvePathActivity::from_scan(&scan)
-}
-
-#[test]
-fn pcurve_path_activity_keeps_service_paths() {
-    let activity = path_activity();
-    assert_eq!(
-        activity.selected_paths(7, [std::num::NonZeroU32::new(5), None], false),
-        Some([true, false]),
-    );
-    assert_eq!(
-        activity.selected_paths(8, [std::num::NonZeroU32::new(6), None], true),
-        Some([false, false]),
-    );
 }
 
 #[test]
@@ -148,146 +103,43 @@ fn maps_linear_pcurves_to_exact_analytic_carriers() {
         2.0,
     ));
 
+    let carrier = |surface: &SurfaceGeometry, endpoints| {
+        let Some(CurveGeometry::Solved(curve)) = linear_pcurve_carrier(surface, endpoints) else {
+            return None;
+        };
+        Some(curve)
+    };
+    let radius = |surface: &SurfaceGeometry, endpoints| match carrier(surface, endpoints) {
+        Some(SolvedCurveGeometry::Circle(circle)) => circle.radius().get(),
+        other => panic!("circle carrier: {other:?}"),
+    };
+    let line = |surface: &SurfaceGeometry, endpoints| match carrier(surface, endpoints) {
+        Some(SolvedCurveGeometry::Line(line)) => line,
+        other => panic!("line carrier: {other:?}"),
+    };
+
+    let diagonal = line(&plane, [[1.0, 2.0], [3.0, 4.0]]);
+    assert_eq!(diagonal.origin().get(), Point3::new(1.0, 2.0, 0.0));
+    let axis = Vector3::new(0.0, 0.0, 1.0);
+    for endpoints in [[[1.0, 2.0], [1.0, 4.0]], [[1.0, 2.0], [1.0, -4.0]]] {
+        let ruling = line(&cylinder, endpoints);
+        assert_eq!(ruling.origin().z, 2.0);
+        assert_eq!(*ruling.direction().as_raw(), axis);
+        let ruling = line(&cone, endpoints);
+        assert_eq!(ruling.origin().z, 2.0);
+        assert!(ruling.direction().as_raw().dot(axis) > 0.0);
+    }
+    assert_eq!(radius(&cylinder, [[1.0, 2.0], [2.0, 2.0]]), 2.0);
+    assert_eq!(radius(&cylinder, [[1.0, 2.0], [2.0, 2.0 + 1.0e-12]]), 2.0);
     assert!(matches!(
-        ({
-            let arena = cadmpeg_core::decode::DecodeArena::new();
-            let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-                &[],
-                &arena,
-                &cadmpeg_core::decode::DecodePolicy::service(),
-            )
-            .expect("root");
-            linear_pcurve_carrier(&ctx, &plane, [[1.0, 2.0], [3.0, 4.0]])
-        })
-        .expect("build the linear pcurve carrier"),
-        Some(CurveGeometry::Solved(SolvedCurveGeometry::Line(_)))
+        carrier(&cone, [[1.0, 2.0], [2.0, 2.0]]),
+        Some(SolvedCurveGeometry::Ellipse(ellipse))
+            if ellipse.major_radius().get() > ellipse.minor_radius().get()
     ));
-    assert!(matches!(
-        ({
-            let arena = cadmpeg_core::decode::DecodeArena::new();
-            let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-                &[],
-                &arena,
-                &cadmpeg_core::decode::DecodePolicy::service(),
-            )
-            .expect("root");
-            linear_pcurve_carrier(&ctx, &cylinder, [[1.0, 2.0], [1.0, 4.0]])
-        })
-        .expect("build the linear pcurve carrier"),
-        Some(CurveGeometry::Solved(SolvedCurveGeometry::Line(_)))
-    ));
-    assert!(matches!(
-        (
-            {
-                let arena
-                = cadmpeg_core::decode::DecodeArena::new(); let (ctx, _)
-                    = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-                        &[], &arena, &cadmpeg_core::decode::DecodePolicy::service()
-                    ) .expect("root"); linear_pcurve_carrier(
-                        &ctx, &cylinder, [[1.0, 2.0], [2.0, 2.0]]
-                    )
-            }
-        ).expect("build the linear pcurve carrier"),
-        Some(CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)))
-    if {
-        let radius = circle_curve.radius().get();
-        radius == 2.0
-    }));
-    assert!(matches!(
-        ({
-            let arena = cadmpeg_core::decode::DecodeArena::new();
-            let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-                &[],
-                &arena,
-                &cadmpeg_core::decode::DecodePolicy::service(),
-            )
-            .expect("root");
-            linear_pcurve_carrier(&ctx, &cone, [[1.0, 2.0], [1.0, 4.0]])
-        })
-        .expect("build the linear pcurve carrier"),
-        Some(CurveGeometry::Solved(SolvedCurveGeometry::Line(_)))
-    ));
-    assert!(matches!(
-        (
-            {
-                let arena
-                = cadmpeg_core::decode::DecodeArena::new(); let (ctx, _)
-                    = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-                        &[], &arena, &cadmpeg_core::decode::DecodePolicy::service()
-                    ) .expect("root"); linear_pcurve_carrier(
-                        &ctx, &cylinder, [[1.0, 2.0], [2.0, 2.0 + 1.0e-12]]
-                    )
-            }
-        ).expect("build the linear pcurve carrier"),
-        Some(CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)))
-    if {
-        let radius = circle_curve.radius().get();
-        radius == 2.0
-    }));
-    assert!(matches!(
-        (
-            {
-                let arena
-                = cadmpeg_core::decode::DecodeArena::new(); let (ctx, _)
-                    = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-                        &[], &arena, &cadmpeg_core::decode::DecodePolicy::service()
-                    ) .expect("root"); linear_pcurve_carrier(
-                        &ctx, &cone, [[1.0, 2.0], [2.0, 2.0]]
-                    )
-            }
-        ).expect("build the linear pcurve carrier"),
-        Some(CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse_curve)))
-            if {
-                let major_radius = ellipse_curve.major_radius().get();
-    let minor_radius = ellipse_curve.minor_radius().get();
-                major_radius > minor_radius
-            }));
-    assert!(({
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-            &[],
-            &arena,
-            &cadmpeg_core::decode::DecodePolicy::service(),
-        )
-        .expect("root");
-        linear_pcurve_carrier(&ctx, &cylinder, [[1.0, 2.0], [2.0, 4.0]])
-    })
-    .expect("build the linear pcurve carrier")
-    .is_none());
-    assert!(matches!(
-        (
-            {
-                let arena
-                = cadmpeg_core::decode::DecodeArena::new(); let (ctx, _)
-                    = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-                        &[], &arena, &cadmpeg_core::decode::DecodePolicy::service()
-                    ) .expect("root"); linear_pcurve_carrier(
-                        &ctx, &sphere, [[1.0, 2.0], [1.0, 4.0]]
-                    )
-            }
-        ).expect("build the linear pcurve carrier"),
-        Some(CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)))
-    if {
-        let radius = circle_curve.radius().get();
-        radius == 2.0
-    }));
-    assert!(matches!(
-        (
-            {
-                let arena
-                = cadmpeg_core::decode::DecodeArena::new(); let (ctx, _)
-                    = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-                        &[], &arena, &cadmpeg_core::decode::DecodePolicy::service()
-                    ) .expect("root"); linear_pcurve_carrier(
-                        &ctx, &sphere, [[1.0, 0.25], [2.0, 0.25]]
-                    )
-            }
-        ).expect("build the linear pcurve carrier"),
-        Some(CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)))
-    if {
-        let radius = circle_curve.radius().get();
-        (radius - 2.0 * 0.25_f64.cos()).abs() <= EPS_LATITUDE_RADIUS
-    }));
+    assert!(carrier(&cylinder, [[1.0, 2.0], [2.0, 4.0]]).is_none());
+    assert_eq!(radius(&sphere, [[1.0, 2.0], [1.0, 4.0]]), 2.0);
+    let latitude = radius(&sphere, [[1.0, 0.25], [2.0, 0.25]]);
+    assert!((latitude - 2.0 * 0.25_f64.cos()).abs() <= EPS_LATITUDE_RADIUS);
 
     let torus = SurfaceGeometry::Solved(torus_geometry(
         [0.0, 0.0, 0.0],
@@ -296,40 +148,8 @@ fn maps_linear_pcurves_to_exact_analytic_carriers() {
         3.0,
         1.0,
     ));
-    assert!(matches!(
-        (
-            {
-                let arena
-                = cadmpeg_core::decode::DecodeArena::new(); let (ctx, _)
-                    = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-                        &[], &arena, &cadmpeg_core::decode::DecodePolicy::service()
-                    ) .expect("root"); linear_pcurve_carrier(
-                        &ctx, &torus, [[0.5, 0.0], [0.5, 1.0]]
-                    )
-            }
-        ).expect("build the linear pcurve carrier"),
-        Some(CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)))
-    if {
-        let radius = circle_curve.radius().get();
-        radius == 1.0
-    }));
-    assert!(matches!(
-        (
-            {
-                let arena
-                = cadmpeg_core::decode::DecodeArena::new(); let (ctx, _)
-                    = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-                        &[], &arena, &cadmpeg_core::decode::DecodePolicy::service()
-                    ) .expect("root"); linear_pcurve_carrier(
-                        &ctx, &torus, [[0.5, 0.0], [1.0, 0.0]]
-                    )
-            }
-        ).expect("build the linear pcurve carrier"),
-        Some(CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)))
-    if {
-        let radius = circle_curve.radius().get();
-        radius == 4.0
-    }));
+    assert_eq!(radius(&torus, [[0.5, 0.0], [0.5, 1.0]]), 1.0);
+    assert_eq!(radius(&torus, [[0.5, 0.0], [1.0, 0.0]]), 4.0);
 }
 
 #[test]
@@ -399,6 +219,31 @@ fn propagates_unique_pcurve_endpoints_through_a_vertex_component() {
 }
 
 #[test]
+fn a_contradicted_vertex_leaves_its_neighbors_solved() {
+    let a = [1.0, 0.0, 0.0];
+    let b = [2.0, 0.0, 0.0];
+    let c = [3.0, 0.0, 0.0];
+    let elsewhere = [9.0, 0.0, 0.0];
+    let constraints = [([1, 2], [a, b]), ([2, 3], [b, c]), ([3, 4], [elsewhere, a])];
+    let fixed = BTreeMap::from([(1, a), (2, b), (4, a)]);
+    let solved = |contradicted| {
+        solve_pcurve_vertex_domains_with_authoritative_points(
+            &constraints,
+            &fixed,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            contradicted,
+        )
+    };
+    assert_eq!(
+        solved(ContradictedVertex::StaysApart),
+        BTreeMap::from([(1, a), (2, b), (4, a)])
+    );
+    assert!(solved(ContradictedVertex::OpensNeighbors).is_empty());
+}
+
+#[test]
 fn stored_endpoint_within_sample_precision_survives_analytic_domain() {
     let witness = [1.0, 0.0, 0.0];
     let adjacent = [2.0, 0.0, 0.0];
@@ -444,79 +289,9 @@ fn authoritative_native_endpoint_survives_conflicting_inferred_domain() {
             &analytic_domains,
             &incident_curves,
             &BTreeMap::from([(1, witness)]),
+            ContradictedVertex::OpensNeighbors,
         ),
         BTreeMap::from([(1, witness), (2, adjacent)])
-    );
-}
-
-#[test]
-fn boundary_nurbs_endpoint_witnesses_use_the_intrinsic_domain() {
-    let evaluation_arena = cadmpeg_core::decode::DecodeArena::new();
-    let evaluation_policy = cadmpeg_core::decode::DecodePolicy::service();
-    let (evaluation_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &evaluation_arena,
-        &evaluation_policy,
-    )
-    .expect("evaluation root");
-
-    let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-        NurbsCurve::from_lanes(
-            2,
-            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-            vec![
-                Point3::new(0.0, 0.0, 0.0),
-                Point3::new(1.0, 2.0, 0.0),
-                Point3::new(2.0, 0.0, 0.0),
-            ],
-            Some(vec![1.0, 2.0, 1.0]),
-            false,
-        )
-        .expect("valid boundary NURBS"),
-    ));
-    assert_eq!(
-        nonperiodic_nurbs_endpoint_points(&evaluation_ctx, &geometry)
-            .expect("compute the nonperiodic NURBS endpoint points"),
-        Some([[0.0, 0.0, 0.0], [2.0, 0.0, 0.0]])
-    );
-
-    let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(mut periodic)) = geometry else {
-        panic!("test geometry is NURBS");
-    };
-    {
-        let replacement = true;
-        edit::replace(&mut periodic, |previous| {
-            cadmpeg_ir::geometry::nurbs::NurbsCurve::new(
-                previous.degree(),
-                previous.knots().to_vec(),
-                previous.pole_rows().clone(),
-                replacement,
-            )
-        })
-        .expect("admitted periodic fixture");
-    };
-    assert!(nonperiodic_nurbs_endpoint_points(
-        &evaluation_ctx,
-        &CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(periodic))
-    )
-    .expect("compute the nonperiodic NURBS endpoint points")
-    .is_none());
-}
-
-#[test]
-fn boundary_nurbs_endpoints_propagate_as_unordered_edge_constraints() {
-    let first = [0.0, 0.0, 0.0];
-    let middle = [1.0, 0.0, 0.0];
-    let last = [2.0, 0.0, 0.0];
-    let constraints = [([1, 2], [first, middle]), ([2, 3], [last, middle])];
-    assert_eq!(
-        solve_pcurve_vertex_domains(
-            &constraints,
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-        ),
-        BTreeMap::from([(1, first), (2, middle), (3, last)])
     );
 }
 
@@ -537,6 +312,13 @@ fn plane() -> SurfaceGeometry {
         [0.0, 0.0, 1.0],
         [1.0, 0.0, 0.0],
     ))
+}
+
+#[track_caller]
+fn tagged_pcurve(surface: &SurfaceGeometry, curve: &CurveGeometry, tag: &str) -> PcurveGeometry {
+    let (pcurve, construction) = revolved_curve_pcurve(surface, curve, 0.0).expect(tag);
+    assert_eq!(construction, tag);
+    pcurve
 }
 
 fn assert_pcurve_matches_curve(
@@ -569,39 +351,6 @@ fn assert_pcurve_matches_curve(
         assert!((mapped.y - expected.y).abs() <= 1.0e-10);
         assert!((mapped.z - expected.z).abs() <= 1.0e-10);
     }
-}
-
-#[test]
-fn orients_uv_endpoints_by_the_coedge_traversal() {
-    let evaluation_ctx = service_decode_context();
-
-    let endpoints = [[2.0, 4.0], [5.0, 7.0]];
-    assert_eq!(
-        oriented_native_pcurve_endpoints(
-            &evaluation_ctx,
-            &plane(),
-            endpoints,
-            [[5.0, 7.0, 3.0], [2.0, 4.0, 3.0]],
-        )
-        .expect("compute the oriented native pcurve endpoints"),
-        Some([endpoints[1], endpoints[0]])
-    );
-}
-
-#[test]
-fn withholds_uv_endpoints_that_do_not_map_to_the_edge() {
-    let evaluation_ctx = service_decode_context();
-
-    assert_eq!(
-        oriented_native_pcurve_endpoints(
-            &evaluation_ctx,
-            &plane(),
-            [[2.0, 4.0], [5.0, 7.0]],
-            [[2.0, 4.0, 3.0], [9.0, 7.0, 3.0]],
-        )
-        .expect("compute the oriented native pcurve endpoints"),
-        None
-    );
 }
 
 #[test]
@@ -744,7 +493,7 @@ fn projects_a_coaxial_cylinder_circle_with_its_native_angle() {
         [0.0, 1.0, 0.0],
         2.0,
     ));
-    let pcurve = surface_of_revolution_parallel_pcurve(&surface, &circle).expect("cylinder pcurve");
+    let pcurve = tagged_pcurve(&surface, &circle, "projected_parallel_conic_pcurve");
     let (origin, direction) = line_pcurve_frame(&pcurve);
     assert!((origin.u - std::f64::consts::FRAC_PI_2).abs() <= 1.0e-12);
     assert!((origin.v - 5.0).abs() <= 1.0e-12);
@@ -757,7 +506,7 @@ fn projects_a_coaxial_cylinder_circle_with_its_native_angle() {
         [0.0, 1.0, 0.0],
         2.0,
     ));
-    assert!(surface_of_revolution_parallel_pcurve(&surface, &off_axis).is_none());
+    assert!(revolved_curve_pcurve(&surface, &off_axis, 0.0).is_none());
 }
 
 #[test]
@@ -780,8 +529,7 @@ fn projects_cone_parallel_conics_on_either_side_of_the_apex() {
             [1.0, 0.0, 0.0],
             radius,
         ));
-        let pcurve =
-            surface_of_revolution_parallel_pcurve(&surface, &circle).expect("cone section pcurve");
+        let pcurve = tagged_pcurve(&surface, &circle, "projected_parallel_conic_pcurve");
         let (origin, direction) = line_pcurve_frame(&pcurve);
         assert!((origin.u - expected_phase).sin().abs() <= 1.0e-12);
         assert!(((origin.u - expected_phase).cos() - 1.0).abs() <= 1.0e-12);
@@ -807,7 +555,7 @@ fn projects_cone_parallel_conics_on_either_side_of_the_apex() {
         [1.0, 0.0, 0.0],
         5.0,
     ));
-    assert!(surface_of_revolution_parallel_pcurve(&elliptical, &circle).is_none());
+    assert!(revolved_curve_pcurve(&elliptical, &circle, 0.0).is_none());
     for (height, major_radius, minor_radius, expected_phase) in
         [(3.0, 5.0, 2.5, 0.0), (-3.0, 1.0, 0.5, std::f64::consts::PI)]
     {
@@ -821,8 +569,7 @@ fn projects_cone_parallel_conics_on_either_side_of_the_apex() {
             )
             .expect("valid EllipseCurve fixture"),
         ));
-        let pcurve = surface_of_revolution_parallel_pcurve(&elliptical, &ellipse)
-            .expect("elliptical cone parallel pcurve");
+        let pcurve = tagged_pcurve(&elliptical, &ellipse, "projected_parallel_conic_pcurve");
         let (origin, direction) = line_pcurve_frame(&pcurve);
         assert!((origin.u - expected_phase).sin().abs() <= 1.0e-12);
         assert!(((origin.u - expected_phase).cos() - 1.0).abs() <= 1.0e-12);
@@ -847,8 +594,7 @@ fn projects_sphere_latitude_circles_to_the_canonical_polar_chart() {
             [0.0, 1.0, 0.0],
             4.0,
         ));
-        let pcurve = surface_of_revolution_parallel_pcurve(&surface, &circle)
-            .expect("sphere latitude pcurve");
+        let pcurve = tagged_pcurve(&surface, &circle, "projected_parallel_conic_pcurve");
         let (origin, direction) = line_pcurve_frame(&pcurve);
         assert!((origin.u - std::f64::consts::FRAC_PI_2).abs() <= 1.0e-12);
         assert!((origin.v - axial.atan2(4.0)).abs() <= 1.0e-12);
@@ -862,7 +608,7 @@ fn projects_sphere_latitude_circles_to_the_canonical_polar_chart() {
         [1.0, 0.0, 0.0],
         4.1,
     ));
-    assert!(surface_of_revolution_parallel_pcurve(&surface, &invalid_circle).is_none());
+    assert!(revolved_curve_pcurve(&surface, &invalid_circle, 0.0).is_none());
 }
 
 #[test]
@@ -884,8 +630,7 @@ fn projects_torus_parallel_circles_with_signed_ring_branches() {
             [1.0, 0.0, 0.0],
             circle_radius,
         ));
-        let pcurve = surface_of_revolution_parallel_pcurve(&surface, &circle)
-            .expect("torus parallel pcurve");
+        let pcurve = tagged_pcurve(&surface, &circle, "projected_parallel_conic_pcurve");
         let (origin, direction) = line_pcurve_frame(&pcurve);
         assert!((origin.u - expected_phase).sin().abs() <= 1.0e-12);
         assert!(((origin.u - expected_phase).cos() - 1.0).abs() <= 1.0e-12);
@@ -911,7 +656,7 @@ fn projects_torus_meridian_circles_with_native_angle_phase() {
         [0.0, 0.0, 1.0],
         1.5,
     ));
-    let pcurve = meridian_circle_pcurve(&surface, &circle).expect("meridian pcurve");
+    let pcurve = tagged_pcurve(&surface, &circle, "projected_meridian_pcurve");
     let (origin, direction) = line_pcurve_frame(&pcurve);
     assert!((origin.u - std::f64::consts::FRAC_PI_2).abs() <= 1.0e-12);
     assert!((origin.v - std::f64::consts::FRAC_PI_2).abs() <= 1.0e-12);
@@ -924,7 +669,7 @@ fn projects_torus_meridian_circles_with_native_angle_phase() {
         [0.0, 0.0, 1.0],
         1.5,
     ));
-    assert!(meridian_circle_pcurve(&surface, &displaced).is_none());
+    assert!(revolved_curve_pcurve(&surface, &displaced, 0.0).is_none());
 }
 
 #[test]
@@ -941,7 +686,7 @@ fn projects_sphere_meridians_through_both_poles() {
         [0.0, 0.0, 1.0],
         5.0,
     ));
-    let pcurve = meridian_circle_pcurve(&surface, &circle).expect("sphere meridian pcurve");
+    let pcurve = tagged_pcurve(&surface, &circle, "projected_meridian_pcurve");
     let (origin, direction) = line_pcurve_frame(&pcurve);
     assert!(origin.u.abs() <= 1.0e-12);
     assert!((origin.v - std::f64::consts::FRAC_PI_2).abs() <= 1.0e-12);
@@ -965,7 +710,51 @@ fn projects_sphere_meridians_through_both_poles() {
         [0.0, 0.0, 1.0],
         4.0,
     ));
-    assert!(meridian_circle_pcurve(&surface, &small_circle).is_none());
+    assert!(revolved_curve_pcurve(&surface, &small_circle, 0.0).is_none());
+}
+
+#[test]
+fn a_sphere_meridian_through_a_pole_keeps_its_latitude_within_the_poles() {
+    use std::f64::consts::{FRAC_PI_2, PI};
+    let surface = SurfaceGeometry::Solved(sphere_geometry(
+        [1.0, 2.0, 3.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
+        5.0,
+    ));
+    let circle = CurveGeometry::Solved(circle_geometry(
+        [1.0, 2.0, 3.0],
+        [0.0, 1.0, 0.0],
+        [0.0, 0.0, 1.0],
+        5.0,
+    ));
+    for (range, ends) in [
+        ([-1.0, 2.0], vec![-1.0, 0.0, 2.0]),
+        ([0.0, 2.0 * PI], vec![0.0, PI, 2.0 * PI]),
+        ([0.5, 2.5], vec![0.5, 2.5]),
+        (
+            [PI - 5.0e-10, PI + 5.0e-10],
+            vec![PI - 5.0e-10, PI + 5.0e-10],
+        ),
+    ] {
+        let middle = f64::midpoint(range[0], range[1]);
+        let (pcurve, _) = revolved_curve_pcurve(&surface, &circle, middle).expect("meridian");
+        let pieces = pieces_between_poles(&surface, pcurve, Some(range));
+        assert_eq!(pieces.len(), ends.len() - 1, "{range:?}");
+        for ((pcurve, piece), ends) in pieces.iter().zip(ends.windows(2)) {
+            let piece = piece.expect("a piece has a range");
+            for (parameter, expected) in piece.iter().zip(ends) {
+                assert!((parameter - expected).abs() <= 1.0e-12);
+            }
+            let (origin, direction) = line_pcurve_frame(pcurve);
+            for parameter in piece {
+                let latitude = origin.v + parameter * direction.v;
+                assert!(latitude.abs() <= FRAC_PI_2 + 1.0e-9, "{latitude}");
+            }
+            let middle = f64::midpoint(piece[0], piece[1]);
+            assert_pcurve_matches_curve(&surface, &circle, pcurve, &[piece[0], middle, piece[1]]);
+        }
+    }
 }
 
 #[test]
@@ -985,8 +774,11 @@ fn projects_cylinder_and_cone_generators_with_native_line_parameters() {
         )
         .expect("valid LineCurve fixture"),
     ));
-    let pcurve =
-        ruled_generator_line_pcurve(&cylinder, &cylinder_line).expect("cylinder generator pcurve");
+    let pcurve = tagged_pcurve(
+        &cylinder,
+        &cylinder_line,
+        "projected_ruled_generator_pcurve",
+    );
     let (origin, direction) = line_pcurve_frame(&pcurve);
     assert!((origin.u - std::f64::consts::FRAC_PI_2).abs() <= 1.0e-12);
     assert!((origin.v - 5.0).abs() <= 1.0e-12);
@@ -1001,7 +793,7 @@ fn projects_cylinder_and_cone_generators_with_native_line_parameters() {
         )
         .expect("valid LineCurve fixture"),
     ));
-    assert!(ruled_generator_line_pcurve(&cylinder, &tiny_skew).is_none());
+    assert!(revolved_curve_pcurve(&cylinder, &tiny_skew, 0.0).is_none());
 
     let cone = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
         cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
@@ -1023,7 +815,7 @@ fn projects_cylinder_and_cone_generators_with_native_line_parameters() {
         )
         .expect("valid LineCurve fixture"),
     ));
-    let pcurve = ruled_generator_line_pcurve(&cone, &cone_line).expect("cone generator pcurve");
+    let pcurve = tagged_pcurve(&cone, &cone_line, "projected_ruled_generator_pcurve");
     let (origin, direction) = line_pcurve_frame(&pcurve);
     assert!((origin.u - std::f64::consts::FRAC_PI_2).abs() <= 1.0e-12);
     assert!((origin.v - 3.0).abs() <= 1.0e-12);
@@ -1052,8 +844,11 @@ fn projects_cylinder_and_cone_generators_with_native_line_parameters() {
         )
         .expect("valid LineCurve fixture"),
     ));
-    let pcurve = ruled_generator_line_pcurve(&elliptical_cone, &elliptical_generator)
-        .expect("elliptical cone generator pcurve");
+    let pcurve = tagged_pcurve(
+        &elliptical_cone,
+        &elliptical_generator,
+        "projected_ruled_generator_pcurve",
+    );
     let (origin, direction) = line_pcurve_frame(&pcurve);
     assert!((origin.u - std::f64::consts::FRAC_PI_4).abs() <= 1.0e-12);
     assert!((origin.v - 3.0).abs() <= 1.0e-12);
@@ -1075,5 +870,111 @@ fn projects_cylinder_and_cone_generators_with_native_line_parameters() {
         )
         .expect("valid LineCurve fixture"),
     ));
-    assert!(ruled_generator_line_pcurve(&cone, &skew).is_none());
+    assert!(revolved_curve_pcurve(&cone, &skew, 0.0).is_none());
+}
+
+fn plane_with_one_native_pcurve() -> (crate::container::ContainerScan<'static>, CadIr) {
+    let mut scan = crate::test_support::empty_container_scan();
+    scan.curves.pcurves.push(crate::curve::PcurveEndpoints {
+        curve_id: 7,
+        faces: [std::num::NonZeroU32::new(10), None],
+        face_0_endpoints: [[0.0, 0.0], [1.0, 0.0]],
+        face_1_endpoints: [[0.0; 2]; 2],
+        offset: 0,
+    });
+    let mut ir = CadIr::empty();
+    ir.geometry.surfaces.push(model_surface(
+        10,
+        plane_geometry([0.0, 0.0, 2.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+    ));
+    (scan, ir)
+}
+
+/// Whether the native pcurve of plane 10 places its edge. A plane that refuses
+/// it states one loss.
+fn native_chart_is_admitted(
+    scan: &crate::container::ContainerScan<'_>,
+    ir: &CadIr,
+    carriers: &crate::decode::source_carriers::SourceUnitCarriers,
+) -> bool {
+    let losses = super::unresolved_pcurve_chart_losses(scan, carriers);
+    let (evidence, _) = crate::decode::with_service_context(|ctx| {
+        super::pcurve_edge_endpoint_evidence_with_carriers(
+            ctx,
+            scan,
+            ir,
+            &BTreeMap::new(),
+            carriers,
+        )
+    })
+    .expect("map the native chart");
+    let admitted = evidence.contains_key(&7);
+    assert_eq!(losses.len(), usize::from(!admitted));
+    assert!(losses
+        .iter()
+        .all(|loss| loss.code == crate::loss::CreoLossCode::PcurveChartUnresolved.kind()));
+    admitted
+}
+
+fn plane_10() -> cadmpeg_ir::ids::SurfaceId {
+    cadmpeg_ir::ids::SurfaceId::compose(&crate::identity::VISIBGEOM_SURFACE, 10_u32)
+}
+
+#[test]
+fn an_outline_plane_does_not_supply_a_native_parameter_chart() {
+    let (mut scan, ir) = plane_with_one_native_pcurve();
+    let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    scan.planes
+        .outlines
+        .push(crate::test_support::z_outline_plane(10, 2.0, 0));
+    assert!(!native_chart_is_admitted(&scan, &ir, &carriers));
+}
+
+#[test]
+fn a_complete_local_system_supplies_the_chart_that_positional_corners_do_not() {
+    let (mut scan, ir) = plane_with_one_native_pcurve();
+    let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    scan.planes
+        .positional_frames
+        .push(crate::test_support::z_outline_plane(10, 2.0, 0));
+    assert!(!native_chart_is_admitted(&scan, &ir, &carriers));
+    scan.planes
+        .local_systems
+        .push(crate::surface::PlaneLocalSystem {
+            surface_id: 10,
+            body: Vec::new(),
+            slots: [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 2.0].map(Some),
+            layout: Some(crate::scalar::PlaneSupportFrameLayout::CompactRotation),
+            classification: crate::surface::LocalSystemClassification::Simple,
+            row_offset: 0,
+            offset: 0,
+        });
+    assert!(native_chart_is_admitted(&scan, &ir, &carriers));
+}
+
+#[test]
+fn a_named_prototype_frame_supplies_the_chart_of_its_outline_plane() {
+    let (mut scan, ir) = plane_with_one_native_pcurve();
+    scan.planes
+        .outlines
+        .push(crate::test_support::z_outline_plane(10, 2.0, 0));
+    let mut carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    carriers.mark_prototype_plane(plane_10());
+    assert!(native_chart_is_admitted(&scan, &ir, &carriers));
+    let mut surface = ir.geometry.surfaces[0].clone();
+    let geometry = surface.geometry.clone();
+    crate::decode::with_service_context(|ctx| {
+        carriers.replace_surface_geometry(ctx, &mut surface, geometry)
+    })
+    .expect("replaced plane geometry");
+    assert!(!native_chart_is_admitted(&scan, &ir, &carriers));
+}
+
+#[test]
+fn a_plane_placed_from_its_boundary_does_not_supply_a_native_parameter_chart() {
+    let (scan, ir) = plane_with_one_native_pcurve();
+    let mut carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    assert!(native_chart_is_admitted(&scan, &ir, &carriers));
+    carriers.mark_topology_bound_plane(plane_10());
+    assert!(!native_chart_is_admitted(&scan, &ir, &carriers));
 }

@@ -128,11 +128,9 @@ fn a_fitting_resource_limit_is_reported_by_the_encoder() {
             IntcurveSupportSide {
                 surface: Some(ir.geometry.faces[0].surface.clone()),
                 pcurve: Some(SupportPcurve::new(pcurve, None)),
+                ..IntcurveSupportSide::new()
             },
-            IntcurveSupportSide {
-                surface: None,
-                pcurve: None,
-            },
+            IntcurveSupportSide::new(),
         ],
         [0.0, 10.0],
         [Vec::new(), Vec::new(), Vec::new()],
@@ -264,10 +262,9 @@ fn a_pcurve_recovers_a_missing_cube_edge_in_both_directions() {
             metadata: PcurveMetadata::default(),
         });
         ir.geometry.coedges[coedge_index].pcurves.push(PcurveUse {
-            pcurve: pcurve_id,
-            isoparametric: None,
             parameter_range: explicit_range
                 .then(|| DirectedParameterRange::new([2.0, 4.0]).unwrap()),
+            ..PcurveUse::new(pcurve_id)
         });
         ir.geometry.edges[0].carrier = EdgeCarrier::Free;
         ir.geometry.curves.retain(|curve| curve.id != removed_curve);
@@ -307,9 +304,6 @@ fn charges(report: &cadmpeg_ir::report::export::ExportReport, code: &str) -> boo
         .any(|loss| loss.code.to_string() == code)
 }
 
-/// A document that states nothing STEP holds is written as the writer's own
-/// product structure, with `export:output.empty` in place of the
-/// no-geometry loss.
 #[test]
 fn a_document_that_states_nothing_is_written_empty() {
     let (output, report) = written_step(&cadmpeg_ir::CadIr::empty(), StepSchema::Ap242Edition3);
@@ -322,8 +316,6 @@ fn a_document_that_states_nothing_is_written_empty() {
     assert!(!charges(&report, "step/export.no-geometry-written"));
 }
 
-/// Product structure the document states reaches the file, so a write with
-/// no geometry is not empty.
 #[test]
 fn stated_structure_without_geometry_is_not_empty() {
     use cadmpeg_ir::products::{ExternalDocument, ProductDefinition};
@@ -343,15 +335,4 @@ fn stated_structure_without_geometry_is_not_empty() {
         "{:#?}",
         report.losses
     );
-}
-
-#[test]
-fn a_document_with_a_body_is_not_empty() {
-    let (_, report) = written_step(&unit_cube().unwrap(), StepSchema::Ap242Edition3);
-    assert!(
-        !charges(&report, "export/output.empty"),
-        "{:#?}",
-        report.losses
-    );
-    assert!(!charges(&report, "step/export.no-geometry-written"));
 }

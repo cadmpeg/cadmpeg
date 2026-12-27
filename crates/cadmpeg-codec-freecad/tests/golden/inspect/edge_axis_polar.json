@@ -1,0 +1,175 @@
+{
+  "container_kind": "zip",
+  "entries": [
+    {
+      "attributes": {
+        "central_header_offset": "7642",
+        "crc32": "15c17e48",
+        "data_offset": "42",
+        "header_offset": "0"
+      },
+      "expanded": 34270,
+      "kind": "deflate",
+      "name": "Document.xml",
+      "role": "document",
+      "stored": 3065
+    },
+    {
+      "attributes": {
+        "central_header_offset": "7700",
+        "crc32": "cca9d3ff",
+        "data_offset": "3175",
+        "header_offset": "3107"
+      },
+      "expanded": 6098,
+      "kind": "deflate",
+      "name": "PolarPatternReversedEdgeBody.Shape.brp",
+      "role": "brep",
+      "stored": 627
+    },
+    {
+      "attributes": {
+        "central_header_offset": "7784",
+        "crc32": "80e094a3",
+        "data_offset": "3874",
+        "header_offset": "3802"
+      },
+      "expanded": 250,
+      "kind": "deflate",
+      "name": "PolarPatternReversedEdgeBody.Shape.Map.txt",
+      "role": "auxiliary",
+      "stored": 133
+    },
+    {
+      "attributes": {
+        "central_header_offset": "7872",
+        "crc32": "682ef518",
+        "data_offset": "4081",
+        "header_offset": "4007"
+      },
+      "expanded": 8717,
+      "kind": "deflate",
+      "name": "PolarPatternReversedEdgeSeed.AddSubShape.brp",
+      "role": "brep",
+      "stored": 746
+    },
+    {
+      "attributes": {
+        "central_header_offset": "7962",
+        "crc32": "6fc75892",
+        "data_offset": "4895",
+        "header_offset": "4827"
+      },
+      "expanded": 8943,
+      "kind": "deflate",
+      "name": "PolarPatternReversedEdgeSeed.Shape.brp",
+      "role": "brep",
+      "stored": 770
+    },
+    {
+      "attributes": {
+        "central_header_offset": "8046",
+        "crc32": "00000000",
+        "data_offset": "5743",
+        "header_offset": "5665"
+      },
+      "expanded": 0,
+      "kind": "deflate",
+      "name": "PolarPatternReversedEdgeSeed.SuppressedShape.brp",
+      "role": "brep",
+      "stored": 2
+    },
+    {
+      "attributes": {
+        "central_header_offset": "8140",
+        "crc32": "d74efe2c",
+        "data_offset": "5809",
+        "header_offset": "5745"
+      },
+      "expanded": 11883,
+      "kind": "deflate",
+      "name": "PolarPatternReversedEdge.Shape.brp",
+      "role": "brep",
+      "stored": 1175
+    },
+    {
+      "attributes": {
+        "central_header_offset": "8220",
+        "crc32": "bfe061f1",
+        "data_offset": "7052",
+        "header_offset": "6984"
+      },
+      "expanded": 1244,
+      "kind": "deflate",
+      "name": "PolarPatternReversedEdge.Shape.Map.txt",
+      "role": "auxiliary",
+      "stored": 420
+    },
+    {
+      "attributes": {
+        "central_header_offset": "8304",
+        "crc32": "e0708a00",
+        "data_offset": "7516",
+        "header_offset": "7472"
+      },
+      "expanded": 12,
+      "kind": "deflate",
+      "name": "SpacingPattern",
+      "role": "auxiliary",
+      "stored": 5
+    },
+    {
+      "attributes": {
+        "central_header_offset": "8364",
+        "crc32": "af12c5a0",
+        "data_offset": "7559",
+        "header_offset": "7521"
+      },
+      "expanded": 12,
+      "kind": "deflate",
+      "name": "Spacings",
+      "role": "auxiliary",
+      "stored": 7
+    },
+    {
+      "attributes": {
+        "central_header_offset": "8418",
+        "crc32": "00000000",
+        "data_offset": "7640",
+        "header_offset": "7566"
+      },
+      "expanded": 0,
+      "kind": "deflate",
+      "name": "PolarPatternReversedEdge.SuppressedShape.brp",
+      "role": "brep",
+      "stored": 2
+    }
+  ],
+  "identity": {
+    "dialects": {
+      "extra": [],
+      "primary": {
+        "admission": {
+          "kind": "admitted"
+        },
+        "declared": {
+          "file_version": "1",
+          "program_version": "1.1R20260928 (Git shallow)",
+          "schema_version": "4"
+        },
+        "dialect": "fcstd:schema-4"
+      }
+    },
+    "kind": "classified"
+  },
+  "losses": [],
+  "notes": [
+    "SchemaVersion=4",
+    "FileVersion=1",
+    "document root=Document",
+    "document kind=part-design",
+    "object count=12",
+    "physical ledger spans=78 coverage=exact",
+    "ProgramVersion=1.1R20260928 (Git shallow)"
+  ]
+}

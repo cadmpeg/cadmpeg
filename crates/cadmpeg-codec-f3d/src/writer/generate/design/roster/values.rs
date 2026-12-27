@@ -5,24 +5,20 @@
 //! Each is a function of the written document, so two writes of one
 //! document are equal.
 
-use std::collections::HashMap;
-
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::up_axis::UpAxis;
+use cadmpeg_measure::MeasureError;
 use sha2::{Digest, Sha256};
 
 use crate::writer::generate::presentation::deterministic_guid;
 
-/// 2026-01-01T00:00:00 UTC in microseconds: the timestamp of the component
-/// record where the document states no save time.
 const COMPONENT_TIME: u64 = 1_767_225_600_000_000;
-/// Microseconds from the component record's timestamp to the scope's.
 const SCOPE_DELAY: u64 = 1000;
-/// Microseconds from the scope's timestamp to the result owner's.
 const RESULT_DELAY: u64 = 7;
-/// Millimetres per centimetre: Design records store lengths in centimetres.
 const MM_PER_CM: f64 = 10.0;
 
 /// The timestamps of the three record-timestamp tables, `t_c ≤ t_s ≤ t_r`
@@ -42,7 +38,6 @@ impl Timestamps {
     };
 }
 
-/// An axis-aligned box in centimetres.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct BodyBox {
     pub(super) min: [f64; 3],
@@ -50,8 +45,6 @@ pub(super) struct BodyBox {
 }
 
 impl BodyBox {
-    /// The six values a Scene record stores: `(xmax, ymax, zmax, xmin,
-    /// ymin, zmin)`.
     pub(super) fn scene(&self) -> [f64; 6] {
         let ([x0, y0, z0], [x1, y1, z1]) = (self.min, self.max);
         [x1, y1, z1, x0, y0, z0]
@@ -69,31 +62,23 @@ impl BodyBox {
     }
 }
 
-/// Why a design's unit system fell back to `MmMKS`.
 #[derive(Clone, Copy)]
 pub(super) enum UnitFallback {
-    /// The document declares no length unit.
     Undeclared,
-    /// The document's length unit is outside Fusion's five custom unit
-    /// systems.
     Unmodeled(UnitSymbol),
 }
 
-/// The values of one written design.
 pub(in crate::writer::generate) struct Values {
     pub(in crate::writer::generate) stamps: Timestamps,
-    /// The seed of every fresh GUID of the archive.
     seed: String,
-    /// The unit-system record `AssetSettings` names.
     pub(super) unit_system: u32,
     /// Why the unit system fell back to `MmMKS` (record 67), where it did.
     pub(super) unit_system_fallback: Option<UnitFallback>,
     pub(super) name: String,
-    /// The document up axis `AssetSettings` stores as its direction pair.
     pub(super) up_axis: Option<UpAxis>,
-    /// The vertex box of each result body, in body order; `None` where the
-    /// body's vertices span no extent.
     pub(super) boxes: Vec<Option<BodyBox>>,
+    /// The bodies whose box holds their vertices alone.
+    pub(super) boxed_by_vertices: Vec<String>,
 }
 
 impl Values {
@@ -101,7 +86,7 @@ impl Values {
         target: &CadIr,
         definition: &ProductDefinitionId,
         model: &[u8],
-    ) -> Self {
+    ) -> Result<Self, CodecError> {
         let root = target
             .model
             .product_definitions
@@ -111,8 +96,7 @@ impl Values {
             .and_then(|root| root.units.as_ref())
             .map(|units| units.length);
         let name = root
-            .and_then(|root| root.label.as_deref().or(root.source_name.as_deref()))
-            .filter(|name| !name.trim().is_empty())
+            .and_then(ProductDefinition::name)
             .unwrap_or("Component1")
             .to_owned();
         let (unit_system, unit_system_fallback) = match unit_system(length) {
@@ -122,7 +106,8 @@ impl Values {
                 Some(length.map_or(UnitFallback::Undeclared, UnitFallback::Unmodeled)),
             ),
         };
-        Self {
+        let (boxes, boxed_by_vertices) = body_boxes(target)?;
+        Ok(Self {
             stamps: Timestamps::FIXED,
             seed: Sha256::digest(model)
                 .iter()
@@ -133,23 +118,20 @@ impl Values {
             unit_system_fallback,
             name,
             up_axis: target.up_axis,
-            boxes: body_boxes(target),
-        }
+            boxes,
+            boxed_by_vertices,
+        })
     }
 
-    /// The fresh GUID of `role` in this archive, in uppercase.
     pub(super) fn guid(&self, role: &str) -> String {
         deterministic_guid(role, &self.seed)
     }
 
-    /// The fresh GUID of `role` in this archive, in lowercase.
     pub(super) fn lower_guid(&self, role: &str) -> String {
         self.guid(role).to_ascii_lowercase()
     }
 }
 
-/// The unit-system record of the document's length unit, or `None` when the
-/// document states none or a unit outside Fusion's five custom unit systems.
 fn unit_system(length: Option<UnitSymbol>) -> Option<u32> {
     Some(match length? {
         UnitSymbol::Mm => 67,
@@ -161,66 +143,120 @@ fn unit_system(length: Option<UnitSymbol>) -> Option<u32> {
     })
 }
 
-/// The box of each body's vertex points, in centimetres; `None` for a body
-/// whose vertices span no extent.
-fn body_boxes(target: &CadIr) -> Vec<Option<BodyBox>> {
-    let geometry = &target.geometry;
-    let children = geometry.child_lists();
-    let mut body_of_face = HashMap::new();
-    for (ordinal, body) in geometry.bodies.iter().enumerate() {
-        for region in children.stated_body_regions(&body.id) {
-            for shell in region.stated_shells() {
-                for face in children.stated_shell_faces(shell) {
-                    body_of_face.insert(&face.id, ordinal);
-                }
+/// The box of each body, and the bodies whose box holds their vertices alone.
+type BodyBoxes = (Vec<Option<BodyBox>>, Vec<String>);
+
+fn body_boxes(target: &CadIr) -> Result<BodyBoxes, CodecError> {
+    let bodies = cadmpeg_measure::body_boxes(target).map_err(|error| match error {
+        MeasureError::Codec(error) => error,
+        error => CodecError::Malformed(error.to_string()),
+    })?;
+    let mut of_vertices = Vec::new();
+    let boxes = bodies
+        .iter()
+        .map(|body| {
+            let whole = body.bbox().measured();
+            let measured = whole
+                .or_else(|| body.vertex_box().as_ref()?.measured())?
+                .value();
+            let [min, max] = [measured.min, measured.max]
+                .map(|corner| [corner.x, corner.y, corner.z].map(|value| value / MM_PER_CM));
+            let found = (0..3)
+                .any(|axis| max[axis] > min[axis])
+                .then_some(BodyBox { min, max })?;
+            if whole.is_none() {
+                of_vertices.push(body.body().clone());
             }
+            Some(found)
+        })
+        .collect();
+    Ok((boxes, of_vertices))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::body_boxes;
+    use cadmpeg_ir::geometry::analytic::{CircleCurve, SphereSurface};
+    use cadmpeg_ir::geometry::{
+        CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+    };
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::topology::{EdgeCarrier, FaceLoops};
+
+    const EPS_BOX_CM: f64 = 1e-9;
+
+    fn assert_box(ir: &cadmpeg_ir::CadIr, min: [f64; 3], max: [f64; 3]) {
+        let (boxes, of_vertices) = body_boxes(ir).expect("the box pass completes");
+        assert!(of_vertices.is_empty(), "{of_vertices:?}");
+        let [Some(found)] = boxes[..] else {
+            panic!("one body with a box: {boxes:?}");
+        };
+        for axis in 0..3 {
+            assert!(
+                (found.min[axis] - min[axis]).abs() < EPS_BOX_CM
+                    && (found.max[axis] - max[axis]).abs() < EPS_BOX_CM,
+                "{found:?}"
+            );
         }
     }
-    let face_of_loop = geometry
-        .loops
-        .iter()
-        .map(|face_loop| (&face_loop.id, &face_loop.face))
-        .collect::<HashMap<_, _>>();
-    let edges = geometry
-        .edges
-        .iter()
-        .map(|edge| (&edge.id, edge))
-        .collect::<HashMap<_, _>>();
-    let vertices = geometry
-        .vertices
-        .iter()
-        .map(|vertex| (&vertex.id, &vertex.point))
-        .collect::<HashMap<_, _>>();
-    let points = geometry
-        .points
-        .iter()
-        .map(|point| (&point.id, point.position().get()))
-        .collect::<HashMap<_, _>>();
-    let mut boxes: Vec<Option<BodyBox>> = vec![None; geometry.bodies.len()];
-    for coedge in &geometry.coedges {
-        let Some(&body) = face_of_loop
-            .get(&coedge.owner_loop)
-            .and_then(|face| body_of_face.get(*face))
-        else {
-            continue;
-        };
-        let Some(ends) = edges.get(&coedge.edge).and_then(|edge| edge.ends.as_ref()) else {
-            continue;
-        };
-        for vertex in [&ends.start, &ends.end] {
-            let Some(point) = vertices.get(vertex).and_then(|point| points.get(*point)) else {
-                continue;
-            };
-            let corner = [point.x, point.y, point.z].map(|value| value / MM_PER_CM);
-            let single = BodyBox {
-                min: corner,
-                max: corner,
-            };
-            boxes[body] = Some(boxes[body].map_or(single, |found| found.union(&single)));
-        }
+
+    #[test]
+    fn the_box_of_a_whole_sphere_holds_the_sphere() {
+        let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture");
+        let geometry = &mut ir.geometry;
+        geometry.faces.truncate(1);
+        geometry.faces[0].loops = FaceLoops::Unspecified { loops: Vec::new() };
+        geometry.loops.clear();
+        geometry.coedges.clear();
+        geometry.edges.clear();
+        let surface = geometry.faces[0].surface.clone();
+        geometry
+            .surfaces
+            .iter_mut()
+            .find(|row| row.id == surface)
+            .expect("the surface of the face")
+            .geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
+            SphereSurface::try_new(
+                Point3::new(10.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.6, 0.8),
+                Vector3::new(1.0, 0.0, 0.0),
+                5.0,
+            )
+            .expect("sphere"),
+        ));
+        assert_box(&ir, [0.5, -0.5, -0.5], [1.5, 0.5, 0.5]);
     }
-    boxes
-        .into_iter()
-        .map(|found| found.filter(|found| (0..3).any(|axis| found.max[axis] > found.min[axis])))
-        .collect()
+
+    #[test]
+    fn the_box_of_a_body_holds_an_arc_past_its_ends() {
+        let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture");
+        assert_box(&ir, [0.0; 3], [1.0; 3]);
+        let geometry = &mut ir.geometry;
+        // The bottom face alone, whose plane holds the arc.
+        geometry
+            .faces
+            .retain(|face| face.id.as_str().ends_with("bottom"));
+        let bottom = geometry.faces[0].id.clone();
+        geometry.loops.retain(|row| row.face == bottom);
+        let ring = geometry.loops[0].id.clone();
+        geometry.coedges.retain(|row| row.owner_loop == ring);
+        let id = geometry.edges[0].curve().cloned().expect("a curve");
+        geometry
+            .curves
+            .iter_mut()
+            .find(|row| row.id == id)
+            .expect("the curve of the edge")
+            .geometry = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+            CircleCurve::try_new(
+                Point3::new(5.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(-1.0, 0.0, 0.0),
+                5.0,
+            )
+            .expect("circle"),
+        ));
+        geometry.edges[0].carrier =
+            EdgeCarrier::new(Some(id), Some([0.0, std::f64::consts::PI])).expect("half a turn");
+        assert_box(&ir, [0.0, -0.5, 0.0], [1.0, 1.0, 0.0]);
+    }
 }

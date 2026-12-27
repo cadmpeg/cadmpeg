@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, DecodeDepth, Product};
+use cadmpeg_core::error::readable;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Decoded;
@@ -21,12 +22,8 @@ use crate::design::decode::external_derive::{decode_external_derives, DesignExte
 use crate::loss::F3dLossCode;
 use crate::xref::{document_definition_id, message_name, XrefTable};
 
-/// The name that a message gives the decoded document.
 const ROOT: &str = "the document";
 
-/// Resolves each derive record of the document `scan` to the source document
-/// that its reference table names. A record or a table that does not read
-/// leaves the derive without a source, which its feature reports.
 pub(in crate::f3z) fn resolve(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
@@ -34,12 +31,10 @@ pub(in crate::f3z) fn resolve(
     if ctx.depth() != DecodeDepth::Design || !ctx.wants(Product::ModelingHistory) {
         return Ok(Followed::default());
     }
-    let derives = match decode_external_derives(scan) {
-        Ok(derives) if derives.is_empty() => return Ok(Followed::default()),
-        Ok(derives) => derives,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => return Ok(Followed::default()),
-    };
+    let derives = readable(decode_external_derives(scan))?.unwrap_or_default();
+    if derives.is_empty() {
+        return Ok(Followed::default());
+    }
     let table = match crate::xref::decode(ctx, scan, &mut Vec::new()) {
         Ok(Some(table)) => table,
         Ok(None) => return Ok(Followed::default()),
@@ -51,8 +46,6 @@ pub(in crate::f3z) fn resolve(
     Ok(follow(derives, &table))
 }
 
-/// The path of the one source document whose derived references in `table` have
-/// the Design asset GUID `guid`.
 fn source_path<'a>(table: &'a XrefTable, guid: &str) -> Option<&'a str> {
     let mut paths = table
         .derived_references
@@ -68,7 +61,6 @@ fn source_path<'a>(table: &'a XrefTable, guid: &str) -> Option<&'a str> {
     paths.all(|other| other == path).then_some(path)
 }
 
-/// The definitions that the links of `features` name.
 fn linked_definitions(features: &[Feature]) -> BTreeSet<ProductDefinitionId> {
     let mut linked = BTreeSet::new();
     for feature in features {
@@ -120,10 +112,6 @@ fn follow(derives: Vec<DesignExternalDerive>, table: &XrefTable) -> Followed {
     followed
 }
 
-/// Links the derives of `decoded` to the external definitions of their source
-/// documents. A definition has the version that the reference table names. A
-/// loss reports that no stored field ties the results of the derive to it. A
-/// source document that no feature links gets neither.
 pub(in crate::f3z) fn apply(
     ctx: &DecodeContext<'_>,
     token: NativeToken,

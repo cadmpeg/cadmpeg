@@ -18,7 +18,6 @@ use super::{
     NativeOption, SolidOutput, Stating,
 };
 
-/// The design sweep or loft of `read`, and whether a stored operand is not in it.
 pub(super) fn state(
     read: &ReadPipe,
     stating: &Stating<'_>,
@@ -88,6 +87,7 @@ pub(super) fn state(
         boolean: read
             .boolean
             .map(|boolean| stated_boolean(boolean, &stating.anchor)),
+        ..SolidOutput::new()
     };
     let operation = if sections.len() > 1 {
         if let Some(transition) = read.transition {
@@ -99,72 +99,43 @@ pub(super) fn state(
         }
         let path = stating.path(&read.path);
         FeatureOperation::Loft(Box::new(Loft {
-            start: None,
             sections: sections
                 .into_iter()
-                .map(|selection| Section {
-                    form: SectionForm::Profile(selection),
-                    flip: None,
-                    seam: None,
-                    condition: None,
-                    trim_support: None,
-                    spine_point: None,
-                })
+                .map(|selection| Section::new(SectionForm::Profile(selection)))
                 .collect(),
-            end: None,
-            cross: Vec::new(),
             spine: Some(Spine::Path {
                 path,
                 controls: Box::new(SweepControls {
                     orientation,
-                    twist: None,
-                    scaling: None,
+                    ..SweepControls::new()
                 }),
             }),
-            guides: Vec::new(),
-            correspondence: None,
-            shape: LoftShape {
-                style: None,
-                max_degree: None,
-                rebuild: None,
-                ruled: None,
-                closed: None,
-                relimit: None,
-                merge_tangent_faces: None,
-                smoothing: None,
-                section_law: None,
-            },
-            output,
             native_options,
             source_settings,
+            ..Loft::new(LoftShape::new(), output)
         }))
     } else {
         let section = sections
             .pop()
             .unwrap_or_else(|| unread(None, &stating.anchor));
         FeatureOperation::Sweep(Box::new(Sweep {
-            section: SweepSection::Profile(section),
-            path: stating.path(&read.path),
-            controls: SweepControls {
-                orientation,
-                twist: None,
-                scaling: None,
-            },
-            guides: Vec::new(),
-            extent: None,
-            placement: None,
-            limits: SpineLimits {
-                start: None,
-                end: None,
-            },
             transition: read.transition.map(|transition| match transition {
                 ReadTransition::Transformed => CornerTransition::Carried,
                 ReadTransition::RightCorner => CornerTransition::Mitre,
                 ReadTransition::RoundCorner => CornerTransition::Round,
             }),
-            output,
             native_options,
             source_settings,
+            ..Sweep::new(
+                SweepSection::Profile(section),
+                stating.path(&read.path),
+                SweepControls {
+                    orientation,
+                    ..SweepControls::new()
+                },
+                SpineLimits::new(),
+                output,
+            )
         }))
     };
     (operation, false)

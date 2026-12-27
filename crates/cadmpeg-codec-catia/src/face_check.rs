@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{index_from_u32, DecodeContext};
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
@@ -14,18 +15,15 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{NonNegativeReal, PositiveLength};
 
 use crate::display_mesh::TopologyIndex;
+use crate::face_carrier::points_on_carrier;
 use crate::face_carrier::Carriers;
 use crate::face_family::FaceFamilies;
-use crate::loss::{identity_statement, CatiaLossCode};
-use crate::mesh_owner::{group_vertices, points_on_carrier};
+use crate::loss::CatiaLossCode;
 use crate::surface_distance::vertex_rounding;
+use crate::surfacic_mesh::group_vertices;
 
-/// Distance within which a stored loop vertex that states no wider tolerance
-/// lies on the surface of its face.
 const LOOP_VERTEX_TOLERANCE_MM: f64 = 2.0e-3;
 
-/// The losses of the faces whose stored loop vertices leave their surface, and
-/// of the faces that use a copied surface, with the result of their checks.
 pub(crate) fn losses(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -75,7 +73,6 @@ pub(crate) fn losses(
             if carrier.holds(ctx, point, allowance, &mut parameters)? {
                 continue;
             }
-            // The search behind `holds` can stop before it decides.
             match carrier.distance(ctx, point, parameters)? {
                 Some(distance) if distance <= allowance => {}
                 Some(distance) => {
@@ -97,14 +94,14 @@ pub(crate) fn losses(
             "{} face(s) store a loop vertex more than {LOOP_VERTEX_TOLERANCE_MM} mm and more than \
              its stated tolerance off their surface, and the first such vertex of a face is up to {largest:.4} mm away: {}.",
             off.len(),
-            identity_statement(&off)
+            NamedCount::of(&off)
         )));
     }
     if !unmeasured.is_empty() {
         losses.push(CatiaLossCode::GeometryFaceLoopOffSurface.note(format!(
             "{} face(s) store a loop vertex whose distance from their surface is not known: {}.",
             unmeasured.len(),
-            identity_statement(&unmeasured)
+            NamedCount::of(&unmeasured)
         )));
     }
     if !copied.is_empty() {
@@ -121,14 +118,12 @@ pub(crate) fn losses(
             shown.len() - agree,
             faces.iter().filter(|id| unmeasured.contains(id)).count(),
             faces.len() - shown.len(),
-            identity_statement(&faces)
+            NamedCount::of(&faces)
         )));
     }
     Ok(losses)
 }
 
-/// Whether the triangle groups of each face in `faces` lie on its surface. A
-/// face without a triangle group is absent.
 fn shown_faces<'a>(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -250,7 +245,6 @@ mod tests {
         }
     }
 
-    /// The support of the offset has collinear poles, and so no normal.
     #[test]
     fn a_face_without_a_measured_distance_states_no_distance() {
         let mut ir = CadIr::empty();
@@ -261,13 +255,12 @@ mod tests {
             rows: vec![row(0.0), row(10.0)],
         };
         let support = SurfaceId::mint("catia:test:surface#support").expect("surface");
-        ir.geometry.surfaces.push(Surface {
-            id: support.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+        ir.geometry.surfaces.push(Surface::new(
+            support.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
                 NurbsSurface::new(axis(), axis(), poles, false).expect("support"),
             )),
-            source_object: None,
-        });
+        ));
         let owner = ir.geometry.surfaces[0].id.clone();
         ir.geometry.surfaces[0].geometry =
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None });

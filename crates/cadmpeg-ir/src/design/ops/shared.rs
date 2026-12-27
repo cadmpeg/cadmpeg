@@ -80,8 +80,8 @@ pub enum Span<Q> {
             deserialize_with = "deserialize_measure"
         )]
         measure: Option<SymmetricMeasure>,
-        /// The limit on both sides where no `amount` is stated, such as
-        /// `ThroughAll`.
+        /// The limit on both sides where no `amount` is stated: the source
+        /// finds it on one side and mirrors it, as for a `ToPoint`.
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
@@ -89,6 +89,69 @@ pub enum Span<Q> {
         )]
         limit: Option<Box<Limit<Q>>>,
     },
+}
+
+impl<Q> Span<Q> {
+    /// From the operation's origin to `end`, along the direction.
+    pub fn one_side(end: Limit<Q>) -> Self {
+        Self::between(Limit::AtOrigin, end)
+    }
+
+    /// From `start`, against the direction, to `end`, along it.
+    pub fn between(start: Limit<Q>, end: Limit<Q>) -> Self {
+        Self::Between {
+            start: Box::new(start),
+            end: Box::new(end),
+        }
+    }
+
+    /// To the limit that each side finds on its own, such as `ThroughAll`. A
+    /// point or a face that one side reaches is the `limit` of a `Symmetric`.
+    pub fn each_side(limit: Limit<Q>) -> Self
+    where
+        Q: Clone,
+    {
+        Self::between(limit.clone(), limit)
+    }
+
+    /// The `amount` that the source stores for both sides equally.
+    pub fn symmetric(amount: Dimension<Q>, measure: SymmetricMeasure) -> Self {
+        Self::symmetric_partial(Some(amount), Some(measure))
+    }
+
+    /// Both sides of the origin equally where the amount or its measure is
+    /// not stated.
+    pub fn symmetric_partial(
+        amount: Option<Dimension<Q>>,
+        measure: Option<SymmetricMeasure>,
+    ) -> Self {
+        Self::Symmetric {
+            amount,
+            measure,
+            limit: None,
+        }
+    }
+
+    /// Both sides of the origin equally to a mirrored `limit`.
+    pub fn symmetric_limit(limit: Limit<Q>) -> Self {
+        Self::Symmetric {
+            amount: None,
+            measure: None,
+            limit: Some(Box::new(limit)),
+        }
+    }
+
+    /// The same material, measured along the opposite direction.
+    #[must_use]
+    pub fn turned(self) -> Self {
+        match self {
+            Self::Between { start, end } => Self::Between {
+                start: end,
+                end: start,
+            },
+            symmetric @ Self::Symmetric { .. } => symmetric,
+        }
+    }
 }
 
 /// One end of a span.
@@ -139,8 +202,9 @@ pub enum Limit<Q> {
             deserialize_with = "deserialize_extend"
         )]
         extend: Option<Dimension<bool>>,
-        /// Where `target` picks bodies, whether the limit is the far side of
-        /// the body the profile meets.
+        /// Whether the limit is the farthest of the places where the profile
+        /// meets the target along the travel, or the nearest. On a body these
+        /// are its far side and its near side.
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
@@ -157,6 +221,21 @@ pub enum Limit<Q> {
     /// A limit the source states but the decoder did not read.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
     Unread,
+}
+
+impl<Q> Span<Q> {
+    /// The signed amount of a span that reaches from the operation's origin
+    /// to one side, and whether that side is the one against the direction.
+    pub fn one_sided(&self) -> Option<(&Dimension<Q>, bool)> {
+        let Self::Between { start, end } = self else {
+            return None;
+        };
+        match (start.as_ref(), end.as_ref()) {
+            (Limit::AtOrigin, Limit::Amount(amount)) => Some((amount, false)),
+            (Limit::Amount(amount), Limit::AtOrigin) => Some((amount, true)),
+            _ => None,
+        }
+    }
 }
 
 /// A function of a quantity along a path parameter from 0 to 1.
@@ -360,7 +439,7 @@ pub enum CompositeStage {
 }
 
 /// One or two runs, each along its own direction.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -386,7 +465,7 @@ pub struct LinearLayout {
 }
 
 /// An angular run about `axis` and an optional radial run outward from it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -413,7 +492,7 @@ pub struct CircularLayout {
 }
 
 /// The seeds reflected across `plane`. Its one instance is the reflection.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -433,7 +512,7 @@ pub struct MirrorLayout {
 /// `count` instances, the seed included: instance i, for i from 0 to count −
 /// 1, is the seed scaled uniformly by 1 + i (factor − 1)/(count − 1) about
 /// `center`, so the last is scaled by `factor`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -549,6 +628,20 @@ pub struct PatternRun<Q> {
     /// Parameters of the seed definition that change by `step` per
     /// coordinate along the run.
     pub increments: Vec<Increment>,
+}
+
+impl<Q> PatternRun<Q> {
+    /// A run whose seed is its first instance and whose instances repeat the
+    /// seed's own values.
+    #[must_use]
+    pub fn new(spacing: Spacing<Q>, sides: Option<RunSides<Q>>) -> Self {
+        Self {
+            spacing,
+            sides,
+            seed: None,
+            increments: Vec::new(),
+        }
+    }
 }
 
 /// Where a run places its instances.
@@ -799,7 +892,7 @@ pub enum PathReference {
 }
 
 /// A change of a seed parameter per coordinate along a run.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -817,7 +910,7 @@ pub struct Increment {
 }
 
 /// One run of a dimension pattern.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -834,7 +927,7 @@ pub struct DimensionRun {
 }
 
 /// A table pattern: one row per instance, with a value per table dimension.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -846,7 +939,7 @@ pub struct DimensionTable {
 }
 
 /// One instance of a table pattern.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -887,7 +980,7 @@ pub enum PairElement {
 }
 
 /// A joint: a relation between two connectors, a design feature.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -1205,7 +1298,7 @@ pub enum JointMotion {
 }
 
 /// The displacement of a motion joint's second connector from the first.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -1289,7 +1382,7 @@ pub enum AxisLimits {
 }
 
 /// A range; it holds at least one bound.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "{Q}Bounds"))]
 #[serde(
@@ -1392,7 +1485,7 @@ pub enum Coupling {
 /// velocity)`, limited to `max_force`, with positions in radians or
 /// millimetres, velocities per second, and every coefficient in canonical
 /// units.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -1440,7 +1533,9 @@ pub struct JointDrive {
 
 /// The degree of freedom a drive acts on, an axis of the first connector's
 /// frame.
-#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, cadmpeg_derive::DeserializeTagged,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]

@@ -19,9 +19,7 @@ const UNSTATED_VERSION: u32 = 10000;
 /// The oldest `swVersion` whose fillet can end its stream with zero bytes in place of its end
 /// block.
 const STREAM_END_SINCE: u32 = 16000;
-/// The zero bytes after the edge of a radius entry in a file of the long form.
 const LONG_TAIL: usize = 62;
-/// The largest flag of a radius entry in a file of the short form.
 const ENTRY_FLAG_MAX: u32 = 1;
 
 /// Whether the file's fillets write the 58-byte entry tail: `swVersion` 6000 to 9000.
@@ -29,8 +27,6 @@ fn short_form(r: &Reader<'_>) -> bool {
     (SHORT_FORM_FROM..=SHORT_FORM_UNTIL).contains(&ver_or(r, UNSTATED_VERSION))
 }
 
-/// A short-form fillet has been read through an end its radius entries reach, or through its
-/// short end block (`short_end`). A later stop inside a chamfer keeps that chamfer's edges.
 pub(super) fn note_finished(r: &mut Reader<'_>, entries: u32, short_end: bool) {
     if !short_form(r) {
         return;
@@ -112,6 +108,3 @@ pub(super) fn stream_end_at(r: &Reader<'_>) -> bool {
         && r.len().checked_sub(r.p) == Some(stream_end::LEN)
         && r.zeros(r.p, stream_end::LEN)
 }
-
-#[cfg(test)]
-mod tests;

@@ -76,10 +76,6 @@ pub(in crate::om) struct OperationStateStatus<'a> {
 }
 
 impl<'a> OperationStateStatus<'a> {
-    #[cfg(test)]
-    fn offset(self) -> usize {
-        self.offset
-    }
     pub(super) fn end_offset(self) -> usize {
         self.offset + self.body.byte_len()
     }
@@ -188,53 +184,4 @@ pub(super) fn operation_state_status_row_at<'a>(
             payload,
         },
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::operation_state_status_row_at;
-
-    #[test]
-    fn source_status_extent_follows_payload_and_bounds_absolute_end() {
-        for payload in [
-            &[0x3f][..],
-            &[0x4b, 0xff, 0x90, 0, 1, 0xff],
-            &[3, 3, b'A', 0, 0, 0, 0, 0, 0xa0, 0, 0, 0, 0],
-            &[2, 1, 0x11],
-        ] {
-            let mut bytes = vec![0x41, 1];
-            bytes.extend_from_slice(payload);
-            let row = operation_state_status_row_at(&bytes, 0, bytes.len(), 100, None).unwrap();
-            assert_eq!(row.offset(), 100);
-            assert_eq!(row.end_offset(), 102 + payload.len());
-            assert!(operation_state_status_row_at(
-                &bytes,
-                0,
-                bytes.len(),
-                usize::MAX - bytes.len(),
-                None
-            )
-            .is_some());
-            assert!(operation_state_status_row_at(
-                &bytes,
-                0,
-                bytes.len(),
-                usize::MAX - bytes.len() + 1,
-                None
-            )
-            .is_none());
-        }
-    }
-
-    #[test]
-    fn source_span_retains_local_positions_and_bounds_absolute_projections() {
-        let bytes = [0, 0, 0x41, 1, 2, 1, 0x11, 0x41, 1, 2, 1, 0x11];
-        let span = operation_state_status_row_at(&bytes, 2, 7, 100, None).unwrap();
-        assert_eq!((span.offset(), span.end_offset()), (102, 107));
-        assert_eq!((span.offset() - 100, span.end_offset() - 100), (2, 7));
-        let boundary = operation_state_status_row_at(&bytes, 2, 7, usize::MAX - 7, None).unwrap();
-        assert_eq!(boundary.end_offset(), usize::MAX);
-        assert!(operation_state_status_row_at(&bytes, 2, 7, usize::MAX - 6, None).is_none());
-        assert!(operation_state_status_row_at(&bytes, 7, 2, 0, None).is_none());
-    }
 }

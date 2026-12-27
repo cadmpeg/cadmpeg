@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum OffsetSide<V = Vector3> {
     /// Unit plane normal defining the positive offset side.
     PlaneNormal {
@@ -40,6 +41,18 @@ pub enum OffsetSide<V = Vector3> {
     },
 }
 
+/// A constant offset to the side that the cross product of a normal and the
+/// source tangent gives. It has the parameterization of its source.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PlaneOffset<'a> {
+    /// Curve being offset.
+    pub source: &'a CurveId,
+    /// Unit normal.
+    pub normal: Vector3,
+    /// Signed distance.
+    pub distance: f64,
+}
+
 /// Parameter interval and optional variable-distance law of a curve offset.
 #[derive(
     Debug,
@@ -51,6 +64,7 @@ pub enum OffsetSide<V = Vector3> {
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum CurveOffsetRange<R = f64> {
     /// Constant-distance offset over a retained source interval.
     Uniform {
@@ -68,12 +82,9 @@ pub enum CurveOffsetRange<R = f64> {
     },
 }
 
-/// The refusal of a curve offset whose distance, side, range or law is
-/// invalid.
 pub(crate) const INVALID_CURVE_OFFSET: &str =
     "curve offset distance, side, range, or law is invalid";
 
-/// Admit a curve-offset interval with the curve-offset refusal.
 pub(super) fn admit_curve_offset_interval(
     range: [f64; 2],
 ) -> Result<crate::topology::IncreasingParameterInterval, ProceduralGeometryError> {
@@ -81,7 +92,6 @@ pub(super) fn admit_curve_offset_interval(
         .ok_or(ProceduralGeometryError::Payload(INVALID_CURVE_OFFSET))
 }
 
-/// Read a curve-offset interval with the curve-offset refusal.
 pub(super) fn deserialize_curve_offset_interval<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<crate::topology::IncreasingParameterInterval, D::Error> {
@@ -120,6 +130,7 @@ impl CurveOffsetRange {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum CurveOffsetLawBasis {
     /// Distance measured along the source curve from the offset interval start.
     ArcLength,
@@ -133,6 +144,8 @@ pub enum CurveOffsetLawBasis {
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "u8", into = "u8")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
 pub struct CurveOffsetCoordinate(u8);
 
 one_zero_wrapper!(CurveOffsetCoordinate);
@@ -177,6 +190,7 @@ impl From<CurveOffsetCoordinate> for u8 {
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum CurveOffsetDistanceLaw<R = f64> {
     /// Linear interpolation between two distance controls.
     Linear {

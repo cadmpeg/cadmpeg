@@ -46,6 +46,8 @@ mod ol;
 mod package;
 mod pvs;
 mod read;
+mod tlv;
+mod tolerance;
 
 #[doc(hidden)]
 pub mod fuzz;
@@ -68,6 +70,10 @@ impl CodecBackend for PvzCodec {
         prefix: View<'_>,
     ) -> Result<Confidence, CodecError> {
         detect::confidence(ctx, prefix.window())
+    }
+
+    fn is_package(members: &[&str]) -> bool {
+        members.iter().any(|name| package::is_structure_name(name))
     }
 
     fn inspect_impl(

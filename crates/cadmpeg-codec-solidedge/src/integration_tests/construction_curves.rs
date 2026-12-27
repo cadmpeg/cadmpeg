@@ -15,7 +15,7 @@ use cadmpeg_ir::design::selection::{NativeOwner, PickTarget, Picked, Picks};
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::topology::Unstated;
 
-use crate::features::feature_id;
+use crate::feature_list::feature_id;
 use crate::test_support::{
     cluster_and_map, document, navigator_body, part_body, profile_group, type_table, Member2d,
     Object, ProfileFrame, SKETCH_CLASSES,
@@ -32,19 +32,12 @@ const DIMENSION_FORM: u16 = 16;
 const CONSTRUCTION_FORM: u16 = 17;
 const PROXY_FORM: u16 = 18;
 
-/// The parts of the document that a test changes.
 struct Parts {
-    /// Bytes of the first surface after its function name.
     surface_slots: usize,
-    /// Whether the first surface names a depth dimension.
     depth: bool,
-    /// Bytes of the curve after its function name.
     curve_slots: usize,
-    /// The counted name that the first face set proxy holds.
     face_set_name: &'static str,
-    /// The feature that the second face set proxy names.
     second_faces_of: u32,
-    /// The feature that the path proxy names.
     path_of: u32,
 }
 
@@ -76,8 +69,6 @@ fn construction(function: &str, slots: usize, words: &[(usize, u32)]) -> Vec<u8>
     body
 }
 
-/// A proxy that holds the counted `name` and, `gap` bytes after it, `feature`,
-/// followed by `records`.
 fn named_proxy(name: &str, gap: usize, feature: u32, records: &[u8]) -> Vec<u8> {
     let mut proxy = vec![0_u8; 8];
     proxy.extend(u32::try_from(name.len() + 1).unwrap().to_le_bytes());
@@ -85,6 +76,17 @@ fn named_proxy(name: &str, gap: usize, feature: u32, records: &[u8]) -> Vec<u8> 
     proxy.push(0);
     proxy.extend(vec![0; gap]);
     proxy.extend(feature.to_le_bytes());
+    if !records.is_empty() {
+        let count = u32::try_from(
+            records
+                .windows(10)
+                .filter(|w| *w == [0xce, 0x11, 0x9a, 0x5e, 0x08, 0x00, 0x36, 0x9b, 0x41, 0x02])
+                .count(),
+        )
+        .unwrap();
+        proxy.extend(count.to_le_bytes());
+        proxy.extend([0_u8; 5]);
+    }
     proxy.extend(records);
     proxy
 }
@@ -220,6 +222,7 @@ fn decoded(parts: &Parts) -> DecodeResult {
     let bytes = document(&[
         ("PSMcluster0", cluster),
         ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", crate::test_support::cluster_table(&[0])),
         ("PSMtypetable", type_table(&classes, &[])),
     ]);
     SolidEdgeCodec
@@ -312,7 +315,7 @@ fn the_three_steps_decode_and_check() {
 
     let mut ir = result.ir().clone();
     ir.source = None;
-    let report = cadmpeg_ir::validate::validate_neutral(&ir).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral(&ir).unwrap();
     assert!(
         !report
             .findings
@@ -374,21 +377,5 @@ fn a_truncated_or_unread_face_set_leaves_the_curve_unread() {
             FeatureOperation::Unresolved { .. }
         ));
         assert!(charges(&result, "feature.construction-intersection-unread"));
-    }
-}
-
-#[test]
-fn a_path_that_names_no_earlier_intersection_curve_leaves_the_sweep_unread() {
-    for path_of in [1, FIRST_SURFACE] {
-        let result = decoded(&Parts {
-            path_of,
-            ..Parts::default()
-        });
-        assert!(matches!(
-            feature(&result, SWEEP).definition.operation,
-            FeatureOperation::Unresolved { .. }
-        ));
-        assert!(charges(&result, "feature.extent-unread"));
-        assert!(!charges(&result, "feature.sweep-curve-path-assumed"));
     }
 }

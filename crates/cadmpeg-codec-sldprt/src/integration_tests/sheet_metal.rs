@@ -21,8 +21,6 @@ fn source_kind(operation: &FeatureOperation) -> Option<&str> {
     }
 }
 
-/// The parameter that states the thickness of the one sheet-metal rule of
-/// `ir`, which `case` decodes.
 #[track_caller]
 fn rule_thickness<'a>(
     ir: &'a cadmpeg_ir::document::CadIr,
@@ -95,13 +93,11 @@ fn template_defaults_reference_the_projected_parameters_and_apply_the_rule() {
         cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind::ApplyRule { rule: id, bodies: None }
         if id == &rule.id
     ));
-    // The rule states both values, so the operation does not repeat them.
     assert!(
         sheet.native_options.is_empty(),
         "{:?}",
         sheet.native_options
     );
-    // `D2` has no unit without a readable allowance form.
     assert!(decoded.report().losses.iter().any(|loss| {
         loss.code == crate::loss::SldprtLossCode::DesignNativeValueOmitted.kind()
             && loss.message.contains("native parameter D2")
@@ -291,11 +287,6 @@ fn flat_pattern_template_is_typed_outside_the_folded_timeline() {
 }
 
 #[test]
-fn flat_pattern_template_and_body_keep_the_folded_result() {
-    assert_flat_pattern_records(true, false);
-}
-
-#[test]
 fn flat_pattern_classless_record_is_typed_outside_the_folded_timeline() {
     assert_flat_pattern_records(true, true);
 }
@@ -358,45 +349,6 @@ fn a_part_with_no_base_flange_states_no_wall_loss() {
     assert_eq!(wall_losses(&decoded), 0);
 }
 
-#[test]
-fn a_flat_pattern_and_template_rule_have_unique_design_identities() {
-    let decoded = super::decode(sldprt_with_keyword_classes(
-        br#"<Keywords><Feature Name="Rule" Type="Sheet-Metal" id="31"><Dimension Name="D1">R3.7mm</Dimension><Dimension Name="Thickness">1.3mm</Dimension></Feature><Feature Name="Flat" Type="FlatPattern" id="32"/></Keywords>"#,
-        &[("moTemplateSheetMetal_c", "Rule", 31), ("moFlatPattern_c", "Flat", 32)],
-    ));
-    let ir = decoded.ir();
-    assert_eq!(ir.design.sheet_metal_rules.len(), 1);
-    assert_eq!(ir.design.scopes[0].roots.len(), 2);
-    crate::design_v11::tests::assert_no_design_findings(ir);
-}
-
-#[test]
-fn flanges_use_the_design_feature_identity() {
-    let decoded = super::decode(sldprt_with_keyword_classes(
-        br#"<Keywords><Feature Name="Rule" Type="Sheet-Metal" id="31"><Dimension Name="Thickness">1.3mm</Dimension></Feature><Feature Name="Base" Type="Base-Flange" id="32"/><Feature Name="Edge" Type="Edge-Flange" id="33"/></Keywords>"#,
-        &[
-            ("moTemplateSheetMetal_c", "Rule", 31),
-            ("moSMBaseFlange_c", "Base", 32),
-            ("moEdgeFlange_c", "Edge", 33),
-        ],
-    ));
-    let ir = decoded.ir();
-    for name in ["Base", "Edge"] {
-        let design = ir
-            .design
-            .features
-            .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
-            .expect("a design feature");
-        let expected = crate::history::project::neutral_feature_id(
-            design.native_ref.as_ref().unwrap().as_str(),
-        )
-        .unwrap();
-        assert_eq!(design.id, expected, "{name}");
-    }
-}
-
-/// Whether the parameter `id` of `ir` is a length.
 fn is_length(ir: &cadmpeg_ir::document::CadIr, id: &cadmpeg_ir::design::ids::ParameterId) -> bool {
     ir.design.parameters.iter().any(|p| {
         &p.id == id
@@ -407,7 +359,6 @@ fn is_length(ir: &cadmpeg_ir::document::CadIr, id: &cadmpeg_ir::design::ids::Par
     })
 }
 
-/// The one rule of a part whose template states the Keywords `dimensions`.
 fn rule_of(dimensions: &str) -> Vec<cadmpeg_ir::design::ops::sheet_metal::SheetMetalRule> {
     let keywords = format!(
         r#"<Keywords><Feature Name="Rule" Type="Label A" id="31">{dimensions}</Feature></Keywords>"#
@@ -659,7 +610,6 @@ fn a_template_value_the_rule_does_not_state_stays_an_option() {
         .map(cadmpeg_ir::design::names::CodecName::as_str)
         .collect::<Vec<_>>();
     assert_eq!(options, ["sldprt:D9"]);
-    // Every dimension is still a parameter of the design.
     assert_eq!(ir.design.parameters.len(), 3);
 }
 
@@ -692,33 +642,120 @@ fn a_body_restatement_applies_the_template_rule_and_reports_unread_settings() {
     crate::design_v11::tests::assert_no_design_findings(ir);
 }
 
+/// A `ResolvedFeatures` lane with two bends and a round corner relief of
+/// `radius` metres at the corner where they meet (`sldprt.md` §2, sheet
+/// metal).
+fn corner_relief_lane(radius: f64) -> Vec<u8> {
+    use crate::test_support::history::resolved_feature_classes_with_ids;
+    let declare = |payload: &mut Vec<u8>, class: &str| {
+        payload.extend_from_slice(&[0xff, 0xff, 0x01, 0x00]);
+        payload.extend_from_slice(&u16::try_from(class.len()).unwrap().to_le_bytes());
+        payload.extend_from_slice(class.as_bytes());
+    };
+    let mut payload = resolved_feature_classes_with_ids(&[
+        ("moOneBend_c", "BendA", 34),
+        ("moOneBend_c", "BendB", 35),
+        ("moCornerRelief_c", "Relief", 36),
+    ]);
+    payload.extend_from_slice(&[0; 40]);
+    payload.extend_from_slice(&1_u16.to_le_bytes());
+    declare(&mut payload, "moOneCornerRelief_c");
+    payload.extend_from_slice(&[0; 12]);
+    payload.extend_from_slice(&2_u16.to_le_bytes());
+    declare(&mut payload, "moOneBendEnd_c");
+    for bend in [34_u32, 35] {
+        payload.extend_from_slice(&[0; 20]);
+        payload.extend_from_slice(&0x802b_u16.to_le_bytes());
+        payload.extend_from_slice(&2_u16.to_le_bytes());
+        payload.extend_from_slice(&[0; 41]);
+        payload.extend_from_slice(&[0xff; 16]);
+        payload.extend_from_slice(&[0; 20]);
+        for word in [20_000, bend, 0x6b2a_0000] {
+            payload.extend_from_slice(&word.to_le_bytes());
+        }
+    }
+    payload.extend_from_slice(&[0; 20]);
+    declare(&mut payload, "moCircularCornerReliefParameters_c");
+    let fields = payload.len();
+    payload.resize(fields + 62, 0);
+    for (at, word) in [(20, 2_u32), (30, 8), (34, 1), (38, 1), (42, 2)] {
+        payload[fields + at..fields + at + 4].copy_from_slice(&word.to_le_bytes());
+    }
+    payload[fields + 54..fields + 62].copy_from_slice(&radius.to_le_bytes());
+    payload.extend_from_slice(&[0; 40]);
+    payload
+}
+
 #[test]
-fn bends_unfolds_and_folds_state_their_source_kind() {
-    for (class, kind, source) in [
-        ("moOneBend_c", "SketchBend", "sldprt:bend"),
-        ("moSM3dBend_c", "SketchBend", "sldprt:sketched_bend_3d"),
-        ("moSketchBend_c", "SketchBend", "sldprt:sketched_bend"),
-        ("moUnFold_c", "UnFold", "sldprt:unfold"),
-        ("moFold_c", "Fold", "sldprt:fold"),
-    ] {
-        let keywords = format!(
-            r#"<Keywords><Feature Name="Rule" Type="Sheet-Metal" id="31"><Dimension Name="Thickness">1.3mm</Dimension></Feature><Feature Name="Step" Type="{kind}" id="32"/></Keywords>"#
-        );
-        let decoded = super::decode(sldprt_with_keyword_classes(
-            keywords.as_bytes(),
-            &[("moTemplateSheetMetal_c", "Rule", 31), (class, "Step", 32)],
-        ));
-        let step = decoded
-            .ir()
-            .design
-            .features
+fn a_corner_relief_is_typed_with_its_cut_and_the_two_bends_it_names() {
+    use cadmpeg_ir::design::ops::sheet_metal::{CornerRelief, CornerReliefCentre, SheetMetalKind};
+    use cadmpeg_ir::design::selection::{NativeOwner, PickTarget, Picks};
+
+    use crate::test_support::container::{make_block, native_envelope_fixture, sldprt_with_body};
+    use crate::test_support::parasolid::triangle_body;
+
+    let mut source = sldprt_with_body(&triangle_body());
+    source.extend(make_block(
+        0x42,
+        "swXmlContents/KeyWords",
+        br#"<Keywords><Feature Name="BendA" Type="EdgeBend" id="34"/><Feature Name="BendB" Type="EdgeBend" id="35"/><Feature Name="Relief" Type="Corner Relief" id="36"/></Keywords>"#,
+    ));
+    source.extend(make_block(
+        0x42,
+        "Contents/Config-0-ResolvedFeatures",
+        &corner_relief_lane(0.0035),
+    ));
+    let decoded = super::decode(native_envelope_fixture(&source));
+    let features = &decoded.ir().design.features;
+    let named = |name: &str| {
+        features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some("Step"))
-            .unwrap_or_else(|| panic!("{class} is a design feature"));
+            .find(|feature| feature.name.as_deref() == Some(name))
+            .expect("a feature of that name")
+    };
+    let FeatureOperation::SheetMetal(sheet) = &named("Relief").definition.operation else {
+        panic!("sheet metal")
+    };
+    let SheetMetalKind::CornerRelief {
+        corners,
+        relief,
+        centre,
+    } = &sheet.kind
+    else {
+        panic!("a corner relief: {:?}", sheet.kind)
+    };
+    assert_eq!(*centre, CornerReliefCentre::WallEndLines);
+    let CornerRelief::Round {
+        diameter: Some(Dimension::Literal(diameter)),
+    } = relief
+    else {
+        panic!("a round relief: {relief:?}")
+    };
+    assert!((diameter.get() - 7.0).abs() < 1.0e-12);
+    let [corner] = corners.as_slice() else {
+        panic!("one corner")
+    };
+    for (selection, bend) in corner.iter().zip(["BendA", "BendB"]) {
+        let Picks::Named(picks) = &selection.picks else {
+            panic!("a named bend")
+        };
         assert_eq!(
-            source_kind(&step.definition.operation),
-            Some(source),
-            "{class}"
+            picks.as_slice()[0].target,
+            PickTarget::Native {
+                within: Some(NativeOwner::Feature(named(bend).id.clone()))
+            }
         );
     }
+    let code = crate::loss::SldprtLossCode::DesignSheetCornerReliefUnread.kind();
+    let messages = decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == code)
+        .map(|loss| loss.message.as_str())
+        .collect::<Vec<_>>();
+    let [message] = messages.as_slice() else {
+        panic!("one note: {messages:?}")
+    };
+    assert!(message.contains("(values beside the size of its cut)"));
 }

@@ -1,21 +1,18 @@
 //! The turn sense a revolution object stores (sldprt.md §2.3).
 
 use super::{is_class_token, DeclaredEnd, CLASS_MARKER};
-use crate::carchive::declaration::declaration_at;
+use crate::declaration::declaration_at;
 use crate::layout::revolution_turn_block as turn;
+use crate::sole::sole;
 use cadmpeg_core::decode::View;
 
-/// Which way a revolution turns about the axis direction its record stores.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TurnSense {
-    /// The reverse byte is `0`.
     Stored,
-    /// The reverse byte is `1`.
     Reversed,
 }
 
 impl TurnSense {
-    /// The value of the `TurnSense` property.
     pub(crate) const fn property(self) -> &'static str {
         match self {
             Self::Stored => "Stored",
@@ -62,10 +59,5 @@ pub(crate) fn turn_sense(payload: &[u8], start: usize, end: usize) -> Option<Tur
                 || View::u16_le_at(payload, axis).is_some_and(is_class_token)))
         .then_some(sense)
     };
-    let mut senses = (start..end).filter_map(sense_at);
-    let sense = senses.next()?;
-    senses.next().is_none().then_some(sense)
+    sole((start..end).filter_map(sense_at))
 }
-
-#[cfg(test)]
-mod tests;

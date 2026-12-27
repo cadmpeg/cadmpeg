@@ -10,7 +10,6 @@ use std::ops::Add;
 pub(crate) mod scan;
 
 u8_discriminator! {
-    /// Position in the four-reference column-row lane.
     #[derive(PartialOrd, Ord)]
     pub(crate) ColumnRowSlot {
         Zero = 0,

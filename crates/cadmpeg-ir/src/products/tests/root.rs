@@ -8,15 +8,7 @@ use crate::products::{ExternalDocument, InstanceBodies, ProductDefinition, Stora
 use crate::topology::{Body, BodyKind};
 
 fn body(id: &str) -> Body {
-    Body {
-        unstated: None,
-        id: id.try_into().unwrap(),
-        kind: BodyKind::Solid,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-    }
+    Body::new(id.try_into().unwrap(), BodyKind::Solid)
 }
 
 fn root_id() -> ProductDefinitionId {
@@ -47,7 +39,6 @@ fn a_geometry_document_gains_a_root_that_owns_its_top() {
         }
     );
 
-    // A second call adds nothing.
     let again = ir.clone();
     ir.state_root_definition(&ctx, root_id(), ExternalDocument::default())
         .unwrap();
@@ -73,11 +64,10 @@ fn a_stated_root_is_kept_and_owns_only_what_no_definition_holds() {
         ExternalDocument::default(),
     );
     assembly.instance_bodies.push(InstanceBodies {
-        occurrence: OccurrencePath(vec![PathStep {
-            occurrence: StepRef::Occurrence("test:model:occurrence#part".try_into().unwrap()),
-            configuration: None,
-        }]),
         bodies: vec!["test:model:body#cut".try_into().unwrap()],
+        ..InstanceBodies::new(OccurrencePath(vec![PathStep::new(StepRef::Occurrence(
+            "test:model:occurrence#part".try_into().unwrap(),
+        ))]))
     });
     ir.model.product_definitions.extend([part, assembly]);
     let root = ir

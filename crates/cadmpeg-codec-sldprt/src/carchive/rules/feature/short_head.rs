@@ -4,7 +4,6 @@
 use super::super::super::reader::{Reader, Res};
 use super::tailat;
 
-/// The flat pattern bend class (`moUiBend_c`).
 pub(super) const UI_BEND: &[&str] = &["moUiBend_c"];
 /// The zero bytes between u32 `1` and the fixed bytes of a block's short head.
 pub(super) const ZEROS: usize = 4;
@@ -24,6 +23,3 @@ pub(super) fn lead(r: &Reader<'_>, fixed: usize) -> Res<Option<usize>> {
     }
     Ok(None)
 }
-
-#[cfg(test)]
-mod tests;

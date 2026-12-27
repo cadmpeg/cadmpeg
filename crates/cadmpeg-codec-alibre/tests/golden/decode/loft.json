@@ -405,9 +405,113 @@
             "operation": {
               "kind": "loft",
               "value": {
+                "correspondence": {
+                  "connectors": [],
+                  "mode": {
+                    "kind": "native",
+                    "value": "alibre:loft-joints"
+                  }
+                },
                 "cross": [],
                 "guides": [],
-                "native_options": {},
+                "native_options": {
+                  "alibre:loft-joints": {
+                    "kind": "list",
+                    "value": [
+                      {
+                        "kind": "list",
+                        "value": [
+                          {
+                            "kind": "point",
+                            "value": {
+                              "x": 10.0,
+                              "y": 10.0,
+                              "z": 0.0
+                            }
+                          },
+                          {
+                            "kind": "point",
+                            "value": {
+                              "x": 8.0,
+                              "y": 0.0,
+                              "z": 20.0
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "kind": "list",
+                        "value": [
+                          {
+                            "kind": "point",
+                            "value": {
+                              "x": 10.0,
+                              "y": -10.0,
+                              "z": 0.0
+                            }
+                          },
+                          {
+                            "kind": "point",
+                            "value": {
+                              "x": 5.656854249492378,
+                              "y": -5.6568542494923815,
+                              "z": 20.0
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "kind": "list",
+                        "value": [
+                          {
+                            "kind": "point",
+                            "value": {
+                              "x": -10.0,
+                              "y": -10.0,
+                              "z": 0.0
+                            }
+                          },
+                          {
+                            "kind": "point",
+                            "value": {
+                              "x": -5.65685424949238,
+                              "y": -5.65685424949238,
+                              "z": 20.0
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "kind": "list",
+                        "value": [
+                          {
+                            "kind": "point",
+                            "value": {
+                              "x": -10.0,
+                              "y": 10.0,
+                              "z": 0.0
+                            }
+                          },
+                          {
+                            "kind": "point",
+                            "value": {
+                              "x": -5.65685424949238,
+                              "y": 5.65685424949238,
+                              "z": 20.0
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  "alibre:step-data-attributes": {
+                    "kind": "text",
+                    "value": {
+                      "kind": "literal",
+                      "value": "[List([]), Int(0), List([Ref(165), Ref(166)]), List([]), Int(2048), List([Real(1.0), Real(1.0)]), List([Real(0.1), Real(0.1)]), List([Real(0.0), Real(0.0)]), List([Enum(\"F\"), Enum(\"F\")]), Int(4), Enum(\"F\")]"
+                    }
+                  }
+                },
                 "output": {
                   "body": {
                     "kind": "solid"
@@ -418,6 +522,10 @@
                 },
                 "sections": [
                   {
+                    "condition": {
+                      "kind": "free",
+                      "value": {}
+                    },
                     "form": {
                       "at": {
                         "kind": "input"
@@ -437,6 +545,10 @@
                     }
                   },
                   {
+                    "condition": {
+                      "kind": "free",
+                      "value": {}
+                    },
                     "form": {
                       "at": {
                         "kind": "input"
@@ -456,7 +568,12 @@
                     }
                   }
                 ],
-                "shape": {},
+                "shape": {
+                  "ruled": {
+                    "kind": "literal",
+                    "value": true
+                  }
+                },
                 "source_settings": {}
               }
             }
@@ -526,7 +643,7 @@
               "value": {
                 "measures": [],
                 "refs": [],
-                "text": "20[mm]"
+                "text": "0.78740157480315[in]"
               }
             }
           },
@@ -548,12 +665,6 @@
           },
           "scope": "alibre:model:product-definition#root",
           "source_settings": {},
-          "unit": [
-            {
-              "power": 1,
-              "symbol": "mm"
-            }
-          ],
           "value": {
             "kind": "number",
             "value": 20.0
@@ -1233,8 +1344,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                1.0
+                1.0,
+                0.0
               ],
               "pcurve": "alibre:brep:entity#141"
             }
@@ -1313,8 +1424,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                2.0
+                2.0,
+                0.0
               ],
               "pcurve": "alibre:brep:entity#55"
             }
@@ -1385,8 +1496,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                1.0
+                1.0,
+                0.0
               ],
               "pcurve": "alibre:brep:entity#80"
             }
@@ -1417,8 +1528,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                2.0
+                2.0,
+                0.0
               ],
               "pcurve": "alibre:brep:entity#93"
             }
@@ -1441,8 +1552,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                2.0
+                2.0,
+                0.0
               ],
               "pcurve": "alibre:brep:entity#98"
             }
@@ -1473,8 +1584,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                -1.0
+                -1.0,
+                0.0
               ],
               "pcurve": "alibre:brep:entity#112"
             }
@@ -1505,8 +1616,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                1.0
+                1.0,
+                0.0
               ],
               "pcurve": "alibre:brep:entity#119"
             }
@@ -1537,8 +1648,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                2.0
+                2.0,
+                0.0
               ],
               "pcurve": "alibre:brep:entity#131"
             }
@@ -4522,8 +4633,33 @@
     },
     "ir_version": "11",
     "model": {
-      "appearance_bindings": [],
-      "appearances": [],
+      "appearance_bindings": [
+        {
+          "appearance": "alibre:model:appearance#face-color",
+          "channels": {},
+          "id": "alibre:model:appearance-binding#face-color",
+          "target": {
+            "entity": {
+              "kind": "definition",
+              "value": "alibre:model:product-definition#root"
+            }
+          }
+        }
+      ],
+      "appearances": [
+        {
+          "base_color": {
+            "a": 1.0,
+            "b": 0.8823529411764706,
+            "g": 0.8823529411764706,
+            "r": 0.8823529411764706
+          },
+          "id": "alibre:model:appearance#face-color",
+          "properties": {},
+          "schema": "Face Color",
+          "textures": []
+        }
+      ],
       "articulations": [],
       "assets": [],
       "attributes": [
@@ -7148,11 +7284,15 @@
           "instance_bodies": [],
           "kind": "part",
           "occurrences": [],
+          "source_name": "loft",
           "storage": {
-            "document": {},
+            "document": {
+              "document_id": "78971A41-638D-4BC6-836A-A720B09471D6"
+            },
             "kind": "file"
           },
           "units": {
+            "angle": "deg",
             "length": "in"
           }
         }
@@ -7170,6 +7310,140 @@
             "id": "alibre:asm:body-native-key#0",
             "record_index": 0,
             "source_brep": "SAB_DATA"
+          }
+        ],
+        "document_settings": [
+          {
+            "id": "alibre:model:document-settings#root",
+            "records": {
+              "176": "PRODUCTVERSION('PRODUCTVERSION 28,1,1,28227')",
+              "177": "PRODUCTVERSION('PRODUCTVERSION 28,1,1,28227')",
+              "178": "PRODUCTVERSION('PRODUCTVERSION 28,1,1,28227')",
+              "179": "PRODUCTVERSION('PRODUCTVERSION 28,1,1,28227')",
+              "180": "PRODUCTVERSION('PRODUCTVERSION 28,1,1,28227')",
+              "181": "PRODUCTVERSION('PRODUCTVERSION 28,1,1,28227')",
+              "182": "PRODUCTVERSION('PRODUCTVERSION 28,1,1,28227')",
+              "183": "PRODUCTVERSION('PRODUCTVERSION 28,1,1,28227')",
+              "184": "PRODUCTVERSION('PRODUCTVERSION 28,1,1,28227')",
+              "185": "PRODUCTVERSION('PRODUCTVERSION 28,1,1,28227')",
+              "186": "PRODUCTVERSION('PRODUCTVERSION 28,1,1,28227')",
+              "187": "PRODUCTVERSION('PRODUCTVERSION 28,1,1,28227')",
+              "188": "PRODUCTVERSION('PRODUCTVERSION 28,1,1,28227')",
+              "189": "PRODUCTVERSION('PRODUCTVERSION 28,1,1,28227')",
+              "190": "PRODUCTVERSION('PRODUCTVERSION 28,1,1,28227')",
+              "259": "LINEPATTERN((),'','1')",
+              "260": "CARTESIAN_POINT($,(0.0,0.0))",
+              "275": "ANGLEUV(0.785398163397448)",
+              "276": "HATCHSEGMENT(#275,#260,0.0,0.125,#259)",
+              "277": "HATCHPATTERN('ANSI31','ANSI31 (Iron BrickStone), ANSI Iron, Brick, Stone masonry',(#276))",
+              "278": "HATCHPATTERNPAIR('Hatch Pattern',#277)",
+              "279": "FONTDESCRIPTION('Microsoft Sans Serif',12.0,0,0,.F.,.F.,.F.,1,0)",
+              "280": "FONTDESCRIPTIONPAIR('Dimension Text Font',#279)",
+              "281": "FONTDESCRIPTIONPAIR('Tolerance Font',#279)",
+              "282": "BOOLEANVALUEPAIR('Text Size In Points',.F.)",
+              "283": "BOOLEANVALUEPAIR('Show Dimension Units',.F.)",
+              "284": "BOOLEANVALUEPAIR('Show Leading Zero',.F.)",
+              "285": "BOOLEANVALUEPAIR('Trailing Zeros Status',.T.)",
+              "286": "BOOLEANVALUEPAIR('Use Adaptive Meshing',.F.)",
+              "287": "BOOLEANVALUEPAIR('Show Dual Dimensions',.F.)",
+              "288": "BOOLEANVALUEPAIR('Dual Show Leading Zero',.F.)",
+              "289": "BOOLEANVALUEPAIR('Dual Trailing Zeros Status',.T.)",
+              "290": "BOOLEANVALUEPAIR('Show Negative Ordinate Values',.F.)",
+              "291": "BOOLEANVALUEPAIR('Enable Circular Center Line Dimension',.T.)",
+              "292": "BOOLEANVALUEPAIR('Show Circular Center Line Dimension As Diametric',.F.)",
+              "293": "BOOLEANVALUEPAIR('Dimension Show Parenthesis',.F.)",
+              "294": "BOOLEANVALUEPAIR('Tolerance Hide Sign on Zero Values',.F.)",
+              "295": "BOOLEANVALUEPAIR('Use Density Material',.F.)",
+              "296": "REALVALUEPAIR('Distance Increment V7',0.254)",
+              "297": "REALVALUEPAIR('Angle Increments',0.0174532925199433)",
+              "298": "REALVALUEPAIR('Auto Explode Distance',0.1)",
+              "299": "REALVALUEPAIR('Text Size',8.25)",
+              "300": "REALVALUEPAIR('Arrow Length',1.524)",
+              "301": "REALVALUEPAIR('Arrow Width',0.635)",
+              "302": "REALVALUEPAIR('Arrow Second Length',1.524)",
+              "303": "REALVALUEPAIR('Arrow Second Width',0.635)",
+              "304": "REALVALUEPAIR('Dimension Line Overshoot',6.35)",
+              "305": "REALVALUEPAIR('Extention Gap',1.5875)",
+              "306": "REALVALUEPAIR('Extention Overshoot',1.5875)",
+              "307": "REALVALUEPAIR('Shoulder Length',6.35)",
+              "308": "REALVALUEPAIR('Text Gap',1.5875)",
+              "309": "REALVALUEPAIR('Tolerance Lower Value',0.0)",
+              "310": "REALVALUEPAIR('Tolerance Lower Angle Value',0.0)",
+              "311": "REALVALUEPAIR('Tolerance Upper Value',0.0)",
+              "312": "REALVALUEPAIR('Tolerance Upper Angle Value',0.0)",
+              "313": "REALVALUEPAIR('Hatching Scale',1.0)",
+              "314": "REALVALUEPAIR('Hatching Angle',0.0)",
+              "315": "REALVALUEPAIR('Density',1.0)",
+              "316": "MEASUREMENTSEGMENTFORMAT(10.0,.F.,.T.,1,'','','\"',1,3,0,25.4,1,.F.)",
+              "317": "MEASUREMENTSEGMENTFORMAT(10.0,.F.,.T.,1,'','','\"',1,3,0,25.4,1,.F.)",
+              "318": "MEASUREMENTSEGMENTFORMAT(1.0,.F.,.T.,1,'','','°',1,3,0,0.0174532925199433,1,.F.)",
+              "319": "MEASUREMENTSEGMENTFORMAT(10.0,.F.,.T.,1,'','','mm',1,3,0,1.0,1,.F.)",
+              "320": "MEASUREMENTFORMAT((#316),'','',0,.F.)",
+              "321": "MEASUREMENTFORMAT((#317),'','',0,.F.)",
+              "322": "MEASUREMENTFORMAT((#318),'','',0,.F.)",
+              "323": "MEASUREMENTFORMAT((#319),'','',0,.F.)",
+              "324": "MEASUREMENTFORMATPAIR('Distance Format',#320)",
+              "325": "MEASUREMENTFORMATPAIR('Volume Format',#321)",
+              "326": "MEASUREMENTFORMATPAIR('Angle Format',#322)",
+              "327": "MEASUREMENTFORMATPAIR('Dual Distance Format',#323)",
+              "328": "INTEGERVALUEPAIR('secureObjectType',2)",
+              "329": "INTEGERVALUEPAIR('subType',1)",
+              "330": "INTEGERVALUEPAIR('Locale ID',1033)",
+              "331": "INTEGERVALUEPAIR('Country Code',1)",
+              "332": "INTEGERVALUEPAIR('codepage',1252)",
+              "333": "INTEGERVALUEPAIR('Distance Units',3)",
+              "334": "INTEGERVALUEPAIR('Angle Units',0)",
+              "335": "INTEGERVALUEPAIR('Mass Units',0)",
+              "336": "INTEGERVALUEPAIR('Segments Per Circle',60)",
+              "337": "INTEGERVALUEPAIR('Dual Distance Units',0)",
+              "338": "INTEGERVALUEPAIR('Dual Placement',1)",
+              "339": "INTEGERVALUEPAIR('Default Dimension Style Id',0)",
+              "340": "INTEGERVALUEPAIR('Arrow Style',0)",
+              "341": "INTEGERVALUEPAIR('Arrow Second Style',0)",
+              "342": "INTEGERVALUEPAIR('Dimension Annotation Placement',0)",
+              "343": "INTEGERVALUEPAIR('Dimension Line Placement',0)",
+              "344": "INTEGERVALUEPAIR('Diametric Dimension Option',0)",
+              "345": "INTEGERVALUEPAIR('Chamfer Dimension Format Key',0)",
+              "346": "INTEGERVALUEPAIR('Chamfer Dimension Separator Key',0)",
+              "347": "INTEGERVALUEPAIR('Chamfer Dimension Annotation Placement Key',0)",
+              "348": "INTEGERVALUEPAIR('Design Cosmetic Thread Display',2)",
+              "349": "INTEGERVALUEPAIR('RealTimeFeaturePreview',2)",
+              "350": "INTEGERVALUEPAIR('Face Color',-1973791)",
+              "351": "INTEGERVALUEPAIR('Edge Color',-13158601)",
+              "352": "INTEGERVALUEPAIR('Face Reflectivity',0)",
+              "353": "INTEGERVALUEPAIR('Distance Precision',3)",
+              "354": "INTEGERVALUEPAIR('Segment Format',0)",
+              "355": "INTEGERVALUEPAIR('Angle Precision',2)",
+              "356": "INTEGERVALUEPAIR('Tolerance Type',0)",
+              "357": "INTEGERVALUEPAIR('Fit Tolerance Display',0)",
+              "358": "INTEGERVALUEPAIR('Dual Distance Precision',3)",
+              "359": "INTEGERVALUEPAIR('Dual Angle Untis',3)",
+              "360": "INTEGERVALUEPAIR('Dual Angle Precision',2)",
+              "361": "INTEGERVALUEPAIR('Hatching Color',-16777216)",
+              "362": "INTEGERVALUEPAIR('Hatching Line Weight',1)",
+              "363": "INTEGERVALUEPAIR('Density Mass Units',400)",
+              "364": "INTEGERVALUEPAIR('Density Distance Units',201)",
+              "365": "STRINGVALUEPAIR('name','loft')",
+              "366": "STRINGVALUEPAIR('description','')",
+              "367": "STRINGVALUEPAIR('number','')",
+              "368": "STRINGVALUEPAIR('Version_Comment','')",
+              "369": "STRINGVALUEPAIR('Default Units','cm')",
+              "370": "STRINGVALUEPAIR('Diameter Symbol','∅')",
+              "371": "STRINGVALUEPAIR('Radius Symbol','R')",
+              "372": "STRINGVALUEPAIR('THRU Symbol','THRU')",
+              "373": "STRINGVALUEPAIR('MIN Symbol','MIN')",
+              "374": "STRINGVALUEPAIR('MAX Symbol','MAX')",
+              "375": "STRINGVALUEPAIR('Default Dimension Style Name','Default')",
+              "376": "STRINGVALUEPAIR('Fit Tolerance Hole Deviation Value','')",
+              "377": "STRINGVALUEPAIR('Fit Tolerance Hole Grade Value','')",
+              "378": "STRINGVALUEPAIR('Fit Tolerance Shaft Deviation Value','')",
+              "379": "STRINGVALUEPAIR('Fit Tolerance Shaft Grade Value','')",
+              "380": "STRINGVALUEPAIR('Hatch Category','Material')",
+              "381": "STRINGVALUEPAIR('__MinorVersionNumber','1')",
+              "382": "STRINGVALUEPAIR('stepFileVersion','PRODUCTVERSION 28,1,1,28227')",
+              "383": "PROFILE((#365,#366,#367,#368,#328,#329,#330,#331,#332,#369,#324,#325,#326,#333,#334,#296,#297,#298,#299,#282,#283,#284,#285,#335,#286,#336,#287,#337,#288,#289,#338,#327,#370,#371,#372,#373,#374,#280,#375,#339,#300,#340,#301,#302,#341,#303,#342,#343,#304,#305,#306,#307,#308,#344,#290,#291,#292,#345,#346,#347,#348,#349,#350,#351,#352,#353,#354,#355,#293,#309,#310,#356,#311,#312,#281,#294,#376,#377,#378,#379,#357,#358,#359,#360,#278,#380,#313,#314,#361,#362,#315,#363,#364,#295,#381,#382))",
+              "97": "DESIGNPARTCONFIGURATION('Config<1>',0,0,2,3225,1,2,-1,(),(),($),(-1973791,0,-13158601,0,0,0,0),(),(),(),(),(),(),(),(),(),(),'',(),())"
+            }
           }
         ],
         "edge_continuities": [
@@ -7438,9 +7712,17 @@
     "source": {
       "attributes": {
         "acis_save_format_version": "3300",
+        "creation_author": "default user",
+        "creation_time": "23 Nov 2026 17:40:03 GMT",
         "kernel_family": "acis",
+        "last_accessed_author": "default user",
+        "last_accessed_time": "23 Nov 2026 17:40:03 GMT",
+        "last_modification_author": "default user",
+        "last_modification_time": "23 Nov 2026 17:40:03 GMT",
+        "minor_version_number": "1",
         "product_family": "Alibre, Inc",
-        "product_version": "ACIS 33.0.1 NT"
+        "product_version": "ACIS 33.0.1 NT",
+        "step_file_version": "PRODUCTVERSION 28,1,1,28227"
       },
       "identity": {
         "dialects": {
@@ -7514,36 +7796,12 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "source.streams-undecoded",
-            "kind": "metadata_not_transferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "streams without a decoder: PROP_DATA, VERSION, LIGHT_CONFIGURATION_DATA",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
             "code": "history.loft-settings-unmapped",
             "kind": "feature_history_retained",
             "namespace": "alibre"
           }
         },
-        "message": "state L1 holds loft settings after the section list, which the history does not map",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "history.presentation-unmapped",
-            "kind": "feature_history_retained",
-            "namespace": "alibre"
-          }
-        },
-        "message": "document profile pairs other than subType and the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
+        "message": "state L1 holds loft settings after the section list, which the history does not map; the stored side faces are straight between the two sections; no end condition shapes them at the first section; no end condition shapes them at the last section; 3 end(s) of the 4 edges between the side faces are no end of a curve of their section; the rule that matches the sections is not known, and another rule gives another shape",
         "severity": "warning"
       }
     ],
@@ -7646,6 +7904,16 @@
         "alibre:brep:entity#97": {
           "fields": {
             "geometry.value.direction": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:step:feature#202": {
+          "fields": {
+            "definition.operation.value.correspondence": "derived",
+            "definition.operation.value.native_options.alibre:loft-joints": "derived",
+            "definition.operation.value.sections.0.condition": "derived",
+            "definition.operation.value.sections.1.condition": "derived",
+            "definition.operation.value.shape.ruled": "derived"
           },
           "kind": "fields"
         }
@@ -8534,7 +8802,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "f127c681b1416f2b24f8f1ef36e4814d1088d02967d13fae06948e35beb2c7b6",
+    "content_digest": "a97929f690721376664c4c88721ea0138cb6abc0a7174e568af5f8b8e886cb11",
     "decode_digest": "fd43d82345eca4cb065d5390bd60c7d3569f6428dedb0baa639986feebfc3f46",
     "file_digests": {},
     "retained_records": {},

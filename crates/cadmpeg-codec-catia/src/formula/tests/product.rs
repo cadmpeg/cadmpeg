@@ -5,15 +5,14 @@ use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{Expression, Neutral, Node};
 use cadmpeg_ir::design::parameter::ParameterDefinition;
 
-use crate::decode::ModelingGraphScope;
 use crate::formula::{transfer_parameters, FormulaTransfer};
 use crate::native::CatiaNative;
+use crate::object_graph::ModelingGraphScope;
 use crate::test_support::test_product::{
     definition, entity, length, linked_identity, plain, stream, tag, with_list, with_text,
     ProductRecord, DOCUMENT,
 };
 
-/// A formula that reads the entity token `input` and drives the length 5.
 fn relation(input: &[u8]) -> ProductRecord {
     let (mut record, head) = plain(3, "RelationExpFct", "RelationExpFct");
     record.payload = vec![
@@ -79,19 +78,13 @@ fn a_formula_of_the_product_graph_transfers() {
     let [output, input] = transfer.parameters.as_slice() else {
         panic!("two parameters");
     };
-    let reference = ParameterRef {
-        target: RefTarget::Parameter(input.id.clone()),
-        through: None,
-    };
+    let reference = ParameterRef::new(RefTarget::Parameter(input.id.clone()));
     assert_eq!(
         output.definition,
         ParameterDefinition::Expression(Expression::Neutral(Neutral(Node::Reference(reference))))
     );
 }
 
-/// The input has a descriptor. The number after it is zero, or equal to the
-/// identity of the user's value 6, which transfers without a formula that reads
-/// it.
 #[test]
 fn a_formula_that_reads_a_parameter_of_another_document_is_counted() {
     for number in [0, 6] {

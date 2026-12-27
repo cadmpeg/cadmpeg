@@ -1,4 +1,3 @@
-use crate::native::attach::feature_projection::hole_axis_placements_for_operations;
 use crate::native::attach::feature_projection::hole_body_projection;
 use crate::native::attach::feature_projection::simple_hole_chamfers;
 use crate::native::attach::feature_projection::HoleGeometry;
@@ -6,6 +5,7 @@ use crate::native::attach::tests::hole_diameters_for_operations;
 use crate::native::attach::tests::simple_hole_diameters;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::geometry::SurfaceGeometry;
+use cadmpeg_test_support::ids::mint;
 
 #[test]
 fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
@@ -64,34 +64,33 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
             let surface = SurfaceId::mint(format!("test:model:entity#surface-{ordinal}"))
                 .expect("identity grammar");
             geometry.surfaces.push(Surface {
-                id: surface.clone(),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-                    cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                        Point3::new(f64::from(ordinal), 0.0, 0.0),
-                        Vector3::new(0.0, 1.0, 0.0),
-                        Vector3::new(1.0, 0.0, 0.0),
-                        2.55,
-                    )
-                    .unwrap(),
-                )),
                 source_object: None::<SourceObjectAssociation>,
+                ..Surface::new(
+                    surface.clone(),
+                    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+                        cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+                            Point3::new(f64::from(ordinal), 0.0, 0.0),
+                            Vector3::new(0.0, 1.0, 0.0),
+                            Vector3::new(1.0, 0.0, 0.0),
+                            2.55,
+                        )
+                        .unwrap(),
+                    )),
+                )
             });
-            geometry.faces.push(Face {
-                id: FaceId::mint(format!("test:model:entity#face-{ordinal}"))
+            geometry.faces.push(Face::new(
+                FaceId::mint(format!("test:model:entity#face-{ordinal}"))
                     .expect("identity grammar"),
-                shell: ShellId::mint("test:model:entity#shell").expect("identity grammar"),
+                mint::<ShellId>("test:model:entity#shell"),
                 surface,
-                sense: Sense::Reversed,
-                loops: cadmpeg_ir::topology::FaceLoops::unspecified(vec![
+                Sense::Reversed,
+                cadmpeg_ir::topology::FaceLoops::unspecified(vec![
                     LoopId::mint(format!("test:model:entity#loop-{ordinal}-0"))
                         .expect("identity grammar"),
                     LoopId::mint(format!("test:model:entity#loop-{ordinal}-1"))
                         .expect("identity grammar"),
                 ]),
-                name: None,
-                color: None,
-                tolerance: None,
-            });
+            ));
             for boundary in 0..2 {
                 let loop_id = LoopId::mint(format!("test:model:entity#loop-{ordinal}-{boundary}"))
                     .expect("identity grammar");
@@ -105,10 +104,9 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                     "test:model:entity#bore-coedge-{ordinal}-{boundary}"
                 ))
                 .expect("identity grammar");
-                geometry.curves.push(Curve {
-                    parameter_range: None,
-                    id: curve.clone(),
-                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+                geometry.curves.push(Curve::new(
+                    curve.clone(),
+                    CurveGeometry::Solved(SolvedCurveGeometry::Circle(
                         cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
                             Point3::new(f64::from(ordinal), f64::from(boundary), 0.0),
                             Vector3::new(0.0, 1.0, 0.0),
@@ -117,46 +115,38 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                         )
                         .unwrap(),
                     )),
-                    source_object: None,
-                });
+                ));
                 geometry.edges.push(Edge {
-                    id: edge.clone(),
-                    carrier: cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(curve)),
                     ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
-                        VertexId::mint("test:model:entity#vertex").expect("identity grammar"),
-                        VertexId::mint("test:model:entity#vertex").expect("identity grammar"),
+                        mint::<VertexId>("test:model:entity#vertex"),
+                        mint::<VertexId>("test:model:entity#vertex"),
                     )),
-                    tolerance: None,
+                    ..Edge::new(
+                        edge.clone(),
+                        cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(curve)),
+                    )
                 });
-                geometry.coedges.push(Coedge {
-                    id: coedge.clone(),
-                    owner_loop: loop_id,
+                geometry.coedges.push(Coedge::new(
+                    coedge.clone(),
+                    loop_id,
                     edge,
-                    radial_next: coedge,
-                    sense: Sense::Forward,
-                    pcurves: Vec::new(),
-                    use_curve: None,
-                });
+                    coedge,
+                    Sense::Forward,
+                ));
             }
         }
-        let body = BodyId::mint("test:model:entity#body").expect("identity grammar");
-        geometry.bodies.push(Body {
-            id: body.clone(),
-            kind: BodyKind::Solid,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
-        });
+        let body = mint::<BodyId>("test:model:entity#body");
+        geometry
+            .bodies
+            .push(Body::new(body.clone(), BodyKind::Solid));
         geometry.regions.push(Region::new(
-            RegionId::mint("test:model:entity#region").expect("identity grammar"),
+            mint::<RegionId>("test:model:entity#region"),
             body.clone(),
-            vec![ShellId::mint("test:model:entity#shell").expect("identity grammar")],
+            vec![mint::<ShellId>("test:model:entity#shell")],
         ));
         geometry.shells.push(Shell::new(
-            ShellId::mint("test:model:entity#shell").expect("identity grammar"),
-            RegionId::mint("test:model:entity#region").expect("identity grammar"),
+            mint::<ShellId>("test:model:entity#shell"),
+            mint::<RegionId>("test:model:entity#region"),
         ));
         let mut ir = CadIr::empty();
         ir.geometry = geometry;
@@ -170,8 +160,7 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                 &HoleGeometry::new(&ir),
                 &operations,
                 &std::collections::BTreeMap::new(),
-            )
-            .expect("complete bore bijection");
+            );
             assert_eq!(inferred.outputs, outputs);
             assert_eq!(
                 simple_hole_diameters(&ir, &templates, std::slice::from_ref(&group), &outputs,),
@@ -212,20 +201,20 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                     ),
                 ])
             );
-            assert!(hole_axis_placements_for_operations(
-                &HoleGeometry::new(&ir),
-                &operations,
-                &outputs
-            )
-            .is_empty());
-            assert!(hole_axis_placements_for_operations(
+            assert!(
+                hole_body_projection(&HoleGeometry::new(&ir), &operations, &outputs)
+                    .placements
+                    .is_empty()
+            );
+            assert!(hole_body_projection(
                 &HoleGeometry::new(&ir),
                 &operations,
                 &std::collections::BTreeMap::new()
             )
+            .placements
             .is_empty());
             let mut single_hole = ir.clone();
-            let kept = FaceId::mint("test:model:entity#face-1").expect("identity grammar");
+            let kept = mint::<FaceId>("test:model:entity#face-1");
             single_hole.geometry.faces.retain(|face| face.id == kept);
             let single_operation = [operations[1].clone()];
             let single_output = std::collections::BTreeMap::from([(
@@ -233,11 +222,12 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                 outputs[&operations[1]].clone(),
             )]);
             assert_eq!(
-                hole_axis_placements_for_operations(
+                hole_body_projection(
                     &HoleGeometry::new(&single_hole),
                     &single_operation,
                     &single_output
-                ),
+                )
+                .placements,
                 std::collections::BTreeMap::from([(
                     operations[1].clone(),
                     HolePosition::Axis {
@@ -267,11 +257,12 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
             )
             .unwrap();
             assert_eq!(
-                hole_axis_placements_for_operations(
+                hole_body_projection(
                     &HoleGeometry::new(&single_hole),
                     &single_operation,
                     &single_output
-                ),
+                )
+                .placements,
                 std::collections::BTreeMap::from([(
                     operations[1].clone(),
                     HolePosition::Axis {
@@ -325,11 +316,12 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                 .unwrap();
             }
             assert_eq!(
-                hole_axis_placements_for_operations(
+                hole_body_projection(
                     &HoleGeometry::new(&opposite_axis),
                     &single_operation,
                     &single_output
-                ),
+                )
+                .placements,
                 std::collections::BTreeMap::from([(
                     operations[1].clone(),
                     HolePosition::Axis {
@@ -390,7 +382,8 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                 &operations,
                 &std::collections::BTreeMap::new()
             )
-            .is_none());
+            .diameters
+            .is_empty());
             let unresolved_primary =
                 std::collections::BTreeMap::from([(operations[0].clone(), Vec::<BodyId>::new())]);
             assert!(hole_body_projection(
@@ -398,7 +391,8 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                 std::slice::from_ref(&operations[0]),
                 &unresolved_primary
             )
-            .is_none());
+            .diameters
+            .is_empty());
             assert_eq!(
                 simple_hole_diameters(
                     &ir,
@@ -486,37 +480,34 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                 radius,
             )
             .unwrap();
-            assert!(hole_axis_placements_for_operations(
+            assert!(hole_body_projection(
                 &HoleGeometry::new(&nonparallel),
                 &single_operation,
                 &single_output
             )
+            .placements
             .is_empty());
             let mut sheet = ir.clone();
             sheet.geometry.bodies[0].kind = BodyKind::Sheet;
             assert!(hole_diameters_for_operations(&sheet, &operations, &outputs).is_empty());
             let mut disconnected = ir.clone();
             disconnected.geometry.regions.push(Region::new(
-                RegionId::mint("test:model:entity#second-region").expect("identity grammar"),
+                mint::<RegionId>("test:model:entity#second-region"),
                 disconnected.geometry.bodies[0].id.clone(),
                 Vec::new(),
             ));
             assert!(hole_diameters_for_operations(&disconnected, &operations, &outputs).is_empty());
             let mut shared_carrier = ir.clone();
-            shared_carrier.geometry.faces.push(Face {
-                id: FaceId::mint("test:model:entity#unowned-shared-cylinder-face")
-                    .expect("identity grammar"),
-                shell: ShellId::mint("test:model:entity#unowned-shell").expect("identity grammar"),
-                surface: SurfaceId::mint("test:model:entity#surface-0").expect("identity grammar"),
-                sense: Sense::Reversed,
-                loops: cadmpeg_ir::topology::FaceLoops::unspecified(vec![
-                    LoopId::mint("test:model:entity#unowned-loop-a").expect("identity grammar"),
-                    LoopId::mint("test:model:entity#unowned-loop-b").expect("identity grammar"),
+            shared_carrier.geometry.faces.push(Face::new(
+                mint::<FaceId>("test:model:entity#unowned-shared-cylinder-face"),
+                mint::<ShellId>("test:model:entity#unowned-shell"),
+                mint::<SurfaceId>("test:model:entity#surface-0"),
+                Sense::Reversed,
+                cadmpeg_ir::topology::FaceLoops::unspecified(vec![
+                    mint::<LoopId>("test:model:entity#unowned-loop-a"),
+                    mint::<LoopId>("test:model:entity#unowned-loop-b"),
                 ]),
-                name: None,
-                color: None,
-                tolerance: None,
-            });
+            ));
             assert_eq!(
                 simple_hole_diameters(
                     &shared_carrier,
@@ -528,26 +519,20 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
             );
 
             let mut distinct = ir.clone();
-            distinct.geometry.bodies.push(Body {
-                id: BodyId::mint("test:model:entity#second-body").expect("identity grammar"),
-                kind: BodyKind::Solid,
-                transform: None,
-                name: None,
-                color: None,
-                visible: None,
-                unstated: None,
-            });
+            distinct.geometry.bodies.push(Body::new(
+                mint::<BodyId>("test:model:entity#second-body"),
+                BodyKind::Solid,
+            ));
             distinct.geometry.regions.push(Region::new(
-                RegionId::mint("test:model:entity#second-region").expect("identity grammar"),
-                BodyId::mint("test:model:entity#second-body").expect("identity grammar"),
-                vec![ShellId::mint("test:model:entity#second-shell").expect("identity grammar")],
+                mint::<RegionId>("test:model:entity#second-region"),
+                mint::<BodyId>("test:model:entity#second-body"),
+                vec![mint::<ShellId>("test:model:entity#second-shell")],
             ));
             distinct.geometry.shells.push(Shell::new(
-                ShellId::mint("test:model:entity#second-shell").expect("identity grammar"),
-                RegionId::mint("test:model:entity#second-region").expect("identity grammar"),
+                mint::<ShellId>("test:model:entity#second-shell"),
+                mint::<RegionId>("test:model:entity#second-region"),
             ));
-            distinct.geometry.faces[1].shell =
-                ShellId::mint("test:model:entity#second-shell").expect("identity grammar");
+            distinct.geometry.faces[1].shell = mint::<ShellId>("test:model:entity#second-shell");
             let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)) =
                 &mut distinct.geometry.surfaces[1].geometry
             else {
@@ -592,13 +577,31 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
             let distinct_outputs = std::collections::BTreeMap::from([
                 (
                     "hole-a".to_string(),
-                    vec![BodyId::mint("test:model:entity#body").expect("identity grammar")],
+                    vec![mint::<BodyId>("test:model:entity#body")],
                 ),
                 (
                     "hole-b".to_string(),
-                    vec![BodyId::mint("test:model:entity#second-body").expect("identity grammar")],
+                    vec![mint::<BodyId>("test:model:entity#second-body")],
                 ),
             ]);
+            let one_without_body = std::collections::BTreeMap::from([
+                ("hole-a".to_string(), distinct_outputs["hole-a"].clone()),
+                (
+                    "hole-b".to_string(),
+                    vec![mint::<BodyId>("test:model:entity#absent")],
+                ),
+            ]);
+            let partial = hole_body_projection(
+                &HoleGeometry::new(&distinct),
+                &operations,
+                &one_without_body,
+            );
+            assert!(partial.outputs.is_empty());
+            assert!(partial.diameters.is_empty());
+            assert_eq!(
+                partial.placements.keys().collect::<Vec<_>>(),
+                [&operations[0]]
+            );
             assert_eq!(
                 simple_hole_diameters(
                     &distinct,
@@ -641,7 +644,7 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                 &operations,
                 &std::collections::BTreeMap::from([(
                     "hole-a".to_string(),
-                    vec![BodyId::mint("test:model:entity#body").expect("identity grammar")],
+                    vec![mint::<BodyId>("test:model:entity#body")],
                 )]),
             )
             .is_empty());
@@ -659,9 +662,9 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                         LoopId::mint(format!("test:model:entity#cone-loop-{bore}-{end}-outer"))
                             .expect("identity grammar"),
                     ];
-                    chamfered.geometry.surfaces.push(Surface {
-                        id: surface.clone(),
-                        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
+                    chamfered.geometry.surfaces.push(Surface::new(
+                        surface.clone(),
+                        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
                             cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
                                 Point3::new(f64::from(bore), f64::from(end), 0.0),
                                 Vector3::new(0.0, if end == 0 { 1.0 } else { -1.0 }, 0.0),
@@ -672,18 +675,14 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                             )
                             .unwrap(),
                         )),
-                        source_object: None,
-                    });
-                    chamfered.geometry.faces.push(Face {
-                        id: face,
-                        shell: ShellId::mint("test:model:entity#shell").expect("identity grammar"),
+                    ));
+                    chamfered.geometry.faces.push(Face::new(
+                        face,
+                        mint::<ShellId>("test:model:entity#shell"),
                         surface,
-                        sense: Sense::Reversed,
-                        loops: cadmpeg_ir::topology::FaceLoops::unspecified(loops.to_vec()),
-                        name: None,
-                        color: None,
-                        tolerance: None,
-                    });
+                        Sense::Reversed,
+                        cadmpeg_ir::topology::FaceLoops::unspecified(loops.to_vec()),
+                    ));
                     for (boundary, (loop_id, radius)) in
                         loops.into_iter().zip([2.55, 3.55]).enumerate()
                     {
@@ -699,10 +698,9 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                             "test:model:entity#cone-coedge-{bore}-{end}-{boundary}"
                         ))
                         .expect("identity grammar");
-                        chamfered.geometry.curves.push(Curve {
-                            parameter_range: None,
-                            id: curve.clone(),
-                            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+                        chamfered.geometry.curves.push(Curve::new(
+                            curve.clone(),
+                            CurveGeometry::Solved(SolvedCurveGeometry::Circle(
                                 cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
                                     Point3::new(f64::from(bore), f64::from(end), 0.0),
                                     Vector3::new(0.0, 1.0, 0.0),
@@ -711,28 +709,24 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                                 )
                                 .unwrap(),
                             )),
-                            source_object: None,
-                        });
+                        ));
                         chamfered.geometry.edges.push(Edge {
-                            id: edge.clone(),
-                            carrier: cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(curve)),
                             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
-                                VertexId::mint("test:model:entity#vertex")
-                                    .expect("identity grammar"),
-                                VertexId::mint("test:model:entity#vertex")
-                                    .expect("identity grammar"),
+                                mint::<VertexId>("test:model:entity#vertex"),
+                                mint::<VertexId>("test:model:entity#vertex"),
                             )),
-                            tolerance: None,
+                            ..Edge::new(
+                                edge.clone(),
+                                cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(curve)),
+                            )
                         });
-                        chamfered.geometry.coedges.push(Coedge {
-                            id: coedge.clone(),
-                            owner_loop: loop_id,
+                        chamfered.geometry.coedges.push(Coedge::new(
+                            coedge.clone(),
+                            loop_id,
                             edge,
-                            radial_next: coedge,
-                            sense: Sense::Forward,
-                            pcurves: Vec::new(),
-                            use_curve: None,
-                        });
+                            coedge,
+                            Sense::Forward,
+                        ));
                     }
                 }
             }
@@ -796,10 +790,9 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                 .unwrap()
                 .is_empty());
                 let mut unrelated = chamfered.clone();
-                unrelated.geometry.surfaces.push(Surface {
-                    id: SurfaceId::mint("test:model:entity#unrelated-cone")
-                        .expect("identity grammar"),
-                    geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
+                unrelated.geometry.surfaces.push(Surface::new(
+                    mint::<SurfaceId>("test:model:entity#unrelated-cone"),
+                    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
                         cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
                             Point3::new(0.0, 0.0, 0.0),
                             Vector3::new(0.0, 1.0, 0.0),
@@ -810,24 +803,17 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                         )
                         .unwrap(),
                     )),
-                    source_object: None,
-                });
-                unrelated.geometry.faces.push(Face {
-                    id: FaceId::mint("test:model:entity#unrelated-cone-face")
-                        .expect("identity grammar"),
-                    shell: ShellId::mint("test:model:entity#unrelated-shell")
-                        .expect("identity grammar"),
-                    surface: SurfaceId::mint("test:model:entity#unrelated-cone")
-                        .expect("identity grammar"),
-                    sense: Sense::Reversed,
-                    loops: cadmpeg_ir::topology::FaceLoops::unspecified(vec![
-                        LoopId::mint("test:model:entity#unrelated-a").expect("identity grammar"),
-                        LoopId::mint("test:model:entity#unrelated-b").expect("identity grammar"),
+                ));
+                unrelated.geometry.faces.push(Face::new(
+                    mint::<FaceId>("test:model:entity#unrelated-cone-face"),
+                    mint::<ShellId>("test:model:entity#unrelated-shell"),
+                    mint::<SurfaceId>("test:model:entity#unrelated-cone"),
+                    Sense::Reversed,
+                    cadmpeg_ir::topology::FaceLoops::unspecified(vec![
+                        mint::<LoopId>("test:model:entity#unrelated-a"),
+                        mint::<LoopId>("test:model:entity#unrelated-b"),
                     ]),
-                    name: None,
-                    color: None,
-                    tolerance: None,
-                });
+                ));
                 assert_eq!(
                     simple_hole_chamfers(
                         default_ctx,

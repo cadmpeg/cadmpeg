@@ -144,25 +144,16 @@ fn attach_refused_body(ir: &mut CadIr) -> (String, String) {
     ir.geometry
         .regions
         .push(Region::new(region, body.clone(), vec![shell.clone()]));
-    ir.geometry.bodies.push(Body {
-        id: body.clone(),
-        kind: BodyKind::Solid,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
-    ir.geometry.faces.push(Face {
-        id: face.clone(),
+    ir.geometry
+        .bodies
+        .push(Body::new(body.clone(), BodyKind::Solid));
+    ir.geometry.faces.push(Face::new(
+        face.clone(),
         shell,
-        surface: surface.clone(),
-        sense: Sense::Forward,
-        loops: FaceLoops::unspecified(Vec::new()),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+        surface.clone(),
+        Sense::Forward,
+        FaceLoops::unspecified(Vec::new()),
+    ));
     ir.model
         .product_definitions
         .iter_mut()
@@ -472,7 +463,6 @@ fn mesh_instances_scope_is_unaffected_by_edge_or_face_selectors() {
     assert_eq!(face_report["measure"]["mesh"]["summary"]["refused"], 1);
 }
 
-/// The box has six plane faces; `--mesh --tsv` prints one row per face.
 #[cfg(feature = "step")]
 #[test]
 fn mesh_tsv_prints_one_row_per_face() {

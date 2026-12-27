@@ -8,30 +8,21 @@ use super::Builder;
 use crate::writer::Ref;
 
 impl Builder<'_> {
-    /// `member`, the geometric set member written for the free carrier
-    /// `carrier`, named with the one `name` source attribute of the carrier.
-    /// That attribute counts as written.
     pub(super) fn name_member(&mut self, carrier: &str, member: Ref) -> Ref {
         let ir = self.ir;
         let names = self.member_names.get_or_init(|| {
             let mut names = super::FastMap::default();
             for (index, attribute) in ir.model.attributes.iter().enumerate() {
-                if attribute.name != "name"
-                    || attribute.target.path.is_some()
-                    || attribute.target.state.is_some()
-                {
+                if attribute.name != "name" {
                     continue;
                 }
-                let key = match &attribute.target.entity {
-                    AttributeTarget::Curve(id) => id.as_str(),
-                    AttributeTarget::Surface(id) => id.as_str(),
-                    AttributeTarget::Point(id) => id.as_str(),
+                let key = match attribute.target.current() {
+                    Some(AttributeTarget::Curve(id)) => id.as_str(),
+                    Some(AttributeTarget::Surface(id)) => id.as_str(),
+                    Some(AttributeTarget::Point(id)) => id.as_str(),
                     _ => continue,
                 };
-                names
-                    .entry(key)
-                    .and_modify(|slot| *slot = None)
-                    .or_insert(Some(index));
+                cadmpeg_core::decode::insert_unique(&mut names, key, index);
             }
             names
         });

@@ -23,8 +23,9 @@ pub(crate) fn face_fixture(side: bool) -> (PmDcFeature, Vec<PmDcFeatureProperty>
     let mut slots = payload.properties.references().to_vec();
     slots[2] = reference(73);
     slots[9] = reference(0);
+    let count = u32::try_from(slots.len()).expect("fixture slot count");
     payload.properties =
-        PmDcReferenceList::new(2, Some(PmDcListMetadata::U32([10, 0])), slots).expect("ten slots");
+        PmDcReferenceList::new(2, Some(PmDcListMetadata::U32([count, 0])), slots).expect("slots");
     let source = Located::new(
         payload,
         source.identity.type_id.clone(),
@@ -109,7 +110,6 @@ pub(crate) fn boolean(value: bool) -> PmDcFeaturePropertyKind {
     }
 }
 
-/// A version-2 index list of `values`.
 pub(crate) fn index_list(values: &[u32]) -> PmDcU32List {
     PmDcU32List::new(
         2,
@@ -155,34 +155,6 @@ pub(crate) fn set_slot(source: &mut PmDcFeature, slot: usize, value: crate::pmdc
     );
 }
 
-pub(crate) fn set_marker(properties: &mut [PmDcFeatureProperty], position: usize) {
-    let kind = match &properties[position].kind {
-        PmDcFeaturePropertyKind::References { family, items } => {
-            PmDcFeaturePropertyKind::References {
-                family: *family,
-                items: PmDcReferenceList::new(
-                    3,
-                    items.metadata().cloned(),
-                    items.references().to_vec(),
-                )
-                .expect("alternate marker"),
-            }
-        }
-        PmDcFeaturePropertyKind::FaceItem { index_references } => {
-            PmDcFeaturePropertyKind::FaceItem {
-                index_references: PmDcU32List::new(
-                    3,
-                    Some(PmDcListMetadata::U32([1, 0])),
-                    index_references.values().to_vec(),
-                )
-                .expect("alternate marker"),
-            }
-        }
-        _ => panic!("list property"),
-    };
-    set_kind(properties, position, kind);
-}
-
 pub(crate) fn set_version(source: &mut PmDcFeature, version: u8) {
     let mut value = json::to_value(&*source).expect("serialized feature");
     value["save_version_major"] = serde_json::Value::from(version);
@@ -193,8 +165,6 @@ pub(crate) fn trim_fixture() -> (PmDcFeature, Vec<PmDcFeatureProperty>) {
     trim_fixture_with(false)
 }
 
-/// Work-plane trim over the work plane at ordinal 42; `side` is the slot-6
-/// Boolean.
 pub(crate) fn plane_trim_fixture(side: bool) -> (PmDcFeature, Vec<PmDcFeatureProperty>) {
     let (mut source, mut properties) = trim_fixture_with(side);
     set_kind(

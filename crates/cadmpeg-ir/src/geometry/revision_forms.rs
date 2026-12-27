@@ -19,13 +19,12 @@ use std::num::NonZeroI64;
 /// integer, optional support bounds and reference-curve endpoints, a
 /// carrier-specific boolean run, and the shared tail enum, discontinuity
 /// arrays, tail boolean, and post-tail boolean run.
-// A source states raw scalars; a surface construction holds the admitted
-// form, whose scalars are `FiniteReal` values.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[serde(deny_unknown_fields)]
 #[serde(bound(
     deserialize = "F: ::serde::de::DeserializeOwned + Default, R: ::serde::de::DeserializeOwned"
 ))]
+#[derive(cadmpeg_derive::Identities)]
 pub struct RevisionSurfaceForm<F: Default = Vec<bool>, R = f64> {
     /// Positive serializer-revision integer following the subtype name.
     pub revision: PositiveI64,
@@ -115,6 +114,7 @@ impl<F: JsonSchema + Default, R: JsonSchema + Serialize> JsonSchema for Revision
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "RevisionCacheForm_{P}"))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum RevisionCacheForm<P = RevisionSurfaceParameterization> {
     /// A solved cache followed by its carrier-specific cache contract.
     SolvedCache {
@@ -126,12 +126,12 @@ pub enum RevisionCacheForm<P = RevisionSurfaceParameterization> {
 }
 
 impl<P> RevisionCacheForm<P> {
-    /// State the fit tolerance this form carries for its solved cache.
     pub(super) fn write_fit_tolerance(&mut self, write: ToleranceWrite) -> RevisionCacheWrite {
         match self {
             Self::SolvedCache { fit_tolerance } => {
                 match write {
-                    ToleranceWrite::State(value) => *fit_tolerance = value,
+                    ToleranceWrite::State(None) => return RevisionCacheWrite::MissingSolved,
+                    ToleranceWrite::State(Some(value)) => *fit_tolerance = value,
                     ToleranceWrite::Raise(value) => {
                         if value.get() > fit_tolerance.get() {
                             *fit_tolerance = value;
@@ -183,6 +183,7 @@ impl<P> RevisionCacheForm<P> {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 #[cfg_attr(feature = "schema", schemars(bound = "R: JsonSchema + Serialize"))]
+#[derive(cadmpeg_derive::Identities)]
 pub enum VariableBlendCache<R = f64> {
     /// A nonzero approximation-current flag with an active fit contract.
     Current {
@@ -203,7 +204,6 @@ pub enum VariableBlendCache<R = f64> {
 }
 
 impl<R> VariableBlendCache<R> {
-    /// Scale the tolerance only when this cache carries a solved one.
     pub(super) fn scale_fit_tolerance(
         &mut self,
         scale: crate::scalar::PositiveReal,
@@ -260,6 +260,7 @@ impl<R> VariableBlendCache<R> {
 #[serde(deny_unknown_fields)]
 #[serde(bound(deserialize = "R: ::serde::de::DeserializeOwned"))]
 #[cfg_attr(feature = "schema", schemars(bound = "R: JsonSchema + Serialize"))]
+#[derive(cadmpeg_derive::Identities)]
 pub struct RevisionSurfaceParameterization<R = f64> {
     /// U parameter interval, an ordered `[lo, hi]` pair of optional bounds.
     /// `None` is a false bound-presence flag.
@@ -278,7 +279,6 @@ pub struct RevisionSurfaceParameterization<R = f64> {
 }
 
 impl<R> Default for RevisionSurfaceParameterization<R> {
-    /// Absent interval bounds and zero enums.
     fn default() -> Self {
         Self {
             u_interval: [None, None],
@@ -297,6 +297,7 @@ impl<R> Default for RevisionSurfaceParameterization<R> {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "RevisionG2BlendConstructionWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct RevisionG2BlendConstruction {
     pub(super) revision: PositiveI64,
     pub(super) leading_parameters: [FiniteReal; 2],
@@ -543,6 +544,7 @@ impl TryFrom<RevisionG2BlendConstructionWire> for RevisionG2BlendConstruction {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "RevisionCompoundLoftConstructionWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct RevisionCompoundLoftConstruction {
     pub(super) revision: PositiveI64,
     #[cfg_attr(feature = "schema", schemars(with = "RevisionCacheForm"))]
@@ -731,8 +733,6 @@ impl TryFrom<RevisionCompoundLoftConstructionWire> for RevisionCompoundLoftConst
 
 /// Trailing parameter bounds of a revision compound loft.
 /// Both bounds select a trailing curve; all other forms contain no curve.
-// A source states raw bounds; a `RevisionCompoundLoftConstruction` holds the
-// admitted tail, whose bounds are `FiniteReal` values.
 #[derive(
     Debug,
     Clone,
@@ -751,6 +751,7 @@ impl TryFrom<RevisionCompoundLoftConstructionWire> for RevisionCompoundLoftConst
         deserialize = "T: ::serde::de::DeserializeOwned, S: ::serde::de::DeserializeOwned"
     )
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum RevisionCompoundLoftTail<T, S = f64> {
     /// Neither parameter bound is present.
     Unbounded {},
@@ -774,8 +775,6 @@ pub enum RevisionCompoundLoftTail<T, S = f64> {
 }
 
 impl<T> RevisionCompoundLoftTail<T> {
-    /// The tail with admitted bounds, absent when a stored bound is not
-    /// finite.
     pub(super) fn admit(self) -> Option<RevisionCompoundLoftTail<T, FiniteReal>> {
         Some(match self {
             Self::Unbounded {} => RevisionCompoundLoftTail::Unbounded {},

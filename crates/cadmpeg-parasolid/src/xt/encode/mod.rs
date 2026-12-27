@@ -24,22 +24,23 @@
 
 mod angle;
 mod carrier;
+mod construction;
 mod describe;
 mod length;
 mod mesh_body;
 mod parts;
 mod profile;
-mod record;
 mod transmit;
 mod writable;
 
 #[cfg(test)]
 mod tests;
 
-pub use carrier::{curve_values, surface_reference, surface_values, write_nurbs_surface};
+pub use carrier::{curve_values, surface_reference, surface_values};
+pub use construction::{CarrierId, NamedCarriers, NoConeRecord};
 pub use describe::pcurve_kind;
 pub use length::{metres, weighted, weighted_metres};
-pub use mesh_body::{mesh_bodies, MeshBodies, MeshDetail, RestatedBodyKind};
+pub use mesh_body::{mesh_bodies, MeshBodies, RestatedBodyKind};
 pub use parts::{
     part_structure, AssumedOccurrence, OccurrenceAssumption, OccurrenceOmission, OmittedOccurrence,
     PartStructure,
@@ -50,6 +51,6 @@ pub use transmit::{
     write_transmit_stream, write_transmit_stream_with_parts,
 };
 pub use writable::{
-    writable_model, CarrierFamily, OmissionReason, OmittedCarrier, OmittedFace, OpaqueOmission,
-    PcurveUseRecord, ReducedProcedural, WritableModel,
+    exact_edge_pcurve_uses, writable_model, CarrierFamily, OmissionReason, OmittedCarrier,
+    OmittedFace, OpaqueOmission, PcurveUseRecord, ReducedProcedural, WritableModel,
 };

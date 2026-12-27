@@ -10,7 +10,6 @@ use super::{body_tags, results, MAX_TAG_READS_PER_LISTED_ITEM};
 use crate::assemble::cgm_source;
 use crate::naming_report::{NamingReport, ReportKey, ReportMember, ReportResult};
 
-/// A report whose results have one member for each listed tag.
 fn report(listed: &[(u32, &[u32])]) -> NamingReport {
     let mut report = NamingReport {
         results: Vec::new(),
@@ -40,8 +39,6 @@ fn report(listed: &[(u32, &[u32])]) -> NamingReport {
     report
 }
 
-/// A body is the last result that lists all its tags. A result with a part of
-/// them is another state.
 #[test]
 fn a_body_is_the_last_result_with_all_its_tags() {
     let bodies = [
@@ -59,8 +56,6 @@ fn a_body_is_the_last_result_with_all_its_tags() {
     assert_eq!(results(&reports, &bodies), [Some(41), Some(43), None, None]);
 }
 
-/// The tag of a face is that of its carrier or its own. A body with an
-/// untagged face has no tags.
 #[test]
 fn a_body_has_the_tags_of_all_its_faces() {
     let mut cube = unit_cube().expect("cube");
@@ -73,8 +68,6 @@ fn a_body_has_the_tags_of_all_its_faces() {
     assert_eq!(body_tags(&cube.geometry), [HashSet::new()]);
 }
 
-/// A member that a result lists many times is read one time for it, and the
-/// results that share a member have a common bound.
 #[test]
 fn shared_members_have_a_common_bound() {
     const TAGS: u32 = 1 << 12;
@@ -98,7 +91,6 @@ fn shared_members_have_a_common_bound() {
     assert_eq!(found, [Some(41)]);
     assert_eq!(work, u64::from(TAGS));
 
-    // No result has the tag past the last one.
     let more = [(1..=TAGS + 1).collect::<HashSet<_>>()];
     let (found, work) = work_charged(|| results(&[shared(1 << 12, 1)], &more));
     assert_eq!(found, [None]);

@@ -111,6 +111,7 @@ fn generated_projection_decodes_and_writes_source_less() {
                 edited_discontinuity_flag,
                 definition_payload.source().clone(),
                 edited_tail,
+                definition_payload.legacy_cache(),
             )
             .unwrap();
     });
@@ -189,6 +190,7 @@ fn generated_early_close_projection_decodes_and_writes_source_less() {
                 *definition_payload.discontinuity_flag(),
                 definition_payload.source().clone(),
                 edited_tail,
+                definition_payload.legacy_cache(),
             )
             .unwrap();
     });
@@ -288,6 +290,7 @@ fn generated_three_surface_intersection_decodes_and_writes_source_less() {
                 edited_context,
                 edited_selector,
                 definition_payload.third().clone(),
+                definition_payload.legacy_cache(),
             )
             .unwrap();
     });
@@ -497,10 +500,7 @@ fn a_surface_curve_with_one_support_slot_and_no_tail_reads_back() {
                 };
                 edit::replace(context, |previous| {
                     let mut sides = previous.sides().clone();
-                    sides[empty] = IntcurveSupportSide {
-                        surface: None,
-                        pcurve: None,
-                    };
+                    sides[empty] = IntcurveSupportSide::new();
                     let occupied = sides[1 - empty].pcurve.as_mut().expect("occupied slot");
                     occupied.parameter_range = interval;
                     IntcurveSupportContext::try_new(
@@ -633,6 +633,7 @@ fn generated_silhouette_curves_decode_and_write_source_less() {
                     silhouette,
                     definition_payload.cast_surface().clone(),
                     cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+                    definition_payload.legacy_cache(),
                 )
                 .unwrap();
         });

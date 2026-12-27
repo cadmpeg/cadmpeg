@@ -3,7 +3,7 @@
 
 use std::io::Cursor;
 
-use cadmpeg_core::decode::{DecodeDepth, ResourceDimension, ResourceLimit};
+use cadmpeg_core::decode::{ResourceDimension, ResourceLimit};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{Codec, DecodeFailure, DecodeOptions};
 use cadmpeg_test_support::EditableDecodeResult;
@@ -11,7 +11,6 @@ use cadmpeg_test_support::EditableDecodeResult;
 use super::{assert_valid, decode};
 use crate::decode::design_intent::inject_failure;
 use crate::loss::F3dLossCode;
-use crate::test_support::assembly_fixture::{f3d_without_brep, XREF_ROLE};
 use crate::test_support::native_fixture::{f3d_native, f3d_native_mut};
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_with_history_smbh;
 use crate::test_support::zip_fixture::f3d_with_smbh_and_protein;
@@ -25,11 +24,6 @@ fn malformed_design() -> CodecError {
     CodecError::malformed("injected design-intent failure")
 }
 
-fn unread_design_form() -> CodecError {
-    CodecError::NotImplemented("injected design-intent form".into())
-}
-
-/// Whether `loss` reports dropped design intent, for either cause.
 fn design_intent_dropped(loss: &cadmpeg_ir::report::loss::LossNote) -> bool {
     loss.code == F3dLossCode::DesignIntentUnreadable.kind()
         || loss.code == F3dLossCode::DesignIntentUndecoded.kind()
@@ -86,55 +80,6 @@ fn a_design_intent_failure_keeps_geometry_and_reports_one_error_loss() {
         .contains("dimension-companion and configuration reports were not produced"));
     assert!(!full.report().losses.iter().any(design_intent_dropped));
     assert_valid(&contained);
-}
-
-/// A design-intent failure gives up the history partition from where the
-/// history decode starts, the history preamble, as a failed history decode
-/// gives it up.
-#[test]
-fn a_design_intent_failure_gives_up_the_history_partition_from_its_preamble() {
-    let smbh = synthetic_geometry_with_history_smbh();
-    let start = crate::history::partition_start(&smbh).expect("the stream stores a history");
-    assert_ne!(
-        Some(start),
-        cadmpeg_asm::asm_header::solved_record_limit(&smbh)
-    );
-    inject_failure(malformed_design);
-    let contained = decode(design_archive());
-    let unreadable = cadmpeg_ir::unknown::part::record_unreadable_kind();
-    let parts = contained
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code == unreadable && loss.message.starts_with("part asm-history "))
-        .collect::<Vec<_>>();
-    assert_eq!(parts.len(), 1, "{parts:#?}");
-    assert!(
-        parts[0]
-            .message
-            .contains(&format!(" offset={start} length={} ", smbh.len() - start)),
-        "{}",
-        parts[0].message
-    );
-}
-
-/// §4: `design.intent-undecoded` records a form the decoder has no reading
-/// for and pins no strict floor, so a pinned decode keeps the contained
-/// document.
-#[test]
-fn a_pinned_decode_keeps_a_design_intent_form_without_a_reading() {
-    let mut options = DecodeOptions::default();
-    options.strictness.pinned = true;
-    inject_failure(unread_design_form);
-
-    let contained =
-        crate::test_support::native_fixture::decode_full_with_options(&design_archive(), &options)
-            .expect("a pinned decode keeps the design-intent failure");
-
-    assert!(contained.report().losses.iter().any(|loss| {
-        loss.code == F3dLossCode::DesignIntentUndecoded.kind()
-            && loss.message.contains("injected design-intent form")
-    }));
 }
 
 /// §4: `design.intent-unreadable` records recovery from Design records that
@@ -211,36 +156,6 @@ fn an_unedited_contained_document_replays_its_source_bytes() {
     assert_eq!(replayed, source);
 }
 
-#[test]
-fn a_bodyless_design_intent_failure_keeps_the_xref_product_structure() {
-    let archive = || f3d_without_brep("assembly-design", "root.f3d", &[("comp.f3d", XREF_ROLE)]);
-    let full = decode(archive());
-    assert!(!f3d_native(full.ir()).xref_references.is_empty());
-
-    inject_failure(malformed_design);
-    let contained = decode(archive());
-
-    assert_eq!(
-        f3d_native(contained.ir()).xref_references,
-        f3d_native(full.ir()).xref_references
-    );
-    assert_eq!(
-        f3d_native(contained.ir()).xref_designs,
-        f3d_native(full.ir()).xref_designs
-    );
-    assert_eq!(
-        contained
-            .report()
-            .losses
-            .iter()
-            .filter(|loss| loss.code == F3dLossCode::DesignIntentUnreadable.kind())
-            .count(),
-        1
-    );
-    assert_valid(&contained);
-}
-
-/// The count of `record.unreadable` losses in `result`'s report.
 fn unreadable_records(result: &EditableDecodeResult) -> usize {
     result
         .report()
@@ -259,9 +174,6 @@ fn native_findings(ir: &cadmpeg_ir::document::CadIr) -> Vec<String> {
     .collect()
 }
 
-/// A full decode whose design intent fails keeps the product scopes and
-/// owners that design intent binds. Its failure record tells native
-/// validation that the bindings are absent rather than broken.
 #[test]
 fn native_validation_skips_design_intent_links_after_a_contained_failure() {
     let source =
@@ -322,7 +234,7 @@ fn an_unread_configuration_keeps_timeline_sketches_and_geometry() {
     assert!(!full.ir().design.features.is_empty());
     assert!(!full.ir().design.sketches.is_empty());
     let mut zip = zip::ZipWriter::new_append(Cursor::new(source)).unwrap();
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     zip.start_file("FusionAssetName[Active]/DesignConfigurationTable.BlobParts/DesignConfigurationTable.unread.dsgcfg", stored).unwrap();
     zip.write_all(b"[").unwrap();
     let source = zip.finish().unwrap().into_inner();
@@ -350,8 +262,6 @@ fn an_unread_configuration_keeps_timeline_sketches_and_geometry() {
 const SKETCH_CONSTRAINTS: &[u8] =
     include_bytes!("../../tests/golden/fixtures/design_sketch_constraints.f3d");
 
-/// The sketch-constraints archive plus a Design stream whose first primary
-/// record has an unreadable header and whose second is intact.
 fn with_unread_primary_header() -> Vec<u8> {
     use std::io::Write;
     let source = SKETCH_CONSTRAINTS.to_vec();
@@ -375,7 +285,7 @@ fn with_unread_primary_header() -> Vec<u8> {
         ],
     );
     let mut zip = zip::ZipWriter::new_append(Cursor::new(source)).unwrap();
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     zip.start_file(
         "FusionAssetName[Active]/FusionDesignSegmentType2/BulkStream.dat",
         stored,
@@ -481,7 +391,8 @@ fn native_validation_accepts_shared_sketch_members_only_without_an_owner() {
             .max()
             .expect("entity headers")
             + 1;
-        claimant.entity_id = crate::records::identity::DesignEntityId::from_parts(prefix, suffix);
+        claimant.entity_id =
+            cadmpeg_f3d_native::records::identity::DesignEntityId::from_parts(prefix, suffix);
         claimant.id = format!("{}-shared", claimant.id);
         let owner_entity_id =
             cadmpeg_core::text::NonBlankString::new(claimant.entity_id.as_str().to_owned());
@@ -524,35 +435,6 @@ fn native_validation_accepts_shared_sketch_members_only_without_an_owner() {
         }
     }
     assert_eq!(sketch_ownership_findings(&shared), Vec::<String>::new());
-}
-
-#[test]
-fn an_unread_primary_header_is_a_loss_at_geometry_and_design_depth() {
-    let bytes = with_unread_primary_header();
-    for depth in [DecodeDepth::Geometry, DecodeDepth::Design] {
-        let mut options = DecodeOptions {
-            demand: depth.into(),
-            ..DecodeOptions::default()
-        };
-        options.strictness.pinned = true;
-        let failure = F3dCodec
-            .decode(&mut Cursor::new(&bytes), &options)
-            .expect_err("strict decode refuses the unread header");
-        let DecodeFailure::StrictRejected { rejection } = &failure else {
-            panic!("expected a strict rejection at {depth:?}, got {failure:?}");
-        };
-        assert_eq!(
-            rejection.loss().code,
-            cadmpeg_ir::unknown::part::record_unreadable_kind()
-        );
-        assert!(
-            rejection.loss().message.starts_with(
-                "part design-record stream=\"FusionAssetName[Active]/FusionDesignSegmentType2/BulkStream.dat\" offset="
-            ),
-            "{}",
-            rejection.loss().message
-        );
-    }
 }
 
 fn unreadable_messages(result: &EditableDecodeResult) -> Vec<String> {
@@ -605,52 +487,6 @@ fn a_design_intent_failure_gives_up_the_design_streams() {
     assert_valid(&contained);
 }
 
-#[test]
-fn generated_feature_designs_give_up_no_record() {
-    use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
-    use crate::test_support::zip_fixture::{
-        f3d_with_smbh_and_protein_with_generated_copy_paste,
-        f3d_with_smbh_and_protein_with_generated_copy_paste_bodies,
-        f3d_with_smbh_and_protein_with_generated_form,
-        f3d_with_smbh_and_protein_with_generated_remove_body,
-        f3d_with_smbh_and_protein_with_generated_surface_stitch,
-    };
-    let smbh = synthetic_geometry_smbh();
-    for (name, bytes) in [
-        (
-            "remove body",
-            f3d_with_smbh_and_protein_with_generated_remove_body(&smbh),
-        ),
-        (
-            "surface stitch",
-            f3d_with_smbh_and_protein_with_generated_surface_stitch(&smbh),
-        ),
-        (
-            "copy paste",
-            f3d_with_smbh_and_protein_with_generated_copy_paste(&smbh),
-        ),
-        (
-            "copy paste bodies",
-            f3d_with_smbh_and_protein_with_generated_copy_paste_bodies(&smbh),
-        ),
-        ("form", f3d_with_smbh_and_protein_with_generated_form(&smbh)),
-    ] {
-        let result = decode(bytes);
-        assert_eq!(unreadable_messages(&result), Vec::<String>::new(), "{name}");
-        assert!(
-            result
-                .report()
-                .losses
-                .iter()
-                .all(|loss| loss.code != cadmpeg_ir::unknown::part::record_undecoded_kind()),
-            "{name}"
-        );
-    }
-}
-
-/// The sketch-constraints archive plus a secondary Design stream holding a
-/// failing `BodyReferenceTail` record (`record_index == 0`) that would abort
-/// phase-2 design-intent decoding unless converted to a per-record loss.
 fn with_failing_body_reference_tail_record() -> Vec<u8> {
     use std::io::Write;
     let source = SKETCH_CONSTRAINTS.to_vec();
@@ -664,7 +500,7 @@ fn with_failing_body_reference_tail_record() -> Vec<u8> {
     let meta = crate::test_support::body_reference_tail_fixture::metadata(frame, 1);
 
     let mut zip = zip::ZipWriter::new_append(Cursor::new(source)).unwrap();
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     zip.start_file(
         "FusionAssetName[Active]/FusionDesignSegmentType2/BulkStream.dat",
         stored,

@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::examples::ExampleError;
-use cadmpeg_ir::geometry::analytic::{LineCurve, PlaneSurface};
+use cadmpeg_ir::geometry::analytic::{LineCurve, PlaneSurface, SphereSurface};
 use cadmpeg_ir::geometry::{
     derive_reference_direction, Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry,
     Surface, SurfaceGeometry,
@@ -62,11 +62,10 @@ pub fn polyhedron(corners: &[[f64; 3]], faces: &[&[usize]]) -> Result<CadIr, Exa
             position,
             None,
         ));
-        ir.geometry.vertices.push(Vertex {
-            id: polyhedron_id!(VertexId, "vertex", index),
-            point: polyhedron_id!(PointId, "point", index),
-            tolerance: None,
-        });
+        ir.geometry.vertices.push(Vertex::new(
+            polyhedron_id!(VertexId, "vertex", index),
+            polyhedron_id!(PointId, "point", index),
+        ));
     }
 
     let shell = polyhedron_id!(ShellId, "shell", 0_usize);
@@ -92,19 +91,17 @@ pub fn polyhedron(corners: &[[f64; 3]], faces: &[&[usize]]) -> Result<CadIr, Exa
             };
             let coedge_index = ir.geometry.coedges.len();
             let id = polyhedron_id!(CoedgeId, "coedge", coedge_index);
-            ir.geometry.coedges.push(Coedge {
-                id: id.clone(),
-                owner_loop: loop_id.clone(),
-                edge: polyhedron_id!(EdgeId, "edge", edge_index),
-                radial_next: id.clone(),
-                sense: if from < to {
+            ir.geometry.coedges.push(Coedge::new(
+                id.clone(),
+                loop_id.clone(),
+                polyhedron_id!(EdgeId, "edge", edge_index),
+                id.clone(),
+                if from < to {
                     Sense::Forward
                 } else {
                     Sense::Reversed
                 },
-                pcurves: Vec::new(),
-                use_curve: None,
-            });
+            ));
             coedges.push(id);
         }
         let length = normal.iter().map(|lane| lane * lane).sum::<f64>().sqrt();
@@ -115,29 +112,25 @@ pub fn polyhedron(corners: &[[f64; 3]], faces: &[&[usize]]) -> Result<CadIr, Exa
                 .ok_or(ExampleError::Geometry("polyhedron face has no corners"))?,
         )?;
         let surface = polyhedron_id!(SurfaceId, "surface", face_index);
-        ir.geometry.surfaces.push(Surface {
-            id: surface.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        ir.geometry.surfaces.push(Surface::new(
+            surface.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                 PlaneSurface::try_new(origin, normal, derive_reference_direction(normal))
                     .map_err(ExampleError::Geometry)?,
             )),
-            source_object: None,
-        });
+        ));
         ir.geometry.loops.push(Loop {
             id: loop_id.clone(),
             face: polyhedron_id!(FaceId, "face", face_index),
             boundary: LoopBoundary::Ring(LoopRing::new(coedges, Vec::new())?),
         });
-        ir.geometry.faces.push(Face {
-            id: polyhedron_id!(FaceId, "face", face_index),
-            shell: shell.clone(),
+        ir.geometry.faces.push(Face::new(
+            polyhedron_id!(FaceId, "face", face_index),
+            shell.clone(),
             surface,
-            sense: Sense::Forward,
-            loops: FaceLoops::unspecified(vec![loop_id]),
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+            Sense::Forward,
+            FaceLoops::unspecified(vec![loop_id]),
+        ));
     }
     cadmpeg_ir::topology::radial_rings::link(&mut ir.geometry.coedges);
 
@@ -149,15 +142,7 @@ pub fn polyhedron(corners: &[[f64; 3]], faces: &[&[usize]]) -> Result<CadIr, Exa
         body.clone(),
         vec![polyhedron_id!(ShellId, "shell", 0_usize)],
     ));
-    ir.geometry.bodies.push(Body {
-        id: body,
-        kind: BodyKind::Solid,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
+    ir.geometry.bodies.push(Body::new(body, BodyKind::Solid));
     ir.finalize();
     Ok(ir)
 }
@@ -172,24 +157,22 @@ fn push_edge(
     let (dx, dy, dz) = (end.x - start.x, end.y - start.y, end.z - start.z);
     let length = (dx * dx + dy * dy + dz * dz).sqrt();
     let curve = polyhedron_id!(CurveId, "curve", edge_index);
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: curve.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+    ir.geometry.curves.push(Curve::new(
+        curve.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
             LineCurve::try_new(start, Vector3::new(dx / length, dy / length, dz / length))
                 .map_err(ExampleError::Geometry)?,
         )),
-        source_object: None,
-    });
+    ));
     ir.geometry.edges.push(Edge {
-        id: polyhedron_id!(EdgeId, "edge", edge_index),
-        carrier: EdgeCarrier::new(Some(curve), Some([0.0, length]))
-            .map_err(ExampleError::Geometry)?,
         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
             polyhedron_id!(VertexId, "vertex", from),
             polyhedron_id!(VertexId, "vertex", to),
         )),
-        tolerance: None,
+        ..Edge::new(
+            polyhedron_id!(EdgeId, "edge", edge_index),
+            EdgeCarrier::new(Some(curve), Some([0.0, length])).map_err(ExampleError::Geometry)?,
+        )
     });
     Ok(())
 }
@@ -236,4 +219,118 @@ pub fn edge_touching_cubes() -> Result<CadIr, ExampleError> {
         .map(<[usize; 4]>::as_slice)
         .collect::<Vec<_>>();
     polyhedron(&corners, &faces)
+}
+
+/// One closed shell of a solid that [`solids_of_shells`] builds. The face
+/// normals of a cavity point into the cavity.
+#[derive(Debug, Clone, Copy)]
+pub enum ShellShape {
+    /// An axis-aligned box between two corners.
+    Box {
+        /// Low corner.
+        min: [f64; 3],
+        /// High corner.
+        max: [f64; 3],
+        /// Whether the shell bounds a cavity.
+        cavity: bool,
+    },
+    /// A spherical cavity of one face.
+    SphereCavity {
+        /// Center.
+        center: [f64; 3],
+        /// Radius.
+        radius: f64,
+    },
+}
+
+/// One solid body of one region for each member of `solids`. The region lists
+/// its shells in member order. Shell keys count through all members.
+pub fn solids_of_shells(solids: &[&[ShellShape]]) -> Result<CadIr, ExampleError> {
+    let mut corners = Vec::new();
+    let mut rings = Vec::new();
+    let mut ring_shells = Vec::new();
+    for (shell, shape) in solids.iter().copied().flatten().enumerate() {
+        if let ShellShape::Box { min, max, cavity } = shape {
+            let first = corners.len();
+            for z in [min[2], max[2]] {
+                corners.push([min[0], min[1], z]);
+                corners.push([max[0], min[1], z]);
+                corners.push([max[0], max[1], z]);
+                corners.push([min[0], max[1], z]);
+            }
+            for mut ring in box_faces(std::array::from_fn(|corner| first + corner)) {
+                if *cavity {
+                    ring.reverse();
+                }
+                rings.push(ring);
+                ring_shells.push(shell);
+            }
+        }
+    }
+    let faces = rings.iter().map(<[usize; 4]>::as_slice).collect::<Vec<_>>();
+    let mut ir = polyhedron(&corners, &faces)?;
+    for (face, shell) in ring_shells.into_iter().enumerate() {
+        let id = polyhedron_id!(FaceId, "face", face);
+        if let Some(face) = ir.geometry.faces.iter_mut().find(|face| face.id == id) {
+            face.shell = polyhedron_id!(ShellId, "shell", shell);
+        }
+    }
+    let template = ir.geometry.bodies.remove(0);
+    ir.geometry.regions.clear();
+    ir.geometry.shells.clear();
+    for (index, shapes) in solids.iter().enumerate() {
+        let region = polyhedron_id!(RegionId, "region", index);
+        let body = polyhedron_id!(BodyId, "body", index);
+        let mut listed = Vec::new();
+        for shape in *shapes {
+            let key = ir.geometry.shells.len();
+            let shell = polyhedron_id!(ShellId, "shell", key);
+            if let ShellShape::SphereCavity { center, radius } = shape {
+                push_sphere_cavity(&mut ir, key, &shell, *center, *radius)?;
+            }
+            ir.geometry
+                .shells
+                .push(Shell::new(shell.clone(), region.clone()));
+            listed.push(shell);
+        }
+        ir.geometry
+            .regions
+            .push(Region::new(region, body.clone(), listed));
+        ir.geometry.bodies.push(Body {
+            id: body,
+            ..template.clone()
+        });
+    }
+    ir.finalize();
+    Ok(ir)
+}
+
+fn push_sphere_cavity(
+    ir: &mut CadIr,
+    key: usize,
+    shell: &ShellId,
+    [x, y, z]: [f64; 3],
+    radius: f64,
+) -> Result<(), ExampleError> {
+    let surface = polyhedron_id!(SurfaceId, "sphere", key);
+    ir.geometry.surfaces.push(Surface::new(
+        surface.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
+            SphereSurface::try_new(
+                Point3::new(x, y, z),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                radius,
+            )
+            .map_err(ExampleError::Geometry)?,
+        )),
+    ));
+    ir.geometry.faces.push(Face::new(
+        polyhedron_id!(FaceId, "sphere-face", key),
+        shell.clone(),
+        surface,
+        Sense::Reversed,
+        FaceLoops::unspecified(Vec::new()),
+    ));
+    Ok(())
 }

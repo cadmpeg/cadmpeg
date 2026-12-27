@@ -15,12 +15,9 @@ use crate::test_support::zip_fixture::with_member;
 
 const MOVES: &[u8] = include_bytes!("../../../../corpus/f3d/joint_record_freedom_lanes.f3d");
 
-/// The ten body-to-component items follow the third item.
 const LAST_ITEM_BEFORE_MOVES: usize = 3;
 const BODIES: usize = 10;
 
-/// The bodies with their owners in the state after each timeline item that
-/// has an evaluation, by one-based item.
 fn item_states(ir: &CadIr) -> Vec<(usize, BTreeMap<BodyId, ProductDefinitionId>)> {
     let Some(Container::Ordered { members, .. }) = ir.design.containers.first() else {
         panic!("no timeline");
@@ -78,9 +75,6 @@ fn a_moved_body_keeps_its_owner_before_its_item_and_its_copy_is_current_after_it
         .all(|body| !before.contains_key(&body.id)));
 }
 
-/// The last body-to-component object names the removal scope of the object
-/// before it in place of its own: two items name the one scope, and no item
-/// names the other.
 #[test]
 fn a_body_whose_removal_scope_has_no_one_owner_stays_in_the_states_and_a_loss_names_both() {
     const SHARED: u64 = 1648;

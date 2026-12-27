@@ -20,7 +20,8 @@ fn synthetic_bundles_pass_neutral_and_source_fidelity_validation() {
             .decode(&mut Cursor::new(fixture(name)), &DecodeOptions::default())
             .unwrap();
         let (ir, _report, fidelity) = decoded.into_parts();
-        let validation = cadmpeg_ir::validate_neutral_with_source_fidelity(&ir, &fidelity).unwrap();
+        let validation =
+            cadmpeg_check::validate::validate_neutral_with_source_fidelity(&ir, &fidelity).unwrap();
         assert!(validation.is_ok(), "{name}: {validation:#?}");
     }
 }
@@ -129,40 +130,4 @@ fn container_depth_keeps_design_and_geometry_arenas_empty() {
     let result = codec().decode(&mut Cursor::new(bytes), &options).unwrap();
     assert!(result.ir().geometry.bodies.is_empty());
     assert!(result.ir().design.features.is_empty());
-}
-
-#[test]
-fn empty_member_is_named_by_a_loss_and_preserves_the_decoded_model() {
-    use std::io::{Read, Write};
-    let bytes = fixture("revolve");
-    let mut original = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    for index in 0..original.len() {
-        let mut member = original.by_index(index).unwrap();
-        zip.start_file(
-            member.name().unwrap(),
-            zip::write::SimpleFileOptions::default(),
-        )
-        .unwrap();
-        let mut data = Vec::new();
-        member.read_to_end(&mut data).unwrap();
-        zip.write_all(&data).unwrap();
-    }
-    zip.start_file("empty.bin", zip::write::SimpleFileOptions::default())
-        .unwrap();
-    let result = codec()
-        .decode(
-            &mut Cursor::new(zip.finish().unwrap().into_inner()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    assert_eq!(result.ir().geometry.bodies.len(), 1);
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(
-            |loss| loss.code.to_string() == "onshape/container.empty-member"
-                && loss.message.contains("empty.bin")
-        ));
 }

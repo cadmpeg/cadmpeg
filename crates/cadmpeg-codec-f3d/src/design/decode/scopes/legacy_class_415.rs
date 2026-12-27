@@ -2,18 +2,13 @@
 //! Parse the legacy class-415 Extrude grammar variants.
 
 use super::extrude::frame_layouts::{ScopeFrame, CLASS_415_DISTANCE, CLASS_415_TO_FACE};
-use super::prologue_fields::{unit_normal_at, zeros_in};
+use super::prologue_fields::unit_normal_at;
 use super::shared_frames::marked_record_reference;
 use crate::layout::legacy_class_415_one_sided_to_face_extrude_prefix as to_face;
-use crate::layout::legacy_class_415_symmetric_extrude_prefix as symmetric;
-use crate::records::feature::extrude::{DesignExtrudeExtent, DesignExtrudePrologue};
 use cadmpeg_core::decode::View;
-
-pub(super) fn is_symmetric_distance_layout(frame: ScopeFrame<'_>) -> bool {
-    frame.classes == ("415", "265")
-        && frame.reference_count == symmetric::REFERENCE_COUNT
-        && matches!((frame.length, frame.references), (447, 5) | (469, 7))
-}
+use cadmpeg_f3d_native::bytes::marked_references;
+use cadmpeg_f3d_native::bytes::zeros_in;
+use cadmpeg_f3d_native::records::feature::extrude::{DesignExtrudeExtent, DesignExtrudePrologue};
 
 pub(super) fn exact_one_sided_extrude_prologue(
     bytes: &[u8],
@@ -46,12 +41,10 @@ pub(super) fn exact_one_sided_extrude_prologue(
             return None;
         }
     }
-    let first_reference_marker = reference_count_at.checked_add(4)?;
-    for (ordinal, record_index) in reference_members.iter().enumerate() {
-        let marker = first_reference_marker.checked_add(ordinal.checked_mul(11)?)?;
-        if marked_record_reference(bytes, marker)? != *record_index {
-            return None;
-        }
+    let mut view = View::over_retained(bytes);
+    view.seek(reference_count_at)?;
+    if marked_references(&mut view)? != reference_members {
+        return None;
     }
     Some(prologue)
 }

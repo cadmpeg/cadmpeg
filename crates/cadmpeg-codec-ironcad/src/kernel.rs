@@ -6,7 +6,6 @@ use cadmpeg_core::decode::{ParseError, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_parasolid::OwnedSchemaToken;
 
-/// First byte of a Parasolid kernel record.
 const PARASOLID_LEAD: u8 = 0x41;
 
 #[derive(Debug)]
@@ -53,11 +52,7 @@ pub(crate) fn parasolid_schema(bytes: View<'_>) -> Result<OwnedSchemaToken, Prol
         .ok_or_else(|| malformed("Parasolid schema declaration is invalid"))
 }
 
-/// Reads the header of an ACIS binary save stream.
 pub(crate) fn acis_header(bytes: View<'_>) -> Result<BinaryHeader, PrologueError> {
     cadmpeg_asm::acis_header::parse(bytes.window())
         .ok_or_else(|| malformed("ACIS binary header is absent"))
 }
-
-#[cfg(test)]
-mod tests;

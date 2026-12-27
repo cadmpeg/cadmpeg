@@ -25,10 +25,6 @@ impl<'a> Timeline<'a> {
         )
     }
 
-    /// Rebase the name deltas of one alternate configuration, from its
-    /// Empty-based tip back through its earlier states. The native chain's
-    /// order and records are already stated. A producer that its CADIR
-    /// position cannot name remains in the native part of the entry.
     pub(super) fn project(
         &self,
         tip: &mut Evaluation,
@@ -58,8 +54,6 @@ impl<'a> Timeline<'a> {
     }
 }
 
-// Keep the native names through cutoff changes, since an older native
-// state can be after a later member of the shared timeline.
 #[derive(Default)]
 struct Names {
     native: BTreeMap<EntityRef, NameEntry>,
@@ -138,8 +132,8 @@ fn visible(timeline: &Timeline<'_>, cutoff: usize, entry: &NameEntry) -> Option<
         return Some(entry.clone());
     }
     entry.native.clone().map(|native| NameEntry {
-        name: None,
         native: Some(native),
+        ..NameEntry::new()
     })
 }
 
@@ -155,8 +149,8 @@ fn projected(
         native_only.insert(feature.to_string());
     }
     entry.native.clone().map(|native| NameEntry {
-        name: None,
         native: Some(native),
+        ..NameEntry::new()
     })
 }
 
@@ -165,11 +159,12 @@ mod tests {
     use super::*;
     use cadmpeg_ir::design::names::{NameKind, NativeName, NativeNameValue};
     use cadmpeg_ir::ids::FaceId;
+    use cadmpeg_test_support::ids::mint;
 
     #[test]
     fn crossing_shared_positions_restates_inherited_names_without_topology() {
-        let producer = FeatureId::mint("sldprt:model:feature#producer").unwrap();
-        let entity = EntityRef::Face(FaceId::mint("sldprt:brep:face#f").unwrap());
+        let producer = mint::<FeatureId>("sldprt:model:feature#producer");
+        let entity = EntityRef::Face(mint::<FaceId>("sldprt:brep:face#f"));
         let timeline = Timeline(HashMap::from([(&producer, 1)]));
         let entry = NameEntry {
             name: Some(TopoName::Generated {
@@ -183,6 +178,7 @@ mod tests {
                 codec: cadmpeg_ir::codec_id!("sldprt"),
                 value: NativeNameValue::Integers(vec![1, 2, 3]),
             }),
+            ..NameEntry::new()
         };
         let mut names = Names::default();
         let mut tip = BTreeMap::from([(entity.clone(), Some(entry.clone()))]);

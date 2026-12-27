@@ -8,6 +8,7 @@ use crate::feature::operation::{
 };
 use crate::feature::{PmDcFeaturePropertyKind as Kind, PmDcFeatureReferenceFamily as Family};
 use crate::test_support::sheet_metal::{list, property, reference, Fixture};
+use cadmpeg_test_support::ids::mint;
 
 #[test]
 fn paired_inputs_select_their_own_complete_independent_rows() {
@@ -61,8 +62,7 @@ fn paired_inputs_select_their_own_complete_independent_rows() {
     .expect("operands");
     let selection = EdgeRead::Generated {
         edges: vec![GeneratedEdge {
-            feature: cadmpeg_ir::design::ids::FeatureId::mint("test:design:feature#base")
-                .expect("producer"),
+            feature: mint::<cadmpeg_ir::design::ids::FeatureId>("test:design:feature#base"),
             local_id: cadmpeg_core::text::NonBlankString::new("cap").expect("name"),
         }],
         native: fixture.property(reference(11)).expect("selection").id(),
@@ -107,20 +107,21 @@ fn paired_inputs_select_their_own_complete_independent_rows() {
         edge_inputs: crate::feature::edge_selection::EdgeInventory {
             generated_sources: None,
             generated_sources_complete: false,
-            names: std::collections::HashMap::default(),
-            historical: std::collections::HashMap::default(),
-            historical_generators: std::collections::HashMap::default(),
-            input_state: std::cell::RefCell::default(),
-            selectors: Vec::new(),
             state_join: None,
             unavailable: None,
-            faces: std::collections::HashMap::default(),
             match_qualifier_assumed: 0,
             sweep_tail_assumed: 0,
             geometry: std::collections::HashMap::from([(
-                ("fixture".to_owned(), 61),
+                (
+                    "fixture".to_owned(),
+                    crate::feature::edge_selection::historical::EdgeKey {
+                        item: 52,
+                        source: 61,
+                    },
+                ),
                 sample.clone(),
             )]),
+            ..crate::feature::edge_selection::EdgeInventory::default()
         },
         ..Default::default()
     };

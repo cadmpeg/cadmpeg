@@ -14,8 +14,6 @@ pub(crate) fn write_synthetic_manifests<W: Write + Seek>(
     );
 }
 
-/// The synthetic manifest pair, with the top-level manifest declaring
-/// `version`. Every field after the version field is unchanged.
 pub(super) fn write_synthetic_manifests_with_version<W: Write + Seek>(
     zip: &mut zip::ZipWriter<W>,
     options: zip::write::SimpleFileOptions,
@@ -36,7 +34,6 @@ pub(super) fn write_synthetic_manifests_with_version<W: Write + Seek>(
         .unwrap();
 }
 
-/// The lineage and version URNs of the referenced document `key`.
 fn reference_urns(key: &str) -> (String, String) {
     (
         format!("urn:adsk.wipprod:dm.lineage:{key}"),
@@ -44,8 +41,6 @@ fn reference_urns(key: &str) -> (String, String) {
     )
 }
 
-/// One reference of a run: its four names, its five prefix values, the last of
-/// which counts the properties, and the properties.
 fn push_reference(
     out: &mut Vec<u8>,
     role: &str,
@@ -86,9 +81,6 @@ pub(crate) fn api_reference_extension(targets: &[(&str, &str, &str)]) -> Vec<u8>
     out
 }
 
-/// A reference run of the source documents of derives, each with its role, URN
-/// key, path and Design asset GUID: first prefix value `4`, and the five
-/// properties of an unclassified direct reference.
 pub(crate) fn api_derived_reference_extension(targets: &[(&str, &str, &str, &str)]) -> Vec<u8> {
     let mut out = vec![0, 0, 0, 0, 1];
     out.extend_from_slice(&u32::try_from(targets.len()).unwrap().to_le_bytes());
@@ -106,9 +98,6 @@ pub(crate) fn api_derived_reference_extension(targets: &[(&str, &str, &str, &str
     out
 }
 
-/// A reference run whose references are indirect links: first prefix value
-/// `1`, no `linkedAssetGUID`, and the two link flags. `classified` adds the
-/// seventh property, `linkClassification`.
 pub(crate) fn api_indirect_reference_extension(
     targets: &[(&str, &str, &str)],
     classified: bool,

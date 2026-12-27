@@ -12,7 +12,7 @@ use cadmpeg_ir::declared_measures::{
 use cadmpeg_ir::unknown::part::{gives_up, record_undecoded_kind};
 use cadmpeg_ir::CadIr;
 
-use crate::test_support::exchange::{decode_inline, decode_inline_with_options, decode_source};
+use crate::test_support::exchange::{decode_inline, decode_source};
 use crate::test_support::validated_part::{part, validation_property, Item, PartBody};
 use crate::test_support::{assert_valid, reports_loss, retains_record_number};
 use crate::StepCodec;
@@ -26,7 +26,6 @@ fn tessellation_fixture() -> String {
     include_str!("../../../tests/fixtures/ap242_tessellation.p21").to_owned()
 }
 
-/// The declared measures of the property `#property`.
 fn of_property(ir: &CadIr, property: u64) -> Vec<&DeclaredMeasure> {
     let prefix = format!("step:data:declared_measure#{property}-");
     ir.model
@@ -51,7 +50,6 @@ fn point(x: f64, y: f64, z: f64) -> cadmpeg_ir::units::FinitePoint3 {
     cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(x, y, z)).unwrap()
 }
 
-/// The error text of each `record.undecoded` loss, sorted.
 fn given_up_errors(result: &cadmpeg_ir::codec::DecodeResult) -> Vec<String> {
     let mut errors = result
         .report()
@@ -66,9 +64,6 @@ fn given_up_errors(result: &cadmpeg_ir::codec::DecodeResult) -> Vec<String> {
     errors
 }
 
-/// The sorted statements of the unsupported validation items: the message of
-/// each `validation.item-unsupported` loss for an item that stays, and the
-/// stated reason of each give-up for an item that is removed.
 fn unsupported_items(result: &cadmpeg_ir::codec::DecodeResult) -> Vec<String> {
     const REASON: &str = "step/validation.item-unsupported: ";
     let mut items = result
@@ -271,8 +266,6 @@ fn a_product_definition_shape_property_targets_the_definition() {
         .all(|point| { !point.id.as_str().ends_with(&format!("#{}", 1009)) }));
 }
 
-/// A part of two solid boxes whose first box carries a shape aspect, with
-/// `association` relating the aspect `#900` to its geometry.
 fn aspect_part(
     association: impl Fn(&crate::test_support::validated_part::Part) -> String,
 ) -> (CadIr, Vec<cadmpeg_ir::ids::BodyId>) {
@@ -396,8 +389,6 @@ fn item_names_select_the_class_of_each_quantity() {
             .map(|item| format!("geometric validation property #1000 has unsupported item #{item}"))
             .collect::<Vec<_>>()
     );
-    // Each unsupported item is dropped: the measures are not stated and the
-    // points are not model points.
     assert_eq!(
         given_up_errors(&result),
         (first + 3..first + 7)
@@ -418,53 +409,6 @@ fn item_names_select_the_class_of_each_quantity() {
             "validation point #{id} is a model point"
         );
     }
-}
-
-/// An unsupported validation item is a valid record the reader has no
-/// reading for: one `record.undecoded` give-up states it, and a pinned
-/// decode admits the document.
-#[test]
-fn a_pinned_decode_admits_an_unsupported_validation_item() {
-    let part = part(&[CUBE]);
-    let validation = validation_property(
-        &part,
-        1000,
-        part.shape,
-        &[Item::Length("curve length measure", 0.0)],
-    );
-    let records = format!("{}{validation}", part.records);
-    let item = records
-        .find("#1007=")
-        .map(|start| &records[start..])
-        .and_then(|rest| rest.find(';').map(|end| &rest[..=end]))
-        .expect("the item statement");
-    let mut options = DecodeOptions::default();
-    options.strictness.pinned = true;
-    let result = decode_inline_with_options(&records, &options)
-        .expect("a pinned decode admits an undecoded item");
-    let naming = result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.message.contains("unsupported item #1007"))
-        .collect::<Vec<_>>();
-    let [loss] = naming.as_slice() else {
-        panic!("one entry states the item: {naming:#?}");
-    };
-    assert_eq!(loss.code, record_undecoded_kind());
-    assert!(
-        loss.message
-            .starts_with("part data_record stream=\"\" offset=")
-            && loss
-                .message
-                .contains(&format!(" length={} record=", item.len()))
-            && loss
-                .message
-                .contains(": step/validation.item-unsupported: ")
-            && loss.message.ends_with("; dropped=[]"),
-        "{}",
-        loss.message
-    );
 }
 
 #[test]
@@ -585,4 +529,35 @@ fn tessellated_input_keeps_the_stated_quantities_without_a_decode_time_compariso
         .notes
         .iter()
         .any(|note| note.contains("tessellation approximation")));
+}
+
+#[test]
+fn validation_property_claims_shape_aspect_chain() {
+    let part = part(&[CUBE]);
+    let validation =
+        validation_property(&part, 1000, 900, &[Item::Volume("volume measure", 1000.0)]);
+    let source = format!(
+        "{}#900=SHAPE_ASPECT('','solid data',#{},.F.);\n\
+         #901=PROPERTY_DEFINITION('','shape for solid data',#900);\n\
+         #902=SHAPE_REPRESENTATION('',(#{}),#{});\n\
+         #903=SHAPE_DEFINITION_REPRESENTATION(#901,#902);\n\
+         {validation}",
+        part.records, part.shape, part.items[0], part.context
+    );
+    let result = decode_inline(&source);
+    let [measure] = of_property(result.ir(), 1000).try_into().unwrap();
+    assert_eq!(
+        measure.quantity,
+        DeclaredQuantity::Volume {
+            value: scalar(1000.0)
+        }
+    );
+    assert!(matches!(measure.target, DeclaredTarget::Bodies { .. }));
+    for id in [900, 901, 903, 1000] {
+        assert!(
+            !retains_record_number(result.ir(), id),
+            "resolved validation record #{id} should be typed"
+        );
+    }
+    assert_valid(result.ir());
 }

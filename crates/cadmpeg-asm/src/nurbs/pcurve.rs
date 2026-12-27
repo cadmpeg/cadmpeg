@@ -2,13 +2,10 @@
 //! Cached parameter-space curve (pcurve) block decoding, patch layouts, and cache entry points.
 
 use crate::kernel_header::RefWidth;
-use crate::nurbs::reader::{
-    construction_marker_positions, is_periodic, marker_at, marker_positions, read_knots,
-    take_tagged_int, KnotLayout, INT_WIDTHS,
-};
-use crate::nurbs::toks::{self, Cur};
+use crate::nurbs::core::{located_curve, CurveBlock};
+use crate::nurbs::reader::KnotLayout;
+use crate::nurbs::toks::{self, Cur, LexedPayload};
 use crate::sab::Token;
-use cadmpeg_core::decode::View;
 use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles, WeightedPole2};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::NonZeroReal;
@@ -62,221 +59,84 @@ impl PcurvePatchLayout {
     }
 }
 
-/// Locate the final valid 2D pcurve block at the stream's known integer width.
+/// Locate the 2D block of an `exp_par_cur` scope, or the final valid 2D block of
+/// another record, at the stream's known integer width.
 pub fn final_pcurve_patch_layout(record: &[u8], int_width: RefWidth) -> Option<PcurvePatchLayout> {
-    construction_marker_positions(record, int_width)?
-        .into_iter()
-        .filter_map(|marker_pos| {
-            let marker = marker_at(record, marker_pos)?;
-            let rational = marker.rational();
-            let mut pos = marker_pos + marker.byte_len();
-            let degree_value_offset = pos + 1;
-            let degree = take_tagged_int(record, &mut pos, 0x04, int_width)?;
-            if !(1..=20).contains(&degree) {
-                return None;
-            }
-            let periodic_value_offset = pos + 1;
-            let _closure = take_tagged_int(record, &mut pos, 0x15, int_width)?;
-            let unique = take_tagged_int(record, &mut pos, 0x04, int_width)?;
-            if !(1..=1000).contains(&unique) {
-                return None;
-            }
-            let (_knots, control_count, knot_layout) = read_knots(
-                record,
-                &mut pos,
-                usize::try_from(unique).ok()?,
-                degree,
-                int_width,
-            )?;
-            let control_start = pos;
-            let components = if rational { 3 } else { 2 };
-            for _ in 0..control_count * components {
-                if record.get(pos) != Some(&0x06) {
-                    return None;
-                }
-                pos += 9;
-            }
-            Some(PcurvePatchLayout {
-                degree_value_offset,
-                control_start,
-                rational,
-                control_count,
-                knots: knot_layout,
-                periodic_value_offset,
-            })
-        })
-        .next_back()
-}
-
-fn decode_pcurve_block(b: &[u8], marker_pos: usize, int_width: RefWidth) -> Option<PcurveNurbs> {
-    decode_pcurve_block_with_end(b, marker_pos, int_width).map(|(pcurve, _)| pcurve)
-}
-
-pub(super) fn decode_pcurve_block_with_end(
-    b: &[u8],
-    marker_pos: usize,
-    int_width: RefWidth,
-) -> Option<(PcurveNurbs, usize)> {
-    // Byte-addressed inspection supplies writer patch layouts under its own policy.
-    let marker = marker_at(b, marker_pos)?;
-    let rational = marker.rational();
-    let mut pos = marker_pos + marker.byte_len();
-    let degree = take_tagged_int(b, &mut pos, 0x04, int_width)?;
-    if !(1..=20).contains(&degree) {
-        return None;
-    }
-    let closure = take_tagged_int(b, &mut pos, 0x15, int_width)?;
-    let n_uniq = take_tagged_int(b, &mut pos, 0x04, int_width)?;
-    if !(1..=1000).contains(&n_uniq) {
-        return None;
-    }
-    let (knots, n_poles, _knot_layout) = read_knots(
-        b,
-        &mut pos,
-        usize::try_from(n_uniq).ok()?,
-        degree,
-        int_width,
-    )?;
-    // The record states a pole and its weight together, so the reader states
-    // rows: there is no pole lane and no weight lane for a reader to pair.
-    let mut points = Vec::new();
-    let mut weighted = Vec::new();
-    for _ in 0..n_poles {
-        if *b.get(pos)? != 0x06 {
-            return None;
+    let payload = LexedPayload::new(record, int_width);
+    let (start, scope) = toks::located_cache_scope(payload.tokens())?;
+    let block = match scope {
+        [Token::SubtypeOpen, Token::Ident(name) | Token::SubIdent(name), ..]
+            if matches!(name.as_str(), "exp_par_cur" | "exppc") =>
+        {
+            explicit_pcurve_block(scope)?
         }
-        let u = View::f64_le_at(b, pos + 1)?;
-        pos += 9;
-        if *b.get(pos)? != 0x06 {
-            return None;
-        }
-        let v = View::f64_le_at(b, pos + 1)?;
-        pos += 9;
-        let point = Point2::new(u, v);
-        if rational {
-            if *b.get(pos)? != 0x06 {
-                return None;
-            }
-            let weight = View::f64_le_at(b, pos + 1)?;
-            pos += 9;
-            weighted.push(WeightedPole2 {
-                point,
-                weight: NonZeroReal::new(weight)?,
-            });
-        } else {
-            points.push(point);
-        }
-    }
-    let poles = if rational {
-        PcurveNurbsPoles::Rational { points: weighted }
-    } else {
-        PcurveNurbsPoles::Polynomial { points }
+        _ => toks::owned_marker_positions(scope)?
+            .into_iter()
+            .rev()
+            .find_map(|marker| located_pcurve_block(scope, marker))?,
     };
-    Some((
-        PcurveNurbs::new(
-            u32::try_from(degree).ok()?,
-            knots,
-            poles,
-            is_periodic(closure),
-        )
-        .ok()?,
-        pos,
-    ))
+    Some(PcurvePatchLayout {
+        degree_value_offset: payload.value_offset(start + block.degree)?,
+        control_start: payload.offset(start + block.controls.start)?,
+        rational: block.curve.weights().is_some(),
+        control_count: block.curve.control_points().len(),
+        knots: payload.knot_layout(start, &block.knots)?,
+        periodic_value_offset: payload.value_offset(start + block.degree + 1)?,
+    })
 }
 
-/// Decode the unique well-formed 2D `nubs` block across both integer widths.
-///
-/// This generic entry point has no stream-width or owning-scope witness. It
-/// therefore withholds when more than one `(width, marker)` candidate decodes.
-pub fn decode_pcurve_cache(record_bytes: &[u8]) -> Option<PcurveNurbs> {
-    let mut decoded = None;
-    for int_width in INT_WIDTHS {
-        for position in marker_positions(record_bytes) {
-            if let Some(candidate) = decode_pcurve_block(record_bytes, position, int_width) {
-                if decoded.is_some() {
-                    return None;
-                }
-                decoded = Some(candidate);
-            }
-        }
-    }
-    decoded
-}
-
-/// Decode a 2D `nubs`/`nurbs` pcurve block at token `marker_pos`, returning
-/// the pcurve and the token index just past the block. Token-space counterpart
-/// of [`decode_pcurve_block_with_end`].
 pub(super) fn pcurve_block_with_end(
     toks: &[Token],
     marker_pos: usize,
 ) -> Option<(PcurveNurbs, usize)> {
-    let rational = toks::marker_at(toks, marker_pos)?.rational();
-    let mut cur = Cur::at(toks, marker_pos + 1);
-    let degree = cur.take_long()?;
-    if !(1..=20).contains(&degree) {
-        return None;
-    }
-    let closure = cur.take_enum()?;
-    let n_uniq = cur.take_long()?;
-    if !(1..=1000).contains(&n_uniq) {
-        return None;
-    }
-    let (knots, n_poles) = toks::take_knot_table(&mut cur, usize::try_from(n_uniq).ok()?, degree)?;
-    let mut points = if rational {
-        Vec::new()
-    } else {
-        Vec::with_capacity(n_poles)
-    };
-    let mut weighted = if rational {
-        Vec::with_capacity(n_poles)
-    } else {
-        Vec::new()
-    };
-    for _ in 0..n_poles {
-        let u = cur.take_f64()?;
-        let v = cur.take_f64()?;
-        let point = FinitePoint2::new(Point2::new(u, v))?;
-        if rational {
-            weighted.push(WeightedPole2 {
-                point,
-                weight: NonZeroReal::new(cur.take_f64()?)?,
-            });
-        } else {
-            points.push(point);
-        }
-    }
-    let poles = if rational {
-        PcurveNurbsPoles::Rational { points: weighted }
-    } else {
-        PcurveNurbsPoles::Polynomial { points }
-    };
-    Some((
-        PcurveNurbs::new(
-            u32::try_from(degree).ok()?,
-            knots,
-            poles,
-            is_periodic(closure),
-        )
-        .ok()?,
-        cur.pos(),
-    ))
+    located_pcurve_block(toks, marker_pos).map(|block| (block.curve, block.controls.end))
 }
 
-fn pcurve_block(toks: &[Token], marker_pos: usize) -> Option<PcurveNurbs> {
-    pcurve_block_with_end(toks, marker_pos).map(|(pcurve, _)| pcurve)
+fn located_pcurve_block(toks: &[Token], marker_pos: usize) -> Option<CurveBlock<PcurveNurbs>> {
+    fn take_point(cur: &mut Cur<'_>) -> Option<FinitePoint2> {
+        FinitePoint2::new(Point2::new(cur.take_f64()?, cur.take_f64()?))
+    }
+    located_curve(toks, marker_pos, |cur, header| {
+        let poles = if header.marker.rational() {
+            let mut points = Vec::with_capacity(header.pole_count);
+            for _ in 0..header.pole_count {
+                points.push(WeightedPole2 {
+                    point: take_point(cur)?,
+                    weight: NonZeroReal::new(cur.take_f64()?)?,
+                });
+            }
+            PcurveNurbsPoles::Rational { points }
+        } else {
+            let mut points = Vec::with_capacity(header.pole_count);
+            for _ in 0..header.pole_count {
+                points.push(take_point(cur)?);
+            }
+            PcurveNurbsPoles::Polynomial { points }
+        };
+        PcurveNurbs::new(header.degree, header.knots, poles, header.periodic).ok()
+    })
+}
+
+impl Cur<'_> {
+    pub(super) fn take_pcurve_block(&mut self) -> Option<PcurveNurbs> {
+        let (pcurve, end) = pcurve_block_with_end(self.toks(), self.pos())?;
+        self.set_pos(end);
+        Some(pcurve)
+    }
+}
+
+/// The one BS2 block that an `exp_par_cur` scope owns, which is its first
+/// owned B-spline block.
+fn explicit_pcurve_block(scope: &[Token]) -> Option<CurveBlock<PcurveNurbs>> {
+    located_pcurve_block(scope, toks::first_owned_marker_balanced(scope)?)
 }
 
 /// Decode the BS2 field owned directly by an `exp_par_cur` scope.
 ///
 /// The scope grammar makes its first owned B-spline block the pcurve. Nested
 /// support references are not searched because they belong to other fields.
-///
-/// The argument is the scope, so the marker walk is total: the unbalanced
-/// stream the free walk refuses is a state [`toks::SubtypeScope`] cannot hold.
-/// Marker positions index the scope's own tokens.
 pub fn explicit_pcurve_cache(scope: toks::SubtypeScope<'_>) -> Option<PcurveNurbs> {
-    let position = scope.owned_marker_positions().into_iter().next()?;
-    pcurve_block(scope.tokens(), position)
+    located_pcurve_block(scope.tokens(), scope.first_owned_marker()?).map(|block| block.curve)
 }
 
 /// Resolve an explicit pcurve through one subtype-table reference.
@@ -288,24 +148,13 @@ pub fn explicit_pcurve_cache_from_subtype_ref(
     explicit_pcurve_cache(table.span(index)?)
 }
 
-/// The parameter-space fit tolerance immediately following the final valid 2D
-/// pcurve block the scope itself owns.
-///
-/// The blocks searched are the ones [`explicit_pcurve_cache`] selects from, so
-/// the tolerance belongs to the pcurve that function returns. Nested support
-/// references are not searched because they belong to other fields.
-///
-/// The argument is the scope, so the marker walk is total: the unbalanced
-/// stream the free walk refuses is a state [`toks::SubtypeScope`] cannot hold.
-/// Marker positions index the scope's own tokens.
+/// The parameter-space fit tolerance that immediately follows the pcurve that
+/// [`explicit_pcurve_cache`] returns.
 pub fn pcurve_fit_tolerance(scope: toks::SubtypeScope<'_>) -> Option<f64> {
-    let tokens = scope.tokens();
-    let (_, end) = scope
-        .owned_marker_positions()
-        .into_iter()
-        .rev()
-        .find_map(|pos| pcurve_block_with_end(tokens, pos))?;
-    match tokens.get(end) {
+    let end = located_pcurve_block(scope.tokens(), scope.first_owned_marker()?)?
+        .controls
+        .end;
+    match scope.tokens().get(end) {
         Some(Token::Double(value)) => Some(*value),
         _ => None,
     }

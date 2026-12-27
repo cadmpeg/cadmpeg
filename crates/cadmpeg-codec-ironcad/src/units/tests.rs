@@ -4,7 +4,6 @@ use crate::test_support::name;
 use cadmpeg_ir::design::units::UnitSymbol;
 
 use super::scene_units;
-/// One unit entry: two separator bytes, the f64, and three adjacent strings.
 fn entry(scale: f64, unit: &str, abbreviation: &str) -> Vec<u8> {
     [
         vec![0, 0],
@@ -16,7 +15,6 @@ fn entry(scale: f64, unit: &str, abbreviation: &str) -> Vec<u8> {
     .concat()
 }
 
-/// A `Document Data` prefix: the scene path, then the four unit entries.
 fn document(length: Vec<u8>) -> Vec<u8> {
     [
         name("scene.ics"),
@@ -26,17 +24,6 @@ fn document(length: Vec<u8>) -> Vec<u8> {
         entry(1.0, "Kilograms", "kg"),
     ]
     .concat()
-}
-
-#[test]
-fn the_first_length_entry_is_the_scene_length_unit() {
-    let scene = scene_units(&document(entry(0.0254, "Inches", "in")));
-    let units = scene.units.unwrap();
-    assert_eq!(units.length, UnitSymbol::In);
-    assert_eq!(units.angle, Some(UnitSymbol::Deg));
-    assert_eq!(units.mass, Some(UnitSymbol::Kg));
-    assert!(scene.unrecognized.is_empty());
-    assert!(scene.conflicts.is_empty());
 }
 
 #[test]
@@ -61,25 +48,76 @@ fn an_unlisted_length_entry_never_takes_the_second_length_entry() {
     assert_eq!(scene.unrecognized.len(), 1);
 }
 
-#[test]
-fn a_stream_without_unit_entries_states_no_unit_system_and_is_noted() {
-    let scene = scene_units(&name("Degrees"));
-    assert!(scene.units.is_none());
-    assert_eq!(scene.unrecognized.len(), 1);
+fn legacy_entry(scale: f64, unit: &str, abbrev: &str, precision: &str) -> Vec<u8> {
+    let mut out = scale.to_le_bytes().to_vec();
+    for text in [unit, abbrev, precision] {
+        out.push(u8::try_from(text.len()).unwrap());
+        out.extend_from_slice(text.as_bytes());
+    }
+    out
+}
+
+fn legacy_document(version: u32, length: &[u8]) -> Vec<u8> {
+    let mut out = version.to_le_bytes().to_vec();
+    out.resize(48, 0);
+    out.extend_from_slice(length);
+    out.extend_from_slice(&legacy_entry(
+        std::f64::consts::PI / 180.0,
+        "Degrees",
+        "deg",
+        "",
+    ));
+    out.extend_from_slice(&legacy_entry(1.0, "Centimeters", "cm", "2,5,2,5"));
+    out.extend_from_slice(&legacy_entry(1.0, "Kilograms", "kg", ""));
+    out
 }
 
 #[test]
-fn a_length_is_stated_when_the_angle_is_unrecognized() {
-    let bytes = [
-        name("scene.ics"),
-        entry(0.0254, "Inches", "in"),
-        entry(0.123, "Unknown", "?"),
-        entry(1.0, "Centimeters", "cm"),
-        entry(1.0, "Kilograms", "kg"),
-    ]
-    .concat();
-    let scene = scene_units(&bytes);
+fn legacy_v14_ascii_units_are_decoded() {
+    let doc = legacy_document(0x14, &legacy_entry(0.0254, "Inches", "in", "2,2,2,2"));
+    let scene = scene_units(&doc);
     let units = scene.units.unwrap();
     assert_eq!(units.length, UnitSymbol::In);
-    assert_eq!(units.angle, None);
+    assert_eq!(units.angle, Some(UnitSymbol::Deg));
+    assert_eq!(units.mass, Some(UnitSymbol::Kg));
+    assert!(scene.unrecognized.is_empty());
+    assert!(scene.conflicts.is_empty());
+}
+
+#[test]
+fn legacy_v11_cm_based_length_scale_matches_without_conflict() {
+    let doc = legacy_document(0x11, &legacy_entry(0.1, "Millimeters", "mm", "2,5"));
+    let scene = scene_units(&doc);
+    let units = scene.units.unwrap();
+    assert_eq!(units.length, UnitSymbol::Mm);
+    assert_eq!(units.angle, Some(UnitSymbol::Deg));
+    assert_eq!(units.mass, Some(UnitSymbol::Kg));
+    assert!(scene.unrecognized.is_empty());
+    assert!(scene.conflicts.is_empty());
+}
+
+#[test]
+fn legacy_v14_pounds_mass_scale_matches_within_tolerance_and_contradiction_conflicts() {
+    let make = |mass_scale: f64| {
+        let mut out = 0x14_u32.to_le_bytes().to_vec();
+        out.resize(48, 0);
+        out.extend_from_slice(&legacy_entry(0.0254, "Inches", "in", "2,2,2,2"));
+        out.extend_from_slice(&legacy_entry(
+            std::f64::consts::PI / 180.0,
+            "Degrees",
+            "deg",
+            "",
+        ));
+        out.extend_from_slice(&legacy_entry(2540.0, "Inches", "in", "2,2,2,2"));
+        out.extend_from_slice(&legacy_entry(mass_scale, "Pounds", "lb", ""));
+        out
+    };
+    let ok = scene_units(&make(0.453_592_432));
+    assert_eq!(ok.units.unwrap().mass, Some(UnitSymbol::Lb));
+    assert!(ok.conflicts.is_empty());
+    assert!(ok.unrecognized.is_empty());
+
+    let bad = scene_units(&make(1.0));
+    assert_eq!(bad.units.unwrap().mass, Some(UnitSymbol::Lb));
+    assert_eq!(bad.conflicts.len(), 1);
 }

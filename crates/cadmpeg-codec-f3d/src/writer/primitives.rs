@@ -5,11 +5,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::design::configurations::{Configuration, OwnFeature, OwnParameter, ParameterCell};
-use crate::native::F3dNative;
+use cadmpeg_asm::units::LEN_TO_MM;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::native::F3dNative;
+use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveGeometry;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::topology::Sense;
 use serde::Serialize;
@@ -26,6 +29,17 @@ pub(super) fn f3d_native(
         .map_err(Into::into)
 }
 
+/// The parameter range of an edge record on `curve`: a line's parameter is a
+/// length, every other curve's parameter has no unit.
+pub(super) fn native_edge_range(range: [f64; 2], curve: &CurveGeometry) -> [f64; 2] {
+    match curve {
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(_)) => {
+            range.map(|parameter| parameter / LEN_TO_MM)
+        }
+        _ => range,
+    }
+}
+
 /// What a configuration that states no override of a feature or a parameter
 /// resolves it to: the feature's own state, and the parameter's own
 /// expression and value (cadir-v11.md §5.11, Resolution).
@@ -35,8 +49,6 @@ pub(super) struct Bases<'a> {
 }
 
 impl Bases<'_> {
-    /// Whether `configuration` computes `feature`: its own state, else the
-    /// base.
     pub(super) fn computed(
         &self,
         configuration: &Configuration,
@@ -49,8 +61,6 @@ impl Bases<'_> {
             .or_else(|| self.features.get(feature).map(OwnFeature::computed))
     }
 
-    /// The expression and the value of `parameter` in `configuration`: its
-    /// own, else the base.
     pub(super) fn cell<'s>(
         &'s self,
         configuration: &'s Configuration,
@@ -63,8 +73,6 @@ impl Bases<'_> {
     }
 }
 
-/// The evaluation of a feature that is computed, or that is suppressed, as a
-/// loss shows it.
 pub(super) fn evaluation(computed: bool) -> &'static str {
     if computed {
         r#"{"kind":"active","outputs":[]}"#
@@ -73,7 +81,6 @@ pub(super) fn evaluation(computed: bool) -> &'static str {
     }
 }
 
-/// A field of a configuration that the written file reads back otherwise.
 #[derive(Debug, PartialEq)]
 pub(super) struct Difference {
     pub(super) field: String,
@@ -82,7 +89,6 @@ pub(super) struct Difference {
 }
 
 impl Difference {
-    /// The field `field`, whose values `stated` and `read` serialize.
     pub(super) fn of<T: Serialize>(field: String, stated: Option<&T>, read: Option<&T>) -> Self {
         let shown = |value: Option<&T>| value.and_then(|value| serde_json::to_string(value).ok());
         Self {
@@ -106,7 +112,6 @@ impl std::fmt::Display for Difference {
     }
 }
 
-/// The keys whose values `left` and `right` state otherwise.
 fn differing<'k, K: Ord, V: PartialEq>(
     left: &'k BTreeMap<K, V>,
     right: &'k BTreeMap<K, V>,
@@ -118,11 +123,6 @@ fn differing<'k, K: Ord, V: PartialEq>(
         .filter(|key| left.get(*key) != right.get(*key))
 }
 
-/// The fields that a table row states, other than its name, which `read`
-/// states otherwise than `stated`: properties, parameter expressions and
-/// values, and whether each feature is computed. A configuration that states
-/// no override of a feature or a parameter resolves it to its base in
-/// `bases`.
 pub(super) fn differences(
     stated: &Configuration,
     read: &Configuration,
@@ -195,15 +195,10 @@ pub(super) fn differences(
     fields
 }
 
-/// Whether `left` and `right` state the same table row: the same name and
-/// no [`differences`].
 pub(super) fn same_row(left: &Configuration, right: &Configuration, bases: &Bases<'_>) -> bool {
     left.name == right.name && differences(left, right, bases).is_empty()
 }
 
-/// Whether `configurations` are the rows `decoded`: the same ids, positions,
-/// activity and documents, and the same rows
-/// ([`same_row`]).
 pub(super) fn projects(
     configurations: &[Configuration],
     decoded: &[Configuration],
@@ -240,6 +235,63 @@ pub(super) fn native_bool(value: bool) -> u8 {
     }
 }
 
+/// The twelve stored doubles of a sketch line or arc (f3d.md §3.1): a line as
+/// start, extent, direction and normal, an arc as center, normal, reference
+/// direction, radius and angles.
+pub(super) fn sketch_curve_scalars(geometry: &SketchCurveGeometry) -> Option<[f64; 12]> {
+    match geometry {
+        SketchCurveGeometry::Line {
+            start,
+            end,
+            direction,
+            normal,
+        } => {
+            let (start, end) = (start.get(), end.get());
+            let (direction, normal) = (direction.as_raw(), normal.as_raw());
+            Some([
+                start.x / LEN_TO_MM,
+                start.y / LEN_TO_MM,
+                start.z / LEN_TO_MM,
+                (end.x - start.x) / LEN_TO_MM,
+                (end.y - start.y) / LEN_TO_MM,
+                (end.z - start.z) / LEN_TO_MM,
+                direction.x,
+                direction.y,
+                direction.z,
+                normal.x,
+                normal.y,
+                normal.z,
+            ])
+        }
+        SketchCurveGeometry::Arc {
+            center,
+            normal,
+            reference_direction,
+            radius,
+            start_angle,
+            end_angle,
+        } => {
+            let (center, normal) = (center.as_raw(), normal.as_raw());
+            let reference = reference_direction.as_raw();
+            Some([
+                center.x / LEN_TO_MM,
+                center.y / LEN_TO_MM,
+                center.z / LEN_TO_MM,
+                normal.x,
+                normal.y,
+                normal.z,
+                reference.x,
+                reference.y,
+                reference.z,
+                radius.get() / LEN_TO_MM,
+                start_angle.get(),
+                end_angle.get(),
+            ])
+        }
+        _ => None,
+    }
+}
+
 pub(super) fn unique_knot_count(knots: &[f64]) -> usize {
     knots
         .iter()
@@ -247,6 +299,3 @@ pub(super) fn unique_knot_count(knots: &[f64]) -> usize {
         .filter(|(index, value)| *index == 0 || knots[*index - 1] != **value)
         .count()
 }
-
-#[cfg(test)]
-mod tests;

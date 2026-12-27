@@ -11,13 +11,13 @@ use std::path::Path;
 use anyhow::{anyhow, bail, Context, Result};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
 use cadmpeg_ir::hash::finite_json::CanonicalJsonError;
-use cadmpeg_ir::{ArenaHome, ArenaName, CadIr, CensusKey, DecodeOptions};
+use cadmpeg_ir::{CadIr, DecodeOptions};
 use cadmpeg_registry::{
     ForcedInput, InputCatalog, ResolveSourceError, ResolvedSource, DETECTION_PREFIX_LEN,
 };
 
 use crate::application::document::LoadedDocument;
-use crate::application::refusal::ApplicationError;
+use crate::application::refusal::{prefer_resource_limit, ApplicationError};
 
 use super::document::reject_non_cadir;
 use super::read_input;
@@ -43,30 +43,24 @@ pub(super) struct QueryDecodeArgs {
     /// is off.
     #[arg(long)]
     pub(super) no_salvage: bool,
-    /// Resource-limit profile for a native decode: `desktop` (generous, the
-    /// default) or `service` (tight ceilings for unattended use).
-    #[arg(long, value_enum, default_value_t = crate::LimitProfile::Desktop)]
-    pub(super) limits: crate::LimitProfile,
-    /// Override the profile's maximum number of physical input bytes for a
-    /// native decode.
-    #[arg(long)]
-    pub(super) max_input_bytes: Option<u64>,
+    #[command(flatten)]
+    pub(super) limits: crate::LimitArgs,
 }
 
 impl QueryDecodeArgs {
-    /// The desktop profile with no forced format.
     pub(super) const DESKTOP: Self = Self {
         input_format: None,
         no_salvage: false,
-        limits: crate::LimitProfile::Desktop,
-        max_input_bytes: None,
+        limits: crate::LimitArgs {
+            profile: crate::LimitProfile::Desktop,
+            max_input_bytes: None,
+        },
     };
 
     fn options(self) -> DecodeOptions {
         crate::DecodePolicyArgs {
             no_salvage: self.no_salvage,
             limits: self.limits,
-            max_input_bytes: self.max_input_bytes,
         }
         .options_for(cadmpeg_core::decode::DecodeDemand::at(
             cadmpeg_core::decode::DecodeDepth::Design,
@@ -74,20 +68,11 @@ impl QueryDecodeArgs {
     }
 }
 
-/// One query input: artifact bytes, or a native file decoded at design depth.
 pub(super) enum QueryInput {
-    /// A command report, CADIR JSON document, or decode sidecar.
     Json(Vec<u8>),
-    /// A native CAD file decoded at design depth.
     Native(Box<LoadedDocument>),
 }
 
-/// Loads `path` for a CADIR-accepting query view.
-///
-/// `-` and a forced `cadir` format read a JSON artifact. A forced native format
-/// decodes through [`crate::loader::load_artifact`] at design depth. Otherwise
-/// native format detection runs first, and an unrecognized JSON object is a
-/// JSON artifact.
 pub(super) fn load_query_input(
     inputs: &InputCatalog,
     path: &Path,
@@ -118,18 +103,12 @@ pub(super) fn load_query_input(
     Ok(QueryInput::Native(Box::new(document)))
 }
 
-/// The caller's `--max-input-bytes` applies only after a native codec is selected.
-/// Detection reads a bounded prefix under the profile cap.
 fn detection_policy(decode: &QueryDecodeArgs) -> DecodePolicy {
     let mut policy = decode.options().policy;
-    policy.limits.max_input_bytes = decode.limits.limits(None).max_input_bytes;
+    policy.limits.max_input_bytes = decode.limits.profile.limits(None).max_input_bytes;
     policy
 }
 
-/// Whether unforced detection selects no native codec and the prefix is a JSON object.
-///
-/// Command reports and decode sidecars take this path. Plain-JSON `SolidCraft`
-/// and `{`-prefixed IGES take the native path when a codec recognizes them.
 pub(super) fn is_json_artifact(
     inputs: &InputCatalog,
     path: &Path,
@@ -137,67 +116,44 @@ pub(super) fn is_json_artifact(
 ) -> Result<bool, ApplicationError> {
     match peek_source(inputs, path, decode) {
         Ok(source) => Ok(matches!(source, ResolvedSource::Cadir)),
-        Err(ClassifyError::Ambiguous(error)) => Err(ApplicationError::from(
-            crate::loader::detection_failure(&error),
-        )),
-        Err(ClassifyError::Application(error)) => Err(error),
+        Err(error) => Err(match error.downcast_ref::<ResolveSourceError>() {
+            Some(unresolved) => crate::loader::detection_failure(unresolved),
+            None => error,
+        }
+        .into()),
     }
 }
 
-/// The source that detection selects for `path` under the detection policy
-/// of `decode`.
 fn peek_source<'a>(
     inputs: &'a InputCatalog,
     path: &Path,
     decode: &QueryDecodeArgs,
-) -> Result<ResolvedSource<'a>, ClassifyError> {
+) -> Result<ResolvedSource<'a>> {
     let arena = DecodeArena::new();
     let policy = detection_policy(decode);
     let companions = crate::loader::companions::Directory::beside(path);
     let ctx =
         DecodeContext::new(&arena, &policy, decode.options().demand).with_companions(&companions);
     let resolved = classify(&ctx, inputs, path);
-    let finished = ctx.finish_session();
-    match (resolved, finished) {
-        (Ok(source), Ok(())) => Ok(source),
-        (Err(error), _) => Err(error),
-        (Ok(_), Err(error)) => Err(ClassifyError::Application(ApplicationError::from(error))),
-    }
-}
-
-enum ClassifyError {
-    Ambiguous(ResolveSourceError),
-    Application(ApplicationError),
+    prefer_resource_limit(resolved, ctx.finish_session())
 }
 
 fn classify<'a>(
     ctx: &DecodeContext<'_>,
     inputs: &'a InputCatalog,
     path: &Path,
-) -> Result<ResolvedSource<'a>, ClassifyError> {
-    let mut file = File::open(path)
-        .with_context(|| format!("opening {}", path.display()))
-        .map_err(|error| ClassifyError::Application(ApplicationError::from(error)))?;
+) -> Result<ResolvedSource<'a>> {
+    let mut file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
     let prefix =
-        cadmpeg_container::compound::read_detection_prefix(ctx, &mut file, DETECTION_PREFIX_LEN)
-            .map_err(|error| ClassifyError::Application(ApplicationError::from(error)))?;
+        cadmpeg_container::compound::read_detection_prefix(ctx, &mut file, DETECTION_PREFIX_LEN)?;
     inputs
         .resolve_seekable_source(ctx, View::over_retained(&prefix), &mut file, None)
         .map_err(|error| match error {
-            ResolveSourceError::Codec(error) => {
-                ClassifyError::Application(ApplicationError::from(error))
-            }
-            ResolveSourceError::Ambiguous(_) => ClassifyError::Ambiguous(error),
-            error => ClassifyError::Application(ApplicationError::from(
-                crate::loader::detection_failure(&error),
-            )),
+            ResolveSourceError::Codec(error) => error.into(),
+            unresolved => unresolved.into(),
         })
 }
 
-/// CADIR JSON bytes for a view that projects records.
-///
-/// A native document is serialized in memory. A JSON artifact is returned as
-/// read, after a report or a sidecar is refused.
 pub(super) fn load_cadir_bytes(
     inputs: &InputCatalog,
     path: &Path,
@@ -213,8 +169,6 @@ pub(super) fn load_cadir_bytes(
     }
 }
 
-/// Refuses a native CAD file on a view that reads only JSON artifacts, and
-/// names the `produce` command line that writes one.
 pub(super) fn refuse_native(
     inputs: &InputCatalog,
     path: &Path,
@@ -227,8 +181,8 @@ pub(super) fn refuse_native(
     }
     let is_json = match peek_source(inputs, path, &QueryDecodeArgs::DESKTOP) {
         Ok(source) => matches!(source, ResolvedSource::Cadir),
-        Err(ClassifyError::Ambiguous(_)) => false,
-        Err(ClassifyError::Application(error)) => return Err(anyhow::anyhow!("{error:#}")),
+        Err(error) if error.is::<ResolveSourceError>() => false,
+        Err(error) => return Err(error),
     };
     if is_json {
         return Ok(());
@@ -249,108 +203,19 @@ fn canonical_json(ir: &CadIr) -> Result<Vec<u8>, ApplicationError> {
     }
 }
 
-/// Arena lengths of `ir`, in the order `query counts` prints a CADIR document.
-///
-/// `design.names` serializes as a pair list. Its length is the entry count.
-pub(super) fn arena_counts(ir: &CadIr) -> Vec<(String, String, u64)> {
-    let census = ir.census();
-    let mut rows = Vec::new();
-    for home in ArenaHome::ALL {
-        let mut arenas: Vec<(&str, u64)> = ArenaName::ALL
-            .iter()
-            .copied()
-            .filter(|name| name.home() == home)
-            .map(|name| {
-                let entries = census
-                    .get(&CensusKey::arena(name))
-                    .copied()
-                    .map_or(0, cadmpeg_core::decode::u64_from_index);
-                (name.key(), entries)
-            })
-            .collect();
-        if home == ArenaHome::Design {
-            arenas.push((
-                "names",
-                cadmpeg_core::decode::u64_from_index(ir.design.names.entries().len()),
-            ));
-        }
-        arenas.sort_by(|left, right| left.0.cmp(right.0));
-        for (arena, entries) in arenas {
-            rows.push((home.as_str().to_owned(), arena.to_owned(), entries));
-        }
-    }
-    for (codec, namespace) in ir.native.iter_any() {
-        for (arena, records) in namespace.arenas() {
-            rows.push((
-                format!("native.{codec}"),
-                arena.as_str().to_owned(),
-                cadmpeg_core::decode::u64_from_index(records.len()),
-            ));
-        }
-    }
-    rows
-}
-
 #[cfg(test)]
 mod tests {
     use super::{
-        arena_counts, is_json_artifact, load_query_input, QueryDecodeArgs, QueryInput,
-        DETECTION_PREFIX_LEN,
+        is_json_artifact, load_query_input, QueryDecodeArgs, QueryInput, DETECTION_PREFIX_LEN,
     };
-    use crate::query::{detect, Artifact};
+    use crate::application::document::LoadedDocument;
+    use crate::query::{detect, probe_rows, Artifact, CadirProbe};
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_ir::ids::Identity;
     use cadmpeg_ir::native::NativeRecord;
     use cadmpeg_ir::CadIr;
     use cadmpeg_registry::InputCatalog;
     use std::path::Path;
-
-    #[test]
-    fn no_salvage_pins_the_native_decode() {
-        use clap::Parser;
-        #[derive(Parser)]
-        struct Probe {
-            #[command(flatten)]
-            decode: QueryDecodeArgs,
-        }
-        let salvaged = Probe::try_parse_from(["query"]).unwrap().decode;
-        assert!(!salvaged.options().strictness.pinned);
-        let pinned = Probe::try_parse_from(["query", "--no-salvage"])
-            .unwrap()
-            .decode;
-        assert!(pinned.options().strictness.pinned);
-    }
-
-    #[test]
-    fn whitespace_before_an_object_is_an_artifact() {
-        let directory = tempfile::tempdir().unwrap();
-        let json = directory.path().join("doc.json");
-        std::fs::write(&json, b"\n\t {\"ir_version\":\"11\"}").unwrap();
-        assert!(is_json_artifact(
-            &InputCatalog::with_builtins(),
-            &json,
-            &QueryDecodeArgs::DESKTOP
-        )
-        .unwrap());
-
-        let step = directory.path().join("prefix.bin");
-        std::fs::write(&step, b"\nISO-10303-21;").unwrap();
-        assert!(!is_json_artifact(
-            &InputCatalog::with_builtins(),
-            &step,
-            &QueryDecodeArgs::DESKTOP
-        )
-        .unwrap());
-
-        let empty = directory.path().join("empty");
-        std::fs::write(&empty, b"   \n").unwrap();
-        assert!(!is_json_artifact(
-            &InputCatalog::with_builtins(),
-            &empty,
-            &QueryDecodeArgs::DESKTOP
-        )
-        .unwrap());
-    }
 
     #[test]
     fn whitespace_past_the_detection_prefix_is_not_an_artifact() {
@@ -365,20 +230,6 @@ mod tests {
             &QueryDecodeArgs::DESKTOP
         )
         .unwrap());
-    }
-
-    #[test]
-    fn json_object_stays_on_the_artifact_path() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("doc.json");
-        std::fs::write(&path, b"\n{\"ir_version\":\"11\"}").unwrap();
-        let input = load_query_input(
-            &InputCatalog::with_builtins(),
-            &path,
-            &QueryDecodeArgs::DESKTOP,
-        )
-        .unwrap();
-        assert!(matches!(input, QueryInput::Json(_)));
     }
 
     #[test]
@@ -426,8 +277,8 @@ mod tests {
         else {
             panic!("a serialized document is CADIR");
         };
-        let probed = super::super::probe_rows(&probe);
-        let counted = arena_counts(&ir);
+        let probed = probe_rows(&probe);
+        let counted = probe_rows(&CadirProbe::of(&LoadedDocument::neutral(ir, 0)).unwrap());
         assert_eq!(probed, counted);
         assert_eq!(design_entities(&probed), design_entities(&counted));
         assert_eq!(

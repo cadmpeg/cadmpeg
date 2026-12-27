@@ -5,7 +5,7 @@ use super::legacy_cache::FitTolerance;
 use super::nurbs::{
     admit_finite_weight, admit_weight, KnotVector, NurbsCurve, NurbsError, PoleValue,
 };
-use super::MAX_GEOMETRY_NESTING;
+use super::{depth_above, edit_atomically, placed_carrier};
 use crate::ids::{PcurveId, SurfaceId};
 use crate::math::portable::Portable;
 use crate::math::{Point2, Point3};
@@ -22,7 +22,11 @@ use std::sync::Arc;
 
 mod construction;
 pub mod evaluator;
+pub mod image;
+mod natural_cubic;
 mod scaling_admitted;
+mod spline_form;
+pub mod trace;
 
 fn finite_axis_is_nonzero(axis: FinitePoint2) -> bool {
     let axis = axis.get();
@@ -30,11 +34,10 @@ fn finite_axis_is_nonzero(axis: FinitePoint2) -> bool {
 }
 
 /// One rational pole in parameter space: its position and its weight.
-// A source states a raw position; a `PcurveNurbs` holds the admitted row,
-// whose position is a `FinitePoint2`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct WeightedPole2<P = Point2> {
     /// Pole position in parameter space.
     pub point: P,
@@ -43,8 +46,6 @@ pub struct WeightedPole2<P = Point2> {
 }
 
 /// The poles of a parameter-space NURBS curve.
-// A source states raw positions; a `PcurveNurbs` holds the admitted poles,
-// whose positions are `FinitePoint2` values.
 #[derive(
     Debug,
     Clone,
@@ -56,6 +57,7 @@ pub struct WeightedPole2<P = Point2> {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum PcurveNurbsPoles<P = Point2> {
     /// A polynomial pcurve: its poles carry no weight.
     Polynomial {
@@ -77,33 +79,19 @@ impl PcurveNurbsPoles {
         &mut self,
         edit: impl FnMut(&mut Point2) -> Result<(), NurbsError>,
     ) -> Result<(), NurbsError> {
-        let mut candidate = self.clone();
-        candidate.apply_points(edit)?;
-        *self = candidate;
-        Ok(())
+        edit_atomically(self, |poles| poles.points_mut().try_for_each(edit))
     }
+}
 
-    /// Edit every pole position in place, keeping every accepted edit.
-    ///
-    /// A refusal leaves the lane partly edited, so the caller owns the copy
-    /// that states the prior positions.
-    fn apply_points(
-        &mut self,
-        mut edit: impl FnMut(&mut Point2) -> Result<(), NurbsError>,
-    ) -> Result<(), NurbsError> {
-        match self {
-            Self::Polynomial { points } => {
-                for point in points.iter_mut() {
-                    edit(point)?;
-                }
-            }
-            Self::Rational { points } => {
-                for pole in points.iter_mut() {
-                    edit(&mut pole.point)?;
-                }
-            }
-        }
-        Ok(())
+impl<P> PcurveNurbsPoles<P> {
+    /// The pole positions in parameter order.
+    fn points_mut(&mut self) -> impl Iterator<Item = &mut P> {
+        let (points, poles) = match self {
+            Self::Polynomial { points } => (Some(points), None),
+            Self::Rational { points } => (None, Some(points)),
+        };
+        let poles = poles.into_iter().flatten().map(|pole| &mut pole.point);
+        points.into_iter().flatten().chain(poles)
     }
 }
 
@@ -191,7 +179,6 @@ impl<P> PcurveNurbsPoles<P> {
         }
     }
 
-    /// Map every pole position in parameter order, keeping the weights.
     fn try_map_points<Q, E>(
         self,
         mut point: impl FnMut(P) -> Result<Q, E>,
@@ -278,6 +265,7 @@ impl PoleValue<FiniteReal> for FiniteReal {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "LinePcurveWire")]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct LinePcurve {
     origin: FinitePoint2,
     direction: NonzeroPoint2,
@@ -341,6 +329,7 @@ impl TryFrom<LinePcurveWire> for LinePcurve {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "PolarHarmonicPcurveWire")]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct PolarHarmonicPcurve {
     radial_center: FinitePoint2,
     radial_cos: FinitePoint2,
@@ -460,6 +449,7 @@ impl TryFrom<PolarHarmonicPcurveWire> for PolarHarmonicPcurve {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "SphericalGreatCirclePcurveWire")]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct SphericalGreatCirclePcurve {
     azimuth_origin: FiniteReal,
     azimuth_rate: FiniteReal,
@@ -566,6 +556,7 @@ impl TryFrom<SphericalGreatCirclePcurveWire> for SphericalGreatCirclePcurve {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "CirclePcurveWire")]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct CirclePcurve {
     center: FinitePoint2,
     x_axis: FinitePoint2,
@@ -690,6 +681,7 @@ impl TryFrom<CirclePcurveWire> for CirclePcurve {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "EllipsePcurveWire")]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct EllipsePcurve {
     center: FinitePoint2,
     x_axis: FinitePoint2,
@@ -838,6 +830,7 @@ impl TryFrom<EllipsePcurveWire> for EllipsePcurve {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "HarmonicPcurveWire")]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct HarmonicPcurve {
     center: FinitePoint2,
     cosine: FinitePoint2,
@@ -912,6 +905,7 @@ impl TryFrom<HarmonicPcurveWire> for HarmonicPcurve {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "ParabolaPcurveWire")]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct ParabolaPcurve {
     vertex: FinitePoint2,
     x_axis: FinitePoint2,
@@ -976,6 +970,25 @@ impl ParabolaPcurve {
         })
     }
 
+    /// The parabola `vertex + focal_distance·(t²·x + 2t·y)` for two directions
+    /// of length one. A [`ParabolaCurve`](crate::geometry::analytic::ParabolaCurve)
+    /// has these points at the same `t`. The axes hold the factors that the
+    /// equation of a pcurve does not have.
+    pub fn with_curve_parameter(
+        vertex: Point2,
+        x: Point2,
+        y: Point2,
+        focal_distance: f64,
+    ) -> Result<Self, &'static str> {
+        let speed = 2.0 * focal_distance;
+        Self::try_new(
+            vertex,
+            Point2::new(speed * speed * x.u, speed * speed * x.v),
+            Point2::new(speed * y.u, speed * y.v),
+            focal_distance,
+        )
+    }
+
     /// Return the vertex.
     #[must_use]
     pub const fn vertex(&self) -> &FinitePoint2 {
@@ -1023,6 +1036,7 @@ impl TryFrom<ParabolaPcurveWire> for ParabolaPcurve {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "HyperbolaPcurveWire")]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct HyperbolaPcurve {
     center: FinitePoint2,
     x_axis: FinitePoint2,
@@ -1171,6 +1185,7 @@ impl TryFrom<HyperbolaPcurveWire> for HyperbolaPcurve {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "HyperbolicPcurveWire")]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct HyperbolicPcurve {
     center: FinitePoint2,
     cosine: FinitePoint2,
@@ -1248,6 +1263,7 @@ impl TryFrom<HyperbolicPcurveWire> for HyperbolicPcurve {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "TrimmedPcurveWire")]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct TrimmedPcurve {
     #[cfg_attr(feature = "schema", schemars(with = "[f64; 2]"))]
     parameter_range: ParameterInterval,
@@ -1278,7 +1294,7 @@ impl TrimmedPcurve {
     ) -> Result<Self, &'static str> {
         let parameter_range = ParameterInterval::from_finite_endpoints(parameter_range.into())
             .map_err(|_| "TrimmedPcurve.parameter_range must be finite and ordered")?;
-        let depth = nesting_depth_over(&basis)
+        let depth = depth_above(basis.nesting_depth())
             .ok_or("TrimmedPcurve.basis nests past the admitted inline basis depth")?;
         Ok(Self {
             parameter_range,
@@ -1331,6 +1347,7 @@ impl TryFrom<TrimmedPcurveWire> for TrimmedPcurve {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "OffsetPcurveWire")]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct OffsetPcurve {
     distance: FiniteReal,
     basis: Box<PcurveGeometry>,
@@ -1360,7 +1377,7 @@ impl OffsetPcurve {
         distance: FiniteReal,
         basis: Box<PcurveGeometry>,
     ) -> Result<Self, &'static str> {
-        let depth = nesting_depth_over(&basis)
+        let depth = depth_above(basis.nesting_depth())
             .ok_or("OffsetPcurve.basis nests past the admitted inline basis depth")?;
         Ok(Self {
             distance,
@@ -1400,6 +1417,9 @@ impl TryFrom<OffsetPcurveWire> for OffsetPcurve {
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum PcurveGeometry {
     /// A straight line in parameter space.
     Line(LinePcurve),
@@ -1442,12 +1462,10 @@ pub enum PcurveGeometry {
 }
 
 /// One paired radial and axial pole of a polar parameter-space NURBS.
-// A source states raw values; a `PolarPcurveNurbs` holds the admitted row,
-// whose radial pole is a `FinitePoint2` and whose axial pole is a
-// `FiniteReal`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct PolarNurbsPole<P = Point2, S = f64> {
     /// Euclidean radial-plane pole.
     pub radial: P,
@@ -1456,7 +1474,7 @@ pub struct PolarNurbsPole<P = Point2, S = f64> {
 }
 
 /// Checked polar parameter-space NURBS payload.
-#[derive(Debug, Clone, PartialEq, cadmpeg_derive::StructuralOrd)]
+#[derive(Debug, Clone, PartialEq, cadmpeg_derive::StructuralOrd, cadmpeg_derive::OneZero)]
 pub struct PolarPcurveNurbs {
     degree: u32,
     knots: KnotVector,
@@ -1468,6 +1486,7 @@ pub struct PolarPcurveNurbs {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct WeightedPolarNurbsPole<P = Point2, S = f64> {
     /// Euclidean radial-plane pole.
     pub radial: P,
@@ -1478,7 +1497,6 @@ pub struct WeightedPolarNurbsPole<P = Point2, S = f64> {
 }
 
 /// The poles of a polar parameter-space NURBS curve.
-// A source states raw values; a `PolarPcurveNurbs` holds the admitted poles.
 #[derive(
     Debug,
     Clone,
@@ -1490,6 +1508,7 @@ pub struct WeightedPolarNurbsPole<P = Point2, S = f64> {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum PolarNurbsPoles<P = Point2, S = f64> {
     /// A polynomial polar curve: its poles carry no weight.
     Polynomial {
@@ -1572,8 +1591,6 @@ impl<P, S> PolarNurbsPoles<P, S> {
         }
     }
 
-    /// Map the radial and axial halves of every pole in parameter order,
-    /// keeping the weights.
     fn try_map_poles<Q, T, E>(
         self,
         mut pole: impl FnMut(P, S) -> Result<(Q, T), E>,
@@ -1741,6 +1758,43 @@ impl PolarPcurveNurbs {
     pub const fn periodic(&self) -> bool {
         self.periodic
     }
+
+    /// Whether the control polygon meets the ray of the half turn, where the
+    /// angle can jump by a turn. A polygon that lies on one side and touches
+    /// the ray does not meet it.
+    #[must_use]
+    pub fn meets_half_turn(&self) -> bool {
+        let poles: Vec<_> = self
+            .radial_control_points()
+            .into_iter()
+            .map(FinitePoint2::get)
+            .collect();
+        let below = poles.iter().any(|pole| pole.v < 0.0);
+        let above = poles.iter().any(|pole| pole.v > 0.0);
+        if !(below && above) {
+            return false;
+        }
+        let crosses = |first: Point2, second: Point2| {
+            let (lower, upper) = if first.v < 0.0 && second.v > 0.0 {
+                (first, second)
+            } else if second.v < 0.0 && first.v > 0.0 {
+                (second, first)
+            } else {
+                return false;
+            };
+            let span = upper.v - lower.v;
+            let crossing = (upper.u - lower.u).mul_add(-lower.v / span, lower.u);
+            !span.is_finite() || !crossing.is_finite() || crossing <= 0.0
+        };
+        let wraps = self.periodic
+            && poles
+                .first()
+                .zip(poles.last())
+                .is_some_and(|(first, last)| crosses(*last, *first));
+        wraps
+            || poles.iter().any(|pole| pole.v == 0.0 && pole.u <= 0.0)
+            || poles.windows(2).any(|pair| crosses(pair[0], pair[1]))
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -1784,7 +1838,8 @@ impl<'de> Deserialize<'de> for PolarPcurveNurbs {
 }
 
 /// Checked two-dimensional NURBS payload for pcurves and sketch curves.
-#[derive(Clone, cadmpeg_derive::StructuralOrd)]
+#[derive(Clone, cadmpeg_derive::StructuralOrd, cadmpeg_derive::Identities)]
+#[identities(none)]
 pub struct PcurveNurbs {
     inner: Arc<PcurveNurbsInner>,
 }
@@ -1880,17 +1935,8 @@ impl PcurveNurbs {
         &mut self,
         mut map: impl FnMut(FinitePoint2) -> Result<FinitePoint2, E>,
     ) -> Result<(), E> {
-        match &mut Arc::make_mut(&mut self.inner).poles {
-            PcurveNurbsPoles::Polynomial { points } => {
-                for point in points {
-                    *point = map(*point)?;
-                }
-            }
-            PcurveNurbsPoles::Rational { points } => {
-                for pole in points {
-                    pole.point = map(pole.point)?;
-                }
-            }
+        for point in Arc::make_mut(&mut self.inner).poles.points_mut() {
+            *point = map(*point)?;
         }
         Ok(())
     }
@@ -1937,6 +1983,30 @@ impl PcurveNurbs {
         )
     }
 
+    /// Project each pole of a model-space curve into a parameter plane,
+    /// keeping its weight.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a projected pole with a non-finite coordinate.
+    pub fn project(
+        curve: &NurbsCurve,
+        mut project: impl FnMut(Point3) -> Point2,
+    ) -> Result<Self, NurbsError> {
+        let points: Vec<Point2> = curve
+            .control_points()
+            .into_iter()
+            .map(|point| project(point.get()))
+            .collect();
+        Self::from_checked_lanes(
+            curve.degree(),
+            curve.knots().clone(),
+            points,
+            curve.weights(),
+            curve.periodic(),
+        )
+    }
+
     /// Curve degree.
     pub fn degree(&self) -> u32 {
         self.inner.degree
@@ -1945,6 +2015,29 @@ impl PcurveNurbs {
     /// Full knot vector.
     pub fn knots(&self) -> &KnotVector {
         &self.inner.knots
+    }
+
+    /// The first and the last pole, where the spline is open and starts and
+    /// ends there.
+    pub fn end_poles(&self) -> Option<[FinitePoint2; 2]> {
+        Some([self.end_pole(0)?, self.end_pole(1)?])
+    }
+
+    pub(crate) fn end_pole(&self, index: usize) -> Option<FinitePoint2> {
+        let knots = self.knots().as_slice();
+        let poles = self.pole_rows();
+        let (pole, outermost, domain, inner) = if index == 0 {
+            let degree = usize::try_from(self.degree()).ok()?;
+            (0, knots.first(), degree, degree.checked_add(1)?)
+        } else {
+            let last = poles.count().checked_sub(1)?;
+            (last, knots.last(), poles.count(), last)
+        };
+        let clamped = outermost == knots.get(domain) && outermost != knots.get(inner);
+        if self.periodic() || !clamped {
+            return None;
+        }
+        poles.point_at(pole)
     }
 
     /// Build a parameter-space NURBS from a source's pole and weight lanes.
@@ -2124,28 +2217,15 @@ impl<'de> Deserialize<'de> for PcurveNurbs {
     }
 }
 
-/// The depth a new nesting carrier over `basis` would hold, or `None` when
-/// that is past [`MAX_GEOMETRY_NESTING`].
-///
-/// A pcurve nests through three wrappers rather than one: [`PlacedPcurve`],
-/// [`TrimmedPcurve`] and [`OffsetPcurve`] each hold one inline basis, and the
-/// admitted depth counts all three together. Each stores its own depth, so
-/// this reads one field.
-fn nesting_depth_over(basis: &PcurveGeometry) -> Option<usize> {
-    basis
-        .nesting_depth()
-        .checked_add(1)
-        .filter(|depth| *depth <= MAX_GEOMETRY_NESTING)
-}
-
 /// Affine replica of a parent pcurve in the same parameter space.
 ///
 /// `try_new` is the only constructor and refuses a chain deeper than
-/// [`MAX_GEOMETRY_NESTING`], so no [`PcurveGeometry`] value nests past the
+/// [`MAX_GEOMETRY_NESTING`](super::MAX_GEOMETRY_NESTING), so no [`PcurveGeometry`] value nests past the
 /// bound however it was built or read.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "PlacedPcurveWire")]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct PlacedPcurve {
     basis: Box<PcurveGeometry>,
     transform: Transform2,
@@ -2163,45 +2243,7 @@ struct PlacedPcurveWire {
     transform: Transform2,
 }
 
-impl PlacedPcurve {
-    /// Place a basis pcurve, refusing a chain past [`MAX_GEOMETRY_NESTING`].
-    ///
-    /// # Errors
-    ///
-    /// Refuses a basis already at the bound, whose placement would produce a
-    /// carrier one deeper than the IR admits.
-    pub fn try_new(
-        basis: Box<PcurveGeometry>,
-        transform: Transform2,
-    ) -> Result<Self, &'static str> {
-        let depth = nesting_depth_over(&basis)
-            .ok_or("PlacedPcurve.basis nests past the admitted inline basis depth")?;
-        Ok(Self {
-            basis,
-            transform,
-            depth,
-        })
-    }
-
-    /// Return the basis.
-    #[must_use]
-    pub const fn basis(&self) -> &PcurveGeometry {
-        &self.basis
-    }
-
-    /// Return the transform.
-    #[must_use]
-    pub const fn transform(&self) -> &Transform2 {
-        &self.transform
-    }
-}
-
-impl TryFrom<PlacedPcurveWire> for PlacedPcurve {
-    type Error = &'static str;
-    fn try_from(wire: PlacedPcurveWire) -> Result<Self, Self::Error> {
-        Self::try_new(wire.basis, wire.transform)
-    }
-}
+placed_carrier!(PlacedPcurve(PcurveGeometry, Transform2) from PlacedPcurveWire);
 
 /// Refusal while staging or scaling chart coordinates.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -2224,7 +2266,29 @@ impl From<CodecError> for PcurveCoordinateScaleError {
 }
 
 impl PcurveGeometry {
-    /// Nesting carriers enclosing the leaf of this carrier's inline chain.
+    /// The parameters where this carrier may turn: the knots of the spline that
+    /// it is, or that a placement, an offset or a trim stands on. They ascend,
+    /// repeat with their multiplicity, and can lie outside a trim.
+    #[must_use]
+    pub fn breaks(&self) -> &[f64] {
+        match self {
+            Self::Nurbs { nurbs } => nurbs.knots(),
+            Self::PolarNurbs { nurbs } => nurbs.knots(),
+            Self::Transformed(placed) => placed.basis().breaks(),
+            Self::Offset(offset) => offset.basis().breaks(),
+            Self::Trimmed(trimmed) => trimmed.basis().breaks(),
+            Self::Line(_)
+            | Self::PolarHarmonic(_)
+            | Self::SphericalGreatCircle(_)
+            | Self::Circle(_)
+            | Self::Ellipse(_)
+            | Self::Harmonic(_)
+            | Self::Parabola(_)
+            | Self::Hyperbola(_)
+            | Self::Hyperbolic(_) => &[],
+        }
+    }
+
     #[must_use]
     pub(crate) const fn nesting_depth(&self) -> usize {
         match self {
@@ -2405,6 +2469,7 @@ impl PcurveGeometry {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct Pcurve {
     /// Arena id.
     pub id: PcurveId,
@@ -2413,6 +2478,8 @@ pub struct Pcurve {
     /// Source parameterization metadata.
     pub metadata: PcurveMetadata,
 }
+
+entity_schema!(Pcurve, Pcurve);
 
 impl Pcurve {
     /// Native wrapper reversal, when the source stores one.
@@ -2428,6 +2495,28 @@ impl Pcurve {
     /// Directed native parameter interval on which this pcurve is evaluated.
     pub fn parameter_range(&self) -> Option<FiniteVector<2>> {
         self.metadata.parameter_range()
+    }
+
+    /// The interval that the document states for `use_`, a use of this pcurve:
+    /// that of the use, which runs in the direction of its coedge, else that of
+    /// the pcurve, which does not depend on the coedge.
+    pub fn stated_range_of(&self, use_: &crate::topology::PcurveUse) -> Option<[f64; 2]> {
+        use_.parameter_range
+            .map(super::procedural_curves::DirectedParameterRange::endpoints)
+            .or_else(|| self.parameter_range().map(FiniteVector::get))
+    }
+
+    /// [`Self::stated_range_of`], else the domain of a spline.
+    pub fn range_of(&self, use_: &crate::topology::PcurveUse) -> Option<[f64; 2]> {
+        self.stated_range_of(use_).or_else(|| match &self.geometry {
+            PcurveGeometry::Nurbs { nurbs } => crate::eval::nurbs_pcurve_parameter_domain(
+                nurbs.degree(),
+                nurbs.knots(),
+                nurbs.pole_rows().count(),
+            )
+            .map(crate::topology::IncreasingParameterInterval::endpoints),
+            _ => None,
+        })
     }
 
     /// Translation in the support native chart.
@@ -2452,6 +2541,7 @@ impl Pcurve {
 )]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[derive(cadmpeg_derive::Identities)]
 pub enum PcurveMetadata {
     /// An ASM inline `exp_par_cur` record and its complete native tail.
     AsmInline {
@@ -2581,6 +2671,7 @@ fn admit_pcurve_fit_tolerance(value: f64) -> Result<FitTolerance, &'static str> 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[serde(try_from = "PcurveInlineFormWire")]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[derive(cadmpeg_derive::Identities)]
 pub struct PcurveInlineForm {
     /// Parameterization wrapper reversal.
     pub wrapper_reversed: bool,
@@ -2634,7 +2725,6 @@ impl PcurveInlineForm {
         }
     }
 
-    /// Admit finite native UV components and a finite non-negative tolerance.
     pub(crate) fn try_new(
         wrapper_reversed: bool,
         native_tail_flags: [bool; 4],
@@ -2673,6 +2763,7 @@ impl PcurveInlineForm {
 )]
 #[serde(try_from = "PcurveGeneralFormWire")]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[derive(cadmpeg_derive::Identities)]
 pub struct PcurveGeneralForm {
     /// The surface in whose parameter space the pcurve lies, where the source
     /// states it.
@@ -2755,9 +2846,8 @@ impl PcurveGeneralForm {
         }
     }
 
-    /// Admit general metadata read from the wire, refusing a non-finite
-    /// endpoint and then a tolerance that is not finite and non-negative.
-    pub(crate) fn try_new(
+    #[doc(hidden)]
+    pub fn try_new(
         wrapper_reversed: Option<bool>,
         parameter_range: Option<[f64; 2]>,
         fit_tolerance: Option<f64>,
@@ -2789,7 +2879,6 @@ impl PcurveGeneralForm {
     }
 }
 
-// Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_support_surface, SurfaceId, "support_surface");
 cadmpeg_core::named_optional_field!(deserialize_uv_offset, [f64; 2], "uv_offset");
 cadmpeg_core::named_optional_field!(deserialize_wrapper_reversed, bool, "wrapper_reversed");
@@ -2802,5 +2891,3 @@ cadmpeg_core::named_optional_field!(
 
 #[cfg(test)]
 mod tests;
-
-mod identity_rewrite;

@@ -4,10 +4,6 @@
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::units::UnitVector3;
 
-/// Normalize a finite, nonzero direction, retaining its representation.
-///
-/// Scale by the largest component before measuring length. The IR route
-/// keeps the exact component-division order used by CATIA readers.
 pub(crate) fn unit_vector<V>(value: V) -> Option<UnitVector3>
 where
     V: Into<[f64; 3]>,
@@ -15,7 +11,6 @@ where
     UnitVector3::normalized_by_largest_component(Vector3::from(value.into()))
 }
 
-/// Euclidean distance without squaring large or tiny coordinate differences.
 pub(crate) fn distance<P: Into<[f64; 3]>>(left: P, right: P) -> f64 {
     let left = left.into();
     let right = right.into();
@@ -24,22 +19,6 @@ pub(crate) fn distance<P: Into<[f64; 3]>>(left: P, right: P) -> f64 {
         .hypot(left[2] - right[2])
 }
 
-/// Whether `distance(left, right) < limit`.
-///
-/// A faithfully rounded `hypot` is never below either argument, so a
-/// coordinate difference of `limit` or more gives the answer without the
-/// distance.
-pub(crate) fn distance_below<P: Into<[f64; 3]>>(left: P, right: P, limit: f64) -> bool {
-    let left = left.into();
-    let right = right.into();
-    left.iter()
-        .zip(&right)
-        .all(|(left, right)| (left - right).abs() < limit)
-        && distance(left, right) < limit
-}
-
-/// Whether `distance(left, right) <= limit`, with the early answer of
-/// [`distance_below`].
 pub(crate) fn distance_at_most<P: Into<[f64; 3]>>(left: P, right: P, limit: f64) -> bool {
     let left = left.into();
     let right = right.into();
@@ -49,9 +28,24 @@ pub(crate) fn distance_at_most<P: Into<[f64; 3]>>(left: P, right: P, limit: f64)
         && distance(left, right) <= limit
 }
 
+/// Whether a stored active range is increasing and inside the knots of its curve.
+pub(crate) fn range_in_knots(range: [f64; 2], knots: [f64; 2]) -> bool {
+    const ENDPOINT_RELATIVE: f64 = 1.0e-9;
+    let tolerance = ENDPOINT_RELATIVE * (1.0 + knots[0].abs().max(knots[1].abs()));
+    tolerance.is_finite()
+        && knots[0] < knots[1]
+        && range[0] < range[1]
+        && range[0] >= knots[0] - tolerance
+        && range[1] <= knots[1] + tolerance
+}
+
+pub(crate) fn degrees_to_radians(degrees: f64) -> f64 {
+    degrees * std::f64::consts::PI / 180.0
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{distance, distance_at_most, distance_below, unit_vector};
+    use super::{distance, distance_at_most, unit_vector};
     use cadmpeg_ir::math::{Point3, Vector3};
 
     const EPS_UNIT_ROUNDING: f64 = 4.0 * f64::EPSILON;
@@ -155,21 +149,14 @@ mod tests {
             let left = [coordinate(0.0), coordinate(0.0), coordinate(0.0)];
             let right = left.map(&mut coordinate);
             assert_eq!(
-                distance_below(left, right, limit),
-                distance(left, right) < limit,
-                "{left:?} {right:?}"
-            );
-            assert_eq!(
                 distance_at_most(left, right, limit),
                 distance(left, right) <= limit,
                 "{left:?} {right:?}"
             );
         }
         for special in [f64::NAN, f64::INFINITY, -f64::INFINITY] {
-            assert!(!distance_below([special, 0.0, 0.0], [0.0; 3], limit));
             assert!(!distance_at_most([0.0, special, 0.0], [0.0; 3], limit));
         }
         assert!(distance_at_most([limit, 0.0, 0.0], [0.0; 3], limit));
-        assert!(!distance_below([limit, 0.0, 0.0], [0.0; 3], limit));
     }
 }

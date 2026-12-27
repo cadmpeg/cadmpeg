@@ -7,27 +7,13 @@
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveLength};
 use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
 
-/// A geometric locus on a sketch entity.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(crate) enum SketchLocus {
-    /// The complete entity.
-    Entity(SketchEntityId),
-    /// Stored start point of a bounded entity.
-    Start(SketchEntityId),
-    /// Stored end point of a bounded entity.
-    End(SketchEntityId),
-    /// Center of a circle, arc, or ellipse.
-    Center(SketchEntityId),
-}
-
-/// The geometry of one sketch element, or the class name where the element
-/// stores none the decoder reads.
 #[derive(Debug, Clone)]
 pub(super) enum SketchCurve {
     Point {
@@ -57,7 +43,6 @@ pub(super) enum SketchCurve {
         major_radius: Length,
         minor_radius: Length,
         bounds: Option<[Angle; 2]>,
-        /// The element stores the smaller radius as its major radius.
         turned: bool,
     },
     Hyperbola {
@@ -76,21 +61,17 @@ pub(super) enum SketchCurve {
     Nurbs {
         curve: PcurveNurbs,
     },
-    /// The element's class, where it stores no curve the decoder reads.
     Native {
         native_kind: NonBlankString,
     },
 }
 
 impl SketchCurve {
-    /// The planar curve, where the stored numbers admit one.
     pub(super) fn planar(&self) -> Option<PlanarCurve> {
         stated_curve(self)
     }
 }
 
-/// The planar curve of `curve`, where it is a point, a line, a circle, an
-/// arc, a conic, or a NURBS curve whose directions have a length.
 pub(super) fn stated_curve(curve: &SketchCurve) -> Option<PlanarCurve> {
     let point = |position: Point2| FinitePoint2::new(position);
     let positive = |length: Length| PositiveLength::new(length.get());
@@ -179,7 +160,6 @@ pub(super) fn stated_curve(curve: &SketchCurve) -> Option<PlanarCurve> {
     })
 }
 
-/// The kind of an element, named `fcstd:<class>`.
 pub(super) fn stated_kind(curve: &SketchCurve) -> NonBlankString {
     let name = match curve {
         SketchCurve::Native { native_kind } => native_kind.as_str(),
@@ -196,19 +176,16 @@ pub(super) fn stated_kind(curve: &SketchCurve) -> NonBlankString {
     codec_kind(name)
 }
 
-/// A class name prefixed `fcstd:`, left unchanged when it already is.
 pub(super) fn codec_kind(name: &str) -> NonBlankString {
     cadmpeg_core::nonblank_literal!("fcstd").qualify(name)
 }
 
-/// One geometry element as read.
 #[derive(Debug)]
 pub(crate) struct ReadEntity {
     pub(super) id: SketchEntityId,
     pub(super) geometry: ReadGeometry,
     pub(super) construction: bool,
     pub(super) native_ref: Option<String>,
-    /// The planar curve, where the stored numbers admit one.
     pub(super) planar: Option<PlanarCurve>,
 }
 
@@ -228,7 +205,6 @@ impl ReadEntity {
         }
     }
 
-    /// The element's class, named `fcstd:<class>`.
     pub(super) fn kind(&self) -> NonBlankString {
         match &self.geometry {
             ReadGeometry::Curve(curve) => stated_kind(curve),
@@ -237,7 +213,6 @@ impl ReadEntity {
     }
 }
 
-/// A parsed curve, or an external reference the geometry list does not store.
 #[derive(Debug)]
 pub(crate) enum ReadGeometry {
     Curve(SketchCurve),
@@ -260,13 +235,52 @@ impl ReadGeometry {
         matches!(self, Self::Curve(SketchCurve::Circle { .. }))
     }
 
-    /// Whether it is an ellipse that the element stores with the smaller
-    /// radius first.
     pub(super) fn is_turned_ellipse(&self) -> bool {
         matches!(self, Self::Curve(SketchCurve::Ellipse { turned: true, .. }))
     }
 
-    /// A center locus the neutral symmetry constraint accepts.
+    pub(super) fn knot_index(&self, stored: u32) -> Option<u32> {
+        let Self::Curve(SketchCurve::Nurbs { curve }) = self else {
+            return Some(stored);
+        };
+        let knots = curve.knots().as_slice();
+        let held = if curve.periodic() {
+            let start = *knots.get(usize::try_from(curve.degree()).ok()?)?;
+            let end = *knots.get(curve.pole_rows().count())?;
+            start..=end
+        } else {
+            *knots.first()?..=*knots.last()?
+        };
+        let index = knots
+            .iter()
+            .enumerate()
+            .filter(|(index, knot)| {
+                held.contains(*knot)
+                    && index
+                        .checked_sub(1)
+                        .and_then(|before| knots.get(before))
+                        .is_none_or(|before| *before < **knot)
+            })
+            .map(|(index, _)| index)
+            .nth(usize::try_from(stored).ok()?)?;
+        u32::try_from(index).ok()
+    }
+
+    pub(super) fn pole_index(&self, stored: u32) -> Option<u32> {
+        let Self::Curve(SketchCurve::Nurbs { curve }) = self else {
+            return Some(stored);
+        };
+        let repeated = if curve.periodic() {
+            let knots = curve.knots().as_slice();
+            let start = *knots.get(usize::try_from(curve.degree()).ok()?)?;
+            knots.iter().take_while(|knot| **knot < start).count()
+        } else {
+            0
+        };
+        let poles = curve.pole_rows().count().checked_sub(repeated)?;
+        (usize::try_from(stored).ok()? < poles).then_some(stored)
+    }
+
     pub(super) fn admits_center(&self) -> bool {
         matches!(
             self,
@@ -275,6 +289,8 @@ impl ReadGeometry {
                     SketchCurve::Circle { .. }
                         | SketchCurve::Arc { .. }
                         | SketchCurve::Ellipse { .. }
+                        | SketchCurve::Hyperbola { .. }
+                        | SketchCurve::Parabola { .. }
                         | SketchCurve::Native { .. }
                 )
         )

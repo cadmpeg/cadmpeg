@@ -87,20 +87,16 @@ pub(crate) enum OperandKind {
     Edge,
 }
 
-/// The sampled geometry of one edge of a stored state, in millimetres.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub(in crate::reader) struct EdgeSample {
     pub(in crate::reader) edge: String,
     pub(in crate::reader) interior: [f64; 3],
     pub(in crate::reader) start: [f64; 3],
     pub(in crate::reader) end: [f64; 3],
     pub(in crate::reader) tangent: [f64; 3],
-    /// The start and end vertex ids of the edge, where it states exactly two.
     pub(in crate::reader) vertices: Option<[String; 2]>,
 }
 
-/// A cylindrical face of a stored state, in millimetres. `low` and `high` are the
-/// axial extent of the face boundary from `origin` along `axis`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(in crate::reader) struct Cylinder {
     pub(in crate::reader) origin: [f64; 3],
@@ -110,9 +106,6 @@ pub(in crate::reader) struct Cylinder {
     pub(in crate::reader) high: f64,
 }
 
-/// The analytic frame of one face of a stored state, in millimetres: a point
-/// of its surface and the direction that fixes its orientation. A plane gives
-/// its origin and normal; a cylinder gives a point of its axis and the axis.
 #[derive(Debug, Clone)]
 pub(in crate::reader) struct FaceSample {
     pub(in crate::reader) face: String,
@@ -120,7 +113,6 @@ pub(in crate::reader) struct FaceSample {
     pub(in crate::reader) direction: [f64; 3],
 }
 
-/// The stored state before one feature.
 #[derive(Debug, Clone)]
 pub(in crate::reader) struct InputState {
     pub(in crate::reader) bodies: Vec<String>,
@@ -131,12 +123,12 @@ pub(in crate::reader) struct InputState {
 pub(crate) struct State {
     pub(in crate::reader) input: InputState,
     faces: BTreeMap<String, Value>,
-    /// Faces of bodies that no composite consumes.
     live_faces: BTreeSet<String>,
     edges: BTreeMap<String, Value>,
     absent_edges: BTreeMap<String, String>,
     complete_vertices: bool,
-    vertices: BTreeSet<String>,
+    vertices: BTreeMap<String, Option<[f64; 3]>>,
+    owners: BTreeMap<String, String>,
 }
 pub(crate) struct Inputs<'a> {
     bundle: &'a Bundle<'a>,
@@ -157,7 +149,6 @@ pub(crate) struct Inputs<'a> {
     pub(super) sampling_report: std::cell::RefCell<super::Report>,
     assumed_states: std::cell::RefCell<BTreeSet<usize>>,
     pub(super) sketches: std::cell::RefCell<Vec<super::sketch::SolvedSketch>>,
-    /// The stored states before the edge blends, by their positions.
     blend_states: std::cell::RefCell<BTreeMap<usize, Rc<InputState>>>,
 }
 
@@ -168,7 +159,7 @@ fn rollback_indices(bundle: &Bundle<'_>, prefix: &str) -> Mapping<BTreeSet<usize
     let entries = index
         .as_array()
         .or_else(|| index.get("indices").and_then(Value::as_array))
-        .filter(|rows| rows.len() <= super::ROWS)
+        .filter(|rows| rows.len() <= crate::archive::ROWS)
         .ok_or("the bodydetails index is missing or exceeds the rollback limit")?;
     let mut indices = BTreeSet::new();
     for entry in entries {
@@ -205,10 +196,7 @@ fn sketch_planes<'a>(
         let Some(native) = row.get("featureId").and_then(Value::as_str) else {
             continue;
         };
-        index
-            .entry(native)
-            .and_modify(|row| *row = None)
-            .or_insert(Some(row));
+        cadmpeg_core::decode::insert_unique(&mut index, native, row);
     }
     Ok(index)
 }
@@ -353,7 +341,6 @@ impl<'a> Inputs<'a> {
         }
     }
 
-    /// The position and record of the feature `native`.
     pub(in crate::reader) fn feature_record(&self, native: &str) -> Option<(usize, &Value)> {
         self.features
             .iter()
@@ -361,7 +348,6 @@ impl<'a> Inputs<'a> {
             .find(|(_, feature)| feature.get("featureId").and_then(Value::as_str) == Some(native))
     }
 
-    /// The stored attachment of the first sketch that lies on the plane feature `plane`.
     pub(crate) fn plane_sketch_attachment(&self, plane: &str) -> Mapping<Option<Value>> {
         for feature in self.features {
             if super::sketch::plane_feature(feature).as_deref() != Some(plane) {
@@ -422,12 +408,15 @@ impl<'a> Inputs<'a> {
                         ),
                     );
                 }
-                return load_response(
+                let mut state = load_response(
                     response,
                     ordinal,
                     feature,
                     &mut self.sampling_report.borrow_mut(),
-                );
+                )?;
+                // The snapshot does not state the body of a vertex or an edge.
+                state.owners.clear();
+                return Ok(state);
             }
             return Err(format!(
                 "bodydetails for rollback index {ordinal} is missing"
@@ -462,7 +451,9 @@ impl<'a> Inputs<'a> {
                         else {
                             continue;
                         };
-                        if super::microversion(response, "microversionId", self.mid).is_err() {
+                        if crate::archive::microversion(response, "microversionId", self.mid)
+                            .is_err()
+                        {
                             continue;
                         }
                         if optional_rows(response, "bodies")
@@ -516,7 +507,6 @@ impl<'a> Inputs<'a> {
         Ok(state)
     }
 
-    /// The stored state before the edge blend `feature`.
     pub(in crate::reader) fn input_state(
         &self,
         ordinal: usize,
@@ -632,8 +622,6 @@ impl<'a> Inputs<'a> {
         .to_owned())
     }
 
-    /// The body-producing feature `creator` comes strictly before the feature `later`,
-    /// and each id names exactly one feature.
     pub(crate) fn created_before(&self, creator: &str, later: &str) -> bool {
         let position = |native: &str| {
             let mut at = self.features.iter().enumerate().filter(|(_, feature)| {
@@ -652,7 +640,6 @@ impl<'a> Inputs<'a> {
         }
     }
 
-    /// The feature id names exactly one feature before `ordinal`.
     pub(crate) fn unique_feature(&self, native: &str, ordinal: usize) -> Mapping<()> {
         if self
             .features
@@ -667,8 +654,6 @@ impl<'a> Inputs<'a> {
         Ok(())
     }
 
-    /// Whole-studio references need every row accounted for. An unknown body must
-    /// not disappear from the evidence and make a subset look like the whole studio.
     pub(crate) fn solid_parts(&self, ordinal: usize) -> Mapping<BTreeMap<String, Option<String>>> {
         let parts = self.parts(ordinal)?;
         let response = self
@@ -676,11 +661,7 @@ impl<'a> Inputs<'a> {
             .json(&format!("{}/bodydetails/{ordinal}.json", self.prefix))
             .map_err(|_| "the whole-studio rollback snapshot is unreadable")?;
         for body in rows(response, "bodies")? {
-            if text(body, "type")? != "SOLID"
-                || body
-                    .get("consumedByComposite")
-                    .is_some_and(|value| value.as_bool() != Some(false))
-            {
+            if !is_free_solid(body)? {
                 return Err("the whole-studio selection contains an unresolved or non-solid body; select a studio of separate solids".into());
             }
             text(body, "id")?;
@@ -688,19 +669,16 @@ impl<'a> Inputs<'a> {
         Ok(parts)
     }
 
-    /// Whether the state after the new body of `ordinal` has exactly two planes
-    /// parallel to the sketch plane, `depth` apart. Two planes with another
-    /// distance contradict the reading.
     pub(super) fn symmetric_caps(
         &self,
         ordinal: usize,
-        normal: Option<[f64; 3]>,
+        sketch: Option<super::sketch::SketchFrame>,
         depth: f64,
     ) -> Mapping<bool> {
-        let Some(normal) = normal else {
+        let Some(sketch) = sketch else {
             return Ok(false);
         };
-        let normal = unit(normal)?;
+        let normal = unit(sketch.normal)?;
         let path = format!("{}/bodydetails/{}.json", self.prefix, ordinal + 1);
         let Ok(response) = self.bundle.json(&path) else {
             return Ok(false);
@@ -719,8 +697,7 @@ impl<'a> Inputs<'a> {
                     .all(|v| v.abs() <= PROFILE_NORMAL_PARALLEL_TOLERANCE)
                 {
                     offsets.push(
-                        frame
-                            .origin
+                        sub(frame.origin, sketch.origin)
                             .into_iter()
                             .zip(normal)
                             .map(|(a, b)| a * b)
@@ -731,19 +708,18 @@ impl<'a> Inputs<'a> {
         }
         offsets.sort_by(f64::total_cmp);
         offsets.dedup_by(|a, b| (*a - *b).abs() <= PROFILE_PLANE_OFFSET_TOLERANCE_MM);
-        if offsets.len() != 2 {
+        let [below, above] = offsets.as_slice() else {
             return Ok(false);
-        }
-        if (offsets[1] - offsets[0] - depth).abs() > PROFILE_PLANE_OFFSET_TOLERANCE_MM {
-            return Err("SYMMETRIC endBound stored caps contradict depth as the total distance between caps parallel to the sketch plane".into());
+        };
+        if [below + depth / 2.0, above - depth / 2.0]
+            .iter()
+            .any(|gap| gap.abs() > PROFILE_PLANE_OFFSET_TOLERANCE_MM)
+        {
+            return Err("SYMMETRIC endBound stored caps contradict depth as the total distance between caps centred on the sketch plane".into());
         }
         Ok(true)
     }
 
-    /// The solid parts before and after the feature at `ordinal`. A body that is not a
-    /// free solid is accounted for by its id, and the feature leaves each of them as it
-    /// was; a sheet or composite body that the feature does not touch does not withhold
-    /// the solids.
     pub(crate) fn solid_parts_across(&self, ordinal: usize) -> Mapping<(Parts, Parts)> {
         let others = |at: usize| -> Mapping<BTreeMap<String, String>> {
             let response = self
@@ -753,10 +729,8 @@ impl<'a> Inputs<'a> {
             let mut others = BTreeMap::new();
             for body in rows(response, "bodies")? {
                 let kind = text(body, "type")?;
-                let consumed = body
-                    .get("consumedByComposite")
-                    .is_some_and(|value| value.as_bool() != Some(false));
-                if kind != "SOLID" || consumed {
+                let consumed = consumed_by_composite(body)?;
+                if !is_free_solid(body)? {
                     others.insert(text(body, "id")?.to_owned(), format!("{kind}/{consumed}"));
                 }
             }
@@ -791,12 +765,10 @@ impl<'a> Inputs<'a> {
             .map_err(|_| {
                 format!("bodydetails for rollback index {ordinal} is missing or unreadable")
             })?;
-        super::microversion(response, "microversionId", self.mid)?;
+        crate::archive::microversion(response, "microversionId", self.mid)?;
         let mut parts = BTreeMap::new();
         for body in rows(response, "bodies")? {
-            if body.get("type").and_then(Value::as_str) != Some("SOLID")
-                || body.get("consumedByComposite").and_then(Value::as_bool) == Some(true)
-            {
+            if !is_free_solid(body)? {
                 continue;
             }
             let name = body
@@ -812,14 +784,25 @@ impl<'a> Inputs<'a> {
     }
 }
 
+fn consumed_by_composite(body: &Value) -> Mapping<bool> {
+    body.get("consumedByComposite").map_or(Ok(false), |value| {
+        value
+            .as_bool()
+            .ok_or_else(|| "a body does not state whether a composite consumed it".into())
+    })
+}
+
+fn is_free_solid(body: &Value) -> Mapping<bool> {
+    let solid = body.get("type").and_then(Value::as_str) == Some("SOLID");
+    Ok(!consumed_by_composite(body)? && solid)
+}
+
 struct Operand<'a> {
     record: &'a Value,
     boundary: Vec<(&'a str, usize)>,
 }
 
 const F64_EXACT_INTEGER_LIMIT: u64 = 9_007_199_254_740_992;
-/// Relative distance below which the stored start and end points of an ellipse edge coincide, so the
-/// edge is closed and states no traversal.
 const ELLIPSE_CLOSED_RELATIVE: f64 = 1e-9;
 const ELLIPSE_TANGENT_ALIGNMENT_TOLERANCE: f64 = 1e-9;
 
@@ -867,7 +850,6 @@ impl PartialEq for Operand<'_> {
     }
 }
 
-/// The solid parts of one rollback state, by body id, with the part names.
 type Parts = BTreeMap<String, Option<String>>;
 
 type Operands<'a> = BTreeMap<OperandKind, BTreeMap<&'a str, Operand<'a>>>;
@@ -1013,7 +995,7 @@ fn load(
         .map_err(|_| {
             format!("bodydetails for rollback index {ordinal} is missing or unreadable")
         })?;
-    super::microversion(response, "microversionId", mid)?;
+    crate::archive::microversion(response, "microversionId", mid)?;
     load_response(response, ordinal, feature, report)
 }
 
@@ -1027,14 +1009,15 @@ fn load_response(
     let mut live_faces = BTreeSet::new();
     let mut edges = BTreeMap::new();
     let mut bodies = BTreeSet::new();
-    let mut vertices = BTreeSet::new();
+    let mut vertices = BTreeMap::new();
+    let mut owners = BTreeMap::new();
     let mut complete_vertices = true;
     let mut samples = Vec::new();
     for body in rows(response, "bodies")? {
         if !bodies.insert(text(body, "id")?.to_owned()) {
             return Err("bodydetails repeats a body id".into());
         }
-        let consumed = body.get("consumedByComposite").and_then(Value::as_bool) == Some(true);
+        let consumed = consumed_by_composite(body)?;
         for face in optional_rows(body, "faces")? {
             let face_id = text(face, "id")?;
             if faces.insert(face_id.to_owned(), face.clone()).is_some() {
@@ -1047,15 +1030,19 @@ fn load_response(
         let mut body_vertices = BTreeSet::new();
         for vertex in optional_rows(body, "vertices")? {
             let vertex_id = text(vertex, "id")?;
-            if !vertices.insert(vertex_id.to_owned()) || !body_vertices.insert(vertex_id.to_owned())
+            owners.insert(vertex_id.to_owned(), text(body, "id")?.to_owned());
+            let at = vertex.get("point").and_then(|at| vector(at, 1000.0).ok());
+            if vertices.insert(vertex_id.to_owned(), at).is_some()
+                || !body_vertices.insert(vertex_id.to_owned())
             {
                 return Err("bodydetails repeats an input vertex id".into());
             }
         }
-        if vertices.len() > super::ROWS {
+        if vertices.len() > crate::archive::ROWS {
             return Err("bodydetails exceeds the vertex limit".into());
         }
         for edge in optional_rows(body, "edges")? {
+            owners.insert(text(edge, "id")?.to_owned(), text(body, "id")?.to_owned());
             complete_vertices &=
                 edge.get("vertices")
                     .and_then(Value::as_array)
@@ -1072,7 +1059,7 @@ fn load_response(
                 return Err("bodydetails repeats an edge id".into());
             }
         }
-        if faces.len() > super::ROWS || edges.len() > super::ROWS {
+        if faces.len() > crate::archive::ROWS || edges.len() > crate::archive::ROWS {
             return Err("bodydetails exceeds the topology limit".into());
         }
     }
@@ -1135,11 +1122,10 @@ fn load_response(
         absent_edges: BTreeMap::new(),
         complete_vertices,
         vertices,
+        owners,
     })
 }
 
-/// The witness frame of a face whose surface is a plane or a cylinder. Any
-/// other surface, or a surface with a missing or non-finite frame, has none.
 fn face_sample(id: &str, face: &Value) -> Option<FaceSample> {
     let surface = face.get("surface")?;
     let origin = vector(surface.get("origin")?, 1000.0).ok()?;
@@ -1282,11 +1268,8 @@ fn sample(edge: &Value) -> Mapping<EdgeSample> {
                 let offset = sub(point, center);
                 (dot(offset, major), dot(offset, minor))
             };
-            let scale = [start, mid, end, center]
-                .iter()
-                .flatten()
-                .map(|n| n.abs())
-                .fold(1.0_f64, f64::max);
+            let scale =
+                super::intersection::extent([start, mid, end, center].into_iter().flatten());
             let gap = sub(end, start);
             let closed = dot(gap, gap).sqrt() <= ELLIPSE_CLOSED_RELATIVE * scale;
             let angle = |(x, y): (f64, f64)| (y / b).atan2(x / a);
@@ -1350,7 +1333,6 @@ impl State {
         self.body_scope_key(feature, "booleanScope")
     }
 
-    /// Proves that the scope names only bodies of the input state, each once.
     pub(crate) fn body_scope_key(&self, feature: &Value, key: &str) -> Mapping<()> {
         let bodies: BTreeSet<&str> = self.input.bodies.iter().map(String::as_str).collect();
         if bodies.is_empty() {
@@ -1467,7 +1449,9 @@ impl State {
                         .map(|(a, b)| a * b)
                         .sum::<f64>()
                         .abs();
-                    if dot >= 1.0 - 32.0 * f64::EPSILON && selected.insert((*other).to_owned()) {
+                    if dot >= 1.0 - super::intersection::ROUNDOFF
+                        && selected.insert((*other).to_owned())
+                    {
                         pending.push((*other).to_owned());
                     }
                 }
@@ -1571,6 +1555,28 @@ impl State {
         }
         Ok(())
     }
+
+    pub(in crate::reader) fn holders(&self, id: &str) -> &[String] {
+        match self.owners.get(id) {
+            Some(body) => std::slice::from_ref(body),
+            None if self.vertices.contains_key(id) || self.edges.contains_key(id) => {
+                &self.input.bodies
+            }
+            None => &[],
+        }
+    }
+
+    pub(in crate::reader) fn vertex(&self, id: &str) -> Option<[f64; 3]> {
+        *self.vertices.get(id)?
+    }
+
+    pub(in crate::reader) fn straight_edge(&self, id: &str) -> Option<&EdgeSample> {
+        let edge = self.edges.get(id)?;
+        if edge.pointer("/curve/type").and_then(Value::as_str) != Some("LINE") {
+            return None;
+        }
+        self.input.samples.iter().find(|sample| sample.edge == id)
+    }
     pub(in crate::reader) fn plane_operand(&self, id: &str) -> Option<&'static str> {
         if self.faces.contains_key(id) {
             return self.face_frame(id).ok().map(|_| "plane");
@@ -1584,7 +1590,7 @@ impl State {
                 },
             );
         }
-        self.vertices.contains(id).then_some("point")
+        self.vertices.contains_key(id).then_some("point")
     }
 
     pub(crate) fn face_frame(&self, face_id: &str) -> Mapping<Value> {
@@ -1604,30 +1610,17 @@ impl State {
         )
     }
 
-    /// The one cylindrical face that `key` selects, with its axial extent.
     pub(in crate::reader) fn cylinder(&self, feature: &Value, key: &str) -> Reading<Cylinder> {
         let selection = self.selection(feature, key, OperandKind::Face)?;
-        let [face_id] = selection.ids.as_slice() else {
-            return Err("a cylindrical axis needs exactly one face".into());
-        };
-        let face = self.faces.get(face_id).ok_or("the axis face is missing")?;
-        let surface = face
-            .get("surface")
-            .ok_or("the axis face surface is missing")?;
-        if text(surface, "type")? != "CYLINDER" {
-            return Err("the selected axis face is not cylindrical".into());
-        }
-        let origin = vector(
-            surface
-                .get("origin")
-                .ok_or("the cylinder origin is missing")?,
-            1000.0,
-        )?;
-        let axis = unit(vector(
-            surface.get("axis").ok_or("the cylinder axis is missing")?,
-            1.0,
-        )?)?;
-        let radius = super::number(surface, "radius")? * 1000.0;
+        let (
+            face,
+            Axis {
+                origin,
+                direction: axis,
+                ..
+            },
+        ) = self.cylinder_axis(&selection)?;
+        let radius = super::number(&face["surface"], "radius")? * 1000.0;
         if !(radius > 0.0 && radius.is_finite()) {
             return Err("the cylinder radius is not positive".into());
         }
@@ -1685,7 +1678,7 @@ impl State {
             Ok(selection) => selection,
             Err(refusal) => {
                 return match self.selection(feature, key, OperandKind::Face) {
-                    Ok(faces) => self.cylinder_axis(&faces),
+                    Ok(faces) => Ok(self.cylinder_axis(&faces)?.1),
                     Err(_) => Err(refusal),
                 }
             }
@@ -1710,20 +1703,19 @@ impl State {
 }
 
 impl State {
-    /// The axis of the one cylindrical input face that `faces` selects.
-    fn cylinder_axis(&self, faces: &Picked) -> Reading<Axis> {
+    /// The one cylindrical face of `faces`, and its axis.
+    fn cylinder_axis(&self, faces: &Picked) -> Reading<(&Value, Axis)> {
         let [face_id] = faces.ids.as_slice() else {
             return Err("an axis from a face needs exactly one cylindrical face".into());
         };
-        let surface = self
-            .faces
-            .get(face_id)
-            .and_then(|face| face.get("surface"))
+        let face = self.faces.get(face_id).ok_or("the axis face is missing")?;
+        let surface = face
+            .get("surface")
             .ok_or("the axis face surface is missing")?;
         if text(surface, "type")? != "CYLINDER" {
-            return Err("an axis from a face needs a cylindrical face".into());
+            return Err("the selected axis face is not cylindrical".into());
         }
-        Ok(Axis {
+        let axis = Axis {
             origin: vector(
                 surface.get("origin").ok_or("axis origin is missing")?,
                 1000.0,
@@ -1733,7 +1725,8 @@ impl State {
                 1.0,
             )?)?,
             line: None,
-        })
+        };
+        Ok((face, axis))
     }
 }
 
@@ -1759,7 +1752,8 @@ impl State {
             live_faces: BTreeSet::new(),
             absent_edges: BTreeMap::new(),
             complete_vertices: true,
-            vertices: BTreeSet::new(),
+            vertices: BTreeMap::new(),
+            owners: BTreeMap::new(),
             edges: edges
                 .into_iter()
                 .filter_map(|edge| Some((edge.get("id")?.as_str()?.to_owned(), edge)))
@@ -1771,8 +1765,6 @@ impl State {
 #[cfg(test)]
 mod tests;
 
-/// A snapshot sketch plane, with the reason it is incomplete when its origin,
-/// normal or x direction omits a coordinate.
 fn snapshot_plane(plane: &Value) -> Mapping<(Value, Option<String>)> {
     if plane.get("sketchMatrix").is_some() {
         return super::planes::sketch_plane(plane).map(|plane| (plane, None));

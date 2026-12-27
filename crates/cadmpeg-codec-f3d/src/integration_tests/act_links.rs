@@ -4,7 +4,9 @@ use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 use cadmpeg_ir::codec::DecodeOptions;
 use cadmpeg_ir::report::export::WritePath;
 
-use crate::test_support::act_links::f3d_with_act_component_links;
+use crate::test_support::act_links::{
+    f3d_with_act_component_links, f3d_with_damaged_act_record, f3d_with_edited_act_segment,
+};
 use crate::test_support::native_fixture::{f3d_native, update_f3d_native};
 use crate::F3dCodec;
 
@@ -47,6 +49,92 @@ fn component_link_root_counts_are_findings_after_a_complete_decode() {
             .write_to(&mut step)
             .unwrap();
         assert!(step.starts_with(b"ISO-10303-21;"));
+    }
+}
+
+#[test]
+fn a_damaged_act_segment_is_given_up_and_the_geometry_decodes() {
+    let decoded = crate::test_support::native_fixture::decode_full(&f3d_with_damaged_act_record());
+    crate::test_support::charged_part(
+        decoded.ir(),
+        &decoded.report().losses,
+        (
+            cadmpeg_ir::unknown::part::Cause::Unreadable,
+            "part archive-entry \"FusionAssetName[Active]/FusionACTSegmentType1/BulkStream.dat\" ",
+        ),
+        "",
+    );
+    assert_eq!(decoded.ir().geometry.bodies.len(), 1);
+    assert!(f3d_native(decoded.ir()).act_entities.is_empty());
+}
+
+#[test]
+fn a_contradictory_act_row_costs_only_that_row() {
+    type Damage<'a> = &'a dyn Fn(&mut [u8], usize, usize);
+    let find = |bytes: &[u8], from: usize, needle: &[u8]| {
+        let tail = &bytes[from..];
+        from + tail
+            .windows(needle.len())
+            .position(|part| part == needle)
+            .unwrap()
+    };
+    // The change group keeps its own key when its row is lost, so only a
+    // contradiction about the group itself costs the entity.
+    let cases: [(Damage<'_>, [usize; 3]); 4] = [
+        // The reference to record 9 names record 99.
+        (
+            &|bytes, table, _| {
+                let at = find(bytes, table, &[1, 9, 0, 0, 0]);
+                bytes[at + 1] = 99;
+            },
+            [1, 0, 2],
+        ),
+        // The row of group 7 names group 99.
+        (
+            &|bytes, table, _| {
+                let at = find(bytes, table, &[1, 7, 0, 0, 0]);
+                bytes[at + 1] = 99;
+            },
+            [1, 1, 2],
+        ),
+        // The group states the entity key `0_984`, its row `0_985`.
+        (
+            &|bytes, _, group| {
+                let key = bytes.len() - 2;
+                assert!(group < key);
+                bytes[key] = b'4';
+            },
+            [0, 1, 2],
+        ),
+        // An unharmed segment loses nothing.
+        (&|_, _, _| {}, [1, 1, 2]),
+    ];
+    for (ordinal, (damage, expected)) in cases.into_iter().enumerate() {
+        let decoded =
+            crate::test_support::native_fixture::decode_full(&f3d_with_edited_act_segment(damage));
+        let native = f3d_native(decoded.ir());
+        assert_eq!(
+            [
+                native.act_entities.len(),
+                native.act_table_references.len(),
+                native.act_registry_channels.len(),
+            ],
+            expected,
+            "case {ordinal}"
+        );
+        assert_eq!(native.act_component_links.len(), 1, "case {ordinal}");
+        let unread = decoded
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| {
+                loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind()
+                    && loss
+                        .message
+                        .contains("FusionACTSegmentType1/BulkStream.dat")
+            })
+            .count();
+        assert_eq!(unread, usize::from(ordinal < 3), "case {ordinal}");
     }
 }
 

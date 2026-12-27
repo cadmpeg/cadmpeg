@@ -1,15 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::eval::constant_rolling_ball_first_order;
+use crate::eval::circular_arc_first_order;
 use crate::eval::model_surface_partials_by_id;
 use crate::eval::model_surface_point;
 use crate::eval::model_surface_point_by_id;
 use crate::eval::tests::bilinear_surface;
-use crate::eval::tests::contact_track;
 use crate::eval::tests::overflowing_curve_arms::overflowing_placed_line;
 use crate::eval::variable_blend_is_zero_radius;
 use crate::eval::variable_blend_radius;
-use crate::eval::ConstantRollingBallSection;
 use crate::eval::{cacheless_circular_variable_blend_section, ContactTrack, SurfaceFirstOrder};
 use crate::geometry::blends::BlendCrossSection;
 use crate::geometry::blends::BlendRadiusLaw;
@@ -62,22 +60,20 @@ fn variable_blend_eval_fixture(
         SurfaceId::mint("test:model:entity#cacheless-variable-blend").expect("valid identity");
     let slice = CurveId::mint("test:model:entity#blend-slice").expect("valid identity");
     let mut ir = CadIr::empty();
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: slice.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+    ir.geometry.curves.push(Curve::new(
+        slice.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
             crate::geometry::analytic::LineCurve::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 1.0, 0.0),
             )
             .unwrap(),
         )),
-        source_object: None,
-    });
+    ));
     ir.geometry.surfaces.extend([
-        Surface {
-            id: first_surface.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        Surface::new(
+            first_surface.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                 crate::geometry::analytic::PlaneSurface::try_new(
                     Point3::new(0.0, 0.0, 0.0),
                     Vector3::new(0.0, 0.0, 1.0),
@@ -85,11 +81,10 @@ fn variable_blend_eval_fixture(
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        },
-        Surface {
-            id: second_surface.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        ),
+        Surface::new(
+            second_surface.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                 crate::geometry::analytic::PlaneSurface::try_new(
                     second_origin,
                     Vector3::new(1.0, 0.0, 0.0),
@@ -97,33 +92,30 @@ fn variable_blend_eval_fixture(
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        },
-        Surface {
-            id: blend_surface.clone(),
-            geometry: SurfaceGeometry::Procedural {
+        ),
+        Surface::new(
+            blend_surface.clone(),
+            SurfaceGeometry::Procedural {
                 construction: ProceduralSurfaceId::mint(
                     "test:model:entity#variable-blend-construction",
                 )
                 .expect("valid identity"),
                 cache: None,
             },
-            source_object: None,
-        },
+        ),
     ]);
     let side = |surface, origin: Point2, direction: Point2| RollingBallSide {
-        support_kind: VariableBlendSupportKind::Surface,
         surface: Some(crate::geometry::blends::RollingBallSupportSurface {
             surface,
             parameter_ranges: [[None, None], [None, None]],
         }),
-        curve: None,
         pcurve: Some(PcurveGeometry::Line(
             crate::geometry::pcurve::LinePcurve::try_new(origin, direction).unwrap(),
         )),
-        location: Point3::new(0.0, 0.0, 0.0),
-        secondary_pcurve: None,
-        extension: None,
+        ..RollingBallSide::new(
+            VariableBlendSupportKind::Surface,
+            Point3::new(0.0, 0.0, 0.0),
+        )
     };
     let radius = VariableBlendValue {
         modern_flag: false,
@@ -356,7 +348,6 @@ fn current_variable_blend_uses_the_solved_cache_for_points_and_partials() {
     });
 
     let index = crate::index::ModelIndex::build(&ir);
-    // A point-only reader does not spend its allowance on an unused normal.
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     for admission in [
         crate::eval::admission::EvaluationAdmission::Decode(&ctx),
@@ -615,8 +606,6 @@ fn cacheless_circular_variable_blend_rejects_an_undetermined_center_tangent() {
     .is_err());
 }
 
-/// The constant rolling ball of radius 3 between the planes `z = 0` and
-/// `x = 0`, with `slice` as its section-center curve.
 fn constant_rolling_ball_fixture(slice: CurveGeometry) -> (CadIr, SurfaceId) {
     let (mut ir, blend_surface) = variable_blend_eval_fixture(
         Point3::new(0.0, 0.0, 0.0),
@@ -756,14 +745,13 @@ fn cacheless_constant_rolling_ball_uses_its_spine_as_section_center() {
     let replica_construction =
         ProceduralSurfaceId::mint("test:model:entity#cacheless-rolling-ball-replica-def")
             .expect("valid identity");
-    ir.geometry.surfaces.push(Surface {
-        id: replica_surface.clone(),
-        geometry: SurfaceGeometry::Procedural {
+    ir.geometry.surfaces.push(Surface::new(
+        replica_surface.clone(),
+        SurfaceGeometry::Procedural {
             construction: replica_construction.clone(),
             cache: None,
         },
-        source_object: None,
-    });
+    ));
     ir.geometry.procedural_surfaces.push(procedural_surface! {
         id: replica_construction,
         definition: ProceduralSurfaceDefinition::Replica {
@@ -969,8 +957,6 @@ fn cacheless_constant_rolling_ball_uses_its_spine_as_section_center() {
     .is_err());
 }
 
-/// Both surface routes of `surface` at `(u, v)` left the finite range at a
-/// point with no coordinate.
 fn both_routes_reach_no_coordinate(ir: &CadIr, surface: &SurfaceId, u: f64, v: f64) -> bool {
     let index = crate::index::ModelIndex::build(ir);
     let geometry = &ir
@@ -1008,8 +994,6 @@ fn both_routes_reach_no_coordinate(ir: &CadIr, surface: &SurfaceId, u: f64, v: f
 
 #[test]
 fn a_constant_rolling_ball_whose_section_center_overflows_reaches_no_coordinate() {
-    // The slice line along y through (MAX, 0, 0), placed by a transform that
-    // adds MAX to x, reaches x = +inf: the section has no finite center.
     let (ir, blend_surface) = constant_rolling_ball_fixture(overflowing_placed_line());
     assert!(both_routes_reach_no_coordinate(
         &ir,
@@ -1021,8 +1005,6 @@ fn a_constant_rolling_ball_whose_section_center_overflows_reaches_no_coordinate(
 
 #[test]
 fn a_circular_variable_blend_whose_radius_overflows_reaches_no_coordinate() {
-    // The radius runs from MAX to -MAX over [0, 1]; at v = 0.5 the
-    // interpolation reaches -inf.
     let (ir, blend_surface) = variable_blend_eval_fixture(
         Point3::new(0.0, 0.0, 0.0),
         [
@@ -1045,30 +1027,31 @@ fn rolling_ball_partials_follow_a_changing_section_angle() {
     let section_angle = std::f64::consts::FRAC_PI_3;
     let radius = 3.0;
     let zero = Vector3::new(0.0, 0.0, 0.0);
-    let section = ConstantRollingBallSection {
-        center: Point3::new(0.0, 0.0, 0.0),
-        center_tangent: Ok(zero),
-        first: contact_track(Point3::new(radius, 0.0, 0.0), zero),
-        second: contact_track(
-            Point3::new(
-                radius * section_angle.cos(),
-                0.0,
-                radius * section_angle.sin(),
-            ),
-            Vector3::new(
-                -radius * section_angle.sin(),
-                0.0,
-                radius * section_angle.cos(),
-            ),
-        ),
-        radius,
-    };
+    let first = Point3::new(radius, 0.0, 0.0);
+    let second = Point3::new(
+        radius * section_angle.cos(),
+        0.0,
+        radius * section_angle.sin(),
+    );
+    let second_tangent = Vector3::new(
+        -radius * section_angle.sin(),
+        0.0,
+        radius * section_angle.cos(),
+    );
     let u = 0.4;
     let angle = u * section_angle;
-    let partials = constant_rolling_ball_first_order(&section, u)
-        .and_then(crate::eval::SurfaceFirstOrder::partials)
-        .expect("rolling-ball partials")
-        .into_raw();
+    let center = Point3::new(0.0, 0.0, 0.0);
+    let partials = circular_arc_first_order(
+        center,
+        Ok(zero),
+        [(first, Ok(zero)), (second, Ok(second_tangent))],
+        radius,
+        Ok(0.0),
+        u,
+    )
+    .and_then(crate::eval::SurfaceFirstOrder::partials)
+    .expect("rolling-ball partials")
+    .into_raw();
     let tolerance = 128.0 * f64::EPSILON;
     assert!((partials.point.x - radius * angle.cos()).abs() <= tolerance);
     assert!(partials.point.y.abs() <= tolerance);
@@ -1180,9 +1163,6 @@ fn steep_plane_support() -> SurfaceGeometry {
     ))
 }
 
-/// The contacts `(3, v, 0)` and `(0, v, 3)` of a blend between the planes
-/// `z = 0` and `x = 0`, with `cross_section`, whose first support is
-/// [`steep_plane_support`].
 fn steep_support_blend_fixture(cross_section: VariableBlendCrossSection) -> (CadIr, SurfaceId) {
     let (mut ir, blend_surface) = variable_blend_eval_fixture(
         Point3::new(0.0, 0.0, 0.0),
@@ -1197,7 +1177,6 @@ fn steep_support_blend_fixture(cross_section: VariableBlendCrossSection) -> (Cad
     (ir, blend_surface)
 }
 
-/// The first support's partials at the contact `(3, 0.5, 0)` overflow.
 fn assert_first_support_partial_overflows(ir: &CadIr) {
     let index = crate::index::ModelIndex::build(ir);
     assert_eq!(
@@ -1217,7 +1196,6 @@ fn assert_first_support_partial_overflows(ir: &CadIr) {
 
 #[test]
 fn a_ruled_variable_blend_whose_support_partial_overflows_keeps_its_point() {
-    // The zero-radius chamfer rules from (3, v, 0) to (0, v, 3).
     let (ir, blend_surface) =
         steep_support_blend_fixture(VariableBlendCrossSection::RoundedChamfer { radius: None });
     assert_first_support_partial_overflows(&ir);
@@ -1260,8 +1238,6 @@ fn a_ruled_variable_blend_whose_support_partial_overflows_keeps_its_point() {
 
 #[test]
 fn a_circular_variable_blend_whose_support_partial_overflows_reaches_no_coordinate() {
-    // The circular section reads the support normals, which the
-    // overflowing partial leaves without a value.
     let (ir, blend_surface) = steep_support_blend_fixture(VariableBlendCrossSection::Circular {});
     assert_first_support_partial_overflows(&ir);
     assert!(both_routes_reach_no_coordinate(
@@ -1274,7 +1250,6 @@ fn a_circular_variable_blend_whose_support_partial_overflows_reaches_no_coordina
 
 #[test]
 fn a_constant_rolling_ball_whose_support_partial_overflows_keeps_its_point() {
-    // The section centered on the spine reads the contact points alone.
     let (mut ir, blend_surface) =
         constant_rolling_ball_fixture(CurveGeometry::Solved(SolvedCurveGeometry::Line(
             crate::geometry::analytic::LineCurve::try_new(
@@ -1318,9 +1293,6 @@ fn a_constant_rolling_ball_whose_support_partial_overflows_keeps_its_point() {
 
 #[test]
 fn a_circular_variable_blend_whose_contact_pcurve_has_no_tangent_keeps_its_point() {
-    // The first contact pcurve offsets the line u = 5 twice by 1 toward
-    // smaller u: its point is (3, t) and an offset over an offset states no
-    // tangent.
     let (mut ir, blend_surface) = variable_blend_eval_fixture(
         Point3::new(0.0, 0.0, 0.0),
         [
@@ -1394,36 +1366,59 @@ fn a_circular_variable_blend_whose_contact_pcurve_has_no_tangent_keeps_its_point
 }
 
 #[test]
-fn a_cacheless_blend_has_the_same_partials_within_a_work_budget() {
-    let (ir, blend_surface) =
-        constant_rolling_ball_fixture(CurveGeometry::Solved(SolvedCurveGeometry::Line(
-            crate::geometry::analytic::LineCurve::try_new(
-                Point3::new(3.0, 0.0, 3.0),
-                Vector3::new(0.0, 1.0, 0.0),
-            )
-            .unwrap(),
-        )));
-    let index = crate::index::ModelIndex::build(&ir);
-    let budget = cadmpeg_core::decode::WorkBudget::new(1_000_000);
-    let partials = model_surface_partials_by_id(
-        crate::eval::admission::EvaluationAdmission::Standard,
-        &index,
-        &blend_surface,
-        0.5,
-        0.5,
-    )
-    .expect("cacheless rolling-ball partials");
-    assert_eq!(
-        crate::eval::admission::EvaluationAdmission::Standard.within_work_slice(
-            &budget,
-            |admission| crate::eval::model_surface_partials_by_id(
-                admission,
-                &index,
-                &blend_surface,
-                0.5,
-                0.5
-            )
-        ),
-        Ok(partials)
-    );
+fn rolling_ball_jet_evaluates_simple_interior_station_and_refuses_other_multiplicities() {
+    use crate::eval::{rolling_ball_jet_point, EvaluationFailure};
+    use crate::geometry::blends::{
+        RollingBallJetDerivative, RollingBallJetSite, RollingBallJetStation, RollingBallJetStations,
+    };
+
+    let make_definition = |interior_multiplicity: u32| {
+        let zero = RollingBallJetDerivative {
+            first_limit: Vector3::new(0.0, 0.0, 0.0),
+            second_limit: Vector3::new(0.0, 0.0, 0.0),
+            center: Vector3::new(0.0, 0.0, 0.0),
+            angle: 0.0,
+        };
+        let velocity = RollingBallJetDerivative {
+            first_limit: Vector3::new(0.0, 0.0, 1.0),
+            second_limit: Vector3::new(0.0, 0.0, 1.0),
+            center: Vector3::new(0.0, 0.0, 1.0),
+            angle: 0.0,
+        };
+        let stations = [(0.0, 6), (1.0, interior_multiplicity), (2.0, 6)]
+            .into_iter()
+            .map(|(knot, multiplicity)| RollingBallJetStation {
+                knot,
+                multiplicity,
+                site: RollingBallJetSite {
+                    first_limit: Point3::new(1.0, 0.0, knot),
+                    second_limit: Point3::new(0.0, 1.0, knot),
+                    center: Point3::new(0.0, 0.0, knot),
+                    angle: std::f64::consts::FRAC_PI_2,
+                    first_derivative: velocity,
+                    second_derivative: zero,
+                },
+            })
+            .collect();
+        ProceduralSurfaceDefinition::RollingBallJet(
+            RollingBallJetStations::try_new(5, stations).expect("three stations"),
+        )
+    };
+
+    let simple = make_definition(1);
+    for (u, expected_z) in [(0.5, 0.5), (1.0, 1.0), (1.5, 1.5)] {
+        let point = rolling_ball_jet_point(&simple, u, 0.5).expect("simple interior station");
+        assert!((point.x - std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-12);
+        assert!((point.y - std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-12);
+        assert!((point.z - expected_z).abs() < 1e-12);
+    }
+
+    for rejected in [2, 4, 5] {
+        let definition = make_definition(rejected);
+        assert_eq!(
+            rolling_ball_jet_point(&definition, 0.5, 0.5),
+            Err(EvaluationFailure::NoValue),
+            "interior multiplicity {rejected} must be refused"
+        );
+    }
 }

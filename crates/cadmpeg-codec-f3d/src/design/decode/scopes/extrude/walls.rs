@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The thin-wall block of a current reference-aware Extrude (§3.1).
 
+use super::super::prologue_fields::flag_byte_at;
 use super::super::shared_frames::MARKED_REFERENCE_LEN;
 use cadmpeg_core::decode::{index_from_u64, u64_from_index, View};
 
@@ -9,12 +10,16 @@ use super::side_controls::end_of_second_fields;
 use crate::layout::current_extrude_face_target_payload as target_payload;
 use crate::layout::current_extrude_non_target_extent_pair as extrude_extent_pair;
 use crate::layout::current_extrude_wall_block as wall_block;
-use crate::records::feature::extrude::{
+use crate::loss::F3dLossCode;
+use cadmpeg_f3d_native::records::feature::extrude::{
     DesignExtrudeMeasurement, DesignExtrudePrologue, DesignExtrudeWall, DesignExtrudeWallLocation,
     DesignExtrudeWalls,
 };
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignParameterScope, DesignScopePayload, DesignScopePayloadMut,
+};
+use cadmpeg_ir::report::loss::LossNote;
 
-/// A nullable slot at `at`: the record index it names and the offset after it.
 fn nullable_slot(bytes: &[u8], at: usize, members: &[u32]) -> Option<(Option<u32>, usize)> {
     match bytes.get(at)? {
         0 => Some((None, at.checked_add(1)?)),
@@ -28,7 +33,6 @@ fn nullable_slot(bytes: &[u8], at: usize, members: &[u32]) -> Option<(Option<u32
     }
 }
 
-/// The wall location u32 at `at` and the nullable wall slot after it.
 fn wall_at(bytes: &[u8], at: usize, members: &[u32]) -> Option<(DesignExtrudeWall, usize)> {
     let location = DesignExtrudeWallLocation::from_raw(View::u32_le_at(bytes, at)?)?;
     let (owner, end) = nullable_slot(bytes, at.checked_add(4)?, members)?;
@@ -42,10 +46,6 @@ fn wall_at(bytes: &[u8], at: usize, members: &[u32]) -> Option<(DesignExtrudeWal
     ))
 }
 
-/// The offset of the second-side extent that the thin-wall block follows: the
-/// second-side value of a non-target extent pair, or the second-side extent
-/// `0` or `1` of a face-target payload whose first-side offset reference
-/// names a scope member.
 fn second_side_extent(
     bytes: &[u8],
     first_side: u32,
@@ -66,18 +66,33 @@ fn second_side_extent(
     }
 }
 
-/// Whether the scope of `prologue` stores a thin-wall block. In a scope of
-/// `typed` references the profile-group count follows the word that ends the
-/// distance tail.
-pub(crate) fn stores_wall_block(prologue: &DesignExtrudePrologue, typed: bool) -> bool {
-    !typed && matches!(prologue, DesignExtrudePrologue::ReferenceAware { .. })
+const LAST_VERSION_WITHOUT_WALLS: u32 = 6;
+
+const FLAG_BEFORE_THIN: u64 = 1 + u64_from_index(wall_block::THIN);
+
+pub(crate) fn stores_wall_block(
+    prologue: &DesignExtrudePrologue,
+    typed: bool,
+    version: Option<u32>,
+) -> bool {
+    !typed
+        && version.is_none_or(|version| version > LAST_VERSION_WITHOUT_WALLS)
+        && matches!(prologue, DesignExtrudePrologue::ReferenceAware { .. })
 }
 
-/// The thin-wall block of a current reference-aware Extrude: the prefix and
-/// the control word after the second-side extent, which are zero in a one-sided
-/// or face-target form, the nullable side-two taper slot, a zero byte, the
-/// measurement word, the thin flag, and for each side a wall location and a
-/// nullable wall slot.
+pub(in crate::design::decode::scopes) fn withhold_absent_walls(
+    scope: &mut DesignParameterScope,
+    version: Option<u32>,
+) {
+    let typed = scope.has_typed_references();
+    if let DesignScopePayloadMut::Extrude(Some(extrude)) = scope.payload_mut() {
+        let stored = extrude
+            .extrude_prologue
+            .is_some_and(|prologue| stores_wall_block(&prologue, typed, version));
+        extrude.extrude_walls = extrude.extrude_walls.filter(|_| stored);
+    }
+}
+
 pub(crate) fn exact_extrude_walls(
     bytes: &[u8],
     prologue: &DesignExtrudePrologue,
@@ -101,11 +116,9 @@ pub(crate) fn exact_extrude_walls(
         members,
     )?;
     let taper_slot = end_of_second_fields(bytes, second_at)?;
-    let (_, separator) = nullable_slot(bytes, taper_slot, members)?;
-    if bytes.get(separator) != Some(&0) {
-        return None;
-    }
-    let block = separator.checked_add(1)?;
+    let (_, flag_at) = nullable_slot(bytes, taper_slot, members)?;
+    let flagged = flag_byte_at(bytes, flag_at)?;
+    let block = flag_at.checked_add(1)?;
     DesignExtrudeMeasurement::from_raw(View::u32_le_at(
         bytes,
         block.checked_add(wall_block::MEASUREMENT)?,
@@ -116,6 +129,9 @@ pub(crate) fn exact_extrude_walls(
         1 => true,
         _ => return None,
     };
+    if flagged && !thin {
+        return None;
+    }
     let (first, second_location_at) = wall_at(
         bytes,
         block.checked_add(wall_block::FIRST_LOCATION)?,
@@ -129,5 +145,22 @@ pub(crate) fn exact_extrude_walls(
     })
 }
 
-#[cfg(test)]
-mod tests;
+/// Charge the thin-wall block of `scope` that stands behind a set flag byte.
+pub(in crate::design::decode::scopes) fn flagged_wall_block_loss(
+    bytes: &[u8],
+    scope: &DesignParameterScope,
+) -> Option<LossNote> {
+    let DesignScopePayload::Extrude(Some(extrude)) = scope.payload() else {
+        return None;
+    };
+    let flag_at = extrude
+        .extrude_walls?
+        .thin_offset
+        .checked_sub(FLAG_BEFORE_THIN)?;
+    flag_byte_at(bytes, index_from_u64(flag_at)?)?.then(|| {
+        F3dLossCode::FeatureExtrudeWallBlockFlagAssumed.note(format!(
+            "Extrude scope {} stores the byte 1 before its measurement word; the thin-wall block behind it is assumed to have the meaning that it has behind the byte 0 (DR-4208B).",
+            scope.id
+        ))
+    })
+}

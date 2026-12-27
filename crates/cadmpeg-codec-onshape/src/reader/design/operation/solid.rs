@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Solid feature parameter forms.
 use super::{
-    axis_construction, boolean, bound, features, picks, signed, Angle, BTreeMap, Cause,
-    Construction, ConstructionInput, Context, Dimension, FeatureOperation, InputReference,
-    InputRole, Length, NativeOptions, OnshapeLossCode, Reading, Refusal, Relation, Source, Subject,
+    axis_construction, boolean, bound, features, picks, signed, Angle, Cause, Construction,
+    ConstructionInput, Context, Dimension, FeatureOperation, Length, OnshapeLossCode, Reading,
+    Refusal, Source,
 };
 use cadmpeg_ir::design::ops::body::{
     DeleteBodies, Pattern, PatternInstances, PatternSeeds, Retention, TransformBodies,
@@ -12,9 +12,8 @@ use cadmpeg_ir::design::ops::body::{
 use cadmpeg_ir::design::ops::dressup::Thicken;
 use cadmpeg_ir::design::ops::shared::{MirrorLayout, PatternLayout};
 use cadmpeg_ir::design::options::Thickness;
-use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::design::selection::Picked;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::units::reference::ReferenceRule;
 use cadmpeg_ir::units::UnitVector3;
 
 pub(super) fn loss(kind: Option<&str>) -> Option<OnshapeLossCode> {
@@ -46,10 +45,8 @@ pub(super) fn delete(source: &Source<'_>) -> Reading<FeatureOperation> {
     }
     source.usage.ignore_empty_queries(&["nonCompositeEntities"]);
     Ok(FeatureOperation::DeleteBodies(Box::new(DeleteBodies {
-        bodies: picks::selected(source, "entities")?,
         retain: Some(Retention::DeleteSelected),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..DeleteBodies::new(picks::selected(source, "entities")?)
     })))
 }
 
@@ -79,7 +76,7 @@ pub(super) fn transform(
             let axis = features::load(context.topology, source.ordinal, source.record)?
                 .axis(source.record, "transformAxis")?;
             source.usage.account(&["transformAxis"]);
-            let reverse = required_flag(source, "oppositeDirection")?;
+            let reverse = source.required_flag("oppositeDirection")?;
             let angle = signed(
                 source,
                 "angle",
@@ -102,7 +99,7 @@ pub(super) fn transform(
             ))
         }
     };
-    let mode = if required_flag(source, "makeCopy")? {
+    let mode = if source.required_flag("makeCopy")? {
         TransformMode::Copy {
             count: Some(Dimension::Literal(1)),
             divisions: Some(Dimension::Literal(1)),
@@ -112,14 +109,14 @@ pub(super) fn transform(
     };
     Ok(FeatureOperation::TransformBodies(Box::new(
         TransformBodies {
-            bodies: picks::selected(source, "entities")?,
-            transformation: Transformation {
-                steps: vec![step],
-                resolved: None,
-            },
             mode: Some(mode),
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
+            ..TransformBodies::new(
+                picks::selected(source, "entities")?,
+                Transformation {
+                    steps: vec![step],
+                    ..Transformation::new()
+                },
+            )
         },
     )))
 }
@@ -174,33 +171,20 @@ pub(super) fn mirror(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<
         }
     };
     let selected = mirror_plane_picks(source, context)?;
-    let resolved = mirror_plane(source, context).ok();
-    let plane = Construction {
-        inputs: vec![ConstructionInput {
-            role: Some(InputRole {
-                subject: Subject::Whole,
-                relation: Relation::Coincident,
-            }),
-            reference: Some(InputReference::Picks(selected)),
-            value: None,
-            reversed: None,
-        }],
-        after: Vec::new(),
-        solution: None,
-        mode: None,
-        resolved,
-        resolved_in: BTreeMap::new(),
-    };
-    Ok(FeatureOperation::Pattern(Box::new(Pattern {
+    let resolved = mirror_plane(source, context)
+        .map_err(|refusal| {
+            source.assume(
+                OnshapeLossCode::MirrorPlaneUnresolved,
+                format!("{refusal}; source picks retained"),
+            );
+        })
+        .ok();
+    let plane = Construction::new(vec![ConstructionInput::coincident(selected)], resolved);
+    Ok(FeatureOperation::Pattern(Box::new(Pattern::new(
         seeds,
-        layout: PatternLayout::Mirror(MirrorLayout {
-            plane,
-            stitch_tolerance: None,
-        }),
-        instances: PatternInstances::Implicit(Vec::new()),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    })))
+        PatternLayout::Mirror(MirrorLayout::new(plane)),
+        PatternInstances::Implicit(Vec::new()),
+    ))))
 }
 
 fn mirror_plane_picks(
@@ -234,7 +218,7 @@ fn mirror_plane_picks(
         .iter()
         .any(|candidate| candidate.id == feature_id)
     {
-        picks::pick(cadmpeg_ir::design::selection::PickTarget::Feature(
+        Picked::new(cadmpeg_ir::design::selection::PickTarget::Feature(
             cadmpeg_ir::design::ids::FeatureId::mint(feature_id)
                 .map_err(|_| "invalid mirror plane feature")?,
         ))
@@ -246,61 +230,24 @@ fn mirror_plane_picks(
 
 fn mirror_plane(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<super::PlaneValue> {
     let queries = features::queries(source.record, "mirrorPlane")?;
-    let normalized = queries
-        .iter()
-        .map(|query| {
-            let mut query = query.clone();
-            let expression = query["queryString"]
-                .as_str()
-                .unwrap_or_default()
-                .chars()
-                .filter(|c| !c.is_whitespace())
-                .collect::<String>();
-            let expression = expression
-                .trim_end_matches(';')
-                .strip_prefix("query=")
-                .unwrap_or(expression.trim_end_matches(';'));
-            for name in ["Top", "Front", "Right"] {
-                if expression == format!("qCreatedBy(makeId(\"{name}\"),EntityType.FACE)") {
-                    query = cadmpeg_core::json!({"featureId":name});
-                    break;
-                }
-            }
-            query
-        })
-        .collect::<Vec<_>>();
-    let proxy =
-        cadmpeg_core::json!({"parameters":[{"parameterId":"sketchPlane","queries":normalized}]});
-    let frame = crate::reader::sketch::frame(
-        &proxy,
+    let frame = crate::reader::sketch::plane_frame(
+        queries,
         &|id| {
-            let mut frame = context
+            let frame = context
                 .topology
                 .load(source.ordinal, source.record)?
                 .face_frame(id)?;
             let normal = crate::reader::topology::vector(&frame["normal"], 1.0)?;
-            let normal = UnitVector3::normalized(Vector3::new(normal[0], normal[1], normal[2]))
-                .ok_or("geometry has no finite direction")?;
-            let axis = ReferenceRule::ONSHAPE_MIRROR.direction(normal);
-            frame["u_axis"] = crate::reader::topology::point((*axis.as_raw()).into());
-            Ok(frame)
+            let axis = UnitVector3::normalized(normal.into())
+                .ok_or("geometry has no finite direction")?
+                .derived_reference();
+            Ok(crate::reader::sketch::SketchFrame {
+                origin: crate::reader::topology::vector(&frame["origin"], 1.0)?,
+                normal,
+                u_axis: (*axis.as_raw()).into(),
+            })
         },
-        &|id| {
-            let plane = context
-                .sources
-                .features
-                .iter()
-                .find(|candidate| {
-                    candidate.id == crate::reader::id("feature", id)
-                        && candidate.ordinal < source.ordinal
-                        && candidate.suppressed != Some(true)
-                })
-                .ok_or("the mirror datum is not an earlier active plane")?;
-            match &plane.read {
-                super::Read::Plane(plane) => Ok(plane.support.offset(plane.distance.get()).json()),
-                _ => Err("the mirror datum has no mapped plane".into()),
-            }
-        },
+        &|id| context.earlier_plane(source, id),
     )
     .map_err(|reason| {
         let kinds = queries
@@ -316,28 +263,16 @@ fn mirror_plane(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<super
             .join(", ");
         Refusal::form(format!("mirrorPlane query kind {kinds}: {reason}"))
     })?;
-    let frame = crate::reader::sketch::SketchFrame::from_json(&frame)?;
-    let axis = |v: [f64; 3]| {
-        cadmpeg_ir::units::FiniteVector3::new(v.into())
-            .and_then(cadmpeg_ir::units::UnitVector3::normalized_nonzero)
-            .ok_or("the mirror plane frame is degenerate")
-    };
-    Ok(super::PlaneValue {
-        origin: cadmpeg_ir::units::FinitePoint3::new(frame.origin.into())
-            .ok_or("the mirror plane origin is not finite")?,
-        normal: axis(frame.normal)?,
-        x_axis: axis(frame.u_axis)?,
-    })
+    Ok(frame.plane()?)
 }
 
 pub(super) fn thicken(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {
-    // CADIR Thicken has no disposition for the source sheets.
-    if required_flag(source, "keepTools")? {
+    if source.required_flag("keepTools")? {
         return Err(Refusal::form(
             "keeping the source sheets has no typed thicken disposition",
         ));
     }
-    let thickness = if required_flag(source, "midplane")? {
+    let thickness = if source.required_flag("midplane")? {
         source
             .usage
             .account(&["thickness1", "thickness2", "oppositeDirection"]);
@@ -355,7 +290,7 @@ pub(super) fn thicken(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
             context.owned(source, "SecondWallThickness"),
             source.quantity("thickness2", Length::new)?,
         );
-        let (outside, inside) = if required_flag(source, "oppositeDirection")? {
+        let (outside, inside) = if source.required_flag("oppositeDirection")? {
             (second, first)
         } else {
             (first, second)
@@ -366,22 +301,17 @@ pub(super) fn thicken(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
         }
     };
     if required_tag(source, "operationType")? != Some("NEW") {
-        required_flag(source, "defaultScope")?;
+        source.required_flag("defaultScope")?;
     }
     Ok(FeatureOperation::Thicken(Box::new(Thicken {
-        faces: picks::selected_in(source, "entities", context.state(source).as_deref())?,
         thickness: Some(thickness),
-        join: None,
         boolean: Some(boolean(source)?),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Thicken::new(picks::selected_in(
+            source,
+            "entities",
+            context.state(source).as_deref(),
+        )?)
     })))
-}
-
-fn required_flag(source: &Source<'_>, key: &'static str) -> Reading<bool> {
-    let value = features::required_boolean(source.record, key)?;
-    source.usage.account(&[key]);
-    Ok(value)
 }
 
 fn required_tag<'a>(source: &'a Source<'_>, key: &'static str) -> Reading<Option<&'a str>> {

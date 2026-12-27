@@ -8,6 +8,7 @@
 
 use super::cursor::Cursor;
 use cadmpeg_core::decode::View;
+use serde::{Deserialize, Serialize};
 
 /// Reads a reference token at `*position`, advancing `*position` past it.
 ///
@@ -69,7 +70,6 @@ pub(crate) fn entity_identity(data: &[u8], at: usize) -> Option<(u32, usize)> {
     }
 }
 
-/// The zero-based catalog entry that the field tag `34..=FD` selects.
 pub(crate) fn tag_entry(tag: u8) -> Option<usize> {
     match tag {
         0x34..=0xfd => Some(usize::from(tag - 0x34)),
@@ -77,8 +77,6 @@ pub(crate) fn tag_entry(tag: u8) -> Option<usize> {
     }
 }
 
-/// The zero-based catalog entry that the stored word of a wide field selects.
-/// The word is a one-based ordinal.
 pub(crate) fn ordinal_entry(ordinal: u32) -> Option<usize> {
     usize::try_from(ordinal.checked_sub(1)?).ok()
 }
@@ -94,13 +92,10 @@ pub(crate) fn catalog_entry(data: &[u8], at: usize) -> Option<(usize, usize)> {
     }
 }
 
-/// The compact definition prefix `<lead> <flags> <class> <second>` at `at`,
-/// where the class and the second field are each a field token: the offsets of
-/// the two tokens and the end of the prefix.
 pub(crate) fn compact_prefix(data: &[u8], at: usize) -> Option<(usize, usize, usize)> {
     const LEAD_BITS: u8 = 0x1f;
     const FLAG_BITS: u8 = 0x0d;
-    let class = at.checked_add(2)?;
+    let class = at.checked_add(crate::layout::compact_definition_prefix_header::LEN)?;
     let [lead, flags] = *data.get(at..class)? else {
         return None;
     };
@@ -110,14 +105,33 @@ pub(crate) fn compact_prefix(data: &[u8], at: usize) -> Option<(usize, usize, us
     Some((class, second, end))
 }
 
-/// Read a catalog field token from `view` and return the zero-based entry it
-/// selects.
 pub(crate) fn read_catalog_entry(view: &mut View<'_>) -> Option<u32> {
     let entry = match view.u8()? {
         0x32 => ordinal_entry(view.u32_le()?)?,
         tag => tag_entry(tag)?,
     };
     u32::try_from(entry).ok()
+}
+
+/// Stored token of one compact field: a class, a second prefix field, or a
+/// payload field tag.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum CatiaFieldToken {
+    /// One-byte tag: the entry's one-based ordinal plus `33`.
+    Tag(u8),
+    /// Wide `32 <ordinal:u32le>` field: the entry's one-based ordinal.
+    Wide(u32),
+}
+
+/// One field token at the start of `bytes` and the bytes after it: the wide
+/// field `32 <ordinal:u32le>` or one tag byte.
+pub(crate) fn field_token(bytes: &[u8]) -> Option<(CatiaFieldToken, &[u8])> {
+    let (_, end) = catalog_entry(bytes, 0)?;
+    let token = match *bytes.first()? {
+        0x32 => CatiaFieldToken::Wide(View::u32_le_at(bytes, 1)?),
+        tag => CatiaFieldToken::Tag(tag),
+    };
+    Some((token, bytes.get(end..)?))
 }
 
 #[cfg(test)]

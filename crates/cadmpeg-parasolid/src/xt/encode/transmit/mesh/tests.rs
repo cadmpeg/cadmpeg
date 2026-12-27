@@ -4,7 +4,7 @@
 use cadmpeg_ir::math::Point3;
 
 use super::super::write_transmit_stream;
-use super::{declaration, tooth_len, MESH};
+use super::{tooth_len, MESH};
 use crate::records::PrimaryRecords;
 use crate::test_support::mesh::{mesh_body, profile, tetrahedron};
 use crate::xt::carrier::mesh;
@@ -75,12 +75,6 @@ fn a_mesh_larger_than_one_tooth_spans_several_teeth() {
 }
 
 #[test]
-fn only_mesh_types_have_a_declaration() {
-    assert!(declaration(MESH).is_some());
-    assert!(declaration(crate::records::node_type::FACE).is_none());
-}
-
-#[test]
 fn a_shading_tessellation_writes_per_vertex_normals_that_read_back_exactly() {
     let source = crate::test_support::mesh::mesh_only_body(cadmpeg_ir::topology::BodyKind::General)
         .expect("the mesh fixture");
@@ -99,17 +93,4 @@ fn a_shading_tessellation_writes_per_vertex_normals_that_read_back_exactly() {
         .find(|node| node.kind() == super::PSM_MESH)
         .expect("one PSM mesh");
     assert_eq!(psm.byte("normal_type"), Some(super::VERTEX_NORMALS));
-}
-
-#[test]
-fn a_polygonal_face_without_a_tessellation_states_no_normals() {
-    let (vertices, triangles) = tetrahedron();
-    let stream = write_transmit_stream(&mesh_body(vertices, triangles), &profile())
-        .expect("the mesh body states a transmit stream");
-    let records = PrimaryRecords::read(&stream).unwrap().unwrap();
-    let parsed = mesh::parse(&records, None);
-    let [surface] = parsed.surfaces.as_slice() else {
-        panic!("one mesh surface");
-    };
-    assert!(surface.normals.is_none());
 }

@@ -22,29 +22,20 @@ use super::schema::{
 use super::Read;
 use crate::unknown_keys::{value_at, value_at_mut, Step};
 
-/// The slots inside the failing value that pair moves combine.
 const PAIRED_SLOTS: usize = 12;
 
-/// The single moves whose new slots a lookahead move tries.
 const LOOKAHEAD_MOVES: usize = 24;
 
-/// The shortest word of a reader's message that ranks a slot.
 const MESSAGE_WORD: usize = 4;
 
-/// The elements a built array holds beyond its `minItems`, at most.
 const LONGEST_EXTRA: usize = 5;
 
-/// Nesting past which a built value takes the shortest alternative of every
-/// slot, so a recursive type ends.
 const DEPTH_LIMIT: usize = 48;
 
-/// The number candidates, in the order they are tried.
 const NUMBERS: [f64; 9] = [0.0, 1.0, 2.0, 3.0, 0.5, 0.25, 10.0, 100.0, -1.0];
 
-/// The string candidates beside the identity, in the order they are tried.
 const STRINGS: [&str; 8] = ["zz", "A1", "B2", "AAAA", "0", "a", "image/png", "zz.zz"];
 
-/// A document and the instance path of one value in it.
 #[derive(Clone)]
 pub(super) struct Sample {
     pub(super) document: Value,
@@ -57,10 +48,8 @@ impl Sample {
     }
 }
 
-/// The accepted values known for each location.
 pub(super) type Known = BTreeMap<String, Vec<Value>>;
 
-/// One choice point of a built value.
 #[derive(Clone)]
 struct Slot {
     key: String,
@@ -95,13 +84,6 @@ impl Builder<'_, '_> {
             .map_or(0, |last| chosen.min(last))
     }
 
-    /// A value of the node at `location`: a known value, or one built from
-    /// the schema.
-    ///
-    /// Each use of a location in one build starts from the next candidate, so
-    /// two members of one type differ by default: two directions, two ordered
-    /// parameters, or two distinct identities. A scalar offers its known and
-    /// its built candidates in one slot.
     fn build(&mut self, location: &str, path: &mut Vec<Step>, depth: usize) -> Value {
         let known = self.known.get(location).map_or(&[][..], Vec::as_slice);
         let first = self.next_use(location);
@@ -125,7 +107,6 @@ impl Builder<'_, '_> {
         *uses - 1
     }
 
-    /// The candidate `first` places after the slot's choice.
     fn pick(
         &mut self,
         path: &[Step],
@@ -141,7 +122,6 @@ impl Builder<'_, '_> {
         candidates.into_iter().nth(index).unwrap_or(Value::Null)
     }
 
-    /// The built candidates of a scalar node, or `None` for another node.
     fn scalar_candidates(&mut self, location: &str) -> Option<Vec<Value>> {
         let node = self.schema.node(location);
         if ["const", "$ref", "oneOf", "anyOf"]
@@ -189,7 +169,6 @@ impl Builder<'_, '_> {
         )
     }
 
-    /// A value of the node at `location`, built from its schema.
     fn build_fresh(&mut self, location: &str, path: &mut Vec<Step>, depth: usize) -> Value {
         let node = self.schema.node(location);
         if let Some(constant) = node.get("const") {
@@ -237,9 +216,6 @@ impl Builder<'_, '_> {
         }
     }
 
-    /// `value`, a value of the definition the node at `location` names, with
-    /// the members the node states beside its `$ref`, such as the tag of an
-    /// internally tagged variant.
     fn with_own_members(
         &mut self,
         location: &str,
@@ -267,7 +243,6 @@ impl Builder<'_, '_> {
         Value::Object(fields)
     }
 
-    /// The members an object of `location` always states, without `skip`.
     fn build_object(
         &mut self,
         location: &str,
@@ -326,11 +301,6 @@ impl Builder<'_, '_> {
         Value::Array(items)
     }
 
-    /// `existing`, the value at `location`, with the target at the end of
-    /// `route` built in place.
-    ///
-    /// The route keeps every member of `existing` it does not pass through,
-    /// and the first element or entry of a collection it passes through.
     fn place(
         &mut self,
         existing: Option<&Value>,
@@ -437,8 +407,6 @@ impl Builder<'_, '_> {
 }
 
 impl<'v> Builder<'_, '_> {
-    /// `existing`, or `None` when the choice is to build the value the route
-    /// passes through afresh, without the members it already holds.
     fn kept(
         &mut self,
         existing: Option<&'v Value>,
@@ -450,7 +418,6 @@ impl<'v> Builder<'_, '_> {
     }
 }
 
-/// The location of element `index` of an array of `node`.
 fn item_location(location: &str, node: &Value, index: usize) -> String {
     let prefix = node
         .get("prefixItems")
@@ -463,27 +430,22 @@ fn item_location(location: &str, node: &Value, index: usize) -> String {
     }
 }
 
-/// Whether a branch holds no member that can recurse.
 fn is_leaf(node: &Value) -> bool {
     node.get("const").is_some() || node.get("properties").is_none() && node.get("$ref").is_none()
 }
 
-/// One built document and where its read failed.
 struct Attempt {
     document: Value,
     slots: Vec<Slot>,
     failure: Option<Failure>,
 }
 
-/// The value a read failed in, and its message without digits.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct Failure {
     at: Vec<Step>,
     message: String,
 }
 
-/// The route one search builds along: the value of `from` at `base`, and the
-/// edges from it to the target.
 struct Goal<'g> {
     base: &'g Sample,
     existing: &'g Value,
@@ -491,25 +453,20 @@ struct Goal<'g> {
     route: &'g [Edge],
 }
 
-/// The search for a document that reaches one target.
 pub(super) struct Search<'s, 'a> {
     pub(super) schema: &'s Schema<'a>,
     pub(super) known: &'s Known,
     pub(super) read: Read<'s>,
-    /// The reads the search may spend.
     pub(super) budget: usize,
-    /// The documents read.
     pub(super) reads: usize,
 }
 
-/// The search state: the choices kept so far and where their read failed.
 struct Position {
     choices: Choices,
     slots: Vec<Slot>,
     failure: Failure,
 }
 
-/// What a run of trial moves found.
 enum Outcome {
     Accepted(Value),
     Progress(Position),
@@ -517,16 +474,12 @@ enum Outcome {
     Exhausted,
 }
 
-/// The state one search carries across its moves.
 struct Progress {
     budget: usize,
-    /// Every failure a kept move has met at the value it failed in.
     seen: BTreeSet<Failure>,
 }
 
 impl Search<'_, '_> {
-    /// A document the readers accept that reaches the end of `route` from the
-    /// value of `from` at `base`, or `None` when the budget runs out.
     pub(super) fn reach(&mut self, base: &Sample, from: &str, route: &[Edge]) -> Option<Value> {
         let goal = Goal {
             base,
@@ -537,10 +490,6 @@ impl Search<'_, '_> {
         self.search(&goal)
     }
 
-    /// A move is kept when its read fails in a value the parser finishes
-    /// later, or in the same value with a message no kept move has met: a
-    /// reader that checks its members after reading them reports each check
-    /// at the value that owns them.
     fn search(&mut self, goal: &Goal<'_>) -> Option<Value> {
         let choices = Choices::new();
         let first = self.attempt(goal, &choices)?;
@@ -630,8 +579,6 @@ impl Search<'_, '_> {
         }
     }
 
-    /// Reads each of `trials` until one is accepted or kept. A trial that is
-    /// neither is recorded in `stalled` with its slots.
     fn run(
         &mut self,
         goal: &Goal<'_>,
@@ -670,8 +617,6 @@ impl Search<'_, '_> {
         Outcome::Stalled
     }
 
-    /// The document built under `choices`, its slots, and where its read
-    /// failed.
     fn attempt(&mut self, goal: &Goal<'_>, choices: &Choices) -> Option<Attempt> {
         let mut builder = Builder {
             schema: self.schema,
@@ -703,13 +648,11 @@ impl Search<'_, '_> {
     }
 }
 
-/// Every alternative of `slot` but the one `choices` holds.
 fn alternatives(slot: &Slot, choices: &Choices) -> impl Iterator<Item = usize> {
     let current = choices.get(&slot.key).copied().unwrap_or(0);
     (0..slot.alternatives).filter(move |alternative| *alternative != current)
 }
 
-/// `choices` with each slot set to its alternative.
 fn with<'s>(choices: &Choices, moves: impl IntoIterator<Item = (&'s Slot, usize)>) -> Choices {
     let mut moved = choices.clone();
     for (slot, alternative) in moves {
@@ -718,10 +661,6 @@ fn with<'s>(choices: &Choices, moves: impl IntoIterator<Item = (&'s Slot, usize)
     moved
 }
 
-/// Puts the slots inside the failing value first, then the slots of the
-/// values that enclose it, nearest first. Among the slots inside, those whose
-/// key holds a word of the message come first, since a reader's message names
-/// the member or type it refuses, then the deepest.
 fn order_by_relevance(slots: &mut [Slot], failure: &Failure) {
     let words = failure
         .message
@@ -754,14 +693,12 @@ fn order_by_relevance(slots: &mut [Slot], failure: &Failure) {
     });
 }
 
-/// The text span of every value of a compact JSON text.
 struct Span {
     start: usize,
     end: usize,
     path: Vec<Step>,
 }
 
-/// `value` as compact JSON text, with the span of every value in it.
 fn write_with_spans(value: &Value) -> (String, Vec<Span>) {
     let mut text = String::new();
     let mut spans = Vec::new();
@@ -807,10 +744,6 @@ fn write_value(value: &Value, path: &mut Vec<Step>, text: &mut String, spans: &m
     });
 }
 
-/// The deepest value whose span holds the byte the parser stopped at.
-///
-/// `column` counts from 1 on the one line of a compact text, and names the
-/// last byte read.
 fn failing_path(spans: &[Span], column: usize) -> Vec<Step> {
     let Some(at) = column.checked_sub(1) else {
         return Vec::new();
@@ -823,7 +756,6 @@ fn failing_path(spans: &[Span], column: usize) -> Vec<Step> {
         .unwrap_or_default()
 }
 
-/// `path` as a JSON pointer.
 pub(super) fn pointer(path: &[Step]) -> String {
     let mut text = String::new();
     for step in path {

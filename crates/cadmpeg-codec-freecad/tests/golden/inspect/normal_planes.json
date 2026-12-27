@@ -1,0 +1,279 @@
+{
+  "container_kind": "zip",
+  "entries": [
+    {
+      "attributes": {
+        "central_header_offset": "11614",
+        "crc32": "7ce9a0fa",
+        "data_offset": "42",
+        "header_offset": "0"
+      },
+      "expanded": 71836,
+      "kind": "deflate",
+      "name": "Document.xml",
+      "role": "document",
+      "stored": 4738
+    },
+    {
+      "attributes": {
+        "central_header_offset": "11672",
+        "crc32": "3d5e8137",
+        "data_offset": "4823",
+        "header_offset": "4780"
+      },
+      "expanded": 921,
+      "kind": "deflate",
+      "name": "Arc.Shape.brp",
+      "role": "brep",
+      "stored": 354
+    },
+    {
+      "attributes": {
+        "central_header_offset": "11731",
+        "crc32": "c71fffec",
+        "data_offset": "5225",
+        "header_offset": "5177"
+      },
+      "expanded": 666,
+      "kind": "deflate",
+      "name": "ArcPlane.Shape.brp",
+      "role": "brep",
+      "stored": 291
+    },
+    {
+      "attributes": {
+        "central_header_offset": "11795",
+        "crc32": "56e227f3",
+        "data_offset": "5570",
+        "header_offset": "5516"
+      },
+      "expanded": 668,
+      "kind": "deflate",
+      "name": "ArcPlaneTurned.Shape.brp",
+      "role": "brep",
+      "stored": 291
+    },
+    {
+      "attributes": {
+        "central_header_offset": "11865",
+        "crc32": "efa04e23",
+        "data_offset": "5908",
+        "header_offset": "5861"
+      },
+      "expanded": 943,
+      "kind": "deflate",
+      "name": "Ellipse.Shape.brp",
+      "role": "brep",
+      "stored": 362
+    },
+    {
+      "attributes": {
+        "central_header_offset": "11928",
+        "crc32": "7c4d38f5",
+        "data_offset": "6322",
+        "header_offset": "6270"
+      },
+      "expanded": 667,
+      "kind": "deflate",
+      "name": "EllipsePlane.Shape.brp",
+      "role": "brep",
+      "stored": 294
+    },
+    {
+      "attributes": {
+        "central_header_offset": "11996",
+        "crc32": "b29e26da",
+        "data_offset": "6674",
+        "header_offset": "6616"
+      },
+      "expanded": 668,
+      "kind": "deflate",
+      "name": "EllipsePlaneTurned.Shape.brp",
+      "role": "brep",
+      "stored": 292
+    },
+    {
+      "attributes": {
+        "central_header_offset": "12070",
+        "crc32": "f3188199",
+        "data_offset": "7014",
+        "header_offset": "6966"
+      },
+      "expanded": 922,
+      "kind": "deflate",
+      "name": "Parabola.Shape.brp",
+      "role": "brep",
+      "stored": 323
+    },
+    {
+      "attributes": {
+        "central_header_offset": "12134",
+        "crc32": "79003153",
+        "data_offset": "7390",
+        "header_offset": "7337"
+      },
+      "expanded": 670,
+      "kind": "deflate",
+      "name": "ParabolaPlane.Shape.brp",
+      "role": "brep",
+      "stored": 294
+    },
+    {
+      "attributes": {
+        "central_header_offset": "12203",
+        "crc32": "87e39bbe",
+        "data_offset": "7743",
+        "header_offset": "7684"
+      },
+      "expanded": 670,
+      "kind": "deflate",
+      "name": "ParabolaPlaneTurned.Shape.brp",
+      "role": "brep",
+      "stored": 290
+    },
+    {
+      "attributes": {
+        "central_header_offset": "12278",
+        "crc32": "915866f3",
+        "data_offset": "8082",
+        "header_offset": "8033"
+      },
+      "expanded": 945,
+      "kind": "deflate",
+      "name": "Hyperbola.Shape.brp",
+      "role": "brep",
+      "stored": 362
+    },
+    {
+      "attributes": {
+        "central_header_offset": "12343",
+        "crc32": "96de068b",
+        "data_offset": "8498",
+        "header_offset": "8444"
+      },
+      "expanded": 669,
+      "kind": "deflate",
+      "name": "HyperbolaPlane.Shape.brp",
+      "role": "brep",
+      "stored": 294
+    },
+    {
+      "attributes": {
+        "central_header_offset": "12413",
+        "crc32": "11e2cabd",
+        "data_offset": "8852",
+        "header_offset": "8792"
+      },
+      "expanded": 667,
+      "kind": "deflate",
+      "name": "HyperbolaPlaneTurned.Shape.brp",
+      "role": "brep",
+      "stored": 287
+    },
+    {
+      "attributes": {
+        "central_header_offset": "12489",
+        "crc32": "6146086c",
+        "data_offset": "9185",
+        "header_offset": "9139"
+      },
+      "expanded": 1138,
+      "kind": "deflate",
+      "name": "Spline.Shape.brp",
+      "role": "brep",
+      "stored": 496
+    },
+    {
+      "attributes": {
+        "central_header_offset": "12551",
+        "crc32": "e66ab2fc",
+        "data_offset": "9732",
+        "header_offset": "9681"
+      },
+      "expanded": 672,
+      "kind": "deflate",
+      "name": "SplinePlane.Shape.brp",
+      "role": "brep",
+      "stored": 292
+    },
+    {
+      "attributes": {
+        "central_header_offset": "12618",
+        "crc32": "f4e543a1",
+        "data_offset": "10081",
+        "header_offset": "10024"
+      },
+      "expanded": 668,
+      "kind": "deflate",
+      "name": "SplinePlaneTurned.Shape.brp",
+      "role": "brep",
+      "stored": 291
+    },
+    {
+      "attributes": {
+        "central_header_offset": "12691",
+        "crc32": "1873d27b",
+        "data_offset": "10415",
+        "header_offset": "10372"
+      },
+      "expanded": 8940,
+      "kind": "deflate",
+      "name": "Box.Shape.brp",
+      "role": "brep",
+      "stored": 729
+    },
+    {
+      "attributes": {
+        "central_header_offset": "12750",
+        "crc32": "28b0d6fa",
+        "data_offset": "11194",
+        "header_offset": "11144"
+      },
+      "expanded": 667,
+      "kind": "deflate",
+      "name": "AlongPlane.Shape.brp",
+      "role": "brep",
+      "stored": 184
+    },
+    {
+      "attributes": {
+        "central_header_offset": "12816",
+        "crc32": "fba4fec5",
+        "data_offset": "11430",
+        "header_offset": "11378"
+      },
+      "expanded": 667,
+      "kind": "deflate",
+      "name": "AgainstPlane.Shape.brp",
+      "role": "brep",
+      "stored": 184
+    }
+  ],
+  "identity": {
+    "dialects": {
+      "extra": [],
+      "primary": {
+        "admission": {
+          "kind": "admitted"
+        },
+        "declared": {
+          "file_version": "1",
+          "program_version": "1.1R20260928 (Git shallow)",
+          "schema_version": "4"
+        },
+        "dialect": "fcstd:schema-4"
+      }
+    },
+    "kind": "classified"
+  },
+  "losses": [],
+  "notes": [
+    "SchemaVersion=4",
+    "FileVersion=1",
+    "document root=Document",
+    "document kind=part-design",
+    "object count=19",
+    "physical ledger spans=134 coverage=exact",
+    "ProgramVersion=1.1R20260928 (Git shallow)"
+  ]
+}

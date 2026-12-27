@@ -14,7 +14,6 @@ use super::{
     NativeOption, SolidOutput, Stating,
 };
 
-/// The design primitive of `read`, and whether a stored operand is not in it.
 pub(super) fn solid(
     read: &ReadPrimitive,
     stating: &Stating<'_>,
@@ -138,19 +137,20 @@ pub(super) fn solid(
         }
     }
     let operation = FeatureOperation::Primitive(Box::new(Primitive {
-        shape,
         placement: stating.frame(losses),
-        output: SolidOutput {
-            body: Some(BodyForm::Solid),
-            boolean: Some(stated_boolean(read.boolean, &stating.anchor)),
-        },
         native_options,
-        source_settings: BTreeMap::new(),
+        ..Primitive::new(
+            shape,
+            SolidOutput {
+                body: Some(BodyForm::Solid),
+                boolean: Some(stated_boolean(read.boolean, &stating.anchor)),
+                ..SolidOutput::new()
+            },
+        )
     }));
     (operation, read.skew.is_some())
 }
 
-/// The design rectangle of `read`, and whether a stored operand is not in it.
 pub(super) fn plane(
     read: &ReadPlane,
     stating: &Stating<'_>,
@@ -158,26 +158,27 @@ pub(super) fn plane(
 ) -> (FeatureOperation, bool) {
     let sizes = Sizes(stating);
     let operation = FeatureOperation::Primitive(Box::new(Primitive {
-        shape: PrimitiveShape::Plane {
-            size: [
-                sizes.positive("Length", read.length.into()),
-                sizes.positive("Width", read.width.into()),
-            ],
-        },
         placement: stating.frame(losses),
-        output: SolidOutput {
-            body: Some(BodyForm::Sheet),
-            boolean: Some(Boolean::NewBody),
-        },
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
+        ..Primitive::new(
+            PrimitiveShape::Plane {
+                size: [
+                    sizes.positive("Length", read.length.into()),
+                    sizes.positive("Width", read.width.into()),
+                ],
+            },
+            SolidOutput {
+                body: Some(BodyForm::Sheet),
+                boolean: Some(Boolean::NewBody),
+                ..SolidOutput::new()
+            },
+        )
     }));
     (operation, false)
 }
 
-struct Sizes<'a>(&'a Stating<'a>);
+struct Sizes<'a, 'c>(&'a Stating<'c>);
 
-impl Sizes<'_> {
+impl Sizes<'_, '_> {
     fn positive(&self, name: &str, value: Length) -> Option<Dimension<PositiveLength>> {
         let size = PositiveLength::try_from(value).ok()?;
         Some(self.0.dimension(name, size, value.get()))

@@ -3,13 +3,15 @@
 use crate::feature::mirror::{MirrorIndex, Property, IDENTITY};
 use crate::feature::tests::{reference, reference_list, segment, test_header, test_label};
 use crate::feature::{
-    history_feature_id, ClassId, PmDcFeatureLabel, PmDcFeatureProperty, PmDcFeaturePropertyKind,
-    PmDcFeatureReferenceFamily, PmDcPatternFamily, PmDcPatternFeature, PmDcWorkPlane,
+    PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, PmDcPatternFamily,
+    PmDcPatternFeature, PmDcWorkPlane,
 };
 use crate::feature::{
     PmDcFeaturePropertyPayload, PmDcPatternFeaturePayload, PmDcWorkPlanePayload,
     MIRROR_FEATURE_TYPE, WORK_PLANE_TYPE,
 };
+use crate::label::{ClassId, PmDcFeatureLabel};
+use crate::record_identity::history_feature_id;
 use crate::record_identity::{Located, RecordTypeId};
 use crate::sketch::PmDcTransform;
 use cadmpeg_core::serde_erase::json;
@@ -77,7 +79,9 @@ pub(crate) fn property(ordinal: u32, kind: PmDcFeaturePropertyKind) -> PmDcFeatu
         PmDcFeaturePropertyKind::Mirror { definition } => match definition {
             Property::Selection { .. } => crate::feature::mirror::SELECTION_TYPE,
             Property::Options { .. } => crate::feature::mirror::OPTIONS_TYPE,
-            Property::InstanceMap { .. } => crate::feature::mirror::instance_map::TYPE,
+            Property::InstanceMap { .. } | Property::PlaneMap { .. } => {
+                crate::feature::mirror::instance_map::TYPE
+            }
             Property::PlaneReference { .. } => crate::feature::mirror::plane_reference::TYPE,
         },
         PmDcFeaturePropertyKind::Boolean { .. } => crate::feature::BOOLEAN_TYPE,
@@ -104,7 +108,6 @@ pub(crate) fn property(ordinal: u32, kind: PmDcFeaturePropertyKind) -> PmDcFeatu
     )
 }
 
-/// Where the browser lists the supplying work plane relative to the Mirror.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SupplierPlacement {
     Before,
@@ -264,19 +267,13 @@ impl Fixture {
         self
     }
 
-    /// Place the supplying work plane in the browser as `placement` says.
     pub(crate) fn with_supplier_placement(mut self, placement: SupplierPlacement) -> Self {
         self.supplier_placement = placement;
         self
     }
 
-    /// Record ordinal of the supplying work plane that `with_supplying_plane`
-    /// adds.
     pub(crate) const SUPPLIER: u32 = 108;
 
-    /// Add a work plane that gives the slot-12 plane with different in-plane
-    /// axes, and a plane-reference record owned by the slot-12 plane that
-    /// targets it.
     pub(crate) fn with_supplying_plane(mut self) -> Self {
         let mut supplier = (*self.planes[0]).clone();
         supplier.u_axis = [FiniteReal::ZERO, FiniteReal::ZERO, FiniteReal::ONE];
@@ -737,8 +734,6 @@ impl Fixture {
         )
     }
 
-    /// The records that history projection reads for a Mirror in this
-    /// fixture.
     pub(crate) fn history_inputs(
         &self,
         source: PmDcPatternFeature,
@@ -815,31 +810,16 @@ impl Fixture {
             0,
         );
         let design = crate::design::DesignInventory {
-            parameters: Vec::new(),
-            expressions: Vec::new(),
-            units: Vec::new(),
-            parameter_tables: Vec::new(),
             model_roots: vec![root],
             brep_segments: vec![BrepSegmentName {
                 display_name: "Model".to_owned(),
                 role: BrepSegmentRole::Document,
             }],
-            issues: Vec::new(),
-            opaque_base_units: std::collections::HashMap::default(),
-            assembly: crate::design::AssemblyDesignRecords::default(),
-            display_units: crate::design::DocumentDisplayUnits::default(),
+            ..crate::design::DesignInventory::default()
         };
         let sketch = crate::sketch::SketchInventory {
-            projection_links: Vec::new(),
-            edge_items: Vec::new(),
-            selector_sources: Vec::new(),
-            sketches: Vec::new(),
-            entities: Vec::new(),
             transforms: self.transforms.clone(),
-            directions: Vec::new(),
-            constraints: Vec::new(),
-            text_members: Vec::new(),
-            issues: Vec::new(),
+            ..crate::sketch::SketchInventory::default()
         };
         (inventory, design, sketch)
     }
@@ -943,8 +923,6 @@ pub(crate) fn replacement_form() -> (Fixture, PmDcPatternFeature) {
     (fixture, source)
 }
 
-/// A replacement form whose slot-12 plane is supplied by a work plane that
-/// precedes the Mirror in the browser.
 pub(crate) fn supplied_form() -> (Fixture, PmDcPatternFeature) {
     let (fixture, source) = replacement_form();
     (fixture.with_supplying_plane(), source)
@@ -1077,6 +1055,44 @@ pub(crate) fn replacement_refusal_cases() -> Vec<(String, Fixture, PmDcPatternFe
         ));
     }
     cases
+}
+
+pub(crate) const PLANE_SOURCE_INDEX: u32 = 7;
+
+/// A feature-mode Mirror of one feature and one work plane, without its
+/// instance map record 113.
+pub(crate) struct PlaneMapForm {
+    pub(crate) fixture: Fixture,
+    pub(crate) source: PmDcPatternFeature,
+    pub(crate) source_plane: u32,
+}
+
+/// `source` and `result` are the origins, in centimetres, of the participant
+/// plane and of the generated plane. Both are parallel to the mirror plane.
+pub(crate) fn plane_map_form(source: [f64; 3], result: [f64; 3]) -> PlaneMapForm {
+    const SOURCE_PLANE: u32 = 108;
+    const RESULT_PLANE: u32 = 120;
+    let mut fixture = Fixture::new(false).at_version(25);
+    for (ordinal, source_index, origin) in [
+        (SOURCE_PLANE, PLANE_SOURCE_INDEX, source),
+        (RESULT_PLANE, 9, result),
+    ] {
+        let mut plane = (*fixture.planes[0]).clone();
+        plane.header.source_index = source_index;
+        plane.origin = origin.map(|value| FiniteReal::new(value).expect("finite"));
+        fixture.planes.push(Located::new(
+            plane,
+            RecordTypeId::from_bytes(WORK_PLANE_TYPE),
+            segment(),
+            ordinal,
+        ));
+    }
+    fixture.label = test_label(20, 2, fixture.label.class_id(), &[RESULT_PLANE + 1]);
+    PlaneMapForm {
+        fixture,
+        source: pattern(25, false, &[3, SOURCE_PLANE + 1], &[(8, 114)]),
+        source_plane: SOURCE_PLANE,
+    }
 }
 
 pub(crate) fn new_body_form() -> (Fixture, PmDcPatternFeature) {

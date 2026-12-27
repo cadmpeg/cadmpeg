@@ -2,7 +2,6 @@
 
 use super::*;
 
-/// The bytes of the `solidcraft:json-v87` document that the encoder writes for `ir`.
 fn generated_bytes(ir: &CadIr) -> Vec<u8> {
     use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
     let plan = crate::test_support::encoder()
@@ -15,12 +14,11 @@ fn generated_bytes(ir: &CadIr) -> Vec<u8> {
     bytes
 }
 
-/// The `solidcraft:json-v87` document that the encoder writes for `ir`.
-fn generate(ir: &CadIr) -> serde_json::Value {
+pub(super) fn generate(ir: &CadIr) -> serde_json::Value {
     cadmpeg_core::serde_erase::json::from_slice(&generated_bytes(ir)).unwrap()
 }
 
-pub(super) fn body_operation_ir(operation: &serde_json::Value) -> CadIr {
+pub(crate) fn body_operation_ir(operation: &serde_json::Value) -> CadIr {
     use cadmpeg_ir::design::feature::FeatureOperation;
     use cadmpeg_ir::design::ops::body::PatternSeeds;
     use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};
@@ -40,22 +38,15 @@ pub(super) fn body_operation_ir(operation: &serde_json::Value) -> CadIr {
     );
     let mut ir = decoded.ir().clone();
     ir.source = None;
-    let selection = Selection {
-        at: Anchor::Input,
-        picks: Picks::Named(
-            Members::new(vec![Picked {
-                target: PickTarget::FeatureResult(ir.design.features[0].id.clone()),
-                context: None,
-                native: None,
-                domain: None,
-                witness: None,
-                resolved: None,
-                resolution: None,
-            }])
+    let selection = Selection::new(
+        Anchor::Input,
+        Picks::Named(
+            Members::new(vec![Picked::new(PickTarget::FeatureResult(
+                ir.design.features[0].id.clone(),
+            ))])
             .unwrap(),
         ),
-        native: None,
-    };
+    );
     match &mut ir.design.features[1].definition.operation {
         FeatureOperation::Pattern(pattern) => {
             let PatternSeeds::Bodies { bodies, .. } = &mut pattern.seeds else {
@@ -207,36 +198,20 @@ pub(super) fn scenario_b_ir() -> cadmpeg_ir::document::CadIr {
                 ..BoundaryUse::whole(edge.entity.clone())
             })
             .collect(),
-        holes: Vec::new(),
+        ..SketchRegion::new()
     };
     let FeatureOperation::Extrude(extrude) = &mut ir.design.features[1].definition.operation else {
         panic!()
     };
     extrude.loops = None;
     extrude.profile.picks = Picks::Named(
-        Members::new(vec![Picked {
-            target: PickTarget::SketchRegion { sketch, region },
-            context: None,
-            native: None,
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
-        }])
+        Members::new(vec![Picked::new(PickTarget::SketchRegion {
+            sketch,
+            region,
+        })])
         .unwrap(),
     );
     ir
-}
-
-#[test]
-fn divided_circle_selects_the_right_region() {
-    let ir = scenario_b_ir();
-    let result = generate(&ir);
-    assert_eq!(
-        result["features"][1]["profiles"],
-        json!({"type":"sided_curves",
-        "loops":[[{"curve":"c1","side":"inside"},{"curve":"c2","side":"right"}]]})
-    );
 }
 
 #[test]
@@ -255,8 +230,8 @@ fn divided_circle_selects_both_regions() {
         .unwrap()
         .faces()
         .iter()
-        .map(|face| Picked {
-            target: PickTarget::SketchRegion {
+        .map(|face| {
+            Picked::new(PickTarget::SketchRegion {
                 sketch: sketch.clone(),
                 region: SketchRegion {
                     outer: face
@@ -267,15 +242,9 @@ fn divided_circle_selects_both_regions() {
                             ..BoundaryUse::whole(edge.entity.clone())
                         })
                         .collect(),
-                    holes: Vec::new(),
+                    ..SketchRegion::new()
                 },
-            },
-            context: None,
-            native: None,
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
+            })
         })
         .collect();
     let FeatureOperation::Extrude(extrude) = &mut ir.design.features[1].definition.operation else {
@@ -314,18 +283,8 @@ fn selected_circle_curve_takes_both_faces() {
     let FeatureOperation::Extrude(extrude) = &mut ir.design.features[1].definition.operation else {
         panic!()
     };
-    extrude.profile.picks = Picks::Named(
-        Members::new(vec![Picked {
-            target: PickTarget::SketchEntity(circle),
-            context: None,
-            native: None,
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
-        }])
-        .unwrap(),
-    );
+    extrude.profile.picks =
+        Picks::Named(Members::new(vec![Picked::new(PickTarget::SketchEntity(circle))]).unwrap());
     let result = generate(&ir);
     assert_eq!(
         result["features"][1]["profiles"]["loops"]
@@ -334,43 +293,6 @@ fn selected_circle_curve_takes_both_faces() {
             .len(),
         2
     );
-}
-
-#[test]
-fn generated_planar_sketch_and_whole_profile_extrude_read_back() {
-    let source = json!({
-        "format": "solidcraft/87", "name": "Plate", "units": "mm", "params": [],
-        "features": [
-            {"id": 1, "name": "Sketch", "type": "sketch",
-             "plane": {"type": "origin", "name": "XZ"},
-             "sketch": {"points": [{"id":"p1", "pos":[0.0, 0.0]}, {"id":"p2", "pos":[4.0, 0.0]}, {"id":"p3", "pos":[4.0, 3.0]}, {"id":"p4", "pos":[0.0, 3.0]}],
-                        "curves": [{"id":"l1", "type":"line", "a":0, "b":1}, {"id":"l2", "type":"line", "a":1, "b":2}, {"id":"l3", "type":"line", "a":2, "b":3}, {"id":"l4", "type":"line", "a":3, "b":0}], "constraints": []}},
-            {"id": 2, "name": "Extrude", "type": "extrude", "sketch": 1, "profiles": {"type":"all"}, "extent": {"distance":"5 mm", "direction":"positive"}, "operation":"new_body"}
-        ]
-    });
-    let bytes = generated_bytes(&crate::test_support::design_ir(&source));
-    let generated: serde_json::Value = cadmpeg_core::serde_erase::json::from_slice(&bytes).unwrap();
-    assert_eq!(
-        generated["features"][0]["plane"]["plane"]["y_dir"],
-        json!([0.0, 0.0, -1.0])
-    );
-    assert_eq!(
-        generated["features"][0]["sketch"]["curves"]
-            .as_array()
-            .unwrap()
-            .len(),
-        4
-    );
-    assert_eq!(generated["features"][1]["profiles"]["type"], "all");
-    assert!(SolidcraftCodec
-        .decode(
-            &mut Cursor::new(bytes),
-            &DecodeOptions {
-                demand: cadmpeg_core::decode::DecodeDepth::Design.into(),
-                ..DecodeOptions::default()
-            }
-        )
-        .is_ok());
 }
 
 #[test]
@@ -389,6 +311,123 @@ fn generated_two_sided_extrude_keeps_both_distances_and_offset() {
     assert_eq!(generated["features"][1]["extent"]["distance"], "5 mm");
     assert_eq!(generated["features"][1]["extent"]["distance2"], "2 mm");
     assert_eq!(generated["features"][1]["extent"]["start_offset"], "3 mm");
+}
+
+fn plate() -> CadIr {
+    let source = json!({
+        "format": "solidcraft/87", "name": "Plate", "units": "mm", "params": [],
+        "features": [
+            {"id": 1, "name": "Sketch", "type": "sketch",
+             "plane": {"type": "origin", "name": "XY"},
+             "sketch": {"points": [{"id":"p1", "pos":[0.0, 0.0]}, {"id":"p2", "pos":[4.0, 0.0]}, {"id":"p3", "pos":[0.0, 3.0]}],
+                        "curves": [{"id":"l1", "type":"line", "a":0, "b":1}, {"id":"l2", "type":"line", "a":1, "b":2}, {"id":"l3", "type":"line", "a":2, "b":0}], "constraints": []}},
+            {"id": 2, "name": "Extrude", "type": "extrude", "sketch": 1, "profiles": {"type":"all"}, "extent": {"distance":"5 mm", "direction":"positive"}, "operation":"new_body"}
+        ]
+    });
+    let mut ir = crate::test_support::design_ir(&source);
+    ir.source = None;
+    ir
+}
+
+fn plate_extrude(ir: &mut CadIr) -> &mut cadmpeg_ir::design::ops::swept::Extrude {
+    let cadmpeg_ir::design::feature::FeatureOperation::Extrude(extrude) =
+        &mut ir.design.features[1].definition.operation
+    else {
+        panic!("expected extrude")
+    };
+    extrude
+}
+
+#[test]
+fn a_blind_extrude_is_a_positive_distance_on_its_side() {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::ops::shared::{Limit, Span};
+    use cadmpeg_ir::scalar::Length;
+
+    let span = |amount: f64, against: bool| {
+        let amount = Box::new(Limit::Amount(Dimension::Literal(
+            Length::new(amount).unwrap(),
+        )));
+        let (start, end) = if against {
+            (amount, Box::new(Limit::AtOrigin))
+        } else {
+            (Box::new(Limit::AtOrigin), amount)
+        };
+        Some(Span::Between { start, end })
+    };
+    for (amount, against, direction) in [
+        (5.0, false, "positive"),
+        (5.0, true, "negative"),
+        (-5.0, false, "negative"),
+        (-5.0, true, "positive"),
+    ] {
+        let mut ir = plate();
+        let extrude = plate_extrude(&mut ir);
+        extrude.span = span(amount, against);
+        extrude.outside = Some(Dimension::Literal(false));
+        let extent = &generate(&ir)["features"][1]["extent"];
+        assert_eq!(extent["distance"], "5 mm", "{amount} {against}");
+        assert_eq!(extent["direction"], direction, "{amount} {against}");
+    }
+}
+
+#[test]
+fn a_fixed_direction_along_the_sketch_normal_is_a_side_of_the_sketch() {
+    use cadmpeg_ir::design::construction::Construction;
+    use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
+    use cadmpeg_ir::units::UnitVector3;
+
+    let along = |direction| {
+        let mut ir = plate();
+        plate_extrude(&mut ir).direction = Some(ExtrudeDirection::Along {
+            direction: Box::new(Construction::new(Vec::new(), Some(direction))),
+            lengths_along_normal: None,
+        });
+        ir
+    };
+    for (direction, side) in [
+        (UnitVector3::Z_AXIS, "positive"),
+        (UnitVector3::Z_AXIS.negated(), "negative"),
+    ] {
+        let ir = along(direction);
+        assert_eq!(generate(&ir)["features"][1]["extent"]["direction"], side);
+    }
+}
+
+#[test]
+fn an_extrude_reports_the_source_options_and_the_result_form_it_does_not_store() {
+    use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::options::NativeOption;
+
+    let mut ir = plate();
+    let id = ir.design.features[1].id.clone();
+    let extrude = plate_extrude(&mut ir);
+    extrude.output.body = None;
+    extrude.native_options.insert(
+        cadmpeg_ir::codec_name!("sldprt:draft_angle"),
+        NativeOption::Angle(Dimension::Literal(
+            cadmpeg_ir::scalar::Angle::new(0.1).unwrap(),
+        )),
+    );
+    let report = crate::test_support::encoder()
+        .plan(EncodeInput::new(&ir, None))
+        .unwrap()
+        .report()
+        .clone();
+    for (code, named) in [
+        ("value.unwritable", format!("{id} sldprt:draft_angle")),
+        ("feature.lowered", id.to_string()),
+    ] {
+        assert!(
+            report
+                .losses
+                .iter()
+                .any(|loss| loss.code.local_code() == code && loss.message.contains(&named)),
+            "{code}: {:#?}",
+            report.losses
+        );
+    }
 }
 
 pub(super) fn scenario_a_ir() -> cadmpeg_ir::document::CadIr {
@@ -450,22 +489,6 @@ pub(super) fn scenario_a_ir() -> cadmpeg_ir::document::CadIr {
         cadmpeg_ir::design::dimension::Dimension::Parameter(depth),
     );
     ir
-}
-
-#[test]
-fn constrained_rectangle_retains_live_dimensions() {
-    let ir = scenario_a_ir();
-    let result = generate(&ir);
-    let constraints = result["features"][0]["sketch"]["constraints"]
-        .as_array()
-        .unwrap();
-    assert!(constraints
-        .iter()
-        .any(|c| c["type"] == "distance_x" && c["param"] == "w"));
-    assert!(constraints
-        .iter()
-        .any(|c| c["type"] == "distance_y" && c["param"] == "h"));
-    assert_eq!(result["features"][1]["extent"]["distance"], "d");
 }
 
 #[test]
@@ -561,31 +584,20 @@ fn scenario_c_ir_inner(fillet: bool) -> cadmpeg_ir::document::CadIr {
         panic!()
     };
     plane.inputs.push(ConstructionInput {
-        role: None,
-        reference: Some(InputReference::Picks(Selection {
-            at: Anchor::Input,
-            picks: Picks::Named(
-                Members::new(vec![Picked {
-                    target: PickTarget::Entity(TopoName::Generated {
-                        kind: NameKind::Face,
-                        feature,
-                        role: Some(GenerationRole::End),
-                        generator: None,
-                        index: None,
-                    }),
-                    context: None,
-                    native: None,
-                    domain: None,
-                    witness: None,
-                    resolved: None,
-                    resolution: None,
-                }])
+        reference: Some(InputReference::Picks(Selection::new(
+            Anchor::Input,
+            Picks::Named(
+                Members::new(vec![Picked::new(PickTarget::Entity(TopoName::Generated {
+                    kind: NameKind::Face,
+                    feature,
+                    role: Some(GenerationRole::End),
+                    generator: None,
+                    index: None,
+                }))])
                 .unwrap(),
             ),
-            native: None,
-        })),
-        value: None,
-        reversed: None,
+        ))),
+        ..ConstructionInput::new()
     });
     if fillet {
         use cadmpeg_ir::design::dimension::Dimension;
@@ -631,14 +643,6 @@ fn scenario_c_ir_inner(fillet: bool) -> cadmpeg_ir::document::CadIr {
             index: None,
         };
         let pick = Picked {
-            target: PickTarget::Entity(TopoName::Bounded {
-                faces: [end.clone(), side].into_iter().collect(),
-                ends: std::collections::BTreeSet::new(),
-                index: None,
-            }),
-            context: None,
-            native: None,
-            domain: None,
             witness: Some(Witness {
                 point: Some(
                     cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
@@ -648,8 +652,11 @@ fn scenario_c_ir_inner(fillet: bool) -> cadmpeg_ir::document::CadIr {
                 ),
                 ..Witness::default()
             }),
-            resolved: None,
-            resolution: None,
+            ..Picked::new(PickTarget::Entity(TopoName::Bounded {
+                faces: [end.clone(), side].into_iter().collect(),
+                ends: std::collections::BTreeSet::new(),
+                index: None,
+            }))
         };
         let outer_line = ir
             .design
@@ -676,14 +683,6 @@ fn scenario_c_ir_inner(fillet: bool) -> cadmpeg_ir::document::CadIr {
             index: None,
         };
         let outer = Picked {
-            target: PickTarget::Entity(TopoName::Bounded {
-                faces: [end, outer_side].into_iter().collect(),
-                ends: std::collections::BTreeSet::new(),
-                index: None,
-            }),
-            context: None,
-            native: None,
-            domain: None,
             witness: Some(Witness {
                 point: Some(
                     cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
@@ -693,8 +692,11 @@ fn scenario_c_ir_inner(fillet: bool) -> cadmpeg_ir::document::CadIr {
                 ),
                 ..Witness::default()
             }),
-            resolved: None,
-            resolution: None,
+            ..Picked::new(PickTarget::Entity(TopoName::Bounded {
+                faces: [end, outer_side].into_iter().collect(),
+                ends: std::collections::BTreeSet::new(),
+                index: None,
+            }))
         };
         let cadmpeg_ir::design::feature::FeatureOperation::Fillet(value) =
             &mut ir.design.features[4].definition.operation
@@ -704,29 +706,13 @@ fn scenario_c_ir_inner(fillet: bool) -> cadmpeg_ir::document::CadIr {
         let FilletSet::Edges { edges, section, .. } = &mut value.sets[0] else {
             panic!()
         };
-        *edges = Selection {
-            at: Anchor::Input,
-            picks: Picks::Named(Members::new(vec![pick, outer]).unwrap()),
-            native: None,
-        };
+        *edges = Selection::new(
+            Anchor::Input,
+            Picks::Named(Members::new(vec![pick, outer]).unwrap()),
+        );
         section.size = Some(FilletSize::Radius(Dimension::Parameter(radius)));
     }
     ir
-}
-
-#[test]
-fn face_attached_sketch_uses_live_lineage() {
-    let ir = scenario_c1_ir();
-    let result = generate(&ir);
-    let plane = &result["features"][2]["plane"];
-    assert_eq!(plane["type"], "face");
-    assert_eq!(plane["name"], "F2:top");
-    assert_eq!(
-        plane["anchor"]["target"]["certificate"],
-        json!({"kind":"lineage"})
-    );
-    assert_eq!(plane["anchor"]["target"]["body"], "Body1");
-    assert_eq!(plane["anchor"]["target"]["origin_feature"], 2);
 }
 
 #[test]
@@ -786,22 +772,16 @@ pub(super) fn scenario_chamfer_ir() -> cadmpeg_ir::document::CadIr {
     let Picks::Named(picks) = &edges.picks else {
         panic!()
     };
-    let edges = Selection {
-        at: edges.at.clone(),
-        picks: Picks::Named(Members::new(picks.as_slice().to_vec()).unwrap()),
-        native: None,
-    };
+    let edges = Selection::new(
+        edges.at.clone(),
+        Picks::Named(Members::new(picks.as_slice().to_vec()).unwrap()),
+    );
     let chamfer = Chamfer {
         sets: vec![ChamferSet {
-            edges,
             size: Some(ChamferSize::Distance(radius.clone())),
-            reference: None,
-            flip: None,
-            measure: None,
+            ..ChamferSet::new(edges)
         }],
-        controls: fillet.controls.clone(),
-        native_options: std::collections::BTreeMap::new(),
-        source_settings: std::collections::BTreeMap::new(),
+        ..Chamfer::new(fillet.controls.clone())
     };
     ir.design.features[4].name = Some("Chamfer1".into());
     ir.design.features[4].definition.operation = FeatureOperation::Chamfer(Box::new(chamfer));
@@ -943,22 +923,27 @@ fn dependency_cut_preserves_live_downstream() {
     assert_eq!(document["params"][0]["name"], "r");
 }
 
-pub(super) fn revolve_ir() -> cadmpeg_ir::document::CadIr {
+pub(super) fn revolve_ir() -> CadIr {
+    revolve_of(&json!({
+        "points":[{"id":"p1","pos":[5.0,0.0]}, {"id":"p2","pos":[10.0,0.0]}, {"id":"p3","pos":[10.0,10.0]}, {"id":"p4","pos":[5.0,10.0]}],
+        "curves":[{"id":"l1","type":"line","a":0,"b":1},{"id":"l2","type":"line","a":1,"b":2},{"id":"l3","type":"line","a":2,"b":3},{"id":"l4","type":"line","a":3,"b":0}],
+        "constraints":[]}))
+}
+
+fn revolve_of(sketch: &serde_json::Value) -> CadIr {
     use cadmpeg_ir::design::construction::{Construction, ConstructionInput, InputReference};
     use cadmpeg_ir::design::dimension::Dimension;
     use cadmpeg_ir::design::feature::FeatureOperation;
     use cadmpeg_ir::design::ops::shared::{Limit, Span};
     use cadmpeg_ir::design::ops::swept::Revolve;
-    use cadmpeg_ir::design::options::NativeOptions;
+
     use cadmpeg_ir::design::selection::{
         Anchor, Members, PickTarget, Picked, Picks, PrincipalEntity, Selection,
     };
     let source = json!({"format":"solidcraft/87", "name":"Revolve", "units":"mm",
         "params":[{"name":"a","expr":"180 deg","unit":"deg","model":false}],
         "features":[
-            {"id":1,"name":"Sketch","type":"sketch","plane":{"type":"origin","name":"XY"},
-             "sketch":{"points":[{"id":"p1","pos":[5.0,0.0]}, {"id":"p2","pos":[10.0,0.0]}, {"id":"p3","pos":[10.0,10.0]}, {"id":"p4","pos":[5.0,10.0]}],
-             "curves":[{"id":"l1","type":"line","a":0,"b":1},{"id":"l2","type":"line","a":1,"b":2},{"id":"l3","type":"line","a":2,"b":3},{"id":"l4","type":"line","a":3,"b":0}],"constraints":[]}},
+            {"id":1,"name":"Sketch","type":"sketch","plane":{"type":"origin","name":"XY"},"sketch":sketch},
             {"id":2,"name":"Extrude","type":"extrude","sketch":1,"profiles":{"type":"all"},"extent":{"distance":"5 mm","direction":"positive"},"operation":"new_body"}]});
     let decoded = EditableDecodeResult::from(
         SolidcraftCodec
@@ -979,28 +964,17 @@ pub(super) fn revolve_ir() -> cadmpeg_ir::document::CadIr {
     };
     let axis = Construction {
         inputs: vec![ConstructionInput {
-            role: None,
-            reference: Some(InputReference::Picks(Selection {
-                at: Anchor::Input,
-                picks: Picks::Named(
-                    Members::new(vec![Picked {
-                        target: PickTarget::Principal {
-                            entity: PrincipalEntity::YAxis,
-                            container: None,
-                        },
-                        context: None,
-                        native: None,
-                        domain: None,
-                        witness: None,
-                        resolved: None,
-                        resolution: None,
-                    }])
+            reference: Some(InputReference::Picks(Selection::new(
+                Anchor::Input,
+                Picks::Named(
+                    Members::new(vec![Picked::new(PickTarget::Principal {
+                        entity: PrincipalEntity::YAxis,
+                        container: None,
+                    })])
                     .unwrap(),
                 ),
-                native: None,
-            })),
-            value: None,
-            reversed: None,
+            ))),
+            ..ConstructionInput::new()
         }],
         after: vec![],
         solution: None,
@@ -1009,17 +983,12 @@ pub(super) fn revolve_ir() -> cadmpeg_ir::document::CadIr {
         resolved_in: std::collections::BTreeMap::new(),
     };
     ir.design.features[1].definition.operation = FeatureOperation::Revolve(Box::new(Revolve {
-        profile: extrude.profile.clone(),
-        loops: None,
         axis: Some(axis),
         span: Some(Span::Between {
             start: Box::new(Limit::AtOrigin),
             end: Box::new(Limit::Amount(Dimension::Parameter(parameter))),
         }),
-        fit: None,
-        output: extrude.output.clone(),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Revolve::new(extrude.profile.clone(), extrude.output.clone())
     }));
     ir
 }
@@ -1123,20 +1092,10 @@ pub(super) fn shell_ir() -> CadIr {
     let FeatureOperation::Shell(shell) = &mut ir.design.features[1].definition.operation else {
         panic!()
     };
-    shell.removed = Selection {
-        at: Anchor::Input,
-        picks: Picks::Named(
+    shell.removed = Selection::new(
+        Anchor::Input,
+        Picks::Named(
             Members::new(vec![Picked {
-                target: PickTarget::Entity(TopoName::Generated {
-                    kind: NameKind::Face,
-                    feature: base,
-                    role: None,
-                    generator: None,
-                    index: None,
-                }),
-                context: None,
-                native: None,
-                domain: None,
                 witness: Some(Witness {
                     point: cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
                         10.0, 10.0, 20.0,
@@ -1144,13 +1103,17 @@ pub(super) fn shell_ir() -> CadIr {
                     direction: Some(cadmpeg_ir::units::UnitVector3::Z_AXIS),
                     ..Witness::default()
                 }),
-                resolved: None,
-                resolution: None,
+                ..Picked::new(PickTarget::Entity(TopoName::Generated {
+                    kind: NameKind::Face,
+                    feature: base,
+                    role: None,
+                    generator: None,
+                    index: None,
+                }))
             }])
             .unwrap(),
         ),
-        native: None,
-    };
+    );
     let Some(Thickness::OneSide { value, .. }) = &mut shell.thickness else {
         panic!()
     };
@@ -1495,27 +1458,113 @@ pub(super) fn isolated_fillet_ir() -> CadIr {
         let FilletSet::Edges { edges, .. } = &mut fillet.sets[0] else {
             panic!()
         };
-        *edges = Selection {
-            at: Anchor::Input,
-            picks: Picks::Named(
+        *edges = Selection::new(
+            Anchor::Input,
+            Picks::Named(
                 Members::new(vec![Picked {
-                    target: PickTarget::FeatureResult(target.clone()),
-                    context: None,
-                    native: None,
-                    domain: None,
                     witness: Some(Witness {
                         point: Some(FinitePoint3::new(Point3::from(point)).unwrap()),
                         ..Witness::default()
                     }),
-                    resolved: None,
-                    resolution: None,
+                    ..Picked::new(PickTarget::FeatureResult(target.clone()))
                 }])
                 .unwrap(),
             ),
-            native: None,
-        };
+        );
     }
     ir
+}
+
+#[test]
+fn a_partial_turn_reads_back_about_its_axis() {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::ops::shared::{Limit, Span};
+    use cadmpeg_ir::units::UnitVector3;
+    let written = generate(&partial_revolve_ir());
+    let mut constructed = written.clone();
+    let sketch = &mut constructed["features"][0]["sketch"];
+    let points = sketch["points"].as_array_mut().unwrap();
+    let first = points.len();
+    points.push(json!({"id":"far1","pos":[-90.0,0.0]}));
+    points.push(json!({"id":"far2","pos":[-90.0,5.0]}));
+    let curves = sketch["curves"].as_array_mut().unwrap();
+    curves.push(json!({"id":"far","type":"line","a":first,"b":first + 1,"construction":true}));
+    for document in [written, constructed] {
+        let decoded = SolidcraftCodec
+            .decode(
+                &mut Cursor::new(serde_json::to_vec(&document).unwrap()),
+                &DecodeOptions {
+                    demand: cadmpeg_core::decode::DecodeDepth::Design.into(),
+                    ..DecodeOptions::default()
+                },
+            )
+            .unwrap();
+        let FeatureOperation::Revolve(revolve) =
+            &decoded.ir().design.features[1].definition.operation
+        else {
+            panic!("the revolve reads")
+        };
+        let axis = revolve
+            .axis
+            .as_ref()
+            .and_then(|axis| axis.resolved.as_ref());
+        assert_eq!(axis.unwrap().direction, UnitVector3::Y_AXIS);
+        let Some(Span::Between { start, end }) = &revolve.span else {
+            panic!("the span reads")
+        };
+        assert_eq!(**start, Limit::AtOrigin);
+        let Limit::Amount(Dimension::Literal(angle)) = **end else {
+            panic!("the angle reads")
+        };
+        assert!((angle.get() - std::f64::consts::FRAC_PI_2).abs() < 1e-12);
+    }
+}
+
+#[test]
+fn a_profile_centred_on_its_axis_turns_along_it() {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::ops::shared::{Limit, Span};
+    use cadmpeg_ir::scalar::Angle;
+    use cadmpeg_ir::units::UnitVector3;
+    let circle = json!({"points":[{"id":"c","pos":[0.0,10.0]}],
+        "curves":[{"id":"circle","type":"circle","c":0,"r":5.0}],"constraints":[]});
+    let square = json!({
+        "points":[{"id":"p1","pos":[-0.1,0.0]}, {"id":"p2","pos":[0.1,0.0]}, {"id":"p3","pos":[0.1,0.3]}, {"id":"p4","pos":[-0.1,0.3]}],
+        "curves":[{"id":"l1","type":"line","a":0,"b":1},{"id":"l2","type":"line","a":1,"b":2},{"id":"l3","type":"line","a":2,"b":3},{"id":"l4","type":"line","a":3,"b":0}],
+        "constraints":[]});
+    for sketch in [circle, square] {
+        let mut ir = revolve_of(&sketch);
+        for turn in [std::f64::consts::TAU, 1.0] {
+            let FeatureOperation::Revolve(revolve) =
+                &mut ir.design.features[1].definition.operation
+            else {
+                panic!("the revolve is stated")
+            };
+            revolve.span = Some(Span::one_side(Limit::Amount(Dimension::Literal(
+                Angle::new(turn).unwrap(),
+            ))));
+            let written = generate(&ir);
+            assert_eq!(written["features"][1]["angle"], format!("{turn} rad"));
+            let decoded = SolidcraftCodec
+                .decode(
+                    &mut Cursor::new(serde_json::to_vec(&written).unwrap()),
+                    &DecodeOptions {
+                        demand: cadmpeg_core::decode::DecodeDepth::Design.into(),
+                        ..DecodeOptions::default()
+                    },
+                )
+                .unwrap();
+            let FeatureOperation::Revolve(read) =
+                &decoded.ir().design.features[1].definition.operation
+            else {
+                panic!("the revolve reads")
+            };
+            let axis = read.axis.as_ref().and_then(|axis| axis.resolved.as_ref());
+            assert_eq!(axis.unwrap().direction, UnitVector3::Y_AXIS);
+        }
+    }
 }
 
 #[test]

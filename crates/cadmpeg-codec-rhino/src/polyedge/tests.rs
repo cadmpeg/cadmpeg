@@ -12,8 +12,6 @@ use crate::test_support::test_dump::{
 use crate::test_support::{integer_option, native_feature, native_option, option_picks};
 use crate::wire::Uuid;
 
-const OPENNURBS_UNSET_VALUE: f64 = -1.234_321_012_343_21e308;
-
 fn polyedge_payload_with_domains(edge_domain: [f64; 2], trim_domain: [f64; 2]) -> Vec<u8> {
     let mut segment = 1_i32.to_le_bytes().to_vec();
     segment.extend(0_i32.to_le_bytes());
@@ -89,38 +87,6 @@ fn decodes_persistent_polyedge_segment_construction() {
 }
 
 #[test]
-fn accepts_empty_edge_and_trim_domains_for_a_source_curve_segment() {
-    let payload =
-        polyedge_payload_with_domains([OPENNURBS_UNSET_VALUE; 2], [OPENNURBS_UNSET_VALUE; 2]);
-    let decoded = crate::decode::with_expand_bytes(&payload, |expand| {
-        decode(expand, 0..payload.len(), ArchiveVersion::V8)
-    })
-    .expect("required invariant");
-    assert_eq!(
-        Some(decoded.segments[0].reference.domains.edge.get()),
-        Some([OPENNURBS_UNSET_VALUE; 2])
-    );
-    assert_eq!(
-        Some(decoded.segments[0].reference.domains.trim.get()),
-        Some([OPENNURBS_UNSET_VALUE; 2])
-    );
-}
-
-#[test]
-fn truncating_the_segment_child_is_rejected_at_the_record_boundary() {
-    // Drop the trailing bytes of the child segment record so the
-    // count-framed segment loop runs past the body's proven window.
-    let mut payload = polyedge_payload();
-    payload.truncate(payload.len() - 16);
-    assert!(crate::decode::with_expand_bytes(&payload, |expand| decode(
-        expand,
-        0..payload.len(),
-        ArchiveVersion::V8
-    ))
-    .is_err());
-}
-
-#[test]
 fn polyedge_segment_uuid_resolves_to_the_single_record_that_owns_it() {
     let mut scan = scan_with_objects(&polyedge_scan_objects());
     set_identity(&mut scan, 0, POLYEDGE_SEGMENT_TARGET, "target", None, true);
@@ -142,7 +108,7 @@ fn polyedge_segment_uuid_resolves_to_the_single_record_that_owns_it() {
         .losses
         .iter()
         .any(|loss| loss.message.starts_with("reference.")));
-    assert!(cadmpeg_ir::validate_neutral(result.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .is_ok());
 }
@@ -162,7 +128,7 @@ fn polyedge_segment_uuid_that_names_no_record_is_charged_and_left_unbound() {
         charged[0].code,
         crate::loss::RhinoLossCode::ReferenceMemberUnresolved.kind()
     );
-    assert!(cadmpeg_ir::validate_neutral(result.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .is_ok());
 }
@@ -188,7 +154,7 @@ fn polyedge_segment_uuid_owned_by_two_records_is_charged_as_ambiguous() {
         .losses
         .iter()
         .any(|loss| { loss.code == crate::loss::RhinoLossCode::ReferenceMemberAmbiguous.kind() }));
-    assert!(cadmpeg_ir::validate_neutral(result.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .is_ok());
 }

@@ -45,14 +45,16 @@ impl<'a> Writer<'_, 'a> {
             let why = "STEP has no name for the unit area of a tolerance";
             return self.charges.not_written(annotation, why);
         }
-        let system = datum_system
-            .as_ref()
-            .map(|system| self.records.get(system.as_str()).copied());
-        if system == Some(None) {
-            let why = "a tolerance names a datum system that was not written";
-            return self.charges.not_written(annotation, why);
-        }
-        let system = system.flatten();
+        let system = match datum_system {
+            Some(system) => {
+                let Some(system) = self.records.get(system.as_str()).copied() else {
+                    let why = "a tolerance names a datum system that was not written";
+                    return self.charges.not_written(annotation, why);
+                };
+                Some(system)
+            }
+            None => None,
+        };
         if needs_datums(tolerance) && system.is_none() {
             let why = "STEP requires a datum system, which a tolerance does not state";
             return self.charges.not_written(annotation, why);
@@ -141,8 +143,6 @@ impl<'a> Writer<'_, 'a> {
         }
     }
 
-    /// `toleranced_shape_aspect` and its shape, or why nothing in the file can
-    /// stand for it.
     fn tolerance_target(
         &mut self,
         annotation: &'a PmiAnnotation,
@@ -158,7 +158,7 @@ impl<'a> Writer<'_, 'a> {
                         .zip(self.shapes.get(id).copied())
                         .ok_or("a tolerance is of a dimension that was not written");
                 }
-                PmiTarget::Product { product } if target.path.is_none() => {
+                PmiTarget::Product { product } if target.current().is_some() => {
                     let whole = self.b.definition_shapes.get(product.as_str()).copied();
                     return whole
                         .map(|shape| (shape, shape))
@@ -210,7 +210,7 @@ impl<'a> Writer<'_, 'a> {
             &format!("'','',{shape},.F.,({tolerance}),{form}"),
         );
         for projection in &zone.projections {
-            if !self.projection(projection, zone_ref, shape) {
+            if !self.projection(annotation, projection, zone_ref, shape) {
                 self.charges.reduced(
                     annotation,
                     "a projected zone whose boundary or end has no item in the file",
@@ -219,8 +219,13 @@ impl<'a> Writer<'_, 'a> {
         }
     }
 
-    /// Writes a projection whose boundaries and end all have items.
-    fn projection(&mut self, projection: &'a ToleranceProjection, zone: Ref, shape: Ref) -> bool {
+    fn projection(
+        &mut self,
+        annotation: &'a PmiAnnotation,
+        projection: &'a ToleranceProjection,
+        zone: Ref,
+        shape: Ref,
+    ) -> bool {
         let boundaries = projection
             .boundaries
             .chunks(1)
@@ -230,6 +235,9 @@ impl<'a> Writer<'_, 'a> {
         let mut sides = boundaries.iter().chain([&end]);
         if sides.any(|side| side.parts.is_empty() || !side.complete) {
             return false;
+        }
+        for side in boundaries.iter().chain([&end]) {
+            self.charge_named(annotation, side);
         }
         let boundaries = boundaries
             .iter()
@@ -260,7 +268,6 @@ impl<'a> Writer<'_, 'a> {
         true
     }
 
-    /// Joins a lower segment of a composite tolerance to its upper segment.
     pub(super) fn composite(&mut self, annotation: &'a PmiAnnotation) {
         let PmiDefinition::GeometricTolerance {
             composite_of: Some(upper),
@@ -286,9 +293,6 @@ impl<'a> Writer<'_, 'a> {
     }
 }
 
-/// Whether the entity of `kind` is a subtype of
-/// `geometric_tolerance_with_datum_reference`, whose `datum_system` is a set of
-/// one or more.
 fn needs_datums(kind: &GeometricToleranceKind) -> bool {
     match kind {
         GeometricToleranceKind::Coaxiality

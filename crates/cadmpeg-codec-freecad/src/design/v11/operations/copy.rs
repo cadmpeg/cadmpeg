@@ -7,7 +7,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Link, StoredOrigin};
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::body::Extract;
-use cadmpeg_ir::design::options::{BlankText, NativeOption, NativeOptions};
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::SetSelection;
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::scalar::Length;
@@ -17,6 +17,7 @@ use crate::design::binder::{
     ReadBinderTarget, ReadCopyOnChange,
 };
 use crate::design::body::{ReadImport, ReadImportFormat};
+use crate::design::clone::ReadCopy;
 
 use super::super::sketches;
 use super::{
@@ -25,8 +26,6 @@ use super::{
     Selection, Stating, Transform,
 };
 
-/// The design copy of `source`, the feature of another body a
-/// `PartDesign::FeatureBase` takes over.
 pub(super) fn base(
     source: &FeatureId,
     stating: &Stating<'_>,
@@ -35,7 +34,6 @@ pub(super) fn base(
     extract(Some(source), "BaseFeature", None, stating, losses)
 }
 
-/// The design copy of `source` whose seams a refinement removes.
 pub(super) fn refine(
     source: &ReadSelection,
     stating: &Stating<'_>,
@@ -44,7 +42,6 @@ pub(super) fn refine(
     extract(whole(source), "Source", None, stating, losses)
 }
 
-/// The design copy of `source` with its faces turned.
 pub(super) fn reverse(
     source: &ReadSelection,
     stating: &Stating<'_>,
@@ -53,7 +50,6 @@ pub(super) fn reverse(
     extract(whole(source), "Source", Some(true), stating, losses)
 }
 
-/// The feature that `selection` links whole.
 fn whole(selection: &ReadSelection) -> Option<&FeatureId> {
     match selection.links.as_slice() {
         [Some(link)] if link.subelements.is_empty() => {
@@ -84,16 +80,12 @@ fn extract(
         )
     });
     let operation = FeatureOperation::Extract(Box::new(Extract {
-        source,
         reversed,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Extract::new(source)
     }));
     (operation, false)
 }
 
-/// The state that holds the results of `sources`. A Body's result is read in
-/// the current state.
 fn anchor(sources: &[&FeatureId], stating: &Stating<'_>) -> Option<Anchor> {
     let mut links = Vec::new();
     let mut bodies = false;
@@ -114,7 +106,6 @@ fn anchor(sources: &[&FeatureId], stating: &Stating<'_>) -> Option<Anchor> {
         .filter(|at| !bodies || *at == Anchor::Current)
 }
 
-/// The design import of the shape of `feature`.
 pub(super) fn import(read: &ReadImport, feature: &ReadFeature) -> (FeatureOperation, bool) {
     let format = match read.format {
         ReadImportFormat::Step => "step",
@@ -129,11 +120,7 @@ pub(super) fn import(read: &ReadImport, feature: &ReadFeature) -> (FeatureOperat
         ),
         (cadmpeg_ir::codec_name!("fcstd:format"), format),
     ] {
-        let value = match NonBlankString::new(value.to_owned()) {
-            Some(value) => Some(NativeOption::Text(Dimension::Literal(value))),
-            None => BlankText::new(value.to_owned()).map(NativeOption::Blank),
-        };
-        native_options.extend(value.map(|value| (key, value)));
+        native_options.insert(key, NativeOption::text(value));
     }
     let operation = stored(
         feature,
@@ -144,9 +131,6 @@ pub(super) fn import(read: &ReadImport, feature: &ReadFeature) -> (FeatureOperat
     (operation, false)
 }
 
-/// The design link that `read` holds, and whether a stored operand that shapes
-/// the copy is not in it. What a binder does to the shapes it copies is an
-/// option of the stored form.
 pub(super) fn binder(
     read: &ReadBinder,
     feature: &ReadFeature,
@@ -188,14 +172,12 @@ pub(super) fn binder(
         let stored = stating.context.source.property(stating.object, "BindMode");
         StoredOrigin::Linked(Box::new(Link {
             source: linked.map(|(source, _)| source),
-            document: None,
             transform,
-            scale: None,
             associative: mode
                 .filter(|_| stored.is_some())
                 .map(|mode| mode == ReadBindMode::Synchronized),
-            state: None,
             native_ref: native_record_id(stating.object.to_owned()),
+            ..Link::new()
         }))
     };
     if !omitted.is_empty() {
@@ -205,23 +187,42 @@ pub(super) fn binder(
     (operation, unstated)
 }
 
-/// The name of the property that `key` keeps.
+pub(super) fn clone(
+    read: &ReadCopy,
+    feature: &ReadFeature,
+    stating: &Stating<'_>,
+    losses: &mut Vec<LossNote>,
+) -> (FeatureOperation, bool) {
+    let source = stating.result(&read.source).and_then(|target| {
+        let at = anchor(&[&read.source], stating)?;
+        Selection::named(at, vec![pick(target, None)]).ok()
+    });
+    let unstated = source.is_none();
+    if unstated {
+        stating.note(&["clone source"], losses);
+    }
+    let origin = StoredOrigin::Linked(Box::new(Link {
+        source,
+        transform: Some(read.moved).filter(|moved| *moved != Transform::identity()),
+        native_ref: native_record_id(stating.object.to_owned()),
+        ..Link::new()
+    }));
+    let operation = stored(feature, origin, NativeOptions::new(), NativeOptions::new());
+    (operation, unstated)
+}
+
 fn property_name(key: &CodecName) -> &str {
     key.as_str().trim_start_matches("fcstd:")
 }
 
-/// What a binder does to the shapes it copies.
 #[derive(Default)]
 struct Controls {
     native_options: NativeOptions,
     source_settings: NativeOptions,
-    /// A control gives the copy another shape than its sources have.
     shaping: bool,
-    /// The controls that are no option.
     omitted: Vec<&'static str>,
 }
 
-/// The controls of `read`. One that the file does not store is not stated.
 fn controls(read: &ReadBinder, stating: &Stating<'_>) -> Controls {
     let source = stating.context.source;
     let stored = |name: &str| source.property(stating.object, name).is_some();
@@ -273,8 +274,6 @@ fn controls(read: &ReadBinder, stating: &Stating<'_>) -> Controls {
         ReadCopyOnChange::Mutated => 2,
     };
     let join = i64::try_from(form.offset.join).ok();
-    // A detached binder with no source is a snapshot. The link tells the other
-    // modes apart.
     let detached = (form.mode == ReadBindMode::Detached && !read.sources.is_empty()).then_some(2);
     for (key, value) in [
         (
@@ -307,7 +306,6 @@ fn controls(read: &ReadBinder, stating: &Stating<'_>) -> Controls {
             None => omitted.push("binder context"),
         }
     }
-    // Only a shape with no face of its own gets one.
     let makes_face = form.result.make_face
         && stored("MakeFace")
         && !read.sources.iter().all(|source| {
@@ -338,8 +336,6 @@ fn controls(read: &ReadBinder, stating: &Stating<'_>) -> Controls {
     }
 }
 
-/// The object that a binder is placed in and the path to the binder, by name.
-/// It is not an operand: the binder is in it.
 fn binder_context(context: &ReadBinderContext) -> Option<SetSelection> {
     if matches!(context.target, ReadBinderTarget::External { .. }) {
         return None;
@@ -349,7 +345,6 @@ fn binder_context(context: &ReadBinderContext) -> Option<SetSelection> {
     Selection::named(Anchor::Current, vec![named]).ok()
 }
 
-/// The linked entities of `read`, and whether the design holds each of them.
 fn binder_sources(read: &ReadBinder, stating: &Stating<'_>) -> Option<(SetSelection, bool)> {
     let held = |target: &ReadBinderTarget| match target {
         ReadBinderTarget::Feature(feature) => Some((feature.clone(), stating.result(feature)?)),
@@ -388,7 +383,6 @@ fn binder_sources(read: &ReadBinder, stating: &Stating<'_>) -> Option<(SetSelect
     Some((Selection::named(at, picks).ok()?, complete))
 }
 
-/// The picks of an object the design does not hold, by name.
 fn unheld(
     target: &ReadBinderTarget,
     subelements: &[NonBlankString],
@@ -423,7 +417,6 @@ fn stored(
     }
 }
 
-/// The loss of the values `names`, which the operation has no place for.
 fn omit(names: &[&str], stating: &Stating<'_>, losses: &mut Vec<LossNote>) {
     losses.push(FreecadLossCode::FeatureNativeValueOmitted.note(format!(
         "feature {}: {} are not stated in the design operation.",

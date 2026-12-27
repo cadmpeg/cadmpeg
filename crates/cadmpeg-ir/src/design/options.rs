@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Option types that the operations of the feature vocabulary share.
 
+use std::collections::btree_map::Entry;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::text::NonBlankString;
@@ -21,6 +22,19 @@ use crate::units::{FinitePoint3, FiniteVector3};
 
 /// Source options that Rule N leaves native, by key. A key is `codec:name`.
 pub type NativeOptions = BTreeMap<CodecName, NativeOption>;
+
+/// States `value` under `name` where `options` hold no other value of that
+/// name. Returns whether `options` now hold `value`: a producer reports a
+/// value that they do not.
+pub fn state_option(options: &mut NativeOptions, name: CodecName, value: NativeOption) -> bool {
+    match options.entry(name) {
+        Entry::Vacant(entry) => {
+            entry.insert(value);
+            true
+        }
+        Entry::Occupied(entry) => *entry.get() == value,
+    }
+}
 
 pub(crate) fn rewrite_options(
     options: NativeOptions,
@@ -91,6 +105,27 @@ impl NativeOption {
         })
     }
 
+    /// The literal option of `text`, a blank text where it holds white space
+    /// only.
+    #[must_use]
+    pub fn text(text: impl Into<String>) -> Self {
+        let text = text.into();
+        match NonBlankString::new(text.as_str()) {
+            Some(text) => Self::Text(Dimension::Literal(text)),
+            None => Self::Blank(BlankText(text)),
+        }
+    }
+
+    /// The literal integer `value`, else its decimal text where it is above
+    /// the range of an integer.
+    #[must_use]
+    pub fn unsigned(value: u64) -> Self {
+        match i64::try_from(value) {
+            Ok(value) => Self::Integer(Dimension::Literal(value)),
+            Err(_) => Self::text(value.to_string()),
+        }
+    }
+
     /// The literal option of a measured value. A ratio and an area are reals.
     #[must_use]
     pub fn measured(value: PmiValue) -> Self {
@@ -109,6 +144,8 @@ impl NativeOption {
 /// A text of white space only, the empty text included.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
 pub struct BlankText(String);
 
 one_zero_wrapper!(BlankText);
@@ -195,7 +232,7 @@ pub enum LoopNesting {
 }
 
 /// What a profile-driven operation makes and how it changes existing bodies.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -473,17 +510,13 @@ pub enum Targets {
 impl Targets {
     /// Bodies of the state `at` that the decoder does not read.
     pub const fn unread(at: Anchor) -> Self {
-        Self::Selected(Selection {
-            at,
-            picks: Picks::Unread,
-            native: None,
-        })
+        Self::Selected(Selection::new(at, Picks::Unread))
     }
 }
 
 /// What an operation that builds sheets makes and how it changes existing
 /// bodies.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]

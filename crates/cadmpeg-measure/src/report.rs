@@ -184,7 +184,6 @@ pub enum RowStatus {
     Unavailable,
 }
 
-/// Visits every quantity of a row.
 pub(crate) trait QuantityVisitor {
     fn visit<T>(&mut self, quantity: &Quantity<T>);
 
@@ -195,7 +194,6 @@ pub(crate) trait QuantityVisitor {
     }
 }
 
-/// Counts measured and unavailable quantities of one row.
 #[derive(Debug, Default)]
 pub(crate) struct StatusTally {
     measured: usize,
@@ -222,12 +220,10 @@ impl StatusTally {
     }
 }
 
-/// Counts unavailable values by category and code.
 #[derive(Debug, Default)]
 pub(crate) struct Histogram(pub(crate) BTreeMap<Category, BTreeMap<String, usize>>);
 
 impl Histogram {
-    /// Count one unavailable value.
     pub(crate) fn count<T>(&mut self, unavailable: &Unavailable<T>) {
         *self
             .0
@@ -1274,7 +1270,6 @@ accessors!(DocumentMeasures {
     work: WorkReport;
 });
 
-/// Collects the reason codes of a row's unavailable values.
 #[derive(Default)]
 struct Codes(std::collections::BTreeSet<&'static str>);
 

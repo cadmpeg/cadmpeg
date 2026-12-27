@@ -12,21 +12,17 @@ use std::collections::BTreeMap;
 
 use cadmpeg_core::CodecError;
 
-/// The map index `moPart_c` takes: `Config-N` starts its map after the
-/// entries the stream does not write.
 pub(super) const FIRST_INDEX: u32 = 2;
 
 /// The class tag `0x8000 | index` reaches index `0x7ffe`; a larger index
 /// writes `0x7fff` and a u32.
 const LONG_TAG: u16 = 0x7fff;
 
-/// The marker that opens a Unicode `CString`.
 const STRING_MARKER: [u8; 3] = [0xff, 0xfe, 0xff];
 
 /// A `CString` length byte of `ff` is followed by a u16 length.
 const LONG_STRING: u8 = 0xff;
 
-/// The class map one stream ended with.
 #[derive(Debug, Clone)]
 pub(super) struct ClassMap {
     classes: BTreeMap<&'static str, u32>,
@@ -34,22 +30,18 @@ pub(super) struct ClassMap {
 }
 
 impl ClassMap {
-    /// The map count after the stream's last object.
     pub(super) fn count(&self) -> u32 {
         self.next
     }
 }
 
-/// One stream being written.
 pub(super) struct Archive {
     bytes: Vec<u8>,
     map: ClassMap,
-    /// The first value that did not fit its field.
     overflow: Option<&'static str>,
 }
 
 impl Archive {
-    /// A `Config-N` stream, its map starting at [`FIRST_INDEX`].
     pub(super) fn new() -> Self {
         Self {
             bytes: Vec::new(),
@@ -61,7 +53,6 @@ impl Archive {
         }
     }
 
-    /// A stream that continues `map`.
     pub(super) fn continuing(map: ClassMap) -> Self {
         Self {
             bytes: Vec::new(),
@@ -70,8 +61,6 @@ impl Archive {
         }
     }
 
-    /// The written bytes and the map they end with, or the refusal of a
-    /// value that did not fit its field.
     pub(super) fn finish(self) -> Result<(Vec<u8>, ClassMap), CodecError> {
         match self.overflow {
             Some(field) => Err(CodecError::malformed(format_args!(
@@ -81,42 +70,27 @@ impl Archive {
         }
     }
 
-    /// `value` as a u16 count; a value that does not fit is recorded as the
-    /// stream's refusal.
-    pub(super) fn count16(&mut self, value: usize, field: &'static str) -> u16 {
-        match u16::try_from(value) {
-            Ok(count) => count,
-            Err(_) => {
-                self.overflow.get_or_insert(field);
-                0
-            }
-        }
+    /// `value` as the integer of its field, or `0` and the refusal of
+    /// [`Self::finish`] where it does not fit.
+    pub(super) fn count<T: TryFrom<usize> + Default>(
+        &mut self,
+        value: usize,
+        field: &'static str,
+    ) -> T {
+        T::try_from(value).unwrap_or_else(|_| {
+            self.overflow.get_or_insert(field);
+            T::default()
+        })
     }
 
-    /// `value` as a u32 count; a value that does not fit is recorded as the
-    /// stream's refusal.
-    pub(super) fn count32(&mut self, value: usize, field: &'static str) -> u32 {
-        match u32::try_from(value) {
-            Ok(count) => count,
-            Err(_) => {
-                self.overflow.get_or_insert(field);
-                0
-            }
-        }
-    }
-
-    /// The bytes written so far.
     pub(super) fn len(&self) -> usize {
         self.bytes.len()
     }
 
-    /// Opens an object of `class` (schema 1) and returns its map index.
     pub(super) fn object(&mut self, class: &'static str) -> u32 {
         self.object_with_schema(class, 1)
     }
 
-    /// Opens an object of `class`, declaring the class with `schema` on its
-    /// first use, and returns the object's map index.
     pub(super) fn object_with_schema(&mut self, class: &'static str, schema: u16) -> u32 {
         if let Some(&index) = self.map.classes.get(class) {
             self.tag(index);
@@ -126,7 +100,7 @@ impl Archive {
             self.map.next += 1;
             self.u16(u16::MAX);
             self.u16(schema);
-            let name = self.count16(class.len(), "class name");
+            let name = self.count(class.len(), "class name");
             self.u16(name);
             self.bytes.extend_from_slice(class.as_bytes());
         }
@@ -135,29 +109,24 @@ impl Archive {
         object
     }
 
-    /// The class tag of the class at `index`.
     fn tag(&mut self, index: u32) {
-        match u16::try_from(index) {
-            Ok(short) if short < LONG_TAG => self.u16(0x8000 | short),
-            _ => {
-                self.u16(LONG_TAG);
-                self.u32(0x8000_0000 | index);
-            }
-        }
+        self.index(index, 0x8000, 0x8000_0000);
     }
 
-    /// A reference to the object already written at `index`.
     pub(super) fn reference(&mut self, index: u32) {
+        self.index(index, 0, 0);
+    }
+
+    fn index(&mut self, index: u32, short_tag: u16, long_tag: u32) {
         match u16::try_from(index) {
-            Ok(short) if short < LONG_TAG => self.u16(short),
+            Ok(short) if short < LONG_TAG => self.u16(short_tag | short),
             _ => {
                 self.u16(LONG_TAG);
-                self.u32(index);
+                self.u32(long_tag | index);
             }
         }
     }
 
-    /// The null object pointer.
     pub(super) fn null(&mut self) {
         self.u16(0);
     }
@@ -183,7 +152,6 @@ impl Archive {
     }
 
     pub(super) fn f64(&mut self, value: f64) {
-        let value = if value == 0.0 { 0.0 } else { value };
         self.bytes.extend_from_slice(&value.to_le_bytes());
     }
 
@@ -199,7 +167,6 @@ impl Archive {
         }
     }
 
-    /// `count` zero bytes.
     pub(super) fn zeros(&mut self, count: usize) {
         self.bytes.resize(self.bytes.len() + count, 0);
     }
@@ -217,7 +184,7 @@ impl Archive {
             Ok(short) if short < LONG_STRING => self.u8(short),
             _ => {
                 self.u8(LONG_STRING);
-                let length = self.count16(units.len(), "CString length");
+                let length = self.count(units.len(), "CString length");
                 self.u16(length);
             }
         }

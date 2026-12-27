@@ -12,17 +12,25 @@ use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 // resource-cap: MAX_KEPT_POINTS = N
 const MAX_KEPT_POINTS: usize = 4096;
 
-/// A curve whose clones share the points of its spline.
 #[derive(Clone)]
 pub(super) struct TrimCurve {
     geometry: PcurveGeometry,
+    /// The chart lengths in one parameter unit of `geometry`.
+    scale: f64,
     points: Rc<RefCell<HashMap<u64, Option<[f64; 2]>>>>,
 }
 
 impl From<PcurveGeometry> for TrimCurve {
     fn from(geometry: PcurveGeometry) -> Self {
+        Self::scaled(geometry, 1.0)
+    }
+}
+
+impl TrimCurve {
+    pub(super) fn scaled(geometry: PcurveGeometry, scale: f64) -> Self {
         Self {
             geometry,
+            scale,
             points: Rc::default(),
         }
     }
@@ -37,14 +45,18 @@ impl Deref for TrimCurve {
 }
 
 impl TrimCurve {
+    pub(super) fn is_line(&self) -> bool {
+        matches!(self.geometry, PcurveGeometry::Line(_))
+    }
+
     pub(super) fn uv(&self, t: f64) -> Option<[f64; 2]> {
         let evaluate = || {
             let point = eval::decode::pcurve_uv(EvaluationAdmission::Standard, &self.geometry, t)
                 .ok()?
                 .get();
-            Some([point.u, point.v])
+            Some([point.u, point.v].map(|at| at * self.scale))
         };
-        if matches!(self.geometry, PcurveGeometry::Line(_)) {
+        if self.is_line() {
             return evaluate();
         }
         if let Some(&point) = self.points.borrow().get(&t.to_bits()) {
@@ -58,7 +70,6 @@ impl TrimCurve {
         point
     }
 
-    /// Release the points of the finished fits.
     pub(super) fn release(&self) {
         self.points.take();
     }

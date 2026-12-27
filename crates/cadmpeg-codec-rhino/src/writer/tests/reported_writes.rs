@@ -12,7 +12,6 @@ use cadmpeg_ir::topology::{Point, Shell};
 use super::{adjacent_quad_sheet, written};
 use crate::loss::RhinoLossCode;
 
-/// The tolerance of a decoded coordinate that the archive stores as `f64`.
 const EPS_COORDINATE: f64 = 1.0e-12;
 
 fn has_loss(losses: &[String], code: &str, needle: &str) -> bool {
@@ -56,13 +55,11 @@ fn a_body_with_two_shells_is_written_as_one_brep_per_shell() {
     );
 }
 
-/// Places the first body of `ir` by the affine `rows`.
 fn place_first_body(ir: &mut CadIr, rows: [[f64; 4]; 3]) {
     ir.geometry.bodies[0].transform =
         Some(cadmpeg_ir::transform::Transform::affine(rows).expect("finite rows"));
 }
 
-/// Each of `expected` is the position of a written point.
 #[track_caller]
 fn assert_points_written(decoded: &CadIr, expected: [Point3; 3]) {
     for expected in expected {
@@ -277,15 +274,16 @@ fn a_free_bounded_line_round_trips() {
     let mut ir = CadIr::empty();
     ir.geometry.curves.push(Curve {
         parameter_range: cadmpeg_ir::topology::IncreasingParameterInterval::new([1.0, 3.0]),
-        id: CurveId::mint("cadir:model:curve#line").expect("identity grammar"),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
-            cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                Point3::new(1.0, 2.0, 3.0),
-                cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-            )
-            .unwrap(),
-        )),
-        source_object: None,
+        ..Curve::new(
+            CurveId::mint("cadir:model:curve#line").expect("identity grammar"),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(
+                cadmpeg_ir::geometry::analytic::LineCurve::try_new(
+                    Point3::new(1.0, 2.0, 3.0),
+                    cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+                )
+                .unwrap(),
+            )),
+        )
     });
 
     let (decoded, losses) = written(&ir);
@@ -317,10 +315,9 @@ fn a_free_polyline_is_written_as_a_degree_one_nurbs_and_its_deflection_named() {
         Point3::new(1.0, 1.0, 0.0),
     ];
     let mut ir = CadIr::empty();
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: CurveId::mint("cadir:model:curve#polyline").expect("identity grammar"),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Polyline(
+    ir.geometry.curves.push(Curve::new(
+        CurveId::mint("cadir:model:curve#polyline").expect("identity grammar"),
+        CurveGeometry::Solved(SolvedCurveGeometry::Polyline(
             cadmpeg_ir::geometry::sampled::PolylineCurve::new(
                 cadmpeg_ir::geometry::sampled::PolylineSamples::Unparameterized {
                     points: points
@@ -332,8 +329,7 @@ fn a_free_polyline_is_written_as_a_degree_one_nurbs_and_its_deflection_named() {
             )
             .expect("valid polyline"),
         )),
-        source_object: None,
-    });
+    ));
 
     let (decoded, losses) = written(&ir);
     assert_eq!(decoded.geometry.curves.len(), 1, "{losses:?}");
@@ -390,15 +386,9 @@ fn a_free_vertex_with_a_tolerance_is_written_as_a_point_and_named() {
     let vertex =
         cadmpeg_ir::ids::VertexId::mint("cadir:model:vertex#acorn").expect("identity grammar");
     free_point(&mut ir, "acorn", Point3::new(4.0, 5.0, 6.0));
-    ir.geometry.bodies.push(Body {
-        id: body.clone(),
-        kind: BodyKind::General,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
+    ir.geometry
+        .bodies
+        .push(Body::new(body.clone(), BodyKind::General));
     ir.geometry
         .regions
         .push(Region::new(region.clone(), body, vec![shell.clone()]));
@@ -406,11 +396,10 @@ fn a_free_vertex_with_a_tolerance_is_written_as_a_point_and_named() {
         .shells
         .push(Shell::with_free_vertex(shell, region, vertex.clone()));
     ir.geometry.vertices.push(Vertex {
-        id: vertex,
-        point: ir.geometry.points[0].id.clone(),
         tolerance: Some(
             cadmpeg_ir::scalar::PositiveLength::new(0.125).expect("positive finite tolerance"),
         ),
+        ..Vertex::new(vertex, ir.geometry.points[0].id.clone())
     });
 
     let (decoded, losses) = written(&ir);

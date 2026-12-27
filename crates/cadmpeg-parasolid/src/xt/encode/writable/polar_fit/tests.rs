@@ -10,22 +10,16 @@ use cadmpeg_ir::math::Point2;
 
 use super::{fitted_polar_pcurve, EPS_POLAR_FIT_RELATIVE};
 
-/// The samples at which a fitted curve is compared with its source.
 const SAMPLES: u32 = 257;
 
-/// The residual allowance at dense samples, as a multiple of the fit
-/// tolerance that holds at the test points of each span.
 const DENSE_SAMPLE_FACTOR: f64 = 2.0;
 
-/// The (u, v) of `geometry` at `parameter`.
 fn uv(geometry: &PcurveGeometry, parameter: f64) -> Point2 {
     cadmpeg_ir::eval::decode::pcurve_uv(EvaluationAdmission::Standard, geometry, parameter)
         .expect("the curve has a value")
         .get()
 }
 
-/// Assert that `fitted` matches `source` over `interval` within the fit
-/// tolerance, with `u` modulo a turn, and that `u` is continuous.
 fn assert_fits(source: &PcurveGeometry, fitted: &PcurveGeometry, interval: [f64; 2]) {
     let mut previous: Option<f64> = None;
     for index in 0..SAMPLES {
@@ -60,8 +54,6 @@ fn assert_fits(source: &PcurveGeometry, fitted: &PcurveGeometry, interval: [f64;
     }
 }
 
-/// A polar harmonic on a cylinder of `radius` with the axial harmonic
-/// `axial_cos cos t + axial_sin sin t` and angle `phase + t`.
 fn harmonic(radius: f64, phase: f64, axial_cos: f64, axial_sin: f64) -> PcurveGeometry {
     PcurveGeometry::PolarHarmonic(
         PolarHarmonicPcurve::try_new(
@@ -104,8 +96,6 @@ fn a_fitted_angle_is_continuous_across_the_polar_branch_cut() {
     assert!((end - (PI + 0.5)).abs() <= EPS_POLAR_FIT_RELATIVE * PI);
 }
 
-/// A half turn of the unit cylinder as two rational quadratic quarter arcs,
-/// with the axial poles `axial`.
 fn half_turn(axial: [f64; 5]) -> PcurveGeometry {
     let radial = [
         (1.0, 0.0, 1.0),
@@ -146,22 +136,4 @@ fn a_polar_nurbs_is_fitted_on_its_parameter_across_its_knots() {
     };
     assert!(nurbs.knots().as_slice().contains(&1.0));
     assert_fits(&source, &fitted, interval);
-}
-
-#[test]
-fn an_empty_interval_or_a_non_polar_curve_has_no_fit() {
-    let source = harmonic(1.0, 0.0, 1.0, 0.0);
-    assert!(fitted_polar_pcurve(&source, [1.0, 1.0])
-        .expect("no resource refusal")
-        .is_none());
-    let line = PcurveGeometry::Line(
-        cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-            Point2::new(0.0, 0.0),
-            Point2::new(1.0, 0.0),
-        )
-        .expect("a line"),
-    );
-    assert!(fitted_polar_pcurve(&line, [0.0, 1.0])
-        .expect("no resource refusal")
-        .is_none());
 }

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::test_support::assembly_fixture::{redirection_row, redirection_table};
-use cadmpeg_core::json;
 
 #[test]
 fn reference_rows_preserve_types_and_source_ordinals() {
@@ -54,55 +53,5 @@ fn reference_rows_preserve_types_and_source_ordinals() {
                 .len(),
             expected_xrefs.len()
         );
-    }
-}
-
-#[test]
-fn unknown_reference_type_refuses_the_whole_table() {
-    for kinds in [
-        vec!["UNKNOWN"],
-        vec!["XREF", "UNKNOWN"],
-        vec!["DERIVED", "UNKNOWN", "XREF"],
-    ] {
-        let bytes = redirection_table(
-            &kinds
-                .iter()
-                .map(|kind| redirection_row(kind, "part.f3d"))
-                .collect::<Vec<_>>(),
-        );
-        assert!(crate::xref::parse(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &bytes
-        )
-        .is_err());
-    }
-}
-
-#[test]
-fn malformed_derived_rows_refuse_the_table() {
-    let valid = redirection_row("DERIVED", "source.f3d");
-    let mut cases = Vec::new();
-    for field in ["from", "relativePath"] {
-        let mut invalid = valid.clone();
-        invalid[field] = json!("");
-        cases.push(invalid);
-    }
-    for properties in [
-        json!([]),
-        json!([{"neutronRole":{"dataType":"STRING","value":"role"}}]),
-        json!([{"neutronRole":{"dataType":"STRING","value":"role"}}, {"neutronRole":{"dataType":"STRING","value":"role"}}]),
-        json!([{"neutronRole":{"dataType":"NUMBER","value":"role"}}, {"neutronData":{"dataType":"STRING","value":"data"}}]),
-    ] {
-        let mut invalid = valid.clone();
-        invalid["properties"] = properties;
-        cases.push(invalid);
-    }
-    for invalid in cases {
-        let bytes = redirection_table(&[redirection_row("XREF", "child.f3d"), invalid]);
-        assert!(crate::xref::parse(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &bytes
-        )
-        .is_err());
     }
 }

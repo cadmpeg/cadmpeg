@@ -8,14 +8,12 @@ use cadmpeg_ir::design::ops::shared::Span;
 use cadmpeg_ir::design::ops::sheet_metal::{
     BendSet, ConnectBetween, FlangeHeight, SheetMetal, SheetMetalKind, StampForm, StampOutline,
 };
-use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::{MemberOrder, Selection};
 
 use super::{drawn, limit, shapes};
 use crate::design_v11::selections::{construction_on, unread, unread_construction, Field, Reach};
 use crate::operation::{Drawn, Operands};
 
-/// The operation of `kind`, whose selections `operands` hold.
 pub(super) fn state(
     kind: &SheetMetalKind,
     operands: &Operands,
@@ -23,11 +21,9 @@ pub(super) fn state(
 ) -> Result<FeatureOperation, CodecError> {
     let mut kind = kind.clone();
     fill(&mut kind, operands, reach)?;
-    Ok(FeatureOperation::SheetMetal(Box::new(SheetMetal {
+    Ok(FeatureOperation::SheetMetal(Box::new(SheetMetal::new(
         kind,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    })))
+    ))))
 }
 
 fn fill(
@@ -151,7 +147,6 @@ fn outline(
     Ok(())
 }
 
-/// The construction on the sketch that places a stamp.
 fn placed<K: ConstructionKind>(
     operands: &Operands,
     reach: Reach<'_>,

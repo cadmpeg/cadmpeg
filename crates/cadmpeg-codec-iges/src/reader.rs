@@ -16,6 +16,7 @@ use cadmpeg_ir::report::{
     loss::LossNote,
     Severity,
 };
+use cadmpeg_ir::unknown::part::at_offset::PartsAtOffset;
 use cadmpeg_ir::unknown::part::{Cause, Part};
 use cadmpeg_ir::ContainerSummary;
 use cadmpeg_ir::{CadIr, RetainedSourceRecord, SourceFidelity, SourceMeta};
@@ -49,25 +50,19 @@ fn source_meta_with_losses(
         cadmpeg_core::nonblank_const!("record_delimiter"),
         char::from(global.record_delimiter).to_string(),
     );
-    if let Some(value) = global.units_name() {
-        attributes.insert(
-            cadmpeg_core::nonblank_const!("native_units"),
-            value.to_owned(),
-        );
-    }
-    if let Some(value) = global.sender_product() {
-        attributes.insert(
-            cadmpeg_core::nonblank_const!("sender_product"),
-            value.to_owned(),
-        );
-    }
-    if let Some(value) = global.native_file_name() {
-        attributes.insert(
-            cadmpeg_core::nonblank_const!("native_file_name"),
-            value.to_owned(),
-        );
-    }
     for (key, value) in [
+        (
+            cadmpeg_core::nonblank_literal!("native_units"),
+            global.units_name(),
+        ),
+        (
+            cadmpeg_core::nonblank_literal!("sender_product"),
+            global.sender_product(),
+        ),
+        (
+            cadmpeg_core::nonblank_literal!("native_file_name"),
+            global.native_file_name(),
+        ),
         (
             cadmpeg_core::nonblank_literal!("native_system_id"),
             global.native_system(),
@@ -85,17 +80,11 @@ fn source_meta_with_losses(
         let Some(raw) = value else {
             continue;
         };
-        let (value, removed) = cadmpeg_core::text::attribute_text_checked(raw);
-        if removed {
+        if cadmpeg_core::text::insert_attribute_text(&mut attributes, key.clone(), raw) {
             losses.push(IgesLossCode::GlobalMetadataFieldUnusable.note(format!(
-                "IGES Global attribute {} contained control characters that were omitted.",
-                key.as_str()
+                "IGES Global attribute {key} contained control characters that were omitted."
             )));
         }
-        let Some(value) = value else {
-            continue;
-        };
-        attributes.insert(key, value);
     }
     if let Some(flag) = global.units_flag() {
         attributes.insert(
@@ -144,7 +133,7 @@ fn push_occurrence_loss(
     }
 }
 
-fn attributed_sequences(losses: &[LossNote]) -> BTreeSet<u32> {
+fn attributed_sequences<'a>(losses: impl IntoIterator<Item = &'a LossNote>) -> BTreeSet<u32> {
     fn rendered_sequence(rendered: &str) -> Option<u32> {
         if rendered.len() > 1 && rendered.starts_with('0')
             || !rendered.bytes().all(|byte| byte.is_ascii_digit())
@@ -155,7 +144,7 @@ fn attributed_sequences(losses: &[LossNote]) -> BTreeSet<u32> {
     }
 
     let sequences = losses
-        .iter()
+        .into_iter()
         .filter_map(|loss| loss.provenance.as_ref()?.tag.as_deref())
         .filter_map(|tag| {
             tag.strip_prefix("directory_entry:D")
@@ -271,8 +260,6 @@ fn record_retained_transfer(
     );
 }
 
-/// The first ledger entry whose target names no record of the IGES native
-/// namespace, which holds every directory record and given-up part.
 fn unresolved_transfer_target<'a>(
     token: NativeToken,
     ledger: &'a TransferLedger,
@@ -282,7 +269,7 @@ fn unresolved_transfer_target<'a>(
         .entries
         .iter()
         .filter_map(TransferRecord::target)
-        .collect::<std::collections::HashSet<_, cadmpeg_ir::index::FastBuildHasher>>(
+        .collect::<std::collections::HashSet<_, cadmpeg_ir::identity_hash::FastBuildHasher>>(
     );
     let records = ir
         .native
@@ -439,10 +426,6 @@ impl<'a> PhysicalParse<'a> {
         losses
     }
 
-    /// The framing recoveries, the give-up by `give_up` of the part of each
-    /// quarantined record in `image` with its error text and the consequence
-    /// that `costing` states for its Directory sequence, and the notes of
-    /// unreadable Parameter Data literals.
     fn record_losses(
         &self,
         image: &entities::CardImage<'_>,
@@ -468,42 +451,31 @@ impl<'a> PhysicalParse<'a> {
             }
             losses.push(give_up(part, record.defect_message())?);
         }
-        // Records whose declared ranges conflict can start at one card. The
-        // first gives up the part that starts there, which keeps the cards
-        // of each, and its give-up states the defect of each.
-        let mut claimants = BTreeMap::<u64, (Vec<String>, Vec<String>)>::new();
+        let mut parts = PartsAtOffset::default();
         for record in &self.quarantined_parameters {
-            let (defects, consequences) = claimants.entry(record.source_offset()).or_default();
-            defects.push(record.loss_note()?.message);
-            consequences.extend(costing.remove(&record.sequence));
-        }
-        for record in &self.quarantined_parameters {
-            let Some((defects, consequences)) = claimants.remove(&record.source_offset()) else {
-                continue;
-            };
-            let why = record.loss_note()?;
-            // A record that owns no card is a part of no bytes at the offset
-            // of its Directory Entry.
             let mut part = image.part(
                 entities::PARAMETER_DATA_PART,
                 record.sequence,
                 record.source_offset(),
                 record.source_length().unwrap_or(0),
             )?;
-            if !consequences.is_empty() {
-                part = part.costing(consequences.join("; "));
+            if let Some(consequence) = costing.remove(&record.sequence) {
+                part = part.costing(consequence);
             }
-            losses.push(give_up(
+            let why = record.loss_note()?;
+            parts.push(
                 part,
-                format!("{}: {}", why.code, defects.join("; ")),
-            )?);
+                Cause::Unreadable,
+                format!("{}: {}", why.code, why.message),
+            )?;
+        }
+        for failed in parts.into_parts() {
+            let why = failed.why();
+            losses.push(give_up(failed.part, why)?);
         }
         let mut entries = BTreeMap::new();
         for record in &self.parameters {
-            for (index, token) in record.tokens().iter().enumerate() {
-                let parameter::TokenValue::Unreadable(defect) = token.value else {
-                    continue;
-                };
+            record.for_each_unreadable_defect(|index, defect| {
                 if entries.is_empty() {
                     for entry in &self.directory {
                         entries.insert(entry.sequence, entry);
@@ -520,7 +492,8 @@ impl<'a> PhysicalParse<'a> {
                 );
 
                 losses.push(code.note(message).with_provenance(entry.loss_provenance()));
-            }
+                Ok(())
+            })?;
         }
         Ok(losses)
     }
@@ -583,7 +556,6 @@ pub(crate) fn decode(
     )
 }
 
-/// The caps one decode applies.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct DecodeLimits {
     pub(crate) occurrences: native::ProductOccurrenceLimits,
@@ -592,7 +564,6 @@ pub(crate) struct DecodeLimits {
 
 #[cfg(test)]
 impl DecodeLimits {
-    /// The caps of a decode under the default policy, with `projection`.
     pub(crate) const fn with_projection(projection: entities::geometry::ProjectionLimits) -> Self {
         Self {
             occurrences: native::ProductOccurrenceLimits::new(
@@ -654,6 +625,11 @@ fn decode_with_limits(
         &parse.directory,
         &quarantined_parameter_sequences,
     );
+    // Free dense Type 126/128 spline token buffers once geometry projection is
+    // complete and before building the native arena. Records with trailing
+    // pointer groups retain their tokens so unresolved pointer diagnostics keep
+    // exact byte offsets.
+    clear_spline_tokens_after_projection(&parse.directory, &mut parse.parameters, &parse.trailing);
     let semantic_structure_admitted = (!ctx.container_only()).then_some(&projection);
     let native::NativeStoreResult {
         occurrence_expansion: product_occurrence_expansion,
@@ -698,8 +674,6 @@ fn decode_with_limits(
         &mut ir,
         &mut source_fidelity,
     )?;
-    // An explicit B-rep input that no shell decodes is dropped with the
-    // given-up entity that reads it, so the give-up is its one loss.
     loop {
         let dropped = projection
             .supports
@@ -735,6 +709,17 @@ fn decode_with_limits(
         &mut projection.losses,
         ctx,
     );
+    if !ctx.container_only() {
+        entities::implementor_properties::state(
+            &mut ir,
+            projected_directory,
+            &parse.parameters,
+            &parse.trailing.property_owners,
+            &projection.sequences,
+            &mut projection.decoded,
+            ctx,
+        )?;
+    }
     entities::ownership::mark_supports(&mut ir, &parse.directory, &parse.parameters);
     let admission_losses = parse.admission_losses();
     let graph_losses = graph::losses(&parse.references, &parse.scan, &parse.parameters);
@@ -758,12 +743,8 @@ fn decode_with_limits(
     drop(scan);
     drop(framing_recoveries);
     drop(global_losses);
-    // The transfer ledger is verified before DecodeResult construction, so its
-    // identity checks require the same canonical arena order as the result.
     ir.finalize();
     let geometry_transferred = !projection.decoded.is_empty();
-    // The source image is the only home of a geometry entry that no typed
-    // record carries.
     let untyped_geometry = directory.iter().any(|entry| {
         (matches!(
             entry.entity_type,
@@ -824,6 +805,17 @@ fn decode_with_limits(
             &directory,
         );
     }
+    for source_sequence in product_occurrence_expansion.cyclic_sequences {
+        push_occurrence_loss(
+            &mut losses,
+            IgesLossCode::OccurrenceExpansionCyclic,
+            format_args!(
+                "IGES product occurrence expansion omitted the repetition of an instance that contains itself"
+            ),
+            source_sequence,
+            &directory,
+        );
+    }
     for source_sequence in product_occurrence_expansion.malformed_definition_sequences {
         push_occurrence_loss(&mut losses,
             IgesLossCode::OccurrenceRootInferenceBlocked,
@@ -874,14 +866,16 @@ fn decode_with_limits(
             &directory,
         );
     }
-    for (source_sequence, refusal) in unstatable_attribute_tables {
+    let count_code = IgesLossCode::AttributeTableCountUnstatable;
+    let charged = attributed_sequences(losses.iter().filter(|loss| loss.code == count_code.kind()));
+    for (source_sequence, refusal) in unstatable_attribute_tables
+        .into_iter()
+        .filter(|(sequence, _)| !charged.contains(sequence))
+    {
         push_occurrence_loss(
             &mut losses,
-            IgesLossCode::AttributeTableCountUnstatable,
-            format_args!(
-                "IGES attribute table instance D{source_sequence} {}, so no attribute row was read",
-                refusal.reason()
-            ),
+            count_code,
+            format_args!("{}", refusal.message(source_sequence)),
             source_sequence,
             &directory,
         );
@@ -915,7 +909,7 @@ fn decode_with_limits(
     transfer_ledger
         .entries
         .reserve(directory.len() + quarantined_directory.len() + quarantined_parameters.len());
-    let native_arenas = native::delivers_native_arenas(ctx);
+    let native_arenas = crate::depth::delivers_native_arenas(ctx);
     for entry in directory.iter().filter(|entry| entry.entity_type != 0) {
         let attributed_loss = attributed.contains(&entry.sequence);
         let projected = if ctx.container_only() {
@@ -933,15 +927,12 @@ fn decode_with_limits(
         } else if projection.consumed.contains(&entry.sequence) {
             "record was consumed as construction support"
         } else {
-            // The generic pass attributes every envelope-admitted record that
-            // is neither decoded nor consumed, so no decode reaches this arm;
-            // it names that state truthfully if a later pass admits it.
             "no standalone neutral projection was required"
         };
         let source = format!("D{}", entry.sequence);
         let outcome = if native_arenas {
             TransferOutcome::Retained {
-                target: format!("iges:entity:directory#{}", entry.sequence),
+                target: crate::ids::directory_entity(entry.sequence),
                 note: Some(format!("native record retained; {projected}")),
             }
         } else {
@@ -1006,13 +997,32 @@ fn decode_with_limits(
     })
 }
 
-/// One `projection.invalid` loss for each error-severity finding of the
-/// projected IR. The decode keeps the document; each loss names the record
-/// the finding is about.
+fn clear_spline_tokens_after_projection(
+    directory: &[directory::DirectoryEntry],
+    parameters: &mut [parameter::ParameterRecord],
+    trailing: &parameter::TrailingPointers,
+) {
+    let dir_types = directory::SeqIndex::from_pairs(
+        directory.len(),
+        directory
+            .iter()
+            .map(|entry| (entry.sequence, entry.entity_type)),
+    );
+    for record in parameters {
+        if matches!(dir_types.get(record.directory_sequence), Some(126 | 128))
+            && matches!(
+                trailing.analysis.get(&record.directory_sequence),
+                None | Some(parameter::TrailingPointerAnalysis::Ambiguous { candidates: 0, .. })
+            )
+        {
+            record.clear_tokens();
+        }
+    }
+}
+
 fn invalid_semantic_ir(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<Vec<LossNote>, CodecError> {
-    let validation = cadmpeg_ir::validate::validate_neutral_for_decode(ctx, ir)?;
-    Ok(validation
-        .findings
+    let findings = cadmpeg_check::validate::validate_neutral_errors_for_decode(ctx, ir)?;
+    Ok(findings
         .iter()
         .filter(|finding| finding.severity >= Severity::Error)
         .map(|finding| {

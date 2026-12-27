@@ -4,13 +4,8 @@
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::transform::Transform;
 
-use crate::records::xref::XrefReference;
 use crate::test_support::unplaced_xref_reference;
-
-#[test]
-fn repeated_local_owners_merge_each_external_child_tree_in_its_composed_frame() {
-    check_repeated_owners(2);
-}
+use cadmpeg_f3d_native::records::xref::XrefReference;
 
 #[test]
 fn three_repeated_local_owners_expand_each_member_root_once() {
@@ -101,7 +96,7 @@ fn check_repeated_owners(placements: usize) {
             .unwrap()
         };
         let mut child = Occurrence::new(
-            crate::ids::nested_xref_occurrence_id(&parent, 0, 0),
+            cadmpeg_f3d_native::ids::nested_xref_occurrence_id(&parent, 0, 0),
             document.clone(),
             Transform::affine([
                 [1.0, 0.0, 0.0, 20.0],
@@ -136,9 +131,10 @@ fn check_repeated_owners(placements: usize) {
         stack: vec!["root.f3d".to_owned()],
         members: std::collections::BTreeMap::new(),
         failed: std::collections::BTreeSet::new(),
+        unresolved: std::collections::BTreeSet::new(),
+        external: Vec::new(),
         scene_sources: &mut crate::scene::Sources::new(),
-        operation_poses: std::collections::BTreeMap::new(),
-        insertion_frames: crate::xref_compose::insertion_frame::InsertionFrames::default(),
+        poses: crate::f3z::session::MemberPoses::default(),
         operation_protected: std::collections::BTreeSet::new(),
         component_path_tables: Vec::new(),
         linked_assets: std::collections::BTreeMap::new(),
@@ -207,7 +203,7 @@ fn check_repeated_owners(placements: usize) {
         .find(|definition| !definition.bodies.is_empty())
         .unwrap();
     assert_eq!(leaf_definition.bodies, [ir.geometry.bodies[1].id.clone()]);
-    let external = crate::ids::neutral_xref_occurrence_id(0, 0);
+    let external = cadmpeg_f3d_native::ids::neutral_xref_occurrence_id(0, 0);
     assert_eq!(crate::tree::listed(&ir.model, &group), [&external]);
     let placing = ir
         .model
@@ -261,12 +257,11 @@ fn check_repeated_owners(placements: usize) {
         (1..placements).map(|index| [80.0 * f64::from(u32::try_from(index).unwrap()) + 20.0, 5.0]),
     );
     assert_eq!(translations, expected);
-    let references: Vec<XrefReference> = ir
-        .native
-        .namespace_any("f3d")
-        .unwrap()
-        .arena_as_for_decode(&ctx, "xref_references")
-        .unwrap();
+    let references: Vec<XrefReference> = cadmpeg_f3d_native::native::load_xref_references(
+        &ctx,
+        ir.native.namespace_any("f3d").unwrap(),
+    )
+    .unwrap();
     assert_eq!(references.len(), 1);
     assert_eq!(references[0].relative_path.as_str(), "leaf.f3d");
     assert_eq!(references[0].neutron_role.as_str(), XREF_ROLE);

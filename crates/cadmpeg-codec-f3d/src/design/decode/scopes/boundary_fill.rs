@@ -1,15 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::layout::{
-    boundary_fill_scope_prefix_plain as plain, boundary_fill_scope_prefix_property as property,
-};
-use crate::records::feature::boundary_fill::{
-    DesignBoundaryFill, DesignBoundaryFillOperands, DesignBoundaryFillRemoval,
-};
-use crate::records::feature::scope::DesignParameterScope;
+use crate::layout::boundary_fill_scope_prefix_plain as plain;
 use cadmpeg_core::decode::{BoundedCount, DecodeContext, View};
 use cadmpeg_core::CodecError;
-use std::collections::HashMap;
+use cadmpeg_f3d_native::bytes::skip_empty_prologue;
+use cadmpeg_f3d_native::records::feature::boundary_fill::{
+    DesignBoundaryFill, DesignBoundaryFillOperands, DesignBoundaryFillRemoval,
+};
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use std::num::NonZeroU32;
 
 const CELL_TYPE_GUID: &str = "233D4E1B-1C2F-4622-96A0-0027622078CB";
@@ -19,7 +17,7 @@ pub(super) fn decode(
     ctx: &DecodeContext<'_>,
     stream: View<'_>,
     scope: &DesignParameterScope,
-    types: &HashMap<u64, (&str, u32)>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Result<Option<DesignBoundaryFill>, CodecError> {
     let bounds = usize::try_from(scope.byte_offset())
         .ok()
@@ -33,7 +31,7 @@ pub(super) fn decode(
 fn decode_prefix(
     ctx: &DecodeContext<'_>,
     prefix: View<'_>,
-    types: &HashMap<u64, (&str, u32)>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Result<Option<DesignBoundaryFill>, CodecError> {
     let Some((operation_word, lists)) = operation_prefix(prefix) else {
         return Ok(None);
@@ -52,15 +50,7 @@ fn decode_prefix(
 
 fn operation_prefix(mut prefix: View<'_>) -> Option<(u32, View<'_>)> {
     prefix.take(plain::ZERO_RUN_9)?;
-    if prefix.take(plain::PROPERTY_FLAG - plain::ZERO_RUN_9)? != [0; 9] {
-        return None;
-    }
-    let operation_at = match prefix.u8()? {
-        0 => plain::OPERATION,
-        1 if prefix.u32_le()? == property::OPTIONAL_PROPERTY_WORD_VALUE => property::OPERATION,
-        _ => return None,
-    };
-    prefix.seek(prefix.start().checked_add(operation_at)?)?;
+    skip_empty_prologue(&mut prefix)?;
     Some((prefix.u32_le()?, prefix))
 }
 
@@ -133,13 +123,13 @@ impl Operands<'_> {
 fn read_operands<'a>(
     mut view: View<'a>,
     has_removal: bool,
-    types: &HashMap<u64, (&str, u32)>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Option<Operands<'a>> {
     let has_type = |index: NonZeroU32, guid: &str| {
         types
-            .get(&u64::from(index.get()))
+            .get(u64::from(index.get()))
             .is_some_and(|(registered, version)| {
-                *version == 0 && registered.eq_ignore_ascii_case(guid)
+                version == 0 && registered.eq_ignore_ascii_case(guid)
             })
     };
     let removal = if has_removal {
@@ -185,6 +175,3 @@ fn read_reference(view: &mut View<'_>) -> Option<LocalReference> {
         _ => None,
     }
 }
-
-#[cfg(test)]
-mod tests;

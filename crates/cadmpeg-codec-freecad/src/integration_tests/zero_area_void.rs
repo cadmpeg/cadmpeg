@@ -7,9 +7,6 @@ use cadmpeg_ir::topology::BodyKind;
 use crate::loss::FreecadLossCode;
 use crate::test_support::test_archive::{assert_valid_document, decode_entries};
 
-/// A cylinder of radius 2 and height 4, and a reversed inner shell of one
-/// face on a trimmed cylinder of radius 1. The wire of that face runs one
-/// open edge out and back between v = 1 and v = 2.
 const SLIT: &str = "CASCADE Topology V1, (c) Matra-Datavision
 Locations 0
 Curve2ds 6

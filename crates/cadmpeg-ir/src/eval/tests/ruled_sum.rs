@@ -3,7 +3,7 @@
 use crate::eval::model_surface_partials_by_id;
 use crate::eval::model_surface_point;
 use crate::eval::model_surface_point_by_id;
-use crate::eval::model_surface_second_partials_by_id;
+use crate::eval::test_support::model_surface_second_partials_by_id;
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use crate::geometry::Curve;
 use crate::geometry::CurveGeometry;
@@ -29,10 +29,9 @@ fn direct_surface_fixture(
         SurfaceId::mint(format!("test:model:surface#{surface_name}")).expect("valid identity");
     let mut ir = CadIr::empty();
     ir.geometry.curves = vec![
-        Curve {
-            parameter_range: None,
-            id: CurveId::mint("test:model:entity#first").expect("valid identity"),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+        Curve::new(
+            CurveId::mint("test:model:entity#first").expect("valid identity"),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
                 crate::geometry::nurbs::NurbsCurve::from_lanes(
                     1,
                     vec![0.0, 0.0, 1.0, 1.0],
@@ -42,12 +41,10 @@ fn direct_surface_fixture(
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        },
-        Curve {
-            parameter_range: None,
-            id: CurveId::mint("test:model:entity#second").expect("valid identity"),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+        ),
+        Curve::new(
+            CurveId::mint("test:model:entity#second").expect("valid identity"),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
                 crate::geometry::nurbs::NurbsCurve::from_lanes(
                     1,
                     vec![0.0, 0.0, 1.0, 1.0],
@@ -57,17 +54,15 @@ fn direct_surface_fixture(
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        },
+        ),
     ];
-    ir.geometry.surfaces.push(Surface {
-        id: surface_id.clone(),
-        geometry: SurfaceGeometry::Procedural {
+    ir.geometry.surfaces.push(Surface::new(
+        surface_id.clone(),
+        SurfaceGeometry::Procedural {
             construction: construction_id.clone(),
             cache: None,
         },
-        source_object: None,
-    });
+    ));
     ir.geometry.procedural_surfaces.push(procedural_surface! {
         id: construction_id,
         definition: definition,
@@ -165,8 +160,6 @@ fn cacheless_sum_surface_adds_independent_curve_parameters() {
 
 #[test]
 fn a_ruled_surface_whose_point_overflows_reports_the_point_it_reached() {
-    // At v = MAX the displacement between the profiles carries every
-    // coordinate past the finite range.
     let (ir, surface_id) = direct_surface_fixture(
         ProceduralSurfaceDefinition::Ruled {
             first: CurveId::mint("test:model:entity#first").expect("valid identity"),
@@ -211,8 +204,6 @@ fn a_sum_surface_whose_point_overflows_reports_the_point_it_reached() {
         ),
         "sum",
     );
-    // Both profiles lie at x = MAX, so their sum leaves the finite range in
-    // x only.
     for (curve, poles) in ir.geometry.curves.iter_mut().zip([
         [
             Point3::new(f64::MAX, 2.0, 3.0),

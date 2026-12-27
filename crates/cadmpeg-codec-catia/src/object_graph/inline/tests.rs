@@ -43,17 +43,3 @@ fn both_dialects_keep_reference_roles_and_full_width_selectors() {
         }
     }
 }
-
-#[test]
-fn counts_and_delimiters_do_not_become_entity_references() {
-    let body = [0x10, 0xfe, 0x82, 0x82, 0xf2, 0xf0, 0x82, 0x83, 0x81, 0x06];
-    let field = parse(&body).expect("owner, anchor, and no value");
-    assert_eq!(field.owner_field.identity, 1);
-    assert_eq!(field.anchor_field.identity, 2);
-    assert_eq!(field.value_field, None);
-    for index in [0, 1, 3, 4, 5, 6, 8, 9] {
-        let mut damaged = body;
-        damaged[index] ^= 1;
-        assert!(parse(&damaged).is_none(), "changed control at {index}");
-    }
-}

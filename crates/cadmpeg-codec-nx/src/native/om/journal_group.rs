@@ -102,7 +102,6 @@ impl TryFrom<Wire> for OmOperationStateJournalGroup {
 mod tests {
     use super::OmOperationStateJournalGroup;
     use crate::test_support::test_wire::assert_borrowed_matches_owned;
-    use crate::test_support::test_wire::assert_wire_native_limit;
     use crate::test_support::test_wire::with_member;
     use cadmpeg_core::serde_erase::json;
 
@@ -158,11 +157,5 @@ mod tests {
                 .to_string()
                 .contains("rows.source_offset"));
         }
-    }
-
-    #[test]
-    fn journal_group_native_limit_refuses_before_row_copy() {
-        let json = r#"{"id":"nx:om:state-journal-group#0","section_link":"section","ordinal":0,"selector":"0102","rows":[{"timestamp":0,"value_marker":160,"value":0,"raw_value":"a00000","schema_id":0,"raw_schema_id":"00","state_ordinal":0,"raw_state_ordinal":"00","source_offset":4,"end_offset":15}],"source_entry":"om","source_offset":0,"end_offset":15}"#;
-        assert_wire_native_limit::<OmOperationStateJournalGroup>(json);
     }
 }

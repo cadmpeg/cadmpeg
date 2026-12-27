@@ -3,26 +3,45 @@
 
 use std::io::Cursor;
 
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::geometry::CurveGeometry;
 use cadmpeg_ir::CadIr;
 use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
 
+use crate::loss::SldprtLossCode;
 use crate::test_support::container::sldprt_with_body;
 use crate::SldprtCodec;
 
-/// The planar triangle whose EDGE 41 runs from VERTEX 50 at the origin to
-/// VERTEX 51 at `x = 1` m. `edge_41` adds EDGE 41, and FIN 31 names
-/// `fin_31_curve` when it is set. The `SP_CURVE` 70 on PLANE 100 names the
-/// B-curve 80 from `from` to `to`, metres, and the `TRIMMED_CURVE` 75 bounds
-/// it from `trim[0]` to `trim[1]`. The `SP_CURVE` sense is `-` when `trim`
-/// decreases.
 fn triangle_on_sp_curve_trimmed(
     edge_41: impl FnOnce(&mut XtNodes),
     fin_31_curve: Option<u8>,
-    [from, to]: [[f64; 2]; 2],
+    poles: &[[f64; 2]],
     trim: [f64; 2],
 ) -> Vec<u8> {
+    triangle_on_surface(
+        |nodes| {
+            nodes.plane(100, [0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+        },
+        edge_41,
+        fin_31_curve,
+        poles,
+        trim,
+    )
+}
+
+/// The triangle on the surface 100 that `surface` states. Its parameter-space
+/// curve is one span on `poles`, which lie evenly on
+/// a line.
+fn triangle_on_surface(
+    surface: impl FnOnce(&mut XtNodes),
+    edge_41: impl FnOnce(&mut XtNodes),
+    fin_31_curve: Option<u8>,
+    poles: &[[f64; 2]],
+    trim: [f64; 2],
+) -> Vec<u8> {
+    let [from, to] = [poles[0], poles[poles.len() - 1]];
+    let order = u16::try_from(poles.len()).unwrap();
     let s = std::f64::consts::FRAC_1_SQRT_2;
     let mut nodes = XtNodes::new();
     nodes
@@ -38,6 +57,7 @@ fn triangle_on_sp_curve_trimmed(
     }
     nodes.fin(32, 20, 30, 31, 52, 1, 42, true).edge(40, 30, 76);
     edge_41(&mut nodes);
+    surface(&mut nodes);
     nodes
         .edge(42, 32, 77)
         .vertex(50, 30, 60)
@@ -48,8 +68,7 @@ fn triangle_on_sp_curve_trimmed(
         .point(62, [0.0, 1.0, 0.0])
         .line(76, [0.0, 1.0, 0.0], [0.0, -1.0, 0.0])
         .line(77, [1.0, 0.0, 0.0], [-s, s, 0.0])
-        .plane(100, [0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])
-        .planar_nurbs_curve(80, 81, 1, &[from, to], &[0.0, 1.0], &[2, 2])
+        .planar_nurbs_curve(80, 81, order - 1, poles, &[0.0, 1.0], &[order, order])
         .sp_curve(70, 100, 80)
         .sense(trim[0] < trim[1])
         .trimmed_curve(
@@ -67,14 +86,13 @@ fn triangle_on_sp_curve_trimmed(
     nodes.stream_body()
 }
 
-/// [`triangle_on_sp_curve_trimmed`] with the trim `[0, 1]`.
 fn triangle_on_sp_curve(
     edge_41: impl FnOnce(&mut XtNodes),
     fin_31_curve: Option<u8>,
     from: [f64; 2],
     to: [f64; 2],
 ) -> Vec<u8> {
-    triangle_on_sp_curve_trimmed(edge_41, fin_31_curve, [from, to], [0.0, 1.0])
+    triangle_on_sp_curve_trimmed(edge_41, fin_31_curve, &[from, to], [0.0, 1.0])
 }
 
 fn decode_edge_41(body: &[u8]) -> (CadIr, cadmpeg_ir::topology::Edge) {
@@ -95,7 +113,6 @@ fn decode_edge_41(body: &[u8]) -> (CadIr, cadmpeg_ir::topology::Edge) {
     (ir, edge)
 }
 
-/// Whether `edge` is on a procedural parametric surface curve.
 fn procedural(ir: &CadIr, edge: &cadmpeg_ir::topology::Edge) -> bool {
     ir.geometry.curves.iter().any(|curve| {
         edge.curve() == Some(&curve.id)
@@ -122,7 +139,6 @@ fn an_edge_on_a_bare_sp_curve_runs_from_the_domain_low_end() {
         .start
         .as_str()
         .ends_with("vertex#50"));
-    // A B-curve from vertex 51 to vertex 50 reverses the edge.
     let (_, edge) = decode_edge_41(&triangle_on_sp_curve(
         on_sp_curve,
         None,
@@ -181,7 +197,7 @@ fn a_fin_trim_states_its_use_from_parm_1_to_parm_2() {
                 nodes.tolerant_edge(41, 31, 2.0e-6);
             },
             Some(75),
-            [from, to],
+            &[from, to],
             trim,
         ));
         let coedge = ir
@@ -195,7 +211,113 @@ fn a_fin_trim_states_its_use_from_parm_1_to_parm_2() {
             .expect("a stated use range")
             .endpoints()
     };
-    // FIN 31 runs from VERTEX 50 at the origin to VERTEX 51.
     assert_eq!(use_range([0.0, 0.0], [1.0, 0.0], [0.0, 1.0]), [0.0, 1.0]);
     assert_eq!(use_range([1.0, 0.0], [0.0, 0.0], [1.0, 0.0]), [1.0, 0.0]);
+}
+
+/// The trim runs along the line that a curve of degree 1 goes on as.
+#[test]
+fn a_trim_past_a_curve_that_does_not_go_on_as_a_line_is_reported() {
+    let line: &[[f64; 2]] = &[[-1.0, 0.0], [0.0, 0.0]];
+    let raised: &[[f64; 2]] = &[[-1.0, 0.0], [-0.5, 0.0], [0.0, 0.0]];
+    for (poles, charged) in [(line, false), (raised, true)] {
+        let body = triangle_on_sp_curve_trimmed(
+            |nodes| {
+                nodes.tolerant_edge(41, 31, 2.0e-6);
+            },
+            Some(75),
+            poles,
+            [1.0, 2.0],
+        );
+        let decoded = SldprtCodec
+            .decode(
+                &mut Cursor::new(sldprt_with_body(&body)),
+                &DecodeOptions::default(),
+            )
+            .unwrap();
+        let dropped = SldprtLossCode::TopologyPcurveIntervalDropped.kind();
+        let losses = &decoded.report().losses;
+        assert_eq!(losses.iter().any(|loss| loss.code == dropped), charged);
+    }
+}
+
+#[test]
+fn an_edge_on_a_linear_sweep_has_a_solved_curve() {
+    /// The section of the sweep, as record 210.
+    type Section = fn(&mut XtNodes);
+    let line: Section = |nodes| {
+        nodes.line(210, [0.0, 0.0, -0.25], [1.0, 0.0, 0.0]);
+    };
+    let spline: Section = |nodes| {
+        nodes.nurbs_curve(
+            210,
+            220,
+            1,
+            &[[0.0, 0.0, -0.25], [0.5, 0.5, -0.25], [1.0, 0.0, -0.25]],
+            &[0.0, 0.5, 1.0],
+            &[2, 1, 2],
+        );
+    };
+    let circle: Section = |nodes| {
+        nodes.circle(
+            210,
+            [0.5, 0.0, -0.25],
+            [0.0, 0.0, -1.0],
+            [-1.0, 0.0, 0.0],
+            0.5,
+        );
+    };
+    let ellipse: Section = |nodes| {
+        nodes.ellipse(
+            210,
+            [0.5, 0.0, -0.25],
+            [0.0, 0.0, -1.0],
+            [-1.0, 0.0, 0.0],
+            0.5,
+            0.25,
+        );
+    };
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let half_turn = std::f64::consts::PI;
+    for (section, end, height) in [
+        (line, 1.0, 0.0),
+        (spline, 1.0, 500.0),
+        (circle, half_turn, 500.0),
+        (ellipse, half_turn, 250.0),
+    ] {
+        let (ir, edge) = decode_edge_41(&triangle_on_surface(
+            |nodes| {
+                section(nodes);
+                nodes.swept_surface(100, 210, [0.0, 0.0, 1.0]);
+            },
+            |nodes| {
+                nodes.edge(41, 31, 70);
+            },
+            None,
+            &[[0.0, 0.25], [end, 0.25]],
+            [0.0, 1.0],
+        ));
+        let curve = ir
+            .geometry
+            .curves
+            .iter()
+            .find(|curve| Some(&curve.id) == edge.curve())
+            .expect("a curve on edge 41");
+        assert!(curve.geometry.solved().is_some());
+        for (t, expected) in [
+            (0.0, [0.0, 0.0, 0.0]),
+            (0.5, [500.0, height, 0.0]),
+            (1.0, [1000.0, 0.0, 0.0]),
+        ] {
+            let point = cadmpeg_ir::eval::decode::curve_point(&ctx, &curve.geometry, t)
+                .expect("a point")
+                .get();
+            assert!(
+                point.distance(expected.into()) <= 1.0e-5,
+                "{height} {t}: {point:?}"
+            );
+        }
+    }
 }

@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::decode::analytic::equations::PlaneEquation;
 use crate::decode::operation::ExtrudeExtent;
 use crate::decode::sweep::extent::{
-    blind_extrusion_from_carriers, generated_nurbs_translation_extent,
-    generated_rectilinear_plane_extent, ExtrusionCarrierSpan,
+    blind_extrusion_from_carriers, generated_bounded_cylinder_extent,
+    generated_nurbs_translation_extent, generated_rectilinear_plane_extent, ExtrusionCarrierSpan,
 };
-use crate::decode::sweep::planes::{generated_cap_plane_extent, ordered_parallel_cap_extent};
+use crate::decode::sweep::planes::{
+    generated_cap_plane_extent, ordered_parallel_cap_extent, plane_travel,
+};
+use crate::plane::PlaneEquation;
 use crate::test_support::feature_entity_table;
 use crate::test_support::positional_cylinder_frame;
 use crate::test_support::table_entry;
@@ -139,16 +141,14 @@ fn end_cap_role_accepts_an_owned_nonvisible_start_and_unlinked_side() {
             32,
             plane_geometry([0.0, 0.0, 0.0], [0.0, 0.0, -1.0], [1.0, 0.0, 0.0]),
         ),
-        Surface {
-            id: SurfaceId::mint("creo:visibgeom:surface#33".to_string()).expect("identity grammar"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(carrier)),
-            source_object: None,
-        },
-        Surface {
-            id: SurfaceId::mint("creo:visibgeom:surface#34".to_string()).expect("identity grammar"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-            source_object: None,
-        },
+        Surface::new(
+            SurfaceId::mint("creo:visibgeom:surface#33".to_string()).expect("identity grammar"),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(carrier)),
+        ),
+        Surface::new(
+            SurfaceId::mint("creo:visibgeom:surface#34".to_string()).expect("identity grammar"),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+        ),
     ]);
     let sources = crate::decode::source_carriers::SourceUnitCarriers::default();
     let length = NonZeroLength::new(2.0).expect("nonzero length fixture");
@@ -160,6 +160,53 @@ fn end_cap_role_accepts_an_owned_nonvisible_start_and_unlinked_side() {
     assert_eq!(
         generated_nurbs_translation_extent(&scan, &ir, &sources, 7, None).expect("admitted extent"),
         Some((ExtrudeExtent::OneSided(length), [0.0, 0.0, 1.0])),
+    );
+}
+
+#[test]
+fn cylinder_row_without_a_carrier_leaves_the_extent_to_the_other_cylinder() {
+    use crate::surface::{
+        InlineSurfaceCarrier, InlineType26MinorRadius, SurfaceBodyBoundary, SurfaceKind,
+        SurfaceParameterCarrier, SurfaceParameterRecord,
+    };
+    let mut scan = crate::test_support::empty_container_scan();
+    scan.surfaces.rows.extend([
+        surface_row(33, SurfaceKind::Cylinder, 7, 0),
+        surface_row(34, SurfaceKind::Cylinder, 7, 1),
+    ]);
+    scan.surfaces.parameters.push(SurfaceParameterRecord {
+        surface_id: 33,
+        body: Vec::new(),
+        scalar_tokens: Vec::new(),
+        opaque_spans: Vec::new(),
+        scalar_frames: Vec::new(),
+        carrier: SurfaceParameterCarrier::Resolved(InlineSurfaceCarrier::Cylinder {
+            frame: positional_cylinder_frame(
+                [0.0, 0.0, -6.0],
+                [0.0, 0.0, 1.0],
+                [1.0, 0.0, 0.0],
+                1.0,
+                Some(5.0),
+            ),
+            split_bounds: None,
+        }),
+        boundary: SurfaceBodyBoundary::CompoundClose,
+        offset: 0,
+        type26_minor_radius: InlineType26MinorRadius::Absent,
+        body_offset: 0,
+    });
+    let mut ir = CadIr::empty();
+    ir.geometry.surfaces.push(model_surface(
+        33,
+        cylinder_geometry([0.0, 0.0, -6.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 1.0),
+    ));
+    let sources = crate::decode::source_carriers::SourceUnitCarriers::default();
+    assert_eq!(
+        generated_bounded_cylinder_extent(&scan, &ir, &sources, 7, None).expect("admitted extent"),
+        Some((
+            ExtrudeExtent::OneSided(NonZeroLength::new(5.0).expect("nonzero length fixture")),
+            [0.0, 0.0, 1.0],
+        )),
     );
 }
 
@@ -195,6 +242,26 @@ fn ordered_parallel_caps_define_blind_direction_and_depth() {
     };
     assert!(ordered_parallel_cap_extent(start, tilted).is_none());
     assert!(ordered_parallel_cap_extent(start, start).is_none());
+}
+
+#[test]
+fn plane_travel_admits_a_tilt_up_to_the_bound_of_its_caller() {
+    let start = PlaneEquation {
+        origin: [0.0, 0.0, 0.85],
+        normal: [0.0, 0.0, 1.0],
+    };
+    let end = PlaneEquation {
+        origin: [0.0, 0.0, 7.35],
+        normal: [0.0, 1.0e-6, -1.0],
+    };
+    assert_eq!(
+        plane_travel(start, end, 1.0e-5),
+        Some((
+            [0.0, 0.0, 1.0],
+            NonZeroLength::new(6.5).expect("nonzero length fixture"),
+        ))
+    );
+    assert_eq!(plane_travel(start, end, 1.0e-7), None);
 }
 
 #[test]
@@ -580,26 +647,25 @@ fn rectilinear_generated_planes_define_one_axial_extrusion_family() {
             row(36, false),
             row(35, true),
         ]);
-        let plane = |id, origin, normal| Surface {
-            id: SurfaceId::mint(format!("creo:visibgeom:surface#{id}")).expect("identity grammar"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    origin,
-                    normal,
-                    Vector3::new(0.0, 0.0, 1.0),
-                )
-                .expect("valid PlaneSurface fixture"),
-            )),
-            source_object: None,
+        let plane = |id, origin, normal| {
+            Surface::new(
+                SurfaceId::mint(format!("creo:visibgeom:surface#{id}")).expect("identity grammar"),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                    cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                        origin,
+                        normal,
+                        Vector3::new(0.0, 0.0, 1.0),
+                    )
+                    .expect("valid PlaneSurface fixture"),
+                )),
+            )
         };
         let mut ir = CadIr::empty();
         ir.geometry.surfaces.extend([
-            Surface {
-                id: SurfaceId::mint("creo:visibgeom:surface#37".to_string())
-                    .expect("identity grammar"),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-                source_object: None,
-            },
+            Surface::new(
+                SurfaceId::mint("creo:visibgeom:surface#37".to_string()).expect("identity grammar"),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+            ),
             plane(31, Point3::new(0.0, 6.0, 0.0), Vector3::new(0.0, 1.0, 0.0)),
             plane(32, Point3::new(0.0, 48.0, 0.0), Vector3::new(0.0, 1.0, 0.0)),
             plane(33, Point3::new(4.0, 48.0, 0.0), Vector3::new(1.0, 0.0, 0.0)),
@@ -622,6 +688,18 @@ fn rectilinear_generated_planes_define_one_axial_extrusion_family() {
             ..crate::test_support::blank_section()
         };
 
+        assert_eq!(
+            generated_rectilinear_plane_extent(
+                &scan,
+                &ir,
+                &crate::decode::source_carriers::SourceUnitCarriers::default(),
+                7,
+                Some(&section)
+            )
+            .expect("admitted extent"),
+            None
+        );
+        scan.surfaces.rows.retain(|row| row.id != 37);
         assert_eq!(
             generated_rectilinear_plane_extent(
                 &scan,

@@ -56,7 +56,7 @@ fn generated_f3d_rewrites_native_sketch_arc_geometry() {
     let (mut edited, _, fidelity) = decoded.into_parts();
     let expected = update_f3d_native(&mut edited, |native| {
         let curve = &mut native.sketch_curve_identities[0];
-        let Some(crate::records::sketch_geometry::SketchCurveGeometry::Arc {
+        let Some(cadmpeg_f3d_native::records::sketch_geometry::SketchCurveGeometry::Arc {
             center,
             normal,
             reference_direction,
@@ -67,7 +67,7 @@ fn generated_f3d_rewrites_native_sketch_arc_geometry() {
         };
         let center = center.get();
         curve.geometry = Some(
-            crate::records::sketch_geometry::SketchCurveGeometry::arc(
+            cadmpeg_f3d_native::records::sketch_geometry::SketchCurveGeometry::arc(
                 cadmpeg_ir::math::Point3::new(center.x + 20.0, center.y, center.z),
                 *normal.as_raw(),
                 *reference_direction.as_raw(),
@@ -101,11 +101,12 @@ fn generated_f3d_rewrites_native_sketch_constraint_mask() {
     let (mut edited, _, fidelity) = decoded.into_parts();
     let expected_references = update_f3d_native(&mut edited, |native| {
         let relation = &mut native.sketch_relations[0];
-        relation.definition = crate::records::sketch_relations::SketchRelationDefinition::new(
-            0x40,
-            relation.definition.pattern().cloned(),
-        )
-        .expect("valid relation definition");
+        relation.definition =
+            cadmpeg_f3d_native::records::sketch_relations::SketchRelationDefinition::new(
+                0x40,
+                relation.definition.pattern().cloned(),
+            )
+            .expect("valid relation definition");
         relation
             .try_edit(|draft| {
                 draft.members = draft
@@ -113,7 +114,7 @@ fn generated_f3d_rewrites_native_sketch_constraint_mask() {
                     .iter()
                     .zip(draft.members.iter().rev())
                     .map(|(position, value)| {
-                        crate::records::sketch_relations::SketchRelationMember {
+                        cadmpeg_f3d_native::records::sketch_relations::SketchRelationMember {
                             reference: value.reference.clone(),
                             offset: position.offset,
                             relation_ordinal: position.relation_ordinal,
@@ -138,7 +139,7 @@ fn generated_f3d_rewrites_native_sketch_constraint_mask() {
                     .iter()
                     .zip(draft.return_members.iter().rev())
                     .map(|(position, value)| {
-                        crate::records::sketch_relations::SketchRelationReturnMember {
+                        cadmpeg_f3d_native::records::sketch_relations::SketchRelationReturnMember {
                             reference: value.reference.clone(),
                             offset: position.offset,
                         }
@@ -167,7 +168,7 @@ fn generated_f3d_rewrites_native_sketch_constraint_mask() {
     assert_eq!(relation.definition.state(), 0x40);
     assert_eq!(
         relation.constraint_kinds(),
-        [crate::records::sketch_relations::SketchConstraintKind::Horizontal]
+        [cadmpeg_f3d_native::records::sketch_relations::SketchConstraintKind::Horizontal]
     );
     assert_eq!(relation.unknown_constraint_bits(), 0);
     assert_eq!(relation.members(), &expected_references.0);
@@ -185,7 +186,7 @@ fn generated_f3d_rewrites_native_sketch_nurbs_values() {
     let (mut edited, _, fidelity) = decoded.into_parts();
     let expected = update_f3d_native(&mut edited, |native| {
         let curve = &mut native.sketch_curve_identities[1];
-        let Some(crate::records::sketch_geometry::SketchCurveGeometry::Nurbs {
+        let Some(cadmpeg_f3d_native::records::sketch_geometry::SketchCurveGeometry::Nurbs {
             carrier_reference,
             subtype_class_tag,
             subtype_record_index,
@@ -198,17 +199,17 @@ fn generated_f3d_rewrites_native_sketch_nurbs_values() {
         let point = points.get_mut(1).expect("second spline control point");
         point.x += 15.0;
         point.y -= 5.0;
-        let poles = crate::records::sketch_geometry::SketchNurbsPoles::from_wire(
+        let poles = cadmpeg_f3d_native::records::sketch_geometry::SketchNurbsPoles::from_wire(
             points,
             geometry.poles().weights().collect(),
         )
         .expect("edited poles");
         curve.geometry = Some(
-            crate::records::sketch_geometry::SketchCurveGeometry::nurbs_from_parts(
+            cadmpeg_f3d_native::records::sketch_geometry::SketchCurveGeometry::nurbs_from_parts(
                 *carrier_reference,
                 subtype_class_tag.clone(),
                 *subtype_record_index,
-                crate::records::sketch_geometry::SketchNurbsGeometry::from_parts(
+                cadmpeg_f3d_native::records::sketch_geometry::SketchNurbsGeometry::from_parts(
                     geometry.degree(),
                     0.125,
                     8,

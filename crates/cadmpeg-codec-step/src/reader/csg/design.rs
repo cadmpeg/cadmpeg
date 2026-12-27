@@ -40,8 +40,6 @@ use crate::ids::{self, kind};
 use crate::loss::StepLossCode;
 use crate::parse::Exchange;
 
-/// File the features of `csg` under design scopes. `definitions_by_shape`
-/// maps each `PRODUCT_DEFINITION_SHAPE` to its product definition.
 pub(in crate::reader) fn attach(
     csg: &CsgData,
     exchange: &Exchange,
@@ -100,20 +98,12 @@ pub(in crate::reader) fn attach(
             let item = &csg.items[&member];
             let feature = feature_id(member);
             ir.design.features.push(Feature {
-                unstated: None,
-                id: feature.clone(),
                 name: item.name.clone(),
-                suppressed: None,
-                definition: FeatureDefinition {
-                    operation: operation(item, csg),
-                    assembly: None,
-                    refine: None,
-                    fuzzy_tolerance: None,
-                },
                 placement: swept_placement(item),
-                component: None,
-                driven_by: None,
-                native_ref: None,
+                ..Feature::new(
+                    feature.clone(),
+                    FeatureDefinition::new(operation(item, csg)),
+                )
             });
             container_members.insert(Member::Feature(feature.clone()));
             if let Some(body) = csg.bodies.get(&member) {
@@ -140,28 +130,16 @@ pub(in crate::reader) fn attach(
                 kind!("feature"),
                 crate::ids::key_word!("stored").dash(definition_step),
             ));
-            ir.design.features.push(Feature {
-                unstated: None,
-                id: stored.clone(),
-                name: None,
-                suppressed: None,
-                definition: FeatureDefinition {
-                    operation: FeatureOperation::Stored {
-                        bodies: Some(others.clone()),
-                        tessellations: Vec::new(),
-                        origin: StoredOrigin::Base {},
-                        native_options: NativeOptions::new(),
-                        source_settings: NativeOptions::new(),
-                    },
-                    assembly: None,
-                    refine: None,
-                    fuzzy_tolerance: None,
-                },
-                placement: None,
-                component: None,
-                driven_by: None,
-                native_ref: None,
-            });
+            ir.design.features.push(Feature::new(
+                stored.clone(),
+                FeatureDefinition::new(FeatureOperation::Stored {
+                    bodies: Some(others.clone()),
+                    tessellations: Vec::new(),
+                    origin: StoredOrigin::Base {},
+                    native_options: NativeOptions::new(),
+                    source_settings: NativeOptions::new(),
+                }),
+            ));
             container_members.insert(Member::Feature(stored.clone()));
             current.push(state(Member::Feature(stored), others));
         }
@@ -172,21 +150,14 @@ pub(in crate::reader) fn attach(
             members: container_members,
         });
         ir.design.scopes.push(DesignScope {
-            definition,
             roots: vec![container],
-            active_configuration: None,
-            active_arrangements: BTreeSet::new(),
-            occurrences: BTreeMap::new(),
             current,
-            unproduced: BTreeSet::default(),
-            unstated: None,
+            ..DesignScope::new(definition)
         });
     }
     losses
 }
 
-/// The plant item orientation of a swept-area solid, which places the
-/// result of its sweep. A primitive states the orientation in its own frame.
 fn swept_placement(item: &Item) -> Option<Box<Construction<kinds::Frame>>> {
     match (&item.shape, &item.orientation) {
         (Shape::Extruded { .. } | Shape::Revolved { .. }, Some(frame)) => {
@@ -202,11 +173,8 @@ fn feature_id(item: u64) -> FeatureId {
 
 fn state(at: Member, bodies: Vec<cadmpeg_ir::ids::BodyId>) -> CurrentState {
     CurrentState {
-        at: Position::After(at),
         bodies,
-        poses: BTreeMap::new(),
-        status: EvaluationStatus::Current,
-        native_ref: None,
+        ..CurrentState::new(Position::After(at), EvaluationStatus::Current)
     }
 }
 
@@ -218,11 +186,10 @@ fn new_solid() -> SolidOutput {
     SolidOutput {
         body: Some(BodyForm::Solid),
         boolean: Some(Boolean::NewBody),
+        ..SolidOutput::new()
     }
 }
 
-/// The operation an item states, or a native operation where a stated
-/// value falls outside the IR's admitted range.
 fn operation(item: &Item, csg: &CsgData) -> FeatureOperation {
     typed_operation(item, csg).unwrap_or_else(|| FeatureOperation::Native {
         kind: native_kind(item.entity),
@@ -241,11 +208,8 @@ fn typed_operation(item: &Item, csg: &CsgData) -> Option<FeatureOperation> {
     let positive = |value: f64| PositiveLength::new(value);
     let primitive = |shape: PrimitiveShape, placement: Construction<kinds::Frame>| {
         FeatureOperation::Primitive(Box::new(Primitive {
-            shape,
             placement: stated(placement),
-            output: new_solid(),
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
+            ..Primitive::new(shape, new_solid())
         }))
     };
     let placed = match &item.shape {
@@ -359,64 +323,37 @@ fn typed_operation(item: &Item, csg: &CsgData) -> Option<FeatureOperation> {
             depth,
             ..
         } => FeatureOperation::Extrude(Box::new(Extrude {
-            profile: profile_pick(*area),
-            loops: None,
             direction: Some(ExtrudeDirection::Along {
                 direction: Box::new(fixed_direction(*direction)?),
                 lengths_along_normal: Some(Dimension::Literal(false)),
             }),
             origin: Some(ExtrudeOrigin::ProfilePlane),
-            span: Some(Span::Between {
-                start: Box::new(Limit::AtOrigin),
-                end: Box::new(Limit::Amount(literal(Length::new(*depth))?)),
-            }),
-            draft: None,
-            fit: None,
-            outside: None,
-            sheet_cut: None,
-            output: new_solid(),
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
+            span: Some(Span::one_side(Limit::Amount(literal(Length::new(*depth))?))),
+            ..Extrude::new(profile_pick(*area), new_solid())
         })),
         Shape::Revolved {
             area, axis, angle, ..
         } => FeatureOperation::Revolve(Box::new(Revolve {
-            profile: profile_pick(*area),
-            loops: None,
             axis: Some(fixed_axis(axis)?),
-            span: Some(Span::Between {
-                start: Box::new(Limit::AtOrigin),
-                end: Box::new(Limit::Amount(literal(Angle::new(*angle))?)),
-            }),
-            fit: None,
-            output: new_solid(),
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
+            span: Some(Span::one_side(Limit::Amount(literal(Angle::new(*angle))?))),
+            ..Revolve::new(profile_pick(*area), new_solid())
         })),
         Shape::Boolean { operator, operands } => FeatureOperation::Combine(Box::new(Combine {
             target: Some(operand_pick(operands[0], csg)),
-            tools: operand_pick(operands[1], csg),
             op: Some(match operator {
                 Operator::Union => BooleanOp::Join,
                 Operator::Intersection => BooleanOp::Intersect,
                 Operator::Difference => BooleanOp::Cut,
             }),
             tools_after: Some(ToolDisposition::Consumed),
-            new_component: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
+            ..Combine::new(operand_pick(operands[1], csg))
         })),
     })
 }
 
-/// The selection of one pick.
 fn single<O: MemberOrder>(at: Anchor, pick: Picked) -> Selection<O> {
     let picks = Members::new(vec![pick]).map_or(Picks::Unread, Picks::Named);
-    Selection {
-        at,
-        picks,
-        native: None,
-    }
+    Selection::new(at, picks)
 }
 
 fn step_name(id: u64) -> NativeName {
@@ -426,52 +363,29 @@ fn step_name(id: u64) -> NativeName {
     }
 }
 
-/// The swept area, picked by its `CURVE_BOUNDED_SURFACE` record. No body
-/// of the current geometry reaches the surface decoded from it, so the pick
-/// states no resolved entity.
 fn profile_pick<O: MemberOrder>(area: u64) -> Selection<O> {
     single(
         Anchor::Current,
         Picked {
-            target: PickTarget::Native { within: None },
-            context: None,
             native: Some(step_name(area)),
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
+            ..Picked::new(PickTarget::Native { within: None })
         },
     )
 }
 
-/// A Boolean operand: the result of its feature, or the source record where
-/// the operand is not a CSG item.
 fn operand_pick<O: MemberOrder>(operand: u64, csg: &CsgData) -> Selection<O> {
     if csg.items.contains_key(&operand) {
         let feature = feature_id(operand);
         return single(
             Anchor::Pinned(Position::After(Member::Feature(feature.clone()))),
-            Picked {
-                target: PickTarget::FeatureResult(feature),
-                context: None,
-                native: None,
-                domain: None,
-                witness: None,
-                resolved: None,
-                resolution: None,
-            },
+            Picked::new(PickTarget::FeatureResult(feature)),
         );
     }
     single(
         Anchor::Current,
         Picked {
-            target: PickTarget::Native { within: None },
-            context: None,
             native: Some(step_name(operand)),
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
+            ..Picked::new(PickTarget::Native { within: None })
         },
     )
 }
@@ -494,8 +408,6 @@ fn transform(frame: &Frame) -> Option<Transform> {
     ])
 }
 
-/// The source's placement, then a move by `shift` along its z axis where
-/// the CADIR frame lies there.
 fn fixed_frame(frame: &Frame, shift: Option<f64>) -> Option<Construction<kinds::Frame>> {
     let mut after = vec![PostStep::Fixed(transform(frame)?)];
     let mut resolved = *frame;
@@ -521,8 +433,6 @@ fn fixed_frame(frame: &Frame, shift: Option<f64>) -> Option<Construction<kinds::
     })
 }
 
-/// The placement, or `None` where it resolves to the identity, which a
-/// placement with no binding does not state.
 fn stated(placement: Construction<kinds::Frame>) -> Option<Construction<kinds::Frame>> {
     let identity = placement
         .resolved

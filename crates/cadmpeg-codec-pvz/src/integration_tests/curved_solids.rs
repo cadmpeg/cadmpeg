@@ -9,7 +9,11 @@ use std::collections::BTreeMap;
 use std::f64::consts::PI;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+use cadmpeg_ir::geometry::{
+    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+};
+use cadmpeg_ir::ids::ShellId;
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::check::Check;
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::topology::{BodyKind, EdgeCarrier, FaceLoops};
@@ -22,22 +26,16 @@ use super::decode;
 use crate::loss::PvzLossCode;
 use crate::test_support::exact::CUBE_SIZE;
 use crate::test_support::solids::{
-    cone_stream, cylinder_stream, holed_block, polyhedron_stream, PlanarCarrier, BLOCK_SIDE,
-    BLOCK_THICKNESS, HEIGHT, HOLE_SIDE, RADIUS,
+    cone_stream, cylinder_stream, holed_block, nested_cubes, polyhedron_stream, PlanarCarrier,
+    BLOCK_SIDE, BLOCK_THICKNESS, HEIGHT, HOLE_SIDE, RADIUS,
 };
 use crate::test_support::{cube_package, solid_package};
 use cadmpeg_test_support::losses::loss_kinds;
 
 /// Neutral millimetres per stream metre (§8.21).
 const MM: f64 = 1000.0;
-/// Allowance of a measured value beyond its stated numeric error, relative
-/// to the expected magnitude.
 const MEASURE_RELATIVE_FLOOR: f64 = 1.0e-9;
 
-/// The decoded document of `bytes`, with no neutral finding of warning
-/// severity or worse. Its losses are the zero geometry-element bounds and
-/// the appearance tail of [`solid_package`], and the
-/// losses `exact`.
 fn decode_clean(bytes: &[u8], exact: &[PvzLossCode]) -> CadIr {
     let result = decode(bytes);
     let mut expected = vec![
@@ -52,7 +50,7 @@ fn decode_clean(bytes: &[u8], exact: &[PvzLossCode]) -> CadIr {
         "{codes:?}"
     );
     assert!(result.report().geometry_transferred());
-    let report = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
     let serious: Vec<_> = report
         .findings
         .iter()
@@ -62,8 +60,6 @@ fn decode_clean(bytes: &[u8], exact: &[PvzLossCode]) -> CadIr {
     result.ir().clone()
 }
 
-/// The measured body row of the one solid body of `ir`. The solid has no
-/// orientation finding.
 fn measured_solid(ir: &CadIr) -> BodyMeasures {
     assert_eq!(ir.geometry.bodies.len(), 1);
     assert_eq!(ir.geometry.bodies[0].kind, BodyKind::Solid);
@@ -91,8 +87,6 @@ fn measured_solid(ir: &CadIr) -> BodyMeasures {
     body.clone()
 }
 
-/// Asserts that `quantity` is measured within its numeric error of
-/// `expected`.
 fn assert_measured(
     quantity: Option<&Quantity<cadmpeg_measure::value::Scalar>>,
     expected: f64,
@@ -107,7 +101,6 @@ fn assert_measured(
     );
 }
 
-/// Asserts the surface kinds, volume, and area of the solid of `ir`.
 fn assert_solid(ir: &CadIr, kinds: &[(SurfaceKind, usize)], volume: f64, area: f64) {
     let body = measured_solid(ir);
     let expected: BTreeMap<SurfaceKind, usize> = kinds.iter().copied().collect();
@@ -215,6 +208,66 @@ fn a_face_with_secondary_pcurves_keeps_its_plane_carrier() {
         .map(|coedge| coedge.pcurves.len())
         .collect::<Vec<_>>();
     assert_eq!(pcurves, [0; 4]);
+}
+
+#[test]
+fn a_closed_shell_inside_a_solid_is_a_void_of_it() {
+    let ir = decode_clean(
+        &solid_package(polyhedron_stream(&nested_cubes(&[1.0, 0.5]))),
+        &[PvzLossCode::ExactShellVoidAssumed],
+    );
+    let side = CUBE_SIZE * MM;
+    assert_solid(
+        &ir,
+        &[(SurfaceKind::Plane, 12)],
+        side.powi(3) * (1.0 - 0.125),
+        6.0 * side.powi(2) * (1.0 + 0.25),
+    );
+    let [region] = ir.geometry.regions.as_slice() else {
+        panic!("one region: {:?}", ir.geometry.regions);
+    };
+    let centre = Point3::new(side / 2.0, side / 2.0, side / 2.0);
+    let heights = |shell: &ShellId| {
+        ir.geometry
+            .faces
+            .iter()
+            .filter(|face| face.shell == *shell)
+            .map(|face| {
+                let surface = ir.geometry.surfaces.iter().find(|s| s.id == face.surface);
+                let Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane))) =
+                    surface.map(|surface| &surface.geometry)
+                else {
+                    panic!("plane carrier");
+                };
+                plane.project(centre).1.abs()
+            })
+            .collect::<Vec<_>>()
+    };
+    let shells: Vec<Vec<f64>> = region.stated_shells().map(heights).collect();
+    assert_eq!(shells.iter().map(Vec::len).collect::<Vec<_>>(), [6, 6]);
+    for (shell, expected) in shells.iter().zip([side / 2.0, side / 4.0]) {
+        assert!(
+            shell
+                .iter()
+                .all(|height| (height - expected).abs() < 1.0e-9),
+            "{shells:?}"
+        );
+    }
+}
+
+#[test]
+fn a_solid_inside_a_void_keeps_its_own_region() {
+    let ir = decode_clean(
+        &solid_package(polyhedron_stream(&nested_cubes(&[1.0, 0.5, 0.25]))),
+        &[PvzLossCode::ExactShellVoidAssumed],
+    );
+    let shells: Vec<usize> = ir
+        .geometry
+        .regions
+        .iter()
+        .map(|region| region.stated_shells().count())
+        .collect();
+    assert_eq!(shells, [2, 1]);
 }
 
 #[test]

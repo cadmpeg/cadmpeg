@@ -15,14 +15,11 @@ use super::streams_fixture::{
 use crate::test_support::{lp_ascii, lp_utf16, push_reference_u64};
 
 const SCOPE: u32 = 1_400;
-/// The construction group's record index, `N`.
 pub(crate) const GROUP: u32 = 1_500;
 const OPERANDS: [u32; 2] = [1_600, 1_610];
 const FIRST_LOST_EDGE: u32 = 1_700;
-/// Whole-body Boolean operand role of a `RemoveBody` group.
 const BODIES_ROLE: u64 = 0x0000_0004_0000_0000;
 
-/// Number of whole-body operands in the group.
 pub(crate) const OPERAND_COUNT: usize = OPERANDS.len();
 
 fn header(out: &mut Vec<u8>, class_tag: &[u8; 3], record_index: u32) {
@@ -31,7 +28,6 @@ fn header(out: &mut Vec<u8>, class_tag: &[u8; 3], record_index: u32) {
     out.extend_from_slice(&record_index.to_le_bytes());
 }
 
-/// The class tag of the type row that registers [`GROUP`].
 fn group_class_tag() -> [u8; 3] {
     generated_design_class_tag(GeneratedDesignMetastreamVariant::RemoveBody, GROUP.into())
 }
@@ -40,10 +36,6 @@ fn offset(out: &[u8]) -> u64 {
     u64::try_from(out.len()).unwrap()
 }
 
-/// The generated Design stream with a `RemoveBody` scope over one group of two
-/// whole-body operands. The group's trailing reference names an identity
-/// wrapper, and `run` consecutive unresolved edge records end at that
-/// wrapper's header.
 pub(super) fn remove_body_lost_edge_bulkstream(run: u32) -> (Vec<u8>, Vec<(u64, u64)>) {
     let (mut out, mut records) = generated_design_bulkstream();
     let wrapper = FIRST_LOST_EDGE + run;
@@ -70,7 +62,6 @@ pub(super) fn remove_body_lost_edge_bulkstream(run: u32) -> (Vec<u8>, Vec<(u64, 
     for operand in OPERANDS {
         push_reference_u64(&mut out, u64::from(operand));
     }
-    // Both optional references are absent.
     out.extend_from_slice(&[0, 0]);
     out.extend_from_slice(&1_u32.to_le_bytes());
     push_reference_u64(&mut out, u64::from(wrapper));
@@ -86,8 +77,6 @@ pub(super) fn remove_body_lost_edge_bulkstream(run: u32) -> (Vec<u8>, Vec<(u64, 
     push_reference_u64(&mut out, u64::from(SCOPE));
     header(&mut out, b"259", GROUP);
 
-    // The generated MetaStream registers only the first operand's records, and
-    // the primary index may list only registered records.
     let first_operand = push_body_operand(&mut out, OPERANDS[0]);
     records.extend(first_operand);
     push_body_operand(&mut out, OPERANDS[1]);
@@ -106,9 +95,6 @@ pub(super) fn remove_body_lost_edge_bulkstream(run: u32) -> (Vec<u8>, Vec<(u64, 
     (out, records)
 }
 
-/// One whole-body recipe operand `N`, its paired header, and records `N+1`
-/// through `N+4`, where `N+3` holds the `body_recipe_data` selector of `N+4`.
-/// Returns the primary `(record index, offset)` entries.
 fn push_body_operand(out: &mut Vec<u8>, operand: u32) -> Vec<(u64, u64)> {
     let mut records = vec![(u64::from(operand), offset(out))];
     header(out, b"268", operand);
@@ -136,16 +122,10 @@ fn push_body_operand(out: &mut Vec<u8>, operand: u32) -> Vec<(u64, u64)> {
     records
 }
 
-/// Record index of the identity wrapper that the group's trailing reference
-/// names in [`remove_body_tracking_path_bulkstream`].
 pub(crate) const TRACKING_IDENTITY_WRAPPER: u32 = 1_700;
-/// Record index of the entity-tracking wrapper, eleven indices after the
-/// identity wrapper.
 pub(crate) const TRACKING_WRAPPER: u32 = 1_711;
-/// Type GUID, base GUID and version of a type-table registration.
 pub(crate) type TypeRegistration = (&'static str, &'static str, u32);
 
-/// The tracking wrapper and the tracking carrier registrations.
 const TRACKING_TYPES: [TypeRegistration; 2] = [
     (
         "335CC7BD-BBE5-40AA-9E8C-5EC99D427A3A",
@@ -159,11 +139,6 @@ const TRACKING_TYPES: [TypeRegistration; 2] = [
     ),
 ];
 
-/// The generated Design stream with a `RemoveBody` scope whose group's trailing
-/// identity wrapper is followed by an entity-tracking path at an unrelated
-/// record index. `type_count` is the number of type rows that precede the two
-/// tracking registrations, which fixes their stream-local class tags. Returns
-/// the stream, its primary index, and the tracking type rows.
 pub(super) fn remove_body_tracking_path_bulkstream(
     type_count: usize,
 ) -> (Vec<u8>, Vec<(u64, u64)>, Vec<TypeRegistration>) {

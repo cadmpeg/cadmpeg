@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_core::parallelism::Schedule;
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::report::loss::LossNote;
 
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
@@ -10,8 +12,17 @@ use crate::loss::SldprtLossCode;
 
 const SUPPORT_PROJECTION_WORK: usize = 1_000_000;
 
-/// Steps across a support pcurve's parameter domain. The measurement samples
-/// the 31 interior parameters between the domain ends.
+fn check_schedule(checks: usize, workers: usize) -> Schedule {
+    if checks >= 16 {
+        Schedule::at_once(workers)
+    } else {
+        Schedule {
+            workers,
+            ..Schedule::default()
+        }
+    }
+}
+
 const SIDE_PCURVE_STEPS: u32 = 32;
 
 /// The departure above which the decoder states a sampled support distance:
@@ -23,8 +34,6 @@ fn sampled_threshold(stated: Option<f64>) -> f64 {
     })
 }
 
-/// Whether a stated fit tolerance is coarser than the linear resolution, so
-/// that a departure above it is above the construction's own statement.
 fn states_coarse_tolerance(stated: Option<f64>) -> bool {
     stated.is_some_and(|stated| stated > LINEAR_RESOLUTION_MM)
 }
@@ -56,13 +65,10 @@ impl Count {
     }
 }
 
-/// A sampled departure and the bound it exceeded.
 #[derive(Clone, Default)]
 struct Measured {
     count: usize,
     largest: f64,
-    /// Departures above a stated fit tolerance coarser than the linear
-    /// resolution; the others are above the linear resolution alone.
     above_stated: usize,
 }
 
@@ -74,12 +80,6 @@ impl Measured {
     }
 }
 
-/// The message of a sampled distance note: the count, how many departures are
-/// above the fit tolerance their construction states and how many above the
-/// linear resolution alone, and the largest distance (`sldprt.md` §7.3).
-///
-/// `opening` names the carriers and the sampled distance, and `kept` states
-/// what the decoder keeps.
 fn measured_note(count: &Measured, opening: &str, size: &str, kept: &str) -> String {
     let resolution_alone = count.count - count.above_stated;
     format!(
@@ -107,44 +107,24 @@ pub(crate) struct ApproximationCounts {
 }
 
 struct ModelLookups<'a> {
-    procedural_curves: std::collections::HashMap<
-        &'a str,
-        &'a cadmpeg_ir::geometry::ProceduralCurve,
-        cadmpeg_ir::index::FastBuildHasher,
-    >,
-    surfaces: std::collections::HashMap<
-        &'a cadmpeg_ir::ids::SurfaceId,
-        &'a cadmpeg_ir::geometry::Surface,
-        cadmpeg_ir::index::FastBuildHasher,
-    >,
+    records: TopologyRecords<'a>,
     surface_stamps: std::collections::HashMap<
         &'a cadmpeg_ir::ids::SurfaceId,
         Option<SupportStamp>,
-        cadmpeg_ir::index::FastBuildHasher,
+        cadmpeg_ir::identity_hash::FastBuildHasher,
     >,
 }
 
 impl<'a> ModelLookups<'a> {
     fn new(model: &'a cadmpeg_ir::document::Topology) -> Self {
         Self {
-            procedural_curves: model
-                .procedural_curves
-                .iter()
-                .map(|procedural| (procedural.id.as_str(), procedural))
-                .collect(),
-            surfaces: model
-                .surfaces
-                .iter()
-                .map(|surface| (&surface.id, surface))
-                .collect(),
+            records: TopologyRecords::new(model),
             surface_stamps: std::collections::HashMap::default(),
         }
     }
 }
 
 impl ApproximationCounts {
-    /// Run intersection support, support pcurve, and boundary pcurve checks
-    /// against one shared set of whole-model lookup maps and surface stamps.
     pub(super) fn measure_model(
         &mut self,
         model: &cadmpeg_ir::document::Topology,
@@ -154,7 +134,7 @@ impl ApproximationCounts {
         self.intersection_supports_with(model, solves, &mut lookups)?;
         let requested = cadmpeg_core::parallelism();
         self.intersection_side_pcurves_with(model, solves, &mut lookups, requested)?;
-        self.boundary_pcurves_with(model, &lookups.procedural_curves);
+        self.boundary_pcurves(&lookups.records);
         Ok(())
     }
 
@@ -174,7 +154,6 @@ impl ApproximationCounts {
         solves: Option<&ReplaySolves>,
         lookups: &mut ModelLookups<'a>,
     ) -> Result<(), cadmpeg_core::CodecError> {
-        use cadmpeg_core::parallelism::Schedule;
         use cadmpeg_ir::geometry::{procedural_curves::ProceduralCurveDefinition, CurveGeometry};
 
         type SupportCheck<'a> = (
@@ -196,7 +175,7 @@ impl ApproximationCounts {
             else {
                 continue;
             };
-            let Some(procedural) = lookups.procedural_curves.get(construction.as_str()) else {
+            let Some(procedural) = lookups.records.procedural_curves(construction.as_str()) else {
                 continue;
             };
             let ProceduralCurveDefinition::Intersection { context, .. } = procedural.definition()
@@ -211,7 +190,7 @@ impl ApproximationCounts {
             let [first, second] = context.sides();
             let sides = [first, second].map(|side| {
                 side.surface.as_ref().and_then(|id| {
-                    let surface = lookups.surfaces.get(id)?;
+                    let surface = lookups.records.surfaces(id.as_str())?;
                     let stamp = solves.and_then(|solves| {
                         *lookups
                             .surface_stamps
@@ -254,23 +233,10 @@ impl ApproximationCounts {
                 cadmpeg_parasolid::xt::emitted::replay_solves::FitWorkers::count,
             )
             .max(1);
-        let default_schedule = Schedule::default();
-        let ordered = Schedule {
-            serial_span: if checks.len() >= 16 && workers > 1 {
-                std::time::Duration::ZERO
-            } else {
-                default_schedule.serial_span
-            },
-            workers,
-        }
-        .ordered(
-            checks.len(),
-            |index| check_one(checks[index]),
-            || Some(()),
-            |(), index| check_one(checks[index]),
-        );
+        let schedule = check_schedule(checks.len(), workers);
+        let checked = schedule.map(checks.len(), |index| check_one(checks[index]));
         drop(permit);
-        for outcome in ordered.serial.into_iter().chain(ordered.parallel) {
+        for outcome in checked {
             let (maximum, complete, stated) = outcome?;
             if maximum > sampled_threshold(stated) {
                 self.support_deviation
@@ -283,24 +249,6 @@ impl ApproximationCounts {
         Ok(())
     }
 
-    /// Measure each support pcurve of a charted intersection curve against the
-    /// model-space curve between the chart parameters.
-    ///
-    /// A support lane holds one parameter pair per chart point, so its pcurve is
-    /// degree one in the support parameters and its image departs from the
-    /// intersection between those points. A pcurve built by inversion departs
-    /// in the same way, because its mapped-segment bound holds it to the
-    /// model-space chord and not to the curve between the chord's ends.
-    ///
-    /// Each lane is one support side of one construction, measured over every
-    /// curve record of that construction. Its departure is compared against
-    /// [`sampled_threshold`]. One pass runs its measurements on one schedule,
-    /// repeats an exact one from the site's solve memo, and gives each check
-    /// its own work budget so results do not depend on thread scheduling.
-    ///
-    /// # Errors
-    ///
-    /// Propagates an evaluator's resource limit.
     #[cfg(test)]
     pub(super) fn intersection_side_pcurves(
         &mut self,
@@ -331,31 +279,24 @@ impl ApproximationCounts {
     ) -> Result<(), cadmpeg_core::CodecError> {
         use std::collections::HashMap;
 
-        use cadmpeg_core::parallelism::Schedule;
         use cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide;
         use cadmpeg_ir::geometry::nurbs::NurbsCurve;
         use cadmpeg_ir::geometry::procedural_curves::{
             DirectedParameterRange, ProceduralCurveDefinition, SupportPcurve,
         };
         use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SurfaceGeometry};
-        use cadmpeg_ir::index::FastBuildHasher;
+        use cadmpeg_ir::identity_hash::FastBuildHasher;
         use cadmpeg_ir::topology::ParameterInterval;
         use cadmpeg_parasolid::xt::emitted::replay_solves::FitWorkers;
 
-        /// The measurement of one support lane, over the curve records of its
-        /// construction.
         #[derive(Default)]
         struct Lane {
             largest: f64,
             exceeds: bool,
-            /// The departure is above a stated fit tolerance coarser than the
-            /// linear resolution.
             above_stated: bool,
             unresolved: bool,
         }
 
-        /// One curve record measured against one support pcurve of its
-        /// construction.
         struct Check<'a> {
             construction: &'a str,
             side: usize,
@@ -364,7 +305,6 @@ impl ApproximationCounts {
             support: &'a IntcurveSupportSide,
             surface: &'a SurfaceGeometry,
             solved: ParameterInterval,
-            /// The exact stamps of the chart, the surface, and the pcurve.
             stamps: [Option<SupportStamp>; 3],
             stated: Option<f64>,
         }
@@ -378,7 +318,7 @@ impl ApproximationCounts {
             else {
                 continue;
             };
-            let Some(procedural) = lookups.procedural_curves.get(construction.as_str()) else {
+            let Some(procedural) = lookups.records.procedural_curves(construction.as_str()) else {
                 continue;
             };
             let ProceduralCurveDefinition::Intersection { context, .. } = procedural.definition()
@@ -398,7 +338,7 @@ impl ApproximationCounts {
                 let Some(surface) = support
                     .surface
                     .as_ref()
-                    .and_then(|id| lookups.surfaces.get(id))
+                    .and_then(|id| lookups.records.surfaces(id.as_str()))
                 else {
                     continue;
                 };
@@ -454,27 +394,11 @@ impl ApproximationCounts {
             };
             Ok::<_, cadmpeg_core::decode::ResourceLimit>(measured)
         };
-        let default_schedule = Schedule::default();
-        let ordered = Schedule {
-            serial_span: if checks.len() >= 16 && workers > 1 {
-                std::time::Duration::ZERO
-            } else {
-                default_schedule.serial_span
-            },
-            workers,
-        }
-        .ordered(
-            checks.len(),
-            |index| check_one(&checks[index]),
-            || Some(()),
-            |(), index| check_one(&checks[index]),
-        );
+        let schedule = check_schedule(checks.len(), workers);
+        let checked = schedule.map(checks.len(), |index| check_one(&checks[index]));
         drop(permit);
         let mut lanes: HashMap<(&str, usize), Lane, FastBuildHasher> = HashMap::default();
-        for (check, outcome) in checks
-            .iter()
-            .zip(ordered.serial.into_iter().chain(ordered.parallel))
-        {
+        for (check, outcome) in checks.iter().zip(checked) {
             let (maximum, complete) = outcome?;
             let lane = lanes.entry((check.construction, check.side)).or_default();
             lane.largest = lane.largest.max(maximum);
@@ -505,34 +429,14 @@ impl ApproximationCounts {
         self.inverse_boundary.add(distance);
     }
 
-    #[cfg(test)]
-    pub(super) fn boundary_pcurves(&mut self, model: &cadmpeg_ir::document::Topology) {
-        use std::collections::HashMap;
-
-        use cadmpeg_ir::index::FastBuildHasher;
-
-        let procedural_curves: HashMap<_, _, FastBuildHasher> = model
-            .procedural_curves
-            .iter()
-            .map(|procedural| (procedural.id.as_str(), procedural))
-            .collect();
-        self.boundary_pcurves_with(model, &procedural_curves);
-    }
-
-    fn boundary_pcurves_with<'a>(
-        &mut self,
-        model: &'a cadmpeg_ir::document::Topology,
-        procedural_curves: &std::collections::HashMap<
-            &'a str,
-            &'a cadmpeg_ir::geometry::ProceduralCurve,
-            cadmpeg_ir::index::FastBuildHasher,
-        >,
-    ) {
+    fn boundary_pcurves(&mut self, records: &TopologyRecords<'_>) {
         use std::collections::{HashMap, HashSet};
 
         use cadmpeg_ir::geometry::{procedural_curves::ProceduralCurveDefinition, CurveGeometry};
-        use cadmpeg_ir::index::FastBuildHasher;
+        use cadmpeg_ir::identity_hash::FastBuildHasher;
         use cadmpeg_parasolid::xt::emitted::fit::FIT_TOLERANCE_MM;
+
+        let model = records.geometry();
         let curve_chart_tolerances: HashMap<_, f64, FastBuildHasher> = model
             .curves
             .iter()
@@ -544,7 +448,7 @@ impl ApproximationCounts {
                 else {
                     return None;
                 };
-                let procedural = procedural_curves.get(construction.as_str())?;
+                let procedural = records.procedural_curves(construction.as_str())?;
                 if !matches!(
                     procedural.definition(),
                     ProceduralCurveDefinition::Intersection { .. }
@@ -568,11 +472,6 @@ impl ApproximationCounts {
                 Some((edge.id.as_str(), tolerance))
             })
             .collect();
-        let pcurves: HashMap<_, _, FastBuildHasher> = model
-            .pcurves
-            .iter()
-            .map(|pcurve| (pcurve.id.as_str(), pcurve))
-            .collect();
         let mut pcurve_tolerances: HashMap<_, (f64, f64), FastBuildHasher> = HashMap::default();
         let mut ordered_ids: Vec<&str> = Vec::new();
         let mut seen_ids: HashSet<&str, FastBuildHasher> = HashSet::default();
@@ -586,7 +485,7 @@ impl ApproximationCounts {
                 if id.contains(":pcurve#cylinder:") || id.contains(":pcurve#nurbs-surface-cache:") {
                     continue;
                 }
-                let Some(pcurve) = pcurves.get(id) else {
+                let Some(pcurve) = records.pcurves(id) else {
                     continue;
                 };
                 let Some(fit) = pcurve
@@ -730,13 +629,6 @@ impl ApproximationCounts {
     }
 }
 
-/// The largest sampled distance between a charted intersection curve and the
-/// support image of one of its side pcurves, over the interior of the curve's
-/// parameter domain.
-///
-/// The endpoints are certified by the attachment rule, so they are not
-/// sampled. A sample that no evaluator resolves leaves the departure over the
-/// other samples and makes the measurement incomplete.
 fn side_pcurve_departure(
     chart: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
     pcurve: &cadmpeg_ir::geometry::procedural_curves::SupportPcurve,
@@ -756,7 +648,6 @@ fn side_pcurve_departure(
     };
     let [low, high] = domain.endpoints();
     let budget = cadmpeg_core::decode::WorkBudget::new(SUPPORT_PROJECTION_WORK);
-    // A parameter-space query reaches a surface parameter, not a point.
     let without_point = |failure: EvaluationFailure<Point2>| match failure {
         EvaluationFailure::NoValue | EvaluationFailure::NonFinite(_) => EvaluationFailure::NoValue,
         EvaluationFailure::WorkExhausted => EvaluationFailure::WorkExhausted,
@@ -818,54 +709,33 @@ fn support_deviation(
             let point = eval::decode::nurbs_curve_point_at(admission, curve, parameter)?;
             let image = match surface.solved() {
                 Some(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
-                    let seeded = match seed {
-                        Some(prev) => eval::nurbs_surface_parameter_and_point_near_point(
+                    let nearest = |start| {
+                        eval::nurbs_surface_parameter_and_point_near_point(
                             admission,
                             nurbs,
                             point.get(),
-                            Some(prev),
+                            start,
                         )
-                        .map_err(EvaluationFailure::ResourceLimit)?,
+                        .map_err(EvaluationFailure::ResourceLimit)
+                    };
+                    let miss = |found: &Option<(_, cadmpeg_ir::units::FinitePoint3)>| {
+                        found.map_or(f64::INFINITY, |(_, on)| on.get().distance(point.get()))
+                    };
+                    let mut found = match seed {
+                        Some(_) => nearest(seed)?,
                         None => None,
                     };
-                    if let Some((uv, found)) = seeded {
-                        if point.get().distance(found.get())
-                            <= cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM
-                        {
-                            seed = Some(uv.get());
-                            found
-                        } else {
-                            let fallback = eval::nurbs_surface_parameter_and_point_near_point(
-                                admission,
-                                nurbs,
-                                point.get(),
-                                None,
-                            )
-                            .map_err(EvaluationFailure::ResourceLimit)?;
-                            let (best_uv, best_point) = match fallback {
-                                Some((f_uv, f_pt))
-                                    if point.get().distance(f_pt.get())
-                                        < point.get().distance(found.get()) =>
-                                {
-                                    (f_uv, f_pt)
-                                }
-                                _ => (uv, found),
-                            };
-                            seed = Some(best_uv.get());
-                            best_point
+                    // A seeded search can stop on another turn of the surface.
+                    if miss(&found) > cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM
+                    {
+                        let other = nearest(None)?;
+                        if miss(&other) < miss(&found) {
+                            found = other;
                         }
-                    } else {
-                        let (uv, found) = eval::nurbs_surface_parameter_and_point_near_point(
-                            admission,
-                            nurbs,
-                            point.get(),
-                            None,
-                        )
-                        .map_err(EvaluationFailure::ResourceLimit)?
-                        .ok_or(EvaluationFailure::NoValue)?;
-                        seed = Some(uv.get());
-                        found
                     }
+                    let (uv, on) = found.ok_or(EvaluationFailure::NoValue)?;
+                    seed = Some(uv.get());
+                    on
                 }
                 _ => {
                     let uv = eval::analytic_surface_parameters(surface, point.get())

@@ -3,10 +3,10 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use cadmpeg_check::validate::PmiContexts;
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::drawings::{
-    Drawing, DrawingDefinition, DrawingId, DrawingSet, Placed, ScaleFrom, Sheet, SheetSize,
+    Drawing, DrawingDefinition, DrawingId, DrawingSet, Placed, ProjectionGroup, Sheet, SheetSize,
     Template, View,
 };
 use cadmpeg_ir::ids::BodyId;
@@ -16,14 +16,16 @@ use cadmpeg_ir::pmi::PmiTarget;
 use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::scalar::{Angle, PositiveReal};
-use cadmpeg_ir::validate::PmiContexts;
 use cadmpeg_ir::CadIr;
 
-use super::pmi::{listed, literal, occurrence};
+use super::charges::{Charged, Charges};
+use super::instances::ProductGraph;
+use super::pmi::{literal, occurrence};
+use super::representations::Uses;
 use super::Builder;
+use crate::dialect::StepSchema;
 use crate::geometry;
-use crate::loss::StepLossCode;
-use crate::options::StepSchema;
+use crate::loss::{told, StepLossCode};
 use crate::writer::{refs, string, Emitter, Ref};
 
 mod camera;
@@ -32,16 +34,13 @@ mod extent;
 
 use extent::Extents;
 
-/// The drawings that are written and where each frame is in the file.
 #[derive(Default)]
 pub(super) struct Plan<'a> {
     sets: Vec<(&'a Drawing, &'a DrawingSet)>,
     sheets: Vec<PlannedSheet<'a>>,
     views: BTreeMap<&'a str, PlannedView<'a>>,
-    /// The frame of each sheet, view, group and clip. `None` is a frame that is
-    /// at more than one place or at none.
     frames: BTreeMap<&'a str, Option<Frame<'a>>>,
-    charges: Charges<'a>,
+    charges: Charges<'a, Drawing>,
 }
 
 struct PlannedSheet<'a> {
@@ -56,18 +55,15 @@ struct PlannedView<'a> {
     drawing: &'a Drawing,
     view: &'a View,
     scale: Option<PositiveReal>,
-    /// What the group that lists the view shows.
     group: &'a [InstanceTarget<PmiTarget>],
 }
 
-/// One place of a view on a sheet.
 struct Listing<'a> {
     view: &'a str,
     position: Option<[f64; 2]>,
     rotation: Option<f64>,
 }
 
-/// A frame in the coordinates of the items of a sheet or a view.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct Frame<'a> {
     area: &'a str,
@@ -76,7 +72,6 @@ pub(super) struct Frame<'a> {
 }
 
 impl Frame<'_> {
-    /// The point `at` and the rotation `rotation` of the frame in the area.
     pub(super) fn place(&self, at: [f64; 2], rotation: Option<Angle>) -> ([f64; 2], Option<f64>) {
         let [x, y] = turned(at, self.turn);
         let rotation = match rotation {
@@ -87,7 +82,6 @@ impl Frame<'_> {
     }
 }
 
-/// A presentation that is written as an item of a sheet or a view.
 pub(super) struct Placement<'a> {
     pub(super) area: &'a str,
     pub(super) item: Ref,
@@ -100,70 +94,22 @@ fn turned([x, y]: [f64; 2], turn: f64) -> [f64; 2] {
     [cos * x - sin * y, sin * x + cos * y]
 }
 
-/// Where a list of placed items is on its sheet, and what a view in it takes
-/// from the group and the sheet that list it.
 #[derive(Clone, Copy)]
 struct Base<'a> {
     position: Option<[f64; 2]>,
     rotation: Option<f64>,
     sheet_scale: Option<PositiveReal>,
-    scale: Option<PositiveReal>,
-    scale_from: Option<ScaleFrom>,
-    shows: &'a [InstanceTarget<PmiTarget>],
+    group: Option<&'a ProjectionGroup>,
 }
 
-impl Base<'_> {
-    /// The scale in force for `view`.
-    fn scale_of(&self, view: &View) -> Option<PositiveReal> {
-        let from_sheet = [view.scale_from, self.scale_from].contains(&Some(ScaleFrom::Sheet));
-        let sheet = self.sheet_scale.filter(|_| from_sheet);
-        view.scale.or(self.scale).or(sheet)
-    }
-}
+impl Charged for Drawing {
+    const NOUN: &'static str = "drawing(s)";
+    const OMITTED: StepLossCode = StepLossCode::DrawingPresentationRecordsOmitted;
+    const REDUCED: StepLossCode = StepLossCode::DrawingReduced;
+    const ASSUMED: StepLossCode = StepLossCode::DrawingCameraAssumed;
 
-/// The drawings that the writer drops or reduces, by what is lost.
-#[derive(Default)]
-struct Charges<'a> {
-    by_code: BTreeMap<(StepLossCode, &'static str), BTreeSet<&'a str>>,
-}
-
-impl<'a> Charges<'a> {
-    fn not_written(&mut self, drawing: &'a Drawing, why: &'static str) {
-        self.add(
-            StepLossCode::DrawingPresentationRecordsOmitted,
-            drawing,
-            why,
-        );
-    }
-
-    fn reduced(&mut self, drawing: &'a Drawing, what: &'static str) {
-        self.add(StepLossCode::DrawingReduced, drawing, what);
-    }
-
-    fn assumed(&mut self, drawing: &'a Drawing, what: &'static str) {
-        self.add(StepLossCode::DrawingCameraAssumed, drawing, what);
-    }
-
-    fn add(&mut self, code: StepLossCode, drawing: &'a Drawing, what: &'static str) {
-        let ids = self.by_code.entry((code, what)).or_default();
-        ids.insert(drawing.id.as_str());
-    }
-
-    fn notes(&self) -> Vec<(StepLossCode, String)> {
-        let notes = self.by_code.iter().map(|((code, what), ids)| {
-            let verb = match code {
-                StepLossCode::DrawingReduced => "were written to STEP without",
-                StepLossCode::DrawingCameraAssumed => "were written to STEP with an assumed",
-                _ => "were not written to STEP;",
-            };
-            let message = format!(
-                "{} drawing(s) {verb} {what}: {}",
-                ids.len(),
-                listed(ids.iter().copied())
-            );
-            (*code, message)
-        });
-        notes.collect()
+    fn id(&self) -> &str {
+        self.id.as_str()
     }
 }
 
@@ -171,8 +117,6 @@ impl<'a> Plan<'a> {
     pub(super) fn of(ir: &'a CadIr, schema: StepSchema) -> Self {
         let mut plan = Self::default();
         let drawings = &ir.model.drawings;
-        // The flat texts and their links are PMI, and no camera can satisfy the
-        // rules of the older schemas.
         if !schema.supports_semantic_pmi() {
             for drawing in drawings {
                 plan.charges
@@ -220,9 +164,7 @@ impl<'a> Plan<'a> {
                 position: Some([0.0; 2]),
                 rotation: None,
                 sheet_scale: sheet.scale,
-                scale: None,
-                scale_from: None,
-                shows: &[],
+                group: None,
             };
             plan.flatten(
                 drawing,
@@ -246,8 +188,6 @@ impl<'a> Plan<'a> {
         plan
     }
 
-    /// The place of a point of `on` in the items of a sheet or a view that is
-    /// written.
     pub(super) fn place(
         &self,
         on: &DrawingId,
@@ -300,12 +240,12 @@ impl<'a> Plan<'a> {
             };
             let (items, base) = match &drawing.definition {
                 DrawingDefinition::View(view) => {
-                    let scale = base.scale_of(view);
+                    let scale = view.scale_in_force(base.group, base.sheet_scale);
                     let planned = self.views.entry(id).or_insert(PlannedView {
                         drawing,
                         view,
                         scale,
-                        group: base.shows,
+                        group: base.group.map_or(&[], |group| &group.shows),
                     });
                     if planned.scale != scale {
                         let what = "its scale where it is listed again";
@@ -329,9 +269,7 @@ impl<'a> Plan<'a> {
                 DrawingDefinition::ProjectionGroup(group) => (
                     &group.items,
                     Base {
-                        scale: group.scale,
-                        scale_from: group.scale_from,
-                        shows: &group.shows,
+                        group: Some(group),
                         ..inner
                     },
                 ),
@@ -431,38 +369,27 @@ fn owners(definitions: &[ProductDefinition]) -> HashMap<&str, Option<&str>> {
 fn states(ir: &CadIr) -> HashMap<&str, &[BodyId]> {
     let states = ir.design.scopes.iter().flat_map(|scope| &scope.current);
     states
-        .filter_map(|state| match &state.at {
-            Position::After(Member::Feature(feature)) => {
-                Some((feature.as_str(), state.bodies.as_slice()))
-            }
-            _ => None,
-        })
+        .filter_map(|state| Some((state.at.feature()?.as_str(), state.bodies.as_slice())))
         .collect()
 }
 
 struct Writer<'b, 'a> {
     b: &'b mut Builder<'a>,
-    /// The context of the model, and that of the sheets and the views.
     model: Ref,
     flat: Ref,
-    charges: Charges<'a>,
+    charges: Charges<'a, Drawing>,
     contexts: PmiContexts<'a>,
     by_id: BTreeMap<&'a str, &'a Drawing>,
     areas: HashMap<&'a str, Ref>,
-    /// The cameras of each shape representation.
     cameras: BTreeMap<u64, Vec<Ref>>,
-    extents: Extents<'a>,
-    root: Option<&'a ProductDefinition>,
-    /// The definition that lists each body, or `None` where an instance does.
+    extents: Extents<'b>,
+    root: Option<&'b ProductDefinition>,
     owners: HashMap<&'a str, Option<&'a str>>,
-    /// The bodies that result from each feature.
     states: HashMap<&'a str, &'a [BodyId]>,
-    /// The shape representations of some bodies of a product.
     parts: HashMap<Vec<u64>, Ref>,
     hidden: Vec<Ref>,
 }
 
-/// A written view, and the map by which a sheet places it.
 struct Mapped {
     origin: Ref,
     view: Ref,
@@ -470,11 +397,11 @@ struct Mapped {
 }
 
 impl<'a> Builder<'a> {
-    /// Writes the drawings that `plan` holds, with `placements` as items.
     pub(super) fn emit_drawings(
         &mut self,
         plan: Plan<'a>,
         placements: &[Placement<'a>],
+        graph: &ProductGraph<'a>,
         model: Ref,
     ) {
         let Plan {
@@ -486,7 +413,7 @@ impl<'a> Builder<'a> {
         } = plan;
         let ir = self.ir;
         if sheets.is_empty() && sets.is_empty() {
-            return self.charge_drawings(&charges);
+            return self.charge(&charges);
         }
         let flat = if sheets.is_empty() {
             model
@@ -513,11 +440,11 @@ impl<'a> Builder<'a> {
                 .collect(),
             areas: HashMap::new(),
             cameras: BTreeMap::new(),
-            extents: Extents::new(&ir.model.product_definitions, &ir.model.occurrences),
-            root: ir
-                .model
-                .product_definitions
+            extents: Extents::new(graph),
+            root: graph
+                .definitions
                 .iter()
+                .map(|definition| &**definition)
                 .find(|definition| definition.is_root()),
             owners: owners(&ir.model.product_definitions),
             states: states(ir),
@@ -538,14 +465,6 @@ impl<'a> Builder<'a> {
         writer.finish(placements);
     }
 
-    fn charge_drawings(&mut self, charges: &Charges<'_>) {
-        for (code, message) in charges.notes() {
-            self.loss(code, message);
-        }
-    }
-
-    /// The context of the sheets and the views: a plane in millimetres and
-    /// radians.
     fn emit_flat_context(&mut self) -> Ref {
         let length = self.emit_length_unit();
         let angle = self.emit_angle_unit();
@@ -698,7 +617,6 @@ impl<'a> Writer<'_, 'a> {
         self.area(drawing, reference);
     }
 
-    /// The curves and the texts of the template of a sheet.
     fn template(&mut self, planned: &PlannedSheet<'a>) -> Vec<Ref> {
         let Some(DrawingDefinition::Template(Template {
             geometry: Some(geometry),
@@ -786,7 +704,6 @@ impl<'a> Writer<'_, 'a> {
                 let own = stated(&sheet.number)
                     .filter(|number| numbers.get(*number) == Some(&false))
                     .map(str::to_owned);
-                // One sheet can have the identifier that states nothing.
                 let blank = (sheet.number.is_none() && !unnumbered).then(String::new);
                 unnumbered |= blank.is_some();
                 let number = own.or(blank).unwrap_or_else(|| {
@@ -846,46 +763,40 @@ impl<'a> Writer<'_, 'a> {
         if !self.hidden.is_empty() {
             self.b.emitter.emit("INVISIBILITY", &refs(&self.hidden));
         }
-        self.b.charge_drawings(&self.charges);
+        self.b.charge(&self.charges);
     }
 
     /// Links each presentation to what it depicts. ISO 10303-43
     /// `item_identified_representation_usage` UR1 and UR2 admit an item and a
     /// definition once in a sheet or a view.
     fn associations(&mut self, placements: &[Placement<'a>]) {
-        let mut links = BTreeSet::new();
+        let mut links = Uses::default();
         let mut lost = BTreeSet::new();
         for placement in placements {
             let Some(area) = self.areas.get(placement.area).copied() else {
                 continue;
             };
             for definition in &placement.definitions {
-                let used = [placement.item, *definition]
-                    .iter()
-                    .any(|end| links.contains(&(area.0, end.0)));
-                if used {
+                let ends = [(area, placement.item), (area, *definition)];
+                if !links.first(ends) {
                     lost.insert(placement.annotation);
                     continue;
                 }
-                links.extend([(area.0, placement.item.0), (area.0, definition.0)]);
                 self.b.emitter.emit(
                     "DRAUGHTING_MODEL_ITEM_ASSOCIATION",
                     &format!("'','',{definition},{area},{}", placement.item),
                 );
             }
         }
-        if !lost.is_empty() {
-            let message = format!(
-                "{} PMI annotation(s) were written to STEP without a further link of a presentation on a drawing: {}",
-                lost.len(),
-                listed(lost.iter().copied())
-            );
-            self.b.loss(StepLossCode::PmiAnnotationReduced, message);
-        }
+        self.b.losses.extend(told(
+            StepLossCode::PmiAnnotationReduced,
+            "PMI annotation(s)",
+            "were written to STEP without a further link of a presentation on a drawing",
+            &lost,
+        ));
     }
 }
 
-/// An `AXIS2_PLACEMENT_2D`. A placement that states no rotation states no axis.
 pub(super) fn flat_placement(e: &mut Emitter, at: [f64; 2], rotation: Option<f64>) -> Ref {
     let x_axis = rotation.map(|rotation| {
         let [x, y] = turned([1.0, 0.0], rotation);

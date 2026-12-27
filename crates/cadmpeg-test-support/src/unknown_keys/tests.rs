@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use std::cell::Cell;
+use std::sync::Mutex;
 
-use super::{normalise, object_at_mut, probe_key, sweep, Probed, Step, UNKNOWN_KEY};
+use super::{normalise, sweep, Step};
 use cadmpeg_core::json;
 use serde::Deserialize;
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -50,8 +51,8 @@ fn equal_child_keys_under_different_parent_variants_are_both_probed() {
         let swept = sweep(
             &document,
             &json!({"items": []}),
-            |probe| Document::deserialize(probe).is_ok(),
-            &mut Probed::default(),
+            |probe| Document::deserialize(probe).map(drop),
+            &Mutex::default(),
         )
         .expect("every path comes from the document");
         assert_eq!(
@@ -72,18 +73,18 @@ fn a_graft_an_earlier_document_produced_is_not_read_again() {
     let reads = Cell::new(0_usize);
     let accepts = |probe: &Value| {
         reads.set(reads.get() + 1);
-        Document::deserialize(probe).is_ok()
+        Document::deserialize(probe).map(drop)
     };
     let empty = json!({"items": []});
-    let fresh = sweep(&second, &empty, accepts, &mut Probed::default())
+    let fresh = sweep(&second, &empty, accepts, &Mutex::default())
         .expect("every path comes from the document");
     let fresh_reads = reads.replace(0);
 
-    let mut probed = Probed::default();
-    sweep(&first, &empty, accepts, &mut probed).expect("every path comes from the document");
+    let probed = Mutex::default();
+    sweep(&first, &empty, accepts, &probed).expect("every path comes from the document");
     reads.set(0);
     let shared =
-        sweep(&second, &empty, accepts, &mut probed).expect("every path comes from the document");
+        sweep(&second, &empty, accepts, &probed).expect("every path comes from the document");
 
     assert_eq!(shared.accepting, fresh.accepting);
     assert_eq!(
@@ -124,8 +125,8 @@ fn an_element_the_empty_document_cannot_hold_is_probed_in_its_member() {
     let swept = sweep(
         &document,
         &json!({"meta": null, "items": []}),
-        |probe| NestedDocument::deserialize(probe).is_ok(),
-        &mut Probed::default(),
+        |probe| NestedDocument::deserialize(probe).map(drop),
+        &Mutex::default(),
     )
     .expect("every path comes from the document");
     assert_eq!(
@@ -134,18 +135,6 @@ fn an_element_the_empty_document_cannot_hold_is_probed_in_its_member() {
     );
     assert_eq!(swept.swept, 4);
     assert_eq!(swept.fallbacks, 0);
-}
-
-#[test]
-fn missing_probe_target_is_an_error_instead_of_a_skipped_probe() {
-    let mut document = json!({"items": [null]});
-    for path in [
-        vec![Step::Key("missing".into())],
-        vec![Step::Key("items".into()), Step::Index(1)],
-        vec![Step::Key("items".into()), Step::Index(0)],
-    ] {
-        assert!(object_at_mut(&mut document, &path).is_err());
-    }
 }
 
 #[test]
@@ -182,8 +171,8 @@ fn an_existing_sentinel_member_is_preserved_while_probing() {
     let swept = sweep(
         &document,
         &json!({"items": []}),
-        |probe| ExistingSentinelDocument::deserialize(probe).is_ok(),
-        &mut Probed::default(),
+        |probe| ExistingSentinelDocument::deserialize(probe).map(drop),
+        &Mutex::default(),
     )
     .expect("every path comes from the document");
 
@@ -193,11 +182,42 @@ fn an_existing_sentinel_member_is_preserved_while_probing() {
     );
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SourceNamesDocument {
+    #[serde(rename = "items")]
+    _items: Vec<SourceNames>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SourceNames {
+    #[serde(rename = "lists")]
+    _lists: std::collections::BTreeMap<String, Vec<u32>>,
+}
+
 #[test]
-fn probe_key_uses_the_first_absent_suffix() {
-    let fields = Map::from_iter([
-        (UNKNOWN_KEY.to_owned(), Value::Null),
-        (format!("{UNKNOWN_KEY}_"), Value::Null),
-    ]);
-    assert_eq!(probe_key(&fields), format!("{UNKNOWN_KEY}__"));
+fn an_object_that_refuses_the_key_by_name_is_read_once_and_a_map_with_each_kind_of_value() {
+    let document = json!({"items": [{"lists": {"a": [1]}}]});
+    let reads = Cell::new(0_usize);
+    let swept = sweep(
+        &document,
+        &json!({"items": []}),
+        |probe| {
+            reads.set(reads.get() + 1);
+            SourceNamesDocument::deserialize(probe).map(drop)
+        },
+        &Mutex::default(),
+    )
+    .expect("every path comes from the document");
+    assert_eq!(
+        swept.accepting.into_iter().collect::<Vec<_>>(),
+        ["/items/#/lists"],
+    );
+    let unchanged_document = 1;
+    let refusing_objects = 2;
+    assert_eq!(
+        reads.get(),
+        unchanged_document + refusing_objects + super::probe_values().len()
+    );
 }

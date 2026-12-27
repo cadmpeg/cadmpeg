@@ -61,8 +61,6 @@ fuzz_target!(|data: &[u8]| {
             )
             .is_err()
         {
-            // Arbitrary native input can have an unreadable unknown arena or
-            // already own the fixture identity. Neither reaches this export probe.
             return;
         }
         Some(source_fidelity)
@@ -77,8 +75,6 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     if attached_unknown {
-        // Without a retained IGES source image the writer synthesizes and omits
-        // quarantined `unknowns` stubs without charging an extra omission loss.
         assert!(matches!(
             plan.report().write_path(),
             WritePath::Synthesized { .. }
@@ -105,7 +101,7 @@ fuzz_target!(|data: &[u8]| {
     let decoded = codec
         .decode(&mut decode, &DecodeOptions::default())
         .expect("writer output must decode");
-    assert!(cadmpeg_ir::validate_neutral(decoded.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
         .expect("validate the neutral model")
         .is_ok());
     if attached_unknown {
@@ -156,7 +152,7 @@ fuzz_target!(|data: &[u8]| {
         let edited = codec
             .decode(&mut edited_decode, &DecodeOptions::default())
             .expect("edited writer output must decode");
-        assert!(cadmpeg_ir::validate_neutral(edited.ir())
+        assert!(cadmpeg_check::validate::validate_neutral(edited.ir())
             .expect("validate the neutral model")
             .is_ok());
     }

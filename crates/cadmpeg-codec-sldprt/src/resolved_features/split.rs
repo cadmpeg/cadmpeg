@@ -4,8 +4,8 @@ use cadmpeg_core::decode::View;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::scalars::FeatureObjects;
-use crate::carchive::declaration::declaration_at;
 use crate::carchive::rules::feature::opens_with_tail_marker;
+use crate::declaration::declaration_at;
 use crate::layout::feature_object_block_tail as block_tail;
 use crate::layout::split_first_surface_identity_short as identity;
 use crate::layout::split_surface_prefix as prefix;
@@ -197,10 +197,6 @@ fn read_prefix<'a>(
     found
 }
 
-/// The prefix values of each Split feature over the lanes that name it, and
-/// the features whose lanes read different prefixes. A lane whose span yields
-/// no prefix is no evidence about the feature: only lanes that read a prefix
-/// are compared, and a field two of them disagree on is not stated.
 fn merge_prefixes<'a>(
     readings: impl IntoIterator<Item = (String, Option<SurfacePrefix<'a>>)>,
 ) -> (

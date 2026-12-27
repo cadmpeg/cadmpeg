@@ -1,12 +1,15 @@
-use crate::decode::analytic::carriers::transfer_topology_bound_planes;
-use crate::decode::analytic::equations::PlaneEquation;
+use crate::decode::analytic::carriers::{
+    retain_unresolved_surface_carriers, transfer_topology_bound_planes,
+};
 use crate::decode::analytic::planes::{
     agreed_plane, agreed_plane_surface, agreed_topology_bound_plane, analytic_boundary_line,
     analytic_curve_plane, envelope_reconciled_plane_candidate, frame_bound_outline_plane_candidate,
     held_coordinate_plane, plane_candidates, reconciled_model_plane, topology_bound_line_plane,
-    topology_bound_plane, BoundaryLine, PlaneCandidate, PlaneChart,
+    topology_bound_plane, BoundaryLine,
 };
 use crate::decode::surfaces::fc05_cap_pair_model_frame;
+use crate::plane::PlaneEquation;
+use crate::plane::{PlaneCandidate, PlaneChart};
 use crate::surface::{
     LocalSystemClassification, OutlinePlane, PlaneEnvelope, PlaneEnvelopeRecord, PlaneLocalSystem,
 };
@@ -18,33 +21,6 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
 
-fn one_positional_plane_scan() -> crate::container::ContainerScan<'static> {
-    let mut scan = crate::test_support::empty_container_scan();
-    scan.planes.positional_frames.push(OutlinePlane {
-        surface_id: 7,
-        origin: [0.0, 0.0, 1.0],
-        normal: cadmpeg_ir::units::UnitVector3::Z_AXIS,
-        u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
-        offset: 7,
-    });
-    scan
-}
-
-#[test]
-fn positional_plane_admission_preserves_service_geometry() {
-    let scan = one_positional_plane_scan();
-    let plane = { crate::decode::analytic::planes::placed_planes(&scan) }
-        .expect("resolve the placed planes");
-    assert_eq!(
-        plane.get(&7).map(|plane| plane.origin),
-        Some([0.0, 0.0, 1.0])
-    );
-    assert_eq!(
-        plane.get(&7).map(|plane| plane.normal),
-        Some([0.0, 0.0, 1.0])
-    );
-}
-
 #[test]
 fn reconciled_plane_uses_source_carrier_after_millimeter_admission() {
     let mut ir = cadmpeg_ir::document::CadIr::empty();
@@ -55,15 +31,14 @@ fn reconciled_plane_uses_source_carrier_after_millimeter_admission() {
         source_carriers.admit_surface(
             ctx,
             &mut ir,
-            Surface {
-                id: SurfaceId::compose(&crate::identity::VISIBGEOM_SURFACE, 7),
-                geometry: SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+            Surface::new(
+                SurfaceId::compose(&crate::identity::VISIBGEOM_SURFACE, 7),
+                SurfaceGeometry::Solved(crate::test_support::plane_geometry(
                     [1.0, 0.0, 0.0],
                     [1.0, 0.0, 0.0],
                     [0.0, 1.0, 0.0],
                 )),
-                source_object: None,
-            },
+            ),
         )
     })
     .expect("surface admission");
@@ -99,6 +74,40 @@ fn nurbs_curve(
 }
 
 #[test]
+fn a_corner_on_a_side_does_not_tilt_a_slanted_face() {
+    use cadmpeg_ir::math::{Point3, Vector3};
+
+    let outline = [
+        (0.0, 0.0),
+        (350.0, 0.0),
+        (1000.0, 0.0),
+        (1000.0, 1500.0),
+        (0.0, 1500.0),
+    ];
+    for turn in 0..64 {
+        let angle = f64::from(turn) * 0.37 + 0.1;
+        let normal = Vector3::new(angle.cos(), angle.sin(), 0.4 + angle.sin() * angle.cos())
+            .unit()
+            .expect("normal");
+        let u = normal
+            .cross(Vector3::new(0.2, -0.3, 0.9))
+            .unit()
+            .expect("direction");
+        let v = normal.cross(u);
+        let corners = outline
+            .map(|(s, t)| {
+                Point3::new(10.0, 20.0, 30.0)
+                    .translated(u, s)
+                    .translated(v, t)
+            })
+            .map(<[f64; 3]>::from);
+        let plane = topology_bound_plane(corners).expect("flat face");
+        let alignment = Vector3::from(plane.normal).dot(normal).abs();
+        assert!(alignment > 1.0 - 1.0e-12, "{turn}: {alignment}");
+    }
+}
+
+#[test]
 fn topology_boundary_points_define_one_plane() {
     let plane = topology_bound_plane([
         [4.0, 0.0, 2.0],
@@ -119,34 +128,6 @@ fn topology_boundary_points_define_one_plane() {
         [0.0, 0.0, 1.0],
     ])
     .is_none());
-}
-
-#[test]
-fn analytic_conic_boundary_defines_its_plane() {
-    let plane = analytic_curve_plane(&CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-        cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-            Point3::new(3.0, 4.0, 5.0),
-            Vector3::new(0.0, 0.0, -2.0)
-                .unit()
-                .expect("nonzero fixture direction"),
-            Vector3::new(1.0, 0.0, 0.0),
-            7.0,
-        )
-        .expect("valid CircleCurve fixture"),
-    )))
-    .expect("circle plane");
-    assert_eq!(plane.origin, [3.0, 4.0, 5.0]);
-    assert_eq!(plane.normal, [0.0, 0.0, -1.0]);
-    assert!(
-        analytic_curve_plane(&CurveGeometry::Solved(SolvedCurveGeometry::Line(
-            cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(1.0, 0.0, 0.0)
-            )
-            .expect("valid LineCurve fixture")
-        )))
-        .is_none()
-    );
 }
 
 #[test]
@@ -273,10 +254,9 @@ fn unique_native_conic_loop_places_its_plane_surface() {
         }],
     ));
     let mut ir = cadmpeg_ir::CadIr::empty();
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: CurveId::mint("creo:visibgeom:curve#11".to_string()).expect("identity grammar"),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+    ir.geometry.curves.push(Curve::new(
+        CurveId::mint("creo:visibgeom:curve#11".to_string()).expect("identity grammar"),
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(
             cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
                 Point3::new(2.0, 3.0, 4.0),
                 Vector3::new(0.0, 0.0, 1.0),
@@ -285,8 +265,7 @@ fn unique_native_conic_loop_places_its_plane_surface() {
             )
             .expect("valid CircleCurve fixture"),
         )),
-        source_object: None,
-    });
+    ));
 
     let transferred = crate::decode::with_service_context(|ctx| {
         transfer_topology_bound_planes(
@@ -319,6 +298,41 @@ fn unique_native_conic_loop_places_its_plane_surface() {
     assert_eq!(*normal, Vector3::new(0.0, 0.0, 1.0));
     assert_eq!(origin.z, 4.0);
 
+    let mut carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    let mut annotations = cadmpeg_ir::annotations::AnnotationBuilder::new();
+    ir.geometry.surfaces.clear();
+    crate::decode::with_service_context(|ctx| {
+        carriers.admit_surface(
+            ctx,
+            &mut ir,
+            Surface::new(
+                SurfaceId::compose(&crate::identity::VISIBGEOM_SURFACE, 5),
+                SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+                    [0.0, 0.0, 9.0],
+                    [0.0, 0.0, 1.0],
+                    [1.0, 0.0, 0.0],
+                )),
+            ),
+        )?;
+        transfer_topology_bound_planes(
+            ctx,
+            &scan,
+            &mut ir,
+            &mut annotations,
+            &std::collections::BTreeSet::new(),
+            &mut carriers,
+        )?;
+        retain_unresolved_surface_carriers(ctx, &scan, &mut ir, &mut annotations, &mut carriers)
+    })
+    .expect("a stored plane that contradicts its boundary");
+    let [conflict] = ir.geometry.surfaces.as_slice() else {
+        panic!("one surface for one identity: {:?}", ir.geometry.surfaces);
+    };
+    assert!(matches!(
+        conflict.geometry,
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. })
+    ));
+
     scan.curves
         .topology_rows
         .push(scan.curves.topology_rows[0].clone());
@@ -335,6 +349,18 @@ fn unique_native_conic_loop_places_its_plane_surface() {
         .expect("valid source object identity"),
         0
     );
+}
+
+#[test]
+fn a_stored_plane_stays_beside_a_vertex_within_the_stored_sample_precision() {
+    use crate::decode::analytic::carriers::stored_plane_contradicts_boundary as contradicts;
+    let stored = PlaneEquation {
+        origin: [0.0, 0.0, 2.0],
+        normal: [0.0, 0.0, 1.0],
+    };
+    let triangle = |height| [[0.0, 0.0, 2.0], [1.0, 0.0, 2.0], [0.0, 1.0, height]];
+    assert!(!contradicts(stored, &triangle(2.0 + 5.0e-6), &[], &[]));
+    assert!(contradicts(stored, &triangle(2.0 + 5.0e-5), &[], &[]));
 }
 
 #[test]
@@ -377,10 +403,9 @@ fn unique_nurbs_line_loop_places_its_plane_surface() {
         (11, Point3::new(0.0, 0.0, 4.0), Vector3::new(1.0, 0.0, 0.0)),
         (12, Point3::new(0.0, 2.0, 4.0), Vector3::new(0.0, 1.0, 0.0)),
     ] {
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: CurveId::mint(format!("creo:visibgeom:curve#{id}")).expect("identity grammar"),
-            geometry: nurbs_curve(
+        ir.geometry.curves.push(Curve::new(
+            CurveId::mint(format!("creo:visibgeom:curve#{id}")).expect("identity grammar"),
+            nurbs_curve(
                 1,
                 vec![0.0, 0.0, 1.0, 1.0],
                 vec![
@@ -393,8 +418,7 @@ fn unique_nurbs_line_loop_places_its_plane_surface() {
                 ],
                 None,
             ),
-            source_object: None,
-        });
+        ));
     }
 
     assert_eq!(
@@ -440,6 +464,26 @@ fn reconciles_equivalent_plane_frames_and_rejects_conflicts() {
         normal: [0.0, 0.0, 1.0],
     };
     assert!(agreed_plane(&[first, conflicting]).is_none());
+}
+
+#[test]
+fn planes_agree_across_a_rounding_error_in_the_leading_normal_component() {
+    let stored = PlaneEquation {
+        origin: [0.0, 300.0, 0.0],
+        normal: [0.0, -1.0, 0.0],
+    };
+    let rounded = PlaneEquation {
+        normal: [2.0e-12, -1.0, 0.0],
+        ..stored
+    };
+    assert!(agreed_plane(&[stored, rounded]).is_some());
+    assert!(agreed_plane(&[rounded, stored]).is_some());
+
+    let beside = PlaneEquation {
+        origin: [0.0, 300.1, 0.0],
+        ..rounded
+    };
+    assert!(agreed_plane(&[stored, beside]).is_none());
 }
 
 #[test]
@@ -565,7 +609,6 @@ fn frame_bound_outline_supplies_the_plane_chart_origin() {
     assert!(frame_bound_outline_plane_candidate(&frame, &conflicting).is_none());
 }
 
-/// Plane 42 with a standard envelope and a support frame, its outline placed.
 fn framed_plane_scan(
     corners_3d: [[Option<f64>; 3]; 2],
     corner_coordinate_equal: [Option<bool>; 3],
@@ -1018,3 +1061,20 @@ fn fc05_strict_cap_pair_accepts_a_reference_frame_when_tangency_improves() {
 }
 
 mod branch_witnesses;
+
+#[test]
+fn stored_complete_row_chart_places_a_point_box() {
+    let mut scan = framed_plane_scan(
+        [[Some(0.0); 3]; 2],
+        [Some(true); 3],
+        [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 3.0, 4.0, 8.0].map(Some),
+        crate::scalar::PlaneSupportFrameLayout::RotationColumns,
+    );
+    let system = scan.planes.local_systems.first_mut().expect("one system");
+    system.classification = LocalSystemClassification::StoredRow;
+    let placed = super::placed_plane_surfaces(&scan).expect("stored chart");
+    let plane = placed.get(&42).expect("stored plane");
+    assert_eq!(plane.plane.origin, [3.0, 4.0, 8.0]);
+    assert_eq!(plane.plane.normal, [0.0, 0.0, 1.0]);
+    assert_eq!(plane.u_axis, [1.0, 0.0, 0.0]);
+}

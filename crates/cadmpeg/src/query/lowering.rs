@@ -32,7 +32,6 @@ pub(crate) struct LoweringArgs {
     json: bool,
 }
 
-/// Projects `export.lowering` from a command report.
 pub(super) fn run(inputs: &InputCatalog, args: &LoweringArgs) -> Result<(), ApplicationError> {
     super::load::refuse_native(inputs, &args.file, "lowering", ACCEPTS, PRODUCE)
         .map_err(ApplicationError::from)?;
@@ -54,7 +53,7 @@ cadmpeg_core::named_optional_field!(deserialize_trigger_feature, String, "trigge
 
 /// Lenient `export.lowering`: absent lists are empty and unknown keys are ignored.
 #[derive(Default, Deserialize)]
-struct LoweringProbe {
+pub(super) struct LoweringProbe {
     #[serde(default)]
     features: Vec<FeatureProbe>,
     #[serde(default)]
@@ -93,7 +92,6 @@ struct OperationProbe {
 }
 
 impl OperationProbe {
-    /// The family name of a typed or unresolved operation, else the kind.
     fn label(&self) -> &str {
         self.value.as_deref().unwrap_or(&self.kind)
     }
@@ -202,7 +200,6 @@ fn project(artifact: &Artifact, path: &Path, args: &LoweringArgs) -> Result<()> 
     Ok(())
 }
 
-/// `code: message` of a refused report.
 fn refusal_text(report: &ReportProbe) -> Option<String> {
     if report.status != "refused" {
         return None;
@@ -294,7 +291,6 @@ fn opt(text: Option<&str>) -> String {
     text.map(cell).unwrap_or_default()
 }
 
-/// A comma-separated list cell.
 fn join(items: &[String]) -> String {
     items
         .iter()

@@ -6,19 +6,18 @@ use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 
-use super::{faces_by_inverted_boundary, Measurer};
+use super::{faces_by_inverted_boundary, MeasureSession};
 use crate::body::BodyInput;
-use crate::canonical::placement::Placement;
+use crate::boundary::EdgeGeometry;
+use crate::cached_values::Placement;
 use crate::context::{Eval, Work};
-use crate::edges::{measure_edge, EdgeGeometry};
+use crate::edges::measure_edge;
 use crate::face::{FaceInput, FaceResult};
 use crate::failure::Outcome;
 use crate::report::BodyBox;
 use crate::witness::WitnessInput;
 
-impl<'ir> Measurer<'ir> {
-    /// The boxes of every body, in body arena order, under one pass
-    /// allowance. A session refusal of `ctx` ends the call.
+impl<'ir> MeasureSession<'_, 'ir> {
     pub(super) fn boxes(&self, ctx: &DecodeContext<'_>) -> Result<Vec<BodyBox>, ResourceLimit> {
         let geometry = &self.input.ir.geometry;
         let pass = self.pass("measurement box allowance")?;

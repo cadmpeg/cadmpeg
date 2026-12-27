@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Round-trip coverage for reflected/similarity placements and occurrence INVISIBILITY.
+//! Round-trip coverage for reflected/similarity occurrence placements and occurrence INVISIBILITY.
 
 use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_test_support::assembly::{part_definition, translation};
@@ -74,33 +75,10 @@ fn writer_emits_and_roundtrips_reflected_assembly_occurrence() {
         "{:#?}",
         report.losses
     );
+    assert_eq!(losses(&report, StepLossCode::PlacementOperator), 0);
     assert!(
-        text.contains("CARTESIAN_TRANSFORMATION_OPERATOR_3D"),
+        !text.contains("CARTESIAN_TRANSFORMATION_OPERATOR_3D"),
         "{text}"
-    );
-
-    // Every emitted CARTESIAN_TRANSFORMATION_OPERATOR_3D must belong to a SHAPE_REPRESENTATION's items.
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let (exchange, _) = parse_step(text.as_bytes(), &ctx).expect("valid STEP exchange");
-    let (cto_id, _) = exchange
-        .entities("CARTESIAN_TRANSFORMATION_OPERATOR_3D")
-        .next()
-        .expect("CTO3D entity");
-    let attached_to_rep = exchange.entities("SHAPE_REPRESENTATION").any(|(_, rec)| {
-        rec.partials
-            .iter()
-            .find(|p| p.name == "SHAPE_REPRESENTATION")
-            .and_then(|p| p.parameters.get(1))
-            .is_some_and(|items| match items {
-                Value::List(list) => list
-                    .iter()
-                    .any(|v| matches!(v, Value::Reference(r) if *r == cto_id)),
-                _ => false,
-            })
-    });
-    assert!(
-        attached_to_rep,
-        "CTO3D #{cto_id} must be in parent SHAPE_REPRESENTATION.items"
     );
 
     let decoded = decode_source(text);
@@ -112,42 +90,17 @@ fn writer_emits_and_roundtrips_reflected_assembly_occurrence() {
         .find(|occ| occ.name.as_deref() == Some("LeftHandMirrored"))
         .expect("mirrored occurrence round-trips");
     let rows = decoded_mirror.transform.expect("transform").rows();
+    // Factored as rigid R = diag(-1, 1, -1) (det +1, translation (40, 5, 0)) over a mirrored variant.
     assert!((rows[0][0] + 1.0).abs() <= 1.0e-9);
     assert!((rows[1][1] - 1.0).abs() <= 1.0e-9);
-    assert!((rows[2][2] - 1.0).abs() <= 1.0e-9);
+    assert!((rows[2][2] + 1.0).abs() <= 1.0e-9);
     assert!((rows[0][3] - 40.0).abs() <= 1.0e-9);
     assert!((rows[1][3] - 5.0).abs() <= 1.0e-9);
+    assert_eq!(decoded.ir().model.product_definitions.len(), 3);
 }
 
 #[test]
-fn writer_emits_and_roundtrips_reflected_body_placement() {
-    let mut ir = unit_cube().expect("unit cube fixture is admitted");
-    ir.geometry.bodies[0].transform = Some(mirror_x_with_translation(12.0, 0.0, 0.0));
-
-    let (text, report) = written_step(&ir, StepSchema::Ap242Edition3);
-    assert_eq!(
-        losses(&report, StepLossCode::BodyNonRigidTransform),
-        0,
-        "{:#?}",
-        report.losses
-    );
-    assert!(text.contains("MAPPED_ITEM"), "{text}");
-    assert!(
-        text.contains("CARTESIAN_TRANSFORMATION_OPERATOR_3D"),
-        "{text}"
-    );
-
-    let decoded = decode_source(text);
-    let rows = decoded.ir().geometry.bodies[0]
-        .transform
-        .expect("reflected body transform")
-        .rows();
-    assert!((rows[0][0] + 1.0).abs() <= 1.0e-9);
-    assert!((rows[0][3] - 12.0).abs() <= 1.0e-9);
-}
-
-#[test]
-fn writer_emits_and_roundtrips_uniform_scaled_similarity_occurrence_and_body() {
+fn a_scaled_occurrence_and_a_scaled_body_state_their_combined_image() {
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     ir.geometry.bodies[0].transform = Some(uniform_scale_with_translation(2.5, 3.0, 0.0, 0.0));
     let body = ir.geometry.bodies[0].id.clone();
@@ -179,6 +132,11 @@ fn writer_emits_and_roundtrips_uniform_scaled_similarity_occurrence_and_body() {
         "{:#?}",
         report.losses
     );
+    assert_eq!(losses(&report, StepLossCode::PlacementOperator), 0);
+    assert!(
+        !output.contains("CARTESIAN_TRANSFORMATION_OPERATOR_3D"),
+        "{output}"
+    );
 
     let decoded = decode_source(output);
     let occ_rows = decoded
@@ -191,18 +149,21 @@ fn writer_emits_and_roundtrips_uniform_scaled_similarity_occurrence_and_body() {
         .transform
         .expect("scaled occurrence transform")
         .rows();
-    assert!((occ_rows[0][0] - 2.0).abs() <= 1.0e-9);
+    assert!((occ_rows[0][0] - 1.0).abs() <= 1.0e-9);
     assert!((occ_rows[0][3] - 10.0).abs() <= 1.0e-9);
-    let body_rows = decoded.ir().geometry.bodies[0]
-        .transform
-        .expect("scaled body transform")
-        .rows();
-    assert!((body_rows[0][0] - 2.5).abs() <= 1.0e-9);
-    assert!((body_rows[0][3] - 3.0).abs() <= 1.0e-9);
+    let geometry = &decoded.ir().geometry;
+    assert_eq!(geometry.bodies[0].transform, None);
+    let reach = |axis: fn(Point3) -> f64| {
+        (geometry.points.iter())
+            .map(|point| axis(point.position().get()))
+            .fold(f64::NEG_INFINITY, f64::max)
+    };
+    assert!((reach(|point| point.x) - 56.0).abs() <= 1.0e-9);
+    assert!((reach(|point| point.y) - 50.0).abs() <= 1.0e-9);
 }
 
 #[test]
-fn writer_rejects_reflected_occurrence_and_body_on_ap203_edition_1() {
+fn ap203_edition_1_splits_a_reflected_occurrence_and_holds_a_reflected_body() {
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     ir.geometry.bodies[0].transform = Some(mirror_x_with_translation(12.0, 0.0, 0.0));
     let body = ir.geometry.bodies[0].id.clone();
@@ -228,9 +189,10 @@ fn writer_rejects_reflected_occurrence_and_body_on_ap203_edition_1() {
     );
     assert_eq!(
         losses(&report, StepLossCode::OccurrencePlacementNotRigid),
-        1
+        0
     );
-    assert_eq!(losses(&report, StepLossCode::BodyNonRigidTransform), 1);
+    assert_eq!(losses(&report, StepLossCode::BodyNonRigidTransform), 0);
+    assert_eq!(losses(&report, StepLossCode::PlacementOperator), 0);
 }
 
 #[test]
@@ -376,19 +338,20 @@ fn writer_preserves_hidden_occurrence_visibility_in_instance_split_definition() 
             "test:model:occurrence#component",
         ]
         .into_iter()
-        .map(|id| cadmpeg_ir::design::selection::PathStep {
-            occurrence: cadmpeg_ir::design::selection::StepRef::Occurrence(
-                OccurrenceId::mint(id).expect("identity grammar"),
-            ),
-            configuration: None,
+        .map(|id| {
+            cadmpeg_ir::design::selection::PathStep::new(
+                cadmpeg_ir::design::selection::StepRef::Occurrence(
+                    OccurrenceId::mint(id).expect("identity grammar"),
+                ),
+            )
         })
         .collect(),
     );
     model
         .instance_bodies
         .push(cadmpeg_ir::products::InstanceBodies {
-            occurrence: occurrence_path,
             bodies: vec![body],
+            ..cadmpeg_ir::products::InstanceBodies::new(occurrence_path)
         });
     let mut subassembly = ProductDefinition::new(
         ProductDefinitionId::mint("test:model:product-definition#subassembly")

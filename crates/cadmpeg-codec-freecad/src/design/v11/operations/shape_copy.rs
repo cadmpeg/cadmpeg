@@ -18,12 +18,10 @@ use crate::design::shape_copy::{ReadFactors, ReadMirror, ReadOffset, ReadOffsetE
 
 use super::dressup::{face_meeting, offset_join, offset_settings};
 use super::{
-    kinds, plane, unresolved, Boolean, Construction, ConstructionInput, Dimension, EntityRef,
-    FeatureOperation, FinitePoint3, InputReference, Length, LossNote, Members, NativeOption,
-    OperationFamily, Stating,
+    kinds, plane, unresolved, Boolean, Construction, Dimension, EntityRef, FeatureOperation,
+    FinitePoint3, Length, LossNote, Members, NativeOption, OperationFamily, Stating,
 };
 
-/// The design mirror of `read`, and whether a stored operand is not in it.
 pub(super) fn mirror(
     read: &ReadMirror,
     stating: &Stating<'_>,
@@ -42,42 +40,22 @@ pub(super) fn mirror(
         dropped.push("mirror source");
     }
     stating.note(&dropped, losses);
-    let mirror = Construction::<kinds::Plane> {
-        inputs: read
-            .plane
-            .iter()
-            .map(|selection| ConstructionInput {
-                role: None,
-                reference: Some(InputReference::Picks(stating.ordered_selection(selection))),
-                value: None,
-                reversed: None,
-            })
-            .collect(),
-        after: Vec::new(),
-        solution: None,
-        mode: None,
-        resolved: Some(plane(read.origin, read.normal)),
-        resolved_in: BTreeMap::new(),
+    let resolved = Some(plane(read.origin, read.normal));
+    let mirror = match &read.plane {
+        Some(read) => stating.mirror_plane(stating.ordered_selection(read), resolved),
+        None => Construction::new(Vec::new(), resolved),
     };
-    let operation = FeatureOperation::Pattern(Box::new(Pattern {
-        seeds: PatternSeeds::Bodies {
+    let operation = FeatureOperation::Pattern(Box::new(Pattern::new(
+        PatternSeeds::Bodies {
             bodies: stating.selection(picks, &read.source),
             join: Some(false),
         },
-        layout: PatternLayout::Mirror(MirrorLayout {
-            plane: mirror,
-            stitch_tolerance: None,
-        }),
-        instances: PatternInstances::Implicit(Vec::new()),
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-    }));
+        PatternLayout::Mirror(MirrorLayout::new(mirror)),
+        PatternInstances::Implicit(Vec::new()),
+    )));
     (operation, false)
 }
 
-/// The design scale of `read`, and whether a stored operand is not in it. A
-/// reflection is no scale, so its operands are the options of an unresolved
-/// transformation.
 pub(super) fn scale(
     read: &ReadScale,
     stating: &Stating<'_>,
@@ -135,27 +113,24 @@ pub(super) fn scale(
         resolved_in: BTreeMap::new(),
     };
     let operation = FeatureOperation::TransformBodies(Box::new(TransformBodies {
-        bodies,
-        transformation: Transformation {
-            steps: vec![TransformStep::Scale {
-                center: Some(Locus::Point(Box::new(center))),
-                factors: Some(factors),
-            }],
-            resolved: None,
-        },
         mode: Some(TransformMode::Copy {
             count: Some(Dimension::Literal(1)),
             divisions: Some(Dimension::Literal(1)),
         }),
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
+        ..TransformBodies::new(
+            bodies,
+            Transformation {
+                steps: vec![TransformStep::Scale {
+                    center: Some(Locus::Point(Box::new(center))),
+                    factors: Some(factors),
+                }],
+                ..Transformation::new()
+            },
+        )
     }));
     (operation, false)
 }
 
-/// The design offset of `read`, and whether a stored operand is not in it. The
-/// offset of a wire in its plane moves no face, so its operands are the options
-/// of an unresolved offset.
 pub(super) fn offset(
     read: &ReadOffset,
     stating: &Stating<'_>,
@@ -203,17 +178,17 @@ pub(super) fn offset(
     }
     let operation = FeatureOperation::Offset(Box::new(Offset {
         sets: vec![OffsetSet {
-            faces: source,
             distance: Some(stating.dimension("Value", distance, distance.get())),
+            ..OffsetSet::new(source)
         }],
-        result: OffsetResult::Copy(SheetOutput {
-            solid: None,
-            boolean: Some(Boolean::NewBody),
-        }),
         join: Some(offset_join(read.join)),
         face_meeting: read.intersection.map(face_meeting),
         native_options,
         source_settings: settings,
+        ..Offset::new(OffsetResult::Copy(SheetOutput {
+            boolean: Some(Boolean::NewBody),
+            ..SheetOutput::new()
+        }))
     }));
     (operation, false)
 }

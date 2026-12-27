@@ -6,22 +6,15 @@ use cadmpeg_test_support::EditableDecodeResult;
 use crate::chunks::ArchiveVersion;
 use crate::test_support::{length_option, native_feature, native_option};
 
-/// The world plane an annotation userdata payload carries.
 pub(super) fn plane() -> Vec<u8> {
     [
-        0.0, 0.0, 0.0, // origin
-        1.0, 0.0, 0.0, // x axis
-        0.0, 1.0, 0.0, // y axis
-        0.0, 0.0, 1.0, // z axis
-        0.0, 0.0, 1.0, 0.0, // equation
+        0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0,
     ]
     .into_iter()
     .flat_map(f64::to_le_bytes)
     .collect()
 }
 
-/// The feature of the one hatch object in `result`, with its loop curves and
-/// its fill loss.
 pub(super) fn retained_hatch(
     result: &EditableDecodeResult,
 ) -> &cadmpeg_ir::design::feature::Feature {
@@ -35,7 +28,6 @@ pub(super) fn retained_hatch(
     feature
 }
 
-/// Asserts that `hatch` states the base point `expected`, in millimetres.
 pub(super) fn assert_hatch_basepoint(
     hatch: &cadmpeg_ir::design::feature::Feature,
     expected: Option<[f64; 2]>,
@@ -49,7 +41,6 @@ pub(super) fn assert_hatch_basepoint(
     }
 }
 
-/// The anonymous 1.3 dimension record of a legacy dimension of type `kind`.
 pub(super) fn legacy_dimension_annotation(
     archive: ArchiveVersion,
     kind: i32,
@@ -75,8 +66,6 @@ pub(super) fn legacy_dimension_annotation(
     crate::test_support::test_dump::anonymous_chunk(archive, 3, &annotation)
 }
 
-/// A version 5 userdata of the openNURBS 5 application with the extension class
-/// `class`.
 pub(super) fn opennurbs5_userdata(
     archive: ArchiveVersion,
     class: crate::wire::Uuid,

@@ -7,8 +7,6 @@ use cadmpeg_ir::topology::{LoopBoundary, Sense};
 use cadmpeg_ir::CadIr;
 use std::collections::HashMap;
 
-/// Rings whose coedges, with their senses applied, do not each end at the
-/// vertex where the next one starts.
 fn discontinuous_rings(ir: &CadIr) -> Vec<String> {
     let geometry = &ir.geometry;
     let edges: HashMap<_, _> = geometry.edges.iter().map(|edge| (&edge.id, edge)).collect();

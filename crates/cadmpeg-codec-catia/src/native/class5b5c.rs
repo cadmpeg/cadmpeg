@@ -5,39 +5,9 @@ use cadmpeg_ir::native::bytes::NativeBytes;
 
 use cadmpeg_core::decode::u64_from_index;
 
+use crate::families::b2::records::CatiaClass5b5c;
 use crate::wire::records::{ConsolidatedFrameFlag, ConsolidatedFrameWidth, ConsolidatedRawFrame};
 use serde::{Deserialize, Serialize};
-
-/// Record class of a consolidated B-family class-`0x5b` or class-`0x5c` frame.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "u8", into = "u8")]
-pub(crate) enum CatiaClass5b5c {
-    /// Class `0x5b`.
-    Class5b,
-    /// Class `0x5c`.
-    Class5c,
-}
-
-impl From<CatiaClass5b5c> for u8 {
-    fn from(value: CatiaClass5b5c) -> Self {
-        match value {
-            CatiaClass5b5c::Class5b => 0x5b,
-            CatiaClass5b5c::Class5c => 0x5c,
-        }
-    }
-}
-
-impl TryFrom<u8> for CatiaClass5b5c {
-    type Error = String;
-
-    fn try_from(value: u8) -> Result<Self, Self::Error> {
-        match value {
-            0x5b => Ok(Self::Class5b),
-            0x5c => Ok(Self::Class5c),
-            other => Err(format!("class {other:#x} is not 0x5b or 0x5c")),
-        }
-    }
-}
 
 /// Complete consolidated class-`0x5b` or class-`0x5c` source-local control record.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -153,43 +123,13 @@ impl TryFrom<Class5b5cWire> for CatiaConsolidatedClass5b5cRecord {
 
 #[cfg(test)]
 mod tests {
-    use super::{CatiaClass5b5c, CatiaConsolidatedClass5b5cRecord, Class5b5cWire};
+    use super::CatiaConsolidatedClass5b5cRecord;
+    use crate::families::b2::records::CatiaClass5b5c;
     use crate::wire::records::ConsolidatedFrameFlag;
     use crate::wire::records::ConsolidatedFrameWidth;
     use crate::wire::records::ConsolidatedRawFrame;
     use cadmpeg_core::serde_erase::json;
 
-    #[test]
-    fn class5b5c_borrowed_wire_preserves_json_bytes() {
-        let native = crate::native::CatiaNative::decode(
-            &crate::test_support::test_b2::b2_class5b5c_stream(),
-        );
-        for record in &native.consolidated_class5b5c_records {
-            let owned: Class5b5cWire = record.clone().into();
-            assert_eq!(
-                json::to_vec(record).expect("borrowed control JSON"),
-                json::to_vec(&owned).expect("owned control JSON")
-            );
-        }
-        assert!(!native.consolidated_class5b5c_records.is_empty());
-    }
-
-    #[test]
-    fn class5b5c_retained_limit_refuses_json_record() {
-        let native = crate::native::CatiaNative::decode(
-            &crate::test_support::test_b2::b2_class5b5c_stream(),
-        );
-        let record: &CatiaConsolidatedClass5b5cRecord = native
-            .consolidated_class5b5c_records
-            .first()
-            .expect("control record");
-        let arena_name = "consolidated_class5b5c_records";
-        let json_len = json::to_vec(record).expect("control JSON").len();
-        crate::test_support::assert_retained_limit_refuses(arena_name, record, json_len);
-        crate::test_support::with_service_context(|ctx| {
-            crate::test_support::store_record(ctx, arena_name, record);
-        });
-    }
     #[test]
     fn frame_wire_preserves_byte_payload_and_checks_derived_length() {
         let record = CatiaConsolidatedClass5b5cRecord {

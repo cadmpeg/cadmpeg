@@ -16,11 +16,8 @@ use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use crate::loss::SldprtLossCode;
 use crate::SldprtCodec;
 
-/// The half width of the rectangle, in millimetres.
 const HALF_WIDTH_MM: f64 = 10.0;
-/// The half height of the rectangle, in millimetres.
 const HALF_HEIGHT_MM: f64 = 15.0;
-/// The tolerance on a corner coordinate, in millimetres.
 const CORNER_TOLERANCE_MM: f64 = 1.0e-9;
 
 fn decode_p01a() -> DecodeResult {
@@ -33,8 +30,6 @@ fn decode_p01a() -> DecodeResult {
         .expect("the SolidWorks 2026 P01a part decodes")
 }
 
-/// The endpoints of every planar line of the model, each pair in
-/// lexicographic order.
 fn sketch_lines(result: &DecodeResult) -> Vec<[(f64, f64); 2]> {
     let mut lines = Vec::new();
     for entity in &result.ir().design.sketch_entities {
@@ -53,8 +48,6 @@ fn sketch_lines(result: &DecodeResult) -> Vec<[(f64, f64); 2]> {
     lines
 }
 
-/// The four edges of the rectangle, each pair in lexicographic order and the
-/// list in the order [`sketch_lines`] gives.
 fn rectangle_edges() -> Vec<[(f64, f64); 2]> {
     let corner = |u: f64, v: f64| (u * HALF_WIDTH_MM, v * HALF_HEIGHT_MM);
     let mut edges = [

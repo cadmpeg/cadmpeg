@@ -30,7 +30,7 @@ pub(crate) fn placement(
             return Some(world);
         }
         let mut carriers = sources.occurrences.iter().filter(|carrier| {
-            crate::ids::native_stream(&carrier.id) == Some(stream)
+            cadmpeg_f3d_native::ids::native_stream(&carrier.id) == Some(stream)
                 && components
                     .roots
                     .get(&carrier.component_record_index)
@@ -42,7 +42,7 @@ pub(crate) fn placement(
                 .occurrences
                 .iter()
                 .filter(|other| {
-                    crate::ids::native_stream(&other.id) == Some(stream)
+                    cadmpeg_f3d_native::ids::native_stream(&other.id) == Some(stream)
                         && other
                             .occurrence_guid
                             .as_str()
@@ -53,12 +53,7 @@ pub(crate) fn placement(
         {
             return None;
         }
-        let local = super::neutral_transform(
-            carrier
-                .transform()
-                .map_or(super::IDENTITY, |frame| frame.value.into()),
-        )
-        .ok()?;
+        let local = super::neutral_transform(carrier.pose().rows()).ok()?;
         world = local.compose(world).ok()?;
         owner = carrier.owner_entity;
     }

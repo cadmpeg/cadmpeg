@@ -18,28 +18,6 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 ## 1. External resources
 
-### ER-01. AP242 Edition 4 without a dialect row or schema variant
-
-**Question.** Is AP242 Edition 4 an intended CADIR exchange grammar, and which
-`FILE_SCHEMA` identifier selects it?
-
-**Known.** `step.md` §6 lists the supported schema identifiers through AP242
-Edition 3 (`{ 1 0 10303 442 4 1 4 }`).
-`crates/cadmpeg-codec-step/src/options.rs:73-86` defines `StepSchema` through
-`Ap242Edition3` with no Edition 4 variant, and
-`crates/cadmpeg-codec-step/src/dialect.rs:252-261` maps the Edition 1
-through 3 object identifiers and the ISO/TS 10303-442:2018 identifier
-(`442 2`, as Edition 2) to rows. An Edition 4 declaration
-(`{ 1 0 10303 442 7 1 4 }`) therefore classifies as `Unknown` and is read
-with the nearest-strategy grammar. `step.md` §1 names the Edition 4 object
-identifier as a Part 28 derivation input. `docs/evaluations.toml` declares no
-Edition 4 dialect.
-
-**Need.** An Edition 4 source is decoded with a grammar no row declares for
-it. The answer either adds the Edition 4 row, schema variant, and evaluation,
-or records Edition 4 as out of scope, marking future sources at the
-nearest-strategy fallback.
-
 ### ER-06. AP242 edition of the ISO/TS 10303-442:2018 module identifier
 
 **Question.** Which AP242 edition does a `FILE_SCHEMA` identifier with the
@@ -56,47 +34,29 @@ the decode report carries the loss.
 entity vocabulary. The answer either confirms the Edition 2 row or gives the
 module its own row and write target.
 
-### ER-02. `step:ap242-e3` as the weakest supported row
+### ER-02. No external evaluation for `step:ap242-e3`
 
-**Question.** Does an AP242 Edition 3 source decode to the Edition 3 grammar
-it declares?
+**Question.** Does `step:ap242-e3` reach the full read level across real AP242
+Edition 3 files?
 
-**Known.** `crates/cadmpeg-registry/docs/dialect-support.toml` records
-`step:ap242-e3` as read `detected`: no fixture in
-`crates/cadmpeg-codec-step/tests/fixtures/` declares the Edition 3 schema, and
-no evaluation in `docs/evaluations.toml` declares `step:ap242-e3`. The write
-cell is `verified` only through `explicit_ap242_e3` arms that export other
-rows' sources to an Edition 3 target. Four encode goldens freeze those arms;
-no golden freezes a decode of an Edition 3 source.
+**Known.** `crates/cadmpeg-codec-step/tests/fixtures/ap242_e3_solid.p21`
+declares `{ 1 0 10303 442 4 1 4 }` and its golden
+`tests/golden/decode/ap242_e3_solid.json` pins `step:ap242-e3` at `L3` in
+`crates/cadmpeg-registry/docs/dialect-support.toml`. The write cell is
+`verified` through the `explicit_ap242_e3` arms of the encode goldens.
+No evaluation in `docs/evaluations.toml` declares `step:ap242-e3`.
 
-**Need.** Every other verified read row has a declaring fixture and an
-evaluation. The answer adds an Edition 3 fixture, its golden, and its
-evaluation, or lowers the row until that evidence exists so the matrix marks
-it apart from verified rows.
-
-### ER-03. Encode goldens cover 4 of 19 fixtures
-
-**Question.** Do the unwitnessed export paths transfer every carrier they
-admit?
-
-**Known.** `crates/cadmpeg-codec-step/tests/fixtures/` holds 19 exchange
-fixtures. `tests/golden/encode/` freezes 4 of them (`ap203_sheet`,
-`ap214_sheet`, `ap242_geometry`, `ap242_minimal`); the remaining 15, including
-the assembly, mapped-assembly, occurrence, presentation, PMI, tessellation,
-geometric-set, and vertex-loop populations, have no frozen export artifact.
-
-**Need.** An export drop or carrier change on an uncovered fixture alters
-emitted files without breaking a golden. The answer records which export
-branches lack a frozen witness and adds the missing goldens, or records the
-coverage boundary so a passing suite reads as a bounded proof.
+**Need.** A recorded evaluation of real Edition 3 files in
+`docs/evaluations.toml` is needed before raising the row past its committed
+fixture floor.
 
 ### ER-4065. Negative object identifier components in legacy `FILE_SCHEMA` declarations
 
-**Question.** What schema edition does a `FILE_SCHEMA` declaration identify when its object identifier contains `-1` (for example in `AUTOMOTIVE_DESIGN_CC1` or `AUTOMOTIVE_DESIGN_CC2`)?
+**Question.** What schema does a `FILE_SCHEMA` declaration identify when its object identifier contains a negative component and it is not the AP214 committee draft `AUTOMOTIVE_DESIGN_CC2 { 1 2 10303 214 -1 1 5 4 }`, for example `AUTOMOTIVE_DESIGN_CC1`?
 
-**Known.** `crates/cadmpeg-codec-step/src/parse.rs:829,2315` rejects out-of-range object identifier components such as `-1` with `metadata.schema-object-identifier-out-of-range` and does not admit the object identifier. When the schema name matches a declared AP214 alias, the document reads under `step:ap214`; otherwise it falls back to `step:unknown` with `source.dialect-unverified`.
+**Known.** `step.md` admits the one identifier of the committee draft. `crates/cadmpeg-codec-step/src/parse/schema_identifier.rs` classifies every other negative component as out of range, and the decode reports `metadata.schema-object-identifier-out-of-range`. When the schema name matches a declared AP214 alias, the document reads under `step:ap214`; otherwise it falls back to `step:unknown` with `source.dialect-unverified`.
 
-**Need.** Authoritative producer documentation or historical AP214 draft specifications that establish whether `-1` acts as a placeholder revision marker and whether any edition-specific entity vocabulary depends on it.
+**Need.** A public list of the schema identifiers of the AP214 working drafts before the second committee draft.
 
 ## 2. Geometry and curves
 
@@ -121,25 +81,6 @@ the STEP default for an absent attribute does not repair an invalid supplied
 attribute. The answer either keeps geometry that depends on this placement on
 the opaque path, or defines an explicit inferred-carrier representation that a
 consumer cannot mistake for the placement declared by the source.
-
-### GC-17. Substitution for a missing `TRIMMED_CURVE` master selector
-
-**Question.** Can a `TRIMMED_CURVE` transfer when the selector form named by
-`master_representation` is absent?
-
-**Known.** A trim select can contain parameter values, Cartesian points, or
-both, and `master_representation` identifies the preferred representation.
-`crates/cadmpeg-codec-step/src/reader/geometry.rs:4604-4653` uses the requested
-form when it is present. When it is absent, the decoder evaluates the other
-form and uses that result as the trim endpoint. It reports the substitution in
-a document warning, but the resulting neutral curve carries no per-curve
-indication that its declared master selector was unavailable.
-
-**Need.** The substituted selector can select a parameter only through the
-decoder's geometric inversion and tolerance policy. The answer states whether
-the other selector is authoritative in this malformed case. If it is a salvage
-result, its status must remain attached to the transferred curve and not only
-to a document warning.
 
 ### GC-4065. Logical `UNKNOWN` periodicity on B-spline curves and surfaces
 
@@ -189,7 +130,8 @@ or refuses the disagreeing edge.
 pcurve relation?
 
 **Known.** `crates/cadmpeg-codec-step/src/reader/topology.rs:3823`
-records each admitted relation,
+records each admitted relation that the closed form of its carriers does not
+prove,
 `crates/cadmpeg-codec-step/src/reader/topology/admissions.rs:27-36` formats the
 one document warning that names the first 8
 (`PCURVE_UNPROVED_NOTE_EXEMPLARS`,
@@ -203,7 +145,7 @@ relation is a `PcurveUse` field of a `Coedge`
 relation stays keyless. `Exactness`
 (`crates/cadmpeg-ir/src/provenance.rs:427-437`) holds `ByteExact`, `Derived`,
 `Inferred`, and `Unknown`. An admitted relation transfers the source value as-is with its global
-invariant unproved; `Exactness` offers no transferred-unproved value. `ModelDraft::exactness` (`crates/cadmpeg-ir/src/draft.rs:502-509`)
+invariant unproved; `Exactness` offers no transferred-unproved value. `ModelDraft::exactness` (`crates/cadmpeg-check/src/draft.rs:488-495`)
 writes an entity value only. `crates/cadmpeg-codec-step/src/reader/mod.rs:610-618`
 builds `SourceFidelity::new(decode_digest)` and records `Exactness::Derived`
 for `csg.value.derived` entities only; admitted pcurve relations carry no
@@ -241,17 +183,17 @@ form stays traceable to its source edge.
 
 **Question.** Which pcurve applies when a non-seam edge curve associates two or more pcurves with the same face surface?
 
-**Known.** `crates/cadmpeg-codec-step/src/reader/topology.rs:3839` omits the pcurve and charges `topology.pcurve-association-ambiguous` because ISO 10303-42 provides no non-seam selector between multiple associated pcurves on the same surface. `step.md` records that the reader does not select by mapped comparison or source order.
+**Known.** `crates/cadmpeg-codec-step/src/reader/topology/seam.rs` selects the pcurve of each use when a loop uses the edge once in each direction and the loop states the displacement between the two images. An edge that the loop uses once has no such second use. `crates/cadmpeg-codec-step/src/reader/topology.rs` then omits the pcurve and charges `topology.pcurve-association-ambiguous`, because ISO 10303-42 provides no other selector between pcurves on one surface. `step.md` records that the reader does not select by mapped comparison or source order.
 
 **Need.** A producer export containing a non-seam edge with multiple pcurves on one face surface, together with receiving-system behavior establishing which pcurve governs trimming or whether the ambiguity is invalid.
 
 ### TP-4065A. Face declaring more than one `FACE_OUTER_BOUND` loop
 
-**Question.** Which bound loop is the outer boundary when a single face declares two or more `FACE_OUTER_BOUND` records?
+**Question.** Which bound loop is the outer boundary when a face with curved edges, a face on a curved surface, or a planar face with no loop that encloses the others, declares two or more `FACE_OUTER_BOUND` records?
 
-**Known.** `crates/cadmpeg-codec-step/src/reader/topology.rs:3454-3467` keeps every bound loop in source order without outer/inner classification and charges `topology.face-multiple-outer-bounds`. `step.md` documents this rule.
+**Known.** `step.md` gives the outer role to the straight-edged loop that encloses the other straight-edged loops in the plane of a planar face. On another face the reader keeps every bound loop in source order without outer/inner classification. Both cases charge `topology.face-multiple-outer-bounds`. On a closed surface such as a cylinder, two loops can each bound the face and neither encloses the other.
 
-**Need.** Exports containing faces with multiple `FACE_OUTER_BOUND` loops opened in receiving CAD systems to determine whether receivers infer outer loops geometrically or treat all bounds as co-equal outer islands.
+**Need.** Exports of such faces opened in receiving CAD systems, to determine whether receivers infer outer loops geometrically, treat all bounds as co-equal, or divide the face into one face for each outer bound.
 
 ### TP-16. Wire-shell free vertices without an export carrier
 
@@ -309,72 +251,25 @@ dropped measure needs no record.
 
 **Question.** When a plane-angle `CONVERSION_BASED_UNIT` named degree states a conversion factor that differs from `π/180` beyond the relative tolerance, should a receiver honor the declared factor or normalize it to `π/180`?
 
-**Known.** `crates/cadmpeg-codec-step/src/reader/geometry.rs:4262-4283` replaces any degree factor differing from `π/180` by more than `DEGREE_FACTOR_RELATIVE_TOLERANCE` with `π/180` and charges `geometry.angle-unit-factor-corrected`. `step.md` records the `10⁻⁹` threshold.
+**Known.** `crates/cadmpeg-codec-step/src/reader/geometry.rs:4262-4283` replaces any degree factor differing from `π/180` by more than `DEGREE_FACTOR_RELATIVE_TOLERANCE` with `π/180` and charges `geometry.angle-unit-factor-corrected`. `step.md` records the threshold, half a unit in the ninth significant digit of `π/180`.
 
 **Need.** Exports with truncated decimal degree factors compared in receiving CAD systems to establish whether receivers normalize degree units or evaluate angles with the literal stored factor.
 
 ## 7. Annotation, presentation, and tessellation
 
-### AP-14. Override precedence for a complex styled item
-
-**Question.** How must the reader find the attributes of an
-`OVER_RIDING_STYLED_ITEM` that is a complex instance?
-
-**Known.** `step.md` §8 "`OVER_RIDING_STYLED_ITEM` is the explicit precedence
-relation: its style takes" gives the override precedence. In a complex instance,
-each simple record holds the attributes of its own entity type only.
-`OVER_RIDING_STYLED_ITEM` gives one attribute of its own, so its partial holds
-one parameter. `crates/cadmpeg-codec-step/src/reader/presentation.rs:1111-1126`
-reads the target from position `len - 2` and the style set from position
-`len - 3` of that partial. Both positions are absent when the partial holds one
-parameter, and the `?` operator then gives `None` for the full function, so the
-`STYLED_ITEM` branch at
-`crates/cadmpeg-codec-step/src/reader/presentation.rs:1127-1139` does not run.
-`crates/cadmpeg-codec-step/src/reader/presentation.rs:301-327` collects only the
-records that give parts, and then makes the set of overridden records from that
-collection. A complex `OVER_RIDING_STYLED_ITEM` is therefore absent from both
-sets: its style does not apply, its `over_ridden_style` is not marked, and the
-overridden style applies. No loss records this. The test
-`complex_styled_item_decodes_color_and_owns_its_curve` in
-`crates/cadmpeg-codec-step/src/reader/presentation/tests.rs` writes the
-`OVER_RIDING_STYLED_ITEM` partial with three parameters, so it holds the
-inherited attributes and does not exercise the one-parameter form.
-
-**Conflict.** The specification gives precedence to the overriding style. For a
-complex instance in the form that Part 21 gives, the decoder applies the
-overridden style instead, and reports nothing.
-
-**Need.** A color that a file overrides is a visible result. The answer reads
-the `STYLED_ITEM` partial for the inherited style set and target, and reads the
-`OVER_RIDING_STYLED_ITEM` partial for `over_ridden_style`. Add a witness that
-writes each partial with its own attributes only, and that shows the overriding
-color in the output.
-
 ### AP-15. Transparency value outside its permitted range
 
-**Question.** What must the reader do with a `SURFACE_STYLE_TRANSPARENT` value
-that is finite and outside `0..=1`?
+**Question.** What does a producer state by a `SURFACE_STYLE_TRANSPARENT` value
+that is finite and outside `0.0..1.0`?
 
-**Known.** `step.md` §8 "CADIR decision: if a malformed rendering record contains
-multiple finite" makes more than one finite value a conflict that omits
-transparency and records `presentation.surface-transparency-conflict`.
-`crates/cadmpeg-codec-step/src/reader/presentation.rs:1671-1698` admits
-values that `Fraction` accepts, so a value outside `0..=1` stays out of the
-candidates.
-`crates/cadmpeg-codec-step/src/reader/presentation.rs:1699-1708` counts what
-remains. A record with two finite values, of which one is outside the range,
-therefore keeps one candidate and applies it, and no conflict loss is reported. A
-record with one finite value outside the range keeps no candidate, so the
-rendering becomes opaque, and no loss is reported. The specification records
-the ISO 10303-46 §6.4.65 range (`0.0..1.0`) for this value; the out-of-range
-decoder rule is unspecified.
+**Known.** ISO 10303-46 §6.4.65 restricts the value to `0.0..1.0`. `step.md` §8
+reads a sole value outside the range as the nearer end of the range and
+reports `presentation.surface-transparency-out-of-range`.
 
-**Need.** A dropped transparency gives an appearance that a consumer cannot
-separate from a file that declares no transparency. The two rules also disagree:
-the specification counts finite values, and the decoder counts values inside the
-range. Give the range rule and its loss, or count each finite value as the
-specification gives. Add a witness with one out-of-range value, and a witness
-with one value inside the range and one value outside it.
+**Need.** A value such as 50 can be a percentage, and the nearer end of the
+range then makes a half-transparent surface fully transparent. A file with such
+a value, together with the transparency that its source system shows, settles
+the scale.
 
 ### AP-16. Projection of distinct positive and negative surface styles
 
@@ -459,11 +354,24 @@ with the datum feature linked to the face and once with only the datum linked,
 from the same system. Compare the usages and the callout associations of the
 two exports.
 
+### AP-20. Order of the lines of a note
+
+**Question.** Which attribute states the order of the lines of a note whose
+`semantic text` representation has several `DESCRIPTIVE_REPRESENTATION_ITEM`s?
+
+**Known.** `REPRESENTATION.items` is a set, and each item of such a note has the
+same name. In the notes found, the order of the items in the file is the order
+in which the lines read. `step.md` §8 takes that order and reports
+`pmi.note-line-order-assumed`.
+
+**Need.** A clause of the CAx-IF PMI recommended practices on a note with
+several items, or an export whose items are not in the order of the drawn lines.
+
 ### AP-4065. Presentation annotations with multiple unordered text or placement carriers
 
 **Question.** When a presentation annotation reaches multiple text carriers with no order, or multiple placement carriers with no unique placement, how should the annotation compose its text and select its frame?
 
-**Known.** `crates/cadmpeg-codec-step/src/reader/pmi/presentations.rs:280,708,729` charges `pmi.presentation-annotation-text-unordered` when multiple reachable text carriers lack ordering and `pmi.presentation-annotation-placement-ambiguous` when multiple reachable placement carriers lack uniqueness.
+**Known.** `crates/cadmpeg-codec-step/src/reader/pmi/presentations.rs:278,704,723` charges `pmi.presentation-annotation-text-unordered` when multiple reachable text carriers lack ordering and `pmi.presentation-annotation-placement-ambiguous` when multiple reachable placement carriers lack uniqueness.
 
 **Need.** Exports of multi-line or multi-placement PMI annotations from systems that produce multiple reachable carriers, compared in receiving viewers to determine the composition order and active placement.
 

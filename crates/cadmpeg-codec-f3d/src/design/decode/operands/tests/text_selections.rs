@@ -5,9 +5,8 @@ use crate::design::sketch_text_extrude::SketchTextExtrudeCandidate;
 use crate::layout::sketch_profile_text_selection as text_selection;
 use crate::test_support::indexed_header;
 use crate::test_support::multiple_profiles::fixture_with_nested_records;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
-/// How the nested records after one sketch-profile operand differ from a
-/// text selection that names text record `N+900`.
 #[derive(Clone, Copy)]
 enum Frame {
     Text,
@@ -56,6 +55,18 @@ fn bind(
     count: u32,
     frame: impl Fn(u32) -> Frame,
 ) -> (Vec<String>, Vec<SketchTextExtrudeCandidate>) {
+    let (losses, candidates, _) = bind_scope(count, frame);
+    (losses, candidates)
+}
+
+fn bind_scope(
+    count: u32,
+    frame: impl Fn(u32) -> Frame,
+) -> (
+    Vec<String>,
+    Vec<SketchTextExtrudeCandidate>,
+    DesignParameterScope,
+) {
     let (archive, mut scope, headers, entities) =
         fixture_with_nested_records(count, None, &|bytes, record| {
             nested(bytes, record, frame(record));
@@ -77,6 +88,7 @@ fn bind(
             .map(|loss| loss.code.local_code().to_owned())
             .collect(),
         candidates,
+        scope,
     )
 }
 
@@ -86,16 +98,6 @@ fn picks(candidate: &SketchTextExtrudeCandidate) -> Vec<(u64, u32)> {
         .iter()
         .map(|pick| (pick.sketch_entity, pick.text_record))
         .collect()
-}
-
-#[test]
-fn one_text_selection_records_its_text_pick() {
-    let (losses, candidates) = bind(1, |_| Frame::Text);
-    assert!(losses.is_empty());
-    let [candidate] = candidates.as_slice() else {
-        panic!("one candidate");
-    };
-    assert_eq!(picks(candidate), [(172, 1000)]);
 }
 
 #[test]

@@ -5,24 +5,22 @@
 //! binary is present, and fails when `SOLIDCRAFT_CLI` names a missing file.
 
 use super::*;
-use crate::test_support::with_expr;
+use crate::test_support::{with_expr, without_assumed_joints};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::sketch::{
     AngleOperands, AngleSector, Contact, DefiningRole, DistanceAxis, EntityRole, Operand,
     PlanarCurve, RadialMeasure, SketchLoop, SketchRelation,
 };
 use cadmpeg_ir::design::options::LoopNesting;
-use cadmpeg_ir::design::selection::{BoundaryUse, SketchRegion};
+use cadmpeg_ir::design::selection::{BoundaryUse, Picked, SketchRegion};
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_test_support::design::push_defining_point;
+use cadmpeg_test_support::losses::charged_kind;
 use cadmpeg_test_support::solidcraft::feature;
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 
-/// Cubic millimetres. A live solid agrees with its section formula within this.
 const VOLUME_AGREEMENT_MM3: f64 = 0.05;
-/// Radians. An emitted line angle agrees with the axis formula within this.
 const LINE_ANGLE_RESIDUAL_RAD: f64 = 1.0e-9;
-/// Millimetres. A snapped carrier point lies on the circle within this residual.
 const SNAPPED_RADIUS_RESIDUAL_MM: f64 = 1.0e-9;
 
 fn mm(value: f64) -> Dimension<Length> {
@@ -52,6 +50,7 @@ fn volume(report: &Value) -> f64 {
 fn written(ir: &CadIr) -> Value {
     let (output, _, imported, _, losses) = document(ir, Encoding::Json, None).unwrap();
     assert!(!imported);
+    let losses = without_assumed_joints(losses);
     assert!(losses.is_empty(), "{losses:?}");
     output
 }
@@ -153,6 +152,7 @@ fn region(sketch: &str, outer: &[&str], holes: &[&[&str]]) -> PickTarget {
         region: SketchRegion {
             outer: ring(outer),
             holes: holes.iter().map(|hole| ring(hole)).collect(),
+            ..SketchRegion::new()
         },
     }
 }
@@ -180,6 +180,7 @@ fn face_regions(ir: &CadIr, sketch: &str) -> Vec<PickTarget> {
                 region: SketchRegion {
                     outer: ring(&face.outer),
                     holes: face.holes.iter().map(|hole| ring(hole)).collect(),
+                    ..SketchRegion::new()
                 },
             }
         })
@@ -187,18 +188,7 @@ fn face_regions(ir: &CadIr, sketch: &str) -> Vec<PickTarget> {
 }
 
 fn set_profile(ir: &mut CadIr, feature_name: &str, targets: Vec<PickTarget>) {
-    let picks = targets
-        .into_iter()
-        .map(|target| Picked {
-            target,
-            context: None,
-            native: None,
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
-        })
-        .collect::<Vec<_>>();
+    let picks = targets.into_iter().map(Picked::new).collect::<Vec<_>>();
     design::extrude(ir, feature_name).profile.picks = Picks::Named(Members::new(picks).unwrap());
 }
 
@@ -647,6 +637,16 @@ fn framed_rectangle(width: f64, height: f64) -> CadIr {
         &[
             ("Sketch-2", DefiningRole::End),
             ("Sketch-3", DefiningRole::Start),
+        ],
+    );
+    push_defining_point(
+        &mut ir,
+        "Sketch",
+        "corner",
+        [width, height],
+        &[
+            ("Sketch-1", DefiningRole::End),
+            ("Sketch-2", DefiningRole::Start),
         ],
     );
     coincident_origin(&mut ir, "Sketch", "origin");
@@ -1169,7 +1169,7 @@ fn push_angle_param(
     use cadmpeg_ir::design::parameter::{
         DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
     };
-    use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
+    use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
     use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
 
     let id: cadmpeg_ir::design::ids::ParameterId = format!("test:angle:parameter#{key}")
@@ -1178,10 +1178,7 @@ fn push_angle_param(
         .unwrap();
     let mag = Node::Number {
         value: NonNegativeReal::new(rad.abs()).unwrap(),
-        unit: Unit(vec![UnitFactor {
-            symbol: UnitSymbol::Rad,
-            power: std::num::NonZeroI8::new(1).unwrap(),
-        }]),
+        unit: Unit::from(UnitSymbol::Rad),
     };
     let node = if rad < 0.0 {
         Node::Unary {
@@ -1192,28 +1189,21 @@ fn push_angle_param(
         mag
     };
     ir.design.parameters.push(DesignParameter {
-        id: id.clone(),
-        scope: ir.design.scopes[0].definition.clone(),
         owner: Some(ParameterOwner::Feature(design::feature_id(owner))),
-        position: None,
         name: cadmpeg_core::text::NonBlankString::new(key),
         kind: Some(ValueKind::Quantity(Quantity::ANGLE)),
-        unit: None,
-        definition: ParameterDefinition::Expression(Expression::Neutral(Neutral(node))),
         value: Some(ParameterValue::Number(FiniteReal::new(rad).unwrap())),
-        display: None,
-        tolerance: None,
-        decimals: None,
-        comment: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-        native_ref: None,
+        ..DesignParameter::new(
+            id.clone(),
+            ir.design.scopes[0].definition.clone(),
+            ParameterDefinition::Expression(Expression::Neutral(Neutral(node))),
+        )
     });
     Dimension::Parameter(id)
 }
 
 #[test]
-fn parameterized_non_identity_axis_angle_is_refused() {
+fn parameterized_non_identity_axis_angle_is_left_out() {
     let line = entity("Sketch-0");
     let x = Operand::Frame(PrincipalEntity::XAxis);
     let y = Operand::Frame(PrincipalEntity::YAxis);
@@ -1248,17 +1238,14 @@ fn parameterized_non_identity_axis_angle_is_refused() {
         json!("theta")
     );
     for (a, b) in [(y.clone(), line.clone()), (line.clone(), x), (line, y)] {
-        let err = document(&build(a, b, -FRAC_PI_4), Encoding::Json, None).unwrap_err();
-        assert!(
-            matches!(err, CodecError::NotImplemented(ref msg) if msg.contains("transformed axis angle")),
-            "{err:?}"
-        );
+        let built = built_document(&build(a, b, -FRAC_PI_4), Encoding::Json, None).unwrap();
+        let omitted = SolidcraftLossCode::WriterSketchRelationOmitted.kind();
+        assert_eq!(charged_kind(&built.losses, &omitted).len(), 1);
     }
 }
 
 #[test]
 fn ambiguous_circle_edge_gaps_and_self_circle_are_refused() {
-    // Point at half-radius: center distance == inside edge gap (5.0 == 10.0 - 5.0).
     let mut half_radius = design::cube();
     design::push_sketch(
         &mut half_radius,
@@ -1288,7 +1275,6 @@ fn ambiguous_circle_edge_gaps_and_self_circle_are_refused() {
         Err(CodecError::NotImplemented(_))
     ));
 
-    // Tangent point on circle: gap == 0 flips inside/outside on float noise.
     let mut tangent = design::cube();
     design::push_sketch(
         &mut tangent,
@@ -1318,7 +1304,6 @@ fn ambiguous_circle_edge_gaps_and_self_circle_are_refused() {
         Err(CodecError::NotImplemented(_))
     ));
 
-    // Self-circle distance (a == b).
     let mut self_circle = design::cube();
     design::push_sketch(
         &mut self_circle,

@@ -107,7 +107,6 @@ enum AnalyticDirectionError {
 }
 
 impl AnalyticDirectionError {
-    /// The direction entity that has no Directory Entry in the projection.
     fn needs(&self) -> Option<u32> {
         match self {
             Self::Pointed {
@@ -118,10 +117,6 @@ impl AnalyticDirectionError {
         }
     }
 
-    /// The cause of the give-up of the surface: a direction that the
-    /// surface's placement collapses is a form the decoder does not decode,
-    /// and a pointer or Direction Entity that breaks the format is
-    /// unreadable.
     fn cause(&self) -> Cause {
         match self {
             Self::MissingPointer(_) | Self::Pointed { .. } => Cause::Unreadable,
@@ -290,27 +285,21 @@ pub(super) fn project(
             );
             continue;
         };
-        let transform = match entry_transform(
-            entry,
-            &entries,
-            &records,
-            global.length_factor_mm(),
-            global.real_precision(),
-            ctx,
-        ) {
-            Ok(transform) => transform,
-            Err(error) => {
-                let message = error.non_resource()?;
-                push_entity_loss_needing(
-                    &mut losses,
-                    entry,
-                    message.needs(),
-                    message.cause(),
-                    format_args!("{message}"),
-                );
-                continue;
-            }
-        };
+        let transform =
+            match entry_transform(entry, &entries, &records, global.matrix_context(), ctx) {
+                Ok(transform) => transform,
+                Err(error) => {
+                    let message = error.non_resource()?;
+                    push_entity_loss_needing(
+                        &mut losses,
+                        entry,
+                        message.needs(),
+                        message.cause(),
+                        format_args!("{message}"),
+                    );
+                    continue;
+                }
+            };
         let Some(location_index) = pointer(record, 1) else {
             push_entity_loss(
                 &mut losses,
@@ -682,12 +671,16 @@ pub(super) fn project(
                     continue;
                 };
                 let (major_radius, minor_radius) = (major_radius * factor, minor_radius * factor);
-                if minor_radius <= 0.0 || minor_radius >= major_radius {
+                if major_radius <= 0.0
+                    || minor_radius <= 0.0
+                    || !major_radius.is_finite()
+                    || !minor_radius.is_finite()
+                {
                     push_entity_loss(
                         &mut losses,
                         entry,
                         Cause::Unreadable,
-                        format_args!("torus radii do not satisfy 0 < minor < major"),
+                        format_args!("torus radii are not positive and finite"),
                     );
                     continue;
                 }
@@ -765,8 +758,6 @@ pub(super) fn project(
 
         ctx.charge_entities(1, "iges_geometry_analytic_surfaces")?;
         ir.geometry.surfaces.push(Surface {
-            id: crate::ids::surface(&crate::ids::Stem::directory(entry.sequence)),
-            geometry: result,
             source_object: Some(match source_object(entry) {
                 Ok(source) => source,
                 Err(error) => {
@@ -780,6 +771,10 @@ pub(super) fn project(
                     continue;
                 }
             }),
+            ..Surface::new(
+                crate::ids::surface(&crate::ids::Stem::directory(entry.sequence)),
+                result,
+            )
         });
         decoded.insert(entry.sequence);
     }

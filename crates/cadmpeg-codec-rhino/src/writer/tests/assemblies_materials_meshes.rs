@@ -32,7 +32,7 @@ fn encode_and_decode(
     ir: &CadIr,
     version: RhinoArchiveVersion,
 ) -> (DecodeResult, Vec<cadmpeg_ir::report::loss::LossNote>) {
-    let validation = cadmpeg_ir::validate_neutral(ir).expect("validate source CADIR");
+    let validation = cadmpeg_check::validate::validate_neutral(ir).expect("validate source CADIR");
     assert!(validation.is_ok(), "{:?}", validation.findings);
 
     let plan = RhinoCodec
@@ -49,7 +49,7 @@ fn encode_and_decode(
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode written 3DM archive");
     let decoded_validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate decoded CADIR");
+        cadmpeg_check::validate::validate_neutral(decoded.ir()).expect("validate decoded CADIR");
     assert!(
         decoded_validation.is_ok(),
         "{:?}",
@@ -112,38 +112,31 @@ fn single_level_assembly_round_trips_across_v8_and_v5() {
         ir.model.product_definitions = vec![part, root];
         ir.model.occurrences = vec![
             Occurrence {
-                id: occ_a,
-                prototype: part_id.clone(),
-                transform: Some(Transform::identity().with_translation(
-                    FiniteVector3::new(Vector3::new(100.0, 0.0, 0.0)).expect("finite"),
-                )),
-                suppressed: None,
                 visible: Some(true),
-                excluded_from_bom: None,
-                representation: None,
-                overrides: Vec::new(),
                 name: Some("Widget-A".to_owned()),
-                native_ref: None,
+                ..Occurrence::new(
+                    occ_a,
+                    part_id.clone(),
+                    Some(Transform::identity().with_translation(
+                        FiniteVector3::new(Vector3::new(100.0, 0.0, 0.0)).expect("finite"),
+                    )),
+                )
             },
             Occurrence {
-                id: occ_b,
-                prototype: part_id,
-                // 90 deg rotation around Z + translation (0, 50, 0)
-                transform: Some(
-                    Transform::affine([
-                        [0.0, -1.0, 0.0, 0.0],
-                        [1.0, 0.0, 0.0, 50.0],
-                        [0.0, 0.0, 1.0, 0.0],
-                    ])
-                    .expect("rigid affine"),
-                ),
-                suppressed: None,
                 visible: Some(false),
-                excluded_from_bom: None,
-                representation: None,
-                overrides: Vec::new(),
                 name: Some("Widget-B".to_owned()),
-                native_ref: None,
+                ..Occurrence::new(
+                    occ_b,
+                    part_id,
+                    Some(
+                        Transform::affine([
+                            [0.0, -1.0, 0.0, 0.0],
+                            [1.0, 0.0, 0.0, 50.0],
+                            [0.0, 0.0, 1.0, 0.0],
+                        ])
+                        .expect("rigid affine"),
+                    ),
+                )
             },
         ];
         ir.finalize();
@@ -180,7 +173,6 @@ fn single_level_assembly_round_trips_across_v8_and_v5() {
         assert!(occ_names.iter().any(|n| n == "Widget-A"));
         assert!(occ_names.iter().any(|n| n == "Widget-B"));
 
-        // Expanded decoded bodies reflect both placements (cubes translated/rotated)
         assert_eq!(decoded.ir().geometry.bodies.len(), 2);
         let min_xs: Vec<f64> = decoded
             .ir()
@@ -271,6 +263,38 @@ fn single_level_assembly_round_trips_across_v8_and_v5() {
 }
 
 #[test]
+fn a_definition_with_a_blank_source_name_is_written_with_its_label() {
+    let part_id = ProductDefinitionId::mint("cadir:model:product#part").expect("id");
+    let mut part = empty_definition(part_id.clone(), "   ");
+    part.label = Some("Bolt".to_owned());
+    let occurrence = OccurrenceId::mint("cadir:model:occurrence#part").expect("id");
+    let mut root = ProductDefinition::root(
+        ProductDefinitionId::mint("cadir:model:product#root").expect("id"),
+        ExternalDocument::default(),
+    );
+    root.occurrences = vec![occurrence.clone()];
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube");
+    clear_face_names(&mut ir);
+    part.bodies = vec![ir.geometry.bodies[0].id.clone()];
+    ir.model.product_definitions = vec![part, root];
+    ir.model.occurrences = vec![Occurrence::new(
+        occurrence,
+        part_id,
+        Some(Transform::identity()),
+    )];
+    ir.finalize();
+
+    let (decoded, _) = encode_and_decode(&ir, RhinoArchiveVersion::V8);
+    let rhino = decoded.ir().native.namespace_any("rhino").expect("rhino");
+    let definitions = &rhino.arenas()["product_definitions"];
+    let names = definitions.iter().map(|record| {
+        let fields = record.fields().expect("definition fields");
+        fields["name"].as_str().expect("name").to_owned()
+    });
+    assert_eq!(names.collect::<Vec<_>>(), ["Bolt"]);
+}
+
+#[test]
 fn nested_assembly_with_definition_appearance_round_trips() {
     for version in [RhinoArchiveVersion::V8, RhinoArchiveVersion::V5] {
         let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube");
@@ -325,32 +349,24 @@ fn nested_assembly_with_definition_appearance_round_trips() {
         ir.model.product_definitions = vec![leaf, sub, root];
         ir.model.occurrences = vec![
             Occurrence {
-                id: occ_leaf,
-                prototype: leaf_id,
-                transform: Some(Transform::identity().with_translation(
-                    FiniteVector3::new(Vector3::new(0.0, 20.0, 0.0)).expect("finite"),
-                )),
-                suppressed: None,
-                visible: None,
-                excluded_from_bom: None,
-                representation: None,
-                overrides: Vec::new(),
                 name: Some("Leaf-1".to_owned()),
-                native_ref: None,
+                ..Occurrence::new(
+                    occ_leaf,
+                    leaf_id,
+                    Some(Transform::identity().with_translation(
+                        FiniteVector3::new(Vector3::new(0.0, 20.0, 0.0)).expect("finite"),
+                    )),
+                )
             },
             Occurrence {
-                id: occ_sub,
-                prototype: sub_id,
-                transform: Some(Transform::identity().with_translation(
-                    FiniteVector3::new(Vector3::new(15.0, 0.0, 5.0)).expect("finite"),
-                )),
-                suppressed: None,
-                visible: None,
-                excluded_from_bom: None,
-                representation: None,
-                overrides: Vec::new(),
                 name: Some("Sub-1".to_owned()),
-                native_ref: None,
+                ..Occurrence::new(
+                    occ_sub,
+                    sub_id,
+                    Some(Transform::identity().with_translation(
+                        FiniteVector3::new(Vector3::new(15.0, 0.0, 5.0)).expect("finite"),
+                    )),
+                )
             },
         ];
         ir.finalize();
@@ -368,7 +384,6 @@ fn nested_assembly_with_definition_appearance_round_trips() {
         assert_eq!(rhino.arenas()["materials"].len(), 1);
         assert_eq!(decoded.ir().geometry.bodies.len(), 1);
         assert_eq!(decoded.ir().geometry.bodies[0].color, Some(bronze));
-        // Cube vertices originally in [0, 10]^3, composed translation = (15, 20, 5)
         let first_pt = decoded.ir().geometry.points[0].position().get();
         assert!(first_pt.x >= 14.9 && first_pt.y >= 19.9 && first_pt.z >= 4.9);
     }
@@ -404,52 +419,14 @@ fn suppressed_external_and_cyclic_occurrences_report_omissions() {
     ir.model.product_definitions = vec![part, ext, cyc, root];
     ir.model.occurrences = vec![
         Occurrence {
-            id: occ_sup,
-            prototype: part_id.clone(),
-            transform: None,
             suppressed: Some(true),
-            visible: None,
-            excluded_from_bom: None,
-            representation: None,
-            overrides: Vec::new(),
-            name: None,
-            native_ref: None,
+            ..Occurrence::new(occ_sup, part_id.clone(), None)
         },
+        Occurrence::new(occ_ext, ext_id, None),
+        Occurrence::new(occ_cyc, cyc_id, None),
         Occurrence {
-            id: occ_ext,
-            prototype: ext_id,
-            transform: None,
-            suppressed: None,
-            visible: None,
-            excluded_from_bom: None,
-            representation: None,
-            overrides: Vec::new(),
-            name: None,
-            native_ref: None,
-        },
-        Occurrence {
-            id: occ_cyc,
-            prototype: cyc_id,
-            transform: None,
-            suppressed: None,
-            visible: None,
-            excluded_from_bom: None,
-            representation: None,
-            overrides: Vec::new(),
-            name: None,
-            native_ref: None,
-        },
-        Occurrence {
-            id: occ_ok,
-            prototype: part_id,
-            transform: None,
-            suppressed: None,
-            visible: None,
-            excluded_from_bom: None,
-            representation: None,
-            overrides: Vec::new(),
             name: Some("PlacedPart".to_owned()),
-            native_ref: None,
+            ..Occurrence::new(occ_ok, part_id, None)
         },
     ];
     ir.finalize();
@@ -468,7 +445,7 @@ fn suppressed_external_and_cyclic_occurrences_report_omissions() {
         let decoded = RhinoCodec
             .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
             .expect("decode written 3DM");
-        let v = cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate decoded");
+        let v = cadmpeg_check::validate::validate_neutral(decoded.ir()).expect("validate decoded");
         assert!(v.is_ok(), "{:?}", v.findings);
         (decoded, losses)
     };
@@ -482,6 +459,49 @@ fn suppressed_external_and_cyclic_occurrences_report_omissions() {
     assert!(losses
         .iter()
         .any(|l| l.message.contains("definition cycle")));
+}
+
+#[test]
+fn an_occurrence_placed_after_the_rollback_is_not_written() {
+    for built in [false, true] {
+        let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube");
+        clear_face_names(&mut ir);
+        let part_id = ProductDefinitionId::mint("cadir:model:product#part").expect("id");
+        let root_id = ProductDefinitionId::mint("cadir:model:product#root").expect("id");
+        let mut part = empty_definition(part_id.clone(), "Part");
+        part.bodies = vec![ir.geometry.bodies[0].id.clone()];
+        let placed = ["first", "second"]
+            .map(|key| OccurrenceId::mint(format!("cadir:model:occurrence#{key}")).expect("id"));
+        let mut root = ProductDefinition::root(root_id, ExternalDocument::default());
+        root.occurrences = placed.to_vec();
+        ir.model.product_definitions = vec![part, root];
+        ir.model.occurrences = placed
+            .iter()
+            .map(|id| Occurrence::new(id.clone(), part_id.clone(), None))
+            .collect();
+        cadmpeg_test_support::assembly::push_placing_timeline(&mut ir, &placed[1], built);
+        ir.finalize();
+        let plan = RhinoCodec
+            .plan(
+                EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit(
+                    RhinoArchiveVersion::V8.descriptor().id.as_str(),
+                )),
+            )
+            .expect("plan");
+        let omitted = plan
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.message.contains(placed[1].as_str()));
+        assert_eq!(omitted, !built);
+        let mut bytes = Vec::new();
+        plan.write_to(&mut bytes).expect("write 3DM");
+        let decoded = RhinoCodec
+            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+            .expect("decode written 3DM");
+        let bodies = decoded.ir().geometry.bodies.len();
+        assert_eq!(bodies, 1 + usize::from(built));
+    }
 }
 
 #[test]
@@ -572,7 +592,6 @@ fn materials_pbr_face_channels_and_face_colors_round_trip() {
     ];
     base.finalize();
 
-    // V8: full PBR, material channels, body color, and per-face colors (preserving None on unset faces)
     let (decoded_v8, losses_v8) = encode_and_decode(&base, RhinoArchiveVersion::V8);
     assert!(
         !losses_v8
@@ -623,7 +642,6 @@ fn materials_pbr_face_channels_and_face_colors_round_trip() {
     assert_eq!(faces_v8[2].color, None);
     assert_eq!(faces_v8[5].color, None);
 
-    // V5: material channels work, direct face.color reported as omitted
     let (decoded_v5, losses_v5) = encode_and_decode(&base, RhinoArchiveVersion::V5);
     assert!(losses_v5
         .iter()
@@ -671,8 +689,8 @@ fn named_colored_and_vertex_colored_meshes_round_trip() {
             visible: Some(true),
         })
         .with_colors(Some(MeshColors {
-            addressing: ColorAddressing::Vertex,
             values: v_colors,
+            ..MeshColors::new(ColorAddressing::Vertex)
         }))
         .expect("vertex colors match vertex count");
 
@@ -801,8 +819,8 @@ fn non_vertex_mesh_colors_report_writer_mesh_data_omitted() {
     )
     .expect("mesh")
     .with_colors(Some(MeshColors {
-        addressing: ColorAddressing::Corner,
         values: vec![Color::new(1.0, 0.0, 0.0, 1.0).expect("red"); 3],
+        ..MeshColors::new(ColorAddressing::Corner)
     }))
     .expect("corner colors match triangle corners");
     ir.model.tessellations.push(mesh);

@@ -45,11 +45,24 @@ pub enum Dimension<T, P = ParameterId> {
 }
 
 impl<T: Copy, P> Dimension<T, P> {
-    /// The value, where the dimension states one.
-    pub(crate) fn literal(&self) -> Option<T> {
+    #[doc(hidden)]
+    pub fn literal(&self) -> Option<T> {
         match self {
             Self::Literal(value) => Some(*value),
             Self::Parameter(_) | Self::Negated(_) => None,
+        }
+    }
+}
+
+impl<T, P> Dimension<T, P> {
+    /// The dimension of the opposite sign, or the complement where `T` is
+    /// `bool`. `value` gives the opposite of a literal.
+    #[must_use]
+    pub fn opposite(self, value: impl FnOnce(T) -> T) -> Self {
+        match self {
+            Self::Literal(literal) => Self::Literal(value(literal)),
+            Self::Parameter(parameter) => Self::Negated(parameter),
+            Self::Negated(parameter) => Self::Parameter(parameter),
         }
     }
 }
@@ -140,9 +153,10 @@ impl<T: JsonSchema, P: JsonSchema> JsonSchema for Dimension<T, P> {
 }
 
 /// A reference to a design parameter of any scope.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct ParameterRef {
     /// The parameter.
     pub target: RefTarget,
@@ -156,6 +170,18 @@ pub struct ParameterRef {
     pub through: Option<OccurrencePath>,
 }
 
+impl ParameterRef {
+    /// The parameter of this document that the reference names, read through
+    /// no occurrence.
+    #[must_use]
+    pub const fn local(&self) -> Option<&ParameterId> {
+        match (&self.target, &self.through) {
+            (RefTarget::Parameter(id), None) => Some(id),
+            _ => None,
+        }
+    }
+}
+
 /// The parameter that a [`ParameterRef`] names.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -165,6 +191,7 @@ pub struct ParameterRef {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum RefTarget {
     /// A parameter of this document.
     Parameter(ParameterId),

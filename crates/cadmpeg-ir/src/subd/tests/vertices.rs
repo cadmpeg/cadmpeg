@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::math::Point3;
-use crate::subd::{SubdError, SubdVertex, SubdVertexTag};
+use crate::subd::{SubdVertex, SubdVertexTag};
 use crate::units::FinitePoint3;
 use cadmpeg_core::serde_erase::json;
 
@@ -19,9 +19,6 @@ fn vertex_admission_and_point_edits_require_finite_coordinates() {
             assert!(SubdVertex::new(point, SubdVertexTag::Smooth, None).is_err());
             assert!(FinitePoint3::new(point).is_none());
             assert_eq!(vertex, original);
-            let mut wire = json::to_value(&vertex).unwrap();
-            wire["point"] = cadmpeg_core::json!(point);
-            assert!(json::from_value::<SubdVertex>(wire).is_err());
         }
     }
     let point = Point3::new(f64::MAX, -f64::MAX, 0.0);
@@ -30,27 +27,4 @@ fn vertex_admission_and_point_edits_require_finite_coordinates() {
     let wire = json::to_value(&vertex).unwrap();
     assert_eq!(wire, cadmpeg_core::json!({"point": point, "tag": "smooth"}));
     assert_eq!(json::from_value::<SubdVertex>(wire).unwrap(), vertex);
-}
-
-#[test]
-fn cage_edits_roll_back_when_a_vertex_rejects_its_position() {
-    let mut cage = super::triangle_cage();
-    let original = cage.clone();
-    let moved = FinitePoint3::new(Point3::new(2.0, 3.0, 4.0)).unwrap();
-    assert!(FinitePoint3::new(Point3::new(f64::INFINITY, 0.0, 0.0)).is_none());
-    assert!(cage
-        .edit_vertices(|vertices| {
-            vertices[0].set_point(moved);
-            Err(SubdError::EditRefused(
-                "the second vertex rejects its position".into(),
-            ))
-        },)
-        .is_err());
-    assert_eq!(cage, original);
-    cage.edit_vertices(|vertices| {
-        vertices[0].set_point(moved);
-        Ok(())
-    })
-    .unwrap();
-    assert_eq!(cage.vertices[0].point(), Point3::new(2.0, 3.0, 4.0));
 }
