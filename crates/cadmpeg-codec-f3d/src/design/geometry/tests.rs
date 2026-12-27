@@ -1267,8 +1267,10 @@ fn numerical_0922b_large_line_crossing() {
 mod arrangement_routes;
 mod branched_profiles;
 mod certified_boundaries;
+mod curve_joints;
 mod elliptical_profiles;
 mod exact_arc_containment;
+mod loop_boundaries;
 mod predicates;
 mod profile_work;
 const EPS_CONTAINMENT_LINEAR: f64 = 1.0e-6;
