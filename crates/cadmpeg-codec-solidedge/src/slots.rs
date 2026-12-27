@@ -17,8 +17,7 @@ pub(crate) const TAG_LIST: u32 = 0x8000_0010;
 pub(crate) const MARK_REF: u32 = 0x8000_0000;
 pub(crate) const MARK_ALT: u32 = 0x4000_0000;
 pub(crate) const DOUBLE_CLASS: &str = "Double Value Object";
-pub(crate) const JDOUBLE_CLASS: &str = "CLSID_JDoubleValue";
-pub(crate) const DOUBLE_CLASSES: [&str; 2] = [DOUBLE_CLASS, JDOUBLE_CLASS];
+pub(crate) const DOUBLE_CLASSES: [&str; 2] = [DOUBLE_CLASS, "CLSID_JDoubleValue"];
 pub(crate) const DIMENSION_CLASS: &str = "CLSID_JDim";
 /// The side values (§6.2).
 pub(crate) const SIDE_AGAINST: f64 = 1.0;

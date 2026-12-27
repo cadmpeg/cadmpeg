@@ -203,8 +203,8 @@ pub(crate) fn closed_trim_range(
         let pts = samples.points();
         let params = samples.parameters();
         let mut found = start_pt;
-        for i in 0..params.len().saturating_sub(1) {
-            let (a, b) = (params[i], params[i + 1]);
+        for (i, pair) in params.windows(2).enumerate() {
+            let [a, b] = [pair[0], pair[1]];
             if (a - target) * (b - target) <= 0.0 && a != b {
                 let u = ((target - a) / (b - a)).clamp(0.0, 1.0);
                 found = Point3::new(
