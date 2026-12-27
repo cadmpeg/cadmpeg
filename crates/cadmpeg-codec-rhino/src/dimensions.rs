@@ -704,8 +704,8 @@ fn angular_line_point(angle: f64, radius: f64) -> CoordinateLane<2> {
     CoordinateLane::Derived([radius * half.portable_cos(), radius * half.portable_sin()])
 }
 
-/// The optional text point of a V2 dimension, from its first point.
-fn v2_text_point(points: &[FiniteVector<2>], index: usize) -> CoordinateLane<2> {
+/// The text point of an old dimension, from its first point. V2 may omit it.
+fn old_text_point(points: &[FiniteVector<2>], index: usize) -> CoordinateLane<2> {
     CoordinateLane::Derived(
         points
             .get(index)
@@ -834,10 +834,7 @@ fn decode_legacy(
             (
                 plane,
                 definition,
-                CoordinateLane::Derived(difference(
-                    annotation.points[4].get(),
-                    annotation.points[0].get(),
-                )),
+                old_text_point(&annotation.points, 4),
                 definition.measurement(),
             )
         }
@@ -853,10 +850,7 @@ fn decode_legacy(
             (
                 plane,
                 definition,
-                CoordinateLane::Derived(difference(
-                    annotation.points[2].get(),
-                    annotation.points[0].get(),
-                )),
+                old_text_point(&annotation.points, 2),
                 definition.measurement(),
             )
         }
@@ -1028,7 +1022,7 @@ pub(crate) fn v2_dimension(
             (
                 plane,
                 definition,
-                v2_text_point(points, 4),
+                old_text_point(points, 4),
                 true,
                 (points[1][0] - points[3][0]).portable_hypot(points[1][1] - points[3][1]),
             )
@@ -1044,7 +1038,7 @@ pub(crate) fn v2_dimension(
             (
                 plane,
                 definition,
-                v2_text_point(points, 3),
+                old_text_point(points, 3),
                 !annotation.user_positioned_text,
                 definition.measurement(),
             )

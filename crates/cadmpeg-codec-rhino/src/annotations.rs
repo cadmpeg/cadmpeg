@@ -13,7 +13,7 @@ use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
 use cadmpeg_ir::unknown::part::{Cause, GivenUpPart};
 use serde::Serialize;
 
-use crate::chunks::{chunk_at, ArchiveVersion, BoundedReader, FramingError};
+use crate::chunks::{chunk_at, kept, ArchiveVersion, BoundedReader, FramingError};
 use crate::class_wrapper::{repeated_userdata, userdata_records, ClassUserdata, UserdataSource};
 use crate::container::Scan;
 use crate::loss::RhinoLossCode;
@@ -704,22 +704,6 @@ fn annotation_record_dropped(
             "annotation object {record} at offset {source_offset} (class {class_uuid}) could not be transferred: {error}"
         ),
     )
-}
-
-/// The value that a record holds. Where it does not read, `give_up` states why
-/// and the next record follows. A decode limit ends the decode.
-pub(crate) fn kept<T>(
-    decoded: Result<T, FramingError>,
-    give_up: impl FnOnce(FramingError) -> Result<(), CodecError>,
-) -> Result<Option<T>, CodecError> {
-    match decoded {
-        Ok(value) => Ok(Some(value)),
-        Err(FramingError::Resource(limit)) => Err(CodecError::ResourceLimit(limit)),
-        Err(error) => {
-            give_up(error)?;
-            Ok(None)
-        }
-    }
 }
 
 pub(crate) struct Installed {

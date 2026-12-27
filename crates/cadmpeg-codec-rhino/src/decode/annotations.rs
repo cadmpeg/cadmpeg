@@ -16,8 +16,7 @@ use cadmpeg_ir::unknown::part::{Cause, GivenUpPart};
 use cadmpeg_ir::Exactness;
 
 use super::{commit_curve_tree, CandidateError, CurveTreeSource, DecodeContext, ObjectReference};
-use crate::annotations::kept;
-use crate::chunks::FramingError;
+use crate::chunks::{kept, FramingError};
 use crate::class_wrapper::repeated_userdata;
 use crate::dimensions;
 use crate::geometry_error::GeometryError;

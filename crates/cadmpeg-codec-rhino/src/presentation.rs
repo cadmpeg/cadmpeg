@@ -20,7 +20,7 @@ use cadmpeg_ir::SourceProvenance;
 use serde::Serialize;
 
 use crate::chunks::{
-    checked_count_bytes, chunk_at, direct_checksum_note, warn_checksum, warn_direct_checksum,
+    checked_count_bytes, chunk_at, direct_checksum_note, kept, warn_checksum, warn_direct_checksum,
     ArchiveVersion, BoundedReader, Chunk, FramingError,
 };
 use crate::class_wrapper::{
@@ -1242,27 +1242,26 @@ fn read_user_string_records(
         return Ok(Vec::new());
     };
     let mut warnings = Diagnostics::new();
-    match parse_user_string_list(ctx, data, payload_range, archive, &mut warnings) {
-        Ok(entries) => {
-            for warning in warnings {
-                push_presentation_loss(
-                    losses,
-                    warning.code.unwrap_or(RhinoLossCode::IntegrityFailure),
-                    format_args!("{label} at offset {source_offset}: {}", warning.message),
-                );
-            }
-            Ok(user_string_records(entries))
-        }
-        Err(FramingError::Resource(limit)) => Err(CodecError::ResourceLimit(limit)),
-        Err(error) => {
-            push_presentation_loss(
-                losses,
-                RhinoLossCode::ObjectDecodeDiagnostic,
-                format_args!("{label} at offset {source_offset} could not be transferred: {error}"),
-            );
-            Ok(Vec::new())
-        }
+    let parsed = parse_user_string_list(ctx, data, payload_range, archive, &mut warnings);
+    let Some(entries) = kept(parsed, |error| {
+        push_presentation_loss(
+            losses,
+            RhinoLossCode::ObjectDecodeDiagnostic,
+            format_args!("{label} at offset {source_offset} could not be transferred: {error}"),
+        );
+        Ok(())
+    })?
+    else {
+        return Ok(Vec::new());
+    };
+    for warning in warnings {
+        push_presentation_loss(
+            losses,
+            warning.code.unwrap_or(RhinoLossCode::IntegrityFailure),
+            format_args!("{label} at offset {source_offset}: {}", warning.message),
+        );
     }
+    Ok(user_string_records(entries))
 }
 
 fn first_user_string_records(

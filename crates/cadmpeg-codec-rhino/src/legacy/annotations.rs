@@ -101,7 +101,7 @@ pub(super) fn transfer(
     }
 }
 
-fn refusal(error: FramingError) -> CodecError {
+pub(super) fn refusal(error: FramingError) -> CodecError {
     match error {
         FramingError::Resource(limit) => CodecError::ResourceLimit(limit),
         other => super::malformed(&other),

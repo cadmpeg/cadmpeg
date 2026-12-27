@@ -2387,10 +2387,7 @@ pub(crate) fn decode_v1(
 ) -> Result<Decoded, CodecError> {
     let ctx = expand.ctx();
     let data = expand.data();
-    let header = parse_header(data).map_err(|error| match error {
-        FramingError::Resource(limit) => CodecError::ResourceLimit(limit),
-        other => malformed(&other),
-    })?;
+    let header = parse_header(data).map_err(annotations::refusal)?;
     if header.archive_version != ArchiveVersion::V1 {
         return Err(CodecError::Malformed(
             "legacy decoder requires V1".to_string(),
