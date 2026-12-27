@@ -6,7 +6,8 @@ use crate::extents::{
     FeatureSlots, KIND_KEY_POINT,
 };
 use crate::feature_list::{
-    apply, construction_function, feature_id, Kind, Listed, EXTRUDE_FUNCTION, INTERSECTION_FUNCTION,
+    apply, construction_function, feature_id, Kind, Listed, EXTRUDE_FUNCTION,
+    INTERSECTION_FUNCTION, LOFT_SURFACE_FUNCTION,
 };
 use crate::layout::{
     all_faces_proxy, construction_extrude_slots, construction_intersection_slots,
@@ -41,8 +42,6 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, Length};
 use std::collections::BTreeMap;
-
-pub(crate) const LOFT_SURFACE_FUNCTION: &str = "JMLoftedSurfaceAssocFunc";
 
 const ALL_FACES_NAME: &[u8] = b"JMGetAllFacesOfFeature\0";
 

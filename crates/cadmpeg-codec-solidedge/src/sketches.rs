@@ -1706,7 +1706,7 @@ pub(crate) fn project(
         let direct = matches!(&entry.kind, Kind::Other(class) if class == PROFILE_CLASS);
         let surface = matches!(
             &entry.kind,
-            Kind::Construction(Some(name)) if matches!(name.as_str(), EXTRUDE_FUNCTION | crate::construction_features::LOFT_SURFACE_FUNCTION)
+            Kind::Construction(Some(name)) if matches!(name.as_str(), EXTRUDE_FUNCTION | crate::feature_list::LOFT_SURFACE_FUNCTION)
         );
         if !direct && !surface && !matches!(&entry.kind, Kind::Function(Some(_))) {
             continue;
@@ -1721,9 +1721,7 @@ pub(crate) fn project(
             vec![Ok(entry.object)]
         } else if surface {
             match construction_function(object.bytes) {
-                Some((function, end))
-                    if function == crate::construction_features::LOFT_SURFACE_FUNCTION =>
-                {
+                Some((function, end)) if function == crate::feature_list::LOFT_SURFACE_FUNCTION => {
                     loft_words(cluster, types, &object, end)
                 }
                 Some((_, end)) => vec![end

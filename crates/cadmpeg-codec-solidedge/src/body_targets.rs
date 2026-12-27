@@ -116,7 +116,7 @@ fn effect(entry: &Listed) -> BodyEffect {
                 name.as_str(),
                 EXTRUDE_FUNCTION
                     | INTERSECTION_FUNCTION
-                    | crate::construction_features::LOFT_SURFACE_FUNCTION
+                    | crate::feature_list::LOFT_SURFACE_FUNCTION
             ) =>
         {
             BodyEffect::None

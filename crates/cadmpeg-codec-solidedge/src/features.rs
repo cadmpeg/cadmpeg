@@ -936,7 +936,7 @@ fn operation(kind: &Kind) -> Option<(FeatureOperation, Option<String>)> {
             Some(OperationFamily::Extrude)
         }
         Kind::Construction(Some(function))
-            if function == crate::construction_features::LOFT_SURFACE_FUNCTION =>
+            if function == crate::feature_list::LOFT_SURFACE_FUNCTION =>
         {
             Some(OperationFamily::Loft)
         }
