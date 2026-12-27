@@ -2451,12 +2451,7 @@ fn section_contact_direction_with_index_and_budget(
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<Vector3>, cadmpeg_core::decode::ResourceLimit> {
     let unit = |point: Point3| {
-        FiniteVector3::new(Vector3::new(
-            point.x - query.center.x,
-            point.y - query.center.y,
-            point.z - query.center.z,
-        ))
-        .and_then(FiniteVector3::unit_nonzero)
+        FiniteVector3::new(point.vector_from(query.center)).and_then(FiniteVector3::unit_nonzero)
     };
     let spine_lane = spine_contact_point_with_index_and_budget_and_options(
         index,
@@ -2472,8 +2467,42 @@ fn section_contact_direction_with_index_and_budget(
         geometry_budget,
     )?;
     if let Some(point) = spine_lane {
-        return Ok(unit(point));
+        if touches_ball(index, query.spine, (query.center, query.radius), point) {
+            return Ok(unit(point));
+        }
     }
+    let solved =
+        solved_contact_direction_with_index_and_budget(index, query, depth, geometry_budget)?;
+    Ok(solved.or_else(|| spine_lane.and_then(unit)))
+}
+
+/// Whether `contact` lies one radius from the ball centre, within the tolerance
+/// of the spine. A row of a coarse spine can name another point of the support.
+fn touches_ball(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    spine: &CurveId,
+    (center, radius): (Point3, f64),
+    contact: Point3,
+) -> bool {
+    let tolerance = index
+        .ir()
+        .tolerances
+        .linear
+        .get()
+        .max(curve_fit_tolerance_with_index(index, spine));
+    (Point3::distance(contact, center) - radius).abs() <= tolerance
+}
+
+/// The direction from the ball centre to its contact, from the support alone.
+fn solved_contact_direction_with_index_and_budget(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    query: &BallContactQuery<'_>,
+    depth: usize,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<Option<Vector3>, cadmpeg_core::decode::ResourceLimit> {
+    let unit = |point: Point3| {
+        FiniteVector3::new(point.vector_from(query.center)).and_then(FiniteVector3::unit_nonzero)
+    };
     if let Some(edge) = support_pair_edge_with_index(index, query.support) {
         return Ok(support_pair_edge_contact_with_index_and_budget(
             index,
@@ -2747,13 +2776,18 @@ fn blend_boundary_point_with_index_and_budget(
         depth + 1,
         geometry_budget,
     )?;
-    if let Some(point) = point {
-        geometry_budget
-            .blend_frame_cache()
-            .borrow_mut()
-            .remember_boundary_point(surface, parameter, boundary, point);
+    let Some(point) = point else {
+        return Ok(None);
+    };
+    let center = model_curve_point_with_index_and_budget(index, spine, parameter, geometry_budget)?;
+    if center.is_some_and(|center| !touches_ball(index, spine, (center, radius), point)) {
+        return Ok(None);
     }
-    Ok(point)
+    geometry_budget
+        .blend_frame_cache()
+        .borrow_mut()
+        .remember_boundary_point(surface, parameter, boundary, point);
+    Ok(Some(point))
 }
 
 struct BlendBoundaryFit<'inputs> {
