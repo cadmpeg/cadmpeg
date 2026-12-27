@@ -64,7 +64,7 @@ pub(crate) fn enrich_history_semantic(
 ) -> Result<(Datums, Vec<cadmpeg_ir::report::loss::LossNote>), cadmpeg_core::CodecError> {
     let (HistoryEnrichment::Read(walked) | HistoryEnrichment::Write(walked)) = mode;
     crate::resolved_features::terminations::enrich_history_extrusion_terminations(
-        ctx, histories, lanes, walked,
+        histories, lanes, walked,
     )?;
     let ambiguous_body_features =
         crate::resolved_features::terminations::enrich_history_combine_selections(
@@ -92,7 +92,7 @@ pub(crate) fn enrich_history_semantic(
         crate::resolved_features::holes::
             enrich_history_cosmetic_thread_diameters_without_hole_constructions(histories, lanes, |_, _| {});
     }
-    let mut datums = Datums::read(ctx, histories, lanes, part.length_unit)?;
+    let mut datums = Datums::read(histories, lanes, part.length_unit)?;
     datums.state_distances(histories);
     crate::pmi::enrich_history_parameters(histories, pmi_dimensions);
     apply_evaluated_parameters(ctx, histories)?;

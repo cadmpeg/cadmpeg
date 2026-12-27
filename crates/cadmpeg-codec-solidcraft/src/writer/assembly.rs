@@ -262,7 +262,7 @@ impl AssemblyPlan {
             let id = *components.get(&product.id)?;
             if id == 0 || omitted_components.contains(&product.id) { return None; }
             let parent=first_parent.get(&product.id).copied().unwrap_or(0);
-            Some(json!({"id": id, "name": product.label.as_deref().or(product.source_name.as_deref()).unwrap_or("Component"), "parent": parent}))
+            Some(json!({"id": id, "name": product.name().unwrap_or("Component"), "parent": parent}))
         }).collect();
         Ok(Self {
             components,
