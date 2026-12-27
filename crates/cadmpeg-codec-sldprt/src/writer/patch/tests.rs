@@ -754,12 +754,13 @@ fn with_dimension_payloads(display: &[&str], lanes: &[Vec<u8>]) -> DecodeResult 
     let mut source = sldprt_with_body(&triangle_body());
     let configurations = (0..lanes.len())
         .map(|at| format!(r#"<Configuration Name="Size {at}" SourceIndex="{at}"/>"#))
-        .collect::<String>();
-    let dimensions = display.iter().enumerate().map(|(at, display)| {
-        let name = at + 1;
-        format!(r#"<Dimension Name="D{name}">{display}</Dimension>"#)
-    });
-    let dimensions = dimensions.collect::<String>();
+        .collect::<Vec<_>>()
+        .concat();
+    let dimensions = (1..)
+        .zip(display)
+        .map(|(at, display)| format!(r#"<Dimension Name="D{at}">{display}</Dimension>"#))
+        .collect::<Vec<_>>()
+        .concat();
     source.extend(make_block(
         0x42,
         "swXmlContents/KeyWords",
@@ -853,20 +854,23 @@ fn a_configuration_with_two_stored_numbers_is_reported_as_kept() {
 /// uses, so its own stored number is not the one of the base.
 #[test]
 fn a_configuration_that_keeps_its_number_under_a_new_formula_is_reported() {
-    let lanes = [[0.025, 0.025], [0.025, 0.010]];
+    let lanes = [[0.025, 0.025], [0.010, 0.025]];
     let lanes = lanes.map(|metres| dimension_pair(["D1", "D2"], metres));
     let source = with_dimension_payloads(&["25mm", "25mm"], &lanes);
     let mut ir = source.ir().clone();
+    let own = &ir.design.configurations[1].overrides.parameters;
+    assert!(own.contains_key(&owned_parameter(&ir, "Sketch1", "D1").id));
     let used = ParameterRef {
-        target: RefTarget::Parameter(owned_parameter(&ir, "Sketch1", "D2").id.clone()),
+        target: RefTarget::Parameter(owned_parameter(&ir, "Sketch1", "D1").id.clone()),
         through: None,
     };
     let formula = Expression::Neutral(Neutral(Node::Reference(used)));
-    let id = owned_parameter(&ir, "Sketch1", "D1").id.clone();
+    let id = owned_parameter(&ir, "Sketch1", "D2").id.clone();
     let mut parameters = ir.design.parameters.iter_mut();
     parameters.find(|row| row.id == id).unwrap().definition =
         ParameterDefinition::Expression(formula);
     let (report, bytes) = write(&ir, source.source_fidelity());
+    assert_eq!(report.synthesis_cause(), None);
     assert!(matches!(report.write_path(), WritePath::Patched { .. }));
     let other = ir.design.configurations[1].id.as_str();
     assert!(
@@ -877,7 +881,7 @@ fn a_configuration_that_keeps_its_number_under_a_new_formula_is_reported() {
     let written = decode(bytes);
     assert_eq!(
         scalar_values(written.ir()),
-        [[0.025, 0.025], [0.025, 0.010]]
+        [[0.025, 0.025], [0.010, 0.025]]
     );
 }
 
