@@ -602,7 +602,7 @@ Each record grammar defines the DICT lane for its scalar slots. A decoder must n
 
 #### World-coordinate tokens
 
-World-coordinate tokens normally occupy eight bytes. Their final seven bytes hold the IEEE mantissa and low exponent. In the chart bounds, outline corners and local-system origin of positional plane and cylinder rows, `2d <tail7>` reconstructs `40 <tail7>` and `46 <tail7>` reconstructs `c0 <tail7>`, the same signs as in `crv_array` pcurve bodies (§4.1). A field-specific compact world lane stores a negative coordinate as `2d <tail6>`, reconstructed as `C0 <tail6> 00`. The enclosing field frame distinguishes the seven-byte and eight-byte forms; the surface family does not.
+World-coordinate tokens normally occupy eight bytes. Their final seven bytes hold the IEEE mantissa and low exponent. In the chart bounds, outline corners and local-system origin of positional plane, cylinder and cone rows, `2d <tail7>` reconstructs `40 <tail7>` and `46 <tail7>` reconstructs `c0 <tail7>`, the same signs as in `crv_array` pcurve bodies (§4.1). A field-specific compact world lane stores a negative coordinate as `2d <tail6>`, reconstructed as `C0 <tail6> 00`. The enclosing field frame distinguishes the seven-byte and eight-byte forms; the surface family does not.
 
 #### Constants and cache references
 

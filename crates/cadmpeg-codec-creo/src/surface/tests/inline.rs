@@ -33,6 +33,8 @@ fn a_cone_origin_with_an_unresolved_image_defines_no_apex() {
 #[test]
 fn a_cone_row_takes_its_axis_and_apex_from_the_stored_local_system() {
     const EPS_CONE: f64 = 1.0e-9;
+    // The axial interval 0.51..1.0 and the x corners -36.5 and -36.01 place the
+    // apex at -37.01, with the axis toward positive x.
     let row = [
         7, 0x25, 4, 0x01, 0, 0, 0xc5, 0xfb, 0x7e, 0x18, 0xd1, 0xd4, 0x70, 0x6b, 0x51, 0xeb, 0x85,
         0x1e, 0xb8, 0x46, 0x7d, 0xfb, 0x7e, 0x18, 0xd1, 0xd4, 0x70, 0x7b, 0x00, 0x44, 0xcc, 0x63,
@@ -46,8 +48,9 @@ fn a_cone_row_takes_its_axis_and_apex_from_the_stored_local_system() {
     let [record] = parameter_records(&row).try_into().unwrap();
     let cone = record.positional_cone_frame().expect("complete cone");
     let [x, y, z] = cone.frame().origin();
-    assert!((x - 37.01).abs() < EPS_CONE && y.abs() < EPS_CONE && z.abs() < EPS_CONE);
-    assert_eq!(cone.frame().axis(), [-1.0, 0.0, 0.0]);
+    assert!((x + 37.01).abs() < EPS_CONE && y.abs() < EPS_CONE && z.abs() < EPS_CONE);
+    assert_eq!(cone.frame().axis(), [1.0, 0.0, 0.0]);
+    assert_eq!(cone.frame().ref_direction(), [0.0, 0.0, -1.0]);
 }
 
 #[test]
