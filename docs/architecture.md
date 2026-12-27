@@ -170,7 +170,7 @@ Replaying or patching retained records marked `untyped` emits `export:source.car
 | `cadmpeg-ir` | `CadIr` v11 data model, validation, diff, codec/encoder traits, reports, and source-fidelity sidecars. |
 | `cadmpeg-lower` | Lowering that every writer shares: freeze boundaries, parameter tables, edits of retained sources, and restated edge ranges, parameter-space curves, and subset curves. It depends on no codec. The sealed `Encoder` contract stays in `cadmpeg-ir`. |
 | `cadmpeg-measure` | Geometric measurement oracle and ID-free geometric diffing. |
-| `cadmpeg-mesh` | Triangle meshes that the mesh file codecs share: collection of the shown meshes, joining of vertices, and faceted B-rep. |
+| `cadmpeg-mesh` | Triangle meshes that the mesh file codecs share: collection of the shown meshes, joining of vertices, B-rep with recognized curved faces, and design history of extrusions and cuts. |
 | `cadmpeg-tessellate` | Display tessellation and derived parameter-space boundary traces for B-rep faces. |
 | `cadmpeg-core` | Decode budgets, arenas, views, container entries, checked conversions, text/JSON helpers, and `CodecError`. |
 | `cadmpeg-derive` | `DeserializeName`, `DeserializeTagged`, and `StructuralOrd` proc-macros for wire types. |

@@ -223,3 +223,33 @@ fn a_prism_and_a_shape_of_no_known_surface_stay_plane() {
         .iter()
         .all(|surface| matches!(surface, SolvedSurfaceGeometry::Cone(_))));
 }
+
+#[test]
+fn debug_stl() {
+    let Ok(path) = std::env::var("DBG_STL") else {
+        return;
+    };
+    let bytes = std::fs::read(path).unwrap();
+    let mut positions = Vec::new();
+    let mut triangles = Vec::new();
+    for rec in bytes[84..].chunks_exact(50) {
+        let mut t = [0u32; 3];
+        for k in 0..3 {
+            let f = |j: usize| {
+                f64::from(f32::from_le_bytes(
+                    rec[12 + k * 12 + j * 4..][..4].try_into().unwrap(),
+                ))
+            };
+            t[k] = positions.len() as u32;
+            positions.push([f(0), f(1), f(2)]);
+        }
+        triangles.push(t);
+    }
+    let s = std::time::Instant::now();
+    let (_, summary) = recognized(&(positions, triangles));
+    eprintln!(
+        "DBG total {:?} curved {}",
+        s.elapsed(),
+        summary.curved_faces
+    );
+}

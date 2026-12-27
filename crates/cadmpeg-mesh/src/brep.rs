@@ -618,7 +618,9 @@ fn finish_mesh(
     let mut pinned = Vec::new();
     if options.recognize_curved && mesh.groups.is_empty() {
         let mut curved = curved::Curved::new(&mesh, &adjacency.twin, &regions)?;
+        let s = std::time::Instant::now();
         pinned = curved.apply(&mut regions)?;
+        eprintln!("DBG apply {:?} regions {}", s.elapsed(), regions.list.len());
         merged = Some(curved);
     }
     let mut run_set = loop {
@@ -640,8 +642,14 @@ fn finish_mesh(
                 .ok_or(MeshBrepError::Internal("inconsistent boundary pairing"))?,
         };
         let mut refused = run_set.fit_curves(&mesh, &adjacency.twin, &regions)?;
+        eprintln!(
+            "DBG fit refused {} of {} regions",
+            refused.len(),
+            regions.list.iter().filter(|r| r.shape.is_some()).count()
+        );
         if refused.is_empty() && merged.is_some() {
             refused = clash::clashing(&run_set, &mesh, &regions, &adjacency.twin)?;
+            eprintln!("DBG clash {}", refused.len());
         }
         let Some(curved) = merged.as_ref().filter(|_| !refused.is_empty()) else {
             break run_set;
