@@ -75,29 +75,25 @@ impl Model {
     /// Adds a face on `surface` that the tested feature made when `own`.
     fn face(&mut self, own: bool, surface: SolvedSurfaceGeometry) -> FaceId {
         let index = self.index();
-        self.ir.geometry.surfaces.push(Surface {
-            id: brep::surface_id(0, index),
-            geometry: SurfaceGeometry::Solved(surface),
-            source_object: None,
-        });
+        self.ir.geometry.surfaces.push(Surface::new(
+            brep::surface_id(0, index),
+            SurfaceGeometry::Solved(surface),
+        ));
         let id = brep::face_id(0, index);
-        self.ir.geometry.faces.push(Face {
-            id: id.clone(),
-            shell: brep::shell_id(0, 3),
-            surface: brep::surface_id(0, index),
-            sense: Sense::Forward,
-            loops: FaceLoops::unspecified(Vec::new()),
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+        self.ir.geometry.faces.push(Face::new(
+            id.clone(),
+            brep::shell_id(0, 3),
+            brep::surface_id(0, index),
+            Sense::Forward,
+            FaceLoops::unspecified(Vec::new()),
+        ));
         if own {
             let mut names = std::mem::take(&mut self.ir.design.names).into_entries();
             names.insert(
                 EntityRef::Face(id.clone()),
                 NameEntry {
                     name: Some(face_topo_name(self.feature.clone(), false)),
-                    native: None,
+                    ..NameEntry::new()
                 },
             );
             self.ir.design.names = names.into();
@@ -125,18 +121,14 @@ impl Model {
     fn rim(&mut self, at: [f64; 2], z: f64, faces: [&FaceId; 2]) {
         let index = self.index();
         let circle = CircleCurve::try_new(Point3::new(at[0], at[1], z), DOWN, X, 2.0).unwrap();
-        self.ir.geometry.curves.push(Curve {
-            id: brep::curve_id(0, index),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)),
-            parameter_range: None,
-            source_object: None,
-        });
-        self.ir.geometry.edges.push(Edge {
-            id: brep::edge_id(0, index),
-            carrier: EdgeCarrier::Curve(brep::curve_id(0, index)),
-            ends: None,
-            tolerance: None,
-        });
+        self.ir.geometry.curves.push(Curve::new(
+            brep::curve_id(0, index),
+            CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)),
+        ));
+        self.ir.geometry.edges.push(Edge::new(
+            brep::edge_id(0, index),
+            EdgeCarrier::Curve(brep::curve_id(0, index)),
+        ));
         for face in faces {
             let use_index = self.index();
             let coedge = brep::coedge_id(0, use_index);
@@ -145,15 +137,13 @@ impl Model {
                 face: face.clone(),
                 boundary: LoopBoundary::Ring(LoopRing::single(coedge.clone())),
             });
-            self.ir.geometry.coedges.push(Coedge {
-                id: coedge.clone(),
-                owner_loop: brep::loop_id(0, use_index),
-                edge: brep::edge_id(0, index),
-                radial_next: coedge,
-                sense: Sense::Forward,
-                pcurves: Vec::new(),
-                use_curve: None,
-            });
+            self.ir.geometry.coedges.push(Coedge::new(
+                coedge.clone(),
+                brep::loop_id(0, use_index),
+                brep::edge_id(0, index),
+                coedge,
+                Sense::Forward,
+            ));
         }
     }
 

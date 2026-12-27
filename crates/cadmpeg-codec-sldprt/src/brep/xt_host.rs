@@ -6,9 +6,9 @@
 //! scope, and binds the `SolidWorks` attribute families and node sequences
 //! the rest of the codec reads.
 
-use cadmpeg_ir::geometry::carrier_use::{drop_unused_carriers, CarrierArena};
 use cadmpeg_ir::geometry::torus_sheet::state_spindle_sheets;
 use cadmpeg_ir::ids::ProceduralSurfaceId;
+use cadmpeg_ir::queries::carrier_use::{drop_unused_carriers, CarrierArena};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -837,11 +837,12 @@ impl XtHostHooks for SldprtXtHost {
 }
 
 fn release_retained_streams(decode: &mut cadmpeg_parasolid::xt::XtDecode) {
-    let retained: std::collections::HashSet<&str, cadmpeg_ir::index::FastBuildHasher> = decode
-        .unknowns
-        .iter()
-        .map(|record| record.id().as_str())
-        .collect();
+    let retained: std::collections::HashSet<&str, cadmpeg_ir::identity_hash::FastBuildHasher> =
+        decode
+            .unknowns
+            .iter()
+            .map(|record| record.id().as_str())
+            .collect();
     for surface in &mut decode.ir.geometry.surfaces {
         if let Some(record) = super::site::surface_opaque_record(&mut surface.geometry) {
             *record = None;
@@ -1009,16 +1010,17 @@ fn chart_approximations(
     use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
     use cadmpeg_ir::geometry::CurveGeometry;
     use cadmpeg_parasolid::xt::emitted::project::ApproximationEvent;
-    let charted: std::collections::HashSet<&str, cadmpeg_ir::index::FastBuildHasher> = curves
-        .iter()
-        .filter_map(|curve| match &curve.geometry {
-            CurveGeometry::Procedural {
-                construction,
-                cache: Some(_),
-            } => Some(construction.as_str()),
-            _ => None,
-        })
-        .collect();
+    let charted: std::collections::HashSet<&str, cadmpeg_ir::identity_hash::FastBuildHasher> =
+        curves
+            .iter()
+            .filter_map(|curve| match &curve.geometry {
+                CurveGeometry::Procedural {
+                    construction,
+                    cache: Some(_),
+                } => Some(construction.as_str()),
+                _ => None,
+            })
+            .collect();
     procedural_curves
         .iter()
         .filter(|procedural| charted.contains(procedural.id.as_str()))

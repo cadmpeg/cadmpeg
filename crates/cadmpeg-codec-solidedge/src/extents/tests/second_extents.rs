@@ -6,7 +6,7 @@ use crate::test_support::two_extent_document;
 fn limits(extrude: &Extrude) -> [&Limit<cadmpeg_ir::scalar::Length>; 2] {
     match extrude.span.as_ref().unwrap() {
         Span::Between { start, end } => [start, end],
-        other => panic!("expected two limits, found {other:?}"),
+        other @ Span::Symmetric { .. } => panic!("expected two limits, found {other:?}"),
     }
 }
 
@@ -31,7 +31,7 @@ fn two_extents_keep_each_limit_depth_and_direction_with_profile_shifts() {
                         let result = decode(two_extent_document(
                             function,
                             &XY,
-                            [
+                            &[
                                 (Slot::Double(first), Slot::Double(side), Slot::Dim(0.007)),
                                 (
                                     Slot::Double(second),
@@ -85,7 +85,7 @@ fn recognized_second_extent_refuses_wrong_side_unread_depth_and_unsupported_kind
             let result = decode(two_extent_document(
                 function,
                 &XY,
-                [(Slot::Double(14.0), Slot::Double(2.0), Slot::Empty), second],
+                &[(Slot::Double(14.0), Slot::Double(2.0), Slot::Empty), second],
                 1,
             ));
             assert!(matches!(
@@ -108,7 +108,7 @@ fn absent_or_unrecognized_second_kind_keeps_the_first_extent() {
         let result = decode(two_extent_document(
             CUTOUT,
             &XY,
-            [
+            &[
                 (Slot::Double(13.0), Slot::Double(2.0), Slot::Dim(0.007)),
                 (second_kind, Slot::Empty, Slot::Empty),
             ],
@@ -124,7 +124,7 @@ fn symmetric_first_extent_keeps_its_total_measure() {
     let result = decode(two_extent_document(
         CUTOUT,
         &XY,
-        [
+        &[
             (Slot::Double(13.0), Slot::Double(3.0), Slot::Dim(0.007)),
             (Slot::Double(13.0), Slot::Double(1.0), Slot::Dim(0.003)),
         ],

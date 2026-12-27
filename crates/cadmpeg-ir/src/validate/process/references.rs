@@ -7,7 +7,6 @@ use std::mem::discriminant;
 
 use cadmpeg_core::graph::keyed_cycles;
 
-use super::records::{OwnerKey, ProcessRecords};
 use crate::design::ids::{MachineId, MachiningFeatureId};
 use crate::design::units::UnitSymbol;
 use crate::index::ModelIndex;
@@ -15,6 +14,7 @@ use crate::native_refs;
 use crate::process::feature::MachiningFeatureClass;
 use crate::process::groups::GroupKind;
 use crate::process::operation::{ProcessGeometry, Tooling};
+use crate::queries::process::{OwnerKey, ProcessRecords};
 use crate::report::check::Finding;
 
 pub(super) fn check_references(records: &ProcessRecords<'_>, findings: &mut Vec<Finding>) {
@@ -139,8 +139,8 @@ fn check_machining_features(records: &ProcessRecords<'_>, findings: &mut Vec<Fin
     }
     let mut listed: HashMap<
         &str,
-        HashSet<&str, crate::index::FastBuildHasher>,
-        crate::index::FastBuildHasher,
+        HashSet<&str, crate::identity_hash::FastBuildHasher>,
+        crate::identity_hash::FastBuildHasher,
     > = HashMap::default();
     for toolpath in &process.toolpaths {
         let id = toolpath.id.as_str();

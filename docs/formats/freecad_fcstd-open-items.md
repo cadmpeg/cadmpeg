@@ -63,7 +63,7 @@ and colors, and with a line format on two edges whose positions differ, at a vie
 
 **Question.** Which pcurve applies when an edge stores multiple parameter-space curves whose evaluated transforms yield equal matrices, but none matches the native location chain of the owning face?
 
-**Known.** `crates/cadmpeg-codec-freecad/src/topology_transfer.rs:1885-1904` omits the pcurve and emits `fcstd/pcurve.location-ambiguous` when equal-matrix candidates share no matching native location chain.
+**Known.** When no candidate matches the owning face's native location chain, `crates/cadmpeg-codec-freecad/src/topology_transfer.rs` selects a single equal-matrix candidate whose reduced chain matches after removing exact-identity elementary datums. Otherwise, `select_pcurve_representation` omits the pcurve and emits `fcstd/pcurve.location-ambiguous`.
 
 **Need.** A saved shape whose edge stores equal-matrix pcurves under distinct location chains, together with the surface binding that FreeCAD selects on reopen.
 

@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashMap};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
-use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 

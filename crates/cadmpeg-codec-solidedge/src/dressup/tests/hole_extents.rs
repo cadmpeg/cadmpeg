@@ -52,8 +52,53 @@ fn end_z(hole: &Hole) -> f64 {
 }
 
 fn assert_unread(result: &DecodeResult) {
-    assert!(unresolved(result, OperationFamily::Hole));
+    let feature = &result.ir().design.features[0];
+    assert!(matches!(
+        feature.definition.operation,
+        FeatureOperation::Hole(_)
+    ));
+    assert_eq!(
+        feature.unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
     assert!(codes(result).contains(&"feature.dressup-unread".to_owned()));
+}
+
+fn assert_unread_limit(result: &DecodeResult) {
+    assert_unread(result);
+    let h = hole(result);
+    assert_eq!(h.extent, None);
+    assert!(near(mm(bore(h).diameter.as_ref()), 4.0));
+    assert!(matches!(h.positions, HolePositions::Points { .. }));
+    assert_eq!(design_errors(result), Vec::<String>::new());
+}
+
+fn assert_unread_thread(result: &DecodeResult) {
+    assert_unread(result);
+    let h = hole(result);
+    assert_eq!(h.thread, None);
+    assert_eq!(bore(h).diameter, None);
+    assert!(near(extent_mm(h), 9.0));
+    assert!(matches!(h.positions, HolePositions::Points { .. }));
+    assert!(codes(result).contains(&"feature.thread-unread".to_owned()));
+    assert_eq!(design_errors(result), Vec::<String>::new());
+}
+
+fn assert_profile_retained(result: &DecodeResult) {
+    let sketch = &result.ir().design.sketches[0];
+    assert_eq!(sketch.owner, result.ir().design.features[0].id);
+    let Some(NativeOption::OrderedSelection(selection)) =
+        hole(result).native_options.get("solidedge:hole-profile")
+    else {
+        panic!("expected the source profile selection");
+    };
+    let Picks::Named(picks) = &selection.picks else {
+        panic!("expected named profile picks");
+    };
+    assert!(picks
+        .as_slice()
+        .iter()
+        .any(|pick| pick.target == PickTarget::Sketch(sketch.id.clone())));
 }
 
 #[test]
@@ -83,6 +128,7 @@ fn finite_both_sides_hole_places_each_start_and_keeps_each_depth() {
         ],
     ));
     let h = hole(&result);
+    assert_profile_retained(&result);
     let start = placed(h);
     assert_eq!(start.len(), 2);
     for (found, expected) in start.iter().zip([[12.0, 15.0, 33.0], [6.0, 15.0, 31.0]]) {
@@ -117,6 +163,7 @@ fn six_mm_both_sides_hole_removes_a_twenty_mm_cylinder() {
             &extra,
         );
         let h = hole(&result);
+        assert_profile_retained(&result);
         let start_z = placed(h)[0][2];
         let stop_z = start_z + drills_z(h) * extent_mm(h);
         assert!(near(start_z, 10.0));
@@ -126,7 +173,13 @@ fn six_mm_both_sides_hole_removes_a_twenty_mm_cylinder() {
         let removed_volume = std::f64::consts::PI * radius.powi(2) * cut_length;
         let expected_volume = std::f64::consts::PI * 9.0 * 20.0;
         assert!(near(removed_volume, expected_volume));
-        assert_eq!(design_errors(&result), Vec::<String>::new());
+        let report = cadmpeg_ir::validate::validate_neutral(result.ir()).unwrap();
+        let rules: Vec<_> = report
+            .findings
+            .iter()
+            .map(|finding| &finding.rule)
+            .collect();
+        assert!(rules.is_empty(), "{rules:?}");
     }
 }
 
@@ -145,6 +198,7 @@ fn plain_hole_between_planes_uses_both_planes_in_either_order() {
             assert!(matches!(h.positions, HolePositions::Points { .. }));
             assert!(!codes(&result).contains(&"feature.hole-positions-resolved".to_owned()));
         } else {
+            assert_profile_retained(&result);
             let at = placed(h)[0];
             assert!(near(at[0], 2.0) && near(at[1], 3.0) && near(at[2], from * 1000.0));
             assert!(codes(&result).contains(&"feature.hole-positions-resolved".to_owned()));
@@ -199,10 +253,10 @@ fn unread_or_nonparallel_hole_limits_and_coincident_plain_limits_are_refused() {
         },
     ];
     for bad in bad {
-        assert_unread(&between(props(0, 0.004), bad, plane(0.02)));
-        assert_unread(&between(props(0, 0.004), plane(0.0), bad));
+        assert_unread_limit(&between(props(0, 0.004), bad, plane(0.02)));
+        assert_unread_limit(&between(props(0, 0.004), plane(0.0), bad));
     }
-    assert_unread(&between(props(0, 0.004), plane(0.01), plane(0.01)));
+    assert_unread_limit(&between(props(0, 0.004), plane(0.01), plane(0.01)));
     for kind in [1, 2] {
         let stored = HoleProps {
             head_diameter: 0.008,
@@ -210,7 +264,7 @@ fn unread_or_nonparallel_hole_limits_and_coincident_plain_limits_are_refused() {
             sink_degrees: 90.0,
             ..props(kind, 0.004)
         };
-        assert_unread(&between(stored, plane(0.01), plane(0.0)));
+        assert_unread_limit(&between(stored, plane(0.01), plane(0.0)));
     }
 }
 
@@ -307,7 +361,7 @@ fn type_zero_thread_requires_matching_nominal_and_valid_tap_drill() {
             tap_drill: Some((8.0, drill)),
             ..threaded_bore()
         };
-        assert_unread(&hole_with(stored, 13.0, 1.0, &[[0.0, 0.0]], &[]));
+        assert_unread_thread(&hole_with(stored, 13.0, 1.0, &[[0.0, 0.0]], &[]));
     }
 }
 
@@ -333,6 +387,7 @@ fn thread_length_between_planes_counts_from_profile_plane() {
 fn both_sides_thread_retains_depth_without_a_blind_length() {
     let result = hole_with(threaded_bore(), 13.0, 3.0, &[[0.0, 0.0]], &[]);
     let h = hole(&result);
+    assert_profile_retained(&result);
     assert!(near(extent_mm(h), 18.0));
     assert_eq!(thread_mm(h), None);
     assert!(matches!(
@@ -375,7 +430,7 @@ fn truncated_thread_names_mismatched_size_and_absent_drill_are_refused() {
         },
     ];
     for modify in edits {
-        assert_unread(&modified_thread(modify));
+        assert_unread_thread(&modified_thread(modify));
     }
 }
 

@@ -32,6 +32,8 @@ pub struct Spreadsheet {
     pub native_ref: Option<Identity>,
 }
 
+arena_record!(Spreadsheet, DesignSpreadsheet, id);
+
 impl Spreadsheet {
     /// Builds a sheet with distinct cells and dimensions and disjoint merged
     /// ranges, each starting at a cell.

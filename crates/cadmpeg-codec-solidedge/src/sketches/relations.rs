@@ -16,7 +16,6 @@ use cadmpeg_ir::design::ops::sketch::{
     DefiningRole, EntityDefinition, EntityRole, Operand, Planar, PlanarCurve, SketchConstraint,
     SketchEntity, SketchRelation,
 };
-use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::ids::IdentityKey;
 use cadmpeg_ir::math::Point2;
@@ -96,7 +95,8 @@ impl RelationCtx<'_, '_> {
 
 pub(super) struct SketchContext {
     pub(super) profile: u32,
-    pub(super) owner_object: u32,
+    /// The first feature that uses the sketch.
+    pub(super) user_object: u32,
     pub(super) sketch: SketchId,
     pub(super) frame: FrameValue,
     pub(super) curves: BTreeMap<u32, (SketchEntityId, PlanarCurve)>,
@@ -257,16 +257,12 @@ impl Keypoints {
                     .collect();
                 ctx.charge_entities(1, "project Solid Edge sketch keypoint entity")?;
                 out.entities.push(SketchEntity {
-                    id: id.clone(),
-                    sketch: self.sketch.clone(),
-                    definition: EntityDefinition::Free(PlanarCurve::Point(position)),
                     roles,
-                    construction: None,
-                    centerline: None,
-                    native: None,
-                    native_options: NativeOptions::new(),
-                    source_settings: NativeOptions::new(),
-                    native_ref: None,
+                    ..SketchEntity::new(
+                        id.clone(),
+                        self.sketch.clone(),
+                        EntityDefinition::Free(PlanarCurve::Point(position)),
+                    )
                 });
                 if kind == PointKind::Midpoint {
                     let ns =
@@ -333,16 +329,7 @@ pub(super) fn make_constraint(
     sketch: SketchId,
     relation: SketchRelation<Planar>,
 ) -> SketchConstraint<Planar> {
-    SketchConstraint {
-        id,
-        sketch,
-        relation,
-        name: None,
-        active: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-        native_ref: None,
-    }
+    SketchConstraint::new(id, sketch, relation)
 }
 
 pub(super) fn aligned_to_x(dx: f64, dy: f64) -> bool {
@@ -609,7 +596,7 @@ fn project_point_on(
         rctx.cluster,
         rctx.types,
         rctx.listed_index,
-        rctx.sketch.owner_object,
+        rctx.sketch.user_object,
         &rctx.sketch.frame,
         curve,
     ) {
