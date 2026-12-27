@@ -216,3 +216,43 @@ fn sections_in_descending_order_are_scrubbed() {
     assert_eq!(report.changed.len(), 2);
     assert!(!bytes.windows(4).any(|window| window == b"Name"));
 }
+
+#[test]
+fn compound_binary_saved_property_streams_are_scrubbed() {
+    for name in ["Config-0-Properties", "ISolidWorksInformation"] {
+        let mut source =
+            crate::test_support::container::scrub_property_fixture(65001, b"SecretName\0");
+        let entry = &mut source[640..768];
+        entry[..64].fill(0);
+        for (index, unit) in name.encode_utf16().chain(std::iter::once(0)).enumerate() {
+            entry[index * 2..index * 2 + 2].copy_from_slice(&unit.to_le_bytes());
+        }
+        entry[64..66].copy_from_slice(
+            &((u16::try_from(name.encode_utf16().count()).unwrap() + 1) * 2).to_le_bytes(),
+        );
+        let (output, report) = scrub(&source).unwrap();
+        assert!(
+            !output
+                .windows(b"SecretName".len())
+                .any(|w| w == b"SecretName"),
+            "{name} left SecretName unscrubbed: unchecked={:?}",
+            report.unchecked
+        );
+        assert_eq!(report.changed.len(), 1, "{name}");
+    }
+}
+
+#[test]
+fn xml_property_with_fpvals_cache_is_scrubbed() {
+    let xml = br#"<Properties xmlns:v="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><property IsEquation="False" name="Author" pid="2"><v:lpwstr>Private</v:lpwstr><FPVals><FPVal>Cached</FPVal></FPVals></property><property IsEquation="False" name="Note" pid="3"><v:lpstr>Value</v:lpstr><FPVals><v:lpstr>CachedTwo</v:lpstr></FPVals></property></Properties>"#;
+    let (bytes, report) = patch(xml);
+    for needle in [b"Private".as_slice(), b"Cached", b"Value", b"CachedTwo"] {
+        assert!(
+            !bytes.windows(needle.len()).any(|w| w == needle),
+            "left {:?} unscrubbed in {}",
+            std::str::from_utf8(needle),
+            String::from_utf8_lossy(&bytes)
+        );
+    }
+    assert_eq!(report.changed.len(), 4);
+}

@@ -1400,3 +1400,27 @@ fn multi_compound_pattern_global_cap_keeps_existing_unsupported_behavior() {
         "pmi.swift-feature-walk-capped"
     );
 }
+
+#[test]
+fn primary_id_index_handles_site_suffix() {
+    let edge = cadmpeg_ir::topology::Edge::new(
+        mint::<cadmpeg_ir::ids::EdgeId>("sldprt:brep:edge#42@1"),
+        cadmpeg_ir::topology::EdgeCarrier::Free,
+    );
+    let edges = [edge];
+    let index = TopologyIdentityIndex::from_model(
+        crate::swift::PrimaryTopology {
+            bodies: &[],
+            faces: &[],
+            edges: &edges,
+            vertices: &[],
+        },
+        &crate::brep::site::Sequences::default(),
+    );
+    assert_eq!(
+        index.resolve("lane:42"),
+        Some(&PmiTarget::Edge {
+            edge: mint::<cadmpeg_ir::ids::EdgeId>("sldprt:brep:edge#42@1"),
+        })
+    );
+}
