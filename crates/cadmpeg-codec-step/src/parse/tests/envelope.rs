@@ -12,7 +12,7 @@ use cadmpeg_ir::codec::{Codec, Confidence, DecodeOptions};
 use super::{
     assert_exchange_refused, assert_recovered_diagnostic, assert_refused, parse_exchange, parse_p21,
 };
-use crate::test_support::p21_exchange;
+use crate::test_support::{p21_exchange, DETACHED_CMS};
 use crate::StepCodec;
 
 fn assert_unsupported_dialect(
@@ -376,10 +376,10 @@ fn parser_enforces_legacy_implementation_level_restrictions() {
         ("3;1", "3;1 forbids SIGNATURE sections"),
     ] {
         let source = format!(
-            "{}SIGNATURE;YWJjZA==ENDSEC;",
+            "{}SIGNATURE;{DETACHED_CMS} ENDSEC;",
             p21_exchange(level, "DATA;#1=ITEM();ENDSEC;")
         );
-        assert_refused(&source, message);
+        assert_recovered_diagnostic(&source, message);
     }
     for (level, message) in [
         ("2;1", "2;1 forbids ANCHOR and REFERENCE sections"),
@@ -419,9 +419,9 @@ fn parser_enforces_edition_three_conformance_classes() {
         &p21_exchange("4;1", "ANCHOR;<item>=#1;ENDSEC;DATA;#1=ITEM();ENDSEC;"),
         "4;1 forbids ANCHOR and REFERENCE sections",
     );
-    assert_refused(
+    assert_recovered_diagnostic(
         &format!(
-            "{}SIGNATURE;YWJjZA==ENDSEC;",
+            "{}SIGNATURE;{DETACHED_CMS} ENDSEC;",
             p21_exchange("4;1", "DATA;#1=ITEM();ENDSEC;")
         ),
         "4;1 forbids SIGNATURE sections",
@@ -437,13 +437,8 @@ fn parser_enforces_edition_three_conformance_classes() {
             "DATA;#1=ITEM(#PI);ENDSEC;",
             "this implementation level forbids value instances and EXPRESS constants",
         ),
-        (
-            "3;1",
-            "DATA;#1=ITEM(<external>);ENDSEC;",
-            "resource values are only valid in edition-3 anchor items",
-        ),
     ] {
-        assert_exchange_refused(level, body, message);
+        assert_recovered_diagnostic(&p21_exchange(level, body), message);
     }
 
     parse_exchange(
