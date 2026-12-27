@@ -706,7 +706,7 @@ fn parse_numeric_value_packet(
         match code {
             0xe6 => {
                 let end = at.checked_add(9)?;
-                let bits = View::u64_le_at(payload, at + 1)?;
+                let bits = finite_bits_at(payload, at + 1)?;
                 items.push(NumericPacketItem::Binary64 { bits, offset: at });
                 binary64_count += 1;
                 at = end;
@@ -1215,7 +1215,7 @@ pub(crate) fn parse_numeric_pair(payload: &[u8]) -> Option<NumericPair> {
         match *payload.get(at)? {
             0xe6 => {
                 let end = at.checked_add(9)?;
-                let bits = View::u64_le_at(payload, at + 1)?;
+                let bits = finite_bits_at(payload, at + 1)?;
                 at = end;
                 Some(NumericPairSlot::Binary64 { bits, offset })
             }
@@ -1234,6 +1234,11 @@ pub(crate) fn parse_numeric_pair(payload: &[u8]) -> Option<NumericPair> {
         prefix_atoms: [prefix0, prefix1],
         slots,
     })
+}
+
+/// The bits of a stored number. No packet states a value that is not finite.
+fn finite_bits_at(payload: &[u8], at: usize) -> Option<u64> {
+    View::u64_le_at(payload, at).filter(|bits| f64::from_bits(*bits).is_finite())
 }
 
 pub(crate) fn parse_reference_signature(payload: &[u8]) -> Option<ReferenceSignature> {
