@@ -8,7 +8,6 @@
 //! in the parameters of that form. So does a writer that writes an offset, a
 //! replica, or a subset over such a form.
 
-use cadmpeg_ir::index::records::TopologyRecords;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
@@ -27,6 +26,7 @@ use cadmpeg_ir::geometry::{
     ProceduralSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry, MAX_GEOMETRY_NESTING,
 };
 use cadmpeg_ir::ids::{PcurveId, ProceduralSurfaceId, SurfaceId};
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::units::FiniteVector;
 
@@ -220,7 +220,10 @@ impl<'ir, F: Fn(&Surface, &ProceduralSurfaceDefinition) -> bool> WrittenSurfaces
         }
     }
 
-    fn subsets(&self) -> Vec<(ProceduralSurfaceId, SubsetSurfaceConstruction)> {
+    fn subsets(
+        &self,
+        surfaces: &[Surface],
+    ) -> Vec<(ProceduralSurfaceId, SubsetSurfaceConstruction)> {
         let over_record = |surface: &Surface| {
             let (_, construction) = self.constructed(&surface.id)?;
             let definition = construction.definition();
@@ -244,11 +247,7 @@ impl<'ir, F: Fn(&Surface, &ProceduralSurfaceDefinition) -> bool> WrittenSurfaces
             );
             Some((construction.id.clone(), restated.ok()?))
         };
-        let mut subsets: Vec<_> = self
-            .surfaces
-            .values()
-            .filter_map(|surface| over_record(surface))
-            .collect();
+        let mut subsets: Vec<_> = surfaces.iter().filter_map(over_record).collect();
         subsets.sort_by(|(left, _), (right, _)| left.cmp(right));
         subsets
     }
@@ -335,7 +334,7 @@ pub fn redrawn_pcurves(
             .extend(stated);
     }
     let mut redrawn = RedrawnPcurves {
-        subsets: written.subsets(),
+        subsets: written.subsets(&model.surfaces),
         ..RedrawnPcurves::default()
     };
     for pcurve in &model.pcurves {
