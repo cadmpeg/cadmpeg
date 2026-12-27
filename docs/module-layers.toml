@@ -70,5 +70,3 @@ units = ["geometry", "schema", "topology", "transform"]
 unknown = ["codec", "document", "source_fidelity"]
 validate = ["draft"]
 
-[cadmpeg-parasolid.backward]
-records = ["deltas", "xt"]

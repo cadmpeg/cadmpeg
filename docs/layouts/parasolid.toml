@@ -1759,7 +1759,7 @@ anchor = "Types 45, 125, 126, 135, and 136 may place an `ff` envelope escape bef
 
 [[record]]
 name = "parasolid_transmit_prefix"
-parsed_by = "crates/cadmpeg-parasolid/src/xt/stream.rs"
+parsed_by = "crates/cadmpeg-parasolid/src/stream.rs"
 kind = "byte"
 section = "6.3"
 anchor = "The counted description in the physical Parasolid transmit header selects the Hvec row width."
@@ -1784,7 +1784,7 @@ anchor = "The big-endian u32 at offset 2 after `PS` counts the description bytes
 
 [[record]]
 name = "pmark_scalar_tail"
-parsed_by = "crates/cadmpeg-parasolid/src/deltas/pmark_state.rs"
+parsed_by = "crates/cadmpeg-parasolid/src/records/deltas/pmark_state.rs"
 kind = "byte"
 section = "4.2"
 anchor = "A PMARK scalar tail starts immediately after the five encoded indices."
