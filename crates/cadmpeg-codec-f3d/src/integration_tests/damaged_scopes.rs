@@ -90,6 +90,92 @@ fn a_feature_record_without_a_scope_frame_is_reported() {
 }
 
 #[test]
+fn a_feature_record_without_a_paired_header_is_reported() {
+    let archive = include_bytes!("../../../../corpus/f3d/stitch_closed_box.f3d");
+    let (native, _) = read(archive);
+    let at = scope(&native, "SurfaceStitch")
+        .expect("a stitch")
+        .paired_byte_offset();
+    let (native, losses) = damaged(archive, at, &0_u32.to_le_bytes());
+    assert!(scope(&native, "SurfaceStitch").is_none());
+    let code = F3dLossCode::FeatureScopeEnvelopeUnparsed;
+    assert!(reports(&losses, code), "{losses:#?}");
+}
+
+#[test]
+fn a_sketch_scope_that_names_no_entity_is_reported() {
+    let archive = include_bytes!("../../../../corpus/f3d/sketch_origins.f3d");
+    let (native, _) = read(archive);
+    let count = native.design_sketch_placements.len();
+    let entity = native
+        .design_parameter_scopes
+        .iter()
+        .find_map(DesignParameterScope::sketch_entity)
+        .expect("a sketch scope");
+    let (native, losses) = damaged(
+        archive,
+        entity.entity_reference_offset,
+        &0x00fe_dcba_u32.to_le_bytes(),
+    );
+    assert_eq!(native.design_sketch_placements.len() + 1, count);
+    let code = F3dLossCode::SketchPlacementUnprojected;
+    assert!(reports(&losses, code), "{losses:#?}");
+}
+
+/// The native records of `archive` with a second frame of `record` at the end
+/// of the design stream.
+fn with_repeated_record(archive: &[u8], record: u32) -> F3dNative {
+    let edited = crate::test_support::zip_fixture::with_member(archive, DESIGN, |payload| {
+        let records = crate::design::test_support::indexed_record_offsets_for_test(payload);
+        let (start, end) = records.frames(record).next().expect("a frame");
+        [payload, &payload[start..end + 11]].concat()
+    });
+    read(&edited).0
+}
+
+#[test]
+fn a_circular_pattern_takes_no_axis_entity_from_a_repeated_selector() {
+    let archive = include_bytes!("../../../../corpus/f3d/circular_axis_edge.f3d");
+    let construction = |native: &F3dNative| {
+        native
+            .design_parameter_scopes
+            .iter()
+            .find_map(DesignParameterScope::circular_pattern_construction)
+            .expect("a circular pattern")
+            .clone()
+    };
+    let stored = construction(&read(archive).0);
+    assert!(stored.axis_entity.is_some());
+    let kept = construction(&with_repeated_record(
+        archive,
+        stored.selection_record_index,
+    ));
+    assert_eq!(kept.axis, stored.axis);
+    assert_eq!(kept.axis_entity, None);
+}
+
+#[test]
+fn a_pattern_direction_takes_no_identity_from_a_repeated_selector() {
+    let archive = include_bytes!("../../../../corpus/f3d/optimized_symmetric_pattern.f3d");
+    let direction = |native: &F3dNative| {
+        native
+            .design_parameter_scopes
+            .iter()
+            .find_map(DesignParameterScope::rectangular_pattern_construction)
+            .and_then(|construction| construction.directions().first())
+            .expect("a pattern direction")
+            .clone()
+    };
+    let stored = direction(&read(archive).0);
+    assert!(stored.selection_identity.is_some());
+    let kept = direction(&with_repeated_record(
+        archive,
+        stored.selection_record_index,
+    ));
+    assert_eq!(kept.selection_identity, None);
+}
+
+#[test]
 fn a_sketch_scope_without_a_readable_placement_is_reported() {
     let archive = include_bytes!("../../../../corpus/f3d/sketch_origins.f3d");
     let (native, losses) = read(archive);
