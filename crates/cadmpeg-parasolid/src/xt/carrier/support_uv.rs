@@ -521,6 +521,47 @@ fn lane_lies_on_chart(
     Ok(true)
 }
 
+/// The distances of a lane from its chart.
+#[derive(Clone, Copy)]
+struct LaneMiss {
+    largest: f64,
+    squares: f64,
+}
+
+/// The distances of the rows of `lane` from `points`. They are infinite where a
+/// row has no surface point or the work bound is reached.
+fn lane_miss(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    (surface, geometry): (&SurfaceId, &SurfaceGeometry),
+    points: &[Point3],
+    lane: &[Point2],
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<LaneMiss, cadmpeg_core::decode::ResourceLimit> {
+    let mut miss = LaneMiss {
+        largest: 0.0,
+        squares: 0.0,
+    };
+    for (uv, point) in lane.iter().zip(points) {
+        let found = if geometry_budget.exhausted() {
+            None
+        } else {
+            decoded_surface_point_with_geometry_and_budget(
+                index,
+                surface,
+                geometry,
+                uv.u,
+                uv.v,
+                0,
+                geometry_budget,
+            )?
+        };
+        let distance = found.map_or(f64::INFINITY, |found| Point3::distance(found, *point));
+        miss.largest = miss.largest.max(distance);
+        miss.squares += distance * distance;
+    }
+    Ok(miss)
+}
+
 /// Whether a serialized support lane that states `lane`, in model
 /// parameters, for the chart `points` with chordal error `chordal_error`
 /// transfers to `surface` when a reader decodes the model of `index`: every
@@ -1129,7 +1170,8 @@ pub(crate) fn complete_support_uv_with_budget_and_endpoint_witnesses(
     let mut first_wave = true;
     let mut deferred = false;
     let stored_lanes = loose_lanes(ir, pending, geometry_budget, workers)?;
-    edit_support_lanes(ir, stored_lanes.iter().cloned(), |context, side, _| {
+    let stored = stored_lanes.iter().map(|(lane, _)| lane.clone());
+    edit_support_lanes(ir, stored, |context, side, _| {
         context.set_unmapped_pcurve(side, None);
     });
     loop {
@@ -1182,20 +1224,27 @@ pub(crate) fn complete_support_uv_with_budget_and_endpoint_witnesses(
         first_wave = false;
     }
     if !stored_lanes.is_empty() {
-        let still_loose: BTreeSet<(ProceduralCurveId, usize)> =
+        let open: BTreeSet<(ProceduralCurveId, usize)> =
+            pending_sides_requiring_completion(ir, pending)
+                .into_iter()
+                .map(|(lane, _)| lane)
+                .collect();
+        let solved: BTreeMap<(ProceduralCurveId, usize), LaneMiss> =
             loose_lanes(ir, pending, geometry_budget, workers)?
                 .into_iter()
-                .map(|(procedural_id, side, _)| (procedural_id, side))
-                .chain(
-                    pending_sides_requiring_completion(ir, pending)
-                        .into_iter()
-                        .map(|(lane, _)| lane),
-                )
+                .map(|((procedural_id, side, _), miss)| ((procedural_id, side), miss))
                 .collect();
-        let mut restored = stored_lanes;
-        restored.retain(|(procedural_id, side, _)| {
-            still_loose.contains(&(procedural_id.clone(), *side))
-        });
+        let restored: Vec<StatedLane> = stored_lanes
+            .into_iter()
+            .filter(|((procedural_id, side, _), stored)| {
+                let lane = (procedural_id.clone(), *side);
+                open.contains(&lane)
+                    || solved
+                        .get(&lane)
+                        .is_some_and(|solved| stored.squares <= solved.squares)
+            })
+            .map(|(lane, _)| lane)
+            .collect();
         for (procedural_id, side, _) in &restored {
             raises.forget_chart_completed(procedural_id, *side);
         }
@@ -1209,13 +1258,13 @@ pub(crate) fn complete_support_uv_with_budget_and_endpoint_witnesses(
 type StatedLane = (ProceduralCurveId, usize, PcurveGeometry);
 
 /// The lanes of `ir` that reproduce their chart only within the tolerance that
-/// the blend spine below their surface adds.
+/// the blend spine below their surface adds, with their distances from it.
 fn loose_lanes(
     ir: &CadIr,
     pending: &[PendingExt11SupportUv],
     geometry_budget: &GeometryWorkBudget<'_>,
     workers: usize,
-) -> Result<Vec<StatedLane>, cadmpeg_core::CodecError> {
+) -> Result<Vec<(StatedLane, LaneMiss)>, cadmpeg_core::CodecError> {
     struct StatedTask<'a> {
         procedural_id: &'a ProceduralCurveId,
         side: usize,
@@ -1267,27 +1316,28 @@ fn loose_lanes(
             });
         }
     }
-    let loose = evaluate_in_order(
+    let misses = evaluate_in_order(
         (&tasks, if tasks.len() >= 4 { workers } else { 1 }),
         geometry_budget,
         |task| [Some(&task.surface.id), None],
         |task, budget| {
-            let on_chart = lane_lies_on_chart(
+            let miss = lane_miss(
                 &index,
                 (&task.surface.id, &task.surface.geometry),
                 &task.points,
-                task.lane.iter().copied().map(Some),
-                task.fit_tolerance,
+                &task.lane,
                 budget,
             )?;
-            Ok(!on_chart && !budget.exhausted())
+            Ok((miss.largest > task.fit_tolerance && !budget.exhausted()).then_some(miss))
         },
     )?;
     Ok(tasks
         .iter()
-        .zip(loose)
-        .filter(|(_, loose)| *loose)
-        .map(|(task, _)| (task.procedural_id.clone(), task.side, task.pcurve.clone()))
+        .zip(misses)
+        .filter_map(|(task, miss)| {
+            let lane = (task.procedural_id.clone(), task.side, task.pcurve.clone());
+            Some((lane, miss?))
+        })
         .collect())
 }
 
@@ -3312,15 +3362,19 @@ fn attempt_support_uv_lane(
         };
         match (solved, stored) {
             (Ok(lane), Some(stored)) => {
-                let on_chart = lane_lies_on_chart(
-                    model_index,
-                    (surface_id, &surface.geometry),
-                    points,
-                    lane.uv.iter().copied().map(Some),
-                    *fit_tolerance,
-                    geometry_budget,
-                )?;
-                Ok(if on_chart { lane } else { stored })
+                let miss = |uv: &[Point2]| {
+                    lane_miss(
+                        model_index,
+                        (surface_id, &surface.geometry),
+                        points,
+                        uv,
+                        geometry_budget,
+                    )
+                };
+                let solved = miss(&lane.uv)?;
+                let nearer =
+                    solved.largest <= *fit_tolerance || solved.squares < miss(&stored.uv)?.squares;
+                Ok(if nearer { lane } else { stored })
             }
             (Err(_), Some(stored)) => Ok(stored),
             (solved, None) => solved,
