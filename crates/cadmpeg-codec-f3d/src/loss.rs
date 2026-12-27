@@ -196,6 +196,7 @@ pub(crate) enum F3dLossCode {
     SketchGeometryGroupMemberUnlisted,
     SketchGeometryGroupMemberUnbacklinked,
     ComponentInsertUnplaced,
+    ComponentInsertCurrentPoseAssumed,
     ComponentInsertOrderUnknown,
     ComponentInsertContainerAssumed,
     ComponentInsertLegacyFrameAssumed,
@@ -999,6 +1000,12 @@ pub(crate) enum F3dLossCode {
     DesignIntentUndecoded,
     DesignIntentUnreadable,
     BodyDisplayNameAmbiguous,
+    BodyMapUnread,
+    BodyMapBlobUnmatched,
+    BodySelectorAmbiguous,
+    BodyOwnersUnread,
+    BodyPresentationUnread,
+    BodyVisibilityAmbiguous,
     BodyDisplayNameAssumed,
     BodyPresentationOwnerUnresolved,
     BodyPhysicalMaterialUnresolved,
@@ -1187,6 +1194,9 @@ impl F3dLossCode {
                 "sketch.geometry-group-member-unbacklinked"
             }
             Self::ComponentInsertUnplaced => "assembly.component-insert-unplaced",
+            Self::ComponentInsertCurrentPoseAssumed => {
+                "assembly.component-insert-current-pose-assumed"
+            }
             Self::ComponentInsertOrderUnknown => "assembly.component-insert-order-unknown",
             Self::ComponentInsertContainerAssumed => "assembly.component-insert-container-assumed",
             Self::ComponentDefinitionRevised => "assembly.component-definition-revised",
@@ -2205,6 +2215,12 @@ impl F3dLossCode {
             Self::DesignIntentUndecoded => "design.intent-undecoded",
             Self::DesignIntentUnreadable => "design.intent-unreadable",
             Self::BodyDisplayNameAmbiguous => "design.body-display-name-ambiguous",
+            Self::BodyMapUnread => "design.body-map-unread",
+            Self::BodyMapBlobUnmatched => "design.body-map-blob-unmatched",
+            Self::BodySelectorAmbiguous => "geometry.body-selector-ambiguous",
+            Self::BodyOwnersUnread => "design.body-owners-unread",
+            Self::BodyPresentationUnread => "design.body-presentation-unread",
+            Self::BodyVisibilityAmbiguous => "design.body-visibility-ambiguous",
             Self::BodyDisplayNameAssumed => "design.body-display-name-assumed",
             Self::BodyPresentationOwnerUnresolved => "design.body-presentation-owner-unresolved",
             Self::BodyPhysicalMaterialUnresolved => "design.body-physical-material-unresolved",
@@ -2454,6 +2470,7 @@ impl F3dLossCode {
             | Self::SketchGeometryGroupMemberUnlisted
             | Self::SketchGeometryGroupMemberUnbacklinked
             | Self::ComponentInsertUnplaced
+            | Self::ComponentInsertCurrentPoseAssumed
             | Self::ComponentInsertOrderUnknown
             | Self::ComponentInsertContainerAssumed
             | Self::ComponentInsertLegacyFrameAssumed
@@ -3062,6 +3079,12 @@ impl F3dLossCode {
             | Self::ContainerDirectoryRecovered
             | Self::UnindexedRecordsRetained
             | Self::BodyDisplayNameAmbiguous
+            | Self::BodyMapUnread
+            | Self::BodyMapBlobUnmatched
+            | Self::BodySelectorAmbiguous
+            | Self::BodyOwnersUnread
+            | Self::BodyPresentationUnread
+            | Self::BodyVisibilityAmbiguous
             | Self::BodyDisplayNameAssumed
             | Self::WorkPlaneDisplayNameAmbiguous
             | Self::WorkPlaneDisplayNameUndecoded
@@ -3835,6 +3858,7 @@ impl F3dLossCode {
             | Self::LocalOccurrenceExpansionLimit
             | Self::LocalOccurrenceUnplaced
             | Self::ComponentInsertUnplaced
+            | Self::ComponentInsertCurrentPoseAssumed
             | Self::ComponentInsertOrderUnknown
             | Self::ComponentInsertContainerAssumed
             | Self::ComponentInsertLegacyFrameAssumed
@@ -3888,6 +3912,12 @@ impl F3dLossCode {
             | Self::MeshAttributeNotTransferred
             | Self::TsplineRadialMapUnresolved
             | Self::BodyDisplayNameAmbiguous
+            | Self::BodyMapUnread
+            | Self::BodyMapBlobUnmatched
+            | Self::BodySelectorAmbiguous
+            | Self::BodyOwnersUnread
+            | Self::BodyPresentationUnread
+            | Self::BodyVisibilityAmbiguous
             | Self::BodyDisplayNameAssumed
             | Self::WorkPlaneDisplayNameAmbiguous
             | Self::WorkPlaneDisplayNameUndecoded => LossTaxonomy::AttributesNotTransferred,
@@ -3966,6 +3996,9 @@ impl F3dLossCode {
     const fn strict_floor(self) -> Option<Severity> {
         match self {
             Self::SketchOwnerConflict
+            | Self::BodyMapBlobUnmatched
+            | Self::BodyMapUnread
+            | Self::BodySelectorAmbiguous
             | Self::DesignIntentUnreadable
             | Self::ContainerDirectoryRecovered => Some(Severity::Warning),
             _ => None,
@@ -4005,7 +4038,10 @@ mod tests {
     use super::F3dLossCode;
     use std::collections::BTreeSet;
 
-    const FLOOR_CODES: [F3dLossCode; 3] = [
+    const FLOOR_CODES: [F3dLossCode; 6] = [
+        F3dLossCode::BodyMapBlobUnmatched,
+        F3dLossCode::BodyMapUnread,
+        F3dLossCode::BodySelectorAmbiguous,
         F3dLossCode::SketchOwnerConflict,
         F3dLossCode::DesignIntentUnreadable,
         F3dLossCode::ContainerDirectoryRecovered,
@@ -4181,6 +4217,7 @@ mod tests {
                 "sketch.geometry-group-member-unlisted",
                 "sketch.geometry-group-member-unbacklinked",
                 "assembly.component-insert-unplaced",
+                "assembly.component-insert-current-pose-assumed",
                 "assembly.component-insert-order-unknown",
                 "assembly.component-insert-container-assumed",
                 "assembly.legacy-insert-frame-assumed",
@@ -4898,6 +4935,12 @@ mod tests {
                 "design.intent-undecoded",
                 "design.intent-unreadable",
                 "design.body-display-name-ambiguous",
+                "design.body-map-unread",
+                "design.body-map-blob-unmatched",
+                "geometry.body-selector-ambiguous",
+                "design.body-owners-unread",
+                "design.body-presentation-unread",
+                "design.body-visibility-ambiguous",
                 "design.body-display-name-assumed",
                 "design.body-presentation-owner-unresolved",
                 "design.body-physical-material-unresolved",

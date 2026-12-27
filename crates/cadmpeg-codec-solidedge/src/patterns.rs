@@ -395,13 +395,11 @@ pub(crate) fn user_defined_hole_group_parts(
 }
 
 fn pattern(seeds: PatternSeeds, layout: PatternLayout) -> FeatureOperation {
-    FeatureOperation::Pattern(Box::new(Pattern {
+    FeatureOperation::Pattern(Box::new(Pattern::new(
         seeds,
         layout,
-        instances: PatternInstances::Implicit(Vec::new()),
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-    }))
+        PatternInstances::Implicit(Vec::new()),
+    )))
 }
 
 fn finite_point(at: Vector3) -> Result<FinitePoint3, String> {
@@ -697,15 +695,15 @@ fn sketch_layout_with_direction(
                 )?)
             };
             let layout = PatternLayout::Linear(LinearLayout {
-                first: linear_run(
+                seed_only: second.as_ref().map(|_| Dimension::Literal(false)),
+                second,
+                ..LinearLayout::new(linear_run(
                     frame,
                     first,
                     count(first_count, "first")?,
                     first_step,
                     "first",
-                )?,
-                seed_only: second.as_ref().map(|_| Dimension::Literal(false)),
-                second,
+                )?)
             });
             Ok((layout, None))
         }
@@ -731,15 +729,13 @@ fn sketch_layout_with_direction(
             }
             let step = Angle::new(first_step)
                 .ok_or_else(|| "the angle between instances is not finite".to_owned())?;
-            let layout = PatternLayout::Circular(CircularLayout {
-                axis: Construction::<kinds::Axis> {
+            let layout = PatternLayout::Circular(CircularLayout::new(
+                Construction::<kinds::Axis> {
                     resolved: Some(axis),
                     ..Construction::default()
                 },
-                angular: run(instances, Dimension::Literal(step)),
-                radial: None,
-                orientation: None,
-            });
+                run(instances, Dimension::Literal(step)),
+            ));
             Ok((layout, arc_direction))
         }
         other => Err(format!("the pattern kind {other} is not 1 or 2")),
@@ -884,10 +880,7 @@ fn mirror_layout(
                 "the mirror plane selection is invalid",
             )?));
     }
-    Ok(PatternLayout::Mirror(MirrorLayout {
-        plane: stated,
-        stitch_tolerance: None,
-    }))
+    Ok(PatternLayout::Mirror(MirrorLayout::new(stated)))
 }
 
 /// The mirror of `group` that reads the seed identifiers `stored` and the

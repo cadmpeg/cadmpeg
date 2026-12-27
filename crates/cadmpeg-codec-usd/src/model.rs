@@ -819,7 +819,7 @@ impl Builder<'_, '_, '_, '_> {
                 self.curves(prim, key, curves, since)?
             }
             Role::NurbsPatch => self.patch(prim, key)?,
-            Role::Intrinsic => match crate::schema::intrinsic::records(prim, &mut self.issues) {
+            Role::Intrinsic => match crate::intrinsic::records(prim, &mut self.issues) {
                 Ok(records) => match self.brep_body(prim, key, &records)? {
                     Ok(body) => Some(body),
                     Err(reason) => {
@@ -879,7 +879,7 @@ impl Builder<'_, '_, '_, '_> {
 
     fn display_color_space(&mut self, prim: &Prim<'_>) -> crate::color::ColorSpace {
         if prim.has_attribute("primvars:displayColor") {
-            crate::color::color_space(self.stage, prim, "primvars:displayColor", &mut self.issues)
+            crate::schema::color_space(self.stage, prim, "primvars:displayColor", &mut self.issues)
         } else {
             crate::color::ColorSpace::Linear
         }

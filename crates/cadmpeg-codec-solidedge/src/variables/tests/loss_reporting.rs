@@ -98,7 +98,7 @@ fn sketch_fixture() -> (
 ) {
     use cadmpeg_ir::design::ids::SketchEntityId;
     use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, SketchEntity};
-    use cadmpeg_ir::design::options::NativeOptions;
+
     use cadmpeg_ir::math::Point2;
     use cadmpeg_ir::scalar::PositiveLength;
     use cadmpeg_ir::units::FinitePoint2;
@@ -155,18 +155,11 @@ fn sketch_fixture() -> (
             },
         ),
     ] {
-        ir.design.sketch_entities.push(SketchEntity {
+        ir.design.sketch_entities.push(SketchEntity::new(
             id,
-            sketch: sketch.id.clone(),
-            definition: EntityDefinition::Free(curve),
-            roles: Vec::new(),
-            construction: None,
-            centerline: None,
-            native: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-            native_ref: None,
-        });
+            sketch.id.clone(),
+            EntityDefinition::Free(curve),
+        ));
     }
     let start_idx = ir.design.sketch_constraints.len();
     (ir, def, profile, start_idx, p0, p1, c0)
@@ -181,19 +174,13 @@ fn push_sketch_constraint(
     >,
 ) {
     use cadmpeg_ir::design::ops::sketch::SketchConstraint;
-    use cadmpeg_ir::design::options::NativeOptions;
 
     let sketch_id = ir.design.sketches[0].id.clone();
-    ir.design.sketch_constraints.push(SketchConstraint {
-        id: crate::sketches::constraint_id(profile, member),
-        sketch: sketch_id,
+    ir.design.sketch_constraints.push(SketchConstraint::new(
+        crate::sketches::constraint_id(profile, member),
+        sketch_id,
         relation,
-        name: None,
-        active: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-        native_ref: None,
-    });
+    ));
 }
 
 fn run_project_on_ir(

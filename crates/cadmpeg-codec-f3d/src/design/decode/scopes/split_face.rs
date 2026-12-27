@@ -257,13 +257,7 @@ fn direction_carrier<'a>(
     let (Some(frame), None) = (matching.next(), matching.next()) else {
         return Ok(None);
     };
-    if frame.member_end >= frame.end
-        || !frame
-            .design_type
-            .type_guid
-            .as_str()
-            .eq_ignore_ascii_case(POINT_DIRECTION_TYPE_GUID)
-    {
+    if frame.member_end >= frame.end || !frame.design_type.is_type(POINT_DIRECTION_TYPE_GUID) {
         return Ok(None);
     }
     let carrier = point_direction_carrier_at(

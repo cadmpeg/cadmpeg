@@ -2763,13 +2763,15 @@ fn project_document_properties(
     ir.model
         .attributes
         .extend(named.into_iter().map(|property| SourceAttribute {
-            id: AttributeId::compose(
-                &cadmpeg_ir::identity_namespace!("inventor", "property", "attribute"),
-                property.key,
-            ),
-            target: target.clone().into(),
-            name: property.name,
             values: vec![Some(property.value)],
+            ..SourceAttribute::new(
+                AttributeId::compose(
+                    &cadmpeg_ir::identity_namespace!("inventor", "property", "attribute"),
+                    property.key,
+                ),
+                target.clone().into(),
+                property.name,
+            )
         }));
     Ok(())
 }

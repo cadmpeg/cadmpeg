@@ -73,14 +73,7 @@ impl<'a> Records<'a> {
             return None;
         }
         let (_, row) = self.meta.tagged_type(header.design_class_tag()?.as_str())?;
-        if row.version != kind.version
-            || row.module != kind.module
-            || !row.type_guid.as_str().eq_ignore_ascii_case(kind.guid)
-            || !row
-                .base_type_guid
-                .value()?
-                .as_str()
-                .eq_ignore_ascii_case(kind.base)
+        if !row.is_registered_as((kind.guid, kind.version, kind.module)) || !row.has_base(kind.base)
         {
             return None;
         }
