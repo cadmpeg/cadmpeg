@@ -100,6 +100,13 @@ fn a_side_along_a_named_curve_rules_out_no_region() {
     assert_eq!(beside_air(Some((&named, &["left"]))), None);
 }
 
+/// The named line bounds the picked cell too, so its name says nothing about
+/// the first cell.
+#[test]
+fn a_side_along_a_named_side_of_the_picked_region_rules_out_no_region() {
+    assert_eq!(beside_air(Some((&MIDDLE, &["bottom"]))), None);
+}
+
 #[test]
 fn a_side_towards_a_picked_region_rules_out_no_region() {
     let named = ["bottom", "second", "top"];
