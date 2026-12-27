@@ -513,6 +513,29 @@ fn an_offset_of_two_lines_holds_at_both_ends() {
     assert_eq!(disagrees.len(), 1);
 }
 
+/// The tilt of the short line is 0.09 µm at its own ends and 9 µm at the ends
+/// of the long one.
+#[test]
+fn an_offset_of_a_short_and_a_long_line_holds_at_the_ends_of_both() {
+    let lines = vec![
+        (200, "CLSID_JLine2d", line_body(0.0, 0.0, 1.0, 0.0)),
+        (
+            201,
+            "CLSID_JLine2d",
+            line_body(0.0, 0.005, 0.010, 0.005_000_09),
+        ),
+    ];
+    for (source, result) in [(200, 201), (201, 200)] {
+        let (relations, disagrees) = relations_of(
+            lines.clone(),
+            "CLSID_JOffsetCns2d",
+            offset_body(source, result),
+        );
+        assert_eq!(relations, []);
+        assert_eq!(disagrees.len(), 1);
+    }
+}
+
 #[test]
 fn an_offset_of_two_arcs_needs_a_common_angle() {
     use std::f64::consts::PI;
@@ -612,7 +635,8 @@ fn a_point_relation_that_the_saved_points_miss_disagrees() {
     }
 }
 
-/// §5.5: bit `0x01` of byte 15 tells whether the header value is the radius.
+/// §5.5: without a trailing value the circle tells whether the header value is
+/// the radius, whatever byte 15 holds.
 #[test]
 fn a_diameter_header_can_hold_the_radius_or_the_diameter_of_the_circle() {
     use cadmpeg_ir::design::dimension::Dimension;
@@ -623,6 +647,8 @@ fn a_diameter_header_can_hold_the_radius_or_the_diameter_of_the_circle() {
         (4, 0x10, 0.010),
         (5, 0x01, 0.005),
         (5, 0x00, 0.010),
+        (4, 0x00, 0.005),
+        (5, 0x01, 0.010),
     ] {
         let circle = vec![(200, "CLSID_JCircle2d", circle_body(0.0, 0.0, 0.005))];
         let mut body = dim_body(kind, 140, &[(200, 0)], header, 439);
@@ -637,6 +663,26 @@ fn a_diameter_header_can_hold_the_radius_or_the_diameter_of_the_circle() {
             panic!("expected one diameter, found {relations:?} and {disagrees:?}");
         };
         assert!((value.get() - 10.0).abs() < 1e-6);
+    }
+}
+
+#[test]
+fn a_trailing_diameter_that_is_not_positive_is_unread() {
+    for tail in [0.0, -0.010] {
+        let mut body = dim_body(4, 140, &[(200, 0)], 0.005, 439);
+        let mark = body.len() - 4;
+        put_f64(&mut body, mark, tail);
+        body[mark..].copy_from_slice(&[0x01, 0x00, 0x01, 0x00]);
+        let result = decode(build_doc(
+            &[200, 300],
+            vec![
+                (200, "CLSID_JCircle2d", circle_body(0.0, 0.0, 0.005)),
+                (300, "CLSID_JDim", body),
+            ],
+        ));
+        assert_eq!(result.ir().design.sketch_constraints.len(), 0);
+        assert_eq!(messages(&result, "sketch.relations-unread").len(), 1);
+        assert!(messages(&result, "sketch.relation-disagrees").is_empty());
     }
 }
 
@@ -669,11 +715,8 @@ fn dimension_constraints_emit_linear_radial_diameter_and_angle() {
     let par_dist = dim_body(1, 144, &[(200, 0), (202, 0)], 0.02, 466);
     let kp_dx = dim_body(1, 144, &[(201, 2), (200, 1)], 0.01, 466);
     let radius = dim_body(2, 140, &[(203, 0)], 0.005, 455);
-    let mut diam4 = dim_body(4, 140, &[(203, 0)], 0.005, 439);
-    let mut diam5 = dim_body(5, 144, &[(203, 0)], 0.005, 443);
-    for diameter in [&mut diam4, &mut diam5] {
-        diameter[15 - 8] = 0x01;
-    }
+    let diam4 = dim_body(4, 140, &[(203, 0)], 0.005, 439);
+    let diam5 = dim_body(5, 144, &[(203, 0)], 0.005, 443);
     let angle = dim_body(3, 144, &[(200, 0), (204, 0)], FRAC_PI_2, 466);
     let mismatch = dim_body(2, 140, &[(203, 0)], 0.099, 455);
 

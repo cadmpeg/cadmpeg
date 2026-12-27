@@ -220,7 +220,7 @@ fn helix(
             "the height, pitch or revolutions is not positive".to_owned(),
         ));
     }
-    if delta_pitch * turns / 2.0 >= 1.0 {
+    if !combined_pitch && delta_pitch * turns / 2.0 >= 1.0 {
         return Err(HelixError::InvalidPitch(
             "the DeltaPitch ratio times the revolution count divided by two must be less than one"
                 .to_owned(),

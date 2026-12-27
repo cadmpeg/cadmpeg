@@ -345,6 +345,27 @@ fn own_bend_deduction_and_allowance_are_stated_for_each_extent_layout() {
     }
 }
 
+/// The value is finite in metres and not in millimetres.
+#[test]
+fn a_bend_value_without_a_length_is_reported() {
+    for bend_method in [1.0, 2.0] {
+        let result = decode_with_rule(FlangeSpec {
+            bend_method,
+            bend_deduction: f64::MAX,
+            bend_allowance: f64::MAX,
+            bend_method_bound: false,
+            bend_values_bound: false,
+            ..FlangeSpec::default()
+        });
+        assert!(sheet_metal(&result, 0).allowance.is_none());
+        assert!(codes(&result).contains(&"sheet-metal.flange-field-unread".to_owned()));
+        assert_eq!(
+            result.ir().design.features[0].unstated,
+            Some(cadmpeg_ir::topology::Unstated::Members)
+        );
+    }
+}
+
 #[test]
 fn a_named_field_that_does_not_read_marks_the_flange_as_incomplete() {
     const RELIEF_ROUND: f64 = 52.0;

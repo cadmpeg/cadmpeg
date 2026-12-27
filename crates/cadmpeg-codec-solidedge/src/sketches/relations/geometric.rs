@@ -735,10 +735,15 @@ fn signed_offset(src: &PlanarCurve, dst: &PlanarCurve) -> Option<f64> {
             if (ux * vy - uy * vx).abs() > EPS_PARALLEL {
                 return None;
             }
-            let (nx, ny) = (-uy, ux);
-            let offset = |point: Point2| (point.u - s0.u) * nx + (point.v - s0.v) * ny;
-            let (first, last) = (offset(d0), offset(d1));
-            ((first - last).abs() <= EPS_OFFSET_MM).then_some(first)
+            // The distance of `point` to the left of the line through `at`.
+            let left = |(at, x, y): (Point2, f64, f64), point: Point2| {
+                (point.v - at.v) * x - (point.u - at.u) * y
+            };
+            let even = |line, [first, last]: [Point2; 2]| {
+                (left(line, first) - left(line, last)).abs() <= EPS_OFFSET_MM
+            };
+            let source = (s0, ux, uy);
+            (even(source, [d0, d1]) && even((d0, vx, vy), [s0, s1])).then(|| left(source, d0))
         }
         (
             PlanarCurve::Circle {

@@ -246,6 +246,37 @@ fn bend_method_outside_the_table_is_unread() {
     let codes = codes(&result);
     assert!(codes.contains(&"sheet-metal.bend-method-unread".to_owned()));
     assert!(!codes.contains(&"sheet-metal.bend-value-unstated".to_owned()));
+    // An unknown method and a method without its value have different reports.
+    let mut records = records(1.0);
+    records.retain(|(id, _)| *id != 11);
+    let count = u32::try_from(records.len()).unwrap();
+    let absent = base_tab(0.002, 2.0, Some(variable_table(count, &records)));
+    let unknown = |result: &DecodeResult| {
+        cadmpeg_test_support::losses::charged_local(
+            &result.report().losses,
+            "sheet-metal.bend-method-unread",
+        )
+        .iter()
+        .any(|message| message.contains("is not a method"))
+    };
+    assert!(unknown(&result));
+    assert!(!unknown(&absent));
+}
+
+/// The value is finite in metres and not in millimetres.
+#[test]
+fn a_bend_value_of_a_rule_without_a_length_is_unstated() {
+    let mut records = records(1.0);
+    for (id, value) in &mut records {
+        if *id == 11 {
+            *value = f64::MAX;
+        }
+    }
+    let result = base_tab(0.002, 2.0, Some(variable_table(12, &records)));
+    assert!(result.ir().design.sheet_metal_rules[0].allowance.is_none());
+    let codes = codes(&result);
+    assert!(codes.contains(&"sheet-metal.bend-value-unstated".to_owned()));
+    assert!(!codes.contains(&"sheet-metal.bend-method-unread".to_owned()));
 }
 
 fn keyed_variable_table(entries: &[(u32, u32, u16, f64)]) -> Vec<u8> {

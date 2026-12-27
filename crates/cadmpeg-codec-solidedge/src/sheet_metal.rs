@@ -286,7 +286,7 @@ fn rule(
     let selected = match method {
         // A table that lists only the neutral factor uses it.
         None if values[BEND_DEDUCTION].is_none() && values[BEND_ALLOWANCE].is_none() => {
-            values[NEUTRAL_FACTOR].map(|factor| (METHOD_NEUTRAL_FACTOR, factor))
+            Some((METHOD_NEUTRAL_FACTOR, NEUTRAL_FACTOR))
         }
         None => None,
         Some(code) => [
@@ -295,19 +295,32 @@ fn rule(
             (METHOD_BEND_ALLOWANCE, BEND_ALLOWANCE),
         ]
         .into_iter()
-        .find(|(known, _)| is(code, *known))
-        .and_then(|(known, index)| values[index].map(|value| (known, value))),
+        .find(|(known, _)| is(code, *known)),
     };
-    let allowance = selected.and_then(|(method, value)| allowance(method, value));
+    let value = selected.and_then(|(_, index)| values[index]);
+    let allowance = selected
+        .zip(value)
+        .and_then(|((method, _), value)| allowance(method, value));
     if allowance.is_none() {
-        let reason = method.map_or_else(
-            || "the table lists no bend method".to_owned(),
-            |code| format!("the table lists no value of the bend method {code}"),
-        );
-        losses.push(
-            SolidEdgeLossCode::SheetMetalBendMethodUnread
-                .note(format!("{reason}; the rule states no bend allowance")),
-        );
+        let (loss, reason) = match (method, selected, value) {
+            (_, Some(_), Some(value)) => (
+                SolidEdgeLossCode::SheetMetalBendValueUnstated,
+                format!("the bend value {value} gives no length in millimetres"),
+            ),
+            (Some(code), Some(_), None) => (
+                SolidEdgeLossCode::SheetMetalBendMethodUnread,
+                format!("the table lists no value of the bend method {code}"),
+            ),
+            (Some(code), None, _) => (
+                SolidEdgeLossCode::SheetMetalBendMethodUnread,
+                format!("the bend method {code} is not a method of §15.1"),
+            ),
+            (None, ..) => (
+                SolidEdgeLossCode::SheetMetalBendMethodUnread,
+                "the table lists no bend method".to_owned(),
+            ),
+        };
+        losses.push(loss.note(format!("{reason}; the rule states no bend allowance")));
     }
     let mut source_settings = NativeOptions::new();
     if let Some(code) = method

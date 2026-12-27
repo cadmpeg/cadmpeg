@@ -431,7 +431,12 @@ fn project_radial(
     let id = id.clone();
     let (measure, target_mm) = if diameter {
         let tail = crate::dimension::parse_jdim_tail(rctx.ctx, object.bytes).map(|(tail, _)| tail);
-        let Some(stated) = diameter_of(object.bytes, Some(dim.value), tail) else {
+        if tail.is_some_and(|tail| tail <= 0.0) {
+            return Ok(MemberOutcome::Unread("invalid dimension value"));
+        }
+        let circle = 2.0 * radius / MM_PER_M;
+        let Some((stated, _)) = diameter_of(object.bytes, Some(dim.value), tail, Some(circle))
+        else {
             return Ok(MemberOutcome::Unread("unexpected record length"));
         };
         let diam_mm = stated * MM_PER_M;

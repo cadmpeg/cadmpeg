@@ -2426,6 +2426,8 @@ pub(crate) mod bend_arc {
 /// Offsets are relative to the end of the function name.
 /// ```
 pub(crate) mod corner_slots {
+    /// Offset of `corner` (`u32`, little-endian). Spec §15.7.
+    pub(crate) const CORNER: usize = 68;
     /// Offset of `closure` (`u32`, little-endian). Spec §15.7.
     pub(crate) const CLOSURE: usize = 124;
     /// Offset of `relief` (`u32`, little-endian). Spec §15.7.

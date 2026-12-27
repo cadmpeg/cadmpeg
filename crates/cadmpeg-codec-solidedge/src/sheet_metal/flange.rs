@@ -399,7 +399,15 @@ fn bend_method(
     if let (Some(key), Some(option)) = (option_key(name), option) {
         options.insert(key, option);
     }
-    allowance(method, value)
+    let allowance = allowance(method, value);
+    if allowance.is_none() {
+        unread(
+            losses,
+            object,
+            &format!("the {what} {value} gives no length in millimetres"),
+        );
+    }
+    allowance
 }
 
 /// The setbacks of an offset and a width along the edge (§15.3): the offset

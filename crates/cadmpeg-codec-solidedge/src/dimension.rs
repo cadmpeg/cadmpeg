@@ -112,20 +112,32 @@ pub(crate) fn value(bytes: &[u8]) -> Option<f64> {
 }
 
 const DIAMETER_HEADER_IS_RADIUS: u8 = 0x01;
+const EPS_DIAMETER_M: f64 = 1e-6;
 
 /// The diameter, in metres, of a diameter dimension with the header value and
-/// the trailing value of `bytes` (§5.5).
-pub(crate) fn diameter(bytes: &[u8], header: Option<f64>, tail: Option<f64>) -> Option<f64> {
-    if tail.is_some() {
-        return tail;
+/// the trailing value of `bytes`, where `circle` is the diameter of its circle
+/// (§5.5), and whether only the diameter form of the header states it.
+pub(crate) fn diameter(
+    bytes: &[u8],
+    header: Option<f64>,
+    tail: Option<f64>,
+    circle: Option<f64>,
+) -> Option<(f64, bool)> {
+    if let Some(tail) = tail {
+        return Some((tail, false));
+    }
+    let header = header?;
+    let fits = circle.and_then(|circle| {
+        [2.0 * header, header]
+            .into_iter()
+            .find(|diameter| (diameter - circle).abs() <= EPS_DIAMETER_M)
+    });
+    if let Some(diameter) = fits {
+        return Some((diameter, false));
     }
     let form = bytes.get(sketch_dim_header::DIAMETER_FORM)?;
-    let scale = if form & DIAMETER_HEADER_IS_RADIUS == 0 {
-        1.0
-    } else {
-        2.0
-    };
-    header.map(|header| scale * header)
+    let radius = form & DIAMETER_HEADER_IS_RADIUS != 0;
+    Some((if radius { 2.0 * header } else { header }, true))
 }
 
 const JDIM_MARKER: [u8; 2] = [0x01, 0x00];

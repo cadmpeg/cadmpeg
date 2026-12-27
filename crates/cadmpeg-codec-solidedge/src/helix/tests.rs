@@ -489,6 +489,24 @@ fn a_radius_taper_can_start_or_end_at_radius_zero() {
     }
 }
 
+/// §6.5: with an end pitch, the pitch ratio does not change the pitch.
+#[test]
+fn a_pitch_ratio_beside_an_end_pitch_has_no_limit() {
+    let result = helix(&HelixSpec {
+        pitch_options: [0.004, 0.6],
+        turns: 4.0,
+        ..HelixSpec::default()
+    });
+    assert!(!codes(&result).contains(&"feature.helix-pitch-invalid".to_owned()));
+    assert!(matches!(
+        sweep_of(&result).helix.shape,
+        HelixShape::Helix {
+            law: Some(HelixLaw::PitchHeight { .. }),
+            ..
+        }
+    ));
+}
+
 /// §6.5: the height of a variable pitch is `(p+e)*N/2` or `p*N/(1-r*N/2)`.
 #[test]
 fn an_axis_length_gives_the_turns_and_the_pitch_of_a_variable_pitch() {

@@ -1355,7 +1355,12 @@ Sixteen bytes separate the last operand entry from the stored `f64` value at
 radians for angular dimensions. For diameter kinds `4` and `5`, bit `0x01` of
 offset 15 tells whether that field holds the radius or the diameter; the trailing `f64` immediately before
 the `0x01 0x00 <kind> <flags>` marker holds the diameter in metres when
-present, and it equals the diameter that the header states. Driving and driven status remain open (DR-1099).
+present. The diameter form agrees with the trailing value in the records of
+kind `4` that store one; few of these records have the bit clear. For kind `5`
+and for a record without a trailing value, the meaning of the bit is inferred.
+Without a trailing value, a circle whose radius or diameter equals the header
+value decides the reading, and the bit decides only without such a circle.
+Driving and driven status remain open (DR-1099).
 
 For linear dimensions of kind `1` between two keypoints, when byte 12 is `0`
 and bit `0x80` of byte 11 is clear, bits `0x05` of byte 11 select horizontal
@@ -4994,9 +4999,19 @@ the adjacent flanges. Equal acute bends and equal obtuse bends use the same
 close-corner parameter layout as right-angle bends. The selected topology
 states the corner geometry.
 
-The decoder states the codes, the relief size, the gap and the overlap ratio
-as native options. Each one that does not read adds
-`sheet-metal.corner-field-unread`.
+When the selection names two edges and the closure code reads, the decoder
+states a `CornerSeam` between these edges. Closure `104` is the overlap seam
+with the stored gap. Closure `103` stays a native seam form, because no known
+field tells a butt seam from an open one. Treatment `105` is an absent relief,
+`107` a round one and `222` a square one. Whether the relief size is the
+diameter or the radius of the round cut, or the width of the square one, is not
+known, so the relief states no size. Each other treatment is a native relief.
+With another selection the feature stays a native operation.
+
+The codes, the relief size, the gap and the overlap ratio are also native
+options. Each one that does not read adds `sheet-metal.corner-field-unread`.
+Each close corner adds `sheet-metal.corner-unstated`, which names what the
+design does not state.
 
 Lengths are metres.
 
@@ -5271,7 +5286,9 @@ starting with a `u32` word in `0..=3`. When both header and tail carry a
 value, the §7.1 header value is authoritative, except for kinds `4` and `5`.
 Their trailing value is the diameter, and their header value is the radius or
 the diameter (§5.5). Without a trailing value, the variable has the diameter
-that the header value and the diameter form state.
+that the sketch dimension of the same object states. Without such a dimension,
+the diameter form of the header decides, which is an inference for these
+records (DR-4524): `parameters.diameter-assumed` names the variables.
 
 ### 17.3 Relation formulas
 
