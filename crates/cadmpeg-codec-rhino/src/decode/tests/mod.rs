@@ -48,8 +48,8 @@ fn line_nurbs(start: f64, end: f64, rational: bool) -> NurbsCurve {
     .expect("valid test line")
 }
 
-fn decoded_nurbs(curve: NurbsCurve) -> crate::curves::DecodedCurve {
-    crate::curves::DecodedCurve::leaf(
+fn decoded_nurbs(curve: NurbsCurve) -> crate::decoded_curve::DecodedCurve {
+    crate::decoded_curve::DecodedCurve::leaf(
         CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
         crate::loss::Diagnostics::new(),
     )
@@ -547,7 +547,7 @@ fn two_bounded_regions_sharing_one_face_use_deterministic_incidence_fallback() {
 
 #[test]
 fn c2_polycurve_merges_clamped_rational_segments_in_parent_domain() {
-    let compound = crate::curves::DecodedCurve::Compound {
+    let compound = crate::decoded_curve::DecodedCurve::Compound {
         children: vec![
             (
                 finite_parameter(10.0),
@@ -562,7 +562,7 @@ fn c2_polycurve_merges_clamped_rational_segments_in_parent_domain() {
         scale: crate::settings::MillimeterScale::IDENTITY,
         warnings: Diagnostics::new(),
     };
-    let merged = crate::curves::exact_nurbs(&compound, 0)
+    let merged = crate::nurbs_join::exact_nurbs(&compound, 0)
         .expect("merge")
         .curve;
     assert_eq!(
@@ -576,7 +576,7 @@ fn c2_polycurve_merges_clamped_rational_segments_in_parent_domain() {
 
 #[test]
 fn recursive_c2_polycurve_preserves_nested_parent_parameterization() {
-    let nested = crate::curves::DecodedCurve::Compound {
+    let nested = crate::decoded_curve::DecodedCurve::Compound {
         children: vec![
             (
                 finite_parameter(0.0),
@@ -591,13 +591,13 @@ fn recursive_c2_polycurve_preserves_nested_parent_parameterization() {
         scale: crate::settings::MillimeterScale::IDENTITY,
         warnings: Diagnostics::new(),
     };
-    let outer = crate::curves::DecodedCurve::Compound {
+    let outer = crate::decoded_curve::DecodedCurve::Compound {
         children: vec![(finite_parameter(5.0), nested)],
         end_parameter: finite_parameter(9.0),
         scale: crate::settings::MillimeterScale::IDENTITY,
         warnings: Diagnostics::new(),
     };
-    let merged = crate::curves::exact_nurbs(&outer, 0)
+    let merged = crate::nurbs_join::exact_nurbs(&outer, 0)
         .expect("nested merge")
         .curve;
     assert_eq!(merged.knots().as_slice(), vec![5.0, 5.0, 7.0, 9.0, 9.0]);
@@ -617,7 +617,7 @@ fn unequal_degree_c2_polycurve_elevates_lower_degree() {
         false,
     )
     .expect("valid quadratic");
-    let compound = crate::curves::DecodedCurve::Compound {
+    let compound = crate::decoded_curve::DecodedCurve::Compound {
         children: vec![
             (
                 finite_parameter(0.0),
@@ -629,7 +629,7 @@ fn unequal_degree_c2_polycurve_elevates_lower_degree() {
         scale: crate::settings::MillimeterScale::IDENTITY,
         warnings: Diagnostics::new(),
     };
-    let merged = crate::curves::exact_nurbs(&compound, 0)
+    let merged = crate::nurbs_join::exact_nurbs(&compound, 0)
         .expect("degree elevation")
         .curve;
     assert_eq!(merged.degree(), 2);

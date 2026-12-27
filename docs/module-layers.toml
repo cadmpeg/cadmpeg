@@ -38,10 +38,6 @@ native = ["attachment", "container"]
 persistence = ["container"]
 product = ["design"]
 
-[cadmpeg-codec-rhino.backward]
-curves = ["curve_on_surface"]
-surfaces = ["curves"]
-
 [cadmpeg-codec-sldprt.backward]
 records = ["resolved_features"]
 

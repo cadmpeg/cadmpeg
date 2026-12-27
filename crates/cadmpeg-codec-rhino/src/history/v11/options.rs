@@ -16,7 +16,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, RightHandedUnitCoordinateFrame};
 
-use crate::curves::DecodedCurve;
+use crate::decoded_curve::DecodedCurve;
 use crate::settings::{scaled_point, MillimeterScale, Xform};
 use crate::surfaces::{DecodedSurface, TypedSurface};
 use crate::wire::{is_unset, Uuid};
