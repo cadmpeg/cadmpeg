@@ -58,6 +58,11 @@ fn the_length_of_a_thread_is_its_second_scalar_or_its_whole_faces() {
         spec.length,
         PositiveLength::new(12.0).map(|length| ThreadLength::Blind(Dimension::Literal(length)))
     );
+    let older = document(&stored).owners([(30, 1.2), (20, 0.0)]).stated();
+    assert!(older.complete());
+    assert_eq!(stated_thread(&older).spec.length, spec.length);
+    let offset = document(&stored).owners([(30, 1.2), (20, 0.5)]).stated();
+    assert!(offset.lost("the start of the thread"));
     let unowned = document(&stored).stated();
     assert!(unowned.lost("the length"));
     assert!(!unowned.noted(F3dLossCode::ThreadFullLengthAssumed));

@@ -65,9 +65,9 @@ pub enum DesignThreadGroupSource {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DesignThreadOwners {
-    /// Record index of the length owner, whose local ordinal is `1`.
+    /// Record index of the length owner, which the record names first.
     pub length_record_index: u32,
-    /// Record index of the offset owner, whose local ordinal is `0`.
+    /// Record index of the offset owner, which the record names second.
     pub offset_record_index: u32,
 }
 
@@ -170,7 +170,7 @@ impl DesignThreadConstruction {
     }
 
     /// Whether the scope reference table lists the two owners, and each has a
-    /// record of `scope` with the local ordinal and a value that its member
+    /// record of `scope` with a value that its member
     /// admits. A thread along the full face length can store length zero.
     pub fn owners_hold(
         &self,
@@ -180,17 +180,16 @@ impl DesignThreadConstruction {
         let Some(named) = self.owners else {
             return true;
         };
-        let holds = |record_index, ordinal, zero_admitted: bool| {
+        let holds = |record_index, zero_admitted: bool| {
             let Some(owner) = scope.sole_owner_at(record_index, owners) else {
                 return false;
             };
             let value = owner.evaluated_value().get();
-            owner.local_ordinal() == ordinal
-                && (value > 0.0 || (zero_admitted && value >= 0.0))
-                && scope.names_record(record_index)
+            (value > 0.0 || (zero_admitted && value >= 0.0)) && scope.names_record(record_index)
         };
-        holds(named.offset_record_index, 0, true)
-            && holds(named.length_record_index, 1, self.full_length)
+        named.offset_record_index != named.length_record_index
+            && holds(named.offset_record_index, true)
+            && holds(named.length_record_index, self.full_length)
     }
 }
 

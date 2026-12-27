@@ -460,8 +460,10 @@ fn an_owner_that_its_record_does_not_confirm_charges_a_loss() {
     assert!(unconfirmed(0, &[]));
     assert!(unconfirmed(0, &[offset(0.0)]));
     assert!(unconfirmed(0, &[length(1.0)]));
-    assert!(unconfirmed(0, &[owner(OFFSET_OWNER, 1, 0.5), length(1.0)]));
-    assert!(unconfirmed(0, &[offset(0.0), owner(LENGTH_OWNER, 0, 0.5)]));
+    assert!(!unconfirmed(
+        0,
+        &[owner(OFFSET_OWNER, 1, 0.0), owner(LENGTH_OWNER, 0, 0.5)]
+    ));
     assert!(unconfirmed(0, &[offset(0.0), length(1.0), length(1.0)]));
 
     let mut wire = DesignParameterOwnerWire::from(length(1.0));

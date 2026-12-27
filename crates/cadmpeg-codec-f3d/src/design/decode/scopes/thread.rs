@@ -655,7 +655,7 @@ pub(super) fn thread_losses(
     });
     let owner = (stored.owner_missing || !construction.owners_hold(scope, owners)).then(|| {
         crate::loss::F3dLossCode::ThreadOwnerUnresolved.note(format!(
-            "Thread scope {} stores a null owner that its full-length flag or its other owner requires, or an owner reference that does not read, or names an owner that its reference table does not list, or whose record is absent or does not have the ordinal and the value of its member; the length and the start of the thread come from the owner with the ordinal of each, or are not stated.",
+            "Thread scope {} stores a null owner that its full-length flag or its other owner requires, or an owner reference that does not read, or names an owner that its reference table does not list, or names one record as both owners, or an owner whose record is absent or does not have the value of its member; the length and the start of the thread come from the owner that the record names for each, or else from the owner with the ordinal of each in type version 5, or are not stated.",
             scope.id
         ))
     });

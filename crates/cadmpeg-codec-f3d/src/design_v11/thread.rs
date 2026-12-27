@@ -21,6 +21,7 @@ use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::feature::thread::{DesignThreadConstruction, DesignThreadEnd};
+use cadmpeg_f3d_native::records::parameters::DesignParameterOwner;
 
 mod helix_hand;
 
@@ -48,7 +49,7 @@ pub(super) fn thread(
     if stored.hole.is_some() {
         return None;
     }
-    start(source.scope, source);
+    start(stored, source.scope, source);
     let hand = hand(stored, source.scope, "value.spec.hand", source);
     let face = source.listed(
         stored.face_group_record_indices.iter().copied(),
@@ -57,7 +58,7 @@ pub(super) fn thread(
     if stored.groups_from_table() && !stored.face_group_record_indices.is_empty() {
         source.mark("value.face", Exactness::Inferred);
     }
-    let length = length_owner(source.scope, source.read).and_then(|record| {
+    let length = length_owner(stored, source.scope, source.read).and_then(|record| {
         source.scalar(record, Quantity::LENGTH, |value| {
             PositiveLength::new(value * MM_PER_CM)
         })
@@ -85,9 +86,9 @@ pub(super) fn of_hole(hole: &mut Hole, source: &mut Source<'_>) {
         }
         return;
     };
-    start(scope, source);
+    start(stored, scope, source);
     let hand = hand(stored, scope, "value.thread.hand", source);
-    let length = length_owner(scope, source.read).and_then(|record| {
+    let length = length_owner(stored, scope, source.read).and_then(|record| {
         let value = source
             .read
             .scalar_owner(scope, record)?
@@ -125,10 +126,9 @@ pub(super) fn of_hole(hole: &mut Hole, source: &mut Source<'_>) {
 }
 
 /// Note a start of the thread of `scope` that the operation does not state.
-fn start(scope: &DesignParameterScope, source: &mut Source<'_>) {
-    let starts_off = source
-        .read
-        .local_owner(scope, 0)
+fn start(stored: &DesignThreadConstruction, scope: &DesignParameterScope, source: &mut Source<'_>) {
+    let named = stored.owners.map(|named| named.offset_record_index);
+    let starts_off = named_owner(named, 0, scope, source.read)
         .is_some_and(|owner| owner.evaluated_value().get() > 0.0);
     if starts_off {
         source.unstated("the start of the thread");
@@ -263,8 +263,26 @@ pub(super) fn unowned(
     }));
 }
 
-fn length_owner(scope: &DesignParameterScope, read: &Read<'_>) -> Option<u32> {
-    Some(read.local_owner(scope, 1)?.record_index())
+fn length_owner(
+    stored: &DesignThreadConstruction,
+    scope: &DesignParameterScope,
+    read: &Read<'_>,
+) -> Option<u32> {
+    let named = stored.owners.map(|named| named.length_record_index);
+    Some(named_owner(named, 1, scope, read)?.record_index())
+}
+
+/// The owner of `scope` that its thread names, else the one with `ordinal`,
+/// the local ordinal of that member in type version 5.
+fn named_owner<'a>(
+    named: Option<u32>,
+    ordinal: u32,
+    scope: &'a DesignParameterScope,
+    read: &Read<'a>,
+) -> Option<&'a DesignParameterOwner> {
+    named
+        .and_then(|record| read.scalar_owner(scope, record))
+        .or_else(|| read.local_owner(scope, ordinal))
 }
 
 /// The full length where the thread stores that choice, else `length`. A
