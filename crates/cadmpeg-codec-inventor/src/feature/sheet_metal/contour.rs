@@ -153,7 +153,7 @@ pub(crate) fn travel_length(value: &crate::design::ParameterValue) -> Option<Len
     match value {
         crate::design::ParameterValue::Length(length) => Some(*length),
         crate::design::ParameterValue::Real(value) => Length::new(value.get() * MM_PER_CM),
-        crate::design::ParameterValue::Angle(_) => None,
+        crate::design::ParameterValue::Angle(_) | crate::design::ParameterValue::Force(_) => None,
     }
 }
 

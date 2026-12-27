@@ -149,7 +149,7 @@ fn body_ids(ir: &CadIr) -> Vec<String> {
 }
 
 pub(crate) fn assert_no_design_findings(ir: &CadIr) {
-    let report = cadmpeg_ir::validate_neutral(ir).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral(ir).unwrap();
     let design = report
         .findings
         .iter()
@@ -1096,16 +1096,21 @@ fn typed_timeline_with_ids<'a>(
         &timeline,
     )
     .unwrap();
+    entries.shown = super::parameters::repeats::shown_records(
+        &native.feature_histories,
+        &[],
+        lanes,
+        objects.witnessed.exact_profiles,
+    );
+    let unit = ir.model.product_definitions.first();
+    let unit = unit.and_then(|definition| definition.units.as_ref().map(|units| units.length));
+    let maps = crate::resolved_features::assembly::ConfigurationMaps::new();
+    let stored = super::parameters::Decoded::new(&[], lanes, &maps);
+    entries.own = stored.own_dimensions(&native.feature_histories, unit, None);
+    let decoded = super::parameters::Decoded::new(&read.parameters, lanes, &maps);
     entries.hold(&super::parameters::Readings::new(
-        super::parameters::Decoded::new(
-            &read.parameters,
-            lanes,
-            &crate::resolved_features::assembly::ConfigurationMaps::new(),
-        ),
-        ir.model
-            .product_definitions
-            .first()
-            .and_then(|definition| definition.units.as_ref().map(|units| units.length)),
+        decoded,
+        unit,
         None,
         std::collections::HashMap::new(),
     ));

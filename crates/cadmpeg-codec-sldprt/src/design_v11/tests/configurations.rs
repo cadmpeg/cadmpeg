@@ -378,36 +378,37 @@ fn a_missing_intermediate_sample_uses_its_inherited_expression() {
     assert!(losses.is_empty(), "{losses:#?}");
 }
 
-/// `D2` is driven geometry and `C` is `D2` and 1 mm. A configuration that
-/// stores no `D2` can still have another one.
-#[test]
-fn a_driven_value_of_the_base_does_not_give_another_configuration_an_expression() {
+/// `D1` is 10 mm, `D2` is driven geometry of 20 mm, and `C` is `D2` and 1 mm.
+fn part_with_a_measured_dimension() -> CadIr {
     use cadmpeg_ir::design::parameter::ParameterDefinition;
 
-    let part = || {
-        let mut ir = with_configured_radius("10mm", &[0.010, 0.010]);
-        let id = parameter_named(&ir, "D2").id.clone();
-        let mut after = parameter_named(&ir, "D2").clone();
-        after.id =
-            cadmpeg_ir::design::ids::ParameterId::mint("sldprt:model:parameter#after-D2").unwrap();
-        after.name = Some(cadmpeg_core::nonblank_literal!("C"));
-        after.definition =
-            ParameterDefinition::Expression(Expression::Neutral(Neutral(Node::add(
-                Node::Reference(cadmpeg_ir::design::dimension::ParameterRef::new(
-                    cadmpeg_ir::design::dimension::RefTarget::Parameter(id.clone()),
-                )),
-                cadmpeg_ir::design::expr::AddOp::Add,
-                Node::literal(1.0, UnitSymbol::Mm.into()).unwrap(),
-            ))));
-        after.value = Some(number(21.0));
-        let parameters = &mut ir.design.parameters;
-        let measured = parameters.iter_mut().find(|record| record.id == id);
-        let measured = measured.unwrap();
-        measured.definition = ParameterDefinition::Driven;
-        measured.value = Some(number(20.0));
-        parameters.push(after);
-        ir
-    };
+    let mut ir = with_configured_radius("10mm", &[0.010, 0.010]);
+    let id = parameter_named(&ir, "D2").id.clone();
+    let mut after = parameter_named(&ir, "D2").clone();
+    after.id =
+        cadmpeg_ir::design::ids::ParameterId::mint("sldprt:model:parameter#after-D2").unwrap();
+    after.name = Some(cadmpeg_core::nonblank_literal!("C"));
+    after.definition = ParameterDefinition::Expression(Expression::Neutral(Neutral(Node::add(
+        Node::Reference(cadmpeg_ir::design::dimension::ParameterRef::new(
+            cadmpeg_ir::design::dimension::RefTarget::Parameter(id.clone()),
+        )),
+        cadmpeg_ir::design::expr::AddOp::Add,
+        Node::literal(1.0, UnitSymbol::Mm.into()).unwrap(),
+    ))));
+    after.value = Some(number(21.0));
+    let parameters = &mut ir.design.parameters;
+    let measured = parameters.iter_mut().find(|record| record.id == id);
+    let measured = measured.unwrap();
+    measured.definition = ParameterDefinition::Driven;
+    measured.value = Some(number(20.0));
+    parameters.push(after);
+    ir
+}
+
+/// A configuration that stores no `D2` can still have another one.
+#[test]
+fn a_driven_value_of_the_base_does_not_give_another_configuration_an_expression() {
+    let part = part_with_a_measured_dimension;
     let base = ("Default", &[("D2", length(20.0)), ("C", length(21.0))][..]);
     let value = |value: f64| ParameterOverride {
         value: Some(number(value)),
@@ -438,6 +439,44 @@ fn a_driven_value_of_the_base_does_not_give_another_configuration_an_expression(
     let (large, losses) = project_samples(&mut ir, &[base, ("Large", &stored)]);
     assert_eq!(large.overrides.parameters, [].into());
     assert!(losses.is_empty(), "{losses:#?}");
+}
+
+/// Where a configuration states an override, a driven value of the base does
+/// not hold in it, nor does what rests on that value (CADIR §5.13).
+#[test]
+fn a_sample_equal_to_a_driven_value_of_the_base_stays_beside_an_override() {
+    let base = [
+        ("D1", length(10.0)),
+        ("D2", length(20.0)),
+        ("C", length(21.0)),
+    ];
+    let stored = [
+        ("D1", length(20.0)),
+        ("D2", length(20.0)),
+        ("C", length(21.0)),
+    ];
+    let without_the_measured = [stored[0].clone(), stored[2].clone()];
+    for (stored, kept) in [
+        (&stored[..], &[("D2", 20.0), ("C", 21.0)][..]),
+        (&without_the_measured[..], &[("C", 21.0)][..]),
+    ] {
+        let mut ir = part_with_a_measured_dimension();
+        let (large, losses) = project_samples(&mut ir, &[("Default", &base), ("Large", stored)]);
+        let mut overrides = large.overrides.parameters;
+        assert!(overrides.remove(&parameter_named(&ir, "D1").id).is_some());
+        let sample = |&(name, value): &(&str, f64)| {
+            let value = Some(number(value));
+            (
+                parameter_named(&ir, name).id.clone(),
+                ParameterOverride {
+                    value,
+                    ..ParameterOverride::new()
+                },
+            )
+        };
+        assert_eq!(overrides, kept.iter().map(sample).collect());
+        assert!(losses.is_empty(), "{losses:#?}");
+    }
 }
 
 #[test]

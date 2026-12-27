@@ -81,7 +81,7 @@ fn a_sketch_feature_takes_the_name_of_its_sketch() {
     use crate::design::feature::{FeatureOperation, OperationFamily};
     use crate::design::ops::sketch::{SketchSolve, SpatialSketch};
     use crate::design::options::NativeOption;
-    use crate::validate::design::fixture;
+    use crate::test_support::design as fixture;
 
     let mut design = crate::document::Design::default();
     for (key, owner_name, sketch_feature) in [

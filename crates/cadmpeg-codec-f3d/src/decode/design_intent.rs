@@ -3078,7 +3078,10 @@ fn extend_related_design_records(
                         body_operands,
                         recipes,
                         scopes,
-                        naming_spaces,
+                        crate::history::combine_tools::ComponentSources {
+                            naming_spaces,
+                            bindings: body_bindings,
+                        },
                         histories,
                     )
                 });
@@ -3144,7 +3147,10 @@ fn extend_related_design_records(
             &mut design.design_body_recipe_operands,
             &prereqs.construction_recipes,
             &design.design_parameter_scopes,
-            &prereqs.design_component_naming_spaces,
+            crate::history::combine_tools::ComponentSources {
+                naming_spaces: &prereqs.design_component_naming_spaces,
+                bindings: &prereqs.design_body_bindings,
+            },
             &design.asm_histories,
         );
         crate::design::decode::operands::extrude_selections::bind_extrude_selection_identities(

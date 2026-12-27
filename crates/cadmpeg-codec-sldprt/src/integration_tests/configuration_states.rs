@@ -760,9 +760,11 @@ fn demand_keeps_the_active_partition_and_global_parameters() {
         ] {
             let decoded = decode(demand);
             let ir = decoded.ir();
-            let validation =
-                cadmpeg_ir::validate_neutral_with_source_fidelity(ir, decoded.source_fidelity())
-                    .unwrap();
+            let validation = cadmpeg_check::validate::validate_neutral_with_source_fidelity(
+                ir,
+                decoded.source_fidelity(),
+            )
+            .unwrap();
             assert!(validation.is_ok(), "{demand:?} {:#?}", validation.findings);
             assert_eq!(ir.geometry, original.geometry);
             assert_eq!(ir.model, original.model);
