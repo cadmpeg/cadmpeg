@@ -523,12 +523,20 @@ fn exact_assembly_operand_path_envelope(
         let path_record_index = locator_record_index.checked_add(1)?;
         let counted_wrapper = variable_reference || wide || group_layout.is_some();
         let discriminator = View::u32_le_at(bytes, locator_at.checked_add(constant_two)?)?;
-        let earlier_identity = matches!(
-            position,
-            Some(cadmpeg_f3d_native::records::feature::position::DesignPositionVersion::V4)
-        ) && locator_length == v4_identity::LEN
-            && registered_locator.is_some_and(|(_, version)| version == 3)
-            && discriminator == v4_identity::DISCRIMINATOR_VALUE;
+        let position_identity = position.is_some_and(|position| {
+            use cadmpeg_f3d_native::records::feature::position::DesignPositionVersion;
+            let shape = match position {
+                DesignPositionVersion::V4 | DesignPositionVersion::V5 => {
+                    locator_length == v4_identity::LEN
+                        && registered_locator.is_some_and(|(_, version)| version == 3)
+                }
+                DesignPositionVersion::V6 => {
+                    locator_length == wide_identity::LEN
+                        && registered_locator.is_some_and(|(_, version)| version == 5)
+                }
+            };
+            shape && discriminator == v4_identity::DISCRIMINATOR_VALUE
+        });
         if scope_record_index != scope.record_index
             || if counted_wrapper {
                 !(locator_record_index.checked_add(2)?..=locator_record_index.checked_add(65)?)
@@ -536,7 +544,7 @@ fn exact_assembly_operand_path_envelope(
             } else {
                 wrapper_record_index != locator_record_index.checked_add(2)?
             }
-            || (discriminator != 2 && !earlier_identity)
+            || (discriminator != 2 && !position_identity)
             || bytes
                 .get(locator_at.checked_add(zero_tail)?..locator_at.checked_add(locator_length)?)?
                 != [0; 2]
@@ -583,7 +591,7 @@ fn exact_assembly_operand_path_envelope(
         } else {
             path_wrapper::LEN
         };
-        let zero_marker_position_wrapper = earlier_identity
+        let zero_marker_position_wrapper = position_identity
             && path_spans.len() == 1
             && bytes.get(wrapper_at.checked_add(v4_wrapper::MARKER)?)
                 == Some(&v4_wrapper::MARKER_VALUE)
