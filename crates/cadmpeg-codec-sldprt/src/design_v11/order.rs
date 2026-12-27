@@ -155,4 +155,11 @@ mod tests {
         assert_eq!(kept, HashSet::from([(1, 2), (3, 0), (2, 4)]));
         assert_eq!(sorted(&kept, &[0, 1, 2, 3, 4]), Some(vec![1, 2, 3, 0, 4]));
     }
+
+    #[test]
+    fn a_pick_that_joins_two_cycles_stays() {
+        let kept = acyclic(HashSet::from([(0, 1), (1, 0), (2, 3), (3, 2), (2, 0)]));
+        assert_eq!(kept, HashSet::from([(0, 1), (2, 3), (2, 0)]));
+        assert_eq!(sorted(&kept, &[0, 1, 2, 3]), Some(vec![2, 0, 1, 3]));
+    }
 }

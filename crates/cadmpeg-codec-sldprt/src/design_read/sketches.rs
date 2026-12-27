@@ -562,3 +562,25 @@ impl TryFrom<SketchGeometryDefinition> for SketchGeometry {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use cadmpeg_ir::math::Point2;
+
+    use super::{SketchGeometry, SketchGeometryDefinition};
+
+    #[test]
+    fn a_line_between_equal_points_is_no_line() {
+        let line = |end| {
+            SketchGeometry::try_from(SketchGeometryDefinition::Line {
+                start: Point2::new(1.0, 2.0),
+                end,
+            })
+        };
+        assert!(line(Point2::new(1.0, 3.0)).is_ok());
+        assert_eq!(
+            line(Point2::new(1.0, 2.0)),
+            Err("sketch line endpoints must be distinct")
+        );
+    }
+}

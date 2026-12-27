@@ -190,6 +190,24 @@ mod tests {
     }
 
     #[test]
+    fn the_scale_of_the_section_does_not_set_the_tolerance_of_its_ratio() {
+        let helix = |radius: f64, noise: f64| {
+            (0_u8..40)
+                .map(|step| {
+                    let angle = f64::from(step) * 0.3;
+                    let radius = radius + if step % 2 == 0 { noise } else { -noise };
+                    Point3::new(radius * angle.cos(), radius * angle.sin(), 0.2 * angle)
+                })
+                .collect::<Vec<_>>()
+        };
+        let axis = (Point3::new(0.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0));
+        assert_eq!(
+            together(&[helix(0.01, 1.0e-6), helix(100.0, 0.0)], axis),
+            Some(Pair::Together { telling: true })
+        );
+    }
+
+    #[test]
     fn a_line_between_the_borders_tells_the_laws_apart() {
         let axis = (Point3::new(0.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 2.0));
         let closed = |inner| together(&[line(4.0, 0.0, 1.0), inner, line(4.0, 0.0, 1.0)], axis);

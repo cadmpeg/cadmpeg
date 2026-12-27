@@ -117,6 +117,46 @@ fn decode_keeps_container_stream_and_model_entity_admission_additive() {
 }
 
 #[test]
+fn the_appearance_of_a_material_counts_against_the_entity_limit() {
+    use cadmpeg_core::decode::{u64_from_index, ResourceDimension};
+
+    let fixture = crate::test_support::appearance::sldprt_with_body_and_material(
+        &triangle_body(),
+        "Steel",
+        [32, 64, 128],
+    );
+    let scan = crate::test_support::container::scan(&fixture);
+    let decode = |max_entities: u64| {
+        let mut options = DecodeOptions::default();
+        options.policy.limits.max_entities = max_entities;
+        SldprtCodec.decode(&mut Cursor::new(&fixture), &options)
+    };
+    let decoded = SldprtCodec
+        .decode(&mut Cursor::new(&fixture), &DecodeOptions::default())
+        .expect("decode a body with a material");
+    let ir = decoded.ir();
+    assert_eq!(ir.model.appearances.len(), 1);
+    assert_eq!(ir.model.appearance_bindings.len(), 1);
+    let entities = scan.blocks.len()
+        + scan.compound_streams.len()
+        + scan.directory.len()
+        + scan.cache_cells.len()
+        + crate::decode::active_body_streams(&scan).len()
+        + ir.entity_count()
+        + ir.design.scopes.len();
+    decode(u64_from_index(entities)).expect("the exact limit admits the fixture");
+    let error = decode(u64_from_index(entities - 1)).expect_err("one entity over the limit");
+    assert!(
+        matches!(
+            &error,
+            cadmpeg_ir::DecodeFailure::Codec(cadmpeg_core::CodecError::ResourceLimit(limit))
+                if limit.dimension == ResourceDimension::Entities
+        ),
+        "{error:?}"
+    );
+}
+
+#[test]
 fn strict_accepts_operator_requested_container_only() {
     let fixture = synthetic_sldprt();
     let mut options = strict_options();

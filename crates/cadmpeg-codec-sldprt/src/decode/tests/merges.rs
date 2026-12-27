@@ -63,3 +63,18 @@ fn merged_derived_hierarchies_name_both_kind_sources() {
          their faces where no body record names a region."
     );
 }
+
+#[test]
+fn merged_streams_keep_the_sequences_of_both() {
+    let of = |sequence: u32| Brep {
+        face_bridge_sequences: vec![(sequence, 1)],
+        edge_use_sequences: vec![(sequence, 2)],
+        vertex_use_sequences: vec![(sequence, 3)],
+        ..Brep::default()
+    };
+    let mut target = of(10);
+    merge_brep(&mut target, of(20)).unwrap();
+    assert_eq!(target.face_bridge_sequences, [(10, 1), (20, 1)]);
+    assert_eq!(target.edge_use_sequences, [(10, 2), (20, 2)]);
+    assert_eq!(target.vertex_use_sequences, [(10, 3), (20, 3)]);
+}

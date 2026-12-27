@@ -387,6 +387,17 @@ mod tests {
         record
     }
 
+    #[test]
+    fn a_feature_after_the_folder_of_a_sketch_holds_the_scalars_of_the_sketch() {
+        let sketch = listed(record(1, "Sketch", "Base", &SHOWN), None, &["D2", "D1"]);
+        let class = Some(super::TRANSFORM_FOLDER_CLASS);
+        let folder = listed(record(2, "Feature", "Folder", &[]), class, &[]);
+        let own = [("D1", "28"), ("D2", "33"), ("D4", "90°")];
+        let bend = record(3, "Feature", "Bend", &own);
+        let bend = listed(bend, Some("moOneBend_c"), &["D2", "D1", "D4"]);
+        assert_eq!(held(vec![sketch, folder, bend], "Bend"), BOTH);
+    }
+
     fn sources(records: Vec<Feature>, flanges: &[super::EdgeFlange]) -> Vec<String> {
         let last = records.last().unwrap().id.clone();
         let histories = [FeatureHistory {

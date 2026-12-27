@@ -345,3 +345,6 @@ impl Lookup<'_> {
         )
     }
 }
+
+#[cfg(test)]
+mod tests;

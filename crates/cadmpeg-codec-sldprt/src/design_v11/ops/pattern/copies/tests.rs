@@ -3,7 +3,7 @@
 use std::f64::consts::TAU;
 
 use cadmpeg_ir::design::construction::AxisValue;
-use cadmpeg_ir::geometry::analytic::PlaneSurface;
+use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::{FaceId, ShellId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -262,4 +262,35 @@ fn copies_on_the_second_arm_test_and_state_the_axis() {
         "{point:?}"
     );
     assert!((direction - Vector3::new(0.0, 0.0, 1.0)).norm() <= 1e-12);
+}
+
+#[test]
+fn groups_about_axes_that_are_not_parallel_state_no_axis() {
+    let about = |tilt: f64| {
+        let mut solid = holes(52);
+        let centre = Point3::new(2.0, 3.0, 0.0);
+        let along = Vector3::new(tilt.sin(), 0.0, tilt.cos());
+        let [u, v] = [
+            Vector3::new(tilt.cos(), 0.0, -tilt.sin()),
+            Vector3::new(0.0, 1.0, 0.0),
+        ];
+        for instance in 0..4u32 {
+            let turn = TAU * f64::from(instance) / 4.0;
+            let at = centre
+                .translated(u, 20.0 * turn.cos())
+                .translated(v, 20.0 * turn.sin());
+            let geometry = SolvedSurfaceGeometry::Cylinder(
+                CylinderSurface::try_new(at, along, u, 1.0).unwrap(),
+            );
+            let list = if instance == 0 {
+                SEED.to_vec()
+            } else {
+                copy(52, instance)
+            };
+            solid.face_in(1, geometry, list);
+        }
+        solid.state()
+    };
+    assert!(about(0.0).is_some());
+    assert_eq!(about(1.0e-4), None);
 }

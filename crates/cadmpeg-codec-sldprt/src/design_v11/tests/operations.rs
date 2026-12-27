@@ -1187,3 +1187,30 @@ fn a_scale_without_a_stated_or_a_usable_factor_list_leaves_its_factors_unread() 
         assert!(unread.contains("the factors of a scale"), "{unread}");
     }
 }
+
+#[test]
+fn a_rib_with_no_body_before_it_makes_the_body() {
+    use cadmpeg_ir::design::options::{Boolean, BooleanOp};
+    for (boss, joins) in [("", false), (r#"<Extrusion Name="Boss" id="5"/>"#, true)] {
+        let keywords = format!(
+            r#"<Keywords Name="Part">{boss}<Feature Name="Rib1" id="9"><Dimension Name="D1">2mm</Dimension></Feature></Keywords>"#
+        );
+        let ir = part_with_history(
+            keywords.as_bytes(),
+            &[("moExtrusion_c", "Boss", 5), ("moRib_c", "Rib1", 9)],
+        );
+        let native = crate::test_support::native::sldprt_native(&ir);
+        let (timeline, _, _) = super::typed_timeline(&ir, &native);
+        let Operation::Rib(rib) = &timeline_feature(&timeline, "Rib1").definition.operation else {
+            panic!("expected rib")
+        };
+        match &rib.boolean {
+            Some(Boolean::Apply {
+                op: BooleanOp::Join,
+                ..
+            }) => assert!(joins),
+            Some(Boolean::NewBody) => assert!(!joins),
+            other => panic!("{other:?}"),
+        }
+    }
+}
