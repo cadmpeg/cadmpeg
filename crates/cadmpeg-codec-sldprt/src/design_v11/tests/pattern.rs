@@ -26,7 +26,10 @@ use cadmpeg_test_support::ids::mint;
 use super::{
     assert_no_design_findings, objects, part_with_history, timeline_feature, typed_timeline_with,
 };
-use crate::carchive::reader::{PatternBodyCarrier, WalkedEntity, WalkedMirror};
+use crate::carchive::reader::{
+    PatternBodyCarrier, PlaneRelation, WalkedEntity, WalkedMirror, WalkedPlane,
+    WalkedPlaneReference,
+};
 use crate::carchive::PatternSeeds as SeedList;
 use crate::loss::SldprtLossCode;
 use crate::records::FeatureInputSurfaceSelection;
@@ -65,6 +68,7 @@ struct Stored<'a> {
     face: bool,
     reverse: Option<[bool; 2]>,
     mirror: Option<WalkedEntity>,
+    planes: Vec<WalkedPlane>,
     lines: Vec<[f64; 7]>,
     bodies: Vec<u32>,
 }
@@ -157,6 +161,7 @@ fn pattern(
         plane: plane.clone(),
     });
     walk_of(&mut exact, &lane.id).mirrors = mirrors.collect();
+    walk_of(&mut exact, &lane.id).plane_references = stored.planes;
     objects.witnessed.exact_profiles = &exact;
     let record = &native.feature_histories[0].features[1];
     let mut operands = stored.operands;
@@ -607,6 +612,46 @@ fn a_mirror_takes_the_face_that_its_plane_reference_names() {
             };
             assert_eq!(reference_unread(&layout.plane), !read);
             assert_eq!(layout.plane.inputs.len(), 1);
+        });
+    }
+}
+
+/// The history can hold no plane with the number of a mirror plane. The mirror then states the
+/// references that place the plane. An angle belongs to a dimension of the plane, which no feature
+/// states.
+#[test]
+fn a_mirror_states_the_references_of_a_plane_without_a_feature() {
+    let midway = PlaneRelation::Midway;
+    for (own, relation, face, read) in [
+        (50, midway, 8, true),
+        (51, midway, 8, false),
+        (50, midway, 999, false),
+        (50, PlaneRelation::Angle(0.5), 8, false),
+        // A record that is no plane can have the number of the plane.
+        (8, midway, 8, true),
+    ] {
+        let reference = |local| WalkedPlaneReference {
+            relation: Some(relation),
+            entity: Some(WalkedEntity::Face(vec![40, face, 7, 0, local, 0])),
+        };
+        let stored = Stored {
+            mirror: Some(WalkedEntity::Datum(if own == 8 { 8 } else { 50 })),
+            planes: vec![WalkedPlane {
+                name: "Plane1".to_owned(),
+                number: Some(own),
+                references: vec![reference(1), reference(2)],
+            }],
+            ..Stored::default()
+        };
+        pattern("moMirrorSolid_c", &[], stored, |pattern, _, _| {
+            let PatternLayout::Mirror(layout) = &pattern.layout else {
+                panic!("the layout is a mirror");
+            };
+            let [input] = &layout.plane.inputs[..] else {
+                panic!("one input")
+            };
+            let between = input.role.as_ref().map(|role| &role.relation) == Some(&Relation::Midway);
+            assert_eq!((between, reference_unread(&layout.plane)), (read, !read));
         });
     }
 }

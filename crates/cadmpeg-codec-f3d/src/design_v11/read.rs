@@ -64,7 +64,9 @@ use cadmpeg_f3d_native::records::feature::derived_base::{
 use cadmpeg_f3d_native::records::feature::derived_context::{
     DesignDerivedContext, DesignDerivedContextScope,
 };
-use cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignExtrudeLimitFace;
+use cadmpeg_f3d_native::records::feature::extrude::limit_face::{
+    DesignExtrudeLimitFace, DesignOccurrencePlace,
+};
 use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
 use cadmpeg_f3d_native::records::feature::hole::{DesignHoleFaceSelection, StartFaceEvidence};
 use cadmpeg_f3d_native::records::feature::input_state::DesignInputEntity;
@@ -335,12 +337,12 @@ impl<'a> Index<'a> {
                     if !scope_histories.contains_key(&scope.id) {
                         records
                             .body_slots
-                            .unique_history_state_pair(state_id, previous)?;
+                            .unique_history_state_pair(&scope.id, state_id, previous)?;
                     }
                 }
                 let deleted = crate::history::feature_outputs::combine_deletes_solid(
                     scope,
-                    &records.histories,
+                    records.histories_of(&scope.id),
                     scope_histories,
                 )?;
                 Some((scope.id.clone(), deleted))
@@ -1346,10 +1348,10 @@ impl<'a> Read<'a> {
         if !scope_histories.contains_key(&scope.id) && records.body_slots.is_populated() {
             records
                 .body_slots
-                .unique_history_state_pair(current, previous)?;
+                .unique_history_state_pair(&scope.id, current, previous)?;
         }
         let (history, state, before) = unique_history_state_pair(
-            histories_of_scope(&scope.id, scope_histories, &records.histories),
+            histories_of_scope(&scope.id, scope_histories, records.histories_of(&scope.id)),
             current,
             previous,
         )?;
@@ -1545,11 +1547,19 @@ impl<'a> Read<'a> {
         limit: &DesignExtrudeLimitFace,
         component: Option<&ProductDefinitionId>,
     ) -> Option<LimitReach> {
+        self.place_reach((&limit.own, &limit.target), component)
+    }
+
+    pub(super) fn place_reach(
+        &self,
+        (own, target): (&DesignOccurrencePlace, &DesignOccurrencePlace),
+        component: Option<&ProductDefinitionId>,
+    ) -> Option<LimitReach> {
         let Scope {
             definition, places, ..
         } = self.scope;
-        let own = places.named(&limit.own.keys, definition)?;
-        let target = places.named(&limit.target.keys, definition)?;
+        let own = places.named(&own.keys, definition)?;
+        let target = places.named(&target.keys, definition)?;
         Some(self.reach_between(own, target, component))
     }
 
@@ -3035,6 +3045,20 @@ impl<'a> Read<'a> {
             .spatial_profile_point(scope)
             .map_or_else(|| placement_origin(placement, false), FinitePoint3::get);
         Some((origin, normal))
+    }
+
+    pub(super) fn profile_plane_value(
+        &self,
+        scope: &'a DesignParameterScope,
+    ) -> Option<PlaneValue> {
+        let (origin, _) = self.profile_plane(scope)?;
+        let placement = self.profile_placement(scope)?;
+        let [x, y, z, _] = placement.transform().map(|row| row[0]);
+        Some(PlaneValue {
+            origin: FinitePoint3::new(origin)?,
+            normal: placement.normal()?,
+            x_axis: UnitVector3::normalized(Vector3::new(x, y, z))?,
+        })
     }
 
     /// A point of the plane of the spatial Sketch curves that `scope` selects.
