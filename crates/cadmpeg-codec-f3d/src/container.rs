@@ -951,13 +951,6 @@ pub(crate) fn scan_member_history_breps_in_pool<'a>(
     )
 }
 
-pub(crate) fn scan_configurations<'a>(
-    ctx: &DecodeContext<'a>,
-    root: View<'a>,
-) -> Result<ContainerScan<'a>, CodecError> {
-    scan_in(ctx, root, None, ScanScope::Configurations, None, 1)
-}
-
 fn is_design_segment(segment: &str) -> bool {
     segment == "Design1" || is_numbered_segment(segment, "FusionDesignSegmentType")
 }
@@ -966,7 +959,6 @@ fn is_design_segment(segment: &str) -> bool {
 enum ScanScope {
     Full,
     Write,
-    Configurations,
     Metadata,
     HistoryBreps,
 }
@@ -1556,13 +1548,6 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
 
         for file in wave_files {
             let role = classify(&file.name);
-            if scope == ScanScope::Configurations
-                && !matches!(role, ContainerRole::Manifest | ContainerRole::DesignConfig)
-                && !(matches!(role, ContainerRole::Bulkstream | ContainerRole::Metastream)
-                    && file.name.rsplit('/').nth(1).is_some_and(is_design_segment))
-            {
-                continue;
-            }
             let name = file.name.clone();
             if let Ok(range) = file.stored_range() {
                 stored_ranges.insert(name.clone(), range);

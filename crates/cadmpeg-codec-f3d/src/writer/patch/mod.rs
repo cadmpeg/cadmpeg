@@ -113,8 +113,7 @@ pub(crate) fn write_semantic<'c: 'a, 'a>(
         edits
     });
     let parameter_edits = parameters::Parameters::plan(
-        ctx,
-        source.bytes(),
+        scan,
         baseline,
         rebased_edits.as_deref().unwrap_or(&edits),
         baseline_native.as_ref(),
