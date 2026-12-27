@@ -3300,6 +3300,17 @@ fn standalone(
         &std::collections::BTreeMap::new(),
     )?;
     decoded.body.losses.extend(owned.losses);
+    let removed = std::mem::take(&mut decoded.records.removed_occurrences);
+    decoded
+        .records
+        .removed_occurrences
+        .extend_mapped(&removed, |id| {
+            owned
+                .renamed
+                .get(id)
+                .cloned()
+                .unwrap_or_else(|| id.to_owned())
+        })?;
     let root_identity = crate::tree::state_root_definition(ctx, token, &mut decoded.ir)?;
     decoded.body.losses.extend(root_identity);
     crate::design::decode::units::state_document_units(

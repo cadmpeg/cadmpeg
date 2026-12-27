@@ -199,17 +199,22 @@ pub(crate) struct Removals {
 pub(crate) struct RemovalTargets(pub(crate) BTreeMap<(String, u64), Vec<OccurrenceId>>);
 
 impl RemovalTargets {
+    /// Add the targets of `other` under the identities that `map` gives. Two
+    /// targets that take one identity are one target.
     pub(crate) fn extend_mapped(
         &mut self,
         other: &Self,
         map: impl Fn(&str) -> String,
     ) -> Result<(), CodecError> {
         for ((stream, record), occurrences) in &other.0 {
-            let occurrences = occurrences
-                .iter()
-                .map(|id| OccurrenceId::mint(map(id.as_str())).map_err(CodecError::malformed))
-                .collect::<Result<_, _>>()?;
-            self.0.insert((map(stream), *record), occurrences);
+            let mut mapped = Vec::with_capacity(occurrences.len());
+            for id in occurrences {
+                let id = OccurrenceId::mint(map(id.as_str())).map_err(CodecError::malformed)?;
+                if !mapped.contains(&id) {
+                    mapped.push(id);
+                }
+            }
+            self.0.insert((map(stream), *record), mapped);
         }
         Ok(())
     }

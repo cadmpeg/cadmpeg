@@ -356,32 +356,35 @@ fn a_remove_without_a_declared_occurrence_keeps_its_omission_loss() {
 fn a_remove_in_an_archive_names_the_occurrence_in_its_member_document() {
     use crate::test_support::assembly_fixture::{f3d_with_identity_xrefs, f3z_archive, XREF_ROLE};
 
-    let root = f3d_with_identity_xrefs("assembly-design", "root.f3d", &[("module.f3d", XREF_ROLE)]);
-    let member = archive(MODULE, APPLIED, MODERN, &[], &[]);
-    let decoded = super::decode(f3z_archive(
-        "root.f3d",
-        &[("root.f3d", &root), ("module.f3d", &member)],
-    ));
-    super::assert_valid(&decoded);
-    let selected = selected_paths(decoded.ir()).expect("a named occurrence");
-    assert_eq!(selected.len(), 1);
-    for path in selected {
-        let id = path.last().expect("a target");
-        assert!(id.as_str().starts_with("f3d:module.f3d@"));
-        let occurrence = decoded
-            .ir()
-            .model
-            .occurrences
+    for (carrier, paths) in [(MODULE, 1), (PART, 2)] {
+        let root =
+            f3d_with_identity_xrefs("assembly-design", "root.f3d", &[("module.f3d", XREF_ROLE)]);
+        let member = archive(carrier, APPLIED, MODERN, &[], &[]);
+        let decoded = super::decode(f3z_archive(
+            "root.f3d",
+            &[("root.f3d", &root), ("module.f3d", &member)],
+        ));
+        super::assert_valid(&decoded);
+        let selected = selected_paths(decoded.ir()).expect("a named occurrence");
+        assert_eq!(selected.len(), paths);
+        for path in selected {
+            let id = path.last().expect("a target");
+            assert!(id.as_str().starts_with("f3d:module.f3d@"));
+            let occurrence = decoded
+                .ir()
+                .model
+                .occurrences
+                .iter()
+                .find(|occurrence| occurrence.id == *id)
+                .expect("the renamed occurrence is declared");
+            assert_eq!(occurrence.suppressed, Some(true));
+        }
+        assert!(!decoded
+            .report()
+            .losses
             .iter()
-            .find(|occurrence| occurrence.id == *id)
-            .expect("the renamed occurrence is declared");
-        assert_eq!(occurrence.suppressed, Some(true));
+            .any(|loss| loss.code == F3dLossCode::FeatureNativeValueOmitted.kind()));
     }
-    assert!(!decoded
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == F3dLossCode::FeatureNativeValueOmitted.kind()));
 }
 
 #[test]

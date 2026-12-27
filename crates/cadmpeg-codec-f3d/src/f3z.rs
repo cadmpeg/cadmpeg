@@ -428,7 +428,11 @@ fn finalize_result(
         }
         None => Vec::new(),
     };
-    let crate::tree::Owned { losses, folded } = crate::tree::own_once(
+    let crate::tree::Owned {
+        losses,
+        folded,
+        renamed,
+    } = crate::tree::own_once(
         ctx,
         token,
         &mut ir,
@@ -457,6 +461,7 @@ fn finalize_result(
         crate::design::decode::removed_occurrences::RemovalTargets::default();
     if let Some((_, walk)) = root {
         removed_occurrences.extend_mapped(&walk.removed_occurrences, |id| {
+            let id = renamed.get(id).map_or(id, String::as_str);
             members.map(id).unwrap_or_else(|| id.to_owned())
         })?;
     }
@@ -469,7 +474,11 @@ fn finalize_result(
             let scoped = merge::rescope(id, key).unwrap_or_else(|| id.to_owned());
             members.map(&scoped).unwrap_or(scoped)
         };
-        removed_occurrences.extend_mapped(&member.removed_occurrences, map)?;
+        removed_occurrences.extend_mapped(&member.removed_occurrences, |id| {
+            let scoped = merge::rescope(id, key).unwrap_or_else(|| id.to_owned());
+            let stated = renamed.get(&scoped).unwrap_or(&scoped);
+            members.map(stated).unwrap_or_else(|| stated.clone())
+        })?;
         member_scope_histories.extend(
             member
                 .scope_histories
