@@ -103,7 +103,7 @@ fn single_part_scenes_hold_two_parasolid_records() {
         let result = decode(name);
         assert_eq!(
             count(&result, IronCadLossCode::FeatureShapeRetained),
-            1,
+            0,
             "{name}"
         );
         assert_eq!(given_up(&result), 0, "{name}");
@@ -136,7 +136,7 @@ fn single_part_scenes_hold_two_parasolid_records() {
 #[test]
 fn mixed_kernel_scene_holds_parasolid_and_acis_records() {
     let result = decode(SCENE);
-    assert_eq!(count(&result, IronCadLossCode::FeatureShapeRetained), 7);
+    assert_eq!(count(&result, IronCadLossCode::FeatureShapeRetained), 0);
     assert_eq!(given_up(&result), 0);
     let mut faces: Vec<_> = result
         .ir()
@@ -359,11 +359,11 @@ fn acis_block_decodes_one_closed_box_in_the_part_frame() {
         .losses
         .iter()
         .all(|loss| !gives_up(&loss.code)));
-    assert_eq!(count(&result, IronCadLossCode::FeatureShapeRetained), 1);
+    assert_eq!(count(&result, IronCadLossCode::FeatureShapeRetained), 0);
     assert_eq!(count(&result, IronCadLossCode::BodyExtensionsRetained), 0);
     assert_eq!(
         result.source_fidelity().unrepresented(),
-        [ArenaClass::Design].into()
+        [ArenaClass::Model].into()
     );
     let geometry = &result.ir().geometry;
     assert_eq!(geometry.bodies.len(), 1);
@@ -531,6 +531,14 @@ fn a_brep_data_stream_that_does_not_open_is_one_unreadable_give_up() {
     });
     let mut actual = losses(&result);
     actual.retain(|(code, _)| *code != record_unreadable_kind().to_string());
+    // Without decoded bodies, SmartPaint appearances in `Public Access Data` are not bound.
+    for (_, message) in &mut expected {
+        if message.starts_with("stream `Public Access Data` of ") {
+            if let Some(prefix) = message.strip_suffix(" is decoded in part") {
+                *message = format!("{prefix} is not decoded");
+            }
+        }
+    }
     assert_eq!(actual, expected);
 }
 
@@ -1534,6 +1542,13 @@ fn legacy_scene_decodes_embedded_image_assets_and_layers() {
     );
     assert_eq!(result.ir().model.presentation_layers.len(), 1);
     assert_eq!(result.ir().model.presentation_layers[0].name, "Base");
+    assert!(result.report().losses.iter().any(|loss| {
+        loss.message
+            == format!(
+                "stream `Shared Objects` of {} bytes is decoded in part",
+                so.len()
+            )
+    }));
     assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
         .unwrap()
         .is_ok());

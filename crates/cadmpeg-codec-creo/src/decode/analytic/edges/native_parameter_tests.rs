@@ -1,6 +1,7 @@
 use crate::decode::analytic::edges::{
-    full_periodic_conic_edge_parameter_range, full_periodic_nurbs_edge_parameter_range,
-    line_edge_parameter_range, nonperiodic_conic_parameter, nonperiodic_nurbs_edge_parameters,
+    direct_line_edge_carrier, full_periodic_conic_edge_parameter_range,
+    full_periodic_nurbs_edge_parameter_range, line_edge_parameter_range,
+    nonperiodic_conic_parameter, nonperiodic_nurbs_edge_parameters,
     orient_nonperiodic_conic_edge_carrier, orient_nonperiodic_nurbs_edge_carrier,
     orient_periodic_conic_edge_carrier, orient_periodic_conic_edge_carrier_within,
     periodic_conic_edge_parameter_range, periodic_conic_edge_parameter_range_containing,
@@ -10,7 +11,7 @@ use crate::decode::analytic::pcurves::{
     NativePcurveCandidates,
 };
 use crate::decode::surfaces::intersection_resolve::{
-    curve_contains_points, select_unique_curve_candidate,
+    curve_contains_points, resolve_curve_candidates,
 };
 use crate::decode::surfaces::transfer_curves::analytic_curve_branches;
 use crate::decode::with_service_context;
@@ -429,7 +430,7 @@ fn solved_endpoints_select_one_hyperbola_branch() {
         evaluated(&branches[1].0, -1.0),
         evaluated(&branches[1].0, 2.0),
     ];
-    let selected = select_unique_curve_candidate(branches, points).expect("one branch");
+    let selected = resolve_curve_candidates(branches, Some(points)).expect("one branch");
     let CurveGeometry::Solved(SolvedCurveGeometry::Hyperbola(hyperbola_curve)) = selected.0 else {
         panic!("hyperbola branch");
     };
@@ -474,11 +475,12 @@ fn adjacent_face_pcurves_must_select_the_same_circle_arc() {
         .expect("valid CylinderSurface fixture"),
     ));
     let surfaces = [10, 11]
-        .map(|face| Surface {
-            id: SurfaceId::mint(format!("creo:visibgeom:surface#{face}"))
-                .expect("identity grammar"),
-            geometry: surface_geometry.clone(),
-            source_object: None,
+        .map(|face| {
+            Surface::new(
+                SurfaceId::mint(format!("creo:visibgeom:surface#{face}"))
+                    .expect("identity grammar"),
+                surface_geometry.clone(),
+            )
         })
         .to_vec();
     let points = [[2.0, 0.0, 0.0], [0.0, 2.0, 0.0]];
@@ -744,4 +746,33 @@ fn orients_reversed_nonperiodic_nurbs_edges_within_stored_sample_tolerance() {
         .expect("refuse mismatched quadratic NURBS"),
         None
     );
+}
+
+#[test]
+fn a_line_off_its_edge_vertices_still_runs_from_start_to_end() {
+    let along_x = || {
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
+            cadmpeg_ir::geometry::analytic::LineCurve::try_new(
+                Point3::new(1.0, 2.0, 3.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .expect("line"),
+        ))
+    };
+    // The start lies 2e-5 off the line: no parameter range is exact.
+    let backward = [[7.0, 2.00002, 3.0], [-3.0, 2.0, 3.0]];
+    let forward = [backward[1], backward[0]];
+    for (points, direction) in [(backward, -1.0), (forward, 1.0)] {
+        let mut line = along_x();
+        assert_eq!(line_edge_parameter_range(&mut line, points), None);
+        direct_line_edge_carrier(&mut line, points);
+        let CurveGeometry::Solved(SolvedCurveGeometry::Line(line)) = &line else {
+            panic!("line carrier changed family");
+        };
+        assert_eq!(line.origin().get(), Point3::new(1.0, 2.0, 3.0));
+        assert_eq!(
+            *line.direction().as_raw(),
+            Vector3::new(direction, 0.0, 0.0)
+        );
+    }
 }

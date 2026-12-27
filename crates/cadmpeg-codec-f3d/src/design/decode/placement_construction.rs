@@ -2,7 +2,9 @@
 //! Retain placement construction members by semantic type registration.
 
 use crate::container::ContainerScan;
+use crate::design::decode::scopes::shared_frames::zeros;
 use crate::layout::placement_indexed_prefix as long;
+use crate::loss::named_records::NamedRecords;
 use crate::metastream::primary_record_frames;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -61,20 +63,25 @@ pub(crate) fn checked_solved_frame(
 
 pub(crate) struct DecodedPlacements {
     pub(crate) records: Vec<DesignPlacementConstruction>,
-    pub(crate) unparsed: usize,
+    pub(crate) unparsed: NamedRecords,
     pub(crate) given_up: Vec<crate::design::decode::record::GivenUpFrame>,
+}
+
+impl DecodedPlacements {
+    pub(crate) fn untyped_loss(&self) -> Option<cadmpeg_ir::report::loss::LossNote> {
+        (!self.unparsed.is_empty()).then(|| {
+            crate::loss::F3dLossCode::PlacementConstructionUntyped.note_records(
+                &self.unparsed,
+                "placement construction record(s) remain source-only because their registration or bounded member layout is unsupported or ambiguous.",
+            )
+        })
+    }
 }
 
 fn prefix(mut view: View<'_>, length: usize) -> Option<View<'_>> {
     let start = view.start();
-    let zeros = view.child(
-        start.checked_add(long::ZERO_PREFIX)?,
-        start.checked_add(length)?,
-    )?;
-    if !zeros.window().iter().all(|value| *value == 0) {
-        return None;
-    }
-    view.seek(start.checked_add(length)?)?;
+    view.seek(start.checked_add(long::ZERO_PREFIX)?)?;
+    zeros(&mut view, length.checked_sub(long::ZERO_PREFIX)?)?;
     Some(view)
 }
 
@@ -155,7 +162,7 @@ pub(crate) fn decode(
 ) -> Result<DecodedPlacements, CodecError> {
     let mut result = DecodedPlacements {
         records: Vec::new(),
-        unparsed: 0,
+        unparsed: NamedRecords::default(),
         given_up: Vec::new(),
     };
     for entry in &scan.entries {
@@ -182,18 +189,15 @@ pub(crate) fn decode(
             .into_iter()
             .map(|frame| (frame.entity_id, frame))
             .collect();
+        let unparsed = |entity: &u64| format!("record {entity} of {bulk_name}");
         for (ordinal, kind) in meta.types.iter().enumerate() {
-            if !kind.type_guid.as_str().eq_ignore_ascii_case(TYPE_GUID) {
+            if !kind.is_type(TYPE_GUID) {
                 continue;
             }
-            let registration_valid = kind
-                .base_type_guid
-                .value()
-                .is_some_and(|guid| guid.as_str().eq_ignore_ascii_case(BASE_GUID))
-                && kind.module == "Fusion";
+            let registration_valid = kind.has_base(BASE_GUID) && kind.module == "Fusion";
             for entity in kind.entities.values() {
                 let Some(frame) = by_entity.get(entity).copied() else {
-                    result.unparsed += 1;
+                    result.unparsed.push(&unparsed(entity));
                     continue;
                 };
                 if !registration_valid
@@ -202,11 +206,11 @@ pub(crate) fn decode(
                         .and_then(|view| paired_header(view, frame.entity_id))
                         .is_none()
                 {
-                    result.unparsed += 1;
+                    result.unparsed.push(&unparsed(entity));
                     continue;
                 }
                 let Some(view) = root.child(frame.start, frame.member_end) else {
-                    result.unparsed += 1;
+                    result.unparsed.push(&unparsed(entity));
                     continue;
                 };
                 if View::u32_le_at(
@@ -216,7 +220,7 @@ pub(crate) fn decode(
                 .map(u64::from)
                     != Some(frame.entity_id)
                 {
-                    result.unparsed += 1;
+                    result.unparsed.push(&unparsed(entity));
                     continue;
                 }
                 let id = super::text::design_record_id(
@@ -242,13 +246,13 @@ pub(crate) fn decode(
                     continue;
                 };
                 let Some(record) = parsed else {
-                    result.unparsed += 1;
+                    result.unparsed.push(&unparsed(entity));
                     continue;
                 };
                 if record.record_index != frame.entity_id
                     || record.class_tag.dynamic_ordinal() != Some(ordinal)
                 {
-                    result.unparsed += 1;
+                    result.unparsed.push(&unparsed(entity));
                     continue;
                 }
                 result.records.push(record);

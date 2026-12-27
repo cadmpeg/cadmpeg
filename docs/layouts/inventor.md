@@ -1499,11 +1499,11 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 9 | `options` | `bytes[9]` | little | spec | Mirror auxiliary payloads follow the versioned content header and stamps. · value `[0, 0, 0, 0, 0, 0, 0, 0, 0]` |
 
-## `pm_dc_mirror_instance_map_single_tail_v19`
+## `pm_dc_mirror_instance_map_single_tail`
 
 Spec §13 · layout: byte offsets · size: 56 B
 
-Offsets start after the segment-major-19 content header.
+Offsets start after the state content header, which has no stamps. Segment major version 19 stores a qualified reference in `source`; version 25 stores a source index.
 
 Parsed by:
 - `crates/cadmpeg-codec-inventor/src/feature/mirror/instance_map.rs`
@@ -2093,7 +2093,9 @@ Parsed by:
 | 26 | 4 | `second_value` | `u32` | little | spec | second_value u32 |
 | 30 | 4 | `third_value` | `u32` | little | spec | third_value u32 |
 | 34 | 12 | `datums` | `u32[3]` | little | spec | datums u32[3] |
-| 46 | 36 | `datum_modifiers` | `u8[36]` | little | spec | datum_modifiers u8[36] |
+| 46 | 12 | `datum_modifiers` | `u32[3]` | little | spec | datum_modifiers u32[3] |
+| 58 | 12 | `common_datums` | `u32[3]` | little | spec | common_datums u32[3] |
+| 70 | 12 | `common_datum_modifiers` | `u32[3]` | little | spec | common_datum_modifiers u32[3] |
 
 ## `pm_dc_frame_row_v28`
 
@@ -2114,7 +2116,9 @@ Parsed by:
 | 26 | 4 | `second_value` | `u32` | little | spec | second_value u32 |
 | 30 | 4 | `third_value` | `u32` | little | spec | third_value u32 |
 | 34 | 12 | `datums` | `u32[3]` | little | spec | datums u32[3] |
-| 46 | 36 | `datum_modifiers` | `u8[36]` | little | spec | datum_modifiers u8[36] |
+| 46 | 12 | `datum_modifiers` | `u32[3]` | little | spec | datum_modifiers u32[3] |
+| 58 | 12 | `common_datums` | `u32[3]` | little | spec | common_datums u32[3] |
+| 70 | 12 | `common_datum_modifiers` | `u32[3]` | little | spec | common_datum_modifiers u32[3] |
 | 82 | 16 | `identifier` | `u8[16]` | little | spec | frame identifier u8[16] |
 | 98 | 4 | `frame_reference` | `u32` | little | spec | frame_reference u32 |
 
@@ -2175,8 +2179,8 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `lead` | `u32` | little | spec | u32 0, u32 0, `associative_id:u32` · value `0` |
-| 4 | 4 | `second` | `u32` | little | spec | u32 0, u32 0, `associative_id:u32` · value `0` |
+| 0 | 4 | `lead` | `u32` | little | spec | u32 0, `second:u32`, `associative_id:u32` · value `0` |
+| 4 | 4 | `second` | `u32` | little | spec | u32 0, `second:u32`, `associative_id:u32` |
 | 8 | 4 | `associative_id` | `u32` | little | spec | `associative_id:u32` |
 | 12 | 4 | `role` | `u32` | little | spec | `role:u32` |
 

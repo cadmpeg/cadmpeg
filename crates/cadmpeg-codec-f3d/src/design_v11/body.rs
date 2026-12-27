@@ -3,6 +3,7 @@
 //! a Fusion timeline in the v11 design layer (§6.2 to §6.5), read from the
 //! scope records and their operand records.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -71,6 +72,12 @@ pub(super) fn names_bodies(role: DesignOperandRole) -> bool {
     )
 }
 
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum UnboundLink {
+    Owner(u32),
+    Parameter(cadmpeg_ir::design::ids::ParameterId),
+}
+
 pub(super) struct Source<'a> {
     pub(super) feature: &'a FeatureId,
     pub(super) scope: &'a DesignParameterScope,
@@ -83,6 +90,8 @@ pub(super) struct Source<'a> {
     unstated: Vec<std::borrow::Cow<'static, str>>,
     marks: Vec<(&'static str, Exactness)>,
     pub(super) assumed: Vec<LossNote>,
+    severed: RefCell<BTreeSet<u32>>,
+    charged_links: RefCell<BTreeSet<UnboundLink>>,
     pub(super) bound_move_faces: bool,
     absent_limits: bool,
 }
@@ -112,6 +121,8 @@ impl<'a> Source<'a> {
             unstated: Vec::new(),
             marks: Vec::new(),
             assumed: Vec::new(),
+            severed: RefCell::default(),
+            charged_links: RefCell::default(),
             bound_move_faces: false,
             absent_limits: true,
         }
@@ -183,6 +194,30 @@ impl<'a> Source<'a> {
             self.assume(F3dLossCode::FeatureDirectionFrameAssumed, text);
         }
         Some(resolved)
+    }
+
+    pub(super) fn charge_zero(&mut self, parameter: Option<&DesignParameter>, operand: &str) {
+        let Some(parameter) = parameter.filter(|parameter| {
+            matches!(&parameter.value, Some(ParameterValue::Number(value)) if value.get() == 0.0)
+                && parameter.definition.expression().is_some()
+                && !super::rib::literal_zero(parameter)
+        }) else {
+            return;
+        };
+        let link = self.owner_record(parameter).map_or_else(
+            || UnboundLink::Parameter(parameter.id.clone()),
+            UnboundLink::Owner,
+        );
+        if !self.charged_links.borrow_mut().insert(link) {
+            return;
+        }
+        self.assume(
+            F3dLossCode::FeatureParameterValueUnbound,
+            format_args!(
+                "the expression of parameter {} gives its {operand} the value 0; the operation has no {operand} and does not name the parameter",
+                parameter.id
+            ),
+        );
     }
 
     pub(super) fn mark(&mut self, field: &'static str, exactness: Exactness) {
@@ -507,6 +542,46 @@ impl<'a> Source<'a> {
         quantity: Quantity,
         record: u32,
     ) -> Dimension<T> {
+        let stated = self.linked(literal, value, quantity, record);
+        if matches!(stated, Dimension::Literal(_)) {
+            self.sever(self.scope.record_index, record);
+        }
+        stated
+    }
+
+    pub(super) fn counted(&self, count: u32, record: u32) -> Dimension<u32> {
+        let parameter = self
+            .owner(record, &ValueKind::Integer)
+            .filter(|parameter| parameter.value == Some(ParameterValue::Integer(i64::from(count))));
+        match parameter {
+            Some(parameter) => Dimension::Parameter(parameter.id.clone()),
+            None => {
+                self.sever(self.scope.record_index, record);
+                Dimension::Literal(count)
+            }
+        }
+    }
+
+    fn sever(&self, list: u32, record: u32) {
+        if self
+            .own_parameters()
+            .any(|parameter| self.is_listed_by(parameter, list, record))
+            && self
+                .charged_links
+                .borrow_mut()
+                .insert(UnboundLink::Owner(record))
+        {
+            self.severed.borrow_mut().insert(record);
+        }
+    }
+
+    pub(super) fn linked<T>(
+        &self,
+        literal: T,
+        value: f64,
+        quantity: Quantity,
+        record: u32,
+    ) -> Dimension<T> {
         matched(
             self.owner(record, &ValueKind::Quantity(quantity)),
             literal,
@@ -527,7 +602,10 @@ impl<'a> Source<'a> {
         });
         match matched(parameter, (), value) {
             Dimension::Parameter(id) => Dimension::Parameter(id),
-            _ => Dimension::Literal(literal),
+            _ => {
+                self.sever(list, record);
+                Dimension::Literal(literal)
+            }
         }
     }
 }
@@ -589,10 +667,7 @@ pub(super) fn project(
     let mut absent_limits = BTreeMap::new();
     let mut by_id = HashMap::new();
     for scope in scopes {
-        by_id
-            .entry(scope.id.as_str())
-            .and_modify(|entry| *entry = None)
-            .or_insert(Some(scope));
+        cadmpeg_core::decode::insert_unique(&mut by_id, scope.id.as_str(), scope);
     }
     for feature in features {
         if !matches!(
@@ -621,6 +696,8 @@ pub(super) fn project(
             unstated: Vec::new(),
             marks: Vec::new(),
             assumed: Vec::new(),
+            severed: RefCell::default(),
+            charged_links: RefCell::default(),
             bound_move_faces: false,
             absent_limits: false,
         };
@@ -682,6 +759,18 @@ pub(super) fn project(
             }
             super::profile_operands::charge(&mut source);
             losses.append(&mut source.assumed);
+            let severed = source.severed.take();
+            if !severed.is_empty() {
+                losses.push(F3dLossCode::FeatureParameterValueUnbound.note(format!(
+                    "feature {}: the parameter of owner record(s) {} has another value than the operation, no known unit, or no unique binding; the operation states its value without the parameter.",
+                    feature.id,
+                    severed
+                        .iter()
+                        .map(u32::to_string)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )));
+            }
             if !selected.native.is_empty() {
                 native.insert(feature.id.clone());
                 losses.push(F3dLossCode::FeatureDesignOperandNative.note(format!(
@@ -908,13 +997,15 @@ fn operation(
             stored.prefix.as_ref(),
             source,
         )),
-        DesignScopePayload::SurfaceStitch(stored) => Some(surfaces::stitch(stored, source)),
+        DesignScopePayload::SurfaceStitch(stored) => {
+            Some(surfaces::stitch(stored.as_ref(), source))
+        }
         DesignScopePayload::UnStitch(stored) => Some(surfaces::unstitch(stored.as_ref(), source)),
         DesignScopePayload::SurfaceExtend(Some(stored)) => Some(surfaces::extend(stored, source)),
         DesignScopePayload::SurfaceUntrim(stored) => {
             Some(surfaces::untrim(stored.as_ref(), source))
         }
-        DesignScopePayload::SurfaceRuled(stored) => Some(surfaces::ruled(stored, source)),
+        DesignScopePayload::SurfaceRuled(Some(stored)) => Some(surfaces::ruled(stored, source)),
         DesignScopePayload::SurfaceTrim => Some(surfaces::trim(source)),
         DesignScopePayload::SilhouetteSplit(Some(stored)) => {
             Some(surfaces::silhouette(stored, source))
@@ -969,8 +1060,7 @@ pub(super) fn input(
     ConstructionInput {
         role: role.map(|(subject, relation)| InputRole { subject, relation }),
         reference: Some(InputReference::Picks(selection)),
-        value: None,
-        reversed: None,
+        ..ConstructionInput::new()
     }
 }
 
@@ -986,11 +1076,7 @@ pub(super) fn ruled<O: MemberOrder>(selection: Selection<O>, rule: &SelectionRul
         picks: Picks::Rule {
             terms: terms
                 .into_iter()
-                .map(|seeds| RuleTerm {
-                    rule: rule.clone(),
-                    seeds,
-                    propagation: None,
-                })
+                .map(|seeds| RuleTerm::new(rule.clone(), seeds))
                 .collect(),
             excluded: Vec::new(),
             resolved,
@@ -1000,7 +1086,7 @@ pub(super) fn ruled<O: MemberOrder>(selection: Selection<O>, rule: &SelectionRul
 }
 
 pub(super) fn chained<O: MemberOrder>(selection: Selection<O>, chain: bool) -> Selection<O> {
-    let propagation = Some(if chain {
+    let propagation = if chain {
         Propagation::Connected {
             continuity: Some(Continuity::G1),
             angle: None,
@@ -1008,13 +1094,21 @@ pub(super) fn chained<O: MemberOrder>(selection: Selection<O>, chain: bool) -> S
         }
     } else {
         Propagation::Off
-    });
+    };
+    propagated(selection, propagation)
+}
+
+/// `selection` with `propagation` on each of its terms.
+pub(super) fn propagated<O: MemberOrder>(
+    selection: Selection<O>,
+    propagation: Propagation,
+) -> Selection<O> {
+    let propagation = Some(propagation);
     let picks = match selection.picks {
         Picks::Named(seeds) if !seeds.as_slice().is_empty() => Picks::Rule {
             terms: vec![RuleTerm {
-                rule: SelectionRule::Explicit,
-                seeds,
                 propagation,
+                ..RuleTerm::new(SelectionRule::Explicit, seeds)
             }],
             excluded: Vec::new(),
             resolved: None,
@@ -1102,6 +1196,7 @@ pub(super) fn output(
             op,
             targets: Some(targets),
         })),
+        ..SolidOutput::new()
     }
 }
 
@@ -1156,16 +1251,14 @@ fn combine(source: &mut Source<'_>, losses: &mut Vec<LossNote>) -> Option<Featur
     );
     Some(FeatureOperation::Combine(Box::new(Combine {
         target: Some(source.records([stored.target_record_index], "the target body")),
-        tools: source.selection(tools, "the tool bodies"),
         op: Some(operation),
         tools_after: Some(if stored.keep_tools {
             ToolDisposition::Kept
         } else {
             ToolDisposition::Consumed
         }),
-        new_component: None,
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Combine::new(source.selection(tools, "the tool bodies"))
     })))
 }
 
@@ -1177,14 +1270,13 @@ fn split(
     source_settings: NativeOptions,
 ) -> FeatureOperation {
     FeatureOperation::Split(Box::new(Split {
-        mode: SplitMode::ByTools {
+        source_settings,
+        ..Split::new(SplitMode::ByTools {
             targets: Some(targets),
             tools,
             method,
             kept: Some(Kept::All { form: Some(form) }),
-        },
-        native_options: NativeOptions::new(),
-        source_settings,
+        })
     }))
 }
 
@@ -1620,10 +1712,8 @@ fn delete_faces(heal: Heal, source: &mut Source<'_>) -> FeatureOperation {
         );
     }
     FeatureOperation::DeleteFaces(Box::new(DeleteFaces {
-        faces: source.members(faces, "the faces to delete"),
         heal: Some(heal),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..DeleteFaces::new(source.members(faces, "the faces to delete"))
     }))
 }
 
@@ -1738,12 +1828,9 @@ fn shell(
     };
     Some(FeatureOperation::Shell(Box::new(ShellFeature {
         bodies,
-        removed,
         thickness: Some(thickness),
-        faces: Vec::new(),
         join: stored.rounded_corners.map(offset_join),
-        face_meeting: None,
         native_options,
-        source_settings: NativeOptions::new(),
+        ..ShellFeature::new(removed)
     })))
 }

@@ -23,16 +23,16 @@ use cadmpeg_ir::design::selection::{
 };
 use cadmpeg_ir::design::walk::{VisitMut, WalkMut};
 use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, LoopId, VertexId};
-use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 use cadmpeg_parasolid::records::node_type as kind;
 use cadmpeg_parasolid::records::primary::Node;
 
 use crate::brep;
-use crate::features::feature_id;
-use crate::geometry::Nodes;
+use crate::carrier::Nodes;
+use crate::feature_list::feature_id;
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::monikers::{
     parse_edge_moniker, parse_face_moniker, parse_guid_ascii, GUID_BYTES,
@@ -809,7 +809,7 @@ fn moniker(pick: &Picked) -> Option<&[u8]> {
 }
 
 pub(crate) fn sole_stored_body_owner(ir: &CadIr) -> Option<(BodyId, FeatureId)> {
-    let sole = &ir.design.features[crate::features::sole_changing_feature(ir)?];
+    let sole = &ir.design.features[crate::feature_list::sole_changing_feature(ir)?];
     let FeatureOperation::Stored {
         bodies: Some(bodies),
         origin: StoredOrigin::Base {},
@@ -928,7 +928,14 @@ pub(crate) fn project(
             unlinked_faces += 1;
         }
         if name.is_some() || native.is_some() {
-            entries.insert(EntityRef::Face(face_id.clone()), NameEntry { name, native });
+            entries.insert(
+                EntityRef::Face(face_id.clone()),
+                NameEntry {
+                    name,
+                    native,
+                    ..NameEntry::new()
+                },
+            );
         }
     }
     for edge_id in &surviving_edges {
@@ -936,8 +943,8 @@ pub(crate) fn project(
             entries.insert(
                 EntityRef::Edge(edge_id.clone()),
                 NameEntry {
-                    name: None,
                     native: Some(native),
+                    ..NameEntry::new()
                 },
             );
         }
@@ -947,8 +954,8 @@ pub(crate) fn project(
             entries.insert(
                 EntityRef::Vertex(vertex_id.clone()),
                 NameEntry {
-                    name: None,
                     native: Some(native),
+                    ..NameEntry::new()
                 },
             );
         }
@@ -1054,11 +1061,11 @@ pub(crate) fn project(
 }
 
 fn timeline_positions(ir: &CadIr) -> (BTreeMap<FeatureId, usize>, Option<usize>) {
-    let Some(timeline) = ir
-        .design
-        .containers
-        .iter()
-        .find(|container| matches!(container, Container::Ordered { .. }))
+    let timeline_id = crate::feature_list::container_id();
+    let Some(timeline) =
+        ir.design.containers.iter().find(
+            |container| matches!(container, Container::Ordered { id, .. } if *id == timeline_id),
+        )
     else {
         return (BTreeMap::new(), None);
     };

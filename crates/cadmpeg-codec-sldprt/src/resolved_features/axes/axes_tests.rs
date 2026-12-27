@@ -5,6 +5,7 @@ use super::{common_generated_surface_axis, enrich_history_revolution_inputs};
 use crate::records::FeatureSource;
 use crate::records::ObjectId;
 use crate::records::{Feature, FeatureHistory, FeatureInputLane, FeatureInputName};
+use crate::test_support::carchive::walk_of;
 use crate::test_support::history::bare_lane;
 use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
@@ -294,7 +295,7 @@ fn unread_line_reference_records_with_different_tails_give_no_axis() {
 
 #[test]
 fn the_first_of_several_walked_lines_is_the_axis() {
-    let (histories, lane) = revolution_with_tail_records(&[
+    let (mut histories, mut lane) = revolution_with_tail_records(&[
         (300, [0.0, length(9), 0.0], [0.0, 0.0, -1.0]),
         (420, [0.0, length(9), 0.0], [0.0, 1.0, 0.0]),
     ]);
@@ -308,7 +309,7 @@ fn the_first_of_several_walked_lines_is_the_axis() {
     let other = [0.01, 0.0, length(9), 0.0, 0.0, 1.0, 0.0];
     for (second, several) in [(first, false), (other, true)] {
         let mut exact = crate::resolved_features::profiles::ExactProfiles::default();
-        exact.insert_lines("lane", vec![line(300, first), line(420, second)]);
+        walk_of(&mut exact, "lane").lines = vec![line(300, first), line(420, second)];
         let lanes = std::slice::from_ref(&lane);
         let mut revolutions = super::revolution_inputs(&histories, lanes, None);
         revolutions.add_walked_axes(&histories, lanes, &exact);
@@ -316,6 +317,37 @@ fn the_first_of_several_walked_lines_is_the_axis() {
         assert_eq!(input.first_of_several, several);
         let axis = input.axis.as_ref().expect("the first line");
         assert_eq!(Vector3::from(axis.direction), Vector3::new(0.0, 0.0, -1.0));
+    }
+
+    // The object of another feature stands between the lines, in that of the revolution.
+    let mut inner = histories[0].features[0].clone();
+    inner.id = "inner".into();
+    inner.name = "inner".into();
+    inner.source_id = Some(FeatureSource::try_from("30").unwrap());
+    histories[0].features.push(inner);
+    let mut name = lane.names[1].clone();
+    name.id = "inner-name".into();
+    name.value = "inner".into();
+    (name.ordinal, name.offset, name.object_id) = (2, 350, ObjectId::from_value(30));
+    lane.names.push(name);
+    let nested = crate::carchive::reader::NestedFeature {
+        parent: 28,
+        at: 340,
+        end: 360,
+        headed: false,
+    };
+    for (second, several) in [(first, false), (other, true)] {
+        let mut exact = crate::resolved_features::profiles::ExactProfiles::default();
+        walk_of(&mut exact, "lane").nested_features = vec![nested];
+        walk_of(&mut exact, "lane").lines = vec![line(300, first), line(420, second)];
+        walk_of(&mut exact, "lane").surface_turns = vec![(430, 1)];
+        let lanes = std::slice::from_ref(&lane);
+        let mut revolutions = super::revolution_inputs(&histories, lanes, None);
+        revolutions.add_walked_axes(&histories, lanes, &exact);
+        let input = &revolutions.inputs["revolution"];
+        assert_eq!(input.first_of_several, several);
+        let reversed = crate::resolved_features::turn_sense::TurnSense::Reversed;
+        assert_eq!(input.sense, Some(reversed));
     }
 }
 
@@ -335,16 +367,13 @@ fn the_data_of_a_revolved_surface_state_its_turn_sense() {
         (vec![(280, 0), (290, 1)], None),
     ] {
         let mut exact = crate::resolved_features::profiles::ExactProfiles::default();
-        exact.insert_lines(
-            "lane",
-            vec![crate::carchive::reader::WalkedLine {
-                at: 300,
-                sketch: 23,
-                slot: 0,
-                held,
-            }],
-        );
-        exact.insert_surface_turns("lane", turns);
+        walk_of(&mut exact, "lane").lines = vec![crate::carchive::reader::WalkedLine {
+            at: 300,
+            sketch: 23,
+            slot: 0,
+            held,
+        }];
+        walk_of(&mut exact, "lane").surface_turns = turns;
         let lanes = std::slice::from_ref(&lane);
         let mut revolutions = super::revolution_inputs(&histories, lanes, None);
         revolutions.add_walked_axes(&histories, lanes, &exact);

@@ -207,7 +207,7 @@ mod tests {
                 .b(),
             1.0
         );
-        assert!(catalog.appearances[0].textures.is_empty());
+        assert_eq!(catalog.appearances[0].textures[0].paths, ["first.png"]);
         assert_eq!(catalog.ambiguous_textures, ["duplicate-texture"]);
     }
 

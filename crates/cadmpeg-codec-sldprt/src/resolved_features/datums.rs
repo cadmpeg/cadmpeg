@@ -7,12 +7,14 @@ use super::compact_reference_planes::principal_sketch_frame;
 use super::reference_geometry::{
     coordinate_systems, reference_axes, reference_planes, reference_points,
 };
-use crate::classification::{classify, FeatureClass};
+use super::stream_votes::StreamVotes;
+use crate::classification::FeatureClass;
 use crate::history::classify::{HistoryMetadata, HistoryRoles, PrincipalPlanes};
 use crate::history::literals::{format_length_mm, parse_dimension_display_length};
 use crate::history::project::{feature_ordinal, neutral_feature_id, source_ordered};
+use crate::records::classify;
 use crate::records::{Feature, FeatureHistory, FeatureInputLane};
-use cadmpeg_core::decode::{unique_index, DecodeContext};
+use cadmpeg_core::decode::unique_index;
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::units::UnitSymbol;
@@ -66,14 +68,7 @@ pub(crate) enum PlaneDataForm {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct PlaneFace {
-    pub(crate) lane: String,
-    pub(crate) at: usize,
-    pub(crate) identity: PlaneFaceIdentity,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) enum PlaneFaceIdentity {
+pub(crate) enum PlaneFace {
     Alias { identity: u32, owner: u32 },
     Components(Vec<u32>),
 }
@@ -185,15 +180,15 @@ impl Datums {
     }
 
     pub(crate) fn read(
-        ctx: &DecodeContext<'_>,
         histories: &[FeatureHistory],
         lanes: &[FeatureInputLane],
         length_unit: Option<UnitSymbol>,
+        votes: &mut StreamVotes,
     ) -> Result<Self, CodecError> {
         Ok(Self {
-            planes: reference_planes(ctx, histories, lanes, length_unit)?,
-            points: reference_points(histories, lanes),
-            frames: coordinate_systems(ctx, histories, lanes)?,
+            planes: reference_planes(histories, lanes, length_unit, votes)?,
+            points: reference_points(histories, lanes, votes),
+            frames: coordinate_systems(histories, lanes, votes),
             ..Self::default()
         })
     }
@@ -217,6 +212,7 @@ impl Datums {
         &mut self,
         histories: &[FeatureHistory],
         lanes: &[FeatureInputLane],
+        votes: &mut StreamVotes,
     ) -> Result<(), CodecError> {
         let mut nodes = Nodes::new(histories, &self.planes)?;
         self.offset_sides = nodes.resolve();
@@ -229,7 +225,7 @@ impl Datums {
             .into_iter()
             .filter_map(|(source, frame)| Some((source, frame??)))
             .collect();
-        self.axes = reference_axes(histories, lanes, &by_source);
+        self.axes = reference_axes(histories, lanes, &by_source, votes);
         self.placed = nodes
             .0
             .iter()
@@ -325,16 +321,31 @@ pub(super) fn parallel_plane_offset(
     Some((signed, normal.perpendicular_part(displacement).norm()))
 }
 
+/// Whether two planes are one plane: parallel, and no farther apart than the
+/// larger of `floor` and `relative` times the largest coordinate of their
+/// points, which counts as at least 1.
+pub(super) fn coplanar(
+    left: (Point3, Vector3),
+    right: (Point3, Vector3),
+    [floor, relative]: [f64; 2],
+) -> bool {
+    let scale = [left.0, right.0]
+        .into_iter()
+        .flat_map(|point| [point.x, point.y, point.z])
+        .fold(1.0_f64, |scale, value| scale.max(value.abs()));
+    parallel_plane_offset(left, right, PARALLEL_NORMAL_SINE)
+        .is_some_and(|(distance, _)| distance.abs() <= floor.max(relative * scale))
+}
+
 pub(crate) fn same_plane(
     (origin, normal, _): PlaneFrame,
     (other, other_normal, _): PlaneFrame,
 ) -> bool {
-    parallel_plane_offset(
+    coplanar(
         (origin, normal),
         (other, other_normal),
-        PARALLEL_NORMAL_SINE,
+        [0.0, OFFSET_FRAME_TOLERANCE],
     )
-    .is_some_and(|(signed, _)| same_scalar(signed, 0.0))
 }
 
 /// What an offset reference plane's stored frame says of the plane the decoder

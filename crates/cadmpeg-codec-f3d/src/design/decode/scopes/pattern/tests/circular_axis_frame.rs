@@ -49,6 +49,26 @@ fn a_typed_linked_solved_axis_record_states_the_axis_of_its_plain_form() {
         linked.splice(108..110, links);
         let typed = typed_references(linked.clone(), vec![97, 108, 119, 134, 179, 192, 204]);
         assert_eq!(read(&typed, 495), Some(with_record_length(expected, 495)));
+        for (bytes, paired_at, noted) in [
+            (plain.as_slice(), 195, false),
+            (linked.as_slice(), 215, true),
+            (typed.as_slice(), 495, true),
+        ] {
+            let axis = read(bytes, paired_at).expect("solved axis");
+            let records = crate::metastream::IndexedRecordOffsets::build(bytes);
+            let loss =
+                super::super::linked_axis_loss(bytes, &records, SCOPE, &construction_about(axis));
+            assert_eq!(loss.is_some(), noted);
+            if let Some(loss) = loss {
+                assert_eq!(
+                    loss.code,
+                    crate::loss::F3dLossCode::FeatureCircularPatternAxisLinksNative.kind()
+                );
+                for id in [SCOPE, "axis record 20", "60", "70"] {
+                    assert!(loss.message.contains(id), "{}", loss.message);
+                }
+            }
+        }
         assert!(read(&typed, 395).is_none());
         assert!(read(&linked, 495).is_none());
         // Each reference, the counts, and the zero runs.
@@ -64,5 +84,29 @@ fn a_typed_linked_solved_axis_record_states_the_axis_of_its_plain_form() {
         let mut mixed = typed_references(linked, vec![97, 119, 134, 179, 192, 204]);
         mixed.splice(159..159, [0; 40]);
         assert!(read(&mixed, 495).is_none());
+    }
+}
+
+const SCOPE: &str = "f3d:Design/BulkStream.dat:design-parameter-scope#10";
+
+fn construction_about(
+    axis: cadmpeg_f3d_native::records::feature::patterns::DesignCircularPatternAxis,
+) -> cadmpeg_f3d_native::records::feature::patterns::DesignCircularPatternConstruction {
+    cadmpeg_f3d_native::records::feature::patterns::DesignCircularPatternConstruction {
+        count: std::num::NonZeroU32::new(6).unwrap(),
+        count_record_index: 50,
+        count_offset: 0,
+        angle: cadmpeg_ir::scalar::NonZeroAngle::new(std::f64::consts::TAU).unwrap(),
+        angle_record_index: 52,
+        angle_offset: 0,
+        axis,
+        axis_entity: None,
+        axis_record_index: 20,
+        selection_record_index: 23,
+        axis_separator_flag_offset: None,
+        symmetric: None,
+        suppressed: None,
+        compute_option: None,
+        seed_kind: None,
     }
 }

@@ -703,9 +703,10 @@ pub(crate) fn project_spatial_sketch_design(
                 match member.geometry.as_ref() {
                     None => Some((record, [*first, *second])),
                     Some(SketchCurveGeometry::Line { start, end, .. })
-                        if start.as_raw() == first && end.as_raw() == second =>
+                        if start.as_raw().distance(*first) <= search.linear_tolerance
+                            && end.as_raw().distance(*second) <= search.linear_tolerance =>
                     {
-                        Some((record, [*first, *second]))
+                        Some((record, [*start.as_raw(), *end.as_raw()]))
                     }
                     _ => None,
                 }
@@ -935,7 +936,7 @@ pub(crate) fn project_spatial_sketch_design(
         }
         let stream = scope
             .strip_prefix(cadmpeg_f3d_native::ids::SCHEME_PREFIX)
-            .and_then(cadmpeg_f3d_native::ids::decode_identity_key_component)
+            .and_then(cadmpeg_core::text::percent_decoded)
             .unwrap_or_else(|| scope.to_owned());
         let record =
             crate::design::decode::record::DesignRecord::entity(&stream, surface.record_index);

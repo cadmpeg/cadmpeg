@@ -152,42 +152,10 @@ fn data_block_reference_route_resolves_unique_target() {
 }
 
 fn part_color_container() -> crate::container::Container<'static> {
-    let mut table = vec![0x02, 0x80, 0xd9, 0x01];
-    for ordinal in 0..=216 {
-        let name = if ordinal == 0 {
-            "Background".to_owned()
-        } else {
-            format!("Color {ordinal}")
-        };
-        table.push(u8::try_from(name.len() + 2).expect("test color name length"));
-        table.extend_from_slice(name.as_bytes());
-        table.push(0);
-    }
-    table.extend_from_slice(&[
-        0x02, 0x14, 0xff, 0x06, 0x00, 0xf0, 0x02, 0x80, 0x9d, 0x80, 0xc7, 0x00, 0xc0, 0x13, 0x0a,
-        0xc6, 0x01, 0x80, 0xd9, 0x80, 0xc8, 0x01, 0x01, 0x01,
-    ]);
-    for color_index in 1u16..=216 {
-        table.push(0x05);
-        if color_index < 128 {
-            table.push(u8::try_from(color_index).expect("test color index"));
-        } else {
-            table.extend_from_slice(&[
-                0x80,
-                u8::try_from(color_index - 1).expect("test color index"),
-            ]);
-        }
-        table.extend_from_slice(&[0x01, 0x80, 0xc8]);
-        if color_index == 2 {
-            table.extend_from_slice(&crate::test_support::test_bytes::shifted_f64_bytes(2.0));
-            let mut binary32 = 1.0_f32.to_be_bytes();
-            binary32[0] += 0x10;
-            table.extend_from_slice(&binary32);
-            table.push(0);
-        } else {
-            table.extend_from_slice(&[0x01, 0x01, 0x01]);
-        }
-    }
+    let table = crate::test_support::test_om::color_table(
+        &[0x80, 0xc8],
+        crate::test_support::test_om::ColorNames::Roster,
+    );
     let mut section = offset_only_indexed_om_section();
     let class = b"UGS::COLOR_table";
     assert_eq!(class.len(), b"UGS::ModlFeature".len());

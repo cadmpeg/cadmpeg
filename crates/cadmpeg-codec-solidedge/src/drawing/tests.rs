@@ -654,6 +654,13 @@ fn conics_preserve_radius_ratio_and_signed_sweep() {
     };
     assert_eq!(radii.map(PositiveLength::get), [32.0, 8.0]);
     assert!(range.is_none());
+    let raw = synthetic_conic(0x73, 2.0, cc::LEN);
+    let (_, entries) = curve_record(&raw).expect("ellipse with the longer second axis");
+    let DrawingCurveGeometry::Ellipse { radii, major, .. } = entries[0].geometry else {
+        panic!("ellipse")
+    };
+    assert_eq!(radii.map(PositiveLength::get), [64.0, 32.0]);
+    assert_eq!(major.get(), [0.0, 1.0]);
     for end in [1.2f64, -1.2] {
         let mut raw = synthetic_conic(0x74, 1.0, ca::LEN);
         raw[cp::FLAG] = u8::from(end > 0.0);
@@ -1087,4 +1094,82 @@ fn a_note_and_a_balloon_are_placed_on_their_sheet() {
     assert_eq!(charged(&losses, Loss::DrawingAnnotationAssumed), 2);
     assert_eq!(charged(&losses, Loss::DrawingNoteUnread), 0);
     assert_eq!(charged(&losses, Loss::DrawingBalloonUnread), 0);
+}
+
+#[test]
+fn multiple_sheet_groups_and_duplicate_targets_do_not_collide_silently() {
+    let mut group_two = drawing_group(&[2, 1]);
+    group_two.id = 11;
+    let objects = [
+        drawing_sheet(1, 1, 0, "Sheet1"),
+        drawing_sheet(2, 1, 0, "Sheet2"),
+        drawing_group(&[1]),
+        group_two,
+    ];
+    let (bytes, map) = cluster_and_map(&objects);
+    let maps = [(0, SpaceMap::parse(&map).unwrap())];
+    let cluster = Cluster::parse_many(&bytes, &maps).unwrap();
+    let table = type_table(
+        &["JSheets Object", "JSheet Object", "CLSID_JSheetGroup"],
+        &[],
+    );
+    let types = TypeTable::parse(&table).unwrap();
+    let mut ir = CadIr::empty();
+    let mut losses = Vec::new();
+    transfer(&cluster, &types, &BTreeMap::new(), &mut ir, &mut losses);
+    let set = ir
+        .model
+        .drawings
+        .iter()
+        .find_map(|d| match &d.definition {
+            DrawingDefinition::Set(set) => Some(set),
+            _ => None,
+        })
+        .expect("set");
+    let numbers: Vec<_> = set
+        .sheets
+        .iter()
+        .map(|s| {
+            s.number
+                .as_ref()
+                .map(cadmpeg_core::text::NonBlankString::as_str)
+        })
+        .collect();
+    let unique: std::collections::BTreeSet<_> = numbers.iter().copied().collect();
+    assert_eq!(
+        unique.len(),
+        numbers.len(),
+        "sheet numbers collided across sheet groups: {numbers:?}"
+    );
+    assert!(
+        charged(&losses, Loss::DrawingSheetReferenceUnresolved) > 0,
+        "expected loss for duplicate sheet reference or multiple sheet groups: {losses:?}"
+    );
+}
+
+#[test]
+fn unordered_segmented_circle_angles_are_rejected_without_fallback() {
+    let count: usize = 3;
+    let count_at = cc::LEN - 4;
+    let display_at = cc::LEN;
+    let angles_at = display_at + count;
+    let edge_at = angles_at + (count - 1) * 8;
+    let size = edge_at + 4;
+    let mut raw = synthetic_conic(0x73, 1.0, size);
+    raw[cp::FORM] = 6;
+    raw[count_at..count_at + 4].copy_from_slice(&u32::try_from(count).unwrap().to_le_bytes());
+    raw[display_at..display_at + count].copy_from_slice(&[1, 2, 1]);
+    // Out-of-order split angles: 2.0 then 1.0.
+    raw[angles_at..angles_at + 8].copy_from_slice(&2.0_f64.to_le_bytes());
+    raw[angles_at + 8..angles_at + 16].copy_from_slice(&1.0_f64.to_le_bytes());
+    let mut body = table_body(TABLE_PREFIX + raw.len());
+    body[TABLE_COUNT..TABLE_COUNT + 4].copy_from_slice(&1_u32.to_le_bytes());
+    body[TABLE_PREFIX..TABLE_PREFIX + raw.len()].copy_from_slice(&raw);
+    let mut losses = Vec::new();
+    let curves = table_curves(&body, &mut losses);
+    assert!(
+        curves.is_empty(),
+        "malformed segmented circle must not be accepted via fallback: {curves:?}"
+    );
+    assert_eq!(charged(&losses, Loss::DrawingCurveSegmentsUnread), 0);
 }

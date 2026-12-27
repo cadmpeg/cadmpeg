@@ -6,6 +6,7 @@
 //! again and changes only `sketches.json`.
 
 use super::{coordinate, number, rows, Mapping, Report};
+use crate::archive::Bundle;
 use crate::loss::OnshapeLossCode;
 use cadmpeg_ir::math::period::nearest_turn;
 use serde_json::{Map, Value};
@@ -17,7 +18,27 @@ const SOLVED_END_TOLERANCE_M: f64 = 1e-9;
 type Row = Map<String, Value>;
 type Solved<'a> = BTreeMap<&'a str, &'a Value>;
 
-pub(crate) fn apply(history: &mut Value, response: &Value, report: &mut Report) {
+pub(super) fn apply_to_bundle(bundle: &mut Bundle<'_>, report: &mut Report) {
+    let json = bundle.json_mut();
+    let studios: Vec<(String, String)> = json
+        .keys()
+        .filter_map(|path| {
+            let solved = format!("{}sketches.json", path.strip_suffix("features.json")?);
+            json.contains_key(&solved).then(|| (path.clone(), solved))
+        })
+        .collect();
+    for (path, solved) in studios {
+        let Some(mut history) = json.remove(&path) else {
+            continue;
+        };
+        if let Some(response) = json.get(&solved) {
+            apply(&mut history, response, report);
+        }
+        json.insert(path, history);
+    }
+}
+
+fn apply(history: &mut Value, response: &Value, report: &mut Report) {
     let (sketches, missing) = match rows(response, "sketches") {
         Ok(sketches) => (
             sketches,
@@ -37,10 +58,7 @@ pub(crate) fn apply(history: &mut Value, response: &Value, report: &mut Report) 
             .iter()
             .filter_map(|row| Some((row.get("sketchEntityId")?.as_str()?, row)))
             .collect();
-        solved
-            .entry(native)
-            .and_modify(|repeated| *repeated = None)
-            .or_insert(Some(entities));
+        cadmpeg_core::decode::insert_unique(&mut solved, native, entities);
     }
     let Some(features) = history.get_mut("features").and_then(Value::as_array_mut) else {
         return;

@@ -1,18 +1,17 @@
-use cadmpeg_ir::design::feature::{FeatureDefinition, FeatureOperation};
-use cadmpeg_ir::design::ops::dressup::FilletSet;
-use cadmpeg_ir::design::selection::{NativeOwner, PickTarget, Picks};
-
-use crate::resolved_features::selections::COMPACT_EDGE_VECTOR_MARKER;
+use crate::layout::identity_reference_header::MARKER_VALUE;
 use crate::test_support::container::{make_block, sldprt_with_body};
 use crate::test_support::history::resolved_feature_classes_with_ids;
 use crate::test_support::native::sldprt_native;
 use crate::test_support::parasolid::triangle_body;
+use cadmpeg_ir::design::feature::{FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::design::ops::dressup::FilletSet;
+use cadmpeg_ir::design::selection::{NativeOwner, PickTarget, Picks};
 
 fn selection_vector(terminal: u32) -> Vec<u8> {
     let mut payload = vec![0; 160];
     payload[..4].copy_from_slice(&4u32.to_le_bytes());
     payload[4..8].copy_from_slice(&[0, 2, 0, 0]);
-    payload[12..28].copy_from_slice(&COMPACT_EDGE_VECTOR_MARKER);
+    payload[12..28].copy_from_slice(&MARKER_VALUE);
     let mut cursor = 30;
     for (index, local) in [32u32, 34, 1].into_iter().enumerate() {
         payload[cursor..cursor + 4].copy_from_slice(&[0x3d, 0x80, 0, 0]);
@@ -118,7 +117,7 @@ fn terminal_owner_refusal_survives_native_store_projection_and_loss_reporting() 
                 "1 native edge selection(s) retain an unresolved terminal feature owner."
             );
         }
-        let validation = crate::resolved_features::validate::validate_native(
+        let validation = crate::validate::validate_native(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec),
             result.ir(),

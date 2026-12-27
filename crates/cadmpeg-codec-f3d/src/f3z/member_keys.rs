@@ -12,8 +12,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::{EntityRewrite, Model};
-use cadmpeg_ir::ids::IdentityKey;
-use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
+use cadmpeg_ir::ids::{Identity, IdentityKey};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::Storage;
 use cadmpeg_ir::report::loss::LossNote;
@@ -38,15 +38,15 @@ impl MemberKeys {
             .product_definitions
             .iter()
             .map(|definition| (definition.id.as_str(), definition))
-            .collect::<HashMap<_, _>>();
+            .collect::<HashMap<_, _, FastBuildHasher>>();
         let prototypes = model
             .occurrences
             .iter()
             .map(|occurrence| (occurrence.id.as_str(), occurrence.prototype.as_str()))
-            .collect::<HashMap<_, _>>();
+            .collect::<HashMap<_, _, FastBuildHasher>>();
         let mut keys = HashMap::default();
         let mut read = HashSet::default();
-        let mut placing_scopes = HashMap::<String, Vec<Option<&str>>>::new();
+        let mut placing_scopes = HashMap::<String, Vec<Option<&str>>, FastBuildHasher>::default();
         for (placing, scope) in instance_scopes {
             let Some(scope) = scope.strip_prefix(SCHEME_PREFIX) else {
                 continue;
@@ -114,6 +114,42 @@ impl MemberKeys {
         let key = self.keys.get(scope)?;
         let alone = &id[SCHEME_PREFIX.len() + scope.len() + 1..];
         Some(format!("{SCHEME_PREFIX}{key}@{alone}"))
+    }
+
+    fn map_identity(
+        &self,
+        id: &Identity,
+        occurrences: &HashMap<String, String, FastBuildHasher>,
+    ) -> Result<Option<Identity>, CodecError> {
+        if let Some(target) = occurrences.get(id.as_str()) {
+            return Identity::new(target.clone())
+                .map(Some)
+                .map_err(CodecError::malformed);
+        }
+        if let Some(read_at) = member_definition_key(id.as_str()) {
+            let Some(key) = self.keys.get(read_at) else {
+                return Ok(None);
+            };
+            let Some(placer) = self.placers.get(read_at) else {
+                return Ok(None);
+            };
+            return Ok(member_definition_id(placer.as_deref(), key)
+                .ok()
+                .map(Identity::from));
+        }
+        let Some(scope) = member_key(id.as_str()) else {
+            return Ok(None);
+        };
+        let Some(key) = self.keys.get(scope) else {
+            return Ok(None);
+        };
+        if let Some(rescoped) = id.rescope_prefix(SCHEME_PREFIX, scope, key) {
+            return Ok(Some(rescoped));
+        }
+        let alone = &id.as_str()[SCHEME_PREFIX.len() + scope.len() + 1..];
+        Identity::new(format!("{SCHEME_PREFIX}{key}@{alone}"))
+            .map(Some)
+            .map_err(CodecError::malformed)
     }
 
     pub(super) fn map_prefix(&self, prefix: &str) -> Option<String> {
@@ -230,9 +266,11 @@ impl MemberKeys {
                 let mut rescoped = Vec::with_capacity(records.len());
                 let mut targets = Vec::new();
                 for record in records {
-                    if let Some(target) = map(record.id()) {
-                        targets.push((record.id().to_owned(), target));
-                        rescoped.push(super::native_ids::rescope_record(ctx, record, name, &map)?);
+                    if let Some(target_id) = self.map_identity(record.identity(), &occurrences)? {
+                        targets.push((record.id().to_owned(), target_id.as_str().to_owned()));
+                        rescoped.push(super::native_ids::rescope_record_with_id(
+                            ctx, record, name, target_id, &map,
+                        )?);
                     } else {
                         rescoped.push(record.clone());
                     }
@@ -310,7 +348,7 @@ impl MemberKeys {
                 )
             })
             .map(|definition| definition.id.clone())
-            .collect::<HashSet<_>>();
+            .collect::<HashSet<_, FastBuildHasher>>();
         fidelity.rescope(&map, &|stream| self.map(stream))?;
         fidelity
             .file_digests

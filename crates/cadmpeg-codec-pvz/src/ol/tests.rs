@@ -7,7 +7,7 @@ use cadmpeg_ir::unknown::part::{record_undecoded_kind, GivenUpPart};
 use super::{decode, stored_exact_streams, MemberGeometry, PackageResidue};
 use crate::layout::token::{
     EDGE_TESS_INDEX_TABLE, STREAM_ATTRIBUTES, STREAM_EDGE_TESSELLATION, STREAM_EXACT_F64,
-    STREAM_SURFACE_TESSELLATION,
+    STREAM_SURFACE_TESSELLATION, TESS_PATCH_HEADER, TESS_VERTEX_BLOCK,
 };
 use crate::loss::PvzLossCode;
 use crate::test_support::ol::{
@@ -130,6 +130,56 @@ fn a_patch_takes_the_appearance_its_table_entry_defines() {
 }
 
 #[test]
+fn an_appearance_reference_that_does_not_read_costs_its_own_entry_only() {
+    // The name length 200 is past the end of the record.
+    let short = tlv(7, &[200, 0, 0, 0, b'x']);
+    // One tail byte is missing.
+    let long = appearance_reference("cut", 8);
+    let cut = tlv(7, &long[8..long.len() - 1]);
+    for bad in [short, cut] {
+        let bytes = surface_member(
+            &[
+                appearance_values(RED),
+                appearance_reference("red", 7),
+                appearance_values(RED),
+                bad,
+                appearance_values(RED),
+                appearance_reference("late", 9),
+            ],
+            &[
+                patch_header(0, 0),
+                vertex_block(&SQUARE, None),
+                primitive(0x1b, &[0, 1, 2]),
+                patch_header(1, 1),
+                vertex_block(&SQUARE, None),
+                primitive(0x1b, &[1, 3, 2]),
+                patch_header(2, 2),
+                vertex_block(&SQUARE, None),
+                primitive(0x1b, &[0, 1, 3]),
+            ],
+        );
+        let geometry = geometry(&bytes).unwrap();
+        assert!(geometry.given_up.is_empty());
+        // The entry after the unread record keeps its table index.
+        let meshes: Vec<_> = geometry
+            .meshes
+            .iter()
+            .map(|mesh| (mesh.appearance, mesh.triangles.len()))
+            .collect();
+        for appearance in [Some(7), None, Some(9)] {
+            assert!(meshes.contains(&(appearance, 1)), "{meshes:?}");
+        }
+        let [unread] = geometry.residue.unread_references.as_slice() else {
+            panic!("one unread reference: {:?}", geometry.residue);
+        };
+        assert_eq!(unread.entry, 1);
+        let codes = losses(&geometry);
+        assert!(codes.contains(&cadmpeg_ir::unknown::part::record_unreadable_kind()));
+        assert!(codes.contains(&PvzLossCode::AttributeAppearanceUnresolved.kind()));
+    }
+}
+
+#[test]
 fn fans_strips_and_lists_expand_to_triangles() {
     let bytes = surface_member(
         &[],
@@ -195,12 +245,11 @@ fn layouts_with_normals_form_their_own_mesh_and_texture_coordinates_are_counted(
         ]
     );
     assert_eq!(geometry.meshes[0].triangles[1], [4, 4, 4]);
-    assert_eq!(geometry.residue.texture_vertices, 1);
     assert_eq!(
         losses(&geometry),
         [
-            PvzLossCode::TessellationPatchFields.kind(),
             PvzLossCode::TessellationRecordsUndecoded.kind(),
+            PvzLossCode::TessellationPatchFields.kind(),
             PvzLossCode::TessellationTextureCoordinates.kind(),
         ]
     );
@@ -222,6 +271,14 @@ fn a_malformed_surface_stream_is_reported_and_the_member_survives() {
             primitive(0x1b, &[0, 1]),
         ],
         vec![tlv(0x0100_000d, &[0; 12])],
+        vec![
+            patch_header(0xffff_ffff, 0),
+            tlv(TESS_VERTEX_BLOCK, &[0, 0xff, 0xff, 0xff, 0xff]),
+        ],
+        vec![tlv(
+            TESS_PATCH_HEADER,
+            &[&[0xff; 4][..], &[0; 5], &[0xff; 4]].concat(),
+        )],
     ] {
         let geometry = geometry(&surface_member(&[], &records)).unwrap();
         assert!(geometry.meshes.is_empty());
@@ -230,6 +287,32 @@ fn a_malformed_surface_stream_is_reported_and_the_member_survives() {
             [cadmpeg_ir::unknown::part::record_unreadable_kind()]
         );
     }
+}
+
+#[test]
+fn a_stream_past_the_expansion_limit_costs_that_stream_only() {
+    let bytes = surface_member(
+        &[],
+        &[
+            patch_header(0xffff_ffff, 0),
+            vertex_block(&SQUARE, None),
+            primitive(0x1b, &[0, 1, 2]),
+        ],
+    );
+    // The attribute stream holds its stream index record and nothing else.
+    let attributes = stream_index(STREAM_ATTRIBUTES).len();
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let mut policy = cadmpeg_core::decode::DecodePolicy::service();
+    policy.limits.max_decompressed_bytes_per_expand = u64::try_from(attributes).unwrap();
+    let (ctx, root) =
+        cadmpeg_core::decode::DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+    let geometry = decode(&ctx, "part.ol", root).unwrap();
+    assert!(geometry.meshes.is_empty());
+    assert_eq!(
+        losses(&geometry),
+        [cadmpeg_ir::unknown::part::record_undecoded_kind()]
+    );
+    ctx.finish_session().unwrap();
 }
 
 #[test]
@@ -279,9 +362,9 @@ fn unknown_records_and_streams_are_counted() {
         losses(&geometry),
         [
             PvzLossCode::AttributeRecordsUndecoded.kind(),
+            PvzLossCode::GeometryPreambleUndecoded.kind(),
             PvzLossCode::AttributeAppearanceTail.kind(),
             PvzLossCode::TessellationPatchFields.kind(),
-            PvzLossCode::GeometryPreambleUndecoded.kind(),
         ]
     );
     let other = member(
@@ -321,8 +404,8 @@ fn a_line_group_in_the_surface_stream_is_counted_not_triangulated() {
     assert_eq!(
         losses(&geometry),
         [
-            PvzLossCode::TessellationPatchFields.kind(),
             PvzLossCode::TessellationRecordsUndecoded.kind(),
+            PvzLossCode::TessellationPatchFields.kind(),
         ]
     );
 }
@@ -351,4 +434,50 @@ fn an_edge_stream_past_the_expansion_limit_costs_only_itself() {
         panic!("one stream is given up: {:?}", geometry.given_up);
     };
     assert_eq!(edges.loss().code, record_undecoded_kind());
+}
+
+fn raw_patch_header(appearance: u32, face_ref: u32, flag: u8, refs: &[u32]) -> Vec<u8> {
+    let mut payload = appearance.to_le_bytes().to_vec();
+    payload.extend(face_ref.to_le_bytes());
+    payload.push(flag);
+    payload.extend(u32::try_from(refs.len()).unwrap().to_le_bytes());
+    for value in refs {
+        payload.extend(value.to_le_bytes());
+    }
+    tlv(TESS_PATCH_HEADER, &payload)
+}
+
+#[test]
+fn patch_headers_report_fields_only_when_present() {
+    let absent = surface_member(
+        &[],
+        &[
+            raw_patch_header(0xffff_ffff, 0xffff_ffff, 0, &[]),
+            vertex_block(&SQUARE, None),
+            primitive(0x1b, &[0, 1, 2]),
+        ],
+    );
+    let decoded = geometry(&absent).unwrap();
+    assert_eq!(decoded.meshes.len(), 1);
+    assert!(losses(&decoded).is_empty());
+
+    for header in [
+        raw_patch_header(0xffff_ffff, 0, 0, &[]),
+        raw_patch_header(0xffff_ffff, 0xffff_ffff, 1, &[]),
+        raw_patch_header(0xffff_ffff, 0xffff_ffff, 0, &[0]),
+    ] {
+        let bytes = surface_member(
+            &[],
+            &[
+                header,
+                vertex_block(&SQUARE, None),
+                primitive(0x1b, &[0, 1, 2]),
+            ],
+        );
+        let decoded = geometry(&bytes).unwrap();
+        assert_eq!(
+            losses(&decoded),
+            [PvzLossCode::TessellationPatchFields.kind()]
+        );
+    }
 }

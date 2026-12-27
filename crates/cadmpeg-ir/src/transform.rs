@@ -19,6 +19,8 @@ use crate::units::{FinitePoint3, FiniteVector3};
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(transparent)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
 pub struct Transform2 {
     rows: [[f64; 3]; 2],
 }
@@ -182,6 +184,8 @@ pub enum TransformError {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(transparent)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
 pub struct Transform {
     rows: [[f64; 4]; 3],
 }
@@ -211,6 +215,16 @@ impl Transform {
             .flatten()
             .all(|value| value.is_finite())
             .then_some(Self { rows })
+    }
+
+    /// The linear map that sends the x, y and z axes to `columns`.
+    #[must_use]
+    pub fn from_columns([x, y, z]: [Vector3; 3]) -> Option<Self> {
+        Self::affine([
+            [x.x, y.x, z.x, 0.0],
+            [x.y, y.y, z.y, 0.0],
+            [x.z, y.z, z.z, 0.0],
+        ])
     }
 
     /// Build an affine transform from finite coefficients. Every coefficient
@@ -268,9 +282,7 @@ impl Transform {
 
     /// Whether this is a finite, right-handed rigid transform.
     pub fn is_proper_rigid(&self) -> bool {
-        let [x, y, z] = self.linear_columns().map(FiniteVector3::get);
-        self.rigid_deviation() <= similarity::EPS_RIGID
-            && (x.cross(y).dot(z) - 1.0).abs() <= similarity::EPS_RIGID
+        self.rigid_mirrored(similarity::EPS_RIGID) == Some(false)
     }
 
     /// Whether `self` agrees with `other`: their translations lie within

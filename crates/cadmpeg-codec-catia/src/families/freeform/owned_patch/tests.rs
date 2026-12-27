@@ -24,11 +24,13 @@ fn resolved_visible_body_roster_keeps_pool_surfaces_as_scoped_supports() {
         let mut ir = CadIr::empty();
         for index in 0..3 {
             ir.geometry.surfaces.push(Surface {
-                id: SurfaceId::mint(format!("catia:test:surface#{index}")).expect("surface id"),
-                geometry: geometry.clone(),
                 source_object: Some(
                     crate::assemble::cgm_source_key("surface", index).expect("source identity"),
                 ),
+                ..Surface::new(
+                    SurfaceId::mint(format!("catia:test:surface#{index}")).expect("surface id"),
+                    geometry.clone(),
+                )
             });
         }
         let selection =

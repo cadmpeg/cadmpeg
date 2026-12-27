@@ -94,6 +94,25 @@ fn rectangular_pattern_instances_require_exact_translated_geometry() {
     ));
 }
 
+#[test]
+fn a_translated_arc_matches_at_angles_a_whole_turn_apart() {
+    let arc = |u: f64, turn: f64| {
+        SketchGeometry::arc(
+            Point2::new(u, 0.0),
+            cadmpeg_ir::scalar::Length::new(2.0).unwrap(),
+            cadmpeg_ir::scalar::Angle::new(turn).unwrap(),
+            cadmpeg_ir::scalar::Angle::new(turn + 1.0).unwrap(),
+        )
+        .unwrap()
+    };
+    let matches = |result: &SketchGeometry| {
+        translated_sketch_geometry_matches(&arc(0.0, 0.0), result, Point2::new(10.0, 0.0), 0.0)
+    };
+    assert!(matches(&arc(10.0, std::f64::consts::TAU)));
+    assert!(matches(&arc(10.0, -std::f64::consts::TAU)));
+    assert!(!matches(&arc(10.0, std::f64::consts::PI)));
+}
+
 fn point_entity(id: &str, u: f64) -> crate::design::sketches::SketchEntity {
     crate::design::sketches::SketchEntity::new(
         SketchEntityId::mint(id).unwrap(),
@@ -1090,9 +1109,8 @@ fn a_fixed_point_that_projects_states_a_fixed_relation_and_its_assumed_loss() {
         panic!("one loss: {losses:#?}");
     };
     assert_eq!(assumed.code, F3dLossCode::SketchFixedPointAssumed.kind());
-    assert!(assumed
-        .message
-        .starts_with(&format!("1 sketch point(s) in {scope} have the form")));
+    assert!(assumed.message.contains(&points[0].id));
+    assert!(!assumed.message.contains(&points[1].id));
 }
 
 #[test]
@@ -1111,6 +1129,7 @@ fn a_fixed_point_that_projects_to_no_entity_keeps_its_unprojected_loss() {
         unprojected.code,
         F3dLossCode::SketchFixedPointUnprojected.kind()
     );
+    assert!(unprojected.message.contains(&points[0].id));
 }
 
 #[test]
@@ -1128,6 +1147,7 @@ fn a_point_that_sets_lane_three_outside_the_fixed_form_keeps_its_unassigned_loss
         unassigned.code,
         F3dLossCode::SketchFixedLaneUnassigned.kind()
     );
+    assert!(unassigned.message.contains(&points[0].id));
 }
 
 #[test]
@@ -1269,6 +1289,7 @@ fn a_spatial_fixed_point_that_sets_another_flag_lane_keeps_its_unprojected_loss(
         unprojected.code,
         F3dLossCode::SketchFixedPointUnprojected.kind()
     );
+    assert!(unprojected.message.contains(&points[0].id));
 }
 
 #[test]
@@ -1315,6 +1336,7 @@ fn a_spatial_fixed_point_that_a_relation_uses_keeps_its_unprojected_loss() {
         unprojected.code,
         F3dLossCode::SketchFixedPointUnprojected.kind()
     );
+    assert!(unprojected.message.contains(&points[0].id));
 }
 
 #[test]
@@ -1336,4 +1358,5 @@ fn a_spatial_fixed_point_that_a_relation_names_keeps_its_unprojected_loss() {
         unprojected.code,
         F3dLossCode::SketchFixedPointUnprojected.kind()
     );
+    assert!(unprojected.message.contains(&points[0].id));
 }

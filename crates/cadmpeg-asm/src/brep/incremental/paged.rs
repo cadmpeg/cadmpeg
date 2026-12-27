@@ -7,7 +7,44 @@
 
 use std::sync::Arc;
 
+use cadmpeg_core::decode::index_from_u32;
+
 use super::types::OrderKey;
+
+/// Leaf chunk width in slots (`64` slots per leaf bitmask).
+const SLOT_LEAF_BITS: usize = 6;
+const SLOT_LEAF_LEN: usize = 1 << SLOT_LEAF_BITS;
+const SLOT_LEAF_MASK: usize = SLOT_LEAF_LEN - 1;
+
+/// Super-chunk width in leaves (`64` leaves = `4,096` slots per super-chunk).
+const SLOT_SUPER_BITS: usize = 6;
+const SLOT_SUPER_LEN: usize = 1 << SLOT_SUPER_BITS;
+const SLOT_SUPER_MASK: usize = SLOT_SUPER_LEN - 1;
+const SLOT_SUPER_SHIFT: usize = SLOT_LEAF_BITS + SLOT_SUPER_BITS;
+const SLOT_SUPER_SPAN: usize = SLOT_LEAF_LEN * SLOT_SUPER_LEN;
+
+/// Maximum dense slot index stored in the 2-level `CoW` radix array (`4,194,304`
+/// = `1,024` super-chunks). Negative slots and slots `>= MAX_DENSE_SLOT` fall
+/// back transparently to an ordered overflow [`PagedMap`] / [`PagedSet`].
+// resource-cap: MAX_DENSE_SLOT = N
+pub(crate) const MAX_DENSE_SLOT: usize = 1024 * SLOT_SUPER_SPAN;
+
+#[inline]
+fn dense_slot_index(slot: i64) -> Option<usize> {
+    let idx = usize::try_from(slot).ok()?;
+    (idx < MAX_DENSE_SLOT).then_some(idx)
+}
+
+#[inline]
+fn slot_from_dense(idx: usize) -> i64 {
+    i64::try_from(idx).unwrap_or(0)
+}
+
+#[inline]
+fn rank_in_mask(present: u64, bit_idx: usize) -> usize {
+    let mask = (1_u64 << bit_idx) - 1;
+    index_from_u32((present & mask).count_ones())
+}
 
 /// Minimum degree of the internal persistent B-tree (`MAX_KEYS = 2 * B - 1 = 31`).
 const B: usize = 16;
@@ -574,12 +611,6 @@ impl<K: Ord + Copy> PagedSet<K> {
 
     #[must_use]
     #[inline]
-    pub(crate) fn len(&self) -> usize {
-        self.map.len()
-    }
-
-    #[must_use]
-    #[inline]
     pub(crate) fn is_empty(&self) -> bool {
         self.map.is_empty()
     }
@@ -590,6 +621,7 @@ impl<K: Ord + Copy> PagedSet<K> {
         self.map.contains_key(key)
     }
 
+    #[cfg(test)]
     #[must_use]
     pub(crate) fn first(&self) -> Option<K> {
         self.map.first().map(|(k, ())| k)
@@ -693,5 +725,1544 @@ impl<T: Clone> PagedArena<T> {
         let mut out = Vec::with_capacity(self.map.len());
         self.map.visit(|_, v| out.push((**v).clone()));
         out
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Flat 2-level CoW chunked slot map (`SlotPagedMap<V>`), bitset (`SlotPagedSet`),
+// and inline small sorted set (`SmallRevSet<T>`).
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug)]
+struct LeafChunk<V> {
+    present: u64,
+    values: Vec<V>,
+}
+
+impl<V> LeafChunk<V> {
+    #[inline]
+    const fn new() -> Self {
+        Self {
+            present: 0,
+            values: Vec::new(),
+        }
+    }
+
+    #[inline]
+    fn get(&self, bit_idx: usize) -> Option<&V> {
+        let bit = 1_u64 << bit_idx;
+        if (self.present & bit) == 0 {
+            return None;
+        }
+        self.values.get(rank_in_mask(self.present, bit_idx))
+    }
+
+    #[inline]
+    fn get_mut(&mut self, bit_idx: usize) -> Option<&mut V> {
+        let bit = 1_u64 << bit_idx;
+        if (self.present & bit) == 0 {
+            return None;
+        }
+        let pos = rank_in_mask(self.present, bit_idx);
+        self.values.get_mut(pos)
+    }
+
+    #[inline]
+    fn contains(&self, bit_idx: usize) -> bool {
+        (self.present & (1_u64 << bit_idx)) != 0
+    }
+
+    fn insert(&mut self, bit_idx: usize, value: V) -> Option<V> {
+        let bit = 1_u64 << bit_idx;
+        let pos = rank_in_mask(self.present, bit_idx);
+        if (self.present & bit) != 0 {
+            Some(std::mem::replace(&mut self.values[pos], value))
+        } else {
+            self.present |= bit;
+            self.values.insert(pos, value);
+            None
+        }
+    }
+
+    fn remove(&mut self, bit_idx: usize) -> Option<V> {
+        let bit = 1_u64 << bit_idx;
+        if (self.present & bit) == 0 {
+            return None;
+        }
+        let pos = rank_in_mask(self.present, bit_idx);
+        self.present &= !bit;
+        Some(self.values.remove(pos))
+    }
+
+    #[inline]
+    fn first(&self) -> Option<(usize, &V)> {
+        if self.present == 0 {
+            return None;
+        }
+        let bit_idx = index_from_u32(self.present.trailing_zeros());
+        self.values.first().map(|v| (bit_idx, v))
+    }
+
+    #[inline]
+    fn last(&self) -> Option<(usize, &V)> {
+        if self.present == 0 {
+            return None;
+        }
+        let bit_idx = SLOT_LEAF_MASK - index_from_u32(self.present.leading_zeros());
+        self.values.last().map(|v| (bit_idx, v))
+    }
+}
+
+#[derive(Debug)]
+struct SuperChunk<V> {
+    present: u64,
+    leaves: [Option<Arc<LeafChunk<V>>>; SLOT_SUPER_LEN],
+}
+
+impl<V> Clone for SuperChunk<V> {
+    fn clone(&self) -> Self {
+        Self {
+            present: self.present,
+            leaves: self.leaves.clone(),
+        }
+    }
+}
+
+impl<V> SuperChunk<V> {
+    fn new() -> Self {
+        Self {
+            present: 0,
+            leaves: std::array::from_fn(|_| None),
+        }
+    }
+
+    #[inline]
+    fn is_empty(&self) -> bool {
+        self.present == 0
+    }
+
+    #[inline]
+    fn get(&self, sub_idx: usize, bit_idx: usize) -> Option<&V> {
+        self.leaves[sub_idx].as_deref()?.get(bit_idx)
+    }
+
+    #[inline]
+    fn contains(&self, sub_idx: usize, bit_idx: usize) -> bool {
+        self.leaves[sub_idx]
+            .as_deref()
+            .is_some_and(|leaf| leaf.contains(bit_idx))
+    }
+
+    fn first(&self) -> Option<(usize, &V)> {
+        if self.present == 0 {
+            return None;
+        }
+        let sub_idx = index_from_u32(self.present.trailing_zeros());
+        let (bit_idx, v) = self.leaves[sub_idx].as_deref()?.first()?;
+        Some(((sub_idx << SLOT_LEAF_BITS) | bit_idx, v))
+    }
+
+    fn last(&self) -> Option<(usize, &V)> {
+        if self.present == 0 {
+            return None;
+        }
+        let sub_idx = SLOT_SUPER_MASK - index_from_u32(self.present.leading_zeros());
+        let (bit_idx, v) = self.leaves[sub_idx].as_deref()?.last()?;
+        Some(((sub_idx << SLOT_LEAF_BITS) | bit_idx, v))
+    }
+}
+
+impl<V: Clone> SuperChunk<V> {
+    fn get_mut(&mut self, sub_idx: usize, bit_idx: usize) -> Option<&mut V> {
+        let leaf = self.leaves[sub_idx].as_mut()?;
+        if !leaf.contains(bit_idx) {
+            return None;
+        }
+        Arc::make_mut(leaf).get_mut(bit_idx)
+    }
+
+    fn insert(&mut self, sub_idx: usize, bit_idx: usize, value: V) -> Option<V> {
+        self.present |= 1_u64 << sub_idx;
+        let leaf = self.leaves[sub_idx].get_or_insert_with(|| Arc::new(LeafChunk::new()));
+        Arc::make_mut(leaf).insert(bit_idx, value)
+    }
+
+    fn remove(&mut self, sub_idx: usize, bit_idx: usize) -> Option<V> {
+        let leaf = self.leaves[sub_idx].as_mut()?;
+        if !leaf.contains(bit_idx) {
+            return None;
+        }
+        let leaf_mut = Arc::make_mut(leaf);
+        let removed = leaf_mut.remove(bit_idx);
+        if leaf_mut.present == 0 {
+            self.leaves[sub_idx] = None;
+            self.present &= !(1_u64 << sub_idx);
+        }
+        removed
+    }
+}
+
+/// One difference yielded by [`SlotPagedMap::diff_each`].
+#[derive(Debug, PartialEq, Eq)]
+pub enum SlotDiffEntry<'a, V> {
+    /// Slot was present in `self` and removed in `other`.
+    Removed(i64, &'a V),
+    /// Slot was absent in `self` and added in `other`.
+    Added(i64, &'a V),
+    /// Slot was present in both `self` and `other` with different values.
+    Updated(i64, &'a V, &'a V),
+}
+
+/// Persistent 2-level copy-on-write (`CoW`) chunked slot map keyed by `i64`.
+///
+/// Dense slots in `0..MAX_DENSE_SLOT` (`4,194,304`) live in a 2-level `64 x 64`
+/// (`4,096`-slot super-chunk, `64`-slot bitmask-packed leaf) `Arc` radix array,
+/// giving `O(1)` lookup, compact memory on sparse slot subsets, and `Arc::ptr_eq`
+/// subtree skipping at both super-chunk and leaf levels during diffs. Out-of-range
+/// slots (negative or `>= MAX_DENSE_SLOT`) transparently fall back to an ordered
+/// overflow [`PagedMap`].
+#[derive(Debug)]
+pub struct SlotPagedMap<V> {
+    top: Vec<Option<Arc<SuperChunk<V>>>>,
+    overflow: Option<Box<PagedMap<i64, V>>>,
+    len: usize,
+}
+
+impl<V> Clone for SlotPagedMap<V> {
+    #[inline]
+    fn clone(&self) -> Self {
+        Self {
+            top: self.top.clone(),
+            overflow: self.overflow.clone(),
+            len: self.len,
+        }
+    }
+}
+
+impl<V> Default for SlotPagedMap<V> {
+    #[inline]
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<V> SlotPagedMap<V> {
+    /// Empty persistent slot map.
+    #[must_use]
+    #[inline]
+    pub const fn new() -> Self {
+        Self {
+            top: Vec::new(),
+            overflow: None,
+            len: 0,
+        }
+    }
+
+    /// Number of populated slots.
+    #[must_use]
+    #[inline]
+    pub const fn len(&self) -> usize {
+        self.len
+    }
+
+    /// Whether no slot is populated.
+    #[must_use]
+    #[inline]
+    pub const fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    fn trim_top(&mut self) {
+        while self.top.last().is_some_and(Option::is_none) {
+            self.top.pop();
+        }
+    }
+}
+
+impl<V: Clone> SlotPagedMap<V> {
+    /// Look up the value stored at `slot` in `O(1)` for dense slots.
+    #[must_use]
+    #[inline]
+    pub fn get(&self, slot: i64) -> Option<&V> {
+        if let Some(idx) = dense_slot_index(slot) {
+            let super_idx = idx >> SLOT_SUPER_SHIFT;
+            let sub_idx = (idx >> SLOT_LEAF_BITS) & SLOT_SUPER_MASK;
+            let bit_idx = idx & SLOT_LEAF_MASK;
+            self.top.get(super_idx)?.as_deref()?.get(sub_idx, bit_idx)
+        } else {
+            self.overflow.as_deref()?.get(&slot)
+        }
+    }
+
+    /// Whether `slot` is populated.
+    #[must_use]
+    #[inline]
+    pub fn contains_key(&self, slot: i64) -> bool {
+        if let Some(idx) = dense_slot_index(slot) {
+            let super_idx = idx >> SLOT_SUPER_SHIFT;
+            let sub_idx = (idx >> SLOT_LEAF_BITS) & SLOT_SUPER_MASK;
+            let bit_idx = idx & SLOT_LEAF_MASK;
+            self.top
+                .get(super_idx)
+                .and_then(Option::as_deref)
+                .is_some_and(|sc| sc.contains(sub_idx, bit_idx))
+        } else {
+            self.overflow
+                .as_deref()
+                .is_some_and(|ov| ov.contains_key(&slot))
+        }
+    }
+
+    /// Mutable access to an existing dense slot via copy-on-write (returns `None`
+    /// with zero allocation or `Arc` clone when `slot` is absent).
+    pub(crate) fn get_mut_dense(&mut self, slot: i64) -> Option<&mut V> {
+        let idx = dense_slot_index(slot)?;
+        let super_idx = idx >> SLOT_SUPER_SHIFT;
+        let sub_idx = (idx >> SLOT_LEAF_BITS) & SLOT_SUPER_MASK;
+        let bit_idx = idx & SLOT_LEAF_MASK;
+        let super_arc = self.top.get_mut(super_idx)?.as_mut()?;
+        if !super_arc.contains(sub_idx, bit_idx) {
+            return None;
+        }
+        Arc::make_mut(super_arc).get_mut(sub_idx, bit_idx)
+    }
+
+    /// Insert or replace `value` at `slot`, returning any displaced value.
+    pub fn insert(&mut self, slot: i64, value: V) -> Option<V> {
+        if let Some(idx) = dense_slot_index(slot) {
+            let super_idx = idx >> SLOT_SUPER_SHIFT;
+            let sub_idx = (idx >> SLOT_LEAF_BITS) & SLOT_SUPER_MASK;
+            let bit_idx = idx & SLOT_LEAF_MASK;
+            if super_idx >= self.top.len() {
+                self.top.resize_with(super_idx + 1, || None);
+            }
+            let super_arc = self.top[super_idx].get_or_insert_with(|| Arc::new(SuperChunk::new()));
+            let prev = Arc::make_mut(super_arc).insert(sub_idx, bit_idx, value);
+            if prev.is_none() {
+                self.len += 1;
+            }
+            prev
+        } else {
+            let ov = self
+                .overflow
+                .get_or_insert_with(|| Box::new(PagedMap::new()));
+            let prev = ov.insert(slot, value);
+            if prev.is_none() {
+                self.len += 1;
+            }
+            prev
+        }
+    }
+
+    /// Remove `slot` if present, returning its prior value with zero copy-on-write
+    /// churn when `slot` is absent.
+    pub fn remove(&mut self, slot: i64) -> Option<V> {
+        if let Some(idx) = dense_slot_index(slot) {
+            let super_idx = idx >> SLOT_SUPER_SHIFT;
+            let sub_idx = (idx >> SLOT_LEAF_BITS) & SLOT_SUPER_MASK;
+            let bit_idx = idx & SLOT_LEAF_MASK;
+            let super_arc = self.top.get_mut(super_idx)?.as_mut()?;
+            if !super_arc.contains(sub_idx, bit_idx) {
+                return None;
+            }
+            let super_mut = Arc::make_mut(super_arc);
+            let removed = super_mut.remove(sub_idx, bit_idx)?;
+            if super_mut.is_empty() {
+                self.top[super_idx] = None;
+                self.trim_top();
+            }
+            self.len -= 1;
+            Some(removed)
+        } else {
+            let ov = self.overflow.as_deref_mut()?;
+            let removed = ov.remove(&slot)?;
+            if ov.is_empty() {
+                self.overflow = None;
+            }
+            self.len -= 1;
+            Some(removed)
+        }
+    }
+
+    /// Smallest `(slot, &V)` in ascending `i64` order.
+    #[must_use]
+    pub fn first(&self) -> Option<(i64, &V)> {
+        if let Some(ov) = self.overflow.as_deref() {
+            if let Some((k, v)) = ov.first() {
+                if k < 0 {
+                    return Some((k, v));
+                }
+            }
+        }
+        for (super_idx, slot_opt) in self.top.iter().enumerate() {
+            if let Some(sc) = slot_opt.as_deref() {
+                if let Some((off, v)) = sc.first() {
+                    return Some((slot_from_dense((super_idx << SLOT_SUPER_SHIFT) | off), v));
+                }
+            }
+        }
+        self.overflow.as_deref()?.first()
+    }
+
+    /// Largest `(slot, &V)` in ascending `i64` order.
+    #[must_use]
+    pub fn last(&self) -> Option<(i64, &V)> {
+        if let Some(ov) = self.overflow.as_deref() {
+            if let Some((k, v)) = ov.last() {
+                if k >= slot_from_dense(MAX_DENSE_SLOT) {
+                    return Some((k, v));
+                }
+            }
+        }
+        for (super_idx, slot_opt) in self.top.iter().enumerate().rev() {
+            if let Some(sc) = slot_opt.as_deref() {
+                if let Some((off, v)) = sc.last() {
+                    return Some((slot_from_dense((super_idx << SLOT_SUPER_SHIFT) | off), v));
+                }
+            }
+        }
+        self.overflow.as_deref()?.last()
+    }
+
+    /// Build a [`SlotPagedMap`] directly from an iterator of `(slot, value)` pairs.
+    /// When the input is ascending over dense slots, constructs chunks linearly
+    /// with zero intermediate `Arc::make_mut` lookups.
+    #[must_use]
+    pub fn from_sorted_iter(iter: impl IntoIterator<Item = (i64, V)>) -> Self {
+        let mut map = Self::new();
+        let mut cur_super_idx: Option<usize> = None;
+        let mut cur_super: Option<SuperChunk<V>> = None;
+        let mut cur_sub_idx: Option<usize> = None;
+        let mut cur_leaf: Option<LeafChunk<V>> = None;
+        let mut last_dense: Option<usize> = None;
+
+        let flush_leaf = |cur_super: &mut Option<SuperChunk<V>>,
+                          cur_sub_idx: &mut Option<usize>,
+                          cur_leaf: &mut Option<LeafChunk<V>>| {
+            if let (Some(sub), Some(leaf)) = (cur_sub_idx.take(), cur_leaf.take()) {
+                if leaf.present != 0 {
+                    let sc = cur_super.get_or_insert_with(SuperChunk::new);
+                    sc.present |= 1_u64 << sub;
+                    sc.leaves[sub] = Some(Arc::new(leaf));
+                }
+            }
+        };
+
+        let flush_super = |map: &mut Self,
+                           cur_super_idx: &mut Option<usize>,
+                           cur_super: &mut Option<SuperChunk<V>>,
+                           cur_sub_idx: &mut Option<usize>,
+                           cur_leaf: &mut Option<LeafChunk<V>>| {
+            flush_leaf(cur_super, cur_sub_idx, cur_leaf);
+            if let (Some(sidx), Some(sc)) = (cur_super_idx.take(), cur_super.take()) {
+                if !sc.is_empty() {
+                    if sidx >= map.top.len() {
+                        map.top.resize_with(sidx + 1, || None);
+                    }
+                    map.top[sidx] = Some(Arc::new(sc));
+                }
+            }
+        };
+
+        for (slot, val) in iter {
+            if let Some(idx) = dense_slot_index(slot) {
+                if last_dense.is_none_or(|prev| idx > prev) {
+                    let sidx = idx >> SLOT_SUPER_SHIFT;
+                    let sub_idx = (idx >> SLOT_LEAF_BITS) & SLOT_SUPER_MASK;
+                    let bit_idx = idx & SLOT_LEAF_MASK;
+                    if cur_super_idx != Some(sidx) {
+                        flush_super(
+                            &mut map,
+                            &mut cur_super_idx,
+                            &mut cur_super,
+                            &mut cur_sub_idx,
+                            &mut cur_leaf,
+                        );
+                        cur_super_idx = Some(sidx);
+                        cur_super = Some(SuperChunk::new());
+                    }
+                    if cur_sub_idx != Some(sub_idx) {
+                        flush_leaf(&mut cur_super, &mut cur_sub_idx, &mut cur_leaf);
+                        cur_sub_idx = Some(sub_idx);
+                        cur_leaf = Some(LeafChunk::new());
+                    }
+                    if let Some(leaf) = cur_leaf.as_mut() {
+                        leaf.present |= 1_u64 << bit_idx;
+                        leaf.values.push(val);
+                    }
+                    last_dense = Some(idx);
+                    map.len += 1;
+                    continue;
+                }
+            }
+            // Out-of-order, duplicate, or overflow slot: flush builder state and use `insert`.
+            flush_super(
+                &mut map,
+                &mut cur_super_idx,
+                &mut cur_super,
+                &mut cur_sub_idx,
+                &mut cur_leaf,
+            );
+            last_dense = Some(usize::MAX);
+            map.insert(slot, val);
+        }
+
+        flush_super(
+            &mut map,
+            &mut cur_super_idx,
+            &mut cur_super,
+            &mut cur_sub_idx,
+            &mut cur_leaf,
+        );
+        map
+    }
+
+    /// Iterate over `(slot, &V)` pairs in exact ascending `i64` order.
+    pub fn iter(&self) -> SlotPagedMapIter<'_, V> {
+        let mut neg = Vec::new();
+        let mut pos = Vec::new();
+        if let Some(ov) = self.overflow.as_deref() {
+            for (k, v) in ov.iter() {
+                if k < 0 {
+                    neg.push((k, v));
+                } else {
+                    pos.push((k, v));
+                }
+            }
+        }
+        SlotPagedMapIter {
+            neg: neg.into_iter(),
+            top: &self.top,
+            super_idx: 0,
+            sub_mask: 0,
+            cur_super: None,
+            cur_sub_idx: 0,
+            leaf_mask: 0,
+            cur_leaf: None,
+            leaf_val_pos: 0,
+            pos: pos.into_iter(),
+            phase: IterPhase::Neg,
+        }
+    }
+
+    /// Visit every slot where `self` (before) and `other` (after) differ in exact
+    /// ascending `i64` order, skipping identical `Arc::ptr_eq` super-chunks
+    /// (`4,096` slots) and leaf chunks (`64` slots) in `O(1)`.
+    pub fn diff_each<'a>(
+        &'a self,
+        other: &'a Self,
+        same_val: impl Fn(&V, &V) -> bool,
+        mut on_diff: impl FnMut(SlotDiffEntry<'a, V>),
+    ) {
+        // 1. Negative overflow entries (< 0).
+        let (a_neg, a_pos) = split_overflow(self.overflow.as_deref());
+        let (b_neg, b_pos) = split_overflow(other.overflow.as_deref());
+        diff_sorted_slices(&a_neg, &b_neg, &same_val, &mut on_diff);
+
+        // 2. Dense 2-level CoW chunks (`0..MAX_DENSE_SLOT`).
+        let max_super = self.top.len().max(other.top.len());
+        for sidx in 0..max_super {
+            let a_sc = self.top.get(sidx).and_then(Option::as_ref);
+            let b_sc = other.top.get(sidx).and_then(Option::as_ref);
+            let super_base = sidx << SLOT_SUPER_SHIFT;
+            match (a_sc, b_sc) {
+                (None, None) => {}
+                (Some(a), Some(b)) if Arc::ptr_eq(a, b) => {}
+                (Some(a), None) => {
+                    visit_super(a, super_base, &mut |slot, v| {
+                        on_diff(SlotDiffEntry::Removed(slot, v));
+                    });
+                }
+                (None, Some(b)) => {
+                    visit_super(b, super_base, &mut |slot, v| {
+                        on_diff(SlotDiffEntry::Added(slot, v));
+                    });
+                }
+                (Some(a), Some(b)) => {
+                    let mut sub_bits = a.present | b.present;
+                    while sub_bits != 0 {
+                        let sub_idx = index_from_u32(sub_bits.trailing_zeros());
+                        sub_bits &= sub_bits - 1;
+                        let leaf_base = super_base | (sub_idx << SLOT_LEAF_BITS);
+                        match (&a.leaves[sub_idx], &b.leaves[sub_idx]) {
+                            (None, None) => {}
+                            (Some(la), Some(lb)) if Arc::ptr_eq(la, lb) => {}
+                            (Some(la), None) => {
+                                visit_leaf(la, leaf_base, &mut |slot, v| {
+                                    on_diff(SlotDiffEntry::Removed(slot, v));
+                                });
+                            }
+                            (None, Some(lb)) => {
+                                visit_leaf(lb, leaf_base, &mut |slot, v| {
+                                    on_diff(SlotDiffEntry::Added(slot, v));
+                                });
+                            }
+                            (Some(la), Some(lb)) => {
+                                let mut a_pos_idx = 0_usize;
+                                let mut b_pos_idx = 0_usize;
+                                let mut bits = la.present | lb.present;
+                                while bits != 0 {
+                                    let bit_idx = index_from_u32(bits.trailing_zeros());
+                                    let bit = 1_u64 << bit_idx;
+                                    bits &= bits - 1;
+                                    let slot = slot_from_dense(leaf_base | bit_idx);
+                                    let in_a = (la.present & bit) != 0;
+                                    let in_b = (lb.present & bit) != 0;
+                                    match (in_a, in_b) {
+                                        (true, false) => {
+                                            on_diff(SlotDiffEntry::Removed(
+                                                slot,
+                                                &la.values[a_pos_idx],
+                                            ));
+                                            a_pos_idx += 1;
+                                        }
+                                        (false, true) => {
+                                            on_diff(SlotDiffEntry::Added(
+                                                slot,
+                                                &lb.values[b_pos_idx],
+                                            ));
+                                            b_pos_idx += 1;
+                                        }
+                                        (true, true) => {
+                                            let va = &la.values[a_pos_idx];
+                                            let vb = &lb.values[b_pos_idx];
+                                            if !same_val(va, vb) {
+                                                on_diff(SlotDiffEntry::Updated(slot, va, vb));
+                                            }
+                                            a_pos_idx += 1;
+                                            b_pos_idx += 1;
+                                        }
+                                        (false, false) => {}
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Positive overflow entries (>= MAX_DENSE_SLOT).
+        diff_sorted_slices(&a_pos, &b_pos, &same_val, &mut on_diff);
+    }
+}
+
+type SlotSlice<'a, V> = Vec<(i64, &'a V)>;
+
+fn split_overflow<V: Clone>(ov: Option<&PagedMap<i64, V>>) -> (SlotSlice<'_, V>, SlotSlice<'_, V>) {
+    let mut neg = Vec::new();
+    let mut pos = Vec::new();
+    if let Some(ov) = ov {
+        for (k, v) in ov.iter() {
+            if k < 0 {
+                neg.push((k, v));
+            } else {
+                pos.push((k, v));
+            }
+        }
+    }
+    (neg, pos)
+}
+
+fn diff_sorted_slices<'a, V>(
+    a: &[(i64, &'a V)],
+    b: &[(i64, &'a V)],
+    same_val: &impl Fn(&V, &V) -> bool,
+    on_diff: &mut impl FnMut(SlotDiffEntry<'a, V>),
+) {
+    let mut i = 0_usize;
+    let mut j = 0_usize;
+    while i < a.len() && j < b.len() {
+        let (ak, av) = a[i];
+        let (bk, bv) = b[j];
+        match ak.cmp(&bk) {
+            std::cmp::Ordering::Less => {
+                on_diff(SlotDiffEntry::Removed(ak, av));
+                i += 1;
+            }
+            std::cmp::Ordering::Greater => {
+                on_diff(SlotDiffEntry::Added(bk, bv));
+                j += 1;
+            }
+            std::cmp::Ordering::Equal => {
+                if !same_val(av, bv) {
+                    on_diff(SlotDiffEntry::Updated(ak, av, bv));
+                }
+                i += 1;
+                j += 1;
+            }
+        }
+    }
+    while i < a.len() {
+        on_diff(SlotDiffEntry::Removed(a[i].0, a[i].1));
+        i += 1;
+    }
+    while j < b.len() {
+        on_diff(SlotDiffEntry::Added(b[j].0, b[j].1));
+        j += 1;
+    }
+}
+
+fn visit_super<'a, V>(sc: &'a SuperChunk<V>, super_base: usize, f: &mut impl FnMut(i64, &'a V)) {
+    let mut sub_bits = sc.present;
+    while sub_bits != 0 {
+        let sub_idx = index_from_u32(sub_bits.trailing_zeros());
+        sub_bits &= sub_bits - 1;
+        if let Some(leaf) = sc.leaves[sub_idx].as_deref() {
+            visit_leaf(leaf, super_base | (sub_idx << SLOT_LEAF_BITS), f);
+        }
+    }
+}
+
+fn visit_leaf<'a, V>(leaf: &'a LeafChunk<V>, leaf_base: usize, f: &mut impl FnMut(i64, &'a V)) {
+    let mut bits = leaf.present;
+    let mut pos = 0_usize;
+    while bits != 0 {
+        let bit_idx = index_from_u32(bits.trailing_zeros());
+        bits &= bits - 1;
+        f(slot_from_dense(leaf_base | bit_idx), &leaf.values[pos]);
+        pos += 1;
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum IterPhase {
+    Neg,
+    Dense,
+    Pos,
+}
+
+/// Exact ascending `i64` iterator over a [`SlotPagedMap`].
+pub struct SlotPagedMapIter<'a, V> {
+    neg: std::vec::IntoIter<(i64, &'a V)>,
+    top: &'a [Option<Arc<SuperChunk<V>>>],
+    super_idx: usize,
+    sub_mask: u64,
+    cur_super: Option<&'a SuperChunk<V>>,
+    cur_sub_idx: usize,
+    leaf_mask: u64,
+    cur_leaf: Option<&'a LeafChunk<V>>,
+    leaf_val_pos: usize,
+    pos: std::vec::IntoIter<(i64, &'a V)>,
+    phase: IterPhase,
+}
+
+impl<'a, V> Iterator for SlotPagedMapIter<'a, V> {
+    type Item = (i64, &'a V);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            match self.phase {
+                IterPhase::Neg => {
+                    if let Some(item) = self.neg.next() {
+                        return Some(item);
+                    }
+                    self.phase = IterPhase::Dense;
+                }
+                IterPhase::Dense => {
+                    if self.leaf_mask != 0 {
+                        let bit_idx = index_from_u32(self.leaf_mask.trailing_zeros());
+                        self.leaf_mask &= self.leaf_mask - 1;
+                        let pos = self.leaf_val_pos;
+                        self.leaf_val_pos += 1;
+                        let leaf = self.cur_leaf?;
+                        let slot_dense = ((self.super_idx - 1) << SLOT_SUPER_SHIFT)
+                            | (self.cur_sub_idx << SLOT_LEAF_BITS)
+                            | bit_idx;
+                        return Some((slot_from_dense(slot_dense), &leaf.values[pos]));
+                    }
+                    if self.sub_mask != 0 {
+                        let sub_idx = index_from_u32(self.sub_mask.trailing_zeros());
+                        self.sub_mask &= self.sub_mask - 1;
+                        if let Some(sc) = self.cur_super {
+                            if let Some(leaf) = sc.leaves[sub_idx].as_deref() {
+                                self.cur_sub_idx = sub_idx;
+                                self.cur_leaf = Some(leaf);
+                                self.leaf_mask = leaf.present;
+                                self.leaf_val_pos = 0;
+                                continue;
+                            }
+                        }
+                    }
+                    let mut found = false;
+                    while self.super_idx < self.top.len() {
+                        let idx = self.super_idx;
+                        self.super_idx += 1;
+                        if let Some(sc) = self.top[idx].as_deref() {
+                            if sc.present != 0 {
+                                self.cur_super = Some(sc);
+                                self.sub_mask = sc.present;
+                                found = true;
+                                break;
+                            }
+                        }
+                    }
+                    if !found {
+                        self.phase = IterPhase::Pos;
+                    }
+                }
+                IterPhase::Pos => return self.pos.next(),
+            }
+        }
+    }
+}
+
+impl<'a, V: Clone> IntoIterator for &'a SlotPagedMap<V> {
+    type Item = (i64, &'a V);
+    type IntoIter = SlotPagedMapIter<'a, V>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+/// Dense `CoW` bitset chunk covering `4,096` consecutive slots (`520` bytes).
+#[derive(Clone, Debug)]
+struct BitChunk {
+    words: [u64; SLOT_SUPER_LEN],
+    count: u16,
+}
+
+impl BitChunk {
+    #[inline]
+    const fn new() -> Self {
+        Self {
+            words: [0; SLOT_SUPER_LEN],
+            count: 0,
+        }
+    }
+
+    #[inline]
+    fn contains(&self, word_idx: usize, bit_idx: usize) -> bool {
+        (self.words[word_idx] & (1_u64 << bit_idx)) != 0
+    }
+
+    #[cfg(test)]
+    fn first(&self) -> Option<usize> {
+        for (word_idx, &word) in self.words.iter().enumerate() {
+            if word != 0 {
+                return Some((word_idx << SLOT_LEAF_BITS) | index_from_u32(word.trailing_zeros()));
+            }
+        }
+        None
+    }
+
+    #[cfg(test)]
+    fn last(&self) -> Option<usize> {
+        for (word_idx, &word) in self.words.iter().enumerate().rev() {
+            if word != 0 {
+                let bit_idx = SLOT_LEAF_MASK - index_from_u32(word.leading_zeros());
+                return Some((word_idx << SLOT_LEAF_BITS) | bit_idx);
+            }
+        }
+        None
+    }
+}
+
+/// Persistent copy-on-write (`CoW`) dense bitset keyed by `i64` slot.
+///
+/// Each leaf chunk covers `4,096` slots in `520` bytes (`299k` slots = `~38 KiB`).
+/// Out-of-range slots fall back transparently to an ordered overflow [`PagedSet`].
+#[derive(Debug)]
+pub(crate) struct SlotPagedSet {
+    chunks: Vec<Option<Arc<BitChunk>>>,
+    overflow: Option<Box<PagedSet<i64>>>,
+    len: usize,
+}
+
+impl Clone for SlotPagedSet {
+    #[inline]
+    fn clone(&self) -> Self {
+        Self {
+            chunks: self.chunks.clone(),
+            overflow: self.overflow.clone(),
+            len: self.len,
+        }
+    }
+}
+
+impl Default for SlotPagedSet {
+    #[inline]
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SlotPagedSet {
+    #[must_use]
+    #[inline]
+    pub(crate) const fn new() -> Self {
+        Self {
+            chunks: Vec::new(),
+            overflow: None,
+            len: 0,
+        }
+    }
+
+    #[must_use]
+    #[inline]
+    pub(crate) const fn len(&self) -> usize {
+        self.len
+    }
+
+    #[must_use]
+    #[inline]
+    pub(crate) const fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    #[must_use]
+    #[inline]
+    pub(crate) fn contains(&self, slot: i64) -> bool {
+        if let Some(idx) = dense_slot_index(slot) {
+            let chunk_idx = idx >> SLOT_SUPER_SHIFT;
+            let word_idx = (idx >> SLOT_LEAF_BITS) & SLOT_SUPER_MASK;
+            let bit_idx = idx & SLOT_LEAF_MASK;
+            self.chunks
+                .get(chunk_idx)
+                .and_then(Option::as_deref)
+                .is_some_and(|chunk| chunk.contains(word_idx, bit_idx))
+        } else {
+            self.overflow
+                .as_deref()
+                .is_some_and(|ov| ov.contains(&slot))
+        }
+    }
+
+    pub(crate) fn insert(&mut self, slot: i64) -> bool {
+        if let Some(idx) = dense_slot_index(slot) {
+            let chunk_idx = idx >> SLOT_SUPER_SHIFT;
+            let word_idx = (idx >> SLOT_LEAF_BITS) & SLOT_SUPER_MASK;
+            let bit_idx = idx & SLOT_LEAF_MASK;
+            if self
+                .chunks
+                .get(chunk_idx)
+                .and_then(Option::as_deref)
+                .is_some_and(|c| c.contains(word_idx, bit_idx))
+            {
+                return false;
+            }
+            if chunk_idx >= self.chunks.len() {
+                self.chunks.resize_with(chunk_idx + 1, || None);
+            }
+            let chunk_arc = self.chunks[chunk_idx].get_or_insert_with(|| Arc::new(BitChunk::new()));
+            let chunk_mut = Arc::make_mut(chunk_arc);
+            chunk_mut.words[word_idx] |= 1_u64 << bit_idx;
+            chunk_mut.count += 1;
+            self.len += 1;
+            true
+        } else {
+            let ov = self
+                .overflow
+                .get_or_insert_with(|| Box::new(PagedSet::new()));
+            if ov.insert(slot) {
+                self.len += 1;
+                true
+            } else {
+                false
+            }
+        }
+    }
+
+    pub(crate) fn remove(&mut self, slot: i64) -> bool {
+        if let Some(idx) = dense_slot_index(slot) {
+            let chunk_idx = idx >> SLOT_SUPER_SHIFT;
+            let word_idx = (idx >> SLOT_LEAF_BITS) & SLOT_SUPER_MASK;
+            let bit_idx = idx & SLOT_LEAF_MASK;
+            let Some(chunk_arc) = self.chunks.get_mut(chunk_idx).and_then(Option::as_mut) else {
+                return false;
+            };
+            if !chunk_arc.contains(word_idx, bit_idx) {
+                return false;
+            }
+            let chunk_mut = Arc::make_mut(chunk_arc);
+            chunk_mut.words[word_idx] &= !(1_u64 << bit_idx);
+            chunk_mut.count -= 1;
+            if chunk_mut.count == 0 {
+                self.chunks[chunk_idx] = None;
+                while self.chunks.last().is_some_and(Option::is_none) {
+                    self.chunks.pop();
+                }
+            }
+            self.len -= 1;
+            true
+        } else {
+            let Some(ov) = self.overflow.as_deref_mut() else {
+                return false;
+            };
+            if ov.remove(&slot) {
+                if ov.is_empty() {
+                    self.overflow = None;
+                }
+                self.len -= 1;
+                true
+            } else {
+                false
+            }
+        }
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn first(&self) -> Option<i64> {
+        if let Some(ov) = self.overflow.as_deref() {
+            if let Some(k) = ov.first() {
+                if k < 0 {
+                    return Some(k);
+                }
+            }
+        }
+        for (chunk_idx, chunk_opt) in self.chunks.iter().enumerate() {
+            if let Some(chunk) = chunk_opt.as_deref() {
+                if let Some(off) = chunk.first() {
+                    return Some(slot_from_dense((chunk_idx << SLOT_SUPER_SHIFT) | off));
+                }
+            }
+        }
+        self.overflow.as_deref()?.first()
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn last(&self) -> Option<i64> {
+        if let Some(ov) = self.overflow.as_deref() {
+            if let Some(k) = ov.last() {
+                if k >= slot_from_dense(MAX_DENSE_SLOT) {
+                    return Some(k);
+                }
+            }
+        }
+        for (chunk_idx, chunk_opt) in self.chunks.iter().enumerate().rev() {
+            if let Some(chunk) = chunk_opt.as_deref() {
+                if let Some(off) = chunk.last() {
+                    return Some(slot_from_dense((chunk_idx << SLOT_SUPER_SHIFT) | off));
+                }
+            }
+        }
+        self.overflow.as_deref()?.last()
+    }
+
+    pub(crate) fn iter(&self) -> SlotPagedSetIter<'_> {
+        let mut neg = Vec::new();
+        let mut pos = Vec::new();
+        if let Some(ov) = self.overflow.as_deref() {
+            for k in ov.iter() {
+                if k < 0 {
+                    neg.push(k);
+                } else {
+                    pos.push(k);
+                }
+            }
+        }
+        SlotPagedSetIter {
+            neg: neg.into_iter(),
+            chunks: &self.chunks,
+            chunk_idx: 0,
+            cur_chunk: None,
+            word_idx: 0,
+            cur_word: 0,
+            pos: pos.into_iter(),
+            phase: IterPhase::Neg,
+        }
+    }
+}
+
+/// Exact ascending `i64` iterator over a [`SlotPagedSet`].
+pub(crate) struct SlotPagedSetIter<'a> {
+    neg: std::vec::IntoIter<i64>,
+    chunks: &'a [Option<Arc<BitChunk>>],
+    chunk_idx: usize,
+    cur_chunk: Option<&'a BitChunk>,
+    word_idx: usize,
+    cur_word: u64,
+    pos: std::vec::IntoIter<i64>,
+    phase: IterPhase,
+}
+
+impl Iterator for SlotPagedSetIter<'_> {
+    type Item = i64;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            match self.phase {
+                IterPhase::Neg => {
+                    if let Some(k) = self.neg.next() {
+                        return Some(k);
+                    }
+                    self.phase = IterPhase::Dense;
+                }
+                IterPhase::Dense => {
+                    if self.cur_word != 0 {
+                        let bit_idx = index_from_u32(self.cur_word.trailing_zeros());
+                        self.cur_word &= self.cur_word - 1;
+                        let dense = ((self.chunk_idx - 1) << SLOT_SUPER_SHIFT)
+                            | ((self.word_idx - 1) << SLOT_LEAF_BITS)
+                            | bit_idx;
+                        return Some(slot_from_dense(dense));
+                    }
+                    if let Some(chunk) = self.cur_chunk {
+                        let mut found_word = false;
+                        while self.word_idx < SLOT_SUPER_LEN {
+                            let w = chunk.words[self.word_idx];
+                            self.word_idx += 1;
+                            if w != 0 {
+                                self.cur_word = w;
+                                found_word = true;
+                                break;
+                            }
+                        }
+                        if found_word {
+                            continue;
+                        }
+                        self.cur_chunk = None;
+                    }
+                    let mut found_chunk = false;
+                    while self.chunk_idx < self.chunks.len() {
+                        let idx = self.chunk_idx;
+                        self.chunk_idx += 1;
+                        if let Some(chunk) = self.chunks[idx].as_deref() {
+                            if chunk.count != 0 {
+                                self.cur_chunk = Some(chunk);
+                                self.word_idx = 0;
+                                found_chunk = true;
+                                break;
+                            }
+                        }
+                    }
+                    if !found_chunk {
+                        self.phase = IterPhase::Pos;
+                    }
+                }
+                IterPhase::Pos => return self.pos.next(),
+            }
+        }
+    }
+}
+
+/// Inline small sorted copy-on-write set storing up to `4` elements inline with
+/// zero heap allocation, spilling to `Arc<Vec<T>>` only for `>= 5` elements.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) enum SmallRevSet<T> {
+    #[default]
+    Empty,
+    One(T),
+    Two([T; 2]),
+    Three([T; 3]),
+    Four([T; 4]),
+    Many(Arc<Vec<T>>),
+}
+
+impl<T: Copy + Ord> SmallRevSet<T> {
+    #[must_use]
+    #[inline]
+    pub(crate) const fn new() -> Self {
+        Self::Empty
+    }
+
+    #[must_use]
+    #[inline]
+    pub(crate) fn as_slice(&self) -> &[T] {
+        match self {
+            Self::Empty => &[],
+            Self::One(a) => std::slice::from_ref(a),
+            Self::Two(a) => a,
+            Self::Three(a) => a,
+            Self::Four(a) => a,
+            Self::Many(v) => v.as_slice(),
+        }
+    }
+
+    #[must_use]
+    #[inline]
+    pub(crate) fn len(&self) -> usize {
+        self.as_slice().len()
+    }
+
+    #[must_use]
+    #[inline]
+    pub(crate) fn is_empty(&self) -> bool {
+        matches!(self, Self::Empty)
+    }
+
+    #[must_use]
+    #[inline]
+    pub(crate) fn first(&self) -> Option<T> {
+        self.as_slice().first().copied()
+    }
+
+    #[must_use]
+    #[inline]
+    pub(crate) fn contains(&self, val: &T) -> bool {
+        self.as_slice().binary_search(val).is_ok()
+    }
+
+    #[inline]
+    pub(crate) fn iter(&self) -> std::iter::Copied<std::slice::Iter<'_, T>> {
+        self.as_slice().iter().copied()
+    }
+
+    pub(crate) fn insert(&mut self, val: T) -> bool {
+        match self {
+            Self::Empty => {
+                *self = Self::One(val);
+                true
+            }
+            Self::One(a) => match val.cmp(a) {
+                std::cmp::Ordering::Equal => false,
+                std::cmp::Ordering::Less => {
+                    *self = Self::Two([val, *a]);
+                    true
+                }
+                std::cmp::Ordering::Greater => {
+                    *self = Self::Two([*a, val]);
+                    true
+                }
+            },
+            Self::Two([a, b]) => {
+                let (a, b) = (*a, *b);
+                if val == a || val == b {
+                    return false;
+                }
+                *self = if val < a {
+                    Self::Three([val, a, b])
+                } else if val < b {
+                    Self::Three([a, val, b])
+                } else {
+                    Self::Three([a, b, val])
+                };
+                true
+            }
+            Self::Three([a, b, c]) => {
+                let (a, b, c) = (*a, *b, *c);
+                if val == a || val == b || val == c {
+                    return false;
+                }
+                *self = if val < a {
+                    Self::Four([val, a, b, c])
+                } else if val < b {
+                    Self::Four([a, val, b, c])
+                } else if val < c {
+                    Self::Four([a, b, val, c])
+                } else {
+                    Self::Four([a, b, c, val])
+                };
+                true
+            }
+            Self::Four(arr) => match arr.binary_search(&val) {
+                Ok(_) => false,
+                Err(pos) => {
+                    let mut v = Vec::with_capacity(5);
+                    v.extend_from_slice(&arr[..pos]);
+                    v.push(val);
+                    v.extend_from_slice(&arr[pos..]);
+                    *self = Self::Many(Arc::new(v));
+                    true
+                }
+            },
+            Self::Many(arc) => match arc.binary_search(&val) {
+                Ok(_) => false,
+                Err(pos) => {
+                    Arc::make_mut(arc).insert(pos, val);
+                    true
+                }
+            },
+        }
+    }
+
+    pub(crate) fn remove(&mut self, val: &T) -> bool {
+        match self {
+            Self::Empty => false,
+            Self::One(a) => {
+                if val == a {
+                    *self = Self::Empty;
+                    true
+                } else {
+                    false
+                }
+            }
+            Self::Two([a, b]) => {
+                if val == a {
+                    *self = Self::One(*b);
+                    true
+                } else if val == b {
+                    *self = Self::One(*a);
+                    true
+                } else {
+                    false
+                }
+            }
+            Self::Three([a, b, c]) => {
+                let (a, b, c) = (*a, *b, *c);
+                if *val == a {
+                    *self = Self::Two([b, c]);
+                    true
+                } else if *val == b {
+                    *self = Self::Two([a, c]);
+                    true
+                } else if *val == c {
+                    *self = Self::Two([a, b]);
+                    true
+                } else {
+                    false
+                }
+            }
+            Self::Four([a, b, c, d]) => {
+                let (a, b, c, d) = (*a, *b, *c, *d);
+                if *val == a {
+                    *self = Self::Three([b, c, d]);
+                    true
+                } else if *val == b {
+                    *self = Self::Three([a, c, d]);
+                    true
+                } else if *val == c {
+                    *self = Self::Three([a, b, d]);
+                    true
+                } else if *val == d {
+                    *self = Self::Three([a, b, c]);
+                    true
+                } else {
+                    false
+                }
+            }
+            Self::Many(arc) => {
+                let Ok(pos) = arc.binary_search(val) else {
+                    return false;
+                };
+                if arc.len() <= 5 {
+                    let mut rem = [arc[0]; 4];
+                    let mut out = 0_usize;
+                    for (idx, &item) in arc.iter().enumerate() {
+                        if idx != pos && out < 4 {
+                            rem[out] = item;
+                            out += 1;
+                        }
+                    }
+                    *self = match out {
+                        0 => Self::Empty,
+                        1 => Self::One(rem[0]),
+                        2 => Self::Two([rem[0], rem[1]]),
+                        3 => Self::Three([rem[0], rem[1], rem[2]]),
+                        _ => Self::Four(rem),
+                    };
+                } else {
+                    Arc::make_mut(arc).remove(pos);
+                }
+                true
+            }
+        }
+    }
+}
+
+impl<T: Copy + Ord> SlotPagedMap<SmallRevSet<T>> {
+    /// Insert `referrer` into the reverse set stored at `target` in one pass.
+    pub(crate) fn insert_rev(&mut self, target: i64, referrer: T) -> bool {
+        if let Some(set) = self.get_mut_dense(target) {
+            return set.insert(referrer);
+        }
+        if dense_slot_index(target).is_some() {
+            self.insert(target, SmallRevSet::One(referrer));
+            return true;
+        }
+        let mut set = self.get(target).cloned().unwrap_or_default();
+        if set.insert(referrer) {
+            self.insert(target, set);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Remove `referrer` from the reverse set stored at `target`, deleting the
+    /// key when the set becomes empty (zero `CoW` churn when absent).
+    pub(crate) fn remove_rev(&mut self, target: i64, referrer: &T) -> bool {
+        let Some(existing) = self.get(target) else {
+            return false;
+        };
+        if !existing.contains(referrer) {
+            return false;
+        }
+        if existing.len() <= 1 {
+            self.remove(target);
+            return true;
+        }
+        if let Some(set) = self.get_mut_dense(target) {
+            return set.remove(referrer);
+        }
+        let Some(mut set) = self.get(target).cloned() else {
+            return false;
+        };
+        let removed = set.remove(referrer);
+        if removed {
+            if set.is_empty() {
+                self.remove(target);
+            } else {
+                self.insert(target, set);
+            }
+        }
+        removed
+    }
+}
+
+/// Decrement a `u32` reference count stored in `map`, removing `slot` at zero.
+pub(crate) fn dec_slot_u32(map: &mut SlotPagedMap<u32>, slot: i64) -> u32 {
+    let Some(&cur) = map.get(slot) else {
+        return 0;
+    };
+    if cur <= 1 {
+        map.remove(slot);
+        0
+    } else if let Some(entry) = map.get_mut_dense(slot) {
+        *entry -= 1;
+        *entry
+    } else {
+        let next = cur - 1;
+        map.insert(slot, next);
+        next
+    }
+}
+
+/// Increment a `u32` reference count stored in `map`, returning the new count.
+pub(crate) fn inc_slot_u32(map: &mut SlotPagedMap<u32>, slot: i64) -> u32 {
+    if let Some(entry) = map.get_mut_dense(slot) {
+        *entry += 1;
+        return *entry;
+    }
+    let next = map.get(slot).copied().unwrap_or(0) + 1;
+    map.insert(slot, next);
+    next
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slot_paged_map_dense_overflow_cow_and_diff() {
+        let mut map = SlotPagedMap::<u64>::new();
+        let high = i64::try_from(MAX_DENSE_SLOT).unwrap();
+        let keys = [
+            -100_i64,
+            -1,
+            0,
+            1,
+            63,
+            64,
+            4_095,
+            4_096,
+            12_345,
+            299_999,
+            high,
+            high + 77,
+        ];
+        for &k in &keys {
+            assert_eq!(map.insert(k, k.unsigned_abs() * 10 + 1), None);
+        }
+        assert_eq!(map.len(), keys.len());
+        assert_eq!(map.first().map(|(k, &v)| (k, v)), Some((-100, 1_001)));
+        assert_eq!(
+            map.last().map(|(k, &v)| (k, v)),
+            Some((high + 77, u64::try_from(high + 77).unwrap() * 10 + 1))
+        );
+        let collected: Vec<i64> = map.iter().map(|(k, _)| k).collect();
+        assert_eq!(collected, keys);
+
+        // CoW isolation: mutating clone must not affect base.
+        let mut next = map.clone();
+        assert_eq!(next.insert(64, 999_999), Some(641));
+        assert_eq!(next.remove(4_095), Some(40_951));
+        assert_eq!(next.remove(-1), Some(11));
+        assert_eq!(next.insert(5_000, 50_001), None);
+        assert_eq!(next.insert(high + 99, 888), None);
+        // Absent remove must not touch base/clone.
+        assert_eq!(next.remove(77_777), None);
+
+        assert_eq!(map.get(64), Some(&641));
+        assert_eq!(map.get(4_095), Some(&40_951));
+        assert_eq!(map.get(-1), Some(&11));
+        assert_eq!(map.get(5_000), None);
+
+        let mut removed = Vec::new();
+        let mut added = Vec::new();
+        let mut updated = Vec::new();
+        map.diff_each(
+            &next,
+            |a, b| a == b,
+            |entry| match entry {
+                SlotDiffEntry::Removed(k, &v) => removed.push((k, v)),
+                SlotDiffEntry::Added(k, &v) => added.push((k, v)),
+                SlotDiffEntry::Updated(k, &old, &new) => updated.push((k, old, new)),
+            },
+        );
+        assert_eq!(removed, vec![(-1, 11), (4_095, 40_951)]);
+        assert_eq!(added, vec![(5_000, 50_001), (high + 99, 888)]);
+        assert_eq!(updated, vec![(64, 641, 999_999)]);
+
+        // `from_sorted_iter` matches point-by-point construction and skips shared chunks.
+        let bulk = SlotPagedMap::from_sorted_iter((0_i64..20_000).map(|s| (s, s * 3)));
+        assert_eq!(bulk.len(), 20_000);
+        let mut bulk2 = bulk.clone();
+        bulk2.insert(10_000, -1);
+        let calls = std::cell::Cell::new(0_usize);
+        bulk.diff_each(
+            &bulk2,
+            |a, b| {
+                calls.set(calls.get() + 1);
+                a == b
+            },
+            |_| {},
+        );
+        assert!(
+            calls.get() <= 64,
+            "2-level Arc::ptr_eq skip must inspect <= 1 leaf chunk, saw {}",
+            calls.get()
+        );
+    }
+
+    #[test]
+    fn slot_paged_set_dense_overflow_and_cow() {
+        let mut set = SlotPagedSet::new();
+        let high = i64::try_from(MAX_DENSE_SLOT).unwrap();
+        let vals = [-5_i64, 0, 63, 64, 4_095, 4_096, 150_000, high, high + 3];
+        for &v in &vals {
+            assert!(set.insert(v));
+            assert!(!set.insert(v));
+        }
+        assert_eq!(set.len(), vals.len());
+        assert_eq!(set.first(), Some(-5));
+        assert_eq!(set.last(), Some(high + 3));
+        assert_eq!(set.iter().collect::<Vec<_>>(), vals);
+
+        let mut clone = set.clone();
+        assert!(clone.remove(4_096));
+        assert!(!clone.remove(4_096));
+        assert!(clone.remove(-5));
+        assert!(set.contains(4_096));
+        assert!(set.contains(-5));
+        assert!(!clone.contains(4_096));
+        assert!(!clone.contains(-5));
+    }
+
+    #[test]
+    fn small_rev_set_inline_to_many_and_cow() {
+        let mut set = SmallRevSet::<i64>::new();
+        for v in [50_i64, 10, 30, 20, 40, 80, 60, 70] {
+            assert!(set.insert(v));
+            assert!(!set.insert(v));
+        }
+        assert_eq!(set.as_slice(), &[10, 20, 30, 40, 50, 60, 70, 80]);
+        assert_eq!(set.first(), Some(10));
+
+        let snap = set.clone();
+        for v in [80_i64, 10, 60, 20] {
+            assert!(set.remove(&v));
+        }
+        assert_eq!(set.as_slice(), &[30, 40, 50, 70]);
+        assert!(matches!(set, SmallRevSet::Four(_)));
+        assert_eq!(snap.as_slice(), &[10, 20, 30, 40, 50, 60, 70, 80]);
+
+        for v in [30_i64, 40, 50, 70] {
+            assert!(set.remove(&v));
+        }
+        assert!(set.is_empty());
     }
 }

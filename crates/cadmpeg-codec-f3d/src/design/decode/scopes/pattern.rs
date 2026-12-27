@@ -7,6 +7,7 @@ use cadmpeg_core::decode::u64_from_index;
 use super::shared_frames::exact_fixed_scalar;
 use super::shared_frames::marked_record_reference;
 use super::shared_frames::rigid_transform_at;
+use super::shared_frames::zeros_in;
 use crate::design::decode::operands::entity_selections::{
     parse_compact_three_record_entity_selection_frame, parse_entity_selection_frame,
 };
@@ -173,6 +174,64 @@ pub(super) fn linked_direction_losses(
             "scope {scope} retains auxiliary selection links {one} and {two} of direction record {} in its native bytes.", direction.record_index
         )))
     }).collect()
+}
+
+pub(super) fn linked_axis_loss(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    scope: &str,
+    construction: &DesignCircularPatternConstruction,
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    use crate::layout::circular_pattern_linked_axis_record as linked_axis;
+    use crate::layout::circular_pattern_typed_linked_axis_record as typed_axis;
+    use crate::layout::rectangular_pattern_linked_extent_direction_record as linked_extent;
+    if !matches!(
+        construction.axis,
+        patterns::DesignCircularPatternAxis::Inline { .. }
+    ) {
+        return None;
+    }
+    let axis_record = construction.axis_record_index;
+    let (start, links, typed) = records.frames(axis_record).find_map(|(start, end)| {
+        let (links, typed) = match end.checked_sub(start)? {
+            linked_axis::LEN => (
+                [
+                    linked_axis::SELECTION_LINK_ONE,
+                    linked_axis::SELECTION_LINK_TWO,
+                ],
+                false,
+            ),
+            linked_extent::LEN => (
+                [
+                    linked_extent::SELECTION_LINK_ONE,
+                    linked_extent::SELECTION_LINK_TWO,
+                ],
+                false,
+            ),
+            typed_axis::LEN => (
+                [
+                    typed_axis::SELECTION_LINK_ONE,
+                    typed_axis::SELECTION_LINK_TWO,
+                ],
+                true,
+            ),
+            _ => return None,
+        };
+        Some((start, links, typed))
+    })?;
+    let targets = links
+        .iter()
+        .filter_map(|link| {
+            cadmpeg_f3d_native::bytes::local_reference_target(bytes, start + link, typed)
+        })
+        .map(|target| target.to_string())
+        .collect::<Vec<_>>();
+    Some(
+        crate::loss::F3dLossCode::FeatureCircularPatternAxisLinksNative.note(format!(
+            "scope {scope} retains the auxiliary selection links of axis record {axis_record} in its native bytes; they name records [{}].",
+            targets.join(", ")
+        )),
+    )
 }
 
 pub(super) fn lone_direction_two_record_loss(
@@ -510,13 +569,21 @@ fn exact_pattern_direction_frame(
 
 /// Spelling of a pattern payload.
 #[derive(Clone, Copy)]
-struct PayloadForm {
+pub(super) struct PayloadForm {
     older: bool,
     /// Each reference is a 51-byte typed local reference.
-    typed: bool,
+    pub(super) typed: bool,
 }
 
 impl PayloadForm {
+    /// The form of a path-pattern payload.
+    pub(super) fn path(typed: bool) -> Self {
+        Self {
+            older: false,
+            typed,
+        }
+    }
+
     const ALL: [Self; 3] = [
         Self {
             older: false,
@@ -532,7 +599,7 @@ impl PayloadForm {
         },
     ];
 
-    fn reference_len(self) -> usize {
+    pub(super) fn reference_len(self) -> usize {
         if self.typed {
             cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN
         } else {
@@ -540,11 +607,11 @@ impl PayloadForm {
         }
     }
 
-    fn reference(self, bytes: &[u8], at: usize) -> Option<u32> {
+    pub(super) fn reference(self, bytes: &[u8], at: usize) -> Option<u32> {
         cadmpeg_f3d_native::bytes::local_reference_target(bytes, at, self.typed)
     }
 
-    fn widened(self, offset: usize, references: &[usize]) -> usize {
+    pub(super) fn widened(self, offset: usize, references: &[usize]) -> usize {
         let before = references.iter().filter(|at| **at < offset).count();
         offset + before * (self.reference_len() - PLAIN_REFERENCE_LEN)
     }
@@ -580,7 +647,7 @@ impl PayloadForm {
         }
     }
 
-    fn suffix(self, offset: usize) -> usize {
+    pub(super) fn suffix(self, offset: usize) -> usize {
         use crate::layout::rectangular_pattern_payload_suffix as suffix;
         self.widened(
             offset,
@@ -623,11 +690,10 @@ fn distribution_block(
         })
     };
     let compute_option = word(block::COMPUTE_OPTION)?;
-    let holds = bytes
-        .get(at + block::ZERO_RUN + shift..field(block::COMPUTE_OPTION))?
-        .iter()
-        .all(|byte| *byte == 0)
-        && compute_option.value <= LAST_COMPUTE_OPTION
+    let holds = zeros_in(
+        bytes,
+        at + block::ZERO_RUN + shift..field(block::COMPUTE_OPTION),
+    ) && compute_option.value <= LAST_COMPUTE_OPTION
         && (form.older || View::u32_le_at(bytes, at + block::SENTINEL) == Some(u32::MAX));
     if !holds {
         return None;
@@ -692,13 +758,25 @@ fn payload_suffix(
     {
         return None;
     }
-    Some(Located {
-        value: (end - keys_len..end)
-            .step_by(4)
-            .map(|at| View::u32_le_at(bytes, at))
-            .collect::<Option<Vec<_>>>()?,
-        offset: u64::try_from(count_at).ok()?,
-    })
+    suppressed_keys(bytes, count_at).map(|(keys, _)| keys)
+}
+
+/// The counted instance keys at `count_at` that end a pattern payload, and the
+/// end of the last one.
+pub(super) fn suppressed_keys(bytes: &[u8], count_at: usize) -> Option<(Located<Vec<u32>>, usize)> {
+    let count = usize::try_from(View::u32_le_at(bytes, count_at)?).ok()?;
+    let first = count_at.checked_add(4)?;
+    let end = first.checked_add(count.checked_mul(4)?)?;
+    let keys = bytes.get(first..end)?;
+    Some((
+        Located {
+            value: (0..count)
+                .map(|ordinal| View::u32_le_at(keys, ordinal * 4))
+                .collect::<Option<Vec<_>>>()?,
+            offset: u64::try_from(count_at).ok()?,
+        },
+        end,
+    ))
 }
 
 /// A rectangular-pattern payload with the offsets of its record, its end, and
@@ -722,11 +800,7 @@ fn payload_prefix_links(
     use crate::layout::rectangular_pattern_payload_prefix as prefix;
 
     let at = |offset| start + form.prefix(offset);
-    let zero = |from: usize, to: usize| {
-        bytes
-            .get(from..to)
-            .is_some_and(|run| run.iter().all(|byte| *byte == 0))
-    };
+    let zero = |from, to| zeros_in(bytes, from..to);
     let tail_holds = if form.older {
         zero(at(prefix::ZERO_TAIL), at(prefix::V_DIRECTION))
     } else {
@@ -859,8 +933,7 @@ fn instance_references_omit_only_the_seed(
         let &[start] = records.offsets(record_index) else {
             return None;
         };
-        let zeros = bytes.get(start + instance::ZERO_RUN..start + instance::KEY)?;
-        if zeros.iter().any(|byte| *byte != 0)
+        if !zeros_in(bytes, start + instance::ZERO_RUN..start + instance::KEY)
             || marked_record_reference(bytes, start + instance::PAYLOAD) != Some(payload)
             || next_indexed_record_offset(bytes, start + instance::ZERO_RUN)
                 != Some(start + instance::LEN)
@@ -1192,6 +1265,8 @@ fn exact_rigid_transform_candidates(
     end: usize,
 ) -> Option<Vec<TransformCandidate>> {
     const ONE_F64_LE: [u8; 8] = [0, 0, 0, 0, 0, 0, 0xF0, 0x3F];
+    static ONE_F64_LE_FINDER: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
+        std::sync::LazyLock::new(|| memchr::memmem::Finder::new(&ONE_F64_LE));
     let last_exclusive = end.checked_sub(127)?;
     if start >= last_exclusive || end > bytes.len() {
         return None;
@@ -1201,12 +1276,11 @@ fn exact_rigid_transform_candidates(
     // either sign at lanes twelve to fourteen. Locate the fixed `1.0` image
     // (it cannot overlap itself, so every occurrence surfaces) and read the
     // full sixteen-lane frame only at surviving offsets.
-    for hit in memchr::memmem::find_iter(&bytes[start + 120..end], &ONE_F64_LE) {
+    for hit in ONE_F64_LE_FINDER.find_iter(&bytes[start + 120..end]) {
         let offset = start + hit;
         let zero_lanes_valid = (0..3).all(|lane| {
             let at = offset + 96 + lane * 8;
-            bytes[at..at + 7].iter().all(|byte| *byte == 0)
-                && (bytes[at + 7] == 0 || bytes[at + 7] == 0x80)
+            zeros_in(bytes, at..at + 7) && (bytes[at + 7] == 0 || bytes[at + 7] == 0x80)
         });
         if !zero_lanes_valid {
             continue;

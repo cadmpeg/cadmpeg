@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::carchive::walk_of;
 use crate::test_support::design;
 use crate::test_support::history::{authored_temporary_axis, component_face};
 use cadmpeg_ir::design::construction::{
@@ -36,8 +37,11 @@ use crate::resolved_features::walked_patterns::WalkedPatterns;
 mod axis_reference;
 mod body_list;
 mod direction_reference;
+mod fill;
+mod removed_ends;
 mod sketch;
 mod sketch_lines;
+mod table;
 
 #[derive(Clone, Copy, PartialEq)]
 enum SeedOperand {
@@ -139,6 +143,7 @@ fn pattern(
         directions: stored.directions.clone(),
         mirror_plane: None,
         reverse: stored.reverse,
+        table_pattern: None,
         other_sources: false,
     };
     let walked = WalkedPatterns::from([(native.feature_input_lanes[0].id.clone(), vec![list])]);
@@ -151,7 +156,7 @@ fn pattern(
         name: "Pattern1".into(),
         plane: plane.clone(),
     });
-    exact.insert_mirrors(&lane.id, mirrors.collect());
+    walk_of(&mut exact, &lane.id).mirrors = mirrors.collect();
     objects.witnessed.exact_profiles = &exact;
     let record = &native.feature_histories[0].features[1];
     let mut operands = stored.operands;
@@ -703,6 +708,7 @@ fn a_mirror_plane_names_its_walked_datum_plane() {
         axis: None,
         mirror_plane: Some(8),
         reverse: None,
+        table_pattern: None,
         body_sources: None,
         axis_line: false,
         axis_reference: None,
@@ -919,6 +925,7 @@ fn copied_about(
         directions: [None, None],
         mirror_plane: None,
         reverse: None,
+        table_pattern: None,
         other_sources: false,
     };
     let walked = WalkedPatterns::from([(native.feature_input_lanes[0].id.clone(), vec![list])]);
@@ -926,7 +933,7 @@ fn copied_about(
     objects.witnessed.patterns = &walked;
     let datums = crate::resolved_features::datums::Datums::default();
     let read = crate::design_read::DesignRead {
-        nodes: crate::design_read::nodes::read(
+        nodes: crate::node_read::read(
             &native.feature_histories,
             &datums,
             &native.feature_input_lanes,
@@ -1400,6 +1407,7 @@ fn face_roster(
                 directions: [None, None],
                 mirror_plane: None,
                 reverse: None,
+                table_pattern: None,
                 other_sources: false,
             }],
         );
@@ -1421,7 +1429,7 @@ fn face_roster(
     };
     let datums = crate::resolved_features::datums::Datums::default();
     let read = crate::design_read::DesignRead {
-        nodes: crate::design_read::nodes::read(
+        nodes: crate::node_read::read(
             &native.feature_histories,
             &datums,
             &native.feature_input_lanes,

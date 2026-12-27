@@ -145,6 +145,66 @@ Row ordinal 1 has `type_code = 1`, `subtype_code = 1`, and a `value` equal to th
 | 4 | 4 | `subtype_code` | `u32` | little | spec | type_code:u32 subtype_code:u32 value:u32 |
 | 8 | 4 | `value` | `u32` | little | spec | type_code:u32 subtype_code:u32 value:u32 |
 
+## `segment_table_header`
+
+Spec §2 · layout: byte offsets · size: 12 B
+
+Parsed by:
+- `crates/cadmpeg-codec-nx/src/decode/current_bodies.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `version` | `u32` | little | spec | version:u32 = 2 row_count:u32 next_segment_id:u32 · value `2` |
+| 4 | 4 | `row_count` | `u32` | little | spec | version:u32 = 2 row_count:u32 next_segment_id:u32 |
+| 8 | 4 | `next_segment_id` | `u32` | little | spec | version:u32 = 2 row_count:u32 next_segment_id:u32 |
+
+## `segment_table_row`
+
+Spec §2 · layout: byte offsets · size: 20 B
+
+Parsed by:
+- `crates/cadmpeg-codec-nx/src/decode/current_bodies.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `segment_id` | `u32` | little | spec | segment_id:u32 segment_type:u32 offset:u64 reference:u32 |
+| 4 | 4 | `segment_type` | `u32` | little | spec | segment_id:u32 segment_type:u32 offset:u64 reference:u32 |
+| 8 | 8 | `offset` | `u64` | little | spec | segment_id:u32 segment_type:u32 offset:u64 reference:u32 |
+| 16 | 4 | `reference` | `u32` | little | spec | segment_id:u32 segment_type:u32 offset:u64 reference:u32 |
+
+## `segment_table_end`
+
+Spec §2 · layout: byte offsets · size: 4 B
+
+The four bytes immediately after the last row of the counted segment table.
+
+Parsed by:
+- `crates/cadmpeg-codec-nx/src/decode/current_bodies.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `magic` | `bytes[4]` | n/a | spec | c0 d1 f1 ed · value `[192, 209, 241, 237]` |
+
+## `segment_shared_wrapper`
+
+Spec §2 · layout: byte offsets · size: 33 B
+
+The prefix of the wrapper up to the owner. The wrapper has no compressed stream.
+
+Parsed by:
+- `crates/cadmpeg-codec-nx/src/decode/current_bodies.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `marker` | `u32` | little | spec | A body segment with the wrapper marker `40000000` has no stream of its own. · value `1073741824` |
+| 24 | 4 | `share_kind` | `u32` | little | spec | `share_kind:u32 LE` at `+24` |
+| 29 | 4 | `owner_segment_id` | `u32` | little | spec | `owner_segment_id:u32 LE` at `+29` |
+
+Unstated regions:
+
+- `4..24` (20 B): Bytes +4..+24. The spec states nothing for these bytes.
+- `28..29` (1 B): Byte +28. The spec states nothing for this byte.
+
 ## `segment_stream_wrapper`
 
 Spec §2 · layout: byte offsets · size: 8 B
@@ -246,68 +306,6 @@ Signature-relative. `section_end = signature_offset + 16 + payload_size`. An ID-
 Unstated regions:
 
 - `4..8` (4 B): Bytes +4..+8. The spec describes no field between the signature and the payload size.
-
-## `jt_document_header`
-
-Spec §2.3 · layout: byte offsets · size: 105 B
-
-Byte order is zero and the reserved word is zero. Field offsets are derived by laying the spec's ordered field list out from the header start; the total 105 is the derived sum.
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 80 | `version_field` | `bytes[80]` | little | spec | Its header is `version_field[80], byte_order:u8 |
-| 80 | 1 | `byte_order` | `u8` | little | derived | Offset derived from the stated 80-byte version field. |
-| 81 | 4 | `reserved` | `u32` | little | derived | Offset derived by laying the stated ordered field list out from the header start. |
-| 85 | 4 | `toc_offset` | `u32` | little | derived | Offset derived by laying the stated ordered field list out from the header start. |
-| 89 | 16 | `lsg_segment_id` | `bytes[16]` | little | derived | Offset derived by laying the stated ordered field list out from the header start. |
-
-## `jt_toc_entry`
-
-Spec §2.3 · layout: byte offsets · size: 28 B
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 16 | `segment_id` | `bytes[16]` | little | spec | `segment_id[16], segment_offset:u32 LE |
-| 16 | 4 | `segment_offset` | `u32` | little | spec | segment_offset:u32 LE, segment_byte_len:u32 LE |
-| 20 | 4 | `segment_byte_len` | `u32` | little | spec | segment_byte_len:u32 LE, attributes[4] |
-| 24 | 4 | `attributes` | `bytes[4]` | little | spec | attributes[4] |
-
-## `jt_shape_lod_element_header`
-
-Spec §2.3 · layout: byte offsets · size: 25 B
-
-`element_byte_len` counts every byte after its own word, so `body` has length `element_byte_len - 21`.
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `element_byte_len` | `u32` | little | spec | `element_byte_len:u32 LE, object_type_id[16] |
-| 4 | 16 | `object_type_id` | `bytes[16]` | little | spec | object_type_id[16], object_base_type:u8 |
-| 20 | 1 | `object_base_type` | `u8` | little | spec | object_base_type:u8, object_id:u32 LE |
-| 21 | 4 | `object_id` | `u32` | little | spec | object_id:u32 LE, body[] |
-
-## `jt_tristrip_shape_node_family_data`
-
-Spec §2.3 · layout: byte offsets · size: 100 B
-
-Offsets are derived by laying the spec's ordered field list out from the block start; the stated 100-byte total for vertex version 1 confirms the arithmetic. Vertex version 2 appends `version_2_vertex_bindings:u64 LE` and occupies 108 bytes.
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 2 | `shape_version` | `u16` | little | spec | Its family data is `shape_version:u16 LE = 1, reserved_bounds[6]:f32 LE |
-| 2 | 24 | `reserved_bounds` | `f32[6]` | little | derived | Offset derived by laying the stated ordered field list out from the block start. |
-| 26 | 24 | `untransformed_bounds` | `f32[6]` | little | derived | Offset derived by laying the stated ordered field list out from the block start. |
-| 50 | 4 | `area` | `f32` | little | derived | Offset derived by laying the stated ordered field list out from the block start. |
-| 54 | 8 | `vertex_count_range` | `i32[2]` | little | derived | Offset derived by laying the stated ordered field list out from the block start. |
-| 62 | 8 | `node_count_range` | `i32[2]` | little | derived | Offset derived by laying the stated ordered field list out from the block start. |
-| 70 | 8 | `polygon_count_range` | `i32[2]` | little | derived | Offset derived by laying the stated ordered field list out from the block start. |
-| 78 | 4 | `memory_byte_len` | `u32` | little | derived | Offset derived by laying the stated ordered field list out from the block start. |
-| 82 | 4 | `compression_level` | `f32` | little | derived | Offset derived by laying the stated ordered field list out from the block start. |
-| 86 | 2 | `vertex_version` | `u16` | little | derived | Offset derived by laying the stated ordered field list out from the block start. |
-| 88 | 8 | `vertex_bindings` | `u64` | little | derived | Offset derived by laying the stated ordered field list out from the block start. |
-| 96 | 1 | `vertex_quantization_bits` | `u8` | little | derived | Offset derived by laying the stated ordered field list out from the block start. |
-| 97 | 1 | `normal_quantization_factor` | `u8` | little | derived | Offset derived by laying the stated ordered field list out from the block start. |
-| 98 | 1 | `texture_quantization_bits` | `u8` | little | derived | Offset derived by laying the stated ordered field list out from the block start. |
-| 99 | 1 | `color_quantization_bits` | `u8` | little | derived | Offset derived by laying the stated ordered field list out from the block start; it closes the stated 100-byte total exactly. |
 
 ## `toggle_information_stream`
 
@@ -465,4 +463,3 @@ Parsed by:
 | Area | Spec | Reason |
 | ---- | ---- | ------ |
 | OM record grammars (§7.1) | §3.3 | About sixty fixed-literal token grammars with sequential field positions but no stated absolute offsets. They are slot layouts over a variable-width compact-index lane, so no byte arithmetic closes. |
-| Int32 Compressed Data Packet Mk. 2 (§2.3) | §2.3 | A most-significant-bit-first bit stream with `u6` and `u3` sub-fields; there are no byte offsets to state. |

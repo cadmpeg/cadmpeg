@@ -6,13 +6,14 @@
 use super::body_closures::stable_ref;
 use super::extrude_target::{changed_faces, exact_plane, profile_frame, Inputs};
 use super::face_boundaries::face_changes_across_state_chain;
-use super::face_operand_history::OwnNameFace;
+use super::face_operand_history::{FaceNames, OwnNameFace};
 use super::face_recipe::{own_name::named_faces, FaceRecipeIndex, MAX_FACE_RECIPE_MATCH_WORK};
 use crate::design::extrude_travel::{TravelEnd, TravelSides, TravelStart};
 use crate::design::extrusions::Extrusion;
 use crate::design::sketches::Sketch;
 use crate::loss::F3dLossCode;
 use cadmpeg_core::decode::WorkBudget;
+use cadmpeg_f3d_native::history_records::fast_map::FastSet;
 use cadmpeg_f3d_native::history_records::{AsmHistoricalPlane, AsmHistoricalTopology};
 use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
@@ -20,7 +21,6 @@ use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::units::UnitVector3;
-use std::collections::HashSet;
 
 type Plane = (Point3, UnitVector3);
 
@@ -58,14 +58,17 @@ impl BoundFace {
                     operand.id == face.operand && operand.resolved_face_slots == [face.bound]
                 })
             })
-            .map(|face| {
-                F3dLossCode::FeatureExtrudeFaceRecipeBoundFaceAssumed.note(format!(
-                    "Extrude face operand {} selects preceding face {}, whose complete boundary its recipe binds; the first prefix operand of the recipe names face {}, and the stored states do not support face {} alone (DR-335).",
-                    face.operand, face.bound, face.own, face.bound
-                ))
-            })
+            .map(|face| bound_face_loss(&face.operand, face.bound, face.own))
             .collect()
     }
+}
+
+/// The loss of an operand that selects `bound`, the face whose complete
+/// boundary its recipe binds, although the recipe names `own`.
+pub(super) fn bound_face_loss(operand: &str, bound: i64, own: i64) -> LossNote {
+    F3dLossCode::FeatureExtrudeFaceRecipeBoundFaceAssumed.note(format!(
+        "Extrude face operand {operand} selects preceding face {bound}, whose complete boundary its recipe binds; the first prefix operand of the recipe names face {own}, and the stored states do not support face {bound} alone (DR-335)."
+    ))
 }
 
 struct Limit<'a> {
@@ -77,7 +80,7 @@ struct Limit<'a> {
 
 struct StateChange<'a> {
     before: &'a AsmHistoricalTopology,
-    changed: HashSet<i64>,
+    changed: FastSet<i64>,
     caps: Vec<Plane>,
     linear_tolerance: f64,
     angular_tolerance: f64,
@@ -310,6 +313,7 @@ fn bind_limit(
         input.own_names.push(OwnNameFace {
             operand: operand.id.clone(),
             face: own,
+            names: FaceNames::FirstOperand,
         });
     }
 }
@@ -320,7 +324,7 @@ fn names_several_faces(operand: &DesignFaceOperand) -> bool {
         .iter()
         .flat_map(super::face_resolution::effective_faces)
         .filter_map(|face| stable_ref(face.as_str()))
-        .collect::<HashSet<_>>()
+        .collect::<FastSet<_>>()
         .len()
         > 1
 }

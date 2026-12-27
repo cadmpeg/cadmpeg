@@ -289,7 +289,7 @@ fn semantic_decode_admits_ir_entities_at_stage_boundaries() {
             continue;
         };
         if limit.dimension == cadmpeg_core::decode::ResourceDimension::Entities
-            && limit.operation == "step_dependency_decode"
+            && limit.operation == "step_carrier_index"
         {
             entity_limit = Some(limit);
             break;
@@ -331,7 +331,7 @@ pub(crate) fn decode_preserves_named_opaque_records_with_exact_byte_spans() {
 
 #[test]
 fn decode_retains_signature_opaque_without_verification_result() {
-    let bytes = include_bytes!("../signature/tests/data/sg04_openssl_detached.p21");
+    let bytes = include_bytes!("../parse/signature/tests/data/sg04_openssl_detached.p21");
     let result = EditableDecodeResult::from(decode_source(bytes));
 
     let signature = result

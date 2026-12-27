@@ -34,7 +34,7 @@ mod multiple_profiles;
 mod point_data_references;
 mod text_selections;
 
-fn compact_identity(sketch: u64, point: u64) -> Vec<u8> {
+pub(super) fn compact_identity(sketch: u64, point: u64) -> Vec<u8> {
     let mut identity = vec![0; 10];
     identity.extend_from_slice(&sketch.to_le_bytes());
     identity.extend_from_slice(&point.to_le_bytes());

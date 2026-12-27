@@ -25,6 +25,7 @@ pub(crate) enum FreecadLossCode {
     TemplateNotTransferred,
     WriterRecordOmitted,
     WriterHistoryOmitted,
+    WriterHistoryFrozen,
     WriterIntervalAssumed,
     WriterPlaneAssumed,
     WriterLineLengthAssumed,
@@ -65,6 +66,7 @@ pub(crate) enum FreecadLossCode {
     FeatureRemovalWithoutBase,
     FeaturePrimitivePlacementUnresolved,
     FeatureLinkPlacementUnresolved,
+    FeatureLinkContentUnresolved,
     FeatureJointUnresolved,
     FeatureJointDistanceUnresolved,
     FeatureJointDistanceFormAssumed,
@@ -138,6 +140,7 @@ impl FreecadLossCode {
             Self::DrawingViewAxisNotTransferred => "drawing.view-axis-not-transferred",
             Self::WriterRecordOmitted => "writer.record-omitted",
             Self::WriterHistoryOmitted => "writer.history-omitted",
+            Self::WriterHistoryFrozen => "writer.history-frozen",
             Self::WriterIntervalAssumed => "writer.interval-assumed",
             Self::WriterPlaneAssumed => "writer.plane-assumed",
             Self::WriterLineLengthAssumed => "writer.line-length-assumed",
@@ -167,6 +170,7 @@ impl FreecadLossCode {
             Self::FeatureCyclicHistory => "feature.cyclic-history",
             Self::FeaturePrimitivePlacementUnresolved => "feature.primitive-placement-unresolved",
             Self::FeatureLinkPlacementUnresolved => "feature.link-placement-unresolved",
+            Self::FeatureLinkContentUnresolved => "feature.link-content-unresolved",
             Self::FeatureJointUnresolved => "feature.joint-unresolved",
             Self::FeatureJointDistanceUnresolved => "feature.joint-distance-unresolved",
             Self::FeatureJointDistanceFormAssumed => "feature.joint-distance-form-assumed",
@@ -287,6 +291,7 @@ impl FreecadLossCode {
             | Self::TopologyLocationIdentityBounded => Severity::Blocking,
             Self::WriterRecordOmitted
             | Self::WriterHistoryOmitted
+            | Self::WriterHistoryFrozen
             | Self::WriterIntervalAssumed
             | Self::WriterPlaneAssumed
             | Self::WriterLineLengthAssumed
@@ -317,6 +322,7 @@ impl FreecadLossCode {
             | Self::ParameterBindingUnheld
             | Self::ParameterExpressionDisagrees
             | Self::FeatureLinkPlacementUnresolved
+            | Self::FeatureLinkContentUnresolved
             | Self::FeatureJointUnresolved
             | Self::FeatureJointDistanceUnresolved
             | Self::FeatureJointDistanceFormAssumed
@@ -382,7 +388,9 @@ impl FreecadLossCode {
                 LossTaxonomy::GeometryNotTransferred
             }
             Self::WriterPlaneAssumed => LossTaxonomy::CarrierAxisInferred,
-            Self::WriterHistoryOmitted => LossTaxonomy::ParametricRecordOmitted,
+            Self::WriterHistoryOmitted | Self::WriterHistoryFrozen => {
+                LossTaxonomy::ParametricRecordOmitted
+            }
             Self::WriterRecordOmitted
             | Self::WriterIntervalAssumed
             | Self::WriterLineLengthAssumed => LossTaxonomy::RecordNotTyped,
@@ -414,6 +422,7 @@ impl FreecadLossCode {
             | Self::FeatureRemovalWithoutBase
             | Self::FeaturePrimitivePlacementUnresolved
             | Self::FeatureLinkPlacementUnresolved
+            | Self::FeatureLinkContentUnresolved
             | Self::FeatureJointUnresolved
             | Self::FeatureJointDistanceUnresolved
             | Self::FeatureJointDistanceFormAssumed
@@ -532,6 +541,7 @@ mod tests {
                 "drawing.template-not-transferred",
                 "writer.record-omitted",
                 "writer.history-omitted",
+                "writer.history-frozen",
                 "writer.interval-assumed",
                 "writer.plane-assumed",
                 "writer.line-length-assumed",
@@ -572,6 +582,7 @@ mod tests {
                 "feature.removal-without-base",
                 "feature.primitive-placement-unresolved",
                 "feature.link-placement-unresolved",
+                "feature.link-content-unresolved",
                 "feature.joint-unresolved",
                 "feature.joint-distance-unresolved",
                 "feature.joint-distance-form-assumed",

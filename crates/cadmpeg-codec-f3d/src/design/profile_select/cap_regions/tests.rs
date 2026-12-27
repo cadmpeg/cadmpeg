@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::test_support::empty_sketch;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use std::f64::consts::TAU;
@@ -303,6 +304,51 @@ fn rows_that_contradict_an_edge_reading_read_no_cap() {
         origin: Point3::new(0.5, 0.625, 2.0),
         direction: Vector3::new(1.0, 0.0, 0.0),
     });
+    assert!(face_cap(&xy_frame(), &topology, CAP, TOLERANCE).is_none());
+}
+
+/// The unit square whose side from (1, 1) to (0, 1) is stored on the line through
+/// `origin` that rises by `rise` over a distance of one.
+fn square_with_a_turned_line(origin: (f64, f64), rise: f64) -> AsmHistoricalTopology {
+    let mut topology = loop_topology(&unit_square_corners(), &[(0, 1), (1, 2), (2, 3), (3, 0)]);
+    straight_carriers(&mut topology);
+    topology.curve_axes[2].origin = Point3::new(origin.0, origin.1, 2.0);
+    topology.curve_axes[2].direction = Vector3::new(-7.0, -7.0 * rise, 0.0);
+    topology
+}
+
+#[test]
+fn a_cap_edge_is_straight_when_its_ends_lie_at_its_stored_line() {
+    let read = |origin, rise| {
+        let topology = square_with_a_turned_line(origin, rise);
+        face_cap(&xy_frame(), &topology, CAP, TOLERANCE)
+    };
+    for (origin, rise) in [
+        ((1.0, 1.0), 1e-7),
+        ((0.0, 1.0), -9e-7),
+        ((0.5, 1.0), 1.8e-6),
+    ] {
+        let cap = read(origin, rise).unwrap();
+        assert!(matches!(cap.pieces[2], super::PlanarSegment::Line { .. }));
+        assert!((polygon_area(&cap.loops[0]).abs() - 1.0).abs() < 1e-12);
+    }
+    for (origin, rise) in [
+        ((1.0, 1.0), 2e-6),
+        ((0.0, 1.0), 2e-6),
+        ((0.5, 1.0 + 2e-6), 0.0),
+    ] {
+        assert!(read(origin, rise).is_none(), "{origin:?} {rise}");
+    }
+}
+
+#[test]
+fn a_circle_smaller_than_the_tolerance_is_no_stored_line() {
+    let corners = [(0.0, 0.0), (1.5e-6, 0.0), (1.0, 1.0), (0.0, 1.0)];
+    let mut topology = loop_topology(&corners, &[(0, 1), (1, 2), (2, 3), (3, 0)]);
+    straight_carriers(&mut topology);
+    assert!(face_cap(&xy_frame(), &topology, CAP, TOLERANCE).is_some());
+    topology.curve_axes[0].origin = Point3::new(0.75e-6, 0.0, 2.0);
+    topology.curve_axes[0].direction = Vector3::new(0.0, 0.0, 1.0);
     assert!(face_cap(&xy_frame(), &topology, CAP, TOLERANCE).is_none());
 }
 
@@ -712,7 +758,7 @@ fn a_cut_through_an_x_braced_window_selects_its_four_openings() {
         loss.code,
         F3dLossCode::FeatureProfileCutRegionsAssumed.kind()
     );
-    assert!(loss.message.starts_with("1 extrude profile selection(s)"));
+    assert_eq!(work.count(ProfileNotes::CUT_REGIONS), 1);
 }
 
 #[test]
@@ -962,26 +1008,10 @@ fn compact_cut_certificate_checks_region_side_carriers_and_stored_travel() {
                 Vector3::new(vector.x, 0.0, vector.y)
             }
         };
-        let loops =
-            cadmpeg_f3d_native::history_records::sole_relation_members(&after.face_loops, face)
-                .unwrap();
-        let coedges: Vec<_> = loops
-            .iter()
-            .flat_map(|loop_| {
-                cadmpeg_f3d_native::history_records::sole_relation_members(
-                    &after.loop_coedges,
-                    *loop_,
-                )
-                .unwrap()
-            })
-            .copied()
-            .collect();
-        let edges: Vec<_> = after
-            .coedge_topology
-            .iter()
-            .filter(|row| coedges.contains(&row.coedge))
-            .map(|row| row.edge)
-            .collect();
+        let edges: Vec<_> =
+            cadmpeg_f3d_native::history_records::face_points::FaceBoundaries::new(&after)
+                .stated_edges(face)
+                .collect();
         let vertices: Vec<_> = after
             .edge_vertices
             .iter()
@@ -1187,9 +1217,14 @@ fn selected_nested_interiors_without_a_hole_stay_native() {
     };
     let entities: Vec<_> = outer_entities.into_iter().chain(inner_entities).collect();
     crate::test_support::with_decode_context(|ctx| {
-        assert!(
-            super::overlap::regions_are_disjoint(&selected, &entities, TOLERANCE, ctx).unwrap()
-        );
+        assert!(super::overlap::regions_are_disjoint(
+            &selected,
+            &entities,
+            TOLERANCE,
+            &ProfileGeometryWork::new(),
+            ctx
+        )
+        .unwrap());
         let mut overlapping = selected.clone();
         let SketchProfileRegion::Trimmed {
             hole_boundaries, ..
@@ -1198,9 +1233,14 @@ fn selected_nested_interiors_without_a_hole_stay_native() {
             panic!("trimmed region");
         };
         hole_boundaries.clear();
-        assert!(
-            !super::overlap::regions_are_disjoint(&overlapping, &entities, TOLERANCE, ctx).unwrap()
-        );
+        assert!(!super::overlap::regions_are_disjoint(
+            &overlapping,
+            &entities,
+            TOLERANCE,
+            &ProfileGeometryWork::new(),
+            ctx
+        )
+        .unwrap());
     });
     sampled[0].nested.clear();
     assert!(trimmed_selection(&sampled, &[0, 1], TOLERANCE).is_none());

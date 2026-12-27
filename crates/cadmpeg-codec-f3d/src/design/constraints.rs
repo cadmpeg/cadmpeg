@@ -3,9 +3,10 @@
 //! Project sketch constraint relations.
 
 use crate::design::sketches::{
-    NativeOperandField, SketchCircularPattern, SketchCircularPatternInstance, SketchConstraint,
-    SketchGeometry, SketchNativeOperand,
+    CircularStep, NativeOperandField, SketchCircularPattern, SketchCircularPatternInstance,
+    SketchConstraint, SketchGeometry, SketchNativeOperand,
 };
+use crate::loss::named_records::NamedRecords;
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 
@@ -342,17 +343,15 @@ fn exact_rectangular_pattern(
     {
         return Ok(None);
     }
-    let Some(suppressed) =
-        crate::design::decode::sketch::sketch_pattern_suppressed_ordinals(relation)
-    else {
+    let Some(state) = crate::design::decode::sketch::sketch_pattern_state(relation) else {
         return Ok(None);
     };
-    let distance_form =
-        match crate::design::decode::sketch::rectangular_pattern_flags(relation.raw_bytes()) {
-            Some([0, 0, 0]) => RectangularPatternDistanceForm::AdjacentSpacing,
-            Some([1, 0, 0]) => RectangularPatternDistanceForm::SeedToFinalSpan,
-            _ => return Ok(None),
-        };
+    let distance_form = match state.rectangular_flags {
+        Some([0, 0, 0]) => RectangularPatternDistanceForm::AdjacentSpacing,
+        Some([1, 0, 0]) => RectangularPatternDistanceForm::SeedToFinalSpan,
+        _ => return Ok(None),
+    };
+    let suppressed = state.suppressed;
     let pattern = relation.definition.pattern();
     let Some(SketchPatternDefinition::Rectangular { directions }) = pattern else {
         return Ok(None);
@@ -706,7 +705,7 @@ fn exact_text_relation(
             }
             let mut glyphs = Vec::new();
             for source in glyph_transforms {
-                let Some(glyph) = super::components::neutral_affine(source.rows()) else {
+                let Some(glyph) = super::components::neutral_motion(source.rows()) else {
                     return Ok(None);
                 };
                 glyphs.push(glyph);
@@ -738,7 +737,7 @@ fn exact_circular_pattern(
     {
         return None;
     }
-    let suppressed = crate::design::decode::sketch::sketch_pattern_suppressed_ordinals(relation)?;
+    let suppressed = crate::design::decode::sketch::sketch_pattern_state(relation)?.suppressed;
     let pattern = relation.definition.pattern();
     let Some(SketchPatternDefinition::Circular {
         angle_parameter,
@@ -805,11 +804,17 @@ fn exact_circular_pattern(
         let Some(Some(seed)) = slots.first().copied() else {
             continue;
         };
-        let first_divisor = f64::from(evaluated_count.get());
-        let second_divisor = (evaluated_count.get() > 1)
-            .then(|| f64::from(evaluated_count.get() - 1))
-            .filter(|second| !scalar_close(first_divisor, *second));
-        for divisor in [Some(first_divisor), second_divisor].into_iter().flatten() {
+        let per_instance = f64::from(evaluated_count.get());
+        let per_gap = per_instance - 1.0;
+        for (step, divisor) in [
+            (CircularStep::PerInstance, per_instance),
+            (CircularStep::PerGap, per_gap),
+        ] {
+            if step == CircularStep::PerGap
+                && (per_gap < 1.0 || scalar_close(per_instance, per_gap))
+            {
+                continue;
+            }
             let mut instances = Vec::new();
             let mut valid = true;
             for (index, instance) in slots.iter().copied().enumerate().skip(1) {
@@ -842,7 +847,7 @@ fn exact_circular_pattern(
             if valid {
                 let seed_entities: Vec<_> = seed.iter().map(|entity| entity.id().clone()).collect();
                 let center = center.id().clone();
-                candidates.push((center, seed_entities, instances));
+                candidates.push((center, step, seed_entities, instances));
             }
         }
     }
@@ -850,11 +855,12 @@ fn exact_circular_pattern(
     if candidates.len() != 1 {
         return None;
     }
-    let (center, seed_entities, instances) = candidates.pop()?;
+    let (center, step, seed_entities, instances) = candidates.pop()?;
     Definition::CircularPattern {
         pattern: SketchCircularPattern {
             center,
             angle,
+            step,
             angle_parameter: angle_parameter.map(crate::record_ids::neutral_parameter_id),
             count_parameter: count_parameter.map(crate::record_ids::neutral_parameter_id),
             seed: seed_entities,
@@ -882,18 +888,7 @@ fn rotated_sketch_geometry_matches(
         scalar_within(first.u, second.u, linear_tolerance)
             && scalar_within(first.v, second.v, linear_tolerance)
     };
-    let angle_matches = |first: f64, second: f64, tolerance: f64| {
-        let delta = (first + angle - second).rem_euclid(std::f64::consts::TAU);
-        scalar_within(delta, 0.0, tolerance)
-            || scalar_within(delta, std::f64::consts::TAU, tolerance)
-    };
-    mapped_sketch_geometry_matches(
-        source,
-        result,
-        point_matches,
-        angle_matches,
-        linear_tolerance,
-    )
+    mapped_sketch_geometry_matches(source, result, point_matches, angle, linear_tolerance)
 }
 
 fn scalar_within(first: f64, second: f64, tolerance: f64) -> bool {
@@ -917,26 +912,25 @@ fn translated_sketch_geometry_matches(
         scalar_within(first.u + translation.u, second.u, linear_tolerance)
             && scalar_within(first.v + translation.v, second.v, linear_tolerance)
     };
-    mapped_sketch_geometry_matches(
-        source,
-        result,
-        point_matches,
-        scalar_within,
-        linear_tolerance,
-    )
+    mapped_sketch_geometry_matches(source, result, point_matches, 0.0, linear_tolerance)
 }
 
-/// Whether `result` is `source` under a map that `point_matches` and
-/// `angle_matches` recognize. The last argument of `angle_matches` is the
-/// angle that `linear_tolerance` subtends on the arc. Radii agree within
+/// Whether `result` is `source` under a map that `point_matches` recognizes and
+/// that turns directions by `turn`. Arc angles agree up to whole turns, within
+/// the angle that `linear_tolerance` subtends on the arc. Radii agree within
 /// `linear_tolerance`; NURBS knots and weights do not change.
 fn mapped_sketch_geometry_matches(
     source: &crate::design::sketches::SketchGeometry,
     result: &crate::design::sketches::SketchGeometry,
     point_matches: impl Fn(Point2, Point2) -> bool,
-    angle_matches: impl Fn(f64, f64, f64) -> bool,
+    turn: f64,
     linear_tolerance: f64,
 ) -> bool {
+    let angle_matches = |first: f64, second: f64, tolerance: f64| {
+        let delta = (first + turn - second).rem_euclid(std::f64::consts::TAU);
+        scalar_within(delta, 0.0, tolerance)
+            || scalar_within(delta, std::f64::consts::TAU, tolerance)
+    };
     match (source, result) {
         (
             SketchGeometry::Curve(PlanarCurve::Point(first)),
@@ -1143,10 +1137,10 @@ pub(crate) fn fixed_point_losses(
         })
         .filter_map(|constraint| constraint.native_ref.as_deref())
         .collect::<std::collections::BTreeSet<_>>();
-    let mut counts = std::collections::BTreeMap::<&str, [usize; 3]>::new();
+    let mut counts = std::collections::BTreeMap::<&str, [NamedRecords; 3]>::new();
     for (point, entity) in fixed_points(points, entities) {
         let projected = entity.is_some() || stated.contains(point.id.as_str());
-        counts.entry(stream(point)).or_default()[usize::from(!projected)] += 1;
+        counts.entry(stream(point)).or_default()[usize::from(!projected)].push(&point.id);
     }
     let fixed_curves = curves
         .iter()
@@ -1164,24 +1158,27 @@ pub(crate) fn fixed_point_losses(
         .iter()
         .filter(|point| point.fixed_lane_outside_form() && !ends_fixed_curves(point))
     {
-        counts.entry(stream(point)).or_default()[2] += 1;
+        counts.entry(stream(point)).or_default()[2].push(&point.id);
     }
     let mut losses = Vec::new();
     for (stream, [projected, unprojected, outside]) in counts {
-        if projected != 0 {
-            losses.push(crate::loss::F3dLossCode::SketchFixedPointAssumed.note(format!(
-                "{projected} sketch point(s) in {stream} have the form that f3d.md §3.1 gives for a fixed point; each projects to a planar sketch entity, or to a point of a spatial sketch that sets no other flag lane, that no relation names, and that no stated relation or dimension uses, is read as a fixed point, and states a Fixed relation."
-            )));
+        if !projected.is_empty() {
+            losses.push(crate::loss::F3dLossCode::SketchFixedPointAssumed.note_records(
+                &projected,
+                &format!("sketch point(s) in {stream} have the form that f3d.md §3.1 gives for a fixed point; each projects to a planar sketch entity, or to a point of a spatial sketch that sets no other flag lane, that no relation names, and that no stated relation or dimension uses, is read as a fixed point, and states a Fixed relation."),
+            ));
         }
-        if unprojected != 0 {
-            losses.push(crate::loss::F3dLossCode::SketchFixedPointUnprojected.note(format!(
-                "{unprojected} sketch point(s) in {stream} have the form that f3d.md §3.1 gives for a fixed point but project to no planar sketch entity and to no point of a spatial sketch that sets no other flag lane, that no relation names, and that no stated relation or dimension uses; the reader emits no Fixed relation for them."
-            )));
+        if !unprojected.is_empty() {
+            losses.push(crate::loss::F3dLossCode::SketchFixedPointUnprojected.note_records(
+                &unprojected,
+                &format!("sketch point(s) in {stream} have the form that f3d.md §3.1 gives for a fixed point but project to no planar sketch entity and to no point of a spatial sketch that sets no other flag lane, that no relation names, and that no stated relation or dimension uses; the reader emits no Fixed relation for them."),
+            ));
         }
-        if outside != 0 {
-            losses.push(crate::loss::F3dLossCode::SketchFixedLaneUnassigned.note(format!(
-                "{outside} sketch point(s) in {stream} store `1` in flag lane 3 and `0` in lane 5 without the form that f3d.md §3.1 gives for a fixed point, and a curve that ends at each is not fixed or the point ends no curve; the reader emits no Fixed relation for them, and their native flags keep lane 3."
-            )));
+        if !outside.is_empty() {
+            losses.push(crate::loss::F3dLossCode::SketchFixedLaneUnassigned.note_records(
+                &outside,
+                &format!("sketch point(s) in {stream} store `1` in flag lane 3 and `0` in lane 5 without the form that f3d.md §3.1 gives for a fixed point, and a curve that ends at each is not fixed or the point ends no curve; the reader emits no Fixed relation for them, and their native flags keep lane 3."),
+            ));
         }
     }
     losses

@@ -49,8 +49,8 @@ use cadmpeg_ir::geometry::{
     procedural_surfaces::ProceduralSurfaceDefinition,
     SolvedSurfaceGeometry, SurfaceGeometry,
 };
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{CurveId, PcurveId, ProceduralCurveId, SurfaceId};
-use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, FiniteVector3};
@@ -864,9 +864,7 @@ fn unseeded_nurbs_surface_parameters_with_index_and_budget(
     fit_tolerance: f64,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
-    let coarse = if let Some(domain) =
-        surface_parameter_domain_with_index(index, surface_id, geometry_budget.ctx)?
-    {
+    let coarse = if let Some(domain) = surface_parameter_domain_with_index(index, surface_id) {
         coarse_model_surface_parameters(index, surface_id, point, domain, geometry_budget)?
     } else {
         None
@@ -2231,10 +2229,14 @@ pub(super) fn attempt_in_order<'t, T: Sync, B: Sync, R: Send>(
 ) -> Result<(), cadmpeg_core::CodecError> {
     let projections = super::geometry_work::projections::Projections::current();
     for batch in tasks.chunks(SPECULATIVE_LANES_PER_WORKER * workers.max(1)) {
-        let forks = match (workers > 1 && batch.len() > 1).then(&ahead).flatten() {
+        let batch_workers = workers.min(batch.len() / 2);
+        let forks = match (batch_workers > 1 && batch.len() >= 8)
+            .then(&ahead)
+            .flatten()
+        {
             Some(inputs) => {
                 let batch_grids = &*grids;
-                ctx.fork_each(workers, batch, |fork, task| {
+                ctx.fork_each(batch_workers, batch, |fork, task| {
                     super::geometry_work::projections::Projections::scoped(
                         projections.as_ref(),
                         || speculate(fork, &inputs, batch_grids, task),
@@ -2542,7 +2544,7 @@ pub(super) fn attempt_in_order_conflict_aware_with_speculation<'t, T: Sync, B: S
             }
         }
 
-        if launch.len() <= 1 {
+        if launch.len() < 4 {
             prefetched.pop_front();
             if !commit_conflict_aware_step(
                 grids,
@@ -2561,7 +2563,7 @@ pub(super) fn attempt_in_order_conflict_aware_with_speculation<'t, T: Sync, B: S
         let batch_grids = &*grids;
         let forks = ctx.fork_each_with(
             cadmpeg_core::decode::ForkOptions {
-                workers,
+                workers: workers.min(launch.len()),
                 max_inflight_weight: None,
             },
             &launch,
@@ -2887,15 +2889,32 @@ fn attempt_support_uv_lane(
                     let candidate = match &surface.geometry {
                         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
                             if let Some(seed) = seed {
-                                fit_nurbs_surface_parameter_locally(
-                                    geometry_budget.ctx,
-                                    nurbs,
-                                    *point,
-                                    Some(seed),
-                                    solve_tolerance,
-                                    geometry_budget,
-                                )?
-                                .map(|parameters| (parameters.get(), true))
+                                let tight = if origin == SeedOrigin::Decoded
+                                    && solve_tolerance > LINEAR_RESOLUTION_MM
+                                {
+                                    fit_nurbs_surface_parameter_locally(
+                                        geometry_budget.ctx,
+                                        nurbs,
+                                        *point,
+                                        Some(seed),
+                                        LINEAR_RESOLUTION_MM,
+                                        geometry_budget,
+                                    )?
+                                } else {
+                                    None
+                                };
+                                let fitted = match tight {
+                                    Some(parameters) => Some(parameters),
+                                    None => fit_nurbs_surface_parameter_locally(
+                                        geometry_budget.ctx,
+                                        nurbs,
+                                        *point,
+                                        Some(seed),
+                                        solve_tolerance,
+                                        geometry_budget,
+                                    )?,
+                                };
+                                fitted.map(|parameters| (parameters.get(), true))
                             } else {
                                 unseeded_nurbs_surface_parameters_with_index_and_budget(
                                     model_index,
@@ -2921,16 +2940,7 @@ fn attempt_support_uv_lane(
                                 BlendSectionDomain::Canonical
                             };
                             let mut parameters =
-                            super::revolution::axis_revolution_surface_parameters_with_index_and_budget(
-                                model_index,
-                                surface_id,
-                                *point,
-                                seed,
-                                solve_tolerance,
-                                geometry_budget,
-                            )?;
-                            if parameters.is_none() {
-                                parameters = super::sweep::linear_sweep_surface_parameters_with_index_and_budget(
+                                super::swept::swept_surface_parameters_with_index_and_budget(
                                     model_index,
                                     surface_id,
                                     *point,
@@ -2938,7 +2948,6 @@ fn attempt_support_uv_lane(
                                     solve_tolerance,
                                     geometry_budget,
                                 )?;
-                            }
                             if parameters.is_none() && source_chart_available {
                                 if let Some((source_pcurve, source_surface)) =
                                     source_pcurve.zip(other_surface_id)
@@ -3042,7 +3051,7 @@ fn attempt_support_uv_lane(
                                     geometry_budget,
                                 )?;
                             }
-                            if parameters.is_none() {
+                            if parameters.is_none() && seed.is_none() {
                                 let mut uncached_grid = None;
                                 if !grids.contains(surface_id) {
                                     let grid = blend_surface_parameter_grid_with_index_and_budget(
@@ -3051,9 +3060,8 @@ fn attempt_support_uv_lane(
                                         0,
                                         geometry_budget,
                                     )?;
-                                    if origin == SeedOrigin::Decoded
-                                        && (!geometry_budget.exhausted()
-                                            || lane_geometry_budget.exhausted())
+                                    if !geometry_budget.exhausted()
+                                        || lane_geometry_budget.exhausted()
                                     {
                                         grids.insert(surface_id.clone(), grid);
                                     } else {
@@ -5106,7 +5114,8 @@ fn measure_departures(
         done += 1;
     }
     let rest = &mut statements[done..];
-    if rest.len() <= 2 || schedule.workers <= 1 {
+    let min_parallel = if started.is_none() { 8 } else { 4 };
+    if rest.len() < min_parallel || schedule.workers <= 1 {
         for statement in rest {
             statement.finish(index, budget)?;
         }

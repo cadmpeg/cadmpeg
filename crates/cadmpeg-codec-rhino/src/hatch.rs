@@ -9,10 +9,13 @@ use cadmpeg_core::decode::View;
 use crate::mesh::MeshExpand;
 
 use crate::chunks::{checked_count_bytes, chunk_at, ArchiveVersion, FramingError};
-use crate::curves::{DecodedCurve, DecodedGeometry, GeometryError};
-use crate::objects::{parse_class_wrapper, ClassUserdata, UserdataDescriptor};
-use crate::settings::{CoordinateLane, MillimeterScale, Plane};
-use crate::wire::{scaled_coordinate, Uuid};
+use crate::class_wrapper::{
+    parse_class_wrapper, userdata_records, ClassUserdata, UserdataDescriptor, UserdataSource,
+};
+use crate::curves::{DecodedCurve, DecodedGeometry};
+use crate::geometry_error::GeometryError;
+use crate::settings::{scaled_coordinate, CoordinateLane, MillimeterScale, Plane};
+use crate::wire::Uuid;
 use cadmpeg_core::decode::collect::ExactVec;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 use cadmpeg_ir::units::FiniteVector;
@@ -300,11 +303,12 @@ pub(crate) fn apply_userdata(
     let mut last_basepoint = None;
     let mut errors = Vec::new();
     let mut first_gradient = None;
-    for extra in userdata
-        .iter()
-        .filter_map(UserdataDescriptor::known)
-        .filter(|value| value.class_uuid == V5_HATCH_EXTRA && value.item_uuid == V5_HATCH_EXTRA)
-    {
+    for extra in userdata_records(
+        userdata,
+        V5_HATCH_EXTRA,
+        V5_HATCH_EXTRA,
+        UserdataSource::Any,
+    ) {
         match parse_userdata(data, extra, archive, scale) {
             Ok(basepoint) => last_basepoint = Some(basepoint),
             Err(error) => errors.push(error),
@@ -434,11 +438,11 @@ fn gradient_point(
 ) -> Result<Option<[FiniteReal; 3]>, GeometryError> {
     let offset = reader.position();
     let values = [reader.f64()?, reader.f64()?, reader.f64()?];
-    if values.into_iter().any(crate::history::v11::is_unset) {
+    if values.into_iter().any(crate::wire::is_unset) {
         return Ok(None);
     }
     let invalid = || GeometryError::malformed(offset, format!("{label} is invalid"));
-    let [x, y, z] = values.map(|value| crate::wire::scaled_coordinate(value, scale));
+    let [x, y, z] = values.map(|value| crate::settings::scaled_coordinate(value, scale));
     Ok(Some([
         x.map_err(|unscaled| unscaled.charge(invalid()))?,
         y.map_err(|unscaled| unscaled.charge(invalid()))?,
@@ -477,13 +481,13 @@ fn parse_userdata(
     }
     reader.take(16)?;
     let basepoint = [
-        crate::wire::scaled_coordinate(reader.f64()?, scale).map_err(|unscaled| {
+        crate::settings::scaled_coordinate(reader.f64()?, scale).map_err(|unscaled| {
             unscaled.charge(GeometryError::malformed(
                 reader.position() - 8,
                 "invalid V5 hatch base point",
             ))
         })?,
-        crate::wire::scaled_coordinate(reader.f64()?, scale).map_err(|unscaled| {
+        crate::settings::scaled_coordinate(reader.f64()?, scale).map_err(|unscaled| {
             unscaled.charge(GeometryError::malformed(
                 reader.position() - 8,
                 "invalid V5 hatch base point",
@@ -500,7 +504,7 @@ pub(crate) mod tests {
         apply_userdata, decode, GradientKind, LoopKind, GRADIENT_COLOR_DATA, V5_HATCH_EXTRA,
     };
     use crate::chunks::ArchiveVersion;
-    use crate::objects::{ClassUserdata, UserdataDescriptor};
+    use crate::class_wrapper::{ClassUserdata, UserdataDescriptor};
     use crate::settings::MillimeterScale;
     use crate::test_support::test_archive::{class_wrapper, polyline_payload, POLYLINE_CLASS};
     use crate::wire::Uuid;

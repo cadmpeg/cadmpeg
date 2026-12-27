@@ -31,15 +31,14 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FiniteVector, NonzeroVector};
 use cadmpeg_ir::CadIr;
 
-use super::{
-    neutral_drawing_id, role_of, scalar_property, source_links, vector_property, LinkTargets, Role,
-};
+use super::{scalar_property, source_links, vector_property};
 use crate::annotation::hosts::Hosts;
-use crate::annotation::{
-    bool_property, enumeration_entry, enumeration_property, optional_scalar_property,
-};
+use crate::annotation::optional_scalar_property;
 use crate::design::{draft, is_design_object};
+use crate::drawing_roles::neutral_drawing_id;
+use crate::drawing_roles::{role_of, LinkTargets, Role};
 use crate::facts::{attribute, link_targets, link_text, point, Facts};
+use crate::facts::{bool_property, enumeration_entry, enumeration_property};
 use crate::loss::FreecadLossCode;
 use crate::native::{id_key, sole_named_property, DrawingRecord, ObjectRecord, PropertyRecord};
 
@@ -171,9 +170,7 @@ pub(crate) fn resolve_targets(
         let mut own = HashMap::new();
         for (native, target) in stated {
             if let Some(native) = native {
-                own.entry(id_key(native).to_owned())
-                    .and_modify(|claimed| *claimed = None)
-                    .or_insert(Some(target));
+                cadmpeg_core::decode::insert_unique(&mut own, id_key(native).to_owned(), target);
             }
         }
         for (object, target) in own {

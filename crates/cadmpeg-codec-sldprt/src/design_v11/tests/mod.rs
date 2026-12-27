@@ -116,8 +116,16 @@ fn objects<'a>(
     lanes: &'a [crate::records::FeatureInputLane],
 ) -> super::read::objects::Objects<'a> {
     let ctx = service_decode_context();
-    super::read::objects::Objects::read(&ctx, &[], histories, lanes, None, witnessed(), None)
-        .unwrap()
+    super::read::objects::Objects::read(
+        &ctx,
+        &[],
+        histories,
+        lanes,
+        (None, None),
+        witnessed(),
+        &crate::resolved_features::stream_votes::StreamVotes::default(),
+    )
+    .unwrap()
 }
 
 pub(super) fn no_ids() -> super::Persistent<'static> {
@@ -896,6 +904,7 @@ fn a_sketch_and_its_extrude_are_typed_with_their_dimensions() {
             length_places: None,
             bound: typed.bound,
             conic_ratio: std::collections::HashSet::new(),
+            turns: std::collections::HashSet::new(),
             measured: typed.measured,
             driven: typed.references,
             manager: std::collections::HashMap::new(),
@@ -1044,7 +1053,7 @@ fn typed_timeline_with<'a>(
     let ctx = service_decode_context();
     let datums = crate::resolved_features::datums::Datums::default();
     let read = crate::design_read::DesignRead {
-        nodes: crate::design_read::nodes::read(&native.feature_histories, &datums, lanes).unwrap(),
+        nodes: crate::node_read::read(&native.feature_histories, &datums, lanes).unwrap(),
         parameters: crate::history::parameters::project_parameters(&ctx, &native.feature_histories)
             .unwrap(),
         ..Default::default()
@@ -1191,6 +1200,7 @@ fn a_reference_dimension_makes_the_tree_parameter_it_binds_driven() {
             length_places: None,
             bound: typed.bound,
             conic_ratio: std::collections::HashSet::new(),
+            turns: std::collections::HashSet::new(),
             measured: typed.measured,
             driven: typed.references,
             manager: std::collections::HashMap::new(),
@@ -1420,6 +1430,7 @@ fn assert_sketch_stated(
             length_places: None,
             bound: typed.bound.clone(),
             conic_ratio: std::collections::HashSet::new(),
+            turns: std::collections::HashSet::new(),
             measured: typed.measured.clone(),
             driven: typed.references.clone(),
             manager: std::collections::HashMap::new(),
@@ -1704,7 +1715,7 @@ fn a_configuration_whose_bodies_are_current_bodies_charges_a_loss() {
         .map(|body| body.id.clone())
         .collect::<Vec<_>>();
     let native = crate::test_support::native::sldprt_native(&ir);
-    let mut stored = crate::design_read::configurations::read(&native.feature_histories).unwrap();
+    let mut stored = crate::configuration::read(&native.feature_histories).unwrap();
     stored
         .iter_mut()
         .find(|configuration| configuration.name.as_deref() == Some("First"))

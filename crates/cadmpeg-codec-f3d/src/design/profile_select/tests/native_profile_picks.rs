@@ -6,6 +6,7 @@ use super::super::{
     bind_face_source_profiles, bind_loft_and_revolve_sketch_selections, BoundSketchSelections,
     SketchProfileResolution,
 };
+use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse, SketchGeometry};
 use crate::loss::F3dLossCode;
@@ -119,6 +120,8 @@ impl Circles {
             sketch_entities: &self.entities,
             spatial_sketches: &[],
             spatial_sketch_entities: &[],
+            histories: &[],
+            scope_histories: super::no_scope_histories(),
             linear_tolerance: 1.0e-7,
             angular_tolerance: 1.0e-9,
         }
@@ -352,23 +355,18 @@ fn each_loft_section_that_meets_the_arrangement_cap_is_counted() {
     let work = super::super::ProfileGeometryWork::with_arrangement_work(0);
     let (bound, _, _) = bind_loft_with(&work, 2, ANNULUS, ONCE);
     assert!(bound.profiles.is_empty());
-    let capped = |losses: &[cadmpeg_ir::report::loss::LossNote]| {
+    assert_eq!(work.count(ProfileNotes::ARRANGEMENT_SKIPPED), 2);
+    let losses = work.losses();
+    assert_eq!(
         losses
             .iter()
             .filter(|loss| loss.code == F3dLossCode::FeatureProfileArrangementCapped.kind())
-            .map(|loss| loss.message.clone())
-            .collect::<Vec<_>>()
-    };
-    let messages = capped(&work.losses());
-    let [message] = messages.as_slice() else {
-        panic!("one capped loss: {messages:?}");
-    };
-    assert!(
-        message.starts_with("2 extrude profile selection(s)"),
-        "{message}"
+            .count(),
+        1
     );
     work.finish_selection();
-    assert_eq!(capped(&work.losses()), messages);
+    assert_eq!(work.count(ProfileNotes::ARRANGEMENT_SKIPPED), 2);
+    assert_eq!(work.losses(), losses);
 }
 
 #[test]

@@ -520,6 +520,103 @@ fn a_ruled_surface_takes_the_model_curve_of_a_type_142_rail() {
     assert_valid_model(result.ir());
 }
 
+/// A quadratic rail over `[0, 1]` through the plane of height `z`.
+fn curved_rail(poles: [[f64; 2]; 3], z: f64) -> OwnedTestEntity {
+    let poles: String = poles
+        .iter()
+        .flat_map(|[x, y]| [x, y, &z].map(|value| format!("{value},")))
+        .collect();
+    OwnedTestEntity::new(
+        126,
+        0,
+        "RAIL",
+        "00010000",
+        format!("126,2,2,0,0,1,0,0,0,0,1,1,1,1,1,1,{poles}0,1,0,0,1;"),
+    )
+}
+
+const RAIL_POLES: [[f64; 2]; 3] = [[0.0, 0.0], [1.0, 2.0], [3.0, 0.0]];
+
+#[test]
+fn rails_that_are_translates_rule_a_surface_of_equal_arc_length() {
+    let mut reversed = RAIL_POLES;
+    reversed.reverse();
+    for (second, direction) in [(RAIL_POLES, 0), (reversed, 1)] {
+        let result = decode(owned_test_file(&[
+            curved_rail(RAIL_POLES, 0.0),
+            curved_rail(second, 4.0),
+            OwnedTestEntity::new(
+                118,
+                0,
+                "RULED",
+                "00000000",
+                format!("118,1,3,{direction},0;"),
+            ),
+        ]));
+        assert_eq!(
+            nurbs_surface_at(first_nurbs_surface(&result), 0.25, 0.5),
+            Ok(Point3::new(0.5625, 0.75, 2.0))
+        );
+        assert_valid_model(result.ir());
+    }
+
+    let mut other = RAIL_POLES;
+    other[1][0] = 1.1;
+    let result = decode(owned_test_file(&[
+        curved_rail(RAIL_POLES, 0.0),
+        curved_rail(other, 4.0),
+        OwnedTestEntity::new(118, 0, "RULED", "00000000", "118,1,3,0,0;"),
+    ]));
+    assert!(result.ir().geometry.surfaces.is_empty());
+}
+
+/// The carrier of the surface has the parameters of its rails, and the source
+/// parameters are fractions of their arc lengths.
+#[test]
+fn a_parameter_curve_on_a_surface_of_equal_arc_length_is_not_read() {
+    let face = |preference: u8| {
+        decode(owned_test_file(&[
+            curved_rail(RAIL_POLES, 0.0),
+            curved_rail(RAIL_POLES, 4.0),
+            OwnedTestEntity::new(118, 0, "RULED", "00010000", "118,1,3,0,0;"),
+            OwnedTestEntity::new(110, 0, "END", "00010000", "110,3,0,0,3,0,4;"),
+            curved_rail([RAIL_POLES[2], RAIL_POLES[1], RAIL_POLES[0]], 4.0),
+            OwnedTestEntity::new(110, 0, "START", "00010000", "110,0,0,4,0,0,0;"),
+            OwnedTestEntity::new(102, 0, "MODEL", "00010000", "102,4,1,7,9,11;"),
+            OwnedTestEntity::new(
+                106,
+                63,
+                "PCURVE",
+                "00010500",
+                "106,1,5,0,0,0,1,0,1,1,0,1,0,0;",
+            ),
+            OwnedTestEntity::new(
+                142,
+                0,
+                "ONSURF",
+                "00010000",
+                format!("142,0,5,15,13,{preference};"),
+            ),
+            OwnedTestEntity::new(144, 0, "TRIMMED", "00000000", "144,5,1,0,17;"),
+        ]))
+    };
+    let result = face(2);
+    assert_eq!(
+        result.ir().geometry.faces.len(),
+        1,
+        "{:#?}",
+        result.report().losses
+    );
+    assert!(result
+        .ir()
+        .geometry
+        .coedges
+        .iter()
+        .all(|coedge| coedge.pcurves.is_empty()));
+    assert_valid_model(result.ir());
+    assert!(face(1).ir().geometry.faces.is_empty());
+}
+
 #[test]
 fn a_revolution_names_the_model_curve_of_a_type_142_generatrix() {
     let mut entities = Vec::from(curve_on_surface(OwnedTestEntity::new(
@@ -860,6 +957,26 @@ fn ruled_rails_over_the_blend_limit_are_skipped_with_a_loss() {
         }),
         "{:#?}",
         result.report().losses
+    );
+}
+
+#[test]
+fn only_a_stated_developability_claim_is_reported_as_not_transferred() {
+    let ruled = |claim: &str| {
+        decode(owned_test_file(&[
+            OwnedTestEntity::new(110, 0, "RAIL1", "00010000", "110,0,0,0,1,0,0;"),
+            OwnedTestEntity::new(110, 0, "RAIL2", "00010000", "110,0,1,0,1,1,1;"),
+            OwnedTestEntity::new(118, 1, "RULED", "00000000", format!("118,1,3,0,{claim};")),
+        ]))
+    };
+    assert_lossless(&ruled("0"));
+    crate::test_support::assert_single_loss(
+        &ruled("1"),
+        IgesLossCode::RuledDevelopabilityNotTransferred,
+    );
+    crate::test_support::assert_single_loss(
+        &ruled("2"),
+        IgesLossCode::RuledDevelopabilityRecovered,
     );
 }
 
@@ -1296,7 +1413,7 @@ fn a_nonfinite_placed_carrier_gives_up_undecoded_and_a_pinned_decode_accepts_it(
 }
 
 #[test]
-fn reversed_ruled_rail_with_nonfinite_knots_reports_a_transform_loss() {
+fn a_reversed_ruled_rail_keeps_knots_whose_sum_is_not_finite() {
     let bytes = owned_test_file(&[
         OwnedTestEntity::new(110, 0, "RAIL1", "00010000", "110,0,0,0,1,0,0;"),
         OwnedTestEntity::new(
@@ -1309,16 +1426,11 @@ fn reversed_ruled_rail_with_nonfinite_knots_reports_a_transform_loss() {
         OwnedTestEntity::new(118, 1, "RULED", "00000000", "118,1,3,1,1;"),
     ]);
     let result = decode(bytes);
-    assert!(
-        result.report().losses.iter().any(|loss| {
-            loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()
-                && loss
-                    .message
-                    .contains("reversed second rail knots are non-finite")
-        }),
-        "{:#?}",
-        result.report().losses
-    );
+    let surface = first_nurbs_surface(&result);
+    let corner = |u, v| nurbs_surface_at(surface, u, v).expect("evaluate a corner");
+    assert_eq!(corner(0.0, 1.0), Point3::new(1.0, 1.0, 0.0));
+    assert_eq!(corner(1.0, 1.0), Point3::new(0.0, 1.0, 0.0));
+    assert_valid_model(result.ir());
 }
 
 #[test]
@@ -1426,5 +1538,117 @@ fn ruled_carrier_keeps_a_resource_refusal_out_of_the_loss_text() {
     assert_eq!(
         super::ruled_carrier_or_loss(Ok(None)).unwrap().unwrap_err(),
         "ruled rails do not have a finite exact NURBS carrier"
+    );
+}
+
+#[test]
+fn the_rails_of_a_reversed_ruled_surface_run_along_its_carrier() {
+    let result = decode(owned_test_file(&[
+        OwnedTestEntity::new(110, 0, "RAIL1", "00010000", "110,0,0,0,1,0,0;"),
+        OwnedTestEntity::new(110, 0, "RAIL2", "00010000", "110,1,1,0,0,1,0;"),
+        OwnedTestEntity::new(118, 1, "RULED", "00000000", "118,1,3,1,1;"),
+    ]));
+    let geometry = &result.ir().geometry;
+    let ProceduralSurfaceDefinition::Ruled { second, .. } =
+        geometry.procedural_surfaces[0].definition()
+    else {
+        panic!("a ruled construction")
+    };
+    let rail = geometry
+        .curves
+        .iter()
+        .find(|curve| &curve.id == second)
+        .expect("the second rail");
+    let Some(SolvedCurveGeometry::Nurbs(rail)) = rail.geometry.solved() else {
+        panic!("a NURBS second rail")
+    };
+    let surface = first_nurbs_surface(&result);
+    for parameter in [0.0, 0.25, 1.0] {
+        assert_eq!(
+            nurbs_curve_at(rail, parameter),
+            nurbs_surface_at(surface, parameter, 1.0)
+        );
+    }
+    assert_valid_model(result.ir());
+}
+
+#[test]
+fn closed_c1_type128_promotes_periodicity_while_c0_crease_does_not() {
+    // 5-control-point closed quartic Bézier loop in u (degree 4, knots [0..0, 1..1]):
+    //   C(0) = P0 = (1,0), C(1) = P4 = (1,0), C(0.5) = (-0.5, 0)
+    //   C'(0) = 4*(P1 - P0) = (0, 4), C'(1) = 4*(P4 - P3)
+    // For C1 continuity: P3 = (1, -1). For a C0-only crease: P3 = (2, -1).
+    let build = |p3: &str, with_seam_crossing_pcurve: bool| {
+        let mut entities = vec![OwnedTestEntity::new(
+            128,
+            0,
+            "CLOSED",
+            "00010000",
+            format!(
+                "128,4,1,4,1,1,0,1,0,0,\
+                 0,0,0,0,0,1,1,1,1,1,\
+                 0,0,1,1,\
+                 1,1,1,1,1,1,1,1,1,1,\
+                 1,0,0, 1,1,0, -3,0,0, {p3},0, 1,0,0,\
+                 1,0,1, 1,1,1, -3,0,1, {p3},1, 1,0,1,\
+                 0,1,0,1;"
+            ),
+        )];
+        if with_seam_crossing_pcurve {
+            entities.extend([
+                OwnedTestEntity::new(
+                    126,
+                    0,
+                    "P1",
+                    "00010500",
+                    "126,1,1,1,0,1,0,0,0,1,1,1,1,-0.25,0.2,0,0.25,0.2,0,0,1,0,0,1;",
+                ),
+                OwnedTestEntity::new(
+                    126,
+                    0,
+                    "P2",
+                    "00010500",
+                    "126,1,1,1,0,1,0,0,0,1,1,1,1,0.25,0.2,0,0.25,0.8,0,0,1,0,0,1;",
+                ),
+                OwnedTestEntity::new(
+                    126,
+                    0,
+                    "P3",
+                    "00010500",
+                    "126,1,1,1,0,1,0,0,0,1,1,1,1,0.25,0.8,0,-0.25,0.8,0,0,1,0,0,1;",
+                ),
+                OwnedTestEntity::new(
+                    126,
+                    0,
+                    "P4",
+                    "00010500",
+                    "126,1,1,1,0,1,0,0,0,1,1,1,1,-0.25,0.8,0,-0.25,0.2,0,0,1,0,0,1;",
+                ),
+                OwnedTestEntity::new(102, 0, "LOOP", "00010500", "102,4,3,5,7,9;"),
+                OwnedTestEntity::new(142, 0, "ONS", "00010000", "142,1,1,11,0,1;"),
+                OwnedTestEntity::new(144, 0, "TRM", "00000000", "144,1,1,0,13;"),
+            ]);
+        }
+        owned_test_file(&entities)
+    };
+
+    let smooth = decode(build("1,-1", true));
+    let surface = first_nurbs_surface(&smooth);
+    assert!(surface.u_periodic(), "smooth C1 closed seam should promote");
+    assert!(!surface.v_periodic(), "open v axis must stay non-periodic");
+    assert_eq!(
+        smooth.ir().geometry.faces.len(),
+        1,
+        "losses={:#?}",
+        smooth.report().losses
+    );
+    assert_valid_model(smooth.ir());
+
+    // P3 = (2, -1) breaks tangent matching at u=0 vs u=1 -> must stay non-periodic.
+    let crease = decode(build("2,-1", false));
+    let crease_surface = first_nurbs_surface(&crease);
+    assert!(
+        !crease_surface.u_periodic(),
+        "C0-only crease must not promote to periodic"
     );
 }

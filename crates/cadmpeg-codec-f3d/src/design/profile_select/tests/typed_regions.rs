@@ -8,6 +8,7 @@ mod compact_exterior;
 mod kind_zero_rings;
 mod lengthened_lines;
 mod lost_member_binding;
+mod new_body_sections;
 mod own_rings;
 mod placed_profile;
 mod ring_before_cap;

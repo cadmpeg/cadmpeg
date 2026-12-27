@@ -25,15 +25,13 @@ fn helix(name: &str) -> Topology {
     let construction = ProceduralCurveId::mint(format!("f3d:brep:procedural_curve#{name}"))
         .expect("identity grammar");
     Topology {
-        curves: vec![Curve {
-            id: CurveId::mint(format!("f3d:brep:entity#{name}")).expect("identity grammar"),
-            geometry: CurveGeometry::Procedural {
+        curves: vec![Curve::new(
+            CurveId::mint(format!("f3d:brep:entity#{name}")).expect("identity grammar"),
+            CurveGeometry::Procedural {
                 construction: construction.clone(),
                 cache: None,
             },
-            parameter_range: None,
-            source_object: None,
-        }],
+        )],
         procedural_curves: vec![ProceduralCurve::new(
             construction,
             ProceduralCurveDefinition::Helix(definition),

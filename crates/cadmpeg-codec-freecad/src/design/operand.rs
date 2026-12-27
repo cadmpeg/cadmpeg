@@ -337,7 +337,7 @@ impl Links<'_> {
         } else if self
             .kinds
             .get(object)
-            .is_some_and(|kind| super::is_datum(kind))
+            .is_some_and(|kind| crate::type_names::is_datum(kind))
         {
             ReadTarget::Datum(feature)
         } else {
@@ -349,7 +349,7 @@ impl Links<'_> {
         let mut profiles = Vec::new();
         for property in SECTION_CARRIERS
             .iter()
-            .filter_map(|name| super::property(properties, name))
+            .filter_map(|name| crate::native::property(properties, name))
         {
             for link in property.links().iter().flatten() {
                 if link.document().is_some() {
@@ -398,7 +398,7 @@ pub(super) fn allow_multi(
     let name = "AllowMultiFace";
     Ok(Some(if !kind.starts_with("PartDesign::") {
         ReadMultiFace::None
-    } else if super::property(properties, name).is_none() {
+    } else if crate::native::property(properties, name).is_none() {
         ReadMultiFace::Absent
     } else {
         ReadMultiFace::Stored(required!(super::bool_selector(

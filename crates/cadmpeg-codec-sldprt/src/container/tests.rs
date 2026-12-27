@@ -340,7 +340,7 @@ fn parasolid_partition_selection_retains_a_compound_stream_site() {
         7,
         11,
         payload,
-        None,
+        container::StreamPayload::Stored,
         &mut Vec::new(),
     )
     .expect("compound stream");
@@ -518,7 +518,14 @@ fn compound_features_suffix_requires_a_validated_wrapper_payload() {
                 1,
                 0,
                 COMPLETE_CONFIGURATION_MANIFEST.to_vec(),
-                validated.then(|| COMPLETE_CONFIGURATION_MANIFEST.to_vec()),
+                if validated {
+                    container::StreamPayload::Decoded {
+                        bytes: COMPLETE_CONFIGURATION_MANIFEST.to_vec(),
+                        count_mismatch: None,
+                    }
+                } else {
+                    container::StreamPayload::Stored
+                },
                 &mut Vec::new(),
             )
             .unwrap();
@@ -528,7 +535,7 @@ fn compound_features_suffix_requires_a_validated_wrapper_payload() {
                 2,
                 0,
                 COMPLETE_CONFIGURATION_KEYWORDS.to_vec(),
-                None,
+                container::StreamPayload::Stored,
                 &mut Vec::new(),
             )
             .unwrap();
@@ -731,7 +738,7 @@ fn history_zlb_stream_that_does_not_inflate_is_unread() {
         1,
         0,
         b"\x00\x01 not a deflate stream".to_vec(),
-        None,
+        container::StreamPayload::Stored,
         &mut Vec::new(),
     )
     .unwrap();
@@ -824,7 +831,7 @@ fn compound_parasolid_wrapper_expands_once() {
     let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
     encoder.write_all(&payload).unwrap();
     let member = encoder.finish().unwrap();
-    let mut wrapper = super::WRAPPED_PAYLOAD_MAGIC.to_vec();
+    let mut wrapper = crate::parasolid::WRAPPED_PAYLOAD_MAGIC.to_vec();
     wrapper.extend_from_slice(&u32::try_from(payload.len()).unwrap().to_le_bytes());
     wrapper.extend_from_slice(&u32::try_from(member.len()).unwrap().to_le_bytes());
     wrapper.extend_from_slice(&member);
@@ -850,6 +857,72 @@ fn compound_parasolid_wrapper_expands_once() {
     assert_eq!(parasolid.offset, 0);
     assert_eq!(parasolid.header.description, "partition body");
     ctx.finish_session().unwrap();
+}
+
+/// A compound file whose one stream is a ZLB wrapper around `parts`, one frame
+/// each, with `tail` after them.
+fn wrapped_compound(parts: &[&[u8]], tail: &[u8]) -> Vec<u8> {
+    use std::io::Write as _;
+    let mut wrapper = crate::parasolid::WRAPPED_PAYLOAD_MAGIC.to_vec();
+    for part in parts {
+        let mut encoder =
+            flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+        encoder.write_all(part).unwrap();
+        let member = encoder.finish().unwrap();
+        wrapper.extend_from_slice(&u32::try_from(part.len()).unwrap().to_le_bytes());
+        wrapper.extend_from_slice(&u32::try_from(member.len()).unwrap().to_le_bytes());
+        wrapper.extend_from_slice(&member);
+    }
+    wrapper.extend_from_slice(tail);
+    assert!(wrapper.len() <= 4096);
+    wrapper.resize(4096, 0);
+    let mut source = cadmpeg_test_support::compound::compound_fixture();
+    source[1024..5120].copy_from_slice(&wrapper);
+    source
+}
+
+fn only_decoded_stream(source: &[u8]) -> Option<Vec<u8>> {
+    let mut scan = crate::test_support::container::scan(source);
+    assert_eq!(scan.compound_streams.len(), 1);
+    scan.compound_streams.remove(0).decoded_payload
+}
+
+#[test]
+fn a_wrapped_compound_stream_joins_its_frames_in_order() {
+    let source = wrapped_compound(&[b"<tree><a/>", b"<b/>", b"</tree>"], &[0; 8]);
+    assert_eq!(
+        only_decoded_stream(&source).as_deref(),
+        Some(b"<tree><a/><b/></tree>".as_slice())
+    );
+}
+
+#[test]
+fn a_wrapped_compound_stream_with_an_unreadable_later_frame_is_not_read_in_part() {
+    let partition = parasolid_with_body("partition body", "SCH_SW_33103_11000", &triangle_body());
+    let source = wrapped_compound(&[&partition], &[0; 8]);
+    let whole = crate::test_support::container::scan(&source);
+    assert_eq!(whole.compound_streams[0].ps_streams.len(), 1);
+    // A second frame that declares four bytes and holds no zlib member.
+    let mut broken = Vec::new();
+    broken.extend_from_slice(&4_u32.to_le_bytes());
+    broken.extend_from_slice(&4_u32.to_le_bytes());
+    broken.extend_from_slice(&[0xff; 4]);
+    // One that runs past the stream.
+    let past = [4_u32.to_le_bytes(), 9_000_u32.to_le_bytes()].concat();
+    for tail in [broken, past] {
+        let source = wrapped_compound(&[&partition], &tail);
+        let scan = crate::test_support::container::scan(&source);
+        let [stream] = scan.compound_streams.as_slice() else {
+            panic!("one CFB stream");
+        };
+        assert_eq!(stream.decoded_payload, None);
+        assert!(stream.ps_streams.is_empty());
+        let [given_up] = scan.given_up.as_slice() else {
+            panic!("the wrapper is given up once");
+        };
+        assert_eq!(given_up.kind(), super::WRAPPED_MEMBER_PART);
+        assert_eq!(given_up.stream(), Some(&stream.path));
+    }
 }
 
 #[test]
@@ -1033,7 +1106,7 @@ fn stock_body_partition_does_not_compete_for_active_geometry() {
             u32::try_from(index).unwrap(),
             11,
             payload.clone(),
-            None,
+            container::StreamPayload::Stored,
             &mut Vec::new(),
         )
         .unwrap()
@@ -1116,6 +1189,84 @@ fn scrub_codepage_1200_lpstr_clears_every_code_unit() {
     assert_eq!(&output[1112..1128], expected);
     source[1112..1128].copy_from_slice(&expected);
     assert_eq!(output, source);
+}
+
+#[test]
+fn walk_version_prefers_the_declaration_then_the_offset_then_the_storage_name() {
+    assert_eq!(
+        super::stated_walk_version(Some("15000"), &[], Some("10000")),
+        Some(15_000)
+    );
+    let mut config = vec![0; 26];
+    config[22..26].copy_from_slice(&12_000_u32.to_le_bytes());
+    assert_eq!(
+        super::stated_walk_version(None, &config, Some("10000")),
+        Some(12_000)
+    );
+    config[22..26].copy_from_slice(&5_000_u32.to_le_bytes());
+    assert_eq!(
+        super::stated_walk_version(None, &config, Some("10000")),
+        Some(10_000)
+    );
+    assert_eq!(super::stated_walk_version(None, &config, None), None);
+    assert_eq!(
+        super::stated_walk_version(Some("not a version"), &config, None),
+        None
+    );
+}
+
+#[test]
+fn zero_sw_version_is_absent_in_part_and_walk_version() {
+    let mut source = crate::test_support::container::outer_header();
+    source.extend(crate::test_support::container::make_block(
+        0x43,
+        "Contents/SolidWorks",
+        br#"<?xml version="1.0"?><swSolidWorks swVersion="0"/>"#,
+    ));
+    let scan = crate::test_support::container::scan(&source);
+    assert_eq!(crate::dialect::part_version(&scan), None);
+
+    let mut config = vec![0u8; 26];
+    config[22..26].copy_from_slice(&14_000u32.to_le_bytes());
+    assert_eq!(
+        super::stated_walk_version(Some("0"), &config, Some("13000")),
+        Some(14_000)
+    );
+    assert_eq!(
+        super::stated_walk_version(Some("0"), &[], Some("13000")),
+        Some(13_000)
+    );
+}
+
+#[test]
+fn parse_and_part_version_cover_whitespace_zero_and_storage_fallback() {
+    assert_eq!(container::parse_sw_version(""), None);
+    assert_eq!(container::parse_sw_version("0"), None);
+    assert_eq!(container::parse_sw_version(" 0 "), None);
+    assert_eq!(container::parse_sw_version("SW2019"), None);
+    assert_eq!(container::parse_sw_version(" \t15000\r\n"), Some(15_000));
+
+    let mut storage_only = crate::test_support::container::outer_header();
+    storage_only.extend(crate::test_support::container::make_block(
+        0x44,
+        "_MO_VERSION_14000/Biography",
+        &[0; 4],
+    ));
+    assert_eq!(
+        crate::dialect::part_version(&crate::test_support::container::scan(&storage_only)),
+        Some(14_000)
+    );
+
+    let mut invalid_over_storage = storage_only;
+    invalid_over_storage.extend(crate::test_support::container::make_block(
+        0x43,
+        "Contents/SolidWorks",
+        br#"<?xml version="1.0"?><swSolidWorks swVersion="0"/>"#,
+    ));
+    assert_eq!(
+        crate::dialect::part_version(&crate::test_support::container::scan(&invalid_over_storage)),
+        None
+    );
 }
 
 #[test]

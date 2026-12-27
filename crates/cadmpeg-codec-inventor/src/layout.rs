@@ -471,14 +471,14 @@ pub(crate) mod pm_dc_mirror_options_tail {
         [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
 }
 
-/// Byte offsets for the `pm_dc_mirror_instance_map_single_tail_v19` record.
+/// Byte offsets for the `pm_dc_mirror_instance_map_single_tail` record.
 ///
 /// Spec §13. Record length 56 B.
 ///
 /// ```text
-/// Offsets start after the segment-major-19 content header.
+/// Offsets start after the state content header, which has no stamps. Segment major version 19 stores a qualified reference in `source`; version 25 stores a source index.
 /// ```
-pub(crate) mod pm_dc_mirror_instance_map_single_tail_v19 {
+pub(crate) mod pm_dc_mirror_instance_map_single_tail {
     /// Record length in bytes. Spec §13.
     pub(crate) const LEN: usize = 56;
     /// Stated value of `state` (`i32`). Spec §13.
@@ -759,8 +759,12 @@ pub(crate) mod pm_dc_frame_row_v25 {
     pub(crate) const THIRD_VALUE: usize = 30;
     /// Offset of `datums` (`u32[3]`, little-endian). Spec §13.11.
     pub(crate) const DATUMS: usize = 34;
-    /// Offset of `datum_modifiers` (`u8[36]`). Spec §13.11.
+    /// Offset of `datum_modifiers` (`u32[3]`, little-endian). Spec §13.11.
     pub(crate) const DATUM_MODIFIERS: usize = 46;
+    /// Offset of `common_datums` (`u32[3]`, little-endian). Spec §13.11.
+    pub(crate) const COMMON_DATUMS: usize = 58;
+    /// Offset of `common_datum_modifiers` (`u32[3]`, little-endian). Spec §13.11.
+    pub(crate) const COMMON_DATUM_MODIFIERS: usize = 70;
 }
 
 /// Byte offsets for the `pm_dc_frame_row_v28` record.
@@ -835,8 +839,6 @@ pub(crate) mod pm_dc_generated_name_tail {
     pub(crate) const LEAD_VALUE: u32 = 0x0000_0000;
     /// Offset of `second` (`u32`, little-endian). Spec §13.11.
     pub(crate) const SECOND: usize = 4;
-    /// Stated value of `second` (`u32`). Spec §13.11.
-    pub(crate) const SECOND_VALUE: u32 = 0x0000_0000;
     /// Offset of `associative_id` (`u32`, little-endian). Spec §13.11.
     pub(crate) const ASSOCIATIVE_ID: usize = 8;
     /// Offset of `role` (`u32`, little-endian). Spec §13.11.

@@ -112,7 +112,7 @@ struct Reading {
     generic_relations: usize,
     frame_companions: Vec<(Option<u32>, u32)>,
     payload_length: usize,
-    assumed_payloads: usize,
+    assumed_payloads: Vec<String>,
 }
 
 fn read(between: &[u8]) -> Reading {
@@ -205,7 +205,7 @@ fn read(between: &[u8]) -> Reading {
             })
             .collect(),
         payload_length: usize::try_from(bound[0].payload().unwrap().byte_length()).unwrap(),
-        assumed_payloads: assumed.values().sum(),
+        assumed_payloads: assumed.values().map(ToString::to_string).collect(),
     }
 }
 
@@ -223,7 +223,10 @@ fn the_records_after_a_wide_null_owner_parameter_keep_the_companion_before_it() 
                 generic_relations: 0,
                 frame_companions: vec![(Some(RADIAL_COMPANION), NEXT_COMPANION)],
                 payload_length: reading.payload_length,
-                assumed_payloads: 1,
+                assumed_payloads: vec![format!(
+                    "{}:parameter-companion#{RADIAL_COMPANION}",
+                    cadmpeg_f3d_native::ids::native_scope(STREAM)
+                )],
             }
         );
         assert!(reading.payload_length > parameter.len() + GROUPS.len() * GROUP_LENGTH);
@@ -240,7 +243,7 @@ fn a_wide_document_parameter_ends_the_companion_payload() {
             generic_relations: GROUPS.len(),
             frame_companions: vec![(None, NEXT_COMPANION)],
             payload_length: 0,
-            assumed_payloads: 0,
+            assumed_payloads: Vec::new(),
         }
     );
 }

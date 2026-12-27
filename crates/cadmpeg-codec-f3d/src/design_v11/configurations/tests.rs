@@ -32,10 +32,7 @@ fn literal(value: f64) -> Expression {
 
 /// `name` and 1 mm.
 fn next_to(name: &str) -> Expression {
-    let reference = Node::Reference(ParameterRef {
-        target: RefTarget::Parameter(id(name)),
-        through: None,
-    });
+    let reference = Node::Reference(ParameterRef::new(RefTarget::Parameter(id(name))));
     let step = Node::literal(1.0, UnitSymbol::Mm.into()).unwrap();
     Expression::Neutral(Neutral(Node::add(reference, AddOp::Add, step)))
 }
@@ -65,9 +62,14 @@ fn scope() -> ProductDefinitionId {
 fn overriding(name: &str, expression: Option<Expression>, value: Option<f64>) -> Overrides {
     let mut overrides = Overrides::default();
     let value = value.map(number);
-    overrides
-        .parameters
-        .insert(id(name), ParameterOverride { expression, value });
+    overrides.parameters.insert(
+        id(name),
+        ParameterOverride {
+            expression,
+            value,
+            ..ParameterOverride::new()
+        },
+    );
     overrides
 }
 
@@ -126,18 +128,12 @@ fn an_override_with_an_unread_expression_and_no_value_is_unknown() {
 
 #[test]
 fn an_override_with_a_value_alone_keeps_the_inherited_expression() {
-    let configuration = |name: &str, overrides| DesignConfiguration {
-        id: ConfigurationId::mint(format!("test:values:configuration#{name}")).unwrap(),
-        scope: scope(),
-        name: None,
-        position: None,
-        parent: None,
-        comment: None,
-        overrides,
-        active_arrangements: std::collections::BTreeSet::new(),
-        materials: Vec::new(),
-        native_ref: None,
-        unstated: None,
+    let configuration = |name: &str, overrides| {
+        DesignConfiguration::new(
+            ConfigurationId::mint(format!("test:values:configuration#{name}")).unwrap(),
+            scope(),
+            overrides,
+        )
     };
     let child = configuration("child", overriding("a", None, Some(8.0)));
     let parent = configuration("parent", overriding("a", Some(next_to("b")), Some(7.0)));

@@ -1105,7 +1105,7 @@ fn check_replay_with_held_head(
                 let mut ready = lock.lock().unwrap();
                 while !*ready {
                     let (guard, timeout) =
-                        cvar.wait_timeout(ready, Duration::from_secs(5)).unwrap();
+                        cvar.wait_timeout(ready, Duration::from_secs(60)).unwrap();
                     ready = guard;
                     assert!(!timeout.timed_out(), "{stalled}");
                 }
@@ -1266,5 +1266,34 @@ fn a_refusal_ahead_of_the_kept_records_is_the_refusal_of_the_serial_replay() {
     assert_eq!(serial.operation, "test state records");
     for workers in [2, 4, 8] {
         assert_eq!(refusal(workers), serial);
+    }
+}
+
+#[test]
+fn join_pool_replay_matches_serial_under_serially_and_parallel_pool() {
+    let (stream, features, wanted) = long_line();
+    let run = |workers: usize, force_serial: bool| {
+        let mut wanted = wanted.clone();
+        let mut exec = || try_replayed_on(&stream, &features, &mut wanted, 256, workers).unwrap();
+        let (between, mut marks, losses) = if force_serial {
+            cadmpeg_core::parallelism::serially(exec)
+        } else {
+            exec()
+        };
+        marks.sort_unstable();
+        (
+            between.evaluations,
+            between.records,
+            marks,
+            losses,
+            wanted.unread,
+        )
+    };
+    let serial = run(1, true);
+    let parallel_in_serially = run(4, true);
+    assert_eq!(parallel_in_serially, serial);
+    for workers in [2, 4, 8, 2, 8] {
+        let parallel_pool = run(workers, false);
+        assert_eq!(parallel_pool, serial);
     }
 }

@@ -8,6 +8,7 @@ use super::super::{
 };
 use super::{group, loop_selection};
 use crate::design::decode::operands::sketch_profiles::parse_sketch_profile;
+use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::profiles::PlanarProfileRef;
 use crate::design::revolutions::Revolution;
 use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
@@ -29,14 +30,14 @@ use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length};
 
-const STREAM: &str = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
-const OWNER: u32 = 172;
+pub(super) const STREAM: &str = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
+pub(super) const OWNER: u32 = 172;
 
-fn line(start: (f64, f64), end: (f64, f64)) -> SketchGeometry {
+pub(super) fn line(start: (f64, f64), end: (f64, f64)) -> SketchGeometry {
     SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1)).unwrap()
 }
 
-fn sketch_of(
+pub(super) fn sketch_of(
     shapes: Vec<SketchGeometry>,
 ) -> (
     [DesignSketchPlacement; 1],
@@ -66,7 +67,11 @@ fn sketch_of(
     ([placement], [sketch], entities, curves)
 }
 
-fn profile_group(scope: u32, record: u32, member: u32) -> DesignConstructionOperandGroup {
+pub(super) fn profile_group(
+    scope: u32,
+    record: u32,
+    member: u32,
+) -> DesignConstructionOperandGroup {
     let mut group = group();
     group.id = format!("{STREAM}:construction-group#{record}");
     group.scope_record_index = scope;
@@ -151,7 +156,7 @@ fn each_loft_that_reads_a_coincident_edge_has_one_loss_with_its_id() {
         .each_ref()
         .map(|scope| neutral_feature_id(scope).to_string());
     assert_eq!(named, features);
-    assert!(!work.assumed_flags().contains(&true));
+    assert_eq!(work.assumed(), ProfileNotes::NONE);
 }
 
 #[test]
@@ -222,6 +227,14 @@ fn a_revolve_that_reads_a_coincident_edge_has_a_loss_with_its_id() {
         bridge.code,
         F3dLossCode::FeatureProfileArcBridgeAssumed.kind()
     );
+    assert!(
+        bridge.message.contains(&format!(
+            "{STREAM} record {}:",
+            groups.first().unwrap().members().first().unwrap().value
+        )),
+        "{}",
+        bridge.message
+    );
     assert_eq!(
         direction.code,
         F3dLossCode::FeatureProfileCoincidentDirectionAssumed.kind()
@@ -253,10 +266,10 @@ fn assert_direction_losses(
     let work = ProfileGeometryWork::new();
     let bound = bind(&work);
     assert!(bound.losses.is_empty(), "{:?}", bound.losses);
-    assert!(!work.assumed_flags().contains(&true));
+    assert_eq!(work.assumed(), ProfileNotes::NONE);
 
     let work = ProfileGeometryWork::new();
-    work.note_coincident_direction_assumed();
+    work.note(ProfileNotes::COINCIDENT);
     let bound = bind(&work);
     let [loss] = bound.losses.as_slice() else {
         panic!("expected one loss, got {:?}", bound.losses);
@@ -272,7 +285,7 @@ fn assert_direction_losses(
         "{}",
         loss.message
     );
-    assert!(!work.assumed_flags().contains(&true));
+    assert_eq!(work.assumed(), ProfileNotes::NONE);
 }
 
 /// Bind the profile group 9 of the Revolve scope 8, whose Sketch has

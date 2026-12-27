@@ -2,18 +2,20 @@
 //! IR → STEP Part 21 builder.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::convert::Infallible;
 use std::io::Write;
 use std::ops::Deref;
 
 use cadmpeg_core::parallelism::Schedule;
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::codec::taken_names::TakenNames;
-use cadmpeg_ir::codec::write::approximation;
-use cadmpeg_ir::codec::write::solved_form_pcurves::{redrawn_pcurves, undrawn_message};
 #[cfg(test)]
 use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 use cadmpeg_ir::display::{DisplayIndex, Look};
+use cadmpeg_ir::eval::approximation;
 use cadmpeg_ir::eval::helix_nurbs::{helix_nurbs, helix_surface_nurbs, HelixNurbsError};
+use cadmpeg_ir::eval::swept::{walk_offset_lineage, OffsetStep, MAX_OFFSET_DEPTH};
 use cadmpeg_ir::geometry::analytic::{unsigned::UnsignedChart, TorusSurface};
 use cadmpeg_ir::geometry::helix::{HelixCurveConstruction, HelixSurfaceConstruction};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
@@ -23,25 +25,28 @@ use cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction;
 use cadmpeg_ir::geometry::{
     CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry,
 };
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{
     AppearanceBindingId, AppearanceId, BodyId, EdgeId, FaceId, Identity, LayerId, OccurrenceId,
     ProductDefinitionId, ShellId, VertexId,
 };
-use cadmpeg_ir::index::{FastBuildHasher, ModelIndex};
+use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::pmi::{PmiDefinition, PmiTarget};
-use cadmpeg_ir::presentation::carriers::{CarrierRef, LooseCarriers, UsedCarriers, WireCarriers};
 use cadmpeg_ir::presentation::PresentationItem;
-use cadmpeg_ir::products::{ProductDefinition, Storage};
+use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
+use cadmpeg_ir::queries::carrier_display::{CarrierRef, LooseCarriers, UsedCarriers, WireCarriers};
 #[cfg(test)]
 use cadmpeg_ir::report::export::ExportReport;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::{MeshProperty, Meshed, Tessellation};
 use cadmpeg_ir::topology::{BodyKind, Edge, Face, FaceBoundary, Loop, LoopBoundaryRole};
 use cadmpeg_ir::CadIr;
+use cadmpeg_lower::solved_form_pcurves::{redrawn_pcurves, undrawn_message};
 
+use crate::dialect::StepSchema;
 use crate::geometry;
 use crate::loss::StepLossCode;
-use crate::options::{RegionShells, ShellRoles, StepSchema, StepWriteOptions};
+use crate::options::{RegionShells, ShellRoles, StepWriteOptions};
 use crate::writer::{push_ref, refs, string, Emitter, Ref, StepEmit};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -94,10 +99,12 @@ mod face_emit;
 mod implicit_outer;
 mod instances;
 mod item_names;
+mod loss_names;
 mod natural_bound;
 mod non_manifold;
 mod ownership;
 mod parallel;
+mod part_properties;
 mod pmi;
 mod representations;
 mod sphere_frame;
@@ -476,18 +483,16 @@ mod tests {
 
         let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
         let id = cadmpeg_ir::ids::CurveId::mint("test:model:curve#input").unwrap();
-        ir.geometry.curves.push(Curve {
-            id: id.clone(),
-            parameter_range: None,
-            source_object: None,
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+        ir.geometry.curves.push(Curve::new(
+            id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(
                 cadmpeg_ir::geometry::analytic::LineCurve::new(
                     cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
                     cadmpeg_ir::units::UnitVector3::normalized(Vector3::new(1.0, 0.0, 0.0))
                         .unwrap(),
                 ),
             )),
-        });
+        ));
         let surface = ir.geometry.faces[0].surface.clone();
         ir.geometry
             .add_procedural_surface(
@@ -670,6 +675,7 @@ pub(crate) struct Builder<'a> {
 
     surface_refs: FastMap<&'a str, WrittenSurface>,
     curve_refs: FastMap<&'a str, Ref>,
+    consumed_surfaces: FastMap<&'a str, Ref>,
     consumed_curves: BTreeSet<&'a str>,
     edge_refs: FastMap<&'a str, Vec<Ref>>,
     edge_midpoints: FastMap<&'a str, Ref>,
@@ -719,6 +725,11 @@ pub(crate) struct Builder<'a> {
     body_step_refs: FastMap<String, Ref>,
     default_product_definition_shape: Option<Ref>,
     definition_shapes: FastMap<String, Ref>,
+    /// The `PRODUCT_DEFINITION`s of each definition of the document: its own,
+    /// and one for each split instance of it.
+    definition_refs: FastMap<String, Vec<Ref>>,
+    /// The `PRODUCT_DEFINITION` of a document that states no structure.
+    default_product_definition: Option<Ref>,
     shape_representations: FastMap<Ref, Ref>,
     body_shape_refs: FastMap<String, Ref>,
     pub(crate) body_item_refs: FastMap<String, Vec<Ref>>,
@@ -730,6 +741,9 @@ pub(crate) struct Builder<'a> {
     product_step_refs: FastMap<String, Ref>,
     occurrence_step_refs: FastMap<String, Ref>,
     occurrence_prototypes: FastMap<String, (String, Ref)>,
+    /// The `PRODUCT_DEFINITION`s that the usage of each occurrence relates: the
+    /// assembly and the component.
+    occurrence_definitions: FastMap<String, (Ref, Ref)>,
     occurrence_cdsr_refs: BTreeMap<String, (Ref, Ref)>,
     hidden_occurrences: Vec<OccurrenceId>,
     tessellation_step_refs: FastMap<String, Ref>,
@@ -741,6 +755,7 @@ pub(crate) struct Builder<'a> {
     scaffolding: usize,
     pmi_step_refs: FastMap<String, Ref>,
     written_appearance_bindings: BTreeSet<AppearanceBindingId>,
+    /// The source attributes written as item names or as attributes of parts.
     written_attributes: FastSet<String>,
     member_names: std::sync::OnceLock<FastMap<&'a str, Option<usize>>>,
     topology_targets: std::sync::OnceLock<TopologyTargets<'a>>,
@@ -1444,6 +1459,7 @@ impl<'a> Builder<'a> {
                 geom.curves.len(),
                 FastBuildHasher::default(),
             ),
+            consumed_surfaces: FastMap::default(),
             consumed_curves: BTreeSet::new(),
             edge_refs: FastMap::with_capacity_and_hasher(
                 geom.edges.len(),
@@ -1498,6 +1514,8 @@ impl<'a> Builder<'a> {
             ),
             default_product_definition_shape: None,
             definition_shapes: FastMap::default(),
+            definition_refs: FastMap::default(),
+            default_product_definition: None,
             shape_representations: FastMap::default(),
             body_shape_refs: FastMap::with_capacity_and_hasher(
                 geom.bodies.len(),
@@ -1518,6 +1536,7 @@ impl<'a> Builder<'a> {
             product_step_refs: FastMap::default(),
             occurrence_step_refs: FastMap::default(),
             occurrence_prototypes: FastMap::default(),
+            occurrence_definitions: FastMap::default(),
             occurrence_cdsr_refs: BTreeMap::new(),
             hidden_occurrences: Vec::new(),
             tessellation_step_refs: FastMap::default(),
@@ -1724,6 +1743,7 @@ impl<'a> Builder<'a> {
         self.emit_layers();
         self.emit_layer_visibility();
         self.emit_validation_properties(context);
+        self.emit_part_properties(context);
     }
 
     fn used_surfaces(&self) -> FastSet<&'a str> {
@@ -1745,7 +1765,11 @@ impl<'a> Builder<'a> {
             let held = self
                 .surface_refs
                 .get(surface)
-                .is_some_and(|written| self.emitter.holds(written.reference));
+                .is_some_and(|written| self.emitter.holds(written.reference))
+                || self
+                    .consumed_surfaces
+                    .get(surface)
+                    .is_some_and(|reference| self.emitter.holds(*reference));
             if !held || !used.insert(surface) {
                 continue;
             }
@@ -1805,7 +1829,9 @@ impl<'a> Builder<'a> {
         };
         let written_around = self.construction_only.written_around(
             |owner| {
-                if self.surface_refs.contains_key(owner) {
+                if self.surface_refs.contains_key(owner)
+                    || self.consumed_surfaces.contains_key(owner)
+                {
                     used_surfaces.contains(owner)
                         && self
                             .procedural_surfaces
@@ -1819,7 +1845,11 @@ impl<'a> Builder<'a> {
                     curve_written(owner) && self.curve_is_stated(owner)
                 }
             },
-            |owner| self.surface_refs.contains_key(owner) || self.curve_refs.contains_key(owner),
+            |owner| {
+                self.surface_refs.contains_key(owner)
+                    || self.consumed_surfaces.contains_key(owner)
+                    || self.curve_refs.contains_key(owner)
+            },
             curve_written,
             |edge| {
                 self.edge_refs
@@ -2008,12 +2038,9 @@ impl<'a> Builder<'a> {
             }
             let hidden = binding.visible == Some(false);
             let (target, style_kind) = match &binding.target.entity {
-                AppearanceTarget::Surface(id) => (
-                    self.surface_refs
-                        .get(id.as_str())
-                        .map(|surface| surface.reference),
-                    StyleKind::Surface,
-                ),
+                AppearanceTarget::Surface(id) => {
+                    (self.written_surface_ref(id.as_str()), StyleKind::Surface)
+                }
                 AppearanceTarget::Curve(id) => {
                     (self.curve_refs.get(id.as_str()).copied(), StyleKind::Curve)
                 }
@@ -2313,7 +2340,8 @@ impl<'a> Builder<'a> {
                 );
             }
             let mut assigned = Vec::new();
-            let mut unsupported = 0usize;
+            let mut unsupported = Vec::new();
+            let mut widened = Vec::new();
             for item in layer.items {
                 let references = match &item.entity {
                     PresentationItem::Body { body } => self
@@ -2352,9 +2380,7 @@ impl<'a> Builder<'a> {
                         .into_iter()
                         .collect(),
                     PresentationItem::Surface { surface } => self
-                        .surface_refs
-                        .get(surface.as_str())
-                        .map(|surface| surface.reference)
+                        .written_surface_ref(surface.as_str())
                         .into_iter()
                         .collect(),
                     PresentationItem::Product { product } => self
@@ -2385,24 +2411,43 @@ impl<'a> Builder<'a> {
                         Vec::new()
                     }
                     PresentationItem::Tessellation { tessellation } => self
-                        .tessellation_step_refs
+                        .mesh_step_refs
                         .get(tessellation.as_str())
                         .copied()
                         .into_iter()
                         .collect(),
                 };
                 if references.is_empty() {
-                    unsupported += 1;
+                    unsupported.push(item.entity);
                 } else {
                     assigned.extend(references);
+                    if item.path.is_some() {
+                        widened.push(item.entity);
+                    }
                 }
             }
-            if unsupported > 0 {
+            let mut distinct = HashSet::new();
+            assigned.retain(|reference| distinct.insert(*reference));
+            if !unsupported.is_empty() {
                 self.loss(
                     StepLossCode::LayerItemWithoutCarrier,
                     format!(
-                        "layer '{}' has {unsupported} item(s) without a writable STEP carrier",
-                        layer.name
+                        "layer '{}' has {} item(s) without a writable STEP carrier: {}",
+                        layer.name,
+                        unsupported.len(),
+                        loss_names::layer_items(&unsupported)
+                    ),
+                );
+            }
+            if !widened.is_empty() {
+                self.loss(
+                    StepLossCode::LayerItemInstanceWidened,
+                    format!(
+                        "layer '{}' has {} item(s) of one placed instance, written for every \
+                         instance of their definition: {}",
+                        layer.name,
+                        widened.len(),
+                        loss_names::layer_items(&widened)
                     ),
                 );
             }
@@ -2466,6 +2511,7 @@ impl<'a> Builder<'a> {
             "PRODUCT_DEFINITION",
             &format!("{},'',{formation},{pd_ctx}", string("design")),
         );
+        self.default_product_definition.get_or_insert(product_def);
         self.emitter
             .emit("PRODUCT_DEFINITION_SHAPE", &format!("'','',{product_def}"))
     }
@@ -2558,12 +2604,15 @@ impl<'a> Builder<'a> {
                 );
             }
         }
-        let (external_products, products): (Vec<_>, Vec<_>) = graph
+        let (unwritable, products): (Vec<_>, Vec<_>) = graph
             .definitions
             .iter()
             .map(|product| &**product)
-            .partition(|product| matches!(product.storage, Storage::External(_)));
-        let external_products = external_products
+            .partition(|product| {
+                matches!(&product.storage, Storage::External(document)
+                    if *document == ExternalDocument::default())
+            });
+        let unwritable = unwritable
             .into_iter()
             .map(|product| &product.id)
             .collect::<HashSet<_>>();
@@ -2572,35 +2621,15 @@ impl<'a> Builder<'a> {
             .iter()
             .map(|occurrence| &**occurrence)
             .collect::<Vec<_>>();
-        let mut external_unnamed = HashMap::<&ProductDefinitionId, Option<bool>>::new();
-        for product in &graph.definitions {
-            external_unnamed
-                .entry(&product.id)
-                .or_insert_with(|| match &product.storage {
-                    Storage::External(document) => {
-                        Some(*document == cadmpeg_ir::products::ExternalDocument::default())
-                    }
-                    _ => None,
-                });
-        }
-        for (code, empty) in [
-            (StepLossCode::OccurrenceExternalProduct, false),
-            (StepLossCode::OccurrenceNoWritableProduct, true),
-        ] {
-            let count = occurrences
-                .iter()
-                .filter(|occurrence| {
-                    external_unnamed.get(&occurrence.prototype) == Some(&Some(empty))
-                })
-                .count();
-            if count > 0 {
-                let reason = if empty {
-                    "have no writable product definition"
-                } else {
-                    "reference external product definitions and were not represented in STEP"
-                };
-                self.loss(code, format!("{count} occurrence(s) {reason}"));
-            }
+        let unplaceable = occurrences
+            .iter()
+            .filter(|occurrence| unwritable.contains(&occurrence.prototype))
+            .count();
+        if unplaceable > 0 {
+            self.loss(
+                StepLossCode::OccurrenceNoWritableProduct,
+                format!("{unplaceable} occurrence(s) have no writable product definition"),
+            );
         }
         let emitted_product_definitions = products
             .iter()
@@ -2633,9 +2662,7 @@ impl<'a> Builder<'a> {
                 .iter()
                 .map(|product| {
                     let name = product
-                        .label
-                        .as_deref()
-                        .or(product.source_name.as_deref())
+                        .name()
                         .or(product.part_number.as_deref())
                         .or_else(|| (root_product == Some(&product.id)).then_some(self.model_name));
                     (product.id.as_str(), name)
@@ -2766,6 +2793,10 @@ impl<'a> Builder<'a> {
                     string(description)
                 ),
             );
+            self.definition_refs
+                .entry(base.as_str().to_owned())
+                .or_default()
+                .push(definition);
             let shape = self
                 .emitter
                 .emit("PRODUCT_DEFINITION_SHAPE", &format!("'','',{definition}"));
@@ -2814,13 +2845,24 @@ impl<'a> Builder<'a> {
                 .filter_map(|mesh| self.tessellation_step_refs.get(mesh.id.as_str()).copied())
                 .collect::<Vec<_>>();
             self.attach_tessellations(representation, &meshes, context);
+            if let Storage::External(document) = &product.storage {
+                self.emit_external_document(&product.id, document, definition, representation);
+            }
             definitions.insert(product.id.clone(), definition);
             representations.insert(product.id.clone(), representation);
             self.shape_representations.insert(shape, representation);
         }
 
         let root_representation = root_product
-            .or_else(|| (occurrences.is_empty() && products.len() == 1).then(|| &products[0].id))
+            .or(match products.as_slice() {
+                [product]
+                    if occurrences.is_empty()
+                        && !matches!(product.storage, Storage::External(_)) =>
+                {
+                    Some(&product.id)
+                }
+                _ => None,
+            })
             .and_then(|product| representations.get(product))
             .copied();
         if root_product.is_none() {
@@ -2896,7 +2938,7 @@ impl<'a> Builder<'a> {
                 continue;
             };
             let (parent_definition, parent_representation) = parent;
-            if external_products.contains(&occurrence.prototype) {
+            if unwritable.contains(&occurrence.prototype) {
                 continue;
             }
             let Some(child_product) = occurrence_products.get(&occurrence.id) else {
@@ -2935,6 +2977,10 @@ impl<'a> Builder<'a> {
             );
             self.occurrence_step_refs
                 .insert(occurrence.id.as_str().to_owned(), usage);
+            self.occurrence_definitions.insert(
+                occurrence.id.as_str().to_owned(),
+                (parent_definition, child_definition),
+            );
             if let Some(&shape) = self.definition_shapes.get(child_product.as_str()) {
                 let prototype = graph
                     .shared_products
@@ -2955,7 +3001,17 @@ impl<'a> Builder<'a> {
                 OccurrencePlacement::Proper { from, to } => self
                     .emitter
                     .emit("ITEM_DEFINED_TRANSFORMATION", &format!("'','',{from},{to}")),
-                OccurrencePlacement::Reflected { operator } => operator,
+                OccurrencePlacement::Reflected { operator } => {
+                    self.loss(
+                        StepLossCode::PlacementOperator,
+                        format!(
+                            "occurrence '{}' states its scale or reflection as a transformation \
+                             operator, which some readers do not apply",
+                            occurrence.id
+                        ),
+                    );
+                    operator
+                }
             };
             let relationship = self.emitter.emit_raw(
                 "REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION",
@@ -2972,6 +3028,117 @@ impl<'a> Builder<'a> {
                     .insert(occurrence.id.as_str().to_owned(), (cdsr, child_origin));
             }
         }
+    }
+
+    /// Links the file that holds the shape of a part to its product definition
+    /// and to its shape representation, by the CAx-IF Recommended Practices for
+    /// External References 3.1, section 6.1.
+    fn emit_external_document(
+        &mut self,
+        product: &ProductDefinitionId,
+        document: &ExternalDocument,
+        definition: Ref,
+        representation: Ref,
+    ) {
+        let [path, own_id, version, stamp, object] = [
+            &document.path,
+            &document.document_id,
+            &document.version,
+            &document.stamp,
+            &document.object,
+        ]
+        .map(|field| field.as_ref().map(NonBlankString::as_str));
+        let supported = self.schema.supports_external_files();
+        let Some(file_path) = path.or(own_id).filter(|_| supported) else {
+            let named = path.or(own_id).or(object).unwrap_or_default();
+            let reason = if supported {
+                "the link names no file"
+            } else {
+                "the target schema holds no external file"
+            };
+            self.loss(
+                StepLossCode::OccurrenceExternalProduct,
+                format!(
+                    "external product definition '{product}' was written without its link to \
+                     '{named}': {reason}"
+                ),
+            );
+            return;
+        };
+        let reduced = [
+            (
+                "its document identity is the file name",
+                own_id.filter(|_| path.is_none()),
+            ),
+            ("its stamp is not written", stamp),
+            ("the object it names is not written", object),
+        ]
+        .into_iter()
+        .filter_map(|(what, value)| Some(format!("{what} ('{}')", value?)))
+        .collect::<Vec<_>>();
+        if !reduced.is_empty() {
+            self.loss(
+                StepLossCode::ExternalDocumentReduced,
+                format!(
+                    "the link of external product definition '{product}' to '{file_path}' is reduced: {}",
+                    reduced.join("; ")
+                ),
+            );
+        }
+        let (folder, name) = file_path.split_at(
+            file_path
+                .rfind(['/', '\\'])
+                .map_or(0, |separator| separator + 1),
+        );
+        let kind = self
+            .emitter
+            .emit_interned("DOCUMENT_TYPE", &string("geometry"));
+        let file = self.emitter.emit(
+            "DOCUMENT_FILE",
+            &format!("{},'',$,{kind},'',$", string(own_id.unwrap_or(name))),
+        );
+        self.emitter.emit(
+            "DOCUMENT_REPRESENTATION_TYPE",
+            &format!("{},{file}", string("digital")),
+        );
+        let reference = self.emitter.emit(
+            "APPLIED_DOCUMENT_REFERENCE",
+            &format!("{file},'',({definition})"),
+        );
+        let role = self
+            .emitter
+            .emit_interned("OBJECT_ROLE", &format!("{},$", string("mandatory")));
+        self.emitter
+            .emit("ROLE_ASSOCIATION", &format!("{role},{reference}"));
+        let role = self.emitter.emit_interned(
+            "IDENTIFICATION_ROLE",
+            &format!("{},$", string("external document id and location")),
+        );
+        let source = self.emitter.emit_interned(
+            "EXTERNAL_SOURCE",
+            &format!("IDENTIFIER({})", string(folder)),
+        );
+        self.emitter.emit(
+            "APPLIED_EXTERNAL_IDENTIFICATION_ASSIGNMENT",
+            &format!("{},{role},{source},({file})", string(name)),
+        );
+        if let Some(version) = version {
+            let role = self
+                .emitter
+                .emit_interned("IDENTIFICATION_ROLE", &format!("{},$", string("version")));
+            self.emitter.emit(
+                "APPLIED_IDENTIFICATION_ASSIGNMENT",
+                &format!("{},{role},({file})", string(version)),
+            );
+        }
+        let property = self.emitter.emit(
+            "PROPERTY_DEFINITION",
+            &format!("{},$,{file}", string("external definition")),
+        );
+        self.emitter.emit(
+            "PROPERTY_DEFINITION_REPRESENTATION",
+            &format!("{property},{representation}"),
+        );
     }
 
     fn emit_unclaimed_body_representation(
@@ -3910,6 +4077,14 @@ impl<'a> Builder<'a> {
                     hidden.push(item);
                 }
             }
+            let of_hidden_body = mesh
+                .of
+                .body()
+                .and_then(|body| self.bodies.get(body.as_str()))
+                .is_some_and(|body| body.visible == Some(false));
+            if of_hidden_body {
+                hidden.extend(self.mesh_step_refs.get(mesh.id.as_str()).copied());
+            }
         }
         self.hidden_bodies_without_items
             .extend(hidden_without_items);
@@ -4057,9 +4232,19 @@ impl<'a> Builder<'a> {
         ))
     }
 
+    /// The entity that states the surface `id`: its own, or the sphere that a
+    /// face states in its place.
+    fn written_surface_ref(&self, id: &str) -> Option<Ref> {
+        self.surface_refs
+            .get(id)
+            .map(|written| written.reference)
+            .or_else(|| self.consumed_surfaces.get(id).copied())
+    }
+
     fn emit_standalone_geometry(&mut self) -> Vec<Ref> {
         for surface in &self.ir.geometry.surfaces {
             if !self.surface_refs.contains_key(surface.id.as_str())
+                && !self.consumed_surfaces.contains_key(surface.id.as_str())
                 && !self.loose.contains(CarrierRef::Surface(&surface.id))
             {
                 self.unwritten_geometry_carriers
@@ -4877,6 +5062,10 @@ impl<'a> face_emit::EmitStore<'a> for Builder<'a> {
         self.curve_refs.insert(id, r);
     }
 
+    fn note_consumed_surface(&mut self, id: &'a str, reference: Ref) {
+        self.consumed_surfaces.insert(id, reference);
+    }
+
     fn note_consumed_curve(&mut self, id: &'a str) {
         self.consumed_curves.insert(id);
     }
@@ -5432,6 +5621,7 @@ impl Builder<'_> {
         self.unwritten_geometry_carriers.retain(|id| {
             !self.non_finite_carriers.contains(id)
                 && !self.surface_refs.contains_key(id.as_str())
+                && !self.consumed_surfaces.contains_key(id.as_str())
                 && !self.curve_refs.contains_key(id.as_str())
                 && !self.point_refs.contains_key(id.as_str())
         });
@@ -5779,18 +5969,22 @@ impl Builder<'_> {
                 ),
             );
         }
-        let bom_property_count = self
+        let titled = self
             .ir
             .model
             .product_definitions
             .iter()
-            .map(|product| product.bom_properties.len())
-            .sum::<usize>();
-        if bom_property_count > 0 {
+            .filter(|product| product.title.is_some())
+            .map(|product| product.id.as_str())
+            .collect::<Vec<_>>();
+        if !titled.is_empty() {
             self.loss(
-                StepLossCode::ProductBomPropertyOmitted,
+                StepLossCode::ProductTitleOmitted,
                 format!(
-                    "{bom_property_count} product BOM property value(s) were not represented in STEP"
+                    "{} product title(s), stated apart from the name, were not represented in \
+                     STEP: {}",
+                    titled.len(),
+                    pmi::listed(titled.iter().copied())
                 ),
             );
         }
@@ -6212,8 +6406,10 @@ impl Builder<'_> {
     fn finish(self) -> (StepWriteOutcome, Emitter) {
         let outcome = StepWriteOutcome {
             census: cadmpeg_ir::report::export::EntityCensus {
-                basis: cadmpeg_ir::report::export::CensusBasis::TargetRecords,
                 counts: cadmpeg_ir::CensusKey::count_map(self.emitter.counts()),
+                ..cadmpeg_ir::report::export::EntityCensus::new(
+                    cadmpeg_ir::report::export::CensusBasis::TargetRecords,
+                )
             },
             losses: self.losses,
             notes: Vec::new(),
@@ -6269,25 +6465,22 @@ fn states_construction(
     }
 }
 
-fn offsets_a_linear_sweep<'a>(
-    mut surface: &'a str,
-    procedural_surfaces: &FastMap<&str, &'a ProceduralSurface>,
+fn offsets_a_linear_sweep(
+    surface: &str,
+    procedural_surfaces: &FastMap<&str, &ProceduralSurface>,
 ) -> bool {
-    for _ in 0..procedural_surfaces.len() {
+    let Ok(base) = walk_offset_lineage(surface, MAX_OFFSET_DEPTH + 1, |surface| {
         let found = procedural_surfaces.get(surface).copied();
-        match found.map(ProceduralSurface::definition) {
-            Some(ProceduralSurfaceDefinition::Offset(offset)) => {
-                surface = offset.support().as_str();
-            }
-            definition => {
-                return matches!(
-                    definition,
-                    Some(ProceduralSurfaceDefinition::LinearSweep(_))
-                )
-            }
-        }
-    }
-    false
+        Ok::<_, Infallible>(match found.map(ProceduralSurface::definition) {
+            Some(ProceduralSurfaceDefinition::Offset(offset)) => OffsetStep::Offset {
+                support: offset.support().as_str(),
+                distance: offset.distance().get(),
+            },
+            Some(ProceduralSurfaceDefinition::LinearSweep(_)) => OffsetStep::Base(()),
+            _ => OffsetStep::Stop,
+        })
+    });
+    base.is_some()
 }
 
 fn will_emit_procedural_curve(definition: &ProceduralCurveDefinition) -> bool {

@@ -29,6 +29,7 @@ use crate::appearance::Appearances;
 use crate::assemble::{build_container_report, build_metadata_fallback};
 use crate::container::{self, ContainerScan};
 use crate::design_feature;
+use crate::drawing::DrawingStructure;
 use crate::entity_table;
 use crate::families;
 use crate::formula;
@@ -38,6 +39,7 @@ use crate::loss::CatiaLossCode;
 use crate::native::display::BlockDisplay;
 use crate::native::named_records::NamedRecords;
 use crate::native::{CatiaLegacyValue, CatiaNative, CatiaObjectGraph};
+use crate::object_graph::ModelingGraphScope;
 use crate::pmi;
 use crate::presentation;
 use crate::product::structure::Structure;
@@ -243,7 +245,7 @@ fn decode_over_routes(
             &matched,
             ir,
             report,
-            None,
+            (None, None),
             (annotations, unknowns, Vec::new()),
         );
     }
@@ -555,6 +557,11 @@ fn finish_decode(
         crate::display_mesh::charge_exhausted(&mut report);
     }
     crate::mesh_owner::bind_and_orient(ctx, &mut ir, &mut annotations)?;
+    crate::families::freeform::surface_caches::complete_rolling_balls(
+        ctx,
+        &mut ir,
+        &mut annotations,
+    )?;
     crate::edge_sections::complete(ctx, &mut ir, &mut annotations, &mut report.losses)?;
     crate::families::freeform::surface_caches::complete(
         ctx,
@@ -562,6 +569,7 @@ fn finish_decode(
         &mut annotations,
         &mut report.losses,
     )?;
+    crate::assemble::insert_unresolved_carrier_loss(&ir, &mut report.losses);
     report
         .losses
         .extend(crate::face_check::losses(ctx, &ir, &face_families)?);
@@ -599,13 +607,15 @@ fn finish_decode(
         report.losses.push(note);
     }
     given_up.extend(refusal.take_given_up(ctx, image.as_ref())?);
-    let modeling_graph_scope = if scan.document_kind == crate::V5DocumentKind::CatProduct
-        && !native.object_graphs.iter().any(|graph| {
-            graph
-                .outer_container
-                .as_ref()
-                .is_some_and(|container| container.class_name == "CATPrtCont")
-        }) {
+    let modeling_graph_scope = if matches!(
+        scan.document_kind,
+        crate::V5DocumentKind::CatProduct | crate::V5DocumentKind::CatDrawing
+    ) && !native.object_graphs.iter().any(|graph| {
+        graph
+            .outer_container
+            .as_ref()
+            .is_some_and(|container| container.class_name == "CATPrtCont")
+    }) {
         ModelingGraphScope::Unresolved
     } else {
         modeling_graph_scope(scan.has_outer_container_declarations, &native.object_graphs)
@@ -638,118 +648,10 @@ fn finish_decode(
         &mut design_feature_transfer,
         &modeling_graph_scope,
     )?;
-    let mut pmi_annotations =
-        cadmpeg_ir::AnnotationBuilder::resume(std::mem::take(&mut annotations));
-    let tolerance_transfer = pmi::geometric_tolerance::transfer(
-        ctx,
-        cadmpeg_core::decode::View::over_retained(design.bytes()),
-        &mut ir,
-        &mut pmi_annotations,
-        &native,
-        &modeling_graph_scope,
-    )?;
-    annotations = pmi_annotations.build();
-    if tolerance_transfer.annotations != 0 {
-        report.coverage.record(
-            crate::coverage::TRANSFERRED_PMI_ANNOTATION_COUNT,
-            tolerance_transfer.annotations,
-        );
-    }
-    if tolerance_transfer.main_tolerances != 0 {
-        report.coverage.record(
-            crate::coverage::TRANSFERRED_PMI_MAIN_TOLERANCE_COUNT,
-            tolerance_transfer.main_tolerances,
-        );
-    }
-    if tolerance_transfer.secondary_tolerances != 0 {
-        report.coverage.record(
-            crate::coverage::TRANSFERRED_PMI_SECONDARY_TOLERANCE_COUNT,
-            tolerance_transfer.secondary_tolerances,
-        );
-    }
-    if tolerance_transfer.unresolved_identity_collisions != 0 {
-        report
-            .losses
-            .push(CatiaLossCode::SourceAnnotationCollision.note(format!(
-                "Retained {} PMI candidates with conflicting neutral identities",
-                tolerance_transfer.unresolved_identity_collisions
-            )));
-    }
-    if tolerance_transfer.unresolved_candidates != 0 {
-        report.losses.push(
-            CatiaLossCode::AttributesPmiToleranceUntransferred.note(format!(
-                "Retained {} untransferred source geometric tolerances",
-                tolerance_transfer.unresolved_candidates
-            )),
-        );
-    }
-    if tolerance_transfer.unresolved_secondaries != 0 {
-        report.losses.push(
-            CatiaLossCode::AttributesPmiSecondaryToleranceUntransferred.note(format!(
-                "Retained {} untransferred secondary geometric tolerance values",
-                tolerance_transfer.unresolved_secondaries
-            )),
-        );
-    }
-    if tolerance_transfer.unresolved_magnitudes != 0 {
-        report.losses.push(
-            CatiaLossCode::AttributesPmiMagnitudeUnresolved.note(format!(
-                "Retained {} unread magnitudes of transferred geometric tolerances",
-                tolerance_transfer.unresolved_magnitudes
-            )),
-        );
-    }
-    if tolerance_transfer.unresolved_target_bindings != 0 {
-        report.losses.push(
-            CatiaLossCode::AttributesPmiTargetRosterUnresolved.note(format!(
-                "Retained {} unresolved PMI target-roster members in source records",
-                tolerance_transfer.unresolved_target_bindings
-            )),
-        );
-    }
-    if tolerance_transfer.unresolved_bindings != 0 {
-        report.losses.push(
-            CatiaLossCode::AttributesPmiTopologyTargetUnresolved.note(format!(
-                "Retained {} source ShapeAspect identities without neutral face or edge bindings",
-                tolerance_transfer.unresolved_bindings
-            )),
-        );
-    }
-    if tolerance_transfer.unresolved_datum_systems != 0 {
-        report.losses.push(
-            CatiaLossCode::AttributesPmiDatumSystemUnresolved.note(format!(
-                "Retained {} unresolved PMI datum systems in source records",
-                tolerance_transfer.unresolved_datum_systems
-            )),
-        );
-    }
-    if tolerance_transfer.unresolved_semantics != 0 {
-        report.losses.push(
-            CatiaLossCode::AttributesPmiSemanticsUnresolved.note(format!(
-                "Retained unassigned fields for {} source geometric tolerances",
-                tolerance_transfer.unresolved_semantics
-            )),
-        );
-    }
-    if tolerance_transfer.unresolved_field_keys != 0 {
-        report
-            .losses
-            .push(CatiaLossCode::AttributesPmiFieldKeyUnresolved.note(format!(
-                "Retained unbound source field keys for {} geometric tolerances",
-                tolerance_transfer.unresolved_field_keys
-            )));
-    }
-    if tolerance_transfer.unresolved_composite_links != 0 {
-        report.losses.push(
-            CatiaLossCode::AttributesPmiCompositeLinkUntransferred.note(format!(
-                "Retained {} composite tolerance relationships without neutral links",
-                tolerance_transfer.unresolved_composite_links
-            )),
-        );
-    }
     let displays = BlockDisplay::all(&native);
     let structure =
         crate::product::read(ctx, scan.document_kind, design.bytes(), &named, &displays)?;
+    let drawing = crate::drawing::read(ctx, scan.document_kind, &named)?;
     let formula_transfer = formula::transfer_parameters(
         ctx,
         &named,
@@ -2301,12 +2203,17 @@ fn finish_decode(
             let container = graph.outer_container.as_ref();
             container.is_none_or(|container| container.class_name != "CATPrtCont")
         });
+    let reads_drawing = drawing.is_some()
+        && native.object_graphs.iter().all(|graph| {
+            let container = graph.outer_container.as_ref();
+            container.is_none_or(|container| container.class_name != "CATPrtCont")
+        });
     if reads_product {
         report
             .losses
             .extend(crate::product::application_data_loss(&native));
     }
-    if modeling_scope_is_unresolved && !reads_product {
+    if modeling_scope_is_unresolved && !reads_product && !reads_drawing {
         report.losses.push(
             (CatiaLossCode::HistoryModelingScopeUnresolved).note(format!(
                 "CATIA outer declarations do not unambiguously select one object graph physically \
@@ -2457,7 +2364,7 @@ fn finish_decode(
     };
     let mds = scan.main_data_stream();
     let scene = mds.and_then(container::scene_tree::SceneTree::read);
-    let mut selected = crate::appearance::SelectedFaces::new();
+    let mut selections = crate::design_v11::Selections::default();
     let stale = crate::design_v11::stale_records(&named, &modeling_graph_scope);
     if ctx.depth() >= cadmpeg_core::decode::DecodeDepth::Design {
         let symbols = scene
@@ -2493,14 +2400,127 @@ fn finish_decode(
                 )
             },
         )?;
-        if let Some(faces) = projected {
-            selected = faces;
+        if let Some(projected) = projected {
+            selections = projected;
             let mut stated =
                 cadmpeg_ir::AnnotationBuilder::resume(std::mem::take(&mut annotations));
             crate::design_v11::mark_parameter_exactness(&ir, &mut stated)?;
             crate::design_v11::mark_inferred_booleans(&ir, &mut stated)?;
             annotations = stated.build();
         }
+    }
+    let mut pmi_annotations =
+        cadmpeg_ir::AnnotationBuilder::resume(std::mem::take(&mut annotations));
+    let tolerance_transfer = pmi::geometric_tolerance::transfer(
+        ctx,
+        cadmpeg_core::decode::View::over_retained(design.bytes()),
+        &mut ir,
+        &mut pmi_annotations,
+        &pmi::geometric_tolerance::Source {
+            native: &native,
+            named: &named,
+            scope: &modeling_graph_scope,
+            targets: &selections.targets,
+        },
+    )?;
+    annotations = pmi_annotations.build();
+    if tolerance_transfer.annotations != 0 {
+        report.coverage.record(
+            crate::coverage::TRANSFERRED_PMI_ANNOTATION_COUNT,
+            tolerance_transfer.annotations,
+        );
+    }
+    if tolerance_transfer.main_tolerances != 0 {
+        report.coverage.record(
+            crate::coverage::TRANSFERRED_PMI_MAIN_TOLERANCE_COUNT,
+            tolerance_transfer.main_tolerances,
+        );
+    }
+    if tolerance_transfer.secondary_tolerances != 0 {
+        report.coverage.record(
+            crate::coverage::TRANSFERRED_PMI_SECONDARY_TOLERANCE_COUNT,
+            tolerance_transfer.secondary_tolerances,
+        );
+    }
+    if tolerance_transfer.unresolved_identity_collisions != 0 {
+        report
+            .losses
+            .push(CatiaLossCode::SourceAnnotationCollision.note(format!(
+                "Retained {} PMI candidates with conflicting neutral identities",
+                tolerance_transfer.unresolved_identity_collisions
+            )));
+    }
+    if tolerance_transfer.unresolved_candidates != 0 {
+        report.losses.push(
+            CatiaLossCode::AttributesPmiToleranceUntransferred.note(format!(
+                "Retained {} untransferred source geometric tolerances",
+                tolerance_transfer.unresolved_candidates
+            )),
+        );
+    }
+    if tolerance_transfer.unresolved_secondaries != 0 {
+        report.losses.push(
+            CatiaLossCode::AttributesPmiSecondaryToleranceUntransferred.note(format!(
+                "Retained {} untransferred secondary geometric tolerance values",
+                tolerance_transfer.unresolved_secondaries
+            )),
+        );
+    }
+    if tolerance_transfer.unresolved_magnitudes != 0 {
+        report.losses.push(
+            CatiaLossCode::AttributesPmiMagnitudeUnresolved.note(format!(
+                "Retained {} unread magnitudes of transferred geometric tolerances",
+                tolerance_transfer.unresolved_magnitudes
+            )),
+        );
+    }
+    if tolerance_transfer.unresolved_target_bindings != 0 {
+        report.losses.push(
+            CatiaLossCode::AttributesPmiTargetRosterUnresolved.note(format!(
+                "Retained {} unresolved PMI target-roster members in source records",
+                tolerance_transfer.unresolved_target_bindings
+            )),
+        );
+    }
+    if tolerance_transfer.unresolved_bindings != 0 {
+        report.losses.push(
+            CatiaLossCode::AttributesPmiTopologyTargetUnresolved.note(format!(
+                "Retained {} source shape-aspect components without neutral face, edge, or plane bindings",
+                tolerance_transfer.unresolved_bindings
+            )),
+        );
+    }
+    if tolerance_transfer.unresolved_datum_systems != 0 {
+        report.losses.push(
+            CatiaLossCode::AttributesPmiDatumSystemUnresolved.note(format!(
+                "Retained {} unresolved PMI datum systems in source records",
+                tolerance_transfer.unresolved_datum_systems
+            )),
+        );
+    }
+    if tolerance_transfer.unresolved_semantics != 0 {
+        report.losses.push(
+            CatiaLossCode::AttributesPmiSemanticsUnresolved.note(format!(
+                "Retained unassigned fields for {} source geometric tolerances",
+                tolerance_transfer.unresolved_semantics
+            )),
+        );
+    }
+    if tolerance_transfer.unresolved_field_keys != 0 {
+        report
+            .losses
+            .push(CatiaLossCode::AttributesPmiFieldKeyUnresolved.note(format!(
+                "Retained unbound source field keys for {} geometric tolerances",
+                tolerance_transfer.unresolved_field_keys
+            )));
+    }
+    if tolerance_transfer.unresolved_composite_links != 0 {
+        report.losses.push(
+            CatiaLossCode::AttributesPmiCompositeLinkUntransferred.note(format!(
+                "Retained {} composite tolerance relationships without neutral links",
+                tolerance_transfer.unresolved_composite_links
+            )),
+        );
     }
     let owners = transfer_presentation(
         ctx,
@@ -2512,7 +2532,7 @@ fn finish_decode(
             scope: &modeling_graph_scope,
             face_starts: &face_families.population_starts,
             product: structure.as_ref(),
-            selected: &selected,
+            selected: &selections.faces,
         },
         &mut ir,
         &mut appearances,
@@ -2592,7 +2612,7 @@ fn finish_decode(
         matched,
         ir,
         report,
-        structure.as_ref(),
+        (structure.as_ref(), drawing.as_ref()),
         (annotations, unknowns, given_up),
     )?;
     decoded.body.notes.extend(omitted);
@@ -2677,35 +2697,6 @@ fn knowledge_losses(
     losses
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum ModelingGraphScope {
-    Unscoped,
-    Unresolved,
-    Scoped(String),
-}
-
-impl ModelingGraphScope {
-    pub(crate) fn contains(&self, graph: &str) -> bool {
-        match self {
-            Self::Unscoped => true,
-            Self::Unresolved => false,
-            Self::Scoped(part) => part == graph,
-        }
-    }
-
-    pub(crate) fn is_unscoped(&self) -> bool {
-        matches!(self, Self::Unscoped)
-    }
-
-    fn graph_count(&self, decoded: usize) -> usize {
-        match self {
-            Self::Unscoped => decoded,
-            Self::Unresolved => 0,
-            Self::Scoped(_) => 1,
-        }
-    }
-}
-
 fn modeling_graph_scope(
     has_outer_declarations: bool,
     graphs: &[CatiaObjectGraph],
@@ -2737,9 +2728,10 @@ fn decode_result(
     matched: &DialectMatch,
     mut ir: CadIr,
     mut body: DecodeBody,
-    structure: Option<&Structure>,
+    sibling_structures: (Option<&Structure>, Option<&DrawingStructure>),
     retained: (Annotations, Vec<UnknownRecord>, Vec<GivenUpPart>),
 ) -> Result<Decoded, CodecError> {
+    let (structure, drawing) = sibling_structures;
     let (mut annotations, unknowns, given_up) = retained;
     let provenance = std::mem::take(&mut annotations.provenance);
     let mut builder = cadmpeg_ir::AnnotationBuilder::resume(annotations);
@@ -2816,15 +2808,12 @@ fn decode_result(
         &mut body.losses,
     )?);
     body.notes = crate::container::notes(scan);
+    let outer_decl = scan
+        .outer
+        .as_ref()
+        .map(|outer| (outer, scan.outer_container_declarations.as_slice()));
     let admission = if ctx.container_only() {
-        crate::product::admission(
-            ctx,
-            scan.document_kind,
-            &scan.data,
-            scan.outer
-                .as_ref()
-                .map(|outer| (outer, scan.outer_container_declarations.as_slice())),
-        )?
+        crate::product::admission(ctx, scan.document_kind, &scan.data, outer_decl)?
     } else {
         crate::product::apply(
             ctx,
@@ -2834,7 +2823,18 @@ fn decode_result(
             &scan.external_references,
         )?
     };
-    crate::product::record_losses(&mut body.losses, admission, scan.document_kind);
+    let drawing_admission = if ctx.container_only() {
+        crate::drawing::admission(ctx, scan.document_kind, &scan.data, outer_decl)?
+    } else {
+        crate::drawing::apply(ctx, &mut ir, drawing)?
+    };
+    if !matches!(
+        drawing_admission,
+        crate::drawing::DrawingAdmission::Transferred(_)
+    ) {
+        crate::product::record_losses(&mut body.losses, admission, scan.document_kind);
+    }
+    crate::drawing::record_losses(&mut body.losses, drawing_admission);
     if let Some(loss) = crate::dialect::dialect_loss(matched) {
         body.losses.push(loss);
     }
@@ -2892,7 +2892,7 @@ struct PresentationSource<'a, 'n> {
     scope: &'a ModelingGraphScope,
     face_starts: &'a [usize],
     product: Option<&'a Structure>,
-    selected: &'a crate::appearance::SelectedFaces,
+    selected: &'a crate::design_v11::SelectedFaces,
 }
 
 fn transfer_presentation(

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parse Design parameter, owner, and companion frames.
 
+use crate::design::decode::scopes::shared_frames::zeros_in;
+use crate::loss::named_records::NamedRecords;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
 
@@ -43,7 +45,7 @@ use cadmpeg_f3d_native::records::{
     recipes::ConstructionRecipe,
 };
 use cadmpeg_ir::scalar::FiniteReal;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 macro_rules! parameter_text {
     ($payload:expr, $at:expr, $bounds:expr) => {
@@ -1113,11 +1115,7 @@ fn parameter_tail_targets(
     };
     if let Some(meta) = super::meta::metadata_for_bulk_stream(scan, stream)? {
         for ty in &meta.types {
-            let records = if ty
-                .type_guid
-                .as_str()
-                .eq_ignore_ascii_case(PARAMETER_TAIL_TYPE_GUID)
-            {
+            let records = if ty.is_type(PARAMETER_TAIL_TYPE_GUID) {
                 &mut targets.collections
             } else {
                 &mut targets.others
@@ -1134,9 +1132,7 @@ fn parameter_tail_collection(frame: &[u8]) -> Option<u32> {
     let tail = frame.get(frame.len().checked_sub(parameter_tail::LEN)?..)?;
     if tail[parameter_tail::SEPARATOR] != parameter_tail::SEPARATOR_VALUE
         || tail[parameter_tail::COLLECTION_MARKER] != parameter_tail::COLLECTION_MARKER_VALUE
-        || tail[parameter_tail::ZERO_RUN_6..]
-            .iter()
-            .any(|byte| *byte != 0)
+        || !zeros_in(tail, parameter_tail::ZERO_RUN_6..parameter_tail::LEN)
     {
         return None;
     }
@@ -1487,13 +1483,7 @@ pub(crate) fn decode_parameter_owners(
                     .map(|frames| {
                         frames
                             .iter()
-                            .filter(|frame| {
-                                frame
-                                    .design_type
-                                    .type_guid
-                                    .as_str()
-                                    .eq_ignore_ascii_case(PARAMETER_OWNER_TYPE_GUID)
-                            })
+                            .filter(|frame| frame.design_type.is_type(PARAMETER_OWNER_TYPE_GUID))
                             .map(|frame| frame.start)
                             .collect::<HashSet<_>>()
                     })
@@ -1667,13 +1657,12 @@ fn standalone_scalar_owners(
     let Ok(frames) = super::meta::scan_design_primary_frames(scan, entry_name, &meta) else {
         return Ok(Vec::new());
     };
-    let mut registrations = HashMap::<u64, usize>::new();
-    for data in &meta.types {
-        for id in data.entities.values() {
-            *registrations.entry(*id).or_default() += 1;
-        }
-    }
-    let unique = |id: u64| registrations.get(&id) == Some(&1);
+    let registrations = cadmpeg_core::decode::unique_keys(
+        meta.types
+            .iter()
+            .flat_map(|data| data.entities.values().copied()),
+    );
+    let unique = |id: u64| registrations.contains(&id);
     let mut scope_frames = HashMap::<u64, (usize, bool)>::new();
     for frame in frames
         .iter()
@@ -2342,23 +2331,19 @@ pub(crate) fn end_payloads_at_a_position<'f>(
         .collect()
 }
 
-/// The number of bound companions of each stream scope whose payload holds a
-/// parameter (f3d-open-items.md DR-4322).
 pub(crate) fn companions_past_a_parameter(
     companions: &[DesignParameterCompanion],
     bounds: &CompanionBounds<'_>,
-) -> std::collections::BTreeMap<String, usize> {
+) -> BTreeMap<String, NamedRecords> {
     companions_past(companions, |stream, payload| {
         bounds.passes_a_parameter(stream, payload)
     })
 }
 
-/// The number of bound companions of each stream scope whose payload holds a
-/// Position scope without ordered references (f3d-open-items.md DR-4471).
 pub(crate) fn companions_past_a_position(
     companions: &[DesignParameterCompanion],
     bounds: &CompanionBounds<'_>,
-) -> std::collections::BTreeMap<String, usize> {
+) -> BTreeMap<String, NamedRecords> {
     companions_past(companions, |stream, payload| {
         bounds.first_position(stream, payload).is_some()
     })
@@ -2367,8 +2352,8 @@ pub(crate) fn companions_past_a_position(
 fn companions_past(
     companions: &[DesignParameterCompanion],
     passes: impl Fn(&str, std::ops::Range<u64>) -> bool,
-) -> std::collections::BTreeMap<String, usize> {
-    let mut counts = std::collections::BTreeMap::new();
+) -> BTreeMap<String, NamedRecords> {
+    let mut passing = BTreeMap::<String, NamedRecords>::new();
     for companion in companions {
         let (Some(stream), Some(payload)) =
             (native_stream(companion.id()), payload_interval(companion))
@@ -2376,10 +2361,13 @@ fn companions_past(
             continue;
         };
         if passes(stream, payload) {
-            *counts.entry(stream.to_owned()).or_insert(0) += 1;
+            passing
+                .entry(stream.to_owned())
+                .or_default()
+                .push(companion.id());
         }
     }
-    counts
+    passing
 }
 
 fn payload_interval(companion: &DesignParameterCompanion) -> Option<std::ops::Range<u64>> {

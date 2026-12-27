@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::carchive::walk_of;
 use crate::test_support::design;
 use crate::test_support::history::bare_lane;
 use crate::test_support::history::{component_face, record_id};
@@ -31,6 +32,7 @@ use crate::resolved_features::terminations::CombineSelection;
 mod body_moves;
 mod class_operations;
 mod deleted_faces;
+mod drafts;
 mod extensions;
 mod fillet_sizes;
 mod helix;
@@ -40,6 +42,7 @@ mod split_lines;
 mod sweep_paths;
 mod thin_cuts;
 mod thread_ends;
+mod wraps;
 
 fn bare(
     class: &str,
@@ -502,7 +505,7 @@ fn combine_body_paths_keep_their_producers_and_local_identifiers() {
         payload[marker - 12..marker - 8].copy_from_slice(&1u32.to_le_bytes());
         payload[marker - 8..marker - 4].copy_from_slice(&[0, 3, 0, 0]);
         payload[marker..marker + 16]
-            .copy_from_slice(&crate::resolved_features::selections::COMPACT_EDGE_VECTOR_MARKER);
+            .copy_from_slice(&crate::layout::identity_reference_header::MARKER_VALUE);
         let entry = marker + 18;
         payload[entry..entry + 4].copy_from_slice(&[0x32, 0x80, 0, 0]);
         payload[entry + 4..entry + 16].fill(1);
@@ -836,8 +839,9 @@ fn a_walked_sketch_path_is_the_one_chain_of_the_sketch() {
         options: None,
         curve: crate::carchive::reader::WalkedSweepCurve::Unread,
         chain: None,
+        partial: false,
     };
-    exact.insert_sweeps(&native.feature_input_lanes[0].id, vec![sweep]);
+    walk_of(&mut exact, &native.feature_input_lanes[0].id).sweeps = vec![sweep];
     let sides = read.sketch_entities.iter().filter(|entity| {
         matches!(
             entity.geometry.definition(),

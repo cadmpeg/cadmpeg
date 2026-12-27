@@ -27,11 +27,14 @@ use super::picks::{named, text};
 use super::sizes::LENGTH;
 use super::{sketch_chain, Out, Reader};
 use crate::carchive::reader::WalkedSweepCurve;
-use crate::classification::{classify, makes_curve, FeatureClass};
+use crate::classification::FeatureClass;
 use crate::history::classify::matches_alnum_ascii;
 use crate::loss::SldprtLossCode;
 use crate::records;
+use crate::records::{classify, makes_curve};
 use crate::resolved_features::lofts::MIN_SECTIONS;
+use crate::sole::sole;
+use crate::stored::NATIVE_TO_IR;
 
 pub(super) enum SourceBoolean {
     NewBody,
@@ -286,6 +289,18 @@ impl Reader<'_> {
         Some(self.selection(picks))
     }
 
+    /// The whole spatial sketch `record`, where the object of the sweep chooses no
+    /// part of it.
+    fn spatial_path(&self, record: &records::Feature) -> Option<OrderedSelection> {
+        let context = self.context;
+        let sweep = context.read.walked_sweep(self.record)?;
+        let feature = context.features.get(&record.id)?;
+        let mut sketches = context.spatial.iter();
+        let spatial = sketches.any(|sketch| sketch.sketch.owner == *feature);
+        (spatial && !sweep.partial && context.precedes(feature, &self.feature.id))
+            .then(|| Self::picked(PickTarget::FeatureResult(feature.clone())))
+    }
+
     fn sketch_path(&mut self, record: &str) -> Option<OrderedSelection> {
         let sketch = self.sketch_of(record)?;
         let (entities, curves): (Vec<_>, Vec<_>) = self
@@ -345,7 +360,7 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
     let diameter = stored
         .and_then(|stored| stored.radius)
         .map(|radius| 2.0 * radius.get())
-        .or_else(|| Some(walked?.options?.diameter_m? * 1000.0));
+        .or_else(|| Some(walked?.options?.diameter_m? * NATIVE_TO_IR));
     let section = match diameter {
         Some(diameter) => SweepSection::Generated {
             shape: SectionShape::Circle {
@@ -380,12 +395,13 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
             };
             let profile = from_node.or_else(|| {
                 let owned = context.read.children(reader.record);
-                let mut profiles = owned
-                    .iter()
-                    .filter(|child| Some(child.id.as_str()) != path)
-                    .filter(|_| path.is_some());
-                match (profiles.next(), profiles.next()) {
-                    (Some(profile), None) => reader.sketch(&profile.id),
+                match sole(
+                    owned
+                        .iter()
+                        .filter(|child| Some(child.id.as_str()) != path)
+                        .filter(|_| path.is_some()),
+                ) {
+                    Some(profile) => reader.sketch(&profile.id),
                     _ => None,
                 }
             });
@@ -444,7 +460,8 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
         .filter(|record| makes_curve(record))
         .and_then(|record| reader.chain(&record.id))
         .or_else(|| reader.stated_chain(unsettled?))
-        .or_else(|| reader.sketch_path(&unsettled?.id));
+        .or_else(|| reader.sketch_path(&unsettled?.id))
+        .or_else(|| reader.spatial_path(unsettled?));
     let path = match (path, curve) {
         (Some(Some(path)), _) | (_, Some(path)) => Some(path),
         (Some(None), None) => None,

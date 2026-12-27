@@ -11,7 +11,7 @@ use std::iter;
 use cadmpeg_core::decode::View;
 
 use super::{
-    is_class_token, COMPACT_SCALAR_HEADER, NAME_MARKER, SCALAR_HEADER, VALUE_ONLY_SCALAR_HEADER,
+    is_class_token, scalar_header_end, COMPACT_SCALAR_HEADER, NAME_MARKER, VALUE_ONLY_SCALAR_HEADER,
 };
 use crate::archive::{compound_opening, resolved_count};
 use crate::layout::feature_input_scalar_class_prefix as prefix;
@@ -19,6 +19,8 @@ use crate::records::{
     ArchiveParameterClass, FeatureInputClass, FeatureInputLane, FeatureInputScalar,
     FeatureInputScalarRole,
 };
+use crate::sole::{sole, unanimous};
+use crate::stored::finite_f64;
 
 /// The bytes of a class declaration before its name: the `ff ff 01 00`
 /// marker and the u16 name length.
@@ -140,10 +142,7 @@ pub(crate) fn stated_parameters<'l>(
             else {
                 continue;
             };
-            let Some(primary_end) = header.checked_add(SCALAR_HEADER.len()) else {
-                continue;
-            };
-            if payload.get(header..primary_end) == Some(SCALAR_HEADER) {
+            if scalar_header_end(payload, header).is_some() {
                 break 'header false;
             }
             let Some(short) = header.checked_add(VALUE_ONLY_SCALAR_HEADER.len()) else {
@@ -608,16 +607,14 @@ pub(super) fn only_assignments(
         .iter()
         .zip(&backward)
         .map(|(forward, backward)| {
-            let mut both = forward
-                .iter()
-                .zip(backward)
-                .enumerate()
-                .filter(|&(_, (&forward, &backward))| forward && backward)
-                .map(|(declaration, _)| declaration);
-            match (both.next(), both.next()) {
-                (Some(declaration), None) => Some(declaration),
-                _ => None,
-            }
+            sole(
+                forward
+                    .iter()
+                    .zip(backward)
+                    .enumerate()
+                    .filter(|&(_, (&forward, &backward))| forward && backward)
+                    .map(|(declaration, _)| declaration),
+            )
         })
         .collect()
 }
@@ -650,7 +647,7 @@ fn stated(
                 {
                     return None;
                 }
-                View::f64_le_at(payload, offset).filter(|value| value.is_finite())
+                finite_f64(payload, offset)
             })
     };
     Some(match class {
@@ -751,11 +748,10 @@ fn token_classes(
     claims
         .into_iter()
         .filter_map(|(index, claims)| {
-            let (&(first, _), rest) = claims.split_first()?;
-            if rest.iter().any(|&(claim, _)| claim != first) {
+            let Some(class) = unanimous(claims.iter().map(|&(claim, _)| claim)) else {
                 return Some((index, TokenClass::Contested));
-            }
-            let class = first?;
+            };
+            let class = class?;
             Some((
                 index,
                 if claims.iter().all(|&(_, assumed)| assumed) {

@@ -232,38 +232,22 @@ fn over_face_at(z: f64, form: Form, normal: Vector3, reversed: bool) -> Document
 pub(in crate::design_v11) fn add_sketch(document: &mut Document) -> SketchId {
     let placement = &document.records.design_sketch_placements[0];
     let sketch = crate::record_ids::neutral_sketch_id(placement);
-    document.sketches.records = vec![Sketch {
-        loops: Vec::new(),
-        id: sketch.clone(),
-        owner: document.id(),
-        name: None,
-        plane: SketchPlane::Block,
-        origin: None,
-        solve: SketchSolve {
-            state: None,
-            status: EvaluationStatus::Current,
-        },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-        native_ref: None,
-    }];
-    document.sketches.entities = vec![SketchEntity {
-        id: SketchEntityId::mint("f3d:model:sketch-entity#rim").unwrap(),
-        sketch: sketch.clone(),
-        definition: EntityDefinition::Defined {
+    document.sketches.records = vec![Sketch::new(
+        sketch.clone(),
+        document.id(),
+        SketchPlane::Block,
+        SketchSolve::new(EvaluationStatus::Current),
+    )];
+    document.sketches.entities = vec![SketchEntity::new(
+        SketchEntityId::mint("f3d:model:sketch-entity#rim").unwrap(),
+        sketch.clone(),
+        EntityDefinition::Defined {
             form: Box::new(EntityForm::Native(cadmpeg_core::nonblank_literal!(
                 "f3d:rim"
             ))),
             solved: None,
         },
-        roles: Vec::new(),
-        construction: None,
-        centerline: None,
-        native: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-        native_ref: None,
-    }];
+    )];
     sketch
 }
 
@@ -272,6 +256,23 @@ const UP: Vector3 = Vector3 {
     y: 0.0,
     z: 1.0,
 };
+
+/// The faces that `target` selects, before the faces that adjoin them.
+fn selected(target: &SetSelection) -> &[Picked] {
+    match &target.picks {
+        Picks::Rule {
+            terms,
+            resolved: None,
+            ..
+        } => {
+            let [term] = terms.as_slice() else {
+                panic!("expected one term")
+            };
+            term.seeds.as_slice()
+        }
+        _ => picks(target),
+    }
+}
 
 fn target(limit: &Limit<Length>) -> (&SetSelection, Option<&LimitOffset>) {
     let Limit::ToGeometry { target, offset, .. } = limit else {
@@ -518,8 +519,12 @@ fn a_body_target_names_the_operand_and_the_faces_that_it_selects() {
 
 #[test]
 fn start_and_target_faces_carry_the_witness_of_their_input_face() {
-    let surface =
-        |faces: &SetSelection| picks(faces)[0].witness.as_ref().map(|w| w.surface.clone());
+    let surface = |faces: &SetSelection| {
+        selected(faces)[0]
+            .witness
+            .as_ref()
+            .map(|w| w.surface.clone())
+    };
     let plane = Some(Some(InlineSurface::Plane(
         PlaneSurface::try_new(Point3::new(0.0, 0.0, 8.0), UP, Vector3::new(0.0, 1.0, 0.0)).unwrap(),
     )));
@@ -695,9 +700,9 @@ fn the_taper_of_added_material_is_its_negated_angle() {
     assert!(stated.complete());
     let draft = ExtrudeDraft {
         end: Some(negated(1)),
-        start: None,
         neutral: Some(DraftNeutral::Origin),
         holes: Some(HoleDraft::WithRegion),
+        ..ExtrudeDraft::new()
     };
     assert_eq!(extrude(&stated).draft, Some(draft.clone()));
     let stated = one(to(DesignExtrudeExtent::SymmetricDistance));
@@ -1556,22 +1561,9 @@ fn a_member_extrude_can_pick_a_synthesized_sketch_owner() {
     let id = FeatureId::mint("f3d:member.f3d@model:feature#extrude").unwrap();
     let container = ContainerId::mint("f3d:member.f3d@design:container#timeline").unwrap();
     let mut projected = timeline::Projected::default();
-    projected.features.push(Feature {
-        id: id.clone(),
-        name: None,
-        suppressed: None,
-        unstated: None,
-        definition: FeatureDefinition {
-            operation,
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        native_ref: None,
-    });
+    projected
+        .features
+        .push(Feature::new(id.clone(), FeatureDefinition::new(operation)));
     projected.containers.push(Container::Ordered {
         id: container.clone(),
         name: None,
@@ -1609,21 +1601,12 @@ fn a_member_extrude_can_pick_a_synthesized_sketch_owner() {
         }))
         .unwrap(),
     );
-    ir.design.sketches.push(Sketch {
-        loops: Vec::new(),
-        id: sketch_id,
-        owner: owners[0].id.clone(),
-        name: None,
-        plane: SketchPlane::Block,
-        origin: None,
-        solve: SketchSolve {
-            state: None,
-            status: EvaluationStatus::Current,
-        },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-        native_ref: None,
-    });
+    ir.design.sketches.push(Sketch::new(
+        sketch_id,
+        owners[0].id.clone(),
+        SketchPlane::Block,
+        SketchSolve::new(EvaluationStatus::Current),
+    ));
     ir.design.features = projected.features;
     ir.design.containers = projected.containers;
     let mut detached = ir.clone();
@@ -1690,14 +1673,18 @@ fn an_unread_extent_names_each_number_that_it_holds() {
 }
 
 mod absent_limits;
+mod curve_selection_plane;
 mod cut_taper;
 mod direction_to_target;
+mod face_extend;
 mod mixed_profile_walls;
 mod opaque_walls;
 mod opposed_normal;
 mod other_component;
 mod place_in_target;
 mod plane_targets;
+mod point_limits;
+mod profile_face;
 pub(in crate::design_v11) mod profile_place;
 mod separate_sketches;
 mod side_controls;
@@ -1707,3 +1694,48 @@ mod symmetric_measure;
 mod tapered_through_all;
 mod target_place;
 mod turned_component;
+
+#[test]
+fn a_computed_offset_of_zero_charges_its_parameter() {
+    use cadmpeg_ir::design::expr::{AddOp, Expression, Neutral, Node};
+    use cadmpeg_ir::design::parameter::ParameterDefinition;
+
+    for (role, start) in [
+        ("Side1Offset", DesignExtrudeStart::ProfilePlane),
+        ("ProfileOffset", DesignExtrudeStart::FromFace),
+    ] {
+        for (text, count) in [("0 mm", 0), ("5 mm", 1)] {
+            let form = Form {
+                start,
+                ..to(DesignExtrudeExtent::OneSidedToFace)
+            };
+            let mut document = length(document(form), role, 0.0).groups([
+                end(1, 120, 121),
+                faces(2, 130, 131, DesignExtrudeFaceRole::Start),
+            ]);
+            let node = crate::design_v11::parameters::literal(text, Some(&LENGTH)).unwrap();
+            let node = if count == 0 {
+                node
+            } else {
+                Node::add(node.clone(), AddOp::Subtract, node)
+            };
+            document.parameters[0].definition =
+                ParameterDefinition::Expression(Expression::Neutral(Neutral(node)));
+            let stated = document.stated();
+            assert_eq!(
+                stated
+                    .losses
+                    .iter()
+                    .filter(|loss| {
+                        loss.code == F3dLossCode::FeatureParameterValueUnbound.kind()
+                    })
+                    .count(),
+                count
+            );
+            assert!(matches!(
+                limits(&stated).1,
+                Limit::ToGeometry { offset: None, .. }
+            ));
+        }
+    }
+}

@@ -39,22 +39,18 @@ pub(super) fn project(
     for parameter in user.values() {
         ctx.charge_entities(1, "project a CATIA v11 parameter")?;
         ir.design.parameters.push(DesignParameter {
-            id: parameter.id.clone(),
-            scope: scope.clone(),
-            owner: None,
             position: ranked.then_some(parameter.ordinal),
             name: NonBlankString::new(parameter.name.clone()),
             value: parameter.value.clone(),
-            definition: parameter.definition.clone(),
             kind: Some(parameter.kind.clone()),
-            unit: None,
-            display: None,
             tolerance: parameter.tolerance.clone(),
-            decimals: None,
-            comment: None,
             native_options: parameter.options.clone(),
-            source_settings: BTreeMap::default(),
             native_ref: parameter.native_ref.clone().and_then(native_record_id),
+            ..DesignParameter::new(
+                parameter.id.clone(),
+                scope.clone(),
+                parameter.definition.clone(),
+            )
         });
     }
     ir.design.parameters.sort_by(|a, b| a.id.cmp(&b.id));
@@ -70,12 +66,8 @@ pub(super) fn programs(
     for program in programs {
         ctx.charge_entities(1, "project a CATIA parameter program")?;
         ir.design.programs.push(ParameterProgram {
-            id: program.id.clone(),
-            scope: scope.clone(),
-            owner: None,
-            stage: None,
             name: program.name.clone(),
-            body: program.body.clone(),
+            ..ParameterProgram::new(program.id.clone(), scope.clone(), program.body.clone())
         });
     }
     ir.design.programs.sort_by(|a, b| a.id.cmp(&b.id));
@@ -102,24 +94,21 @@ pub(super) fn configurations(
             in_force = Some(id.clone());
         }
         ir.design.configurations.push(DesignConfiguration {
-            id,
-            scope: scope.clone(),
-            name: None,
             position: u32::try_from(position).ok(),
-            parent: None,
-            comment: None,
-            overrides: Overrides {
-                parameters: if active {
-                    BTreeMap::default()
-                } else {
-                    row.cells.clone()
-                },
-                ..Overrides::default()
-            },
-            active_arrangements: BTreeSet::default(),
-            materials: Vec::new(),
             unstated: (!row.complete).then_some(Unstated::Members),
             native_ref: native_record_id(table.native_ref.clone()),
+            ..DesignConfiguration::new(
+                id,
+                scope.clone(),
+                Overrides {
+                    parameters: if active {
+                        BTreeMap::default()
+                    } else {
+                        row.cells.clone()
+                    },
+                    ..Overrides::default()
+                },
+            )
         });
     }
     ir.design.configurations.sort_by(|a, b| a.id.cmp(&b.id));

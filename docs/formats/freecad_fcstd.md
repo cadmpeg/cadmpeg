@@ -156,6 +156,10 @@ from a substring of its name.
 A missing unrelated file attachment does not supply admitted side-entry data. A Geometry property needs only the side entry that holds its payload; for an exact shape, that is the entry its direct `Part` carrier names. A malformed link-property payload has source-only XML and no admitted values or links; no empty link or replacement scalar is inferred.
 
 A `Property` contains its runtime-type-specific value XML. A `_Property` has no persisted value.
+A transient `Placement` restores the rigid root location of the object's stored `Shape`, or the
+identity when the object has no `Shape`; a stored `LinkPlacement` or `Placement` alias supplies a
+link's placement. The rule covers only the object's own placement. A transient `AttachmentOffset`,
+and a transient placement or offset of a joint, has no known value.
 Status and dynamic-property metadata are optional record attributes. Property container dispatch
 does not depend on `SchemaVersion`, `FileVersion`, or `ProgramVersion`.
 
@@ -479,8 +483,11 @@ pcurve replaces the preceding representation for the same surface identity and n
 The replacement supplies its own curve references and parameter range. A native location has an
 ordered chain of elementary-location identities and integer powers; equal affine matrices do not
 establish equal native locations. A surface and location with no later replacement keep their
-representation. Face access selects the restored representation on its surface and relative
-native location. A closed-surface representation supplies its second pcurve when the edge use is
+representation. When no representation matches the face's native location chain and exactly one
+representation for that surface has an equal matrix and a reduced chain equal to the face's after
+removing exact-identity elementary locations, that representation supplies the pcurve references
+and range. Face access selects the restored representation on its surface and relative native
+location. A closed-surface representation supplies its second pcurve when the edge use is
 reversed. A primary and secondary pcurve in one closed-surface representation are one paired edge
 representation, not duplicate matching pcurves for one face use. Polygon carriers are separate
 representation families and are not implied by pcurve multiplicity. The
@@ -534,7 +541,7 @@ first/last-parameter bound names identify the same conic interval. A persisted p
 the sketch origin, normal, and in-plane axis by applying
 its normalized quaternion to the canonical sketch basis. Attachment support and mapping mode remain
 linked source state when their complete support-frame composition is not resolved.
-When a `Placement` or `AttachmentOffset` carrier is present, its runtime type is
+When a persisted `Placement` or `AttachmentOffset` carrier is present, its runtime type is
 `App::PropertyPlacement` and it has exactly one `PropertyPlacement` value. That value has finite
 `Px`, `Py`, and `Pz` plus either finite `Q0` through `Q3` or finite `A`, `Ox`, `Oy`, and `Oz`
 components. When `A` is present, its finite axis-angle components are authoritative; a zero-length
@@ -924,14 +931,39 @@ select a spreadsheet carrier.
 An attached sketch or datum has one construction input for each fact that its map mode gives. The
 resolved frame is the stored `Placement`. The attached frame is `Placement × AttachmentOffset⁻¹`,
 with its normal negated where `MapReversed` is true; `MapReversed` and `AttachmentOffset` are later
-steps of the construction. For the two modes below the decoder states a role only where the attached
-frame agrees with the stored shapes of the references, within the document tolerances. Edge, face,
+steps of the construction. For the modes below the decoder states a role only where the attached
+frame agrees with the stored geometry of the references, within the document tolerances. Edge, face,
 and vertex are placed by the `Placement` of the object that stores the shape.
 
-| Mode | References | Roles of the whole plane |
+| Mode | References | Roles, of the whole plane unless another subject is named |
 |---|---|---|
+| `TwoPointLine` (index 29) | one whole origin axis, one whole datum line, or one straight edge; alternatively two vertices in stored order | of a whole datum line, or of the Z axis of another attached frame: `Coincident` with the line, or one `Coincident` input for each vertex |
 | `NormalToEdge` | one edge on a line, a circle, an ellipse, a parabola, a hyperbola, or a B-spline | `AtParameter` the edge, with ratio `MapPathParameter`; `Perpendicular` to the edge |
 | `TangentPlane` | a cylindrical face, then a vertex on the face | `Tangent` to the face; `Coincident` with the vertex |
+| `InertialCS` (index 45) | one whole object whose stored shape holds only straight edges and no faces | of the frame's `Origin`: `Centroid` of the reference |
+
+FreeCAD's public user documentation for Part EditAttachment defines `TwoPointLine` as a line
+through two vertices or along one straight edge. A stored link to a whole origin axis has an empty
+subelement.
+
+For `TwoPointLine`, the attached frame's Z axis must lie on the reference line within the document's
+linear and angular tolerances. For two vertices, the vertices must define a line within the linear
+tolerance, and the inputs keep their stored order. A whole datum line supplies the Z axis of its
+stored `Placement`. A whole origin axis supplies its principal axis in its owner's frame. The
+comparison places each reference and the attached frame through its owning Body's `Placement`.
+The line is normal to the XY plane of an attached sketch or primitive, so the role names its Z axis
+and not the whole. A datum plane has no such subject and states no role in this mode.
+An unreadable owner placement, a curved edge, another reference count or kind, a missing reference,
+or a frame that does not agree gives one input with no role and the loss described below. Other
+attachment modes of datum lines and points keep their existing role limits.
+
+A datum whose sole input would be `Coincident` on a principal axis, plane, or origin point, with no
+post-step, keeps that input without a role. The loss names the zero-offset principal restatement.
+The subject of the input makes no difference, so the rule applies to the Z axis of a
+`PartDesign::CoordinateSystem` in `TwoPointLine` as it does to a datum line there, to a datum plane in
+`FlatFace`, and to a datum in `Translate`. It prevents the datum from restating
+the principal entity while a sketch still picks that principal entity. A sketch or a primitive can
+state the role; a datum with attachment post-steps can also state it.
 
 `F16h`, saved by FreeCAD 0.21.2, 1.0.2, and 1.1.4, shows `NormalToEdge`. `Edge5` of its `Pad` is the
 line from (10, 15, 0) to (10, 15, 10), `MapPathParameter` is 0.5, and the plane has origin
@@ -950,6 +982,14 @@ the `Perpendicular` input is reversed; the decoder reads this sense from each st
 normal is along the outward normal of the face, so the `Tangent` input is not reversed. The object
 that owns the vertex comes after the plane in the `Group` of the Body. The input picks the vertex by
 its name within that object, as each element of a reference.
+
+For `InertialCS`, the decoder reads a single whole reference whose stored shape contains only
+straight edges (no faces, and at least one edge of finite positive length). It computes the exact
+length-weighted centroid and the analytical inertia tensor of those segments in the reference's
+placed frame, and states `Origin` `Centroid` only when the attached frame's origin agrees with the
+centroid within the linear tolerance and its normal is a principal axis of inertia (residual within
+the angular tolerance times the trace of the inertia tensor). Shapes with faces, curved edges,
+ambiguous occurrences, or disagreeing frames keep the single unread input with the loss below.
 
 Where the frame does not agree, or a reference is of another kind, the support is one input with no
 role. The loss `feature.operand-not-transferred`, or `design.sketch-support-unread` for a sketch,
@@ -1308,8 +1348,8 @@ The element object's GUI visibility does not replace the array bit. `PlacementLi
 `ScaleList` are respectively `App::PropertyPlacementList` and `App::PropertyVectorList`, each
 with one `PlacementList` or `VectorList` root and at most one named side entry. For an array
 with hidden element objects, each list contributes a matrix only at indices it stores.
-`LinkPlacement`,
-`Placement`, and the inherited component placement are `App::PropertyPlacement` properties with
+Persisted `LinkPlacement`, `Placement`, and the inherited component placement are
+`App::PropertyPlacement` properties with
 one `PropertyPlacement` value. A named carrier with another runtime type, root tag, value count,
 or link count is malformed and cannot populate a neutral field. The built-in `LinkCopyOnChange`
 carrier is an `App::PropertyEnumeration` with one selected `Integer` value; its persisted index is
@@ -1369,6 +1409,12 @@ A finite zero-length axis is valid. FreeCAD substitutes the positive Z axis for 
 angle is the identity and a nonzero angle rotates about Z. A nonzero finite axis is normalized.
 Missing or non-finite components in the selected representation, duplicate values, invalid
 rotation norms, and zero quaternions are malformed.
+A nested scalar link selects the first linked object with its own shape or container content;
+its content chain also supplies each enabled placement and scale, in link order. A link in the
+chain that has its own shape supplies the root location of that shape as its placement, and the
+chain ends there. CADIR decision: a link to an array link or to a link that selects
+subelements, without its own shape, keeps the definition of that link, which states no content, and
+emits `feature.link-content-unresolved`.
 For nested links, `prototype_transform` records the linked placement chain selected by
 `LinkTransform`; the evaluated occurrence is container × local × prototype, each exactly once.
 The chain resolves each local product target through its unique product record. A local target with
@@ -2385,7 +2431,13 @@ they do not require persistent element names. An element-map group can name only
 indexed subelements, or describe ranges through child maps, so its direct name count is not the
 shape's subelement count.
 A list counts placed subelements: a face record that a shell uses at two locations is two Face
-subelements, so the number of stored face records can be less than the list length.
+subelements, so the number of stored face records can be less than the list length. When a list has
+more than one entry, its length differs from the mapped subelement count, and the mapped subelement
+count is nonzero, a uniform list in which every entry is identical applies uniformly to the whole
+shape (`ShapeAppearance` to each body of the shape, and `DiffuseColor`, `LineColorArray`, or
+`PointColorArray` to each mapped subelement). A list whose entries differ and whose length does not
+match, or a list of several entries on a shape with no mapped subelement, stays native with
+`appearance.topology-color-count-mismatch`.
 
 Topology-color and multi-material association uses the application property named `Shape` and its
 exact-shape payload. Other exact-shape properties on the same object have independent subelement
@@ -3713,12 +3765,22 @@ tolerances or display overrides; XY-plane sketches with one simple closed loop o
 lines or circles, consistent construction geometry, and supported planar constraints
 (excluding `DistanceAxis::Along`, non-positive Euclidean distances, self-constraints,
 and frame-axis unary orientations); and one-sided, positive, blind, profile-normal
-solid `NewBody` pads or single-resolved-target `Cut` pockets. Where the design history is
-outside these admission limits, topology synthesis writes the bodies and the product
-structure, and `fcstd/writer.history-omitted` states that the file holds no history and why.
+solid `NewBody` pads or single-resolved-target `Cut` pockets. Where one feature is outside
+these admission limits, the writer takes the first usable state that the document stores at
+or after that feature, provided that the state is one solid body with flat faces and that
+the features behind it are within the limits. A `Part::Feature` named `StoredGeometry` holds
+the shape of the state. The `BaseFeature` of the `PartDesign::Body` links to it, a
+`PartDesign::FeatureBase` is the first member of the Body, and the later features build on
+that member. `fcstd/writer.history-frozen` names the features that the shape replaces and
+the reason. Without such a state, and where the design history as a whole is outside the
+limits, topology synthesis writes the bodies and the product structure, and
+`fcstd/writer.history-omitted` states that the file holds no history and why.
 An edited input with a retained archive graph does not take this fallback.
 `export:evaluation.stale` names each stale or failed current state whose bodies are
-written. Topology synthesis leaves out each face whose surface, boundary, or edge curve
+written. In the B-rep text, an empty line follows the record of a face without a
+triangulation, because Open CASCADE reads that line in the search for one. Each `App::Part`
+has an `App::Origin`, without which FreeCAD cannot recompute it. Topology synthesis leaves
+out each face whose surface, boundary, or edge curve
 has no B-rep text form, each wire edge, free vertex, and subdivision cage of a shell, and
 each body of which no face remains. `fcstd/writer.record-omitted` names the record and the
 reason. The region of an omitted face is written as a compound of shells, not as a solid;

@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_core::parallelism::Schedule;
-use cadmpeg_ir::codec::write::approximation;
+use cadmpeg_ir::eval::approximation;
 use cadmpeg_ir::eval::end_order::{sense_from_inside, EndMisses};
 use cadmpeg_ir::geometry::analytic::{unsigned::UnsignedChart, SphereSurface};
 use cadmpeg_ir::geometry::helix::{HelixCurveConstruction, HelixSurfaceConstruction};
@@ -22,8 +22,9 @@ use cadmpeg_ir::geometry::{
     CompositeCurveSegment, CompositeCurveTransition, Curve, CurveGeometry, ProceduralCurve,
     ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
 };
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{BodyId, EdgeId, LoopId, ShellId};
-use cadmpeg_ir::index::{FastBuildHasher, ModelIndex};
+use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::edge_balance::EdgeBalance;
@@ -45,9 +46,9 @@ use super::{
     is_neutral_extrusion, single_vertex, will_emit_procedural_curve, will_emit_procedural_surface,
     FastMap, FastSet, PcurveEnds, PcurveUse, SeamRing, WrittenAnalyticSurface, WrittenSurface,
 };
+use crate::dialect::StepSchema;
 use crate::geometry;
 use crate::loss::StepLossCode;
-use crate::options::StepSchema;
 use crate::writer::{push_ref, push_refs, Emitter, Ref, StepEmit};
 
 const START_CLEARANCE_GAIN: f64 = 1.0e-12;
@@ -955,7 +956,7 @@ impl<'a> ModelTables<'a> {
         let Some(point) = self.points.get(vertex.point.as_str()).copied() else {
             return Ok(false);
         };
-        cadmpeg_ir::codec::write::point_uses::uses_stay_at_point(
+        cadmpeg_lower::point_uses::uses_stay_at_point(
             cadmpeg_ir::eval::admission::EvaluationAdmission::Write(context),
             &self.model_index,
             &surface.geometry,
@@ -1030,6 +1031,7 @@ pub(super) trait EmitStore<'a> {
 
     fn get_curve(&mut self, id: &'a str) -> Option<Ref>;
     fn insert_curve(&mut self, id: &'a str, r: Ref);
+    fn note_consumed_surface(&mut self, id: &'a str, reference: Ref);
     fn note_consumed_curve(&mut self, id: &'a str);
 
     fn get_edge(&mut self, id: &'a str) -> Option<Vec<Ref>>;
@@ -1254,6 +1256,19 @@ pub(super) fn emit_face_with<'a, S: EmitStore<'a>>(
     let same_sense = matches!(face.sense, Sense::Forward) != reversed;
     let bound_flag = if reversed { ".F." } else { ".T." };
 
+    let sphere = super::sphere_frame::revolved_sphere(s.tables(), face);
+    let sphere = match sphere {
+        Some(Ok(sphere)) => Some(sphere),
+        Some(Err(reason)) => {
+            s.topology_relation_loss(
+                format!("face:{face_id}:revolved-sphere"),
+                StepLossCode::RevolvedSphereUnresolved,
+                format!("face {face_id} keeps its surface of revolution: {reason}"),
+            );
+            None
+        }
+        None => None,
+    };
     let outer_bound = s.tables().implicit_outer_bounds.get(face_id).cloned();
     if let Some(OuterBound::Unwritable(reason)) = &outer_bound {
         let reason = *reason;
@@ -1278,7 +1293,16 @@ pub(super) fn emit_face_with<'a, S: EmitStore<'a>>(
         },
         _ => None,
     };
-    let surface = if let Some(spindle) = &spindle_bound {
+    let surface = if let Some(sphere) = &sphere {
+        let reference =
+            geometry::surface(s.emitter(), &SolvedSurfaceGeometry::Sphere(sphere.sphere));
+        if let Some(reference) = reference {
+            s.note_consumed_surface(surface_id, reference);
+        }
+        s.note_consumed_curve(sphere.profile);
+        s.record_written_procedural_surface(sphere.construction);
+        reference
+    } else if let Some(spindle) = &spindle_bound {
         emit_spindle_surface_with(s, surface_id, spindle)
     } else {
         emit_surface_with(s, surface_id)
@@ -1392,7 +1416,11 @@ pub(super) fn emit_face_with<'a, S: EmitStore<'a>>(
         );
         return None;
     }
-    let flag = if same_sense == s.surface_normal_reversed(surface_id) {
+    let normal_reversed = sphere.as_ref().map_or_else(
+        || s.surface_normal_reversed(surface_id),
+        |sphere| sphere.reversed,
+    );
+    let flag = if same_sense == normal_reversed {
         ".F."
     } else {
         ".T."
@@ -2246,7 +2274,20 @@ pub(super) fn emit_procedural_surface_with<'a, S: EmitStore<'a>>(
                 .copied()?
                 .id
                 .as_str();
-            let directrix = emit_curve_with(s, directrix_id)?;
+            let mut directrix = emit_curve_with(s, directrix_id)?;
+            let range = s.tables().curves.get(directrix_id)?.parameter_range;
+            if let Some(range) = range {
+                let [start, end] = range.endpoints();
+                directrix = s.emitter().emit_entity("TRIMMED_CURVE", |out| {
+                    out.push_str("'',");
+                    push_ref(out, directrix);
+                    out.push_str(",(PARAMETER_VALUE(");
+                    Emitter::push_real(out, start);
+                    out.push_str(")),(PARAMETER_VALUE(");
+                    Emitter::push_real(out, end);
+                    out.push_str(")),.T.,.PARAMETER.");
+                });
+            }
             let origin = geometry::point(s.emitter(), definition_payload.axis_origin().get());
             let direction =
                 geometry::direction(s.emitter(), definition_payload.axis_direction().into());

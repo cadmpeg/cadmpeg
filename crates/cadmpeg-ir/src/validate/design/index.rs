@@ -21,8 +21,8 @@ use crate::design::selection::{Anchor, NativeOwner, OccurrencePath, PickTarget, 
 use crate::ids::ProductDefinitionId;
 use cadmpeg_core::graph::keyed_cycles;
 
-use super::records::{entering_at, DesignRecords, MemberKey, PositionKey};
 use super::{Held, Holder};
+use crate::queries::design::{entering_at, DesignRecords, MemberKey, PositionKey};
 
 #[derive(Debug, Clone, Copy)]
 pub(super) enum StateAt<'a> {
@@ -100,7 +100,8 @@ impl<'a> DesignIndex<'a> {
             if let FeatureOperation::SheetMetal(sheet) = &feature.definition.operation {
                 use crate::design::ops::sheet_metal::SheetMetalKind;
                 let target = match &sheet.kind {
-                    SheetMetalKind::AttachedBend { plate, .. } => Some(plate),
+                    SheetMetalKind::AttachedBend { plate, .. }
+                    | SheetMetalKind::UnchangedBend { plate } => Some(plate),
                     SheetMetalKind::UnchangedCorner { bend } => Some(bend),
                     _ => None,
                 };

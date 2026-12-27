@@ -20,6 +20,7 @@ use std::sync::Arc;
 use cadmpeg_core::decode::{u64_from_index, ResourceLimit};
 use cadmpeg_ir::eval::foot::FootJet;
 use cadmpeg_ir::eval::normal_pair::NormalPair;
+use cadmpeg_ir::eval::swept::{offset_base, SweepMotion};
 use cadmpeg_ir::eval::{analytic_surface_parameters_solved, finite_or_refusal};
 use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw};
 use cadmpeg_ir::geometry::nurbs::NurbsPoles3;
@@ -59,9 +60,6 @@ const DIFFERENCE_SHARE: f64 = 1.0e-4;
 /// Blends that one support may nest.
 // resource-cap: MAX_NESTED_BLENDS = 4
 const MAX_NESTED_BLENDS: usize = 4;
-/// Offsets that one support may nest.
-// resource-cap: MAX_NESTED_OFFSETS = 4
-const MAX_NESTED_OFFSETS: usize = 8;
 /// Searches allowed for one foot, each from the foot before.
 // resource-cap: MAX_FOOT_SEARCHES = 4
 const MAX_FOOT_SEARCHES: usize = 8;
@@ -175,6 +173,189 @@ pub(crate) fn shared_chart_parameters(
         Err(None) => Ok(unshared.flatten()),
         Err(Some(limit)) => Err(limit),
     }
+}
+
+/// Speculative point-chart solve produced inside a worker fork before
+/// sequential commit into the caller's budget and shared cache.
+struct ForkPointChartSolve {
+    parameters: Option<Arc<[f64]>>,
+    work_used: usize,
+    required_remaining: usize,
+    cache_key: Option<CompactInputKey>,
+    from_cache: bool,
+}
+
+fn chart_work_limit(chart: &PointChart) -> Option<usize> {
+    CHART_POINT_GEOMETRY_WORK
+        .checked_mul(chart.inner_points().count())
+        .and_then(|work| work.checked_add(CHART_START_GEOMETRY_WORK))
+}
+
+fn fork_chart_parameters(
+    solves: Option<&ReplaySolves>,
+    index: &ModelIndex<'_>,
+    supports: [&SurfaceId; 2],
+    chart: &PointChart,
+    budget: &GeometryWorkBudget<'_>,
+) -> Option<ForkPointChartSolve> {
+    let cache_key = solves.and_then(|_| chart_key(index, supports, chart));
+    if let (Some(solves), Some(key)) = (solves, cache_key.as_ref()) {
+        if let Some(hit) = solves.lookup_point_chart(budget.ctx, key) {
+            return Some(ForkPointChartSolve {
+                parameters: hit,
+                work_used: 0,
+                required_remaining: 0,
+                cache_key: None,
+                from_cache: true,
+            });
+        }
+    }
+    let Some(work_limit) = chart_work_limit(chart) else {
+        return Some(ForkPointChartSolve {
+            parameters: None,
+            work_used: 0,
+            required_remaining: 0,
+            cache_key,
+            from_cache: false,
+        });
+    };
+    if budget.remaining() < work_limit {
+        return None;
+    }
+    let local_budget = GeometryWorkBudget::from_context(budget.ctx, work_limit);
+    let (tangents, orders) = search(index, supports, chart, &local_budget, |_| true).ok()?;
+    if orders || local_budget.exhausted() {
+        return None;
+    }
+    let work_used = local_budget.consumed();
+    if !budget.charge_by(work_used) {
+        return None;
+    }
+    let parameters = tangents
+        .and_then(|tangents| chart.parameters(&tangents))
+        .map(Arc::from);
+    Some(ForkPointChartSolve {
+        parameters,
+        work_used,
+        required_remaining: work_limit,
+        cache_key,
+        from_cache: false,
+    })
+}
+
+/// Result of solving one chart in [`solve_shared_chart_batch`].
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct SolvedChartBatchItem {
+    pub(crate) parameters: Option<Arc<[f64]>>,
+    pub(crate) exhausted: bool,
+}
+
+/// Solves [`shared_chart_parameters`] across a batch of charts, fanning out
+/// independent charts across `workers` when the budget has headroom and
+/// committing results, traces, work charges, and shared cache entries in
+/// caller order so single-threaded and parallel execution match bit-for-bit.
+///
+/// # Errors
+///
+/// Propagates the resource refusal of a support evaluation.
+pub(crate) fn solve_shared_chart_batch<'a, T: Sync>(
+    solves: Option<&ReplaySolves>,
+    index: &ModelIndex<'_>,
+    surfaces: &[cadmpeg_ir::geometry::Surface],
+    items: &'a [T],
+    supports_and_chart: impl Fn(&'a T) -> Option<([&'a SurfaceId; 2], &'a PointChart)> + Sync,
+    budget: &GeometryWorkBudget<'_>,
+    workers: usize,
+) -> Result<Vec<SolvedChartBatchItem>, ResourceLimit> {
+    let mut results = Vec::new();
+    let shared_projections = crate::xt::carrier::geometry_work::projections::Projections::current();
+    let start_serial = if workers > 1 && items.len() >= 8 && !budget.exhausted() {
+        let ctx = budget.ctx;
+        let remaining = budget.remaining();
+        let batch_workers = workers.min(items.len() / 2).max(1);
+        let work_pool = Arc::new(cadmpeg_core::decode::AtomicWorkPool::new(
+            remaining,
+            batch_workers,
+        ));
+        let forks = ctx.fork_each(batch_workers, items, |fork_ctx, item| {
+            let Some((supports, chart)) = supports_and_chart(item) else {
+                return Some(ForkPointChartSolve {
+                    parameters: None,
+                    work_used: 0,
+                    required_remaining: 0,
+                    cache_key: None,
+                    from_cache: false,
+                });
+            };
+            crate::xt::carrier::geometry_work::projections::Projections::scoped(
+                shared_projections.as_ref(),
+                || {
+                    let _worker_digest_scope =
+                        crate::xt::emitted::replay_solves::SurfaceDigestScope::for_surfaces(
+                            surfaces,
+                        );
+                    let fork_budget = GeometryWorkBudget::from_context_drawing_from(
+                        fork_ctx, &work_pool, remaining,
+                    );
+                    fork_chart_parameters(solves, index, supports, chart, &fork_budget)
+                },
+            )
+        });
+        let mut committed = 0usize;
+        let mut inserted_keys: std::collections::HashSet<
+            CompactInputKey,
+            cadmpeg_ir::identity_hash::FastBuildHasher,
+        > = std::collections::HashSet::default();
+        for fork in forks {
+            let work_used = fork.value.work_used;
+            let required_remaining = fork.value.required_remaining;
+            let duplicate_in_batch = !fork.value.from_cache
+                && fork
+                    .value
+                    .cache_key
+                    .as_ref()
+                    .is_some_and(|key| inserted_keys.contains(key));
+            if duplicate_in_batch
+                || budget.exhausted()
+                || required_remaining > budget.remaining()
+                || work_used > budget.remaining()
+            {
+                break;
+            }
+            let Some((solved, trace)) = ctx.commit_fork_with_trace(fork) else {
+                break;
+            };
+            let charged = budget.charge_by(work_used);
+            debug_assert!(charged);
+            if !solved.from_cache {
+                if let (Some(solves), Some(key)) = (solves, solved.cache_key) {
+                    solves.store_point_chart(ctx, key, solved.parameters.clone(), trace);
+                    inserted_keys.insert(key);
+                }
+            }
+            results.push(SolvedChartBatchItem {
+                parameters: solved.parameters,
+                exhausted: false,
+            });
+            committed += 1;
+        }
+        committed
+    } else {
+        0
+    };
+    for item in &items[start_serial..] {
+        let parameters = match supports_and_chart(item) {
+            Some((supports, chart)) => {
+                shared_chart_parameters(solves, index, supports, chart, budget)?
+            }
+            None => None,
+        };
+        results.push(SolvedChartBatchItem {
+            parameters,
+            exhausted: budget.exhausted(),
+        });
+    }
+    Ok(results)
 }
 
 /// All that [`native_chart_parameters`] reads. `None` when a support has a
@@ -320,10 +501,7 @@ fn search(
     budget: &GeometryWorkBudget<'_>,
     mut go_on: impl FnMut(Vector3) -> bool,
 ) -> Result<(Option<Vec<Vector3>>, bool), ResourceLimit> {
-    let Some(work) = CHART_POINT_GEOMETRY_WORK
-        .checked_mul(chart.inner_points().count())
-        .and_then(|work| work.checked_add(CHART_START_GEOMETRY_WORK))
-    else {
+    let Some(work) = chart_work_limit(chart) else {
         return Ok((None, false));
     };
     if budget.exhausted() {
@@ -578,7 +756,7 @@ impl<'a, 'm> SupportTangents<'a, 'm> {
         axis: usize,
         step: f64,
     ) -> Found<Vector3> {
-        let domain = self.domain(surface)?;
+        let domain = self.domain(surface);
         let moved = |steps: f64| {
             let mut at = at;
             if axis == 0 {
@@ -612,7 +790,7 @@ impl<'a, 'm> SupportTangents<'a, 'm> {
 
     /// The point, the first partials and the unit normal of `surface` at `at`.
     fn frame(&self, surface: &SurfaceId, at: Point2) -> Found<(Point3, [Vector3; 2], Vector3)> {
-        let domain = self.domain(surface)?;
+        let domain = self.domain(surface);
         let jet = some!(self.jet(surface, at, domain)?);
         let [du, dv] = some!(jet.partials).map(FiniteVector3::get);
         Ok(du
@@ -697,9 +875,8 @@ impl<'a, 'm> SupportTangents<'a, 'm> {
         for end in some!(self.directrix_ends(surface)) {
             let jet = some!(self.jet(surface, Point2::new(end, 0.0), None)?);
             let [_, ruling] = some!(jet.partials).map(FiniteVector3::get);
-            let way = target.vector_from(jet.point.get());
-            let along = way.dot(ruling) / ruling.dot(ruling);
-            let miss = (way - ruling.scale(along)).norm();
+            let (miss, along) = SweepMotion::Line(ruling).reach(jet.point.get(), target);
+            let along = some!(along);
             if nearest.is_none_or(|(least, _)| miss < least) {
                 nearest = Some((miss, Point2::new(end, along)));
             }
@@ -755,18 +932,17 @@ impl<'a, 'm> SupportTangents<'a, 'm> {
                 place: Place::Surface(exact, partials),
             }));
         }
-        let domain = self.domain(surface)?;
+        let domain = self.domain(surface);
         let mut last = None::<Foot>;
         for _ in 0..MAX_FOOT_SEARCHES {
-            let (parameters, _) = some!(model_surface_foot_by(
+            let foot = some!(model_surface_foot_by(
                 target,
                 at,
                 domain,
-                0.0,
                 self.budget,
                 |at| self.jet(surface, at, domain),
             )?);
-            at = parameters;
+            at = Point2::new(foot.parameters[0].get(), foot.parameters[1].get());
             let (point, partials, normal) = some!(self.frame(surface, at)?);
             let settled = last
                 .as_ref()
@@ -802,35 +978,23 @@ impl<'a, 'm> SupportTangents<'a, 'm> {
 
     /// The parameters that bound `surface`. An offset that extends its support
     /// linearly has no bounds.
-    fn domain(&self, surface: &SurfaceId) -> Found<[[f64; 2]; 2]> {
+    fn domain(&self, surface: &SurfaceId) -> Option<[[f64; 2]; 2]> {
         if let Some(ProceduralSurfaceDefinition::Offset(offset)) = self.definition(surface) {
             if offset.linear_support_extension() == Some(true) {
-                return Ok(None);
+                return None;
             }
         }
-        surface_parameter_domain_with_index(self.index, surface, self.budget.ctx)
+        surface_parameter_domain_with_index(self.index, surface)
     }
 
     /// Where a search for the foot of `target` on `surface`, about `distance`
     /// away, starts. An offset has the feet of its support.
     fn start(&self, surface: &SurfaceId, target: Point3, distance: f64) -> Found<Point2> {
-        let mut base = surface;
-        let mut reach = distance;
-        for _ in 0..MAX_NESTED_OFFSETS {
-            let Some(ProceduralSurfaceDefinition::Offset(offset)) = self.definition(base) else {
-                break;
-            };
-            reach += offset.distance().get().abs();
-            base = offset.support();
-        }
-        let carrier = some!(self.index.surfaces(base.as_str(), StandardIndex));
+        let (carrier, offset) = some!(offset_base(self.index, surface));
+        let (base, reach) = (&carrier.id, distance + offset.abs());
         let start = match &carrier.geometry {
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_)) => {
-                let domain = some!(surface_parameter_domain_with_index(
-                    self.index,
-                    base,
-                    self.budget.ctx
-                )?);
+                let domain = some!(surface_parameter_domain_with_index(self.index, base));
                 coarse_model_surface_parameters(self.index, base, target, domain, self.budget)?
             }
             SurfaceGeometry::Solved(solved) => {

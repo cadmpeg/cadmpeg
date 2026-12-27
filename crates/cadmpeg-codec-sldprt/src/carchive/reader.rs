@@ -5,6 +5,11 @@
 //! ...), which take an absolute offset: a range past the end compares unequal
 //! rather than failing, while an index past the end fails.
 
+use crate::word::word_at;
+use crate::word::Word;
+use crate::word::CLASS_TAG_BIT;
+use crate::word::LONG_CLASS_TAG_BIT;
+use crate::word::LONG_TAG_WORD;
 use cadmpeg_core::text::lower_hex;
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
@@ -13,13 +18,13 @@ use std::sync::Arc;
 use cadmpeg_container::compression::inflate_zlib_exact_owned;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ExpandSpec, ResourceLimit, View};
 
-use super::declaration::declaration_at;
 use super::layered_map::LayeredMap;
-use super::word::{word_at, Word, CLASS_TAG_BIT, LONG_CLASS_TAG_BIT, LONG_TAG_WORD};
 use crate::archive::clipped;
 use crate::axis_tail::AxisTail;
+use crate::declaration::declaration_at;
 use crate::framed_string::{text_range, utf16_units, MARKER};
 use crate::layout::stream_end_trailer;
+use crate::sole::sole;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Stop {
@@ -137,6 +142,14 @@ pub(crate) struct Scale {
     pub(crate) factors: [f64; 3],
     pub(crate) center: ScaleCenter,
     pub(crate) bodies: Option<Vec<u32>>,
+}
+
+impl Scale {
+    /// Whether three numbers state scale factors. A negative factor reflects;
+    /// zero, a subnormal number and a number that is not finite are no factor.
+    pub(crate) fn is_stated(factors: [f64; 3]) -> bool {
+        factors.into_iter().all(f64::is_normal)
+    }
 }
 
 /// The point a `moScale_c` object scales about, by its center word
@@ -478,16 +491,6 @@ pub(crate) struct WalkedFaceHop {
 }
 
 impl WalkedFaceHop {
-    pub(crate) fn list(&self) -> Option<Vec<u32>> {
-        use crate::resolved_features::hops::{face_id_list, wrapper_list};
-        match &self.wraps {
-            None => face_id_list(&self.class, self.fid, self.ts, &self.own),
-            Some((inner, words)) => {
-                wrapper_list(&self.class, self.fid, self.ts, words, &inner.list()?)
-            }
-        }
-    }
-
     pub(crate) fn names_edge(&self) -> bool {
         self.class.ends_with(EDGE_IDENTITY_SUFFIX)
             || self.class == PROJECTED_LINE_IDENTITY
@@ -497,28 +500,11 @@ impl WalkedFaceHop {
                     .as_ref()
                     .is_some_and(|(inner, _)| inner.names_edge()))
     }
-
-    pub(crate) fn unlisted(&self) -> bool {
-        use crate::resolved_features::hops::{listed_class, own_words};
-        let listed = match &self.wraps {
-            None => own_words(&self.class).is_some(),
-            Some(_) => listed_class(&self.class),
-        };
-        !listed
-            || self
-                .wraps
-                .as_ref()
-                .is_some_and(|(inner, _)| inner.unlisted())
-    }
 }
 
 fn only_in<'a, T>(kept: &'a [(usize, T)], span: &std::ops::Range<usize>) -> Option<&'a T> {
     let first = kept.partition_point(|(at, _)| *at < span.start);
-    let mut held = kept[first..].iter().take_while(|(at, _)| *at < span.end);
-    match (held.next(), held.next()) {
-        (Some((_, entry)), None) => Some(entry),
-        _ => None,
-    }
+    sole(kept[first..].iter().take_while(|(at, _)| *at < span.end)).map(|(_, entry)| entry)
 }
 
 const FACE_IDENTITY_SUFFIX: &str = "SurfIdRep_c";
@@ -548,6 +534,8 @@ pub(crate) struct WalkedSweep {
     pub(crate) section: Option<u32>,
     pub(crate) path: Option<u32>,
     pub(crate) chain: Option<Vec<u32>>,
+    /// Whether the path has a contour chooser or a chain, so that it can be a part of its sketch.
+    pub(crate) partial: bool,
     pub(crate) options: Option<WalkedSweepOptions>,
     pub(crate) curve: WalkedSweepCurve,
 }
@@ -633,6 +621,21 @@ pub(crate) struct NestedFeature {
     pub(crate) at: usize,
     /// Where it ends.
     pub(crate) end: usize,
+    /// Whether the object holds only the head of its feature, whose other bytes follow it.
+    pub(crate) headed: bool,
+}
+
+/// The turn words of a helix (`moHelix_c`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct HelixWords {
+    /// The number of the helix feature.
+    pub(crate) feature: u32,
+    /// Whether the helix advances along the normal of its sketch, or against it.
+    pub(crate) along_normal: bool,
+    /// Whether it turns clockwise about that normal.
+    pub(crate) clockwise: bool,
+    /// The advance per turn, in metres.
+    pub(crate) pitch_m: f64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -664,6 +667,30 @@ pub(crate) struct WalkedSplitLine {
     pub(crate) faces: Vec<Option<WalkedEntity>>,
 }
 
+/// The operands of a wrap that the walk read.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WalkedWrap {
+    /// The number of its feature.
+    pub(crate) feature: u32,
+    /// The depth, in metres.
+    pub(crate) depth_m: f64,
+    /// The byte of the kind.
+    pub(crate) kind: u8,
+    /// The face that the sketch is wrapped onto.
+    pub(crate) face: Option<WalkedEntity>,
+}
+
+/// The operands of a draft that the walk read.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WalkedDraft {
+    /// The number of its feature.
+    pub(crate) feature: u32,
+    /// The plane or the planar face that gives the pull direction.
+    pub(crate) direction: Option<WalkedEntity>,
+    /// The drafted faces, or the parting edges.
+    pub(crate) members: Vec<Option<WalkedEntity>>,
+}
+
 /// What a component of a reference names in this part (`sldprt.md` §2.3), each face by its
 /// `FACE_ID_2001` list.
 #[derive(Debug, Clone, PartialEq)]
@@ -674,7 +701,14 @@ pub(crate) enum WalkedEntity {
     Identity(Box<WalkedFaceHop>),
     Beside(Vec<WalkedFaceHop>),
     Vertex(Vec<Vec<u32>>),
+    /// A vertex, by the identities of the edges and the faces that meet there, where one of them
+    /// has no list.
+    Corner(Vec<WalkedFaceHop>),
+    /// An end of an edge. The reference stores the position of that end.
+    End(Box<WalkedEntity>),
     Body(Option<Vec<u32>>),
+    /// The temporary axis of the feature with this number.
+    Axis(u32),
     /// A body, by the identity of the face that its component names, which has no list.
     BodyBy(Box<WalkedFaceHop>),
     /// A point of the sketch whose feature has the number `sketch`, its position in the list of
@@ -697,8 +731,6 @@ impl WalkedEntity {
         }
     }
 }
-
-const CHAMFER_CLASS: &str = "Chamfer_c";
 
 /// One chain of the curves of a sketch (`moSketchChain_c`).
 #[derive(Debug, Clone, PartialEq)]
@@ -804,10 +836,6 @@ const HANDLE_RUN: [u8; 12] = [
     0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff,
 ];
 const HELD_LINE_REACH: usize = 64;
-/// The bytes from that block's run to the seven f64 of the line.
-const HELD_LINE_LEAD: usize = 32;
-/// Those bytes where no i32 `-1` follows the version.
-const HELD_LINE_SHORT_LEAD: usize = 28;
 
 const REFERENCE_CLASSES: &[&str] = &["moFaceRef_c", "moEdgeRef_c", "moVertexRef_c"];
 const CONTACT_CLASSES: &[&str] = &[
@@ -824,6 +852,84 @@ const SKETCH_ENTITY_CLASS: &str = "moCompSketchEntHandle_c";
 pub(crate) enum MeshSource {
     Held,
     Feature(u32),
+}
+
+/// How a reference places a plane.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum PlaneRelation {
+    Coincident,
+    Parallel,
+    Perpendicular,
+    Tangent,
+    /// At this angle, in radians.
+    Angle(f64),
+    /// Midway between this reference and another one.
+    Midway,
+}
+
+/// One reference of a plane that constraints place.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WalkedPlaneReference {
+    /// `None` for an angle that the walk did not read.
+    pub(crate) relation: Option<PlaneRelation>,
+    /// What the reference names, where it names one entity.
+    pub(crate) entity: Option<WalkedEntity>,
+}
+
+/// The references of a plane that constraints place (`moConstraintRefplaneInterfaceData_c`).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WalkedPlane {
+    /// The name of the plane.
+    pub(crate) name: String,
+    pub(crate) references: Vec<WalkedPlaneReference>,
+}
+
+/// How the reference of a point places it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum PointPlace {
+    /// On a curve, at this distance in metres along it.
+    AlongCurve(f64),
+    /// At the center of an edge.
+    EdgeCenter,
+}
+
+/// The reference of a point, and where its data object ends.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WalkedPoint {
+    pub(crate) end: usize,
+    pub(crate) place: PointPlace,
+    /// What the reference names, where it names one entity.
+    pub(crate) entity: Option<WalkedEntity>,
+}
+
+/// What the object of a fill pattern holds.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WalkedFill {
+    /// Where the feature of the object ends.
+    pub(crate) at: usize,
+    /// The shape of the seed that the pattern makes itself.
+    pub(crate) shape: Option<u32>,
+    /// What gives the direction of the rows.
+    pub(crate) direction: Option<WalkedEntity>,
+    /// The line of a sketch that gives it.
+    pub(crate) line: Option<WalkedLine>,
+    /// What bounds the area.
+    pub(crate) boundary: Vec<Option<WalkedEntity>>,
+    /// The place of each instance, as stored.
+    pub(crate) points: Vec<[f64; 3]>,
+}
+
+impl WalkedFill {
+    pub(crate) fn new(at: usize) -> Self {
+        Self {
+            at,
+            shape: None,
+            direction: None,
+            line: None,
+            boundary: Vec::new(),
+            points: Vec::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -863,7 +969,7 @@ pub(crate) struct WalkedRadius {
     pub(crate) edge: Option<WalkedEntity>,
 }
 
-const FILLET_CLASSES: &[&str] = &["Fillet_c", "VarFillet_c"];
+const LIST_OWNERS: &[&str] = &["Chamfer_c", "Fillet_c", "VarFillet_c", "moShell_c"];
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct WalkedChamfer {
@@ -902,7 +1008,8 @@ pub(crate) enum WalkedEndTarget {
         foreign: Option<ForeignVertex>,
     },
     Plane(u32),
-    Body(Vec<u32>),
+    /// A solid or surface body, by one of its faces.
+    Body(Box<WalkedEntity>),
 }
 
 /// A sketch's profile body: the compressed body of its `sgSketch` tail.
@@ -967,6 +1074,9 @@ pub(crate) struct Reader<'b> {
     pub(crate) body_moves: Vec<WalkedBodyMove>,
     /// Where each `moRevEndSpec_c` body read starts, and its end condition, in stream order.
     pub(crate) turn_ends: Vec<(usize, u32)>,
+    /// What the face reference in the end of each revolution that ends at a face names, by where
+    /// that end starts.
+    pub(crate) turn_faces: Vec<(usize, Option<WalkedEntity>)>,
     /// Where each `moRevolvSurfData_c` body read starts, and its reverse byte, in stream order.
     pub(crate) surface_turns: Vec<(usize, u32)>,
     pub(crate) chamfers: Vec<WalkedChamfer>,
@@ -982,7 +1092,18 @@ pub(crate) struct Reader<'b> {
     pub(crate) loft_merges: Vec<(String, u32)>,
     /// The split lines read, in stream order.
     pub(crate) split_lines: Vec<WalkedSplitLine>,
+    /// The wraps read, in stream order.
+    pub(crate) wraps: Vec<WalkedWrap>,
+    /// The drafts read, in stream order.
+    pub(crate) drafts: Vec<WalkedDraft>,
+    /// The references of the planes that constraints place, in stream order.
+    pub(crate) plane_references: Vec<WalkedPlane>,
+    /// The turn words of each helix read, in stream order.
+    pub(crate) helices: Vec<HelixWords>,
+    pub(crate) point_references: Vec<WalkedPoint>,
     pub(crate) mirrors: Vec<WalkedMirror>,
+    /// The fill patterns, in stream order.
+    pub(crate) fills: Vec<WalkedFill>,
     pub(crate) combine_words: Vec<(usize, u32)>,
     hop_reads: Vec<(usize, Arc<WalkedFaceHop>)>,
     pub(super) entities: LayeredMap<usize, Option<WalkedEntity>>,
@@ -1059,6 +1180,37 @@ pub(crate) struct PatternSeedList {
     pub(crate) directions: [Option<WalkedEntity>; 2],
     pub(crate) body_carrier: Option<PatternBodyCarrier>,
     pub(crate) reverse: Option<[bool; 2]>,
+    pub(crate) table_pattern: Option<TablePatternData>,
+}
+
+/// The walked skipped-instance records of a table-driven pattern (`moTablePatternItemId_c`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum TablePatternSkipped {
+    /// Distinct one-based row indices in `1..=points.len()`, sorted in ascending order.
+    Rows(Vec<u32>),
+    /// A skipped-instance array contained a malformed, duplicate, or out-of-range entry.
+    Unread,
+}
+
+impl Default for TablePatternSkipped {
+    fn default() -> Self {
+        Self::Rows(Vec::new())
+    }
+}
+
+/// The walked fields of a table-driven pattern (`moTablePattern_c`, sldprt.md §2.3).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct TablePatternData {
+    /// Ordered `(x, y)` copy coordinates in metres, in the referenced coordinate system's frame.
+    pub(crate) points: Vec<[f64; 2]>,
+    /// The feature source id of the referenced `moCoordSys_c`, if stated.
+    pub(crate) coordinate_system: Option<u32>,
+    /// The world-space reference point in metres from the trailing triple.
+    pub(crate) reference_point: [f64; 3],
+    /// Whether a non-null selected reference point object (`moPointRef_w`) was present.
+    pub(crate) has_selected_reference_point: bool,
+    /// Skipped one-based table row indices, or `Unread` when the skip array could not be decoded.
+    pub(crate) skipped_instances: TablePatternSkipped,
 }
 
 /// The values of a circular body pattern that have no portable
@@ -1128,6 +1280,7 @@ pub(crate) struct Snapshot {
     thin_walls: usize,
     body_moves: usize,
     turn_ends: usize,
+    turn_faces: usize,
     surface_turns: usize,
     chamfers: usize,
     mesh_sources: usize,
@@ -1140,7 +1293,13 @@ pub(crate) struct Snapshot {
     curve_contacts: usize,
     loft_merges: usize,
     split_lines: usize,
+    wraps: usize,
+    drafts: usize,
+    plane_references: usize,
+    helices: usize,
+    point_references: usize,
     mirrors: usize,
+    fills: usize,
     combine_words: usize,
     hop_reads: usize,
     entities: LayeredMap<usize, Option<WalkedEntity>>,
@@ -1229,6 +1388,7 @@ impl<'b> Reader<'b> {
             thin_walls: Vec::new(),
             body_moves: Vec::new(),
             turn_ends: Vec::new(),
+            turn_faces: Vec::new(),
             surface_turns: Vec::new(),
             chamfers: Vec::new(),
             mesh_sources: Vec::new(),
@@ -1241,7 +1401,13 @@ impl<'b> Reader<'b> {
             curve_contacts: Vec::new(),
             loft_merges: Vec::new(),
             split_lines: Vec::new(),
+            wraps: Vec::new(),
+            drafts: Vec::new(),
+            plane_references: Vec::new(),
+            helices: Vec::new(),
+            point_references: Vec::new(),
             mirrors: Vec::new(),
+            fills: Vec::new(),
             combine_words: Vec::new(),
             hop_reads: Vec::new(),
             entities: LayeredMap::default(),
@@ -1371,6 +1537,7 @@ impl<'b> Reader<'b> {
             thin_walls: self.thin_walls.len(),
             body_moves: self.body_moves.len(),
             turn_ends: self.turn_ends.len(),
+            turn_faces: self.turn_faces.len(),
             surface_turns: self.surface_turns.len(),
             chamfers: self.chamfers.len(),
             mesh_sources: self.mesh_sources.len(),
@@ -1383,7 +1550,13 @@ impl<'b> Reader<'b> {
             curve_contacts: self.curve_contacts.len(),
             loft_merges: self.loft_merges.len(),
             split_lines: self.split_lines.len(),
+            wraps: self.wraps.len(),
+            drafts: self.drafts.len(),
+            plane_references: self.plane_references.len(),
+            helices: self.helices.len(),
+            point_references: self.point_references.len(),
             mirrors: self.mirrors.len(),
+            fills: self.fills.len(),
             combine_words: self.combine_words.len(),
             hop_reads: self.hop_reads.len(),
             entities: self.entities.clone(),
@@ -1461,6 +1634,7 @@ impl<'b> Reader<'b> {
         self.thin_walls.truncate(snapshot.thin_walls);
         self.body_moves.truncate(snapshot.body_moves);
         self.turn_ends.truncate(snapshot.turn_ends);
+        self.turn_faces.truncate(snapshot.turn_faces);
         self.surface_turns.truncate(snapshot.surface_turns);
         self.chamfers.truncate(snapshot.chamfers);
         self.mesh_sources.truncate(snapshot.mesh_sources);
@@ -1473,7 +1647,13 @@ impl<'b> Reader<'b> {
         self.curve_contacts.truncate(snapshot.curve_contacts);
         self.loft_merges.truncate(snapshot.loft_merges);
         self.split_lines.truncate(snapshot.split_lines);
+        self.wraps.truncate(snapshot.wraps);
+        self.drafts.truncate(snapshot.drafts);
+        self.plane_references.truncate(snapshot.plane_references);
+        self.helices.truncate(snapshot.helices);
+        self.point_references.truncate(snapshot.point_references);
         self.mirrors.truncate(snapshot.mirrors);
+        self.fills.truncate(snapshot.fills);
         self.combine_words.truncate(snapshot.combine_words);
         self.hop_reads.truncate(snapshot.hop_reads);
         self.entities = snapshot.entities;
@@ -1632,13 +1812,12 @@ impl<'b> Reader<'b> {
                             head = head.get("n");
                         }
                         head.get("name").as_str().and_then(|name| {
-                            let mut matching = self.positions.iter().filter(|(_, at)| {
+                            let matching = self.positions.iter().filter(|(_, at)| {
                                 self.names
                                     .get(at)
                                     .is_some_and(|candidate| candidate == name)
                             });
-                            let (&index, _) = matching.next()?;
-                            matching.next().is_none().then_some(index)
+                            sole(matching).map(|(&index, _)| index)
                         })
                     }
                     Ptr::Null => None,
@@ -1663,6 +1842,7 @@ impl<'b> Reader<'b> {
             other_sources: false,
             mirror_plane: None,
             reverse: None,
+            table_pattern: None,
         });
     }
 
@@ -1807,6 +1987,14 @@ impl<'b> Reader<'b> {
             .find(|list| list.at == at)
         {
             list.mirror_plane = plane;
+        }
+    }
+
+    /// Give the seed list of the table-driven pattern being read its walked
+    /// table fields (sldprt.md §2.3).
+    pub(crate) fn note_table_pattern(&mut self, data: TablePatternData) {
+        if let Some(list) = self.open_pattern_list() {
+            list.table_pattern = Some(data);
         }
     }
 
@@ -2070,7 +2258,7 @@ impl<'b> Reader<'b> {
     pub(crate) fn zlib_exact(&self, compressed: &[u8], declared: u32) -> Res<Vec<u8>> {
         let size = ExpandSpec::Exact(u64::from(declared));
         inflate_zlib_exact_owned(self.ctx, View::over_retained(compressed), size).map_err(|error| {
-            match stopped(error) {
+            match stopped(error.into()) {
                 Stop::Bad(_) => bad("blob zlib"),
                 refused => refused,
             }
@@ -2258,16 +2446,40 @@ impl<'b> Reader<'b> {
     /// object of another feature.
     fn note_nested(&mut self, class: &str, at: usize) {
         let numbers = &self.feature_numbers;
-        if !numbers.contains_key(&at) || HEADED_DATUMS.contains(&class) {
+        if !numbers.contains_key(&at) {
             return;
         }
-        let holder = self.open.last().and_then(|(_, holder)| numbers.get(holder));
+        let mut holders = self.open.iter().rev();
+        let holder = holders.find_map(|(_, holder)| numbers.get(holder));
         if let Some(parent) = holder.copied() {
             self.nested_features.push(NestedFeature {
                 parent,
                 at,
                 end: self.p,
+                headed: HEADED_DATUMS.contains(&class),
             });
+        }
+    }
+
+    /// The place in `nested_features` of the datum in place whose object ends here.
+    pub(crate) fn closed_datum(&self) -> Option<usize> {
+        let last = self.nested_features.last()?;
+        (last.headed && last.end == self.p).then(|| self.nested_features.len() - 1)
+    }
+
+    /// Let the datum `datum` hold what the walk read after its object: its data and the features
+    /// in place there.
+    pub(crate) fn extend_datum(&mut self, datum: Option<usize>) {
+        let held = datum.and_then(|datum| self.nested_features.get_mut(datum..));
+        let Some([datum, after @ ..]) = held else {
+            return;
+        };
+        datum.end = self.p;
+        if let Some(number) = self.feature_numbers.get(&datum.at) {
+            let holder = datum.parent;
+            for inner in after.iter_mut().filter(|inner| inner.parent == holder) {
+                inner.parent = *number;
+            }
         }
     }
 
@@ -2392,7 +2604,12 @@ impl<'b> Reader<'b> {
             return list.or_else(identity);
         }
         let lists = hops.map(WalkedFaceHop::list);
-        lists.collect::<Option<Vec<_>>>().map(WalkedEntity::Vertex)
+        let corner = self.hop_reads[first..]
+            .iter()
+            .map(|(_, hop)| (**hop).clone());
+        let corner = || Some(corner.collect::<Vec<_>>()).filter(|hops| !hops.is_empty());
+        let vertex = lists.collect::<Option<Vec<_>>>().map(WalkedEntity::Vertex);
+        vertex.or_else(|| corner().map(WalkedEntity::Corner))
     }
 
     pub(crate) fn note_children(&mut self, children: &V) {
@@ -2433,23 +2650,34 @@ impl<'b> Reader<'b> {
         });
     }
 
+    /// What the component of the reference object at `at` names.
+    pub(crate) fn referred(&self, at: usize) -> Option<WalkedEntity> {
+        let mut read = self.trace.iter().rev();
+        self.component(read.find(|object| object.at == at)?.body)
+    }
+
     pub(super) fn component(&self, at: usize) -> Option<WalkedEntity> {
         self.entities.get(&at).cloned().flatten()
     }
 
-    pub(crate) fn starts_fillet_list(&mut self) -> bool {
-        let [owners @ .., (_, at)] = &self.open[..] else {
-            return false;
+    /// The class of the feature that the object list being read belongs to. The mark record of the
+    /// feature writes its first list.
+    pub(crate) fn list_owner(&self) -> Option<&str> {
+        let [owners @ .., _] = &self.open[..] else {
+            return None;
         };
         let mut owners = owners.iter().rev().map(|(class, _)| &**class);
-        let owner = owners.find(|class| *class != "moPMarkRecord_c");
-        let fillet =
-            owner.is_some_and(|class| FILLET_CLASSES.contains(&class) || class == CHAMFER_CLASS);
-        if fillet {
-            self.fillet_lists.push(WalkedList {
-                at: *at,
-                members: Vec::new(),
-            });
+        owners.find(|class| *class != "moPMarkRecord_c")
+    }
+
+    /// Whether the object list being read belongs to a fillet, a chamfer or a shell. Its
+    /// members are then kept.
+    pub(crate) fn starts_fillet_list(&mut self) -> bool {
+        let fillet = self
+            .list_owner()
+            .is_some_and(|class| LIST_OWNERS.contains(&class));
+        if let (true, Some(&(_, at))) = (fillet, self.open.last()) {
+            self.note_empty_list(at);
         }
         fillet
     }
@@ -2461,8 +2689,7 @@ impl<'b> Reader<'b> {
         };
         let read = self.trace.iter().rev();
         let inside = read.take_while(|object| object.at > at);
-        let mut lengths = inside.filter(|object| &*object.class == "moLengthParameter_c");
-        let length = lengths.next().filter(|_| lengths.next().is_none());
+        let length = sole(inside.filter(|object| &*object.class == "moLengthParameter_c"));
         let Some(name) = length
             .and_then(|object| self.names.get(&object.at))
             .cloned()
@@ -2483,6 +2710,14 @@ impl<'b> Reader<'b> {
     /// Keep the number of the contour that the component profile being read takes.
     pub(crate) fn note_contour(&mut self, contour: u32) {
         self.contours.push((self.p, contour));
+    }
+
+    /// Keep an object list at `at` of a feature whose lists are kept, with no members.
+    pub(crate) fn note_empty_list(&mut self, at: usize) {
+        self.fillet_lists.push(WalkedList {
+            at,
+            members: Vec::new(),
+        });
     }
 
     pub(crate) fn note_fillet_member(&mut self, at: usize, member: &Ptr) {
@@ -2526,20 +2761,35 @@ impl<'b> Reader<'b> {
     }
 
     fn held_line(&self, from: usize) -> Option<AxisTail> {
-        let run = self.find(&HANDLE_RUN, from, from + HELD_LINE_REACH)?;
-        let tail = run + HANDLE_RUN.len();
-        if !self.zeros(tail, 4) || !self.zeros(tail + 8, 12) {
-            return None;
-        }
-        let values = if self.eq(tail + 20, &[0xff; 4]) && self.zeros(tail + 24, 8) {
-            tail + HELD_LINE_LEAD
-        } else if self.zeros(tail + 20, 8) {
-            tail + HELD_LINE_SHORT_LEAD
+        use crate::layout::{held_line, held_line_old, held_line_short};
+
+        let reach = from + HELD_LINE_REACH;
+        let zeros = |run: usize, start: usize, end: usize| self.zeros(run + start, end - start);
+        let line = if let Some(run) = self.find(&HANDLE_RUN, from, reach) {
+            if !zeros(run, held_line::ZERO, held_line::VERSION) {
+                return None;
+            }
+            if zeros(run, held_line_short::ZEROS, held_line_short::LINE) {
+                run + held_line_short::LINE
+            } else if zeros(run, held_line::ZEROS, held_line::MINUS_ONE)
+                && self.eq(run + held_line::MINUS_ONE, &held_line::MINUS_ONE_VALUE)
+                && zeros(run, held_line::TAIL_ZEROS, held_line::LINE)
+            {
+                run + held_line::LINE
+            } else {
+                return None;
+            }
         } else {
-            return None;
+            let run = self.find(&held_line_old::RUN_VALUE, from, reach)?;
+            if !zeros(run, held_line_old::ZERO, held_line_old::VERSION)
+                || !zeros(run, held_line_old::ZEROS, held_line_old::LINE)
+            {
+                return None;
+            }
+            run + held_line_old::LINE
         };
         self.check_depth_stop().ok()?;
-        AxisTail::at(self.b, values)
+        AxisTail::at(self.b, line)
     }
 
     pub(crate) fn entities_from(&self, start: usize) -> Vec<Option<WalkedEntity>> {
@@ -2558,6 +2808,20 @@ impl<'b> Reader<'b> {
 
     pub(crate) fn entity_from(&self, start: usize) -> Option<WalkedEntity> {
         self.entity_in(start..usize::MAX)
+    }
+
+    /// Keep the reference of a point, whose component stands in `named`.
+    pub(crate) fn note_point_reference(
+        &mut self,
+        named: std::ops::Range<usize>,
+        place: PointPlace,
+    ) {
+        let entity = self.entity_in(named);
+        self.point_references.push(WalkedPoint {
+            end: self.p,
+            place,
+            entity,
+        });
     }
 
     pub(crate) fn entity_in(&self, span: std::ops::Range<usize>) -> Option<WalkedEntity> {

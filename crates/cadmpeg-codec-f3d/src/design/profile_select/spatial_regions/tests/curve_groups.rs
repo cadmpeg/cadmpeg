@@ -155,15 +155,12 @@ fn the_curve_selections_of_a_profile_group_name_the_profiles_of_a_spatial_sketch
 }
 
 #[test]
-fn a_profile_group_off_the_sketch_plane_reports_the_assumed_start() {
+fn a_profile_group_off_the_sketch_plane_binds_as_one_on_it() {
     let (profile, _, losses) = bound(DesignOperandRole::PROFILE, &selections(&[SQUARE]), UP, 12.0);
     assert!(matches!(profile, ProfileRef::SpatialSketchProfiles { .. }));
     assert_codes(
         &losses,
-        &[
-            F3dLossCode::FeatureSpatialProfileTransitionAssumed,
-            F3dLossCode::FeatureExtrudeSpatialProfileStartAssumed,
-        ],
+        &[F3dLossCode::FeatureSpatialProfileTransitionAssumed],
         "off the plane",
     );
 }

@@ -158,6 +158,8 @@ struct Indexes<'a> {
     owners_by_index: FastMap<(&'a str, u32), &'a records::parameters::DesignParameterOwner>,
     companions_by_index: FastMap<(&'a str, u32), &'a records::parameters::DesignParameterCompanion>,
     scopes_by_index: FastMap<(&'a str, u32), &'a records::feature::scope::DesignParameterScope>,
+    /// The scopes that the identities of datum entities name.
+    entity_scopes: crate::design::datum::entity_scopes::EntityScopes,
     entities_by_suffix: FastMap<(&'a str, u64), &'a records::entity_header::DesignEntityHeader>,
     sketch_geometry_indices: FastSet<(&'a str, u32)>,
     placements_by_scope:
@@ -184,12 +186,13 @@ fn push_constant_finding(
     entity: Option<String>,
 ) {
     findings.push(Finding {
-        related: Vec::new(),
-        check,
-        rule: cadmpeg_ir::rule_name!("f3d/validate.native-constant"),
-        severity: Severity::Error,
-        message: message.into(),
         entity,
+        ..Finding::new(
+            check,
+            cadmpeg_ir::rule_name!("f3d/validate.native-constant"),
+            Severity::Error,
+            message.into(),
+        )
     });
 }
 
@@ -200,12 +203,13 @@ fn push_unread_operand_finding(
     entity: Option<String>,
 ) {
     findings.push(Finding {
-        related: Vec::new(),
-        check,
-        rule: cadmpeg_ir::rule_name!("f3d/validate.operand-unread"),
-        severity: Severity::Warning,
-        message: message.into(),
         entity,
+        ..Finding::new(
+            check,
+            cadmpeg_ir::rule_name!("f3d/validate.operand-unread"),
+            Severity::Warning,
+            message.into(),
+        )
     });
 }
 
@@ -386,6 +390,9 @@ impl<'a, 'd> Ctx<'a, 'd> {
                 owners_by_index,
                 companions_by_index,
                 scopes_by_index,
+                entity_scopes: crate::design::datum::entity_scopes::EntityScopes::new(
+                    &native.design_parameter_scopes,
+                ),
                 entities_by_suffix,
                 sketch_geometry_indices,
                 placements_by_scope,
@@ -481,13 +488,13 @@ pub(crate) fn validate_native_with_source(
         }
     };
     let mut findings = validate_loaded(decode, token, ir, &native, compacted_with_source)?;
-    findings.extend(skipped.into_iter().map(|reason| Finding {
-        rule: cadmpeg_ir::rule_name!("f3d/validate.skipped-native-arena-row"),
-        check: Check::FragmentSkipped,
-        severity: Severity::Info,
-        entity: None,
-        related: Vec::new(),
-        message: format!("skipped native arena row: {reason}"),
+    findings.extend(skipped.into_iter().map(|reason| {
+        Finding::new(
+            Check::FragmentSkipped,
+            cadmpeg_ir::rule_name!("f3d/validate.skipped-native-arena-row"),
+            Severity::Info,
+            format!("skipped native arena row: {reason}"),
+        )
     }));
     Ok(findings)
 }
@@ -559,7 +566,7 @@ fn validate_loaded(
                     &native.design_parameter_scopes,
                     &native.design_construction_operand_groups,
                     &native.construction_recipes,
-                    history::binding_histories::BindingHistories::Shared(histories),
+                    histories,
                     &scope_histories,
                 )?;
                 Ok::<_, CodecError>(())

@@ -4,9 +4,9 @@ mod seam_turns;
 mod seamless_bands;
 
 use super::{
-    elliptic_arc, evaluate, hyperbolic_arc, inverse, nurbs_only, on_pole_circle, project,
-    projected_nurbs_pcurve, projected_pcurve, revolved, surface_domain, surface_point, traced,
-    ParamMap, TraceTolerance,
+    closes, elliptic_arc, evaluate, hyperbolic_arc, inverse, mapped_pcurve, nurbs_only,
+    on_pole_circle, project, projected_nurbs_pcurve, projected_pcurve, revolved, surface_domain,
+    surface_point, traced, ParamMap, TraceTolerance,
 };
 use crate::brep::{
     AnalyticSurface, Brep, Catalog, EdgeRecord, FaceRecord, Form, Frame, LoopRecord,
@@ -769,4 +769,137 @@ fn two_sides_with_one_polygon_and_other_weights_are_not_one_seam() {
     let plain = side([1.0; 3]);
     assert!(plain.same_side(&side([2.0; 3]), 1.0e-6));
     assert!(!plain.same_side(&side([1.0, 3.0, 1.0]), 1.0e-6));
+}
+
+/// The curve in `(angle, height)` that `pcurve` traces on a cylinder whose
+/// parameter `u` is the arc parameter of `map`.
+fn assert_traces(pcurve: &NurbsCurveRecord<2>, map: &ParamMap, exact: impl Fn(f64) -> [f64; 2]) {
+    let low = pcurve.knots[pcurve.order - 1];
+    let high = pcurve.knots[pcurve.points.len()];
+    for step in 0..=64 {
+        let t = low + (high - low) * f64::from(step) / 64.0;
+        let [u, v] = evaluate(pcurve, t).expect("a point");
+        let [angle, height] = exact(v);
+        assert!((u - map.apply(angle)).abs() < 1e-6, "{t}: {u}");
+        assert!((v - height).abs() < 1e-6, "{t}: {v}");
+    }
+}
+
+#[test]
+fn a_sloped_line_over_an_arc_keeps_its_points() {
+    let quarter = std::f64::consts::FRAC_PI_2;
+    let (_, map) = elliptic_arc([0.0, 0.0], [1.0, 0.0], [0.0, 1.0], 0.0, quarter).expect("arc");
+    let maps = [map, ParamMap::Identity];
+    let tolerance = TraceTolerance::in_parameters(1e-9);
+    let line = line_pcurve([0.0, 0.0], [quarter, 10.0]);
+    let mapped = mapped_pcurve(&line, &maps, tolerance).expect("mapped");
+    assert_traces(&mapped, &map, |v| [quarter * v / 10.0, v]);
+
+    let bent = NurbsCurveRecord {
+        order: 2,
+        points: vec![[0.0, 0.0], [1.2, 3.0], [quarter, 10.0]],
+        weights: vec![1.0; 3],
+        knots: vec![0.0, 0.0, 0.3, 1.0, 1.0],
+        form: Form::Open,
+    };
+    let mapped = mapped_pcurve(&bent, &maps, tolerance).expect("mapped");
+    assert_traces(&mapped, &map, |v| {
+        let angle = if v <= 3.0 {
+            0.4 * v
+        } else {
+            1.2 + (quarter - 1.2) * (v - 3.0) / 7.0
+        };
+        [angle, v]
+    });
+
+    let along = line_pcurve([0.2, 4.0], [1.3, 4.0]);
+    let mapped = mapped_pcurve(&along, &maps, tolerance).expect("mapped");
+    assert_eq!(mapped.order, 2);
+    assert_eq!(
+        mapped.points,
+        [[map.apply(0.2), 4.0], [map.apply(1.3), 4.0]]
+    );
+}
+
+/// The two sides of the strip meet at each even sample of its length, and
+/// part by a tenth between two of them.
+#[test]
+fn sides_that_meet_only_at_even_samples_are_no_seam() {
+    let spans = 32_u32;
+    let strip = |bulge: f64| {
+        let row = |side: f64| {
+            (0..=spans).map(move |at| {
+                let apart = if at % 2 == 1 { side * bulge } else { 0.0 };
+                [apart, 0.0, f64::from(at)]
+            })
+        };
+        let knots = std::iter::once(0)
+            .chain(0..=spans)
+            .chain(std::iter::once(spans));
+        NurbsSurfaceRecord {
+            u_order: 2,
+            v_order: 2,
+            u_count: 3,
+            v_count: 33,
+            u_knots: vec![0.0, 0.0, 1.0, 2.0, 2.0],
+            v_knots: knots.map(f64::from).collect(),
+            points: row(0.0)
+                .chain((0..=spans).map(|at| [5.0, 5.0, f64::from(at)]))
+                .chain(row(1.0))
+                .collect(),
+            weights: vec![1.0; 99],
+            u_form: Form::Open,
+            v_form: Form::Open,
+        }
+    };
+    assert!(closes(&strip(0.0), 0, 1e-6));
+    assert!(!closes(&strip(0.1), 0, 1e-6));
+}
+
+#[test]
+fn a_periodic_surface_with_unclamped_knots_closes() {
+    let ring = [[1.0, 0.0], [0.0, 1.0], [-1.0, 0.0], [0.0, -1.0]];
+    let surface = NurbsSurfaceRecord {
+        u_order: 3,
+        v_order: 2,
+        u_count: 6,
+        v_count: 2,
+        u_knots: (0..9).map(f64::from).collect(),
+        v_knots: vec![0.0, 0.0, 1.0, 1.0],
+        points: (0..6)
+            .flat_map(|at| [0.0, 2.0].map(|z| [ring[at % 4][0], ring[at % 4][1], z]))
+            .collect(),
+        weights: vec![1.0; 12],
+        u_form: Form::Periodic,
+        v_form: Form::Open,
+    };
+    assert!(closes(&surface, 0, 1e-9));
+    assert!(!closes(&surface, 1, 1e-9));
+}
+
+/// A spindle torus crosses its axis: where `major + minor · cos v` is
+/// negative, a point has the parameters of the inner sheet.
+#[test]
+fn a_point_of_a_spindle_torus_inverts_on_the_sheet_of_its_guide() {
+    for minor in [2.0_f64, -2.0] {
+        let torus = about_z(SurfaceKind::Torus, vec![1.0, minor]);
+        for [u, v] in [
+            [0.3, std::f64::consts::PI],
+            [0.3, 2.8],
+            [2.5, -2.6],
+            [0.3, 0.4],
+        ] {
+            let radius = 1.0 + minor * f64::cos(v);
+            let point = [
+                radius * f64::cos(u),
+                radius * f64::sin(u),
+                minor * f64::sin(v),
+            ];
+            let found = inverse(&torus, point, [u + 0.01, v - 0.01]).expect("a point");
+            assert!(
+                (found[0] - u).abs() < EXACT && (found[1] - v).abs() < EXACT,
+                "{minor} {u} {v}: {found:?}"
+            );
+        }
+    }
 }

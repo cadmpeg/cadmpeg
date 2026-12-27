@@ -105,7 +105,7 @@ from a conformant file.
 
 **Question.** What join tolerance and transformed-child projection rule apply when a Type 102 composite curve has child endpoints separated past the Global minimum resolution, or carries a Directory transformation when child concatenation fails?
 
-**Known.** `crates/cadmpeg-codec-iges/src/entities/composite.rs:2236-2326` concatenates children only within the Global minimum resolution. Without a Directory transformation, a failed join retains an ordered native composite carrier and charges `iges/curve.composite-carrier-degraded`. With a Directory transformation present, any child refusal, concatenation failure, or endpoint gap drops the entity with `record.undecoded` and `iges/geometry.not-projected`.
+**Known.** `crates/cadmpeg-codec-iges/src/entities/composite.rs:1685-1795` concatenates children only within the Global minimum resolution. Without a Directory transformation, children that join within it once some of them are reversed state an ordered native composite carrier with those children reversed and charge `iges/curve.composite-child-sense-assumed`; any other failed join retains the children as stated in that carrier and charges `iges/curve.composite-carrier-degraded`. With a Directory transformation present, any child refusal, concatenation failure, or endpoint gap drops the entity with `record.undecoded` and `iges/geometry.not-projected`.
 
 **Need.** Exports of Type 102 composite curves with gaps above Global minimum resolution and with Directory transformations, checked in receiving systems for join tolerance and child-placement behavior.
 
@@ -157,7 +157,7 @@ from a conformant file.
 
 **Question.** What output and nesting limits bound product occurrence expansion?
 
-**Known.** The decoder stops expansion at a configured output limit and charges `iges/occurrence.expansion-output-truncated` (`reader.rs:804`). It stops at a configured nesting-depth limit and charges `iges/occurrence.expansion-depth-truncated` (`reader.rs:813`).
+**Known.** The decoder stops expansion at a configured output limit and charges `iges/occurrence.expansion-output-truncated`. It stops at a configured nesting-depth limit and charges `iges/occurrence.expansion-depth-truncated`.
 
 **Need.** The largest honest product structure in producer files must establish limits that admit it, or a source rule must bound nesting.
 
@@ -165,7 +165,7 @@ from a conformant file.
 
 **Question.** What disposition applies when a Type 422 attribute table instance states a count that no row grid supports?
 
-**Known.** The decoder charges `iges/parameter.attribute-table-count-unstatable` and skips the attribute rows (`reader.rs:874`). `iges.md` states the Type 322 and Type 422 layout.
+**Known.** The decoder charges `iges/parameter.attribute-table-count-unstatable` once on the instance and skips the attribute rows. `iges.md` states the Type 322 and Type 422 layout.
 
 **Need.** Files with degenerate attribute counts must establish the correct disposition.
 
@@ -247,7 +247,7 @@ from a conformant file.
 
 **Question.** What pins writer output for targets other than IGES 5.3?
 
-**Known.** The encode golden decodes each fixture and re-encodes through the semantic writer with an explicit IGES 5.3 target only (`golden_tests.rs:87-92`). Targets 4.0, 5.0, 5.1, and 5.2 have no encode golden. `iges.md` states all five target profiles.
+**Known.** The encode golden decodes each fixture and re-encodes through the semantic writer with an explicit IGES 5.3 target only. Readback tests in `integration_tests/write_targets.rs` cover the declared version and permitted entity forms at all five targets, and check topology and geometry for supported constructions. Targets 4.0, 5.0, 5.1, and 5.2 have no encode golden.
 
 **Need.** Encode goldens for the remaining targets, or a settled statement that the 5.3 golden pins the shared writer path, must establish coverage.
 

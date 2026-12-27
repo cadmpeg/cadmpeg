@@ -5,10 +5,23 @@
 use cadmpeg_ir::math::planar::ccw_range;
 use cadmpeg_ir::math::Point2;
 
-use crate::history::{Curve, DimensionAnnotation, Frame, Sketch, Vec2, Vec3, CM_TO_MM};
+use crate::frame::{Frame, Vec2, Vec3};
 use crate::part21::{Instance, Part21, Value};
+use crate::sketch::{Curve, Sketch};
+use crate::units::CM_TO_MM;
 
 const HOLDS_WITHIN_MM: f64 = 1e-5;
+
+#[derive(Debug)]
+pub(crate) struct DimensionAnnotation {
+    pub(crate) feature: usize,
+    pub(crate) parameter: usize,
+    pub(crate) plane: Frame,
+    pub(crate) points: [Vec2; 3],
+    pub(crate) direction: Option<Vec2>,
+    pub(crate) length: Option<f64>,
+    pub(crate) font: Option<String>,
+}
 
 /// The font that both text bundles of the dimension name.
 pub(crate) fn font<'a>(part: &'a Part21, linear: &Instance) -> Option<&'a str> {

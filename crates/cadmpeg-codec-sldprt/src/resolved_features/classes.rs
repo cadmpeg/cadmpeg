@@ -4,17 +4,17 @@ use super::is_class_token;
 use super::operations::repeated_class_token;
 use super::profiles::ExactProfiles;
 use super::scalars::FeatureObjectNames;
+use crate::classification::FeatureInputClassRole;
 use crate::classification::{native_object_class, NativeClassKind};
-use crate::records::{
-    FeatureInputClass, FeatureInputClassRole, FeatureInputLane, FeatureInputName,
-};
+use crate::history::WalkedClasses;
+use crate::records::{FeatureInputClass, FeatureInputLane, FeatureInputName};
 use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::u64_from_index;
 use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
 
 use crate::records::{Feature, FeatureHistory, ObjectId};
-use crate::sole::unanimous;
+use crate::sole::{sole, unanimous};
 
 fn idless_legacy_startup_shape(records: &[Feature], classes: &[Option<&str>]) -> bool {
     let [front, top, right, origin, sketch, extrusion] = records else {
@@ -64,20 +64,45 @@ pub(crate) fn bind_history_classes<L: Borrow<FeatureInputLane>>(
     }
 }
 
-fn declared_object_classes<'a>(lanes: &[&'a FeatureInputLane]) -> HashMap<u32, Vec<&'a str>> {
-    let mut classes = HashMap::<u32, Vec<&str>>::new();
-    for lane in lanes {
-        for (object, class) in declared_objects(&lane.classes, &lane.names) {
-            classes.entry(object).or_default().push(class);
+/// The classes that the lanes declare at the objects with a number, each with the name of its
+/// object.
+struct DeclaredClasses<'a> {
+    by_object: HashMap<u32, Vec<(&'a str, &'a str)>>,
+    /// The numbers and the names of all objects.
+    named: HashSet<(u32, &'a str)>,
+}
+
+impl<'a> DeclaredClasses<'a> {
+    fn new(lanes: &[&'a FeatureInputLane]) -> Self {
+        let mut by_object = HashMap::<u32, Vec<_>>::new();
+        let mut named = HashSet::new();
+        for lane in lanes {
+            for (object, class, name) in declared_objects(&lane.classes, &lane.names) {
+                by_object.entry(object).or_default().push((class, name));
+            }
+            named.extend(lane.names.iter().filter_map(|name| {
+                let object = name.object_id.and_then(ObjectId::value)?;
+                Some((object, name.value.as_str()))
+            }));
         }
+        Self { by_object, named }
     }
-    classes
+
+    /// The class of the object of `feature`. The objects of an inserted part keep the numbers of
+    /// that part, so several objects can have one number, and the name tells them apart.
+    fn of(&self, feature: &Feature) -> Option<&'a str> {
+        let object = feature.source_value()?;
+        let own = self.named.contains(&(object, feature.name.as_str()));
+        let classes = self.by_object.get(&object)?.iter();
+        let classes = classes.filter(|(_, name)| !own || *name == feature.name);
+        unanimous(classes.map(|(class, _)| *class))
+    }
 }
 
 pub(super) fn declared_objects<'a>(
     classes: &'a [FeatureInputClass],
-    names: &[FeatureInputName],
-) -> Vec<(u32, &'a str)> {
+    names: &'a [FeatureInputName],
+) -> Vec<(u32, &'a str, &'a str)> {
     let names_by_offset = names
         .iter()
         .map(|name| (name.offset, name))
@@ -90,17 +115,23 @@ pub(super) fn declared_objects<'a>(
             Some((
                 name.object_id.and_then(ObjectId::value)?,
                 class.name.as_str(),
+                name.value.as_str(),
             ))
         })
         .collect()
 }
 
-pub(crate) fn walked_object_classes(
-    lanes: &[FeatureInputLane],
+pub(crate) fn walked_object_classes<'a>(
+    lanes: impl IntoIterator<Item = &'a FeatureInputLane>,
     exact: &ExactProfiles,
-) -> HashMap<u32, String> {
+) -> WalkedClasses {
     let mut classes = HashMap::<u32, Option<&str>>::new();
+    let mut named = HashMap::<(u32, &str), Option<&str>>::new();
     for lane in lanes {
+        for (object, class, name) in declared_objects(&lane.classes, &lane.names) {
+            insert_consistent(&mut classes, object, class);
+            insert_consistent(&mut named, (object, name), class);
+        }
         let stop = exact.walk_stop(&lane.id).map(|stop| stop.at);
         for name in &lane.names {
             let class = usize::try_from(name.offset)
@@ -114,12 +145,19 @@ pub(crate) fn walked_object_classes(
                 continue;
             };
             insert_consistent(&mut classes, object, class);
+            insert_consistent(&mut named, (object, name.value.as_str()), class);
         }
     }
-    classes
+    let shared = named
+        .into_iter()
+        .filter(|((object, _), _)| matches!(classes.get(object), Some(None)))
+        .filter_map(|((object, name), class)| Some(((object, name.to_owned()), class?.to_owned())))
+        .collect();
+    let by_object = classes
         .into_iter()
         .filter_map(|(object, class)| Some((object, class?.to_owned())))
-        .collect()
+        .collect();
+    WalkedClasses { by_object, shared }
 }
 
 pub(crate) fn history_classes<'a, L: Borrow<FeatureInputLane>>(
@@ -133,11 +171,9 @@ pub(crate) fn history_classes<'a, L: Borrow<FeatureInputLane>>(
         .flat_map(|history| &history.features)
         .collect::<Vec<_>>();
     let mut bound = vec![None::<&str>; features.len()];
-    let classes_by_object = declared_object_classes(lanes);
+    let declared = DeclaredClasses::new(lanes);
     for (feature, bound) in features.iter().zip(&mut bound) {
-        *bound = feature
-            .source_value()
-            .and_then(|object| unanimous(classes_by_object.get(&object)?).copied());
+        *bound = declared.of(feature);
     }
 
     let mut direct_classes_by_name = HashMap::<&str, Vec<&str>>::new();
@@ -293,18 +329,17 @@ pub(crate) fn history_classes<'a, L: Borrow<FeatureInputLane>>(
         for history in histories {
             let history_bound = &mut bound[history_start..history_start + history.features.len()];
             history_start += history.features.len();
-            let (first, second) = {
-                let mut candidates = history
+            let index = sole(
+                history
                     .features
                     .windows(6)
                     .enumerate()
                     .filter(|(index, records)| {
                         idless_legacy_startup_shape(records, &history_bound[*index..*index + 6])
                     })
-                    .map(|(index, _)| index);
-                (candidates.next(), candidates.next())
-            };
-            if let (Some(index), None) = (first, second) {
+                    .map(|(index, _)| index),
+            );
+            if let Some(index) = index {
                 for (bound, class) in history_bound[index..index + 6].iter_mut().zip(classes) {
                     *bound = Some(*class);
                 }
@@ -474,10 +509,7 @@ fn legacy_repeated_hole_wizard_classes<'h, 'a>(
         history_start += history.features.len();
         for feature in &history.features {
             if !feature.name.is_empty() {
-                by_name
-                    .entry(&feature.name)
-                    .and_modify(|candidate| *candidate = None)
-                    .or_insert(Some(feature));
+                cadmpeg_core::decode::insert_unique(&mut by_name, &feature.name, feature);
             }
         }
         for (records, classes) in history.features.windows(3).zip(history_classes.windows(3)) {
@@ -795,5 +827,55 @@ mod idless_history_binding_tests {
                 assert_eq!(indexed, scanned);
             }
         }
+    }
+
+    /// Two objects have the number 7. The class is declared at the one with the name `Node`.
+    #[test]
+    fn a_declared_class_is_that_of_the_object_with_the_name_of_the_record() {
+        use crate::test_support::history::history;
+        use crate::test_support::records::{input_class, input_name};
+
+        let mut lane = bare_lane("lane");
+        let class = "moDocsFolder_c";
+        lane.classes = vec![input_class("class", "lane", 0, class)];
+        let object = |id: &str, offset, name: &str| FeatureInputName {
+            object_id: ObjectId::from_value(7),
+            ..input_name(id, "lane", offset, name)
+        };
+        let declared = 6 + u64_from_index(class.len());
+        lane.names = vec![
+            object("node", declared, "Node"),
+            object("sketch", 500, "Sketch1"),
+        ];
+        let lanes = [lane];
+        let records = ["Node", "Sketch1", "Renamed"].map(|name| {
+            let mut record = feature(0, name);
+            record.name = name.into();
+            record.source_id = FeatureSource::from_value(7);
+            record
+        });
+        let histories = [history(records.to_vec())];
+        let classes = super::history_classes(&histories, &lanes);
+        assert_eq!(classes, [Some(class), None, Some(class)]);
+    }
+
+    /// The lane of the configuration objects can declare the class of an object that the lanes of
+    /// the resolved features do not hold.
+    #[test]
+    fn a_declared_class_of_a_configuration_object_is_a_walked_one() {
+        use crate::test_support::records::{input_class, input_name};
+
+        let mut lane = bare_lane("lane");
+        let class = "moRevolution_c";
+        let name = 6 + u64_from_index(class.len());
+        lane.classes = vec![input_class("class", "lane", 0, class)];
+        lane.names = vec![FeatureInputName {
+            object_id: ObjectId::from_value(33),
+            ..input_name("name", "lane", name, "Base")
+        }];
+        let exact = super::ExactProfiles::default();
+        let classes = super::walked_object_classes([&lane], &exact);
+        assert_eq!(classes.by_object, HashMap::from([(33, class.to_owned())]));
+        assert_eq!(classes.shared, HashMap::new());
     }
 }

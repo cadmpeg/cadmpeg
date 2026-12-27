@@ -11,7 +11,7 @@ use cadmpeg_ir::design::options::{
     BodyForm, NativeOption, NativeOptions, Targets, Thickness, ThinWall, WallSide,
 };
 use cadmpeg_ir::design::selection::OrderedSelection;
-use cadmpeg_ir::design::units::Quantity;
+use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Fraction, PositiveLength};
 
 use super::body::{names_bodies, output, Source, MM_PER_CM, TARGET_BODIES};
@@ -69,6 +69,7 @@ fn extent(along: Lane, against: Lane, source: &Source<'_>) -> PathExtent {
     PathExtent {
         along: fraction(along),
         against: fraction(against),
+        ..PathExtent::new()
     }
 }
 
@@ -164,6 +165,14 @@ pub(super) fn sweep(
     {
         source.unstated("a fraction of the guide rail");
     }
+    if let Some([_, _, twist, taper]) = turn {
+        for ((value, record), operand) in [(twist, "twist angle"), (taper, "taper angle")] {
+            if value.get() == 0.0 {
+                let parameter = source.owner(record, &ValueKind::Quantity(Quantity::ANGLE));
+                source.charge_zero(parameter, operand);
+            }
+        }
+    }
     let angle = |(value, record): Lane, source: &Source<'_>| {
         let value = value.get();
         (value != 0.0).then_some(())?;
@@ -191,38 +200,35 @@ pub(super) fn sweep(
     }
     let targets = targets(construction.operation, source);
     Some(FeatureOperation::Sweep(Box::new(Sweep {
-        section: SweepSection::Profile(match profile {
-            Some(profile) => profile,
-            None => source.unread("the profile"),
-        }),
-        path: match path {
-            Some(path) => path,
-            None => source.unread("the path"),
-        },
-        controls: SweepControls {
-            orientation,
-            twist: turn
-                .and_then(|[_, _, twist, _]| angle(twist, source))
-                .map(Twist::Angle),
-            scaling: taper.map(ScalingLaw::Taper).or(rail_scaling),
-        },
         guides: rail
             .into_iter()
             .map(|path| SweepGuide {
-                path,
                 extent: rail_extent.clone(),
+                ..SweepGuide::new(path)
             })
             .collect(),
         extent: Some(path_extent),
-        placement: None,
-        limits: SpineLimits {
-            start: None,
-            end: None,
-        },
-        transition: None,
-        output: output(construction.operation, body, targets),
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Sweep::new(
+            SweepSection::Profile(match profile {
+                Some(profile) => profile,
+                None => source.unread("the profile"),
+            }),
+            match path {
+                Some(path) => path,
+                None => source.unread("the path"),
+            },
+            SweepControls {
+                orientation,
+                twist: turn
+                    .and_then(|[_, _, twist, _]| angle(twist, source))
+                    .map(Twist::Angle),
+                scaling: taper.map(ScalingLaw::Taper).or(rail_scaling),
+                ..SweepControls::new()
+            },
+            SpineLimits::new(),
+            output(construction.operation, body, targets),
+        )
     })))
 }
 
@@ -322,30 +328,25 @@ pub(super) fn pipe(stored: &DesignPipeConstruction, source: &mut Source<'_>) -> 
     let [path, _] = paths(source);
     let targets = super::extrude::targets(stored.operation, source);
     FeatureOperation::Sweep(Box::new(Sweep {
-        section: SweepSection::Generated { shape, turn: None },
-        path: match path {
-            Some(path) => path,
-            None => source.unread("the path"),
-        },
-        controls: SweepControls {
-            orientation: None,
-            twist: None,
-            scaling: None,
-        },
-        guides: Vec::new(),
-        extent: Some(PathExtent { along, against }),
-        placement: None,
-        limits: SpineLimits {
-            start: None,
-            end: None,
-        },
-        transition: None,
-        output: output(
-            stored.operation,
-            Some(wall.unwrap_or(BodyForm::Solid)),
-            targets,
-        ),
+        extent: Some(PathExtent {
+            along,
+            against,
+            ..PathExtent::new()
+        }),
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Sweep::new(
+            SweepSection::Generated { shape, turn: None },
+            match path {
+                Some(path) => path,
+                None => source.unread("the path"),
+            },
+            SweepControls::new(),
+            SpineLimits::new(),
+            output(
+                stored.operation,
+                Some(wall.unwrap_or(BodyForm::Solid)),
+                targets,
+            ),
+        )
     }))
 }

@@ -20,9 +20,7 @@ use cadmpeg_ir::design::ops::shared::{
     CircularLayout, Limit, LinearLayout, LinearRun, Locus, MirrorLayout, PatternLayout, Span,
 };
 use cadmpeg_ir::design::ops::swept::{ExtrudeOrigin, SweepSection};
-use cadmpeg_ir::design::options::{
-    BodyForm, LimitOffset, NativeOption, NativeOptions, SolidOutput, ThinWall,
-};
+use cadmpeg_ir::design::options::{BodyForm, LimitOffset, NativeOption, SolidOutput, ThinWall};
 use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picked, PrincipalEntity, Selection};
 use cadmpeg_ir::scalar::{FiniteReal, Length};
 use cadmpeg_ir::units::UnitVector3;
@@ -296,13 +294,12 @@ fn ball(radius: &BallRadius, reach: Reach<'_>) -> Result<FilletSize, CodecError>
                     let mut at = shapes::on(&station.point, reach)?;
                     at.resolved = station.at;
                     Ok(ValueStation {
-                        at: StationAt::Point(at),
                         value: station.radius.clone().map(Dimension::Parameter),
+                        ..ValueStation::new(StationAt::Point(at))
                     })
                 })
                 .collect::<Result<_, CodecError>>()?,
-            law: None,
-            chain_start: None,
+            ..Stations::new()
         }),
     })
 }
@@ -409,9 +406,8 @@ fn hole_direction(
                 subject: Subject::Whole,
                 relation: Relation::Coordinates,
             }),
-            reference: None,
             value: Some(ScalarDimension::Components { x, y, z }),
-            reversed: None,
+            ..ConstructionInput::new()
         });
         built.resolved = Some(unit);
         Some(built)
@@ -435,8 +431,8 @@ fn hole_direction(
                             relation: Relation::Perpendicular,
                         }),
                         reference: Some(InputReference::Picks(reference)),
-                        value: None,
                         reversed: Some(*reversed),
+                        ..ConstructionInput::new()
                     });
                     built.resolved = *resolved;
                     Some(built)
@@ -460,7 +456,7 @@ fn pull<K: ConstructionKind<Value = cadmpeg_ir::units::UnitVector3>>(
     })
 }
 
-fn pattern(stated: &PatternOperands, reach: Reach<'_>) -> Result<Pattern, CodecError> {
+pub(super) fn pattern(stated: &PatternOperands, reach: Reach<'_>) -> Result<Pattern, CodecError> {
     let seeds = if stated.seeds.is_empty() {
         PatternSeeds::Bodies {
             bodies: selections::own_body(reach.place)?,
@@ -473,31 +469,27 @@ fn pattern(stated: &PatternOperands, reach: Reach<'_>) -> Result<Pattern, CodecE
         }
     };
     let directed = |directed: &DirectedRun| {
+        let mut direction = on(&directed.direction, reach)?;
+        direction.resolved = directed.measured.or(direction.resolved);
         Ok::<_, CodecError>(LinearRun {
-            direction: on(&directed.direction, reach)?,
+            direction,
             run: directed.run.clone(),
         })
     };
     let layout = match &stated.layout {
         Layout::Rectangular { first, second } => PatternLayout::Linear(LinearLayout {
-            first: directed(first)?,
             second: second.as_ref().map(directed).transpose()?,
-            seed_only: None,
+            ..LinearLayout::new(directed(first)?)
         }),
         Layout::Circular {
             axis,
             angular,
             radial,
         } => PatternLayout::Circular(CircularLayout {
-            axis: on(axis, reach)?,
-            angular: angular.clone(),
             radial: Some(radial.clone()),
-            orientation: None,
+            ..CircularLayout::new(on(axis, reach)?, angular.clone())
         }),
-        Layout::Mirror { plane } => PatternLayout::Mirror(MirrorLayout {
-            plane: on(plane, reach)?,
-            stitch_tolerance: None,
-        }),
+        Layout::Mirror { plane } => PatternLayout::Mirror(MirrorLayout::new(on(plane, reach)?)),
         Layout::Points { points, anchor } => PatternLayout::Points {
             points: reach.records(points, Field::Any)?,
             reference: anchor
@@ -506,11 +498,9 @@ fn pattern(stated: &PatternOperands, reach: Reach<'_>) -> Result<Pattern, CodecE
                 .transpose()?,
         },
     };
-    Ok(Pattern {
+    Ok(Pattern::new(
         seeds,
         layout,
-        instances: PatternInstances::Implicit(Vec::new()),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    })
+        PatternInstances::Implicit(Vec::new()),
+    ))
 }

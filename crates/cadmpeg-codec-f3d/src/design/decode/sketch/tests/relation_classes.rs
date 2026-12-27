@@ -4,7 +4,7 @@ mod cast_limits;
 
 use crate::design::decode::sketch::{
     admit_sketch_relation, decode_pattern_definition, parse_classed_sketch_relation,
-    rectangular_pattern_flags, SketchRelationClass,
+    sketch_pattern_state, SketchRelationClass,
 };
 use crate::test_support::push_reference_u64;
 use cadmpeg_core::serde_erase::json;
@@ -44,7 +44,10 @@ fn skipped_relations_of_a_known_class_give_up_their_frames_and_keep_their_siblin
             &header,
             &payload,
             (RELATION_TYPE_GUID, 1),
-            (&mut 0, &mut given_up),
+            (
+                &mut crate::loss::named_records::NamedRecords::default(),
+                &mut given_up,
+            ),
         )
         .unwrap();
     }
@@ -127,11 +130,9 @@ fn a_stream_with_final_byte_one_relations_names_the_assumption_once() {
             loss.code,
             crate::loss::F3dLossCode::SketchRelationFinalByteAssumed.kind()
         );
-        assert!(
-            loss.message.starts_with("2 sketch relation(s)"),
-            "{}",
-            loss.message
-        );
+        for relation in &relations {
+            assert!(loss.message.contains(&relation.id));
+        }
     });
 }
 
@@ -407,7 +408,7 @@ fn fixture_relation_frames_retain_source_bytes_and_rectangular_flags() {
             case.label
         );
         assert_eq!(
-            rectangular_pattern_flags(relation.raw_bytes()),
+            sketch_pattern_state(&relation).and_then(|state| state.rectangular_flags),
             case.rectangular_flags,
             "{}",
             case.label

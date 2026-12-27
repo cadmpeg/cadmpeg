@@ -77,6 +77,7 @@ fn losses(members: &[u32], read: &[u32]) -> Vec<(String, String)> {
             entities: &[],
             trimmed: &TrimmedRegions::within(1.0e-6),
             linear_tolerance: 1.0e-6,
+            work: &ProfileGeometryWork::new(),
         },
     );
     assert_eq!(scopes[0].profile_regions.len(), read.len());

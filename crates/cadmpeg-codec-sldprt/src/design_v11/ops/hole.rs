@@ -26,13 +26,15 @@ use super::super::read::selections::Stored;
 use super::super::swept::Context;
 use super::sizes::{ANGLE, LENGTH};
 use super::Reader;
-use crate::classification::{classify, FeatureClass};
+use crate::classification::FeatureClass;
 use crate::design_v11::sketch::{model_point, off_plane};
+use crate::frame::Frame;
 use crate::history::literals::{
     parse_point3_mm, parse_positive_length_mm, parse_vector3, strip_diameter_modifier,
     valid_direction, DimensionText, DisplayNumber,
 };
 use crate::records;
+use crate::records::classify;
 use crate::resolved_features::hole_profile::{
     DrawnHole, HoleHead as Head, HoleTip, ProfileSizes, Shown,
 };
@@ -40,8 +42,8 @@ use crate::resolved_features::holes::catalog::{EndCondition, Family, HoleData, T
 use crate::resolved_features::holes::{
     outlined_hole, stated_recesses, thread_major_diameter, ProfileGeometry,
 };
-use crate::resolved_features::transforms::Frame;
-use crate::sole::sole;
+use crate::resolved_features::sketch_projection::FacePlane;
+use crate::sole::{sole, unanimous};
 
 struct Sizes<'r, 'a> {
     reader: &'r mut Reader<'a>,
@@ -154,11 +156,11 @@ impl<'a> Reader<'a> {
             profile = self.geometry_hole_profiles.get(&hole.id).copied();
         }
         if profile.is_none() {
-            let mut drawn = children
+            let drawn = children
                 .iter()
                 .filter(|child| position.is_none_or(|position| position.id != child.id))
                 .filter(|child| drawn(child));
-            profile = drawn.next().copied().filter(|_| drawn.next().is_none());
+            profile = sole(drawn).copied();
         }
         let named = position
             .filter(|named| drawn(named) && profile.is_none_or(|profile| profile.id == named.id))
@@ -172,8 +174,8 @@ impl<'a> Reader<'a> {
             position = None;
         }
         if let (None, Some(profile)) = (position, profile) {
-            let mut others = children.iter().filter(|child| child.id != profile.id);
-            position = others.next().copied().filter(|_| others.next().is_none());
+            let others = children.iter().filter(|child| child.id != profile.id);
+            position = sole(others).copied();
             if children.len() < 2 && position.is_none() {
                 let before = || read.before(hole, profile).filter(|sketch| !drawn(sketch));
                 position = if named.is_some() {
@@ -292,6 +294,8 @@ impl<'a> Reader<'a> {
         Some(
             if !own.is_empty() && context.last_body.as_ref() == Some(&self.feature.id) {
                 Drilled::Undrilled
+            } else if context.read.drilled_points(self.record) == points {
+                Drilled::Referenced
             } else {
                 Drilled::Unsure
             },
@@ -503,17 +507,14 @@ fn on_placement(
 ) -> Option<bool> {
     let context = reader.context;
     let list = hops.first()?;
-    let mut named = context
+    let named = context
         .names
         .identities()
         .iter()
         .chain(context.names.wrapped())
         .filter(|identity| &identity.values == list)
         .map(|identity| &identity.target);
-    let face = named.next()?;
-    if !named.all(|other| other == face) {
-        return None;
-    }
+    let face = unanimous(named)?;
     let surface = context
         .faces
         .iter()
@@ -543,16 +544,12 @@ fn on_placement(
     }
 }
 
-fn on_sketch_plane(surface: &cadmpeg_ir::geometry::Surface, frame: Frame) -> bool {
-    if off_plane(surface, frame) {
-        return false;
-    }
-    let (origin, _, _) = frame;
-    let at = [origin.x, origin.y, origin.z];
-    surface
-        .geometry
-        .solved()
-        .is_some_and(|geometry| holds(geometry, at))
+fn on_sketch_plane(surface: &cadmpeg_ir::geometry::Surface, (origin, normal, _): Frame) -> bool {
+    matches!(
+        surface.geometry.solved(),
+        Some(SolvedSurfaceGeometry::Plane(plane))
+            if FacePlane::of(plane).holds(origin.get(), normal.get())
+    )
 }
 
 fn holds(geometry: &SolvedSurfaceGeometry, at: [f64; 3]) -> bool {
@@ -612,17 +609,13 @@ fn plane_start(
     let context = reader.context;
     let sketch = reader.sketch_of(&position.id)?;
     let frame = context.stored.get(&sketch)?.frame?;
-    let mut on_plane = context.faces.iter().filter(|face| {
+    let face = sole(context.faces.iter().filter(|face| {
         context
             .surfaces
             .iter()
             .find(|surface| surface.id == face.surface)
             .is_some_and(|surface| on_sketch_plane(surface, frame))
-    });
-    let face = on_plane.next()?;
-    if on_plane.next().is_some() {
-        return None;
-    }
+    }))?;
     let id = face.id.clone();
     if !made_before(context, &id, &reader.feature.id) {
         return None;
@@ -667,7 +660,7 @@ fn point_start(
     if points.is_empty() {
         return None;
     }
-    let mut holding = context.faces.iter().filter(|face| {
+    let face = sole(context.faces.iter().filter(|face| {
         context
             .surfaces
             .iter()
@@ -675,11 +668,7 @@ fn point_start(
             .and_then(|surface| surface.geometry.solved())
             .filter(|geometry| matches!(geometry, SolvedSurfaceGeometry::Plane(_)))
             .is_some_and(|geometry| points.iter().all(|at| holds(geometry, *at)))
-    });
-    let face = holding.next()?;
-    if holding.next().is_some() {
-        return None;
-    }
+    }))?;
     let id = face.id.clone();
     if !made_before(context, &id, &reader.feature.id) {
         return None;
@@ -723,6 +712,10 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
                 Some(Drilled::Free(points)) => {
                     reader.out.free_positions.push(reader.feature.id.clone());
                     chosen = Some(reader.selection(points));
+                }
+                Some(Drilled::Referenced) => {
+                    let feature = reader.feature.id.clone();
+                    reader.out.referenced_positions.push(feature);
                 }
                 Some(Drilled::Unsure) => {
                     reader.unread("which points of the position sketch are holes");
@@ -887,7 +880,7 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
                 [face] => {
                     let off_plane = match face.hops {
                         [list] => {
-                            let mut faces = context
+                            let faces = context
                                 .names
                                 .identities()
                                 .iter()
@@ -896,22 +889,20 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
                             let frame = reader
                                 .sketch_of(&position.id)
                                 .and_then(|sketch| context.stored.get(&sketch)?.frame);
-                            match (faces.next(), frame) {
-                                (Some(id), Some(frame)) if faces.all(|other| other == id) => {
-                                    context
-                                        .faces
-                                        .iter()
-                                        .find(|face| &face.id == id)
-                                        .and_then(|face| {
-                                            context
-                                                .surfaces
-                                                .iter()
-                                                .find(|surface| surface.id == face.surface)
-                                        })
-                                        .is_some_and(|surface| {
-                                            crate::design_v11::sketch::off_plane(surface, frame)
-                                        })
-                                }
+                            match (unanimous(faces), frame) {
+                                (Some(id), Some(frame)) => context
+                                    .faces
+                                    .iter()
+                                    .find(|face| &face.id == id)
+                                    .and_then(|face| {
+                                        context
+                                            .surfaces
+                                            .iter()
+                                            .find(|surface| surface.id == face.surface)
+                                    })
+                                    .is_some_and(|surface| {
+                                        crate::design_v11::sketch::off_plane(surface, frame)
+                                    }),
                                 _ => false,
                             }
                         }
@@ -1066,6 +1057,8 @@ fn chained_bodies<O: MemberOrder>(reader: &Reader<'_>, makers: &[String]) -> Opt
 enum Drilled {
     Undrilled,
     Free(Picks<cadmpeg_ir::design::selection::Ordered>),
+    /// References name faces of the hole at as many points as the sketch has.
+    Referenced,
     Unsure,
 }
 
@@ -1330,6 +1323,12 @@ pub(super) fn thread(mut reader: Reader<'_>) -> FeatureOperation {
     });
     let face = one
         .and_then(|face| reader.faces(std::slice::from_ref(face)))
+        .or_else(|| {
+            let named = context.read.walked_components(reader.record)?;
+            let face = unanimous(named.into_iter().filter(|entity| entity.names_face()))?;
+            let face = super::picks::named(std::iter::once(reader.entity(face)))?;
+            Some(reader.selection(face))
+        })
         .unwrap_or_else(|| reader.unread_picks("the face of a thread"));
     FeatureOperation::Thread(Box::new(Thread {
         face,

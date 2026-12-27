@@ -548,6 +548,14 @@ region. `index_map_offset`, `index_map`, `node_id_index_map`, and
 `schema_embedding_map` are indexed-transmit fields; an ordinary unindexed
 body has offset zero and null map pointers.
 
+`child` heads a list of child BODY nodes, linked by `next` and `previous`,
+whose `owner` is the listing BODY. Each child owns one run of the region chain
+of the listing BODY: `region` of the child names the first REGION of the run,
+and `owner` of each REGION in the run names the child. `body` of each such
+REGION still names the listing BODY. `shell` of the child names a shell in one
+REGION of the run. A run can be one solid REGION, or a void REGION and the
+solid REGION after it.
+
 The REGION field list is `node_id, attributes_features, body, next, previous,
 shell, frame, type, owner`. Its eight-field form omits `frame`; its seven-field
 base form omits both `frame` and `owner`. `attributes_features` has pointer
@@ -837,7 +845,7 @@ Topology node layouts (logical offsets, pre-shift):
 | Type        | Fields                                                                                                                                                                                                                           |
 | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | BODY (12)   | `node_id +4`; owner of shells/faces/edges/vertices                                                                                                                                                                               |
-| SHELL (13)  | `node_id +4`, `attributes +8`, `body_ref +10`, `next_shell +12` (=1), `first_face +14`, sentinels `+16/+18` (=1), `region_ref +20`, `face_anchor +22` (`1` or `first_face`)                                                 |
+| SHELL (13)  | `node_id +4`, `attributes +8`, `body_ref +10`, `next_shell +12`, `first_face +14`, sentinels `+16/+18` (=1), `region_ref +20`, `face_anchor +22` (`1` or `first_face`)                                                 |
 | FACE (14)   | `attributes +8`, `tolerance:f64 +10`, `next_face +18`, `prev_face +20`, `loop +22`, `shell +24`, `surface +26`, `sense +28`, `next_on_surface +29`, `prev_on_surface +31`, `next_front +33`, `prev_front +35`, `front_shell +37` |
 | LOOP (15)   | `attributes +8`, `fin +10`, `face +12`, `next_loop +14`                                                                                                                                                                          |
 | EDGE (16)   | `attributes +8`, `tolerance:f64 +10`, `fin +18`, `prev_edge +20`, `next_edge +22`, `curve +24`, `next_on_curve +26`, `prev_on_curve +28`, `owner +30`                                                                            |
@@ -874,9 +882,10 @@ have these lengths and fixed-width field offsets:
 | VERTEX |          32 | `tolerance +21`                   |
 | POINT  |          42 | `xyz:3×f64 +18`                   |
 
-A FACE or EDGE with no stated tolerance holds the missing-tolerance sentinel
-`c2 bc 92 8f 99 6e 00 00` in `tolerance`: at body +8 in the primary framing
-and at body +9 in the Deltas framing. Each large index moves the fields after
+A FACE, EDGE, or VERTEX with no stated tolerance holds the missing-tolerance
+sentinel `c2 bc 92 8f 99 6e 00 00` in `tolerance`: in a FACE or EDGE at body +8 in
+the primary framing and at body +9 in the Deltas framing, and in a VERTEX at body
++16 and +21. Each large index moves the fields after
 it by two bytes in both framings.
 
 The compact topology readers name the primary framing `bare` and the Deltas
@@ -901,7 +910,33 @@ primary small index and a `bytes[3]` pointer is the Deltas `[hi][lo][01]` cell.
 | `point_bare` | 38 | `identity +0` (u16), `node_id +2` (u32), `refs +6` (u16[4]), `xyz +14` (f64[3]) |
 | `point_tripled` | 42 | `identity +0` (u16), `node_id +2` (u32), `refs +6` (bytes[12]), `xyz +18` (f64[3]) |
 
-A **body-shape SHELL** requires the invariant fields `next_shell` and `+16/+18` to equal `1`, non-null `body_ref` and `region_ref`, and a resolvable `first_face`. With null `face_anchor`, `FACE.next_face` defines a finite ownership chain whose members back-reference the SHELL. With non-null `face_anchor == first_face`, every FACE that back-references the SHELL belongs to it. The body and region references remain ownership identities when the stream omits the corresponding BODY or REGION record. The `attributes` field is the null reference or names the attribute list of the SHELL, and takes no part in the ownership. FACE and EDGE `tolerance` decode as the sentinel `-3.14158e13` (`c2 bc 92 8f 99 6e 00 00`) or a positive finite meter value whose converted millimeter value is finite. The format imposes no magnitude bound on a tolerance. `FIN.curve` is non-null only on tolerant edges (tolerant-edge trims use TRIMMED_CURVE→SP_CURVE).
+**The chains of a body.** `next_shell` links the SHELLs of one REGION. The BODY owns
+each non-wireframe EDGE and each VERTEX of its faces, and `next` and `previous` link
+them in the chains that BODY `edge` and `vertex` head. VERTEX `fin` heads the chain
+of the FINs whose `vertex` is that VERTEX, linked through `next_at_vertex` and closed
+with null. A surface names a FACE that lies on it as owner, and a POINT names its
+VERTEX. A curve on an EDGE names the EDGE. When the curve is a TRIMMED_CURVE, the
+TRIMMED_CURVE names the EDGE, and its basis curve names the BODY. A curve on a FIN
+names the FIN. The basis curve of a TRIMMED_CURVE on a FIN names the BODY, unless it is
+on an EDGE. All these curves are in the chain that BODY `boundary_curve` heads. The
+B_CURVE in the parameter space of an SP_CURVE has no owner and is in no chain. A FACE
+of a sheet body has the same SHELL in `shell` and `front_shell`, and its REGION has
+type `V`.
+
+**The rings on a carrier.** The FACEs on one surface are a ring through
+`next_on_surface` and `prev_on_surface`, and the EDGEs on one curve through
+`next_on_curve` and `prev_on_curve`. A FACE or an EDGE that is alone on its carrier
+has null in both fields. A TRIMMED_CURVE depends on its basis curve, and an SP_CURVE on
+its surface, through a GEOMETRIC_OWNER (141): `owner` names the dependent curve,
+`shared_geometry` the basis curve or the surface, and `geometric_owner` of the basis
+curve or the surface one GEOMETRIC_OWNER. The GEOMETRIC_OWNERs of one curve or one
+surface are a ring through `next` and `previous`. A ring of one names itself.
+
+**Several bodies.** Node 2 of a transmit stream of one body is the BODY. In a stream
+of several bodies without an ASSEMBLY, node 2 is a POINTER_LIS_BLOCK (74) whose
+`entries` name the BODYs.
+
+A **body-shape SHELL** requires the invariant fields `+16/+18` to equal `1`, non-null `body_ref` and `region_ref`, and a resolvable `first_face`. With null `face_anchor`, `FACE.next_face` defines a finite ownership chain whose members back-reference the SHELL. With non-null `face_anchor == first_face`, every FACE that back-references the SHELL belongs to it. The body and region references remain ownership identities when the stream omits the corresponding BODY or REGION record. The `attributes` field is the null reference or names the attribute list of the SHELL, and takes no part in the ownership. FACE and EDGE `tolerance` decode as the sentinel `-3.14158e13` (`c2 bc 92 8f 99 6e 00 00`) or a positive finite meter value whose converted millimeter value is finite. The format imposes no magnitude bound on a tolerance. `FIN.curve` is non-null only on tolerant edges (tolerant-edge trims use TRIMMED_CURVE→SP_CURVE).
 
 In a SHELL with wire or free-vertex members, field `+16` (`edge`) heads the shell's wireframe-edge chain and field `+18` (`vertex`) heads its free-vertex chain, each linked through `next`. When the vertex that `SHELL.vertex` names has `owner` equal to the shell, its `next` chain can continue through the enclosing body's vertex list into vertices owned by another shell or by the body. Only vertices in that chain whose `owner` equals the shell transfer as free vertices of that shell.
 
@@ -995,6 +1030,11 @@ domain is the trim interval, or the solved NURBS pcurve knot domain when the FIN
 references the SP_CURVE directly. Each FIN of a tolerant edge can carry its own
 curve. When the curve of the first FIN does not resolve, the curve of the radial
 partner FIN is the carrier path.
+A surface curve built from a `FIN.curve` runs in increasing pcurve parameter.
+The FIN that names the curve runs with it when its `TRIMMED_CURVE` has
+`parm_1 < parm_2`, or, for a direct `SP_CURVE`, when the curve sense is `+`;
+otherwise it runs against it. The EDGE's vertex order and the senses of its
+coedges follow from that direction and the sense of that FIN.
 A FIN pcurve attaches to a coedge only when its `SP_CURVE.surface` and the
 owning `FACE.surface` reference the same surface in the same physical stream.
 Coincident surface geometry does not establish this identity. Evaluation
@@ -1096,9 +1136,9 @@ Validity gates: CIRCLE, ELLIPSE, CYLINDER, and SPHERE radii are positive. ELLIPS
 
 **Self-intersecting TORUS.** A TORUS whose minor radius is at least its major radius is self-intersecting. Let `d` be the distance of a point from the axis and `h` its signed distance along the axis. The point set is the outer sheet `(d − R)² + h² = r²` and the inner sheet `(d + R)² + h² = r²`, for the major radius `R` and the minor radius `r`. The parameterization covers both sheets: where `R + r·cos v` is negative, `u` names the point at `u + π` on the inner sheet. A point of the surface lies on one sheet, except on the axis, where the sheets meet. A circle coaxial with the torus lies on one sheet, and its constant-minor-angle pcurve states that sheet's latitude and its half-turn phase.
 
-**SWEPT_SURF (67):** `section` ref `+19`, `sweep:v` at `+21` in meters, and `scale:f64 +45`. The surface translates the section curve along the unit `sweep` direction. A parameter-space curve on a SWEPT_SURF states `u` as the section curve parameter and `v` as the distance along `sweep` in metres; a LINE section parameter is a distance in metres. The surface normal is `∂P/∂u × ∂P/∂v` in this parameter order. The header sense orients this normal, and the owning FACE's sense composes with it.
+**SWEPT_SURF (67):** `section` ref `+19`, `sweep:v` at `+21`, and `scale:f64 +45` in meters, which can be null. The surface translates the section curve along the unit `sweep` direction. `scale` is the least curvature radius of the section, and does not scale the sweep: for a CIRCLE its radius, for an ELLIPSE `minor² / major`, and for a B_CURVE the least radius at the midpoints of its nonempty knot spans, or the least radius at its two ends. A section without curvature has the `scale` `1e4`. A parameter-space curve on a SWEPT_SURF states `u` as the section curve parameter and `v` as the distance along `sweep` in metres; a LINE section parameter is a distance in metres. The surface normal is `∂P/∂u × ∂P/∂v` in this parameter order. The header sense orients this normal, and the owning FACE's sense composes with it.
 
-**SPUN_SURF (68):** `profile` ref `+19`, `base:v` at `+21`, `axis:v` at `+45`, `start:v` at `+69`, `end:v` at `+93`, `start_param:f64 +117`, `end_param:f64 +125`, `x_axis:v` at `+133`, and `scale:f64 +157`, in meters. The surface revolves the profile curve about the axis through `base`. Null `start`, `end`, `start_param`, and `end_param` values select a full revolution. A parameter-space curve on a SPUN_SURF states `u` as the profile curve parameter and `v` as the revolution angle in radians, with angle zero at the profile; a LINE profile parameter is a distance in metres. The surface normal is `∂P/∂u × ∂P/∂v` in this parameter order. The header sense orients this normal, and the owning FACE's sense composes with it.
+**SPUN_SURF (68):** `profile` ref `+19`, `base:v` at `+21`, `axis:v` at `+45`, `start:v` at `+69`, `end:v` at `+93`, `start_param:f64 +117`, `end_param:f64 +125`, `x_axis:v` at `+133`, and `scale:f64 +157`, in meters. The surface revolves the profile curve about the axis through `base`. Finite `start_param` and `end_param` values bound the profile curve; null `start`, `end`, `start_param`, and `end_param` values leave the profile unbounded. A parameter-space curve on a SPUN_SURF states `u` as the profile curve parameter and `v` as the revolution angle in radians, with angle zero at the profile; a LINE profile parameter is a distance in metres. The surface normal is `∂P/∂u × ∂P/∂v` in this parameter order. The header sense orients this normal, and the owning FACE's sense composes with it.
 
 **OFFSET_SURF (60):** discriminator byte `+19` (`V`/`I`/`U`), `true_offset:u8 +20` (`0`/`1`), base surface ref `+21`, finite `offset_distance:f64 +23` (meters). The discriminator values are `V` valid, `I` invalid, and `U` unchecked. The discriminator records the surface check status. `true_offset` is an unused serialized logical field. Neither field selects U/V parameter reversal; OFFSET_SURF inherits its support’s parameterization and has the same surface sense as its support. A parameter-space curve on an OFFSET_SURF states the parameters of its recursive support in the units of that support. The signed distance follows the support’s sense-oriented normal. Surface `P = base(u,v) + offset_distance · unit_normal(u,v)`. A zero distance gives the support surface with the same parameterization and normal; its point equals the support point, also at a degenerate support normal. The validity check and the distance are independent fields. The OFFSET_SURF normal is `∂P/∂u × ∂P/∂v` in the parameters of its recursive support. The header sense orients this normal, and the owning FACE's sense composes with it. Outside a B_SURFACE support's active knot rectangle, the support extends each end span past the knot domain: the rational polynomial of the end span evaluates at the out-of-domain parameter. The offset at an extended point follows the B_SURFACE-oriented support normal at that extended point. The format imposes no magnitude bound on the finite distance. In the primary schema, `offset_distance` is followed by `scale:f64`, an internal-use field which may be null. The status-framed deltas form continues with one finite `state_scalar:f64 BE`; the null-real sentinel has bits `c2bc928f996e0000`. The state scalar's field role is unassigned. For a B_SURFACE base, the parametric unit normal comes from the rational quotient rule:
 
@@ -1139,7 +1179,8 @@ Multiplicity and knot references in type 136 are
 sequential encoded xmts, so an extended multiplicity reference shifts the knot
 reference. Type 136 admits dimensions 2, 3, and 4; dimension 4 is homogeneous
 three-dimensional control data. The periodic, closed, and rational fields are
-binary logical bytes; the curve-form field is one byte. The curve-form byte
+binary logical bytes; the curve-form field is one byte. A periodic curve is closed,
+and a B-surface is closed in each direction in which it is periodic. The curve-form byte
 does not select reference cardinality. The status-framed form has three
 `ref, 00` entries ordered as control-array, multiplicity, and knot references. Every reference is
 non-null and may use compact or extended XMT encoding. The complete form ends
@@ -1440,9 +1481,13 @@ support refs +20,+22,+24    (large-index capable): support 0, support 1, spine
 
 A subtype `E` record has the same fields as a subtype `R` record. Its two
 support offsets have equal magnitudes, and both thumb weights are `1.0`. One
-support of a subtype `E` record is a subtype `R` record with zero offsets, the
-zero-radius canal of an edge, and the `E` spine lies on the pipe of radius `r`
-about that edge.
+support of a subtype `E` record is a BLEND_SURF. Where that support has zero
+offsets, it is the zero-radius canal of an edge: the ball rolls on the edge,
+and the `E` spine lies on the pipe of radius `r` about the edge. The section is
+then the circular arc of radius `r` about the spine point, as in a subtype `R`
+record: the chart points of an INTERSECTION on the `E` surface lie at the
+distance `r` from the spine. The support can also be a BLEND_SURF with nonzero
+offsets.
 
 A constant circular BLEND_SURF without a section cache has the surface
 parameter `u` along its spine and the parameter `v` across the section, from
@@ -1496,12 +1541,18 @@ is the envelope of the ball along the spine: at each spine station, the
 circular arc of the ball radius about the centre, between the two contact
 points. The contact points are the points of the two supports closest to the
 centre. The natural normal points away from the ball centre, and the FACE
-sense is stated against that normal. A spine that is a chart (§6.3) of the
-centre locus approximates the locus. The exact centre at a chart point is the
-point of the chart's normal plane at the ball radius from both supports.
-Where the two contacts are one point, the section is that point. A chart can
-end at such a point, where the supports touch. Within the rounding of the
-supports, the centres solved just before it leave the locus sideways. The
+sense is stated against that normal. A B-spline support can collapse to a point
+along one parameter. At an end of the other parameter its normal there is the
+limit of its normal along that parameter, not the cross product of the partials
+at the point, where that limit is the same for every value of the collapsed
+parameter. Where it is not, as at the apex of a cone, and between the ends, the
+support has no normal there. A chart (§6.3) that ends at such an apex takes the
+limit along the support's parameter line at its end. A spine that is a chart
+(§6.3) of the centre locus approximates the locus. The exact centre at a chart
+point is the point of the chart's normal plane at the ball radius from both
+supports. Where the two contacts are one point, the section is that point. A
+chart can end at such a point, where the supports touch. Within the rounding of
+the supports, the centres solved just before it leave the locus sideways. The
 centres then run from the last chart stretch to the stored end in one piece,
 along which the ball touches both supports at its radius. A SWEPT_SURF
 or SPUN_SURF support states its extent through the FACE that it carries. A
@@ -1871,3 +1922,9 @@ An ATTRIBUTE node (type `81`) whose definition (type `80`) names the identifier
 attribute's `owner` is the coloured entity, and the attribute lies in the
 `attributes_features` chain of that entity, linked by `next`. A BODY or FACE node
 whose chain holds a colour attribute has that colour.
+
+The declaration of this class has the `type_id` 8001, the action codes
+`0 0 0 0 3 5 0 0`, the legal owner flags `0 0 0 0 1 0 1 0 0 0 0 0 0 0`, and one field
+of code 2. The attributes of one class in a body are a chain through `next_of_type`
+and `previous_of_type`. BODY `attribute_chains` names a LIST (70) whose block names
+the first attribute of each chain.

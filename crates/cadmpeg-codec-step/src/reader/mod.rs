@@ -2,6 +2,7 @@
 //! Schema-aware STEP-to-IR decoding entry point.
 
 use crate::ids::kind;
+use crate::lost::{Lists, Lost};
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::ArenaClass;
@@ -387,14 +388,19 @@ fn decode_exchange_mode(
             geometry::decode(exchange, &mut session.ir, session.ctx)?;
         let mut unit_contradictions = plant_dimensions::check(exchange, session.ctx)?;
         geometry.losses.append(&mut unit_contradictions);
-        session.charge_pending_ir_entities("step_dependency_decode")?;
-        let mut dependencies = dependencies::decode(exchange)?;
         session.charge_pending_ir_entities("step_carrier_index")?;
         session.charge_pending_ir_entities("step_topology_decode")?;
 
         let mut topology =
             topology::decode(exchange, &mut session.ir, &carrier_index, session.ctx)?;
         geometry::infer_edge_parameter_ranges(&mut session.ir, session.ctx, &mut geometry.losses)?;
+        topology::outer_bounds::settle(
+            exchange,
+            &topology.value,
+            &mut session.ir,
+            &mut topology.losses,
+            session.ctx,
+        )?;
         session.charge_pending_ir_entities("step_torus_sheet_selection")?;
         torus_sheet::select_spindle_sheets(&mut session.ir, session.ctx, &mut geometry.losses)?;
         let owned_carriers = geometry::topology_owned_carriers(&session.ir, &carrier_index);
@@ -492,6 +498,7 @@ fn decode_exchange_mode(
             exchange,
             &geometry.value,
             &product.value.product_definition_ids_by_shape,
+            &product.value.prototypes_by_definition,
             &mut aspects,
             &mut session.ir,
             session.ctx,
@@ -526,6 +533,14 @@ fn decode_exchange_mode(
             exchange,
             &product.value,
             &withheld,
+            &mut session.ir,
+            session.ctx,
+            &mut session.admitted_ir_entities,
+        )?;
+        session.charge_pending_ir_entities("step_dependency_decode")?;
+        let mut dependencies = dependencies::decode(
+            exchange,
+            &product.value,
             &mut session.ir,
             session.ctx,
             &mut session.admitted_ir_entities,
@@ -948,98 +963,6 @@ fn give_up_statements(
     Ok((parts, dependents))
 }
 
-#[derive(Debug, Clone, PartialEq)]
-enum Lost {
-    GivenUp {
-        cause: Cause,
-        error: String,
-    },
-    Dropped {
-        needs: u64,
-        record: Option<Identity>,
-    },
-}
-
-#[derive(Debug, Clone, Default, PartialEq)]
-struct Lists {
-    instances: BTreeMap<u64, Lost>,
-    records: Vec<(Identity, u64)>,
-}
-
-#[derive(Debug, Default)]
-pub(crate) struct LostInstances(std::sync::Mutex<Lists>);
-
-impl Clone for LostInstances {
-    fn clone(&self) -> Self {
-        Self(std::sync::Mutex::new(self.lock().clone()))
-    }
-}
-
-impl PartialEq for LostInstances {
-    fn eq(&self, other: &Self) -> bool {
-        std::ptr::eq(self, other) || *self.lock() == *other.lock()
-    }
-}
-
-impl LostInstances {
-    fn lock(&self) -> std::sync::MutexGuard<'_, Lists> {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
-    pub(crate) fn give_up(&self, id: u64, cause: Cause, error: impl std::fmt::Display) {
-        self.lock()
-            .instances
-            .entry(id)
-            .or_insert_with(|| Lost::GivenUp {
-                cause,
-                error: error.to_string(),
-            });
-    }
-
-    pub(crate) fn give_up_for(&self, id: u64, cause: Cause, why: &LossNote) {
-        self.give_up(id, cause, format_args!("{}: {}", why.code, why.message));
-    }
-
-    pub(crate) fn drop_with(&self, id: u64, needs: u64) {
-        self.lock().instances.entry(id).or_insert(Lost::Dropped {
-            needs,
-            record: None,
-        });
-    }
-
-    pub(crate) fn drop_record_with(&self, id: u64, record: Identity, needs: u64) {
-        let mut lists = self.lock();
-        match lists.instances.entry(id) {
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(Lost::Dropped {
-                    needs,
-                    record: Some(record),
-                });
-            }
-            std::collections::btree_map::Entry::Occupied(entry) => {
-                if matches!(entry.get(), Lost::Dropped { record: Some(first), .. } if *first != record)
-                {
-                    lists.records.push((record, needs));
-                }
-            }
-        }
-    }
-
-    pub(crate) fn drop_record(&self, record: Identity, needs: u64) {
-        self.lock().records.push((record, needs));
-    }
-
-    fn contains(&self, id: u64) -> bool {
-        self.lock().instances.contains_key(&id)
-    }
-
-    fn take(&self) -> Lists {
-        std::mem::take(&mut *self.lock())
-    }
-}
-
 fn instance_is_lost(exchange: &Exchange, id: u64) -> bool {
     exchange.lost().contains(id)
         || (!exchange.records().contains_key(id) && exchange.lost_record(id).is_some())
@@ -1438,12 +1361,10 @@ fn step_source_id(id: u64) -> cadmpeg_core::text::NonBlankString {
 }
 
 fn step_source_association(id: u64) -> SourceObjectAssociation {
-    SourceObjectAssociation {
-        geometry_role: None,
-        format: cadmpeg_ir::codec_id!(crate::dialect::registry_ids::FORMAT),
-        object_id: step_source_id(id),
-        instance_path: Vec::new(),
-    }
+    SourceObjectAssociation::new(
+        cadmpeg_ir::codec_id!(crate::dialect::registry_ids::FORMAT),
+        step_source_id(id),
+    )
 }
 
 fn retains_carrier(identity: &str, removed_closure: &ClosureIds, protected: &ClosureIds) -> bool {

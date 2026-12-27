@@ -485,7 +485,7 @@ impl DecodeResult {
         if !ir.is_finalized() {
             ir.finalize();
         }
-        match crate::design::normalize::normalize(&mut ir, policy) {
+        match crate::normalize::normalize(&mut ir, policy) {
             Ok(given_up) if given_up.is_empty() => {}
             Ok(given_up) => body
                 .losses

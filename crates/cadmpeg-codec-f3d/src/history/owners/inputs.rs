@@ -2,13 +2,14 @@
 //! The features that a feature consumes: the one before it in its history, and
 //! those that its operands name.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_ir::design::ids::SketchId;
 
 use super::Owned;
-use crate::design::datum::work_point_input_history_state_id;
+use crate::design::datum::{entity_scopes::EntityScopes, work_point_input_history_state_id};
 use crate::design::sketches::Sketches;
 use crate::history::scope_graph::{ScopeHistoryGraph, ScopeHistoryPredecessor};
 use crate::record_ids::{neutral_sketch_id, neutral_spatial_sketch_id};
@@ -22,10 +23,11 @@ use cadmpeg_f3d_native::records::feature::work_geometry::{
 use cadmpeg_f3d_native::records::topology::entity_selection::DesignEntitySelectionOperand;
 
 struct Index<'a> {
-    scopes: HashMap<(&'a str, u32), (usize, &'a DesignParameterScope)>,
-    placements: HashMap<(&'a str, u64), usize>,
-    sketches: HashMap<&'a SketchId, usize>,
-    points: HashMap<&'a str, usize>,
+    scopes: FastMap<(&'a str, u32), (usize, &'a DesignParameterScope)>,
+    placements: FastMap<(&'a str, u64), usize>,
+    sketches: FastMap<&'a SketchId, usize>,
+    points: FastMap<&'a str, usize>,
+    entity_scopes: EntityScopes,
 }
 
 impl<'a> Index<'a> {
@@ -34,7 +36,7 @@ impl<'a> Index<'a> {
             .iter()
             .enumerate()
             .filter_map(|(position, feature)| Some((feature.placed.as_ref()?, position)))
-            .collect::<HashMap<_, _>>();
+            .collect::<FastMap<_, _>>();
         let spatial = native
             .design_sketch_placements
             .iter()
@@ -42,7 +44,7 @@ impl<'a> Index<'a> {
                 let position = *sketches.get(&neutral_sketch_id(placement))?;
                 Some((neutral_spatial_sketch_id(placement), position))
             })
-            .collect::<HashMap<_, _>>();
+            .collect::<FastMap<_, _>>();
         let planar = drawn.entities.iter().filter_map(|entity| {
             let position = *sketches.get(&entity.sketch)?;
             Some((entity.native_ref.as_deref()?, position))
@@ -79,6 +81,7 @@ impl<'a> Index<'a> {
             placements,
             sketches,
             points,
+            entity_scopes: EntityScopes::new(&native.design_parameter_scopes),
         }
     }
 
@@ -98,17 +101,12 @@ impl<'a> Index<'a> {
                 .get(&(stream, selection.primary_identity))
                 .copied();
         };
-        let identity = u32::try_from(identity).ok()?;
-        let seed = self
-            .scopes
-            .get(&(stream, identity))
-            .filter(|(_, seed)| pattern(kind) && seed.history_state_id().is_some());
-        let plane = || {
-            self.scopes
-                .get(&(stream, identity.checked_add(1)?))
-                .filter(|(_, plane)| plane.kind() == DesignFeatureKind::WorkPlane)
-        };
-        Some(seed.or_else(plane)?.0)
+        let seed = u32::try_from(identity)
+            .ok()
+            .and_then(|identity| self.scopes.get(&(stream, identity)))
+            .filter(|(_, seed)| pattern(kind) && seed.history_state_id().is_some())
+            .map(|(position, _)| *position);
+        seed.or_else(|| self.scope(stream, self.entity_scopes.work_plane(stream, identity)?))
     }
 
     fn carried(&self, stream: &str, input: &DesignWorkPointInput) -> Option<usize> {
@@ -157,14 +155,14 @@ fn expressions(
         .iter()
         .enumerate()
         .map(|(position, feature)| (&feature.id, position))
-        .collect::<HashMap<_, _>>();
+        .collect::<FastMap<_, _>>();
     let owners = parameters
         .iter()
         .filter_map(|parameter| {
             let feature = *features.get(parameter.owner.feature()?)?;
             Some((&parameter.id, feature))
         })
-        .collect::<HashMap<_, _>>();
+        .collect::<FastMap<_, _>>();
     parameters
         .iter()
         .filter_map(|parameter| Some((*owners.get(&parameter.id)?, &parameter.dependencies)))
@@ -203,7 +201,7 @@ pub(super) fn read(
         .entities
         .iter()
         .map(|entity| (entity.id(), &entity.sketch))
-        .collect::<HashMap<_, _>>();
+        .collect::<FastMap<_, _>>();
     let mut consumed = vec![BTreeSet::new(); features.len()];
     let feature =
         |scope: &DesignParameterScope| index.scope(native_stream(&scope.id)?, scope.record_index);
@@ -279,6 +277,7 @@ pub(super) fn read(
                 .collect(),
             Some(
                 DesignSelectedProfile::SpatialEntities(_)
+                | DesignSelectedProfile::SpatialPieces(_)
                 | DesignSelectedProfile::WithinSpatialSketch(_),
             )
             | None => Vec::new(),

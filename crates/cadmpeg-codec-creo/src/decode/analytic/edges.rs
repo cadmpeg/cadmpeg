@@ -181,6 +181,30 @@ pub(in crate::decode) fn stated_edge_range(
     }
 }
 
+/// Turns a line that runs from an edge's end to its start, so that the edge
+/// runs along its curve.
+///
+/// For an edge whose vertices lie too far off the line for a parameter range:
+/// the line keeps its place, and only its direction changes.
+pub(in crate::decode) fn direct_line_edge_carrier(
+    geometry: &mut CurveGeometry,
+    points: [[f64; 3]; 2],
+) {
+    let CurveGeometry::Solved(SolvedCurveGeometry::Line(line)) = geometry else {
+        return;
+    };
+    let delta: [f64; 3] = std::array::from_fn(|index| points[1][index] - points[0][index]);
+    let direction = <[f64; 3]>::from(*line.direction().as_raw());
+    if dot(delta, direction) < 0.0 {
+        if let Ok(turned) = cadmpeg_ir::geometry::analytic::LineCurve::try_new(
+            line.origin().get(),
+            Vector3::from(direction.map(|component| -component)),
+        ) {
+            *line = turned;
+        }
+    }
+}
+
 pub(super) fn point_pair_alignments(
     mapped: [FinitePoint3; 2],
     target: [FinitePoint3; 2],

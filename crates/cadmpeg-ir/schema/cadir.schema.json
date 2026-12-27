@@ -8764,6 +8764,21 @@
         }
       ]
     },
+    "CornerReliefCentre": {
+      "description": "The point that a corner relief is cut about, in the flat state.",
+      "oneOf": [
+        {
+          "description": "The corner point: where the centre lines of the two bends' developed\nzones meet.",
+          "type": "string",
+          "const": "bend_centre_lines"
+        },
+        {
+          "description": "Where the lines of the two walls' end faces at the corner meet.",
+          "type": "string",
+          "const": "wall_end_lines"
+        }
+      ]
+    },
     "CornerRound": {
       "description": "The corners of a thin wall.",
       "oneOf": [
@@ -17254,7 +17269,7 @@
       "$ref": "#/$defs/Identity"
     },
     "EvaluationStatus": {
-      "description": "The status of stored solved values.",
+      "description": "The status of stored solved values, in order of severity.",
       "oneOf": [
         {
           "description": "The source does not flag the values.",
@@ -25762,18 +25777,19 @@
       ]
     },
     "IntersectionAsm": {
-      "description": "ASM intersection record: the boolean that follows the discontinuity arrays.\n\nAn intersection states it only where the source did. A stated `false`\nstays `false`.",
+      "description": "The field that an ASM intersection record states beside its support context.\n\nAn intersection states it only where the source did. A stated `false`\nstays `false`.",
       "type": "object",
       "properties": {
         "discontinuity_flag": {
-          "description": "Native boolean following the discontinuity arrays.",
+          "description": "Native boolean following the discontinuity arrays, in the layout whose\nsupport context precedes the solved cache.",
           "type": "boolean"
+        },
+        "cache_first": {
+          "description": "Serializer fields of the layout whose solved cache precedes the support\ncontext, with the solved-cache tolerance.",
+          "$ref": "#/$defs/CacheFirstCurveForm"
         }
       },
-      "additionalProperties": false,
-      "required": [
-        "discontinuity_flag"
-      ]
+      "additionalProperties": false
     },
     "IrVersion": {
       "description": "The current IR wire version.",
@@ -38592,7 +38608,7 @@
       "description": "The part of an entity that a pick is restricted to.",
       "oneOf": [
         {
-          "description": "An interval in the parameter of the edge's carrier.",
+          "description": "An interval in the parameter of the carrier of an edge or of a spatial-sketch curve.",
           "type": "object",
           "properties": {
             "kind": {
@@ -42221,6 +42237,25 @@
           ]
         },
         {
+          "description": "A requirement that the source states as text.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "note"
+            },
+            "text": {
+              "description": "The text as the source states it, lines separated by LF. It is not\nempty.",
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "text"
+          ]
+        },
+        {
           "description": "Graphical annotation retained independently of semantic PMI.",
           "type": "object",
           "properties": {
@@ -45327,7 +45362,7 @@
               "$ref": "#/$defs/IntcurveSupportContext"
             },
             "asm": {
-              "description": "ASM intersection record, absent when the source states none.",
+              "description": "ASM record fields, absent when the source states none. A cache-first\nform excludes `cache`.",
               "$ref": "#/$defs/IntersectionAsm"
             },
             "cache": {
@@ -51670,7 +51705,7 @@
           "$ref": "#/$defs/CurveId"
         },
         "slice_range": {
-          "description": "Optional native slice-curve parameter endpoints.",
+          "description": "Optional parameter endpoints of the slice curve.",
           "type": "array",
           "items": {
             "type": [
@@ -52038,7 +52073,7 @@
           "$ref": "#/$defs/CurveId"
         },
         "parameter_range": {
-          "description": "Optional native parameter endpoints.",
+          "description": "Optional endpoints in the parameter of `curve`. On a line, they are\ndistances in millimetres from its origin.",
           "type": "array",
           "items": {
             "type": [
@@ -54037,6 +54072,34 @@
           "additionalProperties": false
         },
         {
+          "description": "A bend child that joins its preceding wall to no edge and leaves the\nbody unchanged.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "unchanged_bend"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "plate": {
+                  "description": "The preceding wall.",
+                  "$ref": "#/$defs/FeatureId"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "plate"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
           "description": "A corner child that preserves its preceding bend's geometry and topology.",
           "type": "object",
           "properties": {
@@ -54477,12 +54540,17 @@
                 "relief": {
                   "description": "The relief.",
                   "$ref": "#/$defs/CornerRelief"
+                },
+                "centre": {
+                  "description": "The point the relief is cut about.",
+                  "$ref": "#/$defs/CornerReliefCentre"
                 }
               },
               "additionalProperties": false,
               "required": [
                 "corners",
-                "relief"
+                "relief",
+                "centre"
               ]
             }
           },
@@ -68950,7 +69018,7 @@
           "$ref": "#/$defs/CurveId"
         },
         "slice_range": {
-          "description": "Optional native slice-curve parameter endpoints.",
+          "description": "Optional parameter endpoints of the slice curve.",
           "type": "array",
           "items": {
             "type": [

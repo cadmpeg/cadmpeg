@@ -61,6 +61,15 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 | `motion_link_reversed.f3d` | The as-built joint is revolute; `30°` are linked to `60°`, and `isReversed` is true |
 | `motion_link_revolute_slider.f3d` | The as-built joint is a slider; `30°` are linked to `5 mm`, and `isReversed` is false |
 
+### Joint limits with an offset
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. Component `A` is a `40 × 30 × 10 mm` box, and component `B` is a `10 mm` cube. One joint connects the bottom face of `B` to the top face of `A`. It has an offset on its free axis and two limits, is driven away from the offset position, and the position is captured.
+
+| File | Description |
+| --- | --- |
+| `joint_revolute_angle_offset_limits.f3d` | Revolute joint about z: angle offset `20°`, limits `-30°` to `60°`, driven to `25°` |
+| `joint_slider_offset_limits.f3d` | Slider along z: Z offset `5 mm`, limits `-5 mm` to `15 mm`, driven to `6 mm` |
+
 ### Joint to the origin of its component
 
 Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. The root places component `Sub` once, turned by 90° about Z, with its origin at `(50, 20, 10) mm`. `Sub` holds the parts `A` and `B`, and the root also places the part `C`. The API read back the owner of the joint, its occurrences, and its two origins.
@@ -196,13 +205,14 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 | `extrude_cut_taper_one_sided.f3d` | Top face, `z = 10` | One-sided, `−Z`, `5°` | `4.875 mm` | `4 mm` | `11379.388` |
 | `extrude_cut_taper_two_sided.f3d` | `XY` offset by `5 mm` | Two-sided: side one `+Z` `5°`, side two `−Z` `−5°` | `3.563 mm` | `4.437 mm` | `11495.341` |
 
-### Extrude offsets From Object and To Object
+### Extrudes From Object and To Object
 
 Built through the Fusion API in Fusion `2706.1.17`. The bodies were read at the end of the timeline.
 
 | File | Extrude | Result |
 | --- | --- | --- |
 | `extrude_to_plane_below_plus2.f3d` | Radius-`4 mm` circle on `XY`, new body, to a construction plane at `z = −12 mm` with normal `+Z`, offset `2 mm` | Body over `z = −10..0 mm` |
+| `extrude_to_vertex_behind_start.f3d` | `10 × 10 mm` square at `z = 25 mm`, new body, to the vertex `(0, 0, 10) mm` of a box, no offset | Body over `z = 10..25 mm` |
 | `extrude_to_face_plus2.f3d` | `10 × 10 mm` square at `z = −10 mm`, new body, to the bottom face of a box at `z = 0`, offset `2 mm` | Body over `z = −10..−2 mm` |
 | `extrude_from_inclined_face_plus2.f3d` | `10 × 10 mm` square on `XY` over `x = 10..20 mm`, new body, `6 mm` from the `45°` face `z = x`, start offset `2 mm` | Body over `z = 12.828..28.828 mm`, `600 mm³` |
 | `extrude_to_inclined_face_plus2.f3d` | `10 × 10 mm` square at `z = 40 mm` over `x = 10..20 mm`, new body, down to the `45°` face `z = x`, offset `2 mm` | Body over `z = 12.828..40 mm`, `2217.1573 mm³` |

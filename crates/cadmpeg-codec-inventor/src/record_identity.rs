@@ -3,6 +3,7 @@
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::ids::IdentityKey;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -85,10 +86,7 @@ impl<T> Located<T> {
             payload: value,
         }
     }
-}
 
-#[cfg(test)]
-impl<T> Located<T> {
     pub(crate) fn edit(&mut self, change: impl FnOnce(&mut T)) {
         change(&mut self.payload);
     }
@@ -217,6 +215,13 @@ impl<'de, T: RecordPayload + Deserialize<'de>> Deserialize<'de> for Located<T> {
         }
         Ok(value)
     }
+}
+
+pub(crate) fn history_feature_id(identity: &RecordIdentity) -> Result<FeatureId, CodecError> {
+    Ok(FeatureId::compose(
+        &cadmpeg_ir::identity_namespace!("inventor", "design", "feature"),
+        identity.key()?,
+    ))
 }
 
 #[cfg(test)]

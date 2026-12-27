@@ -3,7 +3,7 @@
 
 use super::curve_conversion::arc_range;
 use super::free_edge::{FreeEdge, FreeSpan};
-use super::geometry::{admit, entry_transform, spline_endpoints_coincide, WireProjectionOutcome};
+use super::geometry::{admit, entry_transform, points_coincide, WireProjectionOutcome};
 use super::ownership::ArcOwners;
 use super::{push_geometry_loss, push_geometry_loss_needing};
 use cadmpeg_ir::unknown::part::Cause;
@@ -26,15 +26,6 @@ const EPS_CONIC_DEGENERATE: f64 = 1.0e-10;
 const EPS_CONIC_EXACT_GEOMETRY: f64 = 1.0e-12;
 
 const CONIC_STANDARD_POSITION_RELATIVE_EPSILON: f64 = EPS_CONIC_EXACT_GEOMETRY;
-
-fn endpoint_agrees_with_coefficient_carrier(
-    endpoint: Point3,
-    evaluated: Point3,
-    resolution: f64,
-) -> bool {
-    let distance = endpoint.distance(evaluated);
-    distance == 0.0 || distance < resolution
-}
 
 pub(super) fn project(
     ir: &mut CadIr,
@@ -260,12 +251,11 @@ pub(super) fn project(
                         .atan2(delta.dot(*major_direction.as_raw()) / major_radius)
                 };
                 let [first, last] = [start, end].map(parameter);
-                let complete =
-                    spline_endpoints_coincide(start.distance(end), global.minimum_resolution_mm())
-                        && owners.closes(
-                            entry.sequence,
-                            (last - first).rem_euclid(std::f64::consts::TAU),
-                        );
+                let complete = points_coincide(start, end, global.minimum_resolution_mm())
+                    && owners.closes(
+                        entry.sequence,
+                        (last - first).rem_euclid(std::f64::consts::TAU),
+                    );
                 arc_range([first, if complete { first } else { last }]).map(|range| {
                     (
                         CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(payload)),
@@ -537,11 +527,11 @@ pub(super) fn project(
             continue;
         };
         let resolution = global.minimum_resolution_mm();
-        if !endpoint_agrees_with_coefficient_carrier(start, evaluated_start.get(), resolution) {
+        if !points_coincide(start, evaluated_start.get(), resolution) {
             push_geometry_loss(&mut losses, entry, Cause::Undecoded, format_args!("conic start point disagrees with the evaluated carrier beyond the minimum resolution"));
             continue;
         }
-        if !endpoint_agrees_with_coefficient_carrier(end, evaluated_end.get(), resolution) {
+        if !points_coincide(end, evaluated_end.get(), resolution) {
             push_geometry_loss(&mut losses, entry, Cause::Undecoded, format_args!("conic terminate point disagrees with the evaluated carrier beyond the minimum resolution"));
             continue;
         }

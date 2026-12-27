@@ -3,6 +3,8 @@
 //! one, which its first listed member sets (`docs/formats/solidedge.md` §6.2,
 //! §15.5).
 
+use std::collections::BTreeSet;
+
 use cadmpeg_ir::design::regions::chains::Link;
 use cadmpeg_ir::math::point_grid::PointGrid;
 
@@ -42,6 +44,51 @@ impl FirstMember {
         let link = links.iter().find(|link| link.curve == member)?;
         Some(against ^ self.reversed ^ link.reversed)
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ChainAnchor {
+    SingleCurve,
+    FreeEnd,
+    Interior,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct OpenChainOrientation {
+    pub(crate) reverse: bool,
+    pub(crate) anchor: ChainAnchor,
+}
+
+/// Orient an open sketch chain anchored at its lowest-indexed [`FirstMember`],
+/// walking from a free end or towards the stored start when the first member
+/// has neighbours at both ends (`docs/formats/solidedge.md` §6.2, §15.5).
+pub(crate) fn orient_open_chain(
+    links: &[Link],
+    member_keys: &[u32],
+    written: &[u32],
+    clockwise: &BTreeSet<u32>,
+) -> Result<OpenChainOrientation, &'static str> {
+    let first = FirstMember::of(links).ok_or("empty chain")?;
+    let (first_against, anchor) = match first.beside {
+        [None, None] => (false, ChainAnchor::SingleCurve),
+        [None, Some(_)] => (false, ChainAnchor::FreeEnd),
+        [Some(_), None] => (true, ChainAnchor::FreeEnd),
+        [Some(_), Some(_)] => (true, ChainAnchor::Interior),
+    };
+    let (stated, is_clockwise) = written
+        .iter()
+        .find_map(|key| {
+            let link = links.iter().find(|link| member_keys[link.curve] == *key)?;
+            Some((link.curve, clockwise.contains(key)))
+        })
+        .ok_or("the sketch states no curve of an open chain")?;
+    let against = first
+        .runs_against(links, first_against, stated)
+        .ok_or("chain direction does not read")?;
+    Ok(OpenChainOrientation {
+        reverse: against ^ is_clockwise,
+        anchor,
+    })
 }
 
 #[cfg(test)]

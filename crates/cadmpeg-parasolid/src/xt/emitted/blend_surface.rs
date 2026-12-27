@@ -20,7 +20,7 @@ use cadmpeg_ir::eval::normal_pair::NormalPair;
 use cadmpeg_ir::geometry::nurbs::bezier::cubic_through;
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
-use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 use super::blend_patches::{build_surface, spline_closes, BlendPatch, SectionPoles, SpineExtent};
@@ -260,7 +260,16 @@ fn largest_miss_within(
             None => spine.project(ctx, *vertex)?,
         };
         let along = parameter.map_or(lerp(extent, 0.5), |value| spine.within(value, extent));
-        let miss = point_miss_hinted(ctx, cache, *vertex, along, enough, &mut preferred_seed)?;
+        // A distance at or below `largest` cannot raise the running maximum, so
+        // stopping once any seed reaches `enough.max(largest)` is bit-exact.
+        let miss = point_miss_hinted(
+            ctx,
+            cache,
+            *vertex,
+            along,
+            enough.max(largest),
+            &mut preferred_seed,
+        )?;
         largest = largest.max(miss);
         if let Some(threshold) = stop_above {
             if miss > threshold {
@@ -303,6 +312,7 @@ fn point_miss_hinted(
                 uv_seed,
                 &mut span_hint,
                 false,
+                evaluate::CollapsedNormal::Shared,
             )? {
                 Some((found, _, _)) => Some(found),
                 None => evaluate::nurbs_surface_parameter_and_point_near_point(
@@ -817,9 +827,15 @@ fn foot(
         }
         SolvedSurfaceGeometry::Nurbs(nurbs) => {
             if let Some(uv_seed) = seed {
-                if let Some((contact, _, uv)) =
-                    evaluate::local_nurbs_surface_foot(ctx, nurbs, point, uv_seed, span_hint, true)?
-                {
+                if let Some((contact, _, uv)) = evaluate::local_nurbs_surface_foot(
+                    ctx,
+                    nurbs,
+                    point,
+                    uv_seed,
+                    span_hint,
+                    true,
+                    evaluate::CollapsedNormal::Shared,
+                )? {
                     return Ok(Some((to3(contact), Some(uv))));
                 }
             }

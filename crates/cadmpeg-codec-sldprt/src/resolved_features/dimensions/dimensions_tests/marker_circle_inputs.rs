@@ -1,11 +1,12 @@
 use super::super::{
     native_dimensioned_circle_construction_state, radial_circle_records, MarkerCircleInputs,
 };
+use crate::classification::FeatureInputRelationFamily;
 use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::{
-    FeatureInputLane, FeatureInputOperand, FeatureInputOperandKind, FeatureInputRelationFamily,
-    FeatureInputRelationInstance, SketchInputEntity, SketchInputKind,
+    FeatureInputLane, FeatureInputOperand, FeatureInputOperandKind, FeatureInputRelationInstance,
+    SketchInputEntity, SketchInputKind,
 };
 use crate::resolved_features::LEGACY_EXTENDED_SKETCH_MARKER;
 use crate::test_support::sketch_records::marker_payload;

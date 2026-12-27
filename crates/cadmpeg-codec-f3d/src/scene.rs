@@ -17,6 +17,7 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use crate::container::ContainerScan;
 use crate::layout::{scene_override_prefix as prefix, scene_record_index as index_layout};
+use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::records::scene::{
     valid_path_length, DisplayPose, SceneBinding, ScenePath, SceneTransform,
@@ -165,6 +166,13 @@ fn row(
     })
 }
 
+static COUNTED_NAME_FINDER: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
+    std::sync::LazyLock::new(|| memchr::memmem::Finder::new(COUNTED_NAME));
+static COUNTED_VISIBILITY_FINDER: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
+    std::sync::LazyLock::new(|| memchr::memmem::Finder::new(COUNTED_VISIBILITY));
+static COUNTED_OVERRIDE_VISIBILITY_FINDER: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
+    std::sync::LazyLock::new(|| memchr::memmem::Finder::new(COUNTED_OVERRIDE_VISIBILITY));
+
 fn read(
     ctx: &DecodeContext<'_>,
     view: View<'_>,
@@ -174,7 +182,7 @@ fn read(
     let mut rows = Vec::new();
     let mut refused = 0_u64;
     let mut first = None;
-    for relative in memchr::memmem::find_iter(view.window(), COUNTED_NAME) {
+    for relative in COUNTED_NAME_FINDER.find_iter(view.window()) {
         let offset = view
             .start()
             .checked_add(relative)
@@ -200,8 +208,10 @@ fn read(
             first.unwrap_or_default()
         )));
     }
-    let native_names = memchr::memmem::find_iter(view.window(), COUNTED_VISIBILITY).count()
-        + memchr::memmem::find_iter(view.window(), COUNTED_OVERRIDE_VISIBILITY).count();
+    let native_names = COUNTED_VISIBILITY_FINDER.find_iter(view.window()).count()
+        + COUNTED_OVERRIDE_VISIBILITY_FINDER
+            .find_iter(view.window())
+            .count();
     if native_names != 0 {
         losses.push(F3dLossCode::SceneVisibilityNative.note(format!(
             "{stream}: {native_names} saved scene visibility name(s) remain in the native source image with unresolved node framing and instance bindings (DR-252)."
@@ -249,10 +259,7 @@ pub(crate) fn sources(
     for (stream, components) in &components {
         let index = owners.entry(stream).or_default();
         for (record, definition) in &components.roots {
-            index
-                .entry(definition.root_entity)
-                .and_modify(|value| *value = None)
-                .or_insert(Some(*record));
+            cadmpeg_core::decode::insert_unique(index, definition.root_entity, *record);
         }
     }
     let owner = |stream: &str, entity| owners.get(stream)?.get(&entity).copied().flatten();
@@ -373,18 +380,15 @@ pub(crate) fn bind(
             if unread_definitions.contains(occurrence.prototype.as_str()) {
                 unread_paths.insert(path.clone());
             }
-            paths
-                .entry(path)
-                .and_modify(|id| *id = None)
-                .or_insert_with(|| Some(target.clone()));
+            cadmpeg_core::decode::insert_unique_with(&mut paths, path, || Some(target.clone()));
         }
     }
-    let mut unbound = 0;
-    let mut unread = 0;
-    let mut ambiguous = 0;
+    let mut unbound = NamedRecords::default();
+    let mut unread = NamedRecords::default();
+    let mut ambiguous = NamedRecords::default();
     for record in &mut rows {
         if record.tagged_from.is_some_and(|first| first != 0) {
-            unbound += 1;
+            unbound.push(&record.id);
             record.binding = SceneBinding::Unbound {};
             continue;
         }
@@ -393,29 +397,36 @@ pub(crate) fn bind(
                 occurrence: occurrence.clone(),
             },
             Some(None) => {
-                ambiguous += 1;
+                ambiguous.push(&record.id);
                 SceneBinding::Ambiguous {}
             }
             None => {
                 if continues_unread(&record.path.0, &paths, &unread_paths) {
-                    unread += 1;
+                    unread.push(&record.id);
                 } else {
-                    unbound += 1;
+                    unbound.push(&record.id);
                 }
                 SceneBinding::Unbound {}
             }
         };
     }
-    if unbound > 0 {
-        losses.push(F3dLossCode::SceneOverrideUnbound.note(format!("{unbound} display override row(s) have no neutral occurrence at their alternating record-index path")));
+    if !unbound.is_empty() {
+        losses.push(F3dLossCode::SceneOverrideUnbound.note_records(
+            &unbound,
+            "display override row(s) have no neutral occurrence at their alternating record-index path.",
+        ));
     }
-    if unread > 0 {
-        losses.push(F3dLossCode::SceneOverrideDocumentUnread.note(format!(
-            "{unread} display override row(s) belong to an external document that was not read"
-        )));
+    if !unread.is_empty() {
+        losses.push(F3dLossCode::SceneOverrideDocumentUnread.note_records(
+            &unread,
+            "display override row(s) belong to an external document that was not read.",
+        ));
     }
-    if ambiguous > 0 {
-        losses.push(F3dLossCode::SceneOverrideAmbiguous.note(format!("{ambiguous} display override row(s) share their alternating record-index path with multiple neutral occurrences")));
+    if !ambiguous.is_empty() {
+        losses.push(F3dLossCode::SceneOverrideAmbiguous.note_records(
+            &ambiguous,
+            "display override row(s) share their alternating record-index path with multiple neutral occurrences.",
+        ));
     }
     ir.native
         .own_mut(token)
@@ -462,12 +473,13 @@ pub(crate) fn validate(
                 return None;
             };
             Some(cadmpeg_ir::report::check::Finding {
-                related: Vec::new(),
-                check: cadmpeg_ir::report::check::Check::NativeLinks,
-                rule: cadmpeg_ir::rule_name!("f3d/scene.displayed-pose-binding"),
-                severity: cadmpeg_ir::report::Severity::Error,
-                message: message.to_owned(),
                 entity: Some(row.id.clone()),
+                ..cadmpeg_ir::report::check::Finding::new(
+                    cadmpeg_ir::report::check::Check::NativeLinks,
+                    cadmpeg_ir::rule_name!("f3d/scene.displayed-pose-binding"),
+                    cadmpeg_ir::report::Severity::Error,
+                    message.to_owned(),
+                )
             })
         })
         .collect()

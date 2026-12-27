@@ -5,17 +5,16 @@
 mod attributes;
 mod edges;
 mod surface;
-mod tlv;
 
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{index_from_u32, u64_from_index, ArenaClass, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
+use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, GivenUpRecord, Part};
 
 use crate::layout::{ol_directory_entry as entry, ol_header, ol_preamble_block as preamble, token};
-use crate::loss::PvzLossCode;
+use crate::loss::{LossTally, PvzLossCode};
 use crate::read::{at, record};
 pub(crate) use attributes::{Appearance, AppearanceTable};
 pub(crate) use surface::Mesh;
@@ -215,10 +214,11 @@ pub(crate) fn decode(
 ) -> Result<MemberGeometry, CodecError> {
     let container = Container::open(ctx, member)?;
     let mut given_up = Vec::new();
-    let mut residue = MemberResidue {
-        preambles: usize::from(container.preamble),
-        ..MemberResidue::default()
-    };
+    let mut residue = MemberResidue::default();
+    residue.tally.add(
+        PvzLossCode::GeometryPreambleUndecoded,
+        usize::from(container.preamble),
+    );
     for (id, _) in &container.streams {
         let known = [
             token::STREAM_ATTRIBUTES,
@@ -238,7 +238,7 @@ pub(crate) fn decode(
             stored,
             (&mut residue, &mut given_up),
             (token::STREAM_ATTRIBUTES, "attribute"),
-            |stream, local| attributes::read(stream, token::STREAM_ATTRIBUTES, local),
+            |stream, local| attributes::read(ctx, stream, token::STREAM_ATTRIBUTES, local),
         )?
         .unwrap_or_default(),
         None => {
@@ -343,6 +343,13 @@ impl StreamTally {
     }
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct UnreadReference {
+    pub(crate) entry: usize,
+    pub(crate) offset: usize,
+    pub(crate) reason: String,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct MemberResidue {
     pub(crate) attribute_records: StreamTally,
@@ -351,14 +358,12 @@ pub(crate) struct MemberResidue {
     pub(crate) appearance_orphan_values: usize,
     pub(crate) appearance_redefinitions: usize,
     pub(crate) appearance_unresolved: usize,
-    pub(crate) appearance_tails: usize,
-    pub(crate) patch_headers: usize,
-    pub(crate) texture_vertices: usize,
+    pub(crate) tally: LossTally,
+    pub(crate) unread_references: Vec<UnreadReference>,
     pub(crate) edge_index_tables: usize,
     edge_polylines: usize,
     edge_points: usize,
     edge_segments: usize,
-    preambles: usize,
     unknown_streams: Vec<u32>,
     failed_streams: Vec<String>,
 }
@@ -371,32 +376,36 @@ impl MemberResidue {
         self.appearance_orphan_values += other.appearance_orphan_values;
         self.appearance_redefinitions += other.appearance_redefinitions;
         self.appearance_unresolved += other.appearance_unresolved;
-        self.appearance_tails += other.appearance_tails;
-        self.patch_headers += other.patch_headers;
-        self.texture_vertices += other.texture_vertices;
+        self.tally.merge(&other.tally);
+        self.unread_references
+            .extend(other.unread_references.iter().cloned());
         self.edge_index_tables += other.edge_index_tables;
         self.edge_polylines += other.edge_polylines;
         self.edge_points += other.edge_points;
         self.edge_segments += other.edge_segments;
-        self.preambles += other.preambles;
     }
 }
 
 #[derive(Debug, Default)]
 pub(crate) struct PackageResidue {
     total: MemberResidue,
-    members: usize,
     failures: Vec<(String, String)>,
     unknown_streams: Vec<(String, Vec<u32>)>,
+    unread_references: Vec<(String, UnreadReference)>,
 }
 
 impl PackageResidue {
     pub(crate) fn absorb(&mut self, name: &str, residue: &MemberResidue) {
-        self.members += 1;
         self.total.merge(residue);
         for reason in &residue.failed_streams {
             self.failures.push((name.to_owned(), reason.clone()));
         }
+        self.unread_references.extend(
+            residue
+                .unread_references
+                .iter()
+                .map(|reference| (name.to_owned(), reference.clone())),
+        );
         if !residue.unknown_streams.is_empty() {
             self.unknown_streams
                 .push((name.to_owned(), residue.unknown_streams.clone()));
@@ -429,6 +438,19 @@ impl PackageResidue {
                 total.attribute_records.describe()
             )));
         }
+        losses.extend(self.unread_references.iter().map(|(member, reference)| {
+            GivenUpRecord::new(
+                crate::ids::appearance_reference(member, reference.entry),
+                Cause::Unreadable,
+                format_args!(
+                    "geometry member {member:?}: appearance table entry {} at offset {} does not \
+                     read: {}",
+                    reference.entry, reference.offset, reference.reason
+                ),
+            )
+            .costing("the patches that name the entry have no appearance")
+            .loss()
+        }));
         let appearance_defects = total.appearance_orphan_values
             + total.appearance_redefinitions
             + total.appearance_unresolved;
@@ -442,32 +464,11 @@ impl PackageResidue {
                 total.appearance_unresolved
             )));
         }
-        if total.appearance_tails > 0 {
-            losses.push(PvzLossCode::AttributeAppearanceTail.note(format!(
-                "{} appearance references carry a 17-byte tail whose meaning is an open item \
-                 (PVZ-12); the tails were not transferred",
-                total.appearance_tails
-            )));
-        }
-        if total.patch_headers > 0 {
-            losses.push(PvzLossCode::TessellationPatchFields.note(format!(
-                "{} tessellation patch headers carry face_ref, flag, and refs fields whose \
-                 meaning is an open item (PVZ-14); the fields were not transferred",
-                total.patch_headers
-            )));
-        }
         if !total.surface_records.is_empty() {
             losses.push(PvzLossCode::TessellationRecordsUndecoded.note(format!(
                 "surface-tessellation records outside the patch, vertex, and triangle records \
                  were not transferred: {} (PVZ-15)",
                 total.surface_records.describe()
-            )));
-        }
-        if total.texture_vertices > 0 {
-            losses.push(PvzLossCode::TessellationTextureCoordinates.note(format!(
-                "{} tessellation vertices carry texture coordinates; the texture binding is an \
-                 open item (PVZ-17), so the coordinates were not transferred",
-                total.texture_vertices
             )));
         }
         if total.edge_polylines > 0 || total.edge_index_tables > 0 || !total.edge_records.is_empty()
@@ -487,13 +488,7 @@ impl PackageResidue {
                 }
             )));
         }
-        if total.preambles > 0 {
-            losses.push(PvzLossCode::GeometryPreambleUndecoded.note(format!(
-                "{} of {} geometry members carry the 19-byte preamble block whose fields are an \
-                 open item (PVZ-11); the block was not transferred",
-                total.preambles, self.members
-            )));
-        }
+        losses.extend(total.tally.notes(""));
         losses
     }
 }

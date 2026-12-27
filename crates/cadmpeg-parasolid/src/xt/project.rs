@@ -44,8 +44,8 @@ use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{AnnotationBuilder, SourceObjectAssociation};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-type Lookup<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
-type Membership<K> = std::collections::HashSet<K, cadmpeg_ir::index::FastBuildHasher>;
+type Lookup<K, V> = HashMap<K, V, cadmpeg_ir::identity_hash::FastBuildHasher>;
+type Membership<K> = std::collections::HashSet<K, cadmpeg_ir::identity_hash::FastBuildHasher>;
 
 use super::carrier::geometry_work::GeometryWorkBudget;
 use super::carrier::pcurves::{
@@ -870,15 +870,16 @@ pub(crate) fn emit_topology(
             )?;
             continue;
         };
-        let curve_xmt = fields
-            .curve
-            .map(u32::from)
-            .filter(|xmt| *xmt > 1)
-            .or_else(|| {
-                edge_fin_curve_xmt(graph, fin.xmt(), |xmt| {
+        let edge_curve_xmt = fields.curve.map(u32::from).filter(|xmt| *xmt > 1);
+        let fin_curve = edge_curve_xmt
+            .is_none()
+            .then(|| {
+                edge_fin_curve(graph, fin.xmt(), |xmt| {
                     curves.contains_key(&xmt) || pcurves.contains_key(&xmt)
                 })
-            });
+            })
+            .flatten();
+        let curve_xmt = edge_curve_xmt.or(fin_curve.map(|(_, xmt)| xmt));
         let curve = curve_xmt.and_then(|xmt| curves.get(&xmt)).cloned();
         let param_range = curve_xmt.and_then(|xmt| trim_ranges.get(&xmt)).copied();
         let closed_edge = graph.closed_null_fin_edge(fin.xmt());
@@ -985,6 +986,29 @@ pub(crate) fn emit_topology(
             }
             (None, None)
         };
+        // A null EDGE.curve states no curve sense: a carrier lifted from a
+        // FIN.curve takes its direction from the FIN that names it.
+        let lifted_sense = fin_curve
+            .filter(|_| lifted.is_some() && pole.and_then(FinitePoint3::new).is_none())
+            .and_then(|(owner, xmt)| {
+                let trim = graph
+                    .get(NodeKind::TrimmedCurve, xmt)
+                    .and_then(|_| trim_ranges.get(&xmt));
+                let runs_along_carrier = match trim {
+                    Some([first, last]) => first < last,
+                    None => {
+                        curve_sense(graph, reversed_curves, xmt)
+                            != Some(cadmpeg_ir::topology::Sense::Reversed)
+                    }
+                };
+                let fin_forward =
+                    graph.fin_fields_of(owner)?.sense == cadmpeg_ir::topology::Sense::Forward;
+                Some(if fin_forward == runs_along_carrier {
+                    cadmpeg_ir::topology::Sense::Forward
+                } else {
+                    cadmpeg_ir::topology::Sense::Reversed
+                })
+            });
         edge_inputs.push((
             node,
             fields,
@@ -998,6 +1022,7 @@ pub(crate) fn emit_topology(
             trim_unbound,
             pole,
             lifted,
+            lifted_sense,
         ));
     }
     drop(source_index);
@@ -1014,6 +1039,7 @@ pub(crate) fn emit_topology(
         trim_unbound,
         pole,
         lifted,
+        lifted_sense,
     ) in edge_inputs
     {
         if curve.is_none() {
@@ -1249,11 +1275,13 @@ pub(crate) fn emit_topology(
             )?;
             continue;
         };
-        let sense = fields
-            .curve
-            .filter(|target| u32::from(*target) > 1)
-            .map(u32::from)
-            .and_then(|target| curve_sense(graph, reversed_curves, target));
+        let sense = lifted_sense.or_else(|| {
+            fields
+                .curve
+                .filter(|target| u32::from(*target) > 1)
+                .map(u32::from)
+                .and_then(|target| curve_sense(graph, reversed_curves, target))
+        });
         let [mut start, mut end] = ends_along_curve(fin_fields.sense, sense, start, end);
         let mut against_source = sense == Some(cadmpeg_ir::topology::Sense::Reversed);
         let id: EdgeId = scope.id_from_display_kind(
@@ -2213,7 +2241,7 @@ pub(crate) fn emit_topology(
     }
     let mut surface_indices: Lookup<&str, usize> = Lookup::with_capacity_and_hasher(
         ir.geometry.surfaces.len(),
-        cadmpeg_ir::index::FastBuildHasher::default(),
+        cadmpeg_ir::identity_hash::FastBuildHasher::default(),
     );
     for (index, surface) in ir.geometry.surfaces.iter().enumerate() {
         surface_indices.entry(surface.id.as_str()).or_insert(index);
@@ -2806,11 +2834,13 @@ pub(crate) fn retain_unresolved_topology_carriers(
     Ok(())
 }
 
-fn edge_fin_curve_xmt(
+/// The first `FIN.curve` that `resolves` accepts among the FINs of an edge, in
+/// radial order from `first_fin`, and the FIN that names it, which comes first.
+fn edge_fin_curve(
     graph: &Graph,
     first_fin: u32,
     resolves: impl Fn(u32) -> bool,
-) -> Option<u32> {
+) -> Option<(u32, u32)> {
     let mut visited = BTreeSet::new();
     let mut current = first_fin;
     while visited.insert(current) {
@@ -2820,7 +2850,7 @@ fn edge_fin_curve_xmt(
             .map(u32::from)
             .filter(|xmt| *xmt > 1 && resolves(*xmt))
         {
-            return Some(xmt);
+            return Some((current, xmt));
         }
         current = u32::from(fields.other?);
     }
@@ -2969,10 +2999,9 @@ fn ring_edge_refusal(
     (!once).then_some("has a range that does not traverse its closed curve once")
 }
 
-pub(crate) fn traverses_closed_curve_once(
-    solved: &SolvedCurveGeometry,
-    range: [f64; 2],
-) -> Option<bool> {
+/// Whether `range` runs over the closed curve `solved` exactly once. `None` for
+/// a curve that is not closed.
+pub fn traverses_closed_curve_once(solved: &SolvedCurveGeometry, range: [f64; 2]) -> Option<bool> {
     let domain = solved.closed_traversal_range()?.endpoints();
     let [low, high] = [range[0].min(range[1]), range[0].max(range[1])];
     Some(match solved {
@@ -3250,28 +3279,45 @@ fn lifted_curve_start(
 
 pub(crate) fn canonical_trim_range(geometry: &CurveGeometry, raw: [f64; 2]) -> Option<[f64; 2]> {
     match geometry {
-        CurveGeometry::Solved(SolvedCurveGeometry::Line(_)) => {
+        CurveGeometry::Solved(solved) => canonical_trim_range_solved(solved, raw),
+        CurveGeometry::Procedural { .. } => Some(raw),
+    }
+}
+
+fn canonical_trim_range_solved(solved: &SolvedCurveGeometry, raw: [f64; 2]) -> Option<[f64; 2]> {
+    match solved {
+        SolvedCurveGeometry::Line(_) => {
             let range = [raw[0] * 1000.0, raw[1] * 1000.0];
             range.into_iter().all(f64::is_finite).then_some(range)
         }
-        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) => {
+        SolvedCurveGeometry::Nurbs(nurbs) => {
             clamped_to_domain([*nurbs.knots().first()?, *nurbs.knots().last()?], raw)
         }
         _ => Some(raw),
     }
 }
 
-pub(crate) fn bound_trim_range(geometry: &CurveGeometry, raw: [f64; 2]) -> Option<[f64; 2]> {
-    let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) = geometry else {
-        return canonical_trim_range(geometry, raw);
+pub(crate) fn bound_trim_range_solved(
+    solved: &SolvedCurveGeometry,
+    raw: [f64; 2],
+) -> Option<[f64; 2]> {
+    let SolvedCurveGeometry::Nurbs(nurbs) = solved else {
+        return canonical_trim_range_solved(solved, raw);
     };
     if nurbs.periodic() {
-        return canonical_trim_range(geometry, raw);
+        return canonical_trim_range_solved(solved, raw);
     }
     let domain = cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)?.endpoints();
     let range = raw.map(|value| value.clamp(domain[0], domain[1]));
     (raw.into_iter().all(f64::is_finite) && (range[0] != range[1] || raw[0] == raw[1]))
         .then_some(range)
+}
+
+pub(crate) fn bound_trim_range(geometry: &CurveGeometry, raw: [f64; 2]) -> Option<[f64; 2]> {
+    let CurveGeometry::Solved(solved) = geometry else {
+        return canonical_trim_range(geometry, raw);
+    };
+    bound_trim_range_solved(solved, raw)
 }
 
 pub(crate) fn canonical_pcurve_trim_range(geometry: &PcurveGeometry, raw: [f64; 2]) -> [f64; 2] {
@@ -3585,19 +3631,19 @@ fn linear_pcurve_point(span: &[f64], poles: &[Point2], parameter: f64) -> Point2
     }
 }
 
+/// The coedge use interval of a FIN whose curve is a `TRIMMED_CURVE`: the FIN
+/// runs from `parm_1` to `parm_2` (`parasolid.md` §6.4).
+pub fn fin_trim_use_range(range: [f64; 2]) -> Option<[f64; 2]> {
+    (range.iter().all(|value| value.is_finite()) && range[0] != range[1]).then_some(range)
+}
+
 /// Snap a pcurve trim range onto the pcurve's knot domain, admitting modeler
 /// floating-point noise as a relative distance of the domain width.
 ///
 /// A periodic pcurve keeps a range no wider than one period, which may cross
 /// the seam. Returns `None` when an endpoint leaves the domain by more than
 /// the snap distance.
-/// The coedge use interval of a FIN whose curve is a `TRIMMED_CURVE`: the FIN
-/// runs from `parm_1` to `parm_2` (`parasolid.md` §6.4).
-fn fin_trim_use_range(range: [f64; 2]) -> Option<[f64; 2]> {
-    (range.iter().all(|value| value.is_finite()) && range[0] != range[1]).then_some(range)
-}
-
-fn snap_pcurve_use_range(geometry: &PcurveGeometry, range: [f64; 2]) -> Option<[f64; 2]> {
+pub fn snap_pcurve_use_range(geometry: &PcurveGeometry, range: [f64; 2]) -> Option<[f64; 2]> {
     if let PcurveGeometry::Nurbs { nurbs } = geometry {
         if nurbs.periodic() {
             let [lower, upper] = cadmpeg_ir::eval::nurbs_pcurve_parameter_domain(
@@ -4598,38 +4644,32 @@ fn split_partial_hierarchy(
     Ok(())
 }
 
-pub(crate) fn classify_body_kinds(ir: &mut CadIr) {
+/// Takes the kind of each body from its edge uses and faces, as for a body
+/// whose BODY record states none (`parasolid.md` §5.3).
+pub fn classify_body_kinds(ir: &mut CadIr) {
     let body_count = ir.geometry.bodies.len();
-    let mut body_indices: Lookup<&str, usize> =
-        Lookup::with_capacity_and_hasher(body_count, cadmpeg_ir::index::FastBuildHasher::default());
+    let mut body_indices: Lookup<&str, usize> = Lookup::with_capacity_and_hasher(
+        body_count,
+        cadmpeg_ir::identity_hash::FastBuildHasher::default(),
+    );
     for (idx, body) in ir.geometry.bodies.iter().enumerate() {
         body_indices.insert(body.id.as_str(), idx);
     }
-    let mut region_bodies: Lookup<&str, usize> = Lookup::with_capacity_and_hasher(
-        ir.geometry.regions.len(),
-        cadmpeg_ir::index::FastBuildHasher::default(),
-    );
-    for region in &ir.geometry.regions {
-        if let Some(&body) = body_indices.get(region.body.as_str()) {
-            region_bodies.insert(region.id.as_str(), body);
-        }
-    }
-    let mut shell_bodies: Lookup<&str, usize> = Lookup::with_capacity_and_hasher(
-        ir.geometry.shells.len(),
-        cadmpeg_ir::index::FastBuildHasher::default(),
-    );
+    let owners = ir.geometry.body_owners();
     let mut wire_bodies = vec![false; ir.geometry.bodies.len()];
     let mut faced_bodies = vec![false; ir.geometry.bodies.len()];
     let mut faced_shells: Membership<&str> = Membership::with_capacity_and_hasher(
         ir.geometry.faces.len(),
-        cadmpeg_ir::index::FastBuildHasher::default(),
+        cadmpeg_ir::identity_hash::FastBuildHasher::default(),
     );
     for face in &ir.geometry.faces {
         faced_shells.insert(face.shell.as_str());
     }
     for shell in &ir.geometry.shells {
-        if let Some(&body) = region_bodies.get(shell.region.as_str()) {
-            shell_bodies.insert(shell.id.as_str(), body);
+        if let Some(&body) = owners
+            .of_shell(&shell.id)
+            .and_then(|id| body_indices.get(id.as_str()))
+        {
             if shell.wire_edges().next().is_some() || shell.free_vertices().next().is_some() {
                 wire_bodies[body] = true;
             }
@@ -4640,19 +4680,19 @@ pub(crate) fn classify_body_kinds(ir: &mut CadIr) {
     }
     let mut face_bodies: Lookup<&str, usize> = Lookup::with_capacity_and_hasher(
         ir.geometry.faces.len(),
-        cadmpeg_ir::index::FastBuildHasher::default(),
+        cadmpeg_ir::identity_hash::FastBuildHasher::default(),
     );
     let mut open_bodies = vec![false; ir.geometry.bodies.len()];
     let mut surfaces: Lookup<&str, &SurfaceGeometry> = Lookup::with_capacity_and_hasher(
         ir.geometry.surfaces.len(),
-        cadmpeg_ir::index::FastBuildHasher::default(),
+        cadmpeg_ir::identity_hash::FastBuildHasher::default(),
     );
     for surface in &ir.geometry.surfaces {
         surfaces.insert(surface.id.as_str(), &surface.geometry);
     }
     let mut vertex_loops: Membership<&str> = Membership::with_capacity_and_hasher(
         ir.geometry.loops.len(),
-        cadmpeg_ir::index::FastBuildHasher::default(),
+        cadmpeg_ir::identity_hash::FastBuildHasher::default(),
     );
     for loop_ in &ir.geometry.loops {
         if matches!(
@@ -4663,7 +4703,10 @@ pub(crate) fn classify_body_kinds(ir: &mut CadIr) {
         }
     }
     for face in &ir.geometry.faces {
-        if let Some(&body) = shell_bodies.get(face.shell.as_str()) {
+        if let Some(&body) = owners
+            .of_face(face)
+            .and_then(|id| body_indices.get(id.as_str()))
+        {
             face_bodies.insert(face.id.as_str(), body);
             let closed = face
                 .loops
@@ -4679,7 +4722,7 @@ pub(crate) fn classify_body_kinds(ir: &mut CadIr) {
     }
     let mut loop_bodies: Lookup<&str, usize> = Lookup::with_capacity_and_hasher(
         ir.geometry.loops.len(),
-        cadmpeg_ir::index::FastBuildHasher::default(),
+        cadmpeg_ir::identity_hash::FastBuildHasher::default(),
     );
     for loop_ in &ir.geometry.loops {
         if let Some(&body) = face_bodies.get(loop_.face.as_str()) {
@@ -4687,7 +4730,7 @@ pub(crate) fn classify_body_kinds(ir: &mut CadIr) {
         }
     }
     let mut edge_uses: Vec<Lookup<&str, usize>> = (0..body_count)
-        .map(|_| Lookup::with_hasher(cadmpeg_ir::index::FastBuildHasher::default()))
+        .map(|_| Lookup::with_hasher(cadmpeg_ir::identity_hash::FastBuildHasher::default()))
         .collect();
     for coedge in &ir.geometry.coedges {
         let Some(&body) = loop_bodies.get(coedge.owner_loop.as_str()) else {

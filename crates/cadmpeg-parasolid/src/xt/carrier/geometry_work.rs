@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Shared work accounting for adaptive geometry certification.
 
-use cadmpeg_core::decode::{BudgetExhausted, DecodeContext, WorkBudget};
+use cadmpeg_core::decode::{AtomicWorkPool, BudgetExhausted, DecodeContext, WorkBudget};
 use std::cell::RefCell;
 use std::ops::Deref;
 use std::rc::Rc;
@@ -19,8 +19,10 @@ pub(crate) const MAX_PCURVE_COMPLETION_GEOMETRY_WORK: usize = 8_000_000;
 // resource-cap: MAX_PCURVE_ATTACHMENT_GEOMETRY_WORK = 4
 pub(crate) const MAX_PCURVE_ATTACHMENT_GEOMETRY_WORK: usize = 8_000_000;
 
+/// The geometry work that one check of a fin parameter curve against its edge
+/// can use.
 // resource-cap: MAX_FIN_PCURVE_CHECK_GEOMETRY_WORK = 4
-pub(crate) const MAX_FIN_PCURVE_CHECK_GEOMETRY_WORK: usize = 1 << 20;
+pub const MAX_FIN_PCURVE_CHECK_GEOMETRY_WORK: usize = 1 << 20;
 
 // resource-cap: MAX_SERIALIZED_SUPPORT_UV_GEOMETRY_WORK = 4
 pub(crate) const MAX_SERIALIZED_SUPPORT_UV_GEOMETRY_WORK: usize = 8_000_000;
@@ -85,6 +87,21 @@ impl<'a> GeometryWorkBudget<'a> {
         }
     }
 
+    pub(crate) fn from_context_drawing_from(
+        ctx: &'a DecodeContext<'_>,
+        pool: &Arc<AtomicWorkPool>,
+        limit: usize,
+    ) -> Self {
+        Self {
+            work: WorkBudget::drawing_from(pool, limit),
+            limit,
+            ctx,
+            blend_frame_cache: Rc::new(RefCell::new(
+                super::blend::BlendSurfaceFrameCache::default(),
+            )),
+        }
+    }
+
     pub(super) fn lane_slice(&self, limit: usize) -> Option<GeometryWorkBudget<'_>> {
         let limit = limit.min(self.limit);
         if self.work.remaining() < limit {
@@ -94,7 +111,9 @@ impl<'a> GeometryWorkBudget<'a> {
         Some(self.child_slice(limit))
     }
 
-    pub(crate) fn phase(&self, limit: usize) -> GeometryWorkBudget<'a> {
+    /// A budget of `limit` work units of its own. It shares the blend cache.
+    #[must_use]
+    pub fn phase(&self, limit: usize) -> GeometryWorkBudget<'a> {
         self.over(WorkBudget::new(limit), Rc::clone(&self.blend_frame_cache))
     }
 

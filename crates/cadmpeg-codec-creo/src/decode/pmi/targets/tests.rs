@@ -47,15 +47,13 @@ fn edge_ir(edges: &[(u32, &[u32])]) -> cadmpeg_ir::document::CadIr {
                 .expect("coedge id");
             let owner_loop =
                 LoopId::try_from(format!("creo:visibgeom:loop#{face}")).expect("loop id");
-            ir.geometry.coedges.push(Coedge {
-                id: coedge.clone(),
+            ir.geometry.coedges.push(Coedge::new(
+                coedge.clone(),
                 owner_loop,
-                edge: EdgeId::try_from(format!("creo:visibgeom:edge#{edge}")).expect("edge id"),
-                radial_next: coedge.clone(),
-                sense: Sense::Forward,
-                pcurves: Vec::new(),
-                use_curve: None,
-            });
+                EdgeId::try_from(format!("creo:visibgeom:edge#{edge}")).expect("edge id"),
+                coedge.clone(),
+                Sense::Forward,
+            ));
             rings.entry(*face).or_default().push(coedge);
         }
     }
@@ -122,16 +120,13 @@ pub(in super::super) fn visible_face(
     use cadmpeg_ir::ids::{ShellId, SurfaceId};
     use cadmpeg_ir::topology::{Face, FaceLoops, Sense};
 
-    ir.geometry.faces.push(Face {
-        id: FaceId::try_from(format!("creo:visibgeom:face#{face_id}")).expect("face id"),
-        shell: ShellId::try_from("creo:visibgeom:shell#1".to_owned()).expect("shell id"),
-        surface: SurfaceId::try_from(surface.to_owned()).expect("surface id"),
-        sense: Sense::Forward,
-        loops: FaceLoops::unspecified(Vec::new()),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+    ir.geometry.faces.push(Face::new(
+        FaceId::try_from(format!("creo:visibgeom:face#{face_id}")).expect("face id"),
+        ShellId::try_from("creo:visibgeom:shell#1".to_owned()).expect("shell id"),
+        SurfaceId::try_from(surface.to_owned()).expect("surface id"),
+        Sense::Forward,
+        FaceLoops::unspecified(Vec::new()),
+    ));
 }
 
 #[test]

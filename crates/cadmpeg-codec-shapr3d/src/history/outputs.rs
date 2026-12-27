@@ -200,10 +200,7 @@ impl StepOutputs {
                 }
                 let entry = names
                     .entry(EntityRef::Body(body_id.clone()))
-                    .or_insert(NameEntry {
-                        name: None,
-                        native: None,
-                    });
+                    .or_insert(NameEntry::new());
                 if entry.name.is_none() {
                     entry.name = Some(TopoName::Generated {
                         kind: NameKind::Body,
@@ -217,22 +214,27 @@ impl StepOutputs {
         }
         ir.design.names = NameTable::from(names);
 
-        let scope = ir.scope_entry(scope_id);
-        scope.unproduced = root_bodies
-            .iter()
-            .filter(|body_id| !current_set.contains(*body_id))
-            .cloned()
-            .collect();
-        scope.current.clear();
-        if !current_set.is_empty() {
-            scope.current.push(CurrentState {
-                at: Position::After(Member::Container(timeline_container_id())),
-                bodies: current_set.into_iter().collect(),
-                poses: BTreeMap::new(),
-                status: EvaluationStatus::Current,
-                native_ref: None,
-            });
+        {
+            let scope = ir.scope_entry(scope_id);
+            scope.current.clear();
+            if !current_set.is_empty() {
+                scope.current.push(CurrentState {
+                    bodies: current_set.into_iter().collect(),
+                    ..CurrentState::new(
+                        Position::After(Member::Container(timeline_container_id())),
+                        EvaluationStatus::Current,
+                    )
+                });
+            }
         }
+        let unproduced = ir
+            .design
+            .scopes
+            .iter()
+            .find(|scope| &scope.definition == scope_id)
+            .map(|scope| ir.unproduced_bodies(scope))
+            .unwrap_or_default();
+        ir.scope_entry(scope_id).unproduced = unproduced;
     }
 }
 
@@ -473,6 +475,65 @@ mod tests {
         assert_eq!(
             outputs.last_changed_by_step.get(&20),
             Some(&vec![(500, 1), (500, 2)])
+        );
+    }
+
+    #[test]
+    fn attach_outputs_uses_spanned_held_unproduced_bodies() {
+        use cadmpeg_ir::design::selection::OccurrencePath;
+        use cadmpeg_ir::ids::OccurrenceId;
+        use cadmpeg_ir::products::{InstanceBodies, Occurrence, ProductDefinition, Storage};
+        use cadmpeg_ir::topology::{Body, BodyKind};
+
+        let make_body = |id: &BodyId| Body::new(id.clone(), BodyKind::Solid);
+
+        let current_body = test_body_id("current");
+        let pruned_body = test_body_id("pruned");
+        let instance_body = test_body_id("instance");
+        let child_body = test_body_id("child");
+
+        let mut ir = CadIr::empty();
+        let scope_id = super::super::ensure_root_scope(&mut ir);
+        let child_def_id = ProductDefinitionId::mint("shapr3d:p1:product_definition#child")
+            .expect("child definition id");
+        let occ_id = OccurrenceId::mint("shapr3d:p1:occurrence#1").expect("occurrence id");
+
+        ir.geometry.bodies.push(make_body(&current_body));
+        ir.geometry.bodies.push(make_body(&instance_body));
+        ir.geometry.bodies.push(make_body(&child_body));
+
+        let mut child_def = ProductDefinition::new(child_def_id.clone(), Storage::Embedded);
+        child_def.bodies.push(child_body.clone());
+        ir.model.product_definitions[0].bodies = vec![current_body.clone(), pruned_body];
+        ir.model.product_definitions[0]
+            .occurrences
+            .push(occ_id.clone());
+        ir.model
+            .occurrences
+            .push(Occurrence::new(occ_id.clone(), child_def_id, None));
+        ir.model.product_definitions[0]
+            .instance_bodies
+            .push(InstanceBodies {
+                bodies: vec![instance_body.clone()],
+                ..InstanceBodies::new(OccurrencePath::from_iter([occ_id]))
+            });
+        ir.model.product_definitions.push(child_def);
+
+        let steps = [mk_step(20, "Extrude")];
+        let step_out_map = BTreeMap::from([(20, vec![current_body.clone()])]);
+        let outputs = StepOutputs::default();
+        outputs.attach_outputs(
+            &steps,
+            &step_out_map,
+            &BTreeSet::new(),
+            &BTreeMap::new(),
+            &scope_id,
+            &mut ir,
+        );
+
+        assert_eq!(
+            ir.design.scopes[0].unproduced,
+            BTreeSet::from([child_body, instance_body])
         );
     }
 }

@@ -75,11 +75,9 @@ pub(super) struct PartColorDefinitionWire {
     name: String,
     /// Normalized RGB components.
     rgb: [f32; 3],
-    /// Exact serialized index token.
-    raw_color_index: NativeBytes<Vec<u8>>,
     /// Exact serialized component atoms.
     raw_components: [NativeBytes<Vec<u8>>; 3],
-    /// Absolute file offset of the opening `05` marker.
+    /// Absolute file offset of the entry.
     source_offset: u64,
     /// Absolute file offsets of the three component atoms.
     component_source_offsets: [u64; 3],
@@ -92,7 +90,6 @@ struct PartColorDefinitionRef<'a> {
     color_index: u16,
     name: &'a str,
     rgb: [f32; 3],
-    raw_color_index: NativeBytes<&'a [u8]>,
     raw_components: [NativeBytes<&'a [u8]>; 3],
     source_offset: u64,
     component_source_offsets: [u64; 3],
@@ -100,14 +97,12 @@ struct PartColorDefinitionRef<'a> {
 
 impl Serialize for PartColorDefinition {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let (raw_color_index, width) = self.color_index.definition_token();
         PartColorDefinitionRef {
             id: &self.id,
             color_table: &self.color_table,
             color_index: self.color_index.value(),
             name: &self.name,
             rgb: self.components.map(|(component, _)| component.value()),
-            raw_color_index: (&raw_color_index[..width]).into(),
             raw_components: (self
                 .components
                 .each_ref()
@@ -180,10 +175,6 @@ impl TryFrom<PartColorDefinitionWire> for PartColorDefinition {
     fn try_from(wire: PartColorDefinitionWire) -> Result<Self, Self::Error> {
         let color_index =
             PaletteIndex::new(wire.color_index).ok_or("color_index: must be in 1..=216")?;
-        let (raw, width) = color_index.definition_token();
-        if &raw[..width] != wire.raw_color_index.as_slice() {
-            return Err("raw_color_index: differs from color_index definition token".into());
-        }
         Ok(Self {
             id: wire.id,
             color_table: wire.color_table,
@@ -207,7 +198,6 @@ impl From<PartColorDefinition> for PartColorDefinitionWire {
             color_index: value.color_index.value(),
             name: value.name,
             rgb: value.components.map(|(component, _)| component.value()),
-            raw_color_index: (value.color_index.definition_raw()).into(),
             raw_components: (value
                 .components
                 .map(|(component, _)| component.raw().to_vec()))
@@ -249,11 +239,10 @@ mod tests {
 
     #[test]
     fn palette_definition_keeps_wire_and_rejects_derived_field_mismatches() {
-        let json = r#"{"id":"color","color_table":"table","color_index":128,"name":"test","rgb":[0.0,1.0,0.5],"raw_color_index":"807f","raw_components":["00","01","3000000000000000"],"source_offset":10,"component_source_offsets":[20,30,40]}"#;
+        let json = r#"{"id":"color","color_table":"table","color_index":128,"name":"test","rgb":[0.0,1.0,0.5],"raw_components":["00","01","3000000000000000"],"source_offset":10,"component_source_offsets":[20,30,40]}"#;
         assert_canonical_wire::<PartColorDefinition>(json);
         for (field, invalid) in [
             ("rgb", cadmpeg_core::json!([0.0, 1.0, 0.25])),
-            ("raw_color_index", cadmpeg_core::json!("8080")),
             ("color_index", cadmpeg_core::json!(0)),
             ("raw_components", cadmpeg_core::json!(["00", "01", "02"])),
         ] {

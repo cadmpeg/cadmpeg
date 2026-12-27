@@ -29,6 +29,7 @@ cadmpeg_ir::loss_codes! {
     DirectoryMetadataNoncanonical => "directory.metadata-noncanonical",
     OccurrenceExpansionOutputTruncated => "occurrence.expansion-output-truncated",
     OccurrenceExpansionDepthTruncated => "occurrence.expansion-depth-truncated",
+    OccurrenceExpansionCyclic => "occurrence.expansion-cyclic",
     OccurrenceRootInferenceBlocked => "occurrence.root-inference-blocked",
     OccurrencePlacementMalformed => "occurrence.placement-malformed",
     EntityRetainedUnprojected => "entity.retained-unprojected",
@@ -44,6 +45,10 @@ cadmpeg_ir::loss_codes! {
     BoundaryPcurveDisagrees => "topology.boundary-pcurve-disagrees",
     /// A Type 502 vertex lies apart from the end of an edge curve that names it.
     EdgeVertexDisagrees => "topology.edge-vertex-disagrees",
+    /// The curves of a boundary lie apart by more than the minimum resolution.
+    BoundaryCurvesApart => "topology.boundary-curves-apart",
+    /// A Type 514 logical contradicts the traversal of the face loop.
+    FaceSenseAssumed => "topology.face-sense-assumed",
     /// A closed shell states its Type 508 loops about the normals of its face uses.
     LoopOrientationAssumed => "topology.loop-orientation-assumed",
     /// A Type 108 or Type 144 boundary has no winding about its support normal and keeps its source traversal.
@@ -90,6 +95,8 @@ cadmpeg_ir::loss_codes! {
     /// Type 112 or Type 114 header semantics were not transferred to neutral geometry.
     SplineHeaderNotTransferred => "geometry.spline-header-not-transferred",
     CompositeCarrierDegraded => "curve.composite-carrier-degraded",
+    /// The children of a Type 102 curve join only when some of them run backward.
+    CompositeChildSenseAssumed => "curve.composite-child-sense-assumed",
     GlobalMetadataFieldUnusable => "global.metadata-field-unusable",
     GlobalSemanticContextSubstituted => "global.semantic-context-substituted",
     GlobalSemanticContextInvalid => "global.semantic-context-invalid",
@@ -130,6 +137,10 @@ cadmpeg_ir::loss_codes! {
     /// A face whose outer and inner loops have no Type 142 form was written
     /// as a Type 143 with its loops unclassified.
     WriterLoopClassificationOmitted => "writer.loop-classification-omitted",
+    /// A trimmed surface cannot state the vertex uses of its face.
+    WriterVertexLoopOmitted => "writer.vertex-loop-omitted",
+    /// A Type 144 uses an assumed outer loop where Type 143 is undefined.
+    WriterLoopClassificationAssumed => "writer.loop-classification-assumed",
     WriterSplineClaimSampled => "writer.spline-claim-sampled",
     WriterSplineClaimAssumed => "writer.spline-claim-assumed",
     VertexToleranceWidened => "geometry.vertex-tolerance-widened",
@@ -154,6 +165,7 @@ impl IgesLossCode {
             }
             Self::OccurrenceExpansionOutputTruncated
             | Self::OccurrenceExpansionDepthTruncated
+            | Self::OccurrenceExpansionCyclic
             | Self::OccurrenceRootInferenceBlocked
             | Self::OccurrencePlacementMalformed
             | Self::EntityRetainedUnprojected
@@ -167,6 +179,9 @@ impl IgesLossCode {
             | Self::BoundaryPcurveOutsideSupportDomain
             | Self::BoundaryPcurveDisagrees
             | Self::EdgeVertexDisagrees
+            | Self::BoundaryCurvesApart
+            | Self::FaceSenseAssumed
+            | Self::CompositeChildSenseAssumed
             | Self::LoopOrientationAssumed
             | Self::BoundaryWindingUnresolved
             | Self::TopologyFaceBoundaryUnstated
@@ -233,6 +248,8 @@ impl IgesLossCode {
             | Self::WriterPcurveOmitted
             | Self::WriterPcurveMetadataNotRepresented
             | Self::WriterUnownedTopologyOmitted
+            | Self::WriterVertexLoopOmitted
+            | Self::WriterLoopClassificationAssumed
             | Self::WriterLoopClassificationOmitted
             | Self::WriterSplineClaimSampled
             | Self::WriterSplineClaimAssumed
@@ -258,14 +275,16 @@ impl IgesLossCode {
             | Self::WriterShellSplit
             | Self::WriterWireBodyUnjoined
             | Self::WriterFaceLoopsUnchained
+            | Self::WriterVertexLoopOmitted
             | Self::WriterLoopClassificationOmitted
             | Self::WriterUnownedTopologyOmitted => LossTaxonomy::TopologyNotTransferred,
-            Self::WriterEdgeRangeAssumed | Self::WriterSplineClaimAssumed => {
-                LossTaxonomy::TopologyGaugeSubstituted
-            }
+            Self::WriterEdgeRangeAssumed
+            | Self::WriterLoopClassificationAssumed
+            | Self::WriterSplineClaimAssumed => LossTaxonomy::TopologyGaugeSubstituted,
             Self::VertexToleranceWidened
             | Self::OccurrenceExpansionOutputTruncated
             | Self::OccurrenceExpansionDepthTruncated
+            | Self::OccurrenceExpansionCyclic
             | Self::OccurrenceRootInferenceBlocked
             | Self::OccurrencePlacementMalformed
             | Self::ProjectionInvalid => LossTaxonomy::DecodeDiagnostic,
@@ -277,6 +296,7 @@ impl IgesLossCode {
             | Self::EntityNotProjected => LossTaxonomy::RecordNotTyped,
             Self::BoundaryPcurveOutsideSupportDomain
             | Self::BoundaryPcurveDisagrees
+            | Self::BoundaryCurvesApart
             | Self::EdgeVertexDisagrees => LossTaxonomy::SourceTopologyInvalid,
             Self::BoundaryWindingUnresolved => LossTaxonomy::TopologyGaugeSubstituted,
             Self::TopologyFaceBoundaryUnstated => LossTaxonomy::TopologyNotTransferred,
@@ -323,6 +343,8 @@ impl IgesLossCode {
             Self::SplineClaimRecovered
             | Self::SplineDomainExtended
             | Self::LoopOrientationAssumed
+            | Self::FaceSenseAssumed
+            | Self::CompositeChildSenseAssumed
             | Self::RuledDevelopabilityRecovered
             | Self::OffsetSideAssumed
             | Self::GlobalSemanticContextSubstituted
@@ -363,6 +385,9 @@ impl IgesLossCode {
             Self::PointerUnresolved
             | Self::SplineDomainExtended
             | Self::EdgeVertexDisagrees
+            | Self::BoundaryCurvesApart
+            | Self::FaceSenseAssumed
+            | Self::CompositeChildSenseAssumed
             | Self::LoopOrientationAssumed
             | Self::DirectoryMetadataNoncanonical
             | Self::GlobalSemanticContextInvalid
@@ -408,6 +433,7 @@ mod tests {
                 "directory.metadata-noncanonical",
                 "occurrence.expansion-output-truncated",
                 "occurrence.expansion-depth-truncated",
+                "occurrence.expansion-cyclic",
                 "occurrence.root-inference-blocked",
                 "occurrence.placement-malformed",
                 "entity.retained-unprojected",
@@ -420,6 +446,8 @@ mod tests {
                 "topology.boundary-pcurve-outside-support-domain",
                 "topology.boundary-pcurve-disagrees",
                 "topology.edge-vertex-disagrees",
+                "topology.boundary-curves-apart",
+                "topology.face-sense-assumed",
                 "topology.loop-orientation-assumed",
                 "topology.boundary-winding-unresolved",
                 "topology.face-boundary-unstated",
@@ -460,6 +488,7 @@ mod tests {
                 "geometry.offset-side-assumed",
                 "geometry.spline-header-not-transferred",
                 "curve.composite-carrier-degraded",
+                "curve.composite-child-sense-assumed",
                 "global.metadata-field-unusable",
                 "global.semantic-context-substituted",
                 "global.semantic-context-invalid",
@@ -496,6 +525,8 @@ mod tests {
                 "writer.unowned-topology-omitted",
                 "writer.pcurve-metadata-not-represented",
                 "writer.loop-classification-omitted",
+                "writer.vertex-loop-omitted",
+                "writer.loop-classification-assumed",
                 "writer.spline-claim-sampled",
                 "writer.spline-claim-assumed",
                 "geometry.vertex-tolerance-widened",
@@ -532,10 +563,13 @@ mod tests {
                 "parameter.literal-unusable",
                 "geometry.spline-domain-extended",
                 "topology.edge-vertex-disagrees",
+                "topology.boundary-curves-apart",
+                "topology.face-sense-assumed",
                 "topology.loop-orientation-assumed",
                 "graph.pointer-unresolved",
                 "parameter.count-overdeclared",
                 "card.framing-recovered",
+                "curve.composite-child-sense-assumed",
                 "global.semantic-context-invalid",
                 "global.numeric-syntax-recovered",
                 "global.length-unit-unresolved",

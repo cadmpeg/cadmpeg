@@ -36,6 +36,9 @@ pub(crate) enum InventorLossCode {
     GeometryProceduralCurveApproximated,
     GeometryPcurveUndecoded,
     GeometryUseCurveIntervalInvalid,
+    GeometryVertexToleranceUnresolved,
+    GeometryEdgeToleranceUnresolved,
+    GeometrySupportChartUnresolved,
     SurfaceTorusSheetUnresolved,
     SurfaceTorusSheetAssumed,
     GeometryHelixAxisAssumed,
@@ -43,6 +46,7 @@ pub(crate) enum InventorLossCode {
     GeometryTolerantCoedgeExtensionTailUnread,
     TopologyFaceBoundaryUnstated,
     TopologyFacesNotEmitted,
+    TopologyShellUnprojected,
     TopologyBodyOutsideFinalSolid,
     RseSegmentPairUntyped,
     RseAuxiliarySectionUntyped,
@@ -65,6 +69,7 @@ pub(crate) enum InventorLossCode {
     SketchGroupMemberNative,
     SketchBoxRoleMismatch,
     SketchMemberCurveNative,
+    SketchMemberCurveFitted,
     SketchMemberCurveWeightsNative,
     SketchPolygonControlVerticesDiffer,
     SketchCircleParameterNative,
@@ -272,6 +277,7 @@ pub(crate) enum InventorLossCode {
     /// refused.
     ProteinGuidAmbiguous,
     MaterialDistanceUnitUntyped,
+    MaterialTextureUnresolved,
     MaterialTransparencyInvalid,
     AppearanceFaceOverrideUnresolved,
     AppearanceAdditionalStyleNative,
@@ -320,6 +326,7 @@ pub(crate) enum InventorLossCode {
     KernelDialectUnverified,
     KernelCarrierUnparseable,
     KernelRecordsUnread,
+    KernelRecordNameUnresolved,
     KernelHeaderMetadataUnresolved,
     KernelHeaderToleranceUnresolved,
     ContainerNoncanonical,
@@ -372,6 +379,9 @@ impl InventorLossCode {
             Self::GeometryProceduralCurveApproximated => "geometry.procedural-curve-approximated",
             Self::GeometryPcurveUndecoded => "geometry.pcurve-undecoded",
             Self::GeometryUseCurveIntervalInvalid => "geometry.use-curve-interval-invalid",
+            Self::GeometryVertexToleranceUnresolved => "geometry.vertex-tolerance-unresolved",
+            Self::GeometryEdgeToleranceUnresolved => "geometry.edge-tolerance-unresolved",
+            Self::GeometrySupportChartUnresolved => "geometry.support-chart-unresolved",
             Self::SurfaceTorusSheetUnresolved => "surface.torus-sheet-unresolved",
             Self::SurfaceTorusSheetAssumed => "surface.torus-sheet-assumed",
             Self::GeometryHelixAxisAssumed => "geometry.helix-axis-assumed",
@@ -383,6 +393,7 @@ impl InventorLossCode {
             }
             Self::TopologyFaceBoundaryUnstated => "topology.face-boundary-unstated",
             Self::TopologyFacesNotEmitted => "topology.faces-not-emitted",
+            Self::TopologyShellUnprojected => "topology.shell-unprojected",
             Self::TopologyBodyOutsideFinalSolid => "topology.body-outside-final-solid",
             Self::RseSegmentPairUntyped => "rse.segment-pair-untyped",
             Self::RseAuxiliarySectionUntyped => "rse.auxiliary-section-untyped",
@@ -405,6 +416,7 @@ impl InventorLossCode {
             Self::SketchGroupMemberNative => "sketch.group-member-native",
             Self::SketchBoxRoleMismatch => "sketch.box-role-mismatch",
             Self::SketchMemberCurveNative => "sketch.member-curve-native",
+            Self::SketchMemberCurveFitted => "sketch.member-curve-fitted",
             Self::SketchMemberCurveWeightsNative => "sketch.member-curve-weights-native",
             Self::SketchPolygonControlVerticesDiffer => "sketch.polygon-control-vertices-differ",
             Self::SketchCircleParameterNative => "sketch.circle-parameter-native",
@@ -661,6 +673,7 @@ impl InventorLossCode {
             Self::AppearanceDefaultUnresolved => "appearance.default-unresolved",
             Self::ProteinGuidAmbiguous => "protein.guid-ambiguous",
             Self::MaterialDistanceUnitUntyped => "material.distance-unit-untyped",
+            Self::MaterialTextureUnresolved => "material.texture-unresolved",
             Self::MaterialTransparencyInvalid => "material.transparency-invalid",
             Self::AppearanceFaceOverrideUnresolved => "appearance.face-override-unresolved",
             Self::AppearanceAdditionalStyleNative => "appearance.additional-style-native",
@@ -691,6 +704,7 @@ impl InventorLossCode {
             Self::KernelDialectUnverified => "source.kernel-dialect-unverified",
             Self::KernelCarrierUnparseable => "source.kernel-carrier-unparseable",
             Self::KernelRecordsUnread => "source.kernel-records-unread",
+            Self::KernelRecordNameUnresolved => "source.kernel-record-name-unresolved",
             Self::KernelHeaderMetadataUnresolved => "source.kernel-header-metadata-unresolved",
             Self::KernelHeaderToleranceUnresolved => "source.kernel-header-tolerance-unresolved",
             Self::ContainerNoncanonical => "container.noncanonical",
@@ -745,6 +759,9 @@ impl InventorLossCode {
             | Self::GeometryProceduralSurfaceNotTransferred
             | Self::GeometryPcurveUndecoded
             | Self::GeometryUseCurveIntervalInvalid
+            | Self::GeometryVertexToleranceUnresolved
+            | Self::GeometryEdgeToleranceUnresolved
+            | Self::GeometrySupportChartUnresolved
             | Self::SurfaceTorusSheetUnresolved
             | Self::AssemblyChangedSolidNative
             | Self::AssemblyCosmeticWeldNative => LossTaxonomy::GeometryNotTransferred,
@@ -755,6 +772,7 @@ impl InventorLossCode {
             | Self::GeometryProceduralCurveApproximated => LossTaxonomy::ProceduralReduced,
             Self::TopologyFaceBoundaryUnstated
             | Self::TopologyFacesNotEmitted
+            | Self::TopologyShellUnprojected
             | Self::TopologyBodyOutsideFinalSolid => LossTaxonomy::TopologyNotTransferred,
             Self::DrawingNativeOnly
             | Self::RseSegmentPairUntyped
@@ -776,6 +794,7 @@ impl InventorLossCode {
                 LossTaxonomy::RecordNotTyped
             }
             Self::KernelHeaderMetadataUnresolved
+            | Self::KernelRecordNameUnresolved
             | Self::ContainerNoncanonical
             | Self::PropertySetCodePageAssumed
             | Self::RseRecordSelectorAssumed => LossTaxonomy::NoncanonicalSourceSyntax,
@@ -931,6 +950,7 @@ impl InventorLossCode {
             | Self::SketchBoxRoleMismatch
             | Self::SketchMemberCurveWeightsNative
             | Self::SketchMemberCurveNative
+            | Self::SketchMemberCurveFitted
             | Self::SketchPolygonControlVerticesDiffer
             | Self::SketchCircleParameterNative
             | Self::SketchSplinePointNative
@@ -995,6 +1015,7 @@ impl InventorLossCode {
             | Self::AppearanceDefaultUnresolved
             | Self::ProteinGuidAmbiguous
             | Self::MaterialDistanceUnitUntyped
+            | Self::MaterialTextureUnresolved
             | Self::MaterialTransparencyInvalid
             | Self::AppearanceAdditionalStyleNative
             | Self::AppearanceFaceOverrideUnresolved => LossTaxonomy::MaterialNotTransferred,
@@ -1063,6 +1084,9 @@ mod tests {
                 "geometry.procedural-curve-approximated",
                 "geometry.pcurve-undecoded",
                 "geometry.use-curve-interval-invalid",
+                "geometry.vertex-tolerance-unresolved",
+                "geometry.edge-tolerance-unresolved",
+                "geometry.support-chart-unresolved",
                 "surface.torus-sheet-unresolved",
                 "surface.torus-sheet-assumed",
                 "geometry.helix-axis-assumed",
@@ -1070,6 +1094,7 @@ mod tests {
                 "geometry.tolerant-coedge-extension-tail-unread",
                 "topology.face-boundary-unstated",
                 "topology.faces-not-emitted",
+                "topology.shell-unprojected",
                 "topology.body-outside-final-solid",
                 "rse.segment-pair-untyped",
                 "rse.auxiliary-section-untyped",
@@ -1092,6 +1117,7 @@ mod tests {
                 "sketch.group-member-native",
                 "sketch.box-role-mismatch",
                 "sketch.member-curve-native",
+                "sketch.member-curve-fitted",
                 "sketch.member-curve-weights-native",
                 "sketch.polygon-control-vertices-differ",
                 "sketch.circle-parameter-native",
@@ -1280,6 +1306,7 @@ mod tests {
                 "appearance.default-unresolved",
                 "protein.guid-ambiguous",
                 "material.distance-unit-untyped",
+                "material.texture-unresolved",
                 "material.transparency-invalid",
                 "appearance.face-override-unresolved",
                 "appearance.additional-style-native",
@@ -1308,6 +1335,7 @@ mod tests {
                 "source.kernel-dialect-unverified",
                 "source.kernel-carrier-unparseable",
                 "source.kernel-records-unread",
+                "source.kernel-record-name-unresolved",
                 "source.kernel-header-metadata-unresolved",
                 "source.kernel-header-tolerance-unresolved",
                 "container.noncanonical",

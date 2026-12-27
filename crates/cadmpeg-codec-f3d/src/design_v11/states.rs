@@ -102,12 +102,10 @@ use cadmpeg_core::decode::{
 };
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
-#[cfg(test)]
-use cadmpeg_ir::design::edit::state_view::ResolvedStateView;
 use cadmpeg_ir::design::evaluation::{
     BaseChain, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
-use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily, StoredOrigin};
 use cadmpeg_ir::design::ids::EvaluationId;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::names::NameEntry;
@@ -123,6 +121,8 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{BodyId, Identity, OccurrenceId, ProductDefinitionId, UnknownId};
 use cadmpeg_ir::native::{native_record_id, NativeToken};
+#[cfg(test)]
+use cadmpeg_ir::queries::state_view::ResolvedStateView;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::{ArenaRecord, EntitySchema};
 use cadmpeg_ir::unknown::UnknownRecord;
@@ -157,6 +157,7 @@ pub(crate) mod memo;
 mod owned;
 pub(crate) mod steps;
 
+use super::output_states::{self, StatedOutputs};
 use super::stored::consumed as stored_consumed;
 use consumed::{ConsumedTimeline, PlannedWants, RankedWant};
 use memo::{
@@ -168,7 +169,10 @@ use memo::{
     MAX_MANDATORY_CANDIDATE_BYTES,
 };
 pub(crate) use memo::{MemberOutcome, MemberScanMode, PendingScope, ReplayReceipt};
-use steps::{Change, Current, CurrentIndex, Source, StepStop, Stepper, Steps, Target};
+use steps::{
+    Change, CompactChangeDelta, CompactTopologyEdits, Current, CurrentIndex, PartialGlobalHandles,
+    Source, StepStop, Stepper, Steps, Target,
+};
 
 #[cfg(test)]
 thread_local! {
@@ -183,6 +187,8 @@ static SPECULATIVE_RESERVATION_DENIALS: AtomicUsize = AtomicUsize::new(0);
 static LATER_FORK_EVICTIONS: AtomicUsize = AtomicUsize::new(0);
 #[cfg(test)]
 static WAVE_LAUNCHES: AtomicUsize = AtomicUsize::new(0);
+#[cfg(test)]
+static MAX_HEAVY_CONCURRENT_SEEN: AtomicUsize = AtomicUsize::new(0);
 
 #[cfg(test)]
 fn reset_perf_counters() {
@@ -196,6 +202,7 @@ fn reset_wave_counters() {
     SPECULATIVE_RESERVATION_DENIALS.store(0, Relaxed);
     LATER_FORK_EVICTIONS.store(0, Relaxed);
     WAVE_LAUNCHES.store(0, Relaxed);
+    MAX_HEAVY_CONCURRENT_SEEN.store(0, Relaxed);
 }
 
 #[cfg(test)]
@@ -226,6 +233,11 @@ fn later_fork_evictions() -> usize {
 #[cfg(test)]
 fn wave_launches() -> usize {
     WAVE_LAUNCHES.load(Relaxed)
+}
+
+#[cfg(test)]
+fn max_heavy_concurrent_seen() -> usize {
+    MAX_HEAVY_CONCURRENT_SEEN.load(Relaxed)
 }
 
 fn active_ledger() -> MemoryLedger {
@@ -279,19 +291,18 @@ impl ScopeCurrentIndex {
                     scope.definition
                 ))
             })?;
-        let whole = std::ptr::eq(view.records(), &raw const ir.geometry);
+        let whole = view.is_whole_extent() && std::ptr::eq(view.records(), &raw const ir.geometry);
         let owners = view.owners().clone();
         let names = view.names().clone();
-        let extent = if whole {
-            CurrentExtent::Whole
+        let (extent, index) = if whole {
+            let index = CurrentIndex::new_whole(&ir.geometry);
+            (CurrentExtent::Whole, index)
         } else {
-            CurrentExtent::Partial(Box::new(view.into_records()))
+            let handles = PartialGlobalHandles::capture(&view);
+            let topology = view.into_records();
+            let index = CurrentIndex::new_partial(&topology, handles);
+            (CurrentExtent::Partial(Box::new(topology)), index)
         };
-        let records = match &extent {
-            CurrentExtent::Whole => &ir.geometry,
-            CurrentExtent::Partial(topology) => topology,
-        };
-        let index = CurrentIndex::new(records);
         Ok(Self {
             extent,
             owners,
@@ -306,7 +317,7 @@ impl ScopeCurrentIndex {
             CurrentExtent::Partial(topology) => topology,
         };
         ScopeCurrentView {
-            current: Current::from_index(records, &self.index),
+            current: Current::from_index(records, &ir.geometry, &self.index),
             owners: &self.owners,
             names: &self.names,
         }
@@ -323,7 +334,7 @@ impl<'a> ScopeCurrentView<'a> {
     #[cfg(test)]
     fn from_resolved(view: &'a ResolvedStateView<'_>) -> Self {
         Self {
-            current: Current::new(view.records()),
+            current: Current::from_records_only(view.records()),
             owners: view.owners(),
             names: view.names(),
         }
@@ -352,7 +363,7 @@ pub(crate) struct Scope {
 
 #[cfg(test)]
 impl Scope {
-    pub(super) fn of_items(
+    pub(crate) fn of_items(
         definition: ProductDefinitionId,
         members: Vec<Member>,
         items: BTreeMap<FeatureId, (String, u64)>,
@@ -385,6 +396,8 @@ pub(crate) struct Projection {
     pub(crate) marks: Vec<super::exactness::Mark>,
     pub(crate) head_consumed: BTreeMap<(String, u64), BodyId>,
     pub(crate) restated: stored_consumed::Restated,
+    /// The features whose changed bodies the stored states give.
+    pub(crate) stated_outputs: StatedOutputs,
 }
 
 pub(crate) struct PreparedScopeProjection {
@@ -394,6 +407,10 @@ pub(crate) struct PreparedScopeProjection {
     losses: Vec<LossNote>,
     head_consumed: BTreeMap<(String, u64), BodyId>,
     pairs: stored_consumed::PairBodies,
+    /// The bodies of each feature that are not current.
+    unbound: BTreeMap<FeatureId, output_states::Unbound>,
+    /// The features whose state after them the walk infers.
+    inferred: BTreeSet<FeatureId>,
 }
 
 enum PreparedOutcome {
@@ -492,7 +509,7 @@ pub(crate) fn prepare_projection(
         run,
         (Some(0), pending),
     )?;
-    settled.materialize(|receipt, scope_index| {
+    settled.materialize(&ir.geometry, |receipt, scope_index| {
         replay_spilled_pass1(receipt, ir, records, walk, (scope, tails), run, scope_index)
     })
 }
@@ -501,7 +518,7 @@ struct PackedIdSet {
     bytes: Vec<u8>,
     starts: Vec<usize>,
     slots: Vec<usize>,
-    hasher: cadmpeg_ir::index::FastBuildHasher,
+    hasher: cadmpeg_ir::identity_hash::FastBuildHasher,
 }
 
 impl PackedIdSet {
@@ -520,7 +537,7 @@ impl PackedIdSet {
             .map_or(16, |n| n.max(16));
         let mut slots: Vec<usize> = std::iter::repeat_n(0usize, cap).collect();
         let mask = cap - 1;
-        let hasher = cadmpeg_ir::index::FastBuildHasher::default();
+        let hasher = cadmpeg_ir::identity_hash::FastBuildHasher::default();
         for idx in 0..count {
             let entry = &bytes[starts[idx]..starts[idx + 1]];
             let Some(mut slot) = Self::slot_index(hasher.hash_one(entry), mask) else {
@@ -713,10 +730,7 @@ pub(crate) fn add_owned_states_pending(
     };
     let scan_mode = match &pending.outcome {
         PendingOutcome::Resident { receipt, .. } | PendingOutcome::Spilled(receipt) => {
-            match receipt.scan_mode {
-                MemberScanMode::MemberHistoryScan => MemberScanMode::MemberScan,
-                other => other,
-            }
+            receipt.scan_mode
         }
         PendingOutcome::Unread(_) => MemberScanMode::Standalone,
     };
@@ -815,6 +829,9 @@ pub(crate) fn add_owned_states_pending(
         pending.memo.clear();
         let empty_memo = FastSet::default();
         pending.arena.sweep(&live_mandatory, &empty_memo);
+        if !matches!(pending.outcome, PendingOutcome::Spilled(_)) {
+            release_unpinned_history_raw(walk.histories);
+        }
         return Ok(pending);
     };
     let candidate_ids = read.projection.eval_ids();
@@ -836,7 +853,7 @@ pub(crate) fn add_owned_states_pending(
         let empty_memo = FastSet::default();
         pending.arena.sweep(&winning_roots, &empty_memo);
         pending.outcome = PendingOutcome::Resident {
-            projection: read.projection,
+            projection: Box::new(read.projection),
             receipt,
         };
     } else {
@@ -848,6 +865,9 @@ pub(crate) fn add_owned_states_pending(
         pending.memo.clear();
         let empty_memo = FastSet::default();
         pending.arena.sweep(&pass1_roots, &empty_memo);
+    }
+    if !matches!(pending.outcome, PendingOutcome::Spilled(_)) {
+        release_unpinned_history_raw(walk.histories);
     }
     Ok(pending)
 }
@@ -1084,6 +1104,7 @@ fn attempt_deferred(
     let mut carried = Vec::new();
     let mut found = Vec::new();
     let mut head_consumed = BTreeMap::new();
+    let mut inferred = BTreeSet::new();
     let mut unread = BTreeMap::new();
     let mut reader = Reader {
         workers: workers.max(1),
@@ -1102,6 +1123,7 @@ fn attempt_deferred(
         digests: DigestCache::with_ledger(config.ledger, MAX_DIGEST_CACHE_BYTES),
         losses: &mut found,
         head_consumed: &mut head_consumed,
+        inferred: &mut inferred,
     };
     let read = reader.read_deferred(
         walk.histories,
@@ -1124,6 +1146,7 @@ fn attempt_deferred(
             Some(((stream.to_owned(), suffix), body.cloned()))
         })
         .collect::<stored_consumed::PairBodies>();
+    let unbound = output_states::unbound(records, scope, &pairs);
     let read = match read {
         Ok(Ok(())) => current_base_deferred(&local, ir, scope, &mut items)
             .map(|()| Ok(()))
@@ -1153,6 +1176,8 @@ fn attempt_deferred(
             left,
             spare,
             projection: DeferredScopeProjection {
+                unbound,
+                inferred,
                 items,
                 stated_bodies: stated_bodies_set,
                 carried,
@@ -1181,6 +1206,7 @@ fn attempt(
     let mut found = Vec::new();
     let mut head_consumed = BTreeMap::new();
     let mut unread = BTreeMap::new();
+    let mut inferred = BTreeSet::new();
     let ledger = active_ledger();
     let mut reader = Reader {
         workers: workers.max(1),
@@ -1199,6 +1225,7 @@ fn attempt(
         digests: DigestCache::with_ledger(&ledger, MAX_DIGEST_CACHE_BYTES),
         losses: &mut found,
         head_consumed: &mut head_consumed,
+        inferred: &mut inferred,
     };
     let read = reader.read(walk.histories, scope_index, &mut evaluations, &mut carried);
     let projected_ends = reader.projected_ends;
@@ -1215,6 +1242,7 @@ fn attempt(
             Some(((stream.to_owned(), suffix), body.cloned()))
         })
         .collect::<stored_consumed::PairBodies>();
+    let unbound = output_states::unbound(records, scope, &pairs);
     let read = match read {
         Ok(Ok(())) => current_base(&local, ir, scope, &mut evaluations).map(|()| Ok(())),
         other => other,
@@ -1253,6 +1281,8 @@ fn attempt(
                 losses: found,
                 head_consumed,
                 pairs,
+                unbound,
+                inferred,
             },
         },
     ))
@@ -1273,10 +1303,13 @@ pub(crate) fn commit_projection(
             losses: found,
             head_consumed,
             pairs,
+            unbound,
+            inferred,
         }) => {
             losses.extend(found);
             ir.design.evaluations.extend(evaluations);
             let restated = stored_consumed::restate(ctx, ir, scope, &pairs, losses)?;
+            let stated_outputs = StatedOutputs::read(ctx, ir, scope, &unbound, &inferred);
             let mut marks = Vec::new();
             super::input_faces::resolve(ctx, ir, scope, &mut marks, losses)?;
             Ok(Projection {
@@ -1285,6 +1318,7 @@ pub(crate) fn commit_projection(
                 marks,
                 head_consumed,
                 restated,
+                stated_outputs,
             })
         }
         PreparedOutcome::Unread(loss) => {
@@ -1300,7 +1334,7 @@ fn current_base_deferred(
     scope: &Scope,
     items: &mut Vec<DeferredItem>,
 ) -> Result<(), CodecError> {
-    let Position::After(Member::Feature(feature)) = &scope.at else {
+    let Some(feature) = scope.at.feature() else {
         return Ok(());
     };
     let Ok(configuration) = configuration(ir, &scope.definition) else {
@@ -1347,7 +1381,7 @@ fn current_base(
     scope: &Scope,
     out: &mut Vec<Evaluation>,
 ) -> Result<(), CodecError> {
-    let Position::After(Member::Feature(feature)) = &scope.at else {
+    let Some(feature) = scope.at.feature() else {
         return Ok(());
     };
     let Ok(configuration) = configuration(ir, &scope.definition) else {
@@ -1374,16 +1408,17 @@ fn current_base(
     };
     ctx.charge_entities(1, "project F3D current stored feature state")?;
     out.push(Evaluation {
-        id: evaluation_id(stream, *record)?,
-        scope: scope.definition.clone(),
         configuration: configuration.cloned(),
-        of: Evaluated::State(scope.at.clone()),
-        status: EvaluationStatus::Current,
         content: Some(StateContent {
             base: StateBase::Current(scope.at.clone()),
             delta: StateDelta::default(),
         }),
-        native_ref: None,
+        ..Evaluation::new(
+            evaluation_id(stream, *record)?,
+            scope.definition.clone(),
+            Evaluated::State(scope.at.clone()),
+            EvaluationStatus::Current,
+        )
     });
     Ok(())
 }
@@ -1512,6 +1547,13 @@ fn role(operation: &FeatureOperation) -> Role {
             tessellations,
             ..
         } if bodies.is_empty() && !tessellations.is_empty() => Role::Outside,
+        // Only the item of a derive record that names no scope is a link
+        // without a body list.
+        FeatureOperation::Stored {
+            bodies: None,
+            origin: StoredOrigin::Linked(_),
+            ..
+        } => Role::Context,
         FeatureOperation::Unresolved { family, .. } => match family {
             OperationFamily::RigidGroup => Role::Inert,
             OperationFamily::Joint
@@ -1682,8 +1724,8 @@ impl Entry<'_> {
 fn linking_items<'t>(
     tails: &Tails<'t>,
     items: &FastSet<(&'t str, u64)>,
-) -> HashMap<(&'t str, u64), u64> {
-    let mut linking = HashMap::new();
+) -> FastMap<(&'t str, u64), u64> {
+    let mut linking = FastMap::default();
     for &(stream, item) in items {
         let linked = tails
             .get(&(stream, item))
@@ -1698,9 +1740,9 @@ fn linking_items<'t>(
     linking
 }
 
-fn part_holder(
+fn part_holder<S: std::hash::BuildHasher>(
     tails: &Tails<'_>,
-    linking: &HashMap<(&str, u64), u64>,
+    linking: &HashMap<(&str, u64), u64, S>,
     histories: &[History<'_>],
     (stream, item): (&str, u64),
     record: u64,
@@ -1741,10 +1783,10 @@ fn part_holder(
 fn part_items<'t>(
     tails: &Tails<'t>,
     items: &FastSet<(&'t str, u64)>,
-    linking: &HashMap<(&'t str, u64), u64>,
+    linking: &FastMap<(&'t str, u64), u64>,
     histories: &[History<'_>],
-) -> HashMap<(&'t str, u64), u64> {
-    let mut parts = HashMap::new();
+) -> FastMap<(&'t str, u64), u64> {
+    let mut parts = FastMap::default();
     for &(stream, item) in items {
         let linked = tails
             .get(&(stream, item))
@@ -1760,11 +1802,11 @@ fn part_items<'t>(
     parts
 }
 
-fn linked(
+fn linked<S: std::hash::BuildHasher>(
     tails: &Tails<'_>,
     entry: &Entry<'_>,
     items: &FastSet<(&str, u64)>,
-    linking: &HashMap<(&str, u64), u64>,
+    linking: &HashMap<(&str, u64), u64, S>,
     histories: &[History<'_>],
 ) -> Result<Vec<(u64, Kind)>, String> {
     if entry.stateless {
@@ -2585,14 +2627,14 @@ fn design_null_keys(
     out
 }
 
-fn history_links(
+fn history_links<S: std::hash::BuildHasher>(
     bindings: &[DesignBodyBinding],
     prefix: &str,
     names: &[&str],
     entries: &[Entry<'_>],
-    parts: &HashMap<(&str, u64), u64>,
+    parts: &HashMap<(&str, u64), u64, S>,
 ) -> Vec<BTreeSet<usize>> {
-    let mut items = HashMap::<_, BTreeSet<usize>>::new();
+    let mut items = FastMap::<_, BTreeSet<usize>>::default();
     for entry in entries {
         let mut parts = entry.kind.parts().map(|part| part.history).peekable();
         let deleted = entry.deleted_in.filter(|_| parts.peek().is_none());
@@ -2783,12 +2825,9 @@ fn unstated(
 }
 
 fn emitted_planned(planned: &[Planned], entries: &[Entry<'_>], out: &[Evaluation]) -> usize {
-    let emitted: HashSet<&FeatureId> = out
+    let emitted: FastSet<&FeatureId> = out
         .iter()
-        .filter_map(|evaluation| match &evaluation.of {
-            Evaluated::State(Position::After(Member::Feature(feature))) => Some(feature),
-            _ => None,
-        })
+        .filter_map(|evaluation| evaluation.of.state()?.feature())
         .collect();
     planned
         .iter()
@@ -2913,6 +2952,23 @@ fn placed(
                 entry.feature, histories[history].blob.stream
             )))
         })
+        .collect()
+}
+
+/// The features of `gaps`, and those of the items `placed`, each an index into
+/// `entries`: the walk infers the state after each.
+fn inferred_features(
+    entries: &[Entry<'_>],
+    gaps: &[Stop],
+    placed: &[(usize, String)],
+) -> BTreeSet<FeatureId> {
+    gaps.iter()
+        .flat_map(|gap| gap.features.iter().cloned())
+        .chain(
+            placed
+                .iter()
+                .map(|(index, _)| entries[*index].feature.clone()),
+        )
         .collect()
 }
 
@@ -3123,7 +3179,7 @@ fn earlier_states<'a>(
             let inserted = content.delta.records.bodies.iter().map(|body| &body.id);
             held.extend(inserted.filter(counted));
         }
-        let Evaluated::State(Position::After(Member::Feature(feature))) = &evaluation.of else {
+        let Some(feature) = evaluation.of.state().and_then(Position::feature) else {
             continue;
         };
         if earlier.contains(feature) {
@@ -3143,7 +3199,12 @@ fn earlier_states_deferred<'a>(
     start: &Start,
     space: &str,
     emitted: &[Planned],
-    (current, items, arena): (&'a BTreeSet<BodyId>, &'a [DeferredItem], &'a WalkArena),
+    (current, items, arena, global): (
+        &'a BTreeSet<BodyId>,
+        &'a [DeferredItem],
+        &'a WalkArena,
+        &'a Topology,
+    ),
 ) -> Option<EarlierStates<'a>> {
     let position = entries[start.entry].position;
     let before = entries[..start.entry].iter().rposition(|entry| {
@@ -3174,7 +3235,7 @@ fn earlier_states_deferred<'a>(
     };
     let mut stated = false;
     let mut observe = |of: &'a Evaluated, held: &BTreeSet<&'a BodyId>| {
-        let Evaluated::State(Position::After(Member::Feature(feature))) = of else {
+        let Some(feature) = of.state().and_then(Position::feature) else {
             return;
         };
         if earlier.contains(feature) {
@@ -3201,7 +3262,11 @@ fn earlier_states_deferred<'a>(
                 }
                 for &change_ref in &step.delta.changes {
                     if let Some(delta) = arena.delta_ref(change_ref) {
-                        let inserted = delta.records.bodies.iter().map(|body| &body.id);
+                        let inserted = delta
+                            .records
+                            .bodies
+                            .iter()
+                            .map(|edit| &edit.resolve(&global.bodies).id);
                         held.extend(inserted.filter(counted));
                     }
                 }
@@ -3221,25 +3286,15 @@ fn emitted_planned_deferred(
     entries: &[Entry<'_>],
     items: &[DeferredItem],
 ) -> usize {
-    let mut emitted = HashSet::<&FeatureId>::new();
+    let mut emitted = FastSet::<&FeatureId>::default();
     for item in items {
         match item {
             DeferredItem::Stepped(step) => {
-                if let Evaluated::State(Position::After(Member::Feature(feature))) = &step.first.of
-                {
-                    emitted.insert(feature);
-                }
-                for header in &step.rest {
-                    if let Evaluated::State(Position::After(Member::Feature(feature))) = &header.of
-                    {
-                        emitted.insert(feature);
-                    }
-                }
+                let steps = std::iter::once(&step.first).chain(&step.rest);
+                emitted.extend(steps.filter_map(|header| header.of.state()?.feature()));
             }
             DeferredItem::Empty(header) => {
-                if let Evaluated::State(Position::After(Member::Feature(feature))) = &header.of {
-                    emitted.insert(feature);
-                }
+                emitted.extend(header.of.state().and_then(Position::feature));
             }
         }
     }
@@ -3677,6 +3732,8 @@ struct Reader<'r, 'c> {
     digests: DigestCache,
     losses: &'r mut Vec<LossNote>,
     head_consumed: &'r mut BTreeMap<(String, u64), BodyId>,
+    /// The features whose state after them the walk infers.
+    inferred: &'r mut BTreeSet<FeatureId>,
 }
 
 fn contradicted_owned(
@@ -3952,6 +4009,8 @@ impl<'r> Reader<'r, '_> {
                         .filter_map(|stop| stopped(&scope.definition, stop)),
                 ),
         );
+        self.inferred
+            .extend(inferred_features(&entries, &gaps, &inferred));
         let starts = body_starts(&entries, &histories, self.body_states);
         let first_start = self.losses.len();
         self.losses.extend(unstated_starts(
@@ -4156,10 +4215,13 @@ impl<'r> Reader<'r, '_> {
                 start,
                 &histories[start.history].space,
                 &planned[..emitted],
-                (&scope.bodies, &items_out[..], arena),
+                (&scope.bodies, &items_out[..], arena, &ir.geometry),
             ) else {
                 continue;
             };
+            let named = |feature: &&FeatureId| states.features.contains(feature.as_str());
+            self.inferred
+                .extend(scope.items.keys().filter(named).cloned());
             match held_start(&scope.definition, &entries, &histories, start, states) {
                 Some(loss) => self.losses[first_start + index] = loss,
                 None => {
@@ -4313,6 +4375,8 @@ impl<'r> Reader<'r, '_> {
                         .filter_map(|stop| stopped(&scope.definition, stop)),
                 ),
         );
+        self.inferred
+            .extend(inferred_features(&entries, &gaps, &inferred));
         let starts = body_starts(&entries, &histories, self.body_states);
         let first_start = self.losses.len();
         self.losses.extend(unstated_starts(
@@ -4473,6 +4537,9 @@ impl<'r> Reader<'r, '_> {
             ) else {
                 continue;
             };
+            let named = |feature: &&FeatureId| states.features.contains(feature.as_str());
+            self.inferred
+                .extend(scope.items.keys().filter(named).cloned());
             match held_start(&scope.definition, &entries, &histories, start, states) {
                 Some(loss) => self.losses[first_start + index] = loss,
                 None => {
@@ -4554,11 +4621,11 @@ impl<'r> Reader<'r, '_> {
         }))
     }
 
-    fn consumed(
+    fn consumed<S: std::hash::BuildHasher>(
         &self,
         histories: &[History<'_>],
         owners: &[Option<ProductDefinitionId>],
-        parts: &HashMap<(&str, u64), u64>,
+        parts: &HashMap<(&str, u64), u64, S>,
         current_owners: &BTreeMap<BodyId, ProductDefinitionId>,
     ) -> Vec<Consumed> {
         let mut out = histories
@@ -4730,7 +4797,11 @@ impl<'r> Reader<'r, '_> {
             let stored = arena
                 .take_walk(walk_id)
                 .ok_or_else(|| CodecError::malformed("missing walk slot in arena"))?;
-            out.push(stored.outcome.map(StoredWalkSteps::into_walk));
+            out.push(
+                stored
+                    .outcome
+                    .map(|steps| steps.into_walk(&self.ir.geometry)),
+            );
         }
         Ok(out)
     }
@@ -4756,7 +4827,7 @@ impl<'r> Reader<'r, '_> {
         const HEAVY_BYTES: usize = 4 << 20;
         const SPECULATIVE_TRACE_PAD_BYTES: u64 = 512;
         struct WalkAttempt {
-            walk: Result<Walk, String>,
+            walk: Result<StoredWalkSteps, String>,
             items: Vec<usize>,
             stop: usize,
             cancelled: bool,
@@ -4923,13 +4994,13 @@ impl<'r> Reader<'r, '_> {
                         "the records of its head differ from the current geometry".to_owned()
                     );
                 }
-                Ok(Walk {
+                Ok(StoredWalkSteps::from_compact_walk(
                     read,
-                    steps: stepper.finish(),
-                })
+                    stepper.finish_compact(),
+                ))
             });
             let mut stop = Reach::default();
-            stop.walked(&walk, &items, head, wants, index);
+            stop.walked_stored(&walk, &items, head, wants, index);
             Ok(WalkAttempt {
                 walk,
                 items,
@@ -4986,28 +5057,23 @@ impl<'r> Reader<'r, '_> {
 
         let outer_workers = self.workers;
         let active_outer = AtomicUsize::new(0);
-        let heavy_total_bytes: usize = remaining_heavy
+        let max_heavy_blob = remaining_heavy
             .iter()
             .map(|&i| histories[i].blob.len())
-            .sum();
-        let heavy_concurrent = if remaining_heavy.len() >= 2 && heavy_total_bytes <= (64 << 20) {
-            2
-        } else {
-            1
-        };
+            .max()
+            .unwrap_or(0);
+        let (heavy_concurrent, heavy_wave_cap) =
+            heavy_concurrency_plan(workers, remaining_heavy.len(), max_heavy_blob);
+        #[cfg(test)]
+        if remaining_heavy.len() >= 2 {
+            MAX_HEAVY_CONCURRENT_SEEN.fetch_max(heavy_concurrent, Relaxed);
+        }
         let mut options = ForkOptions {
             workers: workers.max(1),
             max_inflight_weight: Some(NORMAL_WINDOW),
         }
         .with_heavy_weight(u64_from_index(HEAVY_BYTES));
         options.max_heavy_concurrent = heavy_concurrent;
-        let heavy_inner_workers = if heavy_concurrent > 1 {
-            (outer_workers / (heavy_concurrent * 4)).max(1)
-        } else {
-            outer_workers.max(1)
-        };
-        let use_heavy_first =
-            workers > 1 && remaining_heavy.len() > 1 && !remaining_normal.is_empty();
         let active_pool = crate::archive_pool::active_pool();
 
         let mut held_heavy: BTreeMap<usize, Forked<SpeculativeOutcome>> = BTreeMap::new();
@@ -5018,7 +5084,6 @@ impl<'r> Reader<'r, '_> {
         let step = (2 * workers.max(1)).clamp(16, 32);
 
         let speculate_batch = |batch: &[usize],
-                               is_heavy_batch: bool,
                                reach_val: usize,
                                work_rem: usize,
                                rev_rem: usize,
@@ -5027,6 +5092,12 @@ impl<'r> Reader<'r, '_> {
             #[cfg(test)]
             WAVE_LAUNCHES.fetch_add(1, Relaxed);
 
+            let batch_heavy_count = batch
+                .iter()
+                .filter(|&&i| histories[i].blob.len() >= HEAVY_BYTES)
+                .count();
+            let active_heavy = heavy_concurrent.min(batch_heavy_count).max(1);
+            let heavy_inner_workers = heavy_inner_workers_for(outer_workers, active_heavy);
             let shared = AtomicUsize::new(reach_val);
             let state_pool = Arc::new(AtomicWorkPool::new(work_rem, workers));
             let revision_pool = Arc::new(AtomicWorkPool::new(rev_rem, workers));
@@ -5045,14 +5116,14 @@ impl<'r> Reader<'r, '_> {
                         let local_revision =
                             Rc::new(WorkBudget::drawing_from(&revision_pool, rev_rem));
                         let active = active_outer.load(Relaxed).max(1);
-                        let item_workers =
-                            if is_heavy_batch || histories[index].blob.len() >= HEAVY_BYTES {
-                                heavy_inner_workers
-                            } else if active < outer_workers && batch.len() < outer_workers {
-                                (outer_workers / active).clamp(1, 4)
-                            } else {
-                                1
-                            };
+                        let is_heavy_item = histories[index].blob.len() >= HEAVY_BYTES;
+                        let item_workers = if is_heavy_item {
+                            heavy_inner_workers
+                        } else if active < outer_workers && batch.len() < outer_workers {
+                            (outer_workers / active).clamp(1, 4)
+                        } else {
+                            1
+                        };
                         let attempt = read(
                             local,
                             &local_reader,
@@ -5069,7 +5140,7 @@ impl<'r> Reader<'r, '_> {
                         {
                             return None;
                         }
-                        let stored_walk = attempt.walk.map(StoredWalkSteps::from_walk);
+                        let stored_walk = attempt.walk;
                         let est_bytes = estimate_walk_bytes_with_trace_estimate(
                             &stored_walk,
                             SPECULATIVE_TRACE_PAD_BYTES,
@@ -5080,7 +5151,7 @@ impl<'r> Reader<'r, '_> {
                             SPECULATIVE_RESERVATION_DENIALS.fetch_add(1, Relaxed);
                             return Some(SpeculativeOutcome::ReservationDenied);
                         };
-                        if !attempt.cancelled && !is_heavy_batch {
+                        if !attempt.cancelled && !is_heavy_item {
                             shared.fetch_min(attempt.stop, Relaxed);
                         }
                         Some(SpeculativeOutcome::Complete(Box::new(
@@ -5102,26 +5173,6 @@ impl<'r> Reader<'r, '_> {
             (paired, complete)
         };
 
-        // Heavy-first pre-launch when both heavy and normal misses exist.
-        if use_heavy_first {
-            let heavy_batch: Vec<usize> = remaining_heavy.iter().copied().collect();
-            remaining_heavy.clear();
-            let (forks, complete) = speculate_batch(
-                &heavy_batch,
-                true,
-                reach.0,
-                reader.work.remaining(),
-                revision_work.remaining(),
-                config.ledger,
-            );
-            for (idx, fork) in forks {
-                held_heavy.insert(idx, fork);
-            }
-            if !complete {
-                wave_aborted_by_refusal = true;
-            }
-        }
-
         // Shared post-commit helper (single debit on PendingDebit, zero double-debit on AlreadyDebited).
         let commit_post = |reader: &stored_states::StateReader,
                            revision_work: &Rc<WorkBudget>,
@@ -5141,8 +5192,16 @@ impl<'r> Reader<'r, '_> {
             if let Some(stop) = stop {
                 reach.0 = reach.0.min(stop);
             }
-            if memo_enabled && cacheable {
-                memo.insert(key, walk_id, arena);
+            if memo_enabled {
+                if cacheable {
+                    memo.insert(key, walk_id, arena);
+                }
+            } else if let Some((pool, scope)) = &active_pool {
+                if let Some(history) = histories.get(key.history_index) {
+                    let raw_key =
+                        crate::archive_pool::RawBufferKey::new(scope.as_str(), history.blob.stream);
+                    pool.release_raw_if_unpinned(&raw_key);
+                }
             }
         };
 
@@ -5260,7 +5319,17 @@ impl<'r> Reader<'r, '_> {
                     }
                 }
             } else {
-                // Not held: decide whether to launch a new speculative wave for misses!
+                // Recover from a transient single-history pressure spike once memory
+                // drops back below half of the soft ledger budget.
+                if serial_oversized {
+                    let budget = config.ledger.budget_bytes();
+                    if budget == u64::MAX || config.ledger.live_bytes() <= budget / 2 {
+                        serial_oversized = false;
+                    }
+                }
+                // Not held: decide whether to launch a new bounded speculative wave
+                // in strict `0..histories.len()` order with at most `heavy_wave_cap`
+                // heavy histories in-flight per wave.
                 let pending_misses = remaining_normal.len() + remaining_heavy.len();
                 let in_pending =
                     remaining_normal.contains(&index) || remaining_heavy.contains(&index);
@@ -5280,47 +5349,41 @@ impl<'r> Reader<'r, '_> {
                     } else {
                         step
                     };
-                    let (batch, is_heavy_batch) = if use_heavy_first {
-                        if remaining_heavy.contains(&index) {
-                            let batch: Vec<usize> =
-                                remaining_heavy.iter().copied().take(wave_cap).collect();
-                            for &i in &batch {
-                                remaining_heavy.remove(&i);
-                            }
-                            (batch, true)
-                        } else {
-                            let batch: Vec<usize> =
-                                remaining_normal.iter().copied().take(wave_cap).collect();
-                            for &i in &batch {
-                                remaining_normal.remove(&i);
-                            }
-                            (batch, false)
+                    let mut merged: Vec<usize> = remaining_normal
+                        .iter()
+                        .chain(remaining_heavy.iter())
+                        .copied()
+                        .collect();
+                    merged.sort_unstable();
+                    let mut batch = Vec::with_capacity(wave_cap.min(merged.len()));
+                    let mut heavy_in_wave = held_heavy.len();
+                    for candidate in merged {
+                        if batch.len() >= wave_cap {
+                            break;
                         }
-                    } else {
-                        let mut merged: Vec<usize> = remaining_normal
-                            .iter()
-                            .chain(remaining_heavy.iter())
-                            .copied()
-                            .collect();
-                        merged.sort_unstable();
-                        merged.truncate(wave_cap);
-                        for &i in &merged {
-                            remaining_normal.remove(&i);
-                            remaining_heavy.remove(&i);
+                        let is_heavy_candidate = remaining_heavy.contains(&candidate);
+                        if is_heavy_candidate {
+                            if heavy_in_wave >= heavy_wave_cap && !batch.is_empty() {
+                                break;
+                            }
+                            heavy_in_wave += 1;
                         }
-                        (merged, false)
-                    };
+                        batch.push(candidate);
+                    }
+                    for &i in &batch {
+                        remaining_normal.remove(&i);
+                        remaining_heavy.remove(&i);
+                    }
                     if batch.len() > 1 {
                         let (forks, complete) = speculate_batch(
                             &batch,
-                            is_heavy_batch,
                             reach.0,
                             reader.work.remaining(),
                             revision_work.remaining(),
                             config.ledger,
                         );
                         for (idx, fork) in forks {
-                            if is_heavy_batch {
+                            if histories[idx].blob.len() >= HEAVY_BYTES {
                                 held_heavy.insert(idx, fork);
                             } else {
                                 held_normal.insert(idx, fork);
@@ -5365,7 +5428,7 @@ impl<'r> Reader<'r, '_> {
             let rev_after = revision_work.consumed();
             let state_used = state_after - state_before.min(state_after);
             let rev_used = rev_after - rev_before.min(rev_after);
-            let stored_outcome = rerun.walk.map(StoredWalkSteps::from_walk);
+            let stored_outcome = rerun.walk;
             let needed_bytes = estimate_walk_bytes(&stored_outcome, &trace);
 
             // Reserve ledger bytes with deterministic later-fork eviction ladder.
@@ -5416,8 +5479,12 @@ impl<'r> Reader<'r, '_> {
                                 break res;
                             }
                         }
-                        serial_oversized = true;
-                        break config.ledger.reserve_mandatory(needed_bytes);
+                        let reservation = config.ledger.reserve_mandatory(needed_bytes);
+                        let budget = config.ledger.budget_bytes();
+                        if budget != u64::MAX && config.ledger.live_bytes() > (budget / 4) * 3 {
+                            serial_oversized = true;
+                        }
+                        break reservation;
                     }
                 }
             };
@@ -5747,7 +5814,7 @@ impl<'r> Reader<'r, '_> {
             let mut record_count = 1_usize;
             for &change_ref in &change_refs {
                 if let Some(delta) = arena.delta_ref(change_ref) {
-                    record_count += len(&delta.records) + delta.removed.len();
+                    record_count += delta.records.len() + delta.removed.len();
                 }
             }
             let count = u64_from_index(record_count);
@@ -5768,7 +5835,7 @@ impl<'r> Reader<'r, '_> {
                         })
                 };
                 self.names_deferred(
-                    (arena, &change_refs),
+                    (arena, &change_refs, &carrying.ir.geometry),
                     (&mut names_delta, &mut named),
                     current,
                     &holds,
@@ -5776,8 +5843,7 @@ impl<'r> Reader<'r, '_> {
                 );
             }
             self.notes_deferred(
-                arena,
-                &change_refs,
+                (arena, &change_refs, &carrying.ir.geometry),
                 &rewrites,
                 current.current(),
                 &sources,
@@ -5789,7 +5855,13 @@ impl<'r> Reader<'r, '_> {
                 .sum::<usize>();
             for &change_ref in &change_refs {
                 if let Some(delta) = arena.delta_ref(change_ref) {
-                    stated_bodies_out.extend(delta.records.bodies.iter().map(|b| b.id.clone()));
+                    stated_bodies_out.extend(
+                        delta
+                            .records
+                            .bodies
+                            .iter()
+                            .map(|edit| edit.resolve(&carrying.ir.geometry.bodies).id.clone()),
+                    );
                 }
             }
             let mut parts = entry.kind.parts();
@@ -6109,16 +6181,18 @@ impl<'r> Reader<'r, '_> {
             for (stated, native_ref) in forwarded.chain([(entry, entry_native_ref)]) {
                 let id = evaluation_id(stated.stream, stated.record)?;
                 out.push(Evaluation {
-                    id: id.clone(),
-                    scope: scope.definition.clone(),
                     configuration: configuration.cloned(),
-                    of: Evaluated::State(Position::After(Member::Feature(stated.feature.clone()))),
-                    status: EvaluationStatus::Current,
                     content: Some(StateContent {
-                        base: bases.link(id)?,
+                        base: bases.link(id.clone())?,
                         delta: std::mem::take(&mut delta),
                     }),
                     native_ref,
+                    ..Evaluation::new(
+                        id,
+                        scope.definition.clone(),
+                        Evaluated::State(Position::After(Member::Feature(stated.feature.clone()))),
+                        EvaluationStatus::Current,
+                    )
                 });
             }
             for (key, body) in marking {
@@ -6253,8 +6327,7 @@ impl<'r> Reader<'r, '_> {
 
     fn notes_deferred(
         &mut self,
-        arena: &WalkArena,
-        change_refs: &[ChangeRef],
+        (arena, change_refs, global_geometry): (&WalkArena, &[ChangeRef], &Topology),
         rewrites: &FastMap<String, UnknownId>,
         current: &Current<'_>,
         sources: &[&StoredSourceMeta],
@@ -6263,7 +6336,8 @@ impl<'r> Reader<'r, '_> {
         let mut helices = HashSet::<&str>::new();
         for &change_ref in change_refs {
             if let Some(delta) = arena.delta_ref(change_ref) {
-                for curve in &delta.records.procedural_curves {
+                for edit in &delta.records.procedural_curves {
+                    let curve = edit.resolve(&global_geometry.procedural_curves);
                     if matches!(curve.definition(), ProceduralCurveDefinition::Helix(_)) {
                         helices.insert(curve.id.as_str());
                     }
@@ -6274,7 +6348,10 @@ impl<'r> Reader<'r, '_> {
             let mut has_stated_helix = false;
             for &change_ref in change_refs {
                 if let Some(delta) = arena.delta_ref(change_ref) {
-                    if !stated(&delta.records, current, &helices).is_empty() {
+                    if !current
+                        .stated_compact(&delta.records, global_geometry, &helices)
+                        .is_empty()
+                    {
                         has_stated_helix = true;
                         break;
                     }
@@ -6300,11 +6377,11 @@ impl<'r> Reader<'r, '_> {
         if noted.is_empty() {
             return Ok(());
         }
-        let mut stated_ids = HashSet::<String>::new();
+        let mut stated_ids = FastSet::<String>::default();
         if rewrites.is_empty() {
             for &change_ref in change_refs {
                 if let Some(delta) = arena.delta_ref(change_ref) {
-                    for id in stated(&delta.records, current, &noted) {
+                    for id in current.stated_compact(&delta.records, global_geometry, &noted) {
                         stated_ids.insert(id.to_owned());
                     }
                 }
@@ -6316,7 +6393,7 @@ impl<'r> Reader<'r, '_> {
                 .collect();
             for &change_ref in change_refs {
                 if let Some(delta) = arena.delta_ref(change_ref) {
-                    let mut cloned = delta.records.clone();
+                    let mut cloned = delta.records.to_topology(global_geometry);
                     rewrite_unknown_references(&mut cloned, &lookup)?;
                     for id in stated(&cloned, current, &noted) {
                         stated_ids.insert(id.to_owned());
@@ -6353,7 +6430,12 @@ impl<'r> Reader<'r, '_> {
         let mut refs = BTreeSet::new();
         for &change_ref in change_refs {
             if let Some(delta) = arena.delta_ref(change_ref) {
-                refs.extend(referenced(self.ctx, &delta.records, &held)?);
+                refs.extend(referenced_compact(
+                    self.ctx,
+                    &delta.records,
+                    &carrying.ir.geometry,
+                    &held,
+                )?);
             }
         }
         let mut additions = Vec::new();
@@ -6412,7 +6494,7 @@ impl<'r> Reader<'r, '_> {
 
     fn names_deferred(
         &mut self,
-        (arena, change_refs): (&WalkArena, &[ChangeRef]),
+        (arena, change_refs, global_geometry): (&WalkArena, &[ChangeRef], &Topology),
         (names_delta, named): (
             &mut BTreeMap<EntityRef, Option<NameEntry>>,
             &mut BTreeSet<EntityRef>,
@@ -6427,7 +6509,7 @@ impl<'r> Reader<'r, '_> {
         let mut changed = Vec::new();
         for &change_ref in change_refs {
             if let Some(delta) = arena.delta_ref(change_ref) {
-                changed.extend(ids(&delta.records));
+                changed.extend(ids_compact(&delta.records, global_geometry));
             }
         }
         changed.sort_unstable();
@@ -6542,7 +6624,25 @@ const MAX_DIGEST_CACHE_BYTES: usize = 16 << 20;
 const RETAIN_SMBH_HISTORIES_LIMIT: usize = 4;
 const RETAIN_SMBH_BYTES_LIMIT: usize = 48 << 20;
 
-type DigestMap = FastMap<String, (Vec<u8>, String)>;
+type DigestMap = FastMap<String, (u64, Vec<u8>, String)>;
+
+fn fast_payload_hash(bytes: &[u8]) -> u64 {
+    use std::hash::{BuildHasher, Hasher};
+
+    let mut hasher = cadmpeg_ir::identity_hash::FastBuildHasher::default().build_hasher();
+    hasher.write_usize(bytes.len());
+    if bytes.len() <= 64 {
+        hasher.write(bytes);
+    } else {
+        let tail = bytes.len() - 8;
+        hasher.write(&bytes[..8]);
+        hasher.write(&bytes[tail / 4..tail / 4 + 8]);
+        hasher.write(&bytes[tail / 2..tail / 2 + 8]);
+        hasher.write(&bytes[(tail / 4) * 3..(tail / 4) * 3 + 8]);
+        hasher.write(&bytes[tail..]);
+    }
+    hasher.finish()
+}
 
 struct DigestCacheState {
     by_id: DigestMap,
@@ -6608,14 +6708,18 @@ impl DigestCache {
         if bytes.len() > DIGEST_CACHE_ENTRY_MAX_BYTES || bytes.len() > self.inner.cap_bytes {
             return cadmpeg_ir::hash::sha256_hex(bytes);
         }
+        let fast_hash = fast_payload_hash(bytes);
         {
             let guard = self
                 .inner
                 .state
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if let Some((cached_bytes, digest)) = guard.by_id.get(id) {
-                if cached_bytes.as_slice() == bytes {
+            if let Some((cached_hash, cached_bytes, digest)) = guard.by_id.get(id) {
+                if cached_bytes.len() == bytes.len()
+                    && *cached_hash == fast_hash
+                    && cached_bytes.as_slice() == bytes
+                {
                     return digest.clone();
                 }
             }
@@ -6633,8 +6737,11 @@ impl DigestCache {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let current_total = self.inner.total_bytes.load(Relaxed);
-        if let Some((existing_bytes, existing_digest)) = guard.by_id.get(id) {
-            if existing_bytes.as_slice() == bytes {
+        if let Some((existing_hash, existing_bytes, existing_digest)) = guard.by_id.get(id) {
+            if existing_bytes.len() == bytes.len()
+                && *existing_hash == fast_hash
+                && existing_bytes.as_slice() == bytes
+            {
                 return existing_digest.clone();
             }
             let old_bytes =
@@ -6649,7 +6756,7 @@ impl DigestCache {
                 {
                     guard
                         .by_id
-                        .insert(id.to_owned(), (bytes.to_vec(), digest.clone()));
+                        .insert(id.to_owned(), (fast_hash, bytes.to_vec(), digest.clone()));
                     self.inner.total_bytes.store(next_total, Relaxed);
                 }
             }
@@ -6660,7 +6767,7 @@ impl DigestCache {
             if guard.reservation.resize(u64_from_index(next_total)) {
                 guard
                     .by_id
-                    .insert(id.to_owned(), (bytes.to_vec(), digest.clone()));
+                    .insert(id.to_owned(), (fast_hash, bytes.to_vec(), digest.clone()));
                 self.inner.total_bytes.store(next_total, Relaxed);
             }
         }
@@ -6830,6 +6937,36 @@ fn referenced(
     Ok(referenced)
 }
 
+fn referenced_compact(
+    ctx: &DecodeContext<'_>,
+    edits: &CompactTopologyEdits,
+    global_geometry: &Topology,
+    held: &FastMap<&str, &UnknownRecord>,
+) -> Result<BTreeSet<String>, CodecError> {
+    let mut referenced = BTreeSet::new();
+    macro_rules! visit {
+        ($($field:ident),*) => {$(
+            for edit in &edits.$field {
+                let record = edit.resolve(&global_geometry.$field);
+                record.visit_references(ctx, &mut |target| {
+                    if held.contains_key(target) {
+                        referenced.insert(target.to_owned());
+                    }
+                    Ok(())
+                })?;
+            }
+        )*};
+    }
+    visit!(
+        surfaces,
+        curves,
+        pcurves,
+        procedural_surfaces,
+        procedural_curves
+    );
+    Ok(referenced)
+}
+
 struct CarryStop<'r, 'c, 'task> {
     ctx: &'task DecodeContext<'c>,
     ir: &'r CadIr,
@@ -6840,7 +6977,7 @@ struct CarryStop<'r, 'c, 'task> {
 }
 
 impl StepStop for CarryStop<'_, '_, '_> {
-    fn stops(&mut self, change: &StateDelta, source: &Source) -> bool {
+    fn stops(&mut self, change: &CompactChangeDelta, source: &Source) -> bool {
         let held = source
             .unknowns
             .iter()
@@ -6849,7 +6986,9 @@ impl StepStop for CarryStop<'_, '_, '_> {
         if held.is_empty() {
             return false;
         }
-        let Ok(referenced) = referenced(self.ctx, &change.records, &held) else {
+        let Ok(referenced) =
+            referenced_compact(self.ctx, &change.records, &self.ir.geometry, &held)
+        else {
             return false;
         };
         for id in referenced {
@@ -6904,6 +7043,7 @@ impl Reach {
         (targets, items)
     }
 
+    #[cfg(test)]
     fn walked(
         &mut self,
         walk: &Result<Walk, String>,
@@ -6914,6 +7054,23 @@ impl Reach {
     ) {
         let stop = match walk {
             Ok(walk) => walk.steps.stops_at.map(|change| items[change]),
+            Err(_) => wants.iter().position(|wants| wants[at] != head),
+        };
+        if let Some(stop) = stop {
+            self.0 = self.0.min(stop);
+        }
+    }
+
+    fn walked_stored(
+        &mut self,
+        walk: &Result<StoredWalkSteps, String>,
+        items: &[usize],
+        head: Option<RankedWant>,
+        wants: &[Vec<Option<RankedWant>>],
+        at: usize,
+    ) {
+        let stop = match walk {
+            Ok(steps) => steps.stops_at.map(|change| items[change]),
             Err(_) => wants.iter().position(|wants| wants[at] != head),
         };
         if let Some(stop) = stop {
@@ -7092,6 +7249,63 @@ fn bind(histories: &[History<'_>], tail: &Tail<'_>, state: i64) -> Kind {
     }
 }
 
+const HEAVY_WS_BUDGET: u64 = 768 << 20;
+const MASSIVE_HEAVY_BLOB_BYTES: usize = 16 << 20;
+const EXTREME_HEAVY_BLOB_BYTES: usize = 128 << 20;
+
+fn heavy_concurrency_plan(
+    workers: usize,
+    heavy_count: usize,
+    max_heavy_blob: usize,
+) -> (usize, usize) {
+    if workers <= 1 || heavy_count < 2 {
+        return (1, 1);
+    }
+    let ws_cap = if max_heavy_blob >= EXTREME_HEAVY_BLOB_BYTES {
+        1
+    } else {
+        u64_from_index(max_heavy_blob)
+            .checked_mul(6)
+            .map(|ws| ws.max(64 << 20))
+            .and_then(|est_ws| usize::try_from(HEAVY_WS_BUDGET / est_ws).ok())
+            .map_or(1, |n| n.clamp(2, 8))
+    };
+    let heavy_concurrent = (workers / 2).clamp(2, 8).min(workers).min(ws_cap);
+    let heavy_wave_cap = heavy_concurrent.min(if max_heavy_blob >= MASSIVE_HEAVY_BLOB_BYTES {
+        2
+    } else {
+        4
+    });
+    (heavy_concurrent, heavy_wave_cap)
+}
+
+fn heavy_inner_workers_for(outer_workers: usize, active_heavy: usize) -> usize {
+    (outer_workers / active_heavy.max(1)).clamp(1, 8)
+}
+
+fn release_unpinned_history_raw(source: HistorySource<'_>) {
+    let Some((pool, scope)) = crate::archive_pool::active_pool() else {
+        return;
+    };
+    match source {
+        HistorySource::Standalone(Ok(held)) => {
+            for entry in &held.entries {
+                let raw_key =
+                    crate::archive_pool::RawBufferKey::new(scope.as_str(), entry.stream.as_str());
+                pool.release_raw_if_unpinned(&raw_key);
+            }
+        }
+        HistorySource::Standalone(Err(_)) => {}
+        HistorySource::Member(scan) => {
+            for brep in crate::container::history_breps(scan) {
+                let raw_key =
+                    crate::archive_pool::RawBufferKey::new(scope.as_str(), brep.name.as_str());
+                pool.release_raw_if_unpinned(&raw_key);
+            }
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum HistorySource<'a> {
     Member(&'a ContainerScan<'a>),
@@ -7102,7 +7316,7 @@ pub(crate) enum HistorySource<'a> {
 pub(crate) struct HistoryBreps<'a> {
     qualified: bool,
     entries: Vec<HistoryBrep<'a>>,
-    state_ids: HashMap<String, BTreeMap<i64, String>>,
+    state_ids: FastMap<String, BTreeMap<i64, String>>,
 }
 
 struct HistoryBrep<'a> {
@@ -7301,6 +7515,19 @@ fn evaluation_id(stream: &str, record: u64) -> Result<EvaluationId, CodecError> 
     Identity::new(format!("{stream}:evaluation#after-{record}"))
         .map(EvaluationId::from)
         .map_err(CodecError::malformed)
+}
+
+fn ids_compact<'a>(edits: &'a CompactTopologyEdits, global: &'a Topology) -> Vec<&'a str> {
+    let mut found = Vec::new();
+    macro_rules! collect {
+        ($($field:ident $arm:ident),*) => {
+            $(found.extend(edits.$field.iter().map(|e| e.resolve(&global.$field).record_identity()));)*
+        };
+    }
+    topology_arenas!(collect);
+    found.sort_unstable();
+    found.dedup();
+    found
 }
 
 fn ids(topology: &Topology) -> Vec<&str> {

@@ -31,12 +31,14 @@ use super::operands::is_stateless;
 use super::operations::{self, Stated};
 use super::selections::{self, Home, Homes, Place, Reach};
 use super::tree::{BooleanTools, Evidence, Item, Set, SetKind, Tree};
-use super::{classes, is_inactive_bypass, sketches, Records, StaleRecords};
+use super::{is_inactive_bypass, sketches, Records, StaleRecords};
+use crate::classes;
 use crate::ids::neutral_history_id;
 use crate::loss::CatiaLossCode;
+use crate::native::member_feature_id;
 use crate::native::named_records::NamedRecords;
 use crate::operation::{Operation, Pick, Record as OperationRecord, ToolBody};
-use crate::sketch::record::{ConstraintRecord, SketchRecord};
+use crate::sketch_record::{ConstraintRecord, SketchRecord};
 
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
@@ -78,7 +80,7 @@ pub(super) fn project(
         facts,
         current: tree.and_then(|tree| tree.current.value()),
         tools: tree.map(|tree| &tree.tools),
-        rollback_stated: false,
+        in_work_stated: false,
         restated: BTreeSet::new(),
         features: Vec::new(),
         containers: Vec::new(),
@@ -131,9 +133,9 @@ pub(super) fn project(
             )));
         }
         match tree.current {
-            Evidence::Read(current) if !stated.rollback_stated => {
+            Evidence::Read(current) if !stated.in_work_stated => {
                 stated.charges.rollbacks.push(format!(
-                    "the in-work object, entity {current}, is no member of a stated body and is no stated body"
+                    "the in-work object, entity {current}, is no member of a stated body and is no stated body or set"
                 ));
             }
             Evidence::Unread => stated.charges.rollbacks.push(format!(
@@ -484,7 +486,7 @@ struct Statements<'c, 'l, 'n> {
     hole_sections: &'l BTreeMap<FeatureId, FeatureId>,
     current: Option<u32>,
     tools: Option<&'l BooleanTools<'l>>,
-    rollback_stated: bool,
+    in_work_stated: bool,
     restated: BTreeSet<FeatureId>,
     features: Vec<Feature>,
     containers: Vec<Container>,
@@ -509,6 +511,8 @@ impl Statements<'_, '_, '_> {
             SetKind::Body => None,
         };
         if let Some(kind) = kind {
+            // A set in work builds each of its members, so no rollback states it.
+            self.in_work_stated |= Some(set.container.entity_id) == self.current;
             let mut members = BTreeSet::new();
             for item in &set.members {
                 let place = Place::Unordered {
@@ -584,7 +588,7 @@ impl Statements<'_, '_, '_> {
                     .map_or(Rollback::End, Rollback::Before)
             })
         };
-        self.rollback_stated |= rollback.is_some();
+        self.in_work_stated |= rollback.is_some();
         self.push_body(id, set.name, members, rollback)
     }
 
@@ -775,10 +779,8 @@ impl Statements<'_, '_, '_> {
                 }
             };
             let derivation = Derivation {
-                mode: element.mode.clone(),
-                source,
                 piece: element.piece,
-                link: None,
+                ..Derivation::new(element.mode.clone(), source)
             };
             projections.push((
                 &element.id,
@@ -799,16 +801,11 @@ impl Statements<'_, '_, '_> {
             let mut roles = fit_roles.remove(id).unwrap_or_default();
             roles.extend(stored_roles.iter().cloned());
             self.sketch_entities.push(SketchEntity {
-                id: id.clone(),
-                sketch: record.id.clone(),
-                definition,
                 roles,
                 construction,
                 centerline,
-                native: None,
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
                 native_ref: native_record_id(native_ref.clone()),
+                ..SketchEntity::new(id.clone(), record.id.clone(), definition)
             });
         }
         for point in &record.minted_points {
@@ -902,16 +899,10 @@ impl Statements<'_, '_, '_> {
                     let source_settings = std::mem::take(source_settings);
                     built.definition.operation =
                         FeatureOperation::TemplateInstance(Box::new(TemplateInstance {
-                            template: Template {
-                                name: None,
-                                library: None,
-                                variant: None,
-                            },
-                            inputs: Vec::new(),
-                            parameters: Vec::new(),
                             members: members.clone(),
                             native_options,
                             source_settings,
+                            ..TemplateInstance::new(Template::new())
                         }));
                 }
                 _ => {}
@@ -956,34 +947,14 @@ fn feature(
     }
     Ok(Feature {
         unstated: stated.unstated,
-        id,
         name,
         suppressed: suppressed.then_some(Dimension::Literal(true)),
-        definition: FeatureDefinition {
-            operation: stated.operation,
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
         native_ref: native_ref.and_then(native_record_id),
+        ..Feature::new(id, FeatureDefinition::new(stated.operation))
     })
 }
 
 fn design_container_id(native_id: &str) -> Result<ContainerId, CodecError> {
     neutral_history_id(native_id, &cadmpeg_ir::identity_component!("container"))
         .map(ContainerId::from)
-}
-
-pub(crate) fn member_feature_id(
-    graph_offset: u64,
-    entity_id: u32,
-) -> Result<FeatureId, CodecError> {
-    neutral_history_id(
-        &crate::native::design_object_id(graph_offset, entity_id),
-        &cadmpeg_ir::identity_component!("feature"),
-    )
-    .map(FeatureId::from)
 }

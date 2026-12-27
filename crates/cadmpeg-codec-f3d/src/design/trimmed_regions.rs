@@ -33,8 +33,8 @@ impl TrimmedRegions {
         self.tolerance
     }
 
-    /// because a reader of the region cuts the curves again at it. Rings that
-    /// name an ellipse and use every curve whole need no arrangement.
+    /// The region of the rings `outer` and `holes`. Rings that name an ellipse
+    /// and use every curve whole need no arrangement.
     pub(crate) fn region<H>(
         &self,
         entities: &[SketchEntity],

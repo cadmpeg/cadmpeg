@@ -19,8 +19,8 @@ use crate::history::body_producers::{
     TopologyStableBodyRevision,
 };
 use crate::history::historical_record_archive;
+use crate::history::history_bodies::materialize_hashed_table;
 use crate::history::insert_only_active_record_count;
-use crate::history::materialize_record_table;
 use crate::history::profile_face_groups::profile_face_group_cardinality_candidates;
 use crate::history::selection::bind_edge_identity_history;
 use crate::history::selection::bind_selection_history;
@@ -402,7 +402,7 @@ fn compact_transition_fallback_is_scoped_to_each_operand_group() {
         &mut operands,
         &[],
         std::slice::from_ref(&scope),
-        crate::history::binding_histories::BindingHistories::Shared(std::slice::from_ref(&history)),
+        std::slice::from_ref(&history),
         &HashMap::from([(scope.id.clone(), history.id.clone())]),
         &HashSet::new(),
     );
@@ -434,7 +434,7 @@ fn compact_transition_fallback_is_scoped_to_each_operand_group() {
         std::slice::from_mut(&mut lineage_operand),
         &[],
         std::slice::from_ref(&scope),
-        crate::history::binding_histories::BindingHistories::Shared(std::slice::from_ref(&history)),
+        std::slice::from_ref(&history),
         &HashMap::from([(scope.id.clone(), history.id.clone())]),
         &HashSet::new(),
     );
@@ -444,7 +444,7 @@ fn compact_transition_fallback_is_scoped_to_each_operand_group() {
         std::slice::from_mut(&mut lineage_operand),
         &[],
         std::slice::from_ref(&scope),
-        crate::history::binding_histories::BindingHistories::Shared(std::slice::from_ref(&history)),
+        std::slice::from_ref(&history),
         &HashMap::from([(scope.id.clone(), history.id.clone())]),
         &HashSet::from([scope.id.clone()]),
     );
@@ -1138,7 +1138,7 @@ fn materialized_record_table_normalizes_revision_references() {
     archived_bytes.push(0x11);
     let (state, archive) = revised_record_archive(&archived_bytes, "edge", "edge");
     let archive = archive.expect("complete historical record archive");
-    let table = materialize_record_table(
+    let table = materialize_hashed_table(
         &state
             .2
             .iter()
@@ -1445,7 +1445,7 @@ fn edge_identity_history_ignores_nested_record_and_group_identity_collisions() {
         &mut operands,
         &[group_identity],
         &[scope],
-        crate::history::binding_histories::BindingHistories::Shared(std::slice::from_ref(&history)),
+        std::slice::from_ref(&history),
         &HashMap::from([("f3d:test:scope".into(), history.id.clone())]),
         &HashSet::new(),
     );

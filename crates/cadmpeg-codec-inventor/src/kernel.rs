@@ -1,23 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed Inventor kernel-carrier selection and envelope framing.
 
-use cadmpeg_core::decode::{DecodeContext, ScratchContext, View};
+use std::collections::{BTreeMap, BTreeSet};
+
+use cadmpeg_core::decode::{unique_index, DecodeContext, ScratchContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::unknown::part::Cause;
 
 use cadmpeg_asm::brep::given_up::WithheldRecord;
 use cadmpeg_asm::brep::{decode_with_header, inspect_with_header, AsmBrep, DecodePurpose};
 use cadmpeg_asm::history::FramedSpan;
 use cadmpeg_asm::kernel_header::{BinaryHeader, KernelFamily};
-use cadmpeg_asm::sab::{self, PartitionEnd, SolvedPartition};
+use cadmpeg_asm::nurbs::proc_curve::procedural_curve_resolving_refs;
+use cadmpeg_asm::nurbs::toks::SubtypeTable;
+use cadmpeg_asm::sab::{self, PartitionEnd, Record, SolvedPartition, Token};
 
 use crate::layout::kernel_carrier_footer_class_offsets as carrier_footer_class_offsets;
 use crate::layout::kernel_carrier_header as carrier_header;
 use crate::layout::kernel_carrier_header_class_offsets as class_offset_header;
-use crate::records::RseRecordFrame;
-use crate::rse::{
-    DocumentKind, RecordFrameState, SegmentBulkState, SegmentDescriptor, SegmentKind,
-};
 
 pub(crate) const KERNEL_RECORD_TYPE_ID: [u8; 16] = [
     0x5c, 0x59, 0x45, 0xf6, 0xd5, 0x11, 0x33, 0x13, 0x10, 0x00, 0x60, 0xa6, 0xbb, 0xa6, 0x47, 0xb5,
@@ -165,6 +166,81 @@ pub(crate) fn inspect_kernel_carrier(
     )
 }
 
+/// A spline curve of a kernel carrier that a record names by its entity key.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct KeyedCurve {
+    /// The part of the curve in the stored range, in the direction of the
+    /// record sense and in millimetres.
+    pub(crate) curve: NurbsCurve,
+    pub(crate) fit_tolerance_mm: f64,
+}
+
+const INTCURVE_RECORD: &str = "intcurve-curve";
+const ENTITY_KEY_TOKEN: usize = 1;
+const INTCURVE_SENSE_TOKEN: usize = 3;
+const EPS_KEYED_CURVE_RANGE: f64 = 1.0e-9;
+
+/// The spline curves of `carrier` whose entity keys are in `keys`. A key that
+/// no spline curve record or more than one holds has no entry.
+pub(crate) fn keyed_curves(
+    scratch: &ScratchContext<'_>,
+    carrier: &ActiveCarrier<'_>,
+    header: &BinaryHeader,
+    keys: &BTreeSet<u32>,
+) -> Result<BTreeMap<u32, KeyedCurve>, CodecError> {
+    let solved = frame_kernel_records(scratch, carrier, header)?;
+    let table = SubtypeTable::from_records(&solved.records)
+        .with_save_format_version(header.metadata.save_format_version);
+    let named = unique_index(solved.records.iter().filter_map(|record| {
+        let key = match record.tokens.get(ENTITY_KEY_TOKEN) {
+            Some(Token::Long(key)) => u32::try_from(*key).ok()?,
+            _ => return None,
+        };
+        (record.name == INTCURVE_RECORD && keys.contains(&key)).then_some((key, record))
+    }));
+    let mut curves = BTreeMap::new();
+    for (key, record) in named {
+        let Some(record) = record else { continue };
+        if let Some(curve) = keyed_curve(scratch, record, &table)? {
+            curves.insert(key, curve);
+        }
+    }
+    Ok(curves)
+}
+
+fn keyed_curve(
+    ctx: &DecodeContext<'_>,
+    record: &Record,
+    table: &SubtypeTable,
+) -> Result<Option<KeyedCurve>, CodecError> {
+    let reversed = match record.tokens.get(INTCURVE_SENSE_TOKEN) {
+        Some(Token::True) => true,
+        Some(Token::False) => false,
+        _ => return Ok(None),
+    };
+    let [.., Token::SubtypeClose, Token::True, Token::Double(start), Token::True, Token::Double(end)] =
+        &record.tokens[..]
+    else {
+        return Ok(None);
+    };
+    let Some(decoded) = procedural_curve_resolving_refs(ctx, &record.tokens, table).transpose()?
+    else {
+        return Ok(None);
+    };
+    let mut curve = decoded.curve;
+    if reversed {
+        curve.reverse_parameterization();
+    }
+    let slack = EPS_KEYED_CURVE_RANGE * (end - start).abs();
+    Ok(curve
+        .restricted([*start, *end], slack)
+        .ok()
+        .map(|curve| KeyedCurve {
+            curve,
+            fit_tolerance_mm: decoded.cache_fit_tolerance.unwrap_or(0.0),
+        }))
+}
+
 fn frame_kernel_records(
     ctx: &DecodeContext<'_>,
     carrier: &ActiveCarrier<'_>,
@@ -187,79 +263,6 @@ fn frame_kernel_records(
                 ))
             })
         })
-}
-
-pub(crate) fn select_assembly_carrier<'a>(
-    segments: &[SegmentDescriptor<'a>],
-) -> ActiveCarrierState<'a> {
-    select_carrier(segments, &SegmentKind::AmBRep, "assembly", "AmBRep")
-}
-
-pub(crate) fn select_active_carrier<'a>(
-    segments: &[SegmentDescriptor<'a>],
-    document_kind: &DocumentKind,
-) -> ActiveCarrierState<'a> {
-    if !matches!(document_kind, DocumentKind::Part) {
-        return ActiveCarrierState::NotApplicable;
-    }
-    select_carrier(segments, &SegmentKind::PmBRep, "part", "PmBRep")
-}
-
-fn select_carrier<'a>(
-    segments: &[SegmentDescriptor<'a>],
-    kind: &SegmentKind,
-    document: &str,
-    name: &str,
-) -> ActiveCarrierState<'a> {
-    let is_brep = |segment: &&SegmentDescriptor<'a>| segment.kind == *kind;
-    let brep_count = segments.iter().filter(is_brep).count();
-    let Some(segment) = segments.iter().rfind(is_brep).filter(|_| brep_count == 1) else {
-        return ActiveCarrierState::Unavailable(format!(
-            "{document} document has {brep_count} {name} segments; expected one"
-        ));
-    };
-    let SegmentBulkState::Framed(bulk) = &segment.bulk else {
-        return ActiveCarrierState::Unavailable(format!("{name} bulk stream is unavailable"));
-    };
-    let table = match &bulk.records {
-        RecordFrameState::Framed(table) => table,
-        RecordFrameState::Unavailable(_) => {
-            return ActiveCarrierState::Unavailable(format!("{name} record table is unavailable"));
-        }
-    };
-    let is_carrier = |record: &&RseRecordFrame<'a>| record.type_id == KERNEL_RECORD_TYPE_ID;
-    let carrier_count = table.records.iter().filter(is_carrier).count();
-    let Some(record) = table
-        .records
-        .iter()
-        .rfind(is_carrier)
-        .filter(|_| carrier_count == 1)
-    else {
-        return ActiveCarrierState::Unavailable(format!(
-            "{name} contains {carrier_count} typed kernel-carrier records; expected one"
-        ));
-    };
-    let Some(version) = segment.registry.map(|join| join.version_major) else {
-        return ActiveCarrierState::Unavailable(format!(
-            "{name} segment version is unavailable from the registry"
-        ));
-    };
-    match parse_carrier(
-        record.payload,
-        segment.pair.token.key(),
-        record.ordinal,
-        record.payload_offset,
-        version,
-    ) {
-        Ok(carrier) => ActiveCarrierState::Selected(carrier),
-        Err(error) => ActiveCarrierState::Unreadable {
-            segment_token: segment.pair.token.key().clone(),
-            record_ordinal: record.ordinal,
-            payload_offset: record.payload_offset,
-            payload: record.payload,
-            detail: error.to_string(),
-        },
-    }
 }
 
 pub(crate) fn parse_carrier<'a>(

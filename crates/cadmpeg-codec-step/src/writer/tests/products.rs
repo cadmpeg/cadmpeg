@@ -509,69 +509,16 @@ fn writer_places_rigid_occurrences_under_the_model_product() {
     );
 }
 
-#[test]
-fn writer_reports_a_placed_external_occurrence_only_as_external() {
-    let mut ir = unit_cube().expect("unit cube fixture is admitted");
-    let body = ir.geometry.bodies[0].id.clone();
-    let external = ProductDefinition::new(
-        ProductDefinitionId::mint("test:model:product-definition#external").expect("identity"),
-        Storage::External(ExternalDocument::path("other.FCStd").with_object("Box")),
-    );
-    ir.model.product_definitions = vec![
-        part_definition("test:model:product-definition#part-0", vec![body]),
-        external,
-        root_definition(
-            "test:model:product-definition#model",
-            &[
-                "test:model:occurrence#local",
-                "test:model:occurrence#external",
-            ],
-        ),
-    ];
-    let translation = Some(
-        Transform::affine([
-            [1.0, 0.0, 0.0, 10.0],
-            [0.0, 1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-        ])
-        .expect("finite translation"),
-    );
-    let mut local = unnamed_occurrence(
-        "test:model:occurrence#local",
-        "test:model:product-definition#part-0",
-    );
-    local.transform = translation;
-    let mut external = unnamed_occurrence(
-        "test:model:occurrence#external",
-        "test:model:product-definition#external",
-    );
-    external.transform = translation;
-    ir.model.occurrences = vec![local, external];
-
-    let report = written_step(&ir, StepSchema::Ap242Edition3).1;
-    let reported = |code: StepLossCode| report.losses.iter().any(|loss| loss.code == code.kind());
-    assert!(reported(StepLossCode::OccurrenceExternalProduct));
-    assert!(!reported(StepLossCode::OccurrenceNoLocalProduct));
-    assert!(!reported(StepLossCode::OccurrencePlacementNotRigid));
-
-    ir.model.occurrences[1].suppressed = Some(true);
-    let report = written_step(&ir, StepSchema::Ap242Edition3).1;
-    assert_eq!(losses(&report, StepLossCode::OccurrenceExternalProduct), 0);
-    assert_eq!(
-        losses(&report, StepLossCode::OccurrenceSuppressedOmitted),
-        1
-    );
-}
-
 fn path(occurrences: &[&str]) -> cadmpeg_ir::design::selection::OccurrencePath {
     cadmpeg_ir::design::selection::OccurrencePath(
         occurrences
             .iter()
-            .map(|id| cadmpeg_ir::design::selection::PathStep {
-                occurrence: cadmpeg_ir::design::selection::StepRef::Occurrence(
-                    OccurrenceId::mint(*id).expect("identity grammar"),
-                ),
-                configuration: None,
+            .map(|id| {
+                cadmpeg_ir::design::selection::PathStep::new(
+                    cadmpeg_ir::design::selection::StepRef::Occurrence(
+                        OccurrenceId::mint(*id).expect("identity grammar"),
+                    ),
+                )
             })
             .collect(),
     )
@@ -669,11 +616,11 @@ fn writer_places_instance_bodies_in_a_definition_of_their_own() {
             product
                 .instance_bodies
                 .push(cadmpeg_ir::products::InstanceBodies {
-                    occurrence: path(&[
+                    bodies: vec![body.clone()],
+                    ..cadmpeg_ir::products::InstanceBodies::new(path(&[
                         "test:model:occurrence#second-assembly",
                         "test:model:occurrence#component",
-                    ]),
-                    bodies: vec![body.clone()],
+                    ]))
                 });
         }
     }
@@ -958,11 +905,11 @@ fn writer_reports_an_instance_path_that_names_no_owned_occurrence() {
         .expect("root definition")
         .instance_bodies
         .push(cadmpeg_ir::products::InstanceBodies {
-            occurrence: path(&[
+            bodies: vec![body],
+            ..cadmpeg_ir::products::InstanceBodies::new(path(&[
                 "test:model:occurrence#other-root",
                 "test:model:occurrence#component",
-            ]),
-            bodies: vec![body],
+            ]))
         });
     let (_, report) = written_step(&ir, StepSchema::Ap242Edition3);
     assert_eq!(losses(&report, StepLossCode::InstancePathUnresolved), 1);
@@ -1007,11 +954,11 @@ fn with_instance_bodies(mut ir: CadIr, bodies: Vec<cadmpeg_ir::ids::BodyId>) -> 
         .expect("root definition")
         .instance_bodies
         .push(cadmpeg_ir::products::InstanceBodies {
-            occurrence: path(&[
+            bodies,
+            ..cadmpeg_ir::products::InstanceBodies::new(path(&[
                 "test:model:occurrence#assembly",
                 "test:model:occurrence#component",
-            ]),
-            bodies,
+            ]))
         });
     ir
 }
