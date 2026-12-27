@@ -21,7 +21,7 @@ use cadmpeg_ir::topology::{
 use cadmpeg_ir::CadIr;
 
 use super::records::TopologyIndex;
-use super::{effective_topology_tolerance, topology_edge_explicit_tolerance};
+use super::{pole_tolerance, topology_edge_explicit_tolerance};
 use crate::loss::IgesLossCode;
 
 fn single_vertex(edge: &Edge) -> Option<&VertexId> {
@@ -154,8 +154,7 @@ fn pole_edges<'ir>(
                 &coedge.pcurves,
                 |id| topology.pcurves.get(id.as_str()).copied(),
                 *point,
-                effective_topology_tolerance(topology_edge_explicit_tolerance(topology, edge))
-                    .max(ir.tolerances.linear.get()),
+                pole_tolerance(ir, topology_edge_explicit_tolerance(topology, edge)),
             )?,
             _ => false,
         };

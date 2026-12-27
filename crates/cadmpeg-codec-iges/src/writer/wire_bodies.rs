@@ -20,7 +20,7 @@ use cadmpeg_ir::topology::{
 use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::CadIr;
 
-use super::records::{first_by_id, TopologyIndex};
+use super::records::{first_by_id, required, TopologyIndex};
 use super::{
     complete_regions, complete_shells, curve_reference_span, degrade, edge_span, finite_or_refusal,
     flatten_curve, is_decoder_free_geometry_body, ownership, point_position, reduced_constructions,
@@ -275,12 +275,7 @@ fn trimmed_carrier(
     let id = edge
         .curve()
         .ok_or_else(|| CodecError::NotImplemented(format!("edge {} states no curve", edge.id)))?;
-    let curve = index.curves.get(id.as_str()).copied().ok_or_else(|| {
-        CodecError::malformed(format_args!(
-            "IGES edge {} references missing curve {id}",
-            edge.id
-        ))
-    })?;
+    let curve = required(&index.curves, "curve", id, format_args!("edge {}", edge.id))?;
     let solved = solved_curve(curve)?;
     let geometry = flatten_curve(solved)?;
     let range = if edge.ends.is_some() {

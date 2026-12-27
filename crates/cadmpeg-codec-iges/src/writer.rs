@@ -876,7 +876,7 @@ fn written_part(
     };
     let ir = oriented.as_ref();
     let index = TopologyIndex::new(ir);
-    reject_unsupported_model(ir)?;
+    reject_unsupported_model(&index)?;
     reject_owned_wire_topology(&index)?;
     let unbounded_analytic = validate_analytic_surface_context(ir)?;
     let mut losses = metadata_losses;
@@ -1276,13 +1276,12 @@ fn reject_owned_wire_topology(index: &TopologyIndex<'_>) -> Result<(), Unwritten
                             format_args!("wire shell {}", shell.id),
                         )?;
                         for vertex_id in edge.vertices() {
-                            if !index.vertices.contains_key(vertex_id.as_str()) {
-                                return Err(CodecError::malformed(format_args!(
-                                    "IGES wire edge {} references missing vertex {}",
-                                    edge.id, vertex_id
-                                ))
-                                .into());
-                            }
+                            required(
+                                &index.vertices,
+                                "vertex",
+                                vertex_id,
+                                format_args!("wire edge {}", edge.id),
+                            )?;
                             if let Some(owner) = vertex_owners.insert(vertex_id, edge_id) {
                                 if owner != edge_id && free_geometry && unsupported_wire.is_none() {
                                     unsupported_wire = Some((body.id.as_str(), format!(
@@ -1322,14 +1321,13 @@ fn reject_owned_wire_topology(index: &TopologyIndex<'_>) -> Result<(), Unwritten
     let mut free_vertices = BTreeSet::new();
     for shell in &ir.geometry.shells {
         for vertex_id in shell.free_vertices() {
-            if !index.vertices.contains_key(vertex_id.as_str()) {
-                return Err(naming(shell.id.as_str())(CodecError::malformed(
-                    format_args!(
-                        "IGES shell {} references missing free vertex {}",
-                        shell.id, vertex_id
-                    ),
-                )));
-            }
+            required(
+                &index.vertices,
+                "free vertex",
+                vertex_id,
+                format_args!("shell {}", shell.id),
+            )
+            .map_err(naming(shell.id.as_str()))?;
             if edge_vertices.contains(vertex_id) || !free_vertices.insert(vertex_id) {
                 return Err(naming(vertex_id.as_str())(CodecError::malformed(
                     format_args!("IGES free vertex {vertex_id} has inconsistent ownership"),
@@ -2622,33 +2620,21 @@ fn brep_entities(
                             )?;
                             let edge = coedge_edge(index, coedge)?;
                             body_edge_ids.insert(coedge.edge.as_str().to_owned());
-                            body_vertex_ids
-                                .extend(edge.vertices().map(|vertex| vertex.as_str().to_owned()));
+                            body_vertex_ids.extend(edge.vertices());
                         }
-                        for vertex in loop_.vertices() {
-                            body_vertex_ids.insert(vertex.as_str().to_owned());
-                        }
+                        body_vertex_ids.extend(loop_.vertices());
                     }
                 }
             }
 
-            let mut vertex_ids = body_vertex_ids.into_iter().collect::<Vec<_>>();
-            vertex_ids.sort_by(Ord::cmp);
-            let mut vertex_indices = BTreeMap::new();
-            for (index, vertex_id) in vertex_ids.iter().enumerate() {
-                vertex_indices.insert(vertex_id.clone(), index);
-            }
-            let mut parameters = vertex_ids.len().to_string();
-            for vertex_id in &vertex_ids {
-                let vertex = index
-                    .vertices
-                    .get(vertex_id.as_str())
-                    .copied()
-                    .ok_or_else(|| {
-                        CodecError::malformed(format_args!(
-                            "IGES B-rep references missing vertex {vertex_id}"
-                        ))
-                    })?;
+            let vertex_indices = body_vertex_ids
+                .iter()
+                .enumerate()
+                .map(|(index, vertex)| (vertex.as_str(), index))
+                .collect::<BTreeMap<_, _>>();
+            let mut parameters = body_vertex_ids.len().to_string();
+            for vertex_id in &body_vertex_ids {
+                let vertex = required(&index.vertices, "vertex", *vertex_id, "B-rep")?;
                 for value in point_position(index, &vertex.point)?.coordinates() {
                     parameters.push(',');
                     parameters.push_str(&number(value));
@@ -2663,7 +2649,10 @@ fn brep_entities(
                 status: EntityStatus::PhysicallyDependent,
                 parameter_body: parameters.into_bytes(),
                 transform: None,
-                restates: vertex_ids.clone(),
+                restates: body_vertex_ids
+                    .iter()
+                    .map(|vertex| vertex.as_str().to_owned())
+                    .collect(),
                 spline_claims: None,
             });
 
@@ -5482,21 +5471,15 @@ fn entity_counts(entities: &[Entity]) -> BTreeMap<String, usize> {
     counts
 }
 
-fn reject_unsupported_model(ir: &CadIr) -> Result<(), Unwritten> {
-    for vertex in &ir.geometry.vertices {
-        if !ir
-            .geometry
-            .points
-            .iter()
-            .any(|point| point.id == vertex.point)
-        {
-            return Err(naming(vertex.id.as_str())(CodecError::malformed(
-                format_args!(
-                    "IGES vertex {} references missing point {}",
-                    vertex.id, vertex.point
-                ),
-            )));
-        }
+fn reject_unsupported_model(index: &TopologyIndex<'_>) -> Result<(), Unwritten> {
+    for vertex in &index.ir.geometry.vertices {
+        required(
+            &index.points,
+            "point",
+            &vertex.point,
+            format_args!("vertex {}", vertex.id),
+        )
+        .map_err(naming(vertex.id.as_str()))?;
     }
     Ok(())
 }
