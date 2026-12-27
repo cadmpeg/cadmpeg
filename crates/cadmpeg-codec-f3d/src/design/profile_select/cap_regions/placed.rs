@@ -12,7 +12,6 @@ use std::f64::consts::TAU;
 
 use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
 use cadmpeg_ir::design::ids::SketchEntityId;
-use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::math::planar::same_circle;
 use cadmpeg_ir::math::planar::segment::PlanarSegment;
@@ -26,7 +25,7 @@ use crate::design::extrude_travel::ExtrudeTravel;
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profile_select::ScopedExtrudeProfileResolution;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion};
-use crate::design::sketches::{Sketch, SketchFrame, SketchGeometry};
+use crate::design::sketches::{Sketch, SketchFrame};
 
 struct Curve<'a> {
     id: &'a SketchEntityId,

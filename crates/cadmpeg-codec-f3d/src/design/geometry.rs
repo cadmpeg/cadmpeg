@@ -23,13 +23,12 @@ use cadmpeg_f3d_native::records::{
 use cadmpeg_ir::design::regions::chains::{bounds_area, chains, Chain};
 use cadmpeg_ir::design::regions::linear_form::{LinearForm, Side};
 use cadmpeg_ir::design::regions::nesting::Nesting;
-use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::geometry::nurbs::crossings::{Bend, PlanarSpans, MAX_PAIR_EVALS};
 use cadmpeg_ir::geometry::pcurve::evaluator::PcurveEvaluatorLanes;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::planar::segment::{
-    angle_in_sweep, chord_distance, chords_meet, directed_angle_parameter, loop_winding,
-    point_chord_distance, PlanarSegment,
+    chord_distance, chords_meet, directed_angle_parameter, loop_winding, point_chord_distance,
+    PlanarSegment,
 };
 use cadmpeg_ir::math::planar::{ellipse, encloses, same_circle};
 use cadmpeg_ir::math::point_grid::PointGrid;
