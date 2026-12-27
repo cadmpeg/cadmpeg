@@ -180,8 +180,7 @@ fn thread_with(
     op: &str,
     profile: &str,
     designation: &str,
-    x: f64,
-    z: f64,
+    coords: [(f64, &str); 3],
 ) -> FeatureSymbolicThread {
     json::from_value(cadmpeg_core::json!({
         "id": id, "operation_label": op, "operation_record": "record", "source_offset": 0,
@@ -193,9 +192,9 @@ fn thread_with(
         "construction": {
             "parameter_class_index": 3,
             "coordinates": [
-                {"value": x, "raw": "00"},
-                {"value": 0.0, "raw": "00"},
-                {"value": z, "raw": "2fb999999999999a"}
+                {"value": coords[0].0, "raw": coords[0].1},
+                {"value": coords[1].0, "raw": coords[1].1},
+                {"value": coords[2].0, "raw": coords[2].1}
             ],
             "tail_references": [
                 {"object_index": 0, "raw_object_index": "f000"},
@@ -229,7 +228,13 @@ fn symbolic_thread_groups_coaxial_faces_across_axis_sign_flip() {
             .unwrap(),
         ));
     }
-    let t = thread_with("thread", "operation", "M Profile", "M3_x_0.5", 0.0, 0.0);
+    let t = thread_with(
+        "thread",
+        "operation",
+        "M Profile",
+        "M3_x_0.5",
+        [(0.0, "00"), (0.0, "00"), (0.0, "00")],
+    );
     let FaceOperand::Resolved { faces, .. } = crate::test_support::with_decode_context(|ctx| {
         threads(ctx, &ir, &[t])
             .unwrap()
@@ -249,7 +254,13 @@ fn symbolic_thread_retains_non_fraction_inch_designations() {
         ("#10-24_UNC", Some(0.190 * 25.4)),
         ("CUSTOM_THREAD", None),
     ] {
-        let t = thread_with("thread", "operation", "Unified", designation, 0.0, 0.1);
+        let t = thread_with(
+            "thread",
+            "operation",
+            "Unified",
+            designation,
+            [(0.0, "00"), (0.0, "00"), (0.1, "2fb999999999999a")],
+        );
         let record = crate::test_support::with_decode_context(|ctx| {
             threads(ctx, &CadIr::empty(), &[t])
                 .unwrap()
@@ -283,9 +294,9 @@ fn symbolic_thread_ambiguity_in_unrelated_cylinders_does_not_drop_valid_threads(
         ("amb3", "amb", 1.0),
         ("amb2", "amb", 1.0),
     ]);
-    // Place good1 at (10, 0, 0), good2 at (20, 0, 0), and amb1/amb3/amb2 at
-    // x = 30.0, 30.0 + 1.6e-6, 30.0 + 0.8e-6 (so amb2 bridges amb1 and amb3).
-    let xs = [10.0, 20.0, 30.0, 30.0 + 1.6e-6, 30.0 + 0.8e-6];
+    // Place good1 at (0, 0, 0), good2 at (25, 0, 0), and amb1/amb3/amb2 at
+    // x = 50.0, 50.0 + 1.6e-6, 50.0 + 0.8e-6 (so amb2 bridges amb1 and amb3).
+    let xs = [0.0, 25.0, 50.0, 50.0 + 1.6e-6, 50.0 + 0.8e-6];
     for (i, x) in xs.into_iter().enumerate() {
         ir.geometry.surfaces[i].geometry =
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
@@ -307,8 +318,24 @@ fn symbolic_thread_ambiguity_in_unrelated_cylinders_does_not_drop_valid_threads(
         }
     }
     let items = [
-        thread_with("t1", "op1", "M Profile", "M3_x_0.5", 10.0, 0.1),
-        thread_with("t2", "op2", "M Profile", "M3_x_0.5", 20.0, 0.1),
+        thread_with(
+            "t1",
+            "op1",
+            "M Profile",
+            "M3_x_0.5",
+            [(0.0, "00"), (0.0, "00"), (0.1, "2fb999999999999a")],
+        ),
+        thread_with(
+            "t2",
+            "op2",
+            "M Profile",
+            "M3_x_0.5",
+            [
+                (0.1, "2fb999999999999a"),
+                (0.0, "00"),
+                (0.1, "2fb999999999999a"),
+            ],
+        ),
     ];
     let map = crate::test_support::with_decode_context(|ctx| threads(ctx, &ir, &items).unwrap());
     assert!(matches!(
