@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::decode::unique_index;
+use cadmpeg_core::decode::{insert_unique, unique_index};
 
 use super::{list_id_value, named_compact_value, SurfaceOwner, SurfaceRowOwner};
 use crate::psb::{self, token};
@@ -110,10 +110,7 @@ fn quilt_records(payloads: &[&[u8]], head: u32) -> Option<Vec<Quilt>> {
     let mut positional = BTreeMap::new();
     for at in 0..region.len() {
         if let Some(quilt) = positional_quilt(region, at) {
-            positional
-                .entry(quilt.id)
-                .and_modify(|entry| *entry = None)
-                .or_insert(Some(quilt));
+            insert_unique(&mut positional, quilt.id, quilt);
         }
     }
     let mut seen = BTreeSet::from([head]);
@@ -181,10 +178,7 @@ pub(crate) fn infer(
                 .flatten()
                 .filter(|row| row.next_surface != 0);
             let Some(bridge) = bridge else {
-                open_features
-                    .entry(quilt.feature)
-                    .and_modify(|entry| *entry = None)
-                    .or_insert(Some(quilt.id));
+                insert_unique(&mut open_features, quilt.feature, quilt.id);
                 break;
             };
             bridges.insert(next).then_some(())?;
