@@ -15,7 +15,7 @@ use cadmpeg_f3d_native::history_records::{
 };
 use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
-use cadmpeg_ir::geometry::analytic::{PlaneSurface, SphereSurface, TorusSurface};
+use cadmpeg_ir::geometry::analytic::{ConeSurface, PlaneSurface, SphereSurface, TorusSurface};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
@@ -618,6 +618,46 @@ fn the_sense_of_a_plane_tells_the_halves_of_a_ball() {
             reversed,
         });
         in_order(&mut after.face_samples, |row| row.face);
+        assert_eq!(
+            shown_between([bodies(&[]), after], curves.clone(), (0.0, 0.0)),
+            expected,
+            "{reversed}"
+        );
+    }
+}
+
+/// The stored apex of the seam lies past the tip of the cone, within the
+/// tolerance.
+#[test]
+fn a_cone_whose_seam_starts_at_the_apex_has_material_toward_the_axis() {
+    let curves = vec![
+        line("axis", (0.0, 0.0), (3.0, 0.0)),
+        line("slope", (3.0, 0.0), (0.0, 2.0)),
+        line("left", (0.0, 2.0), (0.0, 0.0)),
+    ];
+    let faces = [
+        (Face::Seamed((1.5, 1.0)), [(3.000_000_5, 0.0), (0.0, 2.0)]),
+        (Face::Plane, [(0.0, 2.0), (0.0, 0.0)]),
+    ];
+    for (reversed, expected) in [
+        (false, regions(&[&["axis", "left", "slope"]])),
+        (true, None),
+    ] {
+        let mut after = bodies(&[&faces]);
+        let half_angle = (2.0_f64 / 3.0).atan();
+        after.surface_cones.push(AsmHistoricalCone {
+            surface: after.face_surfaces[0].carrier,
+            apex: Point3::new(3.0, 0.0, 0.0),
+            axis: ALONG,
+            half_angle,
+        });
+        let origin = Point3::new(0.0, 0.0, 0.0);
+        let cone = ConeSurface::try_new(origin, ALONG.scale(-1.0), ACROSS, 2.0, 1.0, half_angle);
+        after.face_samples.push(AsmHistoricalFaceSample {
+            face: after.faces[0],
+            surface: HistoricalFaceSurface::Cone(cone.unwrap()),
+            reversed,
+        });
         assert_eq!(
             shown_between([bodies(&[]), after], curves.clone(), (0.0, 0.0)),
             expected,

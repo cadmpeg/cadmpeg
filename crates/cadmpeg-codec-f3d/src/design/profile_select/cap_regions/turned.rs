@@ -282,8 +282,8 @@ impl<'a> NewBodies<'a> {
     }
 
     /// The outward normal of a plane, a cylinder, or a cone in the half plane of
-    /// `axis`, at the place `at`.
-    fn outward(&self, face: i64, axis: &Axis, at: Point2) -> Option<[f64; 2]> {
+    /// `axis`. The one of a cylinder or a cone has its part off the axis alone.
+    fn outward(&self, face: i64, axis: &Axis) -> Option<[f64; 2]> {
         let sample = self.samples.sole(face)?;
         let side = if sample.reversed { -1.0 } else { 1.0 };
         match &sample.surface {
@@ -291,13 +291,8 @@ impl<'a> NewBodies<'a> {
                 let normal = *plane.frame().axis().as_raw();
                 Some([side * normal.dot(axis.direction), 0.0])
             }
-            HistoricalFaceSurface::Cylinder(_) => Some([0.0, side]),
-            HistoricalFaceSurface::Cone(cone) => {
-                let direction = *cone.frame().axis().as_raw();
-                let origin = axis.place(cone.origin().get());
-                let along = (at.u - origin.u) * direction.dot(axis.direction);
-                let radius = cone.radius().get() + along * cone.half_angle().get().tan();
-                (radius != 0.0).then(|| [0.0, side * radius.signum()])
+            HistoricalFaceSurface::Cylinder(_) | HistoricalFaceSurface::Cone(_) => {
+                Some([0.0, side])
             }
             _ => None,
         }
@@ -348,7 +343,7 @@ impl<'a> NewBodies<'a> {
         let surface = self.index.face_surface(face).ok()??;
         let line = |end: Point2| Trace::Line {
             ends: [start, end],
-            outward: self.outward(face, axis, start),
+            outward: self.outward(face, axis),
         };
         if let Some(plane) = self.index.surface_plane(surface).ok()? {
             let end = end.unwrap_or(Point2::new(start.u, 0.0));
