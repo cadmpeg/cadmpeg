@@ -268,7 +268,8 @@ pub(crate) fn assert_single_loss(
 
 #[track_caller]
 pub(crate) fn assert_valid_model(ir: &cadmpeg_ir::CadIr) {
-    let validation = cadmpeg_ir::validate_neutral(ir).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(ir).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 

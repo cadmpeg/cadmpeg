@@ -6,6 +6,7 @@
 //! references the active system. Its `ModelingLength` entry states the display
 //! length unit; the `Custom` entry uses the property name `modelingLengthName`.
 
+use crate::design::decode::scopes::shared_frames::zero_run_end;
 use cadmpeg_core::decode::index_from_u32;
 
 use cadmpeg_core::container::ContainerRole;
@@ -43,10 +44,6 @@ fn expect_u32(bytes: &[u8], at: usize, expected: u32) -> Option<usize> {
     (View::u32_le_at(bytes, at)? == expected).then(|| at + 4)
 }
 
-fn expect_zero_quad(bytes: &[u8], at: usize) -> Option<usize> {
-    (bytes.get(at..at.checked_add(4)?)? == [0u8; 4]).then_some(at + 4)
-}
-
 fn references<const N: usize>(bytes: &[u8], at: usize) -> Option<[u32; N]> {
     let mut position = expect_u32(bytes, at, u32::try_from(N).ok()?)?;
     let mut out = [0; N];
@@ -65,7 +62,7 @@ fn unit_system(bytes: &[u8], at: usize) -> Option<(&str, [u32; index_from_u32(UN
     (name.strip_prefix(key) == Some("UnitSystemName")).then_some(())?;
     let (namespace, position) = ascii_at(bytes, position)?;
     (namespace == SYSTEM_NAMESPACE).then_some(())?;
-    let position = expect_zero_quad(bytes, position)?;
+    let position = zero_run_end(bytes, position, 4)?;
     Some((key, references(bytes, position)?))
 }
 
@@ -79,7 +76,7 @@ fn unit_entry(bytes: &[u8], at: usize) -> Option<(&str, &'static str)> {
     let (property, position) = ascii_at(bytes, position + 1)?;
     let (namespace, position) = ascii_at(bytes, position)?;
     (namespace == ENTRY_NAMESPACE).then_some(())?;
-    let position = expect_zero_quad(bytes, position)?;
+    let position = zero_run_end(bytes, position, 4)?;
     let count = usize::try_from(View::u32_le_at(bytes, position)?).ok()?;
     if count > 64 {
         return None;

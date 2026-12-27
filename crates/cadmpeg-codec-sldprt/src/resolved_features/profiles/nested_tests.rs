@@ -96,3 +96,27 @@ fn what_follows_an_object_in_place_is_of_the_feature_around_it() {
     // The inner object has not ended, starts before the span, or is of another feature.
     assert!(!nests(9, 12..25) && !nests(9, 16..35) && !nests(8, 12..35));
 }
+
+/// The plane 7 is the last object in that of the sketch 6, which is the last one in that of the
+/// feature 5. The data of the plane stand after the ends of both.
+#[test]
+fn the_data_of_a_datum_after_its_holders_are_those_of_the_datum() {
+    let object = |parent, at, end, headed| NestedFeature {
+        parent,
+        at,
+        end,
+        headed,
+    };
+    let mut exact = ExactProfiles::default();
+    let nested = vec![
+        object(6, 30, 60, true),
+        object(5, 20, 40, false),
+        object(4, 10, 40, false),
+    ];
+    walk_of(&mut exact, "lane").nested_features = nested;
+    let starts = [12, 22, 32, 62];
+    let next = |at: usize| starts.into_iter().find(|start| *start > at).unwrap_or(200);
+    let spans = |feature, start| exact.own_spans("lane", feature, start..next(start), next);
+    assert_eq!(spans(7, 32), std::slice::from_ref(&(32..62)));
+    assert_eq!(spans(6, 22), std::slice::from_ref(&(22..30)));
+}

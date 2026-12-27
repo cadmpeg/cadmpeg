@@ -5,7 +5,7 @@ use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::topology::{Face, FaceBoundary, LoopBoundary, PcurveUse, Sense};
 
-use super::records::{pcurve_nurbs, use_range};
+use super::records::{pcurve_nurbs, use_range, UseRange};
 use super::text::{real, tuple};
 use super::Writer;
 use crate::brep::nurbs::Nurbs;
@@ -18,7 +18,11 @@ fn use_curve(
     edge_range: Option<[f64; 2]>,
 ) -> Option<Nurbs<2>> {
     let pcurve = index.pcurves(use_.pcurve.as_str(), StandardIndex)?;
-    let range = use_range(use_, pcurve, sense, edge_range);
+    let range = match use_range(use_, pcurve, sense, edge_range) {
+        UseRange::Range(range) => Some(range),
+        UseRange::OutsideDomain => return None,
+        UseRange::Missing => None,
+    };
     pcurve_nurbs(&pcurve.geometry, range)
 }
 
@@ -50,23 +54,19 @@ pub(super) fn trim_loops(
                 .carrier
                 .param_range()
                 .map(cadmpeg_ir::units::FiniteVector::get);
-            curves.push(use_curve(
-                index,
-                coedge.pcurves.first()?,
-                coedge.sense,
-                edge_range,
-            )?);
+            let [use_] = coedge.pcurves.as_slice() else {
+                return None;
+            };
+            curves.push(use_curve(index, use_, coedge.sense, edge_range)?);
             for pole in ring
                 .vertex_uses()
                 .iter()
                 .filter(|pole| pole.after == *coedge_id)
             {
-                curves.push(use_curve(
-                    index,
-                    pole.pcurves.first()?,
-                    Sense::Forward,
-                    None,
-                )?);
+                let [use_] = pole.pcurves.as_slice() else {
+                    return None;
+                };
+                curves.push(use_curve(index, use_, Sense::Forward, None)?);
             }
         }
         let counterclockwise = winding(&curves) > 0.0;

@@ -731,7 +731,7 @@
             "namespace": "creo"
           }
         },
-        "message": "1 datum plane feature(s) state no placed plane: no unique owned plane row, active datum outline, or complete local system fixes their origin and normal, so their parent references stay unread.",
+        "message": "Datum plane features state no placed plane: no unique owned plane row, active datum outline, or complete local system fixes their origin and normal, so their parent references stay unread: creo:model:feature#4",
         "severity": "warning"
       },
       {
@@ -743,7 +743,7 @@
             "namespace": "creo"
           }
         },
-        "message": "1 recognized non-sweep history feature(s) retain incomplete required construction operands (fillet=1).",
+        "message": "Recognized non-sweep features retain incomplete required construction operands: creo:model:feature#3",
         "severity": "warning"
       },
       {
@@ -755,7 +755,7 @@
             "namespace": "creo"
           }
         },
-        "message": "1 typed history feature definition(s) retain an explicitly unresolved model-space construction.",
+        "message": "Typed features retain an explicitly unresolved model-space construction: creo:model:feature#4",
         "severity": "warning"
       }
     ],

@@ -11,25 +11,24 @@ use crate::transform::Transform;
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 
 fn curve(geometry: SolvedCurveGeometry) -> Curve {
-    Curve {
-        id: CurveId::mint("test:brep:curve#1").unwrap(),
-        geometry: CurveGeometry::Solved(geometry),
-        parameter_range: None,
-        source_object: None,
-    }
+    Curve::new(
+        CurveId::mint("test:brep:curve#1").unwrap(),
+        CurveGeometry::Solved(geometry),
+    )
 }
 
 fn edge(range: Option<[f64; 2]>, ends: [&str; 2]) -> Edge {
     let [start, end] = ends.map(|end| VertexId::mint(end).unwrap());
     Edge {
-        id: EdgeId::mint("test:brep:edge#1").unwrap(),
-        carrier: EdgeCarrier::from_finite_parts(
-            Some(CurveId::mint("test:brep:curve#1").unwrap()),
-            range.map(|range| range.map(|end| FiniteReal::new(end).unwrap())),
-        )
-        .unwrap(),
         ends: Some(EdgeEnds::new(start, end)),
-        tolerance: None,
+        ..Edge::new(
+            EdgeId::mint("test:brep:edge#1").unwrap(),
+            EdgeCarrier::from_finite_parts(
+                Some(CurveId::mint("test:brep:curve#1").unwrap()),
+                range.map(|range| range.map(|end| FiniteReal::new(end).unwrap())),
+            )
+            .unwrap(),
+        )
     }
 }
 
@@ -150,16 +149,13 @@ fn a_reversed_plane_face_states_its_outward_normal_in_the_placed_position() {
         )
         .unwrap(),
     );
-    let face = Face {
-        id: FaceId::mint("test:brep:face#1").unwrap(),
-        shell: ShellId::mint("test:brep:shell#1").unwrap(),
-        surface: SurfaceId::mint("test:brep:surface#1").unwrap(),
-        sense: Sense::Reversed,
-        loops: FaceLoops::Unspecified { loops: Vec::new() },
-        name: None,
-        color: None,
-        tolerance: None,
-    };
+    let face = Face::new(
+        FaceId::mint("test:brep:face#1").unwrap(),
+        ShellId::mint("test:brep:shell#1").unwrap(),
+        SurfaceId::mint("test:brep:surface#1").unwrap(),
+        Sense::Reversed,
+        FaceLoops::Unspecified { loops: Vec::new() },
+    );
     let witness = Witness::of_face(&face, &SurfaceGeometry::Solved(placed));
     assert_witness(&witness, [1.0, 2.0, 7.0], [0.0, 0.0, -1.0]);
     assert!(matches!(&witness.surface, Some(InlineSurface::Plane(_))));

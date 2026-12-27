@@ -1080,7 +1080,7 @@ mod tests {
             l.code == SolidEdgeLossCode::DisplayStreamUnread.note("").code
                 && l.message.contains("omits texture coordinates")
         }));
-        let report = cadmpeg_ir::validate::validate_neutral(ir).unwrap();
+        let report = cadmpeg_check::validate::validate_neutral(ir).unwrap();
         assert!(report.is_ok(), "{:?}", report.findings);
     }
 

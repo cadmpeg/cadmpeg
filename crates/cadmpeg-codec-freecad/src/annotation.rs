@@ -5,41 +5,24 @@ pub(crate) mod hosts;
 pub(crate) mod pmi;
 mod text;
 
-use crate::facts::direct_value_attributes;
-use crate::facts::enumeration_entry;
-use crate::facts::enumeration_property;
-use crate::facts::has_non_whitespace_text;
-use crate::facts::typed_property;
-use crate::facts::validate_attributes;
-use crate::facts::validate_leaf_value;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
-use cadmpeg_core::decode::DecodeContext;
-use cadmpeg_core::error::readable;
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::pmi::display::NumberFormat;
 use cadmpeg_ir::scalar::FiniteReal;
 
+use crate::enumeration::Enumeration;
+use crate::facts::{attribute, typed_property};
 use crate::native::{
     AnnotationRuntimeType, ObjectRecord, PropertyRecord, SemanticAnnotationRecord,
 };
 
 pub(crate) fn transfer(
-    ctx: &DecodeContext<'_>,
     objects: &[ObjectRecord],
     properties: &[PropertyRecord],
-) -> Result<Vec<SemanticAnnotationRecord>, CodecError> {
-    let mut by_owner = HashMap::<&str, Vec<&PropertyRecord>>::new();
-    for property in properties {
-        if !by_owner.contains_key(property.owner.as_str()) {
-            by_owner.insert(&property.owner, Vec::new());
-        }
-        if let Some(owned) = by_owner.get_mut(property.owner.as_str()) {
-            owned.push(property);
-        }
-    }
+) -> Vec<SemanticAnnotationRecord> {
+    let by_owner = crate::native::properties_by_owner(properties);
     let mut records = Vec::new();
     for object in objects {
         if let Some(kind) = AnnotationRuntimeType::from_label(&object.type_name) {
@@ -65,14 +48,8 @@ pub(crate) fn transfer(
                     references.insert(name, links);
                 }
             }
-            let mut text = Vec::new();
-            if let Some((name, type_name)) = text_carrier(kind) {
-                for property in owned.iter().filter(|property| property.name == name) {
-                    let values = readable(strict_text_values(ctx, property, type_name))?;
-                    let values = values.into_iter().flatten();
-                    text.extend(values.filter(|text| !text.trim().is_empty()));
-                }
-            }
+            let mut text = texts(&owned, kind).unwrap_or_default();
+            text.retain(|text| !text.trim().is_empty());
             let mut side_entries = Vec::new();
             for property in &owned {
                 for name in property.side_entries() {
@@ -90,7 +67,7 @@ pub(crate) fn transfer(
             });
         }
     }
-    Ok(records)
+    records
 }
 
 pub(crate) fn is_annotation_type(type_name: &str) -> bool {
@@ -121,181 +98,26 @@ fn text_carrier(runtime_type: AnnotationRuntimeType) -> Option<(&'static str, &'
 }
 
 pub(crate) fn optional_scalar_property(
-    ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
     name: &str,
     type_names: &[&str],
-) -> Result<Option<f64>, CodecError> {
-    let Some(property) = typed_property(properties, name, type_names)? else {
-        return Ok(None);
-    };
-    let attributes = direct_value_attributes(ctx, property, "Float", &["value"])?;
-    let value = attributes
-        .get("value")
-        .and_then(|value| value.parse::<f64>().ok())
-        .ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "annotation property {} is not a scalar",
-                property.id
-            ))
-        })?;
-    Ok(Some(value))
-}
-
-fn optional_vector_property(
-    ctx: &DecodeContext<'_>,
-    properties: &[&PropertyRecord],
-    name: &str,
-    type_names: &[&str],
-) -> Result<Option<[f64; 3]>, CodecError> {
-    let Some(property) = typed_property(properties, name, type_names)? else {
-        return Ok(None);
-    };
-    let attributes = direct_value_attributes(
-        ctx,
-        property,
-        "PropertyVector",
-        &["valueX", "valueY", "valueZ"],
-    )?;
-    let x = attributes
-        .get("valueX")
-        .and_then(|value| value.parse::<f64>().ok());
-    let y = attributes
-        .get("valueY")
-        .and_then(|value| value.parse::<f64>().ok());
-    let z = attributes
-        .get("valueZ")
-        .and_then(|value| value.parse::<f64>().ok());
-    match (x, y, z) {
-        (Some(x), Some(y), Some(z)) => Ok(Some([x, y, z])),
-        _ => Err(CodecError::malformed(format_args!(
-            "annotation property {} is not a vector",
-            property.id
-        ))),
-    }
+) -> Option<FiniteReal> {
+    let property = typed_property(properties, name, type_names)?;
+    FiniteReal::new(attribute(property, "Float")?.parse().ok()?)
 }
 
 fn texts(
-    ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
     runtime_type: AnnotationRuntimeType,
-) -> Result<Option<Vec<String>>, CodecError> {
-    let Some((name, type_name)) = text_carrier(runtime_type) else {
-        return Ok(None);
-    };
-    typed_property(properties, name, &[type_name])?
-        .map(|property| strict_text_values(ctx, property, type_name))
-        .transpose()
-}
-
-fn strict_text_values(
-    ctx: &DecodeContext<'_>,
-    property: &PropertyRecord,
-    expected_type: &str,
-) -> Result<Vec<String>, CodecError> {
-    if property.type_name != expected_type {
-        return Err(CodecError::malformed(format_args!(
-            "annotation property {} has runtime type {}, expected {expected_type}",
-            property.id, property.type_name
-        )));
-    }
-    if expected_type == "App::PropertyString" {
-        let attributes = direct_value_attributes(ctx, property, "String", &["value"])?;
-        let value = attributes
-            .into_iter()
-            .find_map(|(name, value)| (name == "value").then_some(value))
-            .ok_or_else(|| {
-                CodecError::malformed(format_args!(
-                    "annotation property {} string value is missing value",
-                    property.id
-                ))
-            })?;
-        return Ok(vec![value]);
-    }
-    let document = ctx
-        .parse_xml(property.xml.text(), "FreeCAD XML tree")
-        .map_err(|error| {
-            let CodecError::Malformed(error) = error else {
-                return error;
-            };
-            CodecError::malformed(format_args!(
-                "annotation property {} has invalid XML: {error}",
-                property.id
-            ))
-        })?;
-    let root = document.root_element();
-    if has_non_whitespace_text(root) {
-        return Err(CodecError::malformed(format_args!(
-            "annotation property {} has unexpected text",
-            property.id
-        )));
-    }
-    let mut values = root.children().filter(roxmltree::Node::is_element);
-    let Some(string_list) = values.next() else {
-        return Err(CodecError::malformed(format_args!(
-            "annotation property {} requires one direct StringList value",
-            property.id
-        )));
-    };
-    if values.next().is_some() {
-        return Err(CodecError::malformed(format_args!(
-            "annotation property {} requires one direct StringList value",
-            property.id
-        )));
-    }
-    if !string_list.has_tag_name("StringList") {
-        return Err(CodecError::malformed(format_args!(
-            "annotation property {} has root {}, expected StringList",
-            property.id,
-            string_list.tag_name().name()
-        )));
-    }
-    validate_attributes(string_list, property, &["count"])?;
-    let count = string_list
-        .attribute("count")
-        .and_then(|value| value.parse::<usize>().ok())
-        .ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "annotation property {} StringList has an invalid count",
-                property.id
-            ))
-        })?;
-    if has_non_whitespace_text(string_list) {
-        return Err(CodecError::malformed(format_args!(
-            "annotation property {} StringList has unexpected text",
-            property.id
-        )));
-    }
-    let found = string_list
-        .children()
-        .filter(roxmltree::Node::is_element)
-        .count();
-    if found != count {
-        return Err(CodecError::malformed(format_args!(
-            "annotation property {} StringList count={count} but {} direct String values were found",
-            property.id,
-            found
-        )));
-    }
-    let mut texts = Vec::new();
-    for string in string_list.children().filter(roxmltree::Node::is_element) {
-        if !string.has_tag_name("String") {
-            return Err(CodecError::malformed(format_args!(
-                "annotation property {} StringList has an unexpected child {}",
-                property.id,
-                string.tag_name().name()
-            )));
-        }
-        validate_leaf_value(string, property, &["value"])?;
-        let value = string.attribute("value").ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "annotation property {} String value is missing value",
-                property.id
-            ))
-        })?;
-        texts.push(value.to_owned());
-    }
-    Ok(texts)
+) -> Option<Vec<String>> {
+    let (name, type_name) = text_carrier(runtime_type)?;
+    let texts = typed_property(properties, name, &[type_name])?
+        .values()
+        .iter()
+        .filter(|value| value.tag == "String")
+        .filter_map(|value| value.attributes.get("value").cloned())
+        .collect();
+    Some(texts)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -311,10 +133,7 @@ pub(crate) enum DimensionType {
     Other(NativeNameValue),
 }
 
-pub(crate) fn dimension_type(
-    ctx: &DecodeContext<'_>,
-    properties: &[&PropertyRecord],
-) -> Result<DimensionType, CodecError> {
+pub(crate) fn dimension_type(properties: &[&PropertyRecord]) -> DimensionType {
     const BUILT_IN: &[&str] = &[
         "Distance",
         "DistanceX",
@@ -326,11 +145,10 @@ pub(crate) fn dimension_type(
         "Angle3Pt",
         "Area",
     ];
-    let Some(selected) = enumeration_property(ctx, properties, "Type")? else {
-        return Ok(DimensionType::Distance);
+    let Some(selected) = Enumeration::named(properties, "Type") else {
+        return DimensionType::Distance;
     };
-    let (index, _) = &selected;
-    Ok(match enumeration_entry(Some(&selected), BUILT_IN) {
+    match selected.entry(BUILT_IN) {
         Some("Distance") => DimensionType::Distance,
         Some("DistanceX") => DimensionType::DistanceX,
         Some("DistanceY") => DimensionType::DistanceY,
@@ -341,10 +159,15 @@ pub(crate) fn dimension_type(
         Some("Area") => DimensionType::Area,
         label => DimensionType::Other(match label.and_then(NonBlankString::new) {
             Some(label) => NativeNameValue::Text(label),
-            None => NativeNameValue::Integers(vec![i64::try_from(*index)
-                .map_err(|_| CodecError::malformed("dimension type index exceeds i64"))?]),
+            None => NativeNameValue::Integers(
+                selected
+                    .index
+                    .and_then(|index| i64::try_from(index).ok())
+                    .into_iter()
+                    .collect(),
+            ),
         }),
-    })
+    }
 }
 
 /// The meaning of a `FormatSpec`: `%.Nf` is `decimals: N`, `%.Nw` the same
@@ -447,7 +270,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn rejects_noncanonical_annotation_value_roots_and_attributes() {
+    fn a_noncanonical_annotation_value_is_the_only_property_given_up() {
         fn app_annotation_document(label_text: &str, position: &str) -> String {
             format!(
                 r#"<Document SchemaVersion="4" FileVersion="1">
@@ -468,7 +291,7 @@ pub(crate) mod tests {
             format!(
                 r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="1"><Object type="TechDraw::DrawRichAnno" name="Rich"/></Objects>
-<ObjectData Count="1"><Object name="Rich"><Properties Count="3"><Property name="AnnoText" type="App::PropertyString">{text}</Property><Property name="X" type="App::PropertyDistance"><Float value="10"/></Property><Property name="Y" type="App::PropertyDistance"><Float value="20"/></Property></Properties></ObjectData></Document>"#
+<ObjectData Count="1"><Object name="Rich"><Properties Count="3"><Property name="AnnoText" type="App::PropertyString">{text}</Property><Property name="X" type="App::PropertyDistance"><Float value="10"/></Property><Property name="Y" type="App::PropertyDistance"><Float value="20"/></Property></Properties></Object></ObjectData></Document>"#
             )
         }
 
@@ -506,13 +329,6 @@ pub(crate) mod tests {
                 "string list wrong direct child",
                 app_annotation_document(
                     r#"<StringList count="1"><Float value="1"/></StringList>"#,
-                    r#"<PropertyVector valueX="1" valueY="2" valueZ="3"/>"#,
-                ),
-            ),
-            (
-                "property significant text",
-                app_annotation_document(
-                    r#"prefix<StringList count="1"><String value="NOTE"/></StringList>"#,
                     r#"<PropertyVector valueX="1" valueY="2" valueZ="3"/>"#,
                 ),
             ),
@@ -565,37 +381,61 @@ pub(crate) mod tests {
             ),
         ];
         for (case, document) in documents {
-            assert!(
-                matches!(
-                    FcstdCodec.decode(
-                        &mut Cursor::new(archive(&document)),
-                        &DecodeOptions::default(),
-                    ),
-                    Err(cadmpeg_ir::DecodeFailure::Codec(
-                        cadmpeg_core::CodecError::Malformed(_)
-                    ))
-                ),
+            let result = FcstdCodec
+                .decode(
+                    &mut Cursor::new(archive(&document)),
+                    &DecodeOptions::default(),
+                )
+                .unwrap_or_else(|error| panic!("{case}: {error}"));
+            let name = match case.split_once(' ').expect("case").0 {
+                "vector" => "Note:Position",
+                "scalar" => "Note:X",
+                "string" if case == "string uppercase attribute" => "Rich:AnnoText",
+                "format" => "Dimension:FormatSpec",
+                _ => "Note:LabelText",
+            };
+            assert_eq!(
+                crate::test_support::charged_properties(&result, "decode/record.unreadable"),
+                [name],
                 "{case}"
             );
+            assert_valid_document(result.ir());
         }
     }
 
     #[test]
-    fn rejects_incomplete_annotation_position_carriers() {
+    fn text_beside_the_value_of_a_property_is_skipped() {
+        let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="1"><Object type="App::Annotation" name="Note"/></Objects>
+<ObjectData Count="1"><Object name="Note"><Properties Count="1"><Property name="LabelText" type="App::PropertyStringList">prefix<StringList count="1"><String value="NOTE"/></StringList></Property></Properties></Object></ObjectData></Document>"#;
+        let result = FcstdCodec
+            .decode(
+                &mut Cursor::new(archive(document)),
+                &DecodeOptions::default(),
+            )
+            .expect("an annotation");
+        let (_, shown) = presentation(result.ir(), "Note");
+        assert_eq!(shown.text.as_deref(), Some("NOTE"));
+    }
+
+    #[test]
+    fn a_lone_annotation_coordinate_is_no_position() {
         let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="1"><Object type="TechDraw::DrawViewAnnotation" name="Note"/></Objects>
 <ObjectData Count="1"><Object name="Note"><Properties Count="2">
 <Property name="Text" type="App::PropertyStringList"><StringList count="1"><String value="NOTE"/></StringList></Property>
 <Property name="X" type="App::PropertyDistance"><Float value="10"/></Property>
 </Properties></Object></ObjectData></Document>"#;
-        let message = crate::test_support::test_archive::malformed_document_message(
-            "rejects_incomplete_annotation_position_carriers",
-            document,
-        );
-        assert!(
-            message.contains("position requires both X and Y"),
-            "{message}"
-        );
+        let result = FcstdCodec
+            .decode(
+                &mut Cursor::new(archive(document)),
+                &DecodeOptions::default(),
+            )
+            .expect("annotation without Y");
+        let (annotation, shown) = presentation(result.ir(), "Note");
+        assert_eq!(shown.placement, None);
+        assert_eq!(shown.text.as_deref(), Some("NOTE"));
+        assert_eq!(option(annotation, "X")["value"]["value"], 10.0);
     }
 
     #[test]

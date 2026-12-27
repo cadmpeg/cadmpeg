@@ -2,25 +2,10 @@
 //! Borrowed native wire fields of a parameter scope.
 
 use super::{DesignParameterScope, DesignScopePayload};
-use crate::records::identity::{MaybeRecordedValue, ReferenceRun};
+use crate::records::identity::MaybeRecordedValue;
+use crate::records::serde_column::{RunOffsets, RunValues};
 use serde::ser::SerializeMap;
 use serde::{Serialize, Serializer};
-
-struct ReferenceValues<'a>(&'a ReferenceRun<u32>);
-
-impl Serialize for ReferenceValues<'_> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.0.values())
-    }
-}
-
-struct ReferenceOffsets<'a>(&'a ReferenceRun<u32>);
-
-impl Serialize for ReferenceOffsets<'_> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.0.offsets())
-    }
-}
 
 fn maybe_value<T>(field: &MaybeRecordedValue<T>) -> &T {
     match field {
@@ -200,13 +185,10 @@ impl Serialize for DesignParameterScope {
             self.previous_history_state_id_offset.unwrap_or(0)
         );
         emit!("reference_count_offset", self.reference_count_offset);
-        emit!(
-            "reference_members",
-            ReferenceValues(&self.reference_members)
-        );
+        emit!("reference_members", RunValues(&self.reference_members));
         emit!(
             "reference_member_offsets",
-            ReferenceOffsets(&self.reference_members)
+            RunOffsets(&self.reference_members)
         );
 
         match &self.payload {

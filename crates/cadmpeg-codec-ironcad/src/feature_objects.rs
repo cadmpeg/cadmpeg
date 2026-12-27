@@ -10,9 +10,9 @@ use cadmpeg_core::decode::{View, WorkBudget};
 use cadmpeg_ir::transform::Transform;
 
 use crate::layout::{shape_object_header as header, shape_object_item as item, sweep_ends as ends};
-use crate::legacy::AccessNode;
+use crate::legacy::{object_head, object_items, AccessNode, Item};
 use crate::parameter_table::{frame, ParameterTable, ANCHOR_TABLE, FRAME_PREFIX, PLACEMENT_TABLE};
-use crate::placement::{name_at, NAME_MARKER};
+use crate::placement::{marked_text, M_TO_MM, NAME_MARKER};
 use crate::sweep::{apart, Curve, End, Extent, Loop, Profile, Segment, Swept};
 
 const SIZE_ITEM: u16 = 1;
@@ -39,12 +39,6 @@ const MATRIX_WORDS: usize = 16;
 /// The item of an object whose data lie in `Shape Data`.
 const SHAPE_DATA_ITEM: u32 = 16;
 
-const LEGACY_ITEM_LEN: usize = 24;
-// resource-cap: MAX_ITEMS = 1
-const MAX_ITEMS: usize = 256;
-
-const M_TO_MM: f64 = 1000.0;
-
 /// An object of `Shape Contents` with the `Shape Data` spans of its items.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ObjectItems {
@@ -54,12 +48,6 @@ pub(crate) struct ObjectItems {
     /// stream, which stores none.
     end: usize,
     items: Vec<Item>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Item {
-    kind: u16,
-    span: Range<usize>,
 }
 
 impl ObjectItems {
@@ -163,14 +151,9 @@ pub(crate) fn modern(contents: &[u8]) -> Vec<ObjectItems> {
     while let Some(found) = find_from(contents, &NAME_MARKER, at) {
         at = found + NAME_MARKER.len();
         // The first name of an edge treatment is empty.
-        let name = if contents.get(at) == Some(&0) {
-            String::new()
-        } else if let Some(name) = name_at(contents, found) {
-            name
-        } else {
+        let Some((name, after)) = marked_text(contents, found) else {
             continue;
         };
-        let after = at + 1 + 2 * name.encode_utf16().count();
         if let Some((items, stop)) = modern_items(contents, after) {
             objects.push(ObjectItems {
                 id: None,
@@ -247,7 +230,7 @@ pub(crate) fn legacy(contents: &[u8]) -> Vec<ObjectItems> {
     let mut at = 0;
     let mut follows = false;
     while at < contents.len() {
-        let lead = legacy_items(contents, at).filter(|(items, _)| !items.is_empty());
+        let lead = object_items(contents, at).filter(|(items, _)| !items.is_empty());
         let (mut items, named) = match lead {
             Some((items, stop)) => (items, stop),
             None if follows => (Vec::new(), at),
@@ -256,9 +239,10 @@ pub(crate) fn legacy(contents: &[u8]) -> Vec<ObjectItems> {
                 continue;
             }
         };
-        let object = legacy_object(contents, named)
-            .filter(|(_, _, second, _)| !(items.is_empty() && second.is_empty()));
-        if let Some((id, name, second, stop)) = object {
+        let object = object_head(contents, named)
+            .and_then(|(id, name, list)| Some((id, name, object_items(contents, list)?)))
+            .filter(|(_, _, (second, _))| !(items.is_empty() && second.is_empty()));
+        if let Some((id, name, (second, stop))) = object {
             items.extend(second);
             objects.push(ObjectItems {
                 id: Some(id),
@@ -274,54 +258,6 @@ pub(crate) fn legacy(contents: &[u8]) -> Vec<ObjectItems> {
         }
     }
     objects
-}
-
-fn legacy_object(contents: &[u8], at: usize) -> Option<(u32, String, Vec<Item>, usize)> {
-    let id = View::u32_le_at(contents, at)?;
-    let length = usize::from(*contents.get(at + 4)?);
-    let after = at + 5 + length;
-    let name = contents.get(at + 5..after)?;
-    if name.iter().any(|byte| !(b' '..=b'~').contains(byte))
-        || View::u32_le_at(contents, after)? != 0
-    {
-        return None;
-    }
-    let name = std::str::from_utf8(name).ok()?.to_owned();
-    let (items, stop) = legacy_items(contents, after + 4)?;
-    Some((id, name, items, stop))
-}
-
-fn legacy_items(contents: &[u8], mut at: usize) -> Option<(Vec<Item>, usize)> {
-    let mut starts = Vec::new();
-    loop {
-        contents.get(at..at.checked_add(LEGACY_ITEM_LEN)?)?;
-        let kind = View::u16_le_at(contents, at)?;
-        let start = usize::try_from(View::u64_le_at(contents, at + 16)?).ok()?;
-        at += LEGACY_ITEM_LEN;
-        if kind == 0 {
-            let ends = starts
-                .iter()
-                .skip(1)
-                .map(|(_, start)| *start)
-                .chain([start]);
-            let items = starts
-                .iter()
-                .zip(ends)
-                .map(|(&(kind, start), end)| Item {
-                    kind,
-                    span: start..end,
-                })
-                .collect();
-            return Some((items, at));
-        }
-        if View::u32_le_at(contents, at - LEGACY_ITEM_LEN + 4)? != 1
-            || View::u32_le_at(contents, at - LEGACY_ITEM_LEN + 12)? != 0
-            || starts.len() == MAX_ITEMS
-        {
-            return None;
-        }
-        starts.push((kind, start));
-    }
 }
 
 /// The work that reads the shapes of a scene whose `Shape Data` is `data`: one

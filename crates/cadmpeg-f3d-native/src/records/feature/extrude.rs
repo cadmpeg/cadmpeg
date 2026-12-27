@@ -51,6 +51,19 @@ pub enum DesignExtrudeOperation {
     NewBody,
 }
 
+impl DesignExtrudeOperation {
+    /// The operation that a stored result-operation code means.
+    pub fn from_code(code: u32) -> Option<Self> {
+        match code {
+            1 => Some(Self::Join),
+            2 => Some(Self::Cut),
+            3 => Some(Self::Intersect),
+            4 => Some(Self::NewBody),
+            _ => None,
+        }
+    }
+}
+
 /// Decoded Extrude travel form.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

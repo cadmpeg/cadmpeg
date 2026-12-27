@@ -1456,8 +1456,8 @@ pub(super) fn resolve_symmetric_measures(
     use cadmpeg_ir::design::feature::FeatureOperation;
     use cadmpeg_ir::design::ops::shared::Span;
     use cadmpeg_ir::design::refs::Member;
-    use cadmpeg_ir::edit::SymmetricStartPolicy;
     use cadmpeg_ir::identity_hash::FastBuildHasher;
+    use cadmpeg_ir::queries::symmetric::SymmetricStartPolicy;
     use cadmpeg_ir::Exactness;
 
     let empty_start_features: std::collections::BTreeSet<_> = records

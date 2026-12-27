@@ -34,7 +34,8 @@ pub mod portable;
 /// Scaled least-squares solvers.
 #[doc(hidden)]
 pub mod solve;
-pub(crate) mod sum;
+#[doc(hidden)]
+pub mod sum;
 
 /// Writes a float, negative zero as zero: a number has one zero (§2.5).
 pub(crate) fn serialize_one_zero<T: Copy + Into<f64>, S: serde::Serializer>(

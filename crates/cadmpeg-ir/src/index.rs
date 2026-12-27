@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Borrowed identity index over a complete CAD model.
 
-pub(crate) mod identities;
+pub mod identities;
 pub mod records;
 
 use identities::{hash_str, FlatStrMap};
@@ -302,7 +302,7 @@ macro_rules! define_model_index {
                 Self::with_identity_sources(ir, true, additional, None)
             }
 
-            pub(crate) fn with_native_unknowns(
+            pub fn with_native_unknowns(
                 ir: &'a CadIr,
                 format: &'a str,
                 records: &'a [crate::unknown::UnknownRecord],
@@ -311,7 +311,7 @@ macro_rules! define_model_index {
                 Self::with_identity_sources(ir, true, std::iter::empty(), Some((format, records, order)))
             }
 
-            pub(crate) fn native_view(&self) -> crate::native::view::NativeView<'a> {
+            pub fn native_view(&self) -> crate::native::view::NativeView<'a> {
                 crate::native::view::NativeView::new(self.ir, self.native_unknowns)
             }
 
@@ -346,7 +346,7 @@ macro_rules! define_model_index {
                 self.procedural();
             }
 
-            pub(crate) fn warm_identities(&self) {
+            pub fn warm_identities(&self) {
                 if self.identity_slots() >= PARALLEL_UNIVERSE {
                     self.identity_universe();
                 }
@@ -554,7 +554,7 @@ macro_rules! define_model_index {
                 IdentityUniverse { shards: built.into_iter().map(|(shard, _)| shard).collect(), distinct }
             }
 
-            pub(crate) fn native_record_owns(&self, identity: &str) -> bool {
+            pub fn native_record_owns(&self, identity: &str) -> bool {
                 self.identity_universe().owner(identity).is_some_and(|owner| owner.native)
             }
 
@@ -564,7 +564,7 @@ macro_rules! define_model_index {
                 self.identity_universe().owner(identity).and_then(|owner| owner.kind)
             }
 
-            pub(crate) fn entity_identities_distinct(&self) -> bool {
+            pub fn entity_identities_distinct(&self) -> bool {
                 self.identity_universe().distinct
             }
 
@@ -796,9 +796,9 @@ mod tests {
         let mut ir = CadIr::empty();
         let identities = ["test:model:surface#1", "test:model:surface#1000001"];
         for identity in identities {
-            ir.geometry.surfaces.push(Surface {
-                id: crate::ids::SurfaceId::mint(identity.to_string()).expect("valid identity"),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            ir.geometry.surfaces.push(Surface::new(
+                crate::ids::SurfaceId::mint(identity.to_string()).expect("valid identity"),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                     crate::geometry::analytic::PlaneSurface::try_new(
                         crate::math::Point3::new(0.0, 0.0, 0.0),
                         crate::math::Vector3::new(0.0, 0.0, 1.0),
@@ -806,8 +806,7 @@ mod tests {
                     )
                     .unwrap(),
                 )),
-                source_object: None,
-            });
+            ));
         }
         let model = ModelIndex::new_model_only(&ir);
         let mut borrowed = super::BorrowedIdentityIndex::new();
@@ -1009,14 +1008,13 @@ mod tests {
         let exact_construction =
             crate::ids::ProceduralSurfaceId::mint("test:model:procedural#exact")
                 .expect("valid identity");
-        ir.geometry.surfaces.push(Surface {
-            id: exact_surface.clone(),
-            geometry: SurfaceGeometry::Procedural {
+        ir.geometry.surfaces.push(Surface::new(
+            exact_surface.clone(),
+            SurfaceGeometry::Procedural {
                 construction: exact_construction.clone(),
                 cache: None,
             },
-            source_object: None,
-        });
+        ));
         ir.geometry.procedural_surfaces.push(procedural_surface! {
             id: exact_construction.clone(),
             definition: ProceduralSurfaceDefinition::Unknown { record: None, cache: None },
@@ -1026,9 +1024,9 @@ mod tests {
 
         let cached_surface = crate::ids::SurfaceId::mint("test:model:surface#cached".to_string())
             .expect("valid identity");
-        ir.geometry.surfaces.push(Surface {
-            id: cached_surface.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        ir.geometry.surfaces.push(Surface::new(
+            cached_surface.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                 crate::geometry::analytic::PlaneSurface::try_new(
                     crate::math::Point3::new(0.0, 0.0, 0.0),
                     crate::math::Vector3::new(0.0, 0.0, 1.0),
@@ -1036,8 +1034,7 @@ mod tests {
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        });
+        ));
         ir.geometry
             .add_procedural_surface(&cached_surface, procedural_surface! {
                     id: crate::ids::ProceduralSurfaceId::mint("test:model:procedural#cached").expect("valid identity"),
@@ -1158,54 +1155,40 @@ mod tests {
             ir.geometry
                 .points
                 .push(Point::new(pid.clone(), FinitePoint3::ZERO, None));
-            ir.geometry.vertices.push(Vertex {
-                id: vid,
-                point: pid,
-                tolerance: None,
-            });
-            ir.geometry.curves.push(Curve {
-                id: cid.clone(),
-                geometry: CurveGeometry::Solved(crate::geometry::SolvedCurveGeometry::Line(
-                    LineCurve::new(FinitePoint3::ZERO, unit_dir),
-                )),
-                parameter_range: None,
-                source_object: None,
-            });
-            ir.geometry.edges.push(Edge {
-                id: eid.clone(),
-                carrier: EdgeCarrier::unbounded(Some(cid)),
-                ends: None,
-                tolerance: None,
-            });
-            ir.geometry.coedges.push(Coedge {
-                id: ceid.clone(),
-                owner_loop: lid.clone(),
-                edge: eid,
-                radial_next: ceid.clone(),
-                sense: Sense::Forward,
-                pcurves: Vec::new(),
-                use_curve: None,
-            });
+            ir.geometry.vertices.push(Vertex::new(vid, pid));
+            ir.geometry.curves.push(Curve::new(
+                cid.clone(),
+                CurveGeometry::Solved(crate::geometry::SolvedCurveGeometry::Line(LineCurve::new(
+                    FinitePoint3::ZERO,
+                    unit_dir,
+                ))),
+            ));
+            ir.geometry
+                .edges
+                .push(Edge::new(eid.clone(), EdgeCarrier::unbounded(Some(cid))));
+            ir.geometry.coedges.push(Coedge::new(
+                ceid.clone(),
+                lid.clone(),
+                eid,
+                ceid.clone(),
+                Sense::Forward,
+            ));
             ir.geometry.loops.push(Loop {
                 id: lid.clone(),
                 face: fid.clone(),
                 boundary: LoopBoundary::Ring(LoopRing::new(vec![ceid], Vec::new()).unwrap()),
             });
-            ir.geometry.surfaces.push(Surface {
-                id: sid.clone(),
-                geometry: SurfaceGeometry::Solved(plane.clone()),
-                source_object: None,
-            });
-            ir.geometry.faces.push(Face {
-                id: fid,
-                shell: shell_id.clone(),
-                surface: sid,
-                sense: Sense::Forward,
-                loops: FaceLoops::unspecified(vec![lid]),
-                name: None,
-                color: None,
-                tolerance: None,
-            });
+            ir.geometry.surfaces.push(Surface::new(
+                sid.clone(),
+                SurfaceGeometry::Solved(plane.clone()),
+            ));
+            ir.geometry.faces.push(Face::new(
+                fid,
+                shell_id.clone(),
+                sid,
+                Sense::Forward,
+                FaceLoops::unspecified(vec![lid]),
+            ));
             ir.geometry.pcurves.push(Pcurve {
                 id: pcid,
                 geometry: PcurveGeometry::Line(
