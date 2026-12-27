@@ -4,7 +4,7 @@
 use std::f64::consts::FRAC_PI_2;
 
 use cadmpeg_ir::codec::DecodeResult;
-use cadmpeg_ir::design::ops::sketch::{DefiningRole, Operand, PlanarCurve, SketchRelation};
+use cadmpeg_ir::design::ops::sketch::{DefiningRole, Operand, Planar, PlanarCurve, SketchRelation};
 use cadmpeg_ir::report::Severity;
 
 use crate::test_support::{
@@ -457,7 +457,7 @@ fn relations_of(
     curves: Vec<(u32, &'static str, Vec<u8>)>,
     class: &'static str,
     body: Vec<u8>,
-) -> (Vec<SketchRelation>, Vec<String>) {
+) -> (Vec<SketchRelation<Planar>>, Vec<String>) {
     let mut members = curves.iter().map(|(id, _, _)| *id).collect::<Vec<_>>();
     members.push(300);
     let mut extra = curves;
