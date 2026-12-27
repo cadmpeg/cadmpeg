@@ -51705,7 +51705,7 @@
           "$ref": "#/$defs/CurveId"
         },
         "slice_range": {
-          "description": "Optional native slice-curve parameter endpoints.",
+          "description": "Optional parameter endpoints of the slice curve.",
           "type": "array",
           "items": {
             "type": [
@@ -69018,7 +69018,7 @@
           "$ref": "#/$defs/CurveId"
         },
         "slice_range": {
-          "description": "Optional native slice-curve parameter endpoints.",
+          "description": "Optional parameter endpoints of the slice curve.",
           "type": "array",
           "items": {
             "type": [

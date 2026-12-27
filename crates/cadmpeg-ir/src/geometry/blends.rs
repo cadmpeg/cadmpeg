@@ -611,7 +611,7 @@ pub struct RollingBallConstruction<R = f64, V = Vector3, P = Point3> {
     pub sides: [RollingBallSide<SurfaceId, CurveId, PcurveGeometry, R, P>; 2],
     /// Stored slice or center curve.
     pub slice: CurveId,
-    /// Optional native slice-curve parameter endpoints.
+    /// Optional parameter endpoints of the slice curve.
     pub slice_range: [Option<R>; 2],
     /// Two signed support offsets in document length units.
     pub offsets: [R; 2],

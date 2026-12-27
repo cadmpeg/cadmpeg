@@ -8131,7 +8131,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
       "$ref": "#/$defs/CurveId"
     },
     "slice_range": {
-      "description": "Optional native slice-curve parameter endpoints.",
+      "description": "Optional parameter endpoints of the slice curve.",
       "type": "array",
       "items": {
         "type": [
@@ -11445,7 +11445,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
       "$ref": "#/$defs/CurveId"
     },
     "slice_range": {
-      "description": "Optional native slice-curve parameter endpoints.",
+      "description": "Optional parameter endpoints of the slice curve.",
       "type": "array",
       "items": {
         "type": [
