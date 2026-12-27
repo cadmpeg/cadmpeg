@@ -522,8 +522,8 @@ fn picks_beside_a_wall_on_the_shared_edge(opposite: bool) -> bool {
         ..block(11, [1.0, 2.0], -1.0, 0.5)
     }]);
     let faces = AsmHistoricalEntityDelta {
-        inserted: after.faces.clone(),
-        deleted: before.faces.clone(),
+        inserted: after.faces.to_vec(),
+        deleted: before.faces.to_vec(),
         updated: Vec::new(),
     };
     let frame = PlaneFrame::of_sketch(&sketch());
