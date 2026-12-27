@@ -29,6 +29,8 @@ pub(crate) struct Operation {
     pub(crate) label: String,
     pub(crate) native_ref: String,
     pub(crate) definition: Definition,
+    /// `None` where the operation record states no state with a meaning.
+    pub(crate) suppressed: Option<bool>,
     pub(crate) outputs: Vec<BodyId>,
     pub(crate) parents: Vec<FeatureId>,
     pub(crate) uses: Vec<ParameterUse>,

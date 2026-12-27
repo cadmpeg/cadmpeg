@@ -69,10 +69,14 @@ impl<'a> Unread<'a> {
         parameters: &Parameters,
         losses: &mut Vec<LossNote>,
     ) {
-        if !history.operations.is_empty() {
+        let unstated = history
+            .operations
+            .iter()
+            .filter(|operation| operation.suppressed.is_none())
+            .count();
+        if unstated != 0 {
             losses.push(NxLossCode::FeatureSuppressionUnresolved.note(format!(
-                "The decoder reads no suppression state of the {} NX feature operation(s).",
-                history.operations.len()
+                "The decoder reads no suppression state of the {unstated} NX feature operation(s)."
             )));
         }
         if !history.arrangements.is_empty() {

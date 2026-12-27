@@ -25,6 +25,7 @@ pub(super) fn operation(key: &str, label: &str, definition: Definition) -> Opera
         label: label.to_owned(),
         native_ref: format!("nx:feature-history:operation-label#{key}"),
         definition,
+        suppressed: None,
         outputs: Vec::new(),
         parents: Vec::new(),
         uses: Vec::new(),
@@ -53,6 +54,30 @@ pub(super) fn history(operations: Vec<Operation>) -> History {
         operations,
         ..History::default()
     }
+}
+
+#[test]
+fn a_feature_states_the_suppression_of_its_operation() {
+    let mut ir = CadIr::empty();
+    let mut operations = vec![native("a", "A"), native("b", "B"), native("c", "C")];
+    operations[0].suppressed = Some(true);
+    operations[1].suppressed = Some(false);
+    let losses = project_history(&mut ir, &history(operations));
+    assert!(losses
+        .iter()
+        .any(|loss| loss.code == NxLossCode::FeatureSuppressionUnresolved.kind()));
+    assert_eq!(
+        ir.design
+            .features
+            .iter()
+            .map(|feature| feature.suppressed.clone())
+            .collect::<Vec<_>>(),
+        [
+            Some(Dimension::Literal(true)),
+            Some(Dimension::Literal(false)),
+            None
+        ]
+    );
 }
 
 fn stated_root(ir: &mut CadIr) -> (ProductDefinitionId, bool) {
