@@ -171,12 +171,14 @@ pub(super) fn exact_combine_operation(
                         scope.id
                     )));
                 }
-                if let Some(reason) = operand_list_refusal
-                    .as_ref()
-                    .filter(|_| operation.form == DesignCombineForm::Standard)
-                {
+                if let Some(reason) = &operand_list_refusal {
+                    let prologue = match operation.form {
+                        DesignCombineForm::Compact => "compact",
+                        DesignCombineForm::ExtendedReference => "extended-reference",
+                        DesignCombineForm::Standard | DesignCombineForm::OperandLists => "standard",
+                    };
                     losses.push(F3dLossCode::FeatureCombinePrologueAssumed.note(format!(
-                        "{}: the Combine frame matches the fixed operand-list fields and {reason}; it is read in the standard prologue",
+                        "{}: the Combine frame matches the fixed operand-list fields and {reason}; it is read in the {prologue} prologue",
                         scope.id
                     )));
                 }

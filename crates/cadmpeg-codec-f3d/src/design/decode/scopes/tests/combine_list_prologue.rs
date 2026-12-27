@@ -5,6 +5,7 @@ use super::super::combine::{exact_combine_operation, ListForm};
 use super::super::parameter_scope::parameter_scope_payload_length;
 use crate::design::decode::meta::StreamTypes;
 use crate::design::test_support::{indexed_record_offsets_for_test, parse_scope_record};
+use crate::loss::F3dLossCode;
 use crate::test_support::combine_lists::{
     CombineLists, COMPACT_FIELDS, COMPACT_LENGTH, EXTENDED_FIELDS, EXTENDED_LENGTH, SCOPE, TARGET,
 };
@@ -63,14 +64,24 @@ fn an_operand_list_prologue_reads_in_a_frame_of_any_length() {
     }
 }
 
-/// The compact reading of a frame, which charges no loss.
+/// The losses of a frame that reads as a cut in the compact prologue.
 #[track_caller]
-fn assert_compact(bytes: &[u8], fixture: &CombineLists, keep_tools: bool) {
+fn compact_losses(bytes: &[u8], fixture: &CombineLists, keep_tools: bool) -> Vec<LossNote> {
     let (combine, losses) = read(bytes, fixture, 314);
     assert_eq!(combine.form, DesignCombineForm::Compact);
     assert_eq!(combine.operation, BooleanKind::Cut);
     assert_eq!(combine.keep_tools, keep_tools);
-    assert!(losses.is_empty(), "{losses:?}");
+    losses
+}
+
+#[track_caller]
+fn assert_compact_is_assumed(bytes: &[u8], fixture: &CombineLists) {
+    let losses = compact_losses(bytes, fixture, false);
+    let [loss] = losses.as_slice() else {
+        panic!("one loss: {losses:?}")
+    };
+    assert_eq!(loss.code, F3dLossCode::FeatureCombinePrologueAssumed.kind());
+    assert!(loss.message.contains("compact prologue"), "{loss:?}");
 }
 
 #[test]
@@ -82,11 +93,11 @@ fn a_compact_frame_with_kept_tools_keeps_its_reading() {
     };
     let mut bytes = fixture.bytes();
     bytes[KEEP_TOOLS] = 1;
-    assert_compact(&bytes, &fixture, true);
+    compact_losses(&bytes, &fixture, true);
 }
 
 #[test]
-fn a_compact_frame_whose_lists_do_not_complete_keeps_its_reading() {
+fn a_compact_frame_whose_lists_do_not_complete_keeps_its_reading_as_an_assumption() {
     const FIRST_TOOL: usize = 59;
     let fixture = CombineLists {
         operation: 2,
@@ -95,12 +106,12 @@ fn a_compact_frame_whose_lists_do_not_complete_keeps_its_reading() {
     let mut other_record = fixture.bytes();
     assert_eq!(other_record[FIRST_TOOL..FIRST_TOOL + 4], [164, 1, 0, 0]);
     other_record[FIRST_TOOL..FIRST_TOOL + 4].copy_from_slice(&460_u32.to_le_bytes());
-    assert_compact(&other_record, &fixture, false);
+    assert_compact_is_assumed(&other_record, &fixture);
 
     let before_table = CombineLists {
         gap: 9,
         tail: 78,
         ..fixture
     };
-    assert_compact(&before_table.bytes(), &before_table, false);
+    assert_compact_is_assumed(&before_table.bytes(), &before_table);
 }
