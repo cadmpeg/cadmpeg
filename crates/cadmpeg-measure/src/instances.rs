@@ -16,6 +16,7 @@
 //! first. A root definition's bodies, and a body that no definition lists,
 //! are placed once at the identity.
 
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::BTreeSet;
 
 use cadmpeg_ir::ids::{BodyId, OccurrenceId};
@@ -63,19 +64,14 @@ pub(crate) fn enumerate_instances<'ir>(
     for occurrence in &model.occurrences {
         occurrences.insert(occurrence.id.as_str(), occurrence);
     }
-    let bodies: FastMap<&'ir str, &'ir BodyId> = ir
-        .geometry
-        .bodies
-        .iter()
-        .map(|body| (body.id.as_str(), &body.id))
-        .collect();
+    let records = TopologyRecords::new(&ir.geometry);
     let mut placed: Vec<PlacedInstance<'ir>> = Vec::new();
     let mut place = |body: &str,
                      chain: Vec<&'ir OccurrenceId>,
                      placement: Transform,
                      cause_entity: Option<&str>|
      -> Result<(), EnumerationFailure> {
-        let Some(&key) = bodies.get(body) else {
+        let Some(key) = records.bodies(body).map(|body| &body.id) else {
             return Ok(());
         };
         if placed.len() >= MAX_COMPARE_INSTANCES {

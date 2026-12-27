@@ -3850,9 +3850,8 @@ mod tests {
 
         // Cold miss: solves spine and populates nested mutable state including nurbs_seeds.
         let members_miss = outer_miss.candidates([0, 0]).unwrap();
-        let curve_miss = match outer_miss.spine {
-            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) => nurbs,
-            _ => panic!("expected polyline spine"),
+        let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve_miss)) = outer_miss.spine else {
+            panic!("expected polyline spine");
         };
         let _ = outer_miss.shared_spine(curve_miss, members_miss);
         assert!(
@@ -3888,9 +3887,8 @@ mod tests {
 
         // Fresh outer/nested pair hits SolvedSpines and must inherit identical remapped seeds.
         let members_hit = outer_hit.candidates([0, 0]).unwrap();
-        let curve_hit = match outer_hit.spine {
-            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) => nurbs,
-            _ => panic!("expected polyline spine"),
+        let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve_hit)) = outer_hit.spine else {
+            panic!("expected polyline spine");
         };
         let _ = outer_hit.shared_spine(curve_hit, members_hit);
         assert_eq!(
@@ -4060,7 +4058,7 @@ mod tests {
         let key = preseeded
             .spine_key(preseeded.candidates([0, 0]).unwrap())
             .unwrap();
-        let (_, trace) = ctx.record_trace(|| ());
+        let ((), trace) = ctx.record_trace(|| ());
         let sentinel = std::sync::Arc::new(super::SolvedSpine {
             spine: None,
             trace,

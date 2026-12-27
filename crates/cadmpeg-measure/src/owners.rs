@@ -278,6 +278,21 @@ impl<'a, 'ir> Owners<'a, 'ir> {
         self.edge_coedges.get(edge).map_or(&[], Vec::as_slice)
     }
 
+    pub(crate) fn is_seam_edge(&self, edge: &str) -> bool {
+        let coedges = self.edge_coedges(edge);
+        let Some((first, rest)) = coedges.split_first() else {
+            return false;
+        };
+        if rest.is_empty() {
+            return false;
+        }
+        let Some(face) = self.coedge_face(first) else {
+            return false;
+        };
+        rest.iter()
+            .all(|coedge| self.coedge_face(coedge) == Some(face))
+    }
+
     pub(crate) fn edge_faces(&self, edge: &str) -> Vec<String> {
         let faces: BTreeSet<&str> = self
             .edge_coedges(edge)

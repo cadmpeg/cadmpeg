@@ -19,6 +19,7 @@ use cadmpeg_ir::declared_measures::{
     DeclaredMeasure, DeclaredQuantity, DeclaredTarget, MeasureBasis,
 };
 use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
@@ -88,10 +89,7 @@ pub(crate) struct ResolvedDeclared<'ir> {
 }
 
 pub(crate) fn resolve_declared(ir: &CadIr) -> ResolvedDeclared<'_> {
-    let mut bodies: FastMap<&str, &Body> = fast_map_with_capacity(ir.geometry.bodies.len());
-    for body in &ir.geometry.bodies {
-        bodies.insert(body.id.as_str(), body);
-    }
+    let records = TopologyRecords::new(&ir.geometry);
     let mut definitions: FastMap<&str, &cadmpeg_ir::products::ProductDefinition> =
         fast_map_with_capacity(ir.model.product_definitions.len());
     for definition in &ir.model.product_definitions {
@@ -101,7 +99,7 @@ pub(crate) fn resolve_declared(ir: &CadIr) -> ResolvedDeclared<'_> {
         .model
         .declared_measures
         .iter()
-        .map(|measure| member_bodies(&bodies, &definitions, measure))
+        .map(|measure| member_bodies(&records, &definitions, measure))
         .collect();
     let scope: BTreeSet<&str> = members
         .iter()
@@ -285,12 +283,12 @@ fn target_ids(target: &DeclaredTarget) -> Vec<String> {
 }
 
 fn member_bodies<'ir>(
-    bodies_by_id: &FastMap<&'ir str, &'ir Body>,
+    records: &TopologyRecords<'ir>,
     definitions_by_id: &FastMap<&'ir str, &'ir cadmpeg_ir::products::ProductDefinition>,
     measure: &DeclaredMeasure,
 ) -> Result<Vec<&'ir Body>, Unmeasured> {
     let lookup = |id: &BodyId| {
-        bodies_by_id.get(id.as_str()).copied().ok_or_else(|| {
+        records.bodies(id.as_str()).ok_or_else(|| {
             Unmeasured::gap(
                 Gap::TargetUnresolved,
                 format!("the target body {id} is not in the document"),

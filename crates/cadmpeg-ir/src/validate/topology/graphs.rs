@@ -17,6 +17,7 @@ use crate::report::{
     check::{Check, Finding},
     Severity,
 };
+use crate::topology::shell_components::{connected_faces, Join};
 use crate::topology::RegionUnstated;
 use crate::validate::{record_finding, record_related_finding};
 
@@ -894,272 +895,46 @@ pub(in crate::validate) fn check_closed_edges(ir: &CadIr, findings: &mut Vec<Fin
     }
 }
 
-fn component_root(parents: &mut [u32], mut node: u32) -> u32 {
-    let mut idx = index_from_u32(node);
-    while parents[idx] != node {
-        let p_idx = index_from_u32(parents[idx]);
-        let grand = parents[p_idx];
-        parents[idx] = grand;
-        node = grand;
-        idx = index_from_u32(node);
-    }
-    node
-}
-
-const VERTEX_TAG: u64 = 1_u64 << 63;
-
 pub(in crate::validate) fn check_shell_connectivity(
     index: &ModelIndex<'_>,
     findings: &mut Vec<Finding>,
-    workers: Option<usize>,
 ) {
-    let ir = index.ir();
-    let faces = &ir.geometry.faces;
-    let face_count = faces.len();
-    if face_count == 0 {
-        return;
-    }
-    let mut face_idx_by_id: FastMap<&str, u32> =
-        HashMap::with_capacity_and_hasher(face_count, FastBuildHasher::default());
-    for (i, face) in faces.iter().enumerate() {
-        if let Ok(i_u32) = u32::try_from(i) {
-            face_idx_by_id.insert(face.id.as_str(), i_u32);
-        }
-    }
-    let mut edge_ids: FastMap<&str, u32> =
-        HashMap::with_capacity_and_hasher(ir.geometry.edges.len(), FastBuildHasher::default());
-    let mut next_edge_id = 0_u32;
-    let mut vertex_ids: FastMap<&str, u32> =
-        HashMap::with_capacity_and_hasher(ir.geometry.vertices.len(), FastBuildHasher::default());
-    let mut next_vertex_id = 0_u32;
-    let mut pairs: Vec<(u32, u64)> =
-        Vec::with_capacity(ir.geometry.coedges.len() * 3 + ir.geometry.loops.len());
-    for coedge in &ir.geometry.coedges {
-        let Some(face_str) = index
-            .loops(coedge.owner_loop.as_str(), StandardIndex)
-            .map(|loop_| loop_.face.as_str())
-        else {
-            continue;
-        };
-        let Some(&f_idx) = face_idx_by_id.get(face_str) else {
-            continue;
-        };
-        let e_id = *edge_ids.entry(coedge.edge.as_str()).or_insert_with(|| {
-            let id = next_edge_id;
-            next_edge_id += 1;
-            id
-        });
-        pairs.push((f_idx, u64::from(e_id)));
-        if let Some(edge) = index.edges(coedge.edge.as_str(), StandardIndex) {
-            for vertex in edge.vertices() {
-                let v_id = *vertex_ids.entry(vertex.as_str()).or_insert_with(|| {
-                    let id = next_vertex_id;
-                    next_vertex_id += 1;
-                    id
-                });
-                pairs.push((f_idx, VERTEX_TAG | u64::from(v_id)));
-            }
-        }
-    }
-    for loop_ in &ir.geometry.loops {
-        let Some(face_str) = index
-            .loops(loop_.id.as_str(), StandardIndex)
-            .map(|l| l.face.as_str())
-        else {
-            continue;
-        };
-        let Some(&f_idx) = face_idx_by_id.get(face_str) else {
-            continue;
-        };
-        match &loop_.boundary {
-            crate::topology::LoopBoundary::Vertex { vertex, .. } => {
-                let v_id = *vertex_ids.entry(vertex.as_str()).or_insert_with(|| {
-                    let id = next_vertex_id;
-                    next_vertex_id += 1;
-                    id
-                });
-                pairs.push((f_idx, VERTEX_TAG | u64::from(v_id)));
-            }
-            crate::topology::LoopBoundary::Ring(ring) => {
-                for use_ in ring.vertex_uses() {
-                    let v_id = *vertex_ids.entry(use_.vertex.as_str()).or_insert_with(|| {
-                        let id = next_vertex_id;
-                        next_vertex_id += 1;
-                        id
-                    });
-                    pairs.push((f_idx, VERTEX_TAG | u64::from(v_id)));
-                }
-            }
-        }
-    }
-    let mut offsets: Vec<u32> = std::iter::repeat_n(0_u32, face_count + 1).collect();
-    for &(f_idx, _) in &pairs {
-        offsets[index_from_u32(f_idx) + 1] += 1;
-    }
-    let mut running = 0_u32;
-    for slot in &mut offsets[1..] {
-        running += *slot;
-        *slot = running;
-    }
-    let mut csr = vec![0_u64; pairs.len()];
-    let mut cursor = offsets[..face_count].to_vec();
-    for (f_idx, inc) in pairs {
-        let f_pos = index_from_u32(f_idx);
-        let dst = index_from_u32(cursor[f_pos]);
-        csr[dst] = inc;
-        cursor[f_pos] += 1;
-    }
+    let geometry = &index.ir().geometry;
+    let groups = connected_faces(
+        &geometry.faces,
+        &geometry.loops,
+        &geometry.coedges,
+        &geometry.edges,
+        Join::EdgeOrVertex,
+    );
+    let groups: FastMap<&str, usize> = geometry
+        .faces
+        .iter()
+        .map(|face| face.id.as_str())
+        .zip(groups)
+        .collect();
     let child_lists = index.child_lists();
-    let shells = &ir.geometry.shells;
-    let workers = workers.unwrap_or_else(cadmpeg_core::parallelism);
-    let dense_edge_len = index_from_u32(next_edge_id);
-    let dense_vert_len = index_from_u32(next_vertex_id);
-    let run_range = |start: usize, end: usize, out: &mut Vec<Finding>| {
-        let mut owned: Vec<u32> = Vec::new();
-        let mut owned_set: FastSet<u32> = FastSet::default();
-        let mut parents: Vec<u32> = Vec::new();
-        let mut first_map: FastMap<u64, u32> = FastMap::default();
-        let mut first_edge: Vec<(u32, u32)> = Vec::new();
-        let mut first_vert: Vec<(u32, u32)> = Vec::new();
-        let mut epoch = 0_u32;
-        for shell in &shells[start..end] {
-            let Some(shell_faces) = child_lists.complete_shell_faces(&shell.id) else {
-                continue;
-            };
-            if shell_faces.len() < 2
-                || shell_faces.iter().any(|face| {
-                    face.loops
-                        .boundary()
-                        .is_none_or(crate::topology::FaceBoundary::is_empty)
-                })
-            {
-                continue;
-            }
-            owned.clear();
-            let use_set = shell_faces.len() > 8;
-            if use_set {
-                owned_set.clear();
-            }
-            for face in shell_faces {
-                let Some(&f_idx) = face_idx_by_id.get(face.id.as_str()) else {
-                    continue;
-                };
-                if use_set {
-                    if owned_set.insert(f_idx) {
-                        owned.push(f_idx);
-                    }
-                } else if !owned.contains(&f_idx) {
-                    owned.push(f_idx);
-                }
-            }
-            let num_owned = owned.len();
-            if num_owned <= 1 {
-                continue;
-            }
-            let Ok(num_owned_u32) = u32::try_from(num_owned) else {
-                continue;
-            };
-            parents.clear();
-            parents.extend(0..num_owned_u32);
-            let mut components = num_owned;
-            let use_dense = num_owned >= 128 && dense_edge_len + dense_vert_len <= 1_000_000;
-            if use_dense {
-                if first_edge.is_empty() {
-                    first_edge.resize(dense_edge_len, (0, 0));
-                    first_vert.resize(dense_vert_len, (0, 0));
-                }
-                if epoch == u32::MAX {
-                    first_edge.fill((0, 0));
-                    first_vert.fill((0, 0));
-                    epoch = 1;
-                } else {
-                    epoch += 1;
-                }
-                for (local_i, &f_idx) in owned.iter().enumerate() {
-                    let Ok(local_u32) = u32::try_from(local_i) else {
-                        break;
-                    };
-                    let f_pos = index_from_u32(f_idx);
-                    let r_start = index_from_u32(offsets[f_pos]);
-                    let r_end = index_from_u32(offsets[f_pos + 1]);
-                    for &inc in &csr[r_start..r_end] {
-                        let first = if (inc & VERTEX_TAG) != 0 {
-                            let Ok(raw_id) = u32::try_from(inc & !VERTEX_TAG) else {
-                                continue;
-                            };
-                            let id = index_from_u32(raw_id);
-                            let entry = &mut first_vert[id];
-                            if entry.0 == epoch {
-                                entry.1
-                            } else {
-                                *entry = (epoch, local_u32);
-                                local_u32
-                            }
-                        } else {
-                            let Ok(raw_id) = u32::try_from(inc) else {
-                                continue;
-                            };
-                            let id = index_from_u32(raw_id);
-                            let entry = &mut first_edge[id];
-                            if entry.0 == epoch {
-                                entry.1
-                            } else {
-                                *entry = (epoch, local_u32);
-                                local_u32
-                            }
-                        };
-                        let r1 = component_root(&mut parents, first);
-                        let r2 = component_root(&mut parents, local_u32);
-                        if r1 != r2 {
-                            parents[index_from_u32(r2)] = r1;
-                            components -= 1;
-                        }
-                    }
-                }
-            } else {
-                first_map.clear();
-                for (local_i, &f_idx) in owned.iter().enumerate() {
-                    let Ok(local_u32) = u32::try_from(local_i) else {
-                        break;
-                    };
-                    let f_pos = index_from_u32(f_idx);
-                    let r_start = index_from_u32(offsets[f_pos]);
-                    let r_end = index_from_u32(offsets[f_pos + 1]);
-                    for &inc in &csr[r_start..r_end] {
-                        let first = *first_map.entry(inc).or_insert(local_u32);
-                        let r1 = component_root(&mut parents, first);
-                        let r2 = component_root(&mut parents, local_u32);
-                        if r1 != r2 {
-                            parents[index_from_u32(r2)] = r1;
-                            components -= 1;
-                        }
-                    }
-                }
-            }
-            if components > 1 {
-                record_finding(
-                    out,
-                    Check::ShellTopology,
-                    Severity::Error,
-                    Some(shell.id.as_str()),
-                    crate::rule!(
-                        "topology.shell-faces-disconnected-through-shared-edges",
-                        "shell faces are disconnected through shared edges or vertices"
-                    ),
-                );
-            }
+    for shell in &geometry.shells {
+        let Some(faces) = child_lists.complete_shell_faces(&shell.id) else {
+            continue;
+        };
+        let bounded = faces
+            .iter()
+            .all(|face| face.loops.boundary().is_some_and(|loops| !loops.is_empty()));
+        let mut groups = faces.iter().map(|face| groups[face.id.as_str()]);
+        let first = groups.next();
+        if bounded && groups.any(|group| Some(group) != first) {
+            record_finding(
+                findings,
+                Check::ShellTopology,
+                Severity::Error,
+                Some(shell.id.as_str()),
+                crate::rule!(
+                    "topology.shell-faces-disconnected-through-shared-edges",
+                    "shell faces are disconnected through shared edges or vertices"
+                ),
+            );
         }
-    };
-    if shells.len() >= 128 && workers > 1 {
-        for mut chunk in run_indexed_chunks(shells.len(), 64, workers, |s, e| {
-            let mut local = Vec::new();
-            run_range(s, e, &mut local);
-            local
-        }) {
-            findings.append(&mut chunk);
-        }
-    } else {
-        run_range(0, shells.len(), findings);
     }
 }
 

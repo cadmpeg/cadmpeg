@@ -57,18 +57,10 @@ fn principal(entity: PrincipalEntity) -> InputReference {
     InputReference::Picks(Selection {
         at: Anchor::Input,
         picks: Picks::Named(
-            Members::new(vec![Picked {
-                target: PickTarget::Principal {
-                    entity,
-                    container: None,
-                },
-                context: None,
-                native: None,
-                domain: None,
-                witness: None,
-                resolved: None,
-                resolution: None,
-            }])
+            Members::new(vec![Picked::new(PickTarget::Principal {
+                entity,
+                container: None,
+            })])
             .unwrap(),
         ),
         native: None,
