@@ -963,7 +963,17 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         pre_body_bounds,
         given_up_frames,
     ) = pre_sketch_res?;
-    losses.extend(settled.settle_parameter_roles(&sketch_relations, &sketch_texts));
+    let roles = crate::design::parameter_roles::ParameterRoles::new(
+        &settled.design_parameter_owners,
+        &settled.design_parameter_scopes,
+        settled
+            .design_feature_timelines
+            .as_deref()
+            .unwrap_or_default(),
+        &sketch_relations,
+        &sketch_texts,
+    );
+    losses.extend(roles.settle(&mut settled.design_parameters));
     let prereqs = &*settled;
     let timelines = prereqs.feature_timelines().unwrap_or_default();
     let (given_up_res, placements_res) = {

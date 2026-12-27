@@ -143,7 +143,8 @@ impl DesignParameterSource {
                 Err("design parameter owner_record_index is present for user source_kind".into())
             }
             (false, owner_record_index) => Ok(Self::Owned(OwnedDesignParameter {
-                dimension: names_dimension(source_kind.as_str()),
+                dimension: source_kind.as_str().contains("Dimension")
+                    || dimension_kind_stem(source_kind.as_str()) != source_kind.as_str(),
                 source_kind,
                 owner_record_index,
                 family_discriminator,
@@ -551,10 +552,6 @@ impl Serialize for DesignParameter {
         }
         .serialize(serializer)
     }
-}
-
-fn names_dimension(source_kind: &str) -> bool {
-    source_kind.contains("Dimension") || dimension_kind_stem(source_kind) != source_kind
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
