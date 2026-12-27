@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Body records of `CLSID_JMPartOwner` (`docs/formats/solidedge.md` §12.3).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::decimal_number;
 
@@ -35,7 +36,6 @@ const NO_FIELD: u8 = 0x10;
 const END: u32 = 15;
 /// The value that follows the last record of some synchronous owners.
 const END_EXTENDED: u32 = 31;
-const ENTRIES_PER_BLOCK_BYTE: usize = 8;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DesignBody {
@@ -73,7 +73,7 @@ impl OwnedBody {
 /// The owner record of each body identifier. An identifier that two records
 /// state differently has none.
 pub(crate) fn owned_bodies(cluster: &Cluster<'_>, types: &TypeTable) -> BTreeMap<u32, OwnedBody> {
-    let mut found: BTreeMap<u32, Option<OwnedBody>> = BTreeMap::new();
+    let mut found = HashMap::new();
     for record in cluster
         .objects()
         .filter(|object| types.class_name(object.form, object.flags) == Some(OWNER_CLASS))
@@ -87,14 +87,7 @@ pub(crate) fn owned_bodies(cluster: &Cluster<'_>, types: &TypeTable) -> BTreeMap
             name: record.name,
             ordinal: record.ordinal,
         };
-        found
-            .entry(record.body_id)
-            .and_modify(|slot| {
-                if slot.as_ref() != Some(&body) {
-                    *slot = None;
-                }
-            })
-            .or_insert(Some(body));
+        insert_consistent(&mut found, record.body_id, body);
     }
     found
         .into_iter()
@@ -116,7 +109,7 @@ pub(crate) fn creator_body_ids(
     cluster: &Cluster<'_>,
     types: &TypeTable,
 ) -> BTreeMap<u32, CreatorBody> {
-    let mut found: BTreeMap<u32, Option<CreatorBody>> = BTreeMap::new();
+    let mut found = HashMap::new();
     for object in cluster
         .objects()
         .filter(|object| types.class_name(object.form, object.flags) == Some(OWNER_CLASS))
@@ -133,14 +126,7 @@ pub(crate) fn creator_body_ids(
                 body_id: record.body_id,
                 has_other_features: record.features.iter().any(|&feature| feature != creator),
             };
-            found
-                .entry(creator)
-                .and_modify(|slot| {
-                    if *slot != Some(body) {
-                        *slot = None;
-                    }
-                })
-                .or_insert(Some(body));
+            insert_consistent(&mut found, creator, body);
         }
     }
     found
@@ -168,16 +154,13 @@ pub(crate) fn sole_design_body(cluster: &Cluster<'_>, types: &TypeTable) -> Opti
     Some(body)
 }
 
-fn table_end(bytes: &[u8]) -> Option<usize> {
-    let entries = usize::try_from(View::u32_le_at(bytes, owner::ENTRY_COUNT)?).ok()?;
-    entries
-        .checked_mul(entry::LEN)?
-        .checked_add(owner::LEN)?
-        .checked_add(
-            entries
-                .checked_sub(1)
-                .map_or(0, |rest| rest / ENTRIES_PER_BLOCK_BYTE),
-        )
+/// The entry table of a part owner and the offset after it. The count is at
+/// `count_at`. A block of one byte for each eight entries, and one at least,
+/// starts at `block`, and the entries follow it (§4.1, §12.3).
+pub(crate) fn owner_entries(bytes: &[u8], count_at: usize, block: usize) -> Option<(&[u8], usize)> {
+    let count = usize::try_from(View::u32_le_at(bytes, count_at)?).ok()?;
+    let start = block.checked_add(count.max(1).div_ceil(8))?;
+    crate::counted_rows(bytes, count_at, start, entry::LEN)
 }
 
 /// The bodies that the groups at `at` absorb, one group for each absorbing
@@ -226,7 +209,8 @@ fn design_bodies(records: Vec<Record>) -> Vec<DesignBody> {
 /// The body records of one owner object. `None` unless each counted record
 /// reads and the records end at [`END`] or [`END_EXTENDED`].
 fn records(bytes: &[u8]) -> Option<Vec<Record>> {
-    let count_at = table_end(bytes)?.checked_add(record_count::RECORD_COUNT)?;
+    let (_, table_end) = owner_entries(bytes, owner::ENTRY_COUNT, owner::LEN)?;
+    let count_at = table_end.checked_add(record_count::RECORD_COUNT)?;
     let count = usize::try_from(View::u32_le_at(bytes, count_at)?).ok()?;
     let mut at = count_at.checked_add(4)?;
     if count == 0 || count > bytes.len().checked_sub(at)? / (record::LEN + tail::LEN) {

@@ -13,7 +13,9 @@ use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::document::Topology;
-use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
+use cadmpeg_ir::geometry::analytic::{
+    ConeSurface, CylinderSurface, PlaneSurface, SphereSurface, TorusSurface,
+};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::{FaceId, LoopId, ProductDefinitionId, ShellId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -281,4 +283,112 @@ fn a_run_without_agreeing_copies_has_no_direction() {
         directions(2, vec![seed(), copied(&[1, 0], 25.0, 0.0)]),
         ([Some([1.0, 0.0, 0.0]), None], false)
     );
+}
+
+#[test]
+fn a_second_run_with_one_instance_does_not_unsettle_the_pattern() {
+    let faces = vec![
+        (hole("wall"), bore(10.0, 5.0)),
+        (copy(&[1, 0], hole("wall")), bore(-15.0, 5.0)),
+    ];
+    let (names, geometry) = part(faces);
+    let mut facts = facts(2);
+    let PatternOperands {
+        layout: Layout::Rectangular { second, .. },
+        ..
+    } = facts
+        .get_mut(&feature("pattern"))
+        .unwrap()
+        .operands
+        .pattern
+        .as_deref_mut()
+        .unwrap()
+    else {
+        panic!("a rectangular layout");
+    };
+    second.as_mut().unwrap().run.spacing = Spacing::Pitch {
+        count: Some(Dimension::Literal(1)),
+        pitch: Some(Dimension::Parameter(parameter(1))),
+    };
+    let settled = state(&mut facts, &names, &geometry);
+    assert_eq!(settled, BTreeSet::from([feature("pattern")]));
+    let PatternOperands {
+        layout: Layout::Rectangular { first, second },
+        ..
+    } = facts[&feature("pattern")]
+        .operands
+        .pattern
+        .as_deref()
+        .unwrap()
+    else {
+        panic!("a rectangular layout");
+    };
+    assert_eq!(
+        first.measured.map(|v| Vector3::from(v).into()),
+        Some([-1.0, 0.0, 0.0])
+    );
+    assert!(second.as_ref().unwrap().measured.is_none());
+}
+
+#[test]
+fn spheres_tori_and_circular_cones_fix_a_run_direction() {
+    let [axis, across] = [Vector3::new(0.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 0.0)];
+    let sphere = |x: f64, r: f64| {
+        SolvedSurfaceGeometry::Sphere(
+            SphereSurface::try_new(Point3::new(x, 0.0, 0.0), axis, across, r).unwrap(),
+        )
+    };
+    let torus = |x: f64| {
+        SolvedSurfaceGeometry::Torus(
+            TorusSurface::try_new(Point3::new(x, 0.0, 0.0), axis, across, 10.0, 2.0).unwrap(),
+        )
+    };
+    let cone = |x: f64, z: f64, r: f64, angle: f64, a: Vector3| {
+        SolvedSurfaceGeometry::Cone(
+            ConeSurface::try_new(Point3::new(x, 0.0, z), a, across, r, 1.0, angle).unwrap(),
+        )
+    };
+    // Positive shift along +X by PITCHES[0] = 25.0 mm.
+    for faces in [
+        vec![
+            (hole("dome"), sphere(0.0, 5.0)),
+            (copy(&[1], hole("dome")), sphere(25.0, 5.0)),
+        ],
+        vec![
+            (hole("ring"), torus(0.0)),
+            (copy(&[1], hole("ring")), torus(25.0)),
+        ],
+        // Same cone apex shifted by +25 in X, even with flipped (-angle, -axis) and axial slide.
+        vec![
+            (hole("taper"), cone(0.0, 0.0, 5.0, 0.25, axis)),
+            (
+                copy(&[1], hole("taper")),
+                cone(
+                    25.0,
+                    10.0,
+                    5.0 + 10.0 * 0.25_f64.tan(),
+                    -0.25,
+                    axis.scale(-1.0),
+                ),
+            ),
+        ],
+    ] {
+        assert_eq!(directions(1, faces), ([Some([1.0, 0.0, 0.0]), None], true));
+    }
+    // Opposite cone orientation or mismatched sphere radius must not settle.
+    for faces in [
+        vec![
+            (hole("dome"), sphere(0.0, 5.0)),
+            (copy(&[1], hole("dome")), sphere(25.0, 6.0)),
+        ],
+        vec![
+            (hole("taper"), cone(0.0, 0.0, 5.0, 0.25, axis)),
+            (
+                copy(&[1], hole("taper")),
+                cone(25.0, 0.0, 5.0, 0.25, axis.scale(-1.0)),
+            ),
+        ],
+    ] {
+        assert_eq!(directions(1, faces), ([None, None], false));
+    }
 }

@@ -30,6 +30,7 @@ pub(super) struct Tree<'a> {
     pub(super) current: Evidence<u32>,
     pub(super) unstated: Vec<Unstated>,
     pub(super) unlisted: Vec<String>,
+    unlisted_ids: Vec<u32>,
     pub(super) unread_lists: Vec<&'a str>,
     pub(super) tools: BooleanTools<'a>,
     pub(super) nested: Vec<Item<'a>>,
@@ -250,7 +251,7 @@ pub(super) fn read<'a>(
         }
         tools.insert(boolean.entity_id, tool);
     }
-    let unlisted = sets[first_unlisted..]
+    let (unlisted_ids, unlisted): (Vec<u32>, Vec<String>) = sets[first_unlisted..]
         .iter()
         .filter(|set| !held.contains(&set.container.entity_id))
         .map(|set| {
@@ -259,12 +260,15 @@ pub(super) fn read<'a>(
                 .remove(&container.entity_id)
                 .unwrap_or_default()
                 .concat();
-            format!(
-                "{} ({}{holders})",
-                container.object_record, container.class.name
+            (
+                container.entity_id,
+                format!(
+                    "{} ({}{holders})",
+                    container.object_record, container.class.name
+                ),
             )
         })
-        .collect();
+        .unzip();
     Ok(Some(Tree {
         graph_offset: graph.byte_offset,
         root,
@@ -276,6 +280,7 @@ pub(super) fn read<'a>(
         unstated: walk.unstated,
         unread_lists: walk.unread_lists,
         unlisted,
+        unlisted_ids,
         tools,
         nested: Vec::new(),
         owned: HashSet::new(),
@@ -299,23 +304,42 @@ impl<'a> Tree<'a> {
             placed.insert(set.container.entity_id);
             collect_placed(&set.members, &mut placed);
         }
-        expand_list(
+        let mut expander = Expander {
             named,
             graph,
-            &mut self.group,
-            &mut placed,
-            &mut self.template_members,
-            &mut self.unstated,
-        );
+            placed: &mut placed,
+            template_members: &mut self.template_members,
+            unstated: &mut self.unstated,
+            newly_placed_booleans: Vec::new(),
+        };
+        expander.list(&mut self.group, None);
         for set in &mut self.sets {
-            expand_set(
-                named,
-                graph,
-                set,
-                &mut placed,
-                &mut self.template_members,
-                &mut self.unstated,
-            );
+            expander.set(set);
+        }
+        let newly_placed = expander.newly_placed_booleans;
+        if !newly_placed.is_empty() {
+            let mut held_expanded = HashSet::new();
+            for (entity_id, body_id) in newly_placed {
+                let Some(Ok(tool)) = self.tools.get(&entity_id).copied() else {
+                    continue;
+                };
+                if tool.entity_id == body_id {
+                    self.tools.insert(
+                        entity_id,
+                        Err("no field selects an eligible ordered root body"),
+                    );
+                } else {
+                    held_expanded.insert(tool.entity_id);
+                }
+            }
+            if !held_expanded.is_empty() {
+                let mut keep = self
+                    .unlisted_ids
+                    .iter()
+                    .map(|id| !held_expanded.contains(id));
+                self.unlisted.retain(|_| keep.next().unwrap_or(true));
+                self.unlisted_ids.retain(|id| !held_expanded.contains(id));
+            }
         }
     }
 
@@ -585,113 +609,109 @@ fn collect_placed(items: &[Item<'_>], placed: &mut HashSet<u32>) {
     }
 }
 
-fn expand_set<'a>(
-    named: &NamedRecords<'a>,
-    graph: &str,
-    set: &mut Set<'a>,
-    placed: &mut HashSet<u32>,
-    template_members: &mut HashMap<u32, Vec<u32>>,
-    unstated: &mut Vec<Unstated>,
-) {
-    expand_list(
-        named,
-        graph,
-        &mut set.members,
-        placed,
-        template_members,
-        unstated,
-    );
+struct Expander<'a, 'e> {
+    named: &'e NamedRecords<'a>,
+    graph: &'e str,
+    placed: &'e mut HashSet<u32>,
+    template_members: &'e mut HashMap<u32, Vec<u32>>,
+    unstated: &'e mut Vec<Unstated>,
+    newly_placed_booleans: Vec<(u32, u32)>,
 }
 
-fn expand_list<'a>(
-    named: &NamedRecords<'a>,
-    graph: &str,
-    items: &mut Vec<Item<'a>>,
-    placed: &mut HashSet<u32>,
-    template_members: &mut HashMap<u32, Vec<u32>>,
-    unstated: &mut Vec<Unstated>,
-) {
-    let original = std::mem::take(items);
-    for item in original {
-        let mut item = item;
-        if let Item::Set(ref mut set) = item {
-            expand_set(named, graph, set, placed, template_members, unstated);
-            items.push(item);
-            continue;
-        }
-        let udf = match &item {
-            Item::Feature {
-                entity_id,
-                class: "UdfFeature",
-                ..
-            } => Some(*entity_id),
-            _ => None,
-        };
-        items.push(item);
-        let Some(udf_id) = udf else {
-            continue;
-        };
-        let Some(record) = named.record(graph, udf_id) else {
-            unstated.push(Unstated {
-                record: format!("entity {udf_id}"),
-                reason: "UdfFeature record is absent".to_owned(),
-            });
-            continue;
-        };
-        let mut seen = HashSet::new();
-        let mut components = Vec::new();
-        for &id in record.fields().entities("UdfComponents") {
-            if placed.contains(&id) || !seen.insert(id) {
+impl<'a> Expander<'a, '_> {
+    fn set(&mut self, set: &mut Set<'a>) {
+        let body_id = (set.kind == SetKind::Body).then_some(set.container.entity_id);
+        self.list(&mut set.members, body_id);
+    }
+
+    fn list(&mut self, items: &mut Vec<Item<'a>>, body_id: Option<u32>) {
+        let original = std::mem::take(items);
+        for item in original {
+            let mut item = item;
+            if let Item::Set(ref mut set) = item {
+                self.set(set);
+                items.push(item);
                 continue;
             }
-            let Some(target) = named.record(graph, id) else {
-                unstated.push(Unstated {
-                    record: format!("entity {id}"),
-                    reason: format!("UdfComponents member of entity {udf_id} is absent"),
+            let udf = match &item {
+                Item::Feature {
+                    entity_id,
+                    class: "UdfFeature",
+                    ..
+                } => Some(*entity_id),
+                _ => None,
+            };
+            items.push(item);
+            let Some(udf_id) = udf else {
+                continue;
+            };
+            let Some(record) = self.named.record(self.graph, udf_id) else {
+                self.unstated.push(Unstated {
+                    record: format!("entity {udf_id}"),
+                    reason: "UdfFeature record is absent".to_owned(),
                 });
                 continue;
             };
-            let class = target.class();
-            let op = classes::operation(class);
-            if matches!(op, Operation::Unread) {
-                unstated.push(Unstated {
-                    record: target.object.id.clone(),
-                    reason: format!(
-                        "UdfComponents member of entity {udf_id} has unread class {class}"
-                    ),
+            let mut seen = HashSet::new();
+            let mut components = Vec::new();
+            for &id in record.fields().entities("UdfComponents") {
+                if self.placed.contains(&id) || !seen.insert(id) {
+                    continue;
+                }
+                let Some(target) = self.named.record(self.graph, id) else {
+                    self.unstated.push(Unstated {
+                        record: format!("entity {id}"),
+                        reason: format!("UdfComponents member of entity {udf_id} is absent"),
+                    });
+                    continue;
+                };
+                let class = target.class();
+                let op = classes::operation(class);
+                if matches!(op, Operation::Unread) {
+                    self.unstated.push(Unstated {
+                        record: target.object.id.clone(),
+                        reason: format!(
+                            "UdfComponents member of entity {udf_id} has unread class {class}"
+                        ),
+                    });
+                    continue;
+                }
+                if SET_CLASSES.contains(&class)
+                    || class == "UdfFeature"
+                    || target
+                        .fields()
+                        .entity("FromExternalSpecification")
+                        .is_some()
+                    || matches!(
+                        op,
+                        Operation::Native { .. } | Operation::Stored | Operation::StoredSolid
+                    )
+                {
+                    continue;
+                }
+                components.push((id, target.object.id.as_str(), class));
+            }
+            if components.is_empty() {
+                continue;
+            }
+            let ordered = order_components(self.named, self.graph, &components);
+            let mut member_ids = Vec::with_capacity(ordered.len());
+            for (entity_id, record, class) in ordered {
+                self.placed.insert(entity_id);
+                member_ids.push(entity_id);
+                if let Some(owner_body) = body_id {
+                    if classes::boolean(class).is_some() {
+                        self.newly_placed_booleans.push((entity_id, owner_body));
+                    }
+                }
+                items.push(Item::Feature {
+                    entity_id,
+                    record,
+                    class,
                 });
-                continue;
             }
-            if SET_CLASSES.contains(&class)
-                || class == "UdfFeature"
-                || target
-                    .fields()
-                    .entity("FromExternalSpecification")
-                    .is_some()
-                || matches!(
-                    op,
-                    Operation::Native { .. } | Operation::Stored | Operation::StoredSolid
-                )
-            {
-                continue;
-            }
-            components.push((id, target.object.id.as_str(), class));
+            self.template_members.insert(udf_id, member_ids);
         }
-        if components.is_empty() {
-            continue;
-        }
-        let ordered = order_components(named, graph, &components);
-        let mut member_ids = Vec::with_capacity(ordered.len());
-        for (entity_id, record, class) in ordered {
-            placed.insert(entity_id);
-            member_ids.push(entity_id);
-            items.push(Item::Feature {
-                entity_id,
-                record,
-                class,
-            });
-        }
-        template_members.insert(udf_id, member_ids);
     }
 }
 
