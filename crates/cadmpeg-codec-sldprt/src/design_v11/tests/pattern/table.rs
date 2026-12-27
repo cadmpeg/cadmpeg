@@ -40,6 +40,7 @@ fn seed_list(table: Option<TablePatternData>) -> SeedList {
         axis: None,
         axis_line: false,
         other_sources: false,
+        copy_word: None,
         body_sources: None,
         axis_reference: None,
         axis_entity: None,
@@ -1648,6 +1649,7 @@ fn multi_configuration_circular_pattern_unstated_axis_does_not_report_axis_unrea
         reverse: None,
         table_pattern: None,
         other_sources: false,
+        copy_word: None,
     };
     let walked = WalkedPatterns::from([(lanes[0].id.clone(), vec![list])]);
     let datums = Datums::default();

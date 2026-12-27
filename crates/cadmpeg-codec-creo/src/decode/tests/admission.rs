@@ -301,18 +301,7 @@ fn decode_binds_ordered_visible_surfaces_to_matching_replay_runs() {
 
 #[test]
 fn decode_annotations_cover_every_emitted_entity() {
-    let mut datum = b"srf_array\0\xf8\x01".to_vec();
-    datum.extend([4, 0x22, 1, 1, 1, 0]);
-    datum.extend([0x0f; 4]);
-    for value in [2.0_f64, 0.0, 3.0, -2.0, 0.0, -3.0] {
-        if value == 0.0 {
-            datum.push(0x0f);
-        } else {
-            let mut bytes = value.to_be_bytes();
-            bytes[0] = if value.is_sign_negative() { 0x2d } else { 0x46 };
-            datum.extend(bytes);
-        }
-    }
+    let datum = crate::test_support::complete_datum_plane_payload();
     let data = build_prt(
         "c",
         &[
@@ -388,6 +377,13 @@ fn disagreeing_operation_states_do_not_fall_back_to_schema_operations() {
     );
     let result = crate::test_support::decode_prt(&data);
     assert!(design::find_feature(result.ir(), 4).is_none());
+    let code = crate::loss::CreoLossCode::FeatureStateSelectionUnresolved.kind();
+    let named = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == code && loss.message.ends_with(": 4"));
+    assert_eq!(named.count(), 1);
 }
 
 #[test]

@@ -13,10 +13,14 @@ use cadmpeg_codec_alibre::AlibreCodec;
 
 #[cfg(feature = "3dxml")]
 use cadmpeg_codec_3dxml::ThreeDxmlCodec;
+#[cfg(feature = "brep")]
+use cadmpeg_codec_brep::BrepCodec;
 #[cfg(feature = "catia")]
 use cadmpeg_codec_catia::CatiaCodec;
 #[cfg(feature = "catiav4")]
 use cadmpeg_codec_catiav4::CatiaV4Codec;
+#[cfg(feature = "cgr")]
+use cadmpeg_codec_cgr::CgrCodec;
 #[cfg(feature = "creo")]
 use cadmpeg_codec_creo::CreoCodec;
 #[cfg(feature = "dgn")]
@@ -31,6 +35,8 @@ use cadmpeg_codec_edrawings::EdrawingsCodec;
 use cadmpeg_codec_f3d::F3dCodec;
 #[cfg(feature = "freecad")]
 use cadmpeg_codec_freecad::FcstdCodec;
+#[cfg(feature = "ifc")]
+use cadmpeg_codec_ifc::IfcCodec;
 #[cfg(feature = "iges")]
 use cadmpeg_codec_iges::IgesCodec;
 #[cfg(feature = "inventor")]
@@ -193,6 +199,12 @@ fuzz_target!(|data: &[u8]| {
         Box::new(PlnCodec),
         #[cfg(feature = "slvs")]
         Box::new(SlvsCodec),
+        #[cfg(feature = "ifc")]
+        Box::new(IfcCodec),
+        #[cfg(feature = "cgr")]
+        Box::new(CgrCodec),
+        #[cfg(feature = "brep")]
+        Box::new(BrepCodec),
         #[cfg(feature = "xt")]
         Box::new(XtCodec),
         #[cfg(feature = "jt")]

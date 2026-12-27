@@ -10,7 +10,7 @@ use crate::geometry::analytic::{
     ParabolaCurve, PlaneSurface, SphereSurface, TorusSurface,
 };
 use crate::geometry::nurbs::NurbsCurve;
-use crate::geometry::pcurve::PcurveGeometry;
+use crate::geometry::pcurve::{LinePcurve, PcurveGeometry};
 use crate::geometry::revolved::RevolvedForm;
 use crate::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use crate::math::{Point2, Point3, Vector3};
@@ -307,6 +307,80 @@ fn a_meridian_takes_the_chart_of_the_sphere_that_holds_the_parameter() {
     assert_line(&line(5.0, 3.0), Point2::new(PI, PI), falling);
     assert_line(&line(5.0, 6.0), Point2::new(0.0, -2.0 * PI), rising);
     assert_line(&line(-5.0, 0.0), Point2::new(PI, 0.0), falling);
+}
+
+fn chart_line(origin: Point2, direction: Point2) -> LinePcurve {
+    LinePcurve::try_new(origin, direction).expect("line")
+}
+
+/// The ends of the pieces of `line`, each of which gives the points of `line`
+/// at latitudes within the poles.
+fn piece_ends(line: &LinePcurve, range: [f64; 2], margin: f64) -> Vec<f64> {
+    let sphere = sphere(5.0);
+    let mut ends = vec![range[0]];
+    for (piece, [start, end]) in line.pieces_between_poles(range, margin) {
+        assert_eq!(ends.last(), Some(&start));
+        ends.push(end);
+        for at in [start, start.midpoint(end), end] {
+            let uv = |line: &LinePcurve| {
+                pcurve_uv(Standard, &PcurveGeometry::Line(*line), at)
+                    .expect("evaluation")
+                    .get()
+            };
+            let point = |uv: Point2| {
+                surface_point_solved(Standard, &sphere, uv.u, uv.v)
+                    .expect("evaluation")
+                    .get()
+            };
+            assert!(uv(&piece).v.abs() <= FRAC_PI_2 + 1.0e-12 + margin);
+            assert!(point(uv(&piece)).distance(point(uv(line))) < 1.0e-11);
+        }
+    }
+    ends
+}
+
+fn assert_ends(actual: &[f64], expected: &[f64]) {
+    assert_eq!(actual.len(), expected.len(), "{actual:?} != {expected:?}");
+    for (actual, expected) in actual.iter().zip(expected) {
+        assert!((actual - expected).abs() < 1.0e-12);
+    }
+}
+
+#[test]
+fn a_meridian_has_a_piece_between_each_two_poles() {
+    let ends =
+        |origin, direction, range| piece_ends(&chart_line(origin, direction), range, 1.0e-10);
+    let rising = Point2::new(0.0, 1.0);
+    let poles = [0.5, 1.5, 2.5, 3.5, 4.5].map(|half_turns| half_turns * PI);
+    let mut expected = vec![0.0];
+    expected.extend(poles);
+    expected.push(5.0 * PI);
+    for longitude in [-0.3, -0.0, 0.0, 2.5, PI] {
+        let start = Point2::new(longitude, 0.0);
+        assert_ends(&ends(start, rising, [0.0, 5.0 * PI]), &expected);
+    }
+    let fast = ends(Point2::new(0.3, 0.2), Point2::new(0.0, -2.0), [-1.0, 1.5]);
+    let pole = |latitude: f64| (0.2 - latitude) / 2.0;
+    assert_ends(&fast, &[-1.0, pole(FRAC_PI_2), pole(-FRAC_PI_2), 1.5]);
+    let parallel = ends(Point2::new(0.3, 0.2), Point2::new(1.0, 0.0), [0.0, 6.0]);
+    assert_ends(&parallel, &[0.0, 6.0]);
+}
+
+#[test]
+fn a_meridian_keeps_a_pole_within_the_margin_of_an_end() {
+    let margin = 1.0e-9;
+    for (phase, turn) in [(0.4, 1.0), (-0.4, -1.0)] {
+        let line = chart_line(Point2::new(0.3, phase), Point2::new(0.0, turn));
+        let pole = FRAC_PI_2 - 0.4;
+        let count = |start: f64, end: f64| piece_ends(&line, [start, end], margin).len() - 1;
+        assert_eq!(count(0.0, 2.0), 2);
+        assert_eq!(count(pole - 0.5 * margin, 2.0), 1);
+        assert_eq!(count(0.0, pole + 0.5 * margin), 1);
+        assert_eq!(count(pole - 1.5 * margin, pole + 1.5 * margin), 2);
+        for arc in [1.9e-9, 1.0e-9, 1.0e-10] {
+            assert_eq!(count(pole - 0.5 * arc, pole + 0.5 * arc), 1);
+        }
+    }
 }
 
 #[test]

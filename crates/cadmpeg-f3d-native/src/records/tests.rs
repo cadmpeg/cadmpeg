@@ -73,3 +73,34 @@ fn null_locus_arena_preserves_base_wire_fields_and_order() {
         entry,
     );
 }
+
+#[test]
+fn a_sketch_relation_locates_every_reference() {
+    use crate::records::sketch_relations::SketchRelation;
+
+    let wire = cadmpeg_core::json!({
+        "id": "f3d:test:sketch-relation#0", "record_index": 1, "class_tag": "274",
+        "byte_offset": 0, "state_offset": 20, "owner_reference": 9,
+        "owner_reference_offset": 30, "auxiliary_references": [],
+        "auxiliary_reference_offsets": [],
+        "members": [3, 4], "member_offsets": [40, 50], "state": 1,
+        "entity_genesis": null, "pattern": null,
+        "return_members": [4, 3], "return_member_offsets": [60, 70],
+        "raw_bytes": cadmpeg_ir::native::bytes::NativeBytes::from([0u8; 80].to_vec())
+    });
+    cadmpeg_core::serde_erase::json::from_value::<SketchRelation>(wire.clone()).unwrap();
+    for column in [
+        "member_offsets",
+        "return_member_offsets",
+        "owner_reference_offset",
+    ] {
+        let mut missing = wire.clone();
+        if let Some(fields) = missing.as_object_mut() {
+            fields.remove(column);
+        }
+        assert!(
+            cadmpeg_core::serde_erase::json::from_value::<SketchRelation>(missing).is_err(),
+            "{column}"
+        );
+    }
+}

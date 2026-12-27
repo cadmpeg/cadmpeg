@@ -5,7 +5,7 @@ use cadmpeg_ir::presentation::PresentationItem;
 use cadmpeg_ir::unknown::part::{gives_up, record_unreadable_kind};
 
 use super::super::tests::{
-    archive, chunk, decode_v1, legacy_chunk, legacy_line, short, v1_plane, v1_string,
+    archive, chunk, decode_v1, legacy_chunk, legacy_line, short, unit_record, v1_plane, v1_string,
 };
 use super::{
     BITMAP_PREVIEW, CPLANE, CURRENT_LAYER, DISPLAY_MODE, END_OF_TABLE, LAYER, LAYER_NAME,
@@ -35,8 +35,10 @@ fn parent(typecode: u32, children: &[Vec<u8>]) -> Vec<u8> {
     chunk(typecode, &body)
 }
 
+/// The decode of a file in millimetres that holds `records`.
 fn decoded(records: &[Vec<u8>]) -> DecodeResult {
     let mut data = archive(&[]);
+    data.extend(unit_record(1, 2));
     data.extend(records.concat());
     crate::decode::seal_for_test(decode_v1(&data).expect("V1 archive decodes"), false)
 }

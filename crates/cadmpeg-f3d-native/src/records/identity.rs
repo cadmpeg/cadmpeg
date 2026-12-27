@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Record primitives every design-record family states: entity identity, located values, counted runs and the shared affine transform.
 
+use crate::bytes::{local_reference_len, local_reference_target, reference_run};
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_ir::transform::Transform;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -88,6 +89,34 @@ impl DesignEntityId {
 pub struct Located<T, O = u64> {
     pub value: T,
     pub offset: O,
+}
+
+/// The records that a [`reference_run`] names, and where it stores their indices.
+pub fn located_references(view: &mut View<'_>, typed: bool) -> Option<Vec<Located<u32>>> {
+    let first = view.position().checked_add(size_of::<u32>())?;
+    let width = local_reference_len(typed);
+    reference_run(view, typed)?
+        .chunks_exact(width)
+        .enumerate()
+        .map(|(ordinal, entry)| {
+            Some(Located {
+                value: local_reference_target(entry, 0, typed)?,
+                offset: u64_from_index(first + ordinal * width + 1),
+            })
+        })
+        .collect()
+}
+
+/// The [`located_references`] whose count is at `at`, and the position after them.
+pub fn located_references_at(
+    bytes: &[u8],
+    at: usize,
+    typed: bool,
+) -> Option<(Vec<Located<u32>>, usize)> {
+    let mut view = View::over_retained(bytes);
+    view.seek(at)?;
+    let references = located_references(&mut view, typed)?;
+    Some((references, view.position()))
 }
 
 impl<T, O> Located<T, O> {
@@ -371,7 +400,7 @@ pub fn is_chainable(rows: &[[f64; 4]; 4]) -> bool {
         .all(|row| row[3].abs() <= LARGEST_CHAINED_TRANSLATION)
 }
 
-/// A finite row-major affine placement.
+/// A finite, invertible row-major affine placement.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "[[f64; 4]; 4]", into = "[[f64; 4]; 4]")]
 pub(super) struct DesignAffineTransform([[f64; 4]; 4]);
@@ -382,6 +411,14 @@ impl DesignAffineTransform {
         self.0
     }
 
+    /// The placement that `rows` state, and its map.
+    pub(super) fn with_map(rows: [[f64; 4]; 4]) -> Result<(Self, Transform), String> {
+        Transform::from_matrix(rows)
+            .filter(|map| map.orientation().is_some())
+            .map(|map| (Self(rows), map))
+            .ok_or_else(|| "transform must be finite, affine and invertible".into())
+    }
+
     pub(super) fn chained(self) -> Result<Self, String> {
         is_chainable(&self.0)
             .then_some(self)
@@ -389,12 +426,21 @@ impl DesignAffineTransform {
     }
 }
 
+/// Refuses a transform that has no stored matrix and is not the identity, bit
+/// by bit.
+pub(super) fn require_identity_rows(rows: &[[f64; 4]; 4]) -> Result<(), String> {
+    rows.iter()
+        .flatten()
+        .zip(IDENTITY_MATRIX.iter().flatten())
+        .all(|(value, identity)| value.to_bits() == identity.to_bits())
+        .then_some(())
+        .ok_or_else(|| "transform must be identity when transform_offset is absent".into())
+}
+
 impl TryFrom<[[f64; 4]; 4]> for DesignAffineTransform {
     type Error = String;
     fn try_from(rows: [[f64; 4]; 4]) -> Result<Self, Self::Error> {
-        Transform::from_matrix(rows)
-            .map(|_| Self(rows))
-            .ok_or_else(|| "transform must be finite and affine".into())
+        Self::with_map(rows).map(|(placement, _)| placement)
     }
 }
 
