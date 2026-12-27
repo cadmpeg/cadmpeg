@@ -1280,7 +1280,7 @@ fn mapped_item_placement(
         .map(|transform| (representation, transform)))
 }
 
-fn mapped_item_transform(
+pub(super) fn mapped_item_transform(
     origin: u64,
     target: u64,
     geometry: &GeometryData,
@@ -1305,7 +1305,12 @@ fn is_two_dimensional_mapping(origin: u64, target: u64, exchange: &Exchange) -> 
     })
 }
 
-fn mapped_item_definition(item: &RawRecord, exchange: &Exchange) -> Option<(u64, u64, u64)> {
+/// The representation that a `MAPPED_ITEM` maps, the origin of the map, and
+/// the target of the item.
+pub(super) fn mapped_item_definition(
+    item: &RawRecord,
+    exchange: &Exchange,
+) -> Option<(u64, u64, u64)> {
     let map = named_parameter(item, "MAPPED_ITEM", 1)
         .and_then(ValueExt::reference)
         .and_then(|map| exchange.records().get(map))?;

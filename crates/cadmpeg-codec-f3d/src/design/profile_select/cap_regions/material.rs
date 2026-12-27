@@ -20,7 +20,7 @@
 //! have that curve on its outline, and the rings would name it. A region that a
 //! stored hole ring bounds is no part of the profile either.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
@@ -39,13 +39,13 @@ use super::placed::frame_of_sketch;
 use super::{
     atomic_sketch_regions, carrier_pieces_contain, chosen_regions, distance, edge_piece,
     full_circle, oriented_loops, ring_bounds, samples_beside_splines, sides_of_middle,
-    unique_state_pair_with_envelopes, Aabb2, HistoricalTopologyIndex, PlaneFrame, Sampled, Step,
-    PARALLEL_CAP, SIDE_OFFSET,
+    unique_state_pair_with_envelopes, Aabb2, HistoricalTopologyIndex, NetOutline, PlaneFrame,
+    Sampled, Step, PARALLEL_CAP, SIDE_OFFSET,
 };
 use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides};
 use crate::design::profile_select::ring_names::RingNames;
 use crate::design::profile_select::{ResolvedProfileSelection, ScopedExtrudeProfileResolution};
-use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion};
+use crate::design::profiles::PlanarProfileRef;
 use crate::design::sketches::Sketch;
 use cadmpeg_f3d_native::history_records::body_index::CompleteBodyIndex;
 
@@ -53,7 +53,7 @@ mod half_cylinder;
 mod outline;
 
 use half_cylinder::{Cylinder, Edge, HalfCylinder};
-use outline::{outlines, probes, use_key, Area, Outline, UseKey};
+use outline::{outlines, probes, Area, Outline, Side, UseKey};
 
 const PERPENDICULAR_WALL: f64 = 1.0e-9;
 // resource-cap: MAX_COLUMN_FACES = 4
@@ -1393,9 +1393,10 @@ fn picked(
     change: &Change,
     travel: &ExtrudeTravel,
     (sampled, outlines): (&[Sampled<'_>], &[Outline<'_>]),
-    tolerance: f64,
+    resolution: ScopedExtrudeProfileResolution<'_>,
     names: Option<&RingNames>,
 ) -> Option<(Vec<Picked>, Vec<usize>)> {
+    let tolerance = resolution.linear_tolerance;
     let sides = outlines.iter().flat_map(|outline| &outline.sides);
     let uses = cadmpeg_core::decode::unique_index(sides.map(|side| (side.key, ())));
     let points = uses.len().checked_mul(3)?.checked_add(sampled.len())?;
@@ -1482,66 +1483,29 @@ fn picked(
     if asks_edges && change.changes_beside(&regions, tolerance)? {
         return None;
     }
-    let mut outline = HashMap::new();
-    for side in selected
+    let chosen = selected
         .iter()
-        .flat_map(|picked| &outlines[picked.region].sides)
-    {
-        outline.entry(side.key).or_insert((side, 0_usize)).1 += 1;
-    }
+        .map(|picked| picked.region)
+        .collect::<Vec<_>>();
+    let (entities, work) = (resolution.entities, resolution.profile_work);
+    let net = NetOutline::of(sampled, &chosen, entities, work, tolerance);
+    let on_net = |side: &&Side<'_>| {
+        let mut uses = net.uses.iter().zip(&net.carriers);
+        uses.any(|(use_, carrier)| carrier.is_none() && use_.sorted_interval_key() == side.key)
+    };
+    let sides = chosen.iter().flat_map(|region| &outlines[*region].sides);
+    let splines = sides.filter(on_net).collect::<Vec<_>>();
     change
         .corners
         .iter()
         .all(|corner| {
-            outline
-                .values()
-                .any(|(side, count)| count % 2 == 1 && side.distance(*corner) <= tolerance)
+            let mut pieces = net.carriers.iter().flatten();
+            pieces.any(|piece| piece.distance(*corner) <= tolerance)
+                || splines
+                    .iter()
+                    .any(|side| side.distance(*corner) <= tolerance)
         })
         .then_some((selected, idle))
-}
-
-/// The pieces that an odd number of `rings` hold: the outline of the area that
-/// the rings bound together.
-fn outline_of<'a>(
-    rings: impl IntoIterator<Item = &'a Vec<SketchProfileBoundaryUse>>,
-) -> HashSet<UseKey<'a>> {
-    let mut outline = HashSet::new();
-    for key in rings.into_iter().flatten().map(use_key) {
-        if !outline.remove(&key) {
-            outline.insert(key);
-        }
-    }
-    outline
-}
-
-/// `regions`, each with one hole ring around each separate part of the Sketch
-/// inside it. Several regions can fill such a part. `None` when a part inside
-/// is not read, or when the regions inside do not fill the parts.
-fn around_islands(
-    sampled: &[Sampled<'_>],
-    selected: &[usize],
-    regions: Vec<SketchProfileRegion>,
-) -> Option<Vec<SketchProfileRegion>> {
-    regions
-        .into_iter()
-        .zip(selected)
-        .map(|(region, index)| {
-            let Sampled {
-                region: own,
-                nested,
-                ..
-            } = &sampled[*index];
-            if !own.encloses_island() {
-                return Some(region);
-            }
-            let islands = own.islands.as_ref()?;
-            let inside = nested.iter().map(|inner| &sampled[*inner].region.boundary);
-            if outline_of(inside) != outline_of(islands) {
-                return None;
-            }
-            SketchProfileRegion::trimmed(own.boundary.clone(), islands.clone()).ok()
-        })
-        .collect()
 }
 
 /// The regions over which the step of an Extrude changes material.
@@ -1589,14 +1553,22 @@ pub(in crate::design::profile_select) fn changed_regions(
     else {
         return Ok(None);
     };
-    let Some(sampled) = samples_beside_splines(sketch, resolution, &regions) else {
-        return Ok(None);
-    };
+    let sampled = samples_beside_splines(sketch, resolution, &regions);
     let Some(outlines) = outlines(&sampled, resolution)? else {
         return Ok(None);
     };
-    let regions = (sampled.as_slice(), outlines.as_slice());
-    let Some((shown, idle)) = picked(&change, travel, regions, tolerance, names) else {
+    let read = (sampled.as_slice(), outlines.as_slice());
+    let Some((shown, idle)) =
+        picked(&change, travel, read, resolution, names).filter(|(shown, _)| {
+            shown.iter().all(|picked| {
+                let read = &sampled[picked.region];
+                read.region
+                    .holes
+                    .as_ref()
+                    .is_some_and(|holes| holes.is_empty() == read.nested.is_empty())
+            })
+        })
+    else {
         return Ok(None);
     };
     let claimed = !idle.is_empty()
@@ -1620,9 +1592,6 @@ pub(in crate::design::profile_select) fn changed_regions(
     let Some(ResolvedProfileSelection::Regions(regions)) =
         chosen_regions(&sampled, &selected, tolerance, work)
     else {
-        return Ok(None);
-    };
-    let Some(regions) = around_islands(&sampled, &selected, regions) else {
         return Ok(None);
     };
     Ok(PlanarProfileRef::sketch_regions(sketch.id.clone(), regions)

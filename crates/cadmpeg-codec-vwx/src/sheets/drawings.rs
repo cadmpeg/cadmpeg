@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_core::decode::{DecodeContext, View as ByteView, WorkBudget};
+use cadmpeg_core::decode::{utf16le_units, DecodeContext, View as ByteView, WorkBudget};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -722,21 +722,10 @@ fn decode_viewport(
     let title_end = vl.view_matrix.min(payload.len());
     if vl.title < title_end {
         let slot = &payload[vl.title..title_end];
-        let mut units_len = 0_usize;
-        let mut bad_ctrl = false;
-        for i in 0..(slot.len() / 2) {
-            let Some(u) = ByteView::u16_le_at(slot, i * 2) else {
-                break;
-            };
-            if u == 0 {
-                break;
-            }
-            if u < 0x20 && u != 0x07 {
-                bad_ctrl = true;
-            }
-            units_len += 1;
-        }
-        let is_empty_sentinel = units_len == 1 && ByteView::u16_le_at(slot, 0) == Some(0x07);
+        let units = || utf16le_units(slot).take_while(|unit| *unit != 0);
+        let units_len = units().count();
+        let bad_ctrl = units().any(|unit| unit < 0x20 && unit != 0x07);
+        let is_empty_sentinel = units().eq([0x07]);
         if units_len > 64 || bad_ctrl {
             vp_notes.bad_title = vp_notes
                 .bad_title

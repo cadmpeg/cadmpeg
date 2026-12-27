@@ -34,12 +34,14 @@ categories = ["encoding", "parser-implementations", "graphics"]
 
 [dependencies]
 cadmpeg-asm.workspace = true
+cadmpeg-check.workspace = true
 cadmpeg-container.workspace = true
 cadmpeg-core.workspace = true
 cadmpeg-derive.workspace = true
 cadmpeg-f3d-native.workspace = true
 cadmpeg-ir.workspace = true
 cadmpeg-lower.workspace = true
+cadmpeg-measure.workspace = true
 cadmpeg-protein.workspace = true
 zip.workspace = true
 roxmltree.workspace = true

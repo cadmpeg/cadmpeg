@@ -18,12 +18,7 @@ const CHORDS: u32 = 64;
 /// How much farther than the middle of its part a curve can lie from a chord.
 const CHORD_SLACK: f64 = 4.0;
 
-pub(super) type UseKey<'a> = (&'a SketchEntityId, u64, u64);
-
-pub(super) fn use_key(use_: &SketchProfileBoundaryUse) -> UseKey<'_> {
-    let [a, b] = use_.parameter_range.endpoints();
-    (&use_.entity, a.min(b).to_bits(), a.max(b).to_bits())
-}
+pub(super) type UseKey<'a> = (&'a SketchEntityId, [u64; 2]);
 
 /// One use of a curve on the boundary of a region.
 pub(super) struct Side<'a> {
@@ -40,7 +35,7 @@ impl<'a> Side<'a> {
         resolution: ScopedExtrudeProfileResolution<'_>,
     ) -> Result<Option<Self>, CodecError> {
         let (entities, work) = (resolution.entities, Some(resolution.profile_work));
-        let key = use_key(use_);
+        let key = use_.sorted_interval_key();
         if let Some(carrier) = boundary_use_carrier(use_, entities, work) {
             return Ok(Some(Self {
                 key,
@@ -169,10 +164,8 @@ pub(super) fn probes<'a>(
     tolerance: f64,
 ) -> (Vec<Point2>, Vec<Point2>) {
     let area = outline.area();
-    let mut inside = Vec::new();
-    if area.holds(region.point, tolerance) == Some(true) {
-        inside.push(region.point);
-    }
+    let mut inside = Vec::from_iter(region.point);
+    inside.retain(|point| area.holds(*point, tolerance) == Some(true));
     let mut outside = Vec::new();
     for side in &outline.sides {
         let offset = SIDE_OFFSET * (side.slack + tolerance);

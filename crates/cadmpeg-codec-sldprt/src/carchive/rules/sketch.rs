@@ -2447,7 +2447,10 @@ fn sketch_plane(reader: &mut Reader<'_>) -> Res<V> {
 }
 
 pub(crate) fn extent(r: &mut Reader<'_>) -> Res<V> {
-    Ok(V::from(r.ptr(None)?))
+    let at = r.p;
+    let reference = r.ptr(None)?;
+    r.note_projection(at, &reference);
+    Ok(V::from(reference))
 }
 
 /// The identifier (i32 `-2`) of an empty group's chain entry that names no
@@ -5600,7 +5603,12 @@ pub(crate) fn compskent(r: &mut Reader<'_>) -> Res<V> {
     let slot = slot.and_then(|slot| u16::try_from(slot).ok());
     match (handle.class(), slot) {
         (Some("sgPointHandle"), slot) => r.note_sketch_point(id, slot),
-        (Some("sgLineHandle"), Some(slot)) => r.note_sketch_line(id, slot),
+        (Some(class), Some(slot)) => {
+            r.note_sketch_curve(id, class, slot);
+            if class == "sgLineHandle" {
+                r.note_sketch_line(id, slot);
+            }
+        }
         _ => {}
     }
     if r.st.sk.handle_units() {

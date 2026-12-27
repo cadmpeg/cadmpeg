@@ -125,13 +125,7 @@ pub(crate) struct Selected<'a> {
 }
 
 fn occurrence_ids(path: &OccurrencePath) -> Option<Vec<&OccurrenceId>> {
-    path.0
-        .iter()
-        .map(|step| match &step.occurrence {
-            StepRef::Occurrence(occurrence) => Some(occurrence),
-            StepRef::Native(_) => None,
-        })
-        .collect()
+    path.occurrence_ids()
 }
 
 fn names(path: &OccurrencePath, ids: &[&OccurrenceId]) -> bool {
@@ -176,10 +170,10 @@ impl CadIr {
         for at in 0..levels.len() {
             let occurrence = resolver.resolve_level(&levels, &ids, at)?;
             resolved.push(ResolvedOccurrence {
-                prototype: levels[at].prototype.clone(),
                 transform: occurrence.transform,
                 visible: occurrence.visible,
                 suppressed: occurrence.suppressed,
+                ..ResolvedOccurrence::new(levels[at].prototype.clone())
             });
         }
         Ok(Some(resolved))
@@ -862,7 +856,7 @@ impl CadIr {
             {
                 return Ok(Some(StateRef {
                     configuration: configuration.clone(),
-                    of,
+                    ..StateRef::new(of)
                 }));
             }
         }

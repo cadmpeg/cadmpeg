@@ -21,13 +21,11 @@ use super::prologue_fields::{
 };
 use super::shared_frames::extrude_operation_at;
 use super::shared_frames::marked_record_reference;
-use super::shared_frames::zeros_in;
 use crate::design::decode::text::fixed_guid_end;
 use crate::layout::class_296_261_legacy_extrude_prefix as class_296_legacy_prefix;
 use crate::layout::class_296_261_two_sided_to_faces_extrude_prefix as class_296_two_faces;
 use crate::layout::compact_shifted_extrude_extent_and_table_prefix as compact_extrude_extent;
 use crate::layout::compact_shifted_extrude_prologue as compact_extrude;
-use crate::layout::compact_typed_reference_extrude_anchor_prefix as compact_typed_anchor;
 use crate::layout::current_extrude_non_target_extent_pair as extrude_extent_pair;
 use crate::layout::current_extrude_operation_fields as extrude_fields;
 use crate::layout::current_extrude_shape_target_extent_prefix as extrude_target;
@@ -45,10 +43,8 @@ use crate::layout::shifted_extrude_prologue as shifted_extrude;
 use crate::layout::shifted_reference_aware_extrude_class_323_symmetric_prefix as shifted_reference_aware_323_symmetric;
 use crate::layout::shifted_reference_aware_extrude_class_323_tail as shifted_reference_aware_323_tail;
 use crate::layout::shifted_reference_aware_extrude_scope_prefix as shifted_reference_aware;
-use crate::layout::shifted_typed_reference_extrude_prologue as shifted_typed;
-use crate::layout::typed_reference_extrude_anchor_prefix as typed_reference_anchor;
-use crate::layout::typed_reference_extrude_prologue as typed_prologue;
 use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeExtent;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOpaqueDistanceWord;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudePrologue;
@@ -231,7 +227,7 @@ fn exact_plain_extrude_prologue(
         .parse(bytes, start, reference_count_at, reference_members, refusal)
     };
     if frame.classes == ("415", "265") {
-        if legacy_class_415::is_symmetric_distance_layout(frame) {
+        if frame_layouts::CLASS_415_SYMMETRIC.matches(frame) {
             return exact_class_415_symmetric(
                 bytes,
                 start,
@@ -553,11 +549,12 @@ fn exact_class_415_symmetric(
     (View::u32_le_at(bytes, at(class_415::PREFIX_CONSTANT)?)? == 1
         && zeros_in(bytes, at(class_415::ZERO_RUN_3)?..marker)
         && bytes.get(marker) == Some(&1)
+        && frame_layouts::CLASS_415_SYMMETRIC
+            .read(bytes, start)
+            .is_some()
         && matches!(
             prologue,
             DesignExtrudePrologue::ReferenceAware {
-                direction_face_extend_values: [3, 2],
-                side_extent_discriminators: [1, 1],
                 side_extent_discriminator_offsets,
                 ..
             } if side_extent_discriminator_offsets == sides
@@ -674,119 +671,60 @@ impl PrologueForm {
                 },
             )
         };
-        let direct_offset = if let Some(operation) =
-            specified_color::operation_offset(bytes, start, typed)
-        {
-            operation
-        } else if typed {
-            let marker = start.checked_add(shifted_typed::MARKER)?;
-            if bytes.get(
-                start.checked_add(typed_prologue::ZERO_RUN_11)?
-                    ..start.checked_add(typed_prologue::OPERATION)?,
-            )? == [0; 11]
-            {
-                start.checked_add(typed_prologue::OPERATION)?
-            } else if bytes.get(start.checked_add(shifted_typed::ZERO_RUN_9)?..marker)? == [0; 9]
-                && View::u32_le_at(bytes, marker)? == 1
-                && bytes.get(
-                    start.checked_add(shifted_typed::ZERO_RUN_2)?
-                        ..start.checked_add(shifted_typed::OPERATION)?,
-                )? == [0; 2]
-            {
-                start.checked_add(shifted_typed::OPERATION)?
-            } else if bytes.get(start.checked_add(shifted_typed::ZERO_RUN_9)?..marker)? == [0; 9]
-                && View::u32_le_at(bytes, marker)? == 1
-                && bytes.get(start.checked_add(shifted_typed::ZERO_RUN_2)?) == Some(&0)
-                && names_construction_group(
-                    start.checked_add(typed_reference_anchor::CONSTRUCTION_GROUP_REFERENCE)?,
-                )
-            {
-                start.checked_add(typed_reference_anchor::LEN)?
-            } else if bytes.get(
-                start.checked_add(compact_typed_anchor::ZERO_RUN_10)?
-                    ..start.checked_add(compact_typed_anchor::CONSTRUCTION_GROUP_REFERENCE)?,
-            )? == [0; 10]
-                && names_construction_group(
-                    start.checked_add(compact_typed_anchor::CONSTRUCTION_GROUP_REFERENCE)?,
-                )
-            {
-                start.checked_add(compact_typed_anchor::LEN)?
-            } else {
-                return None;
-            }
-        } else if View::u32_le_at(bytes, start.checked_add(shifted_extrude::PREFIX_CONSTANT)?)
-            == Some(1)
-            && bytes.get(
-                start.checked_add(shifted_extrude::ZERO_RUN_3)?
-                    ..start.checked_add(shifted_extrude::OPERATION)?,
-            ) == Some(&[0; 3])
-            && View::u32_le_at(
+        let names_operation = |at: usize| extrude_operation_at(bytes, at).is_some();
+        let two_sided = |prefix: usize| -> Option<bool> {
+            let direction = View::u32_le_at(
                 bytes,
                 start
-                    .checked_add(shifted_extrude::OPERATION)?
+                    .checked_add(prefix)?
                     .checked_add(extrude_fields::DIRECTION)?,
-            )
-            .is_some_and(|direction| {
-                direction == 2 || (any_direction && matches!(direction, 1 | 3))
-            })
-            && exact_legacy_shifted_extrude_prologue(
-                bytes,
-                start,
-                reference_count_at,
-                reference_members,
-            )
-            .is_none()
-        {
-            start.checked_add(shifted_extrude::OPERATION)?
-        } else if View::u32_le_at(bytes, start.checked_add(compact_extrude::PREFIX_CONSTANT)?)
-            == Some(1)
-            && bytes.get(
-                start.checked_add(compact_extrude::ZERO_RUN_2)?
-                    ..start.checked_add(compact_extrude::OPERATION)?,
-            ) == Some(&[0; 2])
-            && View::u32_le_at(bytes, start.checked_add(compact_extrude::DIRECTION)?).is_some_and(
-                |direction| direction == 2 || (any_direction && matches!(direction, 1 | 3)),
-            )
-        {
-            start.checked_add(compact_extrude::OPERATION)?
-        } else if bytes.get(
-            start.checked_add(offset_24_extrude_prologue::ZERO_RUN_12)?
-                ..start.checked_add(offset_24_extrude_prologue::PREFIX_FLAG)?,
-        ) == Some(&[0; 12])
-            && flag_byte_at(
-                bytes,
-                start.checked_add(offset_24_extrude_prologue::PREFIX_FLAG)?,
-            )
-            .is_some()
-            && matches!(
-                View::u32_le_at(
-                    bytes,
-                    start.checked_add(offset_24_extrude_prologue::OPERATION)?
-                ),
-                Some(1..=4)
-            )
-        {
-            start.checked_add(offset_24_extrude_prologue::OPERATION)?
-        } else if bytes.get(
-            start.checked_add(offset_23_extrude_prologue::ZERO_RUN_12)?
-                ..start.checked_add(offset_23_extrude_prologue::OPERATION)?,
-        ) == Some(&[0; 12])
-            && matches!(
-                View::u32_le_at(
-                    bytes,
-                    start.checked_add(offset_23_extrude_prologue::OPERATION)?
-                ),
-                Some(1..=4)
-            )
-        {
-            start.checked_add(offset_23_extrude_prologue::OPERATION)?
-        } else {
-            start.checked_add(reference_aware::DEFAULT_OPERATION)?
+            )?;
+            Some(direction == 2 || (any_direction && matches!(direction, 1 | 3)))
         };
-        let typed_reference = reference_aware::TYPED_ANCHORS
-            .into_iter()
-            .find(|(operation, _)| typed && start.checked_add(*operation) == Some(direct_offset))
-            .map(|(_, place)| place);
+        let mut typed_reference = None;
+        let direct_offset =
+            if let Some(operation) = specified_color::operation_offset(bytes, start, typed) {
+                operation
+            } else if typed {
+                let prefix = reference_aware::TYPED_PREFIXES.iter().find(|prefix| {
+                    prefix.holds(bytes, start)
+                        && prefix
+                            .group
+                            .is_none_or(|group| names_construction_group(start + group))
+                })?;
+                typed_reference = prefix.group;
+                start.checked_add(prefix.operation)?
+            } else if shifted_prefix_holds(bytes, start, shifted_extrude::OPERATION) == Some(true)
+                && two_sided(shifted_extrude::OPERATION) == Some(true)
+                && exact_legacy_shifted_extrude_prologue(
+                    bytes,
+                    start,
+                    reference_count_at,
+                    reference_members,
+                )
+                .is_none()
+            {
+                start.checked_add(shifted_extrude::OPERATION)?
+            } else if shifted_prefix_holds(bytes, start, compact_extrude::OPERATION) == Some(true)
+                && two_sided(compact_extrude::OPERATION) == Some(true)
+            {
+                start.checked_add(compact_extrude::OPERATION)?
+            } else {
+                let zero_run = start.checked_add(offset_24_extrude_prologue::ZERO_RUN_12)?;
+                let flag = start.checked_add(offset_24_extrude_prologue::PREFIX_FLAG)?;
+                let flagged = start.checked_add(offset_24_extrude_prologue::OPERATION)?;
+                let unflagged = start.checked_add(offset_23_extrude_prologue::OPERATION)?;
+                if zeros_in(bytes, zero_run..flag)
+                    && flag_byte_at(bytes, flag).is_some()
+                    && names_operation(flagged)
+                {
+                    flagged
+                } else if zeros_in(bytes, zero_run..unflagged) && names_operation(unflagged) {
+                    unflagged
+                } else {
+                    start.checked_add(reference_aware::DEFAULT_OPERATION)?
+                }
+            };
         let reference = if let Some(place) = typed_reference {
             let reference_offset = start.checked_add(place)?;
             let (record_index, _) =
@@ -935,16 +873,22 @@ impl PrologueForm {
             .flatten();
         let second_side_extent_offset = if first_side_extent == 2 {
             let target_option = first_target_option;
-            let payload_second = first_side_extent_offset.checked_add(
-                crate::layout::current_extrude_face_target_payload::SECOND_SIDE_EXTENT,
-            );
-            let payload_second_value = payload_second.and_then(|at| View::u32_le_at(bytes, at));
+            let second_side_at = |in_payload| {
+                reference_aware::second_side_at(
+                    first_side_extent_offset,
+                    first_side_extent,
+                    in_payload,
+                    reference_count_at,
+                )
+            };
+            let payload_second_value =
+                second_side_at(true).and_then(|at| View::u32_le_at(bytes, at));
             if direction == 2 && first_side_target_ordinal.is_none() && target_option == Some(1) {
-                match payload_second_value? {
-                    1 => return None,
-                    2 => payload_second?,
-                    _ => reference_count_at.checked_sub(4)?,
+                let code = payload_second_value?;
+                if code == 1 {
+                    return None;
                 }
+                second_side_at(code == 2)?
             } else if direction == 2
                 && first_side_target_ordinal.is_none()
                 && matches!(target_option, Some(0 | 2))
@@ -974,13 +918,17 @@ impl PrologueForm {
                         }
                     }
                 }
-                payload_second?
+                second_side_at(true)?
             } else {
-                reference_count_at.checked_sub(4)?
+                second_side_at(false)?
             }
         } else {
-            let second_side_extent_offset =
-                first_side_extent_offset.checked_add(extrude_extent_pair::SECOND_SIDE_EXTENT)?;
+            let second_side_extent_offset = reference_aware::second_side_at(
+                first_side_extent_offset,
+                first_side_extent,
+                false,
+                reference_count_at,
+            )?;
             let separator =
                 bytes.get(first_side_extent_offset.checked_add(extrude_extent_pair::SEPARATOR)?)?;
             let control = View::u32_le_at(
@@ -1518,7 +1466,7 @@ fn legacy_shifted_extrude_prologue(
         return None;
     }
     let operation = start.checked_add(shifted_extrude::OPERATION)?;
-    let marked = !matches!(View::u32_le_at(bytes, operation), Some(1..=4));
+    let marked = extrude_operation_at(bytes, operation).is_none();
     if marked && bytes.get(operation) != Some(&1) {
         return None;
     }

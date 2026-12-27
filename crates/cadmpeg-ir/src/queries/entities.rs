@@ -52,7 +52,7 @@ pub(crate) fn record_refs(topology: &Topology) -> Vec<RecordRef> {
     found
 }
 
-pub(crate) fn ids(topology: &Topology) -> BTreeSet<String> {
+pub fn ids(topology: &Topology) -> BTreeSet<String> {
     let mut found = BTreeSet::new();
     macro_rules! collect {
         ($($field:ident $arm:ident),*) => {
@@ -1128,8 +1128,8 @@ pub(super) struct Extent<'a> {
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct State {
-    pub(crate) records: Topology,
+pub struct State {
+    pub records: Topology,
     pub(crate) names: BTreeMap<EntityRef, NameEntry>,
     pub(crate) owners: BTreeMap<BodyId, ProductDefinitionId>,
     pub(super) members: BTreeMap<OccurrenceId, ProductDefinitionId>,
@@ -1162,13 +1162,12 @@ fn set_all<K: Ord + Clone, V: Clone>(map: &BTreeMap<K, V>) -> BTreeMap<K, Option
 impl State {
     pub(crate) fn delta(&self) -> StateDelta {
         StateDelta {
-            records: self.records.clone(),
-            removed: Vec::new(),
             names: set_all(&self.names),
             owners: set_all(&self.owners),
             members: set_all(&self.members),
             instance_bodies: set_all(&self.instance_bodies),
             poses: set_all(&self.poses),
+            ..StateDelta::new(self.records.clone())
         }
     }
 
@@ -1453,7 +1452,8 @@ impl CadIr {
         Some(state.records)
     }
 
-    pub(crate) fn resolved(&self, id: &EvaluationId) -> Result<State, EditError> {
+    #[doc(hidden)]
+    pub fn resolved(&self, id: &EvaluationId) -> Result<State, EditError> {
         Ok(self
             .evaluation_resolver()
             .with_max_cached_states(0)

@@ -92,7 +92,7 @@ fn a_part_whose_attributes_cross_the_short_pointer_range_reads_back_as_written_b
             "the stream from index {first:#x} reads back as the stream from index 2"
         );
         assert!(
-            cadmpeg_ir::validate_neutral(&wide)
+            cadmpeg_check::validate::validate_neutral(&wide)
                 .expect("validation runs")
                 .is_ok(),
             "from index {first:#x}"
