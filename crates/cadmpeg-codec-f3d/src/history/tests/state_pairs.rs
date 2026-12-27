@@ -539,6 +539,84 @@ fn circular_pattern_face_uses_unique_rigid_surface_radius() {
     );
 }
 
+#[test]
+fn circular_pattern_surface_radius_tolerates_rounding_perturbation() {
+    let mut preceding = AsmHistoricalTopology {
+        faces: SharedVec::from(vec![11, 12]),
+        face_surfaces: SharedVec::from(vec![
+            AsmHistoricalCarrierBinding {
+                entity: 11,
+                carrier: 101,
+            },
+            AsmHistoricalCarrierBinding {
+                entity: 12,
+                carrier: 102,
+            },
+        ]),
+        surface_radii: SharedVec::from(vec![
+            AsmHistoricalSurfaceRadius {
+                surface: 101,
+                radius: 2.5 + 1.0e-12,
+            },
+            AsmHistoricalSurfaceRadius {
+                surface: 102,
+                radius: 4.0,
+            },
+        ]),
+        ..AsmHistoricalTopology::default()
+    };
+    let result = AsmHistoricalTopology {
+        faces: SharedVec::from(vec![21, 22]),
+        face_surfaces: SharedVec::from(vec![
+            AsmHistoricalCarrierBinding {
+                entity: 21,
+                carrier: 201,
+            },
+            AsmHistoricalCarrierBinding {
+                entity: 22,
+                carrier: 202,
+            },
+        ]),
+        surface_radii: SharedVec::from(vec![
+            AsmHistoricalSurfaceRadius {
+                surface: 201,
+                radius: 2.5,
+            },
+            AsmHistoricalSurfaceRadius {
+                surface: 202,
+                radius: 2.5 + 1.0e-12,
+            },
+        ]),
+        ..AsmHistoricalTopology::default()
+    };
+    let candidates = [
+        cadmpeg_ir::ids::FaceId::mint(cadmpeg_f3d_native::ids::brep_entity_id(21))
+            .expect("identity grammar"),
+        cadmpeg_ir::ids::FaceId::mint(cadmpeg_f3d_native::ids::brep_entity_id(22))
+            .expect("identity grammar"),
+    ];
+    assert_eq!(
+        resolve_pattern_face_by_surface_radius(
+            &candidates,
+            &preceding,
+            &result,
+            &HashSet::from([11, 12]),
+        ),
+        Some(11)
+    );
+
+    preceding.surface_radii[1].radius = 2.5;
+    assert_eq!(
+        resolve_pattern_face_by_surface_radius(
+            &candidates,
+            &preceding,
+            &result,
+            &HashSet::from([11, 12]),
+        ),
+        None
+    );
+}
+
 fn edge_axis(edge: i64, topology: &AsmHistoricalTopology) -> Option<(Point3, Vector3)> {
     historical_edge_axis(edge, topology, &mut Default::default())
 }
