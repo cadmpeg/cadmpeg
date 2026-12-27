@@ -9,7 +9,7 @@
 //! on open and rebuilds the cache. Feature dimensions preserve parameter bindings.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::f64::consts::{FRAC_PI_2, PI, TAU};
+use std::f64::consts::{FRAC_PI_2, PI};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::json;
