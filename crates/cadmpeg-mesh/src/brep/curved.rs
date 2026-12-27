@@ -46,7 +46,7 @@ const FREE_CONE_POINTS: usize = 10;
 const VERTEX_COS: f64 = 0.866;
 
 /// Most failed large patches around a facet before no more are tried.
-const MAX_MISSES: u8 = 4;
+const MAX_MISSES: u8 = 2;
 
 /// Farthest vertex from an exact shape as a multiple of the noise.
 const EXACT_NOISE: f64 = 2.0;
@@ -560,6 +560,11 @@ impl<'a> Curved<'a> {
         let mut patches: Vec<Patch> = Vec::new();
         let mut small: Vec<Option<Patch>> = Vec::new();
         small.resize_with(self.facets.len(), || None);
+        // The patches about known axes, and the count of patches whose axes
+        // were tried.
+        let mut about_axis: Vec<Option<Patch>> = Vec::new();
+        about_axis.resize_with(self.facets.len(), || None);
+        let mut tried = vec![0; self.facets.len()];
         for (pass, (least, exact)) in PASSES.into_iter().enumerate() {
             for middle in 0..self.facets.len() {
                 if self.taken[middle] || self.facets[middle].smooth.len() < 2 {
@@ -587,18 +592,22 @@ impl<'a> Curved<'a> {
                 clock.elapsed(),
                 patches.len()
             );
-            let mut known = 0;
-            while known < patches.len() {
-                let mut axes: Vec<(V3, V3)> = Vec::new();
-                for (origin, axis) in patches[known..].iter().filter_map(|p| p.shape.axis()) {
-                    let same = axes.iter().any(|&(o, a)| {
+            loop {
+                let known = patches.len();
+                // The axes, each with the first patch that has it.
+                let mut axes: Vec<(V3, V3, usize)> = Vec::new();
+                for (index, (origin, axis)) in patches
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, p)| Some((index, p.shape.axis()?)))
+                {
+                    let same = axes.iter().any(|&(o, a, _)| {
                         dot(a, axis).abs() > 1.0 - 1.0e-9 && norm(about(origin, o, a).1) < 1.0e-3
                     });
                     if !same {
-                        axes.push((origin, axis));
+                        axes.push((origin, axis, index));
                     }
                 }
-                known = patches.len();
                 for middle in 0..self.facets.len() {
                     if self.taken[middle] || self.facets[middle].smooth.len() < 2 {
                         continue;
@@ -607,12 +616,29 @@ impl<'a> Curved<'a> {
                     axes.sort_by(|a, b| {
                         norm(about(place, a.0, a.1).1).total_cmp(&norm(about(place, b.0, b.1).1))
                     });
-                    let nearest = &axes[..axes.len().min(NEAREST_AXES)];
-                    if let Some(patch) = self.turned(middle, nearest) {
-                        if patch.members.len() >= least && patch.exact >= exact {
+                    let nearest: Vec<(V3, V3)> = axes
+                        .iter()
+                        .take(NEAREST_AXES)
+                        .filter(|(_, _, index)| *index >= tried[middle])
+                        .map(|&(origin, axis, _)| (origin, axis))
+                        .collect();
+                    tried[middle] = known;
+                    let before = about_axis[middle]
+                        .take()
+                        .filter(|patch| patch.members.iter().all(|&facet| !self.taken[facet]));
+                    let found = before
+                        .into_iter()
+                        .chain(self.turned(middle, &nearest))
+                        .max_by_key(Patch::rank);
+                    match found {
+                        Some(patch) if patch.members.len() >= least && patch.exact >= exact => {
                             self.take(&mut patches, patch);
                         }
+                        found => about_axis[middle] = found,
                     }
+                }
+                if patches.len() == known {
+                    break;
                 }
             }
         }
