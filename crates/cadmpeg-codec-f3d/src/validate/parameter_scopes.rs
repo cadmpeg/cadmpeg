@@ -29,10 +29,12 @@ use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::records::entity_header::type_table;
 use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
+use cadmpeg_f3d_native::records::feature::occurrence_transfer::copy_placements_valid;
 use cadmpeg_f3d_native::records::feature::scope::{
     DesignJointOriginTransform, DesignParameterScope,
 };
 use cadmpeg_f3d_native::records::feature::work_geometry::joint_origin::DirectJointOriginCarrier;
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_f3d_native::records::topology::construction::{
     DesignConstructionOperandGroup, DesignGroupEntity,
 };
@@ -692,8 +694,7 @@ pub(super) fn validate_parameter_scopes(
                         evidence.frame_length == u64_from_index(carrier.length)
                             && carrier.matches_offsets(origin)
                             && (!carrier.is_identity
-                                || origin.joint_origin_transform
-                                    == cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY)
+                                || origin.joint_origin_transform == SketchPlacementMatrix::IDENTITY)
                             && carrier.has_registered_types(target, |id| stream_types.get(id))
                             && carrier
                                 .construction_index(
@@ -1351,23 +1352,23 @@ pub(super) fn validate_parameter_scopes(
                         design_stream(&occurrence.id) == native_stream
                             && occurrence.record_index == operation.copied_occurrence_record_index
                     });
-                let source_at = match scope.frame_length() {
-                    529 => 38,
-                    525 => 34,
-                    _ => 0,
-                };
-                source_at != 0
-                    && scope
-                        .reference_members()
-                        .values()
-                        .copied()
-                        .eq([operation.relation_record_index])
+                copy_placements_valid(
+                    scope,
+                    (
+                        operation.source_transform_offset,
+                        &operation.source_transform,
+                    ),
+                    (
+                        operation.copied_transform_offset,
+                        &operation.copied_transform,
+                    ),
+                ) && scope
+                    .reference_members()
+                    .values()
+                    .copied()
+                    .eq([operation.relation_record_index])
                     && operation.source_occurrence_record_index
                         != operation.copied_occurrence_record_index
-                    && Some(operation.source_transform_offset)
-                        == scope.byte_offset().checked_add(source_at)
-                    && Some(operation.copied_transform_offset)
-                        == scope.byte_offset().checked_add(source_at + 156)
                     && source.is_some_and(|source| {
                         source
                             .component_guid
@@ -1389,7 +1390,6 @@ pub(super) fn validate_parameter_scopes(
                                 .occurrence_guid
                                 .as_str()
                                 .eq_ignore_ascii_case(operation.copied_occurrence_guid.as_str())
-                            && copied.transform().is_some()
                             && copied.stands_at(operation.copied_transform)
                     })
             }

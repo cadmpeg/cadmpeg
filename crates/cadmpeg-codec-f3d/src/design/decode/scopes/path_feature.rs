@@ -6,6 +6,7 @@ use super::parameter_scope::{parameter_scope_label_bytes, parameter_scope_payloa
 use super::shared_frames::exact_fixed_scalar;
 use super::shared_frames::extrude_operation_at;
 use super::shared_frames::marked_record_reference;
+use super::shared_frames::MARKED_REFERENCE_LEN;
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
 use crate::layout::compact_loft_operation_prefix as compact_loft;
@@ -32,16 +33,15 @@ use crate::layout::unmarked_to_object_revolve_prologue as unmarked_to_object;
 use crate::layout::unmarked_u32_one_revolve_scope_frame as unmarked_u32_one;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::bytes::empty_prologue_end;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_f3d_native::records::feature::path_features;
 use cadmpeg_f3d_native::records::feature::path_features::{
     DesignPathFeatureConstruction, DesignSweepBodyForm as SweepForm,
 };
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
-use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::identity::{located_references_at, Located};
 use cadmpeg_f3d_native::records::parameters::DesignParameterOwner;
-
-const MARKED_REFERENCE_LEN: usize = 11;
 
 #[derive(Clone, Copy)]
 enum ToObjectPrologue {
@@ -101,6 +101,11 @@ const UNMARKED_SYMMETRIC_LENGTH: u64 = 400;
 
 const UNMARKED_SYMMETRIC_NULL_SLOT_LENGTH: u64 = 390;
 
+fn joins_cuts_or_intersects(bytes: &[u8], at: usize) -> bool {
+    extrude_operation_at(bytes, at)
+        .is_some_and(|operation| operation != DesignExtrudeOperation::NewBody)
+}
+
 fn two_angle_prologue(
     bytes: &[u8],
     scope: &DesignParameterScope,
@@ -119,10 +124,7 @@ fn two_angle_prologue(
         (388, 9)
             if bytes.get(start + marked_symmetric::MARKER) == Some(&1)
                 && View::u32_le_at(bytes, start + marked_symmetric::ZERO_VALUE) == Some(0)
-                && matches!(
-                    View::u32_le_at(bytes, start + marked_symmetric::OPERATION),
-                    Some(1..=3)
-                )
+                && joins_cuts_or_intersects(bytes, start + marked_symmetric::OPERATION)
                 && bytes.get(start + marked_symmetric::SYMMETRIC) == Some(&1) =>
         {
             Some(MARKED_SYMMETRIC)
@@ -133,10 +135,7 @@ fn two_angle_prologue(
                 && bytes.get(
                     start + unmarked_symmetric::ZERO_RUN..start + unmarked_symmetric::OPERATION,
                 ) == Some(&[0; 10])
-                && matches!(
-                    View::u32_le_at(bytes, start + unmarked_symmetric::OPERATION),
-                    Some(1..=3)
-                )
+                && joins_cuts_or_intersects(bytes, start + unmarked_symmetric::OPERATION)
                 && bytes.get(start + unmarked_symmetric::SYMMETRIC)
                     == Some(&unmarked_symmetric::SYMMETRIC_VALUE) =>
         {
@@ -337,7 +336,8 @@ fn revolve_result_body_nodes(bytes: &[u8], scope: &DesignParameterScope) -> Opti
     let start = usize::try_from(scope.byte_offset()).ok()?;
     let end = usize::try_from(scope.reference_count_offset()).ok()?;
     if bytes.get(start.checked_add(referenced_revolve::MARKER)?) != Some(&1)
-        || View::u32_le_at(bytes, start.checked_add(referenced_revolve::OPERATION)?) != Some(4)
+        || extrude_operation_at(bytes, start.checked_add(referenced_revolve::OPERATION)?)
+            != Some(DesignExtrudeOperation::NewBody)
     {
         return None;
     }
@@ -380,12 +380,7 @@ fn revolve_result_body_nodes(bytes: &[u8], scope: &DesignParameterScope) -> Opti
     let zero_word = profile_count + 4 + MARKED_REFERENCE_LEN;
     word(zero_word, 0)?;
 
-    let count = View::u32_le_at(bytes, zero_word + 4)?;
-    let nodes = zero_word + 8;
-    let nodes_end = usize::try_from(count)
-        .ok()?
-        .checked_mul(MARKED_REFERENCE_LEN)?
-        .checked_add(nodes)?;
+    let (nodes, nodes_end) = located_references_at(bytes, zero_word + 4, false)?;
     let guid_text = nodes_end.checked_add(12)?;
     let guid_end = guid_text.checked_add(usize::try_from(NULL_GUID_UNITS).ok()? * 2)?;
     if guid_end.checked_add(3)? != end {
@@ -394,10 +389,7 @@ fn revolve_result_body_nodes(bytes: &[u8], scope: &DesignParameterScope) -> Opti
     word(nodes_end, 0)?;
     word(nodes_end + 4, 0)?;
     word(nodes_end + 8, NULL_GUID_UNITS)?;
-    (nodes..nodes_end)
-        .step_by(MARKED_REFERENCE_LEN)
-        .all(|at| marked_record_reference(bytes, at).is_some())
-        .then_some(count)
+    u32::try_from(nodes.len()).ok()
 }
 
 fn one_body_revolve_length(bytes: &[u8], scope: &DesignParameterScope) -> Option<u64> {
@@ -434,24 +426,18 @@ fn referenced_angle_revolve_construction(
                 (
                     length,
                     count,
-                    View::u32_le_at(bytes, start + referenced_revolve::OPERATION)
+                    extrude_operation_at(bytes, start + referenced_revolve::OPERATION)
                 ),
-                (350 | 351, 6, Some(4))
+                (350 | 351, 6, Some(DesignExtrudeOperation::NewBody))
             ) || (referenced_boolean_revolve_frame(length, count)
                 || (length, count) == (372, 8))
-                && matches!(
-                    View::u32_le_at(bytes, start + referenced_revolve::OPERATION),
-                    Some(1..=3)
-                )
+                && joins_cuts_or_intersects(bytes, start + referenced_revolve::OPERATION)
                 || (length, count) == (361, 6)
-                    && View::u32_le_at(bytes, start + referenced_revolve::OPERATION)
-                        == Some(4)
+                    && extrude_operation_at(bytes, start + referenced_revolve::OPERATION)
+                        == Some(DesignExtrudeOperation::NewBody)
                     && tail_second_reference(bytes, scope).is_some()
                 || (length, count) == (383, 8)
-                    && matches!(
-                        View::u32_le_at(bytes, start + referenced_revolve::OPERATION),
-                        Some(1..=3)
-                    )
+                    && joins_cuts_or_intersects(bytes, start + referenced_revolve::OPERATION)
                     && tail_second_reference(bytes, scope).is_some())
                 && bytes.get(start + referenced_revolve::MARKER) == Some(&1)
                 && View::u32_le_at(bytes, start + referenced_revolve::ZERO_VALUE) == Some(0)
@@ -1086,17 +1072,14 @@ pub(super) fn exact_path_feature_construction(
                 .map(DesignPathFeatureConstruction::Revolve)
         }
         DesignFeatureFamily::Loft => {
-            let compact = bytes.get(start + compact_loft::ZERO_RUN_10..start + compact_loft::FLAGS)
-                == Some(&[0; 10])
+            let prologue_end = empty_prologue_end(bytes, start);
+            let compact = prologue_end == Some(start + compact_loft::FLAGS)
                 && bytes
                     .get(start + compact_loft::FLAGS..start + compact_loft::OPERATION)
                     .is_some_and(|flags| flags.iter().all(|&flag| flag <= 1))
                 && bytes.get(start + compact_loft::ZERO_FLAG) == Some(&0)
                 && View::u32_le_at(bytes, start + compact_loft::ALL_ONES) == Some(u32::MAX);
-            let compact_three = bytes.get(
-                start + three_flag_compact_loft::ZERO_RUN_10
-                    ..start + three_flag_compact_loft::FLAGS,
-            ) == Some(&[0; 10])
+            let compact_three = prologue_end == Some(start + three_flag_compact_loft::FLAGS)
                 && matches!(
                     bytes.get(
                         start + three_flag_compact_loft::FLAGS
@@ -1107,12 +1090,7 @@ pub(super) fn exact_path_feature_construction(
                 && bytes.get(start + three_flag_compact_loft::ZERO_FLAG) == Some(&0)
                 && View::u32_le_at(bytes, start + three_flag_compact_loft::ALL_ONES)
                     == Some(u32::MAX);
-            let standard_prefix = bytes
-                .get(start + standard_loft::ZERO_RUN_9..start + standard_loft::PRESENCE)
-                == Some(&[0; 9])
-                && bytes.get(start + standard_loft::PRESENCE) == Some(&1)
-                && bytes.get(start + standard_loft::ZERO_RUN_4..start + standard_loft::FLAGS)
-                    == Some(&[0; 4]);
+            let standard_prefix = prologue_end == Some(start + standard_loft::FLAGS);
             let reference = start + standard_loft::MARKED_REFERENCE;
             let standard = standard_prefix
                 .then(|| match bytes.get(reference) {
@@ -1125,15 +1103,7 @@ pub(super) fn exact_path_feature_construction(
                     _ => None,
                 })
                 .flatten();
-            let standard_three = bytes.get(
-                start + three_flag_standard_loft::ZERO_RUN_9
-                    ..start + three_flag_standard_loft::PRESENCE,
-            ) == Some(&[0; 9])
-                && bytes.get(start + three_flag_standard_loft::PRESENCE) == Some(&1)
-                && bytes.get(
-                    start + three_flag_standard_loft::ZERO_RUN_4
-                        ..start + three_flag_standard_loft::FLAGS,
-                ) == Some(&[0; 4])
+            let standard_three = prologue_end == Some(start + three_flag_standard_loft::FLAGS)
                 && bytes.get(start + three_flag_standard_loft::NULL_REFERENCE) == Some(&0);
             [
                 compact.then_some((compact_loft::OPERATION, None, compact_loft::ALL_ONES, true)),
@@ -1233,18 +1203,13 @@ pub(super) fn exact_path_feature_construction(
                 return None;
             }
             let marker = bytes.get(start + compact_sweep::MARKER).copied();
-            let compact = bytes
-                .get(start + compact_sweep::ZERO_RUN..start + compact_sweep::OPERATION)
-                == Some(&[0; 10])
+            let prologue_end = empty_prologue_end(bytes, start);
+            let compact = prologue_end == Some(start + compact_sweep::OPERATION)
                 && (marker == Some(1)
                     || (marker == Some(0)
                         && extrude_operation_at(bytes, start + compact_sweep::OPERATION)
                             .is_some()));
-            let standard = bytes
-                .get(start + standard_sweep::ZERO_RUN..start + standard_sweep::PRESENCE)
-                == Some(&[0; 9])
-                && bytes.get(start + standard_sweep::PRESENCE) == Some(&1)
-                && View::u32_le_at(bytes, start + standard_sweep::ZERO_WORD) == Some(0);
+            let standard = prologue_end == Some(start + standard_sweep::OPERATION);
             let op_offset = start
                 + if compact {
                     compact_sweep::OPERATION

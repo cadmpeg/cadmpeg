@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Circular and rectangular pattern constructions and their instances.
 
+use super::work_geometry::POINT_DATA_TYPE_GUID;
 use crate::records::identity::Located;
 use crate::records::mesh::{DesignOccurrenceKey, DesignRelaxedGuidText};
 use crate::records::recipes::{stated_direction, DesignAxis};
@@ -1217,7 +1218,7 @@ mod tests {
 }
 
 pub const PATH_PATTERN_SETTINGS_TYPE: (&str, u32) = ("BE1FB171-D98A-4A4D-99C2-3738627CF79C", 4);
-pub const PATH_PATTERN_START_TYPE: (&str, u32) = ("69EE2FA7-BCC7-449E-9CA9-976CEFDFED44", 3);
+pub const PATH_PATTERN_START_TYPE: (&str, u32) = (POINT_DATA_TYPE_GUID, 3);
 
 /// Fixed settings of a `PathPattern` scope, from its settings record and its
 /// path-start record.

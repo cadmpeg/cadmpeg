@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parse Design parameter, owner, and companion frames.
 
-use crate::design::decode::scopes::shared_frames::zeros_in;
 use crate::loss::named_records::NamedRecords;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
+use cadmpeg_f3d_native::bytes::zeros_in;
 
 use crate::container::ContainerScan;
 use crate::design::decode::body::decode_stream;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Component insert, derived instance, occurrence and copy-paste component features.
 
+use crate::bytes::{PLAIN_LOCAL_REFERENCE_LEN, TYPED_LOCAL_REFERENCE_LEN};
 use crate::layout::local_component_occurrence_empty_attributes_prefix as empty_prefix;
 use crate::layout::local_component_occurrence_empty_attributes_sourced_prefix as empty_sourced_prefix;
 use crate::layout::local_component_occurrence_leading_flag_body as leading_body;
@@ -65,7 +66,7 @@ impl InsertPrologueForm {
             (MarkedShifted, false) => shifted_identity::LEN,
             (MarkedShifted, true) => shifted_matrix::LEN,
         };
-        let typed_extra = crate::bytes::TYPED_LOCAL_REFERENCE_LEN - PLAIN_LOCAL_REFERENCE_LEN;
+        let typed_extra = TYPED_LOCAL_REFERENCE_LEN - PLAIN_LOCAL_REFERENCE_LEN;
         u64_from_index(if self.typed {
             plain + typed_extra
         } else {
@@ -77,10 +78,6 @@ impl InsertPrologueForm {
 pub const MARKED_HEAD_SHIFT: usize =
     crate::layout::component_insert_identity_scope_compact::OCCURRENCE_IDENTITY
         - crate::layout::component_insert_identity_scope_shifted_prefix::OCCURRENCE_IDENTITY;
-
-pub const PLAIN_LOCAL_REFERENCE_LEN: usize =
-    crate::layout::component_insert_identity_scope_272_prefix::IDENTITY_MARKERS
-        - crate::layout::component_insert_identity_scope_272_prefix::RELATION_REFERENCE;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InsertTailForm {
@@ -1852,12 +1849,13 @@ pub struct DesignCopyPasteComponentOperation {
     pub copied_occurrence_guid: DesignOccurrenceKey,
     /// Source placement embedded by the scope.
     pub source_transform: SketchPlacementMatrix,
-    /// Byte offset of the source placement.
-    pub source_transform_offset: u64,
+    /// Byte offset of the source placement. Absent when a flag states the identity.
+    pub source_transform_offset: Option<u64>,
     /// Copied placement embedded by both scope and occurrence carrier.
     pub copied_transform: SketchPlacementMatrix,
-    /// Byte offset of the scope-local copied placement.
-    pub copied_transform_offset: u64,
+    /// Byte offset of the scope-local copied placement. Absent when a flag states
+    /// the identity.
+    pub copied_transform_offset: Option<u64>,
 }
 
 #[cfg(test)]

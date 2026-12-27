@@ -3,7 +3,6 @@
 
 use super::shared_frames::exact_fixed_scalar;
 use super::shared_frames::marked_record_reference;
-use super::shared_frames::zeros_in;
 use super::shared_frames::MARKED_REFERENCE_LEN;
 use crate::design::decode::text::relaxed_guid_end;
 use crate::design::design_feature_family;
@@ -17,6 +16,8 @@ use crate::loss::F3dLossCode;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::bytes::empty_prologue_end;
+use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::bytes::{
     local_reference_target, typed_local_reference_target, TYPED_LOCAL_REFERENCE_LEN,
 };
@@ -138,14 +139,10 @@ fn draft_flags(
     let length = usize::try_from(scope.frame_length()).map_err(|_| ())?;
     let end = start.checked_add(length).ok_or(())?.min(bytes.len());
     let frame = bytes.get(start..end).ok_or(())?;
-    let property_block = match frame.get(prefix::PROPERTY_PRESENCE) {
-        Some(0) => 0,
-        Some(1) if View::u32_le_at(frame, prefix::PROPERTY_PRESENCE + 1) == Some(0) => 4,
-        _ => return Ok(None),
-    };
-    if frame.get(prefix::ZERO_RUN_9..prefix::PROPERTY_PRESENCE) != Some(&[0; 9]) {
+    let Some(body_at) = empty_prologue_end(frame, 0) else {
         return Ok(None);
-    }
+    };
+    let property_block = body_at - (prefix::PROPERTY_PRESENCE + 1);
     let frame = frame.get(property_block..).ok_or(())?;
     if let Some(prologue) = prologue {
         return Ok(neutral_flags(frame, scope, prologue, lanes));

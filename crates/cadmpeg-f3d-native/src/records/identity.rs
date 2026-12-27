@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Record primitives every design-record family states: entity identity, located values, counted runs and the shared affine transform.
 
+use crate::bytes::{local_reference_len, local_reference_target, reference_run};
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_ir::transform::Transform;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -88,6 +89,34 @@ impl DesignEntityId {
 pub struct Located<T, O = u64> {
     pub value: T,
     pub offset: O,
+}
+
+/// The records that a [`reference_run`] names, and where it stores their indices.
+pub fn located_references(view: &mut View<'_>, typed: bool) -> Option<Vec<Located<u32>>> {
+    let first = view.position().checked_add(size_of::<u32>())?;
+    let width = local_reference_len(typed);
+    reference_run(view, typed)?
+        .chunks_exact(width)
+        .enumerate()
+        .map(|(ordinal, entry)| {
+            Some(Located {
+                value: local_reference_target(entry, 0, typed)?,
+                offset: u64_from_index(first + ordinal * width + 1),
+            })
+        })
+        .collect()
+}
+
+/// The [`located_references`] whose count is at `at`, and the position after them.
+pub fn located_references_at(
+    bytes: &[u8],
+    at: usize,
+    typed: bool,
+) -> Option<(Vec<Located<u32>>, usize)> {
+    let mut view = View::over_retained(bytes);
+    view.seek(at)?;
+    let references = located_references(&mut view, typed)?;
+    Some((references, view.position()))
 }
 
 impl<T, O> Located<T, O> {
