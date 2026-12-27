@@ -4631,4 +4631,216 @@ mod tests {
         let json = json::to_string(&BrepVersionField(3)).expect("brep version serialize");
         assert_eq!(json, "{\"wire_version\":3,\"version\":3}");
     }
+
+    #[test]
+    fn v1_two_face_shared_edge_witness_checks_sense_and_radial_order() {
+        use cadmpeg_ir::topology::Sense;
+
+        let surface_over = |x0: f64, x1: f64| -> Vec<u8> {
+            let mut stuff = vec![3, 0, 1, 1];
+            stuff.extend(1_u16.to_le_bytes());
+            stuff.extend(1_u16.to_le_bytes());
+            stuff.extend([0, 0, 0, 0, 0, 0]);
+            for value in [x0, 0.0, 0.0, x1, 1.0, 0.0] {
+                stuff.extend(value.to_le_bytes());
+            }
+            for _ in 0..2 {
+                stuff.extend(0.0_f64.to_le_bytes());
+                stuff.extend(1.0_f64.to_le_bytes());
+            }
+            for point in [
+                [x0, 0.0, 0.0],
+                [x0, 1.0, 0.0],
+                [x1, 0.0, 0.0],
+                [x1, 1.0, 0.0],
+            ] {
+                for value in point {
+                    stuff.extend(value.to_le_bytes());
+                }
+            }
+            legacy_chunk(
+                TCODE_LEGACY_SRF,
+                &legacy_chunk(TCODE_LEGACY_SRFSTUFF, &stuff),
+            )
+        };
+
+        let make_face = |x0: f64,
+                         x1: f64,
+                         corners: [[f64; 3]; 4],
+                         flags: [u8; 4],
+                         revs: [bool; 4],
+                         face_reversed: bool|
+         -> Vec<u8> {
+            let trims = (0..4)
+                .map(|i| {
+                    let from = corners[i];
+                    let to = corners[(i + 1) % 4];
+                    let p_from = [from[0] - x0, from[1], 0.0];
+                    let p_to = [to[0] - x0, to[1], 0.0];
+                    // If the trim is reversed relative to the shared edge,
+                    // store its 3D edge curve oriented from `to` to `from`.
+                    let edge = (flags[i] & 1 != 0).then(|| {
+                        if revs[i] {
+                            legacy_line(to, from, 3)
+                        } else {
+                            legacy_line(from, to, 3)
+                        }
+                    });
+                    legacy_trim_with(
+                        flags[i],
+                        revs[i],
+                        &legacy_line(p_from, p_to, 2),
+                        edge.as_deref(),
+                    )
+                })
+                .collect::<Vec<_>>();
+            let mut face = i32::from(face_reversed).to_le_bytes().to_vec();
+            face.extend(0_i32.to_le_bytes());
+            face.extend(3_i32.to_le_bytes());
+            for value in [x0, 0.0, 0.0, x1, 1.0, 0.0] {
+                face.extend(value.to_le_bytes());
+            }
+            face.extend(0_i32.to_le_bytes());
+            face.extend(surface_over(x0, x1));
+            face.extend(legacy_boundary(0, &trims));
+            legacy_chunk(
+                TCODE_LEGACY_FAC,
+                &legacy_chunk(TCODE_LEGACY_FACSTUFF, &face),
+            )
+        };
+
+        let left = [
+            [0.0_f64, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+        ];
+        let right_ccw = [
+            [1.0_f64, 0.0, 0.0],
+            [2.0, 0.0, 0.0],
+            [2.0, 1.0, 0.0],
+            [1.0, 1.0, 0.0],
+        ];
+        // Flipped winding so trim 3 runs (1,0,0) -> (1,1,0) along the shared
+        // edge, matching a face whose surface normal opposes `left`.
+        let right_cw = [
+            [1.0_f64, 1.0, 0.0],
+            [2.0, 1.0, 0.0],
+            [2.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+        ];
+
+        // Consistent combinations: (f0_rev, f1_rev, t0_rev3d, t1_rev3d) where
+        // (f0_rev ^ t0_rev3d) != (f1_rev ^ t1_rev3d) and shared 3D endpoints agree.
+        let consistent = [
+            (false, false, false, true, right_ccw),
+            (false, false, true, false, right_ccw),
+            (true, true, false, true, right_ccw),
+            (true, false, false, false, right_cw),
+            (false, true, true, true, right_cw),
+        ];
+        for (f0_rev, f1_rev, t0_rev, t1_rev, right) in consistent {
+            let f0 = make_face(
+                0.0,
+                1.0,
+                left,
+                [1, 5, 1, 1],
+                [false, t0_rev, false, false],
+                f0_rev,
+            );
+            let f1 = make_face(
+                1.0,
+                2.0,
+                right,
+                [1, 1, 1, 4],
+                [false, false, false, t1_rev],
+                f1_rev,
+            );
+            let result = sealed_v1(
+                &legacy_shell_archive_with(&[f0, f1], &[1, 0]),
+                "consistent V1 two-face shared edge",
+            );
+            let geometry = &result.ir().geometry;
+            assert_eq!(geometry.faces.len(), 2);
+            assert_eq!(geometry.edges.len(), 7);
+            let shared_edge = geometry
+                .edges
+                .iter()
+                .find(|edge| {
+                    geometry
+                        .coedges
+                        .iter()
+                        .filter(|coedge| coedge.edge == edge.id)
+                        .count()
+                        == 2
+                })
+                .expect("one shared edge");
+            let pair = geometry
+                .coedges
+                .iter()
+                .filter(|coedge| coedge.edge == shared_edge.id)
+                .collect::<Vec<_>>();
+            assert_eq!(pair.len(), 2);
+            assert_eq!(pair[0].radial_next, pair[1].id);
+            assert_eq!(pair[1].radial_next, pair[0].id);
+            assert_ne!(
+                pair[0].sense, pair[1].sense,
+                "f0={f0_rev} f1={f1_rev} t0={t0_rev} t1={t1_rev}"
+            );
+            let expected_s0 = if t0_rev ^ f0_rev {
+                Sense::Reversed
+            } else {
+                Sense::Forward
+            };
+            let expected_s1 = if t1_rev ^ f1_rev {
+                Sense::Reversed
+            } else {
+                Sense::Forward
+            };
+            assert_eq!(pair[0].sense, expected_s0);
+            assert_eq!(pair[1].sense, expected_s1);
+            let report = cadmpeg_ir::validate::validate_neutral(result.ir())
+                .expect("validate neutral model");
+            assert!(report.is_ok(), "{report:?}");
+            assert!(
+                !report.findings.iter().any(|finding| {
+                    finding.rule.as_str() == "topology.two-member-radial-ring-equal-coedge"
+                }),
+                "unexpected equal-sense warning for f0={f0_rev} f1={f1_rev} t0={t0_rev} t1={t1_rev}"
+            );
+        }
+
+        // Inconsistent source pair: both faces forward, both trims reversed_3d=false.
+        // The decoder preserves the stored orientations and validation reports the
+        // equal-sense warning rather than inventing a flip.
+        let f0 = make_face(
+            0.0,
+            1.0,
+            left,
+            [1, 5, 1, 1],
+            [false, false, false, false],
+            false,
+        );
+        let f1 = make_face(
+            1.0,
+            2.0,
+            right_ccw,
+            [1, 1, 1, 4],
+            [false, false, false, false],
+            false,
+        );
+        let inconsistent = sealed_v1(
+            &legacy_shell_archive_with(&[f0, f1], &[1, 0]),
+            "inconsistent V1 two-face shared edge",
+        );
+        let report = cadmpeg_ir::validate::validate_neutral(inconsistent.ir())
+            .expect("validate neutral model");
+        assert!(
+            report.findings.iter().any(|finding| {
+                finding.rule.as_str() == "topology.two-member-radial-ring-equal-coedge"
+            }),
+            "expected equal-sense warning: {:?}",
+            report.findings
+        );
+    }
 }

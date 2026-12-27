@@ -1191,26 +1191,13 @@ pub(in crate::validate) fn check_solid_edge_uses(
         .iter()
         .filter(|body| body.kind == BodyKind::Solid)
     {
-        let Some(regions) = child_lists.complete_body_regions(&body.id) else {
+        let Some(shells) = child_lists.complete_body_shells(&body.id) else {
             continue;
         };
         faces.clear();
-        let complete = regions.iter().all(|region| {
-            child_lists.complete_shells(region).is_some_and(|shells| {
-                shells.iter().all(|shell| {
-                    child_lists
-                        .complete_shell_faces(shell)
-                        .is_some_and(|shell_faces| {
-                            shell_faces.iter().all(|face| {
-                                faces.insert(face.id.as_str());
-                                !face.loops.is_partial()
-                            })
-                        })
-                })
-            })
-        });
-        if !complete {
-            continue;
+        for shell in shells.into_iter().flatten() {
+            let held = child_lists.stated_shell_faces(shell).iter();
+            faces.extend(held.map(|face| face.id.as_str()));
         }
         let body_idx = bodies.len();
         for &face in &faces {

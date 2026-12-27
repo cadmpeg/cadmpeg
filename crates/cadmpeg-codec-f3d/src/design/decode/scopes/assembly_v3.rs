@@ -3,10 +3,11 @@
 
 pub(super) mod separate_joint;
 
+use super::assembly_alignment::{read_owner_run, trailing_reference_members_match};
 use super::assembly_operand_paths::exact_assembly_operand_paths;
 use super::shared_frames::{exact_indexed_header_at, rigid_transform_at};
 use crate::design::assembly::{
-    path_has_wrapper_gap, variable_reference_assembly_generation, AssemblyScopeGeneration,
+    path_has_wrapper_gap, AssemblyOperandFrameVariant, AssemblyScopeGeneration,
 };
 use crate::design::decode::joint_motion::JOINT_TYPE_GUID;
 use crate::design::decode::meta::StreamTypes;
@@ -19,9 +20,8 @@ use crate::layout::assembly_version_three_prefix as prefix;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::skip_empty_prologue;
 use cadmpeg_f3d_native::bytes::{local_reference_target, lp_ascii_filtered_view};
-use cadmpeg_f3d_native::bytes::{located_references, skip_empty_prologue};
-use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::assembly::{
     DesignAssemblyAlignment, DesignAssemblyAlignmentForm, DesignAssemblyOperandFrame,
     DesignAssemblyOperandPath, DesignAssemblyOperandQualifier, DesignAssemblyOwnerRun,
@@ -34,11 +34,18 @@ use cadmpeg_f3d_native::records::feature::scope_layout::{
 };
 use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_f3d_native::records::parameters::DesignParameterOwner;
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 
 pub(crate) const TYPE_GUID: &str = "8DFDD543-F823-43AA-BDAF-C638E023F0A0";
 const ASSEMBLE_NAME_UNITS: usize = 8;
 const ADDITIONAL_TAIL_TYPE_GUID: &str =
     cadmpeg_f3d_native::records::body_ownership::roster::OWNER_GUID;
+
+fn is_additional_tail(types: &StreamTypes<'_>, record: u32) -> bool {
+    types.get(u64::from(record)).is_some_and(|(guid, version)| {
+        guid.eq_ignore_ascii_case(ADDITIONAL_TAIL_TYPE_GUID) && version == 1
+    })
+}
 
 pub(crate) fn registered(scope: &DesignParameterScope, types: &StreamTypes<'_>) -> bool {
     scope.kind() == DesignFeatureKind::Assemble
@@ -59,14 +66,13 @@ pub(crate) fn short_closing_slot(scope: &DesignParameterScope) -> Option<Optiona
 }
 
 pub(crate) fn unverified_slot_reference(
-    bytes: &[u8],
     scope: &DesignParameterScope,
     type_guid: Option<&str>,
-    types: &StreamTypes<'_>,
+    grammar: Option<&ScopeGrammar>,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
     (type_guid.is_some_and(|guid| guid.eq_ignore_ascii_case(TYPE_GUID))
         && short_closing_slot(scope) == Some(OptionalTailReference::Present)
-        && !(registered(scope, types) && parse(bytes, scope, types).is_some()))
+        && grammar.is_none())
     .then(|| {
         crate::loss::F3dLossCode::AssemblyTailSlotUnverified.note(format!(
             "Design Assemble scope {} at {} stores a reference in its tail slot, and the version-three grammar does not read the scope; the decoder keeps the scope without the reference.",
@@ -77,17 +83,12 @@ pub(crate) fn unverified_slot_reference(
 }
 
 pub(crate) fn assumed_tail_state(
-    bytes: &[u8],
     scope: &DesignParameterScope,
     types: &StreamTypes<'_>,
+    grammar: &ScopeGrammar,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     use crate::loss::F3dLossCode;
-    let Some(grammar) = parse(bytes, scope, types) else {
-        return Vec::new();
-    };
-    let version = types
-        .get(u64::from(scope.record_index))
-        .map(|(_, version)| version);
+    let version = version(scope, types);
     let subject = format!(
         "Design Assemble scope {} at {}",
         scope.record_index,
@@ -125,10 +126,10 @@ pub(crate) fn assumed_tail_state(
 /// operand paths can stand beside a joint record or flags that do not confirm
 /// them.
 pub(super) fn fixed_layout_losses(
-    bytes: &[u8],
     scope: &DesignParameterScope,
     alignment: &DesignAssemblyAlignment,
     types: &StreamTypes<'_>,
+    grammar: Option<&ScopeGrammar>,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     use crate::loss::F3dLossCode;
     if !registered(scope, types) || version(scope, types) != Some(3) {
@@ -144,8 +145,7 @@ pub(super) fn fixed_layout_losses(
             "{subject} has type version 3 and is read with a fixed layout; its facing, its joint reference and its tail flags are not read for its joint."
         ))];
     }
-    let Some(grammar) = parse(bytes, scope, types).filter(|_| alignment.paths_place_occurrences)
-    else {
+    let Some(grammar) = grammar.filter(|_| alignment.paths_place_occurrences) else {
         return Vec::new();
     };
     let motion = (!grammar.names_adjacent_joint(scope) && alignment.joint_reference.is_none())
@@ -164,7 +164,7 @@ pub(super) fn fixed_layout_losses(
     motion.into_iter().chain(paths).collect()
 }
 
-/// Whether the fixed layout of a 627-, 633-, 637-, 692- or 732-byte version-3
+/// Whether the fixed standard or compact layout of a version-3
 /// `scope` also reads it, with the same `alignment_owners` and the operand
 /// `paths` at `locators`. A path whose wrapper skips an index has no fixed
 /// layout.
@@ -177,40 +177,24 @@ fn fixed_layout_reads(
     owners: &[DesignParameterOwner],
 ) -> bool {
     let layout = AssemblyScopeGeneration::for_scope(scope);
-    let mut lanes = owners
-        .iter()
-        .filter(|owner| {
-            native_stream(owner.id()) == native_stream(&scope.id)
-                && owner.scope_record_index() == scope.record_index
-        })
-        .map(|owner| (owner.local_ordinal(), owner.record_index()))
-        .collect::<Vec<_>>();
-    lanes.sort_unstable();
     version(scope, types) == Some(3)
-        && matches!(scope.frame_length(), 627 | 633 | 637 | 692 | 732)
-        && !variable_reference_assembly_generation(
-            scope.class_tag.as_str(),
-            scope.paired_class_tag.as_str(),
+        && matches!(
+            layout.operand_frame_variant(),
+            Some(AssemblyOperandFrameVariant::Standard | AssemblyOperandFrameVariant::Compact)
         )
         && layout.operand_path_locator_offsets() == Some(locators)
-        && (0_u32..)
-            .zip(&lanes)
-            .all(|(ordinal, lane)| lane.0 == ordinal)
-        && layout
-            .alignment_lane_bounds(lanes.len())
-            .and_then(|(start, end)| lanes.get(start..end))
-            .is_some_and(|lanes| {
-                lanes
-                    .iter()
-                    .map(|lane| lane.1)
-                    .eq(alignment_owners.iter().map(|owner| owner.value))
-            })
-        && scope
-            .reference_members()
-            .values()
-            .rev()
-            .take(alignment_owners.len())
-            .eq(alignment_owners.iter().rev().map(|owner| &owner.value))
+        && scope.contiguous_owners(owners).is_some_and(|lanes| {
+            layout
+                .alignment_lane_bounds(lanes.len())
+                .and_then(|(start, end)| lanes.get(start..end))
+                .is_some_and(|lanes| {
+                    lanes
+                        .iter()
+                        .map(|lane| lane.record_index())
+                        .eq(alignment_owners.iter().map(|owner| owner.value))
+                })
+        })
+        && trailing_reference_members_match(scope, alignment_owners)
         && !paths
             .into_iter()
             .any(|path| path_has_wrapper_gap(scope, path, types))
@@ -239,10 +223,7 @@ pub(crate) fn relation_only(
         });
     registered(scope, types)
         && !alignment.paths_place_occurrences
-        && (types
-            .get(u64::from(scope.record_index))
-            .is_some_and(|(_, version)| version == 3)
-            || !legacy_five)
+        && (version(scope, types) == Some(3) || !legacy_five)
 }
 
 #[derive(Clone, Copy)]
@@ -299,20 +280,23 @@ impl VersionLayout {
         })
     }
 
-    fn variants(
+    /// The value of the first layout of `scope` for which `read` has one.
+    fn find<T>(
         scope: &DesignParameterScope,
         types: &StreamTypes<'_>,
-    ) -> Option<[Option<Self>; 2]> {
+        read: impl Fn(Self) -> Option<T>,
+    ) -> Option<T> {
         let layout = Self::for_scope(scope, types)?;
-        let shorter = types
-            .get(u64::from(scope.record_index))
-            .is_some_and(|(_, version)| version == 4 && !layout.frame_guid)
-            .then_some(Self {
-                frame_zeros:
-                    crate::layout::assembly_version_four_short_connector_prefix::ZEROS_VALUE.len(),
-                ..layout
-            });
-        Some([Some(layout), shorter])
+        read(layout).or_else(|| {
+            (version(scope, types) == Some(4) && !layout.frame_guid)
+                .then_some(Self {
+                    frame_zeros:
+                        crate::layout::assembly_version_four_short_connector_prefix::ZEROS_VALUE
+                            .len(),
+                    ..layout
+                })
+                .and_then(read)
+        })
     }
 
     fn extra_span(self, stride: usize) -> usize {
@@ -405,34 +389,33 @@ impl Fields<'_, '_> {
     }
 
     fn reference(&mut self) -> Option<u32> {
+        Some(self.located_reference()?.value)
+    }
+
+    fn located_reference(&mut self) -> Option<Located<u32>> {
         let at = self.view.position();
-        let target = local_reference_target(self.bytes, at, self.typed())?;
-        if !self.is_registered(target, at)? {
+        let value = local_reference_target(self.bytes, at, self.typed())?;
+        if !self.is_registered(value, at)? {
             return None;
         }
         self.view.take(self.stride)?;
-        Some(target)
+        Some(Located {
+            value,
+            offset: u64_from_index(at),
+        })
     }
 
-    /// A counted run of references. The offset of each is that of its marker.
+    /// A counted run of references to registered records.
     fn owner_run(&mut self) -> Option<DesignAssemblyOwnerRun> {
-        let count_at = self.view.position();
         let typed = self.typed();
-        let mut references = located_references(&mut self.view, typed)?;
-        for reference in &mut references {
-            reference.offset -= 1;
+        let run = read_owner_run(&mut self.view, typed)?;
+        for reference in &run.references {
             let marker = usize::try_from(reference.offset).ok()?;
             if !self.is_registered(reference.value, marker)? {
                 return None;
             }
         }
-        Some(DesignAssemblyOwnerRun {
-            count: Located {
-                value: u32::try_from(references.len()).ok()?,
-                offset: u64_from_index(count_at),
-            },
-            references,
-        })
+        Some(run)
     }
 
     fn typed(&self) -> bool {
@@ -455,8 +438,7 @@ impl Fields<'_, '_> {
 
     fn guid(&mut self) -> Option<()> {
         let (guid, after) =
-            super::super::text::fixed_relaxed_guid_text(self.bytes, self.view.position())
-                .ok()??;
+            super::super::text::fixed_relaxed_guid_text(self.bytes, self.view.position())?;
         if guid.as_str().len() != 36 {
             return None;
         }
@@ -477,12 +459,7 @@ impl Fields<'_, '_> {
                 self.view.take(128)?;
                 (transform, at)
             }
-            1 => (
-                std::array::from_fn(|i| std::array::from_fn(|j| f64::from(u8::from(i == j))))
-                    .try_into()
-                    .ok()?,
-                flag_at,
-            ),
+            1 => (SketchPlacementMatrix::IDENTITY, flag_at),
             _ => return None,
         };
         if self.layout.frame_guid {
@@ -502,10 +479,9 @@ pub(crate) fn parse(
     scope: &DesignParameterScope,
     types: &StreamTypes<'_>,
 ) -> Option<ScopeGrammar> {
-    VersionLayout::variants(scope, types)?
-        .into_iter()
-        .flatten()
-        .find_map(|layout| parse_with_layout(bytes, scope, types, layout))
+    VersionLayout::find(scope, types, |layout| {
+        parse_with_layout(bytes, scope, types, layout)
+    })
 }
 
 fn parse_with_layout(
@@ -641,14 +617,11 @@ fn parse_with_layout(
                 let reference = if extra == 0 {
                     None
                 } else {
-                    let offset = u64_from_index(fields.view.position());
-                    let value = fields.reference()?;
-                    if !types.get(u64::from(value)).is_some_and(|(guid, version)| {
-                        guid.eq_ignore_ascii_case(ADDITIONAL_TAIL_TYPE_GUID) && version == 1
-                    }) {
+                    let reference = fields.located_reference()?;
+                    if !is_additional_tail(types, reference.value) {
                         return None;
                     }
-                    Some(Located { value, offset })
+                    Some(reference)
                 };
                 if additional_owners.count.value != 0 && !layout.tail_reference && extra == 0 {
                     return None;
@@ -671,42 +644,15 @@ fn parse_with_layout(
                     return None;
                 }
                 fields.reference()?;
-                let closing = if fields.view.position().checked_add(2) == Some(end) {
+                if fields.view.position().checked_add(2) == Some(end) {
                     fields.zero(2)?;
-                    0
                 } else {
                     if fields.reference()? != scope.record_index {
                         return None;
                     }
                     fields.zero(1)?;
-                    stride - 1
-                };
-                let matrices = frames
-                    .iter()
-                    .filter(|frame| {
-                        frame.transform_offset
-                            == frame.reference_offset + u64_from_index(stride + layout.frame_zeros)
-                    })
-                    .count();
-                let span = 190_usize
-                    .checked_add(
-                        usize::try_from(count)
-                            .ok()?
-                            .checked_add(12)?
-                            .checked_add(usize::try_from(additional_owners.count.value).ok()?)?
-                            .checked_add(usize::try_from(tail_links.count.value).ok()?)?
-                            .checked_mul(stride)?,
-                    )?
-                    .checked_add(128 * matrices)?
-                    .checked_add(property_count_len)?
-                    .checked_add(separator)?
-                    .checked_add(layout.extra_span(stride))?
-                    .checked_add(extra.checked_mul(stride)?)?
-                    .checked_add(2 * name.len())?
-                    .checked_add(closing)?
-                    .checked_sub(2 * ASSEMBLE_NAME_UNITS)?;
-                (fields.view.position() == end && span == end.checked_sub(start)?)
-                    .then_some((state, reference, marker))
+                }
+                (fields.view.position() == end).then_some((state, reference, marker))
             })();
             if let Some((state, reference, marker)) = candidate {
                 candidates += 1;
@@ -741,29 +687,8 @@ pub(super) fn alignment(
     scope: &DesignParameterScope,
     owners: &[DesignParameterOwner],
     types: &StreamTypes<'_>,
+    grammar: &ScopeGrammar,
 ) -> Result<Option<DesignAssemblyAlignment>, CodecError> {
-    let Some(grammar) = parse(bytes, scope, types) else {
-        return Ok(None);
-    };
-    let Some(expected_owners) = usize::try_from(grammar.additional_owners.count.value)
-        .ok()
-        .and_then(|count| count.checked_add(4))
-    else {
-        return Ok(None);
-    };
-    let stream = native_stream(&scope.id);
-    if (grammar.additional_owners.count.value != 0 || version_five(scope, types))
-        && owners
-            .iter()
-            .filter(|owner| {
-                native_stream(owner.id()) == stream
-                    && owner.scope_record_index() == scope.record_index
-            })
-            .count()
-            != expected_owners
-    {
-        return Ok(None);
-    }
     let mut lanes = Vec::new();
     for index in [
         grammar.owners[0],
@@ -771,17 +696,9 @@ pub(super) fn alignment(
         grammar.owners[3],
         grammar.owners[1],
     ] {
-        let mut matches = owners.iter().filter(|owner| {
-            native_stream(owner.id()) == stream
-                && owner.scope_record_index() == scope.record_index
-                && owner.record_index() == index
-        });
-        let Some(owner) = matches.next() else {
+        let Some(owner) = scope.sole_owner_at(index, owners) else {
             return Ok(None);
         };
-        if matches.next().is_some() {
-            return Ok(None);
-        }
         lanes.push(owner);
     }
     let alignment_owners = lanes
@@ -791,7 +708,7 @@ pub(super) fn alignment(
             offset: owner.evaluated_value_offset(),
         })
         .collect::<Vec<_>>();
-    let paths = exact_assembly_operand_paths(bytes, records, scope, types)?;
+    let paths = exact_assembly_operand_paths(bytes, records, scope, types, Some(grammar));
     let paths_place_occurrences = paths.as_ref().is_some_and(|paths| {
         fixed_layout_reads(
             scope,
@@ -809,12 +726,12 @@ pub(super) fn alignment(
             if paths_place_occurrences || grammar.names_adjacent_joint(scope) && plain_state =>
         {
             DesignAssemblyAlignmentForm::qualified(
-                grammar.frames,
+                grammar.frames.clone(),
                 paths.map(|path| DesignAssemblyOperandQualifier::OccurrencePath { path }),
             )
         }
         _ => DesignAssemblyAlignmentForm::Frames {
-            frames: grammar.frames,
+            frames: grammar.frames.clone(),
         },
     };
     let additional_owner_run =
@@ -846,10 +763,9 @@ pub(crate) fn alignment_layout(
     alignment: &DesignAssemblyAlignment,
     types: &StreamTypes<'_>,
 ) -> Option<([usize; 2], usize)> {
-    VersionLayout::variants(scope, types)?
-        .into_iter()
-        .flatten()
-        .find_map(|layout| alignment_layout_with_layout(scope, alignment, types, layout))
+    VersionLayout::find(scope, types, |layout| {
+        alignment_layout_with_layout(scope, alignment, types, layout)
+    })
 }
 
 fn alignment_layout_with_layout(
@@ -899,11 +815,7 @@ fn alignment_layout_with_layout(
         at = at.checked_add(stride)?.checked_add(layout.frame_zeros)?;
         if frame.transform_offset == start.checked_add(u64_from_index(at))? {
             at = at.checked_add(1)?;
-            let identity: cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix =
-                std::array::from_fn(|i| std::array::from_fn(|j| f64::from(u8::from(i == j))))
-                    .try_into()
-                    .ok()?;
-            if frame.transform != identity {
+            if frame.transform != SketchPlacementMatrix::IDENTITY {
                 return None;
             }
         } else if frame.transform_offset == start.checked_add(u64_from_index(at + 1))? {
@@ -1011,11 +923,7 @@ fn alignment_layout_with_layout(
                         .feature_ordinal_offset()
                         .checked_add(19)?
                         .checked_add(u64_from_index(stride.checked_mul(tail_links + 1)?))?
-                || !types
-                    .get(u64::from(reference.value))
-                    .is_some_and(|(guid, version)| {
-                        guid.eq_ignore_ascii_case(ADDITIONAL_TAIL_TYPE_GUID) && version == 1
-                    })
+                || !is_additional_tail(types, reference.value)
             {
                 return None;
             }
@@ -1058,14 +966,7 @@ pub(crate) fn valid_alignment(
         .as_ref()
         .map_or(0, |run| run.references.len());
     if (additional != 0 || version_five(scope, types))
-        && owners
-            .iter()
-            .filter(|owner| {
-                native_stream(owner.id()) == native_stream(&scope.id)
-                    && owner.scope_record_index() == scope.record_index
-            })
-            .count()
-            != 4 + additional
+        && scope.owners_among(owners).count() != 4 + additional
     {
         return false;
     }
@@ -1074,11 +975,6 @@ pub(crate) fn valid_alignment(
             .iter()
             .enumerate()
             .all(|(ordinal, reference)| {
-                let mut matches = owners.iter().filter(|owner| {
-                    native_stream(owner.id()) == native_stream(&scope.id)
-                        && owner.scope_record_index() == scope.record_index
-                        && owner.record_index() == reference.value
-                });
                 !alignment
                     .owners
                     .iter()
@@ -1087,10 +983,11 @@ pub(crate) fn valid_alignment(
                         .reference_members()
                         .values()
                         .any(|index| *index == reference.value)
-                    && matches.next().is_some_and(|owner| {
-                        usize::try_from(owner.local_ordinal()) == Ok(4 + ordinal)
-                    })
-                    && matches.next().is_none()
+                    && scope
+                        .sole_owner_at(reference.value, owners)
+                        .is_some_and(|owner| {
+                            usize::try_from(owner.local_ordinal()) == Ok(4 + ordinal)
+                        })
             })
     }) {
         return false;
@@ -1133,13 +1030,10 @@ pub(crate) fn valid_alignment(
                 .reference_members()
                 .values()
                 .any(|index| *index == lane.value)
-                && owners
-                    .iter()
+                && scope
+                    .owners_at(lane.value, owners)
                     .filter(|owner| {
-                        native_stream(owner.id()) == native_stream(&scope.id)
-                            && owner.scope_record_index() == scope.record_index
-                            && owner.record_index() == lane.value
-                            && owner.evaluated_value_offset() == lane.offset
+                        owner.evaluated_value_offset() == lane.offset
                             && owner.evaluated_value().get() == value
                     })
                     .count()

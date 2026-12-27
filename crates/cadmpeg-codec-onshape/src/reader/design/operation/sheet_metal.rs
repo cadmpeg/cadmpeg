@@ -2,6 +2,8 @@
 //! Stored sheet-metal construction controls.
 
 use super::{bound, picks, signed, source_profile, Context, Source};
+use crate::loss::OnshapeLossCode;
+use crate::reader::features;
 use crate::reader::refusal::Reading;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::ParameterId;
@@ -35,45 +37,32 @@ fn role(key: &str) -> Option<&'static str> {
     })
 }
 
-fn required_flag(source: &Source<'_>, key: &'static str) -> Reading<bool> {
-    if source
-        .record
-        .get("parameters")
-        .and_then(serde_json::Value::as_array)
-        .is_some_and(|rows| rows.iter().any(|row| row["parameterId"] == key))
-    {
-        source.flag(key)
-    } else {
-        Err(format!("{key} is absent; its default is unresolved").into())
-    }
-}
-
-pub(super) fn assumption(source: &Source<'_>) -> Option<super::Assumption> {
+fn assume_controls(source: &Source<'_>) {
     if source.kind() == Some("sheetMetalHem") && source.peek_tag("hemAlignment") == Some("OUTER") {
-        return Some((
-            crate::loss::OnshapeLossCode::HemPlacementAssumed,
+        source.assume(
+            OnshapeLossCode::HemPlacementAssumed,
             "the file does not state how hemAlignment OUTER places the fold; it is read as starting at the selected edge",
-        ));
+        );
     }
     let keys: &[&str] = match source.kind() {
         Some("sheetMetalFlange") => &["isPartialFlange"],
         Some("sheetMetalCornerBreak") if source.peek_tag("blendType") == Some("FILLET") => {
             &["crossSection", "blendControlType", "isAsymmetric"]
         }
-        _ => return None,
+        _ => return,
     };
-    let rows = source.record.get("parameters")?.as_array()?;
-    keys.iter()
-        .any(|key| !rows.iter().any(|row| row["parameterId"] == *key))
-        .then_some((
-            crate::loss::OnshapeLossCode::SheetMetalControlsAssumed,
+    if keys
+        .iter()
+        .any(|key| features::parameter(source.record, key).is_err())
+    {
+        source.assume(
+            OnshapeLossCode::SheetMetalControlsAssumed,
             "absent sheet-metal controls are read as full-edge flanges or circular symmetric radius corner breaks",
-        ))
+        );
+    }
 }
 
-pub(in crate::reader::design) fn flange_placement_assumed(
-    kind: &SheetMetalKind,
-) -> impl Iterator<Item = &'static str> {
+fn flange_placement_assumed(kind: &SheetMetalKind) -> impl Iterator<Item = &'static str> {
     let flange = match kind {
         SheetMetalKind::Flange(flange) => Some(flange),
         _ => None,
@@ -106,18 +95,18 @@ pub(super) fn project<'a>(
     };
     match source.kind() {
         Some("sheetMetalStart") => {
-            required_flag(source, "oppositeDirection")?;
+            source.required_flag("oppositeDirection")?;
             if source.tag("process") == Some("EXTRUDE") {
                 for key in [
                     "oppositeExtrudeDirection",
                     "symmetric",
                     "hasSecondDirection",
                 ] {
-                    required_flag(source, key)?;
+                    source.required_flag(key)?;
                 }
             }
         }
-        Some("sheetMetalHem") if required_flag(source, "oppositeDirection")? => {
+        Some("sheetMetalHem") if source.required_flag("oppositeDirection")? => {
             return Err("oppositeDirection hem placement is unresolved".into());
         }
         _ => {}
@@ -183,7 +172,7 @@ pub(super) fn project<'a>(
             let ids = picks::references(source, "edges")?;
             let edges =
                 picks::selection(picks::edge_picks(source, "edges", &ids, input.as_deref())?)?;
-            let reverse = required_flag(source, "oppositeDirection")?;
+            let reverse = source.required_flag("oppositeDirection")?;
             let angle = signed(
                 source,
                 "bendAngle",
@@ -196,7 +185,7 @@ pub(super) fn project<'a>(
             let height_datum = ((bend - std::f64::consts::FRAC_PI_2).abs()
                 <= RIGHT_ANGLE_TOLERANCE)
                 .then_some(HeightDatum::OuterSharp);
-            let radius = if required_flag(source, "useDefaultRadius")? {
+            let radius = if source.required_flag("useDefaultRadius")? {
                 Some(bound(
                     context.owned(
                         shared.ok_or("shared sheet-metal radius is unresolved")?,
@@ -254,6 +243,10 @@ pub(super) fn project<'a>(
             return Err("sheet-metal process or operation has no exact construction mapping".into())
         }
     };
+    for reading in flange_placement_assumed(&kind) {
+        source.assume(OnshapeLossCode::SheetMetalFlangePlacementAssumed, reading);
+    }
+    assume_controls(source);
     Ok(FeatureOperation::SheetMetal(Box::new(SheetMetal {
         native_options: source.unread(),
         ..SheetMetal::new(kind)
@@ -335,7 +328,7 @@ fn corner_break(
 }
 
 fn unfold(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<SheetMetalKind> {
-    if !required_flag(source, "unfoldAll")? {
+    if !source.required_flag("unfoldAll")? {
         return Err("unfoldAll is false; no stored parameter names the bends to unfold".into());
     }
     Ok(SheetMetalKind::Unfold {
@@ -383,14 +376,14 @@ fn hem_form(source: &Source<'_>, shared: Option<&Source<'_>>) -> Reading<HemForm
         Some("TEAR_DROP") => HemForm::Teardrop {
             radius: Some(positive("innerRadius")?),
             length: Some(positive("length")?),
-            gap: Some(if required_flag(source, "useMinimalGapForTipGap")? {
+            gap: Some(if source.required_flag("useMinimalGapForTipGap")? {
                 minimal_gap(shared)?
             } else {
                 positive("tipGap")?
             }),
         },
         Some("STRAIGHT") => {
-            if required_flag(source, "useMinimalGapForStraight")? {
+            if source.required_flag("useMinimalGapForStraight")? {
                 return Ok(HemForm::Open {
                     length: Some(positive("length")?),
                     length_basis: None,
@@ -464,7 +457,11 @@ pub(in crate::reader::design) fn rule(
     source: &Source<'_>,
     scope: cadmpeg_ir::ids::ProductDefinitionId,
 ) -> Reading<SheetMetalRule> {
-    if source.peek_tag("bendCalculationType") == Some("K_FACTOR") {
+    let by_factor = match features::parameter(source.record, "bendCalculationType") {
+        Ok(_) => source.peek_tag("bendCalculationType") == Some("K_FACTOR"),
+        Err(_) => true,
+    };
+    if by_factor {
         source.usage.account(&["bendCalculationType"]);
     }
     Ok(SheetMetalRule {
@@ -472,9 +469,9 @@ pub(in crate::reader::design) fn rule(
             .quantity("thickness", PositiveLength::new)
             .ok()
             .map(|v| bound(owned(source, "Thickness"), v)),
-        allowance: source
-            .quantity("kFactor", FiniteReal::new)
-            .ok()
+        allowance: by_factor
+            .then(|| source.quantity("kFactor", FiniteReal::new).ok())
+            .flatten()
             .map(|v| BendAllowance::KFactor(bound(owned(source, "KFactor"), v))),
         native_options: super::super::options::stored(
             source

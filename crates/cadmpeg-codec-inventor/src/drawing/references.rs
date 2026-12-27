@@ -2,6 +2,7 @@
 //! Drawing references through the segment, revision, and external-entry tables.
 
 use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::IdentityKey;
 use cadmpeg_ir::native::bytes::NativeBytes;
@@ -180,11 +181,7 @@ fn table_matches<T: PartialEq>(
     let Ok(count) = reference_section_count(count, view, width) else {
         return Ok(false);
     };
-    match read(ctx, count, view) {
-        Ok(parsed) => Ok(parsed == rows),
-        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-        Err(_) => Ok(false),
-    }
+    Ok(readable(read(ctx, count, view))?.is_some_and(|parsed| parsed == rows))
 }
 
 fn read_entries<T: Clone>(
