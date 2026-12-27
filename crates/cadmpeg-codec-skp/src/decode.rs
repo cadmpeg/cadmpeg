@@ -197,13 +197,20 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                     }
                 }
 
-                if let Some(model) = vff::inspect_model_dat(ctx, &snapshot, &mut losses)? {
+                if let Some((_model, summary)) = vff::read_vff_model(
+                    ctx,
+                    &snapshot,
+                    &opened.preamble.version,
+                    &header,
+                    meta.as_ref(),
+                    &mut losses,
+                )? {
                     insert_attribute(
                         &mut attributes,
                         cadmpeg_core::nonblank_const!("skp.model_sections"),
-                        model.section_count.to_string(),
+                        summary.section_count.to_string(),
                     );
-                    if model.scan_capped {
+                    if summary.scan_capped {
                         losses.push(SkpLossCode::ModelScanCapped.note(
                             "`model.dat` top-level TLV section scan reached its local work cap",
                         ));

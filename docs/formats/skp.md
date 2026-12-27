@@ -90,3 +90,40 @@ Both `meta/meta.dat` and `model.dat` use little-endian tag-length-value (TLV) re
 - `0x0078` (120): save history (`0x00C8` -> `0x00C9` -> repeated `0x00CA` records containing `0x00CB` UTF-8 client name, `0x00CC` `u32` LE Unix timestamp, and optional `0x00CD` 8-byte value).
 
 `model.dat` opens with root container tag `0x01F4` (500) containing child section TLV records (tags in the `0x01F5..0x020F` range and auxiliary section tags).
+
+### 3.4 `model.dat` sections and entity encoding
+
+`model.dat` opens with root container `0x01F4` containing document-level sections and the root entity container:
+
+- `0x01F6`: root entity list wrapper containing `0x1388` (per-definition entity container).
+- `0x01F7`: materials section (`0x30D4` -> `0x30D5` -> repeated `0x32C8` material records with `0x05DC` base and `0x32CC` sanitized folder name matching `materials/<folder>/material.xml`, plus optional `0x30D6` active material id).
+- `0x01F8`: layers section (`0x3A98` -> `0x3A99` list of `0x3C8C` layers, `0x3A9A` active layer id, `0x3A9B` folder tree `0x3E80` with `0x3E84` length-prefixed layer ids). Each `0x3C8C` layer carries `0x3C8D` name, `0x3C8E` hidden byte, `0x3C8F` embedded `0x32C8` material, and optional `0x3C91` line-style entity id.
+- `0x01F9`: definitions section (`0x1770` -> `0x1771` -> repeated `0x157C` definition records with `0x1388` entities, `0x157D` GUID, `0x157E` name, `0x157F` description, `0x1580` path, `0x1581` load time, `0x1582` internal flag, `0x1583` kind (`0` component, `1` group, `2` image), `0x1585` thumbnail wrapper, and `0x1B58` behaviour flags).
+- `0x01FA`: model camera (`0x34BC`).
+- `0x01FB`: rendering options (`0x733C`).
+- `0x01FC`: coordinate axes (`0x4650`).
+- `0x01FD`: fonts (`0x4E20` -> `0x4E21` -> `0x5014`).
+- `0x01FE`: text style defaults (`0x57E4`).
+- `0x01FF`: dimension style defaults (`0x5FB4`).
+- `0x0200`: options providers (`0x61A8` -> `0x61A9` -> `0x61AA`, pairing `0x61AB` name with `0x61AC` entries of `0x61AD` key and `0x38A4` typed value).
+- `0x0204`: shadows and geographic location (`0x6590`).
+- `0x0206`: display styles (`0x6978` -> `0x6979` list of `0x6B6C`, `0x697A` selected style id, `0x697B` working style wrapper).
+- `0x0207`: scenes (`0x6D60` -> `0x6D61` -> `0x7148` with `0x6F54` base/name/description, `0x7149` flags, `0x714A` camera, `0x714B` length-prefixed hidden entity ids, `0x714C` style id, `0x714D` rendering options, `0x714E` shadows, `0x714F` axes, `0x7150` length-prefixed hidden layer ids, `0x7152` animation flag, `0x7154` transition time, `0x7155` delay time, plus optional `0x6D62` active scene id).
+- `0x0208`: dash line styles (`0x4074` -> `0x4075` -> `0x4076`).
+- `0x0209`: root model attribute dictionaries (`0x36B1` -> `0x36B2` -> `0x36B3`).
+
+Entity ids are variable-length unsigned little-endian integers stored in `0x05DE` inside `0x05DC` and bare inside reference fields. Optional entity attribute dictionaries sit in `0x05DD` inside `0x05DC` using the `0x36B1` -> `0x36B2` -> `0x36B3` structure (`0x36B4` name, `0x36B5` pairs of `0x36B6` key and `0x38A4` typed value: `0x38A7` `i32`, `0x38A9` `f64`, `0x38AA` bool, `0x38AC` `u32` time, `0x38AD` UTF-8 string, `0x38AE` array of `0x38A4`, `0x38AF` length `f64`, `0x38B4` point3d, `0x38B5` vector3d).
+
+Inside each `0x1388` container:
+
+- `0x1389` / `0x09C4`: vertices with `0x09C5` (`3 × f64` inches).
+- `0x138A` / `0x0BB8`: edges with `0x07D0` drawing header, `0x0BB9` start vertex id, `0x0BBA` end vertex id, and optional `0x0BBB` curve id.
+- `0x138B` / `0x0DAC`: faces with `0x07D0` drawing header, optional `0x0DAF` back material id, `0x0DAD` plane `(nx, ny, nz, d)` satisfying `n · v + d = 0`, and `0x0DAE` loops (`0x1194` -> `0x1195` -> `0x0FA0`, with `0x0FA1` edge id and `0x0FA2` reversed flag `0` forward or `1` reversed).
+- `0x138C` / `0x1964`: component instances with `0x1965` name, `0x1966` transform (`13 × f64`: three basis columns, translation in inches, and homogeneous scale slot), `0x1967` definition id, and `0x1968` GUID.
+- `0x138D` / `0x1D4C` and `0x1390` / `0x1F40`: groups and image placements, each wrapping a `0x1964` instance record.
+- `0x1396` / `0x4A38` and `0x1397` / `0x4C2C`: curves (`0x4A39` edge count, `0x4A3B` first edge id, `0x4A3C` last edge id) and arc curves (`0x4A38` plus `0x4C2D` `16 × f64` frame: center, normal, plane offset, scaled X semi-axis, scaled Y semi-axis, primary radius, start angle, and end angle).
+- `0x1391` / `0x4269` and `0x1392` / `0x426C`: guide lines (`0x426A` `8 × f64`: point, unit direction, start and end parameters; `0x426B` stipple) and guide points (`0x426D` position, `0x426E` anchor, `0x426F` display-as-line byte).
+- `0x1393` / `0x445C` and `0x1394`: section planes (`0x445D` plane equation, `0x445E` name, `0x445F` symbol) and active section plane id.
+- `0x1398` / `0x55F0`, `0x1399` / `0x5BCC`, and `0x139A` / `0x5DC0`: texts, linear dimensions (using `0x5208` connection records: `0x520A` point, `0x520B` -> `0x53FC` -> `0x53FD` target id and `0x53FE` length-prefixed instance path), and radial or diameter dimensions (`0x59D8` head, `0x5DC1` target edge id, `0x5DC4` offset, `0x5DC5` diameter flag).
+
+Drawing flags in `0x07D3` use bit `0x01` hidden, `0x02` casts shadows, `0x04` receives shadows, `0x08` smooth, and `0x10` soft.

@@ -16,6 +16,12 @@ pub(crate) enum SkpLossCode {
     ThumbnailUnreadable,
     ModelStreamUnreadable,
     ModelScanCapped,
+    RecordMalformed,
+    DanglingReference,
+    DefinitionCycle,
+    NestingLimit,
+    MaterialXmlUnreadable,
+    TextureUnreadable,
     GeometryPending,
     AppearancePending,
 }
@@ -44,6 +50,18 @@ impl SkpLossCode {
                 ("model.unreadable", LossTaxonomy::MissingGeometryStream)
             }
             Self::ModelScanCapped => ("model.scan-capped", LossTaxonomy::DecodeDiagnostic),
+            Self::RecordMalformed => ("model.record-malformed", LossTaxonomy::DecodeDiagnostic),
+            Self::DanglingReference => ("model.dangling-reference", LossTaxonomy::DecodeDiagnostic),
+            Self::DefinitionCycle => ("model.definition-cycle", LossTaxonomy::DecodeDiagnostic),
+            Self::NestingLimit => ("model.nesting-limit", LossTaxonomy::DecodeDiagnostic),
+            Self::MaterialXmlUnreadable => (
+                "material.xml-unreadable",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::TextureUnreadable => (
+                "material.texture-unreadable",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
             Self::GeometryPending => (
                 "geometry.decode-pending",
                 LossTaxonomy::GeometryNotTransferred,
@@ -87,6 +105,18 @@ mod tests {
             (SkpLossCode::ThumbnailUnreadable, "thumbnail.unreadable"),
             (SkpLossCode::ModelStreamUnreadable, "model.unreadable"),
             (SkpLossCode::ModelScanCapped, "model.scan-capped"),
+            (SkpLossCode::RecordMalformed, "model.record-malformed"),
+            (SkpLossCode::DanglingReference, "model.dangling-reference"),
+            (SkpLossCode::DefinitionCycle, "model.definition-cycle"),
+            (SkpLossCode::NestingLimit, "model.nesting-limit"),
+            (
+                SkpLossCode::MaterialXmlUnreadable,
+                "material.xml-unreadable",
+            ),
+            (
+                SkpLossCode::TextureUnreadable,
+                "material.texture-unreadable",
+            ),
             (SkpLossCode::GeometryPending, "geometry.decode-pending"),
             (SkpLossCode::AppearancePending, "appearance.decode-pending"),
         ];

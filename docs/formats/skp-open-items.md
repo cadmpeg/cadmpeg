@@ -2,13 +2,13 @@
 
 # SketchUp `.skp` open items
 
-### SK-01. VFF 4-byte header word and GUID byte order
+### SK-01. VFF 4-byte header word variation and GUID byte order
 
-**Question.** What value does the 4-byte `header_field` word in the VFF header (`skp.md` §3.1 "Immediately after the version string") store, and what canonical byte order governs the 16-byte model GUID across classic and VFF saves?
+**Question.** What rule produces the 4-byte `header_field` word in the VFF header (`skp.md` §3.1 "Immediately after the version string") when `meta/meta.dat` is not at archive index 2 or when watermark entries are present, and how does GUID byte order vary across platforms?
 
-**Known.** The VFF header stores `u16` `header_len` (`8`), `u16` `vff_major`, `u16` `vff_minor`, and a 4-byte `u32` word before `PK\x03\x04`; that word differs from the IEEE CRC-32 of the embedded ZIP slice and from the IEEE CRC-32 of the preceding header bytes. The 16-byte GUID appears both directly after the preamble in classic files and in `meta/meta.dat` tag `0x0066` in VFF files.
+**Known.** Byte 8 of the 16-byte model GUID in VFF `meta/meta.dat` tag `0x0066` carries the RFC 4122 variant bits (`10xxxxxx`). However, the UUID v4 version nibble (`0x4`) appears in byte 7 (Windows mixed-endian `GUID` layout: `Data1` `u32` LE, `Data2` `u16` LE, `Data3` `u16` LE, `Data4` 8 bytes BE) on Windows saves, and in byte 6 (RFC 4122 big-endian byte order) on macOS and Web saves. When `meta/meta.dat` sits at ZIP archive index 2 without watermark entries, the VFF `header_field` equals the IEEE CRC-32 of `meta/meta.dat` (minus its final 4 bytes) concatenated with an evens-then-odds table of archive entry CRC-32 words (odd-indexed entries decremented by 42, and the `meta/meta.dat` slot replaced by a reflected CRC-32 state derived from `ceil(entry_count / 2)` and the final 4 bytes of `meta/meta.dat`). Files where `meta/meta.dat` sits at index 0 or 1, or that include a style logo and watermark pair, produce a different `header_field`.
 
-**Need.** Save the same minimal model twice in SketchUp without changing geometry, then change one attribute and save again, and compare the 4-byte VFF header word and the 16-byte GUID across the three saves.
+**Need.** Save the same minimal model on Windows and macOS and compare tag `0x0066` byte-for-byte before and after re-saving across platforms; also save a minimal model through SketchUp with thumbnails disabled so `meta/meta.dat` sits at index 0, and save the same model with a watermark added, then compare `header_field` against the archive entry CRCs and `meta/meta.dat` tail bytes.
 
 ### SK-02. Pre-v6 ASCII preamble variant
 
@@ -26,14 +26,6 @@
 
 **Need.** Save a minimal box in SketchUp 17, 18, and 20 with thumbnail generation enabled and disabled, and compare the bytes between `End-Of-Version-Map` and `CDib` or the first model-options block.
 
-### SK-04. VFF `model.dat` child TLV tags and geometry encoding
-
-**Question.** Which child TLV tags under `model.dat` root `0x01F4` (`skp.md` §3.3 "Both") store vertices, edges, curves, loops, faces, groups, component definitions, component instances, transforms, layers, and units?
-
-**Known.** Root tag `0x01F4` contains child TLV records whose tags include `99` and `501..527`, with tag `505` carrying the largest payload in models with geometry.
-
-**Need.** Save an empty model, a single edge, a single triangle face, an extruded box, a group, and a transformed component instance in VFF format, then diff the child TLV tags under `0x01F4` across each step.
-
 ### SK-05. Classic MFC object stream layout
 
 **Question.** What class sequence and field framing does the classic MFC object stream after `CDib` (`skp.md` §2.2 "The remainder of") use for `UnitsOptions`, `CVertex`, `CEdge`, `CLoop`, `CFace`, `CArcCurve`, `CComponentDefinition`, `CComponentInstance`, `CGroup`, `CLayer`, and `CMaterial`?
@@ -41,3 +33,11 @@
 **Known.** After the optional `CDib` image, the stream stores option dictionaries (`PrintOptions`, `PageOptions`, `UnitsOptions`, `NamedOptions`) and MFC `CArchive` serialized objects whose schema versions are listed in `CVersionMap`.
 
 **Need.** Save controlled single-entity models (empty, one edge, one face, one arc, one group, one component instance, one colored material, millimeter versus inch units) in classic format and compare the object stream bytes after `CDib`.
+
+### SK-06. Optional newer VFF top-level tags
+
+**Question.** What fields do the optional top-level `model.dat` tags `0x0211`, `0x0213`, `0x0214`, `0x0215`, and `0x0218` carry?
+
+**Known.** Top-level tags `0x0211` (12 bytes), `0x0213` (12 bytes), `0x0214` (1 byte), `0x0215` (6 bytes), and `0x0218` (6 bytes) appear only in newer VFF saves and are framed cleanly as standard TLV records under `0x01F4`.
+
+**Need.** Compare newer SketchUp VFF saves before and after toggling each document-level feature introduced in recent versions to isolate `0x0211`, `0x0213`, `0x0214`, `0x0215`, and `0x0218`.

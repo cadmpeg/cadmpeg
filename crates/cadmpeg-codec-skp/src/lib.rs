@@ -15,8 +15,10 @@ mod classic;
 mod container;
 mod decode;
 mod dialect;
+mod ids;
 mod loss;
 mod mfc;
+mod model;
 mod thumbnail;
 mod vff;
 
