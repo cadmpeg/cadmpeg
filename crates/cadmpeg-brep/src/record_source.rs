@@ -446,7 +446,9 @@ impl RecordSource for TextLexer<'_> {
     }
 
     fn degree(&mut self, label: &str) -> Result<u32, CodecError> {
-        u32::try_from(self.count(label, usize::try_from(MAX_BSPLINE_DEGREE).unwrap_or(64))?)
+        let cap = usize::try_from(MAX_BSPLINE_DEGREE)
+            .map_err(|_| CodecError::Malformed("B-rep degree exceeds usize".into()))?;
+        u32::try_from(self.count(label, cap)?)
             .map_err(|_| CodecError::Malformed("B-rep integer exceeds u32".into()))
     }
 

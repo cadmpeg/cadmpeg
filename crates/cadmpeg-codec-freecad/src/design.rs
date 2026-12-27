@@ -1532,7 +1532,6 @@ fn append_varset_parameters(
     Ok(())
 }
 
-/// Reads a scalar value and its source literal text from a dynamic property.
 pub(crate) fn has_real_angle(kind: &str) -> bool {
     matches!(kind, "Part::Revolution" | "PartDesign::PolarPattern")
 }

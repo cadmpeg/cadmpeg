@@ -286,16 +286,16 @@ fn driven_zero_corner_relief_offset_reports_operand_not_transferred() {
             let marker = r#"<Object name="CornerRelief""#;
             let (before, rest) = text.split_once(marker).expect("CornerRelief object");
             let (body, after) = rest.split_once("</Object>").expect("end CornerRelief");
-            let empty = r#"<Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="0"></ExpressionEngine></Property>"#;
+            let (prop_start, prop_rest) = body
+                .split_once(r#"<ExpressionEngine count="0">"#)
+                .expect("empty ExpressionEngine on CornerRelief");
+            let (_, prop_end) = prop_rest
+                .split_once("</ExpressionEngine>")
+                .expect("end ExpressionEngine");
             let driven = format!(
-                r#"<Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="1"><Expression path="{offset}" expression="0mm"/></ExpressionEngine></Property>"#
+                r#"<ExpressionEngine count="1"><Expression path="{offset}" expression="0mm"/></ExpressionEngine>"#
             );
-            let body = if body.contains(empty) {
-                body.replacen(empty, &driven, 1)
-            } else {
-                body.replacen("</Properties>", &format!("{driven}</Properties>"), 1)
-            };
-            format!("{before}{marker}{body}</Object>{after}").into_bytes()
+            format!("{before}{marker}{prop_start}{driven}{prop_end}</Object>{after}").into_bytes()
         });
         let decoded = decode_bytes(bytes);
         let messages = decoded.messages("feature.operand-not-transferred");

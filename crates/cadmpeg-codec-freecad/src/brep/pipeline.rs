@@ -182,8 +182,6 @@ impl Read {
     }
 }
 
-const WINDOW_BYTES: usize = 128 * 1024 * 1024;
-
 pub(crate) fn read<'p>(
     ctx: &DecodeContext<'_>,
     properties: &'p [PropertyRecord],
@@ -216,7 +214,7 @@ pub(crate) fn read<'p>(
         workers,
         Window {
             items: workers * 2,
-            weight: WINDOW_BYTES,
+            weight: crate::native::WAVE_BYTES,
         },
         |index| {
             let job = &jobs.jobs[index];

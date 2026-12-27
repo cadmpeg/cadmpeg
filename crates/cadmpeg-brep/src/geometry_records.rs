@@ -561,6 +561,12 @@ fn parameter_curve_knot_bound<S: RecordSource>(
     Ok(knot_vector_length(poles, degree)?.max(KEPT_PCURVE_KNOTS))
 }
 
+fn extend_knots(knots: &[FiniteReal], padding: usize) -> Result<Vec<FiniteReal>, CodecError> {
+    extend_periodic_knots(knots, padding).ok_or_else(|| {
+        CodecError::malformed("periodic B-spline extension has no finite knot vector")
+    })
+}
+
 pub(super) fn normalize_periodic_knots(
     knots: Vec<FiniteReal>,
     degree: u32,
@@ -570,9 +576,7 @@ pub(super) fn normalize_periodic_knots(
         return Ok((knots, 0));
     }
     let padding = periodic_knot_padding(&knots, degree)?;
-    let normalized = extend_periodic_knots(&knots, padding).ok_or_else(|| {
-        CodecError::malformed("periodic B-spline extension has no finite knot vector")
-    })?;
+    let normalized = extend_knots(&knots, padding)?;
     Ok((normalized, padding))
 }
 
@@ -585,9 +589,7 @@ pub(super) fn periodic_to_full<T: Clone, W: Clone>(
     if padding == 0 {
         return Ok(knots);
     }
-    let normalized = extend_periodic_knots(&knots, padding).ok_or_else(|| {
-        CodecError::malformed("periodic B-spline extension has no finite knot vector")
-    })?;
+    let normalized = extend_knots(&knots, padding)?;
     if control_points.len() < padding {
         return Err(CodecError::Malformed(
             "periodic B-spline has insufficient poles".into(),
