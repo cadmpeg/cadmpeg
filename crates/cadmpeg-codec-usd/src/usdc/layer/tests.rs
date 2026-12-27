@@ -2,10 +2,12 @@
 
 use std::collections::BTreeSet;
 
-use super::{build, ATTRIBUTE, PRIM, PSEUDO_ROOT, RELATIONSHIP};
+use super::build;
 use crate::test_support::with_root;
 use crate::text::syntax::Layer;
-use crate::usdc::sections::{Field, PathNode, Spec, Structure, FIELD_RUN_END};
+use crate::usdc::sections::{
+    Field, PathNode, Spec, Structure, ATTRIBUTE, FIELD_RUN_END, PRIM, PSEUDO_ROOT, RELATIONSHIP,
+};
 use crate::usdc::write::values::rep;
 
 const BOOL: u8 = 1;
