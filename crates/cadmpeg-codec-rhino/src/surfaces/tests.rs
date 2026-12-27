@@ -8,7 +8,7 @@ use super::{
     CLIPPING_PLANE_SURFACE,
 };
 use crate::chunks::{ArchiveVersion, BoundedReader, FramingError};
-use crate::curves::GeometryError;
+use crate::geometry_error::GeometryError;
 use crate::settings::MillimeterScale;
 use crate::test_support::test_dump::anonymous_chunk;
 use crate::test_support::test_dump::{crc_chunk, long_chunk, push_f64, push_i32};

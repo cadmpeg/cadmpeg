@@ -20,7 +20,7 @@ use super::{
     presentation::GeneratedDesignRegistry,
 };
 use crate::writer::primitives::native_bool;
-use cadmpeg_asm::nurbs::reader::LEN_TO_MM;
+use cadmpeg_asm::units::LEN_TO_MM;
 use cadmpeg_f3d_native::native::F3dNative;
 use std::collections::{BTreeMap, BTreeSet};
 

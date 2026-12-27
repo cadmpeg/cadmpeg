@@ -7,7 +7,7 @@ pub(crate) mod placed;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_asm::nurbs::reader::LEN_TO_MM;
+use cadmpeg_asm::units::LEN_TO_MM;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};

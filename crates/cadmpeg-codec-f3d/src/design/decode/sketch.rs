@@ -33,7 +33,6 @@ use crate::layout::sketch_null_compact_member_head as null_compact;
 use crate::layout::sketch_null_explicit_member_head as null_head;
 use crate::layout::sketch_typed_explicit_member_head as typed_head;
 use crate::loss::F3dLossCode;
-use cadmpeg_core::bytes::find_from;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::ids::{self, native_stream};
@@ -1119,8 +1118,10 @@ fn decode_persistent_references_from_stream(
             PersistentReferenceKind::CurveSecondary,
         ),
     ] {
+        let finder = memchr::memmem::Finder::new(name);
         let mut cursor = 0;
-        while let Some(offset) = find_from(bytes, name, cursor) {
+        while let Some(rel) = bytes.get(cursor..).and_then(|rest| finder.find(rest)) {
+            let offset = cursor + rel;
             cursor = offset + name.len();
             let compact_type_offset = offset + name.len();
             let type_offset = if View::u32_le_at(bytes, compact_type_offset) == Some(23) {

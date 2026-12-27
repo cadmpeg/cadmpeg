@@ -479,6 +479,12 @@ fn registered_components<'a>(
         .flat_map(|design_type| design_type.entities.values().copied())
 }
 
+// Every untyped, linked, and typed inline-GUID component binding carries a u32
+// length of 36 (`[36, 0, 0, 0]`): either the 36-char UTF-16 context UUID or the
+// 36-byte ASCII inline type GUID.
+static LEN36_FINDER: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
+    std::sync::LazyLock::new(|| memchr::memmem::Finder::new(&[36, 0, 0, 0]));
+
 pub(crate) fn decode_component_naming_spaces(
     scan: &ContainerScan,
 ) -> Result<DecodedComponentNamingSpaces, CodecError> {
@@ -510,10 +516,7 @@ pub(crate) fn decode_component_naming_spaces(
             .map(|header| (header.offset, header.record_index))
             .collect::<Vec<_>>();
         let mut by_component = ComponentBindings::new();
-        // Every untyped, linked, and typed inline-GUID component binding
-        // carries a u32 length of 36 (`[36, 0, 0, 0]`): either the 36-char
-        // UTF-16 context UUID or the 36-byte ASCII inline type GUID.
-        let len36_offsets: Vec<usize> = memchr::memmem::find_iter(bytes, &[36, 0, 0, 0]).collect();
+        let len36_offsets: Vec<usize> = LEN36_FINDER.find_iter(bytes).collect();
         for reserved_len in COMPONENT_UUID_RESERVED_LENGTHS {
             let prefix_len = 1 + 8 + reserved_len;
             for &uuid_offset in &len36_offsets {

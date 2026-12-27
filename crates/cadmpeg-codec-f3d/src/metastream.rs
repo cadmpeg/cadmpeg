@@ -743,10 +743,13 @@ pub(crate) struct IndexedRecordOffsets {
     by_record_index: cadmpeg_f3d_native::history_records::fast_map::FastMap<u32, (usize, usize)>,
 }
 
+static LEN3_FINDER: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
+    std::sync::LazyLock::new(|| memchr::memmem::Finder::new(&[3, 0, 0, 0]));
+
 impl IndexedRecordOffsets {
     pub(crate) fn build(bytes: &[u8]) -> Self {
         let mut headers = Vec::new();
-        for at in memchr::memmem::find_iter(bytes, &[3, 0, 0, 0]) {
+        for at in LEN3_FINDER.find_iter(bytes) {
             let Some(header) = raw_indexed_record_header_at(bytes, at) else {
                 continue;
             };
@@ -872,7 +875,8 @@ pub(crate) fn next_indexed_record_offset(bytes: &[u8], position: usize) -> Optio
 pub(crate) fn indexed_record_offsets(
     bytes: &[u8],
 ) -> impl Iterator<Item = IndexedRecordHeader> + '_ {
-    memchr::memmem::find_iter(bytes, &[3, 0, 0, 0])
+    LEN3_FINDER
+        .find_iter(bytes)
         .filter_map(|at| indexed_record_header_at(bytes, at))
 }
 

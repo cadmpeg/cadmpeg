@@ -110,8 +110,11 @@ fn terminal_component(record: &[u8], components: &HashSet<u64>) -> Option<u64> {
         .find_map(|len| reference_before(record, record.len(), len, COMPONENT_GUID, components))
 }
 
+static LEN36_FINDER: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
+    std::sync::LazyLock::new(|| memchr::memmem::Finder::new(&[36, 0, 0, 0]));
+
 fn body_context(record: &[u8], anchors: &HashSet<u64>) -> Option<(DesignRelaxedGuidText, usize)> {
-    let mut found = memchr::memmem::find_iter(record, &[36, 0, 0, 0]).filter_map(|at| {
+    let mut found = LEN36_FINDER.find_iter(record).filter_map(|at| {
         LOCAL_REFERENCE_LENS
             .into_iter()
             .find_map(|len| reference_before(record, at, len, BODY_CONTEXT_TYPE_GUID, anchors))?;

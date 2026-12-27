@@ -183,11 +183,11 @@ fn summarize_missing_carriers_materialized(
     summary
 }
 
-pub(in crate::history) fn historical_face_support_contexts<'a>(
+pub(in crate::history) fn historical_face_support_contexts<'a, S: std::hash::BuildHasher>(
     candidates: &[cadmpeg_ir::ids::FaceId],
     history: &'a AsmHistory,
     preceding_topology: &'a AsmHistoricalTopology,
-    changed_faces: &HashSet<i64>,
+    changed_faces: &HashSet<i64, S>,
     topology_queries: &mut TopologyQueryCache<'a>,
 ) -> Vec<
     cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalFaceSupportContext,
