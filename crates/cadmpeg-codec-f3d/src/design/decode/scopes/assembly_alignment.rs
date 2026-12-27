@@ -235,9 +235,7 @@ fn legacy_assembly_alignment(
     }
     if let Some(count) = crate::design::assembly::ownerless_as_built_owner_count(scope) {
         use crate::layout::assembly_ownerless_as_built_scope as layout;
-        let Some(start) = usize::try_from(scope.byte_offset()).ok() else {
-            return None;
-        };
+        let start = usize::try_from(scope.byte_offset()).ok()?;
         if !stream_types
             .get(u64::from(scope.record_index))
             .is_some_and(|(guid, version)| {
@@ -260,12 +258,9 @@ fn legacy_assembly_alignment(
         {
             return None;
         }
-        let Some((owners, _)) =
+        let (owners, _) =
             located_references_at(bytes, start + layout::ADDITIONAL_OWNER_COUNT, false)
-                .filter(|(owners, _)| owners.len() == count)
-        else {
-            return None;
-        };
+                .filter(|(owners, _)| owners.len() == count)?;
         for (ordinal, index) in owners.iter().map(|owner| owner.value).enumerate() {
             if scope
                 .reference_members()
@@ -284,9 +279,7 @@ fn legacy_assembly_alignment(
     if let Some((count, shift)) = crate::design::assembly::wide_placement_as_built_layout(scope) {
         use crate::layout::assembly_as_built_scope_381_403_prefix as property;
         use crate::layout::assembly_ownerless_as_built_scope as prefix;
-        let Some(start) = usize::try_from(scope.byte_offset()).ok() else {
-            return None;
-        };
+        let start = usize::try_from(scope.byte_offset()).ok()?;
         if (shift != 0
             && (bytes.get(start + property::PROPERTY_PRESENCE).copied()
                 != Some(property::PROPERTY_PRESENCE_VALUE)
