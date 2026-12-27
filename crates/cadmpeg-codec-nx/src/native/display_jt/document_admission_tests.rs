@@ -136,10 +136,10 @@ fn display_jt_malformed_document_preserves_valid_sibling_document() {
     data.extend_from_slice(&9_u32.to_le_bytes());
     data.extend_from_slice(&2_u32.to_le_bytes());
     for (val, off) in [(100_u32, doc0_offset), (101_u32, doc1_offset)] {
+        data.extend_from_slice(&0_u32.to_le_bytes());
         data.extend_from_slice(&val.to_le_bytes());
         data.extend_from_slice(&0_u32.to_le_bytes());
         data.extend_from_slice(&off.to_le_bytes());
-        data.extend_from_slice(&0_u32.to_le_bytes());
     }
     data.extend_from_slice(&bad_doc);
     data.extend_from_slice(&good_doc);

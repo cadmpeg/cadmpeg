@@ -650,34 +650,47 @@ fn nx_block_placement_requires_native_dimensions_and_unique_axes() {
 
         // Two opposite faces whose normals straddle canonical_normal's threshold
         // receive opposite signs (+n and -n). Offsets must both use the band normal.
+        // Rotate the X/Y frame together so X and Y bands stay strictly orthogonal.
         let mut straddling = ir.clone();
         straddling.tolerances.angular = cadmpeg_ir::scalar::PositiveAngle::new(1.0e-10).unwrap();
-        let y_planes = straddling
-            .geometry
-            .surfaces
-            .iter_mut()
-            .filter_map(|surface| {
-                let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) =
-                    &mut surface.geometry
-                else {
-                    return None;
+        let e1 = Vector3::new(1.0, 1.0001e-10, 0.0);
+        let e2 = Vector3::new(-1.0001e-10, 1.0, 0.0);
+        let e2_opp = Vector3::new(-0.9999e-10, 1.0, 0.0);
+        let mut y_seen = 0;
+        for surface in &mut straddling.geometry.surfaces {
+            let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) =
+                &mut surface.geometry
+            else {
+                continue;
+            };
+            let axis = plane.frame().axis().as_raw();
+            if axis.x.abs() > 0.5 {
+                let x_coord = plane.origin().x;
+                *plane = cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                    cadmpeg_ir::math::Point3::new(x_coord, 0.0, 0.0),
+                    e1,
+                    Vector3::new(0.0, 0.0, 1.0),
+                )
+                .unwrap();
+            } else if axis.y.abs() > 0.5 {
+                let (y_coord, normal) = if y_seen == 0 {
+                    (10.0, e2)
+                } else {
+                    (30.0, e2_opp)
                 };
-                (plane.frame().axis().as_raw().y.abs() > 0.5).then_some(plane)
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(y_planes.len(), 2);
-        let y_specs = [
-            (10.0_f64, Vector3::new(1.0001e-10, -1.0, 0.0)),
-            (30.0_f64, Vector3::new(0.9999e-10, -1.0, 0.0)),
-        ];
-        for (plane, (y_coord, normal)) in y_planes.into_iter().zip(y_specs) {
-            *plane = cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                cadmpeg_ir::math::Point3::new(0.0, y_coord, 0.0),
-                normal,
-                Vector3::new(0.0, 0.0, 1.0),
-            )
-            .unwrap();
+                y_seen += 1;
+                let len = (normal.x * normal.x + normal.y * normal.y).sqrt();
+                let origin =
+                    cadmpeg_ir::math::Point3::new(e2.x / len * y_coord, e2.y / len * y_coord, 0.0);
+                *plane = cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                    origin,
+                    normal,
+                    Vector3::new(0.0, 0.0, 1.0),
+                )
+                .unwrap();
+            }
         }
+        assert_eq!(y_seen, 2);
         assert!(
             placement(&straddling, dimensions, std::slice::from_ref(&output)).is_some(),
             "opposite faces straddling canonical_normal threshold must produce valid band extent"

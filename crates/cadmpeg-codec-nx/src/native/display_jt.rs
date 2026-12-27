@@ -3556,7 +3556,6 @@ pub(super) fn display_jt_shape_lod_bindings(
         }
         if !table_view.is_empty() {
             unread.note(&scene_segment.document, "trailing bytes in property table");
-            continue;
         }
     }
     Ok(bindings)
