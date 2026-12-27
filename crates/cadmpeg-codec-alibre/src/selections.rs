@@ -483,6 +483,7 @@ impl Selections {
                     NameEntry {
                         name: Some(entry.name.clone()),
                         native: native(&entry.native),
+                        ..NameEntry::new()
                     },
                 )
             })
