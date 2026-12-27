@@ -2597,7 +2597,6 @@ fn attach_closed_two_edge_face(
 pub(in crate::families) struct FreeformSurfacePoolSource<'a> {
     pub(in crate::families) data: &'a [u8],
     pub(in crate::families) sources: &'a [Vec<crate::wire::records::SourceExtent>],
-    pub(in crate::families) edge_blocks: &'a crate::families::consolidated::records::EdgeBlockCache,
     pub(in crate::families) predecoded_a5:
         Option<&'a [crate::families::a5a8::records::FreeformSurface]>,
 }
@@ -2634,7 +2633,6 @@ pub(in crate::families) fn append_shared_freeform_pools(
         data,
         sources,
         predecoded_a5,
-        ..
     } = source;
     let mut surfaces =
         crate::families::a5a8::records::a8_surfaces_in_sources(data, sources, refusal)?;
@@ -2813,6 +2811,7 @@ pub(super) fn append_freeform_surface_pools(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
     source: FreeformSurfacePoolSource<'_>,
+    edge_blocks: &crate::families::consolidated::records::EdgeBlockCache,
     records: &[crate::wire::records::ConsolidatedRecord],
     surface_alias_tags: &HashMap<u32, Option<u32>>,
     refusal: &mut crate::nurbs::LaneRefusals,
@@ -2824,7 +2823,7 @@ pub(super) fn append_freeform_surface_pools(
         annotations,
         source.data,
         records,
-        pool.as_pool(surface_alias_tags, source.edge_blocks),
+        pool.as_pool(surface_alias_tags, edge_blocks),
         refusal,
         admission,
     )
@@ -4424,9 +4423,9 @@ mod tests {
                 super::FreeformSurfacePoolSource {
                     data: &bytes,
                     sources: &[vec![crate::wire::records::SourceExtent::whole(&bytes)]],
-                    edge_blocks: &crate::families::consolidated::records::EdgeBlockCache::default(),
                     predecoded_a5: None,
                 },
+                &crate::families::consolidated::records::EdgeBlockCache::default(),
                 &crate::wire::records::consolidated_records(&bytes),
                 &HashMap::new(),
                 &mut crate::nurbs::LaneRefusals::new(),
@@ -4666,10 +4665,9 @@ mod tests {
                     super::FreeformSurfacePoolSource {
                         data: &bytes,
                         sources: &[vec![crate::wire::records::SourceExtent::whole(&bytes)]],
-                        edge_blocks:
-                            &crate::families::consolidated::records::EdgeBlockCache::default(),
                         predecoded_a5: None,
                     },
+                    &crate::families::consolidated::records::EdgeBlockCache::default(),
                     &crate::wire::records::consolidated_records(&bytes),
                     &HashMap::new(),
                     &mut refusal,

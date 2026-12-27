@@ -2824,7 +2824,6 @@ fn try_decode_standard_population<'a>(
             crate::families::freeform::FreeformSurfacePoolSource {
                 data: &scan.data,
                 sources,
-                edge_blocks: &scan.edge_blocks,
                 predecoded_a5: Some(a5_carriers),
             },
             consolidated_records,
