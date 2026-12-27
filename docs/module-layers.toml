@@ -11,9 +11,8 @@
 # entry that no longer closes a cycle. Do not add one. To list the references:
 #     python3 scripts/module_layers.py CRATE
 
-[cadmpeg-codec-catia.backward]
-container = ["families"]
-families = ["compact_mesh"]
+[cadmpeg-check.backward]
+validate = ["draft"]
 
 [cadmpeg-codec-f3d]
 order = [
@@ -26,14 +25,6 @@ order = [
     ["f3z"],
     ["writer"],
 ]
-
-[cadmpeg-codec-sldprt.backward]
-records = ["resolved_features"]
-
-[cadmpeg-core.backward]
-decode = ["scan"]
-error = ["decode"]
-serde_erase = ["finite_json"]
 
 [cadmpeg-f3d-native]
 order = [
@@ -68,7 +59,3 @@ tessellation = ["design"]
 topology = ["document", "geometry", "index"]
 units = ["geometry", "schema", "topology", "transform"]
 unknown = ["codec", "document", "source_fidelity"]
-validate = ["draft"]
-
-[cadmpeg-parasolid.backward]
-records = ["deltas", "xt"]

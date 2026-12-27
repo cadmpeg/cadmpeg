@@ -5,6 +5,7 @@ use crate::sole::sole;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::{nurbs_curve_point_at_with_basis, EvaluationFailure};
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
@@ -63,10 +64,8 @@ impl ConstructionCurve {
 }
 
 pub(crate) fn construction_curve(bytes: &[u8]) -> Result<Option<ConstructionCurve>, CodecError> {
-    let records = match PrimaryRecords::read(bytes) {
-        Ok(Some(records)) => records,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Ok(None) | Err(_) => return Ok(None),
+    let Some(records) = readable(PrimaryRecords::read(bytes))?.flatten() else {
+        return Ok(None);
     };
     let mut nodes = BTreeMap::new();
     for node in records.nodes() {

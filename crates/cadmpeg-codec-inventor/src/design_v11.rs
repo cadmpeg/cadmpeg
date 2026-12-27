@@ -150,7 +150,7 @@ fn finish(
         selection_reads,
         losses,
     )?;
-    sheet_metal::attachments::project(ir, features, reads.nodes.operations)?;
+    sheet_metal::attachments::project(ir, features)?;
     losses.extend(sheet_metal::feature_reliefs(
         ir,
         features,

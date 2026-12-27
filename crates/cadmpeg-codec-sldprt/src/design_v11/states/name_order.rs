@@ -12,6 +12,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
+use cadmpeg_check::validate::StateDependencies;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
@@ -21,7 +22,6 @@ use cadmpeg_ir::design::names::{NameEntry, NameTable, TopoName};
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated};
 use cadmpeg_ir::document::{CadIr, Design};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::validate::StateDependencies;
 
 use crate::loss::SldprtLossCode;
 

@@ -4128,7 +4128,7 @@ fn formula_relation(
     }))
 }
 
-type CatiaRelationExpressionIndex = HashMap<String, String>;
+type CatiaRelationExpressionIndex = HashMap<String, (String, Option<CatiaRelationTypeSignature>)>;
 type CatiaEntityByGraphIdentityIndex = HashMap<(String, u32), String>;
 type CatiaEntityClassByGraphIdentityIndex = HashMap<(String, u32), String>;
 
@@ -4184,7 +4184,10 @@ fn semantic_entity_indices(
         .iter()
         .filter_map(|entity| {
             let expression = entity.relation_expression.as_ref()?;
-            Some((entity.id.clone(), expression.expression.value.clone()))
+            Some((
+                entity.id.clone(),
+                (expression.expression.value.clone(), expression.signature()),
+            ))
         })
         .collect();
     let entities_by_graph_identity = entities
@@ -4225,7 +4228,8 @@ impl<'a> RelationDependencies<'a> {
         expression: &str,
         inputs: &[CatiaPayloadEntityReference],
     ) -> Result<Vec<CatiaRelationParameterDependency>, CodecError> {
-        let Some((expression, source)) = self.expressions.get_key_value(expression) else {
+        let Some((expression, (source, signature))) = self.expressions.get_key_value(expression)
+        else {
             return Ok(Vec::new());
         };
         let symbols = self
@@ -4233,7 +4237,7 @@ impl<'a> RelationDependencies<'a> {
             .entry(expression.as_str())
             .or_insert_with(|| relation_symbols(source));
         let bound = |symbol: &str| {
-            relation_symbol_input(symbol)
+            formula_input_index(symbol, signature.as_ref(), inputs.len())
                 .and_then(|index| inputs.get(index))
                 .map(|input| &input.reference)
                 .filter(|reference| !reference.is_null())
@@ -4272,6 +4276,31 @@ impl<'a> RelationDependencies<'a> {
 pub(crate) fn relation_symbol_input(symbol: &str) -> Option<usize> {
     let ordinal = symbol.strip_prefix('#')?.strip_suffix('_')?;
     ordinal.parse::<usize>().ok()?.checked_sub(1)
+}
+
+/// Map a formula symbol to its input index.
+///
+/// When the signature declares only `#In` clauses and its clause count equals
+/// `input_count`, a symbol selects its input by unique clause position rather
+/// than by the numeric suffix in the symbol text.
+pub(crate) fn formula_input_index(
+    symbol: &str,
+    signature: Option<&CatiaRelationTypeSignature>,
+    input_count: usize,
+) -> Option<usize> {
+    if let Some(signature) =
+        signature.filter(|sig| sig.outputs.is_empty() && sig.inputs.len() == input_count)
+    {
+        let mut matches = signature
+            .inputs
+            .iter()
+            .enumerate()
+            .filter(|(_, input)| input.parameter == symbol)
+            .map(|(position, _)| position);
+        let position = matches.next()?;
+        return matches.next().is_none().then_some(position);
+    }
+    relation_symbol_input(symbol)
 }
 
 pub(crate) fn comment_length(source: &str) -> Option<usize> {

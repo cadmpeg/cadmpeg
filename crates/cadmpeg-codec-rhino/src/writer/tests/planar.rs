@@ -112,7 +112,7 @@ fn adjacent_planar_faces_round_trip_shared_edge_and_domains() {
         assert_ne!(uses[0].sense, uses[1].sense);
         assert_eq!(uses[0].radial_next, uses[1].id);
         assert_eq!(uses[1].radial_next, uses[0].id);
-        assert!(cadmpeg_ir::validate_neutral(decoded.ir())
+        assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
             .expect("validate the neutral model")
             .is_ok());
     }
@@ -178,7 +178,8 @@ fn closed_solid_with_a_reversed_surface_face_decodes_as_one_joined_solid() {
         assert_eq!(first.radial_next, second.id);
         assert_eq!(second.radial_next, first.id);
     }
-    let validation = cadmpeg_ir::validate_neutral(&decoded).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(&decoded).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:?}", validation.findings);
     assert!(
         losses
@@ -232,7 +233,7 @@ fn planar_tetrahedron_round_trips_as_closed_solid() {
             .coedges
             .iter()
             .all(|coedge| coedge.radial_next != coedge.id));
-        assert!(cadmpeg_ir::validate_neutral(decoded.ir())
+        assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
             .expect("validate the neutral model")
             .is_ok());
     }
@@ -278,7 +279,7 @@ fn multiple_brep_objects_round_trip_in_one_archive() {
         assert_eq!(decoded.ir().geometry.bodies.len(), 2, "{version:?}");
         assert_eq!(decoded.ir().geometry.faces.len(), 3, "{version:?}");
         assert_eq!(decoded.ir().geometry.edges.len(), 10, "{version:?}");
-        assert!(cadmpeg_ir::validate_neutral(decoded.ir())
+        assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
             .expect("validate the neutral model")
             .is_ok());
     }
@@ -354,7 +355,7 @@ fn brep_and_free_geometry_round_trip_in_one_archive() {
                 origin.z == 3.0
             })
         ));
-        assert!(cadmpeg_ir::validate_neutral(decoded.ir())
+        assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
             .expect("validate the neutral model")
             .is_ok());
     }
@@ -508,7 +509,8 @@ fn reversed_face_of_a_consistent_shell_keeps_its_shared_edge() {
     );
     let senses = shared_edge_senses(&decoded);
     assert_ne!(senses[0], senses[1]);
-    let validation = cadmpeg_ir::validate_neutral(&decoded).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(&decoded).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:?}", validation.findings);
     assert!(
         losses
@@ -719,5 +721,168 @@ fn edge_with_three_uses_is_written_as_one_edge_for_each_use() {
             .iter()
             .all(|loss| !loss.contains("writer.record-omitted")),
         "{losses:?}"
+    );
+}
+
+#[test]
+fn unspecified_hole_loop_listed_before_outer_resolves_by_uv_containment() {
+    let mut ir = polygon_sheet(&[
+        Point3::new(0.0, 0.0, 0.0),
+        Point3::new(4.0, 0.0, 0.0),
+        Point3::new(4.0, 3.0, 0.0),
+        Point3::new(0.0, 3.0, 0.0),
+    ]);
+    add_polygon_hole(
+        &mut ir,
+        &[
+            Point3::new(1.0, 1.0, 0.0),
+            Point3::new(1.0, 2.0, 0.0),
+            Point3::new(3.0, 2.0, 0.0),
+            Point3::new(3.0, 1.0, 0.0),
+        ],
+    );
+    let mut reversed = ir.geometry.faces[0]
+        .loops
+        .stated()
+        .cloned()
+        .collect::<Vec<_>>();
+    assert_eq!(reversed.len(), 2);
+    reversed.reverse();
+    let expected_outer = reversed[1].clone();
+    ir.geometry.faces[0].loops = cadmpeg_ir::topology::FaceLoops::unspecified(reversed);
+    ir.finalize();
+
+    let (_, decoded) = write_and_decode(&ir, RhinoArchiveVersion::V5);
+    assert_eq!(decoded.ir().geometry.faces.len(), 1);
+    assert_eq!(decoded.ir().geometry.loops.len(), 2);
+    let cadmpeg_ir::topology::FaceLoops::Classified { outer, inner } =
+        &decoded.ir().geometry.faces[0].loops
+    else {
+        panic!("decoded Brep face must classify its loops");
+    };
+    assert_eq!(inner.len(), 1);
+    // The decoded outer loop must be the larger boundary (4×3 rectangle), not
+    // the inner hole that was listed first.
+    let loop_area = |loop_id: &cadmpeg_ir::ids::LoopId| {
+        let lp = decoded
+            .ir()
+            .geometry
+            .loops
+            .iter()
+            .find(|l| &l.id == loop_id)
+            .expect("loop");
+        let pts = lp
+            .coedges()
+            .iter()
+            .map(|cid| {
+                let c = decoded
+                    .ir()
+                    .geometry
+                    .coedges
+                    .iter()
+                    .find(|c| &c.id == cid)
+                    .expect("coedge");
+                let e = decoded
+                    .ir()
+                    .geometry
+                    .edges
+                    .iter()
+                    .find(|e| e.id == c.edge)
+                    .expect("edge");
+                let ends = e.ends.as_ref().expect("ends");
+                let vid = if c.sense == cadmpeg_ir::topology::Sense::Reversed {
+                    &ends.end
+                } else {
+                    &ends.start
+                };
+                let v = decoded
+                    .ir()
+                    .geometry
+                    .vertices
+                    .iter()
+                    .find(|v| &v.id == vid)
+                    .expect("vertex");
+                let p = decoded
+                    .ir()
+                    .geometry
+                    .points
+                    .iter()
+                    .find(|p| p.id == v.point)
+                    .expect("point")
+                    .position()
+                    .get();
+                [p.x, p.y]
+            })
+            .collect::<Vec<_>>();
+        pts.iter()
+            .zip(pts.iter().cycle().skip(1))
+            .take(pts.len())
+            .map(|(a, b)| a[0] * b[1] - b[0] * a[1])
+            .sum::<f64>()
+            .abs()
+    };
+    assert!(
+        loop_area(outer) > loop_area(&inner[0]),
+        "outer loop ({expected_outer:?}) must enclose the inner loop"
+    );
+    assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
+        .expect("validate neutral model")
+        .is_ok());
+}
+
+#[test]
+fn disjoint_unspecified_loops_are_not_assigned_by_list_order() {
+    let mut ir = polygon_sheet(&[
+        Point3::new(0.0, 0.0, 0.0),
+        Point3::new(1.0, 0.0, 0.0),
+        Point3::new(1.0, 1.0, 0.0),
+        Point3::new(0.0, 1.0, 0.0),
+    ]);
+    add_polygon_hole(
+        &mut ir,
+        &[
+            Point3::new(2.0, 0.0, 0.0),
+            Point3::new(3.0, 0.0, 0.0),
+            Point3::new(3.0, 1.0, 0.0),
+            Point3::new(2.0, 1.0, 0.0),
+        ],
+    );
+    let (_, losses) = super::written(&ir);
+    assert!(
+        losses.iter().any(|loss| {
+            loss.contains("cannot be uniquely determined from parameter-space containment")
+        }),
+        "expected refusal without list-order guess: {losses:?}"
+    );
+}
+
+#[test]
+fn concave_outer_loop_rejects_crossing_inner_unspecified_loop() {
+    // L-shaped outer boundary covering [0,4]×[0,4] \ (2,4]×(2,4].
+    // The inner rectangle has all four vertices inside the L-shape, but its
+    // diagonal edges between (1,3) and (3,1) cross the concave notch.
+    let mut ir = polygon_sheet(&[
+        Point3::new(0.0, 0.0, 0.0),
+        Point3::new(4.0, 0.0, 0.0),
+        Point3::new(4.0, 2.0, 0.0),
+        Point3::new(2.0, 2.0, 0.0),
+        Point3::new(2.0, 4.0, 0.0),
+        Point3::new(0.0, 4.0, 0.0),
+    ]);
+    add_polygon_hole(
+        &mut ir,
+        &[
+            Point3::new(0.5, 3.0, 0.0),
+            Point3::new(1.0, 3.0, 0.0),
+            Point3::new(3.0, 1.0, 0.0),
+            Point3::new(3.0, 0.5, 0.0),
+        ],
+    );
+    let (_, losses) = super::written(&ir);
+    assert!(
+        losses.iter().any(|loss| {
+            loss.contains("cannot be uniquely determined from parameter-space containment")
+        }),
+        "expected refusal when inner edge crosses concave notch: {losses:?}"
     );
 }

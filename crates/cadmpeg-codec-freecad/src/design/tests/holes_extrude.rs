@@ -185,7 +185,7 @@ pub(crate) fn transfers_branch_complete_threaded_counterdrill_hole() {
             .note("")
             .code
     );
-    let findings = cadmpeg_ir::validate_neutral(result.ir())
+    let findings = cadmpeg_check::validate::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .findings;
     assert!(
@@ -1079,7 +1079,8 @@ fn transfers_sketch_pad_and_pocket_design_history() {
     ));
     let native_findings = crate::test_support::validate_native(result.ir());
     assert!(native_findings.is_empty(), "{native_findings:#?}");
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     let design_findings = validation
         .findings
         .iter()

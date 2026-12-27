@@ -862,8 +862,9 @@ impl CurveGeometry {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) const fn solved_cache_mut(&mut self) -> Option<&mut SolvedCurveGeometry> {
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub const fn solved_cache_mut(&mut self) -> Option<&mut SolvedCurveGeometry> {
         match self {
             Self::Procedural { cache, .. } => cache.as_mut(),
             Self::Solved(_) => None,
@@ -1434,8 +1435,6 @@ cadmpeg_core::named_optional_field!(
 cadmpeg_core::named_optional_field!(deserialize_record_bounds, RecordBounds, "record_bounds");
 
 mod identity_rewrite;
-
-mod serialization;
 
 mod reversal;
 

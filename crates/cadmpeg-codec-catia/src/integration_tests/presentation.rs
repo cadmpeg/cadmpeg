@@ -108,7 +108,9 @@ fn a_hidden_named_body_transfers_with_its_color_and_material() {
         .collect::<Vec<_>>();
     assert!(!losses.contains(&"attributes.material-untransferred"));
     assert!(!losses.contains(&"attributes.visualization-unbound"));
-    let findings = cadmpeg_ir::validate_neutral(ir).expect("validate").findings;
+    let findings = cadmpeg_check::validate::validate_neutral(ir)
+        .expect("validate")
+        .findings;
     assert!(findings.is_empty(), "{findings:?}");
 }
 

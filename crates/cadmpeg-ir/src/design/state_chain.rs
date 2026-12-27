@@ -104,7 +104,7 @@ pub(crate) enum Cycles {
 }
 
 #[derive(Debug)]
-pub(crate) struct ArenaChains<'a> {
+pub struct ArenaChains<'a> {
     by_id: BTreeMap<&'a str, usize>,
     chains: Vec<(&'a str, Chain)>,
 }
@@ -131,7 +131,7 @@ impl<'a> ArenaChains<'a> {
         Self { by_id, chains }
     }
 
-    pub(crate) fn of_evaluations(evaluations: &'a [Evaluation]) -> Self {
+    pub fn of_evaluations(evaluations: &'a [Evaluation]) -> Self {
         Self::new(
             evaluations,
             |evaluation| evaluation.id.as_str(),
@@ -146,10 +146,7 @@ impl<'a> ArenaChains<'a> {
         )
     }
 
-    pub(crate) fn of_process_states(
-        states: &'a [ProcessState],
-        evaluations: &ArenaChains<'_>,
-    ) -> Self {
+    pub fn of_process_states(states: &'a [ProcessState], evaluations: &ArenaChains<'_>) -> Self {
         Self::new(
             states,
             |state| state.id.as_str(),
@@ -176,6 +173,37 @@ impl<'a> ArenaChains<'a> {
         )
     }
 
+    /// The place of the first state of id `id`, the one that a base names.
+    pub(crate) fn place(&self, id: &str) -> Option<usize> {
+        self.by_id.get(id).copied()
+    }
+
+    fn down(&self, at: usize) -> impl Iterator<Item = usize> + '_ {
+        std::iter::successors(Some(at), |&at| self.chains[at].1.base).take(self.chains.len())
+    }
+
+    /// The state that the base of the state at `at` names. A repeated state
+    /// whose bases lead to the first state of its own id has no base.
+    pub(crate) fn base(&self, at: usize) -> Option<usize> {
+        let (id, chain) = self.chains[at];
+        let first = self.place(id)?;
+        let repeats = first != at && self.down(at).skip(1).any(|base| base == first);
+        chain.base.filter(|_| !repeats)
+    }
+
+    /// The state at `at` and its bases in turn. `None` where they return to
+    /// themselves.
+    pub(crate) fn path(&self, at: usize) -> Option<Vec<usize>> {
+        (!self.chains[at].1.returns).then(|| self.down(at).collect())
+    }
+
+    /// Every state, each after its base.
+    pub(crate) fn bases_first(&self) -> Vec<usize> {
+        let mut order: Vec<usize> = (0..self.chains.len()).collect();
+        order.sort_by_key(|&at| self.chains[at].1.depth);
+        order
+    }
+
     pub(crate) fn admit(&self, kind: &str, cycles: Cycles) -> Result<(), String> {
         for (_, chain) in &self.chains {
             read::within_state_chain(chain.depth)?;
@@ -189,7 +217,7 @@ impl<'a> ArenaChains<'a> {
         Ok(())
     }
 
-    pub(crate) fn refusal(&self, limit: u64) -> Option<ResourceLimit> {
+    pub fn refusal(&self, limit: u64) -> Option<ResourceLimit> {
         let deepest = self.chains.iter().map(|(_, chain)| chain.depth).max()?;
         let additional = deepest
             .checked_sub(limit)
@@ -197,14 +225,14 @@ impl<'a> ArenaChains<'a> {
         Some(refusal(limit, additional))
     }
 
-    pub(crate) fn is_own_ancestor(&self, id: &str) -> bool {
+    pub fn is_own_ancestor(&self, id: &str) -> bool {
         self.by_id.get(id).is_some_and(|&at| {
             let (_, chain) = &self.chains[at];
             chain.returns && chain.last == at
         })
     }
 
-    pub(crate) fn own_ancestors(&self) -> impl Iterator<Item = &'a str> + '_ {
+    pub fn own_ancestors(&self) -> impl Iterator<Item = &'a str> + '_ {
         self.by_id
             .keys()
             .copied()

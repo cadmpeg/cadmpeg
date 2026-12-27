@@ -127,8 +127,8 @@ impl Header {
                     other => other.to_string(),
                 })
                 .collect(),
+            None | Some(Value::Null) => Vec::new(),
             Some(other) => vec![other.to_string()],
-            None => Vec::new(),
         };
         let text = |key: &str| object.get(key).and_then(Value::as_str).map(str::to_owned);
         let count = |key: &str| {

@@ -75,11 +75,6 @@ use crate::metastream::{
 
 const EPS_SKETCH_DECODE_LINE_COMPONENTS_E12: f64 = 1.0e-12;
 
-fn entity_meta_scope(bulk_scope: &str) -> Option<String> {
-    let prefix = bulk_scope.strip_suffix("BulkStream.dat")?;
-    Some(format!("{prefix}MetaStream.dat"))
-}
-
 pub(crate) fn decode_sketch_placements(
     scan: &ContainerScan,
     scopes: &[DesignParameterScope],
@@ -211,10 +206,7 @@ pub(crate) fn decode_sketch_placements(
         if scope_placed.contains(&(stream, entity.entity_id.suffix())) {
             continue;
         }
-        let Some(entry_name) = stream
-            .strip_prefix(ids::SCHEME_PREFIX)
-            .and_then(cadmpeg_core::text::percent_decoded)
-        else {
+        let Some(entry_name) = cadmpeg_f3d_native::ids::stream_entry_name(stream) else {
             continue;
         };
         let bytes = scan.entry_bytes(&entry_name)?;
@@ -281,6 +273,7 @@ fn sketch_container_row(
     bytes: &[u8],
     metadata: &crate::metastream::MetaStream,
     frame: &super::meta::TypedPrimaryFrame<'_>,
+    offsets: Option<&IndexedRecordOffsets>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Option<SketchContainerRow>, CodecError> {
     frame.require_registration(
@@ -310,7 +303,13 @@ fn sketch_container_row(
             frame.entity_id
         )));
     }
-    let Some(member_at) = next_indexed_record_offset(&bytes[..frame.end], header_end) else {
+    let member_at = match offsets {
+        Some(offsets) => offsets
+            .next_offset(header_end)
+            .filter(|&at| at + 11 <= frame.end),
+        None => next_indexed_record_offset(&bytes[..frame.end], header_end),
+    };
+    let Some(member_at) = member_at else {
         return Err(crate::design::text::malformed_design(format_args!(
             "F3D sketch container {entity_suffix} has no typed Geometry member"
         )));
@@ -384,12 +383,13 @@ fn decode_sketch_visibilities_in_stream_with_scan(
             "sketch-container",
         )?,
     };
+    let offsets = scan.and_then(|scan| scan.design_record_offsets(stream).ok());
     for frame in container_frames {
         if frame.design_type.version != CURRENT_SKETCH_CONTAINER_VERSION {
             continue;
         }
         if let Some(Some(row)) = super::record::recover_partial(
-            sketch_container_row(bytes, metadata, &frame, losses),
+            sketch_container_row(bytes, metadata, &frame, offsets.as_deref(), losses),
             losses,
             F3dLossCode::SketchContainerUndecoded,
             format_args!("Sketch container record {}", frame.entity_id),
@@ -833,7 +833,7 @@ fn parse_member_run_head_placement(
         if after_tag != head_at + 7 {
             return None;
         }
-        let head_end = next_indexed_record_offset(bytes, head_at + 11).unwrap_or(bytes.len());
+        let head_end = records.next_offset(head_at + 11).unwrap_or(bytes.len());
         let frame_length = head_end.checked_sub(head_at)?;
         let form = match frame_length {
             typed_compact::LEN
@@ -1343,13 +1343,27 @@ pub(super) fn parse_genesis_entity_header(bytes: &[u8], start: usize) -> Option<
 /// and the u32 member count precede `count` entries of
 /// `0x01 + u32 record_index + six zero bytes`. The first entry references the
 /// sketch's base-point record and the others name its owned records.
+#[cfg(test)]
 fn parse_sketch_member_run(
     bytes: &[u8],
     from: usize,
     entity_suffix: u64,
 ) -> Vec<cadmpeg_f3d_native::records::identity::Located<u32>> {
+    parse_sketch_member_run_with_offsets(bytes, from, entity_suffix, None)
+}
+
+fn parse_sketch_member_run_with_offsets(
+    bytes: &[u8],
+    from: usize,
+    entity_suffix: u64,
+    offsets: Option<&IndexedRecordOffsets>,
+) -> Vec<cadmpeg_f3d_native::records::identity::Located<u32>> {
     let empty = Vec::new();
-    let Some(paired) = next_indexed_record_offset(bytes, from) else {
+    let paired = match offsets {
+        Some(offsets) => offsets.next_offset(from),
+        None => next_indexed_record_offset(bytes, from),
+    };
+    let Some(paired) = paired else {
         return empty;
     };
     if View::u32_le_at(bytes, paired + 7).map(u64::from) != Some(entity_suffix) {
@@ -1463,8 +1477,9 @@ fn parse_legacy_sketch_member_run(
     bytes: &[u8],
     primary_at: usize,
     entity_suffix: u32,
+    records: &IndexedRecordOffsets,
 ) -> Option<Vec<cadmpeg_f3d_native::records::identity::Located<u32>>> {
-    let paired_at = next_indexed_record_offset(bytes, primary_at + 11)?;
+    let paired_at = records.next_offset(primary_at + 11)?;
     exact_indexed_header_at(bytes, paired_at, entity_suffix)?;
     parse_plain_sketch_member_run(bytes, paired_at)
         .filter(|members| !members.is_empty())
@@ -1502,7 +1517,8 @@ fn parse_legacy_sketch_container_members(
     entity_suffix: u32,
     records: &IndexedRecordOffsets,
 ) -> Option<Vec<cadmpeg_f3d_native::records::identity::Located<u32>>> {
-    if let Some(members) = parse_legacy_sketch_member_run(bytes, primary_at, entity_suffix) {
+    if let Some(members) = parse_legacy_sketch_member_run(bytes, primary_at, entity_suffix, records)
+    {
         return Some(members);
     }
     let entity_id = cadmpeg_f3d_native::records::identity::DesignEntityId::from_parts(
@@ -1524,7 +1540,7 @@ pub(crate) fn decode_entity_headers(
     let mut out = Vec::new();
     let mut entity_modules = HashMap::<&str, HashMap<u64, &str>>::new();
     let types = decode_types(scan)?;
-    let mut legacy_sketch_candidates = HashMap::<String, std::collections::HashSet<u32>>::new();
+    let mut legacy_sketch_candidates = HashMap::<&str, std::collections::HashSet<u32>>::new();
     for design_type in &types {
         if let Some(stream) = native_stream(design_type.id()) {
             for &entity_id in design_type.entities.values() {
@@ -1536,21 +1552,11 @@ pub(crate) fn decode_entity_headers(
             let Some(stream) = native_stream(design_type.id()) else {
                 continue;
             };
-            let Some(prefix) = stream
-                .strip_prefix(ids::SCHEME_PREFIX)
-                .and_then(|name| name.strip_suffix("MetaStream.dat"))
-                .and_then(cadmpeg_core::text::percent_decoded)
-            else {
-                continue;
-            };
-            insert_legacy_candidates(
-                &mut legacy_sketch_candidates,
-                prefix,
+            legacy_sketch_candidates.entry(stream).or_default().extend(
                 design_type
                     .entities
                     .values()
-                    .copied()
-                    .filter_map(|id| u32::try_from(id).ok()),
+                    .filter_map(|&id| u32::try_from(id).ok()),
             );
         }
     }
@@ -1561,7 +1567,7 @@ pub(crate) fn decode_entity_headers(
     {
         let bytes = scan.entry_bytes(&entry.name)?;
         let scope = cadmpeg_f3d_native::ids::native_scope(&entry.name);
-        let meta_scope = entity_meta_scope(&scope);
+        let meta_scope = ids::meta_stream_name(&scope);
         let stream_modules = meta_scope
             .as_ref()
             .and_then(|name| entity_modules.get(name.as_str()));
@@ -1604,7 +1610,12 @@ pub(crate) fn decode_entity_headers(
                 }
             });
             let members = if genesis_form && in_sketch_module {
-                parse_sketch_member_run(bytes, record_end, entity_suffix)
+                parse_sketch_member_run_with_offsets(
+                    bytes,
+                    record_end,
+                    entity_suffix,
+                    Some(&records),
+                )
             } else {
                 Vec::new()
             };
@@ -1629,10 +1640,9 @@ pub(crate) fn decode_entity_headers(
         // containers have a consecutive same-index pair with the legacy
         // counted member run. Materialize the same ownership abstraction used
         // by later entity-header forms so downstream binding remains uniform.
-        let candidates = entry
-            .name
-            .strip_suffix("BulkStream.dat")
-            .and_then(|prefix| legacy_sketch_candidates.get(prefix));
+        let candidates = meta_scope
+            .as_ref()
+            .and_then(|name| legacy_sketch_candidates.get(name.as_str()));
         let Some(candidates) = candidates.filter(|candidates| !candidates.is_empty()) else {
             continue;
         };
@@ -1697,14 +1707,6 @@ fn insert_entity_module<'a>(
 ) {
     let stream_modules = entity_modules.entry(stream).or_default();
     stream_modules.entry(entity_id).or_insert(module);
-}
-
-fn insert_legacy_candidates(
-    streams: &mut HashMap<String, std::collections::HashSet<u32>>,
-    prefix: String,
-    identities: impl Iterator<Item = u32>,
-) {
-    streams.entry(prefix).or_default().extend(identities);
 }
 
 /// Decode the indexed dynamic-class record headers ([spec §3.1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#31-design-metadata)) that `entities`'
@@ -1931,6 +1933,7 @@ pub(crate) fn decode_sketch_relations(
                 )?;
             }
         }
+        let offsets = scan.design_record_offsets(&entry.name)?;
         for record in records
             .iter()
             .filter(|record| native_stream(&record.id) == Some(scope.as_str()))
@@ -1941,7 +1944,7 @@ pub(crate) fn decode_sketch_relations(
             let Ok(at) = usize::try_from(record.byte_offset) else {
                 continue;
             };
-            let record_end = next_indexed_record_offset(bytes, at + 11).unwrap_or(bytes.len());
+            let record_end = offsets.next_offset(at + 11).unwrap_or(bytes.len());
             let Some(payload) = bytes.get(at..record_end) else {
                 continue;
             };
@@ -4382,9 +4385,9 @@ pub(crate) fn decode_sketch_surfaces(
         .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
     {
         let bytes = scan.entry_bytes(&entry.name)?;
-        let mut at = 0usize;
-        while let Some(record_at) = next_indexed_record_offset(bytes, at) {
-            at = record_at + 1;
+        let offsets = scan.design_record_offsets(&entry.name)?;
+        for &header in offsets.headers() {
+            let record_at = header.offset;
             let Some((class_tag, after_tag)) =
                 lp_ascii_filtered_view(bytes, record_at, 0..=2000, u8::is_ascii_graphic)
             else {

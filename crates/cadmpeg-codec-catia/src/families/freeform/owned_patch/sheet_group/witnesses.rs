@@ -6,7 +6,10 @@ use std::collections::BTreeMap;
 use cadmpeg_ir::math::Point3;
 
 use super::super::{edge_alignment, trimmed_face, Patch, Use, GAP_MM};
-use super::{add_site, keep_agreeing_point, Sites, ANCHOR_AGREEMENT_MM, DISPUTED_VERTEX_PENALTY};
+use super::face_passes::{
+    add_site, agreed, agreed_point, keep_agreeing_point, KnownVertices, Sites, ANCHOR_AGREEMENT_MM,
+    DISPUTED_VERTEX_PENALTY,
+};
 
 type SitesByFace = BTreeMap<usize, Option<Point3>>;
 
@@ -31,27 +34,20 @@ impl PrimarySites {
         }
     }
 
-    pub(super) fn corroborate(
-        self,
-        output: &mut BTreeMap<(usize, usize), BTreeMap<usize, Point3>>,
-    ) {
+    pub(super) fn corroborate(self, output: &mut KnownVertices) {
         for ((body, vertex), points) in self.by_vertex {
             if points.len() < 2 {
                 continue;
             }
-            if let Some(&Some(point)) = points.values().next() {
-                if points
-                    .values()
-                    .all(|p| p.is_some_and(|p| p.distance(point) <= ANCHOR_AGREEMENT_MM))
-                {
-                    output.entry(body).or_default().insert(vertex, point);
-                }
+            let points = points.into_values().collect::<Option<Vec<_>>>();
+            if let Some(point) = points.and_then(|points| agreed_point(points.into_iter())) {
+                output.entry(body).or_default().insert(vertex, point);
             }
         }
     }
 }
 
-pub(super) fn disputed(patches: &[Patch]) -> BTreeMap<(usize, usize), BTreeMap<usize, Point3>> {
+pub(super) fn disputed(patches: &[Patch]) -> KnownVertices {
     let mut candidates = BTreeMap::<_, Vec<_>>::new();
     for patch in patches {
         for (id, point) in coherent_vertices(patch.sides.iter().flat_map(|side| side.vertices)) {
@@ -67,7 +63,7 @@ pub(super) fn disputed(patches: &[Patch]) -> BTreeMap<(usize, usize), BTreeMap<u
     witnesses
 }
 
-pub(super) fn retry_sites(patches: &[Patch]) -> BTreeMap<(usize, usize), BTreeMap<usize, Point3>> {
+pub(super) fn retry_sites(patches: &[Patch]) -> KnownVertices {
     let mut sites = Sites::new();
     for patch in patches {
         record_retry_sites(
@@ -77,18 +73,7 @@ pub(super) fn retry_sites(patches: &[Patch]) -> BTreeMap<(usize, usize), BTreeMa
             patch.sides.iter().flat_map(|side| side.vertices),
         );
     }
-    sites
-        .into_iter()
-        .map(|(body, vertices)| {
-            (
-                body,
-                vertices
-                    .into_iter()
-                    .filter_map(|(id, point)| Some((id, point?)))
-                    .collect(),
-            )
-        })
-        .collect()
+    agreed(sites)
 }
 
 fn record_retry_sites(
@@ -182,7 +167,7 @@ pub(super) fn repair_boundary(
         inner_starts: patch.inner_starts.clone(),
         sides,
     };
-    trimmed_face::holes_are_contained(&patch)?.then_some(patch)
+    trimmed_face::holes_are_contained(&patch).then_some(patch)
 }
 
 fn disagrees_with_sites(side: &Use, sites: &BTreeMap<usize, Point3>) -> bool {

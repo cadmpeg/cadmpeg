@@ -60,7 +60,7 @@ fn note_of(result: &DecodeResult, code: EdrawingsLossCode) -> &LossNote {
 }
 
 fn assert_valid(ir: &CadIr) {
-    let report = cadmpeg_ir::validate_neutral(ir).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral(ir).unwrap();
     assert!(report.is_ok(), "{report:?}");
 }
 

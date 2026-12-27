@@ -306,7 +306,9 @@ that stores the same real in text form and in binary form shows it.
 
 **Need.** Establish the Y coordinate lane, including the `41` form, and the join from the complete corners, axial bounds, local system and radius to one signed axis and origin. The decoded carriers must retain every vertex that adjacent carriers already establish.
 
-**Conflict.** A plane chart beside a short axial cylinder can map a shared vertex off the cylinder ruling. The row between them then lacks a line that contains both endpoints, and its curve stays unsolved. Reading the envelope selects the ruling and removes other vertices that adjacent carriers establish.
+**Conflict.** A neutral chart derived from a held-coordinate plane outline
+does not establish the origin or reference direction of its native UV chart.
+A plane chart beside a short axial cylinder can map a shared vertex off the cylinder ruling. The row between them then lacks a line that contains both endpoints, and its curve stays unsolved. Reading the envelope selects the ruling and removes other vertices that adjacent carriers establish.
 
 ### GS-15. Other bare curve-matrix declarations
 
@@ -2390,3 +2392,23 @@ the placement instructions, `moved_comp`, and `bom_count`.
 **Known.** `creo_prt.md` §2.3 reads `2d` as positive and `46` as negative in the chart bounds, outline corners and local-system origin of positional plane and cylinder rows. The decoder's token walk over a positional surface row still reads `2d` as negative and `46` as positive, and some round-envelope frames take their corners from those tokens. Cone, torus, sphere, spline and fillet rows have no envelope that was checked against their surface.
 
 **Need.** One part with a rounded edge, a cone and a torus whose outlines span both sides of the origin in each axis, saved at two positions that differ by a translation along all three axes, so that each stored coordinate changes by a known signed amount.
+
+### GS-5204. Curve-body scalar lanes and competing suffixes
+
+**Question.** Which complete owned productions select one scalar lane for all
+curve-body slots and separate counted chart samples from cap-circle points?
+
+**Known.** Complete eight-slot endpoint frames and complete four-column sample
+runs can select one competing topology-suffix start without a materialized
+face. Token-boundary `0d` is positive one quarter in endpoint and two-chart
+bodies, and repeats inherit that value. The remaining curve readers retain
+field-specific constant replacements, grouped scalar forms, and cap-circle
+point productions. Raw type `05` alone does not select an endpoint grammar.
+A complete scalar extent does not establish a carrier placement or an arc's
+side. Successor and predecessor links can constrain suffix faces independently
+of a scalar extent, but unresolved or competing links do not select a row.
+
+**Need.** Save controlled curves with each remaining constant replacement,
+filled scalar, and raw-type-05 body. Change one parameter at a time and retain
+complete row bounds. Establish chart agreement and independent edge placement
+for each production before unifying scalar lanes or classifying divided bodies.

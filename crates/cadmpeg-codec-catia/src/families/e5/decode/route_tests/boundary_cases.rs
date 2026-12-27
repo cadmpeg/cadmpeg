@@ -4,9 +4,10 @@
 use super::{
     e5_boundary_curve, e5_circle_carriers_have_same_ordered_sweep, equivalent_e5_curve_carriers,
     finite_pair, fixture_carrier, fixture_pcurve_on_surface, jet_pcurve, positive,
-    quintic_jet_pcurve, rational_pcurve_arc, CurveGeometry, E5Pcurve, PcurveGeometry, PcurveNurbs,
-    Point2, Point3, SolvedCurveGeometry, SurfaceGeometry, Vector3, EPS_E5_DECODE_EXACT_GEOMETRY,
+    quintic_jet_pcurve, rational_pcurve_arc, CurveGeometry, PcurveGeometry, PcurveNurbs, Point2,
+    Point3, SolvedCurveGeometry, SurfaceGeometry, Vector3, EPS_E5_DECODE_EXACT_GEOMETRY,
 };
+use crate::families::e5::graph::{E5Pcurve, E5PcurveKind};
 use crate::test_support::test_geometry::{
     self, circle_curve, cone_surface, line_curve, line_pcurve, torus_surface,
 };
@@ -34,11 +35,13 @@ fn boundary_curve(
 #[test]
 fn e5_boundary_line_rejects_overflowing_uv_end() {
     let surface = test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0));
-    let native = E5Pcurve::Line {
+    let native = E5Pcurve {
         surface: 0,
-        origin: finite_pair([f64::MAX, 0.0]),
-        direction: finite_pair([f64::MAX * 0.5, 0.0]),
         range: finite_pair([0.0, 1.0]),
+        kind: E5PcurveKind::Line {
+            origin: finite_pair([f64::MAX, 0.0]),
+            direction: finite_pair([f64::MAX * 0.5, 0.0]),
+        },
     };
     let pcurve = line_pcurve(Point2::new(f64::MAX, 0.0), Point2::new(f64::MAX * 0.5, 0.0));
     assert!(boundary_curve(
@@ -56,11 +59,13 @@ fn e5_plane_boundary_line_keeps_finite_wide_parameter_endpoints() {
     let surface = test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0));
     let direction = 1.0e-7;
     let range = [-f64::MAX, f64::MAX];
-    let native = E5Pcurve::Line {
+    let native = E5Pcurve {
         surface: 0,
-        origin: finite_pair([0.0, 0.0]),
-        direction: finite_pair([direction, 0.0]),
         range: finite_pair(range),
+        kind: E5PcurveKind::Line {
+            origin: finite_pair([0.0, 0.0]),
+            direction: finite_pair([direction, 0.0]),
+        },
     };
     let pcurve = line_pcurve(Point2::new(0.0, 0.0), Point2::new(direction, 0.0));
     let bound = f64::MAX * direction;
@@ -83,11 +88,13 @@ fn e5_plane_boundary_line_keeps_finite_wide_parameter_endpoints() {
 fn e5_boundary_line_normalizes_subnormal_chord() {
     let surface = test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0));
     let tiny = f64::from_bits(1);
-    let native = E5Pcurve::Line {
+    let native = E5Pcurve {
         surface: 0,
-        origin: finite_pair([0.0, 0.0]),
-        direction: finite_pair([tiny, 0.0]),
         range: finite_pair([0.0, 1.0]),
+        kind: E5PcurveKind::Line {
+            origin: finite_pair([0.0, 0.0]),
+            direction: finite_pair([tiny, 0.0]),
+        },
     };
     let pcurve = line_pcurve(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0));
     let (curve, range) = boundary_curve(
@@ -111,13 +118,14 @@ fn e5_boundary_line_normalizes_subnormal_chord() {
 #[test]
 fn e5_plane_circle_boundary_lifts_to_world_circle_carrier() {
     let surface = test_geometry::xy_plane(Point3::new(1.0, 2.0, 3.0));
-    let native = crate::families::e5::graph::E5Pcurve::Circle {
+    let native = E5Pcurve {
         surface: 0,
-        center: finite_pair([4.0, 5.0]),
-        arcs: [1, 1],
-        radius: positive(2.0),
         range: finite_pair([0.0, std::f64::consts::PI]),
-        tail: finite_pair([0.0, 0.0]),
+        kind: E5PcurveKind::Circle {
+            center: finite_pair([4.0, 5.0]),
+            arcs: [1, 1],
+            radius: positive(2.0),
+        },
     };
     let pcurve = rational_pcurve_arc(
         [4.0, 5.0],
@@ -231,11 +239,13 @@ fn e5_plane_jet_boundary_lifts_control_net_affinely() {
 fn e5_plane_jet_boundary_rejects_nonfinite_world_poles() {
     let large = f64::MAX * 0.75;
     let surface = test_geometry::xy_plane(Point3::new(large, 0.0, 0.0));
-    let native = E5Pcurve::Jet {
+    let native = E5Pcurve {
         surface: 0,
-        first_arc: 0,
-        sites: Vec::new(),
         range: finite_pair([0.0, 1.0]),
+        kind: E5PcurveKind::Jet {
+            first_arc: 0,
+            sites: Vec::new(),
+        },
     };
     let pcurve = PcurveGeometry::Nurbs {
         nurbs: PcurveNurbs::from_lanes(
@@ -402,13 +412,14 @@ fn e5_pcurve_on_surface_rejects_nonfinite_scaled_circle() {
         procedure: None,
         assumed_form: false,
     };
-    let pcurve = crate::families::e5::graph::E5Pcurve::Circle {
+    let pcurve = E5Pcurve {
         surface: 7,
-        center: finite_pair([2.0, 0.0]),
-        arcs: [1, 1],
-        radius: positive(1.0),
         range: finite_pair([0.0, 1.0]),
-        tail: finite_pair([0.0, 0.0]),
+        kind: E5PcurveKind::Circle {
+            center: finite_pair([2.0, 0.0]),
+            arcs: [1, 1],
+            radius: positive(1.0),
+        },
     };
     assert!(
         fixture_pcurve_on_surface(&pcurve, &surface, &mut crate::nurbs::LaneRefusals::new())
@@ -419,13 +430,14 @@ fn e5_pcurve_on_surface_rejects_nonfinite_scaled_circle() {
 #[test]
 fn e5_boundary_circle_rejects_nonfinite_center() {
     let surface = test_geometry::xy_plane(Point3::new(f64::MAX, 0.0, 0.0));
-    let native = crate::families::e5::graph::E5Pcurve::Circle {
+    let native = E5Pcurve {
         surface: 0,
-        center: finite_pair([f64::MAX, 0.0]),
-        arcs: [1, 1],
-        radius: positive(1.0),
         range: finite_pair([0.0, 1.0]),
-        tail: finite_pair([0.0, 0.0]),
+        kind: E5PcurveKind::Circle {
+            center: finite_pair([f64::MAX, 0.0]),
+            arcs: [1, 1],
+            radius: positive(1.0),
+        },
     };
     let pcurve = rational_pcurve_arc(
         [f64::MAX, 0.0],
@@ -464,13 +476,14 @@ fn e5_nonplanar_circle_scales_its_rational_uv_control_net() {
         procedure: None,
         assumed_form: false,
     };
-    let pcurve = crate::families::e5::graph::E5Pcurve::Circle {
+    let pcurve = E5Pcurve {
         surface: 7,
-        center: finite_pair([10.0, 4.0]),
-        arcs: [1, 1],
-        radius: positive(2.0),
         range: finite_pair([0.0, std::f64::consts::PI]),
-        tail: finite_pair([0.0, 0.0]),
+        kind: E5PcurveKind::Circle {
+            center: finite_pair([10.0, 4.0]),
+            arcs: [1, 1],
+            radius: positive(2.0),
+        },
     };
     let (geometry, range, endpoints) =
         fixture_pcurve_on_surface(&pcurve, &surface, &mut crate::nurbs::LaneRefusals::new())
@@ -507,31 +520,33 @@ fn e5_nonplanar_circle_scales_its_rational_uv_control_net() {
 #[test]
 fn e5_sampled_inverse_is_not_farther_than_its_nearest_sample() {
     let surface = super::plane_surface();
-    let pcurve = E5Pcurve::Nurbs {
+    let pcurve = E5Pcurve {
         surface: 7,
-        degree: 1,
-        knots: vec![
-            super::finite(0.0),
-            super::finite(0.0),
-            super::finite(0.427_415_083),
-            super::finite(0.439_318_400_9),
-            super::finite(0.713_047_158_1),
-            super::finite(0.885_943_668_9),
-            super::finite(0.888_836_142_5),
-            super::finite(1.0),
-            super::finite(1.0),
-        ],
-        control_points: vec![
-            finite_pair([-0.572_457_802_7, 1.325_019_368_2]),
-            finite_pair([1.056_328_213_9, 1.524_104_085_4]),
-            finite_pair([0.817_587_836_7, -1.493_822_871_3]),
-            finite_pair([1.102_071_506_1, -1.179_710_147_2]),
-            finite_pair([0.818_100_982_9, -0.932_918_921]),
-            finite_pair([0.997_274_380_3, -0.486_816_883]),
-            finite_pair([-0.900_183_988_5, -1.344_784_610_5]),
-        ],
-        weights: None,
         range: finite_pair([0.0, 1.0]),
+        kind: E5PcurveKind::Nurbs {
+            degree: 1,
+            knots: vec![
+                super::finite(0.0),
+                super::finite(0.0),
+                super::finite(0.427_415_083),
+                super::finite(0.439_318_400_9),
+                super::finite(0.713_047_158_1),
+                super::finite(0.885_943_668_9),
+                super::finite(0.888_836_142_5),
+                super::finite(1.0),
+                super::finite(1.0),
+            ],
+            control_points: vec![
+                finite_pair([-0.572_457_802_7, 1.325_019_368_2]),
+                finite_pair([1.056_328_213_9, 1.524_104_085_4]),
+                finite_pair([0.817_587_836_7, -1.493_822_871_3]),
+                finite_pair([1.102_071_506_1, -1.179_710_147_2]),
+                finite_pair([0.818_100_982_9, -0.932_918_921]),
+                finite_pair([0.997_274_380_3, -0.486_816_883]),
+                finite_pair([-0.900_183_988_5, -1.344_784_610_5]),
+            ],
+            weights: None,
+        },
     };
     let point = Point3::new(0.967_063_793_262, -0.501_303_262_642, 0.0);
     let recovered = crate::test_support::with_service_context(|ctx| {

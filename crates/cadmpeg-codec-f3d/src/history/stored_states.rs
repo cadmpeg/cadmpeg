@@ -811,10 +811,7 @@ impl StateReader {
             engine::StateArchive::Legacy(_) => None,
         };
         let wanted_states: FastSet<i64> = wanted.iter().map(|want| want.state).collect();
-        let mut state_want_counts: FastMap<i64, usize> = FastMap::default();
-        for want in wanted {
-            *state_want_counts.entry(want.state).or_default() += 1;
-        }
+        let once_wanted = cadmpeg_core::decode::unique_keys(wanted.iter().map(|want| want.state));
         let mut revisions = FastSet::default();
         let mut rev_tree: Option<row_snapshot::SlotRevisionTree> = None;
         let mut before_revs: FastMap<i64, Option<i64>> = FastMap::default();
@@ -857,7 +854,7 @@ impl StateReader {
                 && refusals.stopped.is_none()
                 && anchor.is_some()
                 && !revisions.contains(&state_id)
-                && state_want_counts.get(&state_id).copied().unwrap_or(0) == 1
+                && once_wanted.contains(&state_id)
                 && state_wants.len() == 1
             {
                 let only = state_wants[0];

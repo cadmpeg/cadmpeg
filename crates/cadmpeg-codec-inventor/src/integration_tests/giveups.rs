@@ -4,16 +4,17 @@
 use cadmpeg_core::decode::{DecodeDepth, InspectOptions};
 use cadmpeg_ir::codec::{Codec, DecodeFailure, DecodeOptions};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::unknown::part::{record_unreadable_kind, Cause};
+use cadmpeg_ir::unknown::part::{record_undecoded_kind, record_unreadable_kind, Cause};
 
 use crate::test_support::test_fixtures::{
-    acis_sphere_kernel_stream, fixture_with_ufrx, paged_instance, primary_envelope_fixture,
+    acis_sphere_kernel_stream, acis_sphere_kernel_stream_with_body_key, content, fixture_with_ufrx,
+    paged_instance, primary_envelope_fixture, primary_envelope_fixture_with_brep_records,
     primary_envelope_fixture_with_design, primary_envelope_fixture_with_drawing_tables,
     primary_envelope_fixture_with_kernel, rename_root_stream, BaseEnvelopeRecords,
     EnvelopeDeclarations,
 };
 use crate::InventorCodec;
-use cadmpeg_test_support::bytes::{push_lp, put_u16, put_u32};
+use cadmpeg_test_support::bytes::{push_fields, push_lp, put_u16, put_u32};
 
 fn charges(losses: &[LossNote]) -> Vec<&str> {
     cadmpeg_test_support::losses::charged_kind(losses, &record_unreadable_kind())
@@ -823,17 +824,19 @@ fn kernel_with_a_face_without_surface() -> Vec<u8> {
     };
     let next_face = at + face.len() + 5 + 5 + 5 + 1;
     kernel[next_face..next_face + 4].copy_from_slice(&6_i32.to_le_bytes());
-    kernel.extend_from_slice(&face);
-    for (tag, value) in [(0x0c, -1_i32), (0x04, -1)] {
-        kernel.push(tag);
-        kernel.extend_from_slice(&value.to_le_bytes());
-    }
-    for value in [-1_i32, -1, -1, 3, -1, 9] {
+    append_face(&mut kernel, [-1, -1, -1, 3, -1, 9]);
+    kernel
+}
+
+/// Appends a face record with the links next face, loop, coedge, shell,
+/// subshell, and surface.
+fn append_face(kernel: &mut Vec<u8>, links: [i32; 6]) {
+    kernel.extend_from_slice(b"\x0d\x04face\x0c\xff\xff\xff\xff\x04\xff\xff\xff\xff");
+    for value in links {
         kernel.push(0x0c);
         kernel.extend_from_slice(&value.to_le_bytes());
     }
     kernel.extend_from_slice(&[0x0b, 0x0b, 0x11]);
-    kernel
 }
 
 #[test]
@@ -869,4 +872,42 @@ fn a_kernel_face_the_shared_decode_leaves_out_is_given_up() {
         panic!("a pinned decode refuses the face without surface");
     };
     assert_eq!(rejection.loss().code, record_unreadable_kind());
+}
+
+#[test]
+fn a_loose_face_in_an_assembly_carrier_is_given_up_without_its_bodies() {
+    use crate::assembly::changed_solids::{BODY_NODE_TYPE, WELDMENT_RECORD_TYPE};
+    const BEAD: i32 = 77;
+    let mut kernel = acis_sphere_kernel_stream_with_body_key(21_800, BEAD);
+    append_face(&mut kernel, [-1, -1, -1, -1, -1, 5]);
+    let mut link = Vec::new();
+    push_fields(
+        &mut link,
+        "u32:0 u16:0 u32:1 00 u32:0x80000001 u32:77 u32:24",
+    );
+    let bytes = primary_envelope_fixture_with_brep_records(
+        &kernel,
+        &[
+            (WELDMENT_RECORD_TYPE, 0x8000_0002_u32.to_le_bytes().to_vec()),
+            (BODY_NODE_TYPE, content(1)),
+        ],
+        vec![(crate::feature::KERNEL_ENTITY_LINK_TYPE, link)],
+        18,
+        true,
+    );
+    let decoded = InventorCodec
+        .decode(&mut std::io::Cursor::new(bytes), &DecodeOptions::default())
+        .expect("an assembly decode");
+    let losses = &decoded.report().losses;
+    let root = (decoded.ir().model.product_definitions.iter())
+        .find(|definition| definition.is_root())
+        .expect("the assembly definition");
+    assert_eq!(root.bodies.len(), 1, "{losses:#?}");
+    assert_eq!(decoded.ir().geometry.faces.len(), 1);
+    let charges = cadmpeg_test_support::losses::charged_kind(losses, &record_undecoded_kind());
+    let [charge] = charges.as_slice() else {
+        panic!("one charge gives up the face: {losses:#?}");
+    };
+    assert!(charge.starts_with("part face stream="), "{charge}");
+    assert!(charge.contains("no shell owner"), "{charge}");
 }

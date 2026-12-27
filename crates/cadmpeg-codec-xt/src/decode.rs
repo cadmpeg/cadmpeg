@@ -162,18 +162,19 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             losses.extend(issues.iter().map(assembly_loss));
             if ir.model.occurrences.is_empty()
                 && !stopped
-                && !cadmpeg_parasolid::xt::stream::holds_no_node(stream)
+                && !cadmpeg_parasolid::stream::holds_no_node(stream)
             {
                 losses.push(framed_without_carriers());
             }
             state_root(ctx, &mut ir)?;
             let mut source_fidelity = SourceFidelity::new(decode_digest);
-            losses.extend(GivenUpPart::commit_all(
+            GivenUpPart::commit_all(
                 refused.given_up,
                 ctx,
                 &mut ir,
                 &mut source_fidelity,
-            )?);
+                &mut losses,
+            )?;
             return Ok(self::decoded(ctx, ir, source_fidelity, losses, false));
         }
     };
@@ -200,12 +201,13 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     source_fidelity
         .annotations
         .append(std::mem::take(&mut host.attribute_annotations).build())?;
-    losses.extend(GivenUpPart::commit_all(
+    GivenUpPart::commit_all(
         given_up,
         ctx,
         &mut decoded.ir,
         &mut source_fidelity,
-    )?);
+        &mut losses,
+    )?;
     losses.extend(decoded.losses.primary.iter().filter_map(xt_loss));
     losses.extend(decoded.projection_issues.iter().map(project_issue_loss));
     losses.extend(decoded.losses.native.iter().filter_map(xt_loss));

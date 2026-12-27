@@ -387,3 +387,22 @@ fn angular_endpoint_frame_keeps_its_complete_boundary() {
         == crate::loss::CreoLossCode::AngularEndpointLiteralUnresolved.kind()
         && loss.message.contains("Curve 7")));
 }
+
+#[test]
+fn counted_angular_frame_reads_pi_half_with_ec_and_ee_scalars() {
+    let cache = crate::scalar::ScalarCache::default();
+    let mut body = vec![
+        0xfc, 0x02, 0x12, 0x18, 0xec, 0x39, 0xd3, 0x6a, 0x57, 0xd0, 0x0c, 0x00,
+    ];
+    body.extend_from_slice(&[0xee, 0x3b, 0x29, 0x99, 0x41]);
+    body.extend_from_slice(&(-0.25_f64).to_be_bytes()[1..]);
+    body.extend_from_slice(&[0x18, 0x18, 0x18]);
+    let decoded = crate::curve::two_chart_sample_count(&body, 2, 2, &cache);
+    assert!(matches!(
+        decoded,
+        Some((2, 8, crate::curve::TwoChartScalarMode::Angular))
+    ));
+    let mut bad_ee = body.clone();
+    bad_ee[15] = 0x00;
+    assert!(crate::curve::two_chart_sample_count(&bad_ee, 2, 2, &cache).is_none());
+}

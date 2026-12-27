@@ -20,7 +20,7 @@ use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
-use cadmpeg_ir::ids::{CoedgeId, CurveId, EdgeId, FaceId, LoopId, SurfaceId, VertexId};
+use cadmpeg_ir::ids::{CoedgeId, CurveId, EdgeId, FaceId, LoopId, ShellId, SurfaceId, VertexId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::topology::{
@@ -28,7 +28,6 @@ use cadmpeg_ir::topology::{
     LoopBoundary, LoopRing, PcurveUse, Sense,
 };
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::reference::ReferenceRule;
 use cadmpeg_ir::units::{FiniteVector3, UnitVector3};
 
 use cadmpeg_tessellate::{CoedgeTrace, DerivedPcurve, FaceBatch};
@@ -116,10 +115,6 @@ fn point(point: Point3) -> [f64; 3] {
 
 fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-fn reference(axis: UnitVector3) -> [f64; 3] {
-    raw(ReferenceRule::USD_BREP.direction(axis).as_raw())
 }
 
 fn similarity(transform: &Transform) -> Option<f64> {
@@ -722,7 +717,7 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
                         frame: Frame {
                             position: point(revolution.axis_origin().get()),
                             axis: raw(axis.as_raw()),
-                            ref_direction: reference(axis),
+                            ref_direction: raw(axis.derived_reference().as_raw()),
                         },
                         params: Vec::new(),
                         profile: Some(profile),
@@ -753,7 +748,7 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
                 frame: Frame {
                     position: [0.0; 3],
                     axis: raw(axis.as_raw()),
-                    ref_direction: reference(axis),
+                    ref_direction: raw(axis.derived_reference().as_raw()),
                 },
                 params: Vec::new(),
                 profile: Some(profile),
@@ -1424,20 +1419,13 @@ fn complete_faces<'a, 'ir>(
     body: &Body,
 ) -> Option<Vec<Vec<&'a [&'ir cadmpeg_ir::topology::Face]>>> {
     let lists = index.child_lists();
-    let regions = lists.complete_body_regions(&body.id)?;
-    regions
-        .iter()
-        .map(|region| {
-            lists.complete_shells(region).map(|shells| {
-                shells
-                    .iter()
-                    .filter_map(|shell| index.shells(shell.as_str(), StandardIndex))
-                    .map(|shell| lists.stated_shell_faces(&shell.id))
-                    .filter(|faces| !faces.is_empty())
-                    .collect()
-            })
-        })
-        .collect()
+    let faces = |shells: &[ShellId]| {
+        (shells.iter().map(|shell| lists.stated_shell_faces(shell)))
+            .filter(|faces| !faces.is_empty())
+            .collect()
+    };
+    let regions = lists.complete_body_shells(&body.id)?;
+    Some(regions.into_iter().map(faces).collect())
 }
 
 /// Whether the order of the loops of `face` does not state its outer loop.

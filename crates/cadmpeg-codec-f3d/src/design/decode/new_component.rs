@@ -3,6 +3,7 @@
 
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{u64_from_index, DecodeArena, DecodeContext, Rollback};
+use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -197,9 +198,6 @@ pub(crate) fn decode(
         .iter()
         .filter(|entry| scan.is_design_stream(entry, ContainerRole::Metastream))
     {
-        let Some(prefix) = entry.name.strip_suffix("MetaStream.dat") else {
-            continue;
-        };
         let meta = scan.parsed_metastream(&entry.name)?;
         let groups = meta
             .types
@@ -231,18 +229,12 @@ pub(crate) fn decode(
             }
             continue;
         };
-        let Some(bulk_entry) = scan
-            .entries
-            .iter()
-            .find(|candidate| candidate.name.strip_prefix(prefix) == Some("BulkStream.dat"))
-        else {
+        let Some(bulk_entry) = scan.paired_bulk(&entry.name) else {
             continue;
         };
         let bytes = scan.entry_bytes(&bulk_entry.name)?;
-        let index = match RecordIndex::new(bytes, &meta) {
-            Ok(index) => index,
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-            Err(_) => continue,
+        let Some(index) = readable(RecordIndex::new(bytes, &meta))? else {
+            continue;
         };
         let states_member_byte = stores_member_byte(&meta);
         let segment = Segment {
