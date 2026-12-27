@@ -31,8 +31,9 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector2, UnitVector3};
 
-use crate::feature_list::EXTRUDE_FUNCTION;
-use crate::feature_list::{construction_function, feature_id, function_span, Kind, Listed};
+use crate::feature_list::{
+    construction_function, feature_id, function_span, Kind, Listed, EXTRUDE_FUNCTION,
+};
 use crate::layout::{
     arc_2d, bsp_curve_2d, circle_2d, construction_extrude_slots, elliptical_arc_2d, extent_slots,
     helix_options, hole_2d, hole_slots, line_2d, loft_slots, point_2d, profile, profile_2d,
@@ -226,12 +227,14 @@ pub(crate) fn tab_profiles(
     })
 }
 
-pub(super) fn strided_profile_ids(
-    cluster: &Cluster<'_>,
-    types: &TypeTable,
+/// The identifiers that `object` stores from `at` at steps of
+/// [`LOFT_SECTION_STRIDE`], up to the first that is not `wanted` or to
+/// `limit`, and whether the run ends before `limit`.
+pub(super) fn strided_ids(
     object: &Object<'_>,
     mut at: Option<usize>,
     limit: Option<u32>,
+    wanted: impl Fn(u32) -> bool,
 ) -> (Vec<u32>, bool) {
     let limit = match limit {
         Some(n) => match usize::try_from(n) {
@@ -240,18 +243,18 @@ pub(super) fn strided_profile_ids(
         },
         None => None,
     };
-    let mut profiles = Vec::new();
-    while limit.is_none_or(|max| profiles.len() < max) {
+    let mut ids = Vec::new();
+    while limit.is_none_or(|max| ids.len() < max) {
         let Some(id) = at
             .and_then(|offset| View::u32_le_at(object.bytes, offset))
-            .filter(|&id| pattern_profile::names_profile(cluster, types, id))
+            .filter(|&id| wanted(id))
         else {
-            return (profiles, limit.is_some());
+            return (ids, limit.is_some());
         };
-        profiles.push(id);
+        ids.push(id);
         at = at.and_then(|offset| offset.checked_add(LOFT_SECTION_STRIDE));
     }
-    (profiles, false)
+    (ids, false)
 }
 
 fn profile_run(
@@ -260,13 +263,9 @@ fn profile_run(
     object: &Object<'_>,
     end: usize,
 ) -> Vec<u32> {
-    strided_profile_ids(
-        cluster,
-        types,
-        object,
-        end.checked_add(PROFILE_AFTER_NAME),
-        None,
-    )
+    strided_ids(object, end.checked_add(PROFILE_AFTER_NAME), None, |id| {
+        pattern_profile::names_profile(cluster, types, id)
+    })
     .0
 }
 
@@ -1118,29 +1117,16 @@ pub(crate) fn loft_section_words(
     object: &Object<'_>,
     end: usize,
 ) -> Vec<Result<u32, ()>> {
-    let word_at = |index: usize| {
-        index
-            .checked_mul(LOFT_SECTION_STRIDE)
-            .and_then(|step| step.checked_add(PROFILE_AFTER_NAME))
-            .and_then(|after| end.checked_add(after))
-            .and_then(|at| View::u32_le_at(object.bytes, at))
-    };
-    let is_section = |id: u32| {
+    let at = end.checked_add(PROFILE_AFTER_NAME);
+    let (sections, _) = strided_ids(object, at, None, |id| {
         pattern_profile::names_profile(cluster, types, id)
             || cluster.object_of_class(types, id, PROXY_CLASS).is_some()
-    };
-    let Some(first) = word_at(0) else {
-        return vec![Err(())];
-    };
-    let mut words = vec![Ok(first)];
-    if is_section(first) {
-        let mut index = 1;
-        while let Some(id) = word_at(index).filter(|id| is_section(*id)) {
-            words.push(Ok(id));
-            index += 1;
-        }
+    });
+    if sections.is_empty() {
+        let first = at.and_then(|at| View::u32_le_at(object.bytes, at));
+        return vec![first.ok_or(())];
     }
-    words
+    sections.into_iter().map(Ok).collect()
 }
 
 fn profile_unread(profile: u32, owner: u32, reason: &str) -> LossNote {
@@ -1234,7 +1220,7 @@ struct ProfileGroup {
 
 struct PendingSketch {
     sketch: SketchId,
-    owner_object: u32,
+    user_object: u32,
     primary_profile: u32,
     frame: FrameValue,
     pattern: bool,
@@ -1585,7 +1571,7 @@ fn emit_sketch_group(
     });
     state.contexts.push(PendingSketch {
         sketch: gid,
-        owner_object,
+        user_object: claim_owner_object,
         primary_profile,
         frame,
         pattern: is_pattern,
@@ -1940,7 +1926,7 @@ pub(crate) fn project(
                 .collect();
             relations::SketchContext {
                 profile: pending.primary_profile,
-                owner_object: pending.owner_object,
+                user_object: pending.user_object,
                 sketch: pending.sketch,
                 frame: pending.frame,
                 curves,

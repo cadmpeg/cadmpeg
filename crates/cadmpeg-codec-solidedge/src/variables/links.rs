@@ -820,7 +820,6 @@ mod tests {
     use cadmpeg_core::text::NonBlankString;
     use cadmpeg_ir::design::container::{Container, OrderedKind};
     use cadmpeg_ir::design::dimension::Dimension;
-    use cadmpeg_ir::design::edit::Literal;
     use cadmpeg_ir::design::expr::{Expression, Neutral, Node};
     use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
     use cadmpeg_ir::design::ids::ContainerId;
@@ -843,6 +842,7 @@ mod tests {
     use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
     use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
     use cadmpeg_ir::document::CadIr;
+    use cadmpeg_ir::edit::Literal;
     use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
     use cadmpeg_ir::report::strictness::Strictness;
     use cadmpeg_ir::scalar::{

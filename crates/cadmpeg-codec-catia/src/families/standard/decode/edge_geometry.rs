@@ -5,6 +5,7 @@ use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::document::procedural::ProceduralAdmission;
 use cadmpeg_ir::eval::analytic_surface_parameters;
 use cadmpeg_ir::eval::arc_chart::ArcChart;
+use cadmpeg_ir::eval::carrier_ends::edge_curve_misses;
 use cadmpeg_ir::eval::edge_range::{arc_runs_forward, conic_angle_within};
 use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, TorusSurface};
 use cadmpeg_ir::geometry::section::{
@@ -13,7 +14,6 @@ use cadmpeg_ir::geometry::section::{
 };
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::topology::wire_body::WireBodyIds;
-use cadmpeg_ir::validate::geometry_consistency::edge_curve_misses;
 
 pub(super) mod arc_bounds;
 pub(super) mod cylindrical_arcs;

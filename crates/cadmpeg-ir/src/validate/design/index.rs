@@ -21,8 +21,8 @@ use crate::design::selection::{Anchor, NativeOwner, OccurrencePath, PickTarget, 
 use crate::ids::ProductDefinitionId;
 use cadmpeg_core::graph::keyed_cycles;
 
-use super::records::{entering_at, DesignRecords, MemberKey, PositionKey};
 use super::{Held, Holder};
+use crate::queries::design::{entering_at, DesignRecords, MemberKey, PositionKey};
 
 #[derive(Debug, Clone, Copy)]
 pub(super) enum StateAt<'a> {

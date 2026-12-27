@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use cadmpeg_container::compound::{
     CompoundEntry, CompoundPrefixProbe, CompoundSnapshot, CompoundStreamEntry,
 };
-use cadmpeg_container::compression::inflate_zlib_exact_owned;
+use cadmpeg_container::compression::{inflate_zlib_exact_owned, ExactZlibError};
 use cadmpeg_container::property_set::frame::{PropertySetStream, Section};
 use cadmpeg_container::property_set::value::{Value, ValueHeader, CODE_PAGE_UTF16};
 use cadmpeg_container::property_set::{
@@ -212,7 +212,7 @@ fn inflate_dgn_stream(
     let Some(member) = view.child(start, view.end()) else {
         return Ok(Err("stream slice out of bounds".to_owned()));
     };
-    match inflate_zlib_exact_owned(ctx, member, ExpandSpec::Unknown).map_err(CodecError::from) {
+    match inflate_zlib_exact_owned(ctx, member, ExpandSpec::Unknown) {
         Ok(buf) => {
             if u64_from_index(buf.len()) > MAX_DECOMPRESSED_HEADER_BYTES {
                 return Ok(Err(format!(
@@ -222,8 +222,13 @@ fn inflate_dgn_stream(
             }
             Ok(Ok(buf))
         }
-        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-        Err(error) => Ok(Err(format!("zlib decompression failed: {error}"))),
+        Err(ExactZlibError::Member(error @ CodecError::ResourceLimit(_))) => Err(error),
+        Err(ExactZlibError::Member(error)) => {
+            Ok(Err(format!("zlib decompression failed: {error}")))
+        }
+        Err(ExactZlibError::Trailing { declared, actual }) => Ok(Err(format!(
+            "zlib decompression failed: {actual} of {declared} bytes consumed"
+        ))),
     }
 }
 

@@ -761,7 +761,16 @@ impl<'r, 'a> Reader<'r, 'a> {
         let Some((element, motion)) = element.zip(motion) else {
             return Ok(Read::new(None, OPEN));
         };
-        if matches!(motion, Motion::Translate { .. } | Motion::Rotate { .. }) {
+        if matches!(motion, Motion::Rotate { .. })
+            || matches!(
+                &motion,
+                Motion::Translate { direction, .. }
+                    if !matches!(
+                        direction,
+                        Heading::Vector(_) | Heading::Components { frame: None, .. }
+                    )
+            )
+        {
             self.open.senses.push(record.object.id.clone());
         }
         Ok(Read::new(

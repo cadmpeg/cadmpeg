@@ -624,10 +624,11 @@ fn a_spun_profile_is_copied_only_where_an_edge_uses_the_curve() {
     )
     .unwrap();
     ir.geometry.curves.push(Curve {
-        id: own.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)),
         parameter_range: IncreasingParameterInterval::new([-FRAC_PI_2, FRAC_PI_2]),
-        source_object: None,
+        ..Curve::new(
+            own.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)),
+        )
     });
     ir.geometry.curves[0].parameter_range = IncreasingParameterInterval::new([0.25, 0.75]);
     let edge_curve = ir.geometry.curves[0].id.clone();
