@@ -88,7 +88,8 @@ pub(crate) struct SketchPattern<'a> {
     pub(crate) at: usize,
     pub(crate) sketch: &'a Feature,
     pub(crate) reference: FinitePoint3,
-    pub(crate) stored_instances: Option<usize>,
+    /// The u32 before the reference position.
+    pub(crate) kind: u32,
 }
 
 pub(crate) fn pattern_operands<'a>(
