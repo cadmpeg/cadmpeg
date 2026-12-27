@@ -202,27 +202,6 @@ pub(crate) fn decode_with_workers(
     )
 }
 
-pub(crate) fn decode_state(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    records: &[impl AsRef<Record>],
-    bytes: &[u8],
-    header: &cadmpeg_asm::kernel_header::KernelHeader,
-    carriers: &cadmpeg_asm::brep::carriers::StreamCarriers<'_>,
-    stream: &str,
-) -> Result<AsmBrep, CodecError> {
-    let asm = cadmpeg_asm::brep::decode_with_carriers(
-        ctx,
-        records,
-        bytes,
-        Some(header),
-        carriers,
-        stream,
-        cadmpeg_f3d_native::ids::ID_FORMAT,
-    )?;
-    check_links(&asm.attributes)?;
-    Ok(asm)
-}
-
 #[cfg(test)]
 pub(crate) fn decode_state_as_model(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -695,6 +674,17 @@ fn generic_tag_payload(attribute: &SourceAttribute) -> Option<GenericTagPayload<
         group_count,
         rest,
     })
+}
+
+/// The Design record index of the pick that a tracking attribute stores.
+pub(crate) fn tracked_pick(attribute: &SourceAttribute) -> Option<u32> {
+    let family = attribute_family(attribute, "FPM_tracked_attrib_def")?;
+    let [Some(AttributeValue::Integer(1)), Some(AttributeValue::Integer(record))] =
+        attribute.values.get(family + 1..)?
+    else {
+        return None;
+    };
+    u32::try_from(*record).ok()
 }
 
 fn creation_timestamp(attribute: &SourceAttribute) -> Option<CreationTimestamp> {

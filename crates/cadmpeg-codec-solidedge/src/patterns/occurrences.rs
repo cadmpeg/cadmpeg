@@ -7,8 +7,7 @@ use cadmpeg_core::decode::{bounded_len, View};
 use cadmpeg_ir::design::names::InstanceIndex;
 
 use super::{
-    after_counted_name, word, FIRST_COUNT_AFTER_GUID, KIND_AFTER_GUID, KIND_CIRCULAR,
-    SECOND_COUNT_AFTER_GUID, WORD,
+    word, FIRST_COUNT_AFTER_GUID, KIND_AFTER_GUID, KIND_CIRCULAR, SECOND_COUNT_AFTER_GUID, WORD,
 };
 use crate::layout::{
     pattern_occurrence, pattern_occurrence_table, smart_pattern_group, smart_pattern_occurrence,
@@ -93,14 +92,12 @@ pub(super) fn table(
         if counts[0] == 0 || counts[1] == 0 || counts[0].checked_mul(counts[1]) != Some(count) {
             return None;
         }
-        let start = base.checked_add(pattern_occurrence_table::LEN)?;
-        let size = bounded_len(
-            u64::from(count),
+        let (entries, _) = crate::counted_rows(
+            object.bytes,
+            base.checked_add(pattern_occurrence_table::COUNT)?,
+            base.checked_add(pattern_occurrence_table::LEN)?,
             pattern_occurrence::LEN,
-            object.bytes.len().checked_sub(start)?,
-        )?
-        .checked_mul(pattern_occurrence::LEN)?;
-        let entries = object.bytes.get(start..start.checked_add(size)?)?;
+        )?;
         let mut seen = BTreeSet::new();
         let mut suppressed = BTreeSet::new();
         for entry in entries.chunks_exact(pattern_occurrence::LEN) {
@@ -160,10 +157,15 @@ pub(super) fn smart_entries(group: &Object<'_>) -> Option<(Occurrences, usize)> 
             }
             _ => return None,
         }
-        at = after_counted_name(
+        let (name, end) = crate::counted_span(
             bytes,
             at.checked_add(smart_pattern_occurrence::NAME_LENGTH)?,
+            1,
         )?;
+        if name.last() != Some(&0) {
+            return None;
+        }
+        at = end;
     }
     (View::u32_le_at(bytes, at)? == 0).then_some((
         Occurrences {

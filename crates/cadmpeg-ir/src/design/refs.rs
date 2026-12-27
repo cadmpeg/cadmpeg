@@ -197,6 +197,24 @@ impl Position {
             |feature| Self::After(feature.clone()),
         )
     }
+
+    /// The id of the feature or container that the position stands at.
+    #[must_use]
+    pub fn id(&self) -> &str {
+        match self {
+            Self::After(Member::Feature(id)) => id.as_str(),
+            Self::After(Member::Container(id)) | Self::Start(id) => id.as_str(),
+        }
+    }
+
+    /// The feature that the position follows.
+    #[must_use]
+    pub const fn feature(&self) -> Option<&FeatureId> {
+        match self {
+            Self::After(Member::Feature(feature)) => Some(feature),
+            Self::After(Member::Container(_)) | Self::Start(_) => None,
+        }
+    }
 }
 
 /// What an evaluation evaluates: the state at a position, or a tool body of
@@ -218,8 +236,30 @@ pub enum Evaluated {
     Tool(FeatureId),
 }
 
+impl Evaluated {
+    /// The position of the state, `None` for a tool body.
+    #[must_use]
+    pub const fn state(&self) -> Option<&Position> {
+        match self {
+            Self::State(position) => Some(position),
+            Self::Tool(_) => None,
+        }
+    }
+
+    /// The feature whose tool body or whose state after it this is.
+    #[must_use]
+    pub const fn feature(&self) -> Option<&FeatureId> {
+        match self {
+            Self::State(position) => position.feature(),
+            Self::Tool(feature) => Some(feature),
+        }
+    }
+}
+
 /// A state, by the evaluation that holds it, in a configuration.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct StateRef {
@@ -237,7 +277,7 @@ pub struct StateRef {
 cadmpeg_core::named_optional_field!(deserialize_configuration, ConfigurationId, "configuration");
 
 /// Where a state holds a record that left the current geometry.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, cadmpeg_derive::New)]
 pub struct InState<'s> {
     /// The state.
     pub state: &'s StateRef,

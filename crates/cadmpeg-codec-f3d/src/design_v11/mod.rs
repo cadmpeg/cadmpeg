@@ -40,6 +40,7 @@ mod coil;
 mod combine_tools;
 pub(crate) mod configurations;
 mod datum;
+pub(crate) mod derived_context;
 mod draft;
 mod emboss;
 pub(crate) mod exactness;
@@ -55,6 +56,7 @@ mod mesh;
 mod move_faces;
 mod native_values;
 mod operation;
+mod output_states;
 pub(crate) mod parameters;
 mod patch;
 pub(crate) mod pattern;
@@ -162,6 +164,9 @@ pub(crate) struct Projected {
     pub(crate) line_endpoints: usize,
     pub(crate) carried: Vec<UnknownRecord>,
     pub(crate) marks: Vec<exactness::Mark>,
+    /// The definitions of derive sources whose label is one of several stored
+    /// names.
+    pub(crate) chosen_names: BTreeSet<cadmpeg_ir::ids::ProductDefinitionId>,
     pub(crate) member_scopes: Vec<(String, states::Scope)>,
     pub(crate) bound_move_faces: BTreeSet<FeatureId>,
     pub(crate) absent_limits: BTreeMap<FeatureId, AbsentLimit>,
@@ -169,6 +174,8 @@ pub(crate) struct Projected {
     pub(crate) modeling_history_omitted: bool,
     pub(crate) incomplete: BTreeSet<FeatureId>,
     pub(crate) native_incomplete: BTreeSet<FeatureId>,
+    /// The features whose changed bodies the stored states give.
+    pub(crate) stated_outputs: StatedOutputs,
     pub(crate) loaded_records: Option<records::Records>,
 }
 
@@ -178,6 +185,7 @@ pub(crate) struct Projected {
 /// incomplete.
 pub(crate) use body::restate_split_tool_faces;
 pub(crate) use extrude::absent_limit::{take as take_absent_limits, AbsentLimit};
+pub(crate) use output_states::StatedOutputs;
 pub(crate) use sketch::restate_derivation_sources as restate_sketch_derivation_sources;
 pub(crate) use stored::consumed::Restated;
 pub(crate) fn restate_incomplete(
@@ -234,6 +242,10 @@ pub(crate) fn project_with_states(
         None => (None, None, None, None),
     };
     let merged_document = src_records.is_none();
+    let histories = [
+        walk.map(|walk| walk.scope_histories),
+        member_scope_histories,
+    ];
     let mut marks = Vec::new();
     let mut incomplete = BTreeSet::new();
     let mut native_incomplete = BTreeSet::new();
@@ -301,7 +313,7 @@ pub(crate) fn project_with_states(
         && records.design_parameters.is_empty()
     {
         if history {
-            gaps::report(records, &stored, &ir.design, &incomplete, losses);
+            gaps::report(records, &stored, &ir.design, &incomplete, histories, losses);
         }
         losses.extend(joint::unbound(scope_joints, &ir.design.features));
         return Ok(Projected {
@@ -350,7 +362,7 @@ pub(crate) fn project_with_states(
             );
         }
         if history {
-            gaps::report(records, &stored, &ir.design, &incomplete, losses);
+            gaps::report(records, &stored, &ir.design, &incomplete, histories, losses);
         }
         losses.extend(joint::unbound(scope_joints, &ir.design.features));
         return Ok(Projected {
@@ -366,7 +378,7 @@ pub(crate) fn project_with_states(
             losses,
         );
     }
-    let documents = timeline::project(
+    let mut documents = timeline::project(
         ctx,
         &stored,
         scope_records,
@@ -375,6 +387,15 @@ pub(crate) fn project_with_states(
         &records.design_timeline_groups,
         losses,
     )?;
+    if history {
+        derived_context::link_items(
+            &mut documents,
+            &derived_context::index(&records.design_derived_contexts),
+            scope_records,
+            (&mut marks, &mut incomplete),
+            losses,
+        );
+    }
     let history_of = |id: &str| {
         member_scope_histories
             .and_then(|histories| histories.get(id))
@@ -611,7 +632,7 @@ pub(crate) fn project_with_states(
             ),
         losses,
     );
-    let sketch_records = sketch::Records::new(sketches, stated);
+    let sketch_records = sketch::Records::new(sketches, stated, losses);
     let mut sketches = sketch::Sketches::default();
     let placed = stored
         .iter()
@@ -834,6 +855,7 @@ pub(crate) fn project_with_states(
         losses,
     );
     ir.design.features.extend(projected_features);
+    let chosen_names = derived_context::define(ctx, ir, &records.design_derived_contexts, losses)?;
     losses.extend(joint::unbound(scope_joints, &ir.design.features));
     grounded::state(ir, records, losses);
     ctx.charge_entities(
@@ -905,7 +927,7 @@ pub(crate) fn project_with_states(
         .union(&native_incomplete)
         .cloned()
         .collect::<BTreeSet<_>>();
-    gaps::report(records, &stored, &ir.design, &reported, losses);
+    gaps::report(records, &stored, &ir.design, &reported, histories, losses);
     for (definition, prefix, bodiless, range) in unwalked {
         if retain_member_scopes
             && member_scopes
@@ -934,6 +956,7 @@ pub(crate) fn project_with_states(
     let mut carried = Vec::new();
     let mut projected_ends = 0;
     let mut states_omitted = false;
+    let mut stated_outputs = StatedOutputs::default();
     match (root, walk) {
         (Some(_), _) if !ctx.wants(Product::StoredStates) => {
             states_omitted = records.stored_histories;
@@ -958,6 +981,7 @@ pub(crate) fn project_with_states(
                 states::project(ctx, token, ir, (records, walk), &root, &tails, losses)?;
             (carried, projected_ends) = (projection.carried, projection.projected_ends);
             marks.extend(projection.marks);
+            stated_outputs = projection.stated_outputs;
             let mut cleared = state_picks::resolve(
                 ir,
                 records,
@@ -1015,6 +1039,7 @@ pub(crate) fn project_with_states(
         line_endpoints: projected_ends,
         carried,
         marks,
+        chosen_names,
         member_scopes,
         bound_move_faces,
         absent_limits,
@@ -1022,6 +1047,7 @@ pub(crate) fn project_with_states(
         modeling_history_omitted,
         incomplete,
         native_incomplete,
+        stated_outputs,
         loaded_records: retain_member_scopes.then_some(merged_records).flatten(),
     })
 }
@@ -1149,10 +1175,7 @@ impl<'a> StateTailsIndex<'a> {
                     .and_then(|stored| stored.form.hole_reference())
                 {
                     let key = (stream, hole_ref.value.get());
-                    threads_by_hole
-                        .entry(key)
-                        .and_modify(|slot| *slot = None)
-                        .or_insert(Some(scope));
+                    cadmpeg_core::decode::insert_unique(&mut threads_by_hole, key, scope);
                 }
             }
         }
@@ -1165,12 +1188,7 @@ impl<'a> StateTailsIndex<'a> {
             let Some(Some(thread)) = threads_by_hole.get(&(stream, record_index)) else {
                 continue;
             };
-            if scope.history_state_id().is_some()
-                && thread.previous_history_state_id() == scope.history_state_id()
-                && thread.history_state_id().is_some()
-                && !scope.output_bodies.is_empty()
-                && thread.output_bodies == scope.output_bodies
-            {
+            if thread::continues(scope, thread) {
                 thread_results.insert((stream, record_index), *thread);
             }
         }

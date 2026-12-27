@@ -20,10 +20,10 @@ pub use archive::{
     ArchiveRecordKey, ArchiveRevisions, ArchivedRecord, AttributeBase, BinderSubtypeMeta,
     BindingCensus, BoundRevisions, BoundedSubtypeLeaseCache, ByteSubtypeDef, ByteSubtypeTable,
     ChunkRef, ChunkSummary, EnclosingScopeNode, ExecutionAuthority, IntegerTag, MaterializeError,
-    MemoryLedger, MemoryReservation, NeedsMaterialization, RawSabArchive, RecordKindTag,
-    ReferenceReach, RevisionId, RevisionMeta, SlotId, SparseChunk, StoragePreference,
-    SubtypeCheckpoint, SubtypeIndexOptions, SubtypeIndexStorage, SubtypeTokens, SymbolicVersions,
-    TokenCursor, MAX_MATERIALIZED_RECORD_BYTES, MAX_RECORD_DESCRIPTOR_BYTES,
+    MaterializedBatch, MemoryLedger, MemoryReservation, NeedsMaterialization, RawSabArchive,
+    RecordKindTag, ReferenceReach, RevisionId, RevisionMeta, SlotId, SparseChunk,
+    StoragePreference, SubtypeCheckpoint, SubtypeIndexOptions, SubtypeIndexStorage, SubtypeTokens,
+    SymbolicVersions, TokenCursor, MAX_MATERIALIZED_RECORD_BYTES, MAX_RECORD_DESCRIPTOR_BYTES,
 };
 
 /// Classified entity change of a `BulletinBoard` entry.
@@ -1099,7 +1099,7 @@ pub fn historical_record_archive(
     let active_count = i64::try_from(frames.active.len()).ok()?;
     let total = frames.active.len() + frames.archived.len();
     let mut revision_entities =
-        crate::brep::FastMap::with_capacity_and_hasher(total, FastBuildHasher::default());
+        crate::fast_hash::FastMap::with_capacity_and_hasher(total, FastBuildHasher::default());
     for entity_ref in 0..active_count {
         revision_entities.insert(entity_ref, entity_ref);
     }

@@ -13,6 +13,7 @@ use cadmpeg_ir::design::ops::body::{
     TransformMode, TransformStep, Transformation,
 };
 use cadmpeg_ir::design::ops::shared::Locus;
+use cadmpeg_ir::design::ops::sketch::{EntityDefinition, SpatialCurve};
 use cadmpeg_ir::design::options::{BooleanOp, NativeOption, NativeOptions, ProjectionDirection};
 use cadmpeg_ir::design::selection::{
     MemberOrder, Members, NativeOwner, PickTarget, Picked, Picks, PrincipalEntity, Selection,
@@ -223,11 +224,28 @@ fn split_line(reader: &mut Reader<'_>, native_options: &mut NativeOptions) -> Sp
             reader.unread("the kind of a split line");
         }
         let children = read.children(reader.record);
-        let child = match children[..] {
-            [sketch] => reader.sketch(&sketch.id),
+        let sole = match children[..] {
+            [sketch] => Some(sketch),
             _ => None,
         };
+        let child = sole.and_then(|sketch| reader.sketch(&sketch.id));
         let sketch = child.or_else(|| reader.sketch(tool?.as_deref()?));
+        // A 3D sketch is no planar sketch of the design, so its curves are the tool.
+        let spatial = sole.filter(|_| sketch.is_none()).and_then(|sketch| {
+            let (_, feature) = reader.preceding(sketch.source_value()?)?;
+            let mut sketches = reader.context.spatial.iter();
+            let sketch = sketches.find(|spatial| spatial.sketch.owner == *feature)?;
+            let curves = sketch.entities.iter().filter(|entity| {
+                let point = matches!(
+                    &entity.definition,
+                    EntityDefinition::Free(SpatialCurve::Point(_))
+                );
+                !point && entity.construction != Some(true)
+            });
+            let curves = curves.map(|curve| PickTarget::SpatialSketchEntity(curve.id.clone()));
+            let picks = named(curves.map(|curve| Some(Picked::new(curve))))?;
+            Some(reader.selection(picks))
+        });
         match walked.map(|line| line.form) {
             Some(WalkedSplitForm::Projection {
                 one_way: Some(one_way),
@@ -246,7 +264,15 @@ fn split_line(reader: &mut Reader<'_>, native_options: &mut NativeOptions) -> Sp
             let direction = ProjectionDirection::SketchNormal;
             SplitMethod::Project(Box::new(direction))
         });
-        (sketch.map(geometry), method)
+        let method = method.or_else(|| {
+            // No plane of the sketch gives a direction.
+            let direction = cadmpeg_core::nonblank_literal!("sldprt:spatial_sketch_projection");
+            let direction = ProjectionDirection::Native(direction);
+            spatial
+                .is_some()
+                .then(|| SplitMethod::Project(Box::new(direction)))
+        });
+        (sketch.or(spatial).map(geometry), method)
     };
     let tools = tools.unwrap_or_else(|| geometry(reader.unread_picks("the tool of a split line")));
     let faces = faces.unwrap_or_else(|| reader.stored_faces("the faces of a split line"));

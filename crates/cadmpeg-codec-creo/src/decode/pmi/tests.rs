@@ -6,8 +6,8 @@ use super::datum_part;
 
 #[test]
 fn frame_decorations_keep_first_values_and_reject_unknown_logicals() {
-    use super::attributes::{Attribute, Value};
     use super::{add_attribute, Tolerance};
+    use crate::attributes::{Attribute, Value};
 
     let attribute = |name, value| Attribute {
         name,

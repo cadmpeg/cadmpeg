@@ -35,11 +35,13 @@
 
 mod analytic;
 mod appearance;
+mod appearance_binding;
 mod assemble;
 mod boundary_roles;
 mod catalog;
 mod cavity_shells;
 mod checked;
+mod classes;
 mod compact_mesh;
 mod container;
 mod coverage;
@@ -48,6 +50,7 @@ mod design_feature;
 mod design_v11;
 mod dialect;
 mod display_mesh;
+mod drawing;
 mod edge_sections;
 mod entity_table;
 mod face_carrier;
@@ -76,11 +79,15 @@ mod product;
 mod relation_signature;
 mod resource;
 mod sketch;
+mod sketch_record;
 mod solve;
 mod storage_property;
+mod summary;
+mod support;
 mod surface_distance;
 mod surfacic_mesh;
 mod swept_distance;
+mod trim_packet;
 mod value_block;
 mod variant;
 mod visualization_table;
@@ -134,7 +141,7 @@ impl CodecBackend for CatiaCodec {
         root: View<'_>,
     ) -> Result<ContainerSummary, CodecError> {
         let scan = container::scan_bytes(ctx, root.window())?;
-        container::summarize(ctx, &scan)
+        summary::summarize(ctx, &scan)
     }
 
     fn decode_impl(

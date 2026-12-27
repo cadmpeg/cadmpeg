@@ -727,6 +727,8 @@ pub(super) enum MarkerEntityFilter<'a> {
     Lines(&'a [SketchEntity]),
 }
 
+/// The sketch entities that `marker_id` names through its links. None where
+/// the links are too many to follow, as a part of them can name a wrong one.
 pub(super) fn marker_entities<'a>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     marker_id: &'a str,
@@ -743,13 +745,13 @@ pub(super) fn marker_entities<'a>(
         visited: HashSet::new(),
         settled: HashMap::new(),
         remaining: MARKER_ENTITY_WALK_EXPANSIONS,
+        exhausted: false,
     };
-    let mut result = walk
-        .entities(marker_id)?
-        .entities
-        .into_iter()
-        .cloned()
-        .collect::<Vec<_>>();
+    let found = walk.entities(marker_id)?.entities;
+    if walk.exhausted {
+        return Ok(Vec::new());
+    }
+    let mut result = found.into_iter().cloned().collect::<Vec<_>>();
     if sort {
         sort_marker_entity_ids(&mut result);
     }
@@ -771,6 +773,7 @@ struct MarkerEntityWalk<'a, 'loci, 'm, 'f, 'c> {
     visited: HashSet<&'a str>,
     settled: HashMap<&'a str, HashSet<&'loci SketchEntityId>>,
     remaining: usize,
+    exhausted: bool,
 }
 
 impl<'a, 'loci> MarkerEntityWalk<'a, 'loci, '_, '_, '_> {
@@ -814,7 +817,8 @@ impl<'a, 'loci> MarkerEntityWalk<'a, 'loci, '_, '_, '_> {
                 cut_by_path: false,
             });
         }
-        if self.remaining == 0 || !self.visited.insert(marker_id) {
+        self.exhausted |= self.remaining == 0;
+        if self.exhausted || !self.visited.insert(marker_id) {
             return Ok(MarkerEntities {
                 entities: HashSet::new(),
                 cut_by_path: true,

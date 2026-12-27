@@ -35,6 +35,7 @@ use cadmpeg_f3d_native::records::feature::work_geometry::{
     DesignWorkPointConstruction, DesignWorkPointInput, DesignWorkPointInputCarrier,
 };
 
+mod line_angle;
 mod one_selection;
 
 #[cfg(test)]
@@ -474,7 +475,7 @@ fn extra_offset_zero(
 fn design_stream(source: &Source<'_>) -> Result<String, &'static str> {
     cadmpeg_f3d_native::ids::native_stream(&source.scope.id)
         .and_then(|stream| stream.strip_prefix("f3d:"))
-        .and_then(cadmpeg_f3d_native::ids::decode_identity_key_component)
+        .and_then(cadmpeg_core::text::percent_decoded)
         .ok_or("its stream is not a Design stream")
 }
 
@@ -634,10 +635,15 @@ fn plane_rule(source: &mut Source<'_>) -> Option<Result<RuleReading, &'static st
             })
             .collect()
     };
+    let unchecked = if ref_type == MIDPLANE_REF_TYPE {
+        "the faces that its inputs select in its input state do not prove those roles against its solved frame"
+    } else {
+        "it does not resolve the inputs to check those roles against its solved frame"
+    };
     Some(Ok((
         ref_type,
         inputs,
-        Some(format!("the plane states the roles of its inputs from placement refType {ref_type}, by the rule of the documented generation for every generation; it does not resolve the inputs to check those roles against its solved frame")),
+        Some(format!("the plane states the roles of its inputs from placement refType {ref_type}, by the rule of the documented generation for every generation; {unchecked}")),
     )))
 }
 
@@ -736,22 +742,48 @@ fn angle_with_one_selection(source: &mut Source<'_>) -> Option<Result<RuleReadin
         {
             return Err("its compact angle input is not one persistent entity selection");
         }
-        let angle = source
+        let (angle, value) = source
             .owner(*owner, &ValueKind::Quantity(Quantity::ANGLE))
-            .filter(|parameter| {
-                super::pattern::has_role(parameter, "RotateAngle") && evaluated(parameter).is_some()
-            })
-            .ok_or("its placement value names no evaluated RotateAngle parameter of the plane")?
-            .id
-            .clone();
-        let axis = match compact_angle_axis(source, *axis) {
+            .filter(|parameter| super::pattern::has_role(parameter, "RotateAngle"))
+            .and_then(|parameter| Some((parameter.id.clone(), evaluated(parameter)?)))
+            .ok_or("its placement value names no evaluated RotateAngle parameter of the plane")?;
+        let named = compact_angle_axis(source, *axis);
+        let line = named
+            .as_ref()
+            .and_then(|pick| source.read.sketch_line(&pick.target));
+        let parent = line.and_then(|line| line_angle::parent(source, line, value));
+        let unchecked = match (line.is_some(), parent.is_some()) {
+            (_, true) => "the plane takes its angle relation from placement refType 3 and its RotateAngle owner; its compact table stores one entity selection, the sketch line taken as the axis, and no parent-plane selection; its solved frame agrees with the turn about that line, right-handed from its start to its end, from the normal +z without its part along the line, or +y for a line parallel to z; that normal and that sense of the turn are assumed (open item DR-12)",
+            (true, false) => "the plane takes its angle relation from placement refType 3 and its RotateAngle owner; its compact table stores one entity selection, the sketch line taken as the axis, and no parent-plane selection; its solved frame is not the plane of that line at the RotateAngle value to the reference normal of the line, so the parent remains unread",
+            (false, false) => "the plane takes its angle relation from placement refType 3 and its RotateAngle owner; its compact table stores one entity selection, taken as the axis, and no parent-plane selection, so the parent remains unread and the relation is not checked against the solved frame",
+        };
+        let axis = match named {
             Some(pick) => source.selection(vec![pick], "the axis of the plane"),
             None => source.records([*axis], "the axis of the plane"),
         };
-        Ok((ANGLE_REF_TYPE, vec![ConstructionInput::coincident(axis), ConstructionInput {
-            value: Some(ScalarDimension::Angle(Dimension::Parameter(angle))),
-            ..body::input(selections::unread(), Some((Subject::Whole, Relation::Angle)))
-        }], Some("the plane takes its angle relation from placement refType 3 and its RotateAngle owner; its compact table stores one entity selection, taken as the axis, and no parent-plane selection, so the parent remains unread and the relation is not checked against the solved frame".to_owned())))
+        let parent = match parent {
+            Some(witness) => {
+                let mut pick = selections::picked(PickTarget::Native { within: None });
+                pick.witness = Some(witness);
+                source.mark(
+                    "value.element.value.inputs.1.reference.value.picks.value.0.witness",
+                    cadmpeg_ir::Exactness::Inferred,
+                );
+                source.selection(vec![pick], "the parent plane")
+            }
+            None => selections::unread(),
+        };
+        Ok((
+            ANGLE_REF_TYPE,
+            vec![
+                ConstructionInput::coincident(axis),
+                ConstructionInput {
+                    value: Some(ScalarDimension::Angle(Dimension::Parameter(angle))),
+                    ..body::input(parent, Some((Subject::Whole, Relation::Angle)))
+                },
+            ],
+            Some(unchecked.to_owned()),
+        ))
     })())
 }
 
@@ -936,9 +968,7 @@ fn frame_turn(source: &Source<'_>, axis: usize, normal: usize, angle: f64) -> Tu
     {
         return Turn::Contradicted;
     }
-    let (sin, cos) = angle.portable_sin_cos();
-    let turned = canonical.scale(cos) + turn.cross(canonical).scale(sin);
-    if normal.dot(turned) > 0.0 && normal.cross(turned).norm() <= angular.portable_sin() {
+    if line_angle::is_turned(normal, canonical, turn, angle, angular.portable_sin()) {
         Turn::Signed
     } else {
         Turn::Unsigned

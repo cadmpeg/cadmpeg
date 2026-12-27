@@ -10,7 +10,7 @@ use cadmpeg_ir::design::ops::shared::{PatternLayout, Spacing};
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::PickTarget;
 
-use crate::features::feature_id;
+use crate::feature_list::feature_id;
 use crate::loss::SolidEdgeLossCode;
 use crate::test_support::pattern_tables::*;
 use crate::test_support::{decode, Member2d, PatternSpec, ProfileFrame};
@@ -175,6 +175,85 @@ fn pattern_tables_two_runs_and_circular_patterns_keep_skipped_indices() {
         &[10, 13, 11],
     ));
     assert_eq!(pattern(&result, 11).instances, skipped(&[&[1]]));
+}
+
+#[test]
+fn pattern_tables_three_by_two_has_five_positions_with_the_seed() {
+    let rectangular = PatternSpec {
+        counts: [3, 2],
+        steps: [0.01, 0.015],
+        ..spec()
+    };
+    let entries = [
+        [0, 0, 0, 0],
+        [0, 1, 0, 0],
+        [1, 0, 0, 0],
+        [1, 1, 1, 1],
+        [2, 0, 0, 0],
+        [2, 1, 0, 0],
+    ];
+    let result = decode(table_document(
+        table_objects(&rectangular, Some(&entries)),
+        &[10, 13, 11],
+    ));
+    let pat = pattern(&result, 11);
+    assert_eq!(pat.instances, skipped(&[&[1, 1]]));
+    let PatternLayout::Linear(linear) = &pat.layout else {
+        panic!("expected a linear layout");
+    };
+    let second = linear.second.as_ref().unwrap();
+    let mut runs = Vec::new();
+    for run in [&linear.first, second] {
+        let Spacing::Pitch {
+            count: Some(Dimension::Literal(count)),
+            pitch: Some(Dimension::Literal(pitch)),
+        } = run.run.spacing
+        else {
+            panic!("expected literal spacing");
+        };
+        runs.push((count, pitch.get(), run.direction.resolved.unwrap()));
+    }
+    let PatternInstances::Implicit(skipped) = &pat.instances else {
+        panic!("expected implicit instances");
+    };
+    let mut positions = Vec::new();
+    for first in 0..runs[0].0 {
+        for second in 0..runs[1].0 {
+            let index = InstanceIndex(vec![
+                i32::try_from(first).unwrap(),
+                i32::try_from(second).unwrap(),
+            ]);
+            if skipped.contains(&index) {
+                continue;
+            }
+            let first_step = f64::from(first) * runs[0].1;
+            let second_step = f64::from(second) * runs[1].1;
+            let first_direction = runs[0].2.as_raw();
+            let second_direction = runs[1].2.as_raw();
+            positions.push([
+                first_step * first_direction.x + second_step * second_direction.x,
+                first_step * first_direction.y + second_step * second_direction.y,
+                first_step * first_direction.z + second_step * second_direction.z,
+            ]);
+        }
+    }
+    let expected = [
+        [0.0, 0.0, 0.0],
+        [0.0, 15.0, 0.0],
+        [10.0, 0.0, 0.0],
+        [20.0, 0.0, 0.0],
+        [20.0, 15.0, 0.0],
+    ];
+    assert_eq!(positions.len(), expected.len());
+    for (position, expected) in positions.iter().zip(expected) {
+        for (coordinate, expected) in position.iter().zip(expected) {
+            assert!((coordinate - expected).abs() < 1e-9);
+        }
+    }
+    assert!(!has_loss(
+        &result,
+        SolidEdgeLossCode::FeaturePatternOccurrencesUnread
+    ));
 }
 
 #[test]

@@ -899,7 +899,10 @@ fn topology_runs(
             graphs.push((range, graph));
         }
     }
-    refusal.push_b5_population_bounded(populations.bounded_runs);
+    refusal.push_b5_population_bounded(
+        populations.bounded_runs,
+        MAX_ATTACHED_GEOMETRY_PER_STREAM_BYTE,
+    );
     Ok(graphs)
 }
 
@@ -1278,7 +1281,7 @@ fn parse_from_records_with_class21(
         }
     }
     if passes.exhausted() {
-        refusal.push_surface_resolution_bounded();
+        refusal.push_surface_resolution_bounded(MAX_SURFACE_RESOLUTION_PASSES);
     }
     offset_surfaces.retain(|object_id, offset| {
         surfaces.get(object_id) == surfaces.get(&offset.carrier_surface)
@@ -5812,7 +5815,10 @@ pub(in crate::families) fn object_stream_populations<'stream>(
         }
         owned_populations.insert(range.start, population);
     }
-    refusal.push_b5_population_bounded(stream_populations.bounded_runs);
+    refusal.push_b5_population_bounded(
+        stream_populations.bounded_runs,
+        MAX_ATTACHED_GEOMETRY_PER_STREAM_BYTE,
+    );
     let mut populations = Vec::new();
     for range in stream_populations.runs {
         if let Some(population) = owned_populations.remove(&range.start) {

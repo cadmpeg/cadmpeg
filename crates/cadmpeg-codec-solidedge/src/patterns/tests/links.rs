@@ -6,7 +6,7 @@ use super::*;
 fn project_links(
     classes: &[&str],
     objects: &[crate::test_support::Object],
-    listed: &[crate::features::Listed],
+    listed: &[crate::feature_list::Listed],
 ) -> crate::face_names::ProducerLinks {
     project_with_losses(classes, objects, listed).1
 }
@@ -47,7 +47,7 @@ fn linear_pattern_profile_for_doc(count: u32, step: f64) -> Vec<crate::test_supp
 #[test]
 fn producer_links_cover_wrappers_mirrors_nested_copies_and_unowned_part() {
     use crate::face_names::ProducerLink;
-    use crate::features::{Kind, Listed};
+    use crate::feature_list::{Kind, Listed};
     use crate::test_support::{part_body, part_body_with_profile, Object};
     use cadmpeg_ir::design::names::{InstanceIndex, NameKind, TopoName};
     let put_words = |body: &mut [u8], at: usize, values: &[u32]| {
@@ -484,7 +484,7 @@ fn producer_links_cover_wrappers_mirrors_nested_copies_and_unowned_part() {
 #[test]
 fn producer_links_order_smart_pattern_copies_by_arc_direction_and_guard_ambiguous_cases() {
     use crate::face_names::ProducerLink;
-    use crate::features::{Kind, Listed};
+    use crate::feature_list::{Kind, Listed};
     use crate::test_support::{part_body, Object};
     use cadmpeg_ir::design::names::{InstanceIndex, NameKind, TopoName};
 
@@ -610,13 +610,13 @@ fn producer_links_order_smart_pattern_copies_by_arc_direction_and_guard_ambiguou
 fn project_with_losses(
     classes: &[&str],
     objects: &[crate::test_support::Object],
-    listed: &[crate::features::Listed],
+    listed: &[crate::feature_list::Listed],
 ) -> (
     cadmpeg_ir::CadIr,
     crate::face_names::ProducerLinks,
     Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
-    use crate::features::Kind;
+    use crate::feature_list::Kind;
     use crate::psm::{Cluster, SpaceMap, TypeTable};
     use crate::test_support::{cluster_and_map, type_table};
     use cadmpeg_ir::design::feature::{Feature, FeatureDefinition};
@@ -726,7 +726,7 @@ fn pattern_seed_ids(
 #[test]
 fn fast_mirror_carrier_seed_list_reads_all_seeds_empty_invalid_and_missing() {
     use crate::face_names::ProducerLink;
-    use crate::features::{Kind, Listed};
+    use crate::feature_list::{Kind, Listed};
     use crate::test_support::{part_body, Object};
 
     let classes = dressup_pattern_classes("CLSID_JMPattern3dCurve");
@@ -867,7 +867,7 @@ fn fast_mirror_carrier_seed_list_reads_all_seeds_empty_invalid_and_missing() {
 
 #[test]
 fn mirror_copy_list_without_result_group_header_is_rejected() {
-    use crate::features::{Kind, Listed};
+    use crate::feature_list::{Kind, Listed};
     use crate::test_support::{part_body, Object};
 
     let classes = dressup_pattern_classes("CLSID_JMPattern3dCurve");
@@ -959,7 +959,7 @@ fn mirror_copy_list_without_result_group_header_is_rejected() {
 #[test]
 fn pattern_tables_producer_links_use_active_occurrence_positions() {
     use crate::face_names::ProducerLink;
-    use crate::features::{Kind, Listed};
+    use crate::feature_list::{Kind, Listed};
     use crate::test_support::pattern_tables as tables;
     use crate::test_support::{Member2d, PatternSpec};
     use cadmpeg_ir::design::names::{InstanceIndex, NameKind, TopoName};
@@ -1036,5 +1036,93 @@ fn pattern_tables_producer_links_use_active_occurrence_positions() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn pattern_tables_repeated_copy_names_keep_stored_order_and_seed_ownership() {
+    use crate::face_names::ProducerLink;
+    use crate::feature_list::{Kind, Listed};
+    use crate::test_support::pattern_tables as tables;
+    use crate::test_support::{Member2d, PatternSpec};
+    use cadmpeg_ir::design::names::{InstanceIndex, NameKind, TopoName};
+
+    let listed = [
+        Listed {
+            object: 10,
+            kind: Kind::Function(Some("JMProtrusionFunction".to_owned())),
+            suppressed: Some(false),
+        },
+        Listed {
+            object: 13,
+            kind: Kind::Function(Some("JMProtrusionFunction".to_owned())),
+            suppressed: Some(false),
+        },
+        Listed {
+            object: 11,
+            kind: Kind::Group,
+            suppressed: Some(false),
+        },
+    ];
+    let geometry = [
+        Member2d::Line([0.0, 0.0, 0.03, 0.0]),
+        Member2d::Line([0.03, 0.0, 0.03, 0.02]),
+    ];
+    let spec = PatternSpec {
+        frame: &XY,
+        seed: 13,
+        kind: 1,
+        counts: [3, 1],
+        steps: [0.015, 0.0],
+        geometry: &geometry,
+        guid: true,
+    };
+    let entries = [[0, 0, 0, 0], [1, 0, 0, 0], [2, 0, 0, 0]];
+    let mut objects = tables::table_objects(&spec, Some(&entries));
+    objects.retain(|object| object.id != 12);
+    objects
+        .iter_mut()
+        .find(|object| object.id == 11)
+        .unwrap()
+        .body = tables::smart_body([3, 1], &[0, 1, 1], &[13, 10], &[(31, 1), (30, 1)]);
+    for (id, parts, previous) in [(31, [43, 42], 13), (30, [41, 40], 42)] {
+        objects.push(tables::object(id, 2, tables::smart_results(&parts)));
+        objects.push(tables::object(
+            parts[0],
+            1,
+            tables::chained("JMProtrusionFunction", previous),
+        ));
+        objects.push(tables::object(
+            parts[1],
+            1,
+            tables::chained("JMProtrusionFunction", parts[0]),
+        ));
+    }
+    objects.sort_by_key(|object| object.id);
+    let (ir, links, losses) = project_with_losses(
+        &dressup_pattern_classes("CLSID_JMPattern3dCurve"),
+        &objects,
+        &listed,
+    );
+    assert!(losses.is_empty());
+    assert_eq!(
+        pattern_seed_ids(&ir, 11),
+        Some(vec![feature_id(13), feature_id(10)])
+    );
+    for (copy, seed, position) in [(43, 13, 1), (42, 10, 1), (41, 13, 2), (40, 10, 2)] {
+        assert_eq!(
+            links.get(copy),
+            Some(&ProducerLink::Instance {
+                group: feature_id(11),
+                instance: InstanceIndex(vec![position]),
+                of: Box::new(TopoName::Generated {
+                    kind: NameKind::Face,
+                    feature: feature_id(seed),
+                    role: None,
+                    generator: None,
+                    index: None,
+                }),
+            })
+        );
     }
 }

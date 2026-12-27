@@ -10,8 +10,7 @@ use cadmpeg_core::graph::follow;
 
 use cadmpeg_core::graph::dependency_order;
 
-use super::classes;
-use crate::decode::ModelingGraphScope;
+use crate::classes;
 use crate::native::display::display_name;
 use crate::native::feature_tree::{
     member_list_field, part_root, CatiaFeatureContainer, CatiaFeatureMember, CatiaFeatureReference,
@@ -20,6 +19,7 @@ use crate::native::feature_tree::{
 use crate::native::inline_location;
 use crate::native::named_records::{NamedRecord, NamedRecords};
 use crate::native::CatiaNative;
+use crate::object_graph::ModelingGraphScope;
 use crate::operation::Operation;
 
 pub(super) struct Tree<'a> {
@@ -229,6 +229,7 @@ pub(super) fn read<'a>(
         .map(|set| (set.container.object_record.as_str(), set.container))
         .collect::<HashMap<_, _>>();
     let mut holders = HashMap::<_, Vec<String>>::new();
+    let mut held = HashSet::new();
     let mut tools = HashMap::new();
     for boolean in in_scope {
         if boolean.object_graph != root.object_graph
@@ -239,6 +240,9 @@ pub(super) fn read<'a>(
         let owner = walk.placed.get(&boolean.entity_id).copied();
         let tool = RecordEvidence(boolean).boolean_tool(&root_bodies, owner);
         if let Ok(tool) = tool {
+            if owner.is_some() {
+                held.insert(tool.entity_id);
+            }
             holders.entry(tool.entity_id).or_default().push(format!(
                 ", the tool of {} ({})",
                 boolean.object_record, boolean.class.name
@@ -248,6 +252,7 @@ pub(super) fn read<'a>(
     }
     let unlisted = sets[first_unlisted..]
         .iter()
+        .filter(|set| !held.contains(&set.container.entity_id))
         .map(|set| {
             let container = set.container;
             let holders = holders
@@ -498,39 +503,21 @@ fn hole_sections(
     anchors: &HashMap<u32, u32>,
     is_sketch: &impl Fn(u32) -> bool,
 ) -> HashMap<u32, u32> {
-    let mut candidates = HashMap::<u32, Option<u32>>::new();
-    for &entity_id in listed {
-        let Some(record) = named.record(graph, entity_id) else {
-            continue;
-        };
-        if !matches!(record.class(), "Hole" | "CATSm_Hole3D") {
-            continue;
-        }
-        let [profile] = *record.fields().entities("Profile") else {
-            continue;
-        };
-        if anchors.contains_key(&profile) || !is_sketch(profile) {
-            continue;
-        }
-        let Some(sketch) = named.record(graph, profile) else {
-            continue;
-        };
-        if !classes::is_sketch(sketch.class()) {
-            continue;
-        }
-        match candidates.entry(profile) {
-            Entry::Vacant(entry) => {
-                entry.insert(Some(entity_id));
+    let mut sections: HashMap<_, _> =
+        cadmpeg_core::decode::unique_entries(listed.iter().filter_map(|&entity_id| {
+            let record = named.record(graph, entity_id)?;
+            if !matches!(record.class(), "Hole" | "CATSm_Hole3D") {
+                return None;
             }
-            Entry::Occupied(mut entry) => {
-                entry.insert(None);
+            let [profile] = *record.fields().entities("Profile") else {
+                return None;
+            };
+            if anchors.contains_key(&profile) || !is_sketch(profile) {
+                return None;
             }
-        }
-    }
-    let mut sections = candidates
-        .into_iter()
-        .filter_map(|(sketch, hole)| Some((sketch, hole?)))
-        .collect::<HashMap<_, _>>();
+            classes::is_sketch(named.record(graph, profile)?.class())
+                .then_some((profile, entity_id))
+        }));
     if sections.is_empty() {
         return sections;
     }

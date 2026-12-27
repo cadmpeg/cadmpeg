@@ -5,8 +5,8 @@ use std::collections::HashMap;
 
 use cadmpeg_core::serde_erase::to_json_value;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::edits::{identity, Comparison};
 use cadmpeg_ir::document::Design;
+use cadmpeg_lower::edits::{identity, Comparison};
 use serde_json::{Map, Value};
 
 use super::Edit;

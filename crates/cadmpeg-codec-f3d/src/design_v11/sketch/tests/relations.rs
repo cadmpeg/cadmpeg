@@ -502,3 +502,256 @@ fn a_native_dimension_binds_its_parameter_and_a_reference_dimension_binds_a_driv
         &constraint("gap")
     ));
 }
+
+fn origin_midpoints(lines: &[(&str, [f64; 4])], held: &[&str]) -> (Sketches, Vec<LossNote>) {
+    let mut model = model();
+    model.entities = vec![recorded(point("origin", 0.0), "point#1")];
+    model.constraints.clear();
+    for (key, [from_u, from_v, to_u, to_v]) in lines {
+        let line = SketchGeometry::line(Point2::new(*from_u, *from_v), Point2::new(*to_u, *to_v));
+        model.entities.push(drawn(key, line));
+    }
+    for key in held {
+        model.entities.push(point(key, 0.0));
+        model.constraints.push(related(
+            &format!("on_{key}"),
+            SketchConstraintDefinition::Coincident {
+                entities: vec![eid(key), eid("origin")],
+            },
+        ));
+    }
+    for (key, _) in lines {
+        model.constraints.push(related(
+            &format!("middle_{key}"),
+            SketchConstraintDefinition::Midpoint {
+                point: at("origin"),
+                entity: eid(key),
+            },
+        ));
+    }
+    let record = format!("{STREAM}:sketch-point#1");
+    let no_curves: &[u32] = &[];
+    let incidence = super::super::Incidence::new(Vec::new(), [(record.as_str(), no_curves, true)]);
+    restated(&model, &incidence)
+}
+
+fn origin_midpoint_of(point: &str, line: &str) -> SketchRelation<Planar> {
+    SketchRelation::Midpoint {
+        point: eid(point),
+        of: Operand::Entity(eid(line)),
+    }
+}
+
+fn entity_ids(out: &Sketches) -> Vec<&str> {
+    out.entities
+        .iter()
+        .map(|candidate| candidate.id.as_str())
+        .collect()
+}
+
+#[test]
+fn lines_with_their_middle_at_the_origin_share_one_minted_point_held_there() {
+    let (out, losses) = origin_midpoints(
+        &[
+            ("first", [-3.0, -4.0, 3.0, 4.0]),
+            ("second", [5.0, 0.0, -5.0, 0.0]),
+        ],
+        &[],
+    );
+    assert_eq!(
+        entity_ids(&out),
+        [entity("first"), entity("second"), entity("origin:point")]
+    );
+    let minted = &out.entities[2];
+    let EntityDefinition::Free(cadmpeg_ir::design::ops::sketch::PlanarCurve::Point(position)) =
+        &minted.definition
+    else {
+        panic!("a free point: {minted:#?}");
+    };
+    assert_eq!(position.get(), Point2::new(0.0, 0.0));
+    assert!(minted.roles.is_empty());
+    assert_eq!(
+        out.constraints
+            .iter()
+            .map(|candidate| candidate.relation.clone())
+            .collect::<Vec<_>>(),
+        [
+            origin_midpoint_of("origin:point", "first"),
+            SketchRelation::Coincident {
+                a: Operand::Entity(eid("origin:point")),
+                b: Operand::Frame(cadmpeg_ir::design::selection::PrincipalEntity::Origin),
+            },
+            origin_midpoint_of("origin:point", "second"),
+        ]
+    );
+    assert_eq!(
+        out.constraints[0].id.as_str(),
+        constraint("middle_first").as_str()
+    );
+    assert!(losses.is_empty(), "{losses:#?}");
+}
+
+#[test]
+fn the_one_point_that_a_coincidence_holds_at_the_origin_states_the_middle_of_a_line() {
+    let line = ("line", [-3.0, -4.0, 3.0, 4.0]);
+    let (out, losses) = origin_midpoints(&[line], &["held"]);
+    assert_eq!(entity_ids(&out), [entity("line"), entity("held")]);
+    assert_eq!(out.constraints.len(), 2);
+    assert_eq!(
+        offset_relation(&out.constraints, "middle_line"),
+        origin_midpoint_of("held", "line")
+    );
+    assert!(losses.is_empty(), "{losses:#?}");
+}
+
+#[test]
+fn two_points_held_at_the_origin_leave_the_middle_of_a_line_to_a_minted_point() {
+    let line = ("line", [-3.0, -4.0, 3.0, 4.0]);
+    let (out, _) = origin_midpoints(&[line], &["held", "other"]);
+    assert_eq!(
+        entity_ids(&out),
+        [
+            entity("line"),
+            entity("held"),
+            entity("other"),
+            entity("origin:point")
+        ]
+    );
+    assert_eq!(
+        offset_relation(&out.constraints, "middle_line"),
+        origin_midpoint_of("origin:point", "line")
+    );
+}
+
+#[test]
+fn a_line_with_its_middle_away_from_the_origin_keeps_its_native_midpoint() {
+    let (out, losses) = origin_midpoints(&[("line", [-3.0, -4.0, 3.0, 4.5])], &[]);
+    assert_eq!(entity_ids(&out), [entity("line")]);
+    let [middle] = out.constraints.as_slice() else {
+        panic!("one relation: {:#?}", out.constraints);
+    };
+    assert_eq!(
+        middle.relation,
+        SketchRelation::Native {
+            kind: cadmpeg_core::nonblank_literal!("f3d:midpoint"),
+            operands: vec![
+                Operand::Frame(cadmpeg_ir::design::selection::PrincipalEntity::Origin),
+                Operand::Entity(eid("line")),
+            ],
+            values: Vec::new(),
+        }
+    );
+    assert!(names(
+        &losses,
+        F3dLossCode::DesignSketchRelationNative,
+        &constraint("middle_line")
+    ));
+}
+
+#[test]
+fn a_reference_dimension_without_a_stored_value_is_charged_once() {
+    for spatial in [false, true] {
+        for (key, charged) in [("gap", false), ("absent", true)] {
+            let (mut model, incidence) = if spatial {
+                spatial_length(Some(false))
+            } else {
+                let mut model = model();
+                model.constraints = vec![SketchConstraint {
+                    driving: Some(false),
+                    ..related(
+                        "measured",
+                        SketchConstraintDefinition::Distance {
+                            entities: vec![eid("p0"), eid("p1")],
+                            parameter: bind(key),
+                        },
+                    )
+                }];
+                (model, super::super::Incidence::default())
+            };
+            if spatial {
+                let [constraint] = model.spatial_constraints.as_mut_slice() else {
+                    panic!("one dimension")
+                };
+                let SpatialSketchConstraintDefinition::LineLength { parameter, .. } =
+                    &mut constraint.definition
+                else {
+                    panic!("a line length")
+                };
+                *parameter = bind(key);
+            }
+            let (out, losses) = restated(&model, &incidence);
+            let [minted] = out.parameters.as_slice() else {
+                panic!("one driven parameter")
+            };
+            assert_eq!(minted.id, bind(key));
+            assert_eq!(minted.value.is_none(), charged);
+            assert_eq!(
+                losses
+                    .iter()
+                    .filter(|loss| loss.code == F3dLossCode::DesignSketchDimensionUnbound.kind())
+                    .count(),
+                usize::from(charged)
+            );
+        }
+    }
+}
+
+#[test]
+fn a_native_spatial_dimension_binds_its_design_quantity_or_is_unbound() {
+    let (mut model, incidence) = spatial_length(None);
+    let [dimension] = model.spatial_constraints.as_mut_slice() else {
+        panic!("one dimension")
+    };
+    dimension.definition = SpatialSketchConstraintDefinition::Native {
+        native_kind: cadmpeg_core::nonblank_literal!("dimension"),
+        native_state: None,
+        parameter: Some(bind("absent")),
+        operands: Vec::new(),
+    };
+    let mut stored = length("absent", 7.0);
+    let crate::design::parameters::Value::Number { unit, .. } = &mut stored.value else {
+        panic!("a scalar")
+    };
+    *unit = Some("custom".to_owned());
+    let mut parameters = in_scope(&["width"]);
+    parameters.first_mut().unwrap().id = bind("absent");
+    let held = parameters.iter().collect::<Vec<_>>();
+    for bound in [true, false] {
+        let unordered = BTreeSet::new();
+        let mut scope = scope_with(
+            &model,
+            &incidence,
+            &unordered,
+            if bound { &held } else { &[] },
+        );
+        let records =
+            super::super::Records::new(&model, std::slice::from_ref(&stored), &mut Vec::new());
+        scope.records = &records;
+        let mut features = [unresolved_sketch(OWNER)];
+        let mut out = Sketches::default();
+        let mut losses = Vec::new();
+        project(&scope, &mut features, &mut out, &mut losses).unwrap();
+        let [stated] = out.spatial_constraints.as_slice() else {
+            panic!("one relation")
+        };
+        assert_eq!(stated.id.as_str(), constraint("length"));
+        let SketchRelation::Native { values, .. } = &stated.relation else {
+            panic!("a native dimension")
+        };
+        let expected = if bound {
+            vec![ScalarDimension::Length(Dimension::Parameter(bind(
+                "absent",
+            )))]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(values, &expected);
+        assert_eq!(
+            losses
+                .iter()
+                .filter(|loss| loss.code == F3dLossCode::DesignSketchDimensionUnbound.kind())
+                .count(),
+            usize::from(!bound)
+        );
+    }
+}

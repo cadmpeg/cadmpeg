@@ -195,7 +195,7 @@ pub(super) fn parse<R: Clone>(
             continue;
         }
         operands += 1;
-        if operands > super::ROWS {
+        if operands > crate::archive::ROWS {
             return Err("the variable expression exceeds the row limit".into());
         }
         if first == '#' {

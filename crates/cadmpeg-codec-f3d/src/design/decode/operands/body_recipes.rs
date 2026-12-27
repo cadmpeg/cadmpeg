@@ -45,18 +45,10 @@ pub(crate) fn decode_body_recipe_operands(
     headers: &[DesignRecordHeader],
     recipes: &[ConstructionRecipe],
 ) -> Result<Vec<DesignBodyRecipeOperand>, CodecError> {
-    let mut headers_by_identity = HashMap::<_, Option<&DesignRecordHeader>>::new();
-    for header in headers {
-        let Some(stream) = native_stream(&header.id) else {
-            continue;
-        };
-        let key = (stream, header.record_index);
-        if let Some(existing) = headers_by_identity.get_mut(&key) {
-            *existing = None;
-        } else {
-            headers_by_identity.insert(key, Some(header));
-        }
-    }
+    let headers_by_identity =
+        cadmpeg_core::decode::unique_index(headers.iter().filter_map(|header| {
+            Some(((native_stream(&header.id)?, header.record_index), header))
+        }));
     let mut body_recipes_by_stream = HashMap::<_, Vec<&ConstructionRecipe>>::new();
     for recipe in recipes
         .iter()

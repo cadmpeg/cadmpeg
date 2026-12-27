@@ -16,7 +16,7 @@ use crate::design::ids::{OperationId, ProcessStateId, SetupId};
 /// Stored workpiece geometry at one point of the process.
 ///
 /// At most one state per (`of`, `configuration`).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]

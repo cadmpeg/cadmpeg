@@ -17,7 +17,7 @@ use super::super::sketch::equations_coordinate::approximately_equal;
 use super::super::sketch_ids::{feature_sketch_record_id_in_scan, model_sketch_id};
 use super::super::sweep::extent::{generated_extrusion_travel, GeneratedTravel, SectionPlacement};
 use super::super::uniqueness::{
-    exactly_one, unique_feature_datum_plane, unique_feature_definition_for_transform,
+    unique_feature_datum_plane, unique_feature_definition_for_transform,
     unique_feature_section_transform, unique_owned_feature_definition,
 };
 use super::axes::{model_feature_ids, section_profile_ref};
@@ -35,6 +35,7 @@ use super::outputs::{
 use super::round::{chamfer_constant_distance, round_constant_radius};
 use super::selections::{faces_by_id, feature_edge_selection, generated_entity_refs};
 use crate::container::ContainerScan;
+use crate::decode::analytic::pcurves::NamedSurfaces;
 use crate::decode::analytic::planes::{
     placed_plane_surfaces, placed_planes, reconciled_model_plane,
 };
@@ -48,6 +49,7 @@ use crate::decode::sketch_transfer::recipe::{
     FeatureSchemaClasses,
 };
 use crate::feature::schema::SchemaClass;
+use crate::uniqueness::exactly_one;
 use crate::vecmath::normalize;
 use cadmpeg_core::text::is_decimal_digits;
 use cadmpeg_ir::document::CadIr;
@@ -339,28 +341,11 @@ pub(in super::super) fn schema_operation(
         });
         let placed_drilled_recipe = drilled_recipe.filter(|recipe| {
             recipe.table.surface_ids_iter().all(|surface_id| {
-                let Some(face) = exactly_one(ir.geometry.faces.iter().filter(|face| {
-                    crate::identity::matches_numbered_identity(
-                        face.id.as_str(),
-                        "creo:visibgeom:face#",
-                        surface_id,
-                    )
-                })) else {
-                    return false;
-                };
-                let Some(surface) = exactly_one(
-                    ir.geometry
-                        .surfaces
-                        .iter()
-                        .filter(|surface| surface.id == face.surface),
-                ) else {
-                    return false;
-                };
                 matches!(
-                    source_carriers.surface_geometry(surface),
-                    SurfaceGeometry::Solved(
+                    source_carriers.visible_face_surface(ir, surface_id),
+                    Some(SurfaceGeometry::Solved(
                         SolvedSurfaceGeometry::Cylinder(_) | SolvedSurfaceGeometry::Cone(_)
-                    )
+                    ))
                 )
             })
         });
@@ -833,14 +818,10 @@ fn reconciled_datum_plane_operation(
         .get(&surface_id)
         .map(|surface| Vector3::from(surface.u_axis))
         .or_else(|| {
-            let surface = exactly_one(ir.geometry.surfaces.iter().filter(|surface| {
-                crate::identity::matches_numbered_identity(
-                    surface.id.as_str(),
-                    "creo:visibgeom:surface#",
-                    surface_id,
-                )
-            }))?;
-            match source_carriers.surface_geometry(surface) {
+            match source_carriers
+                .visible_surface(ir, surface_id)
+                .and_then(NamedSurfaces::unique)?
+            {
                 SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)) => {
                     let u_axis = plane_surface.frame().reference().as_raw();
                     Some(*u_axis)

@@ -3,7 +3,8 @@
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
-use super::{item_names, navigator, Kind, Listed, Navigator};
+use super::{item_names, navigator, Navigator};
+use crate::feature_list::{Kind, Listed};
 use crate::psm::{Cluster, SpaceMap, TypeTable};
 use crate::test_support::{
     cluster_and_map, feature_document, names_stream, navigator_body, part_body, type_table,
@@ -980,8 +981,38 @@ fn multibody_boolean_rib_and_construction_functions_map_to_operation_families() 
         bytes.extend_from_slice(name.as_bytes());
         bytes.push(0);
         bytes.extend_from_slice(&[0_u8; 16]);
-        let (parsed, end) = super::construction_function(&bytes).unwrap();
+        let (parsed, end) = crate::feature_list::construction_function(&bytes).unwrap();
         assert_eq!(parsed, name);
         assert_eq!(end, 32 + 4 + name.len() + 1);
     }
+}
+
+#[test]
+fn rollback_at_listed_folder_uses_folder_position() {
+    let listed = [
+        Listed {
+            object: 10,
+            kind: Kind::Folder(Some(vec![11, 12])),
+            suppressed: Some(false),
+        },
+        Listed {
+            object: 11,
+            kind: Kind::Function(Some("JMProtrusionFunction".to_owned())),
+            suppressed: Some(false),
+        },
+        Listed {
+            object: 12,
+            kind: Kind::Function(Some("JMCutoutFunction".to_owned())),
+            suppressed: Some(false),
+        },
+        Listed {
+            object: 13,
+            kind: Kind::Function(Some("JMRoundFunction".to_owned())),
+            suppressed: Some(false),
+        },
+    ];
+    let positions = std::collections::BTreeMap::from([(11, 0), (12, 1), (13, 2)]);
+    let mut losses = Vec::new();
+    let built = super::members_through(10, &positions, &listed, 3, &mut losses);
+    assert_eq!(built, Some(2));
 }
