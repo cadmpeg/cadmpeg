@@ -50,6 +50,8 @@ const CACHE_FORMAT: &str = "solidcraft-model-cache/10";
 pub(crate) struct Outcome<'a> {
     pub(crate) bodies: usize,
     pub(crate) losses: Vec<LossNote>,
+    /// The losses of the `appearances` section, where the bodies were read.
+    pub(crate) looks: Option<Vec<LossNote>>,
     /// The classes of the cache content that no neutral record states.
     pub(crate) unread: BTreeSet<ArenaClass>,
     pub(crate) outputs: BTreeMap<u64, Vec<BodyId>>,
@@ -354,9 +356,7 @@ pub(crate) fn decode<'a>(
         }
     }
     let mut look_annotations = AnnotationBuilder::new();
-    outcome
-        .losses
-        .extend(looks.finish(ctx, ir, &mut look_annotations)?);
+    outcome.looks = Some(looks.finish(ctx, ir, &mut look_annotations)?);
     annotations.append(look_annotations.build())?;
     if !undecoded.is_empty() {
         outcome.unread.insert(ArenaClass::Model);
@@ -605,7 +605,7 @@ pub(crate) fn decode_evaluations(
                                         generator: None,
                                         index: Some(*index),
                                     }),
-                                    native: None,
+                                    ..NameEntry::new()
                                 },
                             );
                             *index += 1;
@@ -631,13 +631,13 @@ pub(crate) fn decode_evaluations(
         annotations.append(built)?;
         tally.merge(step_tally);
         evaluations.push(Evaluation {
-            id: eval_id,
-            scope: root.clone(),
-            configuration: None,
-            of: Evaluated::State(position),
-            status: EvaluationStatus::Current,
             content: Some(StateContent { base, delta }),
-            native_ref: None,
+            ..Evaluation::new(
+                eval_id,
+                root.clone(),
+                Evaluated::State(position),
+                EvaluationStatus::Current,
+            )
         });
         prev_bodies = next_bodies;
         prev_owners = next_owners;
@@ -720,13 +720,9 @@ fn mesh_body(
     });
     tessellations.push(tessellation);
     Ok(Body {
-        id,
-        kind: BodyKind::General,
-        transform: None,
         name: body.name.clone(),
         color: read.color.and_then(|[r, g, b]| Color::new(r, g, b, 1.0)),
-        visible: None,
-        unstated: None,
+        ..Body::new(id, BodyKind::General)
     })
 }
 

@@ -15,7 +15,6 @@ use cadmpeg_ir::design::construction::{
 };
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::edit::Literal;
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::expr::{Expression, Neutral, Node};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
@@ -38,6 +37,7 @@ use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, Members, PickTarget, Picked, Picks, Selection,
 };
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
+use cadmpeg_ir::edit::Literal;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, NonNegativeReal, PositiveLength};
 use cadmpeg_ir::units::FinitePoint3;
@@ -177,6 +177,29 @@ pub fn members(ir: &mut CadIr) -> &mut Vec<Member> {
         Container::Unordered { .. } | Container::Unstated { .. } => {
             panic!("the timeline is ordered")
         }
+    }
+}
+
+/// A driven parameter of `scope` that states nothing else.
+#[must_use]
+pub fn driven_parameter(id: ParameterId, scope: ProductDefinitionId) -> DesignParameter {
+    DesignParameter {
+        id,
+        scope,
+        owner: None,
+        position: None,
+        name: None,
+        kind: None,
+        unit: None,
+        definition: ParameterDefinition::Driven,
+        value: None,
+        display: None,
+        tolerance: None,
+        decimals: None,
+        comment: None,
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+        native_ref: None,
     }
 }
 

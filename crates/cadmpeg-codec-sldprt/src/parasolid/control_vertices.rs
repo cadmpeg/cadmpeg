@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The curve of the wire body that a feature stores as its construction curve.
 
+use crate::sole::sole;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::DecodeContext;
@@ -83,15 +84,13 @@ pub(crate) fn construction_curve(bytes: &[u8]) -> Result<Option<ConstructionCurv
 }
 
 fn boundary_curve<'a>(nodes: &BTreeMap<u32, Node<'a>>) -> Option<Node<'a>> {
-    let mut heads = nodes
+    let heads = nodes
         .values()
         .filter(|node| node.kind() == BODY && node.byte("body_type") == Some(WIRE_BODY))
         .filter_map(|body| body.pointer("boundary_curve"))
         .filter(|head| *head != NULL);
-    let head = heads.next()?;
-    let curve = *nodes.get(&head)?;
-    (heads.next().is_none() && curve.kind() == B_CURVE && curve.pointer("next")? == NULL)
-        .then_some(curve)
+    let curve = *nodes.get(&sole(heads)?)?;
+    (curve.kind() == B_CURVE && curve.pointer("next")? == NULL).then_some(curve)
 }
 
 fn control_vertices(nodes: &BTreeMap<u32, Node<'_>>, curve: Node<'_>) -> Option<Vec<Point3>> {

@@ -13,7 +13,7 @@ use cadmpeg_ir::design::ops::shared::{
 };
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 
-use crate::features::feature_id;
+use crate::feature_list::feature_id;
 use crate::test_support::decode;
 use crate::test_support::{
     mirror_document, mirror_document_listing, mirror_of_mirror_document, older_pattern_document,
@@ -241,7 +241,7 @@ fn a_mirror_names_its_plane_when_the_plane_is_listed_before_it() {
         let PatternLayout::Mirror(MirrorLayout { plane, .. }) = &pattern(&result).layout else {
             panic!("expected a mirror layout");
         };
-        let datum = crate::extents::input_selection(
+        let datum = crate::selection::input_selection(
             std::iter::once(PickTarget::Datum {
                 feature: feature_id(20),
                 part: None,
@@ -315,7 +315,7 @@ fn fast_mirror_decodes_with_an_assumption() {
 
 #[test]
 fn a_folder_seed_stands_for_its_members_and_all_copies_for_their_group() {
-    use crate::features::{Kind, Listed};
+    use crate::feature_list::{Kind, Listed};
     use crate::psm::{Cluster, SpaceMap, TypeTable};
     use crate::test_support::{cluster_and_map, type_table};
     let (bytes, map) = cluster_and_map(&[]);
@@ -1022,6 +1022,28 @@ fn mirror_collapses_all_copies_of_an_earlier_smart_pattern() {
             assert!(codes(&result).contains(&"feature.pattern-unread".to_owned()));
         }
     }
+}
+
+#[test]
+fn malformed_pattern_feature_marks_unstated_members() {
+    let result = older(99, "Rectangular Pattern Object");
+    assert!(codes(&result).contains(&"feature.pattern-unread".to_owned()));
+    let pat = result
+        .ir()
+        .design
+        .features
+        .iter()
+        .find(|f| {
+            matches!(
+                f.definition.operation,
+                FeatureOperation::Unresolved {
+                    family: OperationFamily::Pattern,
+                    ..
+                }
+            )
+        })
+        .expect("unresolved pattern feature");
+    assert_eq!(pat.unstated, Some(cadmpeg_ir::topology::Unstated::Members));
 }
 
 mod links;

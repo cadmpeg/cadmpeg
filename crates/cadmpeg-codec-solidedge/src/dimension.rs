@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The value of a `CLSID_JDim` object (`docs/formats/solidedge.md` §7.1).
 
-use cadmpeg_core::decode::View;
+use cadmpeg_core::decode::{DecodeContext, View};
 
+use crate::counted_span;
 use crate::layout::{
     dimension, dimension_compact, dimension_legacy_289, dimension_legacy_325, dimension_older_358,
     dimension_older_402, dimension_older_410, dimension_older_423, dimension_older_434,
@@ -108,4 +109,119 @@ pub(crate) fn value(bytes: &[u8]) -> Option<f64> {
         };
         read(bytes, &form)
     })
+}
+
+const JDIM_MARKER: [u8; 2] = [0x01, 0x00];
+const JDIM_TAIL_KIND_PLAIN: u8 = 0x01;
+const JDIM_TAIL_KIND_ALT: u8 = 0x0F;
+const JDIM_TAIL_STR_ORDER: [u8; 5] = [0x10, 0x04, 0x02, 0x01, 0x08];
+const JDIM_TAIL_COMMENT_BIT: u8 = 0x10;
+const JDIM_TAIL_KNOWN_BITS: u8 = 0x1F;
+const JDIM_TAIL_MAX_BACKSCAN: usize = 300;
+const JDIM_TAIL_MIN_ZERO_LEN: usize = 36;
+const JDIM_TAIL_MAX_ZERO_LEN: usize = 74;
+// resource-cap: MAX_JDIM_STR_UNITS = 1
+const MAX_JDIM_STR_UNITS: usize = 128;
+
+/// Reads the trailing `(f64 value, 0x01 0x00 <kind> <flags>, optional UTF-16LE
+/// strings, zero tail)` block of a `CLSID_JDim` object.
+pub(crate) fn parse_jdim_tail(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+) -> Option<(f64, Option<String>)> {
+    let len = bytes.len();
+    if len >= 12 {
+        let mpos = len - 4;
+        if bytes[mpos..mpos + 2] == JDIM_MARKER
+            && matches!(bytes[mpos + 2], JDIM_TAIL_KIND_PLAIN | JDIM_TAIL_KIND_ALT)
+            && bytes[mpos + 3] == 0
+        {
+            if let Some(value) = View::f64_le_at(bytes, mpos - 8).filter(|v| v.is_finite()) {
+                return Some((value, None));
+            }
+        }
+    }
+    for tlen in (JDIM_TAIL_MIN_ZERO_LEN..=JDIM_TAIL_MAX_ZERO_LEN).step_by(2) {
+        let Some(end) = len.checked_sub(tlen) else {
+            break;
+        };
+        if end < 20 {
+            break;
+        }
+        if bytes[end] > 3
+            || bytes[end + 1..end + 4] != [0, 0, 0]
+            || bytes[end + 4..].iter().any(|byte| *byte != 0)
+        {
+            continue;
+        }
+        let mpos = end - 4;
+        if bytes[mpos..mpos + 2] == JDIM_MARKER
+            && matches!(bytes[mpos + 2], JDIM_TAIL_KIND_PLAIN | JDIM_TAIL_KIND_ALT)
+            && bytes[mpos + 3] == 0
+        {
+            if let Some(value) = View::f64_le_at(bytes, mpos - 8).filter(|v| v.is_finite()) {
+                return Some((value, None));
+            }
+        }
+        let floor = end
+            .checked_sub(JDIM_TAIL_MAX_BACKSCAN)
+            .unwrap_or(16)
+            .max(16);
+        let Some(mut scan) = end.checked_sub(6) else {
+            continue;
+        };
+        while scan >= floor {
+            if bytes[scan..scan + 2] == JDIM_MARKER
+                && matches!(bytes[scan + 2], JDIM_TAIL_KIND_PLAIN | JDIM_TAIL_KIND_ALT)
+            {
+                let flags = bytes[scan + 3];
+                if flags != 0 && (flags & !JDIM_TAIL_KNOWN_BITS) == 0 {
+                    let mut comment = None;
+                    if parse_jdim_tail_strings(ctx, bytes, scan + 4, end, flags, &mut comment) {
+                        if let Some(value) =
+                            View::f64_le_at(bytes, scan - 8).filter(|v| v.is_finite())
+                        {
+                            return Some((value, comment));
+                        }
+                    }
+                }
+            }
+            if scan == 0 {
+                break;
+            }
+            scan -= 1;
+        }
+    }
+    None
+}
+
+fn parse_jdim_tail_strings(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+    mut at: usize,
+    end: usize,
+    flags: u8,
+    comment: &mut Option<String>,
+) -> bool {
+    *comment = None;
+    for bit in JDIM_TAIL_STR_ORDER {
+        if flags & bit == 0 {
+            continue;
+        }
+        let Some((raw, next)) = bytes.get(..end).and_then(|tail| counted_span(tail, at, 2)) else {
+            return false;
+        };
+        let units = raw.len() / 2;
+        if units == 0 || units > MAX_JDIM_STR_UNITS {
+            return false;
+        }
+        let Ok(text) = ctx.utf16le_text(raw, units, false, "Solid Edge dimension string") else {
+            return false;
+        };
+        if bit == JDIM_TAIL_COMMENT_BIT && !text.is_empty() {
+            *comment = Some(text);
+        }
+        at = next;
+    }
+    at == end
 }

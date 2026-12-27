@@ -677,3 +677,17 @@ fn helix_with_clean_end_before_optional_slots_reads_and_cutoff_slot_errors() {
     };
     assert!(super::taper_side(&cluster, &types, &cutoff_obj, 0).is_err());
 }
+
+#[test]
+fn malformed_helix_feature_marks_unstated_members() {
+    let result = helix(&HelixSpec {
+        pitch_options: [0.0, 0.5],
+        turns: 4.0,
+        ..HelixSpec::default()
+    });
+    assert!(codes(&result).contains(&"feature.helix-pitch-invalid".to_owned()));
+    assert_eq!(
+        result.ir().design.features[0].unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
+}

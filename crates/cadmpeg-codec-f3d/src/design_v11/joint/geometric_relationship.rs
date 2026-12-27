@@ -126,10 +126,11 @@ fn collect_scalars(
                 && parameter.dependencies.is_empty()
                 && value.get() == 0.0,
         };
-        scalars
-            .entry((stream.to_owned(), place.owner_index, owner_feature.clone()))
-            .and_modify(|slot| *slot = None)
-            .or_insert(Some(entry));
+        cadmpeg_core::decode::insert_unique(
+            &mut scalars,
+            (stream.to_owned(), place.owner_index, owner_feature.clone()),
+            entry,
+        );
     }
     scalars
 }
@@ -175,10 +176,9 @@ fn collect_occurrence_paths(
         let mut chain = vec![target];
         chain.extend(owners.records);
         chain.reverse();
-        paths
-            .entry((stream.to_owned(), chain))
-            .and_modify(|slot| *slot = None)
-            .or_insert_with(|| Some(o.id.clone()));
+        cadmpeg_core::decode::insert_unique_with(&mut paths, (stream.to_owned(), chain), || {
+            Some(o.id.clone())
+        });
     }
     paths
 }
@@ -408,11 +408,10 @@ pub(super) fn project_feature(
     )));
 
     Ok(FeatureOperation::Joint(Box::new(Joint {
-        connectors,
-        kind,
         alignment,
         native_options,
         source_settings,
+        ..Joint::new(connectors, kind)
     })))
 }
 
@@ -465,11 +464,10 @@ fn connector(
         resolved: None,
         resolution: None,
     };
-    Some(JointConnector::Entity(Selection {
-        at: Anchor::Current,
-        picks: Picks::Named(Members::new(vec![pick]).ok()?),
-        native: None,
-    }))
+    Some(JointConnector::Entity(Selection::new(
+        Anchor::Current,
+        Picks::Named(Members::new(vec![pick]).ok()?),
+    )))
 }
 
 fn resolve_context(
@@ -491,10 +489,7 @@ fn resolve_context(
             } else {
                 let target = places.path(occurrence, owner)?;
                 Some(PickContext::InContext {
-                    assembly: DefinitionRef {
-                        definition: owner.clone(),
-                        configuration: None,
-                    },
+                    assembly: DefinitionRef::new(owner.clone()),
                     own: places.placement(comp, owner).ok().flatten(),
                     target: Some(target),
                 })

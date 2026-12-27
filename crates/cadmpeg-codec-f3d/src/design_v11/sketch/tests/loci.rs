@@ -266,3 +266,83 @@ fn the_stored_sketch_origin_is_the_frame_origin_and_no_entity() {
         relation("native")
     );
 }
+
+#[test]
+fn ellipse_loci_name_the_center_and_only_bounded_ends() {
+    use cadmpeg_ir::scalar::PositiveLength;
+    use cadmpeg_ir::units::FinitePoint2;
+
+    for (range, locus, role, expected) in [
+        (
+            None,
+            SketchLocus::Center(eid("ellipse")),
+            "center",
+            Some([15.0, 10.0]),
+        ),
+        (
+            Some([0.0, std::f64::consts::FRAC_PI_2]),
+            SketchLocus::Center(eid("ellipse")),
+            "center",
+            Some([15.0, 10.0]),
+        ),
+        (
+            Some([0.0, std::f64::consts::FRAC_PI_2]),
+            SketchLocus::Start(eid("ellipse")),
+            "start",
+            Some([15.0, 18.0]),
+        ),
+        (
+            Some([0.0, std::f64::consts::FRAC_PI_2]),
+            SketchLocus::End(eid("ellipse")),
+            "end",
+            Some([12.0, 10.0]),
+        ),
+        (None, SketchLocus::Start(eid("ellipse")), "start", None),
+        (None, SketchLocus::End(eid("ellipse")), "end", None),
+    ] {
+        let mut model = model();
+        model.constraints = vec![related("on", coincident(locus, "circle"))];
+        model.entities.push(drawn(
+            "ellipse",
+            Some(SketchGeometry::Curve(PlanarCurve::Ellipse {
+                center: FinitePoint2::new(Point2::new(15.0, 10.0)).unwrap(),
+                major: UnitVector2::try_from([0.0, 1.0]).unwrap(),
+                radii: [
+                    PositiveLength::new(8.0).unwrap(),
+                    PositiveLength::new(3.0).unwrap(),
+                ],
+                range: range.map(|angles| angles.map(|angle| Angle::new(angle).unwrap())),
+            })),
+        ));
+        let (out, losses) = restated(&model, &NO_INCIDENCE);
+        let id = format!("{}:{role}", entity("ellipse"));
+        let point = out
+            .entities
+            .iter()
+            .find(|candidate| candidate.id.as_str() == id);
+        if let Some([u, v]) = expected {
+            let point = point.expect("a point at the ellipse locus");
+            let EntityDefinition::Free(PlanarCurve::Point(position)) = &point.definition else {
+                panic!("a free point")
+            };
+            assert!((position.u - u).abs() < 1.0e-9);
+            assert!((position.v - v).abs() < 1.0e-9);
+            let [relation] = out.constraints.as_slice() else {
+                panic!("one coincidence")
+            };
+            assert_eq!(relation.id.as_str(), constraint("on"));
+            assert!(
+                matches!(&relation.relation, SketchRelation::Coincident { a: Operand::Entity(a), .. } if a == &point.id)
+            );
+        } else {
+            assert!(point.is_none());
+        }
+        assert_eq!(
+            losses
+                .iter()
+                .filter(|loss| loss.code == F3dLossCode::DesignSketchLocusUnplaced.kind())
+                .count(),
+            usize::from(expected.is_none())
+        );
+    }
+}

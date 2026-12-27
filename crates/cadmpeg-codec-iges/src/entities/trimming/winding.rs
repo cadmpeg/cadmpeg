@@ -5,9 +5,9 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::finite_or_refusal;
-use cadmpeg_ir::eval::foot::{surface_foot, FootAxis, FootJet, FootSearch};
+use cadmpeg_ir::eval::foot::{nearest_starts, surface_foot, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::geometry::nurbs::bezier::value;
-use cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis;
+use cadmpeg_ir::geometry::nurbs::{NurbsCurve, SurfaceParameterAxis};
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
@@ -30,6 +30,8 @@ const PROCEDURAL_SEED_GRID: u32 = 5;
 const PROCEDURAL_FOOT_STEPS: usize = 24;
 
 const PROCEDURAL_FOOT_TRIALS: usize = 8;
+
+const PROCEDURAL_FOOT_STARTS: usize = 4;
 
 const PARAMETER_RING_CLOSURE_FRACTION: f64 = 1.0e-2;
 
@@ -347,18 +349,10 @@ fn turn_of(points: &[[f64; 2]], axis: usize, length: f64) -> Option<Turn> {
     })
 }
 
-fn corner_parameters(geometry: &SolvedCurveGeometry) -> Option<Vec<f64>> {
-    match geometry {
-        SolvedCurveGeometry::Nurbs(nurbs) if nurbs.degree() == 1 => Some(nurbs.knots().to_vec()),
-        SolvedCurveGeometry::Transformed(placed) => corner_parameters(placed.basis()),
-        _ => None,
-    }
-}
-
-fn nurbs_knots(geometry: &SolvedCurveGeometry) -> Option<&[f64]> {
-    match geometry {
-        SolvedCurveGeometry::Nurbs(nurbs) => Some(nurbs.knots()),
-        SolvedCurveGeometry::Transformed(placed) => nurbs_knots(placed.basis()),
+/// The spline under every placement of `geometry`.
+fn underlying_nurbs(geometry: &SolvedCurveGeometry) -> Option<&NurbsCurve> {
+    match geometry.unplaced() {
+        SolvedCurveGeometry::Nurbs(nurbs) => Some(nurbs),
         _ => None,
     }
 }
@@ -368,7 +362,11 @@ fn curved_model_parameters(geometry: &CurveGeometry, range: [f64; 2]) -> Vec<f64
     const MAX_CURVED_SAMPLES: usize = 512;
     const TARGET_CURVED_SAMPLES: usize = 256;
 
-    let Some(knots) = geometry.solved().and_then(nurbs_knots) else {
+    let Some(knots) = geometry
+        .solved()
+        .and_then(underlying_nurbs)
+        .map(NurbsCurve::knots)
+    else {
         return sample_parameters_with(range, CURVED_MODEL_BOUNDARY_SAMPLES).collect();
     };
     let mut breaks = vec![range[0]];
@@ -422,7 +420,12 @@ fn model_curve_points(
     let parameters = if subdivide_lines {
         curved_model_parameters(geometry, range)
     } else {
-        match geometry.solved().and_then(corner_parameters) {
+        let corners = geometry
+            .solved()
+            .and_then(underlying_nurbs)
+            .filter(|nurbs| nurbs.degree() == 1)
+            .map(|nurbs| nurbs.knots().to_vec());
+        match corners {
             Some(corners) => std::iter::once(range[0])
                 .chain(
                     corners
@@ -548,8 +551,12 @@ pub(super) struct TrimmedSupport<'a, 'ir> {
     pub(super) fit_tolerance: f64,
 }
 
+type CachedPartials = Vec<Option<[cadmpeg_ir::units::FiniteVector3; 2]>>;
+
 struct InvertedUvImage {
     points: Vec<[f64; 2]>,
+    raw_points: Option<Vec<[f64; 2]>>,
+    partials: Option<CachedPartials>,
     domain_spans: [Option<f64>; 2],
 }
 
@@ -794,7 +801,7 @@ fn solved_closed_axes(
     resolution: f64,
     ctx: &DecodeContext<'_>,
 ) -> Result<[Option<f64>; 2], CodecError> {
-    let SolvedSurfaceGeometry::Nurbs(nurbs) = support else {
+    let SolvedSurfaceGeometry::Nurbs(nurbs) = support.unplaced() else {
         return Ok(support.parameter_periods());
     };
     let mut lengths = [None, None];
@@ -919,6 +926,8 @@ fn invert_model_points_on_solved(
                 return Ok(Some((
                     InvertedUvImage {
                         points: uvs,
+                        raw_points: None,
+                        partials: None,
                         domain_spans,
                     },
                     apart,
@@ -945,8 +954,11 @@ fn invert_model_points_on_solved(
                     .map(|[a, b]| (b - a).abs()),
             ];
             let mut uvs = Vec::with_capacity(points.len());
+            let mut partials = Vec::with_capacity(points.len());
+            let mut cache = cadmpeg_ir::eval::NurbsSurfaceNearPointCache::new(nurbs);
             let mut prev_point: Option<Point3> = None;
             let mut prev_uv: Option<Point2> = None;
+            let mut prev_partials: Option<[cadmpeg_ir::units::FiniteVector3; 2]> = None;
             let mut prev_delta: Option<[f64; 2]> = None;
             let mut prev_dist: f64 = 0.0;
             for &point in points {
@@ -954,6 +966,7 @@ fn invert_model_points_on_solved(
                     if same_point_bits(point, last_pt) {
                         apart = apart.max(prev_dist);
                         uvs.push([last_uv.u, last_uv.v]);
+                        partials.push(prev_partials);
                         prev_delta = None;
                         continue;
                     }
@@ -967,32 +980,39 @@ fn invert_model_points_on_solved(
                     _ => None,
                 };
                 let seed = predicted.or(prev_uv);
-                let mut found = cadmpeg_ir::eval::nurbs_surface_parameter_and_point_near_point(
-                    EvaluationAdmission::Decode(ctx),
-                    nurbs,
-                    point,
-                    seed,
-                )?
-                .filter(|(_, evaluated)| evaluated.get().distance(point) <= fit_tolerance);
-                if found.is_none() && predicted.is_some() && prev_uv.is_some() {
-                    found = cadmpeg_ir::eval::nurbs_surface_parameter_and_point_near_point(
+                let mut found =
+                    cadmpeg_ir::eval::nurbs_surface_parameter_and_partials_near_point_cached(
                         EvaluationAdmission::Decode(ctx),
-                        nurbs,
+                        &mut cache,
                         point,
-                        prev_uv,
+                        seed,
                     )?
-                    .filter(|(_, evaluated)| evaluated.get().distance(point) <= fit_tolerance);
+                    .filter(|(_, evaluated, _)| evaluated.get().distance(point) <= fit_tolerance);
+                if found.is_none() && predicted.is_some() && prev_uv.is_some() {
+                    found =
+                        cadmpeg_ir::eval::nurbs_surface_parameter_and_partials_near_point_cached(
+                            EvaluationAdmission::Decode(ctx),
+                            &mut cache,
+                            point,
+                            prev_uv,
+                        )?
+                        .filter(|(_, evaluated, _)| {
+                            evaluated.get().distance(point) <= fit_tolerance
+                        });
                 }
                 if found.is_none() && seed.is_some() {
-                    found = cadmpeg_ir::eval::nurbs_surface_parameter_and_point_near_point(
-                        EvaluationAdmission::Decode(ctx),
-                        nurbs,
-                        point,
-                        None,
-                    )?
-                    .filter(|(_, evaluated)| evaluated.get().distance(point) <= fit_tolerance);
+                    found =
+                        cadmpeg_ir::eval::nurbs_surface_parameter_and_partials_near_point_cached(
+                            EvaluationAdmission::Decode(ctx),
+                            &mut cache,
+                            point,
+                            None,
+                        )?
+                        .filter(|(_, evaluated, _)| {
+                            evaluated.get().distance(point) <= fit_tolerance
+                        });
                 }
-                let Some((parameters, evaluated)) = found else {
+                let Some((parameters, evaluated, foot_partials)) = found else {
                     return Ok(None);
                 };
                 let dist = evaluated.get().distance(point);
@@ -1001,12 +1021,17 @@ fn invert_model_points_on_solved(
                 prev_delta = prev_uv.map(|last| [next_uv.u - last.u, next_uv.v - last.v]);
                 prev_point = Some(point);
                 prev_uv = Some(next_uv);
+                prev_partials = foot_partials;
                 prev_dist = dist;
                 uvs.push([parameters.u, parameters.v]);
+                partials.push(foot_partials);
             }
+            let raw_points = uvs.clone();
             Ok(Some((
                 InvertedUvImage {
                     points: uvs,
+                    raw_points: Some(raw_points),
+                    partials: Some(partials),
                     domain_spans,
                 },
                 apart,
@@ -1045,6 +1070,8 @@ fn invert_model_points_on_solved(
             Ok(Some((
                 InvertedUvImage {
                     points: uvs,
+                    raw_points: None,
+                    partials: None,
                     domain_spans,
                 },
                 apart,
@@ -1130,11 +1157,13 @@ fn invert_model_points_on_surface(
             let solve_from = |target: Point3,
                               seed: [FiniteReal; 2]|
              -> Result<Option<[FiniteReal; 2]>, CodecError> {
-                let foot = surface_foot::<CodecError>(&search, target, seed, |[u, v]| {
-                    Ok(finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                        evaluator.partials(EvaluationAdmission::Decode(ctx), u.get(), v.get()),
-                    )?)?
-                    .map(FootJet::from))
+                let foot = surface_foot(&search, target, seed, |[u, v], _| {
+                    Ok::<_, CodecError>(
+                        finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+                            evaluator.partials(EvaluationAdmission::Decode(ctx), u.get(), v.get()),
+                        )?)?
+                        .map(FootJet::from),
+                    )
                 })?;
                 Ok(foot
                     .filter(|foot| foot.distance <= fit_tolerance)
@@ -1148,12 +1177,12 @@ fn invert_model_points_on_surface(
                     None => None,
                 };
                 if found.is_none() {
-                    let best_seed = grid
-                        .iter()
-                        .min_by(|a, b| a.1.distance(point).total_cmp(&b.1.distance(point)))
-                        .map(|(uv, _)| *uv);
-                    if let Some(seed) = best_seed {
-                        found = solve_from(point, seed)?;
+                    let starts = grid.iter().map(|(uv, place)| (place.distance(point), *uv));
+                    for start in nearest_starts(starts, PROCEDURAL_FOOT_STARTS) {
+                        found = solve_from(point, start)?;
+                        if found.is_some() {
+                            break;
+                        }
                     }
                 }
                 let Some(parameters) = found else {
@@ -1164,6 +1193,8 @@ fn invert_model_points_on_surface(
             }
             Ok(Some(InvertedUvImage {
                 points: uvs,
+                raw_points: None,
+                partials: None,
                 domain_spans: [
                     Some((u_bounds[1] - u_bounds[0]).abs()),
                     Some((v_bounds[1] - v_bounds[0]).abs()),
@@ -1312,6 +1343,11 @@ fn loop_bounds_one_region(
     Ok(false)
 }
 
+type CachedAreaPartials<'a> = (
+    &'a [[f64; 2]],
+    &'a [Option<[cadmpeg_ir::units::FiniteVector3; 2]>],
+);
+
 /// Whether the parameter area of a loop is larger than an error of `apart`
 /// millimetres in every one of its `points` can give. The area scales to model
 /// space by the least area element of the support at the loop.
@@ -1319,24 +1355,41 @@ fn area_exceeds_distance(
     area: SignedArea,
     points: &[Point3],
     image: &[[f64; 2]],
+    cached: Option<CachedAreaPartials<'_>>,
     support: &SolvedSurfaceGeometry,
     apart: f64,
     ctx: &DecodeContext<'_>,
 ) -> Result<bool, CodecError> {
     let mut element = f64::INFINITY;
-    for &[u, v] in image {
-        let Some(partials) = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-            cadmpeg_ir::eval::surface_partials_solved(
-                EvaluationAdmission::Decode(ctx),
-                support,
-                u,
-                v,
-            ),
-        )?)?
-        else {
-            return Ok(false);
+    for (index, &[u, v]) in image.iter().enumerate() {
+        let reused = cached.and_then(|(raw, cached_partials)| {
+            let raw_uv = *raw.get(index)?;
+            if raw_uv[0].to_bits() == u.to_bits() && raw_uv[1].to_bits() == v.to_bits() {
+                cached_partials.get(index).copied().flatten()
+            } else {
+                None
+            }
+        });
+        let area_element = if let Some([du, dv]) = reused {
+            if let Some(limit) = ctx.resource_refusal() {
+                return Err(limit.into());
+            }
+            du.cross(dv.get()).norm()
+        } else {
+            let Some(partials) = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+                cadmpeg_ir::eval::surface_partials_solved(
+                    EvaluationAdmission::Decode(ctx),
+                    support,
+                    u,
+                    v,
+                ),
+            )?)?
+            else {
+                return Ok(false);
+            };
+            partials.du.cross(partials.dv.get()).norm()
         };
-        element = element.min(partials.du.cross(partials.dv.get()).norm());
+        element = element.min(area_element);
     }
     let perimeter: f64 = points
         .windows(2)
@@ -1425,7 +1478,13 @@ pub(in crate::entities) fn model_loop_winding(
     else {
         return unresolved;
     };
-    let Some(uvs) = unwrap_recovered_uv(image.points, closed_axes, image.domain_spans) else {
+    let InvertedUvImage {
+        points: recovered_points,
+        raw_points,
+        partials: cached_partials,
+        domain_spans,
+    } = image;
+    let Some(uvs) = unwrap_recovered_uv(recovered_points, closed_axes, domain_spans) else {
         return unresolved;
     };
     let Some(area) = closed_parameter_area(&uvs, closed_axes) else {
@@ -1438,7 +1497,15 @@ pub(in crate::entities) fn model_loop_winding(
             .sum();
         0.5 * area.twice.abs() * affine.area_element > perimeter * apart
     } else {
-        area_exceeds_distance(area, &points, &uvs, support, apart, ctx)?
+        area_exceeds_distance(
+            area,
+            &points,
+            &uvs,
+            raw_points.as_deref().zip(cached_partials.as_deref()),
+            support,
+            apart,
+            ctx,
+        )?
     };
     if !area_ok {
         return unresolved;

@@ -310,6 +310,39 @@ fn timeline_of(
 }
 
 #[test]
+fn a_feature_that_was_not_applied_is_stated_as_suppressed() {
+    use test_support::Feature;
+
+    let cases = [
+        (0x0500_0a00, false, false),
+        (0x0500_0a02, false, false),
+        (0x0500_0a08, true, true),
+        (0x0500_0a0a, true, true),
+        (0x0500_0a10, true, false),
+        (0x0500_0a18, true, false),
+    ];
+    for (state, suppressed, charged) in cases {
+        let result = decode(test_support::feature_document_named(
+            &[
+                Feature::Part("JMProtrusionFunction"),
+                Feature::PartState("JMChamferFunction", state),
+            ],
+            None,
+            &[],
+        ));
+        let (_, states) = timeline_of(&result);
+        assert_eq!(states, [Some(false), Some(suppressed)], "{state:#x}");
+        assert_eq!(
+            loss_codes(&result)
+                .iter()
+                .any(|code| code == "feature.not-applied-assumed"),
+            charged,
+            "{state:#x}"
+        );
+    }
+}
+
+#[test]
 fn full_decode_names_a_folder_from_the_names_stream() {
     use cadmpeg_ir::design::container::Container;
     use test_support::Feature;
@@ -505,7 +538,7 @@ fn a_chain_through_a_construction_object_names_its_assumption() {
         .iter()
         .map(|feature| feature.id.clone())
         .collect();
-    assert_eq!(ids, [20, 31, 7].map(crate::features::feature_id));
+    assert_eq!(ids, [20, 31, 7].map(crate::feature_list::feature_id));
     let assumed: Vec<_> = result
         .report()
         .losses
@@ -603,7 +636,7 @@ fn a_pattern_group_without_a_carrier_is_a_folder_and_names_its_assumption() {
         .iter()
         .map(|feature| feature.id.clone())
         .collect();
-    assert_eq!(ids, [31, 7, 9].map(crate::features::feature_id));
+    assert_eq!(ids, [31, 7, 9].map(crate::feature_list::feature_id));
     let (Container::Ordered { folders, .. }, _) = timeline_of(&single) else {
         panic!("the timeline is an ordered container");
     };

@@ -65,18 +65,17 @@ fn pcurve_vertex_case() -> (
     }
     let mut ir = cadmpeg_ir::document::CadIr::empty();
     for face_id in [10, 11] {
-        ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
-            id: cadmpeg_ir::ids::SurfaceId::mint(format!("creo:visibgeom:surface#{face_id}"))
-                .expect("identity grammar"),
-            geometry: cadmpeg_ir::geometry::SurfaceGeometry::Solved(
-                crate::test_support::plane_geometry(
+        ir.geometry
+            .surfaces
+            .push(cadmpeg_ir::geometry::Surface::new(
+                cadmpeg_ir::ids::SurfaceId::mint(format!("creo:visibgeom:surface#{face_id}"))
+                    .expect("identity grammar"),
+                cadmpeg_ir::geometry::SurfaceGeometry::Solved(crate::test_support::plane_geometry(
                     [0.0, 0.0, 0.0],
                     [0.0, 0.0, 1.0],
                     [1.0, 0.0, 0.0],
-                ),
-            ),
-            source_object: None,
-        });
+                )),
+            ));
     }
     let carriers = [10, 11]
         .into_iter()
@@ -84,7 +83,7 @@ fn pcurve_vertex_case() -> (
             (
                 face_id,
                 crate::decode::analytic::equations::CarrierEquation::Plane(
-                    crate::decode::analytic::equations::PlaneEquation {
+                    crate::plane::PlaneEquation {
                         origin: [0.0, 0.0, 0.0],
                         normal: [0.0, 0.0, 1.0],
                     },

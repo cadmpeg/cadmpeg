@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 /// A saved-toggle identity encoded as 32 lowercase hexadecimal digits.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[derive(Debug, Clone, Hash, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
 #[serde(try_from = "String")]
 pub(super) struct ToggleId(String);
 

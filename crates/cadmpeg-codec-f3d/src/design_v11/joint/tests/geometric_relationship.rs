@@ -805,10 +805,7 @@ fn an_unplaced_geometric_relationship_component_is_charged_once() {
             assert_eq!(
                 pick.context,
                 Some(PickContext::InContext {
-                    assembly: cadmpeg_ir::design::selection::DefinitionRef {
-                        definition: definition("root"),
-                        configuration: None,
-                    },
+                    assembly: cadmpeg_ir::design::selection::DefinitionRef::new(definition("root")),
                     own: (owner_count == 1).then(|| super::path(&["own"])),
                     target: Some(super::path(&[target])),
                 })
@@ -958,13 +955,10 @@ fn projected_geometric_relationships_pass_cadir_neutral_validation() {
         active_configuration: None,
         active_arrangements: std::collections::BTreeSet::new(),
         occurrences: BTreeMap::new(),
-        current: vec![CurrentState {
-            at: Position::After(last_member),
-            bodies: Vec::new(),
-            poses: BTreeMap::new(),
-            status: EvaluationStatus::Current,
-            native_ref: None,
-        }],
+        current: vec![CurrentState::new(
+            Position::After(last_member),
+            EvaluationStatus::Current,
+        )],
         unproduced: std::collections::BTreeSet::new(),
         unstated: None,
     });

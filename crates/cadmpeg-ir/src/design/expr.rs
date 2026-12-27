@@ -699,9 +699,10 @@ impl Function {
 }
 
 /// A quantity of geometry.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Measure {
     /// What the measure reads.
     pub kind: MeasureKind,
@@ -726,6 +727,7 @@ pub struct Measure {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum MeasureKind {
     /// The length of edges or curves.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -757,6 +759,7 @@ pub enum MeasureKind {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum MeasureTarget {
     /// The scope's whole current model.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
@@ -769,7 +772,7 @@ pub enum MeasureTarget {
 /// measures in side lists. `$i` in the text is `refs[i]` and `@i` is
 /// `measures[i]`; each reference and measure appears once in its list, in
 /// order of first use.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct NeutralWire<R> {

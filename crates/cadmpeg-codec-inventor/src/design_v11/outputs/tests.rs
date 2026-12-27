@@ -64,22 +64,14 @@ fn a_new_body_boundary_patch_generates_its_result_body() {
     use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
 
     let patch_op = || {
-        FeatureOperation::Patch(Box::new(Patch {
-            bounds: PatchBounds::Profile(Selection {
-                at: Anchor::Input,
-                picks: Picks::Unread,
-                native: None,
-            }),
-            passing: None,
-            planar: None,
-            simplified: None,
-            output: SheetOutput {
+        FeatureOperation::Patch(Box::new(Patch::new(
+            PatchBounds::Profile(Selection::new(Anchor::Input, Picks::Unread)),
+            SheetOutput {
                 solid: Some(Solidify::Sheet),
                 boolean: Some(Boolean::NewBody),
+                ..SheetOutput::new()
             },
-            native_options: BTreeMap::default(),
-            source_settings: BTreeMap::default(),
-        }))
+        )))
     };
 
     let (mut ir, body) = part(join(), join());
@@ -127,11 +119,6 @@ fn a_history_state_without_the_named_body_drops_its_name() {
     let scope = ir.design.scopes[0].definition.clone();
     let at = ir.design.scopes[0].current[0].at.clone();
     let removing = |id: &str, removed: Vec<RecordRef>| Evaluation {
-        id: EvaluationId::mint(id).expect("id"),
-        scope: scope.clone(),
-        configuration: None,
-        of: Evaluated::State(at.clone()),
-        status: EvaluationStatus::Current,
         content: Some(StateContent {
             base: StateBase::Current(at.clone()),
             delta: StateDelta {
@@ -139,7 +126,12 @@ fn a_history_state_without_the_named_body_drops_its_name() {
                 ..StateDelta::default()
             },
         }),
-        native_ref: None,
+        ..Evaluation::new(
+            EvaluationId::mint(id).expect("id"),
+            scope.clone(),
+            Evaluated::State(at.clone()),
+            EvaluationStatus::Current,
+        )
     };
     ir.design.evaluations.push(removing(
         "inventor:design:evaluation#0",

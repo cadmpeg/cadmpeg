@@ -267,6 +267,47 @@ fn repeated_name_keeps_first_member() {
 }
 
 #[test]
+fn repeated_name_with_identical_bytes_and_differing_metadata_is_given_up() {
+    for (central_offset, local_offset, patch_bytes) in [
+        (8, 6, 0x0800u16.to_le_bytes().as_slice()),
+        (16, 14, 0x1234_5678u32.to_le_bytes().as_slice()),
+    ] {
+        let mut bytes = members(&fixture("plate-fillet"), |rows| {
+            rows.insert("notes/first.txt".into(), b"same".to_vec());
+            rows.insert("notes/other.txt".into(), b"same".to_vec());
+        });
+        patch(
+            &mut bytes,
+            "notes/other.txt",
+            central_offset,
+            local_offset,
+            patch_bytes,
+        );
+        for offset in 0..bytes.len() - 15 {
+            if bytes[offset..].starts_with(b"notes/other.txt") {
+                bytes[offset..offset + 15].copy_from_slice(b"notes/first.txt");
+            }
+        }
+        let result = decode(&bytes);
+        assert_eq!(
+            has(
+                &result,
+                OnshapeLossCode::MemberUnreadable,
+                Charge::GivenUp(Cause::Unreadable)
+            ),
+            1,
+            "conflicting duplicate metadata at central+{central_offset} must charge GivenUp"
+        );
+        assert_eq!(
+            given_up_entries(&result, "notes/first.txt"),
+            1,
+            "conflicting duplicate metadata at central+{central_offset} must retain GivenUpPart"
+        );
+        validate(result);
+    }
+}
+
+#[test]
 fn two_directory_records_of_one_stored_span_are_one_part() {
     let mut bytes = members(&fixture("plate-fillet"), |rows| {
         rows.insert("notes/a.bin".into(), b"alias".to_vec());

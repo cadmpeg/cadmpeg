@@ -37,6 +37,14 @@ fn decode(bytes: &[u8]) -> Result<DecodeResult, CodecError> {
     decode_with(bytes, &DecodeOptions::default())
 }
 
+fn decode_container(bytes: &[u8]) -> Result<DecodeResult, CodecError> {
+    let options = DecodeOptions {
+        demand: DecodeDepth::Container.into(),
+        ..DecodeOptions::default()
+    };
+    decode_with(bytes, &options)
+}
+
 #[test]
 fn inspect_lists_every_member_with_its_role() {
     let summary = inspect(&assembly_package(b"body")).unwrap();
@@ -149,11 +157,7 @@ fn decode_classifies_the_package_and_gives_up_a_stream_with_an_unknown_opcode() 
 
 #[test]
 fn container_depth_decode_skips_the_model_stream() {
-    let options = DecodeOptions {
-        demand: DecodeDepth::Container.into(),
-        ..DecodeOptions::default()
-    };
-    let result = decode_with(&part_package(b"body"), &options).unwrap();
+    let result = decode_container(&part_package(b"body")).unwrap();
     assert!(!result.report().geometry_transferred());
     assert!(loss_kinds(&result).is_empty());
 }
@@ -238,14 +242,6 @@ fn hostile_packages_are_errors_and_never_panics() {
         Err(CodecError::WrongFormat(_))
     ));
 
-    let bad_wrapper = package_of(b"\xff\xff\xff\xff", &[]);
-    assert!(matches!(
-        decode(&bad_wrapper),
-        Err(CodecError::WrongFormat(_))
-    ));
-    let bad_tag = package_of(b";; HSF V19.10 \nQ", &[]);
-    assert!(matches!(decode(&bad_tag), Err(CodecError::Malformed(_))));
-
     let package = part_package(b"body");
     for len in [0, 1, 4, 30, 40, 100, package.len() / 2, package.len() - 1] {
         let cut = package.get(..len).unwrap();
@@ -272,6 +268,38 @@ fn hostile_packages_are_errors_and_never_panics() {
         loss_kinds(&result),
         [cadmpeg_ir::unknown::part::record_unreadable_kind()]
     );
+}
+
+#[test]
+fn a_model_member_whose_wrapper_does_not_read_is_given_up_alone() {
+    for (member, version) in [
+        (&b"\xff\xff\xff\xff"[..], None),
+        (b";; HSF V19.10 \nQ", Some("19.10")),
+    ] {
+        let package = package_of(member, &[]);
+        let mut expected = Vec::new();
+        if version.is_none() {
+            expected.push(EdrawingsLossCode::SourceDialectUnverified.kind());
+        }
+        let container = decode_container(&package).unwrap();
+        assert_eq!(loss_kinds(&container), expected);
+        expected.push(cadmpeg_ir::unknown::part::record_unreadable_kind());
+        let result = decode(&package).unwrap();
+        assert_eq!(loss_kinds(&result), expected);
+        for result in [&container, &result] {
+            assert_eq!(
+                result
+                    .ir()
+                    .source
+                    .as_ref()
+                    .unwrap()
+                    .attributes
+                    .get(&cadmpeg_core::nonblank_const!("hsf_version"))
+                    .map(String::as_str),
+                version
+            );
+        }
+    }
 }
 
 #[test]

@@ -56,28 +56,27 @@ fn selected_face_start_requires_unique_sketch_plane_coincidence() {
         profiles: Vec::new(),
         native_ref: None,
     };
-    let face = |id: &str, surface: &str| Face {
-        id: FaceId::mint(format!("test:model:face#{id}")).expect("identity grammar"),
-        shell: ShellId::mint("test:model:shell#shell").expect("identity grammar"),
-        surface: SurfaceId::mint(format!("test:model:surface#{surface}"))
-            .expect("identity grammar"),
-        sense: Sense::Forward,
-        loops: cadmpeg_ir::topology::FaceLoops::unspecified(Vec::new()),
-        name: None,
-        color: None,
-        tolerance: None,
+    let face = |id: &str, surface: &str| {
+        Face::new(
+            FaceId::mint(format!("test:model:face#{id}")).expect("identity grammar"),
+            ShellId::mint("test:model:shell#shell").expect("identity grammar"),
+            SurfaceId::mint(format!("test:model:surface#{surface}")).expect("identity grammar"),
+            Sense::Forward,
+            cadmpeg_ir::topology::FaceLoops::unspecified(Vec::new()),
+        )
     };
-    let plane = |id: &str, origin: Point3, normal: Vector3| Surface {
-        id: SurfaceId::mint(format!("test:model:surface#{id}")).expect("identity grammar"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                origin,
-                normal.unit().unwrap(),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .unwrap(),
-        )),
-        source_object: None,
+    let plane = |id: &str, origin: Point3, normal: Vector3| {
+        Surface::new(
+            SurfaceId::mint(format!("test:model:surface#{id}")).expect("identity grammar"),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                    origin,
+                    normal.unit().unwrap(),
+                    Vector3::new(1.0, 0.0, 0.0),
+                )
+                .unwrap(),
+            )),
+        )
     };
     let faces = [
         face("coincident", "surface-coincident"),
@@ -138,17 +137,18 @@ fn extrude_start_binds_the_one_active_face_coincident_with_the_sketch() {
         profiles: Vec::new(),
         native_ref: None,
     };
-    let plane = |id: &SurfaceId, z: f64| Surface {
-        id: id.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, z),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .unwrap(),
-        )),
-        source_object: None,
+    let plane = |id: &SurfaceId, z: f64| {
+        Surface::new(
+            id.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                    Point3::new(0.0, 0.0, z),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                )
+                .unwrap(),
+            )),
+        )
     };
     let (operand, group, mut faces) = start_geometry_fixture();
     let mut surfaces = vec![plane(&faces[0].surface, 2.0)];
@@ -262,28 +262,27 @@ fn extrude_target_geometry_requires_one_forward_parallel_plane() {
     const TARGET_LINEAR_TOLERANCE: f64 = 1.0e-9;
     const TARGET_ANGULAR_TOLERANCE: f64 = 1.0e-9;
 
-    let face_with_surface = |slot: i64, surface: &str| Face {
-        id: face(slot),
-        shell: ShellId::mint("test:model:shell#shell").expect("identity grammar"),
-        surface: SurfaceId::mint(format!("test:model:surface#{surface}"))
-            .expect("identity grammar"),
-        sense: Sense::Forward,
-        loops: cadmpeg_ir::topology::FaceLoops::unspecified(Vec::new()),
-        name: None,
-        color: None,
-        tolerance: None,
+    let face_with_surface = |slot: i64, surface: &str| {
+        Face::new(
+            face(slot),
+            ShellId::mint("test:model:shell#shell").expect("identity grammar"),
+            SurfaceId::mint(format!("test:model:surface#{surface}")).expect("identity grammar"),
+            Sense::Forward,
+            cadmpeg_ir::topology::FaceLoops::unspecified(Vec::new()),
+        )
     };
-    let plane = |id: &str, origin: Point3, normal: Vector3| Surface {
-        id: SurfaceId::mint(format!("test:model:surface#{id}")).expect("identity grammar"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                origin,
-                normal,
-                Vector3::new(0.0, 0.0, 1.0),
-            )
-            .unwrap(),
-        )),
-        source_object: None,
+    let plane = |id: &str, origin: Point3, normal: Vector3| {
+        Surface::new(
+            SurfaceId::mint(format!("test:model:surface#{id}")).expect("identity grammar"),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                    origin,
+                    normal,
+                    Vector3::new(0.0, 0.0, 1.0),
+                )
+                .unwrap(),
+            )),
+        )
     };
     let faces = [
         face_with_surface(1, "surface-forward"),

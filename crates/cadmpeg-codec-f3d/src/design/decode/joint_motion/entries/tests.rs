@@ -235,6 +235,20 @@ fn unparented(version: u32, occurrences: u32, joint: u32) -> Vec<u8> {
 }
 
 #[test]
+fn an_expression_that_is_no_text_leaves_the_record_unread() {
+    let broken = |out: &mut Vec<u8>| {
+        out.extend_from_slice(&[0; 8]);
+        let start = out.len();
+        entry(out, "6", std::f64::consts::PI, 2, 2, 0.6);
+        let unit = start + 4 + 1 + 4;
+        assert_eq!(out[unit..unit + 2], [b'6', 0]);
+        out[unit..unit + 2].copy_from_slice(&0xd800_u16.to_le_bytes());
+        out.extend_from_slice(&[0; 12]);
+    };
+    assert!(read(&record(2, broken), 2).is_none());
+}
+
+#[test]
 fn a_joint_of_another_document_is_no_joint_of_the_record() {
     type Write = fn(&mut Vec<u8>, u32, &str);
     let writes: [Write; 2] = [context_reference, linked_reference];

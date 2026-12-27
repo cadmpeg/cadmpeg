@@ -12,7 +12,9 @@ use cadmpeg_core::container::{CompressionMethod, ContainerRole, EntryStorage, Ve
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
-use cadmpeg_container::compound::{CompoundEntry, CompoundPrefixProbe, CompoundSnapshot};
+use cadmpeg_container::compound::{
+    CompoundEntry, CompoundPrefixProbe, CompoundSnapshot, MAGIC as COMPOUND_FILE_MAGIC,
+};
 use cadmpeg_container::compression::{explode_dcl_owned, inflate_deflate_owned};
 use cadmpeg_core::bytes::contains;
 use cadmpeg_core::decode::{
@@ -28,12 +30,14 @@ use cadmpeg_parasolid::xt::stream::DescriptionKind;
 mod configuration_bindings;
 pub(crate) mod native_layout;
 
+use crate::dialect::SldprtDialect;
 use crate::layout::block_frame_header as block_hdr;
 use crate::layout::cache_cell_header as cache_hdr;
 use crate::layout::outer_header as outer_hdr;
 use crate::layout::tail_directory_entry as dir_ent;
 use crate::layout::zlb_wrapper_header as zlb_hdr;
 use crate::parasolid::ZlibFrame;
+use crate::sole::unanimous_by;
 
 pub(crate) const MARKER: [u8; 6] = block_hdr::MARKER_VALUE;
 /// The stated `version` of the native outer header (spec §1.1).
@@ -73,7 +77,7 @@ pub(crate) fn payload_family(payload: &[u8]) -> PayloadFamily {
         PayloadFamily::PngPreview
     } else if is_bmp_thumbnail(payload) {
         PayloadFamily::BmpThumbnail
-    } else if payload.starts_with(&[0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]) {
+    } else if payload.starts_with(&COMPOUND_FILE_MAGIC) {
         PayloadFamily::Ole2
     } else if contains(payload, b"uoTempBodyTessData_c")
         || contains(payload, b"uoTempFaceTessData_c")
@@ -328,7 +332,6 @@ impl ContainerScan<'_> {
     }
 }
 
-pub(crate) const COMPOUND_FILE_MAGIC: [u8; 8] = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
 pub(crate) const WRAPPED_PAYLOAD_MAGIC: [u8; 16] = zlb_hdr::MAGIC_VALUE;
 
 pub(crate) fn contains_ascii_case_insensitive(haystack: &str, needle: &str) -> bool {
@@ -355,13 +358,7 @@ pub(crate) fn compound_paths_are_sldprt(
             && name
                 .get(name.len() - RESOLVED_FEATURES_SUFFIX.len()..)
                 .is_some_and(|tail| tail.eq_ignore_ascii_case(RESOLVED_FEATURES_SUFFIX));
-        model_version |= path
-            .split('/')
-            .next()
-            .and_then(|storage| storage.strip_prefix("_MO_VERSION_"))
-            .is_some_and(|version| {
-                !version.is_empty() && version.bytes().all(|byte| byte.is_ascii_digit())
-            });
+        model_version |= storage_version(path).is_some();
         false
     });
     information || (header && (resolved_features || model_version))
@@ -1980,20 +1977,91 @@ pub(crate) fn solidworks_envelope<'a>(
     scan.solidworks.first.as_ref()
 }
 
+/// Parses a `SolidWorks` version token. Zero states no version.
+pub(crate) fn parse_sw_version(value: &str) -> Option<u32> {
+    value
+        .trim_ascii()
+        .parse()
+        .ok()
+        .filter(|version| *version != 0)
+}
+
 /// Returns the first envelope's `swVersion` declaration verbatim.
 pub(crate) fn declared_sw_version<'a>(scan: &'a ContainerScan<'_>) -> Option<&'a str> {
     solidworks_envelope(scan).and_then(|envelope| envelope.sw_version.as_deref())
 }
 
 /// The version of the part: the `swVersion` declaration, else the version
-/// that the `_MO_VERSION_<n>` storage names give (`sldprt.md` §8.2).
+/// that the `_MO_VERSION_<n>` storage names give (`sldprt.md` §8.2). A
+/// declaration that is no version does not fall back to the storage names.
 pub(crate) fn part_version(scan: &ContainerScan<'_>) -> Option<u32> {
     declared_sw_version(scan)
         .or_else(|| storage_sw_version(scan))
-        .and_then(|version| version.trim().parse().ok())
+        .and_then(parse_sw_version)
 }
 
-const VERSION_STORAGE_PREFIX: &str = "_MO_VERSION_";
+/// The version that the archive walk reads the feature stream beside `config`
+/// with.
+pub(crate) fn walk_version(scan: &ContainerScan<'_>, config: &[u8]) -> Option<u32> {
+    stated_walk_version(declared_sw_version(scan), config, storage_sw_version(scan))
+}
+
+/// The version the walk reads a configuration with: the declared `swVersion`
+/// when it is a number, else the u32 at offset 22 of the `Config-N` stream
+/// when it lies in 9000..=40000, else `storage`, the version that the
+/// `_MO_VERSION_<n>` storage names give. `None` when the file states none of
+/// them: the walk does not substitute a grammar for an undeclared dialect.
+pub(crate) fn stated_walk_version(
+    declared: Option<&str>,
+    config: &[u8],
+    storage: Option<&str>,
+) -> Option<u32> {
+    declared
+        .and_then(parse_sw_version)
+        .or_else(|| View::u32_le_at(config, 22).filter(|value| (9000..=40000).contains(value)))
+        .or_else(|| storage.and_then(parse_sw_version))
+}
+
+/// Whether `name` names the `Contents/Config-<N>` stream of a configuration.
+pub(crate) fn is_configuration(name: &str) -> bool {
+    name.replace('\\', "/")
+        .to_ascii_lowercase()
+        .strip_prefix("contents/config-")
+        .is_some_and(|index| !index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
+/// The section name `name` with `/` separators and without `suffix`, which can
+/// have another case.
+pub(crate) fn section_stem(name: &str, suffix: &str) -> Option<String> {
+    let name = name.replace('\\', "/");
+    let (stem, end) = name.split_at_checked(name.len().checked_sub(suffix.len())?)?;
+    end.eq_ignore_ascii_case(suffix).then(|| stem.to_owned())
+}
+
+/// The first section named `wanted`, without regard to case, separator or
+/// compression suffix.
+pub(crate) fn section_named<'a>(scan: &'a ContainerScan<'_>, wanted: &str) -> Option<Section<'a>> {
+    scan.sections().find(|section| {
+        section.name().is_some_and(|name| {
+            unwrapped_name(name)
+                .replace('\\', "/")
+                .eq_ignore_ascii_case(wanted)
+        })
+    })
+}
+
+/// The payload of the section that [`section_named`] finds.
+pub(crate) fn section_payload<'a>(scan: &'a ContainerScan<'_>, wanted: &str) -> Option<&'a [u8]> {
+    section_named(scan, wanted).map(Section::payload)
+}
+
+/// The version that the storage name `_MO_VERSION_<n>` of `path` states.
+fn storage_version(path: &str) -> Option<&str> {
+    path.split('/')
+        .next()?
+        .strip_prefix("_MO_VERSION_")
+        .filter(|version| !version.is_empty() && version.bytes().all(|byte| byte.is_ascii_digit()))
+}
 
 pub(crate) fn storage_sw_versions<'a>(scan: &'a ContainerScan<'_>) -> Vec<(&'a str, &'a str)> {
     scan.sections()
@@ -2004,24 +2072,17 @@ pub(crate) fn storage_sw_versions<'a>(scan: &'a ContainerScan<'_>) -> Vec<(&'a s
                 .filter(|part| matches!(part.kind(), COMPOUND_STREAM_PART | NATIVE_BLOCK_PART))
                 .filter_map(|part| part.name()),
         )
-        .filter_map(|name| {
-            let rest = name.strip_prefix(VERSION_STORAGE_PREFIX)?;
-            let version = rest.split_once('/').map_or(rest, |(version, _)| version);
-            (!version.is_empty() && version.bytes().all(|byte| byte.is_ascii_digit()))
-                .then_some((name, version))
-        })
+        .filter_map(|name| Some((name, storage_version(name)?)))
         .collect()
 }
 
 pub(crate) fn storage_sw_version<'a>(scan: &'a ContainerScan<'_>) -> Option<&'a str> {
-    let versions = storage_sw_versions(scan);
-    let first = versions.first()?.1;
-    let row = crate::dialect::SldprtDialect::from_declaration(Some(first));
-    (row != crate::dialect::SldprtDialect::Unknown
-        && versions.iter().all(|(_, version)| {
-            crate::dialect::SldprtDialect::from_declaration(Some(version)) == row
-        }))
-    .then_some(first)
+    let row = |version: &str| SldprtDialect::from_declaration(Some(version));
+    let versions = storage_sw_versions(scan)
+        .into_iter()
+        .map(|(_, version)| version);
+    unanimous_by(versions, |a, b| row(a) == row(b))
+        .filter(|version| row(version) != SldprtDialect::Unknown)
 }
 
 #[cfg(test)]

@@ -83,9 +83,9 @@ fn unresolved_boundary_excludes_its_faces_and_keeps_other_faces() {
     );
     for resolved in [false, true] {
         let mut ir = cadmpeg_ir::document::CadIr::empty();
-        ir.geometry.curves.push(Curve {
-            id: cadmpeg_ir::ids::CurveId::compose(&crate::identity::VISIBGEOM_CURVE, 10),
-            geometry: CurveGeometry::Solved(if resolved {
+        ir.geometry.curves.push(Curve::new(
+            cadmpeg_ir::ids::CurveId::compose(&crate::identity::VISIBGEOM_CURVE, 10),
+            CurveGeometry::Solved(if resolved {
                 SolvedCurveGeometry::Line(
                     cadmpeg_ir::geometry::analytic::LineCurve::try_new(
                         Point3::new(0.0, 0.0, 0.0),
@@ -96,21 +96,17 @@ fn unresolved_boundary_excludes_its_faces_and_keeps_other_faces() {
             } else {
                 SolvedCurveGeometry::Unknown { record: None }
             }),
-            source_object: None,
-            parameter_range: None,
-        });
-        ir.geometry.curves.push(Curve {
-            id: cadmpeg_ir::ids::CurveId::compose(&crate::identity::VISIBGEOM_CURVE, 11),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+        ));
+        ir.geometry.curves.push(Curve::new(
+            cadmpeg_ir::ids::CurveId::compose(&crate::identity::VISIBGEOM_CURVE, 11),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(
                 cadmpeg_ir::geometry::analytic::LineCurve::try_new(
                     Point3::new(0.0, 0.0, 0.0),
                     Vector3::new(1.0, 0.0, 0.0).unit().expect("unit direction"),
                 )
                 .expect("line carrier"),
             )),
-            source_object: None,
-            parameter_range: None,
-        });
+        ));
         let mut faces = BTreeMap::from([
             (5, vec![&loops[0]]),
             (6, vec![&loops[1]]),
@@ -122,7 +118,7 @@ fn unresolved_boundary_excludes_its_faces_and_keeps_other_faces() {
             &mut faces,
             (
                 &ir,
-                &crate::decode::uniqueness::NumberedIdentityPositions::new(
+                &crate::uniqueness::NumberedIdentityPositions::new(
                     ir.geometry.curves.iter().map(|curve| curve.id.as_str()),
                     "creo:visibgeom:curve#",
                 ),

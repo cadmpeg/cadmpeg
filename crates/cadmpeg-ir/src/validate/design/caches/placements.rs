@@ -14,7 +14,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::super::records::DesignRecords;
 use super::super::warning;
 use crate::design::construction::FrameValue;
 use crate::design::container::Container;
@@ -24,6 +23,7 @@ use crate::design::ops::body::{ScaleFactors, TransformStep, Transformation};
 use crate::design::refs::Member;
 use crate::design::selection::{PickContext, PickTarget, Picks, StepRef};
 use crate::math::Vector3;
+use crate::queries::design::DesignRecords;
 use crate::report::check::Finding;
 use crate::transform::{Transform, Turn};
 

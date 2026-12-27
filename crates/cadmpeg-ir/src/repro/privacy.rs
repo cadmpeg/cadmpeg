@@ -2,6 +2,7 @@
 //! Privacy projection of fragment records.
 use super::{record, rows};
 use crate::native::privacy::{NativeFields, RecordFields};
+use crate::string_values::string_values;
 use cadmpeg_core::text::{hex_value, is_guid_hyphenated};
 use cadmpeg_core::CodecError;
 use serde_json::Value;
@@ -29,17 +30,13 @@ pub(super) fn strip(
         .filter_map(|row| record(&value, row)["id"].as_str().map(str::to_owned))
         .chain(roots.iter().cloned())
         .collect();
-    let mut pending = vec![&value];
-    while let Some(value) = pending.pop() {
-        match value {
-            Value::String(text) if crate::ids::is_valid_identity(text) => {
-                row_ids.push(text.clone());
-            }
-            Value::Array(values) => pending.extend(values),
-            Value::Object(fields) => pending.extend(fields.values()),
-            _ => {}
+    let mut named = Vec::new();
+    string_values(&value, &mut |text| {
+        if crate::ids::is_valid_identity(text) {
+            named.push(text.to_owned());
         }
-    }
+    })?;
+    row_ids.extend(named.into_iter().rev());
     for (index, id) in row_ids.iter().enumerate() {
         {
             let parts: Vec<&str> = id.splitn(3, ':').collect();

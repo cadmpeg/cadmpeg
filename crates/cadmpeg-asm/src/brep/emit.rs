@@ -33,8 +33,8 @@ use crate::nurbs::proc_surface::{
     LegacySweepLayout, LoftProfileData, OffsetSupport, ProceduralSurfaceCache, SweepLawOrFormula,
     TaperReference,
 };
-use crate::nurbs::reader::{millimetres, LEN_TO_MM};
 use crate::sab::{Record, Token};
+use crate::units::{millimetres, LEN_TO_MM};
 use cadmpeg_ir::attributes::AttributeTarget;
 use cadmpeg_ir::eval::edge_range::{canonical_conic_range, seam_allowance, snap_to_domain};
 use cadmpeg_ir::geometry::blends::{
@@ -68,15 +68,23 @@ pub(crate) const SAVED_EDGE_BODY_ORIGIN: cadmpeg_ir::ids::IdentityComponent =
     cadmpeg_ir::identity_component!("saved-edge-body");
 
 /// Return whether a body ID has the saved free-edge emitter origin.
+#[inline]
 #[must_use]
 pub fn is_saved_free_edge_body(id: &BodyId) -> bool {
-    let s = id.as_str();
-    if !s.contains(":saved-edge-body#") {
-        return false;
+    let bytes = id.as_str().as_bytes();
+    let mut i = bytes.len();
+    while i > 0 {
+        i -= 1;
+        if bytes[i] == b':' {
+            let tail = &bytes[i + 1..];
+            let origin = SAVED_EDGE_BODY_ORIGIN;
+            let prefix = origin.as_str().as_bytes();
+            return tail.len() > prefix.len()
+                && tail[..prefix.len()] == *prefix
+                && tail[prefix.len()] == b'#';
+        }
     }
-    s.rsplit_once(':')
-        .and_then(|(_, tail)| tail.split_once('#'))
-        .is_some_and(|(origin, _)| origin == SAVED_EDGE_BODY_ORIGIN.as_str())
+    false
 }
 
 #[cfg(test)]
@@ -180,8 +188,11 @@ use super::topology::{
     subshell_ancestor_shells_dense,
 };
 #[cfg(test)]
-use super::{id, FastSet, Reachable};
-use super::{AsmBrep, Carriers, FastMap, WireShellTopology};
+use super::{id, Reachable};
+use super::{AsmBrep, Carriers, WireShellTopology};
+use crate::fast_hash::FastMap;
+#[cfg(test)]
+use crate::fast_hash::FastSet;
 use cadmpeg_core::graph::follow;
 use std::ops::ControlFlow;
 const EPS_TOLERANT_COEDGE_KNOT_END: f64 = 1.0e-12;
@@ -3297,7 +3308,7 @@ pub(super) fn emit_carrier_curve_dense(
                             .map_err(|_| "two-sided offset fields are not finite and ordered")?,
                         )
                     }
-                    ProceduralCurveConstruction::Intersection(embedded, discontinuity_flag) => {
+                    ProceduralCurveConstruction::Intersection(embedded, asm) => {
                         let surfaces =
                             emit_curve_support_slots(out, i, format, embedded.surfaces);
                         let pcurves = embedded
@@ -3309,9 +3320,7 @@ pub(super) fn emit_carrier_curve_dense(
                                 embedded.parameter_range,
                                 embedded.discontinuities,
                             )?,
-                            asm: Some(cadmpeg_ir::geometry::procedural_curves::IntersectionAsm {
-                                discontinuity_flag,
-                            }),
+                            asm,
                             cache: None,
                         }
                     }

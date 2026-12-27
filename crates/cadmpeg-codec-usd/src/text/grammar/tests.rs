@@ -2,7 +2,8 @@
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
-use super::{parse_layer, unescape, DOCUMENTATION_KEY};
+use super::{unescape, DOCUMENTATION_KEY};
+use crate::test_support::parse_layer;
 use crate::text::syntax::{
     AttributeField, AttributeValue, DictionaryValue, Layer, ListOp, MetaValue, Number, Numbers,
     Packed, PathList, PropertySpec, RelationshipField, Specifier, Value, Variability,

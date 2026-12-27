@@ -12,9 +12,10 @@ use crate::transform::Transform;
 /// An override of one occurrence below an occurrence, by its path from the
 /// occurrence. For one path, a field that a configuration's entry states wins
 /// over its parent's resolved entry, which wins over the base list's.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct NestedOverride {
     /// The nested occurrence's path. It states no step configuration.
     pub path: OccurrencePath,

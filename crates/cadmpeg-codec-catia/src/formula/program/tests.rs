@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
-use cadmpeg_ir::design::edit::Value;
+use cadmpeg_ir::design::expr_eval::Value;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::program::Statement;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
@@ -34,10 +34,7 @@ fn operands() -> Vec<(String, Operand)> {
             ValueKind::Integer,
         ])
         .map(|(ordinal, kind)| {
-            let reference = ParameterRef {
-                target: RefTarget::Parameter(id(ordinal)),
-                through: None,
-            };
+            let reference = ParameterRef::new(RefTarget::Parameter(id(ordinal)));
             (format!("#{ordinal}_"), Operand::Parameter(reference, kind))
         })
         .collect::<Vec<_>>();

@@ -696,13 +696,13 @@ assigns control geometry, continuity, or terminal semantics.
 
 ### OM-68. `Mirror Feature` construction roles
 
-**Question.** Which serialized fields define the seed features and the mirror plane of a `Mirror Feature` operation?
+**Question.** Which serialized fields define the seed features of a `Mirror Feature` operation?
 
-**Known.** `siemens_nx.md` §7.1 defines the `Mirror Feature` label as a mirror of features about a plane. The decoder states the operation as a mirror pattern whose seed feature selection and mirror plane are unread inputs; the operation carries the construction-incomplete loss.
+**Known.** `siemens_nx.md` §7.1 defines the `Mirror Feature` label as a mirror of features about a plane. The decoder resolves the mirror plane from a unique linked `DatumPlane` object or from the inline 3×4 Householder reflection matrix (`ff 06 ff ff ff ff 01 ff 00 00 01 02 <matrix_cls>`). The seed feature selection remains an unread input, so the operation still carries the construction-incomplete loss.
 
-**Need.** We must identify the seed features and the mirror plane to construct a complete neutral feature-mirror operation.
+**Need.** We must identify the seed features to construct a complete neutral feature-mirror operation.
 
-**Conflict.** The operation label identifies the family, but no admitted object-index or payload lane assigns seed-feature or mirror-plane roles.
+**Conflict.** The operation label and reflection matrix identify the family and mirror plane, but no admitted object-index or payload lane assigns the seed-feature role.
 
 ### OM-58. `SUBDIVISION_BODY` construction roles
 
@@ -791,7 +791,12 @@ The decoder reads four other states by assumption, and charges `history.body-rec
 - `disposition` as a direct token other than `02`: the same as `02`.
 - A body image that no record names: a historical or tool body.
 
-**Need.** Confirm the four assumed readings. Identify the member that `disposition` serializes and the meaning of its one-byte values, of `81 0f`, and of other values. Identify the meaning of `blank` values other than `00` and `04`, and of `body_kind` values other than 2, 3, and 4.
+A `color` token of a body or face record holds a palette index plus one. The decoder
+gives no color for index zero, the background entry. The one-byte color token of an
+`RMFastLoad` row (§7.1) is read as the index itself, which differs from the token of
+these records by one.
+
+**Need.** Confirm the four assumed readings. Identify the member that `disposition` serializes and the meaning of its one-byte values, of `81 0f`, and of other values. Identify the meaning of `blank` values other than `00` and `04`, and of `body_kind` values other than 2, 3, and 4. Give a body and a face the background color, and a body a color with an index below 127, and compare the stored tokens of the model section and of the `RMFastLoad` rows.
 
 **Conflict.** The terminal-lineage statuses can mark plain-stream bodies as terminal, also in parts whose NX-written STEP exports omit those bodies. §7.2 states that historical and tool bodies can own partition streams, so a partition stream does not by itself mark a body as current.
 
@@ -841,7 +846,7 @@ A current entity of one result `GROUP` can be older than the `GROUP`, or newer o
 
 **Question.** Which serialized OM fields bind the remaining unread operands of `EXTRUDE`, `HOLE PACKAGE`, `CHAMFER`, `BLEND`, `THICKEN_SHEET`, and `RIB` operations (such as face or edge selections, hole thread standards and start/end chamfers, rib wall thickness, and profiles without an earlier owning sketch)?
 
-**Known.** `siemens_nx.md` §7.1 defines cross-section OM joins that project `EXTRUDE` limits, direction, Boolean mode, and owning sketch profile, `SWP104` revolve and tube operands, `BLEND` constant radius, `CHAMFER` size expressions, `SHELL` wall thickness, `DRAFT` angle, pull direction, and neutral plane, `Mirror Feature` datum plane, `CYLINDER`, `SPHERE`, and `BLOCK` primitive dimensions and placements, `THICKEN_SHEET` one-side wall thickness, `SIMPLE HOLE` / `HOLE PACKAGE` / `CBORE_HOLE` / `CSUNK_HOLE` diameters, depths, counterbore/countersink heads, drill-point or flat bottoms, and placements, and linear/circular `Pattern Feature` and `Pattern Geometry` layouts, while charging `nx/feature.construction-incomplete` for selections and operands not read from the OM payload (such as edge, face, or seed picks, hole thread standards, rib operands, and profile curves without an earlier owning sketch).
+**Known.** `siemens_nx.md` §7.1 defines cross-section OM joins that project `EXTRUDE` limits (including `UGS::SNAP_TO_selected` as `Limit::ToGeometry` with an unread target and no offset), direction, Boolean mode, and owning sketch profile, `SWP104` revolve and tube operands, `BLEND` constant radius, `CHAMFER` size expressions, `SHELL` wall thickness, `DRAFT` angle, pull direction, and neutral plane, `Mirror Feature` datum plane or inline Householder reflection matrix, `CYLINDER`, `SPHERE`, and `BLOCK` primitive dimensions and placements, `THICKEN_SHEET` one-side wall thickness, `SIMPLE HOLE` / `HOLE PACKAGE` / `CBORE_HOLE` / `CSUNK_HOLE` diameters, depths, until-selected limits (with an unread target and no offset), counterbore/countersink heads, drill-point or flat bottoms, and placements, and linear/circular `Pattern Feature` and `Pattern Geometry` layouts, while charging `nx/feature.construction-incomplete` for selections and operands not read from the OM payload (such as edge, face, or seed picks, until-selected target references and offset frames, hole thread standards, rib operands, and profile curves without an earlier owning sketch).
 
 **Need.** For each family, save a minimal single-feature part twice, changing one authored control (edge or face selection, thread standard, or rib thickness) per save, and compare the operation payload frames and referenced objects.
 
@@ -969,7 +974,18 @@ The closure test only exercises already-populated `ParasolidAttributeFieldUse` v
 
 **Question.** Which JT major versions decode to tessellations, and which reject or yield nothing?
 
-**Known.** `jt.md` §1 parses the `Version ` major and minor components and rejects missing, nondecimal, or oversized components. Scene-graph nodes use the pre-10 framing below major 10 and the byte-wide version at major 10 and later. Tri-strip shape-LOD elements decode at major 9 with pre-10 partition and range-LOD nodes. Shape segments at other majors, and major 10 and later scene segments, pass through decode unhandled.
+**Known.** `jt.md` §1 parses the `Version ` major and minor components and rejects missing, nondecimal, or oversized components. The table records current support per stage in the NX `DisplayJT` path (`cadmpeg-jt` parses both pre-10 and major-10 headers, tables of contents, and base-node framing):
+
+| Stage | Major below 9 | 9 | 10 and later |
+|---|---|---|---|
+| Header | Yes (105 bytes) | Yes (105 bytes) | Parsed by `cadmpeg-jt` (109 bytes); skipped in NX `DisplayJT` |
+| Table of contents, segments | Yes (28-byte entries) | Yes (28-byte entries) | No (32-byte entries not admitted in NX `DisplayJT`) |
+| Common node data | Yes | Yes | No in NX `DisplayJT` (`cadmpeg-jt` has byte-wide version framing) |
+| Partition and range-LOD nodes | Yes | Yes | No |
+| Group, instance, transform, material, tri-strip nodes | No | Yes | No |
+| Meshes | No | Yes | No |
+
+A document with a non-9 major version, non-little-endian byte order, or a segment using an unsupported compression algorithm emits `nx/container.display-jt-unread` once per document naming the reason.
 
 **Need.** We must record the version envelope to distinguish an unsupported JT generation from a malformed document.
 

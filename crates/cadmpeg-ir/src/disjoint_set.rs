@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::hash::Hash;
 
-use crate::index::FastBuildHasher;
+use crate::identity_hash::FastBuildHasher;
 
 /// The root of `node`, pointing each node on the path directly at it.
 pub fn root(parents: &mut [usize], node: usize) -> usize {
@@ -79,7 +79,7 @@ pub fn groups(labels: &[usize]) -> Vec<Vec<usize>> {
 
 /// Which of a number of items to flip, from pairs that must flip together or
 /// apart.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, cadmpeg_derive::New)]
 pub struct Flips {
     /// Whether each item flips.
     pub flipped: Vec<bool>,

@@ -169,12 +169,7 @@ pub(crate) fn read(
                 || frame.design_type.module != "Geometry"
                 || !frame
                     .design_type
-                    .base_type_guid
-                    .value()
-                    .is_some_and(|base| {
-                        base.as_str()
-                            .eq_ignore_ascii_case("A7AEA631-985B-4DD1-8CE2-DE2C-14B54081")
-                    })
+                    .has_base("A7AEA631-985B-4DD1-8CE2-DE2C-14B54081")
             {
                 continue;
             }
@@ -206,14 +201,9 @@ pub(crate) fn read(
                 .map(|owner| crate::record_ids::neutral_component_id(&owner.context_uuid));
             collection_owners.insert(frame.entity_id, definition.clone());
             for member in collection.members {
-                match entities.entry(member) {
-                    std::collections::btree_map::Entry::Vacant(entry) => {
-                        entry.insert(definition.clone());
-                    }
-                    std::collections::btree_map::Entry::Occupied(mut entry) => {
-                        entry.insert(None);
-                    }
-                }
+                cadmpeg_core::decode::insert_unique_with(&mut entities, member, || {
+                    definition.clone()
+                });
             }
         }
         for member in root_members {

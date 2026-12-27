@@ -13,8 +13,9 @@ mod table;
 
 use std::collections::BTreeSet;
 
+use crate::schema::physics::JointType;
 use crate::schema::{attribute, Issues};
-use crate::stage::Prim;
+use crate::stage::{Prim, Stage};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Holder {
@@ -266,6 +267,7 @@ pub(crate) enum Read {
 }
 
 pub(crate) fn read(
+    stage: &Stage<'_>,
     prim: &Prim<'_>,
     schema: &str,
     freedom: Option<Freedom>,
@@ -290,7 +292,7 @@ pub(crate) fn read(
             continue;
         };
         let unit = if matches!(spec.value, Value::Real | Value::Reals) {
-            resolve(spec.unit, prim, instance, freedom, issues)
+            resolve(spec.unit, stage, prim, instance, freedom, issues)
         } else {
             Some(Dim::NONE)
         };
@@ -328,6 +330,7 @@ pub(crate) fn read(
 
 fn resolve(
     unit: Unit,
+    stage: &Stage<'_>,
     prim: &Prim<'_>,
     instance: Option<&str>,
     freedom: Option<Freedom>,
@@ -346,11 +349,21 @@ fn resolve(
         },
         Unit::MimicGearing => {
             let follower = freedom?;
-            let axis_name = format!("physxMimicJoint:{}:referenceJointAxis", instance?);
-            let reference = crate::schema::token(prim, &axis_name, issues)
-                .as_deref()
-                .and_then(axis_freedom)
-                .unwrap_or(Freedom::Angular);
+            let reference = match instance {
+                Some(instance) => {
+                    let axis = format!("physxMimicJoint:{instance}:referenceJointAxis");
+                    crate::schema::token(prim, &axis, issues)
+                        .as_deref()
+                        .and_then(axis_freedom)
+                        .unwrap_or(Freedom::Angular)
+                }
+                None => prim
+                    .relationship_targets("newton:mimicJoint")
+                    .first()
+                    .and_then(|leader| stage.find(leader)?.type_name())
+                    .and_then(JointType::of)
+                    .map_or(follower, JointType::freedom),
+            };
             of(follower).over(of(reference))
         }
         Unit::Switched { switch, off, on } => {

@@ -13,7 +13,9 @@
 //! names each point of a curve where two such point entities tie. A relation
 //! on such a point of a curve names that point entity, else a point entity
 //! minted there. The stored sketch origin point is the operand
-//! `Frame(Origin)` and no entity (§6.1). A native relation states each
+//! `Frame(Origin)` and no entity (§6.1); a line whose middle is the origin
+//! names the point entity that a coincidence holds there, else one minted
+//! there with its coincidence. A native relation states each
 //! operand its record holds. A dimension that binds no parameter of its scope states the value
 //! that its parameter record stores, and a reference dimension binds a
 //! `Driven` parameter minted for it. Text states its frame, path, or anchor.
@@ -444,20 +446,27 @@ pub(super) struct Records<'a> {
 }
 
 impl<'a> Records<'a> {
-    pub(super) fn new(sketches: &'a sketches::Sketches, parameters: &'a [Parameter]) -> Self {
+    pub(super) fn new(
+        sketches: &'a sketches::Sketches,
+        parameters: &'a [Parameter],
+        losses: &mut Vec<LossNote>,
+    ) -> Self {
+        let mut stray = Vec::new();
         let mut planar = sketches
             .planar
             .iter()
             .map(|sketch| (&sketch.id, Held::new(sketch)))
             .collect::<HashMap<_, PlanarRecords<'_>>>();
         for entity in &sketches.entities {
-            if let Some(held) = planar.get_mut(&entity.sketch) {
-                held.entities.push(entity);
+            match planar.get_mut(&entity.sketch) {
+                Some(held) => held.entities.push(entity),
+                None => stray.push((entity.id().to_string(), entity.sketch.to_string())),
             }
         }
         for constraint in &sketches.constraints {
-            if let Some(held) = planar.get_mut(&constraint.sketch) {
-                held.constraints.push(constraint);
+            match planar.get_mut(&constraint.sketch) {
+                Some(held) => held.constraints.push(constraint),
+                None => stray.push((constraint.id.to_string(), constraint.sketch.to_string())),
             }
         }
         let mut spatial = sketches
@@ -466,14 +475,22 @@ impl<'a> Records<'a> {
             .map(|sketch| (&sketch.id, Held::new(sketch)))
             .collect::<HashMap<_, SpatialRecords<'_>>>();
         for entity in &sketches.spatial_entities {
-            if let Some(held) = spatial.get_mut(&entity.sketch) {
-                held.entities.push(entity);
+            match spatial.get_mut(&entity.sketch) {
+                Some(held) => held.entities.push(entity),
+                None => stray.push((entity.id().to_string(), entity.sketch.to_string())),
             }
         }
         for constraint in &sketches.spatial_constraints {
-            if let Some(held) = spatial.get_mut(&constraint.sketch) {
-                held.constraints.push(constraint);
+            match spatial.get_mut(&constraint.sketch) {
+                Some(held) => held.constraints.push(constraint),
+                None => stray.push((constraint.id.to_string(), constraint.sketch.to_string())),
             }
+        }
+        if let Some((record, sketch)) = stray.first() {
+            losses.push(F3dLossCode::SketchPlacementUnprojected.note(format!(
+                "{} sketch entities and relations, first {record}, name a sketch that the model does not state, first {sketch}; the model omits them.",
+                stray.len()
+            )));
         }
         Self {
             planar,
@@ -504,6 +521,19 @@ pub(super) struct Scope<'a> {
     pub(super) definition: &'a ProductDefinitionId,
     pub(super) unordered: &'a BTreeSet<FeatureId>,
     pub(super) parameters: &'a [&'a DesignParameter],
+}
+
+impl Scope<'_> {
+    fn native_quantity(&self, parameter: &ParameterId) -> Option<Quantity> {
+        self.parameters
+            .iter()
+            .find(|candidate| &candidate.id == parameter)
+            .and_then(|candidate| match candidate.kind {
+                Some(ValueKind::Quantity(quantity)) => Some(quantity),
+                _ => None,
+            })
+            .or_else(|| self.records.stored_quantity(parameter))
+    }
 }
 
 #[derive(Default)]
@@ -620,10 +650,8 @@ impl Incidence {
         let mut source = super::read::record(derived.source);
         source.at = at.clone();
         Some(Derivation {
-            mode: derived.mode.clone(),
-            source,
             piece: derived.piece,
-            link: None,
+            ..Derivation::new(derived.mode.clone(), source)
         })
     }
 
@@ -801,6 +829,7 @@ fn restate(
 ) -> Result<(), ResourceLimit> {
     let record = held.sketch;
     let mut derived = DerivedEntities::default();
+    let before = out.entities.len();
     let mut layouts = text::Layouts::new(held);
     let mut points = Points::new(
         scope.ctx,
@@ -846,20 +875,15 @@ fn restate(
             }
         };
         out.entities.push(SketchEntity {
-            id: entity.id().clone(),
-            sketch: record.id.clone(),
-            definition,
             roles: points.roles(entity.id()),
             construction: if entity.construction {
                 Some(true)
             } else {
                 scope.incidence.construction(entity.native_ref.as_deref())
             },
-            centerline: None,
-            native: None,
             native_options,
-            source_settings: NativeOptions::new(),
             native_ref: entity.native_ref.clone().and_then(native_record_id),
+            ..SketchEntity::new(entity.id().clone(), record.id.clone(), definition)
         });
     }
     derived.charge(&record.id.to_string(), losses);
@@ -872,6 +896,7 @@ fn restate(
         points.locate(scope.ctx, &stated.places())?;
     }
     out.entities.extend(points.minted(&record.id));
+    points.hold_origin(out.entities.get(before..).unwrap_or_default(), &stated);
     for (constraint, (name, stated)) in held.constraints.iter().zip(&stated) {
         if layouts.consumed(&constraint.id) {
             continue;
@@ -925,39 +950,29 @@ fn restate(
         );
     }
     out.records.push(Sketch {
-        loops: Vec::new(),
-        id: record.id.clone(),
-        owner: owner.clone(),
         name: record.name.clone(),
-        plane: SketchPlane::Placed(Box::new(Construction {
-            inputs: vec![ConstructionInput {
-                role: None,
-                reference: Some(InputReference::Picks(Selection {
-                    at: anchor,
-                    picks: Picks::Unread,
-                    native: None,
-                })),
-                value: None,
-                reversed: None,
-            }],
-            resolved: FrameValue::from_normal_and_u_axis(
-                record.frame.origin,
-                record.frame.normal,
-                record.frame.u_axis,
-            ),
-            after: Vec::new(),
-            solution: None,
-            mode: None,
-            resolved_in: BTreeMap::new(),
-        })),
         origin: record.origin,
-        solve: SketchSolve {
-            state: None,
-            status: EvaluationStatus::Current,
-        },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
         native_ref: record.native_ref.clone().and_then(native_record_id),
+        ..Sketch::new(
+            record.id.clone(),
+            owner.clone(),
+            SketchPlane::Placed(Box::new(Construction {
+                inputs: vec![ConstructionInput {
+                    reference: Some(InputReference::Picks(Selection::new(anchor, Picks::Unread))),
+                    ..ConstructionInput::new()
+                }],
+                resolved: FrameValue::from_normal_and_u_axis(
+                    record.frame.origin,
+                    record.frame.normal,
+                    record.frame.u_axis,
+                ),
+                after: Vec::new(),
+                solution: None,
+                mode: None,
+                resolved_in: BTreeMap::new(),
+            })),
+            SketchSolve::new(EvaluationStatus::Current),
+        )
     });
     Ok(())
 }
@@ -1096,15 +1111,7 @@ fn relation(
     }
     let parameter = relations::parameter(kind);
     let quantity = parameter.and_then(|parameter| match kind {
-        sketches::SketchConstraintDefinition::Native { .. } => scope
-            .parameters
-            .iter()
-            .find(|candidate| &candidate.id == parameter)
-            .and_then(|candidate| match candidate.kind {
-                Some(ValueKind::Quantity(quantity)) => Some(quantity),
-                _ => None,
-            })
-            .or_else(|| scope.records.stored_quantity(parameter)),
+        sketches::SketchConstraintDefinition::Native { .. } => scope.native_quantity(parameter),
         _ => Some(stated.quantity().unwrap_or(Quantity::LENGTH)),
     });
     let reference = constraint.driving == Some(false);
@@ -1117,6 +1124,7 @@ fn relation(
     let statement = stated
         .typed(points, value.as_ref(), reference)
         .or_else(|| relations::compound(kind, value.as_ref(), points))
+        .or_else(|| points.origin_midpoint(stated, &constraint.sketch, &mut out.entities))
         .unwrap_or_else(|| {
             let stored = relations::stored(kind, points, at);
             let values = value.into_iter().collect();
@@ -1146,7 +1154,12 @@ fn dimension(
         let stored = scope.records.stored_value(parameter, quantity);
         stored.and_then(|stored| ScalarDimension::literal(stored, quantity))
     };
-    (bound, value)
+    let valueless = reference
+        && out
+            .parameters
+            .iter()
+            .any(|minted| &minted.id == parameter && minted.value.is_none());
+    (bound && !valueless, value)
 }
 
 fn mint(

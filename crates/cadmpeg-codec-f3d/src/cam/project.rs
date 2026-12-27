@@ -43,11 +43,10 @@ pub(crate) fn store(
     Ok(())
 }
 
-pub(crate) fn retained_for_decode(
-    ctx: &DecodeContext<'_>,
-    token: NativeToken,
-    ir: &CadIr,
-) -> Result<Manufacturing, CodecError> {
+#[cfg(test)]
+pub(crate) fn retained(ir: &CadIr) -> Result<Manufacturing, CodecError> {
+    let ctx = &cadmpeg_core::decode::test_support::service_decode_context();
+    let token = cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec);
     let Some(namespace) = ir.native.own(token) else {
         return Ok(Manufacturing::default());
     };
@@ -58,56 +57,36 @@ pub(crate) fn retained_for_decode(
             .map_err(native_error)?,
         tools: cadmpeg_f3d_native::native::load_cam_tools(ctx, namespace).map_err(native_error)?,
     };
-    cam.setups.sort_by(|left, right| {
-        (&left.source.member, left.source.start).cmp(&(&right.source.member, right.source.start))
-    });
-    cam.operations.sort_by(|left, right| {
-        (&left.source.member, left.source.start).cmp(&(&right.source.member, right.source.start))
-    });
-    cam.tools.sort_by(|left, right| {
-        (&left.source.member, left.source.start).cmp(&(&right.source.member, right.source.start))
-    });
+    cam.setups
+        .sort_by_cached_key(|setup| (setup.source.member.clone(), setup.source.start));
+    cam.operations
+        .sort_by_cached_key(|operation| (operation.source.member.clone(), operation.source.start));
+    cam.tools
+        .sort_by_cached_key(|tool| (tool.source.member.clone(), tool.source.start));
     Ok(cam)
-}
-
-#[cfg(test)]
-pub(crate) fn retained(ir: &CadIr) -> Result<Manufacturing, CodecError> {
-    retained_for_decode(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        ir,
-    )
-}
-
-pub(crate) fn recover(
-    result: Result<(), CodecError>,
-    losses: &mut Vec<LossNote>,
-    item: &str,
-) -> Result<(), CodecError> {
-    match result {
-        Ok(()) => Ok(()),
-        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-        Err(error) => {
-            losses.push(F3dLossCode::CamDocumentUnreadable.note(format!("CAM {item}: {error}")));
-            Ok(())
-        }
-    }
 }
 
 pub(crate) fn collect(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
     scan: &crate::container::ContainerScan<'_>,
+    archive_member: Option<&str>,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let mut cam = Manufacturing::default();
-    super::read(ctx, scan, &mut cam, losses)?;
+    super::read(ctx, scan, archive_member, &mut cam, losses)?;
     if cam.is_empty() {
         return Ok(());
     }
     let result = admit(ctx, token, ir, &cam, losses);
-    recover(result, losses, "native projection")
+    crate::design::decode::record::contain(result, |error| {
+        losses.push(
+            F3dLossCode::CamDocumentUnreadable.note(format!("CAM native projection: {error}")),
+        );
+        Ok(())
+    })?;
+    Ok(())
 }
 
 fn admit(
@@ -165,34 +144,6 @@ pub(crate) fn projection(ir: &CadIr) -> Projection {
         tools: cadmpeg_f3d_native::native::arena_json_values(ns, "cam_tool_definitions").unwrap(),
         parameters: cadmpeg_f3d_native::native::arena_json_values(ns, "cam_parameters").unwrap(),
     }
-}
-
-pub(crate) fn scope(
-    ctx: &DecodeContext<'_>,
-    token: NativeToken,
-    ir: &mut CadIr,
-    member: &str,
-    losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
-    recover(scope_inner(ctx, token, ir, member, losses), losses, member)
-}
-
-fn scope_inner(
-    ctx: &DecodeContext<'_>,
-    token: NativeToken,
-    ir: &mut CadIr,
-    member: &str,
-    losses: &mut [LossNote],
-) -> Result<(), CodecError> {
-    let mut cam = retained_for_decode(ctx, token, ir)?;
-    if cam.is_empty() {
-        return Ok(());
-    }
-    super::scope_member(&mut cam, member, losses)?;
-    let mut projection = Projection::default();
-    project(ctx, &mut projection, &cam, &mut Vec::new())?;
-    projection.store(ctx, token, ir)?;
-    store(ctx, token, ir, &cam)
 }
 
 type Dim = (i32, i32, i32);

@@ -14,7 +14,7 @@ use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
 
 use crate::records::{Feature, FeatureHistory, ObjectId};
-use crate::sole::unanimous;
+use crate::sole::{sole, unanimous};
 
 fn idless_legacy_startup_shape(records: &[Feature], classes: &[Option<&str>]) -> bool {
     let [front, top, right, origin, sketch, extrusion] = records else {
@@ -346,18 +346,17 @@ pub(crate) fn history_classes<'a, L: Borrow<FeatureInputLane>>(
         for history in histories {
             let history_bound = &mut bound[history_start..history_start + history.features.len()];
             history_start += history.features.len();
-            let (first, second) = {
-                let mut candidates = history
+            let index = sole(
+                history
                     .features
                     .windows(6)
                     .enumerate()
                     .filter(|(index, records)| {
                         idless_legacy_startup_shape(records, &history_bound[*index..*index + 6])
                     })
-                    .map(|(index, _)| index);
-                (candidates.next(), candidates.next())
-            };
-            if let (Some(index), None) = (first, second) {
+                    .map(|(index, _)| index),
+            );
+            if let Some(index) = index {
                 for (bound, class) in history_bound[index..index + 6].iter_mut().zip(classes) {
                     *bound = Some(*class);
                 }
@@ -527,10 +526,7 @@ fn legacy_repeated_hole_wizard_classes<'h, 'a>(
         history_start += history.features.len();
         for feature in &history.features {
             if !feature.name.is_empty() {
-                by_name
-                    .entry(&feature.name)
-                    .and_modify(|candidate| *candidate = None)
-                    .or_insert(Some(feature));
+                cadmpeg_core::decode::insert_unique(&mut by_name, &feature.name, feature);
             }
         }
         for (records, classes) in history.features.windows(3).zip(history_classes.windows(3)) {

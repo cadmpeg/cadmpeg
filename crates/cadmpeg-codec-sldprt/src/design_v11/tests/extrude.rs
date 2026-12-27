@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::brep::attrib::NativeIdentity;
+use crate::test_support::carchive::walk_of;
 use crate::test_support::tessellation::open_top_mesh;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write;
@@ -315,7 +316,9 @@ fn an_extrude_ends_at_the_body_that_its_end_names() {
     for (producer, known) in [(8, true), (999, false)] {
         let body = Termination::Body {
             condition: FaceCondition::ToFace,
-            list: vec![74, producer, 7, 0, 1],
+            body: Box::new(crate::carchive::reader::WalkedEntity::Body(Some(vec![
+                74, producer, 7, 0, 1,
+            ]))),
         };
         let boss = ended(&[], Some(body));
         let (_, Limit::ToGeometry { target, .. }) = ends(&boss) else {
@@ -334,7 +337,9 @@ fn an_extrude_ends_at_the_body_that_its_end_names() {
 fn an_end_at_a_body_keeps_the_depth_that_it_does_not_use() {
     let body = Termination::Body {
         condition: FaceCondition::ToFace,
-        list: vec![74, 8, 7, 0, 1],
+        body: Box::new(crate::carchive::reader::WalkedEntity::Body(Some(vec![
+            74, 8, 7, 0, 1,
+        ]))),
     };
     let boss = ended(&[("D1", "10")], Some(body));
     let (_, Limit::ToGeometry { offset: None, .. }) = ends(&boss) else {
@@ -1269,7 +1274,7 @@ fn a_wall_on_both_sides_of_an_open_profile_takes_its_sides_from_the_solid() {
             }
             stated.sketches[0].profiles = crate::design_read::sketches::SketchProfiles::default();
             let mut exact = crate::resolved_features::profiles::ExactProfiles::default();
-            exact.insert_thin_walls(&lane.id, vec![(at, 3)]);
+            walk_of(&mut exact, &lane.id).thin_walls = vec![(at, 3)];
             objects.witnessed.exact_profiles = Box::leak(Box::new(exact));
             let spec = end_spec(
                 Some(Termination::Blind { depth_m: None }),

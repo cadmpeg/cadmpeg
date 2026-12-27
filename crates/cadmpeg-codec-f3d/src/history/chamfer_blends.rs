@@ -57,9 +57,9 @@ fn transition_bevels(
         .deleted
         .iter()
         .copied()
-        .collect::<HashSet<_, cadmpeg_ir::index::FastBuildHasher>>();
+        .collect::<HashSet<_, cadmpeg_ir::identity_hash::FastBuildHasher>>();
     let mut bevels = Vec::new();
-    let mut replaced = HashSet::<_, cadmpeg_ir::index::FastBuildHasher>::default();
+    let mut replaced = HashSet::<_, cadmpeg_ir::identity_hash::FastBuildHasher>::default();
     for (_, carrier, supports, complete) in supports {
         if !complete {
             return None;

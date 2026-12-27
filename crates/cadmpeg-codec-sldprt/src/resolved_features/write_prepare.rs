@@ -7,6 +7,7 @@ use super::scalars::FeatureObjects;
 use super::SPATIAL_VERTEX_PREFIX;
 use crate::design_read::spatial_sketches::SpatialSketchGeometryDefinition;
 use crate::design_read::DesignRead;
+use crate::stored::IR_TO_NATIVE;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::SpatialSketchId;
 use cadmpeg_ir::math::Point3;
@@ -14,10 +15,10 @@ use std::collections::HashMap;
 
 /// A generated object or parameter name: 1 to 128 UTF-16 code units behind
 /// a u8 count.
-pub(crate) const GENERATED_NAME: cadmpeg_ir::codec::write::capacity::TextCapacity =
-    cadmpeg_ir::codec::write::capacity::TextCapacity::new(
+pub(crate) const GENERATED_NAME: cadmpeg_lower::capacity::TextCapacity =
+    cadmpeg_lower::capacity::TextCapacity::new(
         "generated object name",
-        cadmpeg_ir::codec::write::capacity::TextUnit::Utf16CodeUnit,
+        cadmpeg_lower::capacity::TextUnit::Utf16CodeUnit,
         128,
     );
 
@@ -275,7 +276,7 @@ fn spatial_vertex_coordinate_offset(payload: &[u8], offset: usize) -> Result<usi
 }
 
 fn spatial_point_native_coordinates(point: Point3) -> Result<[f64; 3], cadmpeg_core::CodecError> {
-    let native = [point.x * 0.001, point.y * 0.001, point.z * 0.001];
+    let native = [point.x, point.y, point.z].map(|value| value * IR_TO_NATIVE);
     if native
         .iter()
         .any(|value| *value != 0.0 && !value.is_normal())
