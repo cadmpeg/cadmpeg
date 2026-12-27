@@ -7,10 +7,6 @@
 //! cannot hold stays as the source stores it, and a retained record the archive
 //! cannot hold is left out; the report names each (§3.4, Paths item 4).
 
-pub(crate) mod brep;
-mod closed_faces;
-mod design;
-mod images;
 mod parametric;
 mod raw_member;
 mod synthesis;

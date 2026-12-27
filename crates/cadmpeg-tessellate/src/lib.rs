@@ -32,7 +32,7 @@ mod refine;
 mod surface;
 mod triangulate;
 
-pub use face::{BoundaryTrace, CoedgeTrace, FaceMesh, Refusal};
+pub use face::{CoedgeTrace, FaceMesh, Refusal};
 pub use pcurve::DerivedPcurve;
 pub use triangulate::polygon;
 
@@ -137,25 +137,6 @@ impl<'ir> Tessellator<'ir> {
     /// samples this call uses is taken from there.
     pub fn faces(&mut self, faces: &[&FaceId]) -> Vec<Result<FaceMesh, Refusal>> {
         self.faces_deriving(faces, |_| true)
-    }
-
-    /// The boundary of each of `faces`, in order, as curves in the parameters
-    /// of its surface: one list for each loop. No face is meshed.
-    pub fn boundaries(
-        &mut self,
-        faces: &[&FaceId],
-    ) -> Vec<Result<Vec<Vec<BoundaryTrace>>, Refusal>> {
-        let mut batch = self.batch();
-        batch.sample_edges(faces);
-        let scope = batch.scope();
-        let early = faces.iter().map(|_| None).collect();
-        ahead::take_or_run(
-            batch.schedule,
-            batch.admission,
-            faces,
-            early,
-            |admission, face| face::boundary(face::Scope { admission, ..scope }, face),
-        )
     }
 
     /// [`Self::faces`], with the pcurves of a face for which `derives`

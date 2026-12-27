@@ -349,14 +349,6 @@ mod tests {{ {use} }}
                 with self.subTest(value=value, trait=trait):
                     self.assertEqual(self.lines(self.backend(value, trait)), [])
 
-    def test_named_registry_of_the_crate_passes(self) -> None:
-        for value in ("cadmpeg_ir::format_id!(brep_ids::FORMAT)",
-                      "cadmpeg_ir::format_id!(dialect::$ids::FORMAT)"):
-            with self.subTest(value=value):
-                self.assertEqual(self.lines(self.backend(value)), [])
-        self.assertEqual(self.lines(self.backend(
-            "cadmpeg_ir::format_id!(cadmpeg_asm::dialect::brep_ids::FORMAT)")), [2])
-
     def test_foreign_backend_format_fails(self) -> None:
         for value in ('cadmpeg_ir::format_id!("iges")', 'cadmpeg_ir::format_id!("step")',
                       "cadmpeg_ir::format_id!(cadmpeg_asm::dialect::registry_ids::FORMAT)",

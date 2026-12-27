@@ -21,9 +21,6 @@ pub enum Format {
     /// `FreeCAD` `.FCStd`.
     #[cfg(feature = "fcstd")]
     Fcstd,
-    /// Open CASCADE text B-rep.
-    #[cfg(feature = "fcstd")]
-    Brep,
     /// Autodesk Fusion `.f3d`.
     #[cfg(feature = "f3d")]
     F3d,
@@ -45,21 +42,6 @@ pub enum Format {
     /// Parasolid transmit file `.x_b`.
     #[cfg(feature = "xt")]
     Xt,
-    /// STL triangle mesh.
-    #[cfg(feature = "mesh")]
-    Stl,
-    /// Wavefront OBJ triangle mesh.
-    #[cfg(feature = "mesh")]
-    Obj,
-    /// 3MF package.
-    #[cfg(feature = "mesh")]
-    ThreeMf,
-    /// Stanford PLY triangle mesh.
-    #[cfg(feature = "mesh")]
-    Ply,
-    /// OFF triangle mesh.
-    #[cfg(feature = "mesh")]
-    Off,
 }
 
 impl Format {
@@ -77,8 +59,6 @@ impl Format {
             Self::Step,
             #[cfg(feature = "fcstd")]
             Self::Fcstd,
-            #[cfg(feature = "fcstd")]
-            Self::Brep,
             #[cfg(feature = "f3d")]
             Self::F3d,
             #[cfg(feature = "sldprt")]
@@ -93,16 +73,6 @@ impl Format {
             Self::Solidcraft,
             #[cfg(feature = "xt")]
             Self::Xt,
-            #[cfg(feature = "mesh")]
-            Self::Stl,
-            #[cfg(feature = "mesh")]
-            Self::Obj,
-            #[cfg(feature = "mesh")]
-            Self::ThreeMf,
-            #[cfg(feature = "mesh")]
-            Self::Ply,
-            #[cfg(feature = "mesh")]
-            Self::Off,
         ]
         .into_iter()
     }

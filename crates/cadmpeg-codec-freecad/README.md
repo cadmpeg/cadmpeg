@@ -10,12 +10,6 @@ Support: L5 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-s
 
 <!-- /generated: capability fcstd -->
 
-<!-- generated: capability brep -->
-
-Support: L3 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#open-cascade-brep-brep-and-brp)).
-
-<!-- /generated: capability brep -->
-
 ## Install
 
 ```sh

@@ -189,7 +189,6 @@ Replaying or patching retained records marked `untyped` emits `export:source.car
 | `cadmpeg-codec-iges` | IGES Fixed/Compressed ASCII and Binary decode, replay, and Fixed ASCII writing. |
 | `cadmpeg-codec-inventor` | Autodesk Inventor `.ipt`/`.iam` CFB/RSe, ASM/ACIS body, assembly, and design decode. |
 | `cadmpeg-codec-ironcad` | IronCAD `.ics` scene decode. |
-| `cadmpeg-codec-mesh` | STL, OBJ, 3MF, PLY and OFF decode and writing, glTF and COLLADA decode, and faceted B-rep from meshes. |
 | `cadmpeg-codec-nx` | Siemens NX `.prt` `SPLMSSTR`/CFB, Parasolid, Display JT, and object-model decode. |
 | `cadmpeg-codec-onshape` | Offline Onshape bundle v1 decode. |
 | `cadmpeg-codec-pvz` | PTC Creo View `.pvz` package, `.pvs` structure, and `.ol` exact/tessellated decode. |

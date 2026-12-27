@@ -372,9 +372,6 @@ pub(crate) enum SldprtLossCode {
     AssemblyMateValueUnread,
     AssemblyComponentsExternal,
     AssemblyVirtualComponentsNotTransferred,
-    /// The bodies of a component after the cuts of the assembly are stored by
-    /// a key that no decoded record names, so they join no occurrence.
-    AssemblyCutComponentsNotPlaced,
     AssemblyPlacementUnresolved,
     AssemblyConfigurationsNotTransferred,
     AssemblyFlexiblePlacementsNotTransferred,
@@ -902,7 +899,6 @@ impl SldprtLossCode {
             Self::AssemblyVirtualComponentsNotTransferred => {
                 "assembly.virtual-components-not-transferred"
             }
-            Self::AssemblyCutComponentsNotPlaced => "assembly.cut-components-not-placed",
             Self::AssemblyPlacementUnresolved => "assembly.placement-unresolved",
             Self::AssemblyConfigurationsNotTransferred => "assembly.configurations-not-transferred",
             Self::AssemblyFlexiblePlacementsNotTransferred => {
@@ -1327,7 +1323,6 @@ impl SldprtLossCode {
             | Self::AssemblyMateLimitsUnread
             | Self::AssemblyMateValueUnread
             | Self::AssemblyVirtualComponentsNotTransferred
-            | Self::AssemblyCutComponentsNotPlaced
             | Self::AssemblyEmbeddedDocumentsNotTransferred
             | Self::AssemblyMirrorNotTyped
             | Self::AssemblyDocumentLinkUnread
@@ -1547,7 +1542,6 @@ impl SldprtLossCode {
             Self::MetadataMassPropertiesNotCompared => LossTaxonomy::AttributesNotTransferred,
             Self::AssemblyComponentsExternal
             | Self::AssemblyVirtualComponentsNotTransferred
-            | Self::AssemblyCutComponentsNotPlaced
             | Self::AssemblyEmbeddedDocumentsNotTransferred
             | Self::AssemblyDocumentLinkNative
             | Self::AssemblyDocumentLinkUnread => LossTaxonomy::AssemblyComponentsExternal,
@@ -2236,7 +2230,6 @@ mod tests {
                 "assembly.mate-value-unread",
                 "assembly.components-external",
                 "assembly.virtual-components-not-transferred",
-                "assembly.cut-components-not-placed",
                 "assembly.placement-unresolved",
                 "assembly.configurations-not-transferred",
                 "assembly.flexible-placements-not-transferred",

@@ -59,11 +59,10 @@ _MODULE_LAYERS = importlib.util.module_from_spec(_LAYERS_SPEC)
 sys.modules[_LAYERS_SPEC.name] = _MODULE_LAYERS
 _LAYERS_SPEC.loader.exec_module(_MODULE_LAYERS)
 CODEC_CRATE_PREFIX = _CODEC_FAMILIES.CODEC_CRATE_PREFIX
-CODEC_FORMATS: dict[str, str] = {}
-# A crate with several formats goes by the one that is listed first.
-for _fmt, _owner in _DIALECTS.GENERATED_ID_OWNERS.items():
-    if _owner.path.parts[1].startswith(CODEC_CRATE_PREFIX):
-        CODEC_FORMATS.setdefault(_owner.path.parts[1], _fmt)
+CODEC_FORMATS = {
+    owner.path.parts[1]: fmt for fmt, owner in _DIALECTS.GENERATED_ID_OWNERS.items()
+    if owner.path.parts[1].startswith(CODEC_CRATE_PREFIX)
+}
 for _codec, _crates in _CODEC_FAMILIES.CODEC_FAMILIES.items():
     _facade_fmt = CODEC_FORMATS.get(f"{CODEC_CRATE_PREFIX}{_codec}", _codec)
     for _crate in _crates:
@@ -200,8 +199,7 @@ CLAMP_CALL_HINT = re.compile(
 NATIVE_ESCAPE = re.compile(r"\b(?:namespace_any|namespace_any_mut|iter_any)\b")
 # A codec's registry declares FORMAT as &str. Every other FORMAT constant names a backend's format.
 BACKEND_FORMAT = re.compile(r"\bconst\s+(?:r#)?FORMAT\s*:(?!\s*&)[^=;]*=([^;]*);")
-# A crate with several formats has one `<format>_ids` registry for each; `$ids` is the macro parameter for it.
-OWN_FORMAT_PATH = r"(?:crate::)?(?:dialect::)?(?:(?:[a-z0-9]+_ids|\$ids)::)?FORMAT"
+OWN_FORMAT_PATH = r"(?:crate::)?(?:dialect::(?:registry_ids::)?)?FORMAT"
 # Matched without whitespace.
 OWN_BACKEND_FORMAT = re.compile(
     r"(?:::)?cadmpeg_ir::format_id!"

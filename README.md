@@ -104,7 +104,6 @@ Each format has an integer level on the support ladder (L0 to L9). Run `cadmpeg 
 | [CATIA V5 `.CATPart`](docs/format-support.md#catia-v5-catpart)                                                       | L3    | Model          | No    |
 | [Creo View `.pvz`](docs/format-support.md#creo-view-pvz)                                                             | L3    | Model          | No    |
 | [IronCAD `.ics`](docs/format-support.md#ironcad-ics)                                                                 | L3    | Model          | No    |
-| [Open CASCADE BREP `.brep` and `.brp`](docs/format-support.md#open-cascade-brep-brep-and-brp)                        | L3    | Model          | Yes   |
 | [Rhino `.3dm`](docs/format-support.md#rhino-3dm)                                                                     | L3    | Model          | Yes   |
 | [Siemens NX `.prt`](docs/format-support.md#siemens-nx-prt)                                                           | L3    | Model          | No    |
 | [OpenUSD layers](docs/format-support.md#openusd-layers)                                                              | L2    | Geometry       | Yes   |
@@ -113,19 +112,12 @@ Each format has an integer level on the support ladder (L0 to L9). Run `cadmpeg 
 | [Creo Parametric `.prt`](docs/format-support.md#creo-parametric-prt)                                                 | L1    | Opened         | No    |
 | [Siemens JT `.jt`](docs/format-support.md#siemens-jt-jt)                                                             | L1    | Opened         | No    |
 | [3DXML (`.3dxml`)](docs/format-support.md#3dxml-3dxml)                                                               | L0    | Parsed         | No    |
-| [3MF `.3mf`](docs/format-support.md#3mf-3mf)                                                                         | L0    | Parsed         | Yes   |
 | [AutoCAD `.dwg`](docs/format-support.md#autocad-dwg)                                                                 | L0    | Parsed         | No    |
 | [Autodesk Revit `.rvt` and `.rfa`](docs/format-support.md#autodesk-revit-rvt-and-rfa)                                | L0    | Parsed         | No    |
-| [COLLADA `.dae`](docs/format-support.md#collada-dae)                                                                 | L0    | Parsed         | No    |
-| [glTF 2.0 `.gltf` and `.glb`](docs/format-support.md#gltf-20-gltf-and-glb)                                           | L0    | Parsed         | No    |
-| [OFF `.off`](docs/format-support.md#off-off)                                                                         | L0    | Parsed         | Yes   |
 | [Parasolid transmit files](docs/format-support.md#parasolid-transmit-files)                                          | L0    | Parsed         | Yes   |
 | [PRC and 3D PDF `.prc` and `.pdf`](docs/format-support.md#prc-and-3d-pdf-prc-and-pdf)                                | L0    | Parsed         | No    |
 | [SketchUp `.skp`](docs/format-support.md#sketchup-skp)                                                               | L0    | Parsed         | No    |
-| [Stanford PLY `.ply`](docs/format-support.md#stanford-ply-ply)                                                       | L0    | Parsed         | Yes   |
-| [STL `.stl`](docs/format-support.md#stl-stl)                                                                         | L0    | Parsed         | Yes   |
 | [Vectorworks `.vwx`](docs/format-support.md#vectorworks-vwx)                                                         | L0    | Parsed         | No    |
-| [Wavefront OBJ `.obj`](docs/format-support.md#wavefront-obj-obj)                                                     | L0    | Parsed         | Yes   |
 | [ZW3D `.z3`, `.z3prt`, and `.z3asm`](docs/format-support.md#zw3d-z3-z3prt-and-z3asm)                                 | L0    | Parsed         | No    |
 
 <!-- /generated: capability-lines -->

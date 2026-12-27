@@ -61,7 +61,6 @@ pub use partial::{
     leave_out, without_faces_and_bodies, without_partial_topology, LeftOut, NamedOutside,
 };
 mod scene;
-pub mod solved_carriers;
 pub mod target;
 
 pub use coverage::{

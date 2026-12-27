@@ -40,7 +40,6 @@ default = [
   "dwg",
   "zw3d",
   "xt",
-  "mesh",
   "3dxml",
   "jt",
 ]
@@ -71,7 +70,6 @@ rvt = ["dep:cadmpeg-codec-rvt"]
 dwg = ["dep:cadmpeg-codec-dwg"]
 zw3d = ["dep:cadmpeg-codec-zw3d"]
 xt = ["dep:cadmpeg-codec-xt"]
-mesh = ["dep:cadmpeg-codec-mesh"]
 3dxml = ["dep:cadmpeg-codec-3dxml"]
 jt = ["dep:cadmpeg-codec-jt"]
 
@@ -108,7 +106,6 @@ cadmpeg-codec-rvt = { workspace = true, optional = true }
 cadmpeg-codec-dwg = { workspace = true, optional = true }
 cadmpeg-codec-zw3d = { workspace = true, optional = true }
 cadmpeg-codec-xt = { workspace = true, optional = true }
-cadmpeg-codec-mesh = { workspace = true, optional = true }
 cadmpeg-codec-3dxml = { workspace = true, optional = true }
 cadmpeg-codec-jt = { workspace = true, optional = true }
 serde.workspace = true

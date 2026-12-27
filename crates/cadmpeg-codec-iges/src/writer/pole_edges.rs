@@ -4,8 +4,6 @@
 //! Type 508 states the pole as a use of the vertex with the same parameter
 //! curves. A closed edge whose curve is not known has no curve too. Only the
 //! parameter curves tell the two apart: those of a pole stay at the vertex.
-//! An edge whose curve is one point is at a pole whatever its parameter curves
-//! are.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -14,8 +12,7 @@ use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
-use cadmpeg_ir::geometry::SolvedCurveGeometry;
-use cadmpeg_ir::ids::{CoedgeId, CurveId, EdgeId, PcurveId, VertexId};
+use cadmpeg_ir::ids::{CoedgeId, EdgeId, PcurveId, VertexId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{
@@ -28,29 +25,9 @@ use super::records::TopologyIndex;
 use super::{effective_topology_tolerance, topology_edge_explicit_tolerance};
 use crate::loss::IgesLossCode;
 
-/// The curves that are one point.
-fn point_curves(ir: &CadIr) -> BTreeSet<&CurveId> {
-    ir.geometry
-        .curves
-        .iter()
-        .filter(|curve| {
-            matches!(
-                curve.geometry.solved(),
-                Some(SolvedCurveGeometry::Degenerate { .. })
-            )
-        })
-        .map(|curve| &curve.id)
-        .collect()
-}
-
-fn is_point(edge: &Edge, points: &BTreeSet<&CurveId>) -> bool {
-    edge.curve().is_some_and(|curve| points.contains(curve))
-}
-
-fn single_vertex<'e>(edge: &'e Edge, points: &BTreeSet<&CurveId>) -> Option<&'e VertexId> {
+fn single_vertex(edge: &Edge) -> Option<&VertexId> {
     let ends = edge.ends.as_ref()?;
-    let has_no_curve = edge.curve().is_none() || is_point(edge, points);
-    (has_no_curve && ends.start == ends.end).then_some(&ends.start)
+    (edge.curve().is_none() && ends.start == ends.end).then_some(&ends.start)
 }
 
 fn with_vertex_uses(
@@ -147,13 +124,12 @@ fn pole_edges<'ir>(
     ctx: &DecodeContext<'_>,
     ir: &'ir CadIr,
     pcurves: &BTreeMap<&PcurveId, &Pcurve>,
-    points: &BTreeSet<&CurveId>,
 ) -> Result<BTreeMap<&'ir EdgeId, &'ir VertexId>, ResourceLimit> {
     let geometry = &ir.geometry;
     let closed = geometry
         .edges
         .iter()
-        .filter_map(|edge| Some((&edge.id, (edge, single_vertex(edge, points)?))))
+        .filter_map(|edge| Some((&edge.id, (edge, single_vertex(edge)?))))
         .collect::<BTreeMap<_, _>>();
     let index = ModelIndex::new_model_only(ir);
     let topology = TopologyIndex::new(ir);
@@ -168,10 +144,6 @@ fn pole_edges<'ir>(
         let Some(&(edge, vertex)) = closed.get(&coedge.edge) else {
             continue;
         };
-        if is_point(edge, points) {
-            poles.insert(&edge.id, vertex);
-            continue;
-        }
         let surface = surfaces
             .get(&coedge.owner_loop)
             .and_then(|surface| index.surfaces(surface.as_str(), StandardIndex));
@@ -202,11 +174,10 @@ pub(super) fn pole_edges_as_vertex_uses<'ir>(
     ir: &'ir CadIr,
 ) -> Result<(Cow<'ir, CadIr>, Vec<LossNote>), ResourceLimit> {
     let geometry = &ir.geometry;
-    let points = point_curves(ir);
     if geometry
         .edges
         .iter()
-        .all(|edge| single_vertex(edge, &points).is_none())
+        .all(|edge| single_vertex(edge).is_none())
     {
         return Ok((Cow::Borrowed(ir), Vec::new()));
     }
@@ -215,7 +186,7 @@ pub(super) fn pole_edges_as_vertex_uses<'ir>(
         .iter()
         .map(|pcurve| (&pcurve.id, pcurve))
         .collect::<BTreeMap<_, _>>();
-    let vertices = pole_edges(ctx, ir, &pcurves, &points)?;
+    let vertices = pole_edges(ctx, ir, &pcurves)?;
     if vertices.is_empty() {
         return Ok((Cow::Borrowed(ir), Vec::new()));
     }

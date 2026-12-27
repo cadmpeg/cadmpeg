@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Body transforms stated in the geometry that each body owns. A Type 186 can
-//! state a rigid placement as its Directory transformation, but common readers
-//! leave that out and show the solid in its own space, so the writer places
-//! every transformed body into its points, curves, parameter curves and
-//! surfaces (CADIR §3.4).
+//! Body transforms stated in the geometry that each body owns. The decoder
+//! reads a Directory transformation back onto a body only from a Type 186, so
+//! the writer places every other transformed body into its points, curves,
+//! parameter curves and surfaces (CADIR §3.4).
 
 use super::degrade::{face_users, naming, Unwritten};
 use super::{
-    curve_reference_span, edge_span, flatten_curve, solved_curve, spline_pcurve,
-    topology_edge_explicit_tolerance, PcurveOrientationContext, TopologyIndex, UseDirection,
+    curve_reference_span, edge_span, flatten_curve, is_decoder_free_geometry_body, rigid_placement,
+    solved_curve, spline_pcurve, topology_edge_explicit_tolerance, PcurveOrientationContext,
+    TopologyIndex, UseDirection,
 };
 use crate::loss::IgesLossCode;
 use cadmpeg_core::decode::DecodeContext;
@@ -30,7 +30,7 @@ use cadmpeg_ir::topology::body_placement::{
 };
 use cadmpeg_ir::topology::reversal::reverse_uses;
 use cadmpeg_ir::topology::{
-    Body, IncreasingParameterInterval, LoopBoundary, ParameterInterval, PcurveUse, Sense,
+    Body, BodyKind, IncreasingParameterInterval, LoopBoundary, ParameterInterval, PcurveUse, Sense,
 };
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FinitePoint2;
@@ -39,8 +39,13 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 fn placed_transform(body: &Body) -> Option<Transform> {
-    body.transform
-        .filter(|transform| *transform != Transform::identity())
+    let transform = body
+        .transform
+        .filter(|transform| *transform != Transform::identity())?;
+    let kept = body.kind == BodyKind::Solid
+        && !is_decoder_free_geometry_body(body)
+        && rigid_placement(transform).is_some();
+    (!kept).then_some(transform)
 }
 
 pub(super) fn separated_bodies<'ir>(
