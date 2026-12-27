@@ -946,7 +946,7 @@ fn register_external_definition(
     document: &str,
     version: &str,
     element: &str,
-    label: &str,
+    label: &'static str,
 ) -> Result<(), CodecError> {
     if ir
         .model

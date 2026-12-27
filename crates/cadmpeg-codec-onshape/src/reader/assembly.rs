@@ -1124,16 +1124,14 @@ impl Structure<'_, '_> {
                 .flatten();
             let diff_visible = (visible != proto_occ.visible).then_some(visible).flatten();
             if diff_transform.is_some() || diff_suppressed.is_some() || diff_visible.is_some() {
-                if let Ok(occ_path) =
-                    cadmpeg_ir::design::selection::OccurrencePath::try_from(child_rel.clone())
-                {
-                    overrides.push(cadmpeg_ir::products::NestedOverride {
-                        transform: diff_transform,
-                        suppressed: diff_suppressed,
-                        visible: diff_visible,
-                        ..cadmpeg_ir::products::NestedOverride::new(occ_path)
-                    });
-                }
+                let occ_path: cadmpeg_ir::design::selection::OccurrencePath =
+                    child_rel.iter().cloned().collect();
+                overrides.push(cadmpeg_ir::products::NestedOverride {
+                    transform: diff_transform,
+                    suppressed: diff_suppressed,
+                    visible: diff_visible,
+                    ..cadmpeg_ir::products::NestedOverride::new(occ_path)
+                });
             }
             self.placements.insert(
                 child_path.clone(),

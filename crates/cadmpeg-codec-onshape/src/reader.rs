@@ -2,7 +2,6 @@
 //! Part Studio history and assembly projection.
 
 use crate::archive;
-use cadmpeg_core::serde_erase::json;
 mod assembly;
 mod derived;
 mod design;
@@ -177,8 +176,8 @@ pub(super) fn part_studio_bodies(model: &mut Model) {
         return;
     }
     if !model.ir.native.is_empty()
-        || model.ir.design != cadmpeg_ir::Design::default()
-        || model.ir.process != cadmpeg_ir::Process::default()
+        || model.ir.design != cadmpeg_ir::document::Design::default()
+        || model.ir.process != cadmpeg_ir::document::Process::default()
     {
         return;
     }
