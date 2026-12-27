@@ -253,7 +253,7 @@ impl<'a> State<'a> {
             }
             let bounds = pieces
                 .iter()
-                .map(piece_bounds)
+                .map(|piece| Aabb2::from(piece.bounds()))
                 .fold(Aabb2::EMPTY, Aabb2::union);
             (!pieces.is_empty()).then_some((pieces, bounds, sampled))
         };
@@ -304,16 +304,6 @@ impl<'a> State<'a> {
             && agrees(bounds.low.z, bounds.high.z, normal.z))
         .then(|| full_circle(center, radius, start))
         .flatten()
-    }
-}
-
-fn piece_bounds(piece: &PlanarSegment) -> Aabb2 {
-    let [low, high] = piece.bounds();
-    Aabb2 {
-        min_u: low.u,
-        min_v: low.v,
-        max_u: high.u,
-        max_v: high.v,
     }
 }
 

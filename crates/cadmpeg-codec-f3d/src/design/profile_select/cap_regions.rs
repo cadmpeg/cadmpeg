@@ -43,7 +43,7 @@ use std::f64::consts::TAU;
 
 use cadmpeg_ir::math::planar::circle;
 use cadmpeg_ir::math::planar::segment::{point_chord_distance, PlanarSegment};
-use cadmpeg_ir::math::planar::{encloses, ray_crosses, same_circle};
+use cadmpeg_ir::math::planar::{encloses, joined_bounds, points_bounds, ray_crosses, same_circle};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
 
@@ -182,7 +182,27 @@ pub(super) struct Aabb2 {
     pub(super) max_v: f64,
 }
 
+impl From<[Point2; 2]> for Aabb2 {
+    #[inline]
+    fn from([low, high]: [Point2; 2]) -> Self {
+        Self {
+            min_u: low.u,
+            min_v: low.v,
+            max_u: high.u,
+            max_v: high.v,
+        }
+    }
+}
+
 impl Aabb2 {
+    #[inline]
+    fn corners(self) -> [Point2; 2] {
+        [
+            Point2::new(self.min_u, self.min_v),
+            Point2::new(self.max_u, self.max_v),
+        ]
+    }
+
     pub(super) const EMPTY: Self = Self {
         min_u: f64::INFINITY,
         min_v: f64::INFINITY,
@@ -232,12 +252,7 @@ impl Aabb2 {
 
     #[inline]
     fn union(self, other: Self) -> Self {
-        Self {
-            min_u: self.min_u.min(other.min_u),
-            min_v: self.min_v.min(other.min_v),
-            max_u: self.max_u.max(other.max_u),
-            max_v: self.max_v.max(other.max_v),
-        }
+        joined_bounds(self.corners(), other.corners()).into()
     }
 
     #[inline]
@@ -277,20 +292,7 @@ impl Aabb2 {
 }
 
 pub(super) fn ring_bounds(ring: &[Point2]) -> Option<Aabb2> {
-    let first = *ring.first()?;
-    let mut bounds = Aabb2 {
-        min_u: first.u,
-        min_v: first.v,
-        max_u: first.u,
-        max_v: first.v,
-    };
-    for p in &ring[1..] {
-        bounds.min_u = bounds.min_u.min(p.u);
-        bounds.min_v = bounds.min_v.min(p.v);
-        bounds.max_u = bounds.max_u.max(p.u);
-        bounds.max_v = bounds.max_v.max(p.v);
-    }
-    Some(bounds)
+    points_bounds(ring.iter().copied()).map(Aabb2::from)
 }
 
 struct ScanRing<'a> {
@@ -847,12 +849,7 @@ pub(super) fn after_state_selection_with_fallback(
             }
         }
         if entry.point.u.is_finite() && entry.point.v.is_finite() {
-            sketch_bounds = sketch_bounds.union(Aabb2 {
-                min_u: entry.point.u,
-                min_v: entry.point.v,
-                max_u: entry.point.u,
-                max_v: entry.point.v,
-            });
+            sketch_bounds = sketch_bounds.union([entry.point; 2].into());
         } else {
             bounds_valid = false;
         }

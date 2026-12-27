@@ -25,7 +25,8 @@ use cadmpeg_ir::math::planar::segment::{
     PlanarSegment,
 };
 use cadmpeg_ir::math::planar::{
-    boxes_overlap, ellipse, encloses, merged_bounds, point_in_box, same_circle,
+    boxes_overlap, ellipse, encloses, joined_bounds, merged_bounds, point_in_box, points_bounds,
+    same_circle,
 };
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::portable::Portable;
@@ -4586,11 +4587,7 @@ fn arrangement_line_nurbs_meet_only_at_endpoint(
         return false;
     }
     let shared = nodes[shared_nodes[0]];
-    if shared.u < start.u.min(end.u) - tolerance
-        || shared.u > start.u.max(end.u) + tolerance
-        || shared.v < start.v.min(end.v) - tolerance
-        || shared.v > start.v.max(end.v) + tolerance
-    {
+    if !point_in_box(shared, joined_bounds([start; 2], [end; 2]), tolerance) {
         return false;
     }
     if curve
@@ -4629,18 +4626,14 @@ fn arrangement_line_nurbs_meet_only_at_endpoint(
     if side(control_points[endpoint]).abs() > threshold {
         return false;
     }
-    let mut rest_min_u = f64::INFINITY;
-    let mut rest_max_u = f64::NEG_INFINITY;
-    let mut rest_min_v = f64::INFINITY;
-    let mut rest_max_v = f64::NEG_INFINITY;
-    for (idx, point) in control_points.iter().enumerate() {
-        if idx != endpoint {
-            rest_min_u = rest_min_u.min(point.u);
-            rest_max_u = rest_max_u.max(point.u);
-            rest_min_v = rest_min_v.min(point.v);
-            rest_max_v = rest_max_v.max(point.v);
-        }
-    }
+    let rest = control_points
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| *index != endpoint)
+        .map(|(_, point)| *point);
+    let Some([rest_low, rest_high]) = points_bounds(rest) else {
+        return false;
+    };
     let line_near = point_distance(start, shared).min(point_distance(end, shared));
     let other_end = if point_distance(start, shared) >= point_distance(end, shared) {
         start
@@ -4648,10 +4641,10 @@ fn arrangement_line_nurbs_meet_only_at_endpoint(
         end
     };
     if line_near <= tolerance
-        && ((other_end.u > shared.u + tolerance && rest_max_u < shared.u - tolerance)
-            || (other_end.u < shared.u - tolerance && rest_min_u > shared.u + tolerance)
-            || (other_end.v > shared.v + tolerance && rest_max_v < shared.v - tolerance)
-            || (other_end.v < shared.v - tolerance && rest_min_v > shared.v + tolerance))
+        && ((other_end.u > shared.u + tolerance && rest_high.u < shared.u - tolerance)
+            || (other_end.u < shared.u - tolerance && rest_low.u > shared.u + tolerance)
+            || (other_end.v > shared.v + tolerance && rest_high.v < shared.v - tolerance)
+            || (other_end.v < shared.v - tolerance && rest_low.v > shared.v + tolerance))
     {
         return true;
     }
@@ -5747,11 +5740,8 @@ impl CertifiedPiece {
                         && py.abs() < SAFE_BOUND
                     {
                         let aabb_margin = threshold * (1.0 + 8.0 * f64::EPSILON) + AABB_MARGIN_PAD;
-                        if point.u + aabb_margin < start.u.min(end.u)
-                            || point.u - aabb_margin > start.u.max(end.u)
-                            || point.v + aabb_margin < start.v.min(end.v)
-                            || point.v - aabb_margin > start.v.max(end.v)
-                        {
+                        let ends = joined_bounds([start; 2], [end; 2]);
+                        if !point_in_box(point, ends, aabb_margin) {
                             return true;
                         }
                         let len_sq = dx * dx + dy * dy;

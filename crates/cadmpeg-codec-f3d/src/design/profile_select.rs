@@ -11,7 +11,7 @@ use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfile
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::planar::segment::point_chord_distance;
-use cadmpeg_ir::math::planar::{encloses, same_circle};
+use cadmpeg_ir::math::planar::{encloses, merged_bounds, point_in_box, same_circle};
 
 use crate::container::ContainerScan;
 use crate::design::decode::operands::sketch_profiles::{
@@ -4820,8 +4820,7 @@ fn outside_elliptical_profile(
     let axes = [u_axis, Vector3::from(profile.normal).cross(u_axis)];
     let project =
         |point: Point3| axes.map(|axis| point.vector_from(profile.origin.get()).dot(axis));
-    let mut low = [f64::INFINITY; 2];
-    let mut high = [f64::NEG_INFINITY; 2];
+    let mut boxes = Vec::with_capacity(2 * profile.boundary.len());
     let mut elliptical = false;
     for use_ in &profile.boundary {
         let Some(entity) = entities
@@ -4830,7 +4829,7 @@ fn outside_elliptical_profile(
         else {
             return false;
         };
-        let boxes = match &entity.geometry {
+        let middles = match &entity.geometry {
             SpatialSketchGeometry::Line { start, end } => {
                 [start, end].map(|end| (project(end.get()), [0.0; 2]))
             }
@@ -4852,17 +4851,18 @@ fn outside_elliptical_profile(
             }
             _ => return false,
         };
-        for (middle, half) in boxes {
-            low = std::array::from_fn(|axis| low[axis].min(middle[axis] - half[axis]));
-            high = std::array::from_fn(|axis| high[axis].max(middle[axis] + half[axis]));
-        }
+        boxes.extend(middles.map(|([u, v], [along_u, along_v])| {
+            [
+                Point2::new(u - along_u, v - along_v),
+                Point2::new(u + along_u, v + along_v),
+            ]
+        }));
     }
     elliptical
-        && points.iter().any(|point| {
-            let point = project(*point);
-            (0..2).any(|axis| {
-                point[axis] < low[axis] - tolerance || point[axis] > high[axis] + tolerance
-            })
+        && merged_bounds(boxes).is_some_and(|bounds| {
+            points
+                .iter()
+                .any(|point| !point_in_box(project(*point).into(), bounds, tolerance))
         })
 }
 
