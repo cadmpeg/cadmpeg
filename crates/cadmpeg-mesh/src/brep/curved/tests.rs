@@ -75,7 +75,14 @@ fn drilled(half: f64, radius: f64, height: f64, count: usize) -> (Vec<[f64; 3]>,
     (positions, triangles)
 }
 
-fn recognized((positions, triangles): &(Vec<[f64; 3]>, Triangles)) -> (CadIr, MeshBrepSummary) {
+fn recognized(mesh: &(Vec<[f64; 3]>, Triangles)) -> (CadIr, MeshBrepSummary) {
+    let (ir, summary) = converted(mesh);
+    assert!(summary.closed);
+    assert_eq!(ir.geometry.bodies[0].kind, BodyKind::Solid);
+    (ir, summary)
+}
+
+fn converted((positions, triangles): &(Vec<[f64; 3]>, Triangles)) -> (CadIr, MeshBrepSummary) {
     let mut ir = CadIr::empty();
     let summary = add_mesh_body(
         &mut ir,
@@ -97,8 +104,6 @@ fn recognized((positions, triangles): &(Vec<[f64; 3]>, Triangles)) -> (CadIr, Me
     .expect("the mesh gives a body");
     ir.finalize();
     assert_valid(&ir);
-    assert!(summary.closed);
-    assert_eq!(ir.geometry.bodies[0].kind, BodyKind::Solid);
     (ir, summary)
 }
 
@@ -258,7 +263,7 @@ fn a_hole_that_touches_the_outline_is_a_loop_of_its_own() {
     ];
     let positions = positions.map(|[x, y]| [x, y, 0.0]).to_vec();
     let triangles = vec![[0, 1, 4], [1, 2, 4], [2, 5, 4], [2, 3, 5], [3, 0, 5]];
-    let (ir, summary) = recognized(&(positions, triangles));
+    let (ir, summary) = converted(&(positions, triangles));
     assert_eq!((summary.faces, ir.geometry.loops.len()), (1, 2));
     assert_eq!(ir.geometry.coedges.len(), 7);
 }
