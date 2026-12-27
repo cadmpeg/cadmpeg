@@ -28,13 +28,15 @@ use cadmpeg_core::collections::insert_consistent;
 use std::collections::{HashMap, HashSet};
 
 use crate::framed_string::text_at;
+use crate::sole::sole;
+use crate::stored::NATIVE_TO_IR;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::{NamedCount, NonBlankString};
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
-use cadmpeg_ir::design::edit::{cache_value, evaluate, Value};
 use cadmpeg_ir::design::expr::{
     self as expr, Expression, ExpressionDialect, ExpressionToken, Neutral, Node,
 };
+use cadmpeg_ir::design::expr_eval::{cache_value, evaluate, Value};
 use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::parameter::{
@@ -62,7 +64,6 @@ const AFTER_TEXT: usize = 6;
 const REPEAT: u16 = 0x8000;
 const SIDE_AFTER_RELATION: u16 = 2;
 
-const MM_PER_M: f64 = 1000.0;
 const STORED_RELATIVE: f64 = 1e-9;
 
 #[derive(Debug, Default)]
@@ -226,7 +227,7 @@ pub(super) fn active_slot(
             )
         })
         .collect::<Vec<_>>();
-    let active = crate::decode::active_configuration_position(source, &selectors)?;
+    let active = crate::container::active_configuration_position(source, &selectors)?;
     usize::try_from(configurations[active].source_index?).ok()
 }
 
@@ -348,7 +349,7 @@ pub(super) fn results(
             };
             let number = ValueKind::Quantity(Quantity::REAL);
             let gives = match value(&length) {
-                Some((millimetres, Quantity::LENGTH)) => millimetres / MM_PER_M,
+                Some((millimetres, Quantity::LENGTH)) => millimetres / NATIVE_TO_IR,
                 _ if reads.iter().all(|&read| {
                     let read = &parameters[read];
                     read.owner.is_none() && read.kind.as_ref() == Some(&number)
@@ -356,7 +357,7 @@ pub(super) fn results(
                 {
                     let (number, _) = value(&number)?;
                     let (scale, _) = linking.length_unit?.canonical();
-                    number * scale / MM_PER_M
+                    number * scale / NATIVE_TO_IR
                 }
                 _ => return None,
             };
@@ -743,22 +744,15 @@ fn mint(
             }
         };
         parameters.push(DesignParameter {
-            id,
-            scope: scope.clone(),
-            owner: None,
-            position: None,
             name: Some(name),
             kind: Some(kind),
-            unit: None,
-            definition: ParameterDefinition::Expression(expression),
             value,
-            display: None,
-            tolerance: None,
-            decimals: None,
             comment: line.comment.clone(),
-            native_options: cadmpeg_ir::design::options::NativeOptions::new(),
-            source_settings: cadmpeg_ir::design::options::NativeOptions::new(),
-            native_ref: None,
+            ..DesignParameter::new(
+                id,
+                scope.clone(),
+                ParameterDefinition::Expression(expression),
+            )
         });
     }
     textual
@@ -776,11 +770,12 @@ fn active_lines(managers: &Managers, active: Option<usize>) -> Result<Vec<LineRe
     let active = if managers.len() == 1 {
         &managers[0]
     } else {
-        let mut matching = managers
-            .iter()
-            .filter(|manager| Some(manager.slot) == active);
-        match (matching.next(), matching.next()) {
-            (Some(manager), None) => manager,
+        match sole(
+            managers
+                .iter()
+                .filter(|manager| Some(manager.slot) == active),
+        ) {
+            Some(manager) => manager,
             _ => return Err(Unread::NoActiveStream),
         }
     };
@@ -831,11 +826,8 @@ fn active_lines(managers: &Managers, active: Option<usize>) -> Result<Vec<LineRe
                 return Err((Unread::OtherManagerUnwalked, line.name));
             }
             let confirmed = others.iter().flatten().all(|lines| {
-                let mut same = lines.iter().filter(|other| other.name == line.name);
-                matches!(
-                    (same.next(), same.next()),
-                    (Some(other), None) if other.expression == line.expression
-                )
+                sole(lines.iter().filter(|other| other.name == line.name))
+                    .is_some_and(|other| other.expression == line.expression)
             });
             if confirmed {
                 Ok((line, stored))
@@ -927,10 +919,7 @@ fn source(parameters: &[DesignParameter], line: &Line, names: &Names) -> Express
 }
 
 fn reference(parameter: &DesignParameter) -> ParameterRef {
-    ParameterRef {
-        target: RefTarget::Parameter(parameter.id.clone()),
-        through: None,
-    }
+    ParameterRef::new(RefTarget::Parameter(parameter.id.clone()))
 }
 
 enum Test {
@@ -999,7 +988,7 @@ fn stores(parameter: &DesignParameter, value: f64) -> bool {
     };
     let cache = cache.get();
     let cache = match quantity {
-        Quantity::LENGTH => cache / MM_PER_M,
+        Quantity::LENGTH => cache / NATIVE_TO_IR,
         Quantity::ANGLE | Quantity::REAL => cache,
         _ => return false,
     };

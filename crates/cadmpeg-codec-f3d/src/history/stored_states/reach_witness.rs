@@ -23,7 +23,7 @@ use std::hash::{BuildHasher, Hasher};
 use cadmpeg_core::decode::{id_from_index, index_from_u32};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
-use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 
 const NONE_POS: u32 = u32::MAX;
 // resource-cap: MAX_NODE_INDEX = N

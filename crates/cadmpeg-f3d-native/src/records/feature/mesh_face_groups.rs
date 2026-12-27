@@ -20,13 +20,8 @@ pub fn registered_kind(info: &SegmentTypeData) -> Option<DesignFeatureKind> {
     SCOPE_TYPES
         .iter()
         .find(|(guid, version, _)| {
-            info.type_guid.as_str().eq_ignore_ascii_case(guid)
-                && info.version == *version
-                && info.base_type_guid.value().is_some_and(|base| {
-                    base.as_str()
-                        .eq_ignore_ascii_case("90B8D2C6-05BB-4D0F-89EF-83AAC46CA1FF")
-                })
-                && info.module == "Fusion"
+            info.is_registered_as((guid, *version, "Fusion"))
+                && info.has_base("90B8D2C6-05BB-4D0F-89EF-83AAC46CA1FF")
         })
         .map(|(_, _, kind)| kind.clone())
 }

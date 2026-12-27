@@ -163,7 +163,7 @@ fn runs_json(summary: &DiffSummary) -> Vec<serde_json::Value> {
 }
 
 fn report(payload: &serde_json::Value) -> Result<String> {
-    let mut rendered = crate::commands::reporting::command_report_json("inspect", payload)?;
+    let mut rendered = crate::reporting::command_report_json("inspect", payload)?;
     rendered.push('\n');
     Ok(rendered)
 }

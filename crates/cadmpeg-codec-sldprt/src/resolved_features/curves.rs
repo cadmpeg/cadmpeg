@@ -8,7 +8,7 @@ use super::endpoints::{
     minor_arc, minor_arc_geometry, one_based_u16_endpoint_pair, unique_arc_center_marker,
     wide_indexed_curve_endpoint_indices,
 };
-use super::grid::quantize;
+use super::grid::{native_cell, QUANTUM};
 use super::markers::{
     compact_legacy_marker_body, finite_coordinate_pair, marker_head, marker_native_code,
     sketch_marker_follows, sketch_marker_prefix_at,
@@ -23,6 +23,7 @@ use crate::design_read::sketches::{
 };
 use crate::records::ObjectId;
 use crate::records::{FeatureInputLane, SketchInputEntity, SketchInputKind};
+use crate::sole::sole;
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId, SketchId};
@@ -33,7 +34,6 @@ use cadmpeg_ir::scalar::{Angle, Length};
 use std::borrow::Borrow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-const EPS_CURVE_POSITION: f64 = 1.0e-8;
 const EPS_CURVE_GEOMETRY: f64 = 1.0e-9;
 
 #[derive(Clone, Copy, Debug)]
@@ -220,18 +220,14 @@ pub(super) fn resolve_two_center_semicircle_profile(
         if pairs.next().is_some() {
             continue;
         }
-        let mut linked_records = records.iter().copied().filter(|record| {
+        let Some(record) = sole(records.iter().copied().filter(|record| {
             record
                 .links()
                 .iter()
                 .any(|link| link.entity_ref.as_str() == center_ref.as_str())
-        });
-        let Some(record) = linked_records.next() else {
+        })) else {
             continue;
         };
-        if linked_records.next().is_some() {
-            continue;
-        }
         centers.push((
             record.id(),
             center_ref.as_str(),
@@ -651,11 +647,11 @@ pub(super) fn resolve_slot_marker_arcs(
     let endpoint_not_shared = |entity: usize, other: usize| {
         let entity = endpoint_refs(entity)?;
         let other = endpoint_refs(other)?;
-        let mut unique = entity
-            .into_iter()
-            .filter(|endpoint| !other.contains(endpoint));
-        let endpoint = unique.next()?;
-        unique.next().is_none().then_some(endpoint)
+        sole(
+            entity
+                .into_iter()
+                .filter(|endpoint| !other.contains(endpoint)),
+        )
     };
     let previous = cycle_entities[(target_position + 3) % 4];
     let previous_other = cycle_entities[(target_position + 2) % 4];
@@ -693,15 +689,11 @@ pub(super) fn resolve_slot_marker_arcs(
     else {
         return;
     };
-    let mut remaining = centers.into_iter().filter(|center| {
+    let Some(center) = sole(centers.into_iter().filter(|center| {
         !same_dimension_length(center.u, used.u) || !same_dimension_length(center.v, used.v)
-    });
-    let Some(center) = remaining.next() else {
+    })) else {
         return;
     };
-    if remaining.next().is_some() {
-        return;
-    }
     let Some(geometry) = minor_arc_geometry(start, end, center, tolerance) else {
         return;
     };
@@ -818,7 +810,7 @@ fn closed_cycle_marker_arc_geometry(
     };
     let target_lines = curves.lines_at(target_endpoints);
     let witnesses = curves.witnesses_along(&target_lines, entities);
-    let mut candidates = witnesses.into_iter().filter_map(|witness| {
+    sole(witnesses.into_iter().filter_map(|witness| {
         if witness.index == target_index
             || witness.sketch != &target.sketch
             || !witness.radius.is_finite()
@@ -931,9 +923,7 @@ fn closed_cycle_marker_arc_geometry(
             witness.center,
             tolerance,
         )
-    });
-    let geometry = candidates.next()?;
-    candidates.next().is_none().then_some(geometry)
+    }))
 }
 
 pub(super) fn resolve_connected_marker_arcs(entities: &mut [SketchEntity], tolerance: f64) {
@@ -1698,18 +1688,14 @@ pub(super) fn indexed_rectangle_from_line_cycle(
         let candidate = (|| {
             let marker = match endpoint_space {
                 EndpointSpace::Roster => *roster.get(usize::try_from(*vertex).ok()?)?,
-                EndpointSpace::Object => {
-                    let mut candidates = markers.iter().copied().filter(|marker| {
-                        marker.object_index() == Some(*vertex)
-                            && marker.coordinates_m.is_some()
-                            && matches!(
-                                marker.kind(),
-                                SketchInputKind::Point | SketchInputKind::ConstrainedPoint
-                            )
-                    });
-                    let marker = candidates.next()?;
-                    candidates.next().is_none().then_some(marker)?
-                }
+                EndpointSpace::Object => sole(markers.iter().copied().filter(|marker| {
+                    marker.object_index() == Some(*vertex)
+                        && marker.coordinates_m.is_some()
+                        && matches!(
+                            marker.kind(),
+                            SketchInputKind::Point | SketchInputKind::ConstrainedPoint
+                        )
+                }))?,
             };
             (matches!(
                 marker.kind(),
@@ -1778,12 +1764,12 @@ pub(super) fn indexed_rectangle_from_line_cycle(
                 ];
                 let mut occupied = [false; 4];
                 for (_, [point_u, point_v]) in known {
-                    let mut matches = products.iter().enumerate().filter(|(_, product)| {
+                    let matches = products.iter().enumerate().filter(|(_, product)| {
                         same_dimension_length(product.u, *point_u)
                             && same_dimension_length(product.v, *point_v)
                     });
-                    let (index, _) = matches.next()?;
-                    if matches.next().is_some() || occupied[index] {
+                    let (index, _) = sole(matches)?;
+                    if occupied[index] {
                         return None;
                     }
                     occupied[index] = true;
@@ -2020,20 +2006,14 @@ pub(super) fn unique_dimensioned_rectangle_markers<'a>(
     markers: &[&'a SketchInputEntity],
     dimensions_mm: &[f64],
 ) -> Option<[&'a SketchInputEntity; 4]> {
-    const NATIVE_TO_IR: f64 = 1000.0;
-    const QUANTUM: f64 = EPS_CURVE_POSITION;
     if dimensions_mm.len() < 2 {
         return None;
     }
     let mut cells = HashMap::<(i64, i64), Option<&'a SketchInputEntity>>::new();
     for marker in markers {
-        let Some([u, v]) = marker
+        let Some(cell) = marker
             .coordinates_m
-            .map(cadmpeg_ir::units::FiniteVector::get)
-        else {
-            continue;
-        };
-        let Some(cell) = quantize(Point2::new(u * NATIVE_TO_IR, v * NATIVE_TO_IR), QUANTUM).cells()
+            .and_then(|stored| native_cell(stored.get()).cells())
         else {
             continue;
         };
@@ -2154,16 +2134,14 @@ pub(super) fn compact_line_region_addresses(
     payload: &[u8],
 ) -> Result<Option<Vec<u16>>, CodecError> {
     const NAME: &[u8] = b"moSketchRegion_c";
-    let mut matches = payload
-        .windows(NAME.len())
-        .enumerate()
-        .filter_map(|(offset, bytes)| (bytes == NAME).then_some(offset));
-    let Some(offset) = matches.next() else {
+    let Some(offset) = sole(
+        payload
+            .windows(NAME.len())
+            .enumerate()
+            .filter_map(|(offset, bytes)| (bytes == NAME).then_some(offset)),
+    ) else {
         return Ok(None);
     };
-    if matches.next().is_some() {
-        return Ok(None);
-    }
     let Some(header) = offset.checked_add(NAME.len()) else {
         return Ok(None);
     };

@@ -54,7 +54,6 @@ use cadmpeg_ir::codec::write::{
     DesignArenaDispositions, MissingStateForm,
 };
 use cadmpeg_ir::design::container::{Container, Rollback, UnorderedKind};
-use cadmpeg_ir::design::edit::state_view::{ResolvedState, StateResolutionError};
 use cadmpeg_ir::design::evaluation::{CurrentState, Evaluation, EvaluationStatus};
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::EvaluationId;
@@ -70,6 +69,7 @@ use cadmpeg_ir::design::timeline::Timelines;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::native::NativeToken;
+use cadmpeg_ir::queries::state_view::{ResolvedState, StateResolutionError};
 use cadmpeg_ir::report::export::LoweringReport;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_lower::freeze::{Effect, FreezeCut, Step, Timeline};
@@ -1046,7 +1046,6 @@ pub(in crate::writer::generate) fn state_at_marker(
         return Ok(None);
     };
     root.current = vec![CurrentState {
-        at: at.clone(),
         bodies: state
             .records()
             .bodies
@@ -1054,8 +1053,7 @@ pub(in crate::writer::generate) fn state_at_marker(
             .map(|body| body.id.clone())
             .collect(),
         poses: state.poses().clone(),
-        status: EvaluationStatus::Current,
-        native_ref: None,
+        ..CurrentState::new(at.clone(), EvaluationStatus::Current)
     }];
     staged
         .design
@@ -1112,14 +1110,15 @@ pub(super) fn held_state(
     let after = kept.last()?.feature();
     Some(HeldState {
         state: CurrentState {
-            at: Position::After(Member::Feature(after.clone())),
             bodies: kept
                 .iter()
                 .filter_map(|item| item.body().cloned())
                 .collect(),
             poses: current.poses.clone(),
-            status: current.status,
-            native_ref: None,
+            ..CurrentState::new(
+                Position::After(Member::Feature(after.clone())),
+                current.status,
+            )
         },
         before: before.clone(),
     })

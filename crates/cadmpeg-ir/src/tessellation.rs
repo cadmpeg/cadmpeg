@@ -51,6 +51,7 @@ fn tessellation_error(message: impl Into<String>) -> TessellationError {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct ShadedVertex<P = Point3, N = Vector3> {
     /// Vertex position in document units.
     pub position: P,
@@ -62,6 +63,7 @@ pub struct ShadedVertex<P = Point3, N = Vector3> {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct ShadedTriangle<N = Vector3> {
     /// Zero-based vertex indices, with source winding preserved.
     pub corners: [u32; 3],
@@ -78,6 +80,7 @@ pub struct ShadedTriangle<N = Vector3> {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "{V}Strip"))]
 #[serde(transparent)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct Strip<V>(Vec<V>);
 
 impl<V> Strip<V> {
@@ -125,6 +128,7 @@ impl<'de, V: Deserialize<'de>> Deserialize<'de> for Strip<V> {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "{V}Strips"))]
 #[serde(transparent)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct Strips<V>(Vec<Strip<V>>);
 
 impl<V> Strips<V> {
@@ -218,6 +222,7 @@ impl<'de, V: Deserialize<'de>> Deserialize<'de> for Strips<V> {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum TessellationMesh<P = Point3, N = Vector3> {
     /// Independent triangle list carrying no shading normals.
     List {
@@ -782,6 +787,7 @@ fn admit_normal(normal: Vector3) -> Result<FiniteVector3, TessellationError> {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum ChannelAddressing {
     /// Vertex-order addressing with no explicit index table.
     Vertex {},
@@ -889,6 +895,7 @@ struct TessellationChannelWire {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum Meshed {
     /// A mesh that displays one body, in the coordinates of the definition
     /// that owns the body.
@@ -979,6 +986,7 @@ impl Meshed {
 /// One indexed triangle mesh decoded from a source display or facet stream.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "TessellationWire", into = "TessellationWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct Tessellation {
     /// Stable source-derived identifier.
     pub id: TessellationId,
@@ -1004,6 +1012,8 @@ pub struct Tessellation {
     colors: Option<MeshColors>,
     channels: Vec<TessellationChannel>,
 }
+
+entity_schema!(Tessellation, Tessellation);
 
 /// A property that a tessellation states beside its vertices, its triangles and
 /// its vertex normals.
@@ -1054,6 +1064,7 @@ impl MeshProperty {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct TessellationTriangleGroup {
     /// Source group identity, when the source stores one.
     #[serde(
@@ -1096,6 +1107,7 @@ impl TessellationTriangleGroup {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct TessellationTextureAssignment {
     /// Source texture-resource identity, when the source stores one.
     #[serde(
@@ -1114,6 +1126,7 @@ pub struct TessellationTextureAssignment {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[derive(cadmpeg_derive::Identities)]
 pub enum TextureCoordinateAddressing {
     /// One value per vertex, in vertex order.
     Vertex,
@@ -1125,6 +1138,7 @@ pub enum TextureCoordinateAddressing {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct TextureCoordinates {
     /// Set name, unique in the tessellation, such as a source primvar or
     /// map-channel name.
@@ -1139,6 +1153,7 @@ pub struct TextureCoordinates {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[derive(cadmpeg_derive::Identities)]
 pub enum ColorAddressing {
     /// One value per vertex, in vertex order.
     Vertex,
@@ -1152,6 +1167,7 @@ pub enum ColorAddressing {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct MeshColors {
     /// The mesh element of each value.
     pub addressing: ColorAddressing,
@@ -1162,6 +1178,7 @@ pub struct MeshColors {
 /// One descriptor from the source tessellation table.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "TessellationChannelWire", into = "TessellationChannelWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct TessellationChannel {
     addressing: ChannelAddressing,
     item_size: u32,
@@ -1925,8 +1942,6 @@ cadmpeg_core::named_optional_field!(deserialize_source_id, String, "source_id");
 cadmpeg_core::named_optional_field!(deserialize_face, FaceId, "face");
 cadmpeg_core::named_optional_field!(deserialize_channel_flags, u32, "flags");
 cadmpeg_core::named_optional_field!(deserialize_colors, MeshColors, "colors");
-
-mod identity_rewrite;
 
 mod placement;
 pub use placement::MeshPlacementError;

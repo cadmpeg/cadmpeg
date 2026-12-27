@@ -231,11 +231,7 @@ pub(crate) fn envelope(body: &[u8], cache: &ScalarCache) -> Option<[f64; 10]> {
         |cursor, previous| sweep::run(body, cursor, previous, cache),
     )?;
     let tail = body.get(cursor..)?;
-    if !tail.is_empty() {
-        (tail.first() == Some(&crate::psb::token::ENTITY_REF)).then_some(())?;
-        let (_, end) = crate::psb::reference_id(tail, 1).ok()?;
-        (end == tail.len()).then_some(())?;
-    }
+    (tail.is_empty() || crate::psb::is_entity_reference(tail)).then_some(())?;
     values
         .iter()
         .all(|value| value.is_finite())

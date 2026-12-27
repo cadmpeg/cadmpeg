@@ -51,15 +51,13 @@ fn helix_procedural_curve(id: &str, pitch_z: f64) -> ProceduralCurve {
 fn helix_topology(curve_id: &str, proc_id: &str, pitch_z: f64) -> Topology {
     let proc_curve = helix_procedural_curve(proc_id, pitch_z);
     Topology {
-        curves: vec![Curve {
-            id: CurveId::mint(curve_id.to_owned()).expect("identity grammar"),
-            geometry: CurveGeometry::Procedural {
+        curves: vec![Curve::new(
+            CurveId::mint(curve_id.to_owned()).expect("identity grammar"),
+            CurveGeometry::Procedural {
                 construction: proc_curve.id.clone(),
                 cache: None,
             },
-            parameter_range: None,
-            source_object: None,
-        }],
+        )],
         procedural_curves: vec![proc_curve],
         ..Topology::default()
     }
@@ -78,21 +76,17 @@ fn t17_duplicate_current_procedural_ids_use_firsts_in_version_and_lasts_in_state
     assert_ne!(first_proc, head_proc);
     assert_ne!(last_proc, head_proc);
 
-    let owner_curve = Curve {
-        id: CurveId::mint(curve_id.to_owned()).expect("identity grammar"),
-        geometry: CurveGeometry::Procedural {
+    let owner_curve = Curve::new(
+        CurveId::mint(curve_id.to_owned()).expect("identity grammar"),
+        CurveGeometry::Procedural {
             construction: first_proc.id.clone(),
             cache: None,
         },
-        parameter_range: None,
-        source_object: None,
-    };
-    let wire_edge = Edge {
-        id: EdgeId::mint("f3d:brep:entity#dup_edge").expect("identity grammar"),
-        carrier: EdgeCarrier::new(Some(owner_curve.id.clone()), Some([0.0, 1.0])).expect("carrier"),
-        ends: None,
-        tolerance: None,
-    };
+    );
+    let wire_edge = Edge::new(
+        EdgeId::mint("f3d:brep:entity#dup_edge").expect("identity grammar"),
+        EdgeCarrier::new(Some(owner_curve.id.clone()), Some([0.0, 1.0])).expect("carrier"),
+    );
     let mut current = Topology {
         edges: vec![wire_edge.clone()],
         curves: vec![owner_curve.clone()],
@@ -813,14 +807,8 @@ fn t23_scope_current_index_built_once_and_emit_fast_paths_skip_redundant_scans()
 
     // Non-empty `current.names()` must still perform the unstepped scan once and track names.
     if let Some(body) = multi_design.ir.geometry.bodies.first() {
-        multi_design.ir.design.names = BTreeMap::from([(
-            EntityRef::Body(body.id.clone()),
-            NameEntry {
-                name: None,
-                native: None,
-            },
-        )])
-        .into();
+        multi_design.ir.design.names =
+            BTreeMap::from([(EntityRef::Body(body.id.clone()), NameEntry::new())]).into();
         reset_perf_counters();
         let _named_prepared = prepare_projection_with_workers_and_ids(
             &multi_ctx,

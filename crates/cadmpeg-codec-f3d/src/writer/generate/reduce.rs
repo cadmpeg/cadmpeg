@@ -34,13 +34,13 @@ use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::edge_range::closure;
-use cadmpeg_ir::geometry::carrier_use::reach_named_carriers;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{BodyId, EdgeId, Identity, IdentityKeyTail, PointId, ShellId, VertexId};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::native::NativeToken;
+use cadmpeg_ir::queries::carrier_use::reach_named_carriers;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::EntityKind;
 use cadmpeg_ir::string_values::{string_values, strings_in};
@@ -1170,9 +1170,8 @@ impl<'a> Reduction<'a> {
                 .push(Point::new(point.clone(), position, None));
             let edge = &mut geometry.edges[index];
             geometry.vertices.push(Vertex {
-                id: vertex.clone(),
-                point,
                 tolerance: edge.tolerance,
+                ..Vertex::new(vertex.clone(), point)
             });
             edge.ends = Some(EdgeEnds::new(vertex.clone(), vertex));
         }

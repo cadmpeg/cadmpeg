@@ -6437,7 +6437,7 @@ impl CatiaNative {
         self,
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         namespace: &mut cadmpeg_ir::NativeNamespace,
-        referenced: &HashSet<&str, cadmpeg_ir::index::FastBuildHasher>,
+        referenced: &HashSet<&str, cadmpeg_ir::identity_hash::FastBuildHasher>,
     ) -> Result<(usize, usize), cadmpeg_ir::NativeConvertError> {
         let mut projection = CatiaArenaProjection::from_owned(self);
         let held = projection.record_count();

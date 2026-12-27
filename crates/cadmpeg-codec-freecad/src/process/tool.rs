@@ -80,13 +80,11 @@ pub(super) fn read_controller<'a>(
     fields.rest();
     let unstated = fields.unstated.then_some(Unstated::Members);
     ir.process.presets.push(Preset {
-        id: preset_id(controller)?,
         tool,
         name: Some(name),
-        nc,
-        technology,
         unstated,
         native_ref: native_record_id(controller.id().clone()),
+        ..Preset::new(preset_id(controller)?, nc, technology)
     });
     Ok(())
 }
@@ -231,21 +229,19 @@ pub(super) fn read_bit<'a>(
     fields.rest();
     let unstated = fields.unstated.then_some(Unstated::Members);
     ir.process.tools.push(Tool {
-        id: tool_id(bit)?,
         name: Some(name),
-        class,
-        native_kind: native_name(&native)?,
         library,
-        unit: None,
-        nc: blank_nc(),
-        cutter,
-        insert: None,
-        holder: None,
         material,
-        chip_load,
-        catalog: None,
         unstated,
         native_ref: native_record_id(bit.id().clone()),
+        ..Tool::new(
+            tool_id(bit)?,
+            class,
+            native_name(&native)?,
+            blank_nc(),
+            cutter,
+            chip_load,
+        )
     });
     Ok(())
 }
@@ -263,10 +259,5 @@ pub(super) fn degrees(degrees: f64) -> Option<Angle> {
 }
 
 fn blank_nc() -> NcNumbers {
-    NcNumbers {
-        number: None,
-        length_offset: None,
-        diameter_offset: None,
-        turret: None,
-    }
+    NcNumbers::new()
 }

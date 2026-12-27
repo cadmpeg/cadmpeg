@@ -428,10 +428,9 @@ pub(super) fn mesh(
         DesignMeshSettings::Remove => MeshKind::Remove,
     };
     Some(FeatureOperation::Mesh(Box::new(MeshFeature {
-        source: bodies,
-        kind,
         native_options,
         source_settings,
+        ..MeshFeature::new(bodies, kind)
     })))
 }
 
@@ -487,10 +486,11 @@ pub(super) fn face_groups(
         source.unstated("a bound of the face groups");
     }
     Some(FeatureOperation::Mesh(Box::new(MeshFeature {
-        source: bodies,
-        kind: MeshKind::Native(cadmpeg_core::nonblank_literal!("f3d:GenerateFaceGroups")),
         native_options,
-        source_settings: NativeOptions::new(),
+        ..MeshFeature::new(
+            bodies,
+            MeshKind::Native(cadmpeg_core::nonblank_literal!("f3d:GenerateFaceGroups")),
+        )
     })))
 }
 

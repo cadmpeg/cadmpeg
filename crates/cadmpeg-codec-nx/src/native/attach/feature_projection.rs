@@ -18,13 +18,13 @@ use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
     SurfaceGeometry,
 };
-use cadmpeg_ir::ids::{BodyId, CurveId, EdgeId, LoopId, RegionId, ShellId, SurfaceId};
+use cadmpeg_ir::ids::{BodyId, CurveId, EdgeId, LoopId, ShellId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{
     FiniteReal, InteriorAngle, Length, NonZeroLength, PositiveAngle, PositiveLength,
 };
 use cadmpeg_ir::topology::{
-    Body, BodyKind, Coedge, Edge, Face, FaceBoundary, Region, Sense, Shell,
+    Body, BodyKind, ChildLists, Coedge, Edge, Face, FaceBoundary, Region, Sense, Shell,
 };
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::Tolerances;
@@ -33,9 +33,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) struct SolidBodyIndex<'a> {
     bodies: BTreeMap<&'a BodyId, &'a Body>,
-    shells: BTreeMap<(&'a ShellId, &'a RegionId), &'a Shell>,
-    body_regions: BTreeMap<&'a BodyId, Vec<&'a Region>>,
-    shell_faces: BTreeMap<&'a ShellId, Vec<&'a Face>>,
+    shells: BTreeMap<&'a ShellId, &'a Shell>,
+    children: ChildLists<'a>,
 }
 
 impl<'a> SolidBodyIndex<'a> {
@@ -44,52 +43,28 @@ impl<'a> SolidBodyIndex<'a> {
     }
 
     fn of_arenas(arenas: ProjectionArenas<'a>) -> Self {
-        fn first<'a, T, K: Ord>(items: &'a [T], key: impl Fn(&'a T) -> K) -> BTreeMap<K, &'a T> {
-            let mut first = BTreeMap::new();
-            for item in items {
-                first.entry(key(item)).or_insert(item);
-            }
-            first
-        }
-        let regions = first(arenas.regions, |region| (&region.id, &region.body));
-        let faces = first(arenas.faces, |face| (&face.id, &face.shell));
-        let mut body_regions = BTreeMap::<_, Vec<_>>::new();
-        for region in arenas.regions {
-            if regions
-                .get(&(&region.id, &region.body))
-                .is_some_and(|first| std::ptr::eq(*first, region))
-            {
-                body_regions.entry(&region.body).or_default().push(region);
-            }
-        }
-        let mut shell_faces = BTreeMap::<_, Vec<_>>::new();
-        for face in arenas.faces {
-            if faces
-                .get(&(&face.id, &face.shell))
-                .is_some_and(|first| std::ptr::eq(*first, face))
-            {
-                shell_faces.entry(&face.shell).or_default().push(face);
-            }
-        }
         Self {
-            bodies: first(arenas.bodies, |body| &body.id),
-            shells: first(arenas.shells, |shell| (&shell.id, &shell.region)),
-            body_regions,
-            shell_faces,
+            bodies: arenas.bodies.iter().map(|b| (&b.id, b)).collect(),
+            shells: arenas.shells.iter().map(|s| (&s.id, s)).collect(),
+            children: ChildLists::last_wins(
+                arenas.bodies,
+                arenas.regions,
+                arenas.shells,
+                arenas.faces,
+            ),
         }
-    }
-
-    fn shell_faces(&self, shell: &Shell) -> Vec<&'a Face> {
-        self.shell_faces.get(&shell.id).cloned().unwrap_or_default()
     }
 
     pub(super) fn body_faces(&self, body_id: &BodyId) -> Option<Vec<&'a Face>> {
         let body = self.bodies.get(body_id)?;
         let mut faces = Vec::new();
-        for region in self.body_regions.get(&body.id).into_iter().flatten() {
+        for region in self.children.stated_body_regions(&body.id) {
             for shell_id in region.stated_shells() {
-                let shell = self.shells.get(&(shell_id, &region.id))?;
-                faces.extend(self.shell_faces(shell));
+                let shell = self
+                    .shells
+                    .get(shell_id)
+                    .filter(|s| s.region == region.id)?;
+                faces.extend_from_slice(self.children.stated_shell_faces(&shell.id));
             }
         }
         Some(faces)
@@ -100,20 +75,17 @@ impl<'a> SolidBodyIndex<'a> {
         if body.kind != BodyKind::Solid {
             return None;
         }
-        let [region] = self.body_regions.get(&body.id)?.as_slice() else {
+        let [region] = self.children.stated_body_regions(&body.id) else {
             return None;
         };
-        if body.unstated.is_some() || region.unstated.is_some() {
-            return None;
-        }
-        let mut shells = region.stated_shells();
-        let (Some(shell_id), None) = (shells.next(), shells.next()) else {
+        let [shell_id] = self.children.complete_shells(region)? else {
             return None;
         };
-        let shell = self.shells.get(&(shell_id, &region.id))?;
-        let faces = self.shell_faces(shell);
-        (shell.unstated.is_none() && faces.iter().all(|face| !face.loops.is_partial()))
-            .then_some(faces)
+        let shell = self
+            .shells
+            .get(shell_id)
+            .filter(|s| s.region == region.id)?;
+        Some(self.children.stated_shell_faces(&shell.id).to_vec())
     }
 }
 

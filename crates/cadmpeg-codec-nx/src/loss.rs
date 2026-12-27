@@ -122,6 +122,7 @@ cadmpeg_ir::loss_codes! {
     ObjectRecordIdentityBounded => ("native.record-identity-bounded", Warning, MetadataNotTransferred),
     DisplayJtArithmeticLaneBounded => ("container.display-jt-arithmetic-lane-bounded", Warning, ObjectRecordsUntransferred),
     DisplayJtTessellationsDropped => ("carrier.display-jt-tessellations-dropped", Warning, ObjectRecordsUntransferred),
+    DisplayJtUnread => ("container.display-jt-unread", Warning, ObjectRecordsUntransferred),
     SketchDesignUnprojected => ("sketch.design-unprojected", Warning, ParametricRecordOmitted),
     ParameterUnnamed => ("expression.parameter-unnamed", Warning, ParametricRecordOmitted),
     /// A BODY stores a `res_linear` that states no linear precision
@@ -388,6 +389,7 @@ mod tests {
                 "native.record-identity-bounded",
                 "container.display-jt-arithmetic-lane-bounded",
                 "carrier.display-jt-tessellations-dropped",
+                "container.display-jt-unread",
                 "sketch.design-unprojected",
                 "expression.parameter-unnamed",
                 "body.resolution-invalid",

@@ -168,7 +168,7 @@ pub(super) fn block_after_zero_word(reader: &Reader<'_>) -> bool {
 /// A 74-byte extrusion block at the reader that ends at an object: the 76-byte block without its
 /// first two zero bytes. Moves the reader behind it and returns whether it was there.
 pub(super) fn block74_at(reader: &mut Reader<'_>) -> bool {
-    if crate::resolved_features::extrusion_start::block74_at(reader.slice(reader.p, BLOCK74), 0)
+    if crate::carchive::start_blocks::block74_at(reader.slice(reader.p, BLOCK74), 0)
         && objat(reader, reader.p + BLOCK74)
     {
         reader.p += BLOCK74;
@@ -185,7 +185,7 @@ pub(super) fn block74_at(reader: &mut Reader<'_>) -> bool {
 pub(super) fn vertex_block_at(reader: &mut Reader<'_>) -> bool {
     let at = reader.p;
     let Some((_, end)) =
-        crate::resolved_features::extrusion_start::vertex_block(reader.slice(at, usize::MAX), 0)
+        crate::carchive::start_blocks::vertex_block(reader.slice(at, usize::MAX), 0)
     else {
         return false;
     };

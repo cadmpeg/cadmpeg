@@ -236,7 +236,7 @@ fn project_linear(
             rctx.cluster,
             rctx.types,
             rctx.listed_index,
-            rctx.sketch.owner_object,
+            rctx.sketch.user_object,
             &rctx.sketch.frame,
             proxy_op.entity,
         ) {

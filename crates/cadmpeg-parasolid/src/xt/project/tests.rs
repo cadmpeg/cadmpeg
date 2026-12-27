@@ -257,29 +257,20 @@ fn wire_members_classify_a_body_as_wire_or_general() {
         let body: BodyId = format!("t:s0:body#{name}").try_into().expect("identity");
         let region: RegionId = format!("t:s0:region#{name}").try_into().expect("identity");
         let shell: ShellId = format!("t:s0:shell#{name}").try_into().expect("identity");
-        ir.geometry.bodies.push(Body {
-            id: body.clone(),
-            kind: BodyKind::Solid,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
-        });
+        ir.geometry
+            .bodies
+            .push(Body::new(body.clone(), BodyKind::Solid));
         ir.geometry
             .regions
             .push(Region::new(region.clone(), body, vec![shell.clone()]));
         for face in faces {
-            ir.geometry.faces.push(cadmpeg_ir::topology::Face {
-                id: FaceId::try_from(face).expect("identity"),
-                shell: shell.clone(),
-                surface: "t:s0:surface#0".try_into().expect("identity"),
-                sense: cadmpeg_ir::topology::Sense::Forward,
-                loops: cadmpeg_ir::topology::FaceLoops::unspecified(Vec::new()),
-                name: None,
-                color: None,
-                tolerance: None,
-            });
+            ir.geometry.faces.push(cadmpeg_ir::topology::Face::new(
+                FaceId::try_from(face).expect("identity"),
+                shell.clone(),
+                "t:s0:surface#0".try_into().expect("identity"),
+                cadmpeg_ir::topology::Sense::Forward,
+                cadmpeg_ir::topology::FaceLoops::unspecified(Vec::new()),
+            ));
         }
         ir.geometry.shells.push(Shell::with_members(
             shell,
@@ -632,25 +623,21 @@ fn circle_intersection_model(
         ),
     ];
     for (id, geometry) in supports.iter().zip(geometries) {
-        ir.geometry.surfaces.push(Surface {
-            id: id.clone(),
-            geometry: SurfaceGeometry::Solved(geometry),
-            source_object: None,
-        });
+        ir.geometry
+            .surfaces
+            .push(Surface::new(id.clone(), SurfaceGeometry::Solved(geometry)));
     }
     let domain = [knots[0], knots[knots.len() - 1]];
     let construction =
         ProceduralCurveId::mint("test:model:entity#intersection").expect("identity grammar");
     let carrier = CurveId::mint("test:model:entity#intersection-curve").expect("identity grammar");
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: carrier.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+    ir.geometry.curves.push(Curve::new(
+        carrier.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
             cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(1, knots, chart, None, false)
                 .expect("valid chart"),
         )),
-        source_object: None,
-    });
+    ));
     ir.geometry
         .add_procedural_curve(
             &carrier,
@@ -660,7 +647,7 @@ fn circle_intersection_model(
                     context: IntcurveSupportContext::try_new(
                         supports.map(|surface| IntcurveSupportSide {
                             surface: Some(surface),
-                            pcurve: None,
+                            ..IntcurveSupportSide::new()
                         }),
                         domain,
                         [Vec::new(), Vec::new(), Vec::new()],
@@ -833,9 +820,9 @@ fn a_cacheless_surface_curve_starts_on_its_support_at_its_pcurve_start() {
     let height = 3.0;
     let mut ir = cadmpeg_ir::document::CadIr::empty();
     let surface = SurfaceId::mint("test:model:entity#cylinder").expect("identity grammar");
-    ir.geometry.surfaces.push(Surface {
-        id: surface.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+    ir.geometry.surfaces.push(Surface::new(
+        surface.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
             CylinderSurface::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
@@ -844,21 +831,18 @@ fn a_cacheless_surface_curve_starts_on_its_support_at_its_pcurve_start() {
             )
             .expect("valid cylinder"),
         )),
-        source_object: None,
-    });
+    ));
     let construction =
         ProceduralCurveId::mint("test:model:entity#surface-curve").expect("identity grammar");
     let carrier =
         CurveId::mint("test:model:entity#surface-curve-carrier").expect("identity grammar");
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: carrier.clone(),
-        geometry: CurveGeometry::Procedural {
+    ir.geometry.curves.push(Curve::new(
+        carrier.clone(),
+        CurveGeometry::Procedural {
             construction: construction.clone(),
             cache: None,
         },
-        source_object: None,
-    });
+    ));
     let quarter = std::f64::consts::FRAC_PI_2;
     let pcurve = PcurveGeometry::Nurbs {
         nurbs: PcurveNurbs::from_lanes(
@@ -885,11 +869,9 @@ fn a_cacheless_surface_curve_starts_on_its_support_at_its_pcurve_start() {
                                 IntcurveSupportSide {
                                     surface: Some(surface),
                                     pcurve: Some(pcurve.into()),
+                                    ..IntcurveSupportSide::new()
                                 },
-                                IntcurveSupportSide {
-                                    surface: None,
-                                    pcurve: None,
-                                },
+                                IntcurveSupportSide::new(),
                             ],
                             [0.0, 1.0],
                             [Vec::new(), Vec::new(), Vec::new()],
@@ -932,9 +914,9 @@ fn a_surface_curve_on_a_cacheless_rolling_ball_blend_starts_on_a_contact_rail() 
     let mut ir = cadmpeg_ir::document::CadIr::empty();
     let mut plane = |name: &str, normal: Vector3| {
         let id = SurfaceId::mint(format!("test:model:entity#{name}")).expect("identity grammar");
-        ir.geometry.surfaces.push(Surface {
-            id: id.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        ir.geometry.surfaces.push(Surface::new(
+            id.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                 PlaneSurface::try_new(
                     Point3::new(0.0, 0.0, 0.0),
                     normal,
@@ -942,36 +924,32 @@ fn a_surface_curve_on_a_cacheless_rolling_ball_blend_starts_on_a_contact_rail() 
                 )
                 .expect("valid plane"),
             )),
-            source_object: None,
-        });
+        ));
         id
     };
     let first = plane("first-plane", Vector3::new(1.0, 0.0, 0.0));
     let second = plane("second-plane", Vector3::new(0.0, 1.0, 0.0));
     let spine = CurveId::mint("test:model:entity#spine").expect("identity grammar");
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: spine.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+    ir.geometry.curves.push(Curve::new(
+        spine.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
             LineCurve::try_new(
                 Point3::new(spine_offset, spine_offset, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
             )
             .expect("valid line"),
         )),
-        source_object: None,
-    });
+    ));
     let blend = SurfaceId::mint("test:model:entity#blend").expect("identity grammar");
     let blend_construction = ProceduralSurfaceId::mint("test:model:entity#blend-construction")
         .expect("identity grammar");
-    ir.geometry.surfaces.push(Surface {
-        id: blend.clone(),
-        geometry: SurfaceGeometry::Procedural {
+    ir.geometry.surfaces.push(Surface::new(
+        blend.clone(),
+        SurfaceGeometry::Procedural {
             construction: blend_construction.clone(),
             cache: None,
         },
-        source_object: None,
-    });
+    ));
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
         blend_construction,
         ProceduralSurfaceDefinition::Blend(
@@ -999,15 +977,13 @@ fn a_surface_curve_on_a_cacheless_rolling_ball_blend_starts_on_a_contact_rail() 
         ProceduralCurveId::mint("test:model:entity#surface-curve").expect("identity grammar");
     let carrier =
         CurveId::mint("test:model:entity#surface-curve-carrier").expect("identity grammar");
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: carrier.clone(),
-        geometry: CurveGeometry::Procedural {
+    ir.geometry.curves.push(Curve::new(
+        carrier.clone(),
+        CurveGeometry::Procedural {
             construction: construction.clone(),
             cache: None,
         },
-        source_object: None,
-    });
+    ));
     let spine_start = 5.0;
     let pcurve = PcurveGeometry::Nurbs {
         nurbs: PcurveNurbs::from_lanes(
@@ -1031,11 +1007,9 @@ fn a_surface_curve_on_a_cacheless_rolling_ball_blend_starts_on_a_contact_rail() 
                                 IntcurveSupportSide {
                                     surface: Some(blend),
                                     pcurve: Some(pcurve.into()),
+                                    ..IntcurveSupportSide::new()
                                 },
-                                IntcurveSupportSide {
-                                    surface: None,
-                                    pcurve: None,
-                                },
+                                IntcurveSupportSide::new(),
                             ],
                             [0.0, 1.0],
                             [Vec::new(), Vec::new(), Vec::new()],

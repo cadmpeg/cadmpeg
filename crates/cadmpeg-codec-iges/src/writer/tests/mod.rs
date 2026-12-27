@@ -395,9 +395,8 @@ fn type_508_writes_the_stated_isoparametric_flag_else_derives_it() {
         .push(line_pcurve("test:model:pcurve#diagonal", [1.0, 1.0]));
     let index = TopologyIndex::new(&ir);
     let uses = |id: &str, isoparametric| PcurveUse {
-        pcurve: id.try_into().expect("valid identity"),
         isoparametric,
-        parameter_range: None,
+        ..PcurveUse::new(id.try_into().expect("valid identity"))
     };
     assert_eq!(
         isoparametric_flag(&uses("test:model:pcurve#diagonal", Some(true)), &index),
@@ -462,38 +461,29 @@ fn generated_resolution_covers_large_coordinate_endpoint_admission() {
         ),
     ]);
     ir.geometry.vertices.extend([
-        Vertex {
-            id: vertex_start.clone(),
-            point: point_start,
-            tolerance: None,
-        },
-        Vertex {
-            id: vertex_end.clone(),
-            point: point_end,
-            tolerance: None,
-        },
+        Vertex::new(vertex_start.clone(), point_start),
+        Vertex::new(vertex_end.clone(), point_end),
     ]);
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: curve_id.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+    ir.geometry.curves.push(Curve::new(
+        curve_id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
             cadmpeg_ir::geometry::analytic::LineCurve::try_new(
                 Point3::new(2_000_000.0, 0.0, 0.0),
                 Vector3::new(1.0, 0.0, 0.0),
             )
             .expect("valid LineCurve fixture"),
         )),
-        source_object: None,
-    });
+    ));
     ir.geometry.edges.push(Edge {
-        id: EdgeId::mint("test:model:edge#line").expect("identity grammar"),
-        carrier: cadmpeg_ir::topology::EdgeCarrier::new(Some(curve_id), Some([0.0, 1.0]))
-            .expect("valid edge carrier"),
         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
             vertex_start,
             vertex_end,
         )),
-        tolerance: None,
+        ..Edge::new(
+            EdgeId::mint("test:model:edge#line").expect("identity grammar"),
+            cadmpeg_ir::topology::EdgeCarrier::new(Some(curve_id), Some([0.0, 1.0]))
+                .expect("valid edge carrier"),
+        )
     });
 
     let expected = 2_000_001.0 * WRITER_ENDPOINT_RELATIVE_TOLERANCE;

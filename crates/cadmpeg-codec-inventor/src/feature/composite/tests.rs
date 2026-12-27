@@ -194,15 +194,10 @@ impl Fixture {
     pub(crate) fn model(&self, _ctx: &DecodeContext<'_>) -> CadIr {
         let mut ir = CadIr::empty();
         for id in &self.bodies {
-            ir.geometry.bodies.push(cadmpeg_ir::topology::Body {
-                id: id.clone(),
-                kind: cadmpeg_ir::topology::BodyKind::default(),
-                transform: None,
-                name: None,
-                color: None,
-                visible: None,
-                unstated: None,
-            });
+            ir.geometry.bodies.push(cadmpeg_ir::topology::Body::new(
+                id.clone(),
+                cadmpeg_ir::topology::BodyKind::default(),
+            ));
         }
         ir
     }

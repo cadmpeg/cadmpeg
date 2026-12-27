@@ -22,6 +22,7 @@ mod design;
 mod dialect;
 mod drawing;
 mod drawing_content;
+mod drawing_roles;
 mod element_map;
 mod enumeration;
 mod facts;
@@ -29,6 +30,7 @@ mod gui;
 mod joint;
 /// Byte-offset constants generated from `docs/layouts/freecad.toml`.
 mod layout;
+mod ledger;
 mod loss;
 mod mutation;
 mod native;
@@ -37,7 +39,7 @@ mod placement;
 mod process;
 mod product;
 mod real_list;
-mod topology_transfer;
+mod type_names;
 mod visibility;
 mod writer;
 
@@ -762,12 +764,13 @@ fn native_findings(
 
 fn finding(check: Check, message: impl Into<String>, entity: Option<String>) -> Finding {
     Finding {
-        related: Vec::new(),
-        check,
-        rule: NATIVE_RECORDS,
-        severity: FindingSeverity::Error,
-        message: message.into(),
         entity,
+        ..Finding::new(
+            check,
+            NATIVE_RECORDS,
+            FindingSeverity::Error,
+            message.into(),
+        )
     }
 }
 
@@ -1046,7 +1049,7 @@ impl CodecBackend for FcstdCodec {
             }
             let drawings = drawing::transfer(&graph.objects, &graph.properties)?;
             let annotations = annotation::transfer(ctx, &graph.objects, &graph.properties)?;
-            let link_targets = drawing::LinkTargets::new(&drawings)?;
+            let link_targets = drawing_roles::LinkTargets::new(&drawings)?;
             let hosts = annotation::hosts::Hosts::new(&drawings, &annotations, &link_targets);
             transfer_losses.extend(drawing::transfer_neutral(
                 ctx,
@@ -1094,8 +1097,12 @@ impl CodecBackend for FcstdCodec {
             )?;
             let (shape_payloads, topology_occurrences) =
                 shapes_read.install_topology(&mut ir, &mut transfer_losses);
-            let (mut entry_records, mut archived) =
-                native::entry_read::Archived::split(entry_records, &scan, keeps_native);
+            let (mut entry_records, mut archived) = native::entry_read::Archived::split(
+                entry_records,
+                &scan.data,
+                &scan.deflated,
+                keeps_native,
+            );
             let compared = scan
                 .data
                 .get("GuiDocument.xml")
@@ -1190,7 +1197,7 @@ impl CodecBackend for FcstdCodec {
                 Ok(products) => products,
                 Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                 Err(error) => {
-                    let root = product::document_definition_id()?;
+                    let root = native::document_definition_id()?;
                     transfer_losses.push(
                         cadmpeg_ir::unknown::part::GivenUpRecord::new(
                             cadmpeg_ir::ids::Identity::try_from(root.as_str())
@@ -1310,7 +1317,7 @@ impl CodecBackend for FcstdCodec {
                 process_beyond_depth = true;
             }
             if ctx.depth() >= DecodeDepth::Design {
-                let definition = product::document_definition_id()?;
+                let definition = native::document_definition_id()?;
                 let projection = project_layer(
                     ctx,
                     &cadmpeg_ir::codec_id!("fcstd"),
@@ -1472,7 +1479,7 @@ impl CodecBackend for FcstdCodec {
                 native.set_arena(ctx, "gui_documents", &gui_graph.documents)?;
                 native.set_arena(ctx, "gui_view_providers", &gui_graph.providers)?;
                 native.set_arena(ctx, "gui_properties", &gui_graph.properties)?;
-                let logical_ledger = container::logical_ledger(
+                let logical_ledger = ledger::logical_ledger(
                     &archived,
                     &graph.properties,
                     &gui_graph,
@@ -1588,7 +1595,7 @@ impl CodecBackend for FcstdCodec {
         )?;
         ir.state_root_definition(
             ctx,
-            product::document_definition_id()?,
+            native::document_definition_id()?,
             cadmpeg_ir::products::ExternalDocument::default(),
         )?;
         design::v11::state_unproduced(&mut ir);

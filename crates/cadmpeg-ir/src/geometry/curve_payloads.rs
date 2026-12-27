@@ -40,6 +40,7 @@ const EPS_OFFSET_PLANE_NORMAL: f64 = 1.0e-10;
     schemars(with = "SurfaceOffsetCurveConstructionWire")
 )]
 #[serde(try_from = "SurfaceOffsetCurveConstructionWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct SurfaceOffsetCurveConstruction {
     /// Shared first two support pairs.
     context: IntcurveSupportContext,
@@ -233,6 +234,7 @@ impl TryFrom<SurfaceOffsetCurveConstructionWire> for SurfaceOffsetCurveConstruct
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(with = "DeformableCurveConstructionWire"))]
 #[serde(try_from = "DeformableCurveConstructionWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct DeformableCurveConstruction {
     /// Shared cache-first support context.
     context: IntcurveSupportContext,
@@ -347,6 +349,7 @@ impl TryFrom<DeformableCurveConstructionWire> for DeformableCurveConstruction {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(with = "OffsetCurveConstructionWire"))]
 #[serde(try_from = "OffsetCurveConstructionWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct OffsetCurveConstruction {
     /// Curve this curve is offset from.
     source: CurveId,
@@ -534,6 +537,7 @@ impl TryFrom<OffsetCurveConstructionWire> for OffsetCurveConstruction {
     schemars(with = "SpatialOffsetCurveConstructionWire")
 )]
 #[serde(try_from = "SpatialOffsetCurveConstructionWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct SpatialOffsetCurveConstruction {
     /// Curve being offset.
     source: CurveId,
@@ -645,6 +649,7 @@ impl TryFrom<SpatialOffsetCurveConstructionWire> for SpatialOffsetCurveConstruct
     schemars(with = "TwoSidedOffsetCurveConstructionWire")
 )]
 #[serde(try_from = "TwoSidedOffsetCurveConstructionWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct TwoSidedOffsetCurveConstruction {
     /// Shared surfaces, UV curves, interval, and discontinuity metadata.
     context: IntcurveSupportContext,
@@ -723,6 +728,7 @@ impl TryFrom<TwoSidedOffsetCurveConstructionWire> for TwoSidedOffsetCurveConstru
     schemars(with = "VectorOffsetCurveConstructionWire")
 )]
 #[serde(try_from = "VectorOffsetCurveConstructionWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct VectorOffsetCurveConstruction {
     /// Curve being offset.
     source: CurveId,
@@ -810,6 +816,7 @@ impl TryFrom<VectorOffsetCurveConstructionWire> for VectorOffsetCurveConstructio
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(with = "SubsetCurveConstructionWire"))]
 #[serde(try_from = "SubsetCurveConstructionWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct SubsetCurveConstruction {
     /// Parent curve being restricted.
     source: CurveId,
@@ -898,6 +905,7 @@ impl TryFrom<SubsetCurveConstructionWire> for SubsetCurveConstruction {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(with = "SilhouetteCurveConstructionWire"))]
 #[serde(try_from = "SilhouetteCurveConstructionWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct SilhouetteCurveConstruction {
     /// Shared first two support pairs.
     context: IntcurveSupportContext,
@@ -1042,6 +1050,7 @@ fn spring_context_sides<R>(
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(with = "SpringCurvePayloadWire"))]
 #[serde(try_from = "SpringCurvePayloadWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct SpringCurvePayload {
     layout: SpringLayout<FiniteReal, ParameterInterval>,
     #[serde(skip)]
@@ -1139,6 +1148,7 @@ impl TryFrom<SpringCurvePayloadWire> for SpringCurvePayload {
     schemars(with = "ThreeSurfaceIntersectionCurvePayloadWire")
 )]
 #[serde(try_from = "ThreeSurfaceIntersectionCurvePayloadWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct ThreeSurfaceIntersectionCurvePayload {
     context: IntcurveSupportContext,
 
@@ -1221,6 +1231,7 @@ impl TryFrom<ThreeSurfaceIntersectionCurvePayloadWire> for ThreeSurfaceIntersect
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(with = "ProjectionCurvePayloadWire"))]
 #[serde(try_from = "ProjectionCurvePayloadWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct ProjectionCurvePayload {
     context: IntcurveSupportContext,
 
@@ -1456,8 +1467,6 @@ mod tests;
 
 cadmpeg_core::named_optional_field!(deserialize_range, CurveOffsetRange, "range");
 cadmpeg_core::named_optional_field!(deserialize_cache, LegacyCache, "cache");
-
-mod identity_rewrite;
 
 cadmpeg_core::named_optional_field!(deserialize_self_intersect, bool, "self_intersect");
 cadmpeg_core::named_optional_field!(deserialize_contract<F>, CacheContract<F>, "cache");

@@ -10,7 +10,11 @@
 //! quadrature, so the listed order of a ring changes no value once its
 //! traversal is known.
 
+use crate::flux::LoopCut;
+use crate::geom::Aabb;
+use crate::tolerance::NESTING_SAMPLE_RELATIVE_DEVIATION;
 use cadmpeg_ir::math::period::nearest_lift;
+use cadmpeg_ir::math::planar::bounds;
 
 use crate::ahead::integrate_piece;
 use crate::boundary::piece::{Piece, Sample};
@@ -115,12 +119,6 @@ pub(crate) fn loop_integral_for_classification_with_bases(
         cut_loop_integral(eval, chart, resolved, base, None, scale)?,
         true,
     ))
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct LoopCut<'a> {
-    pub(crate) period: f64,
-    pub(crate) breaks: &'a [Vec<f64>],
 }
 
 impl LoopCut<'_> {
@@ -860,6 +858,64 @@ fn closed_region_area(
     })
 }
 
+pub(crate) fn loop_shape_with_bases(
+    eval: &Eval<'_, '_>,
+    chart: &Chart,
+    resolved: &ResolvedLoop<'_>,
+    exact_integral: bool,
+    face_bases: Option<&FaceSpanBases>,
+) -> Measure<LoopShape> {
+    let mut coarse: Vec<[f64; 2]> = Vec::new();
+    for piece in &resolved.pieces {
+        coarse.extend(piece.polyline(eval, chart, f64::INFINITY)?);
+    }
+    let [low, high] = bounds(&coarse);
+    let size = (high[0] - low[0]).hypot(high[1] - low[1]);
+    let deviation = NESTING_SAMPLE_RELATIVE_DEVIATION * size;
+    let mut points: Vec<[f64; 2]> = Vec::new();
+    for piece in &resolved.pieces {
+        for point in piece.polyline(eval, chart, deviation)? {
+            if points.last() != Some(&point) {
+                points.push(point);
+            }
+        }
+    }
+    if points.len() > 1 && points.first() == points.last() {
+        points.pop();
+    }
+    let mut aabb: Option<Aabb> = None;
+    for point in &points {
+        let surface = chart.point(eval, point[0], point[1])?;
+        match aabb.as_mut() {
+            Some(aabb) => aabb.include(surface),
+            None => aabb = Some(Aabb::of_point(surface)),
+        }
+    }
+    let diagonal = aabb.map_or(0.0, |aabb| aabb.diagonal());
+    let base = points
+        .iter()
+        .map(|point| point[1])
+        .fold(f64::INFINITY, f64::min);
+    let (integral, integral_exact) = if exact_integral {
+        (
+            crate::area::loop_integral_with_bases(
+                eval, chart, resolved, base, diagonal, face_bases,
+            )?,
+            true,
+        )
+    } else {
+        crate::area::loop_integral_for_classification_with_bases(
+            eval, chart, resolved, base, diagonal, face_bases,
+        )?
+    };
+    Ok(LoopShape {
+        points,
+        diagonal,
+        integral,
+        integral_exact,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::loop_integral;
@@ -927,7 +983,7 @@ mod tests {
     #[test]
     fn loop_integral_for_classification_matches_exact_sign_and_degeneracy() {
         use super::loop_integral_for_classification;
-        use crate::canonical::placement::Placement;
+        use crate::cached_values::Placement;
         use crate::canonical::surface::NurbsChart;
         use crate::test_support::builders::Builder;
         use crate::tolerance::LOOP_DEGENERATE_RELATIVE_AREA;

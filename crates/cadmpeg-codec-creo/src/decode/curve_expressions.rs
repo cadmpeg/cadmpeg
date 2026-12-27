@@ -477,12 +477,10 @@ pub(super) fn transfer_curve_expression_features(
             source_carriers.admit_curve(
                 ctx,
                 ir,
-                Curve {
-                    parameter_range: None,
-                    id: crate::identity::copy_checked_id(curve_id.as_str())?,
-                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
-                    source_object: None,
-                },
+                Curve::new(
+                    crate::identity::copy_checked_id(curve_id.as_str())?,
+                    CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
+                ),
             )?;
             source_carriers.admit_procedural_curve(
                 ir,

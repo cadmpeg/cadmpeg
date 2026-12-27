@@ -9,8 +9,8 @@ use cadmpeg_core::graph::keyed_cycles;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
-use cadmpeg_ir::design::edit::{cache_value, evaluate, EvalError, Value};
 use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, Neutral};
+use cadmpeg_ir::design::expr_eval::{cache_value, evaluate, EvalError, Value};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
@@ -452,10 +452,7 @@ impl Candidates {
     ) -> Result<Option<Operand>, CodecError> {
         let declared = declared.and_then(ValueType::of_name);
         let id = neutral_parameter_id(&entity.id)?;
-        let reference = ParameterRef {
-            target: RefTarget::Parameter(id.clone()),
-            through: None,
-        };
+        let reference = ParameterRef::new(RefTarget::Parameter(id.clone()));
         if let Some(kind @ ValueKind::Native(_)) = self.0.get(&id).map(|it| &it.parameter.kind) {
             return Ok(Some(Operand::Parameter(reference, kind.clone())));
         }

@@ -54,53 +54,30 @@ pub(crate) fn document(operation: FeatureOperation, states: &[(&str, &[&str])]) 
     let other = FeatureOperation::unresolved(cadmpeg_ir::design::feature::OperationFamily::Extrude);
     ir.design.features = [("before", other), ("base", operation)]
         .into_iter()
-        .map(|(key, operation)| Feature {
-            id: id(key),
-            name: None,
-            suppressed: None,
-            definition: FeatureDefinition {
-                operation,
-                assembly: None,
-                refine: None,
-                fuzzy_tolerance: None,
-            },
-            placement: None,
-            component: None,
-            driven_by: None,
-            unstated: None,
-            native_ref: None,
-        })
+        .map(|(key, operation)| Feature::new(id(key), FeatureDefinition::new(operation)))
         .collect();
     ir.design.evaluations = states
         .iter()
         .map(|(after, bodies)| Evaluation {
-            id: EvaluationId::mint(format!("f3d:eval:evaluation#{after}")).unwrap(),
-            scope: definition.clone(),
-            configuration: None,
-            of: Evaluated::State(Position::After(Member::Feature(id(after)))),
-            status: EvaluationStatus::Current,
             content: Some(StateContent {
                 base: StateBase::Empty,
                 delta: StateDelta {
                     records: Topology {
                         bodies: bodies
                             .iter()
-                            .map(|key| Body {
-                                id: body(key),
-                                kind: BodyKind::Solid,
-                                transform: None,
-                                name: None,
-                                color: None,
-                                visible: None,
-                                unstated: None,
-                            })
+                            .map(|key| Body::new(body(key), BodyKind::Solid))
                             .collect(),
                         ..Topology::default()
                     },
                     ..StateDelta::default()
                 },
             }),
-            native_ref: None,
+            ..Evaluation::new(
+                EvaluationId::mint(format!("f3d:eval:evaluation#{after}")).unwrap(),
+                definition.clone(),
+                Evaluated::State(Position::After(Member::Feature(id(after)))),
+                EvaluationStatus::Current,
+            )
         })
         .collect();
     let members = ["before", "base"].map(|key| Member::Feature(id(key)));
