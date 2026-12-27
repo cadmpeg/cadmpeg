@@ -14,37 +14,37 @@
 use crate::disjoint_set::{root, union_to_least};
 use crate::math::Point3;
 
-/// Rounding of two cross products of weights that each carry one rounding,
-/// relative to the products.
-const WEIGHT_RATIO_ROUNDING: f64 = 4.0 * f64::EPSILON;
-
-/// The largest distance between poles at one place of the rows `first` and
-/// `second`. `None` where the rows count different poles or none, where their
-/// weights are not positive in one ratio, and where a distance is not finite:
-/// then the poles do not bound how far the two curves part.
+/// A bound on how far the curves of the rows `first` and `second` part on one
+/// knot vector: the largest distance between poles at one place, and what the
+/// difference between the ratios of their weights can move a point. `None`
+/// where the rows count different poles or none, where a weight is not
+/// positive, and where the bound is not finite.
 #[must_use]
 pub fn side_gap(
     first: impl IntoIterator<Item = (Point3, f64)>,
     second: impl IntoIterator<Item = (Point3, f64)>,
 ) -> Option<f64> {
     let (mut first, mut second) = (first.into_iter(), second.into_iter());
-    let mut head = None;
-    let mut gap = 0.0_f64;
+    let mut start = None;
+    let (mut gap, mut extent) = (0.0_f64, 0.0_f64);
+    let (mut low, mut high) = (f64::INFINITY, 0.0_f64);
     loop {
         let ((a, a_weight), (b, b_weight)) = match (first.next(), second.next()) {
             (Some(a), Some(b)) => (a, b),
-            (None, None) => return head.map(|_| gap),
+            (None, None) => break,
             _ => return None,
         };
-        let (a_head, b_head) = *head.get_or_insert((a_weight, b_weight));
-        let (left, right) = (a_weight * b_head, b_weight * a_head);
-        let one_ratio = (left - right).abs() <= WEIGHT_RATIO_ROUNDING * left;
-        let distance = a.distance(b);
-        if !(a_weight > 0.0 && b_weight > 0.0 && one_ratio && distance.is_finite()) {
+        let distances = [a.distance(b), a.distance(*start.get_or_insert(a))];
+        if !(a_weight > 0.0 && b_weight > 0.0 && distances.iter().all(|value| value.is_finite())) {
             return None;
         }
-        gap = gap.max(distance);
+        let ratio = b_weight / a_weight;
+        (low, high) = (low.min(ratio), high.max(ratio));
+        (gap, extent) = (gap.max(distances[0]), extent.max(distances[1]));
     }
+    start?;
+    let bound = gap + (high / low - 1.0) * extent;
+    bound.is_finite().then_some(bound)
 }
 
 /// The largest distance of the poles of `side` from its first pole, which is
@@ -149,6 +149,10 @@ impl NaturalBoundary {
 #[cfg(test)]
 mod tests {
     use super::{side_extent, side_gap, NaturalBoundary, SideUse, SIDE_CORNERS};
+    use crate::eval::nurbs_surface_isocurve;
+    use crate::geometry::nurbs::{
+        NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes, SurfaceParameterAxis,
+    };
     use crate::math::Point3;
 
     fn row(weights: [f64; 3]) -> [(Point3, f64); 3] {
@@ -176,8 +180,59 @@ mod tests {
         let first = row([1.0, 0.5, 1.0]);
         assert_eq!(side_gap(first, row([3.0, 1.5, 3.0])), Some(0.0));
         assert_eq!(side_gap(first, row([0.1, 0.05, 0.1])), Some(0.0));
-        assert_eq!(side_gap(first, row([1.0, 0.6, 1.0])), None);
+        let gap = side_gap(first, row([1.0, 0.6, 1.0])).unwrap();
+        assert!((gap - 0.2 * 5.0_f64.sqrt()).abs() < 1e-12, "{gap}");
         assert_eq!(side_gap(row([-1.0, 1.0, 1.0]), row([-1.0, 1.0, 1.0])), None);
+    }
+
+    #[test]
+    fn the_end_rows_of_an_unclamped_closed_patch_are_one_curve() {
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let columns = 7;
+        for degree_count in [2_usize, 3, 5] {
+            let period = 11;
+            let degree = u32::try_from(degree_count).unwrap();
+            let row = |at: usize| {
+                let at = f64::from(u32::try_from(at % period).unwrap());
+                let turn = at / 11.0 * std::f64::consts::TAU;
+                let pole = |column: u32| {
+                    let along = f64::from(column);
+                    Point3::new(
+                        (3.0 + along) * turn.cos(),
+                        (3.0 + along) * turn.sin(),
+                        along,
+                    )
+                };
+                let weight = |column: u32| 1.0 + 0.7 * (1.3 * at + 2.1 * f64::from(column)).sin();
+                (
+                    (0..columns).map(pole).collect::<Vec<_>>(),
+                    (0..columns).map(weight).collect::<Vec<_>>(),
+                )
+            };
+            let count = period + degree_count;
+            let (poles, weights) = (0..count).map(row).unzip();
+            let knots = |count: usize, degree: usize| -> Vec<f64> {
+                (0..=count + degree)
+                    .map(|at| 1000.3 + 0.1 * f64::from(u32::try_from(at).unwrap()))
+                    .collect()
+            };
+            let along = knots(count, degree_count);
+            let ends = [along[degree_count], along[count]];
+            let surface = NurbsSurface::from_lanes(
+                NurbsSurfaceAxis::new(degree, along, false),
+                NurbsSurfaceAxis::new(1, knots(7, 1), false),
+                NurbsSurfaceLanes::new(poles, Some(weights)),
+                false,
+            )
+            .unwrap();
+            let [first, last] = ends.map(|at| {
+                nurbs_surface_isocurve(&ctx, &surface, SurfaceParameterAxis::U, at)
+                    .unwrap()
+                    .unwrap()
+            });
+            let gap = side_gap(first.weighted_poles(), last.weighted_poles());
+            assert!(gap.is_some_and(|gap| gap < 1e-9), "{degree}: {gap:?}");
+        }
     }
 
     #[test]
