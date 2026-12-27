@@ -33,7 +33,7 @@ use crate::brep::attrib::NativeIdentity;
 use crate::design_v11::break_corner::{Carrier, Corner};
 use crate::design_v11::names::is_face_set_of_body;
 use crate::resolved_features::hops::face_lists;
-use crate::sole::sole;
+use crate::sole::{same_ends, sole};
 
 struct Records<'a> {
     faces: HashMap<Vec<i64>, Vec<&'a FaceId>>,
@@ -119,8 +119,7 @@ impl<'a> Records<'a> {
                 let &[one, other] = faces.as_slice() else {
                     return false;
                 };
-                first.contains(&one) && second.contains(&other)
-                    || first.contains(&other) && second.contains(&one)
+                same_ends([first, second], [&one, &other], <[&FaceId]>::contains)
             })
         };
         first
@@ -142,10 +141,8 @@ impl<'a> Records<'a> {
                 .get(vertex)
                 .is_some_and(|around| faces.iter().any(|face| around.contains(face)))
         };
-        self.ends(edge).is_some_and(|ends| {
-            let (start, end) = (&ends.start, &ends.end);
-            meets(start, first) && meets(end, second) || meets(start, second) && meets(end, first)
-        })
+        self.ends(edge)
+            .is_some_and(|ends| same_ends([&ends.start, &ends.end], [first, second], meets))
     }
 
     fn corner(&self, edge: &EdgeId) -> Result<Option<Corner>, ResourceLimit> {
