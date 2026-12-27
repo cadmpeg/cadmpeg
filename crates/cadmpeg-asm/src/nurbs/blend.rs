@@ -3,7 +3,7 @@
 
 use crate::nurbs::core::{
     owned_curve_cache, owned_curve_cache_resolving_refs, owned_surface_cache,
-    owned_surface_cache_resolving_refs, solved_surface_block,
+    owned_surface_cache_resolving_refs, solved_surface_block, surface_block,
 };
 use crate::nurbs::proc_curve::{
     bounded_base_nurbs, cache_chart, embedded_support, embedded_surface,
