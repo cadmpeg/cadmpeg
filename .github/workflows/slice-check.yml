@@ -1,0 +1,37 @@
+name: Slice check
+on:
+  push:
+    branches: ['check/**']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  RUST_BACKTRACE: 1
+  CARGO_INCREMENTAL: 0
+  CADMPEG_THREADS: 1
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: ./.github/actions/pinned-rust
+        with:
+          components: rustfmt, clippy
+      - id: profiles
+        uses: ./.github/actions/cargo-profile-key
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: stable
+          prefix-key: v0-rust-${{ steps.profiles.outputs.hash }}
+          save-if: false
+      - uses: ./.github/actions/cargo-job-count
+      - name: commands
+        shell: bash
+        run: |
+          set +e
+          rc=0
+          echo '@@ 0 cargo test --config term.quiet=false --no-fail-fast -p cadmpeg-codec-alibre -p cadmpeg-codec-catia -p cadmpeg-codec-creo -p cadmpeg-codec-edrawings -p cadmpeg-codec-freecad -p cadmpeg-codec-iges -p cadmpeg-codec-inventor -p cadmpeg-codec-ironcad -p cadmpeg-codec-jt -p cadmpeg-codec-nx -p cadmpeg-codec-pvz -p cadmpeg-codec-rhino -p cadmpeg-codec-sat -p cadmpeg-codec-shapr3d -p cadmpeg-codec-sldprt -p cadmpeg-codec-solidcraft -p cadmpeg-codec-solidedge -p cadmpeg-codec-step -p cadmpeg-codec-usd -p cadmpeg-codec-vwx -p cadmpeg-codec-xt --lib -- golden'; cargo test --config term.quiet=false --no-fail-fast -p cadmpeg-codec-alibre -p cadmpeg-codec-catia -p cadmpeg-codec-creo -p cadmpeg-codec-edrawings -p cadmpeg-codec-freecad -p cadmpeg-codec-iges -p cadmpeg-codec-inventor -p cadmpeg-codec-ironcad -p cadmpeg-codec-jt -p cadmpeg-codec-nx -p cadmpeg-codec-pvz -p cadmpeg-codec-rhino -p cadmpeg-codec-sat -p cadmpeg-codec-shapr3d -p cadmpeg-codec-sldprt -p cadmpeg-codec-solidcraft -p cadmpeg-codec-solidedge -p cadmpeg-codec-step -p cadmpeg-codec-usd -p cadmpeg-codec-vwx -p cadmpeg-codec-xt --lib -- golden || rc=1
+          exit $rc
