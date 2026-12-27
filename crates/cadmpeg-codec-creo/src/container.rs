@@ -1618,38 +1618,37 @@ fn surface_prototype_records(
     records
 }
 
-type SectionSurfaceParameters = (
-    Vec<SurfaceParameterRecord>,
-    Vec<cadmpeg_ir::report::loss::LossNote>,
-);
-
 fn surface_parameters_for_section_rows<'a, 'data: 'a>(
     ctx: &DecodeContext<'_>,
     sections: impl Iterator<Item = &'a ScannedSection<'data>>,
     section_rows: &[Vec<SurfaceRow>],
     section_prototypes: &[Vec<SurfacePrototypeRecord>],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<(Vec<SectionSurfaceParameters>, Vec<SurfaceParameterRecord>), CodecError> {
+) -> Result<
+    (
+        Vec<Vec<SurfaceParameterRecord>>,
+        Vec<SurfaceParameterRecord>,
+    ),
+    CodecError,
+> {
     let mut per_section = Vec::new();
     let mut all_records = Vec::new();
     for ((section, rows), prototypes) in sections.zip(section_rows).zip(section_prototypes) {
         let base = section.section.offset();
-        let mut section_losses = Vec::new();
         let records = surface::parameter_records_for_rows_cached(
             ctx,
             section.scalars(),
             section.region,
             rows,
             prototypes,
-            &mut section_losses,
+            losses,
         )?;
-        losses.extend(section_losses.iter().cloned());
         all_records.extend(records.iter().cloned().map(|mut record| {
             record.offset += base;
             record.body_offset += base;
             record
         }));
-        per_section.push((records, section_losses));
+        per_section.push(records);
     }
     all_records.as_mut_slice().sort_by_key(|left| left.offset);
     Ok((per_section, all_records))
@@ -1726,15 +1725,12 @@ fn plane_local_systems_for_section_data<'a, 'data: 'a>(
     ctx: &DecodeContext<'_>,
     sections: impl Iterator<Item = &'a ScannedSection<'data>>,
     section_rows: &[Vec<SurfaceRow>],
-    section_parameters: &[SectionSurfaceParameters],
+    section_parameters: &[Vec<SurfaceParameterRecord>],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Vec<PlaneLocalSystem>, CodecError> {
     let mut systems = Vec::new();
-    for ((section, rows), (parameters, param_losses)) in
-        sections.zip(section_rows).zip(section_parameters)
-    {
+    for ((section, rows), parameters) in sections.zip(section_rows).zip(section_parameters) {
         let base = section.section.offset();
-        losses.extend(param_losses.iter().cloned());
         let decoded = surface::plane_local_systems_for_rows_with_parameters_cached(
             ctx,
             section.scalars(),

@@ -254,8 +254,14 @@ fn an_oblique_frame_admits_corners_within_the_envelope_tolerance() {
 fn decode_reports_a_plane_envelope_that_no_reading_reconciles_with_its_frame() {
     let mut payload = b"srf_array\0\xf8\x01".to_vec();
     payload.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0]);
-    push_fields(&mut payload, "18 18 0f 0f 18 18 18 0f 0f 18 e3");
-    push_fields(&mut payload, "0f 18 18 18 18 18 18 0f 18 18 18 0f e3");
+    let envelope = [0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 2.0, 1.0, 1.0, 2.0];
+    let frame = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 4.0];
+    for fields in [envelope.as_slice(), frame.as_slice()] {
+        for value in fields {
+            crate::test_support::push_generated_scalar(&mut payload, *value);
+        }
+        payload.push(0xe3);
+    }
     payload.extend_from_slice(b"crv_array\0\xf3\xf8\0");
 
     let result = crate::test_support::decode_section("ND:0:VisibGeom:0", payload);
