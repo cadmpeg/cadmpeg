@@ -74,14 +74,36 @@ const POSITIONAL_SLOT_TABLE_WIDTH: usize = 12;
 /// contradiction of the admission above.
 pub(crate) fn admitted_scalar_body(
     payload: &[u8],
-    dimensions_end: usize,
     values_start: usize,
     slot_count: usize,
 ) -> Option<&[u8]> {
-    (dimensions_end > 1 && values_start > dimensions_end).then_some(())?;
     let remaining = payload.get(values_start..)?;
     (slot_count <= remaining.len() || slot_count <= POSITIONAL_SLOT_TABLE_WIDTH)
         .then_some(remaining)
+}
+
+/// The `f9 <dimensions> <count>` header of a dimensioned scalar body.
+pub(crate) struct DimensionedScalarHeader {
+    pub(crate) dimensions: u32,
+    pub(crate) count: u32,
+    pub(crate) slot_count: usize,
+    pub(crate) values_start: usize,
+}
+
+pub(crate) fn dimensioned_scalar_header(body: &[u8]) -> Option<DimensionedScalarHeader> {
+    (body.first() == Some(&crate::psb::token::SCALAR_BODY)).then_some(())?;
+    let (dimensions, dimensions_end) = crate::psb::compact_int(body, 1);
+    let (count, values_start) = crate::psb::compact_int(body, dimensions_end);
+    (dimensions_end > 1 && values_start > dimensions_end).then_some(())?;
+    let slot_count = usize::try_from(dimensions)
+        .ok()?
+        .checked_mul(usize::try_from(count).ok()?)?;
+    Some(DimensionedScalarHeader {
+        dimensions,
+        count,
+        slot_count,
+        values_start,
+    })
 }
 
 fn repeat_scalar_slots(values: &mut [f64], slot: &mut usize, token: u8) -> Option<()> {
@@ -882,75 +904,61 @@ pub(crate) struct InlineLocalSystemFrame {
     pub(crate) cursor: usize,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum InlineNonPlaneLocalSystemPrefix {
-    Compact(InlineLocalSystemFrame),
-    Explicit(InlineLocalSystemFrame),
+/// The readings of one inline non-plane local system.
+pub(crate) struct InlineLocalSystems {
+    /// A compact direction image, whose origin follows its cursor.
+    pub(crate) compact: Option<InlineLocalSystemFrame>,
+    /// Frames that store all twelve slots.
+    pub(crate) explicit: Vec<InlineLocalSystemFrame>,
+    /// The search stopped at its bound, so `explicit` may miss readings.
+    pub(crate) capped: bool,
 }
 
 // resource-cap: MAX_INLINE_EXPLICIT_FRAME_CANDIDATES = 4
-pub(crate) const MAX_INLINE_EXPLICIT_FRAME_CANDIDATES: usize = 16;
+const MAX_INLINE_EXPLICIT_FRAME_CANDIDATES: usize = 16;
 // resource-cap: MAX_INLINE_ORIGIN_CANDIDATES = 4
-pub(crate) const MAX_INLINE_ORIGIN_CANDIDATES: usize = 8;
+const MAX_INLINE_ORIGIN_CANDIDATES: usize = 8;
 
 pub(crate) fn decode_inline_non_plane_local_system_prefix(
     ctx: &DecodeContext<'_>,
     body: &[u8],
     cache: &ScalarCache,
-) -> Result<impl Iterator<Item = InlineNonPlaneLocalSystemPrefix>, CodecError> {
+) -> Result<InlineLocalSystems, CodecError> {
     let compact = decode_inline_compact_image(body)
         .and_then(|(axes, reference_sign, axis_sign, cursor)| {
             let values = FiniteVector::new(compact_inline_frame(axes, reference_sign, axis_sign))?;
-            Some(InlineNonPlaneLocalSystemPrefix::Compact(
-                InlineLocalSystemFrame { values, cursor },
-            ))
+            Some((values, cursor))
         })
-        .or_else(|| {
-            let (values, cursor) = decode_compact_rotation_frame_prefix(body)?;
-            Some(InlineNonPlaneLocalSystemPrefix::Compact(
-                InlineLocalSystemFrame { values, cursor },
-            ))
-        });
-
-    let mut explicit = [None; MAX_INLINE_EXPLICIT_FRAME_CANDIDATES];
-    let mut count = 0;
-    let mut values = [0.0; 12];
-    walk_inline_explicit_local_system(
-        ctx,
-        body,
-        cache,
-        (0, 0),
-        &mut values,
-        &mut explicit,
-        &mut count,
-    )?;
-    Ok(compact
-        .into_iter()
-        .chain(explicit.into_iter().flatten().map(|(values, cursor)| {
-            InlineNonPlaneLocalSystemPrefix::Explicit(InlineLocalSystemFrame { values, cursor })
-        })))
+        .or_else(|| decode_compact_rotation_frame_prefix(body))
+        .map(|(values, cursor)| InlineLocalSystemFrame { values, cursor });
+    let mut found = InlineLocalSystems {
+        compact,
+        explicit: Vec::new(),
+        capped: false,
+    };
+    walk_inline_explicit_local_system(ctx, body, cache, (0, 0), &mut [0.0; 12], &mut found)?;
+    Ok(found)
 }
 
+/// Every reading of the three origin slots at `cursor`, and whether the search
+/// stopped at its bound.
 pub(crate) fn decode_inline_non_plane_origin_prefix(
     ctx: &DecodeContext<'_>,
     body: &[u8],
     cursor: usize,
     carried: f64,
     cache: &ScalarCache,
-) -> Result<impl Iterator<Item = ([f64; 3], usize)>, CodecError> {
-    let mut values = [0.0; 3];
-    let mut results = [None; MAX_INLINE_ORIGIN_CANDIDATES];
-    let mut count = 0;
+) -> Result<(Vec<([f64; 3], usize)>, bool), CodecError> {
+    let mut found = (Vec::new(), false);
     walk_inline_origin(
         ctx,
         body,
         cache,
         (0, cursor, carried),
-        &mut values,
-        &mut results,
-        &mut count,
+        &mut [0.0; 3],
+        &mut found,
     )?;
-    Ok(results.into_iter().flatten())
+    Ok(found)
 }
 
 /// Decode one inline family suffix scalar. The suffix has its own compact
@@ -1088,71 +1096,40 @@ fn walk_inline_explicit_local_system(
     cache: &ScalarCache,
     position: (usize, usize),
     values: &mut [f64; 12],
-    results: &mut [Option<(FiniteVector<12>, usize)>; 16],
-    count: &mut usize,
+    found: &mut InlineLocalSystems,
 ) -> Result<(), CodecError> {
     let (slot, cursor) = position;
 
     let _depth = ctx.enter_nested("creo inline explicit frame depth")?;
-    if *count >= results.len() {
+    if found.explicit.len() >= MAX_INLINE_EXPLICIT_FRAME_CANDIDATES {
+        found.capped = true;
         return Ok(());
     }
     if slot == 12 {
         if let Some(values) = finite_local_system_slots(*values) {
-            results[*count] = Some((values, cursor));
-            *count += 1;
+            found
+                .explicit
+                .push(InlineLocalSystemFrame { values, cursor });
         }
         return Ok(());
     }
 
     if slot == 5 && body.get(cursor..cursor + 3) == Some(&[0x18, 0xe5, 0x0f]) {
         values[slot..slot + 4].copy_from_slice(&[0.0, 0.0, 0.0, 1.0]);
-        walk_inline_explicit_local_system(
-            ctx,
-            body,
-            cache,
-            (slot + 4, cursor + 3),
-            values,
-            results,
-            count,
-        )?;
+        walk_inline_explicit_local_system(ctx, body, cache, (slot + 4, cursor + 3), values, found)?;
     }
     if slot == 5 && body.get(cursor..cursor + 3) == Some(&[0x18, 0xe5, 0x10]) {
         values[slot..slot + 4].copy_from_slice(&[0.0, 0.0, 0.0, -1.0]);
-        walk_inline_explicit_local_system(
-            ctx,
-            body,
-            cache,
-            (slot + 4, cursor + 3),
-            values,
-            results,
-            count,
-        )?;
+        walk_inline_explicit_local_system(ctx, body, cache, (slot + 4, cursor + 3), values, found)?;
     }
     if slot <= 9 && body.get(cursor..cursor + 2) == Some(&[0x18, 0xe5]) {
         values[slot..slot + 3].copy_from_slice(&[0.0, 1.0, 0.0]);
-        walk_inline_explicit_local_system(
-            ctx,
-            body,
-            cache,
-            (slot + 3, cursor + 2),
-            values,
-            results,
-            count,
-        )?;
+        walk_inline_explicit_local_system(ctx, body, cache, (slot + 3, cursor + 2), values, found)?;
     }
 
     for (value, next) in decode_inline_local_system_coordinates(body, cursor, slot, cache) {
         values[slot] = value;
-        walk_inline_explicit_local_system(
-            ctx,
-            body,
-            cache,
-            (slot + 1, next),
-            values,
-            results,
-            count,
-        )?;
+        walk_inline_explicit_local_system(ctx, body, cache, (slot + 1, next), values, found)?;
     }
     Ok(())
 }
@@ -1163,18 +1140,17 @@ fn walk_inline_origin(
     cache: &ScalarCache,
     position: (usize, usize, f64),
     values: &mut [f64; 3],
-    results: &mut [Option<([f64; 3], usize)>; 8],
-    count: &mut usize,
+    found: &mut (Vec<([f64; 3], usize)>, bool),
 ) -> Result<(), CodecError> {
     let (slot, cursor, previous) = position;
 
     let _depth = ctx.enter_nested("creo inline origin depth")?;
-    if *count >= results.len() {
+    if found.0.len() >= MAX_INLINE_ORIGIN_CANDIDATES {
+        found.1 = true;
         return Ok(());
     }
     if slot == 3 {
-        results[*count] = Some((*values, cursor));
-        *count += 1;
+        found.0.push((*values, cursor));
         return Ok(());
     }
     if let Some(token @ 0xe4..=0xe6) = body.get(cursor).copied() {
@@ -1187,8 +1163,7 @@ fn walk_inline_origin(
                 cache,
                 (next_slot, cursor + 1, previous),
                 values,
-                results,
-                count,
+                found,
             )?;
         }
         return Ok(());
@@ -1205,15 +1180,7 @@ fn walk_inline_origin(
         .flatten();
     for (value, next) in signed.into_iter().chain(lanes) {
         values[slot] = value;
-        walk_inline_origin(
-            ctx,
-            body,
-            cache,
-            (slot + 1, next, value),
-            values,
-            results,
-            count,
-        )?;
+        walk_inline_origin(ctx, body, cache, (slot + 1, next, value), values, found)?;
     }
     Ok(())
 }

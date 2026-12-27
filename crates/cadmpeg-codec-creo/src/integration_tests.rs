@@ -378,6 +378,23 @@ mod recovery;
 
 mod principal_units;
 
+fn unresolved_rotation_losses(result: &cadmpeg_ir::codec::DecodeResult, id: u32) -> usize {
+    result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| {
+            [
+                crate::loss::CreoLossCode::CylinderRotationFrameUnresolved.kind(),
+                crate::loss::CreoLossCode::RevolutionCarrierUnresolved.kind(),
+                crate::loss::CreoLossCode::CylinderRotationEnvelopeUnresolved.kind(),
+            ]
+            .contains(&loss.code)
+                && loss.message.starts_with(&format!("Cylinder {id} "))
+        })
+        .count()
+}
+
 #[test]
 fn compact_rotation_cylinder_decode_and_validation_share_admission() {
     let body = [
@@ -462,9 +479,9 @@ fn compact_rotation_cylinder_decode_and_validation_share_admission() {
                     assert_eq!(*cylinder.frame().axis().as_raw(), [0.0, -1.0, 0.0].into());
                 }
             } else {
-                assert!(result.report().losses.iter().any(|loss| {
-                    loss.code == crate::loss::CreoLossCode::CylinderRotationFrameUnresolved.kind()
-                }));
+                for id in [9, 11] {
+                    assert_eq!(unresolved_rotation_losses(&result, id), 1);
+                }
                 for id in [9, 11] {
                     assert!(!result.ir().geometry.surfaces.iter().any(|surface| {
                         surface.id.as_str() == format!("creo:{namespace}:surface#{id}")
@@ -668,9 +685,9 @@ fn floating_cylinder_instances_share_bounded_frame_admission() {
                 }
             }
             if refusal != 0 {
-                assert!(result.report().losses.iter().any(|loss| {
-                    loss.code == crate::loss::CreoLossCode::CylinderRotationFrameUnresolved.kind()
-                }));
+                for id in [9, 11] {
+                    assert_eq!(unresolved_rotation_losses(&result, id), 1);
+                }
             }
         }
     }

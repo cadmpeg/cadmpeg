@@ -539,24 +539,19 @@ pub(super) fn field_value(payload: &[u8]) -> FeatureFieldValue {
         return FeatureFieldValue::Empty;
     }
     if payload[0] == psb::token::SCALAR_BODY {
-        let (dimensions, dimensions_end) = psb::compact_int(payload, 1);
-        let (count, values_start) = psb::compact_int(payload, dimensions_end);
-        let slot_count = usize::try_from(dimensions).ok().and_then(|dimensions| {
-            usize::try_from(count)
-                .ok()
-                .and_then(|count| dimensions.checked_mul(count))
-        });
-        let Some((slot_count, remaining)) = slot_count.and_then(|slot_count| {
-            scalar::admitted_scalar_body(payload, dimensions_end, values_start, slot_count)
-                .map(|remaining| (slot_count, remaining))
-        }) else {
+        let Some((header, remaining)) =
+            scalar::dimensioned_scalar_header(payload).and_then(|header| {
+                scalar::admitted_scalar_body(payload, header.values_start, header.slot_count)
+                    .map(|remaining| (header, remaining))
+            })
+        else {
             return FeatureFieldValue::Raw(payload.to_vec());
         };
         let cache = scalar::ScalarCache::from_section(payload);
-        let decoded_values = decode_exact_scalars(remaining, slot_count, &cache);
+        let decoded_values = decode_exact_scalars(remaining, header.slot_count, &cache);
         return FeatureFieldValue::ScalarArray {
-            dimensions,
-            count,
+            dimensions: header.dimensions,
+            count: header.count,
             body: remaining.to_vec(),
             decoded_values,
         };

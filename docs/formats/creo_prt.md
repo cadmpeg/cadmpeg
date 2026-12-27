@@ -705,6 +705,11 @@ the streams are read (CADIR §2.2). Each later row is read and not stated, and
 is charged one `creo/container.surface-row-repeated` loss that names the row
 id and gives the row's stream and offset. The repeated id still types
 no positional surface from either row.
+In one stream, bytes inside a row body can also read as a row header with the
+`geom_id` of a row. A row starts at the start of its frame or after an `e3`, so
+the one reading that starts there is the row. Where two or more readings with
+one `geom_id` start there, none of them defines a row, and the frame is charged
+one `creo/container.surface-row-repeated` loss.
 A nonzero `next_geom_ptr` may reference a rowless face use, so materialization of
 its target is not a row-acceptance condition.
 Plane envelope and post-envelope local-system bodies use the same grammar for
@@ -1945,7 +1950,12 @@ as native data and does not create an analytic carrier.
 When one scalar image has several lane interpretations, apply these envelope
 and outline tests to every interpretation. Discard interpretations that fail
 the carrier witness. Admit the carrier only when the surviving interpretations
-produce one equivalent carrier.
+produce one equivalent carrier. A frame that is not orthonormal or whose radius
+or half-angle is not in its domain is not an interpretation.
+CADIR decision: the decoder tests a bounded number of interpretations of one
+row. When it stops at that bound, a later interpretation could disagree, so the
+row keeps its bytes as native data and charges
+`creo/geometry.inline-frame-readings-capped`.
 
 The local-system-suffix form has no envelope witness. Its stored origin,
 normalized first direction, normalized frame axis, and family suffix define
@@ -3044,7 +3054,8 @@ normal = normalize(cross(first, second))
 The remaining support triple can be zero or nonzero. A second equal-scale
 orthogonal pair makes the frame ambiguous. A residual magnitude between
 `1e-9` and `1e-6` is not a zero triple and leaves the frame unresolved.
-`outline f9 02 03` stores two XYZ corners. In these positional scalar lanes,
+`outline f9 02 03` stores two XYZ corners. It supplies the extent of a plane
+row whose positional body has no complete envelope. In these positional scalar lanes,
 `73` and `bb` each begin a seven-byte scalar token. Equal six-byte tails
 give opposite values with equal magnitude. A preceding standalone `18` leaves
 the complete scalar token unread.

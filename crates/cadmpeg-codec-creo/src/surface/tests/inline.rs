@@ -79,7 +79,7 @@ fn cone_operand_agreement_requires_one_order_independent_component_range() {
 }
 
 #[test]
-fn owned_radius_consensus_withholds_conflicting_pair_offsets_and_saturation() {
+fn owned_radius_consensus_withholds_conflicting_pairs_and_offsets() {
     use crate::surface::InlineType26MinorRadius;
     let mut coherent = InlineType26MinorRadius::Absent;
     coherent.observe(0.5, 0.25, 20, 22);
@@ -93,17 +93,6 @@ fn owned_radius_consensus_withholds_conflicting_pair_offsets_and_saturation() {
     ] {
         let mut evidence = coherent;
         evidence.observe(major, minor, start, end);
-        evidence.observe(0.5, 0.25, 20, 22);
-        assert_eq!(evidence, InlineType26MinorRadius::Withheld);
-    }
-    for capacity in [
-        scalar::MAX_INLINE_EXPLICIT_FRAME_CANDIDATES,
-        scalar::MAX_INLINE_ORIGIN_CANDIDATES,
-    ] {
-        let mut evidence = coherent;
-        evidence.saturate(capacity - 1, capacity);
-        assert_eq!(evidence, coherent);
-        evidence.saturate(capacity, capacity);
         evidence.observe(0.5, 0.25, 20, 22);
         assert_eq!(evidence, InlineType26MinorRadius::Withheld);
     }
@@ -132,6 +121,7 @@ fn positional_cylinder_prefers_column_major_orthonormal_frame_over_row_major_fal
             crate::surface::SurfaceKind::Cylinder,
             &body,
             &scalar::ScalarCache::default(),
+            &mut Vec::new(),
         )
     })
     .expect("bounded parse")
