@@ -1358,7 +1358,7 @@ fn wires_of_two_streams_can_have_one_record_number() {
     use crate::test_support::body_map_fixture::{f3d_with_model_breps, ModelBlob};
 
     let smbh = crate::test_support::smbh_geometry_fixture::synthetic_wire_body_smbh();
-    let archive = f3d_with_model_breps(&["a.smbh", "b.smbh"].map(|basename| ModelBlob {
+    let archive = f3d_with_model_breps(&["BREP.a.smbh", "BREP.b.smbh"].map(|basename| ModelBlob {
         basename,
         smbh: &smbh,
         selector: 42,
