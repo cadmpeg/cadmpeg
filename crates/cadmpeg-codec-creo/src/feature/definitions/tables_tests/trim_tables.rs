@@ -189,6 +189,104 @@ fn trim_vertex_intersection_resolves_settled_carrier_pairs() {
     .is_none());
 }
 
+#[test]
+fn trim_vertex_corner_rejects_shared_point_contradicting_arc_radius() {
+    let segment = |kind, center_id, radius_ref, external_id| FeatureSegment {
+        kind,
+        directions: [None; 3],
+        center_id,
+        arc_orientation: center_id.map(|_| 0),
+        vertical_horizontal: None,
+        radius_ref,
+        radius2_ref: None,
+        external_id,
+        body: Vec::new(),
+        offset: 0,
+    };
+    let segments = FeatureSegmentTable {
+        declared_count: 2,
+        has_elided_prototype: false,
+        entity_ref: None,
+        rows: [
+            segment(FeatureSegmentKind::Line([1, 2]), None, None, 9),
+            segment(FeatureSegmentKind::Arc([2, 3]), Some(5), Some(6), 10),
+        ]
+        .into_iter()
+        .map(crate::feature::segment_rows::SegmentRow::Ordinary)
+        .collect(),
+        offset: 0,
+    };
+    let point = |point_id, u, v| FeatureSectionPoint {
+        point_id,
+        u: Some(u),
+        v: Some(v),
+    };
+    let variables = with_points(
+        FeatureVariableTable {
+            rows_end: 0,
+            declared_count: 1,
+            entity_ref: None,
+            rows: vec![FeatureVariableRow {
+                variable_type: VariableType::Radius,
+                key: 6,
+                value: ScalarLane::Value(5.0),
+                value_body: Vec::new(),
+                guess: ScalarLane::Undefined,
+                guess_body: Vec::new(),
+                known: None,
+                homogeneity: None,
+                uvar_id: None,
+                offset: 0,
+            }],
+            offset: 0,
+        },
+        vec![
+            point(1, 0.0, 0.0),
+            point(2, 1.0, 0.0),
+            point(3, 0.0, 1.0),
+            point(5, 0.0, 0.0),
+        ],
+    );
+    assert!(trim_vertex_corner(&[9, 10], Some(&segments), Some(&variables)).is_none());
+}
+
+#[test]
+fn segment_table_is_incomplete_when_rows_are_skipped_by_resync() {
+    let mut payload = b"segtab_ptr\0\xf8\x02\xf7\x42\xf2\xf7\x42\xe2".to_vec();
+    payload.extend_from_slice(&[0xff, 0xe2]);
+    payload.extend_from_slice(&[10, 0, 0, 0, 0xf6, 1, 2, 0, 0, 1, 0xf6, 20, 0xe2, 0xe3]);
+    payload.extend_from_slice(&[10, 0, 0, 0, 0xf6, 1, 3, 0, 0, 1, 0xf6, 21, 0xe2]);
+    let table = crate::feature::definitions::segment_table(&payload, 0, payload.len())
+        .expect("segment table");
+    assert!(!table.is_complete());
+}
+
+#[test]
+fn positional_tables_reject_duplicate_table_headers() {
+    use crate::feature::definitions::{
+        positional_dimension_table, positional_relation_table, positional_trim_entity_table,
+        TrimTableClasses,
+    };
+    let payload = b"\xf8\x01\xf7\x42\xfb\xe2\xf7\x43\x01\x02\x00\xe2\
+        \xf8\x01\xf7\x42\xfb\xe2\xf7\x43\x03\x04\x00\xe2";
+    let cache = crate::scalar::ScalarCache::default();
+    assert!(positional_order_table(payload, 0, payload.len(), 0x42).is_none());
+    assert!(positional_dimension_table(payload, 0, payload.len(), 0x42, &cache).is_none());
+    assert!(positional_relation_table(payload, 0, payload.len(), 0x42).is_none());
+    assert!(positional_trim_entity_table(
+        payload,
+        0,
+        payload.len(),
+        TrimTableClasses {
+            table: 0x42,
+            bucket: 0x43,
+            entry: 0x44,
+        },
+        None,
+    )
+    .is_none());
+}
+
 fn reference_order_tables(
     prototype_reference: Option<&[u8]>,
     rows: &[u8],

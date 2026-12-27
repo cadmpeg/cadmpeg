@@ -783,3 +783,31 @@ fn numeric_array_withholds_child_at_maximum_depth() {
     );
     assert!(persistence.integer_values.unresolved.is_empty());
 }
+
+#[test]
+fn scan_counts_orphaned_continuation_lines() {
+    let data = b"$1,2,3\n@value 1 1\n$4\n0 1 7\n";
+    let persistence = scan(data, std::iter::once(0..data.len())).expect("valid scope");
+    assert_eq!(persistence.unresolved_value_count(), 2);
+}
+
+#[test]
+fn principal_unit_system_accepts_identical_repeated_records() {
+    let data = b"@Solid 1 0\n@principal_sys_units 2 10\n0 1 ->\n1 2 millimeter Newton Second (mmNs)\n1 2 millimeter Newton Second (mmNs)\n";
+    let persistence = crate::test_support::legacy_persistence(data);
+    assert_eq!(
+        persistence.principal_unit_system(),
+        Some(PrincipalUnitSystem::MillimeterNewtonSecond)
+    );
+}
+
+#[test]
+fn model_name_rejects_case_insensitive_null_placeholder() {
+    let data = b"@Solid 1 0\n@model_name 2 10\n0 1 ->\n1 2 null\n@Other 3 0\n0 3 ->\n1 2 PART1\n";
+    let persistence = crate::test_support::legacy_persistence(data);
+    assert_eq!(persistence.model_name(), None);
+    assert_eq!(
+        persistence.first_source_model_name().map(|(name, _)| name),
+        Some("PART1".to_string())
+    );
+}
