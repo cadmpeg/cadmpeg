@@ -114,6 +114,10 @@ reader!(
     &["plasticity"],
     || Box::new(cadmpeg_codec_plasticity::PlasticityCodec)
 );
+#[cfg(feature = "pln")]
+reader!(PLN, cadmpeg_ir::format_id!("pln"), &["pln", "pla"], || {
+    Box::new(cadmpeg_codec_pln::PlnCodec)
+});
 #[cfg(feature = "prc")]
 reader!(PRC, cadmpeg_ir::format_id!("prc"), &["prc", "pdf"], || {
     Box::new(cadmpeg_codec_prc::PrcCodec)
@@ -172,6 +176,13 @@ writable!(
     &["sldprt", "sldasm"],
     super::OutputPhysics::Binary,
     || Box::new(cadmpeg_codec_sldprt::SldprtCodec)
+);
+#[cfg(feature = "slvs")]
+reader!(
+    SLVS,
+    cadmpeg_ir::format_id!("slvs"),
+    &["slvs"],
+    || Box::new(cadmpeg_codec_slvs::SlvsCodec)
 );
 #[cfg(feature = "solidedge")]
 reader!(
@@ -248,6 +259,8 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     &super::ONSHAPE,
     #[cfg(feature = "plasticity")]
     &PLASTICITY,
+    #[cfg(feature = "pln")]
+    &PLN,
     #[cfg(feature = "prc")]
     &PRC,
     #[cfg(feature = "pvz")]
@@ -266,6 +279,8 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     &SKP,
     #[cfg(feature = "sldprt")]
     &SLDPRT,
+    #[cfg(feature = "slvs")]
+    &SLVS,
     #[cfg(feature = "solidcraft")]
     &super::SOLIDCRAFT,
     #[cfg(feature = "solidedge")]

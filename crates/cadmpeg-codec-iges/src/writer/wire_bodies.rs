@@ -232,12 +232,12 @@ fn members<'ir>(index: &TopologyIndex<'ir>, body: &Body) -> Option<Vec<&'ir Shel
     let placed = |vertex: &VertexId| {
         vertex_point_id(index, vertex).is_ok_and(|point| index.points.contains_key(point.as_str()))
     };
-    let regions = complete_regions(index.ir, &body.id).ok()?;
+    let regions = complete_regions(index, &body.id).ok()?;
     if regions.is_empty() {
         return None;
     }
     for region in regions {
-        let shells = complete_shells(index.ir, region).ok()?;
+        let shells = complete_shells(index, region).ok()?;
         if shells.is_empty() {
             return None;
         }
