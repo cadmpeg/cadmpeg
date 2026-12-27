@@ -33,7 +33,7 @@ use crate::records::{
     SketchInputKind,
 };
 use crate::sole::{same_ends, sole, sole_in, unanimous_by};
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::report::loss::LossNote;
