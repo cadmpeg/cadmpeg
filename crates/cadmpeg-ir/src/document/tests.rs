@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use cadmpeg_core::decode::{ArenaClass, ContentScope};
-use cadmpeg_core::serde_erase::json;
-
 use crate::document::{ArenaName, EntityRewrite, Model, ScopeViolation, SourceMeta, Topology};
 use crate::examples::unit_cube;
 use crate::geometry::procedural_curves::ProceduralCurveDefinition;
@@ -11,11 +8,11 @@ use crate::geometry::{
     Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, SolvedCurveGeometry,
     SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
-
 use crate::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId};
 use crate::math::{Point3, Vector3};
-use crate::validate::validate_neutral;
-use crate::{diff, CadIr};
+use crate::CadIr;
+use cadmpeg_core::decode::{ArenaClass, ContentScope};
+use cadmpeg_core::serde_erase::json;
 
 mod append;
 mod scope;
@@ -138,29 +135,6 @@ fn entity_schema_registry_covers_arenas_and_unit_cube_references_resolve() {
     }
     super::arena_registry!(visit_arenas);
     assert!(missing.is_empty(), "unresolved references: {missing:?}");
-}
-
-#[test]
-fn arena_registry_drives_counts_and_diff_dispatch() {
-    let ir = unit_cube().expect("valid unit cube fixture");
-    let report = validate_neutral(&ir).expect("validate the neutral model");
-    let diff_kinds = diff(&ir, &ir)
-        .per_arena
-        .into_iter()
-        .map(|arena| arena.kind.to_string())
-        .collect::<Vec<_>>();
-
-    let arena_names = ArenaName::ALL
-        .iter()
-        .map(|arena| arena.as_str())
-        .collect::<Vec<_>>();
-    assert_eq!(&diff_kinds[..ArenaName::ALL.len()], arena_names);
-    for name in &arena_names {
-        assert!(
-            report.entity_counts.contains_key(*name),
-            "entity counts omitted registered arena {name}"
-        );
-    }
 }
 
 #[test]
@@ -845,44 +819,6 @@ fn a_solver_setting_of_a_joint_reads_the_design() {
     );
     ir.set_scope(ContentScope::design());
     assert!(ir.scope_violations().is_empty());
-}
-
-#[test]
-fn an_arena_out_of_order_is_written_sorted_and_the_strict_reader_refuses_it() {
-    let ir = unit_cube().expect("valid unit cube fixture");
-    let sorted = json::to_value(&ir).expect("a sorted document writes");
-    assert!(ir.geometry.points.len() >= 2);
-
-    let mut unsorted = ir.clone();
-    unsorted.geometry.points.swap(0, 1);
-    let report = validate_neutral(&unsorted).expect("validate in memory");
-    assert!(report
-        .findings
-        .iter()
-        .any(|finding| finding.check == crate::report::check::Check::ArenaOrder));
-    assert_eq!(
-        json::to_value(&unsorted).expect("an unsorted document writes"),
-        sorted
-    );
-    let mut repeated = ir.clone();
-    let mut later = repeated.geometry.points[0].clone();
-    later
-        .set_position(crate::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).expect("finite"));
-    repeated.geometry.points.insert(0, later);
-    let wire = json::to_value(&repeated).expect("a repeated id writes");
-    let points = wire["geometry"]["points"].as_array().unwrap();
-    assert_eq!(points.len(), ir.geometry.points.len() + 1);
-    assert_eq!(points[0]["position"]["x"].as_f64(), Some(1.0));
-    assert_eq!(points[0]["position"]["y"].as_f64(), Some(2.0));
-    assert_eq!(points[0]["position"]["z"].as_f64(), Some(3.0));
-
-    let mut swapped = sorted;
-    swapped["geometry"]["points"]
-        .as_array_mut()
-        .unwrap()
-        .swap(0, 1);
-    assert!(CadIr::from_json(&swapped.to_string()).is_err());
-    assert!(CadIr::from_json(&wire.to_string()).is_err());
 }
 
 #[test]

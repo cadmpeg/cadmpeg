@@ -27,6 +27,7 @@ default = [
   "alibre",
   "catia",
   "catiav4",
+  "cgr",
   "creo",
   "dgn",
   "dwg",
@@ -72,6 +73,7 @@ default = [
 alibre = ["cadmpeg-registry/alibre"]
 catia = ["cadmpeg-registry/catia", "dep:cadmpeg-codec-catia"]
 catiav4 = ["cadmpeg-registry/catiav4"]
+cgr = ["cadmpeg-registry/cgr"]
 creo = ["cadmpeg-registry/creo", "dep:cadmpeg-codec-creo"]
 dgn = ["cadmpeg-registry/dgn"]
 dwg = ["cadmpeg-registry/dwg"]
@@ -109,6 +111,7 @@ zw3d = ["cadmpeg-registry/zw3d"]
 # /generated: format features
 
 [dependencies]
+cadmpeg-check.workspace = true
 cadmpeg-core.workspace = true
 cadmpeg-derive.workspace = true
 cadmpeg-container.workspace = true

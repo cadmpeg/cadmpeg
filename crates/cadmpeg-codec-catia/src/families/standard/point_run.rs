@@ -842,7 +842,7 @@ mod tests {
         assert_eq!(ir.geometry.coedges.len(), 24);
         cadmpeg_ir::examples::add_document_root(&mut ir);
         ir.finalize();
-        let report = cadmpeg_ir::validate_neutral(&ir).expect("neutral validation");
+        let report = cadmpeg_check::validate::validate_neutral(&ir).expect("neutral validation");
         assert!(report.is_ok(), "{:?}", report.findings);
         assert_eq!(report.error_count(), 0);
         assert_eq!(report.warning_count(), 0);

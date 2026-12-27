@@ -40,8 +40,10 @@ use crate::unknown::NativeUnknownRecord;
 use crate::up_axis::UpAxis;
 use cadmpeg_core::text::NonBlankString;
 
-pub(crate) mod census;
-pub(crate) mod design_records;
+#[doc(hidden)]
+pub mod census;
+#[doc(hidden)]
+pub mod design_records;
 mod design_references;
 mod legacy;
 mod one_zero;
@@ -77,6 +79,8 @@ impl<T: crate::document::records::RecordWeight> crate::document::records::Record
 /// an arena of a document as `ir.$home.$field`. The arenas of the `design`
 /// and `process` homes follow every other, so the canonical index of every
 /// other arena does not depend on them.
+#[doc(hidden)]
+#[macro_export]
 macro_rules! classified_arena_registry {
     ($macro:ident) => {
         $crate::document::classified_arena_registry! { @entries [$macro] }
@@ -99,7 +103,7 @@ macro_rules! classified_arena_registry {
             pcurves: Pcurve, model, geometry, "Pcurve arena.", [];
             procedural_surfaces: ProceduralSurface, model, geometry, "Procedural surface arena.", [], [cfg_attr(feature = "schema", schemars(with = "Vec<ProceduralSurface>"))];
             procedural_curves: ProceduralCurve, model, geometry, "Procedural curve arena.", [], [cfg_attr(feature = "schema", schemars(with = "Vec<ProceduralCurve>"))];
-            assets: crate::assets::Asset, model, model, "Embedded and externally referenced document resources.", [];
+            assets: $crate::assets::Asset, model, model, "Embedded and externally referenced document resources.", [];
             product_definitions: ProductDefinition, model, model, "Product definition arena.", [];
             occurrences: Occurrence, model, model, "Product occurrence arena.", [];
             drawings: Drawing, model, model, "Drawing set, sheet, template, view, group, and clip arena.", [];
@@ -107,55 +111,58 @@ macro_rules! classified_arena_registry {
             appearances: Appearance, model, model, "Appearance arena.", [];
             appearance_bindings: AppearanceBinding, model, model, "Appearance binding arena.", [];
             attributes: SourceAttribute, model, model, "Attribute arena.", [];
-            pmi: crate::pmi::PmiAnnotation, model, model, "Product-manufacturing information arena.", [];
-            presentation_layers: crate::presentation::PresentationLayer, model, model, "Presentation layer arena.", [];
-            physical_materials: crate::physics::PhysicalMaterial, model, model, "Physical material arena.", [];
-            mass_properties: crate::physics::MassProperties, model, model, "Mass property arena.", [];
-            rigid_bodies: crate::physics::RigidBody, model, model, "Rigid body arena.", [];
-            colliders: crate::physics::Collider, model, model, "Collider arena.", [];
-            articulations: crate::physics::Articulation, model, model, "Articulation arena.", [];
-            physics_scenes: crate::physics::PhysicsScene, model, model, "Physics scene arena.", [];
-            solver_settings: crate::physics::solver::SolverSettings, model, model, "Solver settings arena.", [];
-            declared_measures: crate::declared_measures::DeclaredMeasure, model, model, "Declared measure arena.", [];
-            point_clouds: crate::point_cloud::PointCloud, model, model, "Point cloud arena.", [];
-            scopes: crate::design::scope::DesignScope, design, design, "The design scopes, one per product definition that has a design.", [];
-            containers: crate::design::container::Container, design, design, "The ordered and unordered containers of the scopes' histories.", [];
-            features: crate::design::feature::Feature, design, design, "The features of the scopes' histories.", [];
-            sketches: crate::design::ops::sketch::Sketch, design, design, "The planar sketches.", [];
-            sketch_entities: crate::design::ops::sketch::SketchEntity<crate::design::ops::sketch::Planar>, design, design, "The entities of the planar sketches.", [];
-            sketch_constraints: crate::design::ops::sketch::SketchConstraint<crate::design::ops::sketch::Planar>, design, design, "The constraints of the planar sketches.", [];
-            spatial_sketches: crate::design::ops::sketch::SpatialSketch, design, design, "The spatial sketches.", [];
-            spatial_sketch_entities: crate::design::ops::sketch::SketchEntity<crate::design::ops::sketch::Spatial>, design, design, "The entities of the spatial sketches.", [];
-            spatial_sketch_constraints: crate::design::ops::sketch::SketchConstraint<crate::design::ops::sketch::Spatial>, design, design, "The constraints of the spatial sketches.", [];
-            parameters: crate::design::parameter::DesignParameter, design, design, "The design parameters.", [];
-            spreadsheets: crate::design::spreadsheet::Spreadsheet, design, design, "The sheets that own some of the design parameters.", [];
-            sheet_metal_rules: crate::design::ops::sheet_metal::SheetMetalRule, design, design, "The sheet-metal defaults that several features and bodies share.", [];
-            programs: crate::design::program::ParameterProgram, design, design, "The parameter programs.", [];
-            configurations: crate::design::configuration::DesignConfiguration, design, design, "The configurations of the scopes.", [];
-            arrangements: crate::design::configuration::Arrangement, design, design, "The arrangements of the scopes' occurrences.", [];
-            publications: crate::design::configuration::Publication, design, design, "The publications: named entry points into the scopes.", [];
-            evaluations: crate::design::evaluation::Evaluation, design, design, "The evaluations: the states of the scopes other than their current states, and aliases of current states.", [];
-            setups: crate::process::setup::Setup, process, process, "The setups: placements of workpieces on a machine.", [];
-            operations: crate::process::operation::Operation, process, process, "The operations and modifiers of the setups.", [];
-            features: crate::process::feature::MachiningFeature, process, process, "The machining features.", [];
-            groups: crate::process::groups::ProcessGroup, process, process, "The groups that operations share for values and geometry.", [];
-            tools: crate::process::tool::Tool, process, process, "The tools.", [];
-            presets: crate::process::tool::Preset, process, process, "The tool presets.", [];
-            machines: crate::process::tool::Machine, process, process, "The machines.", [];
-            programs: crate::process::setup::Program, process, process, "The NC programs.", [];
-            parameters: crate::process::groups::ProcessParameter, process, process, "The process parameters.", [];
-            toolpaths: crate::process::toolpath::Toolpath, process, process, "The toolpaths: the evaluations of the operations.", [];
-            states: crate::process::state::ProcessState, process, process, "The process states: stored workpiece geometry along the process.", [];
+            pmi: $crate::pmi::PmiAnnotation, model, model, "Product-manufacturing information arena.", [];
+            presentation_layers: $crate::presentation::PresentationLayer, model, model, "Presentation layer arena.", [];
+            physical_materials: $crate::physics::PhysicalMaterial, model, model, "Physical material arena.", [];
+            mass_properties: $crate::physics::MassProperties, model, model, "Mass property arena.", [];
+            rigid_bodies: $crate::physics::RigidBody, model, model, "Rigid body arena.", [];
+            colliders: $crate::physics::Collider, model, model, "Collider arena.", [];
+            articulations: $crate::physics::Articulation, model, model, "Articulation arena.", [];
+            physics_scenes: $crate::physics::PhysicsScene, model, model, "Physics scene arena.", [];
+            solver_settings: $crate::physics::solver::SolverSettings, model, model, "Solver settings arena.", [];
+            declared_measures: $crate::declared_measures::DeclaredMeasure, model, model, "Declared measure arena.", [];
+            point_clouds: $crate::point_cloud::PointCloud, model, model, "Point cloud arena.", [];
+            scopes: $crate::design::scope::DesignScope, design, design, "The design scopes, one per product definition that has a design.", [];
+            containers: $crate::design::container::Container, design, design, "The ordered and unordered containers of the scopes' histories.", [];
+            features: $crate::design::feature::Feature, design, design, "The features of the scopes' histories.", [];
+            sketches: $crate::design::ops::sketch::Sketch, design, design, "The planar sketches.", [];
+            sketch_entities: $crate::design::ops::sketch::SketchEntity<$crate::design::ops::sketch::Planar>, design, design, "The entities of the planar sketches.", [];
+            sketch_constraints: $crate::design::ops::sketch::SketchConstraint<$crate::design::ops::sketch::Planar>, design, design, "The constraints of the planar sketches.", [];
+            spatial_sketches: $crate::design::ops::sketch::SpatialSketch, design, design, "The spatial sketches.", [];
+            spatial_sketch_entities: $crate::design::ops::sketch::SketchEntity<$crate::design::ops::sketch::Spatial>, design, design, "The entities of the spatial sketches.", [];
+            spatial_sketch_constraints: $crate::design::ops::sketch::SketchConstraint<$crate::design::ops::sketch::Spatial>, design, design, "The constraints of the spatial sketches.", [];
+            parameters: $crate::design::parameter::DesignParameter, design, design, "The design parameters.", [];
+            spreadsheets: $crate::design::spreadsheet::Spreadsheet, design, design, "The sheets that own some of the design parameters.", [];
+            sheet_metal_rules: $crate::design::ops::sheet_metal::SheetMetalRule, design, design, "The sheet-metal defaults that several features and bodies share.", [];
+            programs: $crate::design::program::ParameterProgram, design, design, "The parameter programs.", [];
+            configurations: $crate::design::configuration::DesignConfiguration, design, design, "The configurations of the scopes.", [];
+            arrangements: $crate::design::configuration::Arrangement, design, design, "The arrangements of the scopes' occurrences.", [];
+            publications: $crate::design::configuration::Publication, design, design, "The publications: named entry points into the scopes.", [];
+            evaluations: $crate::design::evaluation::Evaluation, design, design, "The evaluations: the states of the scopes other than their current states, and aliases of current states.", [];
+            setups: $crate::process::setup::Setup, process, process, "The setups: placements of workpieces on a machine.", [];
+            operations: $crate::process::operation::Operation, process, process, "The operations and modifiers of the setups.", [];
+            features: $crate::process::feature::MachiningFeature, process, process, "The machining features.", [];
+            groups: $crate::process::groups::ProcessGroup, process, process, "The groups that operations share for values and geometry.", [];
+            tools: $crate::process::tool::Tool, process, process, "The tools.", [];
+            presets: $crate::process::tool::Preset, process, process, "The tool presets.", [];
+            machines: $crate::process::tool::Machine, process, process, "The machines.", [];
+            programs: $crate::process::setup::Program, process, process, "The NC programs.", [];
+            parameters: $crate::process::groups::ProcessParameter, process, process, "The process parameters.", [];
+            toolpaths: $crate::process::toolpath::Toolpath, process, process, "The toolpaths: the evaluations of the operations.", [];
+            states: $crate::process::state::ProcessState, process, process, "The process states: stored workpiece geometry along the process.", [];
         }
     };
 }
-pub(crate) use classified_arena_registry;
+#[doc(hidden)]
+pub use classified_arena_registry;
 
 /// Every neutral arena of the `geometry` and `model` homes with its home
 /// token, without its class token.
 ///
 /// The records of the `design` and `process` homes have no identity rewrite,
 /// so identity indexes, drafts, and validators read only these.
+#[doc(hidden)]
+#[macro_export]
 macro_rules! arena_registry {
     ($macro:ident) => {
         $crate::document::classified_arena_registry! {
@@ -163,10 +170,13 @@ macro_rules! arena_registry {
         }
     };
 }
-pub(crate) use arena_registry;
+#[doc(hidden)]
+pub use arena_registry;
 
 /// Every neutral arena of every home with its home token, without its class
 /// token.
+#[doc(hidden)]
+#[macro_export]
 macro_rules! every_arena_registry {
     ($macro:ident) => {
         $crate::document::classified_arena_registry! {
@@ -174,15 +184,21 @@ macro_rules! every_arena_registry {
         }
     };
 }
-pub(crate) use every_arena_registry;
+#[doc(hidden)]
+pub use every_arena_registry;
 
+#[doc(hidden)]
+#[macro_export]
 macro_rules! strip_arena_class {
     ($target:ident; $($field:ident: $ty:ty, $class:ident, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
         $target! { $($field: $ty, $home, $doc, [$($attribute),*] $(, [$($schema_attr),*])?;)* }
     };
 }
-pub(crate) use strip_arena_class;
+#[doc(hidden)]
+pub use strip_arena_class;
 
+#[doc(hidden)]
+#[macro_export]
 macro_rules! strip_v11_homes {
     (@keep $target:ident [$($kept:tt)*]) => {
         $target! { $($kept)* }
@@ -200,11 +216,14 @@ macro_rules! strip_v11_homes {
         $crate::document::strip_v11_homes! { @keep $target [] $($entries)* }
     };
 }
-pub(crate) use strip_v11_homes;
+#[doc(hidden)]
+pub use strip_v11_homes;
 
 /// A registered arena's name: its JSON key, qualified by its home in the
 /// `design` and `process` homes, where the key alone also names an arena of
 /// another home.
+#[doc(hidden)]
+#[macro_export]
 macro_rules! arena_label {
     ($field:ident, design) => {
         concat!("design.", stringify!($field))
@@ -216,7 +235,8 @@ macro_rules! arena_label {
         stringify!($field)
     };
 }
-pub(crate) use arena_label;
+#[doc(hidden)]
+pub use arena_label;
 
 /// A registered arena's [`ArenaName`].
 macro_rules! arena_name {
@@ -1023,7 +1043,8 @@ macro_rules! declare_topology {
                 ids
             }
 
-            pub(crate) fn visit_projected_records<'a>(
+            #[doc(hidden)]
+            pub fn visit_projected_records<'a>(
                 &'a self,
                 ctx: &cadmpeg_core::decode::DecodeContext<'_>,
                 mut wanted: impl FnMut(&str) -> bool,
@@ -1097,7 +1118,8 @@ macro_rules! declare_model {
         declare_home_rewrite!(Model, $($field: $ty;)*);
 
         impl Model {
-            pub(crate) fn append(&mut self, mut other: Self) {
+            #[doc(hidden)]
+            pub fn append(&mut self, mut other: Self) {
                 self.append_arenas(&mut other);
             }
 
@@ -1187,7 +1209,8 @@ macro_rules! declare_design {
                 self.names.entries_mut().append(other.names.entries_mut());
             }
 
-            pub(crate) fn is_empty(&self) -> bool {
+            #[doc(hidden)]
+            pub fn is_empty(&self) -> bool {
                 $(self.$field.is_empty() &&)* self.names.entries().is_empty()
             }
 
@@ -1268,7 +1291,8 @@ macro_rules! declare_process {
                 self.append_arenas(&mut other);
             }
 
-            pub(crate) fn is_empty(&self) -> bool {
+            #[doc(hidden)]
+            pub fn is_empty(&self) -> bool {
                 $(self.$field.is_empty() &&)* true
             }
 
@@ -1289,7 +1313,7 @@ macro_rules! declare_process {
 macro_rules! declare_document_arenas {
     ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
         impl<'a> Arenas<'a> {
-            pub(crate) fn identity_at(
+            pub fn identity_at(
                 self,
                 kind: crate::schema::EntityKind,
                 index: usize,
@@ -1840,9 +1864,11 @@ macro_rules! count_arenas {
     };
 }
 
-pub(crate) const MODEL_ARENA_COUNT: usize = arena_registry!(count_arenas);
+#[doc(hidden)]
+pub const MODEL_ARENA_COUNT: usize = arena_registry!(count_arenas);
 
-pub(crate) fn arena_lengths(ir: &CadIr) -> [usize; MODEL_ARENA_COUNT] {
+#[doc(hidden)]
+pub fn arena_lengths(ir: &CadIr) -> [usize; MODEL_ARENA_COUNT] {
     macro_rules! lengths {
         ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {[$(ir.$home.$field.len()),*]};
     }
@@ -2602,11 +2628,12 @@ fn ir_version_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Arenas<'a> {
-    pub(crate) geometry: &'a Topology,
-    pub(crate) model: &'a Model,
-    pub(crate) design: &'a Design,
-    pub(crate) process: &'a Process,
+#[doc(hidden)]
+pub struct Arenas<'a> {
+    pub geometry: &'a Topology,
+    pub model: &'a Model,
+    pub design: &'a Design,
+    pub process: &'a Process,
 }
 
 /// A versioned CAD document.
@@ -3295,7 +3322,8 @@ impl CadIr {
         self.arenas().populated_arena(class)
     }
 
-    pub(crate) const fn arenas(&self) -> Arenas<'_> {
+    #[doc(hidden)]
+    pub const fn arenas(&self) -> Arenas<'_> {
         Arenas {
             geometry: &self.geometry,
             model: &self.model,

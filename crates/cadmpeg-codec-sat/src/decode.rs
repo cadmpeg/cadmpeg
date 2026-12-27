@@ -513,6 +513,7 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> LossNote {
         AsmLoss::PcurveUndecoded { .. } => SatLossCode::GeometryPcurveUndecoded,
         AsmLoss::UseCurveIntervalInvalid { .. } => SatLossCode::GeometryUseCurveIntervalInvalid,
         AsmLoss::HelixAxisAssumed { .. } => SatLossCode::GeometryHelixAxisAssumed,
+        AsmLoss::IntersectionWayAssumed { .. } => SatLossCode::GeometryIntersectionWayAssumed,
         AsmLoss::TolerantCoedgeExtensionUnsettled { .. }
         | AsmLoss::TolerantCoedgeExtensionTailUnread { .. } => {
             SatLossCode::SourceRecordExtensionsUnprojected
