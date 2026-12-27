@@ -89,6 +89,7 @@ where
             .iter()
             .map(|hole| whole_ring(hole))
             .collect::<Option<_>>()?,
+        ..SketchRegion::new()
     };
     names_ellipse.then_some(region)
 }
