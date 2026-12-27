@@ -65,6 +65,7 @@ fn stored(outline: &[usize], named: &[usize], closed: &[usize], complete: bool) 
         picked_holes: Vec::new(),
         hole_lost: Vec::new(),
         sides: FastMap::default(),
+        hole_sides: FastMap::default(),
         closed: closed.iter().copied().map(disc).collect(),
         assumed: Vec::new(),
         complete,

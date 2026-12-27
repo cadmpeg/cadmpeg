@@ -609,18 +609,29 @@ fn changed_material_profile(
         match checked {
             Checked::Agrees => return Ok(Some(shown)),
             Checked::Assumed(assumed) if assumed == shown.profile => return Ok(Some(shown)),
-            Checked::Rejoined(assumed) if assumed == shown.profile => {
-                shown.rejoined = true;
+            Checked::Edited(assumed, edits) if assumed == shown.profile => {
+                shown.edits = edits;
                 return Ok(Some(shown));
             }
             Checked::Assumed(_)
-            | Checked::Rejoined(_)
+            | Checked::Edited(..)
             | Checked::Stored(_)
             | Checked::Refused
             | Checked::Unread => {}
         }
     }
     Ok(None)
+}
+
+/// What the loss of a profile that the changed material shows says about its
+/// stored rings.
+fn outline_edits_text(edits: transition_check::OutlineEdits) -> &'static str {
+    match (edits.rejoined, edits.left) {
+        (false, false) => "no stored ring contradicts them",
+        (true, false) => "the outline runs along curves that no stored ring names only between curves of one ring that no longer meet",
+        (false, true) => "each curve of a stored exterior ring that is off the outline is assumed to have left its ring in a later edit of the Sketch",
+        (true, true) => "the outline runs along curves that no stored ring names only between curves of one ring that no longer meet, and each curve of a stored exterior ring that is off the outline is assumed to have left its ring in a later edit of the Sketch",
+    }
 }
 
 /// The losses of a profile that is read from its stored rings with the
@@ -1792,7 +1803,7 @@ fn bind_one_extrude_profile_selection_indexed(
                                 *profile = ProfileRef::Planar(stored);
                                 break 'feature_edit;
                             }
-                            Checked::Refused | Checked::Rejoined(_) => {
+                            Checked::Refused | Checked::Edited(..) => {
                                 transition_refused = use_merged;
                                 if let (true, ProfileRef::Planar(shown)) = (use_merged, merged) {
                                     refused_regions = Some(shown);
@@ -2190,11 +2201,11 @@ fn bind_one_extrude_profile_selection_indexed(
             let shown = shown.map(|(shown, assumptions)| {
                 (
                     ProfileRef::Planar(shown.profile),
-                    (shown.ruled_out, shown.rejoined),
+                    (shown.ruled_out, shown.edits),
                     assumptions,
                 )
             });
-            if let Some((selected, (ruled_out, rejoined), assumptions)) =
+            if let Some((selected, (ruled_out, edits), assumptions)) =
                 shown.filter(|(shown, ..)| !unstated(shown))
             {
                 resolution.profile_work.assume(assumptions);
@@ -2205,11 +2216,7 @@ fn bind_one_extrude_profile_selection_indexed(
                 } else {
                     format!("{ruled_out} further region(s) of its Sketch, over which the step has nothing to change, are assumed to be no part of it, because its stored rings name no curve on a side of each that is older than a named curve")
                 };
-                let rings = if rejoined {
-                    "the outline runs along curves that no stored ring names only between curves of one ring that no longer meet"
-                } else {
-                    "no stored ring contradicts them"
-                };
+                let rings = outline_edits_text(edits);
                 losses.push(crate::loss::F3dLossCode::FeatureProfileTransitionRegionAssumed.note(
                     format!("Feature {feature_id} takes its profile from the regions over which its stored step changes material; {others}, and {rings} (DR-4294).")
                 ));
