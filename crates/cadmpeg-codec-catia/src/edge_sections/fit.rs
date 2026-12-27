@@ -30,6 +30,7 @@ const CONTACT_SETTLED_MM: f64 = 1.0e-5;
 pub(super) const CONTACT_SINE: f64 = 2.0e-2;
 const LARGEST_TURN: f64 = 2.5;
 const LARGEST_STRAY: f64 = 1.0e-3;
+const CORNER_STEPS: u32 = 10;
 
 #[derive(Clone)]
 pub(super) struct SectionPoint {
@@ -429,16 +430,41 @@ pub(super) fn parameter_curve(
     let Some((middle, foot, _)) = station(first, None, None)? else {
         return Ok(None);
     };
-    // Where a carrier shrinks to a point, only the neighbor selects the
-    // parameters, and such a point is an end of the edge.
+    // Where a carrier shrinks to a point, no foot gives the parameters. They
+    // are the limit along the edge, and such a point is an end of the edge.
+    let corner = |end: f64, (beside, foot): (TraceNode, Foot)| {
+        let (mut last, mut near) = (beside, foot);
+        for _ in 0..CORNER_STEPS {
+            match station(0.5 * (last.t + end), Some(near), Some(last.uv))? {
+                Some((node, foot, _)) if node.tangent.is_some() => (last, near) = (node, foot),
+                _ => break,
+            }
+        }
+        Ok::<_, ResourceLimit>(last.tangent.map(|rate| {
+            let rest = end - last.t;
+            let uv = Point2::new(last.uv.u + rest * rate.u, last.uv.v + rest * rate.v);
+            TraceNode {
+                tangent: Some(rate),
+                ..TraceNode::new(end, support.held(uv).0)
+            }
+        }))
+    };
     let walk = |parameters: &mut dyn Iterator<Item = &f64>| {
+        let mut parameters = parameters.peekable();
         let mut nodes = Vec::new();
-        let (mut near, mut beside) = (foot, middle.uv);
-        for &t in parameters {
-            let Some((node, foot, _)) = station(t, Some(near), Some(beside))? else {
+        let mut last = (middle, foot);
+        while let Some(&t) = parameters.next() {
+            let node = match station(t, Some(last.1), Some(last.0.uv))? {
+                Some((node, foot, _)) => {
+                    last = (node, foot);
+                    Some(node)
+                }
+                None if parameters.peek().is_none() => corner(t, last)?,
+                None => None,
+            };
+            let Some(node) = node else {
                 return Ok::<_, ResourceLimit>(None);
             };
-            (near, beside) = (foot, node.uv);
             nodes.push(node);
         }
         Ok(Some(nodes))
