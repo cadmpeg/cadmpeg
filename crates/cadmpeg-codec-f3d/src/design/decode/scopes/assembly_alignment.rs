@@ -202,12 +202,11 @@ pub(super) fn exact_assembly_alignment_with_types(
         )?,
         None => None,
     };
+    let names_operands = stated
+        .as_ref()
+        .is_some_and(|alignment| alignment.operand_path_refs().is_some());
     let registered = assembly_v3::registered(scope, stream_types);
-    if registered && assembly_v3::version(scope, stream_types) == Some(5)
-        || stated
-            .as_ref()
-            .is_some_and(|alignment| alignment.paths_place_occurrences)
-    {
+    if names_operands || registered && assembly_v3::version(scope, stream_types) == Some(5) {
         return Ok(stated);
     }
     let Some(mut fixed) = legacy_assembly_alignment(
@@ -222,21 +221,19 @@ pub(super) fn exact_assembly_alignment_with_types(
     else {
         return Ok(stated);
     };
-    let skips_index = registered
-        && fixed.operand_path_refs().is_some_and(|paths| {
-            paths.into_iter().any(|path| {
-                crate::design::assembly::path_has_wrapper_gap(scope, path, stream_types)
-            })
-        });
-    if !skips_index {
-        return Ok(Some(fixed));
+    let skips_index = |path| {
+        registered && crate::design::assembly::path_has_wrapper_gap(scope, path, stream_types)
+    };
+    match fixed.operand_path_refs() {
+        Some(paths) if !paths.into_iter().any(skips_index) => return Ok(Some(fixed)),
+        Some(_) => {
+            fixed.form = fixed
+                .operand_frames()
+                .map(|frames| assembly::DesignAssemblyAlignmentForm::Frames { frames });
+        }
+        None => {}
     }
-    Ok(stated.or_else(|| {
-        fixed.form = fixed
-            .operand_frames()
-            .map(|frames| assembly::DesignAssemblyAlignmentForm::Frames { frames });
-        Some(fixed)
-    }))
+    Ok(stated.or(Some(fixed)))
 }
 
 fn legacy_assembly_alignment(

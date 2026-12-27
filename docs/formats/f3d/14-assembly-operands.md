@@ -194,10 +194,13 @@ is open (DR-250), and the decoder reports `assembly.motion-binding-assumed`.
 Flag bytes other than `00 00`, and other than `01 00` in a suppressed scope, are
 open (DR-249), and the decoder reports `assembly.no-result-paths-assumed`. The
 operand paths are assumed to name the operands in both cases. A scope with a
-path that skips its wrapper index follows the rule above. The decoder reads each other version-3
-scope that a fixed layout admits with that layout. Where that layout stores no
-facing byte, the decoder reports `assembly.scope-grammar-unread`: the joint
-states no facing, and the joint reference and the flag bytes are not read for it.
+path that skips its wrapper index follows the rule above. When the version-3
+grammar and a fixed layout both read another version-3 scope, the decoder uses
+the grammar. It uses the fixed layout only when that layout alone gives the
+operand paths, or when the grammar does not read the scope. Where that layout
+stores no facing byte, the decoder reports `assembly.scope-grammar-unread`: the
+joint states no facing, and the joint reference and the flag bytes are not read
+for it.
 
 Version 5 uses the same type GUID and field order with these extensions.
 Its joint reference selects type version 6.
