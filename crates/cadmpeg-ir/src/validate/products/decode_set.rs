@@ -187,7 +187,7 @@ impl<'a> ComponentRecords<'a> {
     }
 }
 
-type Children<'a> = HashMap<&'a str, Vec<&'a str>, crate::index::FastBuildHasher>;
+type Children<'a> = HashMap<&'a str, Vec<&'a str>, crate::identity_hash::FastBuildHasher>;
 
 #[derive(Default)]
 struct DesignOwners<'a> {
@@ -236,14 +236,15 @@ struct TopologyOwners<'a> {
     carriers: Children<'a>,
     edge_refs: Children<'a>,
     vertex_refs: Children<'a>,
-    children: HashMap<&'a str, Vec<&'a str>, crate::index::FastBuildHasher>,
+    children: HashMap<&'a str, Vec<&'a str>, crate::identity_hash::FastBuildHasher>,
     records: TopologyRecords<'a>,
 }
 
 impl<'a> TopologyOwners<'a> {
     fn new(ir: &'a CadIr) -> Self {
         let geometry = &ir.geometry;
-        let mut children = HashMap::<&str, Vec<&str>, crate::index::FastBuildHasher>::default();
+        let mut children =
+            HashMap::<&str, Vec<&str>, crate::identity_hash::FastBuildHasher>::default();
         let mut child = |parent: &'a str, id: &'a str| children.entry(parent).or_default().push(id);
         let mut carriers = Children::default();
         let mut edge_refs = Children::default();
@@ -336,7 +337,7 @@ pub(in crate::validate) fn check_file_digests(
     if fidelity.file_digests.is_empty() {
         return;
     }
-    let mut definitions = HashMap::with_hasher(crate::index::FastBuildHasher::default());
+    let mut definitions = HashMap::with_hasher(crate::identity_hash::FastBuildHasher::default());
     for definition in &ir.model.product_definitions {
         definitions
             .entry(definition.id.as_str())

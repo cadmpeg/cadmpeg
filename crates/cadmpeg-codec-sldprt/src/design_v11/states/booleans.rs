@@ -12,8 +12,8 @@ use cadmpeg_ir::design::options::{Boolean, BooleanOp, Targets};
 use cadmpeg_ir::design::refs::{Evaluated, Position};
 use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{BodyId, FaceId, ProductDefinitionId};
-use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::queries::state_view::StateBodies;
 use cadmpeg_ir::topology::{Face, Unstated};
 

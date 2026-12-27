@@ -111,7 +111,7 @@ struct ModelLookups<'a> {
     surface_stamps: std::collections::HashMap<
         &'a cadmpeg_ir::ids::SurfaceId,
         Option<SupportStamp>,
-        cadmpeg_ir::index::FastBuildHasher,
+        cadmpeg_ir::identity_hash::FastBuildHasher,
     >,
 }
 
@@ -285,7 +285,7 @@ impl ApproximationCounts {
             DirectedParameterRange, ProceduralCurveDefinition, SupportPcurve,
         };
         use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SurfaceGeometry};
-        use cadmpeg_ir::index::FastBuildHasher;
+        use cadmpeg_ir::identity_hash::FastBuildHasher;
         use cadmpeg_ir::topology::ParameterInterval;
         use cadmpeg_parasolid::xt::emitted::replay_solves::FitWorkers;
 
@@ -433,7 +433,7 @@ impl ApproximationCounts {
         use std::collections::{HashMap, HashSet};
 
         use cadmpeg_ir::geometry::{procedural_curves::ProceduralCurveDefinition, CurveGeometry};
-        use cadmpeg_ir::index::FastBuildHasher;
+        use cadmpeg_ir::identity_hash::FastBuildHasher;
         use cadmpeg_parasolid::xt::emitted::fit::FIT_TOLERANCE_MM;
 
         let model = records.geometry();

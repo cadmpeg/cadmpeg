@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use cadmpeg_core::convert::truncate_f64_to_i64;
 
 use super::portable::Portable;
-use crate::index::FastBuildHasher;
+use crate::identity_hash::FastBuildHasher;
 
 const MIN_CELL: f64 = 1.0e-6;
 

@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, DecodeTrace, ResourceLimit, WorkBudget};
 use cadmpeg_ir::eval::nurbs_projection::{SupportFeet, SurfaceKey};
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
-use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::units::FinitePoint2;
 

@@ -5,7 +5,7 @@ use std::borrow::BorrowMut;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::BuildHasher;
 
-use crate::index::identities::FastBuildHasher;
+use crate::identity_hash::FastBuildHasher;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_core::CodecError;

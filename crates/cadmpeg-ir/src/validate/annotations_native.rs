@@ -5,8 +5,8 @@ use std::collections::{HashMap, HashSet};
 
 use crate::annotations::{AnnotationKey, AnnotationTarget, ExactnessNote};
 use crate::document::CadIr;
+use crate::identity_hash::FastBuildHasher;
 use crate::index::identities::{BorrowedIdentities, IdentitySet};
-use crate::index::FastBuildHasher;
 use crate::native::view::{NativeEntity, NativeView};
 use crate::report::{
     check::{Check, Finding},

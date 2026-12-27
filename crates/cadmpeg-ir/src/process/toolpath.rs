@@ -59,6 +59,8 @@ pub struct Toolpath {
     pub content: ToolpathContent,
 }
 
+arena_record!(Toolpath, ProcessToolpath, id);
+
 /// The content of a toolpath.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
