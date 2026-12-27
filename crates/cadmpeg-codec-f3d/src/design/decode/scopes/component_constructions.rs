@@ -476,7 +476,8 @@ fn component_insert_construction_as(
                         && carrier_transform.is_some()
                         && transform_at.is_some()
                         && carrier.transform_offset.is_some_and(|tail| {
-                            (carrier_at..=tail.saturating_sub(128)).any(|at| stores_at(at))
+                            tail.checked_sub(128)
+                                .is_some_and(|last| (carrier_at..=last).any(|at| stores_at(at)))
                         })
                     {
                         placements.push((carrier.role, carrier.role_offset, None));

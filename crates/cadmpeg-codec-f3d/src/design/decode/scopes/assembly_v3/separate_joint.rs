@@ -162,7 +162,6 @@ pub(in crate::design::decode::scopes) fn bind<'c>(
             .checked_add(u64_from_index(grammar.locator_offsets[1] + grammar.stride))?,
     });
     if valid_alignment(scope, &bound, types, owners) {
-        eprintln!("TMPBIND scope {} joint {}", scope.id, grammar.joint);
         *alignment = bound;
     }
     None

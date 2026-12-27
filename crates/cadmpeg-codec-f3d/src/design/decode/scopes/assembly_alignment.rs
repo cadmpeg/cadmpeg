@@ -90,7 +90,8 @@ pub(super) fn read_owner_run(
         .zip(usize::try_from(count.value).ok())
         .filter(|(start, len)| {
             len.checked_mul(stride)
-                .is_some_and(|span| span <= bytes.len().saturating_sub(*start))
+                .and_then(|span| span.checked_add(*start))
+                .is_some_and(|end| end <= bytes.len())
         })
     else {
         return Ok(None);
@@ -227,23 +228,6 @@ pub(super) fn exact_assembly_alignment_with_types(
                 crate::design::assembly::path_has_wrapper_gap(scope, path, stream_types)
             })
         });
-    eprintln!(
-        "TMPDUAL version {:?} len {} class {}/{} grammar {} stated {:?} fixed {:?} gap {}",
-        assembly_v3::version(scope, stream_types),
-        scope.frame_length(),
-        scope.class_tag.as_str(),
-        scope.paired_class_tag.as_str(),
-        grammar.is_some(),
-        stated
-            .as_ref()
-            .map(|a| (a.operand_path_refs().is_some(), a.frame_sense)),
-        (
-            fixed.operand_path_refs().is_some(),
-            fixed.form.is_some(),
-            fixed.frame_sense
-        ),
-        skips_index
-    );
     if !skips_index {
         return Ok(Some(fixed));
     }
