@@ -33,6 +33,7 @@ use crate::frame::Frame;
 use crate::history::{History, Operation};
 use crate::ids::mint;
 use crate::sketch::Curve;
+use crate::stored_body::{faces_with_surfaces, plane_value};
 
 const AUTOGRAPH_ATTRIBUTE: &str = "Autograph-Alibre-attrib";
 const STATE_ATTRIBUTE: &str = "StateID-Alibre-attrib";
@@ -262,7 +263,12 @@ impl Selections {
                 _ => None,
             })
             .collect();
-        let planes = Self::planes(ir);
+        let planes: BTreeMap<_, _> = faces_with_surfaces(ir)
+            .filter_map(|(face, geometry)| match geometry?.solved()? {
+                SolvedSurfaceGeometry::Plane(plane) => Some((&face.id, plane_value(plane))),
+                _ => None,
+            })
+            .collect();
         let mut named = BTreeMap::new();
         let mut split_acc: BTreeMap<u32, SplitAccum> = BTreeMap::new();
         let mut unsplit_seen: BTreeSet<u32> = BTreeSet::new();
@@ -440,34 +446,6 @@ impl Selections {
             return None;
         };
         self.split.get(&record).map(|base| base.pieces)
-    }
-
-    fn planes(ir: &CadIr) -> BTreeMap<&FaceId, ([f64; 3], [f64; 3])> {
-        let surfaces: BTreeMap<_, _> = ir
-            .geometry
-            .surfaces
-            .iter()
-            .map(|surface| (&surface.id, &surface.geometry))
-            .collect();
-        ir.geometry
-            .faces
-            .iter()
-            .filter_map(|face| {
-                let geometry = surfaces.get(&face.surface)?.solved()?;
-                let SolvedSurfaceGeometry::Plane(plane) = geometry else {
-                    return None;
-                };
-                let origin = plane.origin().get();
-                let normal = plane.frame().axis().as_raw();
-                Some((
-                    &face.id,
-                    (
-                        [origin.x, origin.y, origin.z],
-                        [normal.x, normal.y, normal.z],
-                    ),
-                ))
-            })
-            .collect()
     }
 
     pub(crate) fn entries(&self) -> BTreeMap<EntityRef, NameEntry> {

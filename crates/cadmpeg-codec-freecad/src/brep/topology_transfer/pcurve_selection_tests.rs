@@ -155,7 +155,7 @@ fn distinct_location_references_with_equal_transforms_report_ambiguity() {
             loss.code.local_code() == "pcurve.location-ambiguous"
                 && loss.severity == Severity::Blocking
         }));
-        let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+        let validation = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
         assert!(
             validation.findings.iter().all(|finding| {
                 finding.severity != Severity::Error
@@ -256,7 +256,7 @@ fn bounded_location_expansion_withholds_only_its_payload_before_topology_mutatio
         .iter()
         .find(|payload| payload.id.contains("Bounded"))
         .unwrap();
-    let tables = crate::brep::Tables::from_payload(bounded).unwrap();
+    let tables = cadmpeg_brep::Tables::from_shape(&bounded.payload).unwrap();
     assert_eq!(tables.locations.len(), 4);
     assert_eq!(tables.tshapes.len(), 5);
     assert_eq!(result.ir().geometry.bodies.len(), 1);

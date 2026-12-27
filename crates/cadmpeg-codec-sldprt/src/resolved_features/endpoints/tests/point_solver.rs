@@ -79,6 +79,7 @@ fn omitted_point_coordinates_keep_unique_point_with_ambiguous_assignments() {
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &lane,
         "feature",
+        &mut Vec::new(),
     )
     .unwrap();
     assert_eq!(inferred, HashMap::from([(10, [1.0, 0.0])]));
@@ -98,6 +99,7 @@ fn omitted_point_coordinates_reject_inconsistent_component_after_domain_filterin
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &lane,
         "feature",
+        &mut Vec::new(),
     )
     .unwrap();
     assert!(inferred.is_empty());
@@ -118,7 +120,36 @@ fn omitted_point_components_solve_independently() {
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &lane,
         "feature",
+        &mut Vec::new(),
     )
     .unwrap();
     assert_eq!(inferred, HashMap::from([(10, [1.0, 0.0])]));
+}
+
+#[test]
+fn a_search_without_end_stops_and_charges_a_loss() {
+    let triangle = [([11, 12], 2.0), ([11, 13], 2.0), ([12, 13], 2.0)];
+    let around_the_middle = (11..60).map(|point| ([10, point], 1.0));
+    let lane = lane(
+        &triangle
+            .into_iter()
+            .chain(around_the_middle)
+            .collect::<Vec<_>>(),
+    );
+    let mut losses = Vec::new();
+    let inferred = inferred_point_coordinates_by_index(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        &lane,
+        "feature",
+        &mut losses,
+    )
+    .unwrap();
+    assert!(inferred.is_empty());
+    let [loss] = losses.as_slice() else {
+        panic!("one loss: {losses:?}");
+    };
+    assert_eq!(
+        loss.code,
+        crate::loss::SldprtLossCode::SketchPointSolverWorkCapped.kind()
+    );
 }

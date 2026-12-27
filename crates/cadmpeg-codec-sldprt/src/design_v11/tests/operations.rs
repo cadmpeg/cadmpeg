@@ -8,7 +8,7 @@ use cadmpeg_ir::design::construction::InputReference;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation as Operation;
 use cadmpeg_ir::design::ids::ParameterId;
-use cadmpeg_ir::design::ops::body::{SplitMode, SplitTool, TransformStep};
+use cadmpeg_ir::design::ops::body::{ScaleFactors, SplitMode, SplitTool, TransformStep};
 use cadmpeg_ir::design::ops::dressup::{ChamferSize, FilletSet, FilletSize};
 use cadmpeg_ir::design::ops::shared::{Limit, Locus, PatternLayout, Spacing, Span};
 use cadmpeg_ir::design::ops::surface::CurveDefinition;
@@ -31,13 +31,16 @@ use crate::resolved_features::terminations::CombineSelection;
 
 mod body_moves;
 mod class_operations;
+mod deformations;
 mod deleted_faces;
 mod drafts;
 mod extensions;
 mod fillet_sizes;
+mod flexes;
 mod helix;
 mod patches;
 mod projected_curves;
+mod sized_edges;
 mod split_lines;
 mod sweep_paths;
 mod thin_cuts;
@@ -1166,6 +1169,88 @@ fn a_stored_scale_center_is_read_as_the_centroid_or_the_origin_and_assumed() {
     assert!(unread.contains("the center of a scale"), "{unread}");
 }
 
+/// The Origin feature of the tree states the principal origin, so a scale about it picks that
+/// feature.
+#[test]
+fn a_scale_about_the_origin_picks_the_origin_feature() {
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Feature Name="Origin" id="4"/><Feature Name="Edge1" id="9" ScaleFactors="2,2,2" ScaleCenter="Origin"/></Keywords>"#,
+        &[
+            ("moOriginProfileFeature_c", "Origin", 4),
+            ("moScale_c", "Edge1", 9),
+        ],
+    );
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let (timeline, _, _) = typed_timeline(&ir, &native);
+    let origin = timeline_feature(&timeline, "Origin").id.clone();
+    let Operation::TransformBodies(transform) =
+        &timeline_feature(&timeline, "Edge1").definition.operation
+    else {
+        panic!("expected a body transformation")
+    };
+    let [TransformStep::Scale {
+        center: Some(Locus::Point(point)),
+        ..
+    }] = &transform.transformation.steps[..]
+    else {
+        panic!("expected a scale about a point")
+    };
+    let Some(InputReference::Picks(selection)) = &point.inputs[0].reference else {
+        panic!("expected picks")
+    };
+    assert!(matches!(
+        &selection.picks,
+        Picks::Named(picks) if matches!(
+            picks.as_slice(),
+            [picked] if picked.target == PickTarget::Datum { feature: origin.clone(), part: None }
+        )
+    ));
+}
+
+/// `docs/formats/sldprt.md` §2.3: unequal factors apply along the axes of the part where the center
+/// is the centroid or the origin. No other center tells the axes.
+#[test]
+fn unequal_scale_factors_apply_along_the_axes_of_the_part() {
+    for (center, known) in [
+        (Some("Centroid"), true),
+        (Some("Origin"), true),
+        (None, false),
+    ] {
+        let (step, unread) = scaled_about(Some("0.5,1,1"), center);
+        let TransformStep::Scale {
+            factors: Some(ScaleFactors::PerAxis { factors, frame }),
+            ..
+        } = step
+        else {
+            panic!("expected a scale with a factor for each axis")
+        };
+        let factor = |value| {
+            let value = cadmpeg_ir::scalar::NonZeroReal::new(value);
+            value.map(cadmpeg_ir::design::dimension::Dimension::Literal)
+        };
+        assert_eq!(factors, [factor(0.5), factor(1.0), factor(1.0)]);
+        let picked = frame.as_ref().map(|frame| {
+            let [input] = frame.inputs.as_slice() else {
+                panic!("expected one input")
+            };
+            input.reference.clone()
+        });
+        let principal = matches!(
+            &picked,
+            Some(Some(InputReference::Picks(selection)))
+                if matches!(&selection.picks, Picks::Named(picks) if matches!(
+                    picks.as_slice(),
+                    [picked] if picked.target == PickTarget::Principal {
+                        entity: PrincipalEntity::Frame,
+                        container: None,
+                    }
+                ))
+        );
+        assert_eq!(principal, known, "{center:?}");
+        assert_eq!(unread.contains("the frame of a per-axis scale"), !known);
+    }
+}
+
 #[test]
 fn a_scale_without_a_stated_or_a_usable_factor_list_leaves_its_factors_unread() {
     for factors in [
@@ -1185,5 +1270,40 @@ fn a_scale_without_a_stated_or_a_usable_factor_list_leaves_its_factors_unread() 
             "{factors:?}"
         );
         assert!(unread.contains("the factors of a scale"), "{unread}");
+    }
+}
+
+#[test]
+fn a_rib_with_no_body_before_it_makes_the_body() {
+    use cadmpeg_ir::design::options::{Boolean, BooleanOp};
+    for (boss, joins) in [("", false), (r#"<Extrusion Name="Boss" id="5"/>"#, true)] {
+        let keywords = format!(
+            r#"<Keywords Name="Part">{boss}<Feature Name="Rib1" id="9"><Dimension Name="D1">2mm</Dimension></Feature></Keywords>"#
+        );
+        let ir = part_with_history(
+            keywords.as_bytes(),
+            &[("moExtrusion_c", "Boss", 5), ("moRib_c", "Rib1", 9)],
+        );
+        let native = crate::test_support::native::sldprt_native(&ir);
+        let (timeline, _, typed) = super::typed_timeline(&ir, &native);
+        let feature = timeline_feature(&timeline, "Rib1");
+        let marks = typed.inferred.iter().filter(|(id, _)| *id == feature.id);
+        let assumed: &[&str] = if joins {
+            &[]
+        } else {
+            &["definition.operation.value.boolean"]
+        };
+        assert_eq!(marks.map(|(_, field)| *field).collect::<Vec<_>>(), assumed);
+        let Operation::Rib(rib) = &feature.definition.operation else {
+            panic!("expected rib")
+        };
+        match &rib.boolean {
+            Some(Boolean::Apply {
+                op: BooleanOp::Join,
+                ..
+            }) => assert!(joins),
+            Some(Boolean::NewBody) => assert!(!joins),
+            other => panic!("{other:?}"),
+        }
     }
 }

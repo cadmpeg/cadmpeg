@@ -2,7 +2,6 @@
 //! Scope references that name deleted members.
 
 use crate::container::ContainerScan;
-use crate::design::decode::scopes::shared_frames::zeros_in;
 use crate::design::decode::text::design_record_id;
 use crate::layout::record_timestamp_entry as entry;
 use crate::layout::record_timestamp_table_prefix as table;
@@ -12,6 +11,7 @@ use crate::metastream::{indexed_record_offsets, IndexedRecordHeader};
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::records::{
     decal::DesignRecordHeader,
     feature::{

@@ -271,8 +271,8 @@ mod tests {
             ExportBody::new(
                 bytes.to_vec(),
                 EntityCensus {
-                    basis: CensusBasis::IrArenas,
                     counts: CadIr::empty().census(),
+                    ..EntityCensus::new(CensusBasis::IrArenas)
                 },
                 write_path,
                 ArenaCoverage::Complete,

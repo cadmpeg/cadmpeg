@@ -11,7 +11,10 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{Planar, SketchEntity};
 use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, Picked};
-use cadmpeg_ir::geometry::Surface;
+use cadmpeg_ir::geometry::nurbs::NurbsSurface;
+use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface};
+use cadmpeg_ir::ids::FaceId;
+use cadmpeg_ir::topology::Face;
 
 use super::names::Names;
 use super::parameters::Entries;
@@ -42,7 +45,7 @@ pub(super) struct Context<'a> {
     pub(super) helper_curves: &'a HashSet<SketchEntityId>,
     pub(super) stored: &'a HashMap<SketchId, Stored>,
     pub(super) surfaces: &'a [Surface],
-    pub(super) faces: &'a [cadmpeg_ir::topology::Face],
+    pub(super) faces: &'a [Face],
     pub(super) last_body: Option<FeatureId>,
     /// The features that did not run: the suppressed ones, and those after the rollback position.
     pub(super) idle: HashSet<FeatureId>,
@@ -51,7 +54,27 @@ pub(super) struct Context<'a> {
     pub(super) profiles: RefCell<HashMap<(SketchId, bool), Profiled>>,
 }
 
-impl Context<'_> {
+impl<'a> Context<'a> {
+    pub(super) fn surface(&self, face: &Face) -> Option<&'a Surface> {
+        self.surfaces.iter().find(|row| row.id == face.surface)
+    }
+
+    pub(super) fn surface_of(&self, face: &FaceId) -> Option<&'a Surface> {
+        self.surface(self.faces.iter().find(|row| &row.id == face)?)
+    }
+
+    /// The NURBS faces that the feature with the number `source` made.
+    pub(super) fn nurbs_of(&self, source: u32) -> impl Iterator<Item = &'a NurbsSurface> + '_ {
+        let made = self.names.identities().iter();
+        made.filter(move |identity| identity.values.get(1) == Some(&source))
+            .filter_map(
+                |identity| match self.surface_of(&identity.target)?.geometry.solved()? {
+                    SolvedSurfaceGeometry::Nurbs(nurbs) => Some(nurbs),
+                    _ => None,
+                },
+            )
+    }
+
     pub(super) fn name(&self, feature: &FeatureId, other: &FeatureId) {
         let named = (feature.clone(), other.clone());
         self.named.borrow_mut().push(named);

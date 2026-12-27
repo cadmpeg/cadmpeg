@@ -141,6 +141,7 @@ fn nx_simple_hole_construction_groups_require_shared_four_block_identity() {
         value: "SIMPLE HOLE".into(),
         objects: crate::om::header_references::HeaderReferences([None; 4]),
         stable_identity: None,
+        chain_place: None,
         source_offset: u64::from(ordinal),
     };
     let lane = |operation: &str| FeatureSimpleHoleRepeatedScalarLane {

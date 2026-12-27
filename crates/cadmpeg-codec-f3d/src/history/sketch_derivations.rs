@@ -46,7 +46,7 @@ use crate::design::edge_resolve::shared_edge::common_edges;
 use crate::design::sketch_project::{placement_frame, planar_curve};
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_f3d_native::bytes::{
-    is_guid_relaxed, lp_ascii_filtered_view, lp_utf16_bounded, take_reference,
+    empty_prologue_end, is_guid_relaxed, lp_ascii_filtered_view, lp_utf16_bounded, take_reference,
 };
 use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistory, FamilySlots};
 use cadmpeg_f3d_native::ids::native_stream;
@@ -1179,17 +1179,6 @@ enum TrackingIdentity {
     },
 }
 
-fn after_empty_prologue(bytes: &[u8], start: usize) -> Option<usize> {
-    let prologue = start.checked_add(11)?;
-    let plain_end = prologue.checked_add(10)?;
-    if bytes.get(prologue..plain_end)? == [0; 10] {
-        return Some(plain_end);
-    }
-    let marked_end = plain_end.checked_add(4)?;
-    (bytes.get(prologue..marked_end)? == [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0])
-        .then_some(marked_end)
-}
-
 fn parse_point_identity(
     bytes: &[u8],
     offsets: &IndexedRecordOffsets,
@@ -1229,7 +1218,7 @@ fn parse_curve_identity(
         CURVE_IDENTITY_GUID,
         0,
     )?;
-    let fields = after_empty_prologue(bytes, start)?;
+    let fields = empty_prologue_end(bytes, start)?;
     let secondary_lead = View::u64_le_at(bytes, fields)?;
     let owner = View::u64_le_at(bytes, fields.checked_add(8)?)?;
     let primary_id = View::u32_le_at(bytes, fields.checked_add(16)?)?;
@@ -1260,7 +1249,7 @@ fn parse_wrapper_identity(
         TRACKING_WRAPPER_GUID,
         2,
     )?;
-    let mut cursor = after_empty_prologue(bytes, start)?;
+    let mut cursor = empty_prologue_end(bytes, start)?;
     let target = u32::try_from(take_reference(bytes, &mut cursor)?.into_local()?.0).ok()?;
     parse_point_identity(bytes, offsets, meta_types, target)
         .or_else(|| parse_curve_identity(bytes, offsets, meta_types, target))

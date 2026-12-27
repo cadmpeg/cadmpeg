@@ -1021,7 +1021,7 @@ fn clear_spline_tokens_after_projection(
 }
 
 fn invalid_semantic_ir(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<Vec<LossNote>, CodecError> {
-    let findings = cadmpeg_ir::validate::validate_neutral_errors_for_decode(ctx, ir)?;
+    let findings = cadmpeg_check::validate::validate_neutral_errors_for_decode(ctx, ir)?;
     Ok(findings
         .iter()
         .filter(|finding| finding.severity >= Severity::Error)

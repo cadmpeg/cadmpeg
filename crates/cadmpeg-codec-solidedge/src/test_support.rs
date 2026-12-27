@@ -13,6 +13,8 @@ use cadmpeg_test_support::design::bare_feature;
 
 use crate::SolidEdgeCodec;
 
+pub(crate) mod body_records;
+
 const SECTOR: usize = 512;
 const MINI_SECTOR: usize = 64;
 const MINI_CUTOFF: usize = 4096;
@@ -1075,6 +1077,8 @@ struct ExtentForm<'a> {
     profile_side: Slot,
     classes: &'a [&'a str],
     profile: legacy::ProfileForm,
+    tail: &'a [u8],
+    state: u32,
 }
 
 pub(crate) fn extent_document_with_profile_side(
@@ -1091,6 +1095,8 @@ pub(crate) fn extent_document_with_profile_side(
         profile_side,
         classes: &EXTENT_CLASSES,
         profile: legacy::ProfileForm::Current,
+        tail: &[],
+        state: 0,
     };
     extent_document_in_form(function, frame, members, slots, streams, &form)
 }
@@ -1109,6 +1115,8 @@ fn extent_document_with_classes(
         profile_side: Slot::Empty,
         classes,
         profile,
+        tail: &[],
+        state: 0,
     };
     extent_document_in_form(function, frame, members, slots, streams, &form)
 }
@@ -1186,6 +1194,8 @@ fn extent_document_in_form(
             }
         }
     }
+    body[..4].copy_from_slice(&form.state.to_le_bytes());
+    body.extend_from_slice(form.tail);
     feature_with_streams(body, extra, &classes, streams)
 }
 
@@ -1592,7 +1602,7 @@ mod flange;
 pub(crate) use flange::{flange_document, FlangeSpec};
 
 mod kinds;
-pub(crate) use kinds::{bends_proxy, kind_document, BendSpec, EdgeSpec, Operand};
+pub(crate) use kinds::{bends_proxy, edges_proxy, kind_document, BendSpec, EdgeSpec, Operand};
 
 mod helix;
 pub(crate) use helix::{helix_document, HelixSpec};
@@ -1835,7 +1845,7 @@ pub(crate) fn owner_streams(records: &[Vec<u8>]) -> Vec<(&'static str, Vec<u8>)>
 pub(crate) fn design_errors(result: &cadmpeg_ir::codec::DecodeResult) -> Vec<String> {
     let mut ir = result.ir().clone();
     ir.source = None;
-    cadmpeg_ir::validate::validate_neutral(&ir)
+    cadmpeg_check::validate::validate_neutral(&ir)
         .expect("validation runs")
         .findings
         .into_iter()

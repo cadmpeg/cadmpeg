@@ -1153,3 +1153,287 @@ fn spooled_plan_matches_in_memory_for_normal_past_range_and_physx_layers() {
     rel_ir.model.solver_settings.push(rel_settings);
     check(&rel_ir, false);
 }
+
+#[test]
+fn two_root_scene_indents_collapsed_body_properties_at_root_depth() {
+    use cadmpeg_ir::codec::write::SceneOptions;
+
+    let source = decode(
+        "#usda 1.0\n\
+         def Cube \"Root1\" {}\n\
+         def Cube \"Root2\" {}\n",
+    );
+    let scene = SceneOptions {
+        exact_brep: false,
+        ..SceneOptions::DEFAULT
+    };
+    let (text, _) = crate::test_support::encode_with(source.ir(), scene);
+    assert!(
+        text.contains("def Mesh \"Root1\""),
+        "expected Root1 collapsed to def Mesh:\n{text}"
+    );
+    let root1 = text.split("def Mesh \"Root1\"").nth(1).expect("Root1 prim");
+    let counts = root1
+        .lines()
+        .find(|line| line.contains("faceVertexCounts"))
+        .expect("faceVertexCounts line");
+    assert!(
+        counts.starts_with("    int[] faceVertexCounts"),
+        "expected 4-space indent for collapsed root body, got: {counts:?}\n{text}"
+    );
+}
+
+#[test]
+fn nurbs_patch_rejects_negative_weights() {
+    use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+    use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::scalar::FiniteReal;
+    use cadmpeg_ir::units::FinitePoint3;
+
+    let mut ir = decode(
+        "#usda 1.0\n\
+         def NurbsPatch \"P\"\n{\n\
+             int uVertexCount = 2\n\
+             int vVertexCount = 2\n\
+             int uOrder = 2\n\
+             int vOrder = 2\n\
+             double[] uKnots = [0, 0, 1, 1]\n\
+             double[] vKnots = [0, 0, 1, 1]\n\
+             point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 0)]\n\
+         }\n",
+    )
+    .ir()
+    .clone();
+    let knots = vec![0.0, 0.0, 1.0, 1.0]
+        .into_iter()
+        .map(|k| FiniteReal::new(k).unwrap())
+        .collect::<Vec<_>>();
+    let axis = NurbsSurfaceAxis::new(1, knots, false);
+    let grid = vec![
+        vec![
+            FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+            FinitePoint3::new(Point3::new(0.0, 1.0, 0.0)).unwrap(),
+        ],
+        vec![
+            FinitePoint3::new(Point3::new(1.0, 0.0, 0.0)).unwrap(),
+            FinitePoint3::new(Point3::new(1.0, 1.0, 0.0)).unwrap(),
+        ],
+    ];
+    let weights = vec![
+        vec![
+            FiniteReal::new(1.0).unwrap(),
+            FiniteReal::new(-1.0).unwrap(),
+        ],
+        vec![FiniteReal::new(1.0).unwrap(), FiniteReal::new(1.0).unwrap()],
+    ];
+    let negative = NurbsSurface::from_finite_lanes(
+        axis.clone(),
+        axis,
+        NurbsSurfaceLanes::new(grid, Some(weights)),
+        false,
+    )
+    .expect("IR allows negative NonZeroReal weight");
+    ir.geometry.surfaces[0].geometry =
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(negative));
+    let (text, _) = encode(&ir);
+    assert!(
+        !text.contains("pointWeights"),
+        "negative weight leaked into NurbsPatch:\n{text}"
+    );
+}
+
+#[test]
+fn curve_nurbs_rejects_negative_weights() {
+    use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+    use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
+    use cadmpeg_ir::ids::CurveId;
+    use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::units::FinitePoint3;
+
+    let points = vec![
+        FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+        FinitePoint3::new(Point3::new(1.0, 0.0, 0.0)).unwrap(),
+    ];
+    let nurbs = NurbsCurve::from_lanes(
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        points,
+        Some(vec![1.0, -1.0]),
+        false,
+    )
+    .expect("IR allows negative NonZeroReal weight");
+    let curve = Curve::new(
+        CurveId::mint("test:geom:curve#negw").unwrap(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
+    );
+    assert!(
+        super::curve_nurbs(&curve, Some([0.0, 1.0]), None).is_none(),
+        "negative weight should be rejected"
+    );
+}
+
+#[test]
+fn duplicate_texture_slot_records_reduced_appearance() {
+    use cadmpeg_ir::appearance::{TextureAssetId, TextureMap2d, TextureRef};
+    use cadmpeg_ir::assets::{Asset, AssetContent, AssetId};
+
+    let mut ir = decode(
+        "#usda 1.0\n\
+         def Material \"M\"\n{\n\
+             token outputs:surface.connect = </M/S.outputs:surface>\n\
+             def Shader \"S\"\n{\n\
+                 uniform token info:id = \"UsdPreviewSurface\"\n\
+                 color3f inputs:diffuseColor = (0.5, 0.5, 0.5)\n\
+                 token outputs:surface\n\
+             }\n\
+         }\n\
+         def Mesh \"Part\"\n{\n\
+             int[] faceVertexCounts = [3]\n\
+             int[] faceVertexIndices = [0, 1, 2]\n\
+             point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]\n\
+             rel material:binding = </M>\n\
+         }\n",
+    )
+    .ir()
+    .clone();
+    let asset_id = AssetId::mint("test:model:asset#dup").unwrap();
+    ir.model.assets.push(Asset::new(
+        asset_id.clone(),
+        AssetContent::External {
+            uri: cadmpeg_core::text::NonBlankString::new("a.png".to_owned()).unwrap(),
+        },
+    ));
+    let tex = |slot: &str| TextureRef {
+        paths: vec!["a.png".to_owned()],
+        ..TextureRef::new(
+            TextureAssetId::Asset(asset_id.clone()),
+            slot.to_owned(),
+            String::new(),
+            TextureMap2d::new(),
+        )
+    };
+    ir.model.appearances[0].textures.push(tex("diffuseColor"));
+    ir.model.appearances[0].textures.push(tex("diffuseColor.r"));
+    let (_, report) = encode(&ir);
+    assert!(
+        report
+            .losses
+            .iter()
+            .any(|loss| loss.code == crate::loss::UsdLossCode::ExportAppearanceReduced.kind()),
+        "expected ExportAppearanceReduced for duplicate slot, got {:?}",
+        report.losses
+    );
+}
+
+#[test]
+fn omni_pbr_mixed_texture_transforms_record_reduced_appearance() {
+    use cadmpeg_ir::appearance::{TextureAssetId, TextureMap2d, TextureRef};
+    use cadmpeg_ir::assets::{Asset, AssetContent, AssetId};
+    use cadmpeg_ir::scalar::FiniteReal;
+
+    let mut ir = decode(
+        "#usda 1.0\n\
+         def Material \"M\"\n{\n\
+             token outputs:mdl:surface.connect = </M/S.outputs:out>\n\
+             def Shader \"S\"\n{\n\
+                 uniform token info:implementationSource = \"sourceAsset\"\n\
+                 uniform asset info:mdl:sourceAsset = @OmniPBR.mdl@\n\
+                 uniform token info:mdl:sourceAsset:subIdentifier = \"OmniPBR\"\n\
+                 color3f inputs:diffuse_color_constant = (0.5, 0.5, 0.5)\n\
+                 token outputs:out\n\
+             }\n\
+         }\n\
+         def Mesh \"Part\"\n{\n\
+             int[] faceVertexCounts = [3]\n\
+             int[] faceVertexIndices = [0, 1, 2]\n\
+             point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]\n\
+             rel material:binding = </M>\n\
+         }\n",
+    )
+    .ir()
+    .clone();
+    let asset_id = AssetId::mint("test:model:asset#omni").unwrap();
+    ir.model.assets.push(Asset::new(
+        asset_id.clone(),
+        AssetContent::External {
+            uri: cadmpeg_core::text::NonBlankString::new("a.png".to_owned()).unwrap(),
+        },
+    ));
+    ir.model.appearances[0].textures.push(TextureRef {
+        paths: vec!["a.png".to_owned()],
+        ..TextureRef::new(
+            TextureAssetId::Asset(asset_id.clone()),
+            "diffuseColor".to_owned(),
+            String::new(),
+            TextureMap2d {
+                u_scale: Some(FiniteReal::new(2.0).unwrap()),
+                v_scale: Some(FiniteReal::new(2.0).unwrap()),
+                ..TextureMap2d::new()
+            },
+        )
+    });
+    ir.model.appearances[0].textures.push(TextureRef {
+        paths: vec!["a.png".to_owned()],
+        ..TextureRef::new(
+            TextureAssetId::Asset(asset_id),
+            "roughness.r".to_owned(),
+            String::new(),
+            TextureMap2d::new(),
+        )
+    });
+    let (text, report) = encode(&ir);
+    assert!(text.contains("texture_scale = (2, 2)"), "{text}");
+    assert!(
+        report
+            .losses
+            .iter()
+            .any(|loss| loss.code == crate::loss::UsdLossCode::ExportAppearanceReduced.kind()),
+        "expected ExportAppearanceReduced for mismatched OmniPBR transforms, got {:?}",
+        report.losses
+    );
+}
+
+#[test]
+fn trim_loops_rejects_multi_pcurve_coedge() {
+    use cadmpeg_ir::index::ModelIndex;
+
+    let mut ir = decode(
+        "#usda 1.0\n\
+         def NurbsPatch \"P\"\n{\n\
+             int uVertexCount = 2\n\
+             int vVertexCount = 2\n\
+             int uOrder = 2\n\
+             int vOrder = 2\n\
+             double[] uKnots = [0, 0, 1, 1]\n\
+             double[] vKnots = [0, 0, 1, 1]\n\
+             point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 0)]\n\
+             int[] trimCurve:counts = [4]\n\
+             int[] trimCurve:orders = [2, 2, 2, 2]\n\
+             int[] trimCurve:vertexCounts = [2, 2, 2, 2]\n\
+             double[] trimCurve:knots = [0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1]\n\
+             double2[] trimCurve:ranges = [(0, 1), (0, 1), (0, 1), (0, 1)]\n\
+             double3[] trimCurve:points = [(0.1, 0.1, 1), (0.9, 0.1, 1), (0.9, 0.1, 1), (0.9, 0.9, 1), (0.9, 0.9, 1), (0.1, 0.9, 1), (0.1, 0.9, 1), (0.1, 0.1, 1)]\n\
+         }\n",
+    )
+    .ir()
+    .clone();
+    let extra = ir.geometry.coedges[0].pcurves[0].clone();
+    ir.geometry.coedges[0].pcurves.push(extra);
+    let index = ModelIndex::build(&ir);
+    let face = &ir.geometry.faces[0];
+    let Some(cadmpeg_ir::geometry::SurfaceGeometry::Solved(
+        cadmpeg_ir::geometry::SolvedSurfaceGeometry::Nurbs(nurbs),
+    )) = ir
+        .geometry
+        .surfaces
+        .first()
+        .map(|surface| &surface.geometry)
+    else {
+        panic!("expected NURBS surface");
+    };
+    assert!(
+        super::trims::trim_loops(&index, face, nurbs).is_none(),
+        "multi-pcurve coedge must not silently drop its second segment"
+    );
+}

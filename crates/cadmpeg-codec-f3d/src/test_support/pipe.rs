@@ -7,6 +7,7 @@ use crate::test_support::zip_fixture::manifest_archive;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::native::F3dNative;
+use cadmpeg_f3d_native::records::feature::work_geometry::POINT_DATA_TYPE_GUID;
 
 pub(crate) const BULK: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
 const META: &str = "FusionAssetName[Active]/Design1/MetaStream.dat";
@@ -421,7 +422,7 @@ impl Fixture {
                 selection_ids.as_slice(),
             ),
             (
-                pipe::POINT_GUID,
+                POINT_DATA_TYPE_GUID,
                 pipe::GROUP_GUID,
                 config.point_version.unwrap_or(2),
                 "Fusion",
@@ -452,7 +453,13 @@ impl Fixture {
         let other_meta =
             (config.layout.hole_point_data == Some(PointDataRow::OtherStream)).then(|| {
                 super::streams_fixture::design_metastream_with_records(
-                    &[(pipe::POINT_GUID, pipe::GROUP_GUID, 3, "Fusion", &[700][..])],
+                    &[(
+                        POINT_DATA_TYPE_GUID,
+                        pipe::GROUP_GUID,
+                        3,
+                        "Fusion",
+                        &[700][..],
+                    )],
                     &[],
                 )
             });
