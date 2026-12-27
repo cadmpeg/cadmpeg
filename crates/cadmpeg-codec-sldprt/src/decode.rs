@@ -4491,13 +4491,8 @@ pub(crate) fn brep_losses(decoded: &mut Brep) -> Vec<cadmpeg_ir::report::loss::L
     let mut taken = decoded.take_losses();
     let s = &decoded.stats;
     let mut losses = Vec::new();
-    let faces: std::collections::BTreeMap<_, _> = decoded
-        .faces
-        .iter()
-        .map(|face| (&face.id, &face.shell))
-        .collect();
-    let loops: std::collections::BTreeMap<_, _> =
-        decoded.loops.iter().map(|lp| (&lp.id, &lp.face)).collect();
+    let face_shells = (decoded.faces.iter().map(|face| (&face.id, &face.shell))).collect();
+    let loop_shells = cadmpeg_ir::topology::owners::loops_from_faces(&face_shells, &decoded.loops);
     // An edge on a point, as at the pole of a sphere, bounds one face only.
     let points: HashSet<_> = decoded
         .curves
@@ -4519,10 +4514,7 @@ pub(crate) fn brep_losses(decoded: &mut Brep) -> Vec<cadmpeg_ir::report::loss::L
         if point_edges.contains(&coedge.edge) {
             continue;
         }
-        if let Some(shell) = loops
-            .get(&coedge.owner_loop)
-            .and_then(|face| faces.get(face))
-        {
+        if let Some(shell) = loop_shells.get(&coedge.owner_loop) {
             *uses.entry((*shell, &coedge.edge)).or_insert(0usize) += 1;
         }
     }

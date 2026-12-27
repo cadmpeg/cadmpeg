@@ -401,19 +401,33 @@ assembly. The practice's Part 28 XML EER scope exclusion also means that an
 ordinary BO-Model `uid`/`uidRef` reference is not an EER.
 
 CADIR decision: the STEP codec classifies and decodes a BO-Model or Domain
-Model XML document independently by its published namespace. It reads
+Model XML document independently by its published namespace, recording
+`xml_schema_model` (`bo_model` or `domain_model`), `xml_schema_version`
+(`10303-3001-ed-1`, `10303-3001-ed-2`, `10303-4442-ed-1`, `10303-4442-ed-3`,
+`10303-4442-ed-4`, or `10303-4442-ed-5`), and `xml_root_namespace` separately
+from any AP edition. It reads
 `Uos/Header` metadata, `Part`/`PartVersion`/`PartView` definitions,
 `NextAssemblyOccurrenceUsage` and `PromissoryUsage` assembly edges,
 `CartesianTransformation` and `AxisPlacement` placement transforms scaled by
 `ExchangeContext.DefaultUnit`, and external file links from
 `ExternalGeometricModel`, `DigitalFile`, `FileLocations`, and
-`DocumentAssignment`. It does not discover a same-stem XML file, read linked
-external files, or infer an association from `FILE_NAME`, filename suffix, XML
-prefix, `Uos`, XML `uid`, XML `Id`, text value, or serialization order. It does
-not compose an XML graph with a Part 21 graph and does not let XML values
-override Part 21 values. A caller that composes separate documents must provide
-the explicit resource binding, the declared XML schema edition, an identity map
-for the domain fields it chooses to connect, and a conflict policy.
+`DocumentAssignment`. When the XML arrives in a ZIP package (`.stpxZ` or
+`.stpA`), external Part 21 references are resolved strictly from supplied
+archive members relative to the root XML member's directory, rejecting URI
+schemes, absolute paths, NUL bytes, queries/fragments, directory escapes
+(including backslash and percent-encoded traversal), and self-references. Each
+referenced Part 21 member is opened under the session archive limits, decoded
+once with a distinct identity scope, and attached to its referencing
+`ProductDefinition` as `Storage::File { document, source: Some(...) }` without
+duplicating bodies. Host filesystem paths are never read. Missing, unsafe,
+non-Part-21, or standalone unresolved external references keep the assembly
+structure (`Storage::External`) and report `step/container.reference-unresolved`
+naming the unresolved resource. The codec does not discover a same-stem XML
+file or infer an association from `FILE_NAME`, filename suffix, XML prefix,
+`Uos`, XML `uid`, XML `Id`, text value, or serialization order. A caller that
+composes separate documents outside a package must provide the explicit
+resource binding, the declared XML schema edition, an identity map for the
+domain fields it chooses to connect, and a conflict policy.
 
 CADIR decision: a source holds one Part 21 exchange in one of three forms. The
 first form that the source has applies:

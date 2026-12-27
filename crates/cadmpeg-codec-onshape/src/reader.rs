@@ -87,7 +87,6 @@ pub(super) fn id(kind: &str, native: &str) -> String {
 fn mapping_loss_code(
     feature: &Value,
     region_budget_exhausted: bool,
-    valid_suppression: bool,
     cause: &refusal::Cause,
 ) -> OnshapeLossCode {
     if features::is_custom(feature) {
@@ -101,13 +100,6 @@ fn mapping_loss_code(
         && features::value(feature, "bodyType") == Some("THIN")
     {
         OnshapeLossCode::ThinNotSupported
-    } else if !region_budget_exhausted
-        && valid_suppression
-        && feature.get("featureType").and_then(Value::as_str) == Some("sweep")
-        && sweep::validate_record(feature).is_ok()
-        && *cause != refusal::Cause::PathBudget
-    {
-        OnshapeLossCode::SweepNotSupported
     } else if feature.get("featureType").and_then(Value::as_str) == Some("loft") {
         OnshapeLossCode::LoftNotSupported
     } else if feature.get("featureType").and_then(Value::as_str) == Some("cPlane") {
@@ -433,6 +425,7 @@ fn admit_history(ctx: &DecodeContext<'_>, feature: &Value) -> Result<(), Error> 
         cadmpeg_core::decode::u64_from_index(total),
         "Onshape history admission",
     )?;
+    query::admit(ctx, feature)?;
     Ok(())
 }
 
@@ -1054,9 +1047,8 @@ fn studio_in(
                     .regions
                     .try_borrow()
                     .is_ok_and(|recovery| recovery.exhausted());
-                let code = ref_loss.unwrap_or_else(|| {
-                    mapping_loss_code(feature, region_budget_exhausted, suppressed.is_ok(), &cause)
-                });
+                let code = ref_loss
+                    .unwrap_or_else(|| mapping_loss_code(feature, region_budget_exhausted, &cause));
                 loss(report, name, &reason, model.final_step, code);
                 if design::Source::independently_projected(feature) && suppressed.is_ok() {
                     let note = report.notes.pop();
