@@ -52,6 +52,7 @@ members = [
   "crates/cadmpeg-codec-dxf",
   "crates/cadmpeg-codec-pln",
   "crates/cadmpeg-codec-slvs",
+  "crates/cadmpeg-codec-ifc",
   "crates/cadmpeg-codec-xt",
   "crates/cadmpeg-codec-3dxml",
   "crates/cadmpeg-codec-jt",
@@ -125,6 +126,7 @@ cadmpeg-codec-scdoc = { path = "crates/cadmpeg-codec-scdoc", version = "=0.7.18"
 cadmpeg-codec-dxf = { path = "crates/cadmpeg-codec-dxf", version = "=0.7.18" }
 cadmpeg-codec-pln = { path = "crates/cadmpeg-codec-pln", version = "=0.7.18" }
 cadmpeg-codec-slvs = { path = "crates/cadmpeg-codec-slvs", version = "=0.7.18" }
+cadmpeg-codec-ifc = { path = "crates/cadmpeg-codec-ifc", version = "=0.7.18" }
 
 # 1.0.229 is the floor, not a preference: serde_derive gained the
 # collected_deny_unknown_fields epilogue there, which is what makes

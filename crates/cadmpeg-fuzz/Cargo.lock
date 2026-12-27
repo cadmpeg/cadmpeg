@@ -198,6 +198,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-ifc"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+]
+
+[[package]]
 name = "cadmpeg-codec-iges"
 version = "0.7.18"
 dependencies = [
@@ -565,6 +574,7 @@ dependencies = [
  "cadmpeg-codec-edrawings",
  "cadmpeg-codec-f3d",
  "cadmpeg-codec-freecad",
+ "cadmpeg-codec-ifc",
  "cadmpeg-codec-iges",
  "cadmpeg-codec-inventor",
  "cadmpeg-codec-ironcad",

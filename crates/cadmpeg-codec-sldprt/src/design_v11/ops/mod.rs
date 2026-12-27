@@ -48,6 +48,8 @@ pub(super) struct Foreign {
 
 #[derive(Default)]
 pub(super) struct Out {
+    /// The deforms and the freeforms.
+    deformations: Vec<FeatureId>,
     datums: datum::Losses,
     extrudes: extrude::Losses,
     revolves: revolve::Losses,
@@ -69,6 +71,8 @@ pub(super) struct Out {
     sweep_laws: Vec<FeatureId>,
     sweep_walls: Vec<FeatureId>,
     draft_roles: Vec<FeatureId>,
+    /// The drafts whose object names parting edges and no face.
+    draft_edges: Vec<FeatureId>,
     /// The drafts whose pull runs along the normal of its reference.
     draft_pulls: Vec<FeatureId>,
     chamfer_orders: Vec<FeatureId>,
@@ -116,6 +120,14 @@ pub(super) struct Out {
     /// The helices whose axis and start follow from their words.
     helix_frames: Vec<FeatureId>,
 }
+
+/// The operands whose missing reading has a loss code of its own.
+const EXTRUDE_PROFILE: &str = "the profile of an extrude";
+const PATTERN_SEEDS: &str = "the seeds of a pattern";
+const PATTERN_AXIS: &str = "the axis of a circular pattern";
+const PATTERN_COUNT: &str = "the count of a pattern";
+const PATTERN_ANGLE: &str = "the angle of a circular pattern";
+const PATTERN_SPACING: &str = "the spacing interpretation of a circular pattern";
 
 impl Out {
     pub(super) fn picked_sketches(&self) -> Vec<(FeatureId, Option<String>, SketchId)> {
@@ -193,7 +205,8 @@ impl Out {
             notes.push(SldprtLossCode::DesignHoleBodyChainAssumed.note(format!(
                 "{feature}: the scope of the hole names its bodies by identifiers alone, which are \
                  kept as native text. Assumed: they run from the last feature that changed each \
-                 body back to the one that made it, and that one names the body"
+                 body back to the one that made it, that one names the body, and a mirror of \
+                 bodies between them joins its result to the body"
             )));
         }
         for feature in &self.hole_body_ids {
@@ -457,6 +470,15 @@ impl Out {
                 NamedCount::of(&self.draft_pulls),
             )));
         }
+        if !self.draft_edges.is_empty() {
+            let features = self.draft_edges.iter();
+            notes.push(SldprtLossCode::DesignDraftSideNative.note(format!(
+                "{} drafts take the faces beside their parting edges; the word of each edge, which \
+                 can state the side, is a native option: {}",
+                self.draft_edges.len(),
+                NamedCount::of(features),
+            )));
+        }
         if !self.draft_roles.is_empty() {
             let features = self.draft_roles.iter();
             notes.push(
@@ -544,7 +566,7 @@ impl Out {
         let profiles = self
             .unread
             .iter()
-            .filter(|(_, operand)| *operand == "the profile of an extrude")
+            .filter(|(_, operand)| *operand == EXTRUDE_PROFILE)
             .map(|(feature, _)| feature.as_str().to_owned())
             .collect::<Vec<_>>();
         if !profiles.is_empty() {
@@ -553,22 +575,13 @@ impl Out {
                 NamedCount::of(profiles)
             )));
         }
-        let mut operands = Vec::<(&str, Vec<&FeatureId>)>::new();
-        for (feature, operand) in &self.unread {
-            match operands.iter_mut().find(|(known, _)| known == operand) {
-                Some((_, features)) => features.push(feature),
-                None => operands.push((operand, vec![feature])),
-            }
-        }
-        for (operand, features) in &operands {
+        for (operand, features) in &by_operand(&self.unread) {
             let code = match *operand {
-                "the seeds of a pattern" => SldprtLossCode::DesignPatternSeedsUnread,
-                "the axis of a circular pattern" => SldprtLossCode::DesignPatternAxisUnread,
-                "the count of a pattern" => SldprtLossCode::DesignPatternCountUnread,
-                "the angle of a circular pattern" => SldprtLossCode::DesignPatternAngleUnread,
-                "the spacing interpretation of a circular pattern" => {
-                    SldprtLossCode::DesignPatternSpacingNative
-                }
+                PATTERN_SEEDS => SldprtLossCode::DesignPatternSeedsUnread,
+                PATTERN_AXIS => SldprtLossCode::DesignPatternAxisUnread,
+                PATTERN_COUNT => SldprtLossCode::DesignPatternCountUnread,
+                PATTERN_ANGLE => SldprtLossCode::DesignPatternAngleUnread,
+                PATTERN_SPACING => SldprtLossCode::DesignPatternSpacingNative,
                 _ => continue,
             };
             notes.push(code.note(format!("{operand}: {}", NamedCount::of(features))));
@@ -579,6 +592,15 @@ impl Out {
                 "{} fill patterns keep their layout, and the seed that a pattern makes itself, as \
                  native options: {}",
                 self.fill_patterns.len(),
+                NamedCount::of(features),
+            )));
+        }
+        if !self.deformations.is_empty() {
+            let features = self.deformations.iter();
+            notes.push(SldprtLossCode::DesignDeformationNative.note(format!(
+                "{} deforms and freeforms name the faces that they shape; the curves, points and \
+                 control values that state the new shape stay in the native records: {}",
+                self.deformations.len(),
                 NamedCount::of(features),
             )));
         }
@@ -615,7 +637,9 @@ pub(super) fn adds_material(record: &records::Feature) -> bool {
     )
 }
 
-pub(super) fn operand_note(unread: &[(FeatureId, &'static str)]) -> Option<LossNote> {
+fn by_operand<'u>(
+    unread: &'u [(FeatureId, &'static str)],
+) -> Vec<(&'static str, Vec<&'u FeatureId>)> {
     let mut operands = Vec::<(&str, Vec<&FeatureId>)>::new();
     for (feature, operand) in unread {
         match operands.iter_mut().find(|(known, _)| known == operand) {
@@ -623,7 +647,11 @@ pub(super) fn operand_note(unread: &[(FeatureId, &'static str)]) -> Option<LossN
             None => operands.push((operand, vec![feature])),
         }
     }
-    let operands = operands
+    operands
+}
+
+pub(super) fn operand_note(unread: &[(FeatureId, &'static str)]) -> Option<LossNote> {
+    let operands = by_operand(unread)
         .iter()
         .map(|(operand, features)| {
             let features = features.iter().map(|feature| feature.as_str().to_owned());
