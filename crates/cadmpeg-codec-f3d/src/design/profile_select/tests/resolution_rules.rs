@@ -1927,19 +1927,15 @@ fn cap_replacement_clears_transition_assumptions_and_keeps_prior_flags() {
         div,
         straddling,
     ];
-    let sketch = make_sketch(
-        name,
-        vec![vec![
-            s0.id().clone(),
-            s1.id().clone(),
-            s2.id().clone(),
-            s3.id().clone(),
-        ]],
-    );
-    let left_half = vec![(0.0, 0.0), (5.0, 0.0), (5.0, 10.0), (0.0, 10.0)];
+    // No stored loop for the full square, so `transition_profile_selection`
+    // picks only the left half (via the interior triangle at z = 0) while
+    // noting `ISLAND_ABSENCE` from `straddling`, and `cap_profile_selection`
+    // replaces that pick with both halves matching the full cap at z = 5.
+    let sketch = make_sketch(name, Vec::new());
+    let inside_left = vec![(1.0, 4.0), (4.0, 4.0), (2.5, 6.0)];
     let full = vec![(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)];
     let topo1 = crate::test_support::history::plane_faces(&[
-        (1, 0.0, vec![left_half]),
+        (1, 0.0, vec![inside_left]),
         (2, 5.0, vec![full]),
     ]);
     let history = history_with_topologies(&[AsmHistoricalTopology::default(), topo1]);
@@ -1974,10 +1970,10 @@ fn cap_replacement_clears_transition_assumptions_and_keeps_prior_flags() {
             },
         )
         .unwrap();
-        assert!(matches!(
-            resolved,
-            ProfileRef::Planar(PlanarProfileRef::SketchRegions { .. })
-        ));
+        let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = resolved else {
+            panic!("expected cap replacement to resolve sketch regions, got {resolved:?}");
+        };
+        assert_eq!(regions.len(), 2);
         assert!(profile_work.assumed().holds(ProfileNotes::POLYLINE_SIDE));
         assert!(!profile_work.assumed().holds(ProfileNotes::ISLAND_ABSENCE));
     });
