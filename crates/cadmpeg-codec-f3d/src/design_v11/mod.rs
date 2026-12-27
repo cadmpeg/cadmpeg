@@ -83,7 +83,7 @@ mod thread;
 mod timeline;
 mod treatment;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, DecodeDepth, Product};
 use cadmpeg_core::CodecError;
@@ -1125,7 +1125,8 @@ pub(crate) fn mark_incomplete_scopes(ir: &mut CadIr, losses: &mut Vec<LossNote>)
 }
 
 /// What gives the stored history tail of each design scope record. The state of
-/// a hole is that of its one adjacent thread of the same bodies, and the state
+/// a hole is that of its one adjacent thread of the same bodies, where that
+/// thread is no timeline item, and the state
 /// of the first scope of a derive operation of several scopes is that of the
 /// last of them (§3.1), where both scopes bind one ASM history.
 pub(crate) struct StateTailsIndex<'a> {
@@ -1178,6 +1179,17 @@ impl<'a> StateTailsIndex<'a> {
                 }
             }
         }
+        // A thread that is a timeline item has its own state in the walk.
+        let items = records
+            .design_feature_timelines
+            .iter()
+            .flat_map(|timeline| {
+                let stream = cadmpeg_f3d_native::ids::native_stream(timeline.id())
+                    .unwrap_or(cadmpeg_f3d_native::ids::DEFAULT_STREAM);
+                let items = timeline.frame().items().iter();
+                items.map(move |item| (stream, item.value))
+            });
+        let items = items.collect::<HashSet<_>>();
         let mut thread_results = HashMap::new();
         for &(stream, record_index, scope) in &entries {
             if scope.kind() != cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Hole
@@ -1187,7 +1199,8 @@ impl<'a> StateTailsIndex<'a> {
             let Some(Some(thread)) = threads_by_hole.get(&(stream, record_index)) else {
                 continue;
             };
-            if thread::continues(scope, thread) {
+            let listed = items.contains(&(stream, u64::from(thread.record_index)));
+            if !listed && thread::continues(scope, thread) {
                 thread_results.insert((stream, record_index), *thread);
             }
         }
