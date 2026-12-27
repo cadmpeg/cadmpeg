@@ -84,23 +84,6 @@ pub(super) fn project(
     parameters::omit_measured_display(ir);
     project_scope(ctx, ir, definition, &timeline, &owners, &names, occurrences)?;
     ir.separate_unproduced_bodies();
-    losses.extend(flange_loss_notes(
-        timeline.iter().map(|record| &record.operation),
-    ));
-    let walls = timeline
-        .iter()
-        .filter(|record| {
-            matches!(
-                record.operation,
-                crate::decode::operation::Operation::Wall { .. }
-            )
-        })
-        .count();
-    if walls != 0 {
-        losses.push(crate::loss::CreoLossCode::FeatureWallOperandsUnresolved.note(format!(
-            "{walls} flat-wall feature(s) retain an unread material side; unresolved profile and thickness operands remain unread."
-        )));
-    }
     let unread_directions = ir
         .design
         .features
@@ -152,77 +135,70 @@ pub(super) fn project(
             &unread_extents,
         ),
     );
-    let assumed = timeline
-        .iter()
-        .filter(|record| {
+    let mut name_records =
+        |code: crate::loss::CreoLossCode, text: &str, holds: fn(&Operation) -> bool| {
+            let named = timeline
+                .iter()
+                .filter(|record| holds(&record.operation))
+                .map(|record| record.id.to_string())
+                .collect::<Vec<_>>();
+            losses.extend(code.notes_naming(text, &named));
+        };
+    name_records(
+        crate::loss::CreoLossCode::FeatureFlangeOperandsUnresolved,
+        "Attachment, height, radius, relief, datum, and direction operands of flanges are unread",
+        |operation| matches!(operation, Operation::Flange { .. }),
+    );
+    name_records(
+        crate::loss::CreoLossCode::FeatureFlangeAngleAssumed,
+        "The consensus owner-bound type-10 dimension of each flange is read as its bend sweep in degrees",
+        |operation| matches!(operation, Operation::Flange { angle: Some(_) }),
+    );
+    name_records(
+        crate::loss::CreoLossCode::FeatureWallOperandsUnresolved,
+        "The material side, and each unresolved profile and thickness operand, of flat walls is unread",
+        |operation| matches!(operation, Operation::Wall { .. }),
+    );
+    name_records(
+        crate::loss::CreoLossCode::FeatureChamferDistanceAssumed,
+        "The only dimension row of each chamfer is read as its setback on both faces; an offset (O x O) scheme is not distinguished",
+        |operation| matches!(operation, Operation::Chamfer(chamfer) if chamfer.distance_from_dimension),
+    );
+    name_records(
+        crate::loss::CreoLossCode::FeatureHoleDirectionAssumed,
+        "The stored axis sign of each hole is read as its drilling direction; no record that confirms the sense is read",
+        |operation| matches!(operation, Operation::Hole(hole) if hole.direction_from_axis),
+    );
+    name_records(
+        crate::loss::CreoLossCode::FeatureShellDirectionInferred,
+        "Shell wall direction follows linked planar surface offsets",
+        |operation| matches!(operation, Operation::Shell { side: Some(_), .. }),
+    );
+    name_records(
+        crate::loss::CreoLossCode::FeatureShellRemovedFaceAssumed,
+        "The removed face is the one the shell's entity table references without an offset; no affected-geometry roster states it",
+        |operation| {
             matches!(
-                &record.operation,
-                Operation::Chamfer(chamfer) if chamfer.distance_from_dimension
+                operation,
+                Operation::Shell {
+                    removed_from_reference: true,
+                    ..
+                }
             )
-        })
-        .map(|record| record.id.to_string())
-        .collect::<Vec<_>>();
-    losses.extend(
-        crate::loss::CreoLossCode::FeatureChamferDistanceAssumed.notes_naming(
-            "The only dimension row of each chamfer is read as its setback on both faces; an offset (O x O) scheme is not distinguished",
-            &assumed,
-        ),
+        },
     );
-    let assumed = timeline
-        .iter()
-        .filter(
-            |record| matches!(&record.operation, Operation::Hole(hole) if hole.direction_from_axis),
-        )
-        .map(|record| record.id.to_string())
-        .collect::<Vec<_>>();
-    losses.extend(
-        crate::loss::CreoLossCode::FeatureHoleDirectionAssumed.notes_naming(
-            "The stored axis sign of each hole is read as its drilling direction; no record that confirms the sense is read",
-            &assumed,
-        ),
+    name_records(
+        crate::loss::CreoLossCode::FeatureShellDefinitionIncomplete,
+        "Shell wall dimension, direction, or removed-face selection is unread",
+        |operation| {
+            matches!(
+                operation,
+                Operation::Shell { removed, thickness, side, .. }
+                    if *removed == crate::decode::operation::Faces::Unread || removed.is_native()
+                        || thickness.is_none() || side.is_none()
+            )
+        },
     );
-    for record in timeline
-        .iter()
-        .filter(|record| matches!(record.operation, Operation::Shell { side: Some(_), .. }))
-    {
-        losses.push(
-            crate::loss::CreoLossCode::FeatureShellDirectionInferred.note(format!(
-                "Shell wall direction follows linked planar surface offsets: {}",
-                record.id
-            )),
-        );
-    }
-    for record in timeline.iter().filter(|record| {
-        matches!(
-            record.operation,
-            Operation::Shell {
-                removed_from_reference: true,
-                ..
-            }
-        )
-    }) {
-        losses.push(
-            crate::loss::CreoLossCode::FeatureShellRemovedFaceAssumed.note(format!(
-                "The removed face is the one the shell's entity table references without an offset; no affected-geometry roster states it: {}",
-                record.id
-            )),
-        );
-    }
-    for record in timeline.iter().filter(|record| {
-        matches!(
-            &record.operation,
-            Operation::Shell { removed, thickness, side, .. }
-                if *removed == crate::decode::operation::Faces::Unread || removed.is_native()
-                    || thickness.is_none() || side.is_none()
-        )
-    }) {
-        losses.push(
-            crate::loss::CreoLossCode::FeatureShellDefinitionIncomplete.note(format!(
-                "Shell wall dimension, direction, or removed-face selection is unread: {}",
-                record.id
-            )),
-        );
-    }
     ir.design.names = names.table(ctx, ir)?;
     Ok(())
 }
@@ -489,27 +465,3 @@ fn project_feature(
 
 #[cfg(test)]
 mod tests;
-
-fn flange_loss_notes<'a>(
-    operations: impl IntoIterator<Item = &'a crate::decode::operation::Operation>,
-) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    let (mut flanges, mut angled) = (0_usize, 0_usize);
-    for operation in operations {
-        if let crate::decode::operation::Operation::Flange { angle } = operation {
-            flanges += 1;
-            angled += usize::from(angle.is_some());
-        }
-    }
-    let mut notes = Vec::new();
-    if flanges != 0 {
-        notes.push(crate::loss::CreoLossCode::FeatureFlangeOperandsUnresolved.note(format!(
-            "{flanges} flange feature(s) retain unread attachment, height, radius, relief, datum, and direction operands."
-        )));
-    }
-    if angled != 0 {
-        notes.push(crate::loss::CreoLossCode::FeatureFlangeAngleAssumed.note(format!(
-            "{angled} flange feature(s) read a consensus owner-bound type-10 dimension as bend sweep in degrees."
-        )));
-    }
-    notes
-}

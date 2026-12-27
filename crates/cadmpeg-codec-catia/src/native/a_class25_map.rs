@@ -36,7 +36,7 @@ impl TryFrom<AClass25MapWire> for CatiaConsolidatedAClass25Map {
     fn try_from(wire: AClass25MapWire) -> Result<Self, Self::Error> {
         if wire.frame.width() != ConsolidatedFrameWidth::One
             || wire.frame.flag != ConsolidatedFrameFlag::Flag03
-            || class25::parse_a(&wire.frame.payload).as_ref() != Some(&wire.data)
+            || class25::parse(&wire.frame.payload).as_ref() != Some(&wire.data)
         {
             return Err("A-family class-25 map differs from its frame");
         }
@@ -66,7 +66,7 @@ pub(super) fn derive(
         let Some(payload) = record.payload() else {
             continue;
         };
-        let Some(data) = class25::parse_a(&bytes[payload.clone()]) else {
+        let Some(data) = class25::parse(&bytes[payload.clone()]) else {
             continue;
         };
         maps.push(CatiaConsolidatedAClass25Map {

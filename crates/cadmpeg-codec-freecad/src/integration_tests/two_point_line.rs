@@ -351,7 +351,7 @@ fn a_flatface_plane_beside_a_sketch_does_not_restate_the_principal_plane() {
         subject: Subject::Whole,
         relation: Relation::Coincident,
     });
-    let validation = cadmpeg_ir::validate_neutral(&former).expect("validation");
+    let validation = cadmpeg_check::validate::validate_neutral(&former).expect("validation");
     assert!(validation.findings.iter().any(
         |finding| finding.rule.as_str() == "design.pick-names-principal-datum-feature-restates"
     ));

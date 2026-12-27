@@ -176,13 +176,7 @@ pub(super) fn unheld(
     properties: &[PropertyRecord],
 ) -> Vec<(String, LossNote)> {
     let mut losses = Vec::new();
-    let mut owned = HashMap::<&str, Vec<&PropertyRecord>>::new();
-    for property in properties {
-        owned
-            .entry(property.owner.as_str())
-            .or_default()
-            .push(property);
-    }
+    let owned = crate::native::properties_by_owner(properties);
     let mut bound = HashMap::<&str, Vec<&StoredParameter>>::new();
     for parameter in parameters.into_iter().flatten() {
         if let Some(engine) = value(parameter, "expression_native_ref") {

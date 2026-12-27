@@ -45,7 +45,10 @@ pub(super) fn history_id(source: &str) -> String {
     format!("f3d:Design/Breps.BlobParts/BREP.{source}.smbh:asm-history#0")
 }
 
-fn history(source: &str, states: Vec<crate::test_support::history::State>) -> AsmHistory {
+pub(super) fn history(
+    source: &str,
+    states: Vec<crate::test_support::history::State>,
+) -> AsmHistory {
     crate::test_support::history::history(history_id(source), 0, None, false, states)
 }
 
@@ -100,7 +103,7 @@ pub(super) fn own_component(cap: f64) -> AsmHistory {
 }
 
 /// The Extrude makes two faces, at these heights.
-fn own_planes([first, second]: [f64; 2]) -> AsmHistory {
+pub(super) fn own_planes([first, second]: [f64; 2]) -> AsmHistory {
     let mut after = AsmHistoricalTopology::default();
     add_plane(&mut after, 500, first);
     add_plane(&mut after, 501, second);

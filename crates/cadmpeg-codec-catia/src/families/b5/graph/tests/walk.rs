@@ -149,3 +149,42 @@ fn axis_groups_that_share_an_identity_with_many_sheets_exhaust_the_budget() {
     let budget = WorkBudget::new(COPIES * COPIES);
     assert!(select_object_stream_population(&[bytes], &HashSet::new(), Some(&budget)).exhausted());
 }
+
+#[test]
+fn a_stream_with_two_topology_graphs_reports_that_no_graph_is_selected() {
+    let mut bytes = crate::test_support::test_b5::b5_closed_triangle_stream();
+    bytes.push(0xff);
+    bytes.extend(crate::test_support::test_b5::b5_closed_triangle_stream());
+    let mut refusal = crate::nurbs::LaneRefusals::new();
+    let (runs, graph) = crate::test_support::with_service_context(|ctx| {
+        let runs = topology_runs(ctx, &bytes, &mut crate::nurbs::LaneRefusals::new())?.len();
+        let graph = crate::families::b5::graph::parse(ctx, &bytes, &mut refusal)?;
+        Ok::<_, cadmpeg_core::CodecError>((runs, graph))
+    })
+    .expect("resolve the topology runs");
+    assert_eq!(runs, 2);
+    assert!(graph.is_none());
+    assert_eq!(
+        refusal
+            .take_notes()
+            .iter()
+            .map(|note| note.code.clone())
+            .collect::<Vec<_>>(),
+        [crate::loss::CatiaLossCode::TopologyB5GraphAmbiguous.kind()]
+    );
+}
+
+#[test]
+fn a_face_frame_without_a_face_payload_is_no_topology_root() {
+    use crate::test_support::test_b5::{append_b5_record, b5_plane_payload};
+
+    let mut bytes = Vec::new();
+    append_b5_record(&mut bytes, 0x27, 100, &b5_plane_payload([0.0; 3]));
+    bytes.push(0xff);
+    let mut face = face_payload(100, 9);
+    face.extend_from_slice(&[0x7f; 5]);
+    append_b5_record(&mut bytes, 0x5f, 500, &face);
+    let populations =
+        object_stream_populations(&bytes, &mut crate::nurbs::LaneRefusals::new()).len();
+    assert_eq!(populations, 2);
+}

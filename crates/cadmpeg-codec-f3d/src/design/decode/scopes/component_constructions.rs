@@ -327,22 +327,6 @@ fn component_insert_construction_as(
                         )?,
                     )
                 }
-                (261, paired)
-                    if matches!(
-                        (scope.class_tag.as_str(), paired),
-                        ("296", "263")
-                            | ("410", "261")
-                            | ("426", "258")
-                            | ("434", "266")
-                            | ("414", "264")
-                    ) =>
-                {
-                    (
-                        SketchPlacementMatrix::IDENTITY,
-                        None,
-                        exact_component_insert_identity_scope(bytes, start, relation_record_index)?,
-                    )
-                }
                 (257 | 267, "264") if scope.class_tag.as_str() == "414" => (
                     SketchPlacementMatrix::IDENTITY,
                     None,
@@ -390,6 +374,11 @@ fn component_insert_construction_as(
                         exact_identity_insert_scope(bytes, start, relation_record_index, false)?,
                     )
                 }
+                (261, _) => (
+                    SketchPlacementMatrix::IDENTITY,
+                    None,
+                    exact_component_insert_identity_scope(bytes, start, relation_record_index)?,
+                ),
                 (assembly_features::TYPED_COMPONENT_INSERT_FRAME_LENGTH, _) => {
                     carrier_form = InsertCarrierForm::TypedRepeatedTarget;
                     exact_typed_insert_scope(bytes, start, relation_record_index, typed_prologues)?
@@ -581,21 +570,12 @@ fn component_insert_construction_as(
                     carrier_record_index,
                     vec![(role, role_offset, carrier_transform_offset)],
                 )
-            } else if let Some(carrier_class) =
-                match (scope.class_tag.as_str(), scope.paired_class_tag.as_str()) {
-                    ("296", "263") => Some("382"),
-                    ("410", "261") => Some("380"),
-                    ("434", "266") => Some("341"),
-                    _ => None,
-                }
-            {
-                let (role, role_offset) = crate::xref::grouped_component_insert_identity(
-                    bytes,
-                    carrier_at,
-                    relation_at,
-                    carrier_record_index,
-                    carrier_class,
-                )?;
+            } else if let Some((role, role_offset)) = crate::xref::grouped_component_insert_identity(
+                bytes,
+                carrier_at,
+                relation_at,
+                carrier_record_index,
+            ) {
                 (
                     carrier_record_index,
                     vec![(role.to_string(), role_offset, None)],
@@ -826,7 +806,6 @@ fn exact_component_insert_class_426_relation<'a>(
         carrier_at,
         relation_at,
         carrier_record_index,
-        "369",
     )?;
     Some((carrier_record_index, role, role_offset))
 }
