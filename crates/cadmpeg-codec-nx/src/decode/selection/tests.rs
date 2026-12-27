@@ -198,3 +198,113 @@ fn a_body_that_terminal_lineage_prunes_does_not_set_the_part_tolerance() {
         cadmpeg_parasolid::precision::linear_precision(1.0e-7)
     );
 }
+
+#[test]
+fn inactive_body_pruning_drops_pruned_pcurves_subds_and_closes_radial_rings() {
+    use cadmpeg_ir::geometry::pcurve::{
+        LinePcurve, Pcurve, PcurveGeneralForm, PcurveGeometry, PcurveMetadata,
+    };
+    use cadmpeg_ir::ids::{
+        BodyId, CoedgeId, EdgeId, FaceId, LoopId, PcurveId, RegionId, ShellId, SubdId,
+    };
+    use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::subd::{SubdCage, SubdScheme, SubdSurface};
+    use cadmpeg_ir::topology::{
+        Body, BodyKind, Coedge, Face, FaceLoops, Loop, LoopBoundary, LoopRing, PcurveUse, Region,
+        Sense, Shell, ShellMember,
+    };
+
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube");
+    let kept = ir.geometry.bodies[0].id.clone();
+    let shared_edge: EdgeId = ir.geometry.coedges[0].edge.clone();
+    let kept_coedge_id = ir.geometry.coedges[0].id.clone();
+    let orig_radial_next = ir.geometry.coedges[0].radial_next.clone();
+    let surface_id = ir.geometry.surfaces[0].id.clone();
+
+    let pruned_body = mint::<BodyId>("nx:test:body#pruned");
+    let pruned_region = mint::<RegionId>("nx:test:region#pruned");
+    let pruned_shell = mint::<ShellId>("nx:test:shell#pruned");
+    let pruned_face = mint::<FaceId>("nx:test:face#pruned");
+    let pruned_loop = mint::<LoopId>("nx:test:loop#pruned");
+    let pruned_coedge = mint::<CoedgeId>("nx:test:coedge#pruned");
+    let pruned_pcurve = mint::<PcurveId>("nx:test:pcurve#pruned");
+    let pruned_subd = mint::<SubdId>("nx:test:subd#pruned");
+
+    ir.geometry.pcurves.push(Pcurve {
+        id: pruned_pcurve.clone(),
+        geometry: PcurveGeometry::Line(
+            LinePcurve::try_new(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)).expect("line"),
+        ),
+        metadata: PcurveMetadata::General {
+            form: PcurveGeneralForm::new(None, None, None),
+        },
+    });
+    ir.geometry.subds.push(SubdSurface {
+        id: pruned_subd.clone(),
+        scheme: SubdScheme::CatmullClark,
+        cage: SubdCage::default(),
+        source_object: None,
+    });
+    ir.geometry.coedges[0].radial_next = pruned_coedge.clone();
+    ir.geometry.coedges.push(Coedge {
+        id: pruned_coedge.clone(),
+        edge: shared_edge,
+        sense: Sense::Forward,
+        owner_loop: pruned_loop.clone(),
+        radial_next: orig_radial_next.clone(),
+        pcurves: vec![PcurveUse {
+            pcurve: pruned_pcurve.clone(),
+            isoparametric: None,
+            parameter_range: None,
+        }],
+        use_curve: None,
+    });
+    ir.geometry.loops.push(Loop {
+        id: pruned_loop.clone(),
+        face: pruned_face.clone(),
+        boundary: LoopBoundary::Ring(LoopRing::single(pruned_coedge.clone())),
+    });
+    let mut face = Face {
+        id: pruned_face.clone(),
+        shell: pruned_shell.clone(),
+        surface: surface_id,
+        sense: Sense::Forward,
+        loops: FaceLoops::unspecified(vec![pruned_loop]),
+        name: None,
+        color: None,
+        tolerance: None,
+    };
+    let _ = &mut face;
+    ir.geometry.faces.push(face);
+    let mut shell = Shell::new(pruned_shell.clone(), pruned_region.clone());
+    shell.members.push(ShellMember::Subd {
+        id: pruned_subd.clone(),
+    });
+    ir.geometry.shells.push(shell);
+    ir.geometry.regions.push(Region::new(
+        pruned_region,
+        pruned_body.clone(),
+        vec![pruned_shell],
+    ));
+    ir.geometry.bodies.push(Body {
+        id: pruned_body,
+        kind: BodyKind::General,
+        transform: None,
+        name: None,
+        color: None,
+        visible: None,
+        unstated: None,
+    });
+
+    prune_inactive_topology(&mut ir, &BTreeSet::from([kept]));
+    assert!(ir.geometry.pcurves.iter().all(|p| p.id != pruned_pcurve));
+    assert!(ir.geometry.subds.iter().all(|s| s.id != pruned_subd));
+    let kept_coedge = ir
+        .geometry
+        .coedges
+        .iter()
+        .find(|c| c.id == kept_coedge_id)
+        .expect("kept coedge");
+    assert_eq!(kept_coedge.radial_next, orig_radial_next);
+    assert_valid_ir(&ir);
+}
