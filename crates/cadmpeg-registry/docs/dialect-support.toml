@@ -2351,8 +2351,8 @@ reason = "Content detection, text V2 section parsing, exact B-rep topology/geome
 [[support]]
 dialect = "brep:text-v3"
 read = "detected"
-write = "none"
-reason = "Content detection, text V3 section parsing, exact B-rep topology/geometry/pcurve/triangulation transfer via cadmpeg-brep, and millimeter unit assumption loss. No committed standalone fixtures exist, so the dialect row remains detected."
+write = "emitted"
+reason = "Content detection, text V3 section parsing, exact B-rep topology/geometry/pcurve/triangulation transfer via cadmpeg-brep, and millimeter unit assumption loss. No committed standalone fixtures exist, so the read column remains detected. Text V3 files are written with every shown placed body through the FCStd shape writer."
 
 [[support]]
 dialect = "brep:binary-v1"
