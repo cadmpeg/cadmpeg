@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use cadmpeg_core::parallelism::Schedule;
+use cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain;
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -642,7 +643,7 @@ fn side_pcurve_departure(
         maximum: 0.0,
         complete: true,
     };
-    let Some(domain) = eval::nurbs_curve_parameter_domain(chart) else {
+    let Some(domain) = nurbs_curve_parameter_domain(chart) else {
         return Ok(SupportDeviation::default());
     };
     let [low, high] = domain.endpoints();
@@ -695,7 +696,7 @@ fn support_deviation(
     let Some(SolvedCurveGeometry::Nurbs(curve)) = curve.solved() else {
         return Ok(SupportDeviation::default());
     };
-    let Some(domain) = eval::nurbs_curve_parameter_domain(curve) else {
+    let Some(domain) = nurbs_curve_parameter_domain(curve) else {
         return Ok(SupportDeviation::default());
     };
     let [low, high] = domain.endpoints();
