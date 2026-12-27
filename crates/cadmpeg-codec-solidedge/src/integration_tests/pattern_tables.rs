@@ -745,7 +745,7 @@ fn pattern_tables_mirror_copy_list_refusals() {
                     .body = crate::test_support::mirror_copy_list_body(&[(10, 60), (12, 60)]);
             }
             "repeated-pattern" => {}
-            _ => unreachable!(),
+            other => panic!("unknown case {other}"),
         }
         let result = decode(table_document(objects, &[10, 13, 11, 14]));
         assert_eq!(
@@ -796,7 +796,7 @@ fn pattern_tables_smart_record_bounds_and_seed_refusals() {
             "missing-seed" => *body = smart_body([3, 1], &[0, 0, 1], &[999], &[(30, 2)]),
             "self-seed" => *body = smart_body([3, 1], &[0, 0, 1], &[11], &[(30, 2)]),
             "unlisted-seed" => *body = smart_body([3, 1], &[0, 0, 1], &[40], &[(30, 2)]),
-            _ => unreachable!(),
+            other => panic!("unknown case {other}"),
         }
         let result = decode(table_document(objects, &[10, 13, 11]));
         assert_eq!(
