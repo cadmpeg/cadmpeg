@@ -227,3 +227,123 @@ impl<'a, T: ScopeOperand> Operands<'a, T> {
         sole(self.at(group, record_index))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{native_stream, Operands, ScopeGroups, ScopeOperand};
+    use cadmpeg_f3d_native::records::topology::construction::{
+        DesignConstructionOperandGroup, DesignConstructionOperandGroupDraft,
+        DesignConstructionOperandRole,
+    };
+    use cadmpeg_f3d_native::records::topology::extrude_selection::{
+        DesignExtrudeFaceEncoding, DesignExtrudeFaceRole,
+    };
+
+    struct Stored {
+        id: String,
+        scope: u32,
+        record: u32,
+        member: (u32, u32),
+    }
+
+    impl ScopeOperand for Stored {
+        fn id(&self) -> &str {
+            &self.id
+        }
+
+        fn scope_record_index(&self) -> u32 {
+            self.scope
+        }
+
+        fn record_index(&self) -> u32 {
+            self.record
+        }
+
+        fn member(&self) -> Option<(u32, u32)> {
+            Some(self.member)
+        }
+    }
+
+    fn group(stream: &str, scope: u32) -> DesignConstructionOperandGroup {
+        DesignConstructionOperandGroupDraft {
+            scope_reference_ordinal: 4,
+            byte_offset: 900,
+            class_tag: "317".to_owned().try_into().unwrap(),
+            frame: crate::test_support::operand_group_frame(921, 971)
+                .try_into()
+                .unwrap(),
+            role_offset: 953,
+            paired_class_tag: "265".to_owned().try_into().unwrap(),
+            paired_byte_offset: 1024,
+            ..crate::design::test_support::operand_group_draft(
+                format!("f3d:{stream}/BulkStream.dat:operand-group#{scope}"),
+                scope,
+                100,
+                crate::design::test_support::located_members(&[201], 926),
+                DesignConstructionOperandRole::ExtrudeFaces {
+                    encoding: DesignExtrudeFaceEncoding::Faces,
+                    usage: DesignExtrudeFaceRole::Termination,
+                },
+            )
+        }
+        .try_into()
+        .unwrap()
+    }
+
+    #[test]
+    fn a_lookup_gives_the_operands_that_a_search_of_the_list_gives() {
+        let mut stored = Vec::new();
+        // The last operand repeats the first.
+        for (stream, scope, record, member) in [
+            ("a", 1, 7, (100, 0)),
+            ("a", 1, 7, (100, 1)),
+            ("a", 1, 8, (100, 1)),
+            ("a", 2, 7, (100, 0)),
+            ("b", 1, 7, (100, 0)),
+            ("a", 1, 7, (100, 0)),
+        ] {
+            stored.push(Stored {
+                id: format!("f3d:{stream}/BulkStream.dat:operand#{}", stored.len()),
+                scope,
+                record,
+                member,
+            });
+        }
+        let operands = Operands::of(&stored);
+        let groups = ["a", "b", "c"].map(|stream| [1, 2].map(|scope| group(stream, scope)));
+        let groups = groups.into_iter().flatten().collect::<Vec<_>>();
+        let by_scope = ScopeGroups::of(&groups);
+        for group in &groups {
+            let stream = native_stream(&group.id);
+            let held = by_scope.at(stream, group.scope_record_index);
+            assert_eq!(held.len(), 1);
+            assert!(std::ptr::eq(held[0], group));
+            for record in [7, 8, 9] {
+                let search = |ordinal: Option<u32>| {
+                    (0..stored.len())
+                        .filter(|&at| {
+                            let operand = &stored[at];
+                            native_stream(&operand.id) == stream
+                                && operand.scope == group.scope_record_index
+                                && operand.record == record
+                                && ordinal.is_none_or(|ordinal| operand.member == (100, ordinal))
+                        })
+                        .collect::<Vec<_>>()
+                };
+                let placed = operands.placed(group, record).map(|(at, _)| at);
+                assert_eq!(placed.collect::<Vec<_>>(), search(None));
+                assert_eq!(
+                    operands.sole(group, record).is_some(),
+                    search(None).len() == 1
+                );
+                for ordinal in [0, 1] {
+                    let members = operands.members(group, ordinal, record).map(|(at, _)| at);
+                    let expected = search(Some(ordinal));
+                    assert_eq!(members.collect::<Vec<_>>(), expected);
+                    let sole = operands.sole_member(group, ordinal, record);
+                    assert_eq!(sole.is_some(), expected.len() == 1);
+                }
+            }
+        }
+    }
+}
