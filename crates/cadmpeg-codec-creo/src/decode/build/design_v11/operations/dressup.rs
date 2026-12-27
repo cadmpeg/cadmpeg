@@ -15,7 +15,7 @@ use cadmpeg_ir::design::ops::dressup::{
 };
 use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions, Targets, Thickness, WallSide};
-use cadmpeg_ir::design::selection::{Anchor, Selection, Unordered};
+use cadmpeg_ir::design::selection::{Anchor, MemberOrder, Selection};
 use cadmpeg_ir::scalar::PositiveLength;
 
 use crate::decode::operation::{self, Edges, Faces, HoleForm, HolePlacement, Round, ThickenSide};
@@ -23,12 +23,12 @@ use crate::decode::operation::{self, Edges, Faces, HoleForm, HolePlacement, Roun
 use super::super::options;
 use super::{selections, swept, Projected, Stated};
 
-fn edge_dressup(
+fn edge_dressup<O: MemberOrder>(
     edges: &Edges,
     length: Option<PositiveLength>,
     holder: &FeatureId,
     stated: &Stated<'_>,
-    build: impl FnOnce(Selection<Unordered>, Option<Dimension<PositiveLength>>) -> FeatureOperation,
+    build: impl FnOnce(Selection<O>, Option<Dimension<PositiveLength>>) -> FeatureOperation,
 ) -> Projected {
     let edges = selections::edges(edges, holder, stated).unwrap_or_else(selections::unread);
     Projected {
