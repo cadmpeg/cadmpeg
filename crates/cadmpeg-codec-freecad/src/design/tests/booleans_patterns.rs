@@ -855,3 +855,94 @@ fn direction_references_resolve_the_stated_axis_or_are_reported() {
         assert!((normal.z - 1.0).abs() < EPS_ORIGIN_AXIS, "{normal:?}");
     }
 }
+
+#[test]
+fn pattern_implicit_predecessor_skips_sketch_and_picks_solid_feature() {
+    use cadmpeg_ir::design::feature::FeatureOperation as Operation;
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="4">
+ <Object type="PartDesign::Body" name="Body" id="1"/>
+ <Object type="PartDesign::Pad" name="Pad" id="2"/>
+ <Object type="Sketcher::SketchObject" name="Sketch" id="3"/>
+ <Object type="PartDesign::PolarPattern" name="Polar" id="4"/>
+</Objects>
+<ObjectData Count="4">
+ <Object name="Body"><Properties Count="2">
+  <Property name="Group" type="App::PropertyLinkList"><LinkList count="3"><Link value="Pad"/><Link value="Sketch"/><Link value="Polar"/></LinkList></Property>
+  <Property name="Tip" type="App::PropertyLink"><Link value="Polar"/></Property>
+ </Properties></Object>
+ <Object name="Sketch"><Properties Count="0"/></Object>
+ <Object name="Pad"><Properties Count="2">
+  <Property name="Profile" type="App::PropertyLink"><Link value="Sketch"/></Property>
+  <Property name="Length" type="App::PropertyLength"><Float value="10"/></Property>
+ </Properties></Object>
+ <Object name="Polar"><Properties Count="3">
+  <Property name="Axis" type="App::PropertyLinkSub"><LinkSub value="Sketch" count="1"><Sub value="N_Axis"/></LinkSub></Property>
+  <Property name="Angle" type="App::PropertyAngle"><Float value="360"/></Property>
+  <Property name="Occurrences" type="App::PropertyInteger"><Integer value="4"/></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+    let result = FcstdCodec
+        .decode(
+            &mut Cursor::new(archive(document)),
+            &DecodeOptions::default(),
+        )
+        .expect("decodes");
+    let polar = result
+        .ir()
+        .design
+        .features
+        .iter()
+        .find(|feature| crate::test_support::of_object(feature, "Polar"))
+        .expect("Polar");
+    let Operation::Pattern(pattern) = &polar.definition.operation else {
+        panic!("expected Pattern, got {:?}", polar.definition.operation);
+    };
+    let text = format!("{:?}", pattern.seeds);
+    assert!(text.contains("#Pad"), "seed should be Pad, got {text}");
+}
+
+#[test]
+fn legacy_polar_draft_array_with_interval_axis_stays_native() {
+    use cadmpeg_ir::design::feature::FeatureOperation as Operation;
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="2">
+ <Object type="Part::Box" name="Box" id="1"/>
+ <Object type="Part::FeaturePython" name="Array" id="2"/>
+</Objects>
+<ObjectData Count="2">
+ <Object name="Box"><Properties Count="3">
+  <Property name="Length" type="App::PropertyLength"><Float value="5"/></Property>
+  <Property name="Width" type="App::PropertyLength"><Float value="5"/></Property>
+  <Property name="Height" type="App::PropertyLength"><Float value="5"/></Property>
+ </Properties></Object>
+ <Object name="Array"><Properties Count="8">
+  <Property name="Proxy" type="App::PropertyPythonObject"><Python value="bnVsbA==" encoded="yes" module="Draft" class="_Array"/></Property>
+  <Property name="Base" type="App::PropertyLink"><Link value="Box"/></Property>
+  <Property name="ArrayType" type="App::PropertyEnumeration"><Integer value="1"/></Property>
+  <Property name="NumberPolar" type="App::PropertyInteger"><Integer value="4"/></Property>
+  <Property name="Angle" type="App::PropertyAngle"><Float value="360"/></Property>
+  <Property name="Axis" type="App::PropertyVector"><PropertyVector valueX="0" valueY="0" valueZ="1"/></Property>
+  <Property name="Center" type="App::PropertyVector"><PropertyVector valueX="0" valueY="0" valueZ="0"/></Property>
+  <Property name="IntervalAxis" type="App::PropertyVector"><PropertyVector valueX="0" valueY="0" valueZ="5"/></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+    let result = FcstdCodec
+        .decode(
+            &mut Cursor::new(archive(document)),
+            &DecodeOptions::default(),
+        )
+        .expect("decodes");
+    let array = result
+        .ir()
+        .design
+        .features
+        .iter()
+        .find(|feature| crate::test_support::of_object(feature, "Array"))
+        .expect("Array");
+    assert!(
+        matches!(array.definition.operation, Operation::Native { .. }),
+        "array with IntervalAxis should stay native, got {:?}",
+        array.definition.operation
+    );
+}

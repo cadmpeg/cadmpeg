@@ -279,6 +279,34 @@ fn a_flat_pattern_that_a_later_feature_builds_on_stays_in_its_body() {
 }
 
 #[test]
+fn driven_zero_corner_relief_offset_reports_operand_not_transferred() {
+    let bytes = rewrite_entry(&recipe("1.1.4-S05a"), "Document.xml", |data| {
+        let mut text = std::str::from_utf8(data).expect("UTF-8").to_owned();
+        let needle = r#"<Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="0"></ExpressionEngine></Property>"#;
+        let replacement = r#"<Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="1"><Expression path="XOffset" expression="0mm"/></ExpressionEngine></Property>"#;
+        if text.contains(needle) {
+            text = text.replacen(needle, replacement, 1);
+        } else {
+            let (start, rest) = text
+                .split_once(r#"<Property name="XOffset""#)
+                .expect("XOffset");
+            let (props, after) = rest.split_once("</Property>").expect("end XOffset");
+            text =
+                format!("{start}<Property name=\"XOffset\"{props}</Property>{replacement}{after}");
+        }
+        text.into_bytes()
+    });
+    let decoded = decode_bytes(bytes);
+    assert!(
+        !decoded
+            .messages("feature.operand-not-transferred")
+            .is_empty(),
+        "driven zero XOffset must report operand-not-transferred; losses={:?}",
+        decoded.losses
+    );
+}
+
+#[test]
 fn a_flat_pattern_is_a_result_beside_its_body() {
     for file in ["1.1.4-S05a", "1.1.4-S13d"] {
         let decoded = decode(file);

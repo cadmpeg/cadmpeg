@@ -205,3 +205,20 @@ fn a_label_that_names_two_objects_binds_no_property_bag_parameter() {
     assert!(parameter(&ir, SHANK).is_some());
     assert!(!binds_shank(&ir));
 }
+
+#[test]
+fn dynamic_length_with_extra_sibling_element_reads_like_component_parameter() {
+    let xml = document(&BAG).replace(
+        r#"<Property name="ShankDiameter" type="App::PropertyLength" group="Shape" doc="" attr="0" ro="0" hide="0"><Float value="3.0000000000000000"/></Property>"#,
+        r#"<Property name="ShankDiameter" type="App::PropertyLength" group="Shape" doc="" attr="0" ro="0" hide="0"><Extra v="1"/><Float value="3.0000000000000000"/></Property>"#,
+    );
+    let decoded = FcstdCodec
+        .decode(&mut Cursor::new(archive(&xml)), &DecodeOptions::default())
+        .expect("decodes");
+    let shank = parameter(decoded.ir(), SHANK);
+    assert!(
+        shank.is_some(),
+        "dynamic_scalar_value and dynamic_component should agree: {:?}",
+        decoded.ir().design.parameters
+    );
+}
