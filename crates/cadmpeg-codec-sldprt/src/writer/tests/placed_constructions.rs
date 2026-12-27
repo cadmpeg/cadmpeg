@@ -65,11 +65,9 @@ fn unknown_support(ir: &mut CadIr) {
         ),
         metadata: PcurveMetadata::General { form },
     });
-    first_coedge(ir).pcurves.push(PcurveUse {
-        pcurve: id(PcurveId::mint, "pcurve", "own"),
-        isoparametric: None,
-        parameter_range: None,
-    });
+    first_coedge(ir)
+        .pcurves
+        .push(PcurveUse::new(id(PcurveId::mint, "pcurve", "own")));
 }
 
 fn constructed_face(ir: &mut CadIr) {

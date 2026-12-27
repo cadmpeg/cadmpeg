@@ -149,10 +149,7 @@ fn presentation_layers(
     layers: &[LayerRecord],
     mut on_layer: BTreeMap<i32, Vec<PresentationItem>>,
 ) -> Result<Vec<PresentationLayer>, CodecError> {
-    let mut index_counts = HashMap::<i32, usize>::new();
-    for layer in layers {
-        *index_counts.entry(layer.index).or_default() += 1;
-    }
+    let unique_indexes = cadmpeg_core::decode::unique_keys(layers.iter().map(|layer| layer.index));
     let keys = crate::presentation::layer_keys(layers);
     let layer_id = |key: &LayerKey| {
         LayerId::from(cadmpeg_ir::ids::Identity::compose(
@@ -167,7 +164,7 @@ fn presentation_layers(
     let mut stated = Vec::new();
     for (layer, key) in layers.iter().zip(&keys) {
         ctx.charge_entities(1, "rhino_object_presentation")?;
-        let items = if index_counts.get(&layer.index).copied() == Some(1) {
+        let items = if unique_indexes.contains(&layer.index) {
             on_layer.remove(&layer.index).unwrap_or_default()
         } else {
             Vec::new()

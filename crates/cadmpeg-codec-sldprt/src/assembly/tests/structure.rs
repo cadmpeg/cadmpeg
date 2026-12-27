@@ -317,24 +317,12 @@ fn applying_assembly_repoints_cam_setup_scope_to_assembly_root() {
     let part_root = crate::assembly::root_definition_id();
     decoded.ir.design.scopes.clear();
     decoded.ir.process.setups.push(Setup {
-        id: SetupId::mint("sldprt:process:setup#1".to_owned()).expect("setup id"),
-        scope: part_root.clone(),
-        name: None,
-        job: None,
-        axes: None,
-        steps: Vec::new(),
-        workpieces: Vec::new(),
-        fixtures: None,
-        stock: None,
-        wcs: Wcs {
-            orientation: None,
-            origin: None,
-            placement: None,
-        },
-        work_offsets: Vec::new(),
-        machine: None,
         unstated: Some(cadmpeg_ir::topology::Unstated::Members),
-        native_ref: None,
+        ..Setup::new(
+            SetupId::mint("sldprt:process:setup#1".to_owned()).expect("setup id"),
+            part_root.clone(),
+            Wcs::new(),
+        )
     });
 
     let projection = project_of(&reference("4", "8", IDENTITY), "");

@@ -141,3 +141,48 @@ fn rolling_ball_limit_curves_reproduce_stored_endpoint_sites() {
         );
     }
 }
+
+#[test]
+fn a5_rolling_curve_from_record_in_sources_decodes_spanning_records() {
+    let record_bytes = a5_freeform_curve_stream();
+    let pad_len = 64usize;
+    let mut data = vec![0xaa_u8; pad_len];
+    let prelude = [0xb2_u8, 0x03, 0x20, 0x01, 0x05, 0x00];
+    data.extend_from_slice(&prelude);
+    let record_offset = data.len();
+    data.extend_from_slice(&record_bytes);
+    let split = record_offset + 24;
+    let extents = vec![
+        crate::wire::records::SourceExtent::within(&data, pad_len, split).expect("first extent"),
+        crate::wire::records::SourceExtent::within(&data, split, data.len())
+            .expect("second extent"),
+    ];
+    let records = crate::wire::records::consolidated_records_in_sources(
+        &data,
+        std::slice::from_ref(&extents),
+    )
+    .expect("scan spanning rolling-ball record");
+    let record = records
+        .iter()
+        .find(|rec| rec.class() == 0x32)
+        .expect("A_32 record");
+    assert!(record.range().is_none());
+    let jet = super::super::a5_rolling_curve_from_record_in_sources(
+        &data,
+        std::slice::from_ref(&extents),
+        record,
+        false,
+        None,
+    )
+    .expect("spanning A_32 decodes");
+    assert_eq!(jet.pos, record_offset);
+
+    assert!(super::super::a5_rolling_curve_from_record_in_sources(
+        &data,
+        std::slice::from_ref(&extents),
+        record,
+        false,
+        Some(99.0),
+    )
+    .is_none());
+}

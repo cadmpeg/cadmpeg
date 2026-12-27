@@ -602,8 +602,9 @@ impl Values<'_, '_, '_, '_> {
         let data = self.source.expand.data();
         let range = value.class_data_range.clone();
         let archive = self.source.archive;
-        if value.class_id == crate::curve_on_surface::CLASS {
-            let value = crate::curve_on_surface::decode(ctx, data, range, scale, archive, 0)?;
+        if value.class_id == crate::curves::curve_on_surface::CLASS {
+            let value =
+                crate::curves::curve_on_surface::decode(ctx, data, range, scale, archive, 0)?;
             let options = &mut self.options;
             options
                 .text(&format!("{prefix}.form"), "curve_on_surface")

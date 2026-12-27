@@ -9,14 +9,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::construction::{FrameValue, PlaneValue};
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::{FeatureId, SketchId};
-use cadmpeg_ir::design::ops::dressup::{Hole, HolePositions};
+use cadmpeg_ir::design::ops::dressup::{Draft, DraftAngle, Hole, HolePositions};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{PlanarCurve, SketchPlane};
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
-use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
+use cadmpeg_ir::geometry::analytic::PlaneSurface;
+use cadmpeg_ir::geometry::{InlineSurface, SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::ids::{EdgeId, FaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
@@ -85,10 +87,21 @@ struct Rim {
     open: bool,
 }
 
+/// One draft set whose neutral plane, literal angle, and cached planar face
+/// witnesses can confirm a drafted limit plane.
+struct DraftSetWitness<'a> {
+    neutral: &'a PlaneValue,
+    angle_rad: f64,
+    witnesses: Vec<&'a PlaneSurface>,
+}
+
 struct FeatureFaces<'a> {
     ir: &'a CadIr,
     made: BTreeMap<&'a FeatureId, Vec<&'a Face>>,
     surfaces: BTreeMap<&'a str, &'a SolvedSurfaceGeometry>,
+    timeline_order: BTreeMap<&'a FeatureId, usize>,
+    drafts: BTreeMap<&'a FeatureId, Vec<DraftSetWitness<'a>>>,
+    face_drafts: BTreeMap<&'a FaceId, Vec<&'a FeatureId>>,
 }
 
 impl<'a> FeatureFaces<'a> {
@@ -99,7 +112,24 @@ impl<'a> FeatureFaces<'a> {
             .iter()
             .map(|face| (&face.id, face))
             .collect();
+        let timeline_order: BTreeMap<&FeatureId, usize> = ir
+            .design
+            .features
+            .iter()
+            .enumerate()
+            .map(|(index, feature)| (&feature.id, index))
+            .collect();
+        let mut drafts: BTreeMap<&FeatureId, Vec<DraftSetWitness<'a>>> = BTreeMap::new();
+        for feature in &ir.design.features {
+            if let FeatureOperation::Draft(draft) = &feature.definition.operation {
+                let sets = draft_set_witnesses(draft);
+                if !sets.is_empty() {
+                    drafts.insert(&feature.id, sets);
+                }
+            }
+        }
         let mut made: BTreeMap<&FeatureId, Vec<&Face>> = BTreeMap::new();
+        let mut face_drafts: BTreeMap<&FaceId, Vec<&FeatureId>> = BTreeMap::new();
         for (entity, entry) in ir.design.names.entries() {
             let (EntityRef::Face(face), Some(name)) = (entity, &entry.name) else {
                 continue;
@@ -110,6 +140,9 @@ impl<'a> FeatureFaces<'a> {
             let features: BTreeSet<&FeatureId> = name.features().collect();
             for feature in features {
                 made.entry(feature).or_default().push(face);
+                if drafts.contains_key(feature) {
+                    face_drafts.entry(&face.id).or_default().push(feature);
+                }
             }
         }
         let surfaces = ir
@@ -118,7 +151,14 @@ impl<'a> FeatureFaces<'a> {
             .iter()
             .filter_map(|surface| Some((surface.id.as_str(), surface.geometry.solved()?)))
             .collect();
-        Self { ir, made, surfaces }
+        Self {
+            ir,
+            made,
+            surfaces,
+            timeline_order,
+            drafts,
+            face_drafts,
+        }
     }
 
     fn of(&self, feature: &FeatureId) -> &[&'a Face] {
@@ -129,15 +169,43 @@ impl<'a> FeatureFaces<'a> {
         self.surfaces.get(face.surface.as_str()).copied()
     }
 
-    /// Whether a planar face of `feature` lies on `plane`.
+    /// Whether a planar face of `feature` lies on `plane`, or was tilted off
+    /// `plane` by a later draft feature whose cached pick witness lies on
+    /// `plane` and whose resulting face passes through the hinge line at the
+    /// draft angle.
     fn lie_on(&self, feature: &FeatureId, plane: &PlaneValue) -> bool {
+        let feature_index = self.timeline_order.get(feature).copied();
         self.of(feature).iter().any(|face| {
             let Some(SolvedSurfaceGeometry::Plane(surface)) = self.surface(face) else {
                 return false;
             };
-            let (_, height) = surface.project(plane.origin.get());
-            height.abs() <= DISTANCE_AGREEMENT
-                && parallel(*surface.frame().axis().as_raw(), plane.normal.into())
+            if surface_lies_on_plane(surface, plane) {
+                return true;
+            }
+            let Some(feature_index) = feature_index else {
+                return false;
+            };
+            let Some(draft_ids) = self.face_drafts.get(&face.id) else {
+                return false;
+            };
+            draft_ids.iter().any(|draft_id| {
+                self.timeline_order
+                    .get(draft_id)
+                    .is_some_and(|&draft_index| draft_index > feature_index)
+                    && self.drafts.get(draft_id).is_some_and(|sets| {
+                        sets.iter().any(|set| {
+                            set.witnesses.iter().any(|witness| {
+                                surface_lies_on_plane(witness, plane)
+                                    && tilted_about_hinge(
+                                        surface,
+                                        witness,
+                                        set.neutral,
+                                        set.angle_rad,
+                                    )
+                            })
+                        })
+                    })
+            })
         })
     }
 
@@ -295,6 +363,82 @@ fn runs_to_the_next_face(rims: &[Rim]) -> bool {
                 !rim.open && rim.depth > 0.0
             }
         })
+}
+
+fn draft_set_witnesses(draft: &Draft) -> Vec<DraftSetWitness<'_>> {
+    let Some(neutral) = draft.neutral.as_ref().and_then(|n| n.resolved.as_ref()) else {
+        return Vec::new();
+    };
+    draft
+        .sets
+        .iter()
+        .filter_map(|set| {
+            let Some(DraftAngle::One(Dimension::Literal(angle))) = &set.angle else {
+                return None;
+            };
+            let angle_rad = angle.get();
+            if !angle_rad.is_finite() || angle_rad.sin().abs() <= PARALLEL_SINE {
+                return None;
+            }
+            let Picks::Named(picks) = &set.faces.as_ref()?.picks else {
+                return None;
+            };
+            let witnesses: Vec<&PlaneSurface> = picks
+                .as_slice()
+                .iter()
+                .filter_map(|pick| match pick.witness.as_ref()?.surface.as_ref()? {
+                    InlineSurface::Plane(plane) => Some(plane),
+                    _ => None,
+                })
+                .collect();
+            (!witnesses.is_empty()).then_some(DraftSetWitness {
+                neutral,
+                angle_rad,
+                witnesses,
+            })
+        })
+        .collect()
+}
+
+fn surface_lies_on_plane(surface: &PlaneSurface, plane: &PlaneValue) -> bool {
+    let (_, height) = surface.project(plane.origin.get());
+    height.abs() <= DISTANCE_AGREEMENT
+        && parallel(*surface.frame().axis().as_raw(), plane.normal.into())
+}
+
+/// Whether `result` passes through the hinge line `witness ∩ neutral` and is
+/// tilted from `witness` by `angle_rad`.
+fn tilted_about_hinge(
+    result: &PlaneSurface,
+    witness: &PlaneSurface,
+    neutral: &PlaneValue,
+    angle_rad: f64,
+) -> bool {
+    let w_n = *witness.frame().axis().as_raw();
+    let n_n = Vector3::from(neutral.normal);
+    let hinge = w_n.cross(n_n);
+    let hinge_len = hinge.norm();
+    if hinge_len <= PARALLEL_SINE {
+        return false;
+    }
+    let hinge_unit = hinge.scale(1.0 / hinge_len);
+    let cos_wn = w_n.dot(n_n);
+    let denom = 1.0 - cos_wn * cos_wn;
+    if denom <= PARALLEL_SINE * PARALLEL_SINE {
+        return false;
+    }
+    let origin = Point3::new(0.0, 0.0, 0.0);
+    let d1 = w_n.dot(witness.origin().get().vector_from(origin));
+    let d2 = n_n.dot(neutral.origin.get().vector_from(origin));
+    let a = (d1 - cos_wn * d2) / denom;
+    let b = (d2 - cos_wn * d1) / denom;
+    let hinge_pt = w_n.scale(a) + n_n.scale(b);
+    let hinge_point = Point3::new(hinge_pt.x, hinge_pt.y, hinge_pt.z);
+    let r_n = *result.frame().axis().as_raw();
+    let (_, dist) = result.project(hinge_point);
+    dist.abs() <= DISTANCE_AGREEMENT
+        && r_n.dot(hinge_unit).abs() <= PARALLEL_SINE
+        && (r_n.dot(w_n).abs() - angle_rad.cos().abs()).abs() <= PARALLEL_SINE
 }
 
 fn parallel(a: Vector3, b: Vector3) -> bool {

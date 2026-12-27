@@ -229,18 +229,17 @@ impl<'a> Planner<'a> {
     }
 
     fn charge_shared_bodies(&mut self) {
-        let mut uses: BTreeMap<&BodyId, usize> = BTreeMap::new();
-        for instance in self.out.assemblies.iter().flat_map(|row| &row.instances) {
-            if let PartTarget::Body(body) = &instance.part {
-                *uses.entry(body).or_default() += 1;
-            }
-        }
+        let instances = self.out.assemblies.iter().flat_map(|row| &row.instances);
+        let repeated =
+            cadmpeg_core::decode::repeated_keys(instances.filter_map(
+                |instance| match &instance.part {
+                    PartTarget::Body(body) => Some(body),
+                    PartTarget::Assembly(_) => None,
+                },
+            ));
         let mut shared = Vec::new();
         for (occurrence, bodies) in &self.held {
-            if bodies
-                .iter()
-                .any(|body| uses.get(body).copied().unwrap_or(0) > 1)
-            {
+            if bodies.iter().any(|body| repeated.contains(body)) {
                 shared.push(AssumedOccurrence {
                     occurrence: occurrence.clone(),
                     cause: OccurrenceAssumption::BodiesInstanced(bodies.len()),
