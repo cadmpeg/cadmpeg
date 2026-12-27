@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{dimension_parameter, dynamic_relation, unmarked_definition};
+use crate::classification::FeatureInputRelationFamily;
 use crate::design_read::parameters::ParameterValue;
 use crate::design_read::relations::SketchConstraintDefinitionInput;
-use crate::records::FeatureInputRelationFamily;
 use crate::test_support::design::line_entity;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::math::Point2;

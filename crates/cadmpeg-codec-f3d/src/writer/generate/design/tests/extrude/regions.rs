@@ -49,7 +49,7 @@ fn region(uses: &[(&str, Option<(u32, u32)>)]) -> PickTarget {
         sketch: sketch_id("profile"),
         region: SketchRegion {
             outer: boundary(uses),
-            holes: Vec::new(),
+            ..SketchRegion::new()
         },
     }
 }

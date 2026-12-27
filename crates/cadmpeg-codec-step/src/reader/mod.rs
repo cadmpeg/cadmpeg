@@ -177,6 +177,9 @@ impl<'ctx, 'arena> StepDecodeSession<'ctx, 'arena> {
                 crate::parse::ParseDiagnosticKind::RecordOmitted => {
                     (StepLossCode::ParseRecordOmitted, "data_record")
                 }
+                crate::parse::ParseDiagnosticKind::SectionEntryOmitted => {
+                    (StepLossCode::ParseRecordOmitted, "section_entry")
+                }
                 crate::parse::ParseDiagnosticKind::PreambleOmitted => {
                     (StepLossCode::ParsePreambleOmitted, "preamble")
                 }

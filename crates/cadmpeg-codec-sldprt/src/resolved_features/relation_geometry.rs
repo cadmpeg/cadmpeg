@@ -31,6 +31,7 @@ use super::typed_relations::{
     marker_relation_contradicts_geometry, native_marker_relation_definition,
     sketch_entity_contains_point, typed_marker_relation_definition_in_sketch,
 };
+use crate::classification::FeatureInputRelationFamily;
 use crate::design_read::nodes::Node;
 use crate::design_read::parameters::{Parameter, ParameterValue};
 use crate::design_read::relations::{
@@ -45,9 +46,9 @@ use crate::design_read::spatial_sketches::{
 };
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::{
-    FeatureInputLane, FeatureInputOperand, FeatureInputOperandKind, FeatureInputRelationFamily,
-    FeatureInputRelationInstance, FeatureInputScalar, FeatureInputScalarRole, SketchInputEntity,
-    SketchInputKind, SketchRelationKind,
+    FeatureInputLane, FeatureInputOperand, FeatureInputOperandKind, FeatureInputRelationInstance,
+    FeatureInputScalar, FeatureInputScalarRole, SketchInputEntity, SketchInputKind,
+    SketchRelationKind,
 };
 use crate::sole::{only_pair, sole, unanimous, unanimous_by};
 use crate::stored::NATIVE_TO_IR;
@@ -2900,6 +2901,7 @@ mod relation_geometry_tests {
         project_relation_solved_line_geometry, project_relation_solved_point_geometry,
         unique_dynamic_line_pair,
     };
+    use crate::classification::FeatureInputRelationFamily;
     use crate::design_read::relations::SketchConstraintDefinitionInput;
     use crate::design_read::sketches::SketchEntity;
     use crate::design_read::sketches::SketchGeometry;
@@ -2908,7 +2910,6 @@ mod relation_geometry_tests {
     use crate::records::FeatureInputLane;
     use crate::records::FeatureInputOperand;
     use crate::records::FeatureInputOperandKind;
-    use crate::records::FeatureInputRelationFamily;
     use crate::records::FeatureInputRelationInstance;
     use crate::records::FeatureInputScalar;
     use crate::records::FeatureInputScalarRole;

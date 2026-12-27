@@ -17916,18 +17916,6 @@
             "namespace": "ironcad"
           }
         },
-        "message": "stream `Animation` of 214 bytes is not decoded",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "scene.decode-pending",
-            "kind": "object_records_untransferred",
-            "namespace": "ironcad"
-          }
-        },
         "message": "stream `MetaInfo` of 20 bytes is not decoded",
         "severity": "warning"
       },
@@ -17952,7 +17940,7 @@
             "namespace": "ironcad"
           }
         },
-        "message": "stream `Shared Objects` of 2513 bytes is not decoded",
+        "message": "stream `Shared Objects` of 2513 bytes is decoded in part",
         "severity": "warning"
       },
       {
@@ -17964,7 +17952,7 @@
             "namespace": "ironcad"
           }
         },
-        "message": "stream `Public Access Data` of 11994 bytes is not decoded",
+        "message": "stream `Public Access Data` of 11994 bytes is decoded in part",
         "severity": "warning"
       },
       {

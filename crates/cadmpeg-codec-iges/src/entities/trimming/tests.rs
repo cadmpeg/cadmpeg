@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::test_support::test_lookups::coedge_by_id;
+use crate::test_support::test_owned::owned_spec;
 use crate::test_support::{
     assert_resolution_bracket, code_count, decode, mentions, reported_count, reports_text,
     source_tag,
@@ -1425,4 +1426,29 @@ fn boundary_vertex_clustering_rejects_non_transitive_tolerance_neighborhoods() {
             BoundaryVertexClusterError::NonTransitive
         ))
     ));
+}
+
+#[test]
+fn a_boundary_that_crosses_itself_is_refused_with_a_joint_within_the_resolution() {
+    for joint in ["1,1", "1.0005,1"] {
+        let result = decode(owned_spec(&format!(
+            "PLANE@00010000 108,0,0,1,0,0,0,0,0,0;
+EDGE1@00010000 110,0,0,0,1,1,0;
+EDGE2@00010000 110,{joint},0,1,0,0;
+EDGE3@00010000 110,1,0,0,0,1,0;
+EDGE4@00010000 110,0,1,0,0,0,0;
+BOUNDARY@00010000 141,0,1,1,4,3,1,0,5,1,0,7,1,0,9,1,0;
+BOUNDED 143,0,1,1,11;"
+        )));
+        assert!(result.ir().geometry.faces.is_empty(), "{joint}");
+        assert!(
+            reports_text(
+                result.report(),
+                IgesLossCode::GeometryNotProjected,
+                "boundary loop is not a simple closed carrier"
+            ),
+            "{joint}: {:#?}",
+            result.report().losses
+        );
+    }
 }

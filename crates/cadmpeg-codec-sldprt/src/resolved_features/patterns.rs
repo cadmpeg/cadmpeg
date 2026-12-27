@@ -26,12 +26,13 @@ use super::is_class_token;
 use super::reference_geometry::explicit_reference_plane_frame;
 use super::scalars::FeatureObjects;
 use super::selections::generated_surface_identities;
-use crate::carchive::declaration::declaration_at;
 use crate::carchive::reader::WalkedLine;
-use crate::classification::{classify, native_object_class, FeatureClass, NativeClassKind};
+use crate::classification::{native_object_class, FeatureClass, NativeClassKind};
+use crate::declaration::declaration_at;
 use crate::design_read::nodes::Node;
 use crate::history::literals::parse_positive_dimension_length_mm;
 use crate::layout::linear_pattern_reverse_flags as reverse_flags;
+use crate::records::classify;
 use crate::records::{
     Feature, FeatureHistory, FeatureInputGeneratedSurfaceIdentity, FeatureInputLane,
 };

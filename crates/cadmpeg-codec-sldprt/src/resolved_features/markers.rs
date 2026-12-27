@@ -610,7 +610,7 @@ fn spatial_marker_construction(payload: &[u8], offset: usize) -> Option<bool> {
     Some(View::u16_le_at(record, head::SELECTOR)? & 8 != 0)
 }
 
-pub(super) fn marker_spatial_coordinate_offset(payload: &[u8], offset: usize) -> Option<usize> {
+pub(crate) fn marker_spatial_coordinate_offset(payload: &[u8], offset: usize) -> Option<usize> {
     if current_indexed_spatial_xyz_point(payload, offset) {
         return offset.checked_add(spatial_xyz::COORDINATES);
     }
@@ -933,7 +933,7 @@ fn marker_spatial_point(payload: &[u8], coordinate_offset: usize) -> Option<Poin
         .then(|| stored::point(payload, coordinate_offset))?
 }
 
-pub(super) fn spatial_relation_marker_coordinates(payload: &[u8], offset: usize) -> Option<Point3> {
+pub(crate) fn spatial_relation_marker_coordinates(payload: &[u8], offset: usize) -> Option<Point3> {
     if let Some(point) = marker_spatial_coordinates(payload, offset) {
         return Some(point);
     }
@@ -973,7 +973,7 @@ pub(super) fn spatial_vertex_coordinates(payload: &[u8]) -> Vec<FinitePoint3> {
         .collect()
 }
 
-pub(super) fn spatial_vertex_offsets(payload: &[u8]) -> Vec<usize> {
+pub(crate) fn spatial_vertex_offsets(payload: &[u8]) -> Vec<usize> {
     let mut offsets = Vec::new();
     let finder = memchr::memmem::Finder::new(SPATIAL_VERTEX_PREFIX);
     let mut cursor = 0usize;

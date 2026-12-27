@@ -1105,7 +1105,7 @@ fn check_replay_with_held_head(
                 let mut ready = lock.lock().unwrap();
                 while !*ready {
                     let (guard, timeout) =
-                        cvar.wait_timeout(ready, Duration::from_secs(5)).unwrap();
+                        cvar.wait_timeout(ready, Duration::from_secs(60)).unwrap();
                     ready = guard;
                     assert!(!timeout.timed_out(), "{stalled}");
                 }

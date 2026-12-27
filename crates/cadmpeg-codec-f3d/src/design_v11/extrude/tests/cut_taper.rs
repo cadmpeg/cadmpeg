@@ -52,9 +52,9 @@ fn a_cut_states_its_taper_with_the_sign_of_added_material() {
                 extrude.draft,
                 Some(ExtrudeDraft {
                     end: Some(negated(1)),
-                    start: None,
                     neutral: Some(DraftNeutral::Origin),
                     holes: Some(HoleDraft::WithRegion),
+                    ..ExtrudeDraft::new()
                 }),
                 "{operation:?}"
             );

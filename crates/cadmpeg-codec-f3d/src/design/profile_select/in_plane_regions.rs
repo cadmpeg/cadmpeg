@@ -377,6 +377,7 @@ impl<'a> InPlaneSketch<'a> {
                         .iter()
                         .map(|hole| ring(*hole))
                         .collect::<Option<_>>()?,
+                    ..SketchRegion::new()
                 })
             }
             SketchProfileRegion::Trimmed {

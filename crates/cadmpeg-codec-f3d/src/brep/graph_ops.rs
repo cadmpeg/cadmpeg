@@ -705,13 +705,11 @@ mod tests {
         Brep {
             asm: AsmBrep {
                 bodies: vec![Body {
-                    id: BodyId::mint("f3d:brep:entity#1").unwrap(),
-                    kind: BodyKind::default(),
-                    transform: None,
                     name: Some("f3d:brep:entity#1".into()),
-                    color: None,
-                    visible: None,
-                    unstated: None,
+                    ..Body::new(
+                        BodyId::mint("f3d:brep:entity#1").unwrap(),
+                        BodyKind::default(),
+                    )
                 }],
                 points: vec![Point::new(
                     PointId::mint("f3d:brep:point#2").unwrap(),
@@ -796,11 +794,10 @@ mod tests {
         let mut geometry = cadmpeg_ir::examples::unit_cube().unwrap().geometry;
         let carrier = geometry.faces[0].surface.clone();
         let support = cadmpeg_ir::ids::SurfaceId::mint("f3d:brep:surface#support").unwrap();
-        geometry.surfaces.push(Surface {
-            id: support.clone(),
-            geometry: geometry.surfaces[0].geometry.clone(),
-            source_object: None,
-        });
+        geometry.surfaces.push(Surface::new(
+            support.clone(),
+            geometry.surfaces[0].geometry.clone(),
+        ));
         let definition = ProceduralSurface::new(
             "f3d:brep:procedure#replica".try_into().unwrap(),
             ProceduralSurfaceDefinition::Replica {
