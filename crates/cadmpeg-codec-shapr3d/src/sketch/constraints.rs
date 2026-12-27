@@ -51,7 +51,7 @@ fn curve_operand(
     obj: &serde_json::Map<String, Value>,
     key: &str,
 ) -> Option<CurveEntry> {
-    let cid = obj.get(key).and_then(ids::json_id_key)?;
+    let cid = ids::field_id_key(obj, key)?;
     refs.curves.get(&cid).cloned()
 }
 
@@ -60,7 +60,7 @@ fn point_operand(
     obj: &serde_json::Map<String, Value>,
     key: &str,
 ) -> Option<Operand<Planar>> {
-    let pid = obj.get(key).and_then(ids::json_id_key)?;
+    let pid = ids::field_id_key(obj, key)?;
     (refs.resolve_point)(&pid)
 }
 
@@ -468,8 +468,8 @@ fn resolve_tangent_contact(
         return None;
     }
     if let (Some(sp1), Some(sp2)) = (
-        obj.get("sharedPoint1").and_then(ids::json_id_key),
-        obj.get("sharedPoint2").and_then(ids::json_id_key),
+        ids::field_id_key(obj, "sharedPoint1"),
+        ids::field_id_key(obj, "sharedPoint2"),
     ) {
         if is_endpoint_key(c1, &sp1) && is_endpoint_key(c2, &sp2) {
             if let (Some(Operand::Entity(p1)), Some(Operand::Entity(p2))) =

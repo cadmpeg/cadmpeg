@@ -89,7 +89,7 @@ pub(super) fn finite_point2_mm(value: &Value) -> Option<(Option<String>, FiniteP
     let x = obj.get("x")?.as_f64().and_then(mm_from_m)?;
     let y = obj.get("y")?.as_f64().and_then(mm_from_m)?;
     let pt = FinitePoint2::new(Point2::new(x, y))?;
-    let key = obj.get("id").and_then(ids::json_id_key);
+    let key = ids::field_id_key(obj, "id");
     Some((key, pt))
 }
 
