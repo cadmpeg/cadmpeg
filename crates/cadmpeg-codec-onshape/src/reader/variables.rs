@@ -490,7 +490,7 @@ fn reference_spec(feature: &Value) -> ReferenceSpec {
             match nonempty_str(Some(row)) {
                 Some(name) => names.push(name),
                 None => {
-                    unread_names.push(format!("variableNames entry {index} is no name; omitted"))
+                    unread_names.push(format!("variableNames entry {index} is no name; omitted"));
                 }
             }
         }
@@ -762,7 +762,7 @@ fn parse_entry(name: String, index: usize, row: &Value) -> Result<TableEntry, St
             let unit_suffix = match dim {
                 Dimension::Length => " mm",
                 Dimension::Angle => " rad",
-                Dimension::Scalar | Dimension::Count => "",
+                Dimension::Scalar => "",
             };
             resolved = Some((
                 canonical,

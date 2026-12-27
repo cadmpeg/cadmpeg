@@ -335,10 +335,10 @@ pub(super) fn evaluated(record: &Value, key: &str, history: &History) -> Option<
 type QuantityRole = (&'static str, &'static str, expression::Dimension);
 
 fn quantity_roles(record: &Value) -> &'static [QuantityRole] {
-    use expression::Dimension::{Angle, Count, Length, Scalar};
+    use expression::Dimension::{Angle, Length, Scalar};
     match record.get("featureType").and_then(Value::as_str) {
         Some("helix") => &[
-            ("revolutions", "Turns", Count),
+            ("revolutions", "Turns", Scalar),
             ("helicalPitch", "Pitch", Length),
             ("height", "Height", Length),
             ("startAngle", "StartAngle", Angle),

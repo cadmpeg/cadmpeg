@@ -114,12 +114,7 @@ fn each_sweep_option_without_a_typed_form_charges_a_loss_that_names_it() {
         ),
         ("bodyType", json!("SURFACE"), refused, "bodyType"),
         ("hasTwist", json!(true), unread, "hasTwist"),
-        (
-            "hasScale",
-            json!(true),
-            "history.design-operation-unresolved",
-            "scaleFactor",
-        ),
+        ("hasScale", json!(true), refused, "scaleFactor"),
         ("extendToFullPath", json!(true), unread, "extendToFullPath"),
         ("trimEnds", json!(true), unread, "trimEnds"),
         ("unlistedControl", json!(false), unread, "unlistedControl"),
@@ -1132,7 +1127,7 @@ fn a_helix_about_a_sketch_axis_binds_its_driving_quantities() {
                     ("height", " mm"),
                     ("revolutions", ""),
                 ] {
-                    review::parameter(helix, key)["expression"] = json!(format!("3{unit} * 2"));
+                    review::parameter(helix, key)["expression"] = json!(format!("3{unit} * 1.5"));
                 }
             }
         });
@@ -1146,6 +1141,10 @@ fn a_helix_about_a_sketch_axis_binds_its_driving_quantities() {
                     "value":crate::reader::id("parameter", &format!("helix/{native}"))}),
                 "{law} {field}: {helix}"
             );
+            let id = crate::reader::id("parameter", &format!("helix/{native}"));
+            let parameters = &result.ir().design.parameters;
+            let bound = parameters.iter().find(|row| row.id.as_str() == id).unwrap();
+            assert!(bound.value.is_some(), "{law} {native}: {bound:?}");
         }
         review::validate(result);
     }
