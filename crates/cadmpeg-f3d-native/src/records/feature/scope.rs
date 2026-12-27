@@ -3978,7 +3978,9 @@ impl DesignParameterScope {
         // The reference-table stride shows the reference spelling: 11-byte
         // plain references or 51-byte typed references. Where no table shows
         // it, the length of the tail does.
-        let typed = reference_table_stride(&draft).map_or_else(
+        // A table that fits neither width fails the offset checks below.
+        let stride = reference_table_stride(&draft);
+        let typed = stride.map_or_else(
             || {
                 let label = draft
                     .label
@@ -4178,6 +4180,7 @@ impl DesignParameterScope {
         {
             return Err(fail("reference_count_offset/reference_members"));
         }
+        let stride = stride.unwrap_or(11);
         let mut expected = draft
             .reference_count_offset
             .checked_add(5)
