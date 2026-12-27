@@ -208,6 +208,17 @@ pub(crate) fn release_extrude_body_target_groups(
     groups: &mut [DesignConstructionOperandGroup],
     operands: &[DesignBodyRecipeOperand],
 ) {
+    let members = operands
+        .iter()
+        .filter_map(|operand| {
+            Some((
+                native_stream(&operand.id),
+                operand.scope_record_index,
+                operand.owner.group()?,
+                operand.record_index(),
+            ))
+        })
+        .collect::<HashSet<_>>();
     for group in groups.iter_mut() {
         let DesignConstructionOperandRole::ExtrudeFaces {
             encoding: DesignExtrudeFaceEncoding::SelectedStart,
@@ -218,15 +229,13 @@ pub(crate) fn release_extrude_body_target_groups(
         };
         let stream = native_stream(&group.id);
         let selects_bodies = !group.members().is_empty()
-            && group.members().iter().enumerate().all(|(ordinal, member)| {
-                u32::try_from(ordinal).is_ok_and(|ordinal| {
-                    operands.iter().any(|operand| {
-                        native_stream(&operand.id) == stream
-                            && operand.scope_record_index == group.scope_record_index
-                            && operand.owner.group() == Some((group.record_index, ordinal))
-                            && operand.record_index() == member.value
-                    })
-                })
+            && (0..).zip(group.members()).all(|(ordinal, member)| {
+                members.contains(&(
+                    stream,
+                    group.scope_record_index,
+                    (group.record_index, ordinal),
+                    member.value,
+                ))
             });
         if selects_bodies {
             group.operand_role = DesignConstructionOperandRole::Other(DesignOperandRole::ROLE_0X5);

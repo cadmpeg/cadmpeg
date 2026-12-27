@@ -14,7 +14,8 @@ use cadmpeg_ir::document::{CadIr, SourceMeta};
 use cadmpeg_ir::examples::unit_cube;
 
 use crate::codec::StepCodec;
-use crate::options::{StepSchema, StepWriteOptions};
+use crate::dialect::StepSchema;
+use crate::options::StepWriteOptions;
 use crate::test_support::exchange::decode_source;
 
 /// A decoded STEP document whose `FILE_SCHEMA` declares `identifier`.

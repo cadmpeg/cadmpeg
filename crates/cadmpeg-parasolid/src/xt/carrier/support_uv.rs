@@ -864,9 +864,7 @@ fn unseeded_nurbs_surface_parameters_with_index_and_budget(
     fit_tolerance: f64,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
-    let coarse = if let Some(domain) =
-        surface_parameter_domain_with_index(index, surface_id, geometry_budget.ctx)?
-    {
+    let coarse = if let Some(domain) = surface_parameter_domain_with_index(index, surface_id) {
         coarse_model_surface_parameters(index, surface_id, point, domain, geometry_budget)?
     } else {
         None
@@ -2891,15 +2889,32 @@ fn attempt_support_uv_lane(
                     let candidate = match &surface.geometry {
                         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
                             if let Some(seed) = seed {
-                                fit_nurbs_surface_parameter_locally(
-                                    geometry_budget.ctx,
-                                    nurbs,
-                                    *point,
-                                    Some(seed),
-                                    solve_tolerance,
-                                    geometry_budget,
-                                )?
-                                .map(|parameters| (parameters.get(), true))
+                                let tight = if origin == SeedOrigin::Decoded
+                                    && solve_tolerance > LINEAR_RESOLUTION_MM
+                                {
+                                    fit_nurbs_surface_parameter_locally(
+                                        geometry_budget.ctx,
+                                        nurbs,
+                                        *point,
+                                        Some(seed),
+                                        LINEAR_RESOLUTION_MM,
+                                        geometry_budget,
+                                    )?
+                                } else {
+                                    None
+                                };
+                                let fitted = match tight {
+                                    Some(parameters) => Some(parameters),
+                                    None => fit_nurbs_surface_parameter_locally(
+                                        geometry_budget.ctx,
+                                        nurbs,
+                                        *point,
+                                        Some(seed),
+                                        solve_tolerance,
+                                        geometry_budget,
+                                    )?,
+                                };
+                                fitted.map(|parameters| (parameters.get(), true))
                             } else {
                                 unseeded_nurbs_surface_parameters_with_index_and_budget(
                                     model_index,
@@ -2925,16 +2940,7 @@ fn attempt_support_uv_lane(
                                 BlendSectionDomain::Canonical
                             };
                             let mut parameters =
-                            super::revolution::axis_revolution_surface_parameters_with_index_and_budget(
-                                model_index,
-                                surface_id,
-                                *point,
-                                seed,
-                                solve_tolerance,
-                                geometry_budget,
-                            )?;
-                            if parameters.is_none() {
-                                parameters = super::sweep::linear_sweep_surface_parameters_with_index_and_budget(
+                                super::swept::swept_surface_parameters_with_index_and_budget(
                                     model_index,
                                     surface_id,
                                     *point,
@@ -2942,7 +2948,6 @@ fn attempt_support_uv_lane(
                                     solve_tolerance,
                                     geometry_budget,
                                 )?;
-                            }
                             if parameters.is_none() && source_chart_available {
                                 if let Some((source_pcurve, source_surface)) =
                                     source_pcurve.zip(other_surface_id)
@@ -3046,7 +3051,7 @@ fn attempt_support_uv_lane(
                                     geometry_budget,
                                 )?;
                             }
-                            if parameters.is_none() {
+                            if parameters.is_none() && seed.is_none() {
                                 let mut uncached_grid = None;
                                 if !grids.contains(surface_id) {
                                     let grid = blend_surface_parameter_grid_with_index_and_budget(
@@ -3055,9 +3060,8 @@ fn attempt_support_uv_lane(
                                         0,
                                         geometry_budget,
                                     )?;
-                                    if origin == SeedOrigin::Decoded
-                                        && (!geometry_budget.exhausted()
-                                            || lane_geometry_budget.exhausted())
+                                    if !geometry_budget.exhausted()
+                                        || lane_geometry_budget.exhausted()
                                     {
                                         grids.insert(surface_id.clone(), grid);
                                     } else {

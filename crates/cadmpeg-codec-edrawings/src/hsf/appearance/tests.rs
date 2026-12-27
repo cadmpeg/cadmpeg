@@ -1244,10 +1244,9 @@ fn face_colours_for_body0(ir: &CadIr, is_assembly: bool) -> Vec<Option<[u8; 3]>>
 
     let body0 = &ir.geometry.bodies[0];
     let path = is_assembly.then(|| {
-        OccurrencePath(vec![PathStep {
-            occurrence: StepRef::Occurrence(ir.model.occurrences[0].id.clone()),
-            configuration: None,
-        }])
+        OccurrencePath(vec![PathStep::new(StepRef::Occurrence(
+            ir.model.occurrences[0].id.clone(),
+        ))])
     });
     let body_regions: std::collections::BTreeSet<_> = ir
         .geometry
@@ -1508,12 +1507,11 @@ fn locked_node_without_colour_keeps_sub_transparency_over_body_colour() {
         let body0 = &ir.geometry.bodies[0];
         let path = as_assembly.then(|| {
             cadmpeg_ir::design::selection::OccurrencePath(vec![
-                cadmpeg_ir::design::selection::PathStep {
-                    occurrence: cadmpeg_ir::design::selection::StepRef::Occurrence(
+                cadmpeg_ir::design::selection::PathStep::new(
+                    cadmpeg_ir::design::selection::StepRef::Occurrence(
                         ir.model.occurrences[0].id.clone(),
                     ),
-                    configuration: None,
-                },
+                ),
             ])
         });
         let regions: std::collections::BTreeSet<_> = ir
