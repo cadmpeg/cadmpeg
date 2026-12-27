@@ -280,10 +280,8 @@ mod tests {
                         inputs: reference
                             .into_iter()
                             .map(|reference| ConstructionInput {
-                                role: None,
                                 reference: Some(reference),
-                                value: None,
-                                reversed: None,
+                                ..ConstructionInput::new()
                             })
                             .collect(),
                         after: Vec::new(),

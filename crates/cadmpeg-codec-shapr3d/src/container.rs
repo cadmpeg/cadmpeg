@@ -250,16 +250,13 @@ fn read_metadata(
         );
         return Ok(None);
     }
-    let view = match snapshot.open(ctx, METADATA_MEMBER) {
-        Ok(view) => view,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(error) => {
-            losses.push(
-                Shapr3dLossCode::MetadataUnreadable
-                    .note(format!("`.metadata` member could not be expanded: {error}")),
-            );
-            return Ok(None);
-        }
+    let Some(view) = Shapr3dLossCode::MetadataUnreadable.optional(
+        snapshot.open(ctx, METADATA_MEMBER),
+        "`.metadata` member could not be expanded",
+        losses,
+    )?
+    else {
+        return Ok(None);
     };
     let Ok(text) = std::str::from_utf8(view.window()) else {
         losses.push(
@@ -267,16 +264,13 @@ fn read_metadata(
         );
         return Ok(None);
     };
-    let value = match ctx.parse_json_value(text, "Shapr3D .metadata") {
-        Ok(value) => value,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(error) => {
-            losses.push(
-                Shapr3dLossCode::MetadataUnreadable
-                    .note(format!("`.metadata` JSON could not be parsed: {error}")),
-            );
-            return Ok(None);
-        }
+    let Some(value) = Shapr3dLossCode::MetadataUnreadable.optional(
+        ctx.parse_json_value(text, "Shapr3D .metadata"),
+        "`.metadata` JSON could not be parsed",
+        losses,
+    )?
+    else {
+        return Ok(None);
     };
     let Some(object) = value.as_object() else {
         losses.push(

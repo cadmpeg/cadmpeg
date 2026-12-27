@@ -1,4 +1,3 @@
-use crate::design::decode::scopes::point_data::POINT_DATA_TYPE_GUID;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::bytes::reference_fields::ReadField;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
@@ -7,6 +6,7 @@ use cadmpeg_f3d_native::records::feature::work_axes::{
     DesignWorkAxisSource,
 };
 use cadmpeg_f3d_native::records::feature::work_geometry::PointDirectionVersion;
+use cadmpeg_f3d_native::records::feature::work_geometry::POINT_DATA_TYPE_GUID;
 use cadmpeg_ir::design::construction::{
     AxisValue, ConstructionInput, InputReference, InputRole, Relation, Subject,
 };

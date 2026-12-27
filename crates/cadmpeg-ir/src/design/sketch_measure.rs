@@ -358,11 +358,10 @@ impl Shape {
         match curve {
             PlanarCurve::Point(point) => Some(Self::point(at(point))),
             PlanarCurve::Line { start, end } => Self::segment(at(start), at(end)),
-            PlanarCurve::InfiniteLine { through, direction } => Some(Self::Line(Straight {
-                through: plane(at(through)),
-                direction: plane(direction.get()),
-                length: None,
-            })),
+            PlanarCurve::InfiniteLine { through, direction } => Some(Self::Line(Straight::new(
+                plane(at(through)),
+                plane(direction.get()),
+            ))),
             PlanarCurve::Circle { center, radius } => {
                 Some(Self::circle(at(center), radius.get(), None))
             }
@@ -404,9 +403,11 @@ impl Shape {
                 let direction = Vector3::from(line.direction());
                 let start = curve.range.map_or(0.0, IncreasingParameterInterval::lower);
                 Some(Self::Line(Straight {
-                    through: Vector3::new(origin.x, origin.y, origin.z) + direction.scale(start),
-                    direction,
                     length: curve.range.map(|range| range.upper() - range.lower()),
+                    ..Straight::new(
+                        Vector3::new(origin.x, origin.y, origin.z) + direction.scale(start),
+                        direction,
+                    )
                 }))
             }
         }
@@ -415,13 +416,7 @@ impl Shape {
     /// The origin or an axis of a sketch, in its plane.
     #[must_use]
     pub fn of_frame(entity: PrincipalEntity) -> Option<Self> {
-        let axis = |direction| {
-            Self::Line(Straight {
-                through: plane([0.0; 2]),
-                direction: plane(direction),
-                length: None,
-            })
-        };
+        let axis = |direction| Self::Line(Straight::new(plane([0.0; 2]), plane(direction)));
         match entity {
             PrincipalEntity::Origin => Some(Self::point([0.0; 2])),
             PrincipalEntity::XAxis => Some(axis([1.0, 0.0])),

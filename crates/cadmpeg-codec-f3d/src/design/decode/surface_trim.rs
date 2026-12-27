@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Decode the cell table and the removed pieces of a `SurfaceTrim` operation.
 
-use crate::design::decode::scopes::shared_frames::zeros_in;
 use cadmpeg_core::container::ContainerRole;
+use cadmpeg_f3d_native::bytes::zeros_in;
+use cadmpeg_f3d_native::bytes::{empty_prologue_end, marked_references};
 
 use crate::container::ContainerScan;
 use crate::design::decode::deleted_members::timestamp_table_spans_by_owner;
@@ -13,7 +14,6 @@ use crate::layout::indexed_design_record_header as header;
 use crate::layout::surface_trim_cell_entry as cell_entry;
 use crate::layout::surface_trim_cell_table_prefix as cell_table;
 use crate::layout::surface_trim_piece_list_prefix as piece_list;
-use crate::layout::surface_trim_scope_header as scope_header;
 use crate::metastream::{
     indexed_record_header_at, next_indexed_record_offset, IndexedRecordOffsets,
 };
@@ -31,40 +31,16 @@ use cadmpeg_f3d_native::records::feature::{
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
-const MARKED_REFERENCE_LEN: usize = 11;
-
-fn marked_references(bytes: &[u8], view: &mut View<'_>) -> Option<Vec<u32>> {
-    let count = view.u32_le()?;
-    let count = view.counted(u64::from(count), MARKED_REFERENCE_LEN)?.get();
-    let start = view.position();
-    view.take(count.checked_mul(MARKED_REFERENCE_LEN)?)?;
-    (0..count)
-        .map(|ordinal| {
-            let at = start.checked_add(ordinal.checked_mul(MARKED_REFERENCE_LEN)?)?;
-            marked_record_reference(bytes, at)
-        })
-        .collect()
-}
-
 fn removed_pieces(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
 ) -> Option<Vec<DesignSurfaceTrimPiece>> {
     let start = usize::try_from(scope.byte_offset()).ok()?;
-    let header = bytes.get(start..)?.get(..scope_header::LEN)?;
-    if !zeros_in(header, scope_header::ZERO_RUN..scope_header::PROPERTY_FLAG) {
-        return None;
-    }
     let mut view = View::over_retained(bytes);
-    view.seek(start.checked_add(scope_header::LEN)?)?;
-    match header[scope_header::PROPERTY_FLAG] {
-        0 => {}
-        1 if view.u32_le()? == 0 => {}
-        _ => return None,
-    }
+    view.seek(empty_prologue_end(bytes, start)?)?;
     let mut pieces = Vec::new();
-    for (region_ordinal, list) in marked_references(bytes, &mut view)?.into_iter().enumerate() {
+    for (region_ordinal, list) in marked_references(&mut view)?.into_iter().enumerate() {
         let mut frames = records.frames(list);
         let (primary, paired) = frames.next().filter(|_| frames.next().is_none())?;
         let zeros = primary.checked_add(piece_list::ZERO_RUN)?;
@@ -74,7 +50,7 @@ fn removed_pieces(
         }
         let mut view = View::over_retained(bytes.get(..paired)?);
         view.seek(count_at)?;
-        let recipes = marked_references(bytes, &mut view)?;
+        let recipes = marked_references(&mut view)?;
         if !view.is_empty() {
             return None;
         }

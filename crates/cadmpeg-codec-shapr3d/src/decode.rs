@@ -10,6 +10,7 @@ use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::document::SourceMeta;
 use cadmpeg_ir::products::ExternalDocument;
 use cadmpeg_ir::report::decode::DecodeTransfer;
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::{CadIr, SourceFidelity};
 
 use crate::bodies;
@@ -78,246 +79,132 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             OpenedSource::RawSqlite(view) => Some(*view),
         };
         if let Some(workspace) = workspace {
-            match SqliteDb::open(workspace, ctx)
-                .and_then(|db| db.summarize().map(|summary| (db, summary)))
-            {
-                Ok((db, summary)) => {
-                    record_workspace_metadata(&summary, &mut attributes, &mut declared);
-                    let mut scan_capped = summary.scan_capped;
-                    let mut shared_names: Option<HistoryNameTable> = None;
-                    let mut names_loaded = false;
-                    let mut shared_calls: Option<CallTable> = None;
-                    let mut calls_loaded = false;
-                    let mut shared_replay: Option<ReplayResult> = None;
-                    let empty_names = HistoryNameTable::default();
-                    let mut body_sources = Vec::new();
-                    let mut partition_topologies = BTreeMap::new();
-                    let mut imported_topologies = BTreeMap::new();
-                    if ctx.depth().scope().holds(ArenaClass::Model) {
-                        names_loaded = true;
-                        shared_names = match HistoryNameTable::load(&db) {
-                            Ok(table) => {
-                                scan_capped |= table.scan_capped() || table.dedup_capped();
-                                Some(table)
-                            }
-                            Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => {
-                                return Err(error);
-                            }
-                            Err(error) => {
-                                losses.push(Shapr3dLossCode::WorkspaceUnreadable.note(format!(
-                                    "`workspace` HistoryNames table could not be read: {error}"
-                                )));
-                                None
-                            }
-                        };
-                        calls_loaded = true;
-                        shared_calls = match names::read_calls(&db) {
-                            Ok(table) => {
-                                scan_capped |= table.scan_capped;
-                                Some(table)
-                            }
-                            Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => {
-                                return Err(error);
-                            }
-                            Err(error) => {
-                                losses.push(Shapr3dLossCode::WorkspaceUnreadable.note(format!(
-                                    "`workspace` call records could not be read: {error}; deleted partitions could not be filtered"
-                                )));
-                                None
-                            }
-                        };
-                        shared_replay = shared_calls
-                            .as_ref()
-                            .map(|calls| {
-                                names::replay_instances(
-                                    calls,
-                                    shared_names.as_ref().unwrap_or(&empty_names),
-                                )
-                            })
-                            .transpose()?;
-                        let collect_history_topology = summary.has_history_tables
-                            && ctx.depth().scope().holds(ArenaClass::Design);
-                        let outcome = bodies::decode_bodies(
-                            ctx,
+            let read = SqliteDb::open(workspace, ctx)
+                .and_then(|db| db.summarize().map(|summary| (db, summary)));
+            if let Some((db, summary)) = workspace_part("SQLite catalog", read, &mut losses)? {
+                record_workspace_metadata(&summary, &mut attributes, &mut declared);
+                let mut scan_capped = summary.scan_capped;
+                let model = ctx.depth().scope().holds(ArenaClass::Model);
+                let design = ctx.depth().scope().holds(ArenaClass::Design);
+                let has_timeline = db.has_table("HistoryTreeNodes");
+                let shared = if model || (design && summary.has_history_tables && has_timeline) {
+                    SharedHistory::load(&db, &mut losses)?
+                } else {
+                    SharedHistory::default()
+                };
+                scan_capped |= shared.scan_capped;
+                let mut body_sources = Vec::new();
+                let mut partition_topologies = BTreeMap::new();
+                let mut imported_topologies = BTreeMap::new();
+                if model {
+                    let collect_history_topology = summary.has_history_tables && design;
+                    let outcome = bodies::decode_bodies(
+                        ctx,
+                        &db,
+                        shared.replay.as_ref(),
+                        collect_history_topology,
+                        &mut ir,
+                        &mut source_fidelity,
+                        &mut losses,
+                    )?;
+                    model_transferred = outcome.transferred;
+                    scan_capped |= outcome.scan_capped;
+                    body_sources = outcome.body_sources;
+                    partition_topologies = outcome.partition_topologies;
+                    imported_topologies = outcome.imported_topologies;
+                }
+                if model_transferred {
+                    if let Some(root) = ir.state_root_definition(
+                        ctx,
+                        root_definition_id(),
+                        ExternalDocument::default(),
+                    )? {
+                        let root = root.id.clone();
+                        ir.display_unresolved_meshes(&root);
+                    }
+                }
+                if model {
+                    if let (Some(names), Some(calls), Some(replay)) = (
+                        shared.names.as_ref(),
+                        shared.calls.as_ref(),
+                        shared.replay.as_ref(),
+                    ) {
+                        let read = items::read_workspace_items_with_history(
                             &db,
-                            shared_replay.as_ref(),
-                            collect_history_topology,
-                            &mut ir,
-                            &mut source_fidelity,
-                            &mut losses,
-                        )?;
-                        model_transferred = outcome.transferred;
-                        scan_capped |= outcome.scan_capped;
-                        body_sources = outcome.body_sources;
-                        partition_topologies = outcome.partition_topologies;
-                        imported_topologies = outcome.imported_topologies;
-                    }
-                    if model_transferred {
-                        if let Some(root) = ir.state_root_definition(
-                            ctx,
-                            root_definition_id(),
-                            ExternalDocument::default(),
-                        )? {
-                            let root = root.id.clone();
-                            ir.display_unresolved_meshes(&root);
+                            &summary.settings,
+                            names,
+                            calls,
+                            replay,
+                        );
+                        if let Some(ws_items) = workspace_part("item metadata", read, &mut losses)?
+                        {
+                            scan_capped |= ws_items.scan_capped;
+                            items::apply_to_ir(&ws_items, &body_sources, &mut ir, &mut losses)?;
                         }
                     }
-                    if ctx.depth().scope().holds(ArenaClass::Model) {
-                        if let (Some(names), Some(calls), Some(replay)) = (
-                            shared_names.as_ref(),
-                            shared_calls.as_ref(),
-                            shared_replay.as_ref(),
-                        ) {
-                            match items::read_workspace_items_with_history(
-                                &db,
-                                &summary.settings,
-                                names,
-                                calls,
-                                replay,
-                            ) {
-                                Ok(ws_items) => {
-                                    scan_capped |= ws_items.scan_capped;
-                                    items::apply_to_ir(
-                                        &ws_items,
-                                        &body_sources,
-                                        &mut ir,
-                                        &mut losses,
-                                    )?;
-                                }
-                                Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => {
-                                    return Err(error);
-                                }
-                                Err(error) => {
-                                    losses.push(Shapr3dLossCode::WorkspaceUnreadable.note(
-                                        format!(
-                                            "`workspace` item metadata could not be read: {error}"
-                                        ),
-                                    ));
-                                }
-                            }
-                        }
+                }
+                let has_construction_tables = db.has_table("ConstructionGeometryPlanes")
+                    || db.has_table("ConstructionGeometryLines");
+                if summary.has_sketch_tables || has_construction_tables {
+                    if design {
+                        sketch::decode_into(ctx, &db, &mut ir, &mut losses)?;
+                    } else {
+                        holds_design = true;
                     }
-                    let has_construction_tables = db.has_table("ConstructionGeometryPlanes")
-                        || db.has_table("ConstructionGeometryLines");
-                    if summary.has_sketch_tables || has_construction_tables {
-                        if ctx.depth().scope().holds(ArenaClass::Design) {
-                            sketch::decode_into(ctx, &db, &mut ir, &mut losses)?;
-                        } else {
-                            holds_design = true;
-                        }
-                    }
-                    if summary.has_history_tables {
-                        if ctx.depth().scope().holds(ArenaClass::Design) {
-                            if db.has_table("HistoryTreeNodes") {
-                                if !names_loaded {
-                                    shared_names = match HistoryNameTable::load(&db) {
-                                        Ok(table) => {
-                                            scan_capped |=
-                                                table.scan_capped() || table.dedup_capped();
-                                            Some(table)
-                                        }
-                                        Err(
-                                            error @ (CodecError::ResourceLimit(_)
-                                            | CodecError::Io(_)),
-                                        ) => return Err(error),
-                                        Err(error) => {
-                                            losses.push(Shapr3dLossCode::WorkspaceUnreadable.note(
-                                                format!(
-                                                    "`workspace` HistoryNames table could not be read: {error}"
-                                                ),
-                                            ));
-                                            None
-                                        }
-                                    };
-                                }
-                                if !calls_loaded {
-                                    shared_calls = match names::read_calls(&db) {
-                                        Ok(table) => {
-                                            scan_capped |= table.scan_capped;
-                                            Some(table)
-                                        }
-                                        Err(
-                                            error @ (CodecError::ResourceLimit(_)
-                                            | CodecError::Io(_)),
-                                        ) => return Err(error),
-                                        Err(error) => {
-                                            losses.push(Shapr3dLossCode::WorkspaceUnreadable.note(
-                                                format!(
-                                                    "`workspace` call records could not be read: {error}"
-                                                ),
-                                            ));
-                                            None
-                                        }
-                                    };
-                                    shared_replay = shared_calls
-                                        .as_ref()
-                                        .map(|calls| {
-                                            names::replay_instances(
-                                                calls,
-                                                shared_names.as_ref().unwrap_or(&empty_names),
-                                            )
-                                        })
-                                        .transpose()?;
-                                }
-                                if let Some(names) = shared_names.as_ref() {
-                                    let bodies_by_instance: BTreeMap<
-                                        (i64, i64),
-                                        cadmpeg_ir::ids::BodyId,
-                                    > = body_sources
-                                        .iter()
-                                        .filter_map(|src| {
-                                            Some((
-                                                (src.partition_id?, src.instance_tag?),
-                                                src.body_id.clone(),
-                                            ))
-                                        })
-                                        .collect();
-                                    let loaded = history::decode_into(
-                                        &db,
-                                        &summary.settings,
-                                        &history::HistoryInputs {
-                                            names,
-                                            calls: shared_calls.as_ref(),
-                                            replay: shared_replay.as_ref(),
-                                            bodies_by_instance: &bodies_by_instance,
-                                            partition_topologies: &partition_topologies,
-                                            imported_topologies: &imported_topologies,
-                                        },
-                                        &mut ir,
-                                        &mut losses,
-                                    )?;
-                                    if !loaded {
-                                        losses.push(Shapr3dLossCode::HistoryTreeIncomplete.note(
+                }
+                if summary.has_history_tables {
+                    if design {
+                        if has_timeline {
+                            if let Some(names) = shared.names.as_ref() {
+                                let bodies_by_instance: BTreeMap<
+                                    (i64, i64),
+                                    cadmpeg_ir::ids::BodyId,
+                                > = body_sources
+                                    .iter()
+                                    .filter_map(|src| {
+                                        Some((
+                                            (src.partition_id?, src.instance_tag?),
+                                            src.body_id.clone(),
+                                        ))
+                                    })
+                                    .collect();
+                                let loaded = history::decode_into(
+                                    &db,
+                                    &summary.settings,
+                                    &history::HistoryInputs {
+                                        names,
+                                        calls: shared.calls.as_ref(),
+                                        replay: shared.replay.as_ref(),
+                                        bodies_by_instance: &bodies_by_instance,
+                                        partition_topologies: &partition_topologies,
+                                        imported_topologies: &imported_topologies,
+                                    },
+                                    &mut ir,
+                                    &mut losses,
+                                )?;
+                                if !loaded {
+                                    losses.push(Shapr3dLossCode::HistoryTreeIncomplete.note(
                                             "HistoryTreeNodes table could not be decoded into a timeline",
                                         ));
-                                    }
-                                } else {
-                                    losses.push(Shapr3dLossCode::HistoryTreeIncomplete.note(
-                                        "history decoding skipped because HistoryNames could not be read",
-                                    ));
                                 }
                             } else {
                                 losses.push(Shapr3dLossCode::HistoryTreeIncomplete.note(
-                                    "workspace carries history tables without a HistoryTreeNodes table",
-                                ));
+                                        "history decoding skipped because HistoryNames could not be read",
+                                    ));
                             }
                         } else {
-                            holds_design = true;
+                            losses.push(Shapr3dLossCode::HistoryTreeIncomplete.note(
+                                "workspace carries history tables without a HistoryTreeNodes table",
+                            ));
                         }
+                    } else {
+                        holds_design = true;
                     }
-                    if scan_capped || db.scan_capped() {
-                        losses.push(Shapr3dLossCode::WorkspaceScanCapped.note(
+                }
+                if scan_capped || db.scan_capped() {
+                    losses.push(Shapr3dLossCode::WorkspaceScanCapped.note(
                             "SQLite catalog or table scan reached its work bound; output may be incomplete",
                         ));
-                    }
-                }
-                Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => {
-                    return Err(error);
-                }
-                Err(error) => {
-                    losses.push(Shapr3dLossCode::WorkspaceUnreadable.note(format!(
-                        "`workspace` SQLite catalog could not be read: {error}"
-                    )));
                 }
             }
         }
@@ -342,7 +229,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
 fn open_workspace<'a>(
     ctx: &DecodeContext<'a>,
     snapshot: &cadmpeg_container::ArchiveSnapshot<'a>,
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    losses: &mut Vec<LossNote>,
 ) -> Result<Option<View<'a>>, CodecError> {
     let Some(entry) = snapshot.entry(WORKSPACE_MEMBER) else {
         return Ok(None);
@@ -354,16 +241,58 @@ fn open_workspace<'a>(
         )));
         return Ok(None);
     }
-    match snapshot.open(ctx, WORKSPACE_MEMBER) {
-        Ok(view) => Ok(Some(view)),
-        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-        Err(error) => {
+    let opened = ctx.run_part(|| snapshot.open(ctx, WORKSPACE_MEMBER))?;
+    Ok(opened
+        .map_err(|error| {
             losses.push(
                 Shapr3dLossCode::WorkspaceUnreadable
                     .note(format!("`workspace` could not be expanded: {error}")),
             );
-            Ok(None)
-        }
+        })
+        .ok())
+}
+
+/// What `read` gives of the workspace, or a loss that names `what`.
+fn workspace_part<T>(
+    what: &str,
+    read: Result<T, CodecError>,
+    losses: &mut Vec<LossNote>,
+) -> Result<Option<T>, CodecError> {
+    Shapr3dLossCode::WorkspaceUnreadable.optional(
+        read,
+        format_args!("`workspace` {what} could not be read"),
+        losses,
+    )
+}
+
+/// The history tables that the bodies, the items and the timeline share.
+#[derive(Default)]
+struct SharedHistory {
+    names: Option<HistoryNameTable>,
+    calls: Option<CallTable>,
+    replay: Option<ReplayResult>,
+    scan_capped: bool,
+}
+
+impl SharedHistory {
+    fn load(db: &SqliteDb<'_>, losses: &mut Vec<LossNote>) -> Result<Self, CodecError> {
+        let names = workspace_part("HistoryNames table", HistoryNameTable::load(db), losses)?;
+        let calls = workspace_part("call records", names::read_calls(db), losses)?;
+        let scan_capped = names
+            .as_ref()
+            .is_some_and(|table| table.scan_capped() || table.dedup_capped())
+            || calls.as_ref().is_some_and(|table| table.scan_capped);
+        let unnamed = HistoryNameTable::default();
+        let replay = calls
+            .as_ref()
+            .map(|calls| names::replay_instances(calls, names.as_ref().unwrap_or(&unnamed)))
+            .transpose()?;
+        Ok(Self {
+            names,
+            calls,
+            replay,
+            scan_capped,
+        })
     }
 }
 

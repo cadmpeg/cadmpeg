@@ -5,8 +5,8 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, WorkBudget}
 use cadmpeg_ir::transform::Transform;
 
 use super::{Located, Locations};
-use crate::brep::location_identity::LocationIdentityError;
-use crate::brep::{LocationFactor, Tables, TextLocation, TextTShapes};
+use crate::location_identity::LocationIdentityError;
+use crate::{LocationFactor, Tables, TextLocation, TextTShapes};
 
 fn with_locations(test: impl FnOnce(&DecodeContext<'_>, Tables<'_>)) {
     let rows = [

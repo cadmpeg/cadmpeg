@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-use std::collections::BTreeSet;
 
 use super::{Border, Face, Faces};
 
@@ -7,14 +6,7 @@ use super::{Border, Face, Faces};
 fn disjoint_single_loop_parts_do_not_need_face_masks() {
     let count = 4096;
     let faces = Faces {
-        bounded: (0..count)
-            .map(|_| Face {
-                outer: Vec::new(),
-                holes: Vec::new(),
-                pinched: false,
-                open: BTreeSet::new(),
-            })
-            .collect(),
+        bounded: (0..count).map(|_| Face::new(false)).collect(),
         pinched_outside: false,
         edges: (0..count)
             .map(|i| Border {

@@ -219,3 +219,21 @@ fn failed_plain_split_preserves_the_original_bounded_bytes() {
     assert_eq!(fields[0].registry_tail, &bytes[1 + b"m_first".len()..next]);
     assert_eq!(fields[1].name, "m_next");
 }
+
+#[test]
+fn field_definitions_scans_past_256_bytes_of_plain_declarations() {
+    let mut bytes = Vec::new();
+    append_declaration(&mut bytes, b"m_first", &[0x01, 0x01]);
+    for i in 0..20 {
+        let name = format!("plain_field_{i:02}");
+        append_declaration(&mut bytes, name.as_bytes(), &[0x01, 0x01]);
+    }
+    append_declaration(&mut bytes, b"m_last", &[0x01, 0x01]);
+    crate::test_support::with_decode_context(|_ctx| {
+        let owners = std::num::NonZeroUsize::new(2);
+        let all = super::all_field_definitions(&bytes, 0, bytes.len(), owners);
+        let scanned = super::field_definitions(&bytes, 0, bytes.len(), owners).unwrap();
+        assert_eq!(scanned, all);
+        assert_eq!(scanned.last().map(|f| f.name), Some("m_last"));
+    });
+}
