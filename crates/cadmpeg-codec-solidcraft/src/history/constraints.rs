@@ -321,14 +321,12 @@ impl SketchScope<'_> {
         native_options: NativeOptions,
     ) {
         relations.constraints.push(SketchConstraint {
-            id: make::constraint_id(&format!("{}:{name}", self.key)),
-            sketch: self.sketch.clone(),
-            relation,
-            name: None,
-            active: None,
             native_options,
-            source_settings: NativeOptions::new(),
-            native_ref: None,
+            ..SketchConstraint::new(
+                make::constraint_id(&format!("{}:{name}", self.key)),
+                self.sketch.clone(),
+                relation,
+            )
         });
     }
 }

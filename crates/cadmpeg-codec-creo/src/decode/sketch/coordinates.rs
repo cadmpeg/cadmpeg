@@ -32,7 +32,7 @@ use super::skamp::{
     SectionPointSource, SectionSymmetryAxis,
 };
 use crate::decode::sketch_transfer::constraints::{
-    disabled_relation_ids, section_linear_distance_vectors,
+    relation_incidences, section_linear_distance_vectors,
 };
 use crate::decode::sketch_transfer::loci::{
     active_complete_section_skamps, section_skamp_arc_midpoint_source,
@@ -429,7 +429,7 @@ pub(in crate::decode) fn resolved_section_coordinates_with_losses(
     let mut auxiliary_scalar_values = section_equation_scalar_seed_values(definition);
     propagate_section_equation_scalar_equality_values(definition, &mut auxiliary_scalar_values);
     let mut linear_dimension_candidates = Vec::new();
-    let disabled = disabled_relation_ids(definition);
+    let incidences = relation_incidences(definition);
     for relation in definition
         .relations
         .iter()
@@ -437,7 +437,7 @@ pub(in crate::decode) fn resolved_section_coordinates_with_losses(
         .flat_map(|table| &table.rows)
     {
         let Some((first, second)) = (|| {
-            if disabled.contains(&relation.relation_id) {
+            if incidences.disabled(relation.relation_id) {
                 return None;
             }
             if relation.relation_type != 0 {

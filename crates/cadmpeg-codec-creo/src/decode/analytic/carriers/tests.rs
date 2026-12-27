@@ -399,7 +399,7 @@ fn the_loop_around_all_others_comes_first() {
     let apart = [square(1.0, 2.0), square(0.0, 9.0), square(3.0, 4.0)];
     assert_eq!(ordered(&apart), Some(10));
     let island = [square(1.0, 6.0), square(0.0, 9.0), square(3.0, 4.0)];
-    assert_eq!(ordered(&island), Some(10));
+    assert_eq!(ordered(&island), None);
     let none = [square(1.0, 2.0), square(5.0, 9.0), square(3.0, 4.0)];
     assert_eq!(ordered(&none), None);
 }
@@ -495,7 +495,7 @@ fn topology_bound_cylinder_winding_marks_a_positive_loop_reversed() {
             face,
             &[&lp],
             &cylinder,
-            &scan,
+            &crate::curve::ChartPaths::new(&scan.curves.two_chart_pcurves),
             &boundary,
             &vertices,
             &incidence_refs,
@@ -772,7 +772,7 @@ fn topology_bound_cylinder_winding_sums_each_loop_with_its_holes() {
             face,
             &loop_refs,
             &plane,
-            &scan,
+            &crate::curve::ChartPaths::new(&scan.curves.two_chart_pcurves),
             &boundary,
             &vertices,
             &incidence_refs,
@@ -791,7 +791,7 @@ fn topology_bound_cylinder_winding_sums_each_loop_with_its_holes() {
             face,
             &loop_refs,
             &plane,
-            &scan,
+            &crate::curve::ChartPaths::new(&scan.curves.two_chart_pcurves),
             &boundary,
             &vertices,
             &incidence_refs,

@@ -41,6 +41,16 @@ pub(super) fn unique_feature_section_transform(
     Some(transform)
 }
 
+/// The section transforms that `unique_feature_section_transform` finds.
+pub(super) fn unique_section_transforms(
+    transforms: &[crate::placement::FeatureSectionTransform],
+) -> impl Iterator<Item = &crate::placement::FeatureSectionTransform> {
+    transforms.iter().filter(|transform| {
+        unique_feature_section_transform(transforms, transform.definition_id, transform.offset)
+            .is_some()
+    })
+}
+
 pub(super) fn unique_feature_definition_for_transform<'a>(
     definitions: &'a [crate::feature::definitions::FeatureDefinition],
     transform: &crate::placement::FeatureSectionTransform,
