@@ -65,6 +65,19 @@ pub(crate) fn within(point: Point2, loops: &[Vec<PlanarSegment>]) -> bool {
         == 1
 }
 
+/// The other face at `edge` of `face`.
+pub(crate) fn face_beside(
+    index: &HistoricalTopologyIndex<'_>,
+    (face, edge): (i64, i64),
+) -> Option<i64> {
+    let owners = index.edge_faces(edge).collect::<Option<Vec<_>>>()?;
+    match owners[..] {
+        [first, second] if first == face && second != face => Some(second),
+        [first, second] if second == face && first != face => Some(first),
+        _ => None,
+    }
+}
+
 /// Whether the other face at `edge` of `face` is a wall that runs along
 /// `direction` and lies on the side of the edge to which `direction` points.
 /// `None` where that face is no such wall, or lies on both sides or on none.
@@ -74,12 +87,7 @@ pub(crate) fn wall_runs_along(
     direction: Vector3,
     tolerance: f64,
 ) -> Option<bool> {
-    let owners = index.edge_faces(edge).collect::<Option<Vec<_>>>()?;
-    let wall = match owners[..] {
-        [first, second] if first == face && second != face => second,
-        [first, second] if second == face && first != face => first,
-        _ => return None,
-    };
+    let wall = face_beside(index, (face, edge))?;
     let loops = oriented_loops(index, wall)?;
     let traced = loops
         .iter()

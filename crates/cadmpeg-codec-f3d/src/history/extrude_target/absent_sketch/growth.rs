@@ -111,7 +111,7 @@ fn pieces(
 }
 
 /// Whether each stored loop has as many entries as one of `rings` has pieces.
-fn has_the_stored_pieces(
+pub(super) fn has_the_stored_pieces(
     rings: &[Vec<PlanarSegment>],
     groups: &[DesignProfileRegionGroup],
 ) -> bool {
