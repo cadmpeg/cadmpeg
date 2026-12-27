@@ -256,9 +256,11 @@ const SOURCE_LOCATOR: u32 = 141;
 /// A sketch-point Hole whose carrier of type version `version` and version-3
 /// point record name the locators `references` after their inputs. The locators
 /// have the poses of [`crate::test_support::direction_frame::located_direction`].
+/// `repeated` is a further locator record.
 fn located_hole(
     version: u32,
     references: [Option<u32>; 2],
+    repeated: Option<(u32, [[f64; 4]; 4])>,
 ) -> cadmpeg_f3d_native::records::feature::hole::DesignHoleConstruction {
     use crate::test_support::direction_frame::{push_locator, Locator};
     let mut pair = Vec::new();
@@ -295,7 +297,10 @@ fn located_hole(
                 [0.0, 0.0, 0.0, 1.0],
             ],
         ),
-    ] {
+    ]
+    .into_iter()
+    .chain(repeated)
+    {
         let locator = Locator {
             prefix: Some(3),
             table: Some(20),
@@ -340,7 +345,7 @@ fn a_hole_and_its_point_record_name_the_frames_of_their_numbers() {
             DesignDirectionFrame::Unread,
         ),
     ] {
-        let hole = located_hole(version, references);
+        let hole = located_hole(version, references, None);
         assert_eq!(hole.frame, frame);
         let [location] = hole.locations.as_slice() else {
             panic!("one point record")
@@ -359,6 +364,25 @@ fn a_hole_and_its_point_record_name_the_frames_of_their_numbers() {
         };
         assert_f64_array(points[0].map(cadmpeg_ir::scalar::FiniteReal::get), expected);
     }
+}
+
+/// Two records with the index of the first locator state two poses.
+#[test]
+fn a_locator_with_two_frames_gives_no_pose() {
+    use cadmpeg_f3d_native::records::feature::direction_frame::DesignDirectionFrame;
+    let other = [
+        [1.0, 0.0, 0.0, 8.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    let both = [Some(OWNER_LOCATOR), Some(SOURCE_LOCATOR)];
+    let hole = located_hole(4, both, Some((OWNER_LOCATOR, other)));
+    assert_eq!(hole.frame, DesignDirectionFrame::Unread);
+    let [location] = hole.locations.as_slice() else {
+        panic!("one point record")
+    };
+    assert_eq!(location.frame, DesignDirectionFrame::Unread);
 }
 
 #[test]

@@ -189,7 +189,7 @@ impl FrameTail {
         }
         self.frame(bytes, current, |record| {
             Some((
-                *records.offsets(record).first()?,
+                sole_start(bytes, records, record)?,
                 types.get(u64::from(record))?,
             ))
         })
