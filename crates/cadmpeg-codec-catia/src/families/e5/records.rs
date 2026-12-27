@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 use cadmpeg_core::decode::u64_from_index;
 
-use crate::analytic::charts::{ConePayload, SpherePayload, TorusPayload};
+use crate::analytic::charts::{ConePayload, CylinderPayload, SpherePayload, TorusPayload};
 use crate::families::a5a8::records::{rolling_ball_jet_site, rolling_ball_site};
 use crate::layout::e5_rolling_ball_tail as d8_tail;
 use cadmpeg_core::decode::View;
@@ -367,13 +367,7 @@ pub(in crate::families) fn e5_surfaces(
         let pos = record.pos;
         let mut assumed_form = false;
         let decoded = match record.class {
-            0xc9 => e5_cylinder(data, pos).and_then(|(geometry, radius)| {
-                let mark = e5_cylinder_angle_mark(data, record)?;
-                Some((
-                    geometry,
-                    [FiniteReal::new(mark.get() / radius.get())?, FiniteReal::ONE],
-                ))
-            }),
+            0xc9 => e5_cylinder(data, record),
             0xca => e5_cone(data, record),
             0xcb => e5_sphere(data, record),
             0xcc => e5_torus(data, record),
@@ -891,6 +885,10 @@ fn e5_sphere(data: &[u8], record: E5Record) -> Option<(SurfaceGeometry, [FiniteR
     Some((geometry, [scale, scale]))
 }
 
+fn increases([start, end]: [f64; 2]) -> bool {
+    start < end
+}
+
 /// Whether two vectors are perpendicular units.
 fn perpendicular_units(frame_u: Vector3, frame_v: Vector3) -> bool {
     UnitVector3::new(frame_u).is_some()
@@ -905,76 +903,26 @@ pub(super) fn turn_axis(frame_u: Vector3, frame_v: Vector3, axis: Vector3) -> Op
     admitted.then_some(turn)
 }
 
-/// A 129-byte chart, or the same chart followed by one scalar that is not
-/// part of the cylinder (137 bytes). Another length has no chart, and the
-/// prefix read still applies.
-fn e5_cylinder_chart_admits(data: &[u8], pos: usize) -> bool {
+/// A record of another length than a chart still states the cylinder, on a chart
+/// of its own radius.
+fn e5_cylinder(data: &[u8], record: E5Record) -> Option<(SurfaceGeometry, [FiniteReal; 2])> {
     use crate::layout::e5_cylinder_payload as chart;
-    let Some(size) = View::u16_le_at(data, pos + 5).map(usize::from) else {
-        return true;
-    };
-    if size != chart::LEN && size != chart::LEN + 8 {
-        return true;
-    }
-    let Some(payload) = data.get(pos + 13..pos + 13 + size) else {
-        return false;
-    };
-    e5_cylinder_payload_admits(payload)
-}
-
-/// A 129-byte or 137-byte cylinder payload with orthogonal unit frames and
-/// strictly increasing UV ranges.
-pub(super) fn e5_cylinder_payload_admits(payload: &[u8]) -> bool {
-    use crate::layout::e5_cylinder_payload as chart;
-    if payload.len() != chart::LEN && payload.len() != chart::LEN + 8 {
-        return false;
-    }
-    if payload.get(chart::LEAD) != Some(&chart::LEAD_VALUE) {
-        return false;
-    }
-    let (Some(frame_u), Some(frame_v)) = (
-        read_f64_array::<3>(payload, chart::FRAME_U),
-        read_f64_array::<3>(payload, chart::FRAME_V),
-    ) else {
-        return false;
-    };
-    let (Some(u_range), Some(v_range), Some(radius)) = (
-        read_f64_array::<2>(payload, chart::U_RANGE),
-        read_f64_array::<2>(payload, chart::V_RANGE),
-        read_f64_array::<1>(payload, chart::RADIUS),
-    ) else {
-        return false;
-    };
-    read_f64_array::<3>(payload, chart::ORIGIN).is_some()
-        && read_f64_array::<1>(payload, chart::MARK_U).is_some()
-        && read_f64_array::<1>(payload, chart::MARK_V).is_some()
-        && perpendicular_units(
-            frame_u.map(FiniteReal::get).into(),
-            frame_v.map(FiniteReal::get).into(),
-        )
-        && radius[0].get().is_finite()
-        && radius[0].get() > 0.0
-        && u_range[0].get() < u_range[1].get()
-        && v_range[0].get() < v_range[1].get()
-}
-
-fn e5_cylinder(data: &[u8], pos: usize) -> Option<(SurfaceGeometry, PositiveLength)> {
-    use crate::layout::e5_cylinder_payload as chart;
-    if !e5_cylinder_chart_admits(data, pos) {
-        return None;
-    }
-    let mut c = crate::wire::cursor::Cursor::new_at(data, pos + 13 + chart::ORIGIN)?;
+    let payload = record.read(data)?.1;
+    let mut c = crate::wire::cursor::Cursor::new_at(payload, chart::ORIGIN)?;
     let origin = c.point3()?;
     let (geometry, radius) = crate::analytic::cylinder_uvr(&mut c, origin)?;
-    Some((geometry, radius))
-}
-
-fn e5_cylinder_angle_mark(data: &[u8], record: E5Record) -> Option<PositiveReal> {
-    use crate::layout::e5_cylinder_payload as chart;
-    if record.size != chart::LEN && record.size != chart::LEN + 8 {
-        return Some(PositiveReal::ONE);
-    }
-    PositiveReal::new(f64_le(record.read(data)?.1, chart::MARK_U)?.get())
+    let factor = if payload.len() == chart::LEN || payload.len() == chart::LEN + 8 {
+        let stored = CylinderPayload::read(e5_chart(data, record)?)?;
+        let [frame_u, frame_v] = stored.frame.map(FiniteVector3::get);
+        (perpendicular_units(frame_u, frame_v)
+            && increases(stored.u_range)
+            && increases(stored.v_range))
+        .then_some(stored.angular_factor)?
+    } else {
+        PositiveReal::ONE
+    };
+    let scale = FiniteReal::new(factor.get() / radius.get())?;
+    Some((geometry, [scale, FiniteReal::ONE]))
 }
 
 /// Whether the stored frame of a chart is left-handed. It has no answer where
@@ -987,7 +935,6 @@ fn left_handed_frame(frame: [FiniteVector3; 3]) -> Option<bool> {
 fn e5_cone(data: &[u8], record: E5Record) -> Option<(SurfaceGeometry, [FiniteReal; 2])> {
     let chart = e5_chart(data, record)?;
     let cone = ConePayload::read(chart)?;
-    let increases = |[start, end]: [f64; 2]| start < end;
     (cone.slant_shift == FiniteReal::ZERO
         && increases(cone.angular_range)
         && increases(cone.slant_range))
@@ -1033,7 +980,7 @@ mod tests {
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
     use cadmpeg_ir::math::Point3;
 
-    use super::{e5_cylinder, e5_rolling_ball_jets, e5_surfaces};
+    use super::{e5_cylinder, e5_records, e5_rolling_ball_jets, e5_surfaces};
     use crate::test_support::test_e5::append_e5_record;
 
     const TEST_F64_TOLERANCE: f64 = 1e-12;
@@ -1106,9 +1053,10 @@ mod tests {
         let mut bytes = cylinder_record(true, [0.0, 1.0], [1.0, 0.0, 0.0]);
         let at = 13 + chart::LEN;
         bytes[at..at + 8].copy_from_slice(&f64::NAN.to_le_bytes());
-        let (_geometry, radius) =
-            e5_cylinder(&bytes, 0).expect("trailing scalar is not the cylinder");
-        assert_eq!(radius.get(), 2.5);
+        let record = e5_records(&bytes).next().expect("one record");
+        let (_geometry, scale) =
+            e5_cylinder(&bytes, record).expect("trailing scalar is not the cylinder");
+        assert_eq!(scale[0].get(), 1.0 / 2.5);
     }
 
     #[test]

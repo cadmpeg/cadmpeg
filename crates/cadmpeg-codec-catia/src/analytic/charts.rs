@@ -74,6 +74,38 @@ impl ConePayload {
     }
 }
 
+/// The stored scalars of a cylinder chart that omits no zero. A short record
+/// ends before the chart origin.
+pub(crate) struct CylinderPayload {
+    pub(crate) origin: FinitePoint3,
+    /// The two radial directions.
+    pub(crate) frame: [FiniteVector3; 2],
+    pub(crate) radius: PositiveLength,
+    pub(crate) u_range: [f64; 2],
+    pub(crate) v_range: [f64; 2],
+    /// The azimuth is `u * angular_factor / radius`.
+    pub(crate) angular_factor: PositiveReal,
+    pub(crate) axial_factor: FiniteReal,
+    pub(crate) chart_origin: Option<FiniteReal>,
+}
+
+impl CylinderPayload {
+    pub(crate) fn read(payload: &[u8]) -> Option<Self> {
+        matches!(payload.len(), 128 | 136).then_some(())?;
+        let mut c = Cursor::new_at(payload, 0)?;
+        Some(Self {
+            origin: c.point3()?,
+            frame: [c.vector3()?, c.vector3()?],
+            radius: PositiveLength::new(c.f64()?.get())?,
+            u_range: c.pair()?,
+            v_range: c.pair()?,
+            angular_factor: PositiveReal::new(c.f64()?.get())?,
+            axial_factor: c.f64()?,
+            chart_origin: c.f64(),
+        })
+    }
+}
+
 /// The stored scalars of a sphere chart. The two radial directions and the pole
 /// have the length `radius`. A short record ends before the chart origin.
 pub(crate) struct SpherePayload {

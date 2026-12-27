@@ -41,7 +41,7 @@ use controls::{B5EdgeTerminalControl, B5FramingControl, B5VertexIncidenceControl
 use placement::SurfacePlacement;
 
 use super::vecmath::{add, components, coordinates, scale};
-use crate::analytic::charts::{ConeChart, SphereChart, TorusChart};
+use crate::analytic::charts::{ConeChart, CylinderPayload, SphereChart, TorusChart};
 use crate::analytic::{
     periodic_angular_range_is_valid, sphere_circle_chart_u, sphere_circle_uses_affine_station,
 };
@@ -54,8 +54,8 @@ use crate::families::object_frames::{
 };
 use crate::families::reference_chain::chain_end;
 use crate::layout::{
-    b5_arc_profile, b5_cylinder_payload, b5_ellipse_pcurve_tail, b5_line_profile,
-    b5_loop_numeric_terminal, b5_plane_payload, b5_revolution_carrier_tail, b5_wide_fillet_tail,
+    b5_arc_profile, b5_ellipse_pcurve_tail, b5_line_profile, b5_loop_numeric_terminal,
+    b5_plane_payload, b5_revolution_carrier_tail, b5_wide_fillet_tail,
 };
 use crate::solve::closed_walk::closes;
 use crate::wire;
@@ -3112,31 +3112,15 @@ fn parse_surface(record: &B5Record) -> Option<B5Surface> {
                 })
         }
         0x28 => {
-            (record.payload.len() == b5_cylinder_payload::LEN
-                && record.payload.get(b5_cylinder_payload::LEAD) == Some(&0x80))
-            .then_some(())?;
-            let stored_u = read_f64_array::<3>(&record.payload, b5_cylinder_payload::REFERENCE_X)?
-                .map(FiniteReal::get);
-            let stored_v = read_f64_array::<3>(&record.payload, b5_cylinder_payload::STORED_V)?
-                .map(FiniteReal::get);
-            let radius = f64_le(&record.payload, b5_cylinder_payload::RADIUS)?.get();
-            let u_range = [
-                f64_le(&record.payload, b5_cylinder_payload::U_RANGE)?.get(),
-                f64_le(&record.payload, b5_cylinder_payload::U_RANGE + 8)?.get(),
-            ];
-            let v_range = IncreasingParameterInterval::new([
-                f64_le(&record.payload, b5_cylinder_payload::V_RANGE)?.get(),
-                f64_le(&record.payload, b5_cylinder_payload::V_RANGE + 8)?.get(),
-            ])?;
-            let angular_factor =
-                f64_le(&record.payload, b5_cylinder_payload::ANGULAR_FACTOR)?.get();
-            let chart_origin = f64_le(&record.payload, b5_cylinder_payload::CHART_ORIGIN)?;
-            let angular_scale = FiniteReal::new(radius / angular_factor)?;
+            let stored = CylinderPayload::read(record.payload.strip_prefix(&[0x80])?)?;
+            let chart_origin = stored.chart_origin?;
+            let angular_scale = FiniteReal::new(stored.radius.get() / stored.angular_factor.get())?;
             let chart_domain = [
                 chart_origin.get(),
                 chart_origin.get() + std::f64::consts::TAU * angular_scale.get(),
             ];
             chart_domain[1].is_finite().then_some(())?;
+            let u_range = stored.u_range;
             let chart_tolerance = EPS_B5_GRAPH_EXACT_GEOMETRY
                 * u_range
                     .into_iter()
@@ -3144,20 +3128,18 @@ fn parse_surface(record: &B5Record) -> Option<B5Surface> {
                     .chain([angular_scale.get()])
                     .map(f64::abs)
                     .fold(1.0, f64::max);
-            let admitted_radius = PositiveLength::new(radius)?;
+            let [stored_u, stored_v] = stored.frame.map(|direction| direction.get().into());
             let frame = completed_frame(stored_u, ExactUnitVector3::new(stored_v)?)?;
-            (angular_factor > 0.0
-                && f64_le(&record.payload, b5_cylinder_payload::ONE)?.get() == 1.0
+            (stored.axial_factor == FiniteReal::ONE
                 && u_range[0] >= chart_domain[0] - chart_tolerance
                 && u_range[1] <= chart_domain[1] + chart_tolerance)
                 .then_some(())?;
-            let u_range = IncreasingParameterInterval::new(u_range)?;
             Some(B5Surface::Cylinder {
-                origin: f64_point(&record.payload, b5_cylinder_payload::ORIGIN)?,
+                origin: stored.origin,
                 frame,
-                radius: admitted_radius,
-                u_range,
-                v_range,
+                radius: stored.radius,
+                u_range: IncreasingParameterInterval::new(u_range)?,
+                v_range: IncreasingParameterInterval::new(stored.v_range)?,
                 angular_scale,
                 chart_origin,
             })

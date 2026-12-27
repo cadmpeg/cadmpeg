@@ -3795,7 +3795,7 @@ anchor = "For `b5 03 27`, the 121-byte payload"
 
 [[record]]
 name = "b5_cylinder_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/b5/graph.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/analytic/charts.rs"
 kind = "byte"
 section = "6.7"
 anchor = "For `b5 03 28`, the 137-byte payload"
@@ -4460,7 +4460,7 @@ anchor = "chart_origin:f64le"
 
 [[record]]
 name = "e5_cylinder_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/e5/records.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/analytic/charts.rs"
 kind = "byte"
 section = "9"
 anchor = "A class-`0xc9` cylinder payload is 129 bytes or 137 bytes."

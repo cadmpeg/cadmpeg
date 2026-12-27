@@ -678,34 +678,6 @@ pub(crate) mod b5_plane_payload {
     pub(crate) const V_RANGE: usize = 105;
 }
 
-/// Byte offsets for the `b5_cylinder_payload` record.
-///
-/// Spec §6.7. Record length 137 B.
-pub(crate) mod b5_cylinder_payload {
-    /// Record length in bytes. Spec §6.7.
-    pub(crate) const LEN: usize = 137;
-    /// Offset of `lead` (`u8`). Spec §6.7.
-    pub(crate) const LEAD: usize = 0;
-    /// Offset of `origin` (`f64[3]`, little-endian). Spec §6.7.
-    pub(crate) const ORIGIN: usize = 1;
-    /// Offset of `reference_x` (`f64[3]`, little-endian). Spec §6.7.
-    pub(crate) const REFERENCE_X: usize = 25;
-    /// Offset of `stored_v` (`f64[3]`, little-endian). Spec §6.7.
-    pub(crate) const STORED_V: usize = 49;
-    /// Offset of `radius` (`f64`, little-endian). Spec §6.7.
-    pub(crate) const RADIUS: usize = 73;
-    /// Offset of `u_range` (`f64[2]`, little-endian). Spec §6.7.
-    pub(crate) const U_RANGE: usize = 81;
-    /// Offset of `v_range` (`f64[2]`, little-endian). Spec §6.7.
-    pub(crate) const V_RANGE: usize = 97;
-    /// Offset of `angular_factor` (`f64`, little-endian). Spec §6.7.
-    pub(crate) const ANGULAR_FACTOR: usize = 113;
-    /// Offset of `one` (`f64`, little-endian). Spec §6.7.
-    pub(crate) const ONE: usize = 121;
-    /// Offset of `chart_origin` (`f64`, little-endian). Spec §6.7.
-    pub(crate) const CHART_ORIGIN: usize = 129;
-}
-
 /// Byte offsets for the `indexed_visualization_point_row` record.
 ///
 /// Spec §5.4.2. Record length 12 B.
@@ -856,24 +828,33 @@ pub(crate) mod e5_cylinder_payload {
     /// Record length in bytes. Spec §9.
     pub(crate) const LEN: usize = 129;
     /// Offset of `lead` (`u8`). Spec §9.
+    #[cfg(test)]
     pub(crate) const LEAD: usize = 0;
     /// Stated value of `lead` (`u8`). Spec §9.
+    #[cfg(test)]
     pub(crate) const LEAD_VALUE: u8 = 128;
     /// Offset of `origin` (`f64[3]`, little-endian). Spec §9.
     pub(crate) const ORIGIN: usize = 1;
     /// Offset of `frame_u` (`f64[3]`, little-endian). Spec §9.
+    #[cfg(test)]
     pub(crate) const FRAME_U: usize = 25;
     /// Offset of `frame_v` (`f64[3]`, little-endian). Spec §9.
+    #[cfg(test)]
     pub(crate) const FRAME_V: usize = 49;
     /// Offset of `radius` (`f64`, little-endian). Spec §9.
+    #[cfg(test)]
     pub(crate) const RADIUS: usize = 73;
     /// Offset of `u_range` (`f64[2]`, little-endian). Spec §9.
+    #[cfg(test)]
     pub(crate) const U_RANGE: usize = 81;
     /// Offset of `v_range` (`f64[2]`, little-endian). Spec §9.
+    #[cfg(test)]
     pub(crate) const V_RANGE: usize = 97;
     /// Offset of `mark_u` (`f64`, little-endian). Spec §9.
+    #[cfg(test)]
     pub(crate) const MARK_U: usize = 113;
     /// Offset of `mark_v` (`f64`, little-endian). Spec §9.
+    #[cfg(test)]
     pub(crate) const MARK_V: usize = 121;
 }
 
