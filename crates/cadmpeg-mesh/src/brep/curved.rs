@@ -543,6 +543,7 @@ impl<'a> Curved<'a> {
         let mut about_axis: Vec<Option<Patch>> = Vec::new();
         about_axis.resize_with(self.facets.len(), || None);
         let mut tried = vec![0; self.facets.len()];
+        let mut near: Vec<(f64, usize)> = Vec::new();
         for (pass, (least, exact)) in PASSES.into_iter().enumerate() {
             for (middle, kept) in small.iter_mut().enumerate() {
                 if self.taken[middle] || self.facets[middle].smooth.len() < 2 {
@@ -587,14 +588,25 @@ impl<'a> Curved<'a> {
                         continue;
                     }
                     let place = self.facets[middle].middle;
-                    axes.sort_by(|a, b| {
-                        norm(about(place, a.0, a.1).1).total_cmp(&norm(about(place, b.0, b.1).1))
-                    });
-                    let nearest: Vec<(V3, V3)> = axes
+                    near.clear();
+                    near.extend(
+                        axes.iter().enumerate().map(|(at, &(origin, axis, _))| {
+                            (norm(about(place, origin, axis).1), at)
+                        }),
+                    );
+                    let order = |a: &(f64, usize), b: &(f64, usize)| {
+                        a.0.total_cmp(&b.0).then(a.1.cmp(&b.1))
+                    };
+                    if near.len() > NEAREST_AXES {
+                        near.select_nth_unstable_by(NEAREST_AXES, order);
+                        near.truncate(NEAREST_AXES);
+                    }
+                    near.sort_by(order);
+                    let nearest: Vec<(V3, V3)> = near
                         .iter()
-                        .take(NEAREST_AXES)
+                        .map(|&(_, at)| axes[at])
                         .filter(|(_, _, index)| *index >= tried[middle])
-                        .map(|&(origin, axis, _)| (origin, axis))
+                        .map(|(origin, axis, _)| (origin, axis))
                         .collect();
                     tried[middle] = known;
                     let before = about_axis[middle]
