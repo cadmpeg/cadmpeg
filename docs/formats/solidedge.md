@@ -3777,7 +3777,7 @@ before its state word. The subsequent fields have the order in §4.2:
 
 The decoder reads bit `0x10` as the suppressed state and charges
 `feature.construction-state-assumed`. It assumes the same bit meaning as
-for `CLSID_JMPart` (§4.3). A clear bit states an active construction. A
+for `CLSID_JMPart` (§4.3, DR-4530). A clear bit states an active construction. A
 truncated state word leaves suppression unstated with
 `feature.suppression-unread`. An unread construction function stays native
 with `feature.kind-unknown`.
