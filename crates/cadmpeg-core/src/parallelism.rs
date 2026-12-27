@@ -347,6 +347,33 @@ struct StreamState<T> {
     consumer_waits: bool,
 }
 
+/// Cuts items with `weights` into runs of at most `max_items` items that weigh
+/// at most `max_weight`. An item that weighs more is a run of its own.
+#[must_use]
+pub fn weighted_runs(
+    weights: impl IntoIterator<Item = usize>,
+    max_items: usize,
+    max_weight: usize,
+) -> Vec<std::ops::Range<usize>> {
+    let mut runs = Vec::new();
+    let (mut run, mut held) = (0..0, 0usize);
+    for weight in weights {
+        let sum = held.checked_add(weight).filter(|sum| *sum <= max_weight);
+        if !run.is_empty() && (run.len() >= max_items || sum.is_none()) {
+            let next = run.end;
+            runs.push(std::mem::replace(&mut run, next..next));
+            held = weight;
+        } else {
+            held = sum.unwrap_or(weight);
+        }
+        run.end += 1;
+    }
+    if !run.is_empty() {
+        runs.push(run);
+    }
+    runs
+}
+
 /// Runs `produce` for each item below `count` on up to `workers` threads
 /// and passes each result to `consume` on the calling thread, in item order.
 ///
@@ -709,6 +736,16 @@ mod tests {
             |at| assert!(at != 5, "item {at}"),
             |()| 0,
             |_, ()| true,
+        );
+    }
+
+    #[test]
+    fn a_run_ends_at_either_limit_and_a_heavier_item_stands_alone() {
+        assert_eq!(weighted_runs([], 2, 10), []);
+        assert_eq!(weighted_runs([1, 1, 1], 2, 10), [0..2, 2..3]);
+        assert_eq!(
+            weighted_runs([6, 4, 1, 50, 0], 9, 10),
+            [0..2, 2..3, 3..4, 4..5]
         );
     }
 }

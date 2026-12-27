@@ -152,8 +152,10 @@ pub(crate) struct Reads<'a> {
     pub(crate) document: Option<Sources<'a>>,
     pub(crate) walk: Option<&'a Walk<'a>>,
     pub(crate) member_scope_histories: Option<&'a HashMap<String, String>>,
-    pub(crate) root_body_slots: Option<&'a records::BodySlotIndex>,
+    pub(crate) history_facts: records::HistoryFacts,
     pub(crate) root_body_tails: &'a [crate::design::decode::body_reference_tails::TailBodyNodes],
+    pub(crate) member_body_tails:
+        &'a [crate::design::decode::body_reference_tails::TailBodyNodes],
     pub(crate) retain_member_scopes: bool,
     pub(crate) pre_compact:
         Option<fn(NativeToken, &mut CadIr, Option<&mut cadmpeg_ir::annotations::Annotations>)>,
@@ -231,8 +233,9 @@ pub(crate) fn project_with_states(
         walk,
         retain_member_scopes,
         member_scope_histories,
-        root_body_slots,
+        history_facts,
         root_body_tails,
+        member_body_tails,
         pre_compact,
         pre_compact_annotations,
     } = reads;
@@ -261,9 +264,7 @@ pub(crate) fn project_with_states(
         (Some(records), _) => records,
         (None, Some(namespace)) => {
             let mut loaded = Records::load(ctx, namespace)?;
-            if let Some(slots) = root_body_slots {
-                loaded.body_slots.merge_mapped(slots, str::to_owned);
-            }
+            loaded.attach(history_facts);
             merged_records.insert(loaded)
         }
         (None, None) => return Ok(Projected::default()),
@@ -647,10 +648,25 @@ pub(crate) fn project_with_states(
         &ir.model.occurrences,
         &crate::tree::operand_keys::OperandKeys::new(&[], &[], &[]),
     );
+    let merged_scope_histories;
+    let scope_histories = match (
+        walk.map(|walk| walk.scope_histories),
+        member_scope_histories,
+    ) {
+        (Some(root), Some(members)) => {
+            merged_scope_histories = root
+                .iter()
+                .chain(members)
+                .map(|(scope, history)| (scope.clone(), history.clone()))
+                .collect::<HashMap<_, _>>();
+            Some(&merged_scope_histories)
+        }
+        (root, members) => root.or(members),
+    };
     let mut index = read::Index::new(
         records,
         &ir.model.assets,
-        walk.map(|walk| walk.scope_histories),
+        scope_histories,
         (
             &ir.geometry.bodies,
             &ir.geometry.subds,
@@ -658,12 +674,11 @@ pub(crate) fn project_with_states(
         ),
         &ir.design.features,
     );
-    if let Some(body_tails) = src_body_tails {
-        index.body_tails = body_tails?;
-    } else if !root_body_tails.is_empty() {
-        index.body_tails = root_body_tails.to_vec();
-    }
-    let body_tails = index.body_tails.clone();
+    let body_tails = match src_body_tails {
+        Some(tails) => tails?,
+        None => root_body_tails.to_vec(),
+    };
+    index.body_tails = [body_tails.as_slice(), member_body_tails].concat();
     let inserted = merged_document.then(|| combine_tools::Inserted {
         references: &records.xref_references,
         visibilities: &records.body_visibilities,
@@ -996,6 +1011,7 @@ pub(crate) fn project_with_states(
                     },
                     head_consumed: &projection.head_consumed,
                 },
+                &ctx.policy().limits,
                 &mut marks,
                 losses,
             )?;
@@ -1022,6 +1038,7 @@ pub(crate) fn project_with_states(
                 ir,
                 records,
                 Some(&root.definition),
+                &ctx.policy().limits,
                 &mut marks,
                 losses,
             );
@@ -1052,7 +1069,9 @@ pub(crate) fn project_with_states(
         incomplete,
         native_incomplete,
         stated_outputs,
-        loaded_records: retain_member_scopes.then_some(merged_records).flatten(),
+        loaded_records: merged_records
+            .filter(|_| retain_member_scopes)
+            .map(Records::without_histories),
     })
 }
 
@@ -1095,35 +1114,22 @@ fn drop_pre_state_records(records: &mut Records) {
 }
 
 pub(crate) fn mark_incomplete_scopes(ir: &mut CadIr, losses: &mut Vec<LossNote>) {
-    let spans = ir.spanned_definitions_of_scopes();
-    for scope in &mut ir.design.scopes {
-        let Some(span) = spans.get(scope.definition.as_str()) else {
-            continue;
-        };
-        let listed = scope
-            .current
-            .iter()
-            .flat_map(|state| &state.bodies)
-            .chain(&scope.unproduced)
-            .collect::<BTreeSet<_>>();
-        let missing = ir
-            .model
-            .product_definitions
-            .iter()
-            .filter(|definition| span.contains(definition.id.as_str()))
-            .filter(|definition| {
-                definition.id == scope.definition || matches!(definition.storage, Storage::Embedded)
-            })
-            .flat_map(ProductDefinition::listed_bodies)
-            .filter(|body| !listed.contains(body))
-            .map(BodyId::as_str)
-            .collect::<BTreeSet<_>>();
+    let unplaced = ir
+        .unplaced_bodies_of_scopes()
+        .into_iter()
+        .map(|bodies| bodies.into_iter().cloned().collect::<Vec<_>>())
+        .collect::<Vec<_>>();
+    for (scope, missing) in ir.design.scopes.iter_mut().zip(unplaced) {
         if !missing.is_empty() && scope.unstated.is_none() {
             scope.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
             losses.push(F3dLossCode::HistoryStatesUnread.note(format!(
                 "scope {}: the stored states do not establish production of bodies {}.",
                 scope.definition,
-                missing.into_iter().collect::<Vec<_>>().join(", ")
+                missing
+                    .iter()
+                    .map(BodyId::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", ")
             )));
         }
     }

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Errors returned by codec parsing and resource enforcement.
 
-use crate::decode::{ResourceLimit, SourceLocation};
+pub(crate) mod resource;
+
+use self::resource::{ResourceLimit, SourceLocation};
 use crate::dialect::{DialectLayers, DuplicateDialectLayer};
 use crate::target::TargetRefusal;
 
@@ -95,6 +97,20 @@ impl CodecError {
             location,
             operation,
         }
+    }
+}
+
+/// The value that `read` gives. `None` where the source is damaged. A resource
+/// limit is no damage and stays an error.
+///
+/// # Errors
+///
+/// Returns the [`CodecError::ResourceLimit`] of `read`.
+pub fn readable<T>(read: Result<T, CodecError>) -> Result<Option<T>, CodecError> {
+    match read {
+        Ok(value) => Ok(Some(value)),
+        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
+        Err(_) => Ok(None),
     }
 }
 

@@ -49,6 +49,17 @@ pub struct StepWriteOptions {
     /// A region without an entry is written as one solid in its stated shell
     /// order: the first shell is the outer shell, and each later one a void.
     pub region_shells: Vec<RegionShells>,
+    /// Add a seam edge to full circular cylinders, cones, and non-degenerate
+    /// torus bands whose two rims are whole circles and that have no seam yet.
+    ///
+    /// By default (`false`), faces keep their stated loop topology. When `true`,
+    /// the writer emits one exact seam curve (`LINE` for cylinders and cones,
+    /// `CIRCLE` for torus bands) joining the two rims into a single loop that
+    /// uses the seam once in each direction, splitting any shared rim on both
+    /// faces when a rim vertex does not lie at the chosen seam azimuth. Any
+    /// additional loops on the face remain inner bounds. Spheres are left as
+    /// stated.
+    pub add_periodic_seams: bool,
 }
 
 /// The roles of the shells of one solid region.
@@ -91,6 +102,7 @@ impl Default for StepWriteOptions {
             file_description: Vec::new(),
             preserve_source_product_ids: false,
             region_shells: Vec::new(),
+            add_periodic_seams: false,
         }
     }
 }
