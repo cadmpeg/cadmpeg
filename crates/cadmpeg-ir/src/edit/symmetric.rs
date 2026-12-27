@@ -25,10 +25,11 @@ use crate::document::Topology;
 use crate::geometry::analytic::PlaneSurface;
 use crate::geometry::{parallel, SolvedSurfaceGeometry, SurfaceGeometry};
 use crate::identity_hash::FastBuildHasher;
-use crate::ids::{BodyId, FaceId, ProductDefinitionId};
+use crate::ids::{BodyId, FaceId, ProductDefinitionId, RegionId, ShellId};
 use crate::math::portable::Portable;
 use crate::math::{Point3, Vector3};
 use crate::queries::state_view::StateChains;
+use crate::topology::owners::BodyOwners;
 use crate::transform::Transform;
 use crate::units::{FinitePoint3, UnitVector3};
 use crate::CadIr;
@@ -403,7 +404,7 @@ struct SurfaceEntry {
 #[derive(Clone, Copy)]
 struct FaceEntry<'a> {
     surface: &'a str,
-    shell: &'a str,
+    shell: &'a ShellId,
 }
 
 #[derive(Default)]
@@ -412,8 +413,8 @@ struct UndoEntry<'a> {
     upserted_bodies: Vec<(&'a str, Option<BodyEntry>)>,
     removed_regions: Vec<(&'a str, Option<&'a BodyId>)>,
     upserted_regions: Vec<(&'a str, Option<&'a BodyId>)>,
-    removed_shells: Vec<(&'a str, Option<&'a str>)>,
-    upserted_shells: Vec<(&'a str, Option<&'a str>)>,
+    removed_shells: Vec<(&'a str, Option<&'a RegionId>)>,
+    upserted_shells: Vec<(&'a str, Option<&'a RegionId>)>,
     removed_faces: Vec<(&'a str, Option<FaceEntry<'a>>)>,
     upserted_faces: Vec<(&'a str, Option<FaceEntry<'a>>)>,
     removed_surfaces: Vec<(&'a str, Option<SurfaceEntry>)>,
@@ -424,8 +425,7 @@ struct UndoEntry<'a> {
 #[derive(Default)]
 struct PlaneTopoState<'a> {
     bodies: FastMap<&'a str, BodyEntry>,
-    regions: FastMap<&'a str, &'a BodyId>,
-    shells: FastMap<&'a str, &'a str>,
+    owners: BodyOwners<'a>,
     faces: FastMap<&'a str, FaceEntry<'a>>,
     surfaces: FastMap<&'a str, SurfaceEntry>,
     has_dup_faces: bool,
@@ -438,14 +438,7 @@ impl<'a> PlaneTopoState<'a> {
                 topo.bodies.len(),
                 FastBuildHasher::default(),
             ),
-            regions: FastMap::with_capacity_and_hasher(
-                topo.regions.len(),
-                FastBuildHasher::default(),
-            ),
-            shells: FastMap::with_capacity_and_hasher(
-                topo.shells.len(),
-                FastBuildHasher::default(),
-            ),
+            owners: topo.body_owners(),
             faces: FastMap::with_capacity_and_hasher(topo.faces.len(), FastBuildHasher::default()),
             surfaces: FastMap::with_capacity_and_hasher(
                 topo.surfaces.len(),
@@ -461,18 +454,10 @@ impl<'a> PlaneTopoState<'a> {
                 },
             );
         }
-        for region in &topo.regions {
-            state.regions.insert(region.id.as_str(), &region.body);
-        }
-        for shell in &topo.shells {
-            state
-                .shells
-                .insert(shell.id.as_str(), shell.region.as_str());
-        }
         for face in &topo.faces {
             let entry = FaceEntry {
                 surface: face.surface.as_str(),
-                shell: face.shell.as_str(),
+                shell: &face.shell,
             };
             if state.faces.insert(face.id.as_str(), entry).is_some() {
                 state.has_dup_faces = true;
@@ -511,12 +496,12 @@ impl<'a> PlaneTopoState<'a> {
                     }
                 }
                 RecordRef::Region(id) => {
-                    if let Some((k, v)) = self.regions.remove_entry(id.as_str()) {
+                    if let Some((k, v)) = self.owners.regions.remove_entry(id.as_str()) {
                         undo.removed_regions.push((k, Some(v)));
                     }
                 }
                 RecordRef::Shell(id) => {
-                    if let Some((k, v)) = self.shells.remove_entry(id.as_str()) {
+                    if let Some((k, v)) = self.owners.shells.remove_entry(id.as_str()) {
                         undo.removed_shells.push((k, Some(v)));
                     }
                 }
@@ -545,12 +530,12 @@ impl<'a> PlaneTopoState<'a> {
         }
         for region in &delta.records.regions {
             let key = region.id.as_str();
-            let prev = self.regions.insert(key, &region.body);
+            let prev = self.owners.regions.insert(key, &region.body);
             undo.upserted_regions.push((key, prev));
         }
         for shell in &delta.records.shells {
             let key = shell.id.as_str();
-            let prev = self.shells.insert(key, shell.region.as_str());
+            let prev = self.owners.shells.insert(key, &shell.region);
             undo.upserted_shells.push((key, prev));
         }
         let mut seen_faces = std::collections::HashSet::new();
@@ -558,7 +543,7 @@ impl<'a> PlaneTopoState<'a> {
             let key = face.id.as_str();
             let entry = FaceEntry {
                 surface: face.surface.as_str(),
-                shell: face.shell.as_str(),
+                shell: &face.shell,
             };
             let prev = self.faces.insert(key, entry);
             if !seen_faces.insert(key) {
@@ -581,27 +566,27 @@ impl<'a> PlaneTopoState<'a> {
 
     fn rollback(&mut self, undo: UndoEntry<'a>) {
         macro_rules! restore {
-            ($map:ident, $upserted:expr, $removed:expr) => {
+            ($($map:ident).+, $upserted:expr, $removed:expr) => {
                 for (key, prev) in $upserted.into_iter().rev() {
                     match prev {
                         Some(val) => {
-                            self.$map.insert(key, val);
+                            self.$($map).+.insert(key, val);
                         }
                         None => {
-                            self.$map.remove(key);
+                            self.$($map).+.remove(key);
                         }
                     }
                 }
                 for (key, prev) in $removed.into_iter().rev() {
                     if let Some(val) = prev {
-                        self.$map.insert(key, val);
+                        self.$($map).+.insert(key, val);
                     }
                 }
             };
         }
         restore!(bodies, undo.upserted_bodies, undo.removed_bodies);
-        restore!(regions, undo.upserted_regions, undo.removed_regions);
-        restore!(shells, undo.upserted_shells, undo.removed_shells);
+        restore!(owners.regions, undo.upserted_regions, undo.removed_regions);
+        restore!(owners.shells, undo.upserted_shells, undo.removed_shells);
         restore!(faces, undo.upserted_faces, undo.removed_faces);
         restore!(surfaces, undo.upserted_surfaces, undo.removed_surfaces);
         self.has_dup_faces = undo.prev_dup_faces;
@@ -610,10 +595,7 @@ impl<'a> PlaneTopoState<'a> {
     fn face_plane(&self, face_id: &str) -> Option<(FinitePoint3, UnitVector3, Option<&'a BodyId>)> {
         let face = self.faces.get(face_id)?;
         let spec = self.surfaces.get(face.surface)?.plane?;
-        let body_id = self
-            .shells
-            .get(face.shell)
-            .and_then(|region_id| self.regions.get(region_id).copied());
+        let body_id = self.owners.of_shell(face.shell);
         let body_tx =
             body_id.and_then(|bid| self.bodies.get(bid.as_str()).and_then(|b| b.transform));
         let combined_tx = match (body_tx, spec.surf_tx) {

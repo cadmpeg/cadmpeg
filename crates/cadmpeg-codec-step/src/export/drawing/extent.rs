@@ -187,19 +187,22 @@ fn of_body(b: &Builder<'_>, id: &str, refusal: &mut Option<ResourceLimit>) -> Op
     let body = b.bodies.get(id).copied()?;
     let mut bounds = Bounds::EMPTY;
     let mut edges = HashSet::new();
-    for region in b.children.complete_body_regions(&body.id)? {
-        for shell in b.children.complete_shells(region)? {
-            let shell = b.shells.get(shell.as_str()).copied()?;
-            if shell.subds().next().is_some() {
-                return None;
-            }
-            edges.extend(shell.wire_edges().map(EdgeId::as_str));
-            for vertex in shell.free_vertices() {
-                vertex_bounds(b, vertex.as_str(), &mut bounds)?;
-            }
-            for face in b.children.complete_shell_faces(&shell.id)? {
-                face_bounds(b, face, &mut edges, &mut bounds)?;
-            }
+    for shell in b
+        .children
+        .complete_body_shells(&body.id)?
+        .into_iter()
+        .flatten()
+    {
+        let shell = b.shells.get(shell.as_str()).copied()?;
+        if shell.subds().next().is_some() {
+            return None;
+        }
+        edges.extend(shell.wire_edges().map(EdgeId::as_str));
+        for vertex in shell.free_vertices() {
+            vertex_bounds(b, vertex.as_str(), &mut bounds)?;
+        }
+        for face in b.children.stated_shell_faces(&shell.id) {
+            face_bounds(b, face, &mut edges, &mut bounds)?;
         }
     }
     for edge in edges {
