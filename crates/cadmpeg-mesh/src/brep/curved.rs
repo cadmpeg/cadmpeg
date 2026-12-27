@@ -350,7 +350,8 @@ impl<'a> Curved<'a> {
 
     /// Whether `members` give more conditions than `shape` has values. A ring
     /// of triangles lies on many spheres and tori, and a few points lie on a
-    /// cone with a free axis.
+    /// cone with a free axis. One ring around a single vertex lies on a sphere and
+    /// on a cone.
     fn determined(&self, shape: &Shape, members: &BTreeSet<usize>, count: usize) -> bool {
         let whole: f64 = members.iter().map(|&f| self.facets[f].area).sum();
         if members
@@ -363,23 +364,23 @@ impl<'a> Curved<'a> {
             return false;
         }
         let (least, inner) = match shape {
-            Shape::Plane { .. } => (0, false),
-            Shape::Cylinder { .. } | Shape::Cone { .. } => (8, false),
-            Shape::Sphere { .. } => (7, true),
-            Shape::Torus { .. } => (12, true),
+            Shape::Plane { .. } => (0, 0),
+            Shape::Cylinder { .. } | Shape::Cone { .. } => (8, 0),
+            Shape::Sphere { .. } => (7, 2),
+            Shape::Torus { .. } => (12, 1),
         };
-        count >= least && (!inner || self.holds_inner_vertex(members))
+        count >= least && self.inner_vertices(members, inner) == inner
     }
 
-    /// Whether all triangles around a vertex are in `members`.
-    fn holds_inner_vertex(&self, members: &BTreeSet<usize>) -> bool {
+    /// The count, up to `most`, of vertices with all their triangles in `members`.
+    fn inner_vertices(&self, members: &BTreeSet<usize>, most: usize) -> usize {
         let mut met: HashMap<u32, u32> = HashMap::new();
         members
             .iter()
             .flat_map(|&facet| &self.facets[facet].triangles)
             .filter_map(|&t| self.mesh.tris.get(usize::try_from(t).ok()?))
             .flatten()
-            .any(|&v| {
+            .filter(|&&v| {
                 let count = met.entry(v).or_insert(0);
                 *count += 1;
                 usize::try_from(v)
@@ -387,6 +388,8 @@ impl<'a> Curved<'a> {
                     .and_then(|v| self.around.get(v))
                     .is_some_and(|whole| whole == count)
             })
+            .take(most)
+            .count()
     }
 
     /// The patch of `shape` around `start`. Points within the noise come
