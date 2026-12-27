@@ -31,6 +31,7 @@
 use super::basis::{bspline_span_counting, bspline_span_hinted};
 use super::decode::INLINE_SUPPORT;
 use crate::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, WeightedPole3};
+use crate::math::sum::two_sum;
 use crate::scalar::FiniteReal;
 use crate::units::FinitePoint3;
 use cadmpeg_core::convert::f64_from_index;
@@ -2435,14 +2436,6 @@ impl<const S: usize> Partials<S> {
         }
         Some(vectors)
     }
-}
-
-#[inline]
-fn two_sum(left: f64, right: f64) -> (f64, f64) {
-    let sum = left + right;
-    let virtual_right = sum - left;
-    let err = (left - (sum - virtual_right)) + (right - virtual_right);
-    (sum, err)
 }
 
 #[inline]

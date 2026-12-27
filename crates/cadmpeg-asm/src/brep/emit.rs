@@ -96,6 +96,7 @@ pub(super) struct CurveSenseRefs<'a> {
 
 #[derive(Clone, Copy)]
 pub(super) struct CoedgeDecodeInputs<'a> {
+    pub(super) ctx: &'a cadmpeg_core::decode::DecodeContext<'a>,
     pub(super) token_table: &'a nurbs::toks::SubtypeTable,
     pub(super) save_format_major: Option<u32>,
 }
@@ -182,8 +183,8 @@ use super::dense::{
 };
 use super::geometry::{
     coedge_pcurve_ref, collect_carrier, double_at, pcurve_inline_tail_flags, pcurve_uv_offset,
-    record_reversed, reverse_curve_geometry, straight_parameter_scale, tolerant_coedge_extension,
-    tolerant_coedge_parameter_start, vertex_point_ref, ExtensionTail,
+    read_tolerant_coedge_extension, record_reversed, reverse_curve_geometry,
+    straight_parameter_scale, tolerant_coedge_parameter_start, vertex_point_ref,
 };
 use super::topology::{
     loop_chain_dense, region_chain_dense, ring_coedges_dense, shell_chain_dense, shell_faces_dense,
@@ -4329,6 +4330,7 @@ pub(super) fn emit_coedges_dense(
         ..
     } = state;
     let CoedgeDecodeInputs {
+        ctx,
         token_table,
         save_format_major,
     } = decode_inputs;
@@ -4378,44 +4380,17 @@ pub(super) fn emit_coedges_dense(
                                 "tolerant coedge parameter interval must be finite"
                             ))
                         })?;
-                    let extension = match save_format_major {
-                        Some(218..=224) => tolerant_coedge_extension(
-                            r,
-                            parameter_start + 2,
-                            ExtensionTail::RecordEnd,
-                        ),
-                        Some(major) if major > 224 => tolerant_coedge_extension(
-                            r,
-                            parameter_start + 2,
-                            ExtensionTail::LongZero,
-                        ),
-                        Some(214 | 216..=217) => match view.chunk(pos, r, parameter_start + 2) {
-                            Some(Token::Ref(target)) => Some(TolerantCoedgeExtension::Reference {
-                                target: (*target >= 0).then_some(*target),
-                            }),
-                            None => Some(TolerantCoedgeExtension::None {}),
-                            Some(_) => None,
-                        },
-                        Some(213 | 215) => {
-                            count_kind(
-                                &mut out.stats.other_record_kinds,
-                                super::stats::TCOEDGE_EXTENSION_UNSETTLED,
-                            );
-                            Some(TolerantCoedgeExtension::None {})
-                        }
-                        Some(_) => Some(TolerantCoedgeExtension::None {}),
-                        None => None,
-                    };
-                    let row = match extension {
-                        Some(extension) => (parameter_range, extension),
-                        None => {
-                            count_kind(
-                                &mut out.stats.other_record_kinds,
-                                super::stats::TCOEDGE_EXTENSION_TAIL_UNREAD,
-                            );
-                            (parameter_range, TolerantCoedgeExtension::None {})
-                        }
-                    };
+                    let read = read_tolerant_coedge_extension(
+                        ctx,
+                        r,
+                        save_format_major,
+                        token_table,
+                        |index| view.pos_of(index).map(|pos| records[pos].as_ref()),
+                    )?;
+                    if let Some(loss) = read.loss {
+                        count_kind(&mut out.stats.other_record_kinds, loss);
+                    }
+                    let row = (parameter_range, read.extension);
                     Some(row)
                 }
                 _ => None,

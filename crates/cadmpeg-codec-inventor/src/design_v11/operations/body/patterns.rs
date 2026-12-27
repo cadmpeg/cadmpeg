@@ -16,7 +16,6 @@ use cadmpeg_ir::design::ops::{
 };
 use cadmpeg_ir::design::selection::Picked;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::units::reference::ReferenceRule;
 
 use super::super::{selections, swept, Projected};
 
@@ -29,7 +28,7 @@ fn mirror(plane: &MirrorPlane) -> Projected<PatternLayout> {
         Some(PlaneValue {
             origin: plane.origin,
             normal: plane.normal,
-            x_axis: ReferenceRule::INVENTOR_MIRROR.direction(plane.normal),
+            x_axis: plane.normal.derived_reference(),
         }),
     ))))
 }
