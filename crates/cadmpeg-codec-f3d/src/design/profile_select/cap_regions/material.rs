@@ -1035,15 +1035,13 @@ impl Change {
     /// the step makes, takes or changes. `None` when the faces are too many to
     /// tell.
     fn changes_beside(&self, regions: &[Vec<PlanarSegment>], tolerance: f64) -> Option<bool> {
-        let Some(held) = &self.held else {
-            return Some(false);
-        };
+        let is_held = |face: i64| self.held.as_ref().is_some_and(|held| held.contains(&face));
         let mut points = Vec::new();
         for face in self.before.faces().chain(self.after.faces()) {
             let Cover::Sheet(sheet) = &face.cover else {
                 continue;
             };
-            if held.contains(&face.face) || !sheet.loose.is_empty() {
+            if is_held(face.face) || !sheet.loose.is_empty() {
                 continue;
             }
             points.extend(
@@ -1412,7 +1410,8 @@ fn picked(
             return None;
         }
     }
-    if change.changes_beside(&regions, tolerance)? {
+    let asks_edges = change.held.is_some() || !idle.is_empty();
+    if asks_edges && change.changes_beside(&regions, tolerance)? {
         return None;
     }
     let mut outline = HashMap::new();

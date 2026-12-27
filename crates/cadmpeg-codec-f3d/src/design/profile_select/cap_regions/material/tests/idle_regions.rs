@@ -87,6 +87,19 @@ fn an_omitted_side_rules_out_a_region_over_air() {
     );
 }
 
+/// The Cut takes a narrow strip over the first cell too, so the region is not
+/// without work.
+#[test]
+fn a_region_with_a_change_over_a_narrow_part_is_not_ruled_out() {
+    let last = block(12, [2.0, 3.0], -1.0, 2.0);
+    let before = [
+        block(10, [0.2, 0.3], -1.0, 2.0),
+        block(11, [1.0, 2.0], -1.0, 2.0),
+        last,
+    ];
+    assert_eq!(cut(&before, &[last], Some((&MIDDLE, &["left"]))), None);
+}
+
 #[test]
 fn a_region_over_air_stays_open_without_an_omitted_side() {
     assert_eq!(beside_air(None), None);
