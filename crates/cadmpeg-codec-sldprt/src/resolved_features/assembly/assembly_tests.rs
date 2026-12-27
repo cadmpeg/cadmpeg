@@ -305,3 +305,39 @@ fn a_configuration_stream_with_a_kept_walk_is_not_walked_again() {
     assert!(read(true).is_ok());
     assert!(read(false).is_err());
 }
+
+/// The object of a feature can stand in the `Config-N` stream only, with other features in place
+/// in it. The bytes after those are its own there too.
+#[test]
+fn a_configuration_stream_keeps_the_features_that_stand_in_place() {
+    let policy = recursion_depth_policy(0);
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let empty = [0; 6];
+    let (ctx, _) =
+        cadmpeg_core::decode::DecodeContext::from_root_bytes(&empty, &arena, &policy).unwrap();
+    let classes = std::collections::BTreeMap::new();
+    let walk = crate::carchive::walk_configuration(&ctx, &classes, &empty, Some(17000), &[]);
+    let mut walk = walk.unwrap().expect("the stream holds a count");
+    walk.nested_features = vec![crate::carchive::reader::NestedFeature {
+        parent: 33,
+        at: 20,
+        end: 40,
+        headed: false,
+    }];
+    let lane = crate::test_support::history::bare_lane("lane");
+    let mut exact = crate::resolved_features::profiles::ExactProfiles::default();
+    exact.config_walks.insert(lane.id.clone(), Some(walk));
+    let source = outer_header();
+    super::walk_config_lanes(
+        &ctx,
+        &scan(&source),
+        std::slice::from_ref(&lane),
+        &mut exact,
+        &mut super::WalkedPatterns::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        exact.own_spans(&lane.id, 33, 10..20 + 1, |_| 60),
+        [10..20, 40..60]
+    );
+}

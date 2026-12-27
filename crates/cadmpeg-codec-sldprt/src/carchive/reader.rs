@@ -689,6 +689,8 @@ pub(crate) struct WalkedDraft {
     pub(crate) direction: Option<WalkedEntity>,
     /// The drafted faces, or the parting edges.
     pub(crate) members: Vec<Option<WalkedEntity>>,
+    /// The words before the parting edges, one for each edge.
+    pub(crate) sides: Vec<u16>,
 }
 
 /// What a component of a reference names in this part (`sldprt.md` §2.3), each face by its
@@ -897,6 +899,8 @@ pub(crate) struct WalkedPlaneReference {
 pub(crate) struct WalkedPlane {
     /// The name of the plane.
     pub(crate) name: String,
+    /// The object number of the plane, where its object holds one.
+    pub(crate) number: Option<u32>,
     pub(crate) references: Vec<WalkedPlaneReference>,
 }
 
@@ -2477,10 +2481,12 @@ impl<'b> Reader<'b> {
         }
     }
 
-    /// The place in `nested_features` of the datum in place whose object ends here.
-    pub(crate) fn closed_datum(&self) -> Option<usize> {
-        let last = self.nested_features.last()?;
-        (last.headed && last.end == self.p).then(|| self.nested_features.len() - 1)
+    /// The place in `nested_features` of the datum in place whose object ends at `at`. The objects
+    /// of the features that hold it can end there too.
+    pub(crate) fn closed_datum(&self, at: usize) -> Option<usize> {
+        let nested = self.nested_features.iter().enumerate().rev();
+        let mut ended = nested.take_while(|(_, own)| own.end == at);
+        ended.find(|(_, own)| own.headed).map(|(place, _)| place)
     }
 
     /// Let the datum `datum` hold what the walk read after its object: its data and the features
@@ -2490,10 +2496,11 @@ impl<'b> Reader<'b> {
         let Some([datum, after @ ..]) = held else {
             return;
         };
-        datum.end = self.p;
+        let from = std::mem::replace(&mut datum.end, self.p);
         if let Some(number) = self.feature_numbers.get(&datum.at) {
             let holder = datum.parent;
-            for inner in after.iter_mut().filter(|inner| inner.parent == holder) {
+            let held = |inner: &&mut NestedFeature| inner.parent == holder && inner.at >= from;
+            for inner in after.iter_mut().filter(held) {
                 inner.parent = *number;
             }
         }
@@ -2526,6 +2533,8 @@ impl<'b> Reader<'b> {
             .checked_add(1)
             .ok_or_else(|| bad("archive object depth overflows"))?;
         self.open.push((class.clone(), at));
+        let data = super::rules::feature::ref_plane::is_plane_data(&class);
+        let datum = data.then(|| self.closed_datum(at)).flatten();
         let value = rule(self);
         self.open.pop();
         drop(guard);
@@ -2536,6 +2545,7 @@ impl<'b> Reader<'b> {
             self.ends.insert(at, self.p);
         }
         self.note_nested(&class, at);
+        self.extend_datum(datum);
         if &*class == PLANE_CLASS {
             let feature = value
                 .get("fid")

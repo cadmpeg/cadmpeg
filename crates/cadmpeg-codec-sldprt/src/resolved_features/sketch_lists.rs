@@ -114,8 +114,8 @@ const F64_MINUS_THOUSAND: [u8; 8] = [0, 0, 0, 0, 0, 0x40, 0x8f, 0xc0];
 /// Where a spline's u32 knot count stands after its second f64 `-1000`.
 const SPLINE_KNOT_COUNT: usize = 62;
 /// The u32 after the eight zero bytes that follow a spline's second f64
-/// `-1000`: `13` where the spline has tangency controls.
-const KNOT_WORDS: [u32; 2] = [9, 13];
+/// `-1000`: `13` where the spline has tangency controls. Bit 1 of `15` is open item DI-5389.
+const KNOT_WORDS: [u32; 3] = [9, 13, 15];
 const CONTROL_POINT_LEN: usize = 24;
 
 /// The head form of a sketch record (`docs/formats/sldprt.md`, "Sketch
@@ -625,6 +625,22 @@ fn sketch_at(payload: &[u8], heads: &[usize], first: usize) -> Option<SketchReco
         points: points.to_vec(),
         curves,
     })
+}
+
+/// The line records of the sketch that holds the record at `offset`, in the order in which a line
+/// handle counts them. The first run of its curves holds the lines, projected ones among them, and
+/// the u32 before the flag and the identifiers of its first record counts them.
+pub(crate) fn line_records(payload: &[u8], offset: usize) -> Option<Vec<usize>> {
+    let lists = SketchRecordLists::new(payload);
+    let list = lists.lists.get(lists.list_of(offset)?)?;
+    let first = *list.curves.first()?;
+    let count = View::u32_le_at(payload, first.checked_sub(SKETCH_HEADER_LEN)?)?;
+    let lines = list.curves.get(..usize::try_from(count).ok()?)?;
+    let line = |&record: &usize| {
+        external_record(payload, record)
+            || matches!(framed_curve(payload, record), Some((_, FramedCurve::Line)))
+    };
+    lines.iter().all(line).then(|| lines.to_vec())
 }
 
 /// The record count *N* that the 14-byte header before the record at `head`
@@ -1337,7 +1353,7 @@ fn read_spatial_spline(payload: &[u8], fields: usize) -> Result<SplineRecord<3>,
     }
     let word = View::u32_le_at(payload, add(at, 8)?).ok_or(TRUNCATED)?;
     if bytes(at, 8)? != [0; 8] || !KNOT_WORDS.contains(&word) {
-        return Err("no eight zero bytes and u32 9 or 13 follow the two f64 -1000");
+        return Err("no eight zero bytes and u32 9, 13 or 15 follow the two f64 -1000");
     }
     at = add(at, SPLINE_KNOT_COUNT)?;
     let knot_count = u32_at(at)?;

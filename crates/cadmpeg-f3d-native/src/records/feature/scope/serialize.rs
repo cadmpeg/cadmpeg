@@ -150,6 +150,7 @@ impl Serialize for DesignParameterScope {
                 extrude.join_consumed_bodies.as_ref()
             );
             emit_some!("extrude_limit_faces", extrude.extrude_limit_faces);
+            emit_some!("extrude_limit_vertices", extrude.extrude_limit_vertices);
             emit_opt!(
                 "extrude_opposed_normal",
                 extrude.extrude_opposed_normal.as_ref()
