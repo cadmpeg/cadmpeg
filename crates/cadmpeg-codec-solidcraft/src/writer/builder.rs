@@ -2055,11 +2055,7 @@ fn build_document(
         Ok(lowered) => (lowered, None),
         Err(error) => return Err(error),
     };
-    if lowered
-        .features
-        .iter()
-        .skip_while(|f| !f.rolled_back)
-        .any(|f| !f.rolled_back)
+    if lowered.order == Order::Stated && !lowered.features.iter().map(|f| f.rolled_back).is_sorted()
     {
         return Err(refuse(
             "nested rollback cannot be represented by one SolidCraft marker",
@@ -2141,11 +2137,9 @@ fn build_document(
         history_free(ir, &mut lowered, &write)?
     } else {
         let initial_losses = lowered.lineage.losses.borrow().len();
-        let unstated = lowered.order == Order::Unstated;
-        let result = if unstated {
-            Err(refuse(
-                "the source does not state whether its features have an order",
-            ))
+        let unusable = matches!(lowered.order, Order::Unusable(_));
+        let result = if let Order::Unusable(reason) = lowered.order {
+            Err(refuse(reason))
         } else {
             serialize_features(ir, &mut lowered, &write, &assembly, &mut body_components)
         };
@@ -2175,7 +2169,7 @@ fn build_document(
                 lowered.lineage.losses.borrow_mut().truncate(initial_losses);
                 let groups = written_body_groups(ir, &assembly)?;
                 let failure = failure.as_ref().map(|reason| (refused, reason));
-                let cut = match failure.filter(|_| !unstated) {
+                let cut = match failure.filter(|_| !unusable) {
                     Some(failure) => component_cut(
                         ir,
                         &groups,
@@ -2208,7 +2202,7 @@ fn build_document(
                 live_timeline(&lowered, &write, done)?
             }
             Err(error) => {
-                let cut = if unstated {
+                let cut = if unusable {
                     Err(error)
                 } else {
                     prefix_cut(
@@ -2236,7 +2230,7 @@ fn build_document(
                         lowered = trial;
                         timeline
                     }
-                    Err(error @ CodecError::NotImplemented(_)) if unstated || !states => {
+                    Err(error @ CodecError::NotImplemented(_)) if unusable || !states => {
                         lowered.lineage.losses.borrow_mut().truncate(initial_losses);
                         bodies_alone(ir, &mut lowered, &write, (refused, &error))
                             .map_err(|_| error)?
@@ -2844,7 +2838,8 @@ mod tests {
 
     #[test]
     fn nested_rollback_refuses_before_dependency_cut() {
-        use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
+        use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback, UnorderedKind};
+        use cadmpeg_ir::design::feature::Driver;
         let mut ir = design::cube_with_extrusion();
         let first = ir.design.features[0].id.clone();
         let second = ir.design.features[1].id.clone();
@@ -2877,9 +2872,28 @@ mod tests {
             panic!()
         };
         *members = vec![Member::Container(nested), Member::Feature(second)];
+        let grouped = members.iter().cloned().collect();
         assert!(
             matches!(document(&ir, Encoding::Json, Some(super::super::import::test_step_exporter)), Err(CodecError::NotImplemented(reason)) if reason.contains("nested rollback"))
         );
+        let root = root.clone();
+        ir.design.features[1].driven_by = Some(Driver::Feature(ir.design.features[0].id.clone()));
+        ir.design
+            .containers
+            .retain(|container| container.id() != &root);
+        ir.design.containers.push(Container::Unordered {
+            id: root,
+            name: None,
+            kind: UnorderedKind::Group,
+            members: grouped,
+        });
+        let written = document(
+            &ir,
+            Encoding::Json,
+            Some(super::super::import::test_step_exporter),
+        )
+        .unwrap();
+        assert_eq!(written.0["features"][0]["type"], "import");
     }
 
     #[test]

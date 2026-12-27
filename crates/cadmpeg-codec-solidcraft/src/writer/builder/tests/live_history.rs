@@ -5,6 +5,8 @@ use super::assembly_unlock::{add_cube_features, add_native, add_root_cube, fallb
 use super::*;
 use crate::test_support::design_ir;
 use crate::writer::import::test_step_exporter;
+use cadmpeg_ir::design::container::UnorderedKind;
+use cadmpeg_ir::design::feature::Driver;
 use cadmpeg_test_support::losses::charged_kind;
 
 fn sketch(id: u64, plane: &str, points: &Value, curves: &Value) -> Value {
@@ -142,7 +144,21 @@ fn a_design_that_states_no_result_keeps_its_bodies() {
         id: unordered.design.scopes[0].roots[0].clone(),
         members: design::members(&mut unordered).iter().cloned().collect(),
     };
-    for ir in [unevaluated, unordered] {
+    let mut circular = design::cube();
+    add_native(&mut circular, "Unsupported", None);
+    let members: BTreeSet<_> = design::members(&mut circular).iter().cloned().collect();
+    circular.design.containers[0] = Container::Unordered {
+        id: circular.design.scopes[0].roots[0].clone(),
+        name: None,
+        kind: UnorderedKind::Group,
+        members,
+    };
+    let [first, .., last] = circular.design.features.as_mut_slice() else {
+        panic!("features that can read each other");
+    };
+    first.driven_by = Some(Driver::Feature(last.id.clone()));
+    last.driven_by = Some(Driver::Feature(first.id.clone()));
+    for ir in [unevaluated, unordered, circular] {
         let built = generated(&ir);
         assert_eq!(names_of(&built.document), ["Import1"]);
         let id = design::feature_id("Unsupported");

@@ -255,8 +255,8 @@ pub(super) enum Order {
     /// An unordered container holds features that make or change bodies. Each
     /// feature stands after those that it reads.
     Derived,
-    /// The source does not state whether its containers have an order.
-    Unstated,
+    /// The features cannot stand in one timeline, for this reason.
+    Unusable(&'static str),
 }
 
 fn refuse(message: impl Into<String>) -> CodecError {
@@ -501,20 +501,29 @@ fn placed_features<'a>(
         .collect::<Result<Vec<_>, CodecError>>()?;
     let mut containers = timeline.containers.iter().map(|held| held.container);
     if !placed.is_empty() && containers.any(|held| matches!(held, Container::Unstated { .. })) {
-        order = Order::Unstated;
+        order = Order::Unusable("the source does not state whether its features have an order");
     }
     if order == Order::Derived {
-        let mut unsorted: Vec<_> = placed.into_iter().map(Some).collect();
-        placed = reading_order(ir, &timeline)?
-            .into_iter()
-            .filter_map(|at| unsorted[at].take())
-            .collect();
+        let sorted = reading_order(ir, &timeline)?;
+        let rolled_back = sorted.iter().map(|at| placed[*at].rolled_back);
+        if sorted.len() < placed.len() {
+            order = Order::Unusable("features of a group read each other in a cycle");
+        } else if !rolled_back.is_sorted() {
+            order = Order::Unusable("a feature reads another one that is rolled back");
+        } else {
+            let mut unsorted: Vec<_> = placed.into_iter().map(Some).collect();
+            placed = sorted
+                .into_iter()
+                .filter_map(|at| unsorted[at].take())
+                .collect();
+        }
     }
     Ok((placed, order))
 }
 
 /// The places of the features of `timeline`, each feature after those that it
-/// reads and after the one before it in an ordered container.
+/// reads and after the one before it in an ordered container. Features of a
+/// cycle, and their readers, have no place.
 fn reading_order(ir: &CadIr, timeline: &ScopeTimeline<'_>) -> Result<Vec<usize>, CodecError> {
     let reads = ir
         .design_dependencies()
@@ -546,13 +555,9 @@ fn reading_order(ir: &CadIr, timeline: &ScopeTimeline<'_>) -> Result<Vec<usize>,
         }
         earlier
     };
-    let order = dependency_order(features.len(), earlier, |at| (features[at].rolled_back, at));
-    if order.len() < features.len() {
-        return Err(refuse(
-            "the features of an unordered container read each other in a cycle",
-        ));
-    }
-    Ok(order)
+    Ok(dependency_order(features.len(), earlier, |at| {
+        (features[at].rolled_back, at)
+    }))
 }
 
 pub(super) fn lower(ir: &CadIr) -> Result<LoweredDesign, CodecError> {
