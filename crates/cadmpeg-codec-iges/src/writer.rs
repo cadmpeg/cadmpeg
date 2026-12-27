@@ -60,6 +60,7 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{FinitePoint2, FiniteVector, OrthonormalFrame3};
 use cadmpeg_ir::CadIr;
 use cadmpeg_lower::edge_ranges::{edges_with_directed_uses, state_edge_ranges, EdgeRangeNotes};
+use cadmpeg_lower::solved_carriers::solved_where;
 use cadmpeg_lower::solved_form_pcurves::{undrawn_message, with_redrawn_pcurves};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -163,8 +164,10 @@ mod covered_uses;
 mod degrade;
 mod dispositions;
 use degrade::{named, naming, Unwritten};
+mod end_gaps;
 mod exact;
 mod mixed_shells;
+mod occurrences;
 mod placement;
 mod pole_edges;
 mod rational_support;
@@ -173,6 +176,7 @@ mod source_global;
 mod subset_carriers;
 pub(crate) mod target;
 mod turn_cut;
+mod uneven_pcurves;
 mod unjoined;
 mod unwritable_uses;
 mod vertex_loops;
@@ -224,7 +228,7 @@ const SYNTHESIS_COVERAGE: ArenaDispositions = {
         procedural_curves: Dropped,
         assets: Omitted,
         product_definitions: Omitted,
-        occurrences: Omitted,
+        occurrences: Reported,
         drawings: Omitted,
         tessellations: Omitted,
         point_clouds: Omitted,
@@ -673,16 +677,34 @@ fn synthesize(
     Ok(synthesis)
 }
 
-/// `ir` without its cage bodies and its partial topology, with the losses of
-/// the partial topology. IGES holds no cage, so a cage body is not written
+/// `ir` with a body for each occurrence and a spline for each carrier that only
+/// a construction states, without its cage bodies and its partial topology, and
+/// with the losses of these steps. IGES holds no cage, so a cage body is not written
 /// either (§5.6); the `subds` coverage charges the cage.
 fn complete_topology<'ir>(
     ctx: &DecodeContext<'_>,
     ir: &'ir CadIr,
     version: crate::IgesVersion,
 ) -> Result<(Cow<'ir, CadIr>, Vec<LossNote>), CodecError> {
-    let cageless =
-        cadmpeg_ir::codec::write::without_cage_bodies(ir).map_or(Cow::Borrowed(ir), Cow::Owned);
+    let is_placed = !ir.model.occurrences.is_empty()
+        || ir
+            .geometry
+            .bodies
+            .iter()
+            .any(|body| body.transform.is_some());
+    let solved = solved_where(ctx, ir, |surface| {
+        is_placed
+            || !ir.geometry.procedural_surfaces.iter().any(|procedural| {
+                is_native_surface_construction(
+                    &surface.geometry,
+                    &procedural.id,
+                    procedural.definition(),
+                )
+            })
+    });
+    let (instanced, mut losses) = occurrences::occurrences_as_bodies(ctx, solved.as_ref())?;
+    let cageless = cadmpeg_ir::codec::write::without_cage_bodies(instanced.as_ref())
+        .map_or(instanced, Cow::Owned);
     let form = if version.defines_open_shells() {
         "it is written as shells in no manifold solid"
     } else {
@@ -691,8 +713,11 @@ fn complete_topology<'ir>(
     let complete =
         cadmpeg_ir::codec::write::without_partial_topology(ctx, cageless.as_ref(), "IGES", form)?;
     Ok(match complete {
-        Some((complete, losses)) => (Cow::Owned(complete), losses),
-        None => (cageless, Vec::new()),
+        Some((complete, partial_losses)) => {
+            losses.extend(partial_losses);
+            (Cow::Owned(complete), losses)
+        }
+        None => (Cow::Owned(cageless.into_owned()), losses),
     })
 }
 
@@ -815,7 +840,10 @@ fn written_part(
         },
         &mut range_losses,
     )?;
-    let lowering = cadmpeg_lower::subset_lowering::lower_subset_curves(ranged.as_ref(), |curve| {
+    let (closed, gap_losses) =
+        end_gaps::end_gaps_as_tolerances(ctx, ranged.as_ref()).map_err(CodecError::from)?;
+    range_losses.extend(gap_losses);
+    let lowering = cadmpeg_lower::subset_lowering::lower_subset_curves(closed.as_ref(), |curve| {
         curve
             .geometry
             .solved()
@@ -825,7 +853,9 @@ fn written_part(
         return Err(naming(subset.curve.as_str())(subset.error));
     }
     let subset_bounded = subset_carriers::bound_subset_carriers(lowering.ir.as_ref());
-    let resolved = placement::resolve_placed_surfaces(subset_bounded.as_ref());
+    let even = uneven_pcurves::without_uneven_pcurves(ctx, subset_bounded.as_ref())
+        .map_err(CodecError::from)?;
+    let resolved = placement::resolve_placed_surfaces(even.as_ref());
     let (poles, pole_losses) =
         pole_edges::pole_edges_as_vertex_uses(ctx, resolved.as_ref()).map_err(CodecError::from)?;
     let brep = has_brep_topology(poles.as_ref());
