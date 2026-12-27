@@ -223,7 +223,7 @@ from a conformant file.
 
 **Question.** Which support and free geometry does the semantic writer withhold on the topology path?
 
-**Known.** The writer withholds a standalone edge whose curve is support geometry and charges `iges/writer.support-edge-not-represented` (`writer.rs:1086`). It withholds unowned free vertices and free geometry that cannot be written and charges `iges/writer.free-geometry-omitted` (`writer.rs:788,1136,1372,2941,3701`, `writer/degrade.rs:139,174`). It withholds free edges and curves that duplicate a written carrier and charges `iges/writer.duplicate-carrier-omitted` (`writer.rs:3119,3125`). `iges.md` states the withheld-parent rule.
+**Known.** The writer withholds a standalone edge whose curve is support geometry and charges `iges/writer.support-edge-not-represented` (`writer.rs:1148`). It withholds free geometry that cannot be written, and the free vertices that end a withheld duplicate edge, and charges `iges/writer.free-geometry-omitted` (`writer.rs:944,1200,1409,2398`, `writer/degrade.rs:200,263`). It writes every other free point beside the faces as a Type 116. It withholds free edges and curves that duplicate a written carrier and charges `iges/writer.duplicate-carrier-omitted` (`writer.rs:3192,3198`). `iges.md` states the withheld-parent rule.
 
 **Need.** Topology-path writes must establish which support and free geometry is withheld and which is written.
 
