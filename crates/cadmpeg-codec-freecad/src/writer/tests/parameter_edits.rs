@@ -51,7 +51,7 @@ fn set(ir: &mut CadIr, name: &str, text: &str, reads: Option<&str>) {
         .into_iter()
         .collect::<Vec<_>>();
     let tree = expr::parse(text, &reads, &[]).expect("expression");
-    ir.edit(&Strictness::default())
+    cadmpeg_check::edit::Editor::new(ir, &Strictness::default())
         .expect("the document validates")
         .set_parameter_expression(&id, Expression::Neutral(Neutral(tree)))
         .expect("the edit applies");
