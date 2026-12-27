@@ -611,8 +611,7 @@ impl<'a> ItemTypes<'a> {
         else {
             return Self(HashMap::new());
         };
-        let mut guids = HashMap::new();
-        for design_type in types.iter().filter(|design_type| {
+        let rows = types.iter().filter(|design_type| {
             native_stream(design_type.id()).is_some_and(|scope| {
                 document_prefix(scope) == prefix
                     && scope
@@ -622,12 +621,13 @@ impl<'a> ItemTypes<'a> {
                             crate::design::decode::meta::encoded_meta_matches_bulk(encoded, &entry)
                         })
             })
-        }) {
-            for &entity in design_type.entities.values() {
-                guids.insert(entity, design_type.type_guid.as_str());
-            }
-        }
-        Self(guids)
+        });
+        Self(
+            crate::metastream::sole_types(rows.map(|row| &**row))
+                .into_iter()
+                .map(|(entity, row)| (entity, row.type_guid.as_str()))
+                .collect(),
+        )
     }
 
     fn guid(&self, record: u64) -> Option<&'a str> {

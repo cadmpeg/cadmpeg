@@ -3329,22 +3329,12 @@ impl FormRecordTypes {
                 .iter()
                 .map(|kind| kind.type_guid.as_str().to_owned())
                 .collect(),
+            registered: meta.registrations(),
             ..Self::default()
         };
-        for (index, design_type) in meta.types.iter().enumerate() {
+        for design_type in &meta.types {
             let guid = design_type.type_guid.as_str();
             let version = design_type.version;
-            for entity in design_type.entities.values().copied() {
-                types
-                    .registered
-                    .entry(entity)
-                    .and_modify(|old| {
-                        if old.is_some_and(|previous| !meta.types[previous].is_type(guid)) {
-                            *old = None;
-                        }
-                    })
-                    .or_insert(Some(index));
-            }
             let entities = design_type.entities.values().copied();
             if guid.eq_ignore_ascii_case(FORM_BODY_TYPE_GUID) {
                 if FORM_BODY_TYPE_VERSIONS.contains(&version)

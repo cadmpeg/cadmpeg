@@ -47,9 +47,16 @@ pub(crate) fn decode_inline_meshes(
         let bytes = scan.entry_bytes(&entry.name)?;
         let named = |entity: u64| format!("record {entity} of {}", entry.name);
         let mut stored = std::collections::HashMap::new();
-        for frame in
-            scan_typed_primary_frames(scan, &entry.name, &meta, MESH_SCOPE_TYPE_GUID, "mesh scope")?
-        {
+        let mut frames = |type_guid, kind| {
+            let typed = scan_typed_primary_frames(scan, &entry.name, &meta, type_guid, kind)?;
+            for (entity, _) in typed.refused {
+                unread.push(&named(entity));
+            }
+            Ok::<_, CodecError>(typed.frames)
+        };
+        let scopes = frames(MESH_SCOPE_TYPE_GUID, "mesh scope")?;
+        let meshes = frames(MESH_RECORD_TYPE_GUID, "inline mesh")?;
+        for frame in scopes {
             if frame.design_type.version != MESH_SCOPE_TYPE_VERSION {
                 unread.push(&named(frame.entity_id));
                 continue;
@@ -61,13 +68,7 @@ pub(crate) fn decode_inline_meshes(
                 stored.insert(frame.entity_id, mesh);
             }
         }
-        for frame in scan_typed_primary_frames(
-            scan,
-            &entry.name,
-            &meta,
-            MESH_RECORD_TYPE_GUID,
-            "inline mesh",
-        )? {
+        for frame in meshes {
             if frame.design_type.version != MESH_RECORD_TYPE_VERSION {
                 unread.push(&named(frame.entity_id));
                 continue;

@@ -930,7 +930,7 @@ pub(crate) struct MeshOperationRecords<'a> {
     meta: std::sync::Arc<crate::metastream::MetaStream>,
     frames: std::sync::Arc<Vec<CachedDesignPrimaryFrame>>,
     frame_of_entity: HashMap<u64, usize>,
-    registrations: HashMap<u64, Option<usize>>,
+    registrations: cadmpeg_core::decode::FastMap<u64, Option<usize>>,
 }
 
 impl<'a> MeshOperationRecords<'a> {
@@ -944,12 +944,7 @@ impl<'a> MeshOperationRecords<'a> {
             .enumerate()
             .map(|(place, frame)| (frame.entity_id, place))
             .collect();
-        let mut registrations = HashMap::new();
-        for (ordinal, row) in meta.types.iter().enumerate() {
-            for &entity in row.entities.values() {
-                cadmpeg_core::decode::insert_unique(&mut registrations, entity, ordinal);
-            }
-        }
+        let registrations = meta.registrations();
         Self {
             bytes,
             meta,

@@ -500,6 +500,7 @@ fn a_collection_that_two_type_rows_register_costs_only_the_binding() {
     let (visibilities, losses, given_up) = decode_with_given_up(&bytes, &metadata);
     assert_eq!(visibilities.len(), 1);
     assert_eq!(visibilities[0].1.ordinal_collection, None);
-    assert!(losses.is_empty(), "{losses:?}");
-    assert_eq!(given_up.len(), 1);
+    assert_eq!(losses.len(), 1, "{losses:?}");
+    assert!(losses[0].message.contains("300"), "{losses:?}");
+    assert!(given_up.is_empty());
 }

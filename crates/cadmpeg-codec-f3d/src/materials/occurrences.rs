@@ -102,7 +102,7 @@ impl Unstated {
                 "appearance(s) are bound to the occurrence path of a record that also lists other occurrences; that the path alone counts is assumed (DR-4246).",
             ));
         }
-        if !self.versions.is_empty() {
+        if !self.rows.is_empty() {
             losses.push(F3dLossCode::OccurrenceAppearanceAssumed.note_records(
                 &self.versions,
                 &format!("appearance(s) are bound from a record of a type version other than {TYPE_VERSION}; that it has the members of that version is assumed (DR-4246)."),
@@ -188,18 +188,9 @@ pub(super) fn read_stream(
     metadata: &crate::metastream::MetaStream,
 ) -> Result<OccurrenceAppearances, CodecError> {
     let mut out = OccurrenceAppearances::default();
-    let versions = metadata
-        .types
-        .iter()
-        .filter(|row| row.is_type(TYPE_GUID))
-        .flat_map(|row| {
-            row.entities
-                .values()
-                .map(|entity| (*entity, row.version))
-                .collect::<Vec<_>>()
-        })
-        .collect::<HashMap<u64, u32>>();
-    if versions.is_empty() {
+    let versions =
+        crate::metastream::sole_types((metadata.types.iter()).filter(|row| row.is_type(TYPE_GUID)));
+    if rows.is_empty() {
         return Ok(out);
     }
     let records_of = |guid: &str, version: Option<u32>| {
@@ -232,7 +223,7 @@ pub(super) fn read_stream(
     };
     let stream = cadmpeg_f3d_native::ids::native_scope(stream_name);
     for frame in frames {
-        let Some(version) = versions.get(&frame.entity_id) else {
+        let Some(row) = rows.get(&frame.entity_id) else {
             continue;
         };
         match read_record(&bytes[frame.start..frame.end], &named) {
@@ -245,7 +236,7 @@ pub(super) fn read_stream(
                 entity: frame.entity_id,
                 occurrences,
                 path_assumed,
-                version_assumed: *version != TYPE_VERSION,
+                version_assumed: row.version != TYPE_VERSION,
                 visual,
             }),
             Some(Statement::Material) => out.materials.push(record_name(&stream, frame.entity_id)),

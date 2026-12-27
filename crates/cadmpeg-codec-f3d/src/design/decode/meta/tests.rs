@@ -149,7 +149,9 @@ fn unreadable_primary_headers_keep_their_indexed_sibling() {
             given_up[0].reason().0,
             cadmpeg_ir::unknown::part::Cause::Unreadable
         );
-        let typed = super::typed_primary_frames(&bytes, &meta, GUID, "synthetic").unwrap();
+        let typed = super::typed_primary_frames(&bytes, &meta, GUID, "synthetic")
+            .unwrap()
+            .frames;
         assert_eq!(typed.len(), 1);
         assert_eq!(typed[0].entity_id, 42);
     }

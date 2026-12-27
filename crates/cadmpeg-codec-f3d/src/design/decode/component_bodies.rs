@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{DecodeContext, FastMap};
 use cadmpeg_core::CodecError;
 
 use cadmpeg_f3d_native::records::body_ownership::roster::{
@@ -59,6 +59,17 @@ pub(crate) fn roster_type(data: &SegmentTypeData) -> bool {
     [OWNER_GUID, ROSTER_GUID]
         .iter()
         .any(|guid| data.is_type(guid))
+}
+
+/// Charges the map that [`crate::metastream::sole_types`] makes of `rows`.
+pub(crate) fn charge_type_index<'a>(
+    ctx: &DecodeContext<'_>,
+    rows: impl Iterator<Item = &'a SegmentTypeData>,
+    what: &'static str,
+) -> Result<(), CodecError> {
+    let entities = rows.map(|row| row.entities.len()).sum::<usize>();
+    let bytes = entities.saturating_mul(std::mem::size_of::<(u64, &SegmentTypeData)>());
+    ctx.retain_bytes(cadmpeg_core::decode::u64_from_index(bytes), what)
 }
 
 pub(crate) fn supported_container(data: &SegmentTypeData) -> bool {
@@ -162,7 +173,7 @@ fn join_rosters(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
     frames: &[super::meta::DesignPrimaryFrame<'_>],
-    registered: &BTreeMap<u64, Option<&SegmentTypeData>>,
+    registered: &FastMap<u64, &SegmentTypeData>,
     named: Vec<(u64, BodyOwnership)>,
     result: &mut BTreeMap<u64, OwnerResolution>,
 ) -> bool {
@@ -182,19 +193,7 @@ fn join_rosters(
     {
         return false;
     }
-    let mut joined: BTreeMap<u64, Option<&SegmentTypeData>> = BTreeMap::new();
-    for data in meta.types.iter().filter(|data| roster_type(data)) {
-        for entity in data.entities.values() {
-            cadmpeg_core::decode::insert_unique(&mut joined, *entity, data);
-        }
-    }
-    let lookup = |entity| {
-        registered
-            .get(&entity)
-            .or_else(|| joined.get(&entity))
-            .copied()
-            .flatten()
-    };
+    let lookup = |entity| registered.get(&entity).copied();
     let rosters = owner_rosters(bytes, meta, frames);
     let links = frames
         .iter()
@@ -389,22 +388,14 @@ fn owners_with_frames(
         .sum::<usize>();
     let mut admitted_containers = 0_usize;
     let mut complete = true;
-    let mut registered: BTreeMap<u64, Option<&SegmentTypeData>> = BTreeMap::new();
-    for data in meta.types.iter().filter(|data| ownership_type(data)) {
-        for entity in data.entities.values() {
-            if !registered.contains_key(entity) {
-                ctx.retain_bytes(
-                    cadmpeg_core::decode::u64_from_index(std::mem::size_of::<(
-                        u64,
-                        Option<&SegmentTypeData>,
-                    )>()),
-                    "Fusion component ownership type index",
-                )?;
-            }
-            cadmpeg_core::decode::insert_unique(&mut registered, *entity, data);
-        }
-    }
-    let lookup = |entity| registered.get(&entity).copied().flatten();
+    let rows = || {
+        meta.types
+            .iter()
+            .filter(|data| ownership_type(data) || roster_type(data))
+    };
+    charge_type_index(ctx, rows(), "Fusion component ownership type index")?;
+    let registered = crate::metastream::sole_types(rows());
+    let lookup = |entity| registered.get(&entity).copied();
     let mut named = Vec::new();
     let mut container_frames: BTreeMap<u64, Option<&[u8]>> = BTreeMap::new();
     for frame in frames {

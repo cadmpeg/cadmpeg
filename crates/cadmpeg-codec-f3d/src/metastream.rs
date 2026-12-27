@@ -3,7 +3,8 @@
 
 use std::collections::{HashMap, HashSet};
 
-use cadmpeg_core::decode::{bounded_len, u64_from_index, View};
+use cadmpeg_core::collections::insert_consistent;
+use cadmpeg_core::decode::{bounded_len, u64_from_index, FastMap, View};
 use cadmpeg_core::CodecError;
 
 use cadmpeg_core::text::is_guid_hyphenated;
@@ -50,7 +51,49 @@ pub(crate) fn indexed_header_tag(
     .then_some(tag)
 }
 
+/// The ordinal of the only row of `rows` that registers each entity, and `None`
+/// for an entity that two rows register. A repeat in one row is one
+/// registration.
+pub(crate) fn sole_rows<'a>(
+    rows: impl IntoIterator<Item = (usize, &'a SegmentTypeData)>,
+) -> FastMap<u64, Option<usize>> {
+    let mut sole = FastMap::default();
+    for (ordinal, row) in rows {
+        for &entity in row.entities.values() {
+            insert_consistent(&mut sole, entity, ordinal);
+        }
+    }
+    sole
+}
+
+/// The type row of each entity that only one of `rows` registers.
+pub(crate) fn sole_types<'a>(
+    rows: impl IntoIterator<Item = &'a SegmentTypeData>,
+) -> FastMap<u64, &'a SegmentTypeData> {
+    let rows = rows.into_iter().collect::<Vec<_>>();
+    sole_rows(rows.iter().copied().enumerate())
+        .into_iter()
+        .filter_map(|(entity, row)| Some((entity, rows[row?])))
+        .collect()
+}
+
+/// The answer of [`sole_rows`] for one entity.
+pub(crate) fn sole_row<'a>(
+    rows: impl IntoIterator<Item = (usize, &'a SegmentTypeData)>,
+    entity: u64,
+) -> Option<(usize, &'a SegmentTypeData)> {
+    let mut rows = rows
+        .into_iter()
+        .filter(|(_, row)| row.entities.values().any(|value| *value == entity));
+    rows.next().filter(|_| rows.next().is_none())
+}
+
 impl MetaStream {
+    /// The only type row of each entity ([`sole_rows`]).
+    pub(crate) fn registrations(&self) -> FastMap<u64, Option<usize>> {
+        sole_rows(self.types.iter().enumerate())
+    }
+
     pub(crate) fn tagged_type(&self, tag: &str) -> Option<(usize, &SegmentTypeData)> {
         let row = tagged_row(tag)?;
         Some((row, self.types.get(row)?))

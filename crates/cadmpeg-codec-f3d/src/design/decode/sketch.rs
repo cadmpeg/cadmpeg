@@ -65,8 +65,8 @@ use std::collections::{HashMap, HashSet};
 #[cfg(test)]
 use super::meta::design_primary_frames;
 use super::meta::{
-    decode_types, metadata_for_bulk_stream, scan_design_primary_frames, scan_typed_primary_frames,
-    stream_types_by_class_tag,
+    decode_types, metadata_for_bulk_stream, scan_design_primary_frames, stream_types_by_class_tag,
+    typed_primary_frames_from,
 };
 
 use crate::metastream::{
@@ -112,16 +112,15 @@ pub(crate) fn decode_sketch_placements(
         let Some((key, _)) = record_offsets.get_key_value(&scope) else {
             continue;
         };
-        for (entity_suffix, visibility, display_name) in
-            decode_sketch_visibilities_in_stream_with_scan(
-                Some(scan),
-                bytes,
-                &metadata,
-                &entry.name,
-                losses,
-                given_up,
-            )?
-        {
+        let frames = scan_design_primary_frames(scan, &entry.name, &metadata)?;
+        for (entity_suffix, visibility, display_name) in decode_sketch_visibilities_with_frames(
+            bytes,
+            &metadata,
+            &entry.name,
+            &frames,
+            losses,
+            given_up,
+        )? {
             if visibilities.contains_key(&(key.as_str(), entity_suffix)) {
                 super::record::recover::<()>(
                     Err(crate::design::text::malformed_design(format_args!(
@@ -288,6 +287,12 @@ fn sketch_container_row(
         DESIGN_MODULE_SKETCH,
         SKETCH_CONTAINER_MEMBER_TYPE_GUID,
     )?;
+    if frame.design_type.version != CURRENT_SKETCH_CONTAINER_VERSION {
+        return Err(crate::design::text::malformed_design(format_args!(
+            "F3D sketch container {} has the unread version {}",
+            frame.entity_id, frame.design_type.version
+        )));
+    }
     let Some(NamedEntityHeader {
         entity_id,
         end: header_end,
@@ -357,42 +362,38 @@ fn decode_sketch_visibilities_in_stream(
     losses: &mut Vec<LossNote>,
     given_up: &mut Vec<GivenUpFrame>,
 ) -> Result<Vec<(u64, DesignSketchVisibility, Option<String>)>, CodecError> {
-    decode_sketch_visibilities_in_stream_with_scan(None, bytes, metadata, stream, losses, given_up)
+    let frames = design_primary_frames(bytes, metadata)?;
+    decode_sketch_visibilities_with_frames(bytes, metadata, stream, &frames, losses, given_up)
 }
 
-fn decode_sketch_visibilities_in_stream_with_scan(
-    scan: Option<&ContainerScan>,
+fn decode_sketch_visibilities_with_frames(
     bytes: &[u8],
     metadata: &crate::metastream::MetaStream,
     stream: &str,
+    primary_frames: &[super::meta::DesignPrimaryFrame<'_>],
     losses: &mut Vec<LossNote>,
     given_up: &mut Vec<GivenUpFrame>,
 ) -> Result<Vec<(u64, DesignSketchVisibility, Option<String>)>, CodecError> {
     let mut out = Vec::new();
-    let container_frames = match scan {
-        Some(scan) => scan_typed_primary_frames(
-            scan,
-            stream,
-            metadata,
-            SKETCH_CONTAINER_TYPE_GUID,
-            "sketch-container",
-        )?,
-        None => super::meta::typed_primary_frames(
-            bytes,
-            metadata,
-            SKETCH_CONTAINER_TYPE_GUID,
-            "sketch-container",
-        )?,
-    };
-    for frame in container_frames {
-        if frame.design_type.version != CURRENT_SKETCH_CONTAINER_VERSION {
-            continue;
-        }
+    let typed =
+        |type_guid, kind| typed_primary_frames_from(primary_frames, metadata, type_guid, kind);
+    let containers = typed(SKETCH_CONTAINER_TYPE_GUID, "sketch-container");
+    let refused = containers
+        .refused
+        .into_iter()
+        .map(|(entity, error)| (entity, Err(error)));
+    let read = containers.frames.iter().map(|frame| {
+        (
+            frame.entity_id,
+            sketch_container_row(bytes, metadata, frame, losses),
+        )
+    });
+    for (entity, row) in read.chain(refused).collect::<Vec<_>>() {
         if let Some(Some(row)) = super::record::recover_partial(
-            sketch_container_row(bytes, metadata, &frame, losses),
+            row,
             losses,
             F3dLossCode::SketchContainerUndecoded,
-            format_args!("Sketch container record {}", frame.entity_id),
+            format_args!("Sketch container record {entity}"),
         )? {
             out.push(row);
         }
@@ -419,23 +420,27 @@ fn decode_sketch_visibilities_in_stream_with_scan(
             format!("sketches {} list it", names.join(", "))
         }
     };
-    let mut collections = std::collections::BTreeMap::new();
-    let collection_frames = match scan {
-        Some(scan) => scan_typed_primary_frames(
-            scan,
-            stream,
-            metadata,
-            "5275CBA4-3D7D-40DC-A651-1DFF3FC8AFBF",
-            "sketch ordinal collection",
-        )?,
-        None => super::meta::typed_primary_frames(
-            bytes,
-            metadata,
-            "5275CBA4-3D7D-40DC-A651-1DFF3FC8AFBF",
-            "sketch ordinal collection",
-        )?,
+    let refuse = |refused: Vec<(u64, CodecError)>,
+                  losses: &mut Vec<LossNote>,
+                  unread: &mut std::collections::HashSet<u64>|
+     -> Result<(), CodecError> {
+        for (entity, error) in refused {
+            let why = format!(
+                "{error}; {}, and their collection bindings are dropped",
+                listing_sketches(entity)
+            );
+            losses.push(DesignRecord::entity(stream, entity).given_up(Cause::Undecoded, why)?);
+            unread.insert(entity);
+        }
+        Ok(())
     };
-    for frame in collection_frames {
+    let mut collections = std::collections::BTreeMap::new();
+    let typed_collections = typed(
+        "5275CBA4-3D7D-40DC-A651-1DFF3FC8AFBF",
+        "sketch ordinal collection",
+    );
+    refuse(typed_collections.refused, losses, &mut unread_containers)?;
+    for frame in typed_collections.frames {
         let members = ([3, 4].contains(&frame.design_type.version)
             && frame.design_type.module == "Geometry"
             && frame
@@ -461,22 +466,9 @@ fn decode_sketch_visibilities_in_stream_with_scan(
         collections.insert(frame.entity_id, members);
     }
     let mut folders = std::collections::BTreeMap::new();
-    let folder_frames = match scan {
-        Some(scan) => scan_typed_primary_frames(
-            scan,
-            stream,
-            metadata,
-            "45B3FDEA-5EBA-4B33-ADF8-47041CAC3602",
-            "sketch folder",
-        )?,
-        None => super::meta::typed_primary_frames(
-            bytes,
-            metadata,
-            "45B3FDEA-5EBA-4B33-ADF8-47041CAC3602",
-            "sketch folder",
-        )?,
-    };
-    for frame in folder_frames {
+    let typed_folders = typed("45B3FDEA-5EBA-4B33-ADF8-47041CAC3602", "sketch folder");
+    refuse(typed_folders.refused, losses, &mut unread_containers)?;
+    for frame in typed_folders.frames {
         let folder = (frame.design_type.version == 1
             && frame.design_type.module == "Geometry"
             && frame
@@ -2314,14 +2306,20 @@ fn decode_sketch_points_with_frames(
     let mut out = Vec::new();
     for frame in frames {
         let derived = is_derived_sketch_point_type(frame.design_type);
-        if !derived
-            && (!frame.design_type.is_type(SKETCH_POINT_TYPE_GUID)
-                || frame.design_type.module != CURRENT_SKETCH_POINT_TYPE.2
-                || ![0, 8, 10, CURRENT_SKETCH_POINT_TYPE.1].contains(&frame.design_type.version))
-        {
+        if !derived && !frame.design_type.is_type(SKETCH_POINT_TYPE_GUID) {
             continue;
         }
         let result: Result<_, CodecError> = (|| {
+            if !derived
+                && (frame.design_type.module != CURRENT_SKETCH_POINT_TYPE.2
+                    || ![0, 8, 10, CURRENT_SKETCH_POINT_TYPE.1]
+                        .contains(&frame.design_type.version))
+            {
+                return Err(crate::design::text::malformed_design(format_args!(
+                    "F3D sketch point {} has the unread registration {} version {}",
+                    frame.entity_id, frame.design_type.module, frame.design_type.version
+                )));
+            }
             let payload = &bytes[frame.start..frame.end];
             let record_index = u32::try_from(frame.entity_id).map_err(|_| {
                 CodecError::Malformed("F3D sketch-point entity ID exceeds u32".into())

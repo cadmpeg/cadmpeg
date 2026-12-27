@@ -8,7 +8,7 @@ use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_ir::identity_hash::IdentityHasher;
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 type CachedStreamTypesMap = HashMap<u64, (usize, u32), cadmpeg_ir::identity_hash::FastBuildHasher>;
@@ -20,6 +20,16 @@ pub(crate) enum StreamTypes<'a> {
         types: &'a [SegmentType],
         by_entity: Arc<CachedStreamTypesMap>,
     },
+}
+
+impl<'a> StreamTypes<'a> {
+    /// The type of each entity that only one of `rows` registers.
+    pub(crate) fn of(rows: impl IntoIterator<Item = &'a SegmentTypeData>) -> Self {
+        crate::metastream::sole_types(rows)
+            .into_iter()
+            .map(|(entity, row)| (entity, (row.type_guid.as_str(), row.version)))
+            .collect()
+    }
 }
 
 impl Default for StreamTypes<'_> {
@@ -939,13 +949,12 @@ fn filter_unambiguous_design_primary_frames<'a>(
     mut frames: Vec<DesignPrimaryFrame<'a>>,
     meta: &crate::metastream::MetaStream,
 ) -> Vec<DesignPrimaryFrame<'a>> {
-    let registered: FastMap<_, _> =
-        cadmpeg_core::decode::unique_entries(meta.types.iter().flat_map(|row| {
-            row.entities
-                .values()
-                .map(move |&entity_id| (entity_id, row))
-        }));
-    frames.retain(|frame| registered.contains_key(&frame.entity_id));
+    let registered = meta.registrations();
+    frames.retain(|frame| {
+        registered
+            .get(&frame.entity_id)
+            .is_some_and(Option::is_some)
+    });
     frames
 }
 
@@ -975,14 +984,28 @@ impl TypedPrimaryFrame<'_> {
     }
 }
 
+/// The records of one type in a stream, and the entities that the type rows
+/// list with no usable record.
+#[derive(Default)]
+pub(super) struct TypedFrames<'a> {
+    pub(super) frames: Vec<TypedPrimaryFrame<'a>>,
+    pub(super) refused: Vec<(u64, CodecError)>,
+}
+
+#[cfg(test)]
 pub(super) fn typed_primary_frames<'a>(
     bytes: &[u8],
     meta: &'a crate::metastream::MetaStream,
     type_guid: &str,
     record_kind: &str,
-) -> Result<Vec<TypedPrimaryFrame<'a>>, CodecError> {
+) -> Result<TypedFrames<'a>, CodecError> {
     let primary_frames = design_primary_frames(bytes, meta)?;
-    typed_primary_frames_from(&primary_frames, meta, type_guid, record_kind)
+    Ok(typed_primary_frames_from(
+        &primary_frames,
+        meta,
+        type_guid,
+        record_kind,
+    ))
 }
 
 pub(super) fn scan_typed_primary_frames<'a>(
@@ -991,70 +1014,73 @@ pub(super) fn scan_typed_primary_frames<'a>(
     meta: &'a crate::metastream::MetaStream,
     type_guid: &str,
     record_kind: &str,
-) -> Result<Vec<TypedPrimaryFrame<'a>>, CodecError> {
+) -> Result<TypedFrames<'a>, CodecError> {
     let primary_frames = scan_design_primary_frames(scan, bulk_entry_name, meta)?;
-    typed_primary_frames_from(&primary_frames, meta, type_guid, record_kind)
+    Ok(typed_primary_frames_from(
+        &primary_frames,
+        meta,
+        type_guid,
+        record_kind,
+    ))
 }
 
+/// A listed entity whose indexed record is given up already is in neither list.
 pub(super) fn typed_primary_frames_from<'a>(
     primary_frames: &[DesignPrimaryFrame<'a>],
     meta: &'a crate::metastream::MetaStream,
     type_guid: &str,
     record_kind: &str,
-) -> Result<Vec<TypedPrimaryFrame<'a>>, CodecError> {
-    let mut typed_entities = FastSet::default();
-    for design_type in &meta.types {
-        if !design_type.is_type(type_guid) {
-            continue;
-        }
-        for &entity_id in design_type.entities.values() {
-            if typed_entities.contains(&entity_id) {
-                return Err(crate::design::text::malformed_design(format_args!(
-                    "F3D Design {record_kind} entity {entity_id} is registered more than once"
-                )));
-            }
-
-            typed_entities.insert(entity_id);
-        }
-    }
-
-    let mut resolved_entities = FastSet::default();
-    let mut frames = Vec::new();
-    let valid_entities = primary_frames
+) -> TypedFrames<'a> {
+    let mut unresolved = meta
+        .types
         .iter()
-        .map(|frame| frame.entity_id)
-        .collect::<FastSet<_>>();
-    let unread_entities = meta
-        .records
+        .filter(|row| row.is_type(type_guid))
+        .flat_map(|row| row.entities.values().copied())
+        .collect::<BTreeSet<_>>();
+    if unresolved.is_empty() {
+        return TypedFrames::default();
+    }
+    let registered = meta.registrations();
+    let sole = |entity| registered.get(&entity).is_some_and(Option::is_some);
+    let frames = primary_frames
         .iter()
-        .map(|record| record.entity_id)
-        .filter(|entity| !valid_entities.contains(entity))
-        .collect::<FastSet<_>>();
-    for primary_frame in primary_frames {
-        if !primary_frame.design_type.is_type(type_guid) {
-            continue;
+        .filter(|frame| frame.design_type.is_type(type_guid) && sole(frame.entity_id))
+        .inspect(|frame| {
+            unresolved.remove(&frame.entity_id);
+        })
+        .map(|frame| TypedPrimaryFrame {
+            entity_id: frame.entity_id,
+            start: frame.start,
+            end: frame.end,
+            design_type: frame.design_type,
+        })
+        .collect();
+    if !unresolved.is_empty() {
+        let mut given_up = meta
+            .records
+            .iter()
+            .map(|record| record.entity_id)
+            .collect::<FastSet<_>>();
+        for frame in primary_frames {
+            given_up.remove(&frame.entity_id);
         }
-        if !resolved_entities.contains(&primary_frame.entity_id) {
-            resolved_entities.insert(primary_frame.entity_id);
-        }
-
-        frames.push(TypedPrimaryFrame {
-            entity_id: primary_frame.entity_id,
-            start: primary_frame.start,
-            end: primary_frame.end,
-            design_type: primary_frame.design_type,
-        });
+        unresolved.retain(|entity| !given_up.contains(entity));
     }
-    if let Some(entity_id) = typed_entities
-        .difference(&resolved_entities)
-        .filter(|entity| !unread_entities.contains(entity))
-        .min()
-    {
-        return Err(crate::design::text::malformed_design(format_args!(
-            "F3D Design {record_kind} entity {entity_id} has no primary record of its registered class"
-        )));
-    }
-    Ok(frames)
+    let refused = unresolved
+        .into_iter()
+        .map(|entity| {
+            let why = if sole(entity) {
+                "has no primary record of its registered class"
+            } else {
+                "is registered by more than one type row"
+            };
+            let error = crate::design::text::malformed_design(format_args!(
+                "F3D Design {record_kind} entity {entity} {why}"
+            ));
+            (entity, error)
+        })
+        .collect();
+    TypedFrames { frames, refused }
 }
 
 pub(crate) fn unique_typed_frame_where(
@@ -1110,30 +1136,14 @@ std::thread_local! {
 }
 
 fn build_stream_types_map(types: &[SegmentType], bulk_entry_name: &str) -> CachedStreamTypesMap {
-    let cap: usize = types
-        .iter()
-        .filter(|design_type| {
-            native_stream(design_type.id())
-                .is_some_and(|scope| meta_scope_matches_bulk(scope, bulk_entry_name))
-        })
-        .map(|design_type| design_type.entities.len())
-        .sum();
-    let mut by_entity = CachedStreamTypesMap::with_capacity_and_hasher(
-        cap,
-        std::hash::BuildHasherDefault::default(),
-    );
-    for (ordinal, design_type) in types.iter().enumerate() {
-        if !native_stream(design_type.id())
+    let rows = types.iter().enumerate().filter(|(_, design_type)| {
+        native_stream(design_type.id())
             .is_some_and(|scope| meta_scope_matches_bulk(scope, bulk_entry_name))
-        {
-            continue;
-        }
-        let value = (ordinal, design_type.version);
-        for &entity_id in design_type.entities.values() {
-            by_entity.insert(entity_id, value);
-        }
-    }
-    by_entity
+    });
+    crate::metastream::sole_rows(rows.map(|(ordinal, row)| (ordinal, &**row)))
+        .into_iter()
+        .filter_map(|(entity, ordinal)| Some((entity, (ordinal?, types[ordinal?].version))))
+        .collect()
 }
 
 fn full_stream_types_fingerprint(types: &[SegmentType]) -> u64 {
@@ -1164,19 +1174,7 @@ pub(crate) fn stream_types_by_entity<'a>(
     bulk_entry_name: &str,
 ) -> StreamTypes<'a> {
     if types.len() < 16 {
-        let mut by_entity = HashMap::with_capacity_and_hasher(
-            bulk_stream_types(types, bulk_entry_name)
-                .map(|design_type| design_type.entities.len())
-                .sum(),
-            std::hash::BuildHasherDefault::default(),
-        );
-        for design_type in bulk_stream_types(types, bulk_entry_name) {
-            let value = (design_type.type_guid.as_str(), design_type.version);
-            for &entity_id in design_type.entities.values() {
-                by_entity.insert(entity_id, value);
-            }
-        }
-        return StreamTypes::Owned(by_entity);
+        return StreamTypes::of(bulk_stream_types(types, bulk_entry_name).map(|row| &**row));
     }
     let ptr = types.as_ptr().addr();
     let len = types.len();

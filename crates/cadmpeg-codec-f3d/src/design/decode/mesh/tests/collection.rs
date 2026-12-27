@@ -64,8 +64,9 @@ pub(super) fn operation_body_graph() -> SyntheticMeshGraph {
             record.bulk_offset -= 11;
         }
     }
-    let frames =
-        typed_primary_frames(&graph.bytes, &graph.meta, MESH_BODY_TYPE_GUID, "test").unwrap();
+    let frames = typed_primary_frames(&graph.bytes, &graph.meta, MESH_BODY_TYPE_GUID, "test")
+        .unwrap()
+        .frames;
     let body_start = frames
         .iter()
         .find(|frame| frame.entity_id == 117)
@@ -142,8 +143,9 @@ pub(super) fn operation_body_graph() -> SyntheticMeshGraph {
 
 pub(super) fn two_scope_graph() -> SyntheticMeshGraph {
     let mut graph = synthetic_mesh_graph_with_body_count(false, 2);
-    let body_frames =
-        typed_primary_frames(&graph.bytes, &graph.meta, MESH_BODY_TYPE_GUID, "test").unwrap();
+    let body_frames = typed_primary_frames(&graph.bytes, &graph.meta, MESH_BODY_TYPE_GUID, "test")
+        .unwrap()
+        .frames;
     let second_body_start = body_frames
         .iter()
         .find(|frame| frame.entity_id == 117)
@@ -277,6 +279,7 @@ fn records_of_an_earlier_mesh_state_leave_the_current_bodies_joined() {
     let mut graph = synthetic_mesh_graph_with_body_count(false, 2);
     let second = typed_primary_frames(&graph.bytes, &graph.meta, MESH_BODY_TYPE_GUID, "test")
         .unwrap()
+        .frames
         .into_iter()
         .find(|frame| frame.entity_id == 117)
         .unwrap()
@@ -484,7 +487,8 @@ fn a_body_that_reuses_a_scene_auxiliary_costs_only_its_own_mesh() {
         SCENE_NODE_TYPE_GUID,
         "mesh-scene-node",
     )
-    .unwrap();
+    .unwrap()
+    .frames;
     let second = frames.iter().find(|frame| frame.entity_id == 120).unwrap();
     put_reference(
         &mut graph.bytes,
@@ -522,6 +526,7 @@ fn a_body_that_reuses_a_scene_auxiliary_costs_only_its_own_mesh() {
 fn start_of(graph: &SyntheticMeshGraph, type_guid: &str, index: u64) -> usize {
     typed_primary_frames(&graph.bytes, &graph.meta, type_guid, "test")
         .unwrap()
+        .frames
         .into_iter()
         .find(|frame| frame.entity_id == index)
         .unwrap()

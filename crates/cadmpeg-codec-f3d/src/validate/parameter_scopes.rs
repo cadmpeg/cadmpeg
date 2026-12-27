@@ -23,6 +23,7 @@ use crate::design::decode::scopes::extrude::{
 use crate::layout::{
     assembly_operand_path_wrapper as path_wrapper, surface_ruled_controls as ruled_controls,
 };
+use crate::metastream::sole_row;
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
@@ -337,9 +338,10 @@ pub(super) fn validate_parameter_scopes(
                                 guid.eq_ignore_ascii_case(records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID) && version == frame.version
                             })
                             && native_stream.strip_suffix("BulkStream.dat").is_some_and(|prefix| {
-                                native.design_types.iter().filter(|row| {
+                                let rows = native.design_types.iter().filter(|row| {
                                     ids::native_stream(row.id()).and_then(|stream| stream.strip_suffix("MetaStream.dat")) == Some(prefix)
-                                }).flat_map(|row| row.entities.values()).filter(|id| **id == u64::from(record_index)).count() == 1
+                                });
+                                sole_row(rows.map(|row| &**row).enumerate(), u64::from(record_index)).is_some()
                             })
                             && native.design_record_headers.iter().filter(|header| design_stream(&header.id) == native_stream && header.byte_offset > frame.primary_offset).map(|header| header.byte_offset).min().is_none_or(|next| frame.end_offset <= next)
                     })
@@ -1769,19 +1771,11 @@ pub(super) fn validate_parameter_scopes(
                 .is_some_and(|(left, right)| left < right)
         };
         let has_type = |index, guid: &str| {
-            native
-                .design_types
-                .iter()
-                .filter(|kind| {
-                    ids::design_segment(kind.id()) == ids::design_segment(&scope.id)
-                        && kind.is_type(guid)
-                        && kind
-                            .entities
-                            .values()
-                            .any(|entity| *entity == u64::from(index))
-                })
-                .count()
-                == 1
+            let rows = native.design_types.iter().filter(|kind| {
+                ids::design_segment(kind.id()) == ids::design_segment(&scope.id)
+                    && kind.is_type(guid)
+            });
+            sole_row(rows.map(|kind| &**kind).enumerate(), u64::from(index)).is_some()
         };
         let valid = scope.extrude_prologue().is_none_or(|prologue| {
             frame_layouts::frame_stores(scope, prologue)

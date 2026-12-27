@@ -12,6 +12,7 @@ use super::{
 };
 use crate::layout::operation_table_header as header;
 use crate::loss::named_records::NamedRecords;
+use crate::metastream::sole_rows;
 use cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID;
 use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence;
 
@@ -355,36 +356,24 @@ pub(crate) fn read(
         {
             continue;
         }
-        let mut types = BTreeMap::new();
-        for (ordinal, ty) in meta
-            .types
-            .iter()
-            .enumerate()
-            .filter(|(_, ty)| ty.module == "Fusion" && ty.is_type(TYPE_GUID))
-        {
-            for &entity in ty.entities.values() {
-                types
-                    .entry(entity)
-                    .and_modify(|entry| {
-                        if *entry != Some((ordinal, ty.version)) {
-                            *entry = None;
-                        }
-                    })
-                    .or_insert(Some((ordinal, ty.version)));
-            }
-        }
+        let types = sole_rows(
+            meta.types
+                .iter()
+                .enumerate()
+                .filter(|(_, ty)| ty.module == "Fusion" && ty.is_type(TYPE_GUID)),
+        );
         let bytes = scan.entry_bytes(&entry.name)?;
         for record in crate::metastream::primary_record_frames(&meta, bytes.len())? {
             let Some(binding) = types.get(&record.entity_id) else {
                 continue;
             };
-            let Some((ordinal, version)) = binding else {
+            let Some(ordinal) = binding else {
                 table
                     .native
                     .push(&table_name(&entry.name, record.entity_id));
                 continue;
             };
-            if TableForm::of_version(*version).is_empty() {
+            if TableForm::of_version(meta.types[*ordinal].version).is_empty() {
                 table
                     .native
                     .push(&table_name(&entry.name, record.entity_id));
