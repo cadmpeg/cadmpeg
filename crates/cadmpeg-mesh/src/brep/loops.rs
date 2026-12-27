@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Face boundary loops.
 
+use std::collections::BTreeMap;
+
 use super::geom::{to_u32, to_usize, Slot, NONE};
 use super::mesh::{next_in_triangle, Mesh};
 use super::regions::Regions;
@@ -30,6 +32,65 @@ impl Loops {
 pub(super) struct Loops {
     pub(super) regions: Vec<RegionLoops>,
     pub(super) boundary: Vec<bool>,
+}
+
+impl Loops {
+    /// Splits each loop that passes a vertex twice there, so that a hole that
+    /// touches the outline is a loop of its own.
+    pub(super) fn split_at_touches(
+        &mut self,
+        mesh: &Mesh,
+        regions: &Regions,
+    ) -> Result<(), MeshBrepError> {
+        for (region, entry) in regions.list.iter().zip(&mut self.regions) {
+            let mut simple = Vec::with_capacity(entry.loops.len());
+            for ring in &entry.loops {
+                split_ring(mesh, ring, &mut simple)?;
+            }
+            if simple.len() > entry.loops.len() {
+                entry.loops = simple;
+                entry.outer = outer(mesh, &entry.loops, region.normal)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn split_ring(mesh: &Mesh, ring: &[u32], simple: &mut Vec<Vec<u32>>) -> Result<(), MeshBrepError> {
+    let mut open: Vec<u32> = Vec::with_capacity(ring.len());
+    let mut place_of = BTreeMap::new();
+    for &he in ring {
+        let from = mesh.from(to_usize(he)?)?;
+        if let Some(&place) = place_of.get(&from) {
+            let closed = open.split_off(place);
+            for &he in &closed {
+                place_of.remove(&mesh.from(to_usize(he)?)?);
+            }
+            simple.push(closed);
+        }
+        place_of.insert(from, open.len());
+        open.push(he);
+    }
+    simple.push(open);
+    Ok(())
+}
+
+/// The only loop that runs counter-clockwise about `normal`.
+fn outer(
+    mesh: &Mesh,
+    loops: &[Vec<u32>],
+    normal: [f64; 3],
+) -> Result<Option<usize>, MeshBrepError> {
+    let mut positive = None;
+    for (index, ring) in loops.iter().enumerate() {
+        if signed_area(mesh, ring, normal)? > 0.0 {
+            if positive.is_some() {
+                return Ok(None);
+            }
+            positive = Some(index);
+        }
+    }
+    Ok(positive)
 }
 
 pub(super) fn trace(mesh: &Mesh, twin: &[u32], regions: &Regions) -> Result<Loops, MeshBrepError> {
@@ -76,15 +137,7 @@ pub(super) fn trace(mesh: &Mesh, twin: &[u32], regions: &Regions) -> Result<Loop
     }
     for (index, entry) in result.iter_mut().enumerate() {
         let normal = regions.list.slot(index)?.normal;
-        let mut positive = None;
-        let mut positives = 0_usize;
-        for (loop_index, ring) in entry.loops.iter().enumerate() {
-            if signed_area(mesh, ring, normal)? > 0.0 {
-                positives += 1;
-                positive = Some(loop_index);
-            }
-        }
-        entry.outer = if positives == 1 { positive } else { None };
+        entry.outer = outer(mesh, &entry.loops, normal)?;
     }
     Ok(Loops {
         regions: result,

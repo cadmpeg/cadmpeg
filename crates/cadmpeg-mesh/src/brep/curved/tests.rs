@@ -8,6 +8,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::topology::{BodyKind, Sense};
 
+use super::holds_inside;
 use crate::brep::tests::assert_valid;
 use crate::brep::{add_mesh_body, MeshBrepOptions, MeshBrepSummary, MeshInput};
 
@@ -74,7 +75,14 @@ fn drilled(half: f64, radius: f64, height: f64, count: usize) -> (Vec<[f64; 3]>,
     (positions, triangles)
 }
 
-fn recognized((positions, triangles): &(Vec<[f64; 3]>, Triangles)) -> (CadIr, MeshBrepSummary) {
+fn recognized(mesh: &(Vec<[f64; 3]>, Triangles)) -> (CadIr, MeshBrepSummary) {
+    let (ir, summary) = converted(mesh);
+    assert!(summary.closed);
+    assert_eq!(ir.geometry.bodies[0].kind, BodyKind::Solid);
+    (ir, summary)
+}
+
+fn converted((positions, triangles): &(Vec<[f64; 3]>, Triangles)) -> (CadIr, MeshBrepSummary) {
     let mut ir = CadIr::empty();
     let summary = add_mesh_body(
         &mut ir,
@@ -96,8 +104,6 @@ fn recognized((positions, triangles): &(Vec<[f64; 3]>, Triangles)) -> (CadIr, Me
     .expect("the mesh gives a body");
     ir.finalize();
     assert_valid(&ir);
-    assert!(summary.closed);
-    assert_eq!(ir.geometry.bodies[0].kind, BodyKind::Solid);
     (ir, summary)
 }
 
@@ -201,6 +207,68 @@ fn a_cone_a_sphere_and_a_rounded_rim_are_recognized() {
         })
         .count();
     assert_eq!(rims, 2);
+}
+
+#[test]
+fn a_triangle_over_the_tip_of_a_cone_needs_a_corner_there() {
+    let corners = [[-1.0, -1.0, 0.0], [1.0, -1.0, 0.0], [0.0, 1.0, 0.0]];
+    for (tip, crossed) in [
+        ([0.0, 0.0, 0.001], true),
+        ([0.0, -1.001, 0.0], true),
+        ([0.0, 0.0, 0.1], false),
+        ([0.0, -1.1, 0.0], false),
+        ([0.0, 1.0, 0.001], false),
+    ] {
+        assert_eq!(holds_inside(corners, tip), crossed, "{tip:?}");
+    }
+
+    // A cone, and one that is nearly a plane.
+    for (height, curved) in [(6.0, 2), (0.1, 0)] {
+        let pointed = [[0.0, 0.0], [8.0, 0.0], [0.0, height]];
+        let (_, summary) = recognized(&turned(&pointed, 48));
+        assert_eq!(summary.curved_faces, curved);
+    }
+}
+
+#[test]
+fn a_shallow_cap_of_a_sphere_is_one_face_without_a_seam() {
+    let cap = (0..=8).rev().map(|k| {
+        let (sin, cos) = (PI / 4.0 * step(k, 8)).sin_cos();
+        [if k == 0 { 0.0 } else { 6.0 * sin }, 6.0 * cos]
+    });
+    let rim = 6.0 * (PI / 4.0).sin();
+    // On a plane, and at the end of a cylinder.
+    for (base, faces) in [(rim, 2), (0.0, 4)] {
+        let mut section = vec![[0.0, base]];
+        if base < rim {
+            section.push([rim, base]);
+        }
+        section.extend(cap.clone());
+        let (ir, summary) = recognized(&turned(&section, 48));
+        assert_eq!((summary.faces, summary.curved_faces), (faces, faces - 1));
+        let spheres = surfaces(&ir)
+            .iter()
+            .filter(|surface| matches!(surface, SolvedSurfaceGeometry::Sphere(_)))
+            .count();
+        assert_eq!(spheres, 1);
+    }
+}
+
+#[test]
+fn a_hole_that_touches_the_outline_is_a_loop_of_its_own() {
+    let positions = [
+        [0.0, 0.0],
+        [4.0, 0.0],
+        [4.0, 4.0],
+        [0.0, 4.0],
+        [3.0, 1.0],
+        [1.0, 3.0],
+    ];
+    let positions = positions.map(|[x, y]| [x, y, 0.0]).to_vec();
+    let triangles = vec![[0, 1, 4], [1, 2, 4], [2, 5, 4], [2, 3, 5], [3, 0, 5]];
+    let (ir, summary) = converted(&(positions, triangles));
+    assert_eq!((summary.faces, ir.geometry.loops.len()), (1, 2));
+    assert_eq!(ir.geometry.coedges.len(), 7);
 }
 
 #[test]

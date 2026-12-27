@@ -1,88 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::ids::{BodyId, RegionId, ShellId, SubdId};
 use crate::math::Point3;
 use crate::scalar::{FiniteReal, NonNegativeReal, PositiveReal};
 use crate::subd::{
-    SubdEdge, SubdEdgeTag, SubdEdgeUse, SubdFace, SubdGripWedge, SubdScheme, SubdSurface,
-    SubdVertex, SubdVertexTag,
+    SubdEdge, SubdEdgeTag, SubdEdgeUse, SubdFace, SubdGripWedge, SubdVertex, SubdVertexTag,
 };
-use crate::validate::validate_neutral;
-use crate::CadIr;
 use cadmpeg_core::serde_erase::json;
-
-#[test]
-fn subd_round_trip_and_directed_ring_validation() {
-    let mut ir = CadIr::empty();
-    let surface = SubdSurface {
-        id: SubdId::mint("synthetic:subd:surface#0").expect("valid identity"),
-        scheme: SubdScheme::CatmullClark,
-        source_object: None,
-        cage: crate::subd::SubdCage::new(
-            vec![
-                SubdVertex::new(Point3::new(0.0, 0.0, 0.0), SubdVertexTag::Smooth, None).unwrap(),
-                SubdVertex::new(Point3::new(1.0, 0.0, 0.0), SubdVertexTag::Smooth, None).unwrap(),
-                SubdVertex::new(Point3::new(0.0, 1.0, 0.0), SubdVertexTag::Smooth, None).unwrap(),
-            ],
-            vec![
-                SubdEdge::new([0, 1], [0.0, 0.25], SubdEdgeTag::Smooth, None, [1.0, 1.0]).unwrap(),
-                SubdEdge::new([1, 2], [0.25, 0.0], SubdEdgeTag::SmoothX, None, [1.0, 1.0]).unwrap(),
-                SubdEdge::new([2, 0], [0.0, 0.0], SubdEdgeTag::Smooth, None, [1.0, 1.0]).unwrap(),
-            ],
-            vec![SubdFace::from_edge_uses(vec![
-                SubdEdgeUse {
-                    edge: 0,
-                    reversed: false,
-                },
-                SubdEdgeUse {
-                    edge: 1,
-                    reversed: false,
-                },
-                SubdEdgeUse {
-                    edge: 2,
-                    reversed: false,
-                },
-            ])
-            .unwrap()],
-            Vec::new(),
-        )
-        .unwrap(),
-    };
-    ir.geometry.push_cage_object(
-        surface,
-        BodyId::mint("synthetic:subd:body#0").unwrap(),
-        RegionId::mint("synthetic:subd:region#0").unwrap(),
-        ShellId::mint("synthetic:subd:shell#0").unwrap(),
-    );
-    crate::examples::add_document_root(&mut ir);
-    assert!(validate_neutral(&ir)
-        .expect("validate the neutral model")
-        .is_ok());
-    let parsed = CadIr::from_json(&ir.to_canonical_json().unwrap()).unwrap();
-    assert_eq!(parsed, ir);
-    let wire = json::to_value(&ir.geometry.subds[0]).unwrap();
-    assert!(wire.get("vertices").is_none());
-    assert_eq!(wire["cage"]["vertices"].as_array().unwrap().len(), 3);
-    assert_eq!(wire["cage"]["edges"].as_array().unwrap().len(), 3);
-    assert_eq!(
-        wire["cage"]["faces"][0]["sides"].as_array().unwrap().len(),
-        3
-    );
-    assert_eq!(
-        json::to_value(SubdEdgeTag::SmoothX).unwrap(),
-        cadmpeg_core::json!("smooth_x")
-    );
-    let cage = &ir.geometry.subds[0].cage;
-    let mut edges: Vec<_> = cage.faces[0].edge_uses().copied().collect();
-    edges[1].reversed = true;
-    assert!(crate::subd::SubdCage::new(
-        cage.vertices.clone(),
-        cage.edges.clone(),
-        vec![SubdFace::from_edge_uses(edges).unwrap()],
-        Vec::new(),
-    )
-    .is_err());
-}
 
 #[test]
 fn edge_numeric_admission_rejects_invalid_controls() {

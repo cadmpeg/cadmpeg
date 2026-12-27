@@ -3,7 +3,7 @@
 //! a face, each span mapped onto the surface within a stated distance of the
 //! edge curve.
 
-use cadmpeg_ir::eval::{curve_tangent_solved, finite_or_refusal};
+use cadmpeg_ir::eval::curve_tangent_solved;
 use cadmpeg_ir::geometry::pcurve::trace::{
     parameter_rate, spline, trace, TraceLimits, TraceNode, TraceSpan,
 };
@@ -129,52 +129,13 @@ impl Derivation<'_, '_, '_, '_, '_> {
         Ok(true)
     }
 
-    /// `t`, or a parameter just inside the range of the edge where `t` is an
-    /// end of it on an inner knot: a spline can have a corner there, and its
-    /// tangent is that of the piece past the edge.
-    fn inside(&self, geometry: &SolvedCurveGeometry, t: f64) -> f64 {
-        const INSET: f64 = 1e-9;
-        let [low, high] = self.range;
-        let SolvedCurveGeometry::Nurbs(nurbs) = geometry else {
-            return t;
-        };
-        let degree = cadmpeg_core::decode::index_from_u32(nurbs.degree());
-        let knots = nurbs.knots().as_slice();
-        let corner = knots
-            .iter()
-            .filter(|knot| (**knot - t).abs() <= INSET)
-            .count()
-            >= degree
-            && knots.first().is_some_and(|first| *first < t)
-            && knots.last().is_some_and(|last| *last > t);
-        if !corner || (t > low && t < high) {
-            return t;
-        }
-        let inset = (high - low) * DIFFERENCE_STEP;
-        if t <= low {
-            low + inset
-        } else {
-            high - inset
-        }
-    }
-
     fn curve_tangent(&self, t: f64) -> Result<Option<Vector3>, Refusal> {
         if let Some(geometry) = self.solved {
-            let t = self.inside(geometry, t);
             let sampler = self.sampler;
-            return finite_or_refusal(
-                sampler
-                    .admission
-                    .within_work_slice(sampler.work, |admission| {
-                        curve_tangent_solved(admission, geometry, t)
-                    }),
-            )
-            .map(|tangent| tangent.map(cadmpeg_ir::units::FiniteVector3::get))
-            .map_err(|limit| {
-                Refusal::new(format!(
-                    "an evaluation exceeded a resource limit: {limit:?}"
-                ))
-            });
+            return crate::eval_in_slice(sampler.admission, sampler.work, |admission| {
+                curve_tangent_solved(admission, geometry, t)
+            })
+            .map(|tangent| tangent.map(cadmpeg_ir::units::FiniteVector3::get));
         }
         let [low, high] = self.range;
         let step = (high - low) * DIFFERENCE_STEP;

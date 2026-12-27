@@ -2,6 +2,7 @@
 //! What a plate and its bend did to the sheet
 //! ([spec §13.5](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/inventor.md#135-solid-features)).
 
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::{unique_index, DecodeContext};
@@ -267,21 +268,22 @@ fn perpendicular(a: Vector3, b: Vector3) -> bool {
 type Carriers<'a> = HashMap<&'a str, &'a SolvedSurfaceGeometry>;
 
 fn carriers(geometry: &Topology) -> Option<Carriers<'_>> {
-    let surfaces = geometry
-        .surfaces
-        .iter()
-        .map(|surface| (&surface.id, &surface.geometry))
-        .collect::<HashMap<_, _>>();
+    let records = TopologyRecords::new(geometry);
     geometry
         .faces
         .iter()
-        .map(|face| match surfaces.get(&face.surface)? {
-            SurfaceGeometry::Solved(solved)
-            | SurfaceGeometry::Procedural {
-                cache: Some(solved),
-                ..
-            } => Some((face.id.as_str(), solved)),
-            SurfaceGeometry::Procedural { cache: None, .. } => None,
+        .map(|face| {
+            match records
+                .surfaces(face.surface.as_str())
+                .map(|surface| &surface.geometry)?
+            {
+                SurfaceGeometry::Solved(solved)
+                | SurfaceGeometry::Procedural {
+                    cache: Some(solved),
+                    ..
+                } => Some((face.id.as_str(), solved)),
+                SurfaceGeometry::Procedural { cache: None, .. } => None,
+            }
         })
         .collect()
 }

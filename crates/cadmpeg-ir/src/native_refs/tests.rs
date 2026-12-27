@@ -225,13 +225,8 @@ fn design() -> Design {
         state.native_ref = Some(target("DesignScope", "current"));
     }
     let link = |target| Link {
-        source: None,
-        document: None,
-        transform: None,
-        scale: None,
-        associative: None,
-        state: None,
         native_ref: Some(target),
+        ..Link::new()
     };
     let stored = |target| FeatureOperation::Stored {
         bodies: None,
@@ -241,21 +236,14 @@ fn design() -> Design {
         source_settings: NativeOptions::new(),
     };
     let datum = FeatureOperation::Datum(Box::new(Datum {
-        element: DatumElement::Points(Vec::new()),
         link: Some(link(target("Datum", "link"))),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Datum::new(DatumElement::Points(Vec::new()))
     }));
-    let definition = |operation| FeatureDefinition {
-        operation,
-        assembly: None,
-        refine: None,
-        fuzzy_tolerance: None,
-    };
+    let definition = |operation| FeatureDefinition::new(operation);
     let overriding = |target| {
         let state = FeatureStateOverride {
-            suppressed: None,
             definition: Some(definition(stored(target))),
+            ..FeatureStateOverride::new()
         };
         BTreeMap::from([(design.features[0].id.clone(), state)])
     };
@@ -277,9 +265,8 @@ fn process() -> Process {
     let mut process = processes().remove(1);
     name_targets!(process, "Process"; setups, operations, tools, presets, programs);
     let function = |target| FunctionStep {
-        function: NcFunction::Stop,
-        suppressed: None,
         native_ref: Some(target),
+        ..FunctionStep::new(NcFunction::Stop)
     };
     process.setups[0].steps.push(Step::Folder {
         name: None,

@@ -42,6 +42,9 @@ pub enum Format {
     /// Parasolid transmit file `.x_b`.
     #[cfg(feature = "xt")]
     Xt,
+    /// Open CASCADE text `BRep` (`.brep`, `.brp`).
+    #[cfg(feature = "brep")]
+    Brep,
     /// STL triangle mesh.
     #[cfg(feature = "stl")]
     Stl,
@@ -88,6 +91,8 @@ impl Format {
             Self::Solidcraft,
             #[cfg(feature = "xt")]
             Self::Xt,
+            #[cfg(feature = "brep")]
+            Self::Brep,
             #[cfg(feature = "stl")]
             Self::Stl,
             #[cfg(feature = "obj")]

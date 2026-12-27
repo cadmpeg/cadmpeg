@@ -976,7 +976,10 @@ fn timeline(
         }
         let (operation, unmapped) = operation(&entry.kind)?;
         if let Some(name) = unmapped.filter(|name| {
-            name != "JMPartCopyFunction" && !crate::stored_body::is_handled(&entry.kind)
+            !matches!(
+                name.as_str(),
+                "JMPartCopyFunction" | "JMCloseCornerAssocFunction"
+            ) && !crate::stored_body::is_handled(&entry.kind)
         }) {
             losses.push(SolidEdgeLossCode::FeatureKindUnknown.note(format!(
                 "feature object {:#x} is of kind {name}, which has no operation family; it is \
@@ -1053,8 +1056,8 @@ fn item_names(bytes: &[u8], wanted: &BTreeSet<u32>) -> BTreeMap<u32, String> {
         let Some(id) = View::u32_le_at(bytes, end).filter(|id| wanted.contains(id)) else {
             continue;
         };
-        let Some(name) =
-            crate::utf16le(text).and_then(|text| text.strip_suffix('\0').map(str::to_owned))
+        let Some(name) = cadmpeg_core::decode::utf16le(text)
+            .and_then(|text| text.strip_suffix('\0').map(str::to_owned))
         else {
             continue;
         };
@@ -1594,17 +1597,24 @@ pub(crate) fn project<'a>(
     }
     crate::sketches::name_untyped_profiles(cluster, types, &listed, ir);
     if targets_at_end {
+        let records = crate::body_records::body_records(cluster, types).unwrap_or_default();
+        part_copy::state_bodies(&listed, &records, &stored.keys, ir, losses);
         let one_design_body = match design_entries {
             DesignEntries::Sole => true,
             DesignEntries::Absent => stored.sole,
             DesignEntries::Unproved => false,
         };
-        if one_design_body {
-            let record = crate::body_records::sole_design_body(cluster, types);
-            crate::body_targets::project(&listed, record.as_ref(), ir, losses);
-            if crate::body_records::older::stores_no_record(cluster, types) {
-                crate::body_targets::unrecorded::project(&listed, ir, losses);
-            }
+        let record = crate::body_records::sole_design_body(cluster, types);
+        crate::body_targets::project(
+            &listed,
+            record.as_ref(),
+            &records,
+            one_design_body,
+            ir,
+            losses,
+        );
+        if one_design_body && crate::body_records::older::stores_no_record(cluster, types) {
+            crate::body_targets::unrecorded::project(&listed, ir, losses);
         }
     }
     let pending = ir

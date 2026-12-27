@@ -195,6 +195,7 @@ fn flagged_fixture(
                 57
             }
         );
+        header(&mut bytes, b"736", relation);
         let key = if ordinal == 0 {
             OCCURRENCE
         } else {

@@ -1,32 +1,48 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The shape that is written for the faces and the edges of a neutral body.
 
-use std::io::Cursor;
+use std::io::{Cursor, Read};
 
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::document::Topology;
-use cadmpeg_ir::geometry::analytic::{ParabolaCurve, SphereSurface, TorusSurface};
+use cadmpeg_ir::geometry::analytic::{ConeSurface, ParabolaCurve, SphereSurface, TorusSurface};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{
     CurveGeometry, ProceduralCurve, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::ProceduralCurveId;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::topology::{EdgeCarrier, Sense};
+use cadmpeg_ir::topology::{EdgeCarrier, Point, Sense};
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::{CadIr, Codec, DecodeOptions};
 use cadmpeg_test_support::solids::{solid_cylinder, CYLINDER_HEIGHT, CYLINDER_RADIUS};
 
 use crate::FcstdCodec;
 
-fn read_back(ir: &CadIr) -> Topology {
+pub(super) fn archive_of(ir: &CadIr) -> Vec<u8> {
     let mut bytes = Vec::new();
     FcstdCodec
         .plan(EncodeInput::new(ir, None))
         .expect("the body is written")
         .write_to(&mut bytes)
         .expect("the archive is written");
+    bytes
+}
+
+fn shape_text(ir: &CadIr) -> String {
+    let mut archive = zip::ZipArchive::new(Cursor::new(archive_of(ir))).expect("an archive");
+    let mut text = String::new();
+    archive
+        .by_name("Body0.brp")
+        .expect("the shape")
+        .read_to_string(&mut text)
+        .expect("text");
+    text
+}
+
+pub(super) fn read_back(ir: &CadIr) -> Topology {
     let decoded = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .decode(&mut Cursor::new(archive_of(ir)), &DecodeOptions::default())
         .expect("the archive reads back");
     let topology = decoded.ir().geometry.clone();
     assert_eq!(topology.bodies.len(), 1);
@@ -149,6 +165,9 @@ fn a_body_with_an_edge_without_a_carrier_keeps_its_other_faces() {
         })
         .expect("a rim");
     circle.geometry = CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None });
+    for face in &mut ir.geometry.faces {
+        face.name = None;
+    }
     let mut bytes = Vec::new();
     let report = FcstdCodec
         .plan(EncodeInput::new(&ir, None))
@@ -157,17 +176,12 @@ fn a_body_with_an_edge_without_a_carrier_keeps_its_other_faces() {
         .expect("the archive is written");
     let omitted = |face: &cadmpeg_ir::topology::Face| {
         report.losses.iter().any(|loss| {
-            loss.message.contains(face.id.as_str()) && loss.message.contains("edge curve family")
+            loss.code.local_code() == "writer.record-omitted"
+                && loss.message.contains(face.id.as_str())
         })
     };
-    assert_eq!(
-        ir.geometry
-            .faces
-            .iter()
-            .filter(|face| omitted(face))
-            .count(),
-        2
-    );
+    let left_out = ir.geometry.faces.iter().filter(|face| omitted(face));
+    assert_eq!(left_out.count(), 2, "{:#?}", report.losses);
     let read = read_back(&ir);
     assert_eq!(read.faces.len(), 1);
     assert_eq!(read.edges.len(), 1);
@@ -175,7 +189,7 @@ fn a_body_with_an_edge_without_a_carrier_keeps_its_other_faces() {
 }
 
 #[test]
-fn a_partial_face_and_a_wire_edge_are_left_out_of_their_body() {
+fn a_partial_face_is_left_out_of_its_body_and_a_wire_edge_stays() {
     use cadmpeg_ir::topology::{BodyKind, FaceLoops, ShellMember};
 
     let mut ir = solid_cylinder();
@@ -189,26 +203,18 @@ fn a_partial_face_and_a_wire_edge_are_left_out_of_their_body() {
     ir.geometry.shells[0].members.push(ShellMember::WireEdge {
         id: wire.id.clone(),
     });
-    let named = [partial, wire.id.to_string()];
     ir.geometry.edges.push(wire);
-    let mut bytes = Vec::new();
-    let report = FcstdCodec
+    let plan = FcstdCodec
         .plan(EncodeInput::new(&ir, None))
-        .expect("the other faces are written")
-        .write_to(&mut bytes)
-        .expect("the archive is written");
-    for (id, code) in named.iter().zip(["face.partial", "writer.record-omitted"]) {
-        assert!(
-            report
-                .losses
-                .iter()
-                .any(|loss| loss.code.local_code() == code && loss.message.contains(id.as_str())),
-            "{id}: {:#?}",
-            report.losses
-        );
-    }
+        .expect("the other faces are written");
+    let charged =
+        cadmpeg_test_support::losses::charged_local(&plan.report().losses, "face.partial");
+    assert!(charged.iter().any(|message| message.contains(&partial)));
     let read = read_back(&ir);
     assert_eq!(read.faces.len(), ir.geometry.faces.len() - 1);
+    assert_eq!(read.edges.len(), ir.geometry.edges.len());
+    let members = read.shells.iter().map(|shell| shell.members.len());
+    assert_eq!(members.sum::<usize>(), 1);
     assert_ne!(read.bodies[0].kind, BodyKind::Solid);
 }
 
@@ -229,6 +235,33 @@ fn barrel(surface: SolvedSurfaceGeometry, sense: Sense) -> CadIr {
         .expect("the side's surface")
         .geometry = SurfaceGeometry::Solved(surface);
     ir
+}
+
+#[test]
+fn a_face_that_is_left_out_is_named_once() {
+    let elliptical = ConeSurface::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        CYLINDER_RADIUS,
+        0.5,
+        0.1,
+    );
+    let surface = SolvedSurfaceGeometry::Cone(elliptical.expect("a cone"));
+    let ir = barrel(surface, Sense::Forward);
+    let mut faces = ir.geometry.faces.iter();
+    let side = faces.find(|f| f.name.as_deref() == Some("side"));
+    let side = side.expect("the side").id.as_str();
+    let plan = FcstdCodec.plan(EncodeInput::new(&ir, None));
+    let plan = plan.expect("the other faces are written");
+    let losses = plan.report().losses.iter();
+    let named = losses.filter(|loss| loss.message.contains(side));
+    let named = named.map(|loss| (loss.code.local_code(), loss.message.as_str()));
+    let named = named.collect::<Vec<_>>();
+    assert!(
+        matches!(named[..], [("writer.record-omitted", _)]),
+        "{named:?}"
+    );
 }
 
 #[test]
@@ -296,6 +329,80 @@ fn an_edge_on_a_constructed_curve_is_written_on_its_solved_curve() {
         };
     }
     assert_eq!(read_back(&constructed), read_back(&solved));
+}
+
+#[test]
+fn an_open_edge_without_an_interval_has_the_one_between_its_ends() {
+    let stated = solid_cylinder();
+    let mut bare = stated.clone();
+    let seam = (bare.geometry.edges.iter_mut())
+        .find(|edge| edge.carrier.param_range().is_some())
+        .expect("the seam");
+    let id = seam.id.clone();
+    seam.carrier = EdgeCarrier::unbounded(seam.carrier.curve().cloned());
+    assert_eq!(read_back(&bare), read_back(&stated));
+    let plan = FcstdCodec
+        .plan(EncodeInput::new(&bare, None))
+        .expect("the body is written");
+    assert!(plan.report().losses.iter().any(|loss| {
+        loss.message
+            == format!("FCStd export derives the interval of edge {id} from its end vertices")
+    }));
+
+    let end = bare.geometry.edges.iter().find(|edge| edge.id == id);
+    let end = end
+        .and_then(|edge| edge.ends.as_ref())
+        .expect("its ends")
+        .end
+        .clone();
+    let vertex = (bare.geometry.vertices.iter())
+        .find(|vertex| vertex.id == end)
+        .expect("its last vertex");
+    let point = (bare.geometry.points.iter_mut())
+        .find(|point| point.id == vertex.point)
+        .expect("its last point");
+    let mut beside = point.position().get();
+    beside.x += CYLINDER_RADIUS;
+    let beside = FinitePoint3::new(beside).expect("a finite point");
+    *point = Point::new(point.id.clone(), beside, None);
+    assert_eq!(
+        read_back(&bare).faces.len(),
+        stated.geometry.faces.len() - 1
+    );
+}
+
+#[test]
+fn a_small_gap_at_a_corner_becomes_its_tolerance() {
+    for (gap, covered) in [(1e-3, true), (0.5, false)] {
+        let mut ir = solid_cylinder();
+        let point = &mut ir.geometry.points[0];
+        let mut beside = point.position().get();
+        beside.x += gap;
+        let beside = FinitePoint3::new(beside).expect("a finite point");
+        *point = Point::new(point.id.clone(), beside, None);
+        // A vertex is `Ve`, then a line that starts with its tolerance.
+        let text = shape_text(&ir);
+        let widest = (text.split("Ve\n").skip(1))
+            .filter_map(|vertex| vertex.split_whitespace().next()?.parse::<f64>().ok())
+            .fold(0.0, f64::max);
+        assert_eq!(widest >= gap, covered, "{gap}: {widest}");
+        assert!(widest <= 2.0 * gap, "{gap}: {widest}");
+    }
+}
+
+#[test]
+fn a_small_number_is_written_with_an_exponent() {
+    let mut ir = solid_cylinder();
+    for point in &mut ir.geometry.points {
+        let mut near = point.position().get();
+        near.y += 1.234_567_890_123_456_7e-17;
+        let near = FinitePoint3::new(near).expect("a finite point");
+        *point = Point::new(point.id.clone(), near, None);
+    }
+    let text = shape_text(&ir);
+    assert!(text.contains("e-17"), "{text}");
+    let longest = text.split_whitespace().map(str::len).max();
+    assert!(longest <= Some(24), "{longest:?}");
 }
 
 #[test]

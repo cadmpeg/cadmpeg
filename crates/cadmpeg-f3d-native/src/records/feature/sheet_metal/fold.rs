@@ -77,13 +77,7 @@ impl DesignBendOperation {
                 (scope.byte_offset()..scope.reference_count_offset()).contains(&line.record.offset)
                     && [line.angle_owner.value, line.line_group.value]
                         .into_iter()
-                        .all(|index| {
-                            named.insert(index)
-                                && scope
-                                    .reference_members()
-                                    .values()
-                                    .any(|member| *member == index)
-                        })
+                        .all(|index| named.insert(index) && scope.names_record(index))
             })
     }
 }
@@ -122,12 +116,7 @@ impl DesignUnfoldOperation {
                 self.stationary_group.value,
             ]
             .iter()
-            .all(|index| {
-                scope
-                    .reference_members()
-                    .values()
-                    .any(|member| member == index)
-            })
+            .all(|index| scope.names_record(*index))
             && (self.rule_k_factor.is_none() || self.rule_record_index.is_some())
             && (!self.rule_values_assumed || self.rule_k_factor.is_some())
             && (!self.rule_reference_assumed || self.rule_record_index.is_some())

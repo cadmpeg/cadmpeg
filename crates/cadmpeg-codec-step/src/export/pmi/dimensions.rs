@@ -486,7 +486,7 @@ impl<'a> Writer<'_, 'a> {
         let [x, y, z] = *direction.as_raw();
         let along =
             cadmpeg_ir::units::UnitVector3::normalized(cadmpeg_ir::math::Vector3::new(x, y, z))?;
-        let axis = cadmpeg_ir::units::reference::ReferenceRule::STEP_PMI.direction(along);
+        let axis = along.derived_reference();
         let emitter = &mut self.b.emitter;
         let origin = geometry::point(emitter, cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0));
         let axis = geometry::direction(emitter, axis.into());
@@ -706,6 +706,9 @@ fn native_limit(annotation: &PmiAnnotation, name: &str) -> Option<PmiValue> {
         NativeOption::Angle(Dimension::Literal(value)) => {
             PmiValue::new(value.get(), PmiQuantity::Angle)
         }
+        NativeOption::Area(Dimension::Literal(value)) => {
+            PmiValue::new(value.get(), PmiQuantity::Area)
+        }
         NativeOption::Real(Dimension::Literal(value)) => {
             Some(PmiValue::from_parts(*value, PmiQuantity::Ratio))
         }
@@ -722,4 +725,29 @@ fn is_size_category(name: &str) -> bool {
 
 fn compound(items: &[Ref]) -> String {
     format!("SET_REPRESENTATION_ITEM({})", refs(items))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cadmpeg_ir::design::units::Area;
+    use cadmpeg_ir::ids::PmiId;
+    use cadmpeg_ir::pmi::PmiDefinition;
+
+    #[test]
+    fn native_limit_preserves_area_option_quantity() {
+        let mut annotation = PmiAnnotation::new(
+            PmiId::mint("test:model:pmi#area").unwrap(),
+            Vec::new(),
+            PmiDefinition::Dimension(cadmpeg_ir::pmi::PmiDimension::new(PmiDimensionKind::Size)),
+        );
+        annotation.native_options.insert(
+            cadmpeg_ir::codec_name!("step:lower_limit"),
+            NativeOption::Area(Dimension::Literal(Area::new(12.5).unwrap())),
+        );
+        assert_eq!(
+            native_limit(&annotation, "step:lower_limit"),
+            PmiValue::new(12.5, PmiQuantity::Area)
+        );
+    }
 }

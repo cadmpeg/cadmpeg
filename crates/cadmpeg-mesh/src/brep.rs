@@ -634,6 +634,7 @@ fn finish_mesh(
         if merged.is_some() {
             regions.separate(&adjacency.twin)?;
             loops = loops::trace(&mesh, &adjacency.twin, &regions)?;
+            loops.split_at_touches(&mesh, &regions)?;
         }
         let on_boundary = simplify::boundary_vertices(&mesh, &loops)?;
         let kept = simplify::select_kept(

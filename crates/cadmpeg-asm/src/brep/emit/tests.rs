@@ -154,6 +154,7 @@ fn emit_one_tcoedge(
         out,
         &records,
         CoedgeDecodeInputs {
+            ctx: &cadmpeg_core::decode::test_support::service_decode_context(),
             token_table: &table,
             save_format_major: Some(save_format_major),
         },
@@ -894,6 +895,7 @@ fn invalid_embedded_use_curve_interval_keeps_independent_coedges() {
         &mut out,
         &records,
         CoedgeDecodeInputs {
+            ctx: &cadmpeg_core::decode::test_support::service_decode_context(),
             token_table: &table,
             save_format_major: Some(225),
         },
@@ -1346,6 +1348,127 @@ fn a_reversed_subset_record_localizes_its_cache_and_edge_ranges() {
     }
 }
 
+/// asm.md §5.2 and §5.5: an edge that uses its curve reversed runs on
+/// `C(-t)`, the helix of the negated interval, minor vector, pitch and apex
+/// factor. A reversed record negates the parameter once more.
+#[test]
+fn a_helix_follows_the_sense_of_the_edges_that_use_it() {
+    use super::super::ProceduralCurveSource;
+    use crate::nurbs::proc_curve::HelixDefinition;
+    use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+    use cadmpeg_ir::math::{Point3, Vector3};
+
+    const RANGE: [f64; 2] = [0.25, 1.5];
+    let helix = || HelixDefinition {
+        angle_range: RANGE,
+        center: Point3::new(1.0, 2.0, 3.0),
+        major: Vector3::new(4.0, 0.0, 0.0),
+        minor: Vector3::new(0.0, 4.0, 0.0),
+        pitch: Vector3::new(0.0, 0.0, 2.0),
+        apex_factor: 0.5,
+        axis: Vector3::new(0.0, 0.0, 1.0),
+    };
+    let cacheless = || {
+        let definition = helix().into_definition().expect("the helix is admitted");
+        (
+            CurveGeometry::Procedural {
+                construction: cadmpeg_ir::ids::ProceduralCurveId::mint(
+                    "f3d:brep:procedural_curve#4",
+                )
+                .unwrap(),
+                cache: None,
+            },
+            ProceduralCurveSource::Cacheless(Box::new(definition)),
+        )
+    };
+    let cached = |reversed| {
+        (
+            CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
+            ProceduralCurveSource::Cached {
+                construction: Box::new(ProceduralCurveConstruction::Helix(helix())),
+                cache_fit_tolerance: Some(1e-6),
+                parsed_domain: Some(RANGE),
+                reversed,
+            },
+        )
+    };
+    let (curve, reversed_curve) = ("f3d:brep:entity#4", "f3d:brep:entity#4:reversed");
+    for ((geometry, source), reversed_use, forward_use, expected) in [
+        (cacheless(), false, true, vec![(curve, false)]),
+        (cacheless(), true, false, vec![(curve, true)]),
+        (
+            cacheless(),
+            true,
+            true,
+            vec![(reversed_curve, true), (curve, false)],
+        ),
+        (cached(false), false, true, vec![(curve, false)]),
+        (cached(false), true, false, vec![(curve, true)]),
+        (cached(true), false, true, vec![(curve, true)]),
+        (cached(true), true, false, vec![(curve, false)]),
+    ] {
+        let uses = |used| {
+            if used {
+                FastSet::from_iter([4])
+            } else {
+                FastSet::default()
+            }
+        };
+        let mut out = AsmBrep::default();
+        let mut carriers = Carriers::default();
+        carriers.curve_geo.insert(4, geometry);
+        carriers.procedural_curve_defs.insert(4, source);
+        emit_carrier_curve(
+            &mut out,
+            4,
+            &mut carriers,
+            &uses(reversed_use),
+            &uses(forward_use),
+            crate::asm_format!("f3d"),
+        )
+        .expect("carrier emission succeeds");
+        let read = out
+            .procedural_curves
+            .iter()
+            .map(|(owner, procedural)| {
+                let ProceduralCurveDefinition::Helix(helix) = procedural.definition() else {
+                    panic!("a helix construction");
+                };
+                if let Some(CurveGeometry::Procedural { construction, .. }) = (out.curves.iter())
+                    .find(|curve| &curve.id == owner)
+                    .map(|curve| &curve.geometry)
+                {
+                    assert_eq!(construction, &procedural.id);
+                }
+                let fields = (
+                    helix.angle_range().get(),
+                    helix.minor().get(),
+                    helix.pitch().get(),
+                    helix.apex_factor().get(),
+                );
+                let reversed = helix.angle_range()[0] < 0.0;
+                let sign = if reversed { -1.0 } else { 1.0 };
+                let [start, end] = if reversed {
+                    [-RANGE[1], -RANGE[0]]
+                } else {
+                    RANGE
+                };
+                assert_eq!(
+                    fields,
+                    (
+                        [start, end],
+                        Vector3::new(sign * 0.0, sign * 4.0, sign * 0.0),
+                        Vector3::new(sign * 0.0, sign * 0.0, sign * 2.0),
+                        sign * 0.5
+                    )
+                );
+                (owner.as_str(), reversed)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(read, expected, "{reversed_use} {forward_use}");
+    }
+}
+
 #[test]
 fn a_cached_helix_with_a_zero_axis_counts_the_assumed_axis_when_it_is_emitted() {
     use super::super::ProceduralCurveSource;
@@ -1667,3 +1790,5 @@ fn a_refused_blend_is_not_counted_as_partial() {
     assert_eq!(emit(f64::INFINITY), None);
     assert_eq!(emit(2.0), Some(1));
 }
+
+mod cached_blends;

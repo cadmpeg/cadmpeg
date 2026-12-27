@@ -278,7 +278,7 @@ impl FcstdDocumentBuilder {
                     .ancestors()
                     .find(|ancestor| ancestor.has_tag_name("Property"))
                     .and_then(|property| property.attribute("type"))
-                    .is_some_and(crate::persistence::is_xlink_type)
+                    .is_some_and(crate::property_type::is_xlink_type)
                 {
                     continue;
                 }

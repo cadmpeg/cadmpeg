@@ -10,7 +10,7 @@
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use cadmpeg_ir::math::array::{cross, dot, norm, scale, sub};
+use cadmpeg_ir::math::array::{cross, distance, dot, norm, scale, segment_distance, sub};
 
 use super::geom::{to_u32, to_usize, Slot, NONE, V3};
 use super::mesh::Mesh;
@@ -57,6 +57,9 @@ const SAME_AXIS_MM: f64 = 1.0e-3;
 
 /// Farthest vertex from an exact shape as a multiple of the noise.
 const EXACT_NOISE: f64 = 2.0;
+
+/// A triangle this near to the tip of a cone needs a corner there.
+const TIP_CLEARANCE_MM: f64 = 2.0 * FIT_TOLERANCE_MM;
 
 /// The passes over all facets: the fewest facets of a patch, and whether it
 /// must be exact.
@@ -123,6 +126,31 @@ pub(super) struct Curved<'a> {
     /// The count of large patches around each facet that were no surface.
     misses: Vec<Cell<u8>>,
     noise: f64,
+}
+
+/// Whether `point` is on the triangle of `corners`, and not at a corner.
+fn holds_inside(corners: [V3; 3], point: V3) -> bool {
+    if corners
+        .iter()
+        .any(|&corner| distance(corner, point) <= TIP_CLEARANCE_MM)
+    {
+        return false;
+    }
+    let [a, b, c] = corners;
+    let sides = [(a, b), (b, c), (c, a)];
+    if sides
+        .iter()
+        .any(|&(from, to)| segment_distance(point, from, to) <= TIP_CLEARANCE_MM)
+    {
+        return true;
+    }
+    let Some(normal) = unit(cross(sub(b, a), sub(c, a))) else {
+        return false;
+    };
+    dot(sub(point, a), normal).abs() <= TIP_CLEARANCE_MM
+        && sides
+            .iter()
+            .all(|&(from, to)| dot(cross(sub(to, from), sub(point, from)), normal) > 0.0)
 }
 
 impl<'a> Curved<'a> {
@@ -252,6 +280,28 @@ impl<'a> Curved<'a> {
                             })
                     })
             })
+            && !self.crosses_tip(shape, facet)
+    }
+
+    /// Whether `facet` holds the tip of a cone at a place without a corner. A
+    /// face on a cone has no direction at the tip, so its boundary must stop
+    /// there or stay away from it.
+    fn crosses_tip(&self, shape: &Shape, facet: usize) -> bool {
+        let Shape::Cone { apex, .. } = *shape else {
+            return false;
+        };
+        self.facets[facet]
+            .triangles
+            .iter()
+            .filter_map(|&t| self.mesh.tris.get(usize::try_from(t).ok()?))
+            .filter_map(|triangle| {
+                let [a, b, c] = triangle.map(|v| {
+                    let place = usize::try_from(v).ok()?;
+                    self.mesh.pos.get(place).copied()
+                });
+                Some([a?, b?, c?])
+            })
+            .any(|corners| holds_inside(corners, apex))
     }
 
     /// Whether neighbours of `members` turn against each other as much as
@@ -300,7 +350,8 @@ impl<'a> Curved<'a> {
 
     /// Whether `members` give more conditions than `shape` has values. A ring
     /// of triangles lies on many spheres and tori, and a few points lie on a
-    /// cone with a free axis.
+    /// cone with a free axis. One ring around a single vertex lies on a sphere and
+    /// on a cone.
     fn determined(&self, shape: &Shape, members: &BTreeSet<usize>, count: usize) -> bool {
         let whole: f64 = members.iter().map(|&f| self.facets[f].area).sum();
         if members
@@ -309,24 +360,27 @@ impl<'a> Curved<'a> {
         {
             return false;
         }
+        if matches!(shape, Shape::Cone { half_angle, .. } if *half_angle > FLATTEST_CONE) {
+            return false;
+        }
         let (least, inner) = match shape {
-            Shape::Plane { .. } => (0, false),
-            Shape::Cylinder { .. } | Shape::Cone { .. } => (8, false),
-            Shape::Sphere { .. } => (7, true),
-            Shape::Torus { .. } => (12, true),
+            Shape::Plane { .. } => (0, 0),
+            Shape::Cylinder { .. } | Shape::Cone { .. } => (8, 0),
+            Shape::Sphere { .. } => (7, 2),
+            Shape::Torus { .. } => (12, 1),
         };
-        count >= least && (!inner || self.holds_inner_vertex(members))
+        count >= least && self.inner_vertices(members, inner) == inner
     }
 
-    /// Whether all triangles around a vertex are in `members`.
-    fn holds_inner_vertex(&self, members: &BTreeSet<usize>) -> bool {
+    /// The count, up to `most`, of vertices with all their triangles in `members`.
+    fn inner_vertices(&self, members: &BTreeSet<usize>, most: usize) -> usize {
         let mut met: HashMap<u32, u32> = HashMap::new();
         members
             .iter()
             .flat_map(|&facet| &self.facets[facet].triangles)
             .filter_map(|&t| self.mesh.tris.get(usize::try_from(t).ok()?))
             .flatten()
-            .any(|&v| {
+            .filter(|&&v| {
                 let count = met.entry(v).or_insert(0);
                 *count += 1;
                 usize::try_from(v)
@@ -334,6 +388,8 @@ impl<'a> Curved<'a> {
                     .and_then(|v| self.around.get(v))
                     .is_some_and(|whole| whole == count)
             })
+            .take(most)
+            .count()
     }
 
     /// The patch of `shape` around `start`. Points within the noise come
@@ -687,6 +743,19 @@ impl<'a> Curved<'a> {
             (None, Shape::Sphere { center, .. }) => (center, axis),
             _ => return Ok(None),
         };
+        let toward = self.toward(origin, triangles)?;
+        let axis = match (axis, unit(toward)) {
+            (Some(axis), _) => axis,
+            (None, Some(toward)) => perpendicular(toward),
+            (None, None) => [0.0, 0.0, 1.0],
+        };
+        let reference = unit(about(toward, [0.0; 3], axis).1)
+            .map_or_else(|| perpendicular(axis), |v| v.map(|c| -c));
+        Ok(Some((axis, reference)))
+    }
+
+    /// The sum of the directions from `origin` to `triangles`, by area.
+    fn toward(&self, origin: V3, triangles: &[u32]) -> Result<V3, MeshBrepError> {
         let mut toward = [0.0; 3];
         for &t in triangles {
             let t = to_usize(t)?;
@@ -698,14 +767,24 @@ impl<'a> Curved<'a> {
                 }
             }
         }
-        let axis = match (axis, unit(toward)) {
-            (Some(axis), _) => axis,
-            (None, Some(toward)) => perpendicular(toward),
-            (None, None) => [0.0, 0.0, 1.0],
+        Ok(toward)
+    }
+
+    /// Whether `triangles` are a cap of the sphere about `center` that stays
+    /// clear of the poles of each axis across its direction.
+    fn is_cap(&self, center: V3, triangles: &[u32]) -> Result<bool, MeshBrepError> {
+        let Some(toward) = unit(self.toward(center, triangles)?) else {
+            return Ok(false);
         };
-        let reference = unit(about(toward, [0.0; 3], axis).1)
-            .map_or_else(|| perpendicular(axis), |v| v.map(|c| -c));
-        Ok(Some((axis, reference)))
+        for &t in triangles {
+            for &v in self.mesh.tris.slot(to_usize(t)?)? {
+                let offset = unit(sub(*self.mesh.pos.slot(to_usize(v)?)?, center));
+                if offset.is_none_or(|offset| dot(offset, toward) < CAP_COSINE) {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
     }
 
     /// Returns the triangles of the regions `undone`, in ascending order, to
@@ -725,6 +804,9 @@ impl<'a> Curved<'a> {
                 let Shape::Sphere { center, .. } = *shape else {
                     return Ok(Turn::Open);
                 };
+                if self.is_cap(center, triangles)? {
+                    return Ok(Turn::Open);
+                }
                 [[0.0, 0.0, 1.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]]
                     .map(|axis| (center, axis))
                     .to_vec()
@@ -847,6 +929,12 @@ impl<'a> Curved<'a> {
 }
 
 const NEAREST_AXES: usize = 8;
+/// The greatest half angle of a cone, 2 degrees from a plane. Noise in a plane
+/// gives flatter ones.
+const FLATTEST_CONE: f64 = 88.0 * std::f64::consts::PI / 180.0;
+/// The least cosine of the angle between the direction of a sphere cap and its
+/// points. A cap within it needs no seam.
+const CAP_COSINE: f64 = 0.2;
 
 enum Turn {
     /// The patch leaves a gap around its axis.

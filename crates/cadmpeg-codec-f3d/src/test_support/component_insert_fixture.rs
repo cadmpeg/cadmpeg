@@ -72,6 +72,7 @@ pub(crate) fn component_insert_design(envelopes: &[ComponentInsertEnvelope]) -> 
         marked(&mut bulk, carrier, 7);
         marked(&mut bulk, SCOPE, 6);
         assert_eq!(bulk.len() - relation_at, RELATION_FRAME);
+        header(&mut bulk, b"259", relation);
 
         let scope_at = bulk.len();
         header(&mut bulk, b"300", SCOPE);
@@ -156,6 +157,7 @@ pub(crate) fn unbound_matrix_insert(
     marked(&mut bytes, relation + 1, 7);
     marked(&mut bytes, scope, 6);
     assert_eq!(bytes.len(), RELATION_FRAME);
+    header(&mut bytes, b"260", relation);
 
     let scope_at = bytes.len();
     header(&mut bytes, b"258", scope);
