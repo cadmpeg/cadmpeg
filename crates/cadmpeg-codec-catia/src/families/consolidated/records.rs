@@ -29,7 +29,7 @@ use crate::families::b2::records::{
     b2_edge_nodes_from_records, b2_edge_parameters_from_records, b2_face_nodes_5f_from_records,
     b2_owner_identity_targets_from_records, b2_owner_packets_from_records,
     b2_plane_carriers_from_records, b2_plane_geometry, b2_sphere_geometry, b2_spheres_from_records,
-    b2_tori_from_records, b2_torus_geometry, b2_use_metadata_from_records, is_group_separator,
+    b2_tori_from_records, b2_torus_geometry, b2_use_metadata_from_records, ends_allocation_group,
     B2Circle, B2Class25Descriptor, B2Cone, B2Cylinder, B2EdgeNode, B2EdgeParameters, B2FaceNode5f,
     B2PlaneCarrier, B2Sphere, B2Torus, B2UseMetadata, B2UseSense,
 };
@@ -1041,7 +1041,7 @@ pub(crate) fn consolidated_compact_edge_endpoints_from_records(
     allocation_scopes.push(Vec::new());
     let mut allocation_locations = HashMap::new();
     for (index, record) in records.iter().enumerate() {
-        if is_group_separator(data, record)
+        if ends_allocation_group(data, record)
             || (index > 0 && !records_are_contiguous(&records[index - 1..=index]))
         {
             allocation_scopes.push(Vec::new());
@@ -1144,7 +1144,7 @@ struct CountedOwnerEndpointResolution {
 }
 
 fn counted_owner_allocation_reset(data: &[u8], record: &ConsolidatedRecord) -> bool {
-    is_group_separator(data, record)
+    ends_allocation_group(data, record)
         || (record.family() == ConsolidatedFamily::B && matches!(record.class(), 0x5f | 0x62))
 }
 

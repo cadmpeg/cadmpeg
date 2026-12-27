@@ -153,6 +153,7 @@ fn axis_groups_that_share_an_identity_with_many_sheets_exhaust_the_budget() {
 #[test]
 fn a_stream_with_two_topology_graphs_reports_that_no_graph_is_selected() {
     let mut bytes = crate::test_support::test_b5::b5_closed_triangle_stream();
+    bytes.push(0xff);
     bytes.extend(crate::test_support::test_b5::b5_closed_triangle_stream());
     let mut refusal = crate::nurbs::LaneRefusals::new();
     let (runs, graph) = crate::test_support::with_service_context(|ctx| {

@@ -415,10 +415,30 @@ fn a_face_on_a_sphere_without_an_outer_loop_is_withheld() {
 
 #[test]
 fn a_pcurve_on_a_rolling_ball_without_a_width_is_withheld() {
+    use cadmpeg_ir::geometry::blends::RollingBallJetStations;
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+
     let stream = crate::test_support::test_e5::e5_d8_rolling_ball_stream();
-    let definition = crate::families::e5::records::e5_rolling_ball_jets(&stream)[0]
-        .definition()
-        .expect("rolling-ball definition");
+    let Some(ProceduralSurfaceDefinition::RollingBallJet(constant)) =
+        crate::families::e5::records::e5_rolling_ball_jets(&stream)[0].definition()
+    else {
+        panic!("rolling-ball definition")
+    };
+    let mut stations = constant.stations().to_vec();
+    let site = &mut stations[1].site;
+    let center = site.center.get();
+    for limit in [&mut site.first_limit, &mut site.second_limit] {
+        let at = limit.get();
+        *limit = crate::test_support::test_b5::point([
+            2.0 * at.x - center.x,
+            2.0 * at.y - center.y,
+            2.0 * at.z - center.z,
+        ]);
+    }
+    let definition = ProceduralSurfaceDefinition::RollingBallJet(
+        RollingBallJetStations::from_parts(constant.degree(), stations)
+            .expect("stations with two radii"),
+    );
     let mut graph = walk_along_one_pcurve();
     graph.surfaces.insert(
         10,

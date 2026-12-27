@@ -62,6 +62,16 @@ pub(crate) fn is_group_separator(data: &[u8], record: &ConsolidatedRecord) -> bo
             .is_some_and(|payload| payload == SINGLE_CHILD_PAYLOAD)
 }
 
+/// Whether the allocation sequence before `record` ends at it. A class-`0x65`
+/// record whose payload spans two sources can be a separator, so it ends the
+/// sequence too.
+pub(crate) fn ends_allocation_group(data: &[u8], record: &ConsolidatedRecord) -> bool {
+    is_group_separator(data, record)
+        || (record.family() == ConsolidatedFamily::B
+            && record.class() == 0x65
+            && record.payload().is_none())
+}
+
 /// Offset-surface constructor stored in a `b2 03 31` support record or a
 /// kind-`0x01` `b2 03 30` construction-use record.
 #[derive(Debug, Clone)]
@@ -870,7 +880,7 @@ pub(crate) fn b2_owner_identity_targets_from_records(
         if index > 0 && !crate::wire::records::records_are_contiguous(&records[index - 1..=index]) {
             allocation.clear();
         }
-        if is_group_separator(data, record) {
+        if ends_allocation_group(data, record) {
             allocation.clear();
             continue;
         }
