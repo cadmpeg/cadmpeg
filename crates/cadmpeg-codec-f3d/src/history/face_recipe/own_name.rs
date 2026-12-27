@@ -9,8 +9,8 @@ use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
 
 use super::{FaceRecipeIndex, Lanes};
 use crate::design::decode::dimension_frames::is_standard_recipe_reference_frame;
+use crate::design::face_resolve::effective_faces;
 use crate::history::body_closures::stable_ref;
-use crate::history::face_resolution::effective_faces;
 use cadmpeg_f3d_native::history_records::fast_map::FastSet;
 use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
 use cadmpeg_f3d_native::records::dimensions::DesignRecipeReference;
