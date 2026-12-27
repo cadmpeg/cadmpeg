@@ -21,6 +21,7 @@ use crate::pmi::{PmiAnnotation, PmiDimension, PmiDimensionKind, PmiTarget};
 use crate::products::ProductDefinition;
 use crate::references::InstanceTarget;
 use crate::tessellation::Meshed;
+use crate::topology::owners::loop_bodies;
 use crate::topology::{LoopBoundary, ShellMember};
 use crate::validate::design::records::{DesignRecords, MemberKey};
 
@@ -67,17 +68,13 @@ impl<'a> Context<'a> {
         }
 
         let owners = geometry.body_owners();
-        let face_body: FastMap<&str, Option<&str>> = owners
-            .of_faces(&geometry.faces)
+        let faces = owners.of_faces(&geometry.faces);
+        let loops = loop_bodies(&faces, &geometry.loops);
+        let loop_body = |ring: &crate::topology::Loop| loops.get(&ring.id).map(|id| id.as_str());
+        let face_body: FastMap<&str, Option<&str>> = faces
             .into_iter()
             .map(|(face, body)| (face.as_str(), Some(body.as_str())))
             .collect();
-        let mut loop_body = FastMap::default();
-        for loop_ in &geometry.loops {
-            if let Some(body) = face_body.get(loop_.face.as_str()).copied().flatten() {
-                loop_body.insert(loop_.id.as_str(), body);
-            }
-        }
         let coedges: FastMap<&str, &crate::topology::Coedge> = geometry
             .coedges
             .iter()
@@ -85,7 +82,7 @@ impl<'a> Context<'a> {
             .collect();
         let mut edge_body = FastMap::default();
         for loop_ in &geometry.loops {
-            let body = loop_body.get(loop_.id.as_str()).copied();
+            let body = loop_body(loop_);
             for coedge in loop_.coedges() {
                 let Some(coedge) = coedges.get(coedge.as_str()) else {
                     continue;
@@ -119,7 +116,7 @@ impl<'a> Context<'a> {
             }
         }
         for loop_ in &geometry.loops {
-            let body = loop_body.get(loop_.id.as_str()).copied();
+            let body = loop_body(loop_);
             match &loop_.boundary {
                 LoopBoundary::Vertex { vertex, .. } => match body {
                     Some(body) => insert_consistent(&mut vertex_body, vertex.as_str(), body),

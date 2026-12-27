@@ -5,7 +5,7 @@ use super::topology_cache::BoundaryEdges;
 use super::treatment_candidates::treatment_face_supports;
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::history_records::keyed_rows::KeyedRows;
-use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
+use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, FamilySlots};
 use std::cell::OnceCell;
 use std::sync::Arc;
 
@@ -77,16 +77,11 @@ impl<'a> TreatmentIndex<'a> {
         let radii_rows = KeyedRows::new(&result.surface_radii);
         let cylinder_rows = KeyedRows::new(&result.surface_cylinders);
         let axis_rows = KeyedRows::new(&result.surface_axes);
-        let surfaces_sorted = result.surfaces.in_key_order();
+        let surfaces = FamilySlots::new(&result.surfaces);
         for carrier in new_carriers {
             let radius = radii_rows.sole(carrier).map(|row| row.radius);
             self.radii.insert(carrier, radius);
-            let in_surfaces = if surfaces_sorted {
-                result.surfaces.binary_search(&carrier).is_ok()
-            } else {
-                result.surfaces.contains(&carrier)
-            };
-            if !in_surfaces {
+            if !surfaces.contains(carrier) {
                 continue;
             }
             let spine = match cylinder_rows.at_most_one(carrier) {
