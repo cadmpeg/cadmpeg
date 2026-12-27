@@ -5,9 +5,9 @@
 use super::axis::axistail;
 use super::dimension::DISPLAY;
 use super::{
-    bodyhead, feature, isclass, item1, named_object_has_id, named_object_start, next_named_object,
-    objat, selector_with_zero_words, u32s, units_after_head, ver_or, BODY_SELECTOR_IDS, M12345,
-    PATTERN_INSTANCE_LIMIT, PMARK, REVOLVE_HEAD_REACH,
+    body_selector, bodyhead, feature, isclass, item1, named_object_has_id, named_object_start,
+    next_named_object, objat, selector_with_zero_words, u32s, units_after_head, ver_or,
+    BODY_SELECTOR_IDS, M12345, PATTERN_INSTANCE_LIMIT, PMARK, REVOLVE_HEAD_REACH,
 };
 use crate::carchive::reader::WalkedEntity;
 use crate::carchive::reader::{

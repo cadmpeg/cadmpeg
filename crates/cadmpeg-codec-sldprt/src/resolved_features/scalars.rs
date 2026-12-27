@@ -64,7 +64,7 @@ pub(crate) fn named_scalars(
         // The value of a string parameter is a string, which no dimension holds.
         if payload
             .get(value_offset..)
-            .is_some_and(|value| value.starts_with(STRING_MARKER))
+            .is_some_and(|value| value.starts_with(&STRING_MARKER))
         {
             continue;
         }

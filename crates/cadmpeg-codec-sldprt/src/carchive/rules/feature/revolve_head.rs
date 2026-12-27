@@ -1,6 +1,7 @@
 //! The bytes before a revolve's axis list.
 
 use super::{isclass, next_object_tag, Reader, Res};
+use crate::framed_string::MARKER as STRING_MARKER;
 
 const REACH: usize = 128;
 

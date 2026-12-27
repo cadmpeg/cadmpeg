@@ -272,6 +272,7 @@ use super::feature::dimension::SPATIAL_DIM_HANDLE;
 use super::feature::ref_plane::bare_face_context_at;
 use super::feature::{
     before_named_string, class_name_at, contour_group_at, FIRST_BLOCK_CONTAINER_VERSION,
+    GROUP_ID_BASE,
 };
 use super::feature::{
     feature, isclass, isver, objat, object_after_zeros, ver_or, M12345, TWO_HANDLE_RUN, UCS,
@@ -299,6 +300,7 @@ use crate::layout::sketch_pattern_member_relation as pattern_member;
 use crate::layout::sketch_relation_head_10000 as relation_head_10000;
 use crate::layout::sketch_relation_head_before_10000 as relation_head;
 use crate::layout::three_sentinel_box_block as sentinel_box;
+use crate::word::LONG_TAG_WORD;
 
 /// The first `swVersion` whose two-sentinel handle blocks write eight more zero bytes after their
 /// version: before a plane's box or geometry, a named handle's name or a temporary axis's values
@@ -473,10 +475,6 @@ fn tagword(w: u16) -> bool {
 }
 
 /// Three i32 -12345.
-fn m3() -> [u8; 12] {
-    M12345
-}
-
 fn zeros12_then(tail: &[u8]) -> Vec<u8> {
     let mut x = vec![0; 12];
     x.extend_from_slice(tail);
@@ -2732,19 +2730,12 @@ pub(crate) fn support(r: &mut Reader<'_>, st: i64) -> Res<V> {
         }
         if r.zeros(r.p, 8)
             && r.eq(r.p + 12, &[0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0])
-            && r.eq(r.p + 24, &m3())
+            && r.eq(r.p + 24, &M12345)
         {
             r.skip(8);
             r.u32()?;
             r.skip(12);
-            r.skip(12);
-            r.expect_zeros(4, "")?;
-            r.u32()?;
-            if r.ffs(r.p + 12, 4) {
-                r.expect_bytes(&zeros12_then(&[0xff; 4]), "support face -1")?;
-            } else {
-                r.expect_zeros(12, "support face 12 zero")?;
-            }
+            handle_run(r)?;
             if st == 1 {
                 for _ in 0..4 {
                     r.f64()?;
@@ -2774,7 +2765,7 @@ pub(crate) fn support(r: &mut Reader<'_>, st: i64) -> Res<V> {
             return blobs(r);
         }
         let vals = |r: &Reader<'_>, q: usize| {
-            r.zeros(q + 8, 4) && (r.eq(q + 28, &m3()) || (r.zeros(q + 40, 4) && isver(r, q + 44)))
+            r.zeros(q + 8, 4) && (r.eq(q + 28, &M12345) || (r.zeros(q + 40, 4) && isver(r, q + 44)))
         };
         if !vals(r, r.p) && r.p >= 4 && r.zeros(r.p - 4, 4) && vals(r, r.p - 4) {
             r.p -= 4;
@@ -2793,7 +2784,7 @@ pub(crate) fn support(r: &mut Reader<'_>, st: i64) -> Res<V> {
             r.skip(12);
         } else if let Some(run) = (r.p + 12..=r.p + SUPPORT_WORDS_REACH)
             .step_by(2)
-            .find(|&q| r.eq(q, &m3()))
+            .find(|&q| r.eq(q, &M12345))
             .filter(|&run| {
                 (r.p..run).step_by(4).all(|q| {
                     r.pu32(q)
@@ -2806,7 +2797,7 @@ pub(crate) fn support(r: &mut Reader<'_>, st: i64) -> Res<V> {
         } else {
             r.expect_zeros(12, "support zero bytes")?;
         }
-        if !r.eq(r.p, &m3()) && (!r.zeros(r.p + 12, 4) || !isver(r, r.p + 16)) {
+        if !r.eq(r.p, &M12345) && (!r.zeros(r.p + 12, 4) || !isver(r, r.p + 16)) {
             return Err(bad("support -12345"));
         }
         r.skip(12);
@@ -3539,7 +3530,7 @@ const EXTENT_FACE_TAIL_RUN: usize = 28;
 fn extent_face_tail_at(reader: &Reader<'_>, at: usize) -> bool {
     at.checked_sub(EXTENT_FACE_TAIL_BACK).is_some_and(|start| {
         reader.zeros(start, EXTENT_FACE_TAIL_ZEROS)
-            && reader.eq(start + EXTENT_FACE_TAIL_RUN, &m3())
+            && reader.eq(start + EXTENT_FACE_TAIL_RUN, &M12345)
     })
 }
 
@@ -4125,7 +4116,7 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
                     || isclass(reader, q, &["moContextChainComponent_c"]).unwrap_or(false)
             })
             .unwrap_or(run);
-        if reader.eq(reader.p + 16, &m3()) && !reader.eq(reader.p, &[1, 0, 0, 0]) {
+        if reader.eq(reader.p + 16, &M12345) && !reader.eq(reader.p, &[1, 0, 0, 0]) {
             reader.skip(16);
             handle_run(reader)?;
             let closed = reader.ffs(reader.p - 4, 4);
@@ -4250,7 +4241,7 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
     if reader.st.sk.byref()
         && reader.zeros(at, 62)
         && reader.eq(at + 62, &[1, 0])
-        && reader.eq(at + 66 + 20, &m3())
+        && reader.eq(at + 66 + 20, &M12345)
     {
         reader.skip(58);
         let kind = cseh_tail(reader, false)?;
@@ -4258,7 +4249,7 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
     }
     if reader.zeros(at, 64)
         && (iscomp(reader, at + 64)?
-            || reader.eq(at + 66 + 20, &m3())
+            || reader.eq(at + 66 + 20, &M12345)
             || (reader.zeros(at + 66 + 32, 4) && isver(reader, at + 66 + 36))
             || (reader.eq(at + 66 + 20, &M12345[..8]) && handle_version(reader, at + 66 + 32))
             || (reader.eq(at + 66 + 20, &M12345[..8])
@@ -4415,7 +4406,7 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
     }
     if eclass == Some("moCompVertex_c")
         && reader.zeros(at, 6)
-        && (reader.eq(at + 6 + 20, &m3())
+        && (reader.eq(at + 6 + 20, &M12345)
             || (reader.zeros(at + 6 + 32, 4) && isver(reader, at + 6 + 36)))
     {
         reader.skip(6);
@@ -5067,13 +5058,13 @@ pub(crate) fn cseh_tail(r: &mut Reader<'_>, nok: bool) -> Res<V> {
             r.p = start;
             return cseh_transforms(r);
         }
-        if !r.eq(p + 20, &m3())
+        if !r.eq(p + 20, &M12345)
             && (!r.zeros(p + 32, 4) || !isver(r, p + 36))
             && super::feature::component_transform::component_transforms_at(r, p)
         {
             return cseh_transforms(r);
         }
-        if !r.eq(p + 20, &m3()) && (!r.zeros(p + 32, 4) || !isver(r, p + 36)) {
+        if !r.eq(p + 20, &M12345) && (!r.zeros(p + 32, 4) || !isver(r, p + 36)) {
             return Err(bad(format!("cseh -12345 run at {p}")));
         }
         let q = r.p + 40;
@@ -5410,7 +5401,7 @@ const MESH_VERTEX_NAME_REACH: usize = 32;
 /// name.
 pub(crate) fn meshvertex(r: &mut Reader<'_>) -> Res<V> {
     r.obj(Some(UCS))?;
-    let Some(run) = r.find(&m3(), r.p, r.p + MESH_VERTEX_HANDLE_REACH) else {
+    let Some(run) = r.find(&M12345, r.p, r.p + MESH_VERTEX_HANDLE_REACH) else {
         return Err(bad(format!("mesh vertex handle at +{}", r.p)));
     };
     let words = r.slice(r.p, run - r.p).to_vec();
@@ -5975,20 +5966,20 @@ pub(crate) fn comprefplane(r: &mut Reader<'_>) -> Res<V> {
                     && box_plane_at(r, r.p + plane_box_9000::LEN).unwrap_or(false))
                 .then_some(plane_box_9000::LEN)
             })
-    } else if !r.eq(r.p + 30, &m3())
+    } else if !r.eq(r.p + 30, &M12345)
         && r.zeros(r.p + 42, 4)
         && isver(r, r.p + 46)
         && box_plane_at(r, r.p + PLANE_BOX_VALUED_LEAD)?
     {
         Some(PLANE_BOX_VALUED_LEAD)
-    } else if r.eq(r.p + 30, &m3())
+    } else if r.eq(r.p + 30, &M12345)
         && r.zeros(r.p + 42, 4)
         && isver(r, r.p + 46)
         && r.zeros(r.p + 50, 12)
         && box_plane_at(r, r.p + PLANE_BOX_THREE_LEAD)?
     {
         Some(PLANE_BOX_THREE_LEAD)
-    } else if r.eq(r.p + 30, &m3())
+    } else if r.eq(r.p + 30, &M12345)
         && r.zeros(r.p + 42, 4)
         && isver(r, r.p + 46)
         && r.zeros(r.p + 50, 12)
@@ -6135,7 +6126,7 @@ pub(crate) fn comprefplane(r: &mut Reader<'_>) -> Res<V> {
             ("plane", pn),
         ]));
     }
-    if r.eq(r.p + 30, &m3())
+    if r.eq(r.p + 30, &M12345)
         && (r.st.sk.mirror() || (r.ffs(r.p + 62, 4) && !r.eq(r.p + 66, &[0, 0])))
     {
         r.expect_bytes(&[0, 0], "plane u16 0")?;
@@ -6143,16 +6134,11 @@ pub(crate) fn comprefplane(r: &mut Reader<'_>) -> Res<V> {
         r.u16()?;
         r.expect_bytes(&[0, 0], "mirror plane null")?;
         r.skip(20);
-        r.expect_bytes(&m3(), "mirror plane -12345")?;
+        r.expect_bytes(&M12345, "mirror plane -12345")?;
         if r.u32()? > MIRROR_PLANE_WORD_MAX {
             return Err(bad("mirror plane word after -12345"));
         }
-        r.u32()?;
-        if r.ffs(r.p + 12, 4) {
-            r.expect_bytes(&zeros12_then(&[0xff; 4]), "mirror plane -1")?;
-        } else {
-            r.expect_zeros(12, "mirror plane face form zero bytes")?;
-        }
+        version_tail(r)?;
         let pn = box_plane(r)?;
         r.expect_zeros(21, "mirror plane 21 zero")?;
         if let Some(k) =
@@ -6173,7 +6159,7 @@ pub(crate) fn comprefplane(r: &mut Reader<'_>) -> Res<V> {
             ("mirror", pn),
         ]));
     }
-    if r.eq(r.p + 30, &m3())
+    if r.eq(r.p + 30, &M12345)
         || (r.eq(r.p + 30, &M12345[..8]) && r.zeros(r.p + 38, 4) && r.zeros(r.p + 46, 18))
         || (r.zeros(r.p + 42, 4) && isver(r, r.p + 46) && r.ffs(r.p + 62, 4))
     {
@@ -7033,10 +7019,10 @@ pub(crate) fn tempaxis(r: &mut Reader<'_>) -> Res<V> {
         r.skip(2);
         return Ok(V::from(e));
     }
-    if r.eq(r.p, &[1, 0, 0, 0, 0, 0, 0, 0]) && r.eq(r.p + TEMP_AXIS_RUN_AT, &m3()) {
+    if r.eq(r.p, &[1, 0, 0, 0, 0, 0, 0, 0]) && r.eq(r.p + TEMP_AXIS_RUN_AT, &M12345) {
         // A component axis: u32 `1`, u32 `0`, four u32, the -12345 run, u32
         // `0`, the version slot and zero bytes before the axis.
-        r.skip(TEMP_AXIS_RUN_AT + m3().len());
+        r.skip(TEMP_AXIS_RUN_AT + M12345.len());
         r.expect_zeros(4, "temp axis u32 0 after the run")?;
         r.u32()?;
         if r.zeros(r.p, 12) && r.ffs(r.p + 12, 4) {
@@ -7064,7 +7050,7 @@ pub(crate) fn tempaxis(r: &mut Reader<'_>) -> Res<V> {
     } else {
         r.expect_zeros(4, "temp axis u32 0")?;
         r.u32()?;
-        if r.zeros(r.p, 4) && r.zeros(r.p + 8, 4) && r.eq(r.p + 12, &m3()) {
+        if r.zeros(r.p, 4) && r.zeros(r.p + 8, 4) && r.eq(r.p + 12, &M12345) {
             // An identifier in the middle of the twelve zero bytes.
             r.skip(4);
             r.u32()?;
@@ -7094,10 +7080,10 @@ pub(crate) fn tempaxis(r: &mut Reader<'_>) -> Res<V> {
             r.u32()?;
             r.expect_zeros(address_zeros, "temp axis address zero")?;
         } else {
-            if r.eq(r.p, &m3()) || (r.zeros(r.p + 12, 4) && isver(r, r.p + 16)) {
+            if r.eq(r.p, &M12345) || (r.zeros(r.p + 12, 4) && isver(r, r.p + 16)) {
                 r.skip(12);
             } else {
-                r.expect_bytes(&m3()[..8], "temp axis -12345")?;
+                r.expect_bytes(&M12345[..8], "temp axis -12345")?;
             }
             r.expect_zeros(4, "")?;
             if isver(r, r.p) || (r.zeros(r.p + 4, 12) && r.ffs(r.p + 16, 4)) {
@@ -8765,7 +8751,7 @@ pub(crate) fn comprefaxis(r: &mut Reader<'_>) -> Res<V> {
     let two = (r.p..r.p + 40)
         .find(|&q| r.eq(q, &M12345[..8]) && r.zeros(q + 8, 4) && handle_version(r, q + 12))
         .map(|q| q - 4);
-    let three = r.find(&m3(), r.p, r.p + 40).or(valued);
+    let three = r.find(&M12345, r.p, r.p + 40).or(valued);
     let Some(j) = three.or(two) else {
         return Err(bad("reference axis: no handle block"));
     };

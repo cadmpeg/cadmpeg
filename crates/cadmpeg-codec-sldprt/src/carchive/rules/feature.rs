@@ -3661,9 +3661,7 @@ pub(crate) fn sweepthread(r: &mut Reader<'_>) -> Res<V> {
             &[0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0],
             "thread face 0 -1 0",
         )?;
-        r.expect_bytes(&m, "thread face -12345")?;
-        r.u32()?;
-        r.expect_bytes(&z12ff, "thread face -1")?;
+        handle_run(r)?;
         for _ in 0..4 {
             r.f64()?;
         }
@@ -5475,7 +5473,7 @@ pub(crate) fn fillet(r: &mut Reader<'_>) -> Res<V> {
         var_fillet_end(r)?;
         return Ok(n);
     }
-    let mut z = r.zero_run(r.p, FILLET_LIST_GAP);
+    let z = r.zero_run(r.p, FILLET_LIST_GAP);
     if 1 < z && !isclass(r, r.p + z, SUOBLIST)? && isclass(r, r.p + z - 1, SUOBLIST)? {
         // The list's class tag opens with a zero byte.
         z -= 1;
@@ -5501,7 +5499,7 @@ pub(crate) fn fillet(r: &mut Reader<'_>) -> Res<V> {
         for _ in 0..m {
             r.ptr(None)?;
         }
-        let mut z = r.zero_run(r.p, FILLET_LIST_GAP);
+        let z = r.zero_run(r.p, FILLET_LIST_GAP);
         if z < FILLET_LIST_GAP && isclass(r, r.p + z, SUOBLIST)? {
             r.skip(z);
         }
@@ -5545,7 +5543,7 @@ pub(crate) fn fillet(r: &mut Reader<'_>) -> Res<V> {
             r.ptr(None)?;
             continue;
         }
-        let mut z = r.zero_run(r.p, FILLET_LIST_GAP);
+        let z = r.zero_run(r.p, FILLET_LIST_GAP);
         if z < FILLET_LIST_GAP && isclass(r, r.p + z, SUOBLIST)? {
             r.skip(z);
             r.ptr(None)?;

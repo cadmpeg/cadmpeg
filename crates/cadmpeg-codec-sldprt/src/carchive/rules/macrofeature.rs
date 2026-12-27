@@ -229,7 +229,7 @@ fn macro_part(r: &mut Reader<'_>) -> Res<V> {
     r.u32()?;
     let translation = f64s(r, 3)?;
     let scale = r.f64()?;
-    let mut z = r.zero_run(r.p, MACRO_ZERO_REACH);
+    let z = r.zero_run(r.p, MACRO_ZERO_REACH);
     let lead = r.p + z;
     let ids = r.pu16(lead).map_or(0, usize::from);
     let counted = if macro_lead_words(r, lead).is_some() {
@@ -279,7 +279,7 @@ fn macro_part(r: &mut Reader<'_>) -> Res<V> {
     };
     let mut maps = Vec::new();
     loop {
-        let mut z = r.zero_run(r.p, usize::MAX);
+        let z = r.zero_run(r.p, usize::MAX);
         if !(r.pu16(r.p + z).is_ok_and(|n| n != 0) && r.eq(r.p + z + 2, &STRING_MARKER)) {
             break;
         }
@@ -322,7 +322,7 @@ fn macro_part(r: &mut Reader<'_>) -> Res<V> {
     let mut objects = Vec::new();
     if !maps.is_empty() {
         loop {
-            let mut z = r.zero_run(r.p, MACRO_ICON_GAP);
+            let z = r.zero_run(r.p, MACRO_ICON_GAP);
             if !objat(r, r.p + z) {
                 break;
             }

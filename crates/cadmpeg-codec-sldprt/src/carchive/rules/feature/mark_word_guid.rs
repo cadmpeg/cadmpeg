@@ -1,7 +1,6 @@
 //! The GUID form of a mark record that writes a word in place of its GUID count.
 
 use super::super::super::reader::Reader;
-use super::STRING_MARKER;
 use crate::framed_string::MARKER as STRING_MARKER;
 
 /// The bytes before that GUID: u16 `0`, the u32 word and ten zero bytes.

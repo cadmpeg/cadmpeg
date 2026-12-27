@@ -158,7 +158,7 @@ fn bodied_selection(
     super::sketch::blob(r)?;
     if r.zeros(r.p, 2)
         && r.zeros(r.p + BODY_WORDS_END, 16)
-        && r.eq(r.p + BODY_WORDS_END + 16, &super::feature::STRING_MARKER)
+        && r.eq(r.p + BODY_WORDS_END + 16, &STRING_MARKER)
     {
         // u16 `0` and two little-endian u32 before the mate's tail.
         r.skip(2);

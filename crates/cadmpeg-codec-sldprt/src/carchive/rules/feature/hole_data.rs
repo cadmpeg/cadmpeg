@@ -342,7 +342,7 @@ pub(super) fn read_body_scope(reader: &mut Reader<'_>) -> Res<super::V> {
     let Some(count) = count else {
         return Ok(V::None);
     };
-    if count > super::HOLE_BODY_IDS {
+    if count > super::BODY_SELECTOR_IDS {
         return Err(bad("hole body ids"));
     }
     let ids = u32s(reader, count)?;

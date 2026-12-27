@@ -22,7 +22,7 @@ use super::layered_map::LayeredMap;
 use crate::archive::clipped;
 use crate::axis_tail::AxisTail;
 use crate::declaration::declaration_at;
-use crate::framed_string::{text_range, utf16_units, MARKER};
+use crate::framed_string::{text_range, utf16_units, MARKER as STRING_MARKER};
 use crate::layout::stream_end_trailer;
 use crate::sole::sole;
 
@@ -2334,7 +2334,7 @@ impl<'b> Reader<'b> {
     /// position.
     fn cstring_text(&self) -> Res<Range<usize>> {
         self.check_depth_stop()?;
-        if !self.eq(self.p, &MARKER) {
+        if !self.eq(self.p, &STRING_MARKER) {
             return Err(match self.last_class() {
                 Some(class) => bad(format!("no CString at {} in {class}", self.p)),
                 None => bad(format!("no CString at {}", self.p)),
@@ -3296,8 +3296,8 @@ impl<'b> Reader<'b> {
     }
 
     /// The class of the earlier object that the back-reference at `at` names.
-    pub(crate) fn back_ref_class(&self, at: usize) -> Option<&Arc<str>> {
-        self.objs.get(&self.back_ref_at(at)?)
+    pub(crate) fn back_ref_class(&self, at: usize) -> Option<&str> {
+        self.objs.get(&self.back_ref_at(at)?).map(|class| &**class)
     }
 
     /// Where the class tag or back-reference at `at` ends.
