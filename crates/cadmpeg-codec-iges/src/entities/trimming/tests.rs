@@ -1643,3 +1643,264 @@ fn pcurve_coincidence_does_not_starve_interior_span_on_outside_line() {
         );
     });
 }
+
+fn build_revolution_arc_trimmed_file(
+    arc_start_angle: f64,
+    arc_sweep: f64,
+    pcurve_u0: f64,
+    pcurve_u1: f64,
+    model_u0: f64,
+    model_u1: f64,
+) -> Vec<u8> {
+    use crate::test_support::test_owned::{owned_test_file_with_global, OwnedTestEntity};
+
+    let global = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,308,15,308,15,0H,1.0,2,2HMM,1,1.0,15H20260714.000000,1e-6,1000.0,6Hauthor,3Horg,11,0,0H,0H;";
+    let radius = 2.0_f64;
+    let center_x = 10.0_f64;
+    let center_y = 0.0_f64;
+    let arc_end_angle = arc_start_angle + arc_sweep;
+    let sx = center_x + radius * arc_start_angle.cos();
+    let sy = center_y + radius * arc_start_angle.sin();
+    let ex = center_x + radius * arc_end_angle.cos();
+    let ey = center_y + radius * arc_end_angle.sin();
+    let v0 = 0.0_f64;
+    let v1 = std::f64::consts::FRAC_PI_2;
+    let rev_point = |u_rel: f64, v: f64| -> [f64; 3] {
+        let theta = arc_start_angle + u_rel;
+        let x = center_x + radius * theta.cos();
+        let y = center_y + radius * theta.sin();
+        [x * v.cos(), y, -x * v.sin()]
+    };
+    let rational_arc_pd = |p0: [f64; 3], pm: [f64; 3], p2: [f64; 3], w: f64| -> String {
+        format!(
+            "126,2,2,0,0,0,0,0,0,0,1,1,1,1,{w:.15},1,{:.15},{:.15},{:.15},{:.15},{:.15},{:.15},{:.15},{:.15},{:.15},0,1,0,0,0;",
+            p0[0], p0[1], p0[2], pm[0], pm[1], pm[2], p2[0], p2[1], p2[2]
+        )
+    };
+    // Exact degree-2 rational Bezier arc along constant v or constant u on the revolution surface.
+    let u_arc_pd = |ua: f64, ub: f64, v: f64| -> String {
+        let half = 0.5 * (ub - ua);
+        let w = half.cos();
+        let mid_theta = arc_start_angle + 0.5 * (ua + ub);
+        let mr = center_x + (radius / w) * mid_theta.cos();
+        let my = center_y + (radius / w) * mid_theta.sin();
+        let pm = [mr * v.cos(), my, -mr * v.sin()];
+        rational_arc_pd(rev_point(ua, v), pm, rev_point(ub, v), w)
+    };
+    let v_arc_pd = |u_rel: f64, va: f64, vb: f64| -> String {
+        let half = 0.5 * (vb - va);
+        let w = half.cos();
+        let theta = arc_start_angle + u_rel;
+        let r = center_x + radius * theta.cos();
+        let y = center_y + radius * theta.sin();
+        let mid_v = 0.5 * (va + vb);
+        let mr = r / w;
+        let pm = [mr * mid_v.cos(), y, -mr * mid_v.sin()];
+        rational_arc_pd(rev_point(u_rel, va), pm, rev_point(u_rel, vb), w)
+    };
+    let uv_line = |ua: f64, va: f64, ub: f64, vb: f64| -> String {
+        format!("110,{ua:.15},{va:.15},0.0,{ub:.15},{vb:.15},0.0;")
+    };
+    owned_test_file_with_global(
+        &[
+            // D1: Revolution axis along Y
+            OwnedTestEntity::new(110, 0, "AXIS", "00010000", "110,0,0,0,0,10,0;"),
+            // D3: Type 100 circular arc generatrix in XY plane
+            OwnedTestEntity::new(
+                100,
+                0,
+                "GEN",
+                "00010000",
+                format!(
+                    "100,0.0,{center_x:.15},{center_y:.15},{sx:.15},{sy:.15},{ex:.15},{ey:.15};"
+                ),
+            ),
+            // D5: Type 120 revolution surface, v in [0, pi/2]
+            OwnedTestEntity::new(
+                120,
+                0,
+                "REV",
+                "00010000",
+                format!("120,1,3,{v0:.15},{v1:.15};"),
+            ),
+            // D7, D9, D11, D13: Parameter-space rectangle
+            OwnedTestEntity::new(
+                110,
+                0,
+                "P0",
+                "00010500",
+                uv_line(pcurve_u0, v0, pcurve_u1, v0),
+            ),
+            OwnedTestEntity::new(
+                110,
+                0,
+                "P1",
+                "00010500",
+                uv_line(pcurve_u1, v0, pcurve_u1, v1),
+            ),
+            OwnedTestEntity::new(
+                110,
+                0,
+                "P2",
+                "00010500",
+                uv_line(pcurve_u1, v1, pcurve_u0, v1),
+            ),
+            OwnedTestEntity::new(
+                110,
+                0,
+                "P3",
+                "00010500",
+                uv_line(pcurve_u0, v1, pcurve_u0, v0),
+            ),
+            // D15: Composite parameter curve
+            OwnedTestEntity::new(102, 0, "PC", "00010500", "102,4,7,9,11,13;"),
+            // D17, D19, D21, D23: Exact model-space boundary arcs matching (model_u0..model_u1, v0..v1)
+            OwnedTestEntity::new(126, 0, "M0", "00010000", u_arc_pd(model_u0, model_u1, v0)),
+            OwnedTestEntity::new(126, 0, "M1", "00010000", v_arc_pd(model_u1, v0, v1)),
+            OwnedTestEntity::new(126, 0, "M2", "00010000", u_arc_pd(model_u1, model_u0, v1)),
+            OwnedTestEntity::new(126, 0, "M3", "00010000", v_arc_pd(model_u0, v1, v0)),
+            // D25: Composite model curve
+            OwnedTestEntity::new(102, 0, "MC", "00010000", "102,4,17,19,21,23;"),
+            // D27: Type 142 curve on surface (PREF=1 parameter curves preferred)
+            OwnedTestEntity::new(142, 0, "ONS", "00010500", "142,1,5,15,25,1;"),
+            // D29: Type 144 trimmed surface
+            OwnedTestEntity::new(144, 0, "TRM", "00000000", "144,5,1,0,27;"),
+        ],
+        global,
+    )
+}
+
+#[test]
+fn decode_recovers_absolute_angle_pcurves_on_revolution_with_circular_arc_generatrix() {
+    let start_angle = 0.25_f64;
+    let sweep = 1.2_f64;
+    let result = decode(build_revolution_arc_trimmed_file(
+        start_angle,
+        sweep,
+        start_angle,
+        start_angle + sweep,
+        0.0,
+        sweep,
+    ));
+    assert_eq!(
+        result.ir().geometry.faces.len(),
+        1,
+        "{:#?}",
+        result.report().losses
+    );
+    assert_eq!(
+        reported_count(
+            result.report(),
+            IgesLossCode::BoundaryPcurveOutsideSupportDomain
+        ),
+        0
+    );
+    assert_eq!(
+        reported_count(result.report(), IgesLossCode::BoundaryPcurveDisagrees),
+        0
+    );
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate neutral model");
+    assert!(validation.is_ok(), "{:#?}", validation.findings);
+}
+
+#[test]
+fn decode_recovers_wrapped_absolute_angle_pcurves_on_revolution_with_circular_arc_generatrix() {
+    let start_angle = -0.8_f64;
+    let sweep = 0.7_f64;
+    let wrapped_start = start_angle + std::f64::consts::TAU;
+    let result = decode(build_revolution_arc_trimmed_file(
+        start_angle,
+        sweep,
+        wrapped_start,
+        wrapped_start + sweep,
+        0.0,
+        sweep,
+    ));
+    assert_eq!(
+        result.ir().geometry.faces.len(),
+        1,
+        "{:#?}",
+        result.report().losses
+    );
+    assert_eq!(
+        reported_count(
+            result.report(),
+            IgesLossCode::BoundaryPcurveOutsideSupportDomain
+        ),
+        0
+    );
+    assert_eq!(
+        reported_count(result.report(), IgesLossCode::BoundaryPcurveDisagrees),
+        0
+    );
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate neutral model");
+    assert!(validation.is_ok(), "{:#?}", validation.findings);
+}
+
+#[test]
+fn decode_keeps_zero_based_pcurves_on_revolution_with_nonzero_arc_start_angle() {
+    let start_angle = std::f64::consts::FRAC_PI_2;
+    let sweep = std::f64::consts::PI;
+    let result = decode(build_revolution_arc_trimmed_file(
+        start_angle,
+        sweep,
+        0.0,
+        std::f64::consts::FRAC_PI_2,
+        0.0,
+        std::f64::consts::FRAC_PI_2,
+    ));
+    assert_eq!(
+        result.ir().geometry.faces.len(),
+        1,
+        "{:#?}",
+        result.report().losses
+    );
+    assert_eq!(
+        reported_count(
+            result.report(),
+            IgesLossCode::BoundaryPcurveOutsideSupportDomain
+        ),
+        0
+    );
+    assert_eq!(
+        reported_count(result.report(), IgesLossCode::BoundaryPcurveDisagrees),
+        0
+    );
+}
+
+#[test]
+fn decode_rejects_arc_angle_shift_when_shifted_pcurves_disagree_or_stay_outside() {
+    let start_angle = 0.25_f64;
+    let sweep = 1.2_f64;
+    // Pcurves match [start_angle, start_angle + sweep] bounds after shift,
+    // but model curves correspond to a different sub-interval.
+    let disagree = decode(build_revolution_arc_trimmed_file(
+        start_angle,
+        sweep,
+        start_angle,
+        start_angle + sweep,
+        0.1,
+        sweep - 0.1,
+    ));
+    assert!(
+        reported_count(
+            disagree.report(),
+            IgesLossCode::BoundaryPcurveOutsideSupportDomain
+        ) > 0
+    );
+    // Pcurves lie outside both [0, sweep] and [start_angle + 2*pi*k, start_angle + 2*pi*k + sweep].
+    let outside = decode(build_revolution_arc_trimmed_file(
+        start_angle,
+        sweep,
+        start_angle + 0.5,
+        start_angle + sweep + 0.5,
+        0.0,
+        sweep,
+    ));
+    assert!(
+        reported_count(
+            outside.report(),
+            IgesLossCode::BoundaryPcurveOutsideSupportDomain
+        ) > 0
+    );
+}

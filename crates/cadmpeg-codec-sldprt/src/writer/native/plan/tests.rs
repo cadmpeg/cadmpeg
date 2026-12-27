@@ -181,7 +181,7 @@ fn the_direction_follows_the_span_the_reversal_and_the_depth_sign() {
 }
 
 fn region(sketch: &str, entities: &[&str]) -> Picked {
-    picked(PickTarget::SketchRegion {
+    Picked::new(PickTarget::SketchRegion {
         sketch: sketch_id(sketch),
         region: SketchRegion {
             outer: entities
@@ -191,10 +191,6 @@ fn region(sketch: &str, entities: &[&str]) -> Picked {
             ..SketchRegion::new()
         },
     })
-}
-
-fn picked(target: PickTarget) -> Picked {
-    Picked::new(target)
 }
 
 #[test]
@@ -222,7 +218,7 @@ fn the_regions_of_a_whole_sketch_extrude_as_the_sketch() {
     let whole = arcs(vec![region("Arcs", &disc), region("Arcs", &["Arcs-3"])]);
     assert_eq!(extrusions(&Plan::of(&whole)).len(), 1);
     let indexed = |outer| {
-        picked(PickTarget::SketchLoopRegion {
+        Picked::new(PickTarget::SketchLoopRegion {
             sketch: sketch_id("Arcs"),
             outer,
             holes: vec![],
@@ -248,7 +244,7 @@ fn the_regions_of_a_whole_sketch_extrude_as_the_sketch() {
         "it extrudes a part of its sketch's regions",
     );
 
-    let curve = |key: &&str| picked(PickTarget::SketchEntity(entity_id(key)));
+    let curve = |key: &&str| Picked::new(PickTarget::SketchEntity(entity_id(key)));
     let all = [disc.as_slice(), &["Arcs-3"]].concat();
     let whole = arcs(all.iter().map(curve).collect());
     assert_eq!(extrusions(&Plan::of(&whole)).len(), 1);

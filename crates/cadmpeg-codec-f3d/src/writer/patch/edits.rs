@@ -2544,11 +2544,6 @@ pub(super) fn validate_procedural_surface_edits(
                             "F3D extrusion native position is missing: {id}"
                         ))
                     })?;
-                    if interval[0] >= interval[1] {
-                        return Err(CodecError::malformed(format_args!(
-                            "F3D extrusion interval must be strictly increasing: {id}"
-                        )));
-                    }
                     if after_direction.norm() == 0.0 {
                         return Err(CodecError::malformed(format_args!(
                             "F3D extrusion direction must be nonzero: {id}"
@@ -2558,7 +2553,7 @@ pub(super) fn validate_procedural_surface_edits(
                         || before_direction != after_direction
                         || before_native_position != after_native_position)
                         .then_some(ProceduralSurfaceEdit::Extrusion {
-                            parameter_interval: interval.get(),
+                            parameter_interval: interval.endpoints(),
                             direction: after_direction.get(),
                             native_position: position.get(),
                         })

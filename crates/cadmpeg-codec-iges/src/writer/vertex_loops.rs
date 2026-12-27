@@ -9,8 +9,9 @@ use crate::loss::IgesLossCode;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::{CoedgeId, LoopId, PcurveId, PointId, VertexId};
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::topology::{FaceLoops, Loop, LoopBoundary, LoopRing, PcurveUse, ShellMember};
+use cadmpeg_ir::topology::{FaceLoops, LoopBoundary, LoopRing, PcurveUse, ShellMember};
 use cadmpeg_ir::CadIr;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -37,10 +38,7 @@ pub(super) fn without_vertex_uses(
     {
         return Ok(None);
     }
-    let mut loops = BTreeMap::<&LoopId, &Loop>::new();
-    for loop_ in &geometry.loops {
-        loops.entry(&loop_.id).or_insert(loop_);
-    }
+    let records = TopologyRecords::new(geometry);
     let closed_supports = geometry
         .surfaces
         .iter()
@@ -60,7 +58,7 @@ pub(super) fn without_vertex_uses(
         let stated = face
             .loops
             .stated()
-            .filter_map(|loop_id| loops.get(loop_id).copied())
+            .filter_map(|loop_id| records.loops(loop_id.as_str()))
             .collect::<Vec<_>>();
         let vertices = stated
             .iter()

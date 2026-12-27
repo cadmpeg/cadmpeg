@@ -502,18 +502,7 @@ pub(super) fn unwritable_tolerant_coedges(
 ) -> Option<Unwritable> {
     use cadmpeg_asm::brep::records::{TolerantCoedgeExtension, TolerantCoedgeParameters};
 
-    let coedges = target
-        .geometry
-        .coedges
-        .iter()
-        .map(|coedge| (&coedge.id, coedge))
-        .collect::<HashMap<_, _>>();
-    let curves = target
-        .geometry
-        .curves
-        .iter()
-        .map(|curve| (&curve.id, curve))
-        .collect::<HashMap<_, _>>();
+    let topology_records = TopologyRecords::new(&target.geometry);
     let mut missing = BTreeSet::new();
     let mut by_coedge = BTreeMap::<_, Vec<&TolerantCoedgeParameters>>::new();
     let mut unwritable_curve = BTreeSet::new();
@@ -521,7 +510,7 @@ pub(super) fn unwritable_tolerant_coedges(
     let mut relocated = BTreeSet::new();
     for parameters in &native.tolerant_coedge_parameters {
         let id = parameters.id();
-        let Some(coedge) = coedges.get(&parameters.coedge) else {
+        let Some(coedge) = topology_records.coedges(parameters.coedge.as_str()) else {
             missing.insert(id);
             continue;
         };
@@ -530,18 +519,24 @@ pub(super) fn unwritable_tolerant_coedges(
             .or_default()
             .push(parameters);
         match &parameters.extension {
-            TolerantCoedgeExtension::None {} | TolerantCoedgeExtension::Empty { target: None } => {}
+            TolerantCoedgeExtension::None {}
+            | TolerantCoedgeExtension::Empty { target: None, .. } => {}
             TolerantCoedgeExtension::EmbeddedCurve {
                 target: None,
                 parameter_range,
                 ..
             } => {
-                let curve = coedge.use_curve.as_ref().and_then(|use_curve| {
-                    match curves.get(&use_curve.curve)?.geometry.solved() {
-                        Some(SolvedCurveGeometry::Nurbs(curve)) => Some((use_curve, curve)),
-                        _ => None,
-                    }
-                });
+                let curve =
+                    coedge.use_curve.as_ref().and_then(|use_curve| {
+                        match topology_records
+                            .curves(use_curve.curve.as_str())?
+                            .geometry
+                            .solved()
+                        {
+                            Some(SolvedCurveGeometry::Nurbs(curve)) => Some((use_curve, curve)),
+                            _ => None,
+                        }
+                    });
                 let Some((use_curve, curve)) = curve else {
                     unwritable_curve.insert(id);
                     continue;
@@ -556,7 +551,9 @@ pub(super) fn unwritable_tolerant_coedges(
                     other_range.insert(id);
                 }
             }
-            TolerantCoedgeExtension::Empty { target: Some(_) }
+            TolerantCoedgeExtension::Empty {
+                target: Some(_), ..
+            }
             | TolerantCoedgeExtension::Reference { .. }
             | TolerantCoedgeExtension::EmbeddedCurve {
                 target: Some(_), ..
@@ -603,23 +600,12 @@ pub(super) fn unwritable_tolerant_coedges(
 }
 
 pub(super) fn unwritable_tolerant_tails(target: &CadIr, native: &F3dNative) -> Option<Unwritable> {
-    let vertices = target
-        .geometry
-        .vertices
-        .iter()
-        .map(|vertex| (&vertex.id, vertex))
-        .collect::<HashMap<_, _>>();
-    let edges = target
-        .geometry
-        .edges
-        .iter()
-        .map(|edge| (&edge.id, edge))
-        .collect::<HashMap<_, _>>();
+    let topology_records = TopologyRecords::new(&target.geometry);
     let mut vertex_absent = BTreeSet::new();
     let mut by_vertex = BTreeMap::<_, Vec<&TolerantVertexTail>>::new();
     let mut slot_disagrees = BTreeSet::new();
     for tail in &native.tolerant_vertex_tails {
-        let Some(vertex) = vertices.get(&tail.vertex) else {
+        let Some(vertex) = topology_records.vertices(tail.vertex.as_str()) else {
             vertex_absent.insert(tail.id());
             continue;
         };
@@ -637,7 +623,7 @@ pub(super) fn unwritable_tolerant_tails(target: &CadIr, native: &F3dNative) -> O
     let mut by_edge = BTreeMap::<_, Vec<&TolerantEdgeTail>>::new();
     let mut no_tolerance = BTreeSet::new();
     for tail in &native.tolerant_edge_tails {
-        let Some(edge) = edges.get(&tail.edge) else {
+        let Some(edge) = topology_records.edges(tail.edge.as_str()) else {
             edge_absent.insert(tail.id());
             continue;
         };

@@ -615,12 +615,13 @@ impl MergeSession<'_, '_> {
                 }
             }
         };
-        parent_report.losses.extend(crate::decode::commit_parts(
+        crate::decode::commit_parts(
             self.ctx,
             part,
             parent_ir,
             parent_fidelity,
-        )?);
+            &mut parent_report.losses,
+        )?;
         self.failed.insert(names.path.to_owned());
         Ok(None)
     }

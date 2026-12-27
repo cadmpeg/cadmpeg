@@ -165,7 +165,10 @@ fn decode_transfers_generated_tolerant_coedge_parameters_and_topology() {
         .iter()
         .all(|parameters| matches!(
             parameters.extension,
-            cadmpeg_asm::brep::records::TolerantCoedgeExtension::Empty { target: None }
+            cadmpeg_asm::brep::records::TolerantCoedgeExtension::Empty {
+                target: None,
+                trailing_field: None
+            }
         )));
 
     decoded.ir_mut().geometry.coedges[0].sense = cadmpeg_ir::topology::Sense::Reversed;
@@ -214,6 +217,7 @@ fn decode_selects_tolerant_coedge_extension_from_save_format() {
                 parameter_range: Some(
                     cadmpeg_ir::units::FiniteVector::new([-2.0, 3.0]).expect("finite interval"),
                 ),
+                trailing_field: None,
             },
         ),
         (
@@ -224,7 +228,10 @@ fn decode_selects_tolerant_coedge_extension_from_save_format() {
                 t_long(&mut bytes, 0);
                 bytes
             },
-            cadmpeg_asm::brep::records::TolerantCoedgeExtension::Empty { target: Some(17) },
+            cadmpeg_asm::brep::records::TolerantCoedgeExtension::Empty {
+                target: Some(17),
+                trailing_field: None,
+            },
         ),
         (
             21800u32,
@@ -243,6 +250,7 @@ fn decode_selects_tolerant_coedge_extension_from_save_format() {
                 curve_reversed: false,
                 payload_token_count: 1,
                 parameter_range: None,
+                trailing_field: None,
             },
         ),
         (
@@ -422,6 +430,7 @@ fn decode_transfers_embedded_tolerant_coedge_use_curves() {
                 parameter_range: Some(
                     cadmpeg_ir::units::FiniteVector::new([-2.0, 3.0]).expect("finite interval"),
                 ),
+                trailing_field: None,
             },
         }];
     let mut generated = Vec::new();

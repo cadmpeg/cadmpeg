@@ -2881,8 +2881,15 @@ pub(crate) fn scan_bytes<'a>(
                 .map(|section| section.region),
         ),
     };
-    let model_accuracy =
-        legacy_ascii.and_then(|framing| crate::model_accuracy::from_text(&framing.persistence));
+    let model_accuracy = match legacy_ascii {
+        Some(framing) => crate::model_accuracy::from_text(&framing.persistence),
+        None => crate::model_accuracy::from_binary(
+            sections
+                .iter()
+                .filter(|section| section.section.name() == "BasBasData")
+                .map(|section| section.region),
+        ),
+    };
     let nonvisible_geometry_sections = nonvisible_geometry_sections(sections);
     let loop_array_sections = loop_array_sections(
         &model_geometry_sections,

@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Angle;
 use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3, UnitVector3};
@@ -21,12 +21,11 @@ use crate::layout::pm_dc_pattern_suppression_pair as suppression_pair;
 use crate::layout::pm_dc_pattern_suppression_prefix as suppression;
 use crate::pmdc::{content_header, PmDcReference};
 use crate::reader::Cursor;
+use crate::units::point_mm;
 
 pub(crate) const SUPPRESSION_SLOT: usize = 1;
 
 const HEAD_SLOTS: usize = 6;
-
-const CENTIMETRE_TO_MILLIMETRE: f64 = 10.0;
 
 fn tail(source: &PmDcPatternFeature) -> &[PmDcReference] {
     source.property_slots.get(HEAD_SLOTS..).unwrap_or_default()
@@ -117,11 +116,7 @@ fn axis_line(
     origin: &[cadmpeg_ir::scalar::FiniteReal; 3],
     span: &[cadmpeg_ir::scalar::FiniteReal; 3],
 ) -> Option<(FinitePoint3, NonzeroVector3)> {
-    let point = FinitePoint3::new(Point3::new(
-        origin[0].get() * CENTIMETRE_TO_MILLIMETRE,
-        origin[1].get() * CENTIMETRE_TO_MILLIMETRE,
-        origin[2].get() * CENTIMETRE_TO_MILLIMETRE,
-    ))?;
+    let point = FinitePoint3::new(point_mm(origin))?;
     let direction =
         UnitVector3::normalized(Vector3::new(span[0].get(), span[1].get(), span[2].get()))?;
     Some((point, NonzeroVector3::from(direction)))

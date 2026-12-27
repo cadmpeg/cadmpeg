@@ -12,10 +12,9 @@ use crate::design::{
     base_unit, binary_operation, has_unscaled_base_unit_layout, parse_base_unit,
     parse_binary_expression, parse_function_expression, parse_parameter,
     parse_reference_expression, parse_unary_expression, parse_unit_definition,
-    parse_value_expression, unary_operation, DesignInventory, DocumentDisplayUnits,
-    ASSEMBLY_END_MARKER_TYPE, ASSEMBLY_FEATURE_ITEM_TYPE, ASSEMBLY_ROOT_TYPE,
-    EXPRESSION_FUNCTION_TYPE, EXPRESSION_REFERENCE_TYPE, EXPRESSION_VALUE_TYPE,
-    PARAMETER_FULL_TYPE, UNIT_TYPE,
+    parse_value_expression, unary_operation, DesignInventory, ASSEMBLY_END_MARKER_TYPE,
+    ASSEMBLY_FEATURE_ITEM_TYPE, ASSEMBLY_ROOT_TYPE, EXPRESSION_FUNCTION_TYPE,
+    EXPRESSION_REFERENCE_TYPE, EXPRESSION_VALUE_TYPE, PARAMETER_FULL_TYPE, UNIT_TYPE,
 };
 use crate::record_identity::{push_identity, push_record};
 use crate::record_issue::{RecordIssue, RecordIssueFamily};
@@ -26,17 +25,7 @@ pub(crate) fn inventory(
     document: &RseInventory<'_>,
 ) -> Result<(DesignInventory, AssemblyDesignRecords), CodecError> {
     let mut assembly = AssemblyDesignRecords::default();
-    let mut inventory = DesignInventory {
-        parameters: Vec::new(),
-        expressions: Vec::new(),
-        units: Vec::new(),
-        parameter_tables: Vec::new(),
-        model_roots: Vec::new(),
-        brep_segments: Vec::new(),
-        issues: Vec::new(),
-        opaque_base_units: std::collections::HashMap::default(),
-        display_units: DocumentDisplayUnits::default(),
-    };
+    let mut inventory = DesignInventory::default();
     for segment in &document.segments {
         let role = match segment.kind {
             SegmentKind::PmBRep => BrepSegmentRole::Document,
@@ -51,16 +40,9 @@ pub(crate) fn inventory(
             role,
         });
     }
-    for segment in &document.segments {
-        if !matches!(segment.kind, SegmentKind::PmDc | SegmentKind::AmDc) {
-            continue;
-        }
-        let Some(version) = segment.readable_version() else {
-            continue;
-        };
-        let Some(table) = segment.record_table() else {
-            continue;
-        };
+    for (segment, version, table) in
+        document.readable_tables(&[SegmentKind::PmDc, SegmentKind::AmDc])
+    {
         for record in &table.records {
             let result = if record.type_id == PARAMETER_FULL_TYPE {
                 parse_parameter(ctx, record.payload, version).and_then(|value| {
@@ -68,9 +50,8 @@ pub(crate) fn inventory(
                         ctx,
                         &mut inventory.parameters,
                         value,
-                        record.type_id,
                         segment.pair.token.key(),
-                        record.ordinal,
+                        record,
                         "admit Inventor PmDc parameter record",
                     )
                 })
@@ -80,9 +61,8 @@ pub(crate) fn inventory(
                         ctx,
                         &mut inventory.expressions,
                         value,
-                        record.type_id,
                         segment.pair.token.key(),
-                        record.ordinal,
+                        record,
                         "admit Inventor PmDc expression record",
                     )
                 })
@@ -92,9 +72,8 @@ pub(crate) fn inventory(
                         ctx,
                         &mut inventory.expressions,
                         value,
-                        record.type_id,
                         segment.pair.token.key(),
-                        record.ordinal,
+                        record,
                         "admit Inventor PmDc expression record",
                     )
                 })
@@ -104,9 +83,8 @@ pub(crate) fn inventory(
                         ctx,
                         &mut inventory.expressions,
                         value,
-                        record.type_id,
                         segment.pair.token.key(),
-                        record.ordinal,
+                        record,
                         "admit Inventor PmDc expression record",
                     )
                 })
@@ -118,9 +96,8 @@ pub(crate) fn inventory(
                         ctx,
                         &mut inventory.parameter_tables,
                         value,
-                        record.type_id,
                         segment.pair.token.key(),
-                        record.ordinal,
+                        record,
                         "admit Inventor PmDc parameter table record",
                     )
                 })
@@ -131,9 +108,8 @@ pub(crate) fn inventory(
                         ctx,
                         &mut inventory.model_roots,
                         value,
-                        record.type_id,
                         segment.pair.token.key(),
-                        record.ordinal,
+                        record,
                         "admit Inventor PmDc model root record",
                     )
                 })
@@ -145,9 +121,8 @@ pub(crate) fn inventory(
                         ctx,
                         &mut assembly.labels,
                         value,
-                        record.type_id,
                         segment.pair.token.key(),
-                        record.ordinal,
+                        record,
                         "admit Inventor AmDc feature label record",
                     )
                 })
@@ -159,9 +134,8 @@ pub(crate) fn inventory(
                         ctx,
                         &mut assembly.work_planes,
                         value,
-                        record.type_id,
                         segment.pair.token.key(),
-                        record.ordinal,
+                        record,
                         "admit Inventor AmDc work plane record",
                     )
                 })
@@ -173,9 +147,8 @@ pub(crate) fn inventory(
                         ctx,
                         &mut assembly.work_axes,
                         value,
-                        record.type_id,
                         segment.pair.token.key(),
-                        record.ordinal,
+                        record,
                         "admit Inventor AmDc work axis record",
                     )
                 })
@@ -187,9 +160,8 @@ pub(crate) fn inventory(
                         ctx,
                         &mut assembly.work_points,
                         value,
-                        record.type_id,
                         segment.pair.token.key(),
-                        record.ordinal,
+                        record,
                         "admit Inventor AmDc work point record",
                     )
                 })
@@ -197,9 +169,8 @@ pub(crate) fn inventory(
                 push_identity(
                     ctx,
                     &mut assembly.roots,
-                    record.type_id,
                     segment.pair.token.key(),
-                    record.ordinal,
+                    record,
                     "admit Inventor AmDc browser root record",
                 )
             } else if segment.kind == SegmentKind::AmDc
@@ -208,9 +179,8 @@ pub(crate) fn inventory(
                 push_identity(
                     ctx,
                     &mut assembly.end_markers,
-                    record.type_id,
                     segment.pair.token.key(),
-                    record.ordinal,
+                    record,
                     "admit Inventor AmDc end marker record",
                 )
             } else if segment.kind == SegmentKind::AmDc
@@ -222,9 +192,8 @@ pub(crate) fn inventory(
                         ctx,
                         &mut assembly.feature_items,
                         value,
-                        record.type_id,
                         segment.pair.token.key(),
-                        record.ordinal,
+                        record,
                         "admit Inventor AmDc feature item record",
                     )
                 })
@@ -236,9 +205,8 @@ pub(crate) fn inventory(
                         ctx,
                         &mut assembly.tables,
                         value,
-                        record.type_id,
                         segment.pair.token.key(),
-                        record.ordinal,
+                        record,
                         "admit Inventor AmDc parameter table node record",
                     )
                 })
@@ -250,9 +218,8 @@ pub(crate) fn inventory(
                         ctx,
                         &mut assembly.face_placements,
                         value,
-                        record.type_id,
                         segment.pair.token.key(),
-                        record.ordinal,
+                        record,
                         "admit Inventor AmDc face placement record",
                     )
                 })
@@ -262,9 +229,8 @@ pub(crate) fn inventory(
                         ctx,
                         &mut inventory.expressions,
                         value,
-                        record.type_id,
                         segment.pair.token.key(),
-                        record.ordinal,
+                        record,
                         "admit Inventor PmDc expression record",
                     )
                 })
@@ -274,9 +240,8 @@ pub(crate) fn inventory(
                         ctx,
                         &mut inventory.expressions,
                         value,
-                        record.type_id,
                         segment.pair.token.key(),
-                        record.ordinal,
+                        record,
                         "admit Inventor PmDc expression record",
                     )
                 })
@@ -286,9 +251,8 @@ pub(crate) fn inventory(
                         ctx,
                         &mut inventory.units,
                         value,
-                        record.type_id,
                         segment.pair.token.key(),
-                        record.ordinal,
+                        record,
                         "admit Inventor PmDc unit record",
                     )
                 })
@@ -298,9 +262,8 @@ pub(crate) fn inventory(
                         ctx,
                         &mut inventory.units,
                         value,
-                        record.type_id,
                         segment.pair.token.key(),
-                        record.ordinal,
+                        record,
                         "admit Inventor PmDc unit record",
                     )
                 })
