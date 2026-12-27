@@ -295,9 +295,9 @@ fn a_suppressed_paste_takes_a_local_and_an_external_copy_out() {
             source_occurrence_guid: guid("00000000-0000-4000-8000-000000000100").into(),
             copied_occurrence_guid: guid(CREATED).into(),
             source_transform: identity_matrix().try_into().unwrap(),
-            source_transform_offset: 0,
+            source_transform_offset: Some(0),
             copied_transform: identity_matrix().try_into().unwrap(),
-            copied_transform_offset: 0,
+            copied_transform_offset: Some(0),
         });
     }
     let reference = external();
