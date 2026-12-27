@@ -444,24 +444,6 @@ pub(super) fn bspline_basis_second_derivative(
     })
 }
 
-pub(super) fn bspline_basis_third_derivative(
-    scratch: &decode::Scratch<'_, '_>,
-    knots: &[f64],
-    degree: usize,
-    span: usize,
-    t: f64,
-) -> Option<decode::SupportValues<f64>> {
-    if degree <= 2 {
-        return Some(decode::SupportValues::Inline {
-            values: [0.0; decode::INLINE_SUPPORT],
-            len: degree + 1,
-        });
-    }
-    differentiated_basis(scratch, knots, degree, span, || {
-        bspline_basis_second_derivative(scratch, knots, degree - 1, span, t)
-    })
-}
-
 /// Basis derivatives with respect to a local coordinate whose unit is the
 /// active knot span. This keeps the coefficients finite when derivatives in
 /// the original parameter would exceed binary64 range.

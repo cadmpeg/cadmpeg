@@ -7468,56 +7468,6 @@ fn either_cross_section<T, R>(
     }
 }
 
-fn surface_third_partials(
-    admission: admission::EvaluationAdmission<'_, '_>,
-    geometry: &SolvedSurfaceGeometry,
-    u: f64,
-    v: f64,
-) -> Result<[Vector3; 4], EvaluationFailure<()>> {
-    let scratch = decode::Scratch::new(admission);
-    surface_third_partials_solved(&scratch, geometry, u, v)
-}
-
-fn surface_third_partials_solved(
-    scratch: &decode::Scratch<'_, '_>,
-    geometry: &SolvedSurfaceGeometry,
-    u: f64,
-    v: f64,
-) -> Result<[Vector3; 4], EvaluationFailure<()>> {
-    scratch.unless_refused().map_err(EvaluationFailure::from)?;
-    match geometry {
-        SolvedSurfaceGeometry::Nurbs(nurbs) => {
-            let local = surface_local::nurbs_surface_local(scratch, nurbs, u, v)
-                .map_err(|failure| failure.map(|_| ()))?;
-            let first = local.first(scratch)?;
-            let second = local.second(scratch, &first)?;
-            let third = local.third_partials(scratch, &first, second)?;
-            Ok(third.map(|[x, y, z]| Vector3::new(x.get(), y.get(), z.get())))
-        }
-        SolvedSurfaceGeometry::Transformed(placed) => {
-            scratch.admission.independent_cost(Some(1))?;
-            scratch
-                .work(1)
-                .ok_or_else(|| scratch.failure(EvaluationFailure::NoValue))?;
-            let _depth = scratch
-                .enter()
-                .ok_or_else(|| scratch.failure(EvaluationFailure::NoValue))?;
-            let basis = surface_third_partials_solved(scratch, placed.basis(), u, v)?;
-            let transform = *placed.transform();
-            let mut out = [Vector3::new(0.0, 0.0, 0.0); 4];
-            for (slot, vector) in out.iter_mut().zip(basis) {
-                *slot = transform
-                    .apply_vector(vector)
-                    .ok_or(EvaluationFailure::NonFinite(()))?
-                    .get();
-            }
-            Ok(out)
-        }
-        _ => analytic_partials::analytic_surface_third_partials(geometry, u, v)
-            .ok_or(EvaluationFailure::NoValue),
-    }
-}
-
 fn model_ruled_surface_jet(
     admission: admission::EvaluationAdmission<'_, '_>,
     index: &crate::index::ModelIndex<'_>,

@@ -559,7 +559,6 @@ fn projection_differential_matches_finite_differences_on_cylinder_nurbs_transfor
             .unwrap_or_else(|e| panic!("{name} p+ failed: {e:?}"))
             .get();
         let fd_tan = p_p.vector_from(p_m).scale(0.5 / h);
-        let fd_acc = (p_p.vector_from(p_0) - p_0.vector_from(p_m)).scale(1.0 / (h * h));
         let diff = model_curve_differential_by_id(adm, &index, &proj, t)
             .unwrap_or_else(|e| panic!("{name} diff failed: {e:?}"));
         assert!(
@@ -574,13 +573,10 @@ fn projection_differential_matches_finite_differences_on_cylinder_nurbs_transfor
             (tan - fd_tan).norm() <= 1.0e-5 * fd_tan.norm().max(scale),
             "{name}: tan={tan:?} fd={fd_tan:?}"
         );
-        let acc = diff
-            .acceleration
-            .unwrap_or_else(|e| panic!("{name} accel failed: {e:?}"))
-            .get();
-        assert!(
-            (acc - fd_acc).norm() <= 1.0e-3 * fd_acc.norm().max(scale),
-            "{name}: acc={acc:?} fd={fd_acc:?}"
+        assert_eq!(
+            diff.acceleration,
+            Err(crate::eval::EvaluationFailure::NoValue),
+            "{name}: non-plane projection acceleration must be NoValue"
         );
     };
 
@@ -781,6 +777,54 @@ fn projection_differential_propagates_work_exhausted_refusal() {
     assert!(
         saw_exhausted,
         "expected at least one budget to exhaust work"
+    );
+}
+
+#[test]
+fn unsettled_affine_projection_returns_no_value() {
+    use crate::geometry::analytic::SphereSurface;
+    use crate::geometry::SolvedSurfaceGeometry;
+    use crate::transform::Transform;
+
+    let sphere = SphereSurface::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        1.0,
+    )
+    .unwrap();
+    // Non-uniformly scaled sphere at the north pole (0, 0, 5): the inverse-mapped
+    // seed lands on the pole where `du` vanishes, so `foot::surface_foot` cannot
+    // take a step (`settled == false`) and projection must refuse with `NoValue`
+    // rather than returning the unsettled seed point.
+    let scaled = Transform::affine([
+        [2.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ])
+    .unwrap();
+    let placed = crate::geometry::PlacedSurface::try_new(
+        Box::new(SolvedSurfaceGeometry::Sphere(sphere)),
+        scaled,
+    )
+    .unwrap();
+    let line = SolvedCurveGeometry::Line(
+        crate::geometry::analytic::LineCurve::try_new(
+            Point3::new(0.0, 0.0, 5.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap(),
+    );
+    let (ir, proj) = projection_fixture(SolvedSurfaceGeometry::Transformed(placed), line);
+    let index = crate::index::ModelIndex::build(&ir);
+    let adm = crate::eval::admission::EvaluationAdmission::Standard;
+    assert_eq!(
+        model_curve_point_by_id(adm, &index, &proj, 0.0),
+        Err(crate::eval::EvaluationFailure::NoValue)
+    );
+    assert_eq!(
+        model_curve_differential_by_id(adm, &index, &proj, 0.0),
+        Err(crate::eval::EvaluationFailure::NoValue)
     );
 }
 
