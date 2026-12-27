@@ -13,7 +13,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::expr_eval::cache_value;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId, SketchId};
-use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
+use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::refs::{Evaluated, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::timeline::Timelines;
@@ -554,12 +554,20 @@ pub(super) fn lower(ir: &CadIr) -> Result<LoweredDesign, CodecError> {
         } else {
             match &feature.suppressed {
                 None => false,
-                Some(suppressed) => suppressed
-                    .state(|id| {
-                        let parameter = ir.design.parameters.iter().find(|p| &p.id == id)?;
-                        parameter.value.as_ref()
-                    })
-                    .ok_or_else(|| refuse("a feature has unresolved suppression"))?,
+                Some(Dimension::Literal(value)) => *value,
+                Some(Dimension::Parameter(id) | Dimension::Negated(id)) => {
+                    let negated = matches!(feature.suppressed, Some(Dimension::Negated(_)));
+                    match ir
+                        .design
+                        .parameters
+                        .iter()
+                        .find(|p| &p.id == id)
+                        .and_then(|p| p.value.as_ref())
+                    {
+                        Some(ParameterValue::Boolean(value)) => *value != negated,
+                        _ => return Err(refuse("a feature has unresolved suppression")),
+                    }
+                }
             }
         };
         if let Some(Dimension::Parameter(parameter) | Dimension::Negated(parameter)) =
@@ -619,7 +627,6 @@ mod tests {
         Neutral, Node,
     };
     use cadmpeg_ir::design::ids::{ArrangementId, ContainerId};
-    use cadmpeg_ir::design::parameter::ParameterValue;
     use cadmpeg_ir::design::refs::Member;
     use cadmpeg_ir::design::units::{Quantity, Unit};
     use cadmpeg_ir::report::Severity;

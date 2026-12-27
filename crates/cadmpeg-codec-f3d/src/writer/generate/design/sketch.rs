@@ -976,13 +976,10 @@ impl<'a> PlannedSketch<'a> {
                 angular: target.tolerances.angular.get(),
                 origin,
             };
-            let active = constraint.active.as_ref().and_then(|active| {
-                active.state(|id| {
-                    let parameters = &target.design.parameters;
-                    let parameter = parameters.iter().find(|parameter| &parameter.id == id)?;
-                    parameter.value.as_ref()
-                })
-            });
+            let active = constraint
+                .active
+                .as_ref()
+                .and_then(|active| target.dimension_value(active).ok().flatten());
             if active == Some(false) {
                 notes.omit(
                     constraint.id.to_string(),
