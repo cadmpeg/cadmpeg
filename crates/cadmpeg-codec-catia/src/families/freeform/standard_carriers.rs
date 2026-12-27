@@ -29,7 +29,7 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::AnnotationBuilder;
 
-use crate::analytic::charts::AxisMaskCylinder;
+use crate::analytic::charts::CylinderChart;
 use crate::analytic::ChartMap;
 use crate::checked::ExactUnitVector3;
 use crate::families::a5a8::records::{
@@ -37,8 +37,8 @@ use crate::families::a5a8::records::{
     EPS_OWNED_ROLLING_BALL,
 };
 use crate::families::b2::records::{
-    b2_cone_geometry, b2_cones_from_records, b2_cylinders_from_records, b2_sphere_geometry,
-    b2_spheres_from_records, b2_tori_from_records, b2_torus_geometry,
+    b2_cone_geometry, b2_cones_from_records, b2_sphere_geometry, b2_spheres_from_records,
+    b2_tori_from_records, b2_torus_geometry,
 };
 use crate::families::chart_curve::ChartCurve;
 use crate::families::consolidated::allocation::AllocationJournal;
@@ -530,7 +530,6 @@ impl FileCarrierTables {
 }
 
 pub(super) struct CarrierTables {
-    b2_cylinders: HashMap<usize, crate::families::b2::records::B2Cylinder>,
     b2_cones: HashMap<usize, crate::analytic::charts::ConeChart>,
     b2_spheres: HashMap<usize, crate::analytic::charts::SphereChart>,
     b2_tori: HashMap<usize, crate::analytic::charts::TorusChart>,
@@ -539,9 +538,6 @@ pub(super) struct CarrierTables {
 
 impl CarrierTables {
     pub(super) fn build(data: &[u8], records: &[ConsolidatedRecord]) -> Self {
-        let b2_cylinders = b2_cylinders_from_records(data, records)
-            .map(|cylinder| (cylinder.pos, cylinder))
-            .collect();
         let b2_cones = b2_cones_from_records(data, records)
             .map(|cone| (cone.pos, cone))
             .collect();
@@ -556,7 +552,6 @@ impl CarrierTables {
         }
         let compact_jets = collect_compact_jets(data, records);
         Self {
-            b2_cylinders,
             b2_cones,
             b2_spheres,
             b2_tori,
@@ -579,7 +574,6 @@ impl CarrierTables {
             journal,
             a5_by_pos,
             a5_multi_extent_cache: std::cell::RefCell::new(HashMap::new()),
-            b2_cylinders: &self.b2_cylinders,
             b2_cones: &self.b2_cones,
             b2_spheres: &self.b2_spheres,
             b2_tori: &self.b2_tori,
@@ -752,7 +746,6 @@ pub(super) struct CarrierResolver<'a> {
     journal: &'a AllocationJournal<'a>,
     a5_by_pos: &'a HashMap<usize, &'a NurbsSurface>,
     a5_multi_extent_cache: std::cell::RefCell<HashMap<usize, Option<NurbsSurface>>>,
-    b2_cylinders: &'a HashMap<usize, crate::families::b2::records::B2Cylinder>,
     b2_cones: &'a HashMap<usize, crate::analytic::charts::ConeChart>,
     b2_spheres: &'a HashMap<usize, crate::analytic::charts::SphereChart>,
     b2_tori: &'a HashMap<usize, crate::analytic::charts::TorusChart>,
@@ -963,29 +956,15 @@ impl<'a> CarrierResolver<'a> {
                         ConsolidatedCarrierChart::Identity,
                     )
                 })),
-            (ConsolidatedFamily::B, 0x28) => {
-                let cylinder = self
-                    .b2_cylinders
-                    .get(&carrier.byte_offset())
-                    .and_then(|cylinder| match cylinder.surface_geometry() {
-                        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(surface)) => {
-                            let radii = [surface.radius().get(), 1.0];
-                            Some((surface, ChartMap::arc_lengths(1.0, radii)))
-                        }
-                        _ => None,
-                    })
-                    .or_else(|| {
-                        let payload = carrier.payload_bytes(self.data, self.sources)?;
-                        let cylinder = AxisMaskCylinder::read(&payload)?;
-                        Some((cylinder.surface, cylinder.chart))
-                    });
-                Ok(cylinder.map(|(surface, chart)| {
+            (ConsolidatedFamily::B, 0x28) => Ok(carrier
+                .payload_bytes(self.data, self.sources)
+                .and_then(|payload| CylinderChart::read(&payload))
+                .map(|cylinder| {
                     (
-                        SolvedSurfaceGeometry::Cylinder(surface),
-                        ConsolidatedCarrierChart::Scaled(chart),
+                        SolvedSurfaceGeometry::Cylinder(cylinder.surface),
+                        ConsolidatedCarrierChart::Scaled(cylinder.chart),
                     )
-                }))
-            }
+                })),
             (ConsolidatedFamily::B, 0x29) => Ok(self
                 .b2_cones
                 .get(&carrier.byte_offset())

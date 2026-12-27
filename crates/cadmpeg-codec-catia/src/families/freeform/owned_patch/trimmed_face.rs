@@ -19,7 +19,7 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::IncreasingParameterInterval;
 use cadmpeg_ir::units::FinitePoint2;
 
-use crate::analytic::charts::AxisMaskCylinder;
+use crate::analytic::charts::CylinderChart;
 use crate::boundary_roles;
 use crate::families::a5a8::records::{
     a39_guide_and_limits, a5_extended_rolling_curve, a5_owned_rolling_curves,
@@ -1135,7 +1135,7 @@ where
         let one = std::slice::from_ref(record);
         match record.class() {
             0x27 => SpatialPlane::from_record(self.bytes, record).map(Carrier::Plane),
-            0x28 => AxisMaskCylinder::read(payload(self.bytes, record)?).map(Carrier::Cylinder),
+            0x28 => CylinderChart::read(payload(self.bytes, record)?).map(Carrier::Cylinder),
             0x29 => b2_cones_from_records(self.bytes, one)
                 .next()
                 .map(Carrier::Cone),

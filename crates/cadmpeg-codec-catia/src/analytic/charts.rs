@@ -7,7 +7,7 @@
 //! these records. A `Chart` is what the `b2` and `b5` records admit. An E5 record
 //! has looser tolerances.
 
-use std::f64::consts::{FRAC_PI_2, TAU};
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::geometry::analytic::{ConeSurface, CylinderSurface};
@@ -31,9 +31,12 @@ use crate::wire::cursor::Cursor;
 
 /// The largest slant or radius that is the rounding of zero, in millimetres.
 const ZERO_LENGTH_MM: f64 = 1.0e-12;
-/// How far a repeated length or angle of an axis-mask cylinder can depart from
-/// the one that it repeats.
-const REPEATED: f64 = 1.0e-9;
+/// How far the range origin of a cylinder can be from the middle of its range,
+/// in millimetres.
+const RANGE_ORIGIN_MM: f64 = 1.0e-9;
+/// How much longer than one turn the range of a cylinder can be, in
+/// millimetres.
+const TURN_EXCESS_MM: f64 = 1.0e-6;
 
 /// The stored scalars of a cone chart.
 pub(crate) struct ConePayload {
@@ -418,19 +421,20 @@ impl TorusChart {
 
 /// The start of a one-turn chart whose middle is the middle of `u_range`, in
 /// arc lengths on a cylinder with the radius `radius`.
-pub(crate) fn cylinder_range_origin(radius: f64, u_range: [f64; 2]) -> f64 {
-    (u_range[0] + u_range[1]) * 0.5 - std::f64::consts::PI * radius
+fn cylinder_range_origin(radius: f64, u_range: [f64; 2]) -> f64 {
+    (u_range[0] + u_range[1]) * 0.5 - PI * radius
 }
 
 /// A cylinder whose record omits the zero components of its two radial
 /// directions.
-pub(crate) struct AxisMaskCylinder {
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct CylinderChart {
     pub(crate) surface: CylinderSurface,
-    pub(crate) bounds: [[f64; 2]; 2],
+    pub(crate) bounds: [IncreasingParameterInterval; 2],
     pub(crate) chart: ChartMap,
 }
 
-impl AxisMaskCylinder {
+impl CylinderChart {
     pub(crate) fn read(payload: &[u8]) -> Option<Self> {
         use crate::layout::b2_axis_mask_cylinder_header as header;
         let mask = *payload.get(header::ZERO_MASK)?;
@@ -451,21 +455,23 @@ impl AxisMaskCylinder {
         )?;
         let radius = PositiveLength::new(view.f64_le()?)?;
         let mut interval = || IncreasingParameterInterval::new([view.f64_le()?, view.f64_le()?]);
-        let u = interval()?.endpoints();
-        let v = interval()?.endpoints();
+        let bounds = [interval()?, interval()?];
+        let u = bounds[0].endpoints();
         let factor = match view.u8()? {
             3 => {
                 let expected = cylinder_range_origin(radius.get(), u);
-                ((view.f64_le()? - expected).abs() <= REPEATED).then_some(1.0)?
+                ((view.f64_le()? - expected).abs() <= RANGE_ORIGIN_MM).then_some(1.0)?
             }
             6 => PositiveReal::new(view.f64_le()?)?.get(),
             7 => 1.0,
             _ => return None,
         };
-        let turn = (u[1] - u[0]) * factor / radius.get();
-        (view.is_empty() && turn <= TAU + REPEATED).then(|| Self {
+        // Half of each length stays finite where the length itself does not.
+        let half_range = (u[1] * 0.5 - u[0] * 0.5) * factor;
+        let half_limit = PI * radius.get() + TURN_EXCESS_MM * 0.5;
+        (view.is_empty() && half_range <= half_limit).then(|| Self {
             surface: CylinderSurface::new(origin, frame, radius),
-            bounds: [u, v],
+            bounds,
             chart: ChartMap::arc_lengths(factor, [radius.get(), 1.0]),
         })
     }

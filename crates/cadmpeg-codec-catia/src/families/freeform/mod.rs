@@ -3199,16 +3199,11 @@ fn append_resolved_consolidated_surface_curves(
                     let Some(cylinder) = standalone.get(pos) else {
                         continue;
                     };
-                    let carrier = cylinder.surface_geometry();
-                    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)) = carrier else {
-                        continue;
-                    };
- let radius = cylinder_surface.radius().get();
                     (
                         (*pos, None),
-                        carrier,
+                        cylinder.surface_geometry(),
                         None,
-                        ConsolidatedCarrierChart::Scaled(ChartMap::arc_lengths(1.0, [radius, 1.0])),
+                        ConsolidatedCarrierChart::Scaled(cylinder.carrier.chart),
                         "consolidated_b2_03_28_cylinder",
                         cadmpeg_ir::identity_namespace!("catia", "consolidated", "cylinder"),
                     )

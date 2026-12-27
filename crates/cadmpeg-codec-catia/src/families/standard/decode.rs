@@ -684,10 +684,11 @@ fn refine_consolidated_analytic_surfaces(
     let cylinders = unique_by_key(
         crate::families::b2::records::b2_cylinders_from_records(bytes, records),
         |cylinder| {
+            let surface = cylinder.carrier.surface;
             Some((
-                quantized_point(cylinder.origin.get().into())?,
-                quantized_axis(cylinder.frame.axis().get())?,
-                quantized(cylinder.radius.get())?,
+                quantized_point(surface.origin().get().into())?,
+                quantized_axis((*surface.frame().axis().as_raw()).into())?,
+                quantized(surface.radius().get())?,
             ))
         },
     );

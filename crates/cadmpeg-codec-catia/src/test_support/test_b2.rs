@@ -686,7 +686,7 @@ pub(crate) fn b2_range_origin_cylinder_stream() -> Vec<u8> {
     b2_cylinder_record(
         [0.0; 3],
         0x0e,
-        &[0.0, 1.0, 1.0, 4.0, 0.0, 8.0, -2.0, 2.0],
+        &[-1.0, 0.0, 1.0, 4.0, 0.0, 8.0, -2.0, 2.0],
         &tail,
     )
 }

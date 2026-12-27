@@ -950,38 +950,24 @@ Every record defines a placed line carrier with the stored origin and direction.
 
 ### 5.11 Cylinder record `b2 03 28`
 
-Layout `0x5a` is `<origin:3f64le> <frame_token:u8> <vector:2f64le> <one:f64le> <radius:f64le> <u_range:2f64le> <v_range:2f64le> 07`. The vector is unit length and `one=1`. Frame token `0x19` makes `(vx,vy,0)` the axis and `(-vy,vx,0)` the reference direction. Frame token `0x1c` makes `(vx,vy,0)` the reference direction and `(vy,-vx,0)` the axis. Layout `0x52` is `<origin:3f64le> 1d <one:f64le> <one:f64le> <radius:f64le> <u_range:2f64le> <v_range:2f64le> 07`; its axis is `(1,0,0)` and reference direction is `(0,1,0)`.
-
-For both resolved layouts, the radius is positive, both intervals are strictly increasing, and `u1-u0=2π·radius` within `1e-6`. The chart evaluates with `azimuth=U/radius` and `P(U,V)=origin+V·axis+radius·(cos(azimuth)·reference_direction+sin(azimuth)·(axis×reference_direction))`.
-
-Layout `0x62` is `<origin:3f64le> 0e <vector:2f64le> <one:f64le> <radius:f64le> <u_range:2f64le> <v_range:2f64le> 03 <range_origin:f64le>`. The vector is unit length, `one=1`, the radius is positive, both intervals are strictly increasing, and `u1-u0≤2π·radius+1e-6`. The tail satisfies `range_origin=(u0+u1)/2−π·radius` exactly. It is a redundant origin for the stored partial circumferential interval, not an additional rotation. The cylinder axis is `(0,1,0)` and its reference direction is `(vector_x,0,vector_y)`.
-
-The layout-`0x62` cylinder payload is exactly 98 bytes:
-
-| Payload offset | Encoding | Field |
-| --- | --- | --- |
-| `+0` | `f64le[3]` | cylinder origin |
-| `+24` | `u8` | cylinder frame token `0e` |
-| `+25` | `f64le[2]` | cylinder stored unit vector |
-| `+41` | `f64le` | cylinder fixed unit scalar |
-| `+49` | `f64le` | cylinder radius |
-| `+57` | `f64le[2]` | cylinder U limits |
-| `+73` | `f64le[2]` | cylinder V limits |
-| `+89` | `u8` | cylinder terminal `03` |
-| `+90` | `f64le` | cylinder redundant range origin |
-
-A cylinder in the sheet ownership domain of §6.4 can use the spatial frame
-layout `<origin:3f64le> <zero-mask:u8> <radial-components:f64le[]> <radius:f64le> <u_range:2f64le> <v_range:2f64le> 03 <range_origin:f64le>`.
-Bits 0 through 5 correspond to the X, Y, and Z components of each of two
+Each cylinder payload is `<origin:3f64le> <zero-mask:u8> <radial-components:f64le[]> <radius:f64le> <u_range:2f64le> <v_range:2f64le> <tail>`.
+Bits 0 through 5 of the mask correspond to the X, Y, and Z components of each of two
 successive radial directions. A set bit elides the corresponding zero.
 Bits 6 and 7 are clear. The directions form a perpendicular unit pair;
 the first is the reference direction and their cross product is the axis.
-The ranges are increasing, U spans at most one turn, and the range origin
-is the midpoint of U minus `π·radius`. The chart uses `azimuth=U/radius`.
+For example, mask `1d` stores two components, and the axis is `(1,0,0)` when both are `1`.
+Mask `0e` stores the X component of the first direction and the Y and Z components of the second.
+
 The consolidated `b2 03 28` axis-mask cylinder uses the same `origin:f64le[3]`
 at `+0`, `zero-mask:u8` at `+24`, non-zero radial components, `radius`, `u_range`,
 `v_range`, and either `07` (114 bytes when `zero-mask == 0`) or `03 <range_origin:f64le>`
-(122 bytes when `zero-mask == 0`). The range origin agrees with its formula within `1e-9`.
+(122 bytes when `zero-mask == 0`). Each elided component makes the payload 8 bytes shorter.
+
+The radius is positive, both ranges are strictly increasing, and U spans at most one turn
+within `1e-6`. The range origin is `(u0+u1)/2−π·radius` within `1e-9`. It is a redundant
+origin for the stored circumferential interval, not an additional rotation. The chart
+evaluates with `azimuth=U/radius` and
+`P(U,V)=origin+V·axis+radius·(cos(azimuth)·reference_direction+sin(azimuth)·(axis×reference_direction))`.
 
 The cylinder that a class-`30` offset names as its result can have the tail
 `06 <angular_factor:f64le>` in place of these two. Its chart uses

@@ -25,11 +25,10 @@ use cadmpeg_ir::AnnotationBuilder;
 
 use super::ConsolidatedCarrierChart;
 use crate::admission::FamilyEntityAdmission;
-use crate::analytic::ChartMap;
+use crate::analytic::charts::CylinderChart;
 use crate::families::b2::records::{
-    b2_cone_geometry, b2_cones_from_records, b2_cylinders_from_records, b2_edge_nodes_from_records,
-    b2_sphere_geometry, b2_spheres_from_records, b2_tori_from_records, b2_torus_geometry,
-    B2EdgeNode,
+    b2_cone_geometry, b2_cones_from_records, b2_edge_nodes_from_records, b2_sphere_geometry,
+    b2_spheres_from_records, b2_tori_from_records, b2_torus_geometry, B2EdgeNode,
 };
 use crate::families::chart_curve::{ChartShape, LineRecord};
 use crate::families::consolidated::a5_chart::{chart_side_payload, ChartAxis};
@@ -339,7 +338,6 @@ struct LiftedPlanContext<'a> {
     a5_multi_extent_cache:
         &'a std::cell::RefCell<HashMap<usize, Option<cadmpeg_ir::geometry::nurbs::NurbsSurface>>>,
     jets: &'a HashMap<usize, crate::wire::records::ConsolidatedPcurve>,
-    cylinders: &'a HashMap<usize, crate::families::b2::records::B2Cylinder>,
     cones: &'a HashMap<usize, crate::analytic::charts::ConeChart>,
     spheres: &'a HashMap<usize, crate::analytic::charts::SphereChart>,
     tori: &'a HashMap<usize, crate::analytic::charts::TorusChart>,
@@ -448,19 +446,15 @@ fn resolve_support_surface_and_chart<'a>(
                     }
                 }
                 (ConsolidatedFamily::B, 0x28) => {
-                    if let Some(cylinder) = env.cylinders.get(&support_rec.byte_offset()) {
-                        if let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cyl)) =
-                            cylinder.surface_geometry()
-                        {
-                            return Some((
-                                SolvedSurfaceGeometry::Cylinder(cyl),
-                                ConsolidatedCarrierChart::Scaled(ChartMap::arc_lengths(
-                                    1.0,
-                                    [cyl.radius().get(), 1.0],
-                                )),
-                                false,
-                            ));
-                        }
+                    let payload = support_rec.payload_bytes(env.data, env.sources);
+                    if let Some(cylinder) =
+                        payload.and_then(|payload| CylinderChart::read(&payload))
+                    {
+                        return Some((
+                            SolvedSurfaceGeometry::Cylinder(cylinder.surface),
+                            ConsolidatedCarrierChart::Scaled(cylinder.chart),
+                            false,
+                        ));
                     }
                 }
                 (ConsolidatedFamily::B, 0x29) => {
@@ -1015,7 +1009,6 @@ impl EdgeNodes {
 
 struct EdgeSupports {
     jets: HashMap<usize, crate::wire::records::ConsolidatedPcurve>,
-    cylinders: HashMap<usize, crate::families::b2::records::B2Cylinder>,
     cones: HashMap<usize, crate::analytic::charts::ConeChart>,
     spheres: HashMap<usize, crate::analytic::charts::SphereChart>,
     tori: HashMap<usize, crate::analytic::charts::TorusChart>,
@@ -1031,9 +1024,6 @@ impl EdgeSupports {
         }
         Self {
             jets,
-            cylinders: b2_cylinders_from_records(data, records)
-                .map(|cylinder| (cylinder.pos, cylinder))
-                .collect(),
             cones: b2_cones_from_records(data, records)
                 .map(|cone| (cone.pos, cone))
                 .collect(),
@@ -1093,7 +1083,6 @@ pub(in crate::families) fn attach_with_journal(
     let a5_multi_extent_cache = std::cell::RefCell::new(HashMap::new());
     let EdgeSupports {
         jets,
-        cylinders,
         cones,
         spheres,
         tori,
@@ -1267,7 +1256,6 @@ pub(in crate::families) fn attach_with_journal(
                         a5_by_pos: &a5_by_pos,
                         a5_multi_extent_cache: &a5_multi_extent_cache,
                         jets,
-                        cylinders,
                         cones,
                         spheres,
                         tori,
@@ -1357,7 +1345,6 @@ pub(in crate::families) fn attach_with_journal(
                         a5_by_pos: &a5_by_pos,
                         a5_multi_extent_cache: &a5_multi_extent_cache,
                         jets,
-                        cylinders,
                         cones,
                         spheres,
                         tori,
@@ -1820,7 +1807,6 @@ pub(in crate::families) fn attach_with_journal(
                     a5_by_pos: &a5_by_pos,
                     a5_multi_extent_cache: &a5_multi_extent_cache,
                     jets,
-                    cylinders,
                     cones,
                     spheres,
                     tori,
@@ -2273,7 +2259,6 @@ mod tests {
         let a5_by_pos = HashMap::new();
         let a5_multi_extent_cache = std::cell::RefCell::new(HashMap::new());
         let jets = HashMap::new();
-        let cylinders = HashMap::new();
         let cones = HashMap::new();
         let spheres = HashMap::new();
         let tori = HashMap::new();
@@ -2308,7 +2293,6 @@ mod tests {
             a5_by_pos: &a5_by_pos,
             a5_multi_extent_cache: &a5_multi_extent_cache,
             jets: &jets,
-            cylinders: &cylinders,
             cones: &cones,
             spheres: &spheres,
             tori: &tori,

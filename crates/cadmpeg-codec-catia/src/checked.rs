@@ -89,56 +89,9 @@ pub(crate) type ExactHypotUnitVector3 = UnitVector3<ExactDeviation, HypotLength>
 
 pub(crate) type RelaxedUnitVector3 = UnitVector3<RelaxedDeviation, SquaredLength>;
 
-pub(crate) type RelaxedHypotUnitVector3 = UnitVector3<RelaxedDeviation, HypotLength>;
-
-/// A finite planar direction whose `hypot` length is one within `Tolerance`.
-///
-/// Every tolerance is at most the `1e-9` of the IR
-/// [`cadmpeg_ir::units::UnitVector2`] admission, which measures the same
-/// `hypot` length. The type holds the admitted IR direction, so its quarter
-/// turns and the frames placed from it are the IR's length-preserving routes.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(try_from = "[f64; 2]", into = "[f64; 2]")]
-pub(crate) struct UnitVector2<Tolerance: DeviationTolerance>(
-    cadmpeg_ir::units::UnitVector2,
-    PhantomData<Tolerance>,
-);
-
-pub(crate) type RelaxedUnitVector2 = UnitVector2<RelaxedDeviation>;
-
-impl<Tolerance: DeviationTolerance> UnitVector2<Tolerance> {
-    pub(crate) fn from_hypot(value: [f64; 2]) -> Option<Self> {
-        admits_length::<Tolerance>(value[0].hypot(value[1])).then_some(())?;
-        cadmpeg_ir::units::UnitVector2::new(value).map(|direction| Self(direction, PhantomData))
-    }
-
-    pub(crate) fn get(self) -> [f64; 2] {
-        self.0.get()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn quarter_turn(self) -> Self {
-        Self(self.0.quarter_turn(), PhantomData)
-    }
-
-    pub(crate) fn reverse_quarter_turn(self) -> Self {
-        Self(self.0.reverse_quarter_turn(), PhantomData)
-    }
-}
-
-impl<Tolerance: DeviationTolerance> TryFrom<[f64; 2]> for UnitVector2<Tolerance> {
-    type Error = String;
-
-    fn try_from(value: [f64; 2]) -> Result<Self, Self::Error> {
-        Self::from_hypot(value)
-            .ok_or_else(|| "planar direction is not a finite unit vector".to_owned())
-    }
-}
-
-impl<Tolerance: DeviationTolerance> From<UnitVector2<Tolerance>> for [f64; 2] {
-    fn from(value: UnitVector2<Tolerance>) -> Self {
-        value.0.get()
-    }
+/// Whether the `hypot` length of a planar direction is one within `Tolerance`.
+pub(crate) fn is_unit_pair<Tolerance: DeviationTolerance>([first, second]: [f64; 2]) -> bool {
+    admits_length::<Tolerance>(first.hypot(second))
 }
 
 impl<Tolerance: DeviationTolerance, Measurement: LengthMeasurement>
@@ -196,11 +149,6 @@ pub(crate) struct UnitFrame3<Tolerance: DeviationTolerance, Measurement: LengthM
 impl<Tolerance: DeviationTolerance, Measurement: LengthMeasurement>
     UnitFrame3<Tolerance, Measurement>
 {
-    pub(crate) const X_AXIS_Y_REFERENCE: Self = Self(
-        cadmpeg_ir::units::OrthonormalFrame3::X_AXIS_Y_REFERENCE,
-        PhantomData,
-    );
-
     /// Admits the frame of `axis` and `reference` when the three admitted
     /// directions form a right-handed orthonormal frame by the IR
     /// right-handed frame route: `reference · binormal` is zero and
@@ -268,22 +216,6 @@ impl UnitFrame3<RelaxedDeviation, SquaredLength> {
             (deviation.norm() <= Self::AXIS_DEVIATION).then_some(frame)
         })?;
         Some(Self(frame, PhantomData))
-    }
-}
-
-impl<Tolerance: DeviationTolerance> UnitFrame3<Tolerance, HypotLength> {
-    pub(crate) fn in_xy_plane(axis: UnitVector2<Tolerance>) -> Self {
-        Self(
-            cadmpeg_ir::units::OrthonormalFrame3::in_xy_plane(axis.0),
-            PhantomData,
-        )
-    }
-
-    pub(crate) fn about_y_axis(reference: UnitVector2<Tolerance>) -> Self {
-        Self(
-            cadmpeg_ir::units::OrthonormalFrame3::about_y_axis(reference.0),
-            PhantomData,
-        )
     }
 }
 
@@ -356,20 +288,8 @@ impl<Extent: ByteExtent> Extents<Extent> {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        ExactHypotUnitVector3, ExactUnitVector3, Extents, HypotLength, RelaxedDeviation,
-        RelaxedHypotUnitVector3, RelaxedUnitVector2, RelaxedUnitVector3, UnitFrame3,
-    };
+    use super::{ExactHypotUnitVector3, ExactUnitVector3, Extents, RelaxedUnitVector3, UnitFrame3};
     use cadmpeg_core::serde_erase::json;
-
-    type RelaxedHypotFrame = UnitFrame3<RelaxedDeviation, HypotLength>;
-
-    fn placements(pair: RelaxedUnitVector2) -> [RelaxedHypotUnitVector3; 2] {
-        [
-            RelaxedHypotFrame::in_xy_plane(pair).axis(),
-            RelaxedHypotFrame::about_y_axis(pair).reference(),
-        ]
-    }
 
     #[test]
     fn exact_directions_reject_the_relaxed_tolerance_band() {
@@ -392,21 +312,6 @@ mod tests {
         for scale in [0.0, f64::NAN, f64::INFINITY, -1.0] {
             assert!(ExactHypotUnitVector3::from_scaled([1.0, 0.0, 0.0], scale).is_none());
         }
-    }
-
-    #[test]
-    fn planar_placements_deserialize_wherever_the_pair_was_admitted() {
-        let component = 1.0 + 6.0e-10;
-        let pair = RelaxedUnitVector2::from_hypot([component, 0.0]).expect("pair inside the band");
-        for placed in placements(pair) {
-            let wire = json::to_value(placed).expect("serialize placed direction");
-            assert_eq!(
-                json::from_value::<RelaxedHypotUnitVector3>(wire)
-                    .expect("a placed direction deserializes wherever its pair was admitted"),
-                placed
-            );
-        }
-        assert!(RelaxedUnitVector3::new([component, 0.0, 0.0]).is_none());
     }
 
     #[test]
@@ -433,33 +338,9 @@ mod tests {
         let norm =
             super::ExactNormUnitVector3::new([0.6, 0.8 + 9.0e-13, 0.0]).expect("norm in the band");
         same_ir_direction(norm.get(), norm.into());
-        let hypot = RelaxedHypotUnitVector3::new([1.0 + 9.9e-10, 0.0, 0.0]).expect("hypot band");
-        same_ir_direction(hypot.get(), hypot.into());
         let exact_hypot =
             ExactHypotUnitVector3::new([0.0, 0.0, -1.0 - 9.0e-13]).expect("hypot band");
         same_ir_direction(exact_hypot.get(), exact_hypot.into());
-        for constant in [
-            RelaxedHypotFrame::X_AXIS_Y_REFERENCE.axis(),
-            RelaxedHypotFrame::X_AXIS_Y_REFERENCE.reference(),
-        ] {
-            same_ir_direction(constant.get(), constant.into());
-        }
-
-        let pair = RelaxedUnitVector2::from_hypot([0.6 * (1.0 + 9.9e-10), 0.8 * (1.0 + 9.9e-10)])
-            .expect("pair inside the band");
-        for turned in [pair, pair.quarter_turn(), pair.reverse_quarter_turn()] {
-            for placed in placements(turned) {
-                assert_eq!(RelaxedHypotUnitVector3::new(placed.get()), Some(placed));
-                same_ir_direction(placed.get(), placed.into());
-            }
-        }
-        let [first, second] = pair.get();
-        assert_eq!(pair.quarter_turn().get(), [-second, first]);
-        assert_eq!(pair.reverse_quarter_turn().get(), [second, -first]);
-        assert_eq!(
-            placements(pair)[1].get().map(f64::to_bits),
-            [first, 0.0, second].map(f64::to_bits)
-        );
     }
 
     #[test]

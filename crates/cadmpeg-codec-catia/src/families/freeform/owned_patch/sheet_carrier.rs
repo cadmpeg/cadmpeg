@@ -18,7 +18,7 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
-use crate::analytic::charts::{AxisMaskCylinder, ConeChart, SphereChart, TorusChart};
+use crate::analytic::charts::{ConeChart, CylinderChart, SphereChart, TorusChart};
 use crate::analytic::ChartMap;
 use crate::families::a5a8::records::A5FreeformCurve;
 use crate::families::b2::records::{b2_sphere_geometry, b2_torus_geometry};
@@ -46,7 +46,7 @@ pub(super) enum Carrier<'a> {
         result_bounds: Option<[[f64; 2]; 2]>,
         max_rail_shift_mm: f64,
     },
-    Cylinder(AxisMaskCylinder),
+    Cylinder(CylinderChart),
     Cone(ConeChart),
     Torus(TorusChart),
     Sphere(SphereChart),
@@ -141,9 +141,12 @@ impl Carrier<'_> {
                 let SolvedSurfaceGeometry::Cylinder(surface) = surface else {
                     return None;
                 };
-                Some(Self::Cylinder(AxisMaskCylinder {
+                Some(Self::Cylinder(CylinderChart {
                     surface,
-                    bounds,
+                    bounds: [
+                        IncreasingParameterInterval::new(bounds[0])?,
+                        IncreasingParameterInterval::new(bounds[1])?,
+                    ],
                     ..cylinder
                 }))
             }
@@ -229,7 +232,9 @@ impl Carrier<'_> {
                     [0.0, upper],
                 ])
             }
-            Self::Cylinder(cylinder) => Some(cylinder.bounds),
+            Self::Cylinder(cylinder) => {
+                Some(cylinder.bounds.map(IncreasingParameterInterval::endpoints))
+            }
             Self::Cone(cone) => Some([
                 cone.angular_domain
                     .endpoints()

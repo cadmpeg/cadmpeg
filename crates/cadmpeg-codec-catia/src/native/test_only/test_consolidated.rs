@@ -7,19 +7,14 @@ use crate::native::chamfer::{CatiaConsolidatedChamfer, CatiaObjectChamfer};
 use crate::native::class5b5c::CatiaConsolidatedClass5b5cRecord;
 use crate::native::{
     CatiaConsolidatedCircle, CatiaConsolidatedCone, CatiaConsolidatedCylinder,
-    CatiaConsolidatedCylinderPayload, CatiaConsolidatedLineProfile,
-    CatiaConsolidatedParameterPoint, CatiaConsolidatedPcurve, CatiaConsolidatedPlaneCarrier,
-    CatiaConsolidatedReferenceList, CatiaConsolidatedRevolution, CatiaConsolidatedSphere,
-    CatiaConsolidatedTorus,
+    CatiaConsolidatedLineProfile, CatiaConsolidatedParameterPoint, CatiaConsolidatedPcurve,
+    CatiaConsolidatedPlaneCarrier, CatiaConsolidatedReferenceList, CatiaConsolidatedRevolution,
+    CatiaConsolidatedSphere, CatiaConsolidatedTorus,
 };
 use cadmpeg_ir::geometry::nurbs::knots_strictly_increasing;
 use cadmpeg_ir::scalar::FiniteReal;
 use std::collections::HashMap;
 use std::mem::size_of;
-
-fn dot(first: [f64; 3], second: [f64; 3]) -> f64 {
-    first[0] * second[0] + first[1] * second[1] + first[2] * second[2]
-}
 
 fn cross_departs(first: [f64; 3], second: [f64; 3], axis: [f64; 3], tolerance: f64) -> bool {
     let cross = [
@@ -172,61 +167,7 @@ pub(super) fn validate_consolidated_cylinders(
         cylinders,
         "consolidated:cylinder",
         |cylinder| (&cylinder.id, cylinder.byte_offset),
-        |cylinder| {
-            let payload_valid = match &cylinder.payload {
-                CatiaConsolidatedCylinderPayload::Layout52 {
-                    frame_token,
-                    axis,
-                    reference_direction,
-                } => {
-                    *frame_token == 0x1d
-                        && axis.get() == [1.0, 0.0, 0.0]
-                        && reference_direction.get() == [0.0, 1.0, 0.0]
-                        && dot(axis.get(), reference_direction.get()).abs() <= 1.0e-9
-                        && crate::families::b2::records::circle_range_is_full_turn(
-                            cylinder.radius.get(),
-                            cylinder.u_range.endpoints(),
-                        )
-                }
-                CatiaConsolidatedCylinderPayload::Layout5a {
-                    frame_token,
-                    axis,
-                    reference_direction,
-                } => {
-                    matches!(*frame_token, 0x19 | 0x1c)
-                        && axis.get()[2] == 0.0
-                        && reference_direction.get() == [-axis.get()[1], axis.get()[0], 0.0]
-                        && dot(axis.get(), reference_direction.get()).abs() <= 1.0e-9
-                        && crate::families::b2::records::circle_range_is_full_turn(
-                            cylinder.radius.get(),
-                            cylinder.u_range.endpoints(),
-                        )
-                }
-                CatiaConsolidatedCylinderPayload::RangeOrigin {
-                    stored_vector,
-                    axis,
-                    reference_direction,
-                    range_origin,
-                } => {
-                    cylinder.payload.layout() == 0x62
-                        && range_origin.is_finite()
-                        && axis.get() == [0.0, 1.0, 0.0]
-                        && reference_direction.get()
-                            == [stored_vector.get()[0], 0.0, stored_vector.get()[1]]
-                        && crate::families::b2::records::circle_range_is_within_full_turn(
-                            cylinder.radius.get(),
-                            cylinder.u_range.endpoints(),
-                        )
-                        && range_origin.to_bits()
-                            == crate::analytic::charts::cylinder_range_origin(
-                                cylinder.radius.get(),
-                                cylinder.u_range.endpoints(),
-                            )
-                            .to_bits()
-                }
-            };
-            !payload_valid
-        },
+        |_| false,
         |id| format!("consolidated cylinder `{id}` is structurally invalid"),
     )
 }

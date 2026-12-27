@@ -817,9 +817,9 @@ current levels require those matrices and representative fixtures.
   to its complete consolidated binary64 frame when quantization selects exactly
   one same-family record. One exact carrier may refine repeated face carriers;
   missing and multiply matching records leave the standard carrier unchanged.
-  A layout-`0x62` cylinder retains the exact redundant origin of its partial
-  circumferential interval and rejects a tail that disagrees with the interval
-  midpoint and radius.
+  A cylinder takes its frame from the zero mask of its two radial directions.
+  A cylinder whose range origin disagrees with the midpoint of its
+  circumferential interval and its radius is rejected.
   Object-stream planes retain both active chart intervals and require their
   complete unit frame and fixed chart scalars. Object-stream cylinders retain
   independent geometric radius and angular gauge, active circumferential and

@@ -24,7 +24,7 @@ use crate::wire::cursor::Cursor;
 
 /// The map from the stored chart of a surface record to the parameters of its
 /// carrier: `(stored - origin) * factor / divisor` on each axis.
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct ChartMap {
     pub(crate) origin: [f64; 2],
     pub(crate) factor: [f64; 2],

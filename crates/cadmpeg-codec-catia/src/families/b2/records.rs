@@ -9,7 +9,7 @@
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroLength, PositiveLength, PositiveReal};
 use cadmpeg_ir::topology::IncreasingParameterInterval;
 use cadmpeg_ir::units::FinitePoint3;
@@ -18,10 +18,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::mem::size_of;
 
-use crate::analytic::charts::{cylinder_range_origin, ConeChart, SphereChart, TorusChart};
+use crate::analytic::charts::{ConeChart, CylinderChart, SphereChart, TorusChart};
 use crate::checked::{
-    ExactDeviation, ExactHypotUnitVector3, ExactNormUnitVector3, ExactUnitVector3, HypotLength,
-    RelaxedDeviation, RelaxedUnitVector2, SquaredLength, UnitFrame3,
+    ExactDeviation, ExactHypotUnitVector3, ExactNormUnitVector3, ExactUnitVector3, SquaredLength,
+    UnitFrame3,
 };
 use crate::families::a5a8::records::FreeformSurface;
 use crate::families::chart_curve::LineRecord;
@@ -29,7 +29,7 @@ use crate::families::offset_record::OffsetRecord;
 use crate::families::owner_numeric_tail::CatiaOwnerNumericTail;
 use crate::wire::bytes::persistent_ref;
 use crate::wire::bytes::{
-    allocation_reference, compact_int, f64_le, f64_point, finite_f64_lane, read_f64_array,
+    allocation_reference, compact_int, f64_le, finite_f64_lane, read_f64_array,
     AllocationReference, AllocationReferenceEncoding,
 };
 use crate::wire::compact_unsigned::CompactUnsigned;
@@ -1860,26 +1860,29 @@ pub(in crate::families) fn b2_cylinder_point(
     cylinder: &B2Cylinder,
     uv: [f64; 2],
 ) -> Option<Point3> {
-    if !parameter_in_closed_range(uv[0], cylinder.u_range.endpoints())
-        || !parameter_in_closed_range(uv[1], cylinder.v_range.endpoints())
-    {
+    let CylinderChart {
+        surface,
+        bounds,
+        chart,
+    } = &cylinder.carrier;
+    if !(0..2).all(|axis| parameter_in_closed_range(uv[axis], bounds[axis].endpoints())) {
         return None;
     }
-    let radius = cylinder.radius.get();
-    let angle = uv[0] / radius;
-    let axis = Vector3::from(cylinder.frame.axis().get());
-    let ref_direction = Vector3::from(cylinder.frame.reference().get());
+    let [angle, height] = chart.point(uv);
+    let radius = surface.radius().get();
+    let axis = *surface.frame().axis().as_raw();
+    let ref_direction = *surface.frame().reference().as_raw();
     let perpendicular = axis.cross(ref_direction);
-    let origin = cylinder.origin.get();
+    let origin = surface.origin().get();
     Some(Point3::new(
         origin.x
-            + uv[1] * axis.x
+            + height * axis.x
             + radius * (angle.cos() * ref_direction.x + angle.sin() * perpendicular.x),
         origin.y
-            + uv[1] * axis.y
+            + height * axis.y
             + radius * (angle.cos() * ref_direction.y + angle.sin() * perpendicular.y),
         origin.z
-            + uv[1] * axis.z
+            + height * axis.z
             + radius * (angle.cos() * ref_direction.z + angle.sin() * perpendicular.z),
     ))
 }
@@ -1958,46 +1961,12 @@ fn parse_b2_spatial_circle(data: &[u8], frame: ConsolidatedFrame) -> Option<B2Sp
 pub(crate) struct B2Cylinder {
     pub(crate) header: crate::wire::records::WidthCodedToken,
     pub(crate) pos: usize,
-    pub(crate) origin: FinitePoint3,
-    pub(crate) frame: UnitFrame3<RelaxedDeviation, HypotLength>,
-    pub(crate) radius: PositiveLength,
-    pub(crate) u_range: IncreasingParameterInterval,
-    pub(crate) v_range: IncreasingParameterInterval,
-    pub(crate) layout: B2CylinderLayout,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) enum B2CylinderLayout {
-    /// Layout `0x5a` with a stored frame token.
-    Full5a { frame_token: u8 },
-    /// Layout `0x52` with a fixed X-axis frame.
-    Full52,
-    /// Layout `0x62` with a stored planar vector.
-    RangeOrigin { stored_vector: RelaxedUnitVector2 },
+    pub(crate) carrier: CylinderChart,
 }
 
 impl B2Cylinder {
-    pub(crate) fn frame_token(&self) -> u8 {
-        match self.layout {
-            B2CylinderLayout::Full5a { frame_token } => frame_token,
-            B2CylinderLayout::Full52 => 0x1d,
-            B2CylinderLayout::RangeOrigin { .. } => 0x0e,
-        }
-    }
-
-    pub(crate) fn range_origin(&self) -> Option<f64> {
-        matches!(self.layout, B2CylinderLayout::RangeOrigin { .. })
-            .then(|| cylinder_range_origin(self.radius.get(), self.u_range.endpoints()))
-    }
-
     pub(in crate::families) fn surface_geometry(&self) -> SurfaceGeometry {
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-            cadmpeg_ir::geometry::analytic::CylinderSurface::new(
-                self.origin,
-                self.frame.into(),
-                self.radius,
-            ),
-        ))
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(self.carrier.surface))
     }
 }
 
@@ -2294,113 +2263,15 @@ pub(crate) fn b2_cylinders_from_records<'a>(
     data: &'a [u8],
     records: &'a [ConsolidatedRecord],
 ) -> impl Iterator<Item = B2Cylinder> + 'a {
-    family_frames_from_records(records, ConsolidatedFamily::B, 0x28)
-        .filter_map(move |frame| parse_b2_cylinder(data, frame))
-}
-
-fn parse_b2_cylinder(data: &[u8], frame: ConsolidatedFrame) -> Option<B2Cylinder> {
-    let width = u8::try_from(frame.payload.checked_sub(frame.pos.checked_add(4)?)?).ok()?;
-    let width = ConsolidatedFrameWidth::try_from(width).ok()?;
-    let header = crate::wire::records::WidthCodedToken::new(width, frame.header_token).ok()?;
-    let pos = frame.pos;
-    let layout = u8::try_from(frame.end.checked_sub(frame.payload)?).ok()?;
-    let p = frame.payload;
-    let origin = f64_point(data, p)?;
-    let frame_token = *data.get(p + 24)?;
-    match layout {
-        0x5a => {
-            if data.get(p + 89) != Some(&0x07) {
-                return None;
-            }
-            let vector = read_f64_array::<2>(data, p + 25)?.map(FiniteReal::get);
-            let one = f64_le(data, p + 41)?.get();
-            let radius = f64_le(data, p + 49)?.get();
-            let u_range = read_f64_array::<2>(data, p + 57)?.map(FiniteReal::get);
-            let v_range = read_f64_array::<2>(data, p + 73)?.map(FiniteReal::get);
-            if one != 1.0 || !circle_range_is_full_turn(radius, u_range) {
-                return None;
-            }
-            let vector = RelaxedUnitVector2::from_hypot(vector)?;
-            let radius = PositiveLength::new(radius)?;
-            let u_range = IncreasingParameterInterval::new(u_range)?;
-            let v_range = IncreasingParameterInterval::new(v_range)?;
-            let axis = match frame_token {
-                0x19 => vector,
-                0x1c => vector.reverse_quarter_turn(),
-                _ => return None,
-            };
-            Some(B2Cylinder {
-                header,
-                pos,
-                origin,
-                frame: UnitFrame3::in_xy_plane(axis),
-                radius,
-                u_range,
-                v_range,
-                layout: B2CylinderLayout::Full5a { frame_token },
-            })
-        }
-        0x52 => {
-            if frame_token != 0x1d
-                || f64_le(data, p + 25)? != FiniteReal::ONE
-                || f64_le(data, p + 33)? != FiniteReal::ONE
-                || data.get(p + 81) != Some(&0x07)
-            {
-                return None;
-            }
-            let radius = f64_le(data, p + 41)?.get();
-            let u_range = read_f64_array::<2>(data, p + 49)?.map(FiniteReal::get);
-            let v_range = read_f64_array::<2>(data, p + 65)?.map(FiniteReal::get);
-            if !circle_range_is_full_turn(radius, u_range) {
-                return None;
-            }
-            let radius = PositiveLength::new(radius)?;
-            let u_range = IncreasingParameterInterval::new(u_range)?;
-            let v_range = IncreasingParameterInterval::new(v_range)?;
-            Some(B2Cylinder {
-                header,
-                pos,
-                origin,
-                frame: UnitFrame3::X_AXIS_Y_REFERENCE,
-                radius,
-                u_range,
-                v_range,
-                layout: B2CylinderLayout::Full52,
-            })
-        }
-        0x62 if frame_token == 0x0e && data.get(p + 89) == Some(&0x03) => {
-            let vector = read_f64_array::<2>(data, p + 25)?.map(FiniteReal::get);
-            let one = f64_le(data, p + 41)?.get();
-            let radius = f64_le(data, p + 49)?.get();
-            let u_range = read_f64_array::<2>(data, p + 57)?.map(FiniteReal::get);
-            let v_range = read_f64_array::<2>(data, p + 73)?.map(FiniteReal::get);
-            let range_origin = f64_le(data, p + 90)?.get();
-            let expected_range_origin = cylinder_range_origin(radius, u_range);
-            if one != 1.0
-                || range_origin.to_bits() != expected_range_origin.to_bits()
-                || !circle_range_is_within_full_turn(radius, u_range)
-            {
-                return None;
-            }
-            let vector = RelaxedUnitVector2::from_hypot(vector)?;
-            let radius = PositiveLength::new(radius)?;
-            let u_range = IncreasingParameterInterval::new(u_range)?;
-            let v_range = IncreasingParameterInterval::new(v_range)?;
-            Some(B2Cylinder {
-                header,
-                pos,
-                origin,
-                frame: UnitFrame3::about_y_axis(vector),
-                radius,
-                u_range,
-                v_range,
-                layout: B2CylinderLayout::RangeOrigin {
-                    stored_vector: vector,
-                },
-            })
-        }
-        _ => None,
-    }
+    family_frames_from_records(records, ConsolidatedFamily::B, 0x28).filter_map(move |frame| {
+        let width = frame.payload.checked_sub(frame.pos.checked_add(4)?)?;
+        let width = ConsolidatedFrameWidth::try_from(u8::try_from(width).ok()?).ok()?;
+        Some(B2Cylinder {
+            header: crate::wire::records::WidthCodedToken::new(width, frame.header_token).ok()?,
+            pos: frame.pos,
+            carrier: CylinderChart::read(data.get(frame.payload..frame.end)?)?,
+        })
+    })
 }
 
 pub(crate) fn b2_circles_from_records<'a>(
@@ -2460,17 +2331,8 @@ pub(crate) fn b2_circles_from_records<'a>(
 }
 
 pub(crate) fn circle_range_is_full_turn(radius: f64, range: [f64; 2]) -> bool {
-    let error = circle_half_turn_error(radius, range);
+    let error = (range[1] * 0.5 - range[0] * 0.5) - std::f64::consts::PI * radius;
     error.is_finite() && error.abs() <= EPS_B2_RECORD_COARSE_GEOMETRY * 0.5
-}
-
-pub(crate) fn circle_range_is_within_full_turn(radius: f64, range: [f64; 2]) -> bool {
-    let error = circle_half_turn_error(radius, range);
-    error.is_finite() && error <= EPS_B2_RECORD_COARSE_GEOMETRY * 0.5
-}
-
-fn circle_half_turn_error(radius: f64, range: [f64; 2]) -> f64 {
-    (range[1] * 0.5 - range[0] * 0.5) - std::f64::consts::PI * radius
 }
 
 /// Decode structurally repeated `b2 03 23` edge-range packets.
