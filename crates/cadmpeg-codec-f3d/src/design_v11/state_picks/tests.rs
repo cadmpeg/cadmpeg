@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use cadmpeg_check::validate::validate_neutral;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::evaluation::{
@@ -19,7 +20,6 @@ use cadmpeg_ir::products::{ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::topology::{Edge, Face};
-use cadmpeg_ir::validate::validate_neutral;
 use cadmpeg_ir::Exactness;
 
 use self::marked_fields::{resolve, resolve_with_head_consumed};

@@ -304,8 +304,7 @@ fn fusion_arithmetic_keeps_its_source_spelling_and_recomputes_after_an_edit() {
             .and_then(|note| note.fields().get("definition.value")),
         Some(&cadmpeg_ir::Exactness::Derived)
     );
-    target
-        .edit(&Strictness::default())
+    cadmpeg_check::edit::Editor::new(&mut target, &Strictness::default())
         .unwrap()
         .set_parameter_expression(
             &id,

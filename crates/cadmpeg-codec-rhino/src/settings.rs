@@ -2599,9 +2599,7 @@ pub(crate) fn parse_metadata(
                 }
             }
             if let Err(error) = result {
-                if let FramingError::Resource(limit) = error {
-                    return Err(CodecError::ResourceLimit(limit));
-                }
+                let error = error.unless_limit()?;
                 if matches!(table_type, PROPERTIES | SETTINGS | LAYER)
                     && (table_type != LAYER || record.typecode == LAYER_RECORD)
                 {

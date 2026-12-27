@@ -26,6 +26,7 @@ use super::names::{Names, Persistent};
 use super::parameters::Entries;
 use super::profile_check::{Difference, Unchecked};
 use super::read::Read;
+use super::sketch::points::AmbiguousText;
 use super::sketch::{DimensionCircle, Sketches};
 use super::tree::Timeline;
 use super::{break_corner, ops, sheet_metal, sketch, swept};
@@ -478,15 +479,16 @@ fn sketch_notes(sketches: &Sketches) -> SketchNotes {
             let EntityForm::Native(kind) = form.as_ref() else {
                 return None;
             };
-            Some(format!(
-                "{} ({kind}: stored geometry has no resolved planar curve)",
-                entity.id
+            Some((
+                entity.id.as_str().to_owned(),
+                format!("{kind}: stored geometry has no resolved planar curve"),
             ))
         })
         .chain(sketches.spatial.iter().flat_map(|restated| {
             restated.native_entities.iter().map(|entity| {
-                format!(
-                    "{entity} (line: stored endpoints have no finite nonzero spatial direction)"
+                (
+                    entity.as_str().to_owned(),
+                    "line: stored endpoints have no finite nonzero spatial direction".to_owned(),
                 )
             })
         }))
@@ -601,13 +603,14 @@ fn sketch_notes(sketches: &Sketches) -> SketchNotes {
 
 #[derive(Debug, Clone)]
 pub(super) struct SketchNotes {
-    native_entities: Vec<String>,
+    /// Each entity, and why it states its native kind.
+    native_entities: Vec<(String, String)>,
     unbound: Vec<String>,
     unplaced: Vec<String>,
     native_relations: Vec<String>,
     single_point: Vec<String>,
     not_applied: Vec<String>,
-    ambiguous: Vec<String>,
+    ambiguous: Vec<AmbiguousText>,
     rest: Vec<LossNote>,
 }
 
@@ -620,16 +623,26 @@ impl SketchNotes {
     pub(super) fn finish(self, gone: &HashSet<&str>) -> Vec<LossNote> {
         let present = |list: Vec<String>| {
             list.into_iter()
-                .filter(|text| !names_any(text, gone))
+                .filter(|id| !gone.contains(id.as_str()))
                 .collect::<Vec<_>>()
         };
-        let native_entities = present(self.native_entities);
+        let native_entities = self
+            .native_entities
+            .into_iter()
+            .filter(|(entity, _)| !gone.contains(entity.as_str()))
+            .map(|(entity, why)| format!("{entity} ({why})"))
+            .collect::<Vec<_>>();
         let unbound = present(self.unbound);
         let unplaced = present(self.unplaced);
         let native_relations = present(self.native_relations);
         let single_point = present(self.single_point);
         let not_applied = present(self.not_applied);
-        let ambiguous = present(self.ambiguous);
+        let ambiguous = self
+            .ambiguous
+            .into_iter()
+            .filter(|point| !point.names.iter().any(|id| gone.contains(id.as_str())))
+            .map(|point| point.text)
+            .collect::<Vec<_>>();
         let mut notes = Vec::new();
         if !native_entities.is_empty() {
             notes.push(SldprtLossCode::DesignSketchEntityNative.note(format!(
@@ -696,11 +709,6 @@ impl SketchNotes {
         notes.extend(self.rest);
         notes
     }
-}
-
-pub(super) fn names_any(text: &str, gone: &HashSet<&str>) -> bool {
-    text.split([' ', '(', ')', ','])
-        .any(|word| gone.contains(word.trim_end_matches(':')))
 }
 
 pub(super) fn counted_note<T>(
