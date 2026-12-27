@@ -330,7 +330,7 @@ pub(crate) fn static_instance_suppresses_member_and_two_references_expand_with_d
     assert!(result.report().losses.iter().any(|loss| loss.code
         == crate::loss::RhinoLossCode::ObjectRecordCensus.kind()
         && loss.message.contains("decoded 3/3 Rhino object records")));
-    assert!(cadmpeg_ir::validate_neutral(result.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .is_ok());
 }
@@ -411,7 +411,7 @@ pub(crate) fn nested_instance_composes_parent_child_and_records_outer_to_inner_p
         Uuid::from_wire(world_reference_id),
         Uuid::from_wire(nested_reference_id)
     )));
-    assert!(cadmpeg_ir::validate_neutral(result.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .is_ok());
 }
@@ -501,7 +501,7 @@ pub(crate) fn references_with_nil_and_duplicate_ids_have_distinct_path_segments(
             .len(),
         4
     );
-    assert!(cadmpeg_ir::validate_neutral(result.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .is_ok());
 }
@@ -570,7 +570,7 @@ pub(crate) fn instance_bakes_mesh_subd_and_normals_without_changing_subd_metadat
         ),
         [0.125, 0.875]
     );
-    assert!(cadmpeg_ir::validate_neutral(result.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .is_ok());
 }
@@ -762,7 +762,7 @@ pub(crate) fn nonuniform_instance_converts_analytic_circle_to_exact_nurbs() {
         nurbs.weights().expect("required invariant")[1].get(),
         std::f64::consts::FRAC_1_SQRT_2
     );
-    assert!(cadmpeg_ir::validate_neutral(result.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .is_ok());
 }
@@ -792,7 +792,7 @@ pub(crate) fn transformed_procedural_instance_keeps_solved_carriers_without_dang
         .losses
         .iter()
         .any(|loss| loss.message.contains("exact solved carrier retained")));
-    assert!(cadmpeg_ir::validate_neutral(result.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .is_ok());
 }
@@ -1014,7 +1014,7 @@ fn invalid_instance_families_are_atomic_and_later_reference_recovers() {
                 .contains("f9cfb638-b9d4-4340-87e3-c56e7865d96a:")
             && loss.message.contains("decode warnings")
     }));
-    assert!(cadmpeg_ir::validate_neutral(result.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .is_ok());
 }

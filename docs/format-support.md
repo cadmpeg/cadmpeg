@@ -88,12 +88,14 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | ZW3D `.z3`, `.z3prt`, and `.z3asm`                 | L0    |
 | Bentley MicroStation `.dgn`                        | L0    |
 | Plasticity `.plasticity`                           | L0    |
+| CATIA Graphical Representation (`.cgr`)            | L0    |
 | CATIA V4 `.model` and `.exp`                       | L0    |
 | Autodesk Alias `.wire`                             | L0    |
 | Ansys SpaceClaim and Discovery                     | L0    |
 | AutoCAD `.dxf`                                     | L0    |
 | Graphisoft ArchiCAD `.pln` and `.pla`              | L0    |
 | SolveSpace `.slvs`                                 | L0    |
+| Industry Foundation Classes `.ifc` and `.ifczip`   | L0    |
 
 <!-- /generated: ladder-table -->
 
@@ -815,6 +817,8 @@ See [`formats/onshape.md`](formats/onshape.md) and [`formats/onshape-open-items.
 | `xt:topology.edge-interval-reanchored` | Edge trim limits miss vertices; interval reanchored to the vertex range on the curve. |
 | `xt:topology.edge-interval-off-chart` | Intersection-chart edge trim limits use closest chart points to off-chart vertices on both supports, with edge tolerance covering vertex distance. |
 | `xt:topology.edge-interval-dropped` | Edge trim limits fail to bind under any reading; curve retained without a parameter range. |
+| `xt:topology.ring-edge-start-conflict` | Vertexless edge has a trim whose two points are not the one point where its curve closes. |
+| `xt:topology.pcurve-interval-dropped` | FIN trim interval has no length, or lies outside a pcurve that does not continue as a line; coedge keeps the pcurve without the interval. |
 | `xt:topology.not-transferred` | Stream lacks a readable transmit header. |
 | `xt:topology.faces-not-emitted` | Stream holds `FACE` records and emits no face; the loss gives their count and the reason. |
 | `xt:kernel.schema-fields-assumed` | Stream schema lacks field lists and frames with a nearby schema's field lists. |
@@ -851,7 +855,7 @@ See [`formats/onshape.md`](formats/onshape.md) and [`formats/onshape-open-items.
 | `xt:writer.edge-interval-dropped` | Edge interval dropped by the solved cache of a reduced non-blend-intersection carrier. |
 | `xt:writer.edge-interval-from-vertices` | Degree-1 B-curve edge without interval reads back bounded by control-polyline points nearest vertices. |
 | `xt:writer.blend-radius-sign-restated` | Blend radius sign restated to match first support's offset side. |
-| `xt:writer.degenerate-curve-omitted` | Edge on a degenerate curve written without a curve. |
+| `xt:writer.degenerate-curve-omitted` | Edge on a degenerate curve written without a curve, or as its vertex where it starts and ends at one. |
 | `xt:writer.polyline-parameter-assumed` | Unparameterized polyline assigned parameter `i` at position `i`. |
 | `xt:writer.sweep-vector-restated` | Non-unit sweep vector normalized to `D/L` with `L * v` parameter scaling. |
 | `xt:writer.offset-extension-restated` | B-spline offset written as `OFFSET_SURF` continuing linearly outside knot rectangle. |
@@ -1174,6 +1178,32 @@ Content detection, chunked container framing, JSON manifest metadata, scene hier
 - **Write:** None.
 
 See [`formats/plasticity.md`](formats/plasticity.md) and [`formats/plasticity-open-items.md`](formats/plasticity-open-items.md).
+## CATIA Graphical Representation (`.cgr`)
+
+**Container and kernel:** Standalone CATIA V5 Graphical Representation cache stored in a `V5_CFV2` compound container whose outer `CATIA_V5 CB0001` stream directory catalogues `SceneGraph` without `Data` or `MainDataStream`.
+
+<!-- generated: dialects cgr -->
+
+**Ladder: L0.**
+
+| Dialect              | Read                   | Write |
+| -------------------- | ---------------------- | ----- |
+| `cgr:v5-cfv2`        | detected               | none  |
+| `cgr:v5-cfv2-nested` | detected               | none  |
+| `cgr:v5-cfv2-bagrep` | detected               | none  |
+| `cgr:unknown`        | unclassified-recovered | none  |
+
+<!-- /generated: dialects cgr -->
+
+Content detection for standalone `V5_CFV2` `.cgr` containers, outer stream directory reconstruction, `CATPropertySets` and `CATPreview` metadata extraction, `FINJPL` storage-property scanning, nested `V5_CFV2` store inventory, bounded `A3 FF` `BagRep`/`3DRep` scene-tree walking, and explicit pending losses establish L0. Packed/compressed `SceneGraph` primitive decoding, standalone `Header` bounding boxes, embedded `.3dxml` `format="CGR"` framing, and graphic-attribute decoding block L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Container and streams:** Detects `V5_CFV2\0` containers whose outer `CATIA_V5 CB0001\0` directory lies within the detection window and catalogues `SceneGraph` without `Data` or `MainDataStream`. Validates extent tiling and descriptor names (standard length-framed and legacy `ds+0x10`), records `extent_words`, and reports noncanonical fill bytes, missing `CB__END`, trailing bytes, or unrecognized extent words as `cgr/container.noncanonical`.
+- **Metadata and scene graph:** Extracts `CATPropertySets` summary fields (`LastSaveVersion`, `FirstStreamed`, `MinimalVersionToRead`, `CATBuildLevel`, `Author`, `OMBDocument_0001`, `CATUserProperties`), `CATPreview` JPEG dimensions, and `FINJPL` `CATStorageProperty` save-time document names and external reference counts. Inventories nested `V5_CFV2` stores (`cgr:v5-cfv2-nested`), walks `A3 FF` `BagRep`/`3DRep` scene trees (`cgr:v5-cfv2-bagrep`) under fixed depth and child caps (`cgr/body.scan-capped`), records opaque `SceneGraph` header hex and zlib-header hint (`cgr:v5-cfv2`), and emits `cgr/scene-graph.decode-pending`, `cgr/mesh.decode-pending`, and `cgr/material.decode-pending`.
+- **Write:** None.
+
+See [`formats/cgr.md`](formats/cgr.md) and [`formats/cgr-open-items.md`](formats/cgr-open-items.md).
 
 ## CATIA V4 `.model` and `.exp`
 
@@ -1339,6 +1369,36 @@ Header detection for `SolveSpaceREVa`, bounded framing of all eight record famil
 - **Write:** None.
 
 See [`formats/slvs.md`](formats/slvs.md) and [`formats/slvs-open-items.md`](formats/slvs-open-items.md).
+
+## Industry Foundation Classes `.ifc` and `.ifczip`
+
+**Container and kernel:** ISO 16739 Industry Foundation Classes exchange files encoded as ISO 10303-21 Part 21 clear text (`.ifc`) or wrapped in a ZIP archive (`.ifczip`). Both STEP AP exchanges and IFC exchanges share the `ISO-10303-21;` magic; detection separates them using the declared `FILE_SCHEMA` identifier.
+
+<!-- generated: dialects ifc -->
+
+**Ladder: L0.**
+
+| Dialect       | Read                   | Write |
+| ------------- | ---------------------- | ----- |
+| `ifc:ifc2x3`  | detected               | none  |
+| `ifc:ifc4`    | detected               | none  |
+| `ifc:ifc4x1`  | detected               | none  |
+| `ifc:ifc4x2`  | detected               | none  |
+| `ifc:ifc4x3`  | detected               | none  |
+| `ifc:ifcxml`  | refused                | none  |
+| `ifc:unknown` | unclassified-recovered | none  |
+
+<!-- /generated: dialects ifc -->
+
+Content detection separating IFC from STEP AP schemas, `.ifczip` package opening, `ifcXML` refusal, Part 21 header extraction (`FILE_DESCRIPTION`, `FILE_NAME`, `FILE_SCHEMA`), spatial/unit/application/entity inventory, and explicit pending losses establish L0. Spatial-hierarchy projection, 3D geometry transfer, and property/material transfer block L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Container and detection:** Detects Part 21 streams declaring an `IFC*` schema (skipping comments and print controls), bare `ifcXML` documents (refused as `ifc:ifcxml`), and `.ifczip` packages holding `.ifc` or `.ifcxml` members. Validates archive entry paths against traversal, refuses multi-root `.ifczip` packages as not implemented, and refuses `.ifcxml`-only `.ifczip` packages as `ifc:ifcxml`.
+- **Header and inventory:** Reuses `cadmpeg_ir::part21` lexing and string escape decoding to extract `FILE_DESCRIPTION`, `FILE_NAME`, and `FILE_SCHEMA` metadata into `SourceMeta` attributes, then performs one `WorkBudget`-bounded pass over `DATA;` to count entity types, `IFCPROJECT` metadata, spatial entities, `IFCSIUNIT` / `IFCCONVERSIONBASEDUNIT` assignments, `IFCAPPLICATION` entries, and product/geometry/property counts. Reports malformed headers (`ifc/header.noncanonical`), skipped entity statements (`ifc/syntax.skipped`), unrecognized schemas (`ifc/schema.unknown`), work caps (`ifc/data.scan-capped`), pending geometry (`ifc/geometry.decode-pending`), pending properties/materials (`ifc/properties.decode-pending`), and pending spatial projection (`ifc/spatial.decode-pending`).
+- **Write:** None.
+
+See [`formats/ifc.md`](formats/ifc.md) and [`formats/ifc-open-items.md`](formats/ifc-open-items.md).
 
 ## Maintaining these profiles
 

@@ -57,7 +57,7 @@ fn every_corpus_file_validates_without_errors() {
     for path in files {
         let bytes = std::fs::read(&path).unwrap();
         let result = EditableDecodeResult::from(decode_beside(&bytes, &directory));
-        let report = cadmpeg_ir::validate_neutral_with_source_fidelity(
+        let report = cadmpeg_check::validate::validate_neutral_with_source_fidelity(
             result.ir(),
             result.source_fidelity(),
         )

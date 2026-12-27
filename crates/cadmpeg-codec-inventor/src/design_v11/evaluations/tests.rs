@@ -540,7 +540,7 @@ fn a_state_reports_an_unavailable_byte_image_without_claiming_a_difference() {
 }
 
 fn unclosed(ir: &CadIr) -> Vec<String> {
-    cadmpeg_ir::validate::validate_neutral(ir)
+    cadmpeg_check::validate::validate_neutral(ir)
         .expect("validation")
         .findings
         .into_iter()

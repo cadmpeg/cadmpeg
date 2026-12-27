@@ -105,8 +105,8 @@ fn reversed_composite_with_shared_vertex() -> EditableDecodeResult {
 #[test]
 fn encode_drops_a_reversed_composite_with_shared_wire_vertex() {
     let decoded = reversed_composite_with_shared_vertex();
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
+    let validation = cadmpeg_check::validate::validate_neutral(decoded.ir())
+        .expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
     let plan = plan_at(IgesVersion::V5_0, decoded.ir(), None).unwrap();
     assert_charged(&plan, "iges/writer.body-omitted");
@@ -176,8 +176,8 @@ fn encode_reverses_a_composite_constituent_as_a_directed_type_102_child() {
             same_float(origin.x, 2.0) && same_float(direction.x, -1.0)
         })
     }));
-    let validation =
-        cadmpeg_ir::validate_neutral(round_trip.ir()).expect("validate the neutral model");
+    let validation = cadmpeg_check::validate::validate_neutral(round_trip.ir())
+        .expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -192,7 +192,8 @@ fn synthesized_wire_refuses_shared_vertex_identity() {
     ir.geometry
         .edges
         .sort_by(|left, right| left.id.cmp(&right.id));
-    let validation = cadmpeg_ir::validate_neutral(&ir).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(&ir).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
     assert_eq!(
         ir.geometry.edges[0].ends.as_ref().unwrap().start,
@@ -217,7 +218,8 @@ fn a_named_wire_body_is_written_as_its_curves() {
     let decoded = decode(line_file(0));
     let mut ir = decoded.ir().clone();
     ir.geometry.bodies[0].name = Some("Owned wire".into());
-    let validation = cadmpeg_ir::validate_neutral(&ir).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(&ir).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 
     let generated = crate::writer::tests::synthesize(&ir, IgesVersion::V5_3).expect("synthesis");

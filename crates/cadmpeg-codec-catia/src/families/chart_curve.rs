@@ -8,8 +8,6 @@ use cadmpeg_ir::topology::IncreasingParameterInterval;
 
 use crate::wire::bytes::{compact_int, f64_le, finite_f64_lane, read_f64_array};
 
-const UNIT_DIRECTION_TOLERANCE: f64 = 1.0e-9;
-
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(in crate::families) struct ChartCurve {
     pub(in crate::families) shape: ChartShape,
@@ -70,8 +68,7 @@ impl ChartCurve {
     fn directed_line(record: LineRecord) -> Option<Self> {
         match record {
             LineRecord::Directed { direction, .. } => {
-                let norm = direction[0].hypot(direction[1]);
-                ((norm - 1.0).abs() <= UNIT_DIRECTION_TOLERANCE).then_some(())?;
+                (direction != [0.0; 2]).then_some(())?;
             }
             LineRecord::Constant {
                 fields: [None, None, None],
@@ -365,11 +362,22 @@ mod tests {
         );
         let along = stated([1.0, 2.0], [0.6, 0.8], [0.0, 5.0]);
         assert_eq!(along.point(5.0), [4.0, 6.0]);
-        assert_eq!(line(&[0, 0], &[1.0, 2.0, 0.6, 0.6, 0.0, 5.0]), None);
-        assert_eq!(line(&[0x00], &[0.0, 5.0, 1.0, 2.0, 0.6, 0.6]), None);
-        assert_eq!(line(&[0x08], &[-5.0, 1.0, 2.0, 0.6, 0.6]), None);
         assert_eq!(line(&[0x00], &[5.0, 0.0, 1.0, 2.0, 0.6, 0.8]), None);
         assert_eq!(line(&[0x08], &[5.0, 1.0, 2.0, 0.6, 0.8]), None);
+    }
+
+    #[test]
+    fn a_line_direction_may_have_any_length_but_zero() {
+        let long = |range| Some(stated([1.0, 2.0], [3.0, 4.0], range));
+        assert_eq!(
+            [
+                line(&[0, 0], &[1.0, 2.0, 3.0, 4.0, 0.0, 5.0]),
+                line(&[0x00], &[0.0, 5.0, 1.0, 2.0, 3.0, 4.0]),
+                line(&[0x08], &[-5.0, 1.0, 2.0, 3.0, 4.0]),
+                line(&[0, 0], &[1.0, 2.0, 0.0, 0.0, 0.0, 5.0]),
+            ],
+            [long([0.0, 5.0]), long([0.0, 5.0]), long([-5.0, 5.0]), None]
+        );
     }
 
     #[test]

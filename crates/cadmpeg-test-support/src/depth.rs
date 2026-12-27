@@ -39,11 +39,11 @@
 use crate::decode::demanding;
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_check::validate::validate_neutral;
 use cadmpeg_core::decode::ArenaClass;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
 use cadmpeg_ir::codec::{Codec, DecodeResult};
 use cadmpeg_ir::pmi::PmiTarget;
-use cadmpeg_ir::validate::validate_neutral;
 use cadmpeg_ir::{ArenaName, CadIr};
 use serde_json::Value;
 
