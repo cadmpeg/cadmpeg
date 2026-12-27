@@ -15,14 +15,14 @@ use cadmpeg_ir::ids::{BodyId, Identity};
 use cadmpeg_ir::topology::BodyKind;
 use cadmpeg_ir::CadIr;
 
-use super::classes;
-use super::history::member_feature_id;
 use super::producers::Producer;
 use super::StaleRecords;
+use crate::classes;
 use crate::ids::neutral_history_id;
 use crate::native::feature_tree::{
     part_root, CatiaFeatureContainer, CatiaFeatureMember, CatiaSegmentValue,
 };
+use crate::native::member_feature_id;
 
 const PATTERN_CLASSES: [&str; 3] = ["RectPattern", "CircPattern", "UserPattern"];
 
@@ -175,22 +175,18 @@ fn state(
         let status = state_status(&stated, stale, &at);
         let native_ref = body_native_ref(graph_offset, entity_of(body.as_str()), &design_objects);
         current.push(CurrentState {
-            at,
             bodies: members,
-            poses: BTreeMap::new(),
-            status,
             native_ref,
+            ..CurrentState::new(at, status)
         });
     }
     for (feature, members) in joins.features {
         let at = Position::After(Member::Feature(feature.clone()));
         let status = state_status(&stated, stale, &at);
         current.push(CurrentState {
-            at,
             bodies: members,
-            poses: BTreeMap::new(),
-            status,
             native_ref: body_native_ref(graph_offset, entity_of(feature.as_str()), &design_objects),
+            ..CurrentState::new(at, status)
         });
     }
     if current.is_empty() {
@@ -350,7 +346,7 @@ fn name_stored(
         }
     }
     for state in current {
-        if let Position::After(Member::Feature(feature)) = &state.at {
+        if let Some(feature) = state.at.feature() {
             if let Some(bodies) = named.get_mut(feature) {
                 bodies.retain(|body| state.bodies.contains(body));
             }
@@ -728,13 +724,7 @@ fn state_status(stated: &Stated<'_>, stale: &StaleRecords, at: &Position) -> Eva
 }
 
 pub(super) fn without_bodies(at: Position, status: EvaluationStatus) -> CurrentState {
-    CurrentState {
-        at,
-        bodies: Vec::new(),
-        poses: BTreeMap::new(),
-        status,
-        native_ref: None,
-    }
+    CurrentState::new(at, status)
 }
 
 fn rollback_limit(
@@ -826,9 +816,10 @@ mod tests {
     use super::{entity_of, result_out_feature, CadIr, FeatureOperation, Member, Position};
     use crate::native::feature_tree::{
         CatiaCompactSegment, CatiaFeatureContainer, CatiaFeatureMember, CatiaFeatureReference,
-        CatiaFeatureTarget, CatiaFieldToken, CatiaSegmentValue,
+        CatiaFeatureTarget, CatiaSegmentValue,
     };
     use crate::native::CatiaDesignClass;
+    use crate::wire::tokens::CatiaFieldToken;
 
     fn class(name: &str) -> CatiaDesignClass {
         CatiaDesignClass {
@@ -911,7 +902,7 @@ mod tests {
     }
 
     fn feature_id_of(entity: u32) -> cadmpeg_ir::design::ids::FeatureId {
-        super::super::history::member_feature_id(1, entity).expect("feature identity")
+        crate::native::member_feature_id(1, entity).expect("feature identity")
     }
 
     fn native_container(
@@ -956,28 +947,18 @@ mod tests {
     }
 
     fn stored_feature(entity: u32) -> cadmpeg_ir::design::feature::Feature {
-        cadmpeg_ir::design::feature::Feature {
-            id: feature_id_of(entity),
-            name: None,
-            suppressed: None,
-            definition: cadmpeg_ir::design::feature::FeatureDefinition {
-                operation: cadmpeg_ir::design::feature::FeatureOperation::Stored {
+        cadmpeg_ir::design::feature::Feature::new(
+            feature_id_of(entity),
+            cadmpeg_ir::design::feature::FeatureDefinition::new(
+                cadmpeg_ir::design::feature::FeatureOperation::Stored {
                     bodies: None,
                     tessellations: Vec::new(),
                     origin: cadmpeg_ir::design::feature::StoredOrigin::Base {},
                     native_options: cadmpeg_ir::design::options::NativeOptions::new(),
                     source_settings: cadmpeg_ir::design::options::NativeOptions::new(),
                 },
-                assembly: None,
-                refine: None,
-                fuzzy_tolerance: None,
-            },
-            placement: None,
-            component: None,
-            driven_by: None,
-            unstated: None,
-            native_ref: None,
-        }
+            ),
+        )
     }
 
     fn current_ir(
@@ -986,15 +967,10 @@ mod tests {
         design_containers: Vec<cadmpeg_ir::design::container::Container>,
     ) -> cadmpeg_ir::document::CadIr {
         let mut ir = cadmpeg_ir::document::CadIr::empty();
-        ir.geometry.bodies.push(cadmpeg_ir::topology::Body {
-            id: cadmpeg_ir::ids::BodyId::mint("catia:test:body#solid").expect("identity"),
-            kind: cadmpeg_ir::topology::BodyKind::Solid,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
-        });
+        ir.geometry.bodies.push(cadmpeg_ir::topology::Body::new(
+            cadmpeg_ir::ids::BodyId::mint("catia:test:body#solid").expect("identity"),
+            cadmpeg_ir::topology::BodyKind::Solid,
+        ));
         ir.design.features = features;
         ir.design.containers = design_containers;
         ir.design
@@ -1194,13 +1170,7 @@ mod tests {
     }
 
     fn entity_of_position(at: &Position) -> u32 {
-        match at {
-            Position::After(Member::Feature(feature)) => entity_of(feature.as_str()),
-            Position::After(Member::Container(container)) | Position::Start(container) => {
-                entity_of(container.as_str())
-            }
-        }
-        .expect("an entity")
+        entity_of(at.id()).expect("an entity")
     }
 
     fn stored_part(listed: &[(u32, &str)]) -> CadIr {

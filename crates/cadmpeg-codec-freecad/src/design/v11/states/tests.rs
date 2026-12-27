@@ -652,11 +652,11 @@ fn a_member_snapshot_keeps_carriers_outside_the_current_extent() {
         definition: cadmpeg_ir::ids::ProductDefinitionId::mint("fcstd:model:definition#Document")
             .unwrap(),
         current: vec![CurrentState {
-            at: at.clone(),
             bodies: vec![ir.geometry.bodies[0].id.clone()],
-            poses: std::collections::BTreeMap::default(),
-            status: cadmpeg_ir::design::evaluation::EvaluationStatus::Current,
-            native_ref: None,
+            ..CurrentState::new(
+                at.clone(),
+                cadmpeg_ir::design::evaluation::EvaluationStatus::Current,
+            )
         }],
         roots: Vec::default(),
         active_configuration: None,
@@ -670,7 +670,7 @@ fn a_member_snapshot_keeps_carriers_outside_the_current_extent() {
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
     let base = super::Base::current(
         &ctx,
-        &cadmpeg_ir::design::edit::ExtentIndex::new(&ir.geometry).unwrap(),
+        &cadmpeg_ir::queries::ExtentIndex::new(&ir.geometry).unwrap(),
         at,
         &ir.geometry
             .bodies

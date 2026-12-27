@@ -511,7 +511,7 @@ fn read(
         Vec::new()
     };
     let design_derived_contexts = if full_design {
-        crate::design::decode::derived_context::decode(ctx, scan)?
+        crate::design::decode::derived_context::decode(ctx, scan, &mut design_record_losses)?
     } else {
         Vec::new()
     };
@@ -556,6 +556,7 @@ fn read(
                 .ok()
                 .and_then(Option::as_ref)
                 .map_or(&[], |table| table.references.as_slice()),
+            &mut design_record_losses,
         )?;
     if let Ok(Some(table)) = &mut xref {
         crate::design::decode::hidden_occurrences::record_contained(

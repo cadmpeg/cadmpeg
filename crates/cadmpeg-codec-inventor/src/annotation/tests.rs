@@ -918,7 +918,7 @@ fn feature_fixture(top: &FeatureRecord) -> Fixture {
         .put(FEATURE_AT, TOLERANCE_FEATURE, top.bytes())
         .put(
             FEATURE_LABEL_AT,
-            crate::feature::FEATURE_LABEL_TYPE,
+            crate::label::FEATURE_LABEL_TYPE,
             Vec::new(),
         )
         .put(

@@ -786,3 +786,98 @@ fn zero_bytes_and_a_profile_before_a_part_keep_its_shapes() {
         .collect();
     assert_eq!(ids, [12]);
 }
+
+fn item_with_table(kind: u32, slots: &[(u32, Slot<'_>)], tail: &[u32]) -> Vec<u8> {
+    let mut out = words(&[1, 1, RECORD.1]);
+    out.extend([0xff; 9]);
+    out.extend(table(Dialect::Legacy, kind, slots));
+    out.extend(words(tail));
+    out
+}
+
+fn legacy_shape_with_item<'a>(id: u32, item_kind: u16, body: Vec<u8>) -> Object<'a> {
+    let identity = |kind| frame_item(Dialect::Legacy, kind, [0.0; 3], [0.0, 0.0, 1.0], 0.0);
+    Object {
+        id,
+        name: "Shape",
+        end: RECORD.0,
+        lead: vec![(10, words(&[0])), (item_kind, body)],
+        items: vec![(5, identity(5)), (4, identity(6))],
+    }
+}
+
+#[test]
+fn loft_item_parses_record_and_boolean_sense() {
+    let cases = [
+        (item_with_table(14, &[], &[0, 1, 1]), Some(false)),
+        (
+            item_with_table(14, &[(1, Slot::Integer(1))], &[0, 1, 1]),
+            Some(true),
+        ),
+        (
+            item_with_table(14, &[(1, Slot::Integer(2))], &[0, 1, 1]),
+            None,
+        ),
+        (
+            item_with_table(14, &[(1, Slot::Lengths(&[1.0]))], &[0, 1, 1]),
+            None,
+        ),
+        (words(&[1, 1, RECORD.1]), None),
+    ];
+    for (body, expected) in cases {
+        let objects = [legacy_shape_with_item(8, 30, body), part(7, 1000)];
+        let shapes = read(Dialect::Legacy, &objects);
+        assert_eq!(shapes.len(), 1);
+        assert_eq!(
+            shapes[0].record,
+            Some(RecordKey::Start(usize::try_from(RECORD.1).unwrap()))
+        );
+        assert_eq!(shapes[0].shape, Shape::Loft { removes: expected });
+    }
+}
+
+#[test]
+fn shell_item_parses_record_and_wall_thickness() {
+    let cases = [
+        (
+            item_with_table(
+                50,
+                &[(1, Slot::Integer(1)), (57, Slot::Lengths(&[0.001]))],
+                &[1, 11],
+            ),
+            Some(1.0),
+        ),
+        (
+            item_with_table(
+                50,
+                &[(1, Slot::Integer(1)), (57, Slot::Lengths(&[0.0]))],
+                &[1, 11],
+            ),
+            None,
+        ),
+        (
+            item_with_table(50, &[(1, Slot::Integer(1)), (57, Slot::Unset)], &[1, 11]),
+            None,
+        ),
+        (
+            item_with_table(50, &[(57, Slot::Lengths(&[0.001]))], &[1, 11]),
+            None,
+        ),
+        (words(&[1, 1, RECORD.1]), None),
+    ];
+    for (body, expected) in cases {
+        let objects = [legacy_shape_with_item(3, 32, body), part(7, 1000)];
+        let shapes = read(Dialect::Legacy, &objects);
+        assert_eq!(shapes.len(), 1);
+        assert_eq!(
+            shapes[0].record,
+            Some(RecordKey::Start(usize::try_from(RECORD.1).unwrap()))
+        );
+        assert_eq!(
+            shapes[0].shape,
+            Shape::Shell {
+                thickness: expected,
+            }
+        );
+    }
+}

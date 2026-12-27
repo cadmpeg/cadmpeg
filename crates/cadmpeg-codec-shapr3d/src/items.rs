@@ -355,7 +355,7 @@ fn read_legacy_shapes(
 
     let mut index = 0_usize;
     let outcome = db.scan_table("Shapes", |row| {
-        let shape_id = crate::bodies::shape_key(&row, index);
+        let shape_id = crate::ids::shape_key(&row, index);
         checked_inc(&mut index)?;
         let raw_shape_id = row.get_text("ShapeID");
         let name = if has_name {
@@ -785,25 +785,17 @@ pub(crate) fn apply_to_ir(
             .and_then(|pid| layer_id_by_folder.get(pid).cloned());
         let members = folder_members.remove(&folder.id).unwrap_or_default();
         ir.model.presentation_layers.push(PresentationLayer {
-            id,
-            name: folder.name.clone(),
             parent,
-            description: None,
             visible: Some(!folder.hidden),
             items: members,
-            native_ref: None,
+            ..PresentationLayer::new(id, folder.name.clone())
         });
     }
 
     // Attach display units onto the existing root product definition when present.
     if let Some(existing_root) = ir.model.product_definitions.first_mut() {
         if let Some(unit) = items.units {
-            existing_root.units = Some(UnitSystem {
-                length: unit.symbol,
-                angle: None,
-                mass: None,
-                time: None,
-            });
+            existing_root.units = Some(UnitSystem::new(unit.symbol));
             losses.push(Shapr3dLossCode::DocumentUnitsAssumed.note(format!(
                 "WorkspaceKey.UnitKey {} was mapped to `{}` from grid-density correlation without paired-save verification",
                 unit.unit_key,
@@ -811,16 +803,11 @@ pub(crate) fn apply_to_ir(
             )));
         }
     } else if !ir.geometry.bodies.is_empty() || !ir.model.presentation_layers.is_empty() {
-        let root_id = crate::decode::root_definition_id();
+        let root_id = crate::ids::root_definition_id();
         let mut root = ProductDefinition::root(root_id, ExternalDocument::default());
         root.bodies = ir.geometry.bodies.iter().map(|b| b.id.clone()).collect();
         if let Some(unit) = items.units {
-            root.units = Some(UnitSystem {
-                length: unit.symbol,
-                angle: None,
-                mass: None,
-                time: None,
-            });
+            root.units = Some(UnitSystem::new(unit.symbol));
             losses.push(Shapr3dLossCode::DocumentUnitsAssumed.note(format!(
                 "WorkspaceKey.UnitKey {} was mapped to `{}` from grid-density correlation without paired-save verification",
                 unit.unit_key,

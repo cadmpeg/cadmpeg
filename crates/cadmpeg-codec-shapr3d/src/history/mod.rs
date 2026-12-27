@@ -242,10 +242,7 @@ pub(crate) fn decode_into(
             }
             let entry = names_table
                 .entry(EntityRef::Face(face_id))
-                .or_insert(NameEntry {
-                    name: None,
-                    native: None,
-                });
+                .or_insert(NameEntry::new());
             if entry.name.is_none() {
                 entry.name = Some(topo_name);
             }
@@ -294,7 +291,7 @@ pub(crate) fn ensure_root_scope(ir: &mut CadIr) -> cadmpeg_ir::ids::ProductDefin
         .model
         .product_definitions
         .first()
-        .map_or_else(crate::decode::root_definition_id, |def| def.id.clone());
+        .map_or_else(crate::ids::root_definition_id, |def| def.id.clone());
     if !ir.model.product_definitions.iter().any(|def| def.id == id) {
         ir.model.product_definitions.push(ProductDefinition::root(
             id.clone(),

@@ -45,11 +45,12 @@ impl Note {
                 } else {
                     "its parameter is its vertex's projection onto the line"
                 };
-                F3dLossCode::LineEndpointOffCarrier
-                    .note(format!("Edge {key} endpoint {end} is off its line carrier; {parameter}"))
+                F3dLossCode::LineEndpointOffCarrier.note(format!(
+                    "Edge {key} endpoint {end} is off its line carrier; {parameter}"
+                ))
             }
             Self::SupportChart { side, .. } => F3dLossCode::ProceduralSupportChartUnresolved.note(
-                format!("Curve {key} support side {side} retains its native support fields without a neutral surface chart"),
+                cadmpeg_asm::brep::loss::unmapped_support_chart_message(key, *side),
             ),
             Self::SpringPcurve { .. } => F3dLossCode::SpringSupportPcurveUnresolved.note(format!(
                 "Curve {key} retains native support pcurves whose endpoint relation is unresolved"
@@ -163,7 +164,7 @@ pub(crate) fn check_spring_candidate(
     let ProceduralCurveDefinition::Spring(spring) = curve.definition() else {
         return Ok(None);
     };
-    let sides = cadmpeg_ir::validate::geometry_consistency::cache_support_endpoint_failures(
+    let sides = cadmpeg_ir::eval::carrier_ends::cache_support_endpoint_failures(
         ctx,
         index,
         owner,

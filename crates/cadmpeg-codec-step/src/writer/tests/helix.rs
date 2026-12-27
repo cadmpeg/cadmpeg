@@ -45,15 +45,13 @@ fn helix_edge_doc(cache: bool) -> CadIr {
     let fitted = cadmpeg_ir::eval::helix_nurbs::helix_nurbs(&helix, ir.tolerances.linear)
         .unwrap()
         .curve;
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: curve_id.clone(),
-        geometry: CurveGeometry::Procedural {
+    ir.geometry.curves.push(Curve::new(
+        curve_id.clone(),
+        CurveGeometry::Procedural {
             construction: construction_id.clone(),
             cache: cache.then_some(cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(fitted)),
         },
-        source_object: None,
-    });
+    ));
     ir.geometry.procedural_curves.push(ProceduralCurve::new(
         construction_id,
         ProceduralCurveDefinition::Helix(helix),
@@ -95,15 +93,13 @@ fn an_edge_on_a_subset_of_an_uncached_helix_is_written_on_a_trimmed_fitted_bspli
     let subset_id = CurveId::mint("test:model:curve#helix-subset").unwrap();
     let construction_id =
         ProceduralCurveId::mint("test:model:procedural_curve#helix-subset").unwrap();
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: subset_id.clone(),
-        geometry: CurveGeometry::Procedural {
+    ir.geometry.curves.push(Curve::new(
+        subset_id.clone(),
+        CurveGeometry::Procedural {
             construction: construction_id.clone(),
             cache: None,
         },
-        source_object: None,
-    });
+    ));
     ir.geometry.procedural_curves.push(ProceduralCurve::new(
         construction_id,
         ProceduralCurveDefinition::Subset(

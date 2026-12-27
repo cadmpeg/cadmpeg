@@ -51,15 +51,10 @@ fn instance(xmt: u32, part: Option<u32>, transform: Option<u32>, assembly: u32) 
 }
 
 fn body(ir: &mut CadIr, xmt: u32) {
-    ir.geometry.bodies.push(Body {
-        id: BodyId::mint(format!("xt:s0:body#{xmt}")).unwrap(),
-        kind: BodyKind::Solid,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
+    ir.geometry.bodies.push(Body::new(
+        BodyId::mint(format!("xt:s0:body#{xmt}")).unwrap(),
+        BodyKind::Solid,
+    ));
 }
 
 type OccurrenceRow<'a> = (&'a str, Option<&'a str>, usize, [[f64; 4]; 3]);

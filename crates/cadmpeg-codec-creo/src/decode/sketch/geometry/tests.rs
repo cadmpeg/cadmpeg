@@ -236,3 +236,16 @@ fn saved_arc_overflowing_endpoint_radius_is_not_geometry() {
     arc.endpoints[1] = [Some(0.0), Some(2.0), Some(0.0)];
     assert!(saved_section_arc(&definition, &segment).is_none());
 }
+
+#[test]
+fn two_full_turns_of_one_circle_agree() {
+    for (saved_radius, agree) in [(2.0, true), (3.0, false)] {
+        let start = [Some(saved_radius), Some(0.0), Some(0.0)];
+        let (definition, segment) =
+            saved_arc_carrier_definition([Some(0.0); 3], Some(saved_radius), [start; 2]);
+        let points = BTreeMap::from([(1, [2.0, 0.0]), (2, [2.0, 0.0]), (3, [0.0, 0.0])]);
+        let geometry = super::resolved_section_segment_geometry(&definition, &points, &segment);
+        assert_eq!(geometry.is_some(), agree);
+        assert!(geometry.is_none_or(|geometry| super::is_full_circle_geometry(&geometry)));
+    }
+}

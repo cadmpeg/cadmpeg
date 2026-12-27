@@ -2,9 +2,9 @@
 //! Feature output binding, history states, and sweep result modes.
 
 use super::brep_source::historical_brep_source;
-use super::historical_index::HistoricalBodyIndex;
 use crate::design::stored_results::Producer;
 use cadmpeg_core::parallelism::Schedule;
+use cadmpeg_f3d_native::history_records::body_index::{inserted_bodies_kind, CompleteBodyIndex};
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::states::{
     bound_history_index, history_state_pair, scope_states, unique_history_state_pair,
@@ -51,16 +51,16 @@ pub(crate) fn combine_deletes_solid(
     if deleted.iter().any(|body| !before.bodies.contains(body)) {
         return None;
     }
-    let bodies = HistoricalBodyIndex::new(&before);
+    let bodies = CompleteBodyIndex::new(&before);
     if deleted
         .iter()
-        .any(|body| bodies.has_complete_solid_topology(*body) && bodies.is_solid(*body))
+        .any(|body| bodies.complete_solid_kind(*body) == Some(BodyKind::Solid))
     {
         return Some(true);
     }
     deleted
         .iter()
-        .all(|body| bodies.has_complete_solid_topology(*body))
+        .all(|body| bodies.complete_solid_kind(*body).is_some())
         .then_some(false)
 }
 
@@ -97,22 +97,7 @@ fn inserted_body_kind(
     let history = &histories[state.history];
     let before = history.topology(&history.states()[state.previous])?;
     let after = history.topology(&history.states()[state.state])?;
-    let bodies = HistoricalBodyIndex::new(&after);
-    let mut kinds = after
-        .bodies
-        .iter()
-        .filter(|body| !before.bodies.contains(body) && !bodies.is_faceless(**body))
-        .map(|body| {
-            bodies.has_complete_solid_topology(*body).then(|| {
-                if bodies.is_solid(*body) {
-                    BodyKind::Solid
-                } else {
-                    BodyKind::Sheet
-                }
-            })
-        });
-    let kind = kinds.next()??;
-    kinds.all(|other| other == Some(kind)).then_some(kind)
+    inserted_bodies_kind(&before, &after)
 }
 
 pub(crate) struct SourceOutputs {

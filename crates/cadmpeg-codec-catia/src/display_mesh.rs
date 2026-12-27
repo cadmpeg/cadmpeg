@@ -19,15 +19,18 @@ use cadmpeg_ir::topology::owners::BodyOwners;
 
 use crate::face_family::{FaceFamilies, FaceFamily, FaceGroup};
 use crate::families::standard::fbb::{parse_edge_tables, parse_trim_chain, parse_vertex_table};
-use crate::families::standard::point_run::{self, parse_count, Plane};
-use crate::families::standard::topology::{EdgeRow, TrimRecord};
-use crate::families::standard::trim_packet::{handle_width, read_handle};
+use crate::families::standard::point_run;
+use crate::families::standard::point_run::Plane;
+use crate::families::standard::topology::EdgeRow;
 use crate::grouped_mesh::{grouped_mesh, GroupedMesh, MeshPacket};
 use crate::layout::fbb_face_row;
 use crate::loss::CatiaLossCode;
+use crate::trim_packet::TrimRecord;
+use crate::trim_packet::{handle_width, read_handle};
 use crate::visualization_table::{
     coordinate, CoordinateTables, VisualizationTable, VisualizationTables,
 };
+use crate::wire::bytes::parse_count;
 
 struct FaceRun {
     face_start: usize,
@@ -1536,15 +1539,10 @@ mod tests {
         let region = cadmpeg_ir::ids::RegionId::mint("catia:standard:region#0").expect("id");
         let shell = cadmpeg_ir::ids::ShellId::mint("catia:standard:shell#0").expect("id");
         let surface = cadmpeg_ir::ids::SurfaceId::mint("catia:test:surface#0").expect("id");
-        ir.geometry.bodies.push(cadmpeg_ir::topology::Body {
-            id: body.clone(),
-            kind: cadmpeg_ir::topology::BodyKind::Solid,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
-        });
+        ir.geometry.bodies.push(cadmpeg_ir::topology::Body::new(
+            body.clone(),
+            cadmpeg_ir::topology::BodyKind::Solid,
+        ));
         ir.geometry.regions.push(cadmpeg_ir::topology::Region::new(
             region.clone(),
             body,
@@ -1557,16 +1555,13 @@ mod tests {
         for ordinal in 0..count {
             let face = cadmpeg_ir::ids::FaceId::mint(format!("catia:standard:face#{ordinal}"))
                 .expect("id");
-            ir.geometry.faces.push(cadmpeg_ir::topology::Face {
-                id: face.clone(),
-                shell: shell.clone(),
-                surface: surface.clone(),
-                sense: cadmpeg_ir::topology::Sense::Forward,
-                loops: cadmpeg_ir::topology::FaceLoops::Unspecified { loops: Vec::new() },
-                name: None,
-                color: None,
-                tolerance: None,
-            });
+            ir.geometry.faces.push(cadmpeg_ir::topology::Face::new(
+                face.clone(),
+                shell.clone(),
+                surface.clone(),
+                cadmpeg_ir::topology::Sense::Forward,
+                cadmpeg_ir::topology::FaceLoops::Unspecified { loops: Vec::new() },
+            ));
             families
                 .record_standard(face, ordinal)
                 .expect("standard face ordinal");

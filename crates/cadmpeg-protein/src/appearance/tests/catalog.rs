@@ -86,3 +86,23 @@ fn a_transparency_outside_the_unit_interval_is_named_and_not_applied() {
         assert_eq!(refused.invalid_transparencies, ["appearance"]);
     }
 }
+
+#[test]
+fn a_connection_that_names_no_texture_record_is_listed() {
+    let mut look = record(
+        "GenericSchema",
+        BTreeMap::from([color("generic_diffuse", [0.125, 0.25, 0.375, 1.0])]),
+    );
+    let PropertyContent::Value { connections, .. } = &mut look
+        .properties
+        .get_mut("generic_diffuse")
+        .expect("the stated colour")
+        .content
+    else {
+        panic!("a value property");
+    };
+    connections.push("absent-texture".to_owned());
+    let listed = catalog(&look);
+    assert!(listed.appearances[0].textures.is_empty());
+    assert_eq!(listed.unresolved_textures, ["absent-texture"]);
+}

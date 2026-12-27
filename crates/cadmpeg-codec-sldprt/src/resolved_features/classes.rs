@@ -4,17 +4,17 @@ use super::is_class_token;
 use super::operations::repeated_class_token;
 use super::profiles::ExactProfiles;
 use super::scalars::FeatureObjectNames;
+use crate::classification::FeatureInputClassRole;
 use crate::classification::{native_object_class, NativeClassKind};
-use crate::records::{
-    FeatureInputClass, FeatureInputClassRole, FeatureInputLane, FeatureInputName,
-};
+use crate::history::WalkedClasses;
+use crate::records::{FeatureInputClass, FeatureInputLane, FeatureInputName};
 use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::u64_from_index;
 use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
 
 use crate::records::{Feature, FeatureHistory, ObjectId};
-use crate::sole::unanimous;
+use crate::sole::{sole, unanimous};
 
 fn idless_legacy_startup_shape(records: &[Feature], classes: &[Option<&str>]) -> bool {
     let [front, top, right, origin, sketch, extrusion] = records else {
@@ -119,23 +119,6 @@ pub(super) fn declared_objects<'a>(
             ))
         })
         .collect()
-}
-
-/// The classes that the walk gives to the objects with a number.
-#[derive(Debug, Clone, Default)]
-pub(crate) struct WalkedClasses {
-    pub(crate) by_object: HashMap<u32, String>,
-    /// The classes of the objects that share their number with one of another class, by the number
-    /// and the name.
-    pub(crate) shared: HashMap<(u32, String), String>,
-}
-
-impl WalkedClasses {
-    pub(crate) fn of(&self, feature: &Feature) -> Option<&String> {
-        let object = feature.source_value()?;
-        let shared = || self.shared.get(&(object, feature.name.clone()));
-        self.by_object.get(&object).or_else(shared)
-    }
 }
 
 pub(crate) fn walked_object_classes<'a>(
@@ -346,18 +329,17 @@ pub(crate) fn history_classes<'a, L: Borrow<FeatureInputLane>>(
         for history in histories {
             let history_bound = &mut bound[history_start..history_start + history.features.len()];
             history_start += history.features.len();
-            let (first, second) = {
-                let mut candidates = history
+            let index = sole(
+                history
                     .features
                     .windows(6)
                     .enumerate()
                     .filter(|(index, records)| {
                         idless_legacy_startup_shape(records, &history_bound[*index..*index + 6])
                     })
-                    .map(|(index, _)| index);
-                (candidates.next(), candidates.next())
-            };
-            if let (Some(index), None) = (first, second) {
+                    .map(|(index, _)| index),
+            );
+            if let Some(index) = index {
                 for (bound, class) in history_bound[index..index + 6].iter_mut().zip(classes) {
                     *bound = Some(*class);
                 }

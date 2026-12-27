@@ -2,6 +2,7 @@
 //! The property block that states a display colour in the prologue of an
 //! Extrude scope.
 
+use crate::design::decode::scopes::shared_frames::zeros_in;
 use cadmpeg_core::decode::View;
 
 use crate::layout::extrude_specified_color_property_block as block;
@@ -35,10 +36,7 @@ pub(super) fn operation_offset(bytes: &[u8], start: usize, typed: bool) -> Optio
     let prefix_at = start.checked_add(END)?;
     places.iter().find_map(|place| {
         let operation = start.checked_add(*place)?;
-        (bytes
-            .get(prefix_at..operation)?
-            .iter()
-            .all(|byte| *byte == 0)
+        (zeros_in(bytes, prefix_at..operation)
             && matches!(View::u32_le_at(bytes, operation), Some(1..=4)))
         .then_some(operation)
     })

@@ -189,13 +189,9 @@ pub(super) fn decal(source: &mut Source<'_>) -> Option<FeatureOperation> {
         source.mark("value.placement", Exactness::Inferred);
     }
     Some(FeatureOperation::Decal(Box::new(Decal {
-        image: image.id.clone(),
-        faces: source.members(group, "the faces"),
-        chain_faces: None,
-        opacity: None,
         placement,
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Decal::new(image.id.clone(), source.members(group, "the faces"))
     })))
 }
 
@@ -275,7 +271,10 @@ fn place(
         source.unstated("the size of the image");
     }
     Some(DecalPlacement {
-        frame: Construction::new(
+        width,
+        height,
+        mirrored,
+        ..DecalPlacement::new(Construction::new(
             Vec::new(),
             Some(FrameValue {
                 origin: FinitePoint3::new(Point3::new(origin[0], origin[1], origin[2]))?,
@@ -283,10 +282,7 @@ fn place(
                 y_axis,
                 z_axis,
             }),
-        ),
-        width,
-        height,
-        mirrored,
+        ))
     })
 }
 

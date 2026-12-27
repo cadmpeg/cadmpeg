@@ -3,7 +3,8 @@
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
-use super::{item_names, navigator, Kind, Listed, Navigator};
+use super::{item_names, navigator, Navigator};
+use crate::feature_list::{Kind, Listed};
 use crate::psm::{Cluster, SpaceMap, TypeTable};
 use crate::test_support::{
     cluster_and_map, feature_document, names_stream, navigator_body, part_body, type_table,
@@ -980,7 +981,7 @@ fn multibody_boolean_rib_and_construction_functions_map_to_operation_families() 
         bytes.extend_from_slice(name.as_bytes());
         bytes.push(0);
         bytes.extend_from_slice(&[0_u8; 16]);
-        let (parsed, end) = super::construction_function(&bytes).unwrap();
+        let (parsed, end) = crate::feature_list::construction_function(&bytes).unwrap();
         assert_eq!(parsed, name);
         assert_eq!(end, 32 + 4 + name.len() + 1);
     }
@@ -1014,4 +1015,59 @@ fn rollback_at_listed_folder_uses_folder_position() {
     let mut losses = Vec::new();
     let built = super::members_through(10, &positions, &listed, 3, &mut losses);
     assert_eq!(built, Some(2));
+}
+
+#[test]
+fn a_navigator_entry_that_repeats_keeps_the_features_and_charges_one_loss() {
+    let part = |id| Object {
+        id,
+        form: 1,
+        flags: 0,
+        body: part_body("JMCutoutFunction"),
+    };
+    let navigator = Object {
+        id: 50,
+        form: 2,
+        flags: 0,
+        body: navigator_body([1, 2, 3], &[10, 11, 10]),
+    };
+    let objects = [plane(1), plane(2), plane(3), part(10), part(11), navigator];
+    let classes = ["ReferencePlaneObject", "CLSID_JMPart", "Nav"];
+    let (cluster, map) = cluster_and_map(&objects);
+    let result = crate::test_support::decode(crate::test_support::document(&[
+        ("PSMcluster0", cluster),
+        ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", crate::test_support::cluster_table(&[0])),
+        ("PSMtypetable", type_table(&classes, &[])),
+    ]));
+    let design = &result.ir().design;
+    let ids: Vec<_> = design.features.iter().map(|feature| &feature.id).collect();
+    assert_eq!(ids, [&super::feature_id(10), &super::feature_id(11)]);
+    let unread = crate::test_support::messages(&result, "feature.storage-unread");
+    assert_eq!(unread.len(), 1);
+    assert!(unread[0].contains("0xa"));
+}
+
+#[test]
+fn the_containers_of_an_assembly_leave_the_sole_feature_of_the_part_timeline() {
+    use cadmpeg_ir::design::container::Container;
+    let result =
+        crate::test_support::decode(feature_document(&[Feature::Part("JMCutoutFunction")]));
+    let mut ir = result.ir().clone();
+    assert_eq!(crate::feature_list::sole_changing_feature(&ir), Some(0));
+    let mut other = ir.design.containers[0].clone();
+    let Container::Ordered {
+        id,
+        members,
+        rollback,
+        ..
+    } = &mut other
+    else {
+        panic!("expected an ordered container");
+    };
+    *id = cadmpeg_ir::design::ids::ContainerId::mint("solidedge:test:container#1").unwrap();
+    members.clear();
+    *rollback = None;
+    ir.design.containers.push(other);
+    assert_eq!(crate::feature_list::sole_changing_feature(&ir), Some(0));
 }

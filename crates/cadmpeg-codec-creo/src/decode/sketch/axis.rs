@@ -29,10 +29,20 @@ impl SectionAxis {
             _ => None,
         }
     }
-    pub(super) fn from_selector(selector: u32) -> Option<Self> {
+    /// The coordinate that a `segtab` vertical/horizontal selector fixes.
+    pub(in crate::decode) fn from_selector(selector: u32) -> Option<Self> {
         match selector {
             0 => Some(Self::U),
             1 => Some(Self::V),
+            _ => None,
+        }
+    }
+    /// The coordinate that a unary solver incidence of type `kind` fixes on
+    /// its line.
+    pub(in crate::decode) fn from_incidence(kind: u32) -> Option<Self> {
+        match kind {
+            1 => Some(Self::V),
+            2 => Some(Self::U),
             _ => None,
         }
     }

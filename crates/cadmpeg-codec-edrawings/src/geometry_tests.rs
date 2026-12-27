@@ -825,6 +825,22 @@ fn a_listing_against_a_hidden_ancestor_is_kept_and_charged() {
 }
 
 #[test]
+fn visible_ancestor_does_not_charge_inferred_visibility_for_unhidden_leaf() {
+    let mut model = solidworks_assembly();
+    model.states[0].components.push(("subassem2".into(), true));
+    let result = decode_solidworks(&model);
+    let ir = result.ir();
+    assert_eq!(occurrence_named(ir, "Group A").visible, Some(true));
+    assert_eq!(occurrence_named(ir, "Box-1").visible, Some(true));
+    assert_eq!(occurrence_named(ir, "Pair-2").visible, Some(false));
+    let note = note_of(&result, EdrawingsLossCode::StructureVisibilityInferred);
+    assert!(!note.message.contains("Box-1"), "{}", note.message);
+    assert!(!note.message.contains("Cube-1"), "{}", note.message);
+    assert!(note.message.contains("Pair-2"), "{}", note.message);
+    assert!(note.message.contains("Cube-3"), "{}", note.message);
+}
+
+#[test]
 fn another_default_state_hides_a_whole_sub_assembly() {
     let mut model = solidworks_assembly();
     model.default_state = Some("disp1".into());
@@ -1633,4 +1649,107 @@ fn ignored_matrices_and_duplicate_bodies_emit_losses() {
     assert!(codes(&result).contains(&EdrawingsLossCode::StructurePlacementIgnored.kind()));
     assert!(codes(&result).contains(&EdrawingsLossCode::ModelObjectInvalid.kind()));
     assert_valid(result.ir());
+}
+
+/// `config0/sheet0/view0/3dmodel/includes` around `nodes`, with the shells of
+/// one box in the store. Each part includes `BOX_BODY`; the first defines it.
+fn box_model(nodes: impl FnOnce(&mut Stream)) -> Vec<u8> {
+    let mut s = Stream::new();
+    s.open("config0")
+        .open("sheet0")
+        .open("view0")
+        .open("3dmodel")
+        .open("includes");
+    nodes(&mut s);
+    s.close().close().close().close().close();
+    let mut store = Vec::new();
+    for (id, item) in box_shells([0.01; 3]).into_iter().enumerate() {
+        let id = u32::try_from(id).unwrap();
+        if let Item::Shell { points, strips } = item {
+            let mut obj = Stream::new();
+            obj.shell(id, &points, &strips);
+            store.push((id, obj.into_bytes()));
+        }
+    }
+    s.close_with_references(store)
+}
+
+const BOX_BODY: &str = "/include library/model_0_include/shared/body0";
+
+fn box_part(s: &mut Stream, define: bool) {
+    s.open("part");
+    if define {
+        s.open(BOX_BODY).open("sub0");
+        for _ in 0..6 {
+            s.shell_placeholder().slot();
+        }
+        s.close().close();
+    }
+    s.include(BOX_BODY).close();
+}
+
+#[test]
+fn the_child_of_a_placed_instance_stays_in_its_sub_assembly() {
+    let stream = box_model(|s| {
+        s.open("subassem0").open("assempart0");
+        box_part(s, true);
+        s.open("assempart1");
+        box_part(s, false);
+        s.close().close().close();
+    });
+    let result = decode(&assembly_package(&stream));
+    let ir = result.ir();
+    let occurrence = |name: &str| occurrence_named(ir, name);
+    let sub = occurrence("subassem0");
+    let owner = ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|def| def.occurrences.contains(&occurrence("assempart1").id))
+        .unwrap();
+    assert_eq!(owner.id, sub.prototype);
+    assert_valid(ir);
+}
+
+#[test]
+fn a_hidden_plain_part_hides_its_body_and_charges_its_display_states() {
+    let mut s = Stream::new();
+    s.header(1).camera("default").open("config0");
+    s.open("displaystates")
+        .user_option("current=disp0")
+        .open("disp0")
+        .open("c0")
+        .user_option("path=other,vis=on")
+        .close()
+        .close()
+        .close();
+    s.open("sheet0")
+        .open("view0")
+        .open("3dmodel")
+        .open("includes")
+        .open("assempart0")
+        .user_option("defaultvisibility=off");
+    box_part(&mut s, true);
+    s.close()
+        .close()
+        .close()
+        .close()
+        .close()
+        .close()
+        .separator();
+    for (id, item) in box_shells([0.01; 3]).into_iter().enumerate() {
+        if let Item::Shell { points, strips } = item {
+            s.shell(u32::try_from(id).unwrap(), &points, &strips);
+        }
+    }
+    s.separator().trailer_and_end();
+    let result = decode(&part_package(s.bytes()));
+    let ir = result.ir();
+    assert!(ir.model.occurrences.is_empty());
+    let shown: Vec<_> = ir.geometry.bodies.iter().map(|body| body.visible).collect();
+    assert_eq!(shown, [Some(false)]);
+    let codes = codes(&result);
+    assert!(codes.contains(&EdrawingsLossCode::StructureVisibilityInferred.kind()));
+    assert!(codes.contains(&EdrawingsLossCode::StructureDisplayStatesDropped.kind()));
+    assert_valid(ir);
 }

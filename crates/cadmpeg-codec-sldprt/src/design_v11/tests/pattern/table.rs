@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::resolved_features::stream_votes::StreamVotes;
 use std::collections::HashSet;
 
 use cadmpeg_ir::design::configuration::{DesignConfiguration, Overrides};
@@ -97,7 +98,7 @@ fn run_table_pattern(csys_frame: Option<AxesFrame>, table: Option<TablePatternDa
     }
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let stated = crate::design_read::DesignRead {
-        nodes: crate::design_read::nodes::read(&native.feature_histories, &datums, lanes).unwrap(),
+        nodes: crate::node_read::read(&native.feature_histories, &datums, lanes).unwrap(),
         parameters: crate::history::parameters::project_parameters(&ctx, &native.feature_histories)
             .unwrap(),
         ..Default::default()
@@ -437,8 +438,7 @@ fn a_table_pattern_preserves_configuration_specific_losses() {
 
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let stated = crate::design_read::DesignRead {
-        nodes: crate::design_read::nodes::read(&native.feature_histories, &datums_resolved, lanes)
-            .unwrap(),
+        nodes: crate::node_read::read(&native.feature_histories, &datums_resolved, lanes).unwrap(),
         parameters: crate::history::parameters::project_parameters(&ctx, &native.feature_histories)
             .unwrap(),
         ..Default::default()
@@ -669,7 +669,7 @@ fn a_table_pattern_emits_configuration_override_when_xy_row_differs() {
 
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let stated = crate::design_read::DesignRead {
-        nodes: crate::design_read::nodes::read(&native.feature_histories, &datums, lanes).unwrap(),
+        nodes: crate::node_read::read(&native.feature_histories, &datums, lanes).unwrap(),
         parameters: crate::history::parameters::project_parameters(&ctx, &native.feature_histories)
             .unwrap(),
         ..Default::default()
@@ -913,7 +913,7 @@ fn a_configuration_only_unread_boolean_does_not_overwrite_a_known_base_boolean()
     let datums = Datums::default();
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let stated = crate::design_read::DesignRead {
-        nodes: crate::design_read::nodes::read(&native.feature_histories, &datums, lanes).unwrap(),
+        nodes: crate::node_read::read(&native.feature_histories, &datums, lanes).unwrap(),
         parameters: crate::history::parameters::project_parameters(&ctx, &native.feature_histories)
             .unwrap(),
         ..Default::default()
@@ -1123,11 +1123,41 @@ fn a_table_pattern_retains_supported_frames_across_configurations_when_another_l
     ];
 
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let shared_datums = Datums::read(&ctx, &native.feature_histories, &lanes, None).unwrap();
-    let active_datums = Datums::read(&ctx, &native.feature_histories, &lanes[0..1], None).unwrap();
-    let second_datums = Datums::read(&ctx, &native.feature_histories, &lanes[1..2], None).unwrap();
-    let other_datums = Datums::read(&ctx, &native.feature_histories, &lanes[2..3], None).unwrap();
-    let derived_datums = Datums::read(&ctx, &native.feature_histories, &lanes[3..4], None).unwrap();
+    let shared_datums = Datums::read(
+        &native.feature_histories,
+        &lanes,
+        None,
+        &mut StreamVotes::default(),
+    )
+    .unwrap();
+    let active_datums = Datums::read(
+        &native.feature_histories,
+        &lanes[0..1],
+        None,
+        &mut StreamVotes::default(),
+    )
+    .unwrap();
+    let second_datums = Datums::read(
+        &native.feature_histories,
+        &lanes[1..2],
+        None,
+        &mut StreamVotes::default(),
+    )
+    .unwrap();
+    let other_datums = Datums::read(
+        &native.feature_histories,
+        &lanes[2..3],
+        None,
+        &mut StreamVotes::default(),
+    )
+    .unwrap();
+    let derived_datums = Datums::read(
+        &native.feature_histories,
+        &lanes[3..4],
+        None,
+        &mut StreamVotes::default(),
+    )
+    .unwrap();
     assert!(!shared_datums.frames.contains_key(&csys_record_id));
     assert!(active_datums.frames.contains_key(&csys_record_id));
     assert!(second_datums.frames.contains_key(&csys_record_id));
@@ -1149,8 +1179,7 @@ fn a_table_pattern_retains_supported_frames_across_configurations_when_another_l
     ]);
 
     let stated = crate::design_read::DesignRead {
-        nodes: crate::design_read::nodes::read(&native.feature_histories, &shared_datums, &lanes)
-            .unwrap(),
+        nodes: crate::node_read::read(&native.feature_histories, &shared_datums, &lanes).unwrap(),
         parameters: crate::history::parameters::project_parameters(&ctx, &native.feature_histories)
             .unwrap(),
         ..Default::default()
@@ -1647,7 +1676,7 @@ fn multi_configuration_circular_pattern_unstated_axis_does_not_report_axis_unrea
     let datums = Datums::default();
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let stated = crate::design_read::DesignRead {
-        nodes: crate::design_read::nodes::read(&native.feature_histories, &datums, lanes).unwrap(),
+        nodes: crate::node_read::read(&native.feature_histories, &datums, lanes).unwrap(),
         parameters: crate::history::parameters::project_parameters(&ctx, &native.feature_histories)
             .unwrap(),
         ..Default::default()
@@ -1783,8 +1812,7 @@ fn multi_configuration_settled_swept_boolean_does_not_remain_unread() {
     );
     let datums_unresolved = Datums::default();
     let stated = crate::design_read::DesignRead {
-        nodes: crate::design_read::nodes::read(&native.feature_histories, &datums_resolved, lanes)
-            .unwrap(),
+        nodes: crate::node_read::read(&native.feature_histories, &datums_resolved, lanes).unwrap(),
         parameters: crate::history::parameters::project_parameters(&ctx, &native.feature_histories)
             .unwrap(),
         ..Default::default()

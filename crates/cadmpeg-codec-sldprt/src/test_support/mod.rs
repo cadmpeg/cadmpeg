@@ -245,7 +245,7 @@ fn fixture_native_envelope_context(
     }
     ir.state_root_definition(
         &cadmpeg_core::decode::test_support::service_decode_context(),
-        crate::decode::root_definition_id(),
+        crate::assembly::root_definition_id(),
         cadmpeg_ir::products::ExternalDocument::default(),
     )?;
     Ok((ir, fidelity))
@@ -271,7 +271,7 @@ pub(crate) fn assert_edit_declined(
 ) {
     let mut decoded = cadmpeg_test_support::EditableDecodeResult::from(decode_bytes(source));
     native::update_sldprt_native(&mut decoded.ir_mut(), edit);
-    assert!(crate::resolved_features::validate::validate_native(
+    assert!(crate::validate::validate_native(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         cadmpeg_ir::codec::Codec::native_token(&SldprtCodec),
         decoded.ir()
@@ -312,7 +312,7 @@ pub(crate) fn set_parameter(
         .unwrap()
         .set_dimension(
             parameter,
-            cadmpeg_ir::design::edit::Literal::Number {
+            cadmpeg_ir::edit::Literal::Number {
                 value: cadmpeg_ir::scalar::FiniteReal::new(value).expect("a finite value"),
                 unit: Unit::from(unit),
             },

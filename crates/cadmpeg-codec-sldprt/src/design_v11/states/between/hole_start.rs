@@ -18,8 +18,8 @@ use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{MemberOrder, Members, PickTarget, Picked, Picks, Selection};
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface};
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{BodyId, FaceId, SurfaceId};
-use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::owners::BodyOwners;
 use cadmpeg_ir::topology::{Face, Region, Shell};
@@ -339,11 +339,7 @@ fn placement_frame<'a>(
 }
 
 fn on_sketch(plane: &PlaneSurface, frame: &FrameValue) -> bool {
-    let plane = FacePlane {
-        origin: plane.origin().get(),
-        normal: *plane.frame().axis().as_raw(),
-    };
-    plane.holds(frame.origin.get(), *frame.z_axis.as_raw())
+    FacePlane::of(plane).holds(frame.origin.get(), *frame.z_axis.as_raw())
 }
 
 fn set_resolved<O: MemberOrder>(selection: &mut Selection<O>, face: &FaceId) -> bool {

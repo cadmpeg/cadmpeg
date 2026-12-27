@@ -17,21 +17,8 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
 
 use crate::layout::archive_prefix;
-use crate::package::is_model_name;
+use crate::package::{has_archive_prefix, is_model_name, ARCHIVE_PREFIX_LEN};
 use crate::stream::{self, COMMENT_PREFIX};
-
-pub(crate) const ARCHIVE_PREFIX_LEN: usize = archive_prefix::LEN;
-
-/// Whether `bytes` begins with the fixed header and sentinel of the 92-byte
-/// eDrawings archive prefix.
-pub(crate) fn has_archive_prefix(bytes: &[u8]) -> bool {
-    bytes.len() >= archive_prefix::LEN
-        && bytes.starts_with(&archive_prefix::MAGIC_VALUE)
-        && bytes
-            .get(archive_prefix::LABEL..archive_prefix::LABEL + archive_prefix::LABEL_VALUE.len())
-            == Some(&archive_prefix::LABEL_VALUE)
-        && View::u32_le_at(bytes, archive_prefix::SENTINEL) == Some(archive_prefix::SENTINEL_VALUE)
-}
 
 fn starts_with_prefix_head(bytes: &[u8]) -> bool {
     bytes.starts_with(&archive_prefix::MAGIC_VALUE)
@@ -41,7 +28,7 @@ fn starts_with_prefix_head(bytes: &[u8]) -> bool {
 }
 
 pub(crate) fn confidence(ctx: &DecodeContext<'_>, prefix: &[u8]) -> Result<Confidence, CodecError> {
-    if stream::has_comment(prefix) {
+    if stream::declared_version(View::over_retained(prefix)).is_some() {
         return Ok(Confidence::High);
     }
     let candidate = if starts_with_prefix_head(prefix) {
@@ -56,9 +43,8 @@ pub(crate) fn confidence(ctx: &DecodeContext<'_>, prefix: &[u8]) -> Result<Confi
         head.starts_with(COMMENT_PREFIX)
     })?;
     Ok(match evidence {
-        PackageEvidence::Signed => Confidence::High,
-        PackageEvidence::Named | PackageEvidence::Listed => Confidence::Medium,
-        PackageEvidence::Zip | PackageEvidence::None => Confidence::No,
+        PackageEvidence::Zip => Confidence::No,
+        found => found.confidence(),
     })
 }
 
