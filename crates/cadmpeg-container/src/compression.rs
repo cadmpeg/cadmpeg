@@ -439,7 +439,7 @@ pub fn inflate_deflate<'a>(
     source: View<'_>,
     spec: ExpandSpec,
 ) -> Result<View<'a>, CodecError> {
-    Ok(whole_writer(ctx, source, spec, false)?.finalize()?)
+    whole_writer(ctx, source, spec, false)?.finalize()
 }
 
 /// Inflates a raw-DEFLATE member into an owned buffer without copying arena output.
@@ -448,7 +448,7 @@ pub fn inflate_deflate_owned(
     source: View<'_>,
     spec: ExpandSpec,
 ) -> Result<Vec<u8>, CodecError> {
-    Ok(whole_writer(ctx, source, spec, false)?.finalize_owned()?)
+    whole_writer(ctx, source, spec, false)?.finalize_owned()
 }
 
 /// The expansion of the raw-DEFLATE member that starts at `source`, and the

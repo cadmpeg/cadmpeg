@@ -108,10 +108,18 @@ impl<'a, 'b> ScanZip<'a, 'b> {
         } else {
             Self::read_candidates(&mut bytes, budget, &ends, &mut records)?
         };
-        if matches!(directory, Sole::Absent(_)) && start > 0 {
-            let (start, tail) = bytes.tail(FOOTER_WINDOW)?;
-            (ends, records) = candidates(tail, start);
-            directory = Self::read_candidates(&mut bytes, budget, &ends, &mut records)?;
+        if let Sole::Absent(eof_reason) = directory {
+            directory = if start > 0 {
+                let (tail_start, tail) = bytes.tail(FOOTER_WINDOW)?;
+                (ends, records) = candidates(tail, tail_start);
+                ends.retain(|end| end.end + u64_from_index(end_record::LEN) != bytes.length);
+                match Self::read_candidates(&mut bytes, budget, &ends, &mut records)? {
+                    Sole::Absent(None) => Sole::Absent(eof_reason),
+                    other => other,
+                }
+            } else {
+                Sole::Absent(eof_reason)
+            };
         }
         match directory {
             Sole::One(directory) => Ok(Self {
@@ -241,6 +249,10 @@ impl Directory {
         budget: &ScanBudget<'_>,
         claim: &DirectoryClaim,
     ) -> Result<Self, StopReason> {
+        claim
+            .end
+            .checked_sub(claim.size)
+            .ok_or_else(|| malformed("ZIP directory extent"))?;
         let storage = usize::try_from(claim.size)
             .ok()
             .and_then(|size| bounded_len(claim.entries, central_header::LEN, size))
