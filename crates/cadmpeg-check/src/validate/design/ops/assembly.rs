@@ -519,13 +519,8 @@ pub(super) fn check_component_pattern(
 }
 
 fn path_occurrences(path: &OccurrencePath) -> Option<Vec<&str>> {
-    path.0
-        .iter()
-        .map(|step| match &step.occurrence {
-            StepRef::Occurrence(id) => Some(id.as_str()),
-            StepRef::Native(_) => None,
-        })
-        .collect()
+    path.occurrence_ids()
+        .map(|ids| ids.into_iter().map(OccurrenceId::as_str).collect())
 }
 
 /// The definition that owns the selections of a site's feature: its

@@ -28,13 +28,20 @@ use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 mod helix_hand;
 
 /// Whether the state after `thread` follows the state after `hole` on the same
-/// result bodies.
+/// result bodies. A result without a current body has the ids of its slots,
+/// where the history of neither scope is inferred.
 pub(super) fn continues(hole: &DesignParameterScope, thread: &DesignParameterScope) -> bool {
+    let consumed = || {
+        !hole.unbound_outputs.is_empty()
+            && thread.unbound_outputs == hole.unbound_outputs
+            && !hole.history_inferred
+            && !thread.history_inferred
+    };
     hole.history_state_id().is_some()
         && thread.previous_history_state_id() == hole.history_state_id()
         && thread.history_state_id().is_some()
-        && !hole.output_bodies.is_empty()
         && thread.output_bodies == hole.output_bodies
+        && (!hole.output_bodies.is_empty() || consumed())
 }
 
 pub(super) fn thread(
@@ -413,4 +420,4 @@ fn spec(
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
