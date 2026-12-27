@@ -3523,6 +3523,12 @@ fn complete_stream_lanes(
                 },
             )?;
         drop(permit);
+        stated_lanes.retain(|&(position, side)| {
+            ir.geometry
+                .procedural_curves
+                .get(position)
+                .is_some_and(|procedural| !completion_ledger.chart_completed(&procedural.id, side))
+        });
     }
     completion_geometry_budget.clear_blend_frame_cache();
     if derive_lanes {
