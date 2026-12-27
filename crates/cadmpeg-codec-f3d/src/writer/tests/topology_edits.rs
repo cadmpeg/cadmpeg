@@ -95,8 +95,52 @@ fn body_key_edit_does_not_rewrite_ordinal_design_selector() {
 
 #[test]
 fn body_key_edit_joins_design_body_binding_offset_when_unlisted_elsewhere() {
-    let edits =
-        ordinal_blob_body_key_edit(Some("BREP.source.smb"), true, false).expect("body-key edit");
+    let body = cadmpeg_ir::ids::BodyId::mint("f3d:brep:entity#1").expect("identity grammar");
+    let mut baseline = cadmpeg_f3d_native::native::F3dNative::default();
+    baseline
+        .body_native_keys
+        .push(cadmpeg_asm::brep::records::BodyNativeKey {
+            source_namespace: cadmpeg_asm::brep::records::identity::NativeRecordNamespace::new(
+                cadmpeg_f3d_native::ids::ID_FORMAT,
+            ),
+            body: body.clone(),
+            record_index: 1,
+            body_ordinal: 0,
+            source_brep: Some("BREP.source.smb".into()),
+            asm_body_key: Some(436),
+        });
+    baseline.design_body_bindings.push(
+        cadmpeg_f3d_native::records::bodies::DesignBodyBinding::try_from(
+            cadmpeg_f3d_native::records::bodies::DesignBodyBindingWire {
+                id: "f3d:Design1/BulkStream.dat:design-body-binding#40".into(),
+                stream: "Design1/BulkStream.dat".into(),
+                pair_count: 1,
+                pair_ordinal: 0,
+                asm_body_key: 436,
+                asm_body_key_offset: 40,
+                entity_suffix: 1,
+                entity_suffix_offset: 48,
+                blob_name: "BREP.source.smb".into(),
+                blob_name_offset: 60,
+                body: Some(body),
+                component_owner: None,
+                component_owner_unresolved: false,
+                history_only: false,
+                selector_ordinal: false,
+                consumers: Vec::new(),
+            },
+        )
+        .unwrap(),
+    );
+    let mut target = baseline.clone();
+    target.body_native_keys[0].asm_body_key = Some(500);
+    let edits = crate::writer::patch::edits::validate_body_native_key_edits(
+        crate::writer::patch::edits::PatchNatives {
+            baseline: Some(&baseline),
+            target: Some(&target),
+        },
+    )
+    .expect("body-key edit");
 
     assert_eq!(edits.asm.get(&1), Some(&500));
     assert!(

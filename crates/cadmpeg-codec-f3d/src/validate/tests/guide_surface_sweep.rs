@@ -95,8 +95,9 @@ fn guide_surface_sweep_accepts_body_group_for_join_cut_and_intersect() {
         scope
             .try_edit(|draft| {
                 draft.byte_offset = 0;
-                draft.frame_length = 100;
-                draft.paired_byte_offset = 100;
+                draft.frame_length = 200;
+                draft.paired_byte_offset = 200;
+                draft.reference_count_offset = 9;
                 draft.reference_members = ReferenceRun::unlocated(vec![11, 12, 13, 14, 15]);
                 draft.layout_fixture_references();
                 draft.layout_fixture_tail();

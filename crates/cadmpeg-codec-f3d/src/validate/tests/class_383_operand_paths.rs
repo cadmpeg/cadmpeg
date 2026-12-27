@@ -158,10 +158,10 @@ fn class_383_assemble_scope_with_class_378_locators_is_valid() {
                 local_ordinal: ordinal_u32,
                 evaluated_value: 0.0,
                 evaluated_value_offset: 140 + ordinal_u64 * 10,
-                parameter_record_index: 500 + ordinal_u32,
+                parameter_record_index: members[ref_ordinal] + 1,
                 owned_ordinal: 0,
                 variant: None,
-                companion_record_index: 600 + ordinal_u32,
+                companion_record_index: members[ref_ordinal] + 2,
             })
             .unwrap()
         })
