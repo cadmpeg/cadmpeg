@@ -12,6 +12,7 @@ use crate::layout::extrusion_sparse_operation_trailer as sparse_tr;
 use crate::layout::mfc_new_class_header as class_hdr;
 use crate::records::ObjectId;
 use crate::records::{Feature, FeatureInputLane, FeatureInputName};
+use crate::sole::{sole, unanimous};
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_ir::design::options::BooleanOp;
 use std::collections::HashMap;
@@ -25,15 +26,16 @@ pub(super) fn repeated_class_token(payload: &[u8], name_offset: usize) -> Option
     View::u16_le_at(payload, start)
 }
 
+/// The operation code of the candidate paddings: the declared one, else what all of them read.
 fn consistent_operation_code(
     mut candidates: impl Iterator<Item = u32>,
     padding_declared: bool,
 ) -> Option<u32> {
-    let first = candidates.next()?;
-    if !padding_declared && candidates.any(|candidate| candidate != first) {
-        return None;
+    if padding_declared {
+        candidates.next()
+    } else {
+        unanimous(candidates)
     }
-    Some(first)
 }
 
 fn feature_operation_code(
@@ -136,17 +138,13 @@ pub(crate) fn revolution_operation_of(
     if matches!(class, Some("moRevCut_c" | "moRevCutThin_c")) {
         return Some(BooleanOp::Cut);
     }
-    let mut operations = lane_names.iter().filter_map(|(lane, names)| {
+    unanimous(lane_names.iter().filter_map(|(lane, names)| {
         let name = names.of(record)?;
         revolution_operation(
             class,
             feature_operation_code(lane, name, class, form_padding)?,
         )
-    });
-    let first = operations.next()?;
-    operations
-        .all(|operation| operation == first)
-        .then_some(first)
+    }))
 }
 
 pub(crate) fn sweep_joins(
@@ -526,7 +524,7 @@ fn split_line_source_sketch<'a>(
         return None;
     }
     let source = feature.source_value()?;
-    let mut candidates = history_features.iter().filter(|candidate| {
+    sole(history_features.iter().filter(|candidate| {
         candidate.parent == feature.parent
             && classify(candidate) == Some(FeatureClass::Sketch)
             && candidate.input_class.as_deref() == Some("moProfileFeature_c")
@@ -534,9 +532,7 @@ fn split_line_source_sketch<'a>(
             && candidate
                 .source_value()
                 .is_some_and(|candidate_source| candidate_source > 0 && candidate_source < source)
-    });
-    let tool = candidates.next()?;
-    candidates.next().is_none().then_some(tool)
+    }))
 }
 
 #[cfg(test)]

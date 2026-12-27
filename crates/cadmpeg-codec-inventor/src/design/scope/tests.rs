@@ -192,3 +192,122 @@ fn assembly_table_nodes_name_the_browser_root_as_their_owner() {
     resolve_assembly_scopes(&[root(0)], &[table(5, 2)], &mut scopes);
     assert!(scopes.of("segment", context, 15, "Thickness").is_none());
 }
+
+fn parameter_table_with(
+    ordinal: u32,
+    context: u32,
+    members: &[u32],
+    names: &[(&str, u32)],
+) -> PmDcParameterTable {
+    let mut bytes = Vec::new();
+    push_fields(&mut bytes, "u32:0 u16:1 u32:0 u32:0x100");
+    push_u32(&mut bytes, context);
+    push_fields(&mut bytes, "u16:2 u16:0x3000");
+    push_u32(&mut bytes, u32::try_from(members.len()).expect("len"));
+    if !members.is_empty() {
+        push_u32(&mut bytes, u32::try_from(members.len()).expect("len"));
+        push_u32(&mut bytes, 0);
+        for &member in members {
+            push_u32(&mut bytes, member);
+        }
+    }
+    push_fields(&mut bytes, "u16:6 u16:0x3000");
+    push_u32(&mut bytes, u32::try_from(names.len()).expect("len"));
+    if !names.is_empty() {
+        push_u32(&mut bytes, 0);
+        push_u32(&mut bytes, 0);
+        for &(name, reference) in names {
+            push_utf16(&mut bytes, name);
+            push_u32(&mut bytes, reference);
+        }
+    }
+    let payload = with_view(&bytes, |ctx, view| {
+        parse_parameter_table(ctx, view, 25).expect("parameter table parses")
+    });
+    located(payload, PARAMETER_TABLE_TYPE, ordinal)
+}
+
+#[test]
+fn empty_secondary_document_table_delegates_disjoint_members_to_primary_names() {
+    let doc_root = root(0, 0x8000_0003, DOCUMENT_SEGMENT);
+    let primary = parameter_table_with(
+        2,
+        0x8000_0001,
+        &[0x8000_0010, 0x8000_0012],
+        &[
+            ("Primary", 0x8000_0010),
+            ("Spilled", 0x8000_0011),
+            ("Overlap", 0x8000_0012),
+            ("Unlisted", 0x8000_0013),
+            ("Dup", 0x8000_0014),
+            ("Dup", 0x8000_0014),
+            ("Contested", 0x8000_0015),
+        ],
+    );
+    let secondary = parameter_table_with(
+        5,
+        0x8000_0001,
+        &[0x8000_0011, 0x8000_0012, 0x8000_0014, 0x8000_0015],
+        &[],
+    );
+    let rival = parameter_table_with(6, 0x8000_0001, &[0x8000_0015], &[]);
+    let wrong_context = parameter_table_with(7, 0, &[0x8000_0013], &[]);
+    let scopes = resolve_scopes(
+        &[doc_root],
+        &[primary, secondary, rival, wrong_context],
+        &segments(),
+    )
+    .expect("scopes resolve");
+    let of = |context: u32, ordinal: u32, name: &str| {
+        scopes.of(
+            "segment",
+            PmDcReference::from_packed(context),
+            ordinal,
+            name,
+        )
+    };
+    assert_eq!(
+        of(0x8000_0003, 15, "Primary"),
+        Some(&ParameterScope::Document)
+    );
+    assert_eq!(
+        of(0x8000_0006, 16, "Spilled"),
+        Some(&ParameterScope::Document)
+    );
+    // Wrong name, overlap with primary members, unlisted member, duplicate primary name,
+    // member claimed by two secondary tables, and wrong-context table are all refused.
+    assert_eq!(of(0x8000_0006, 16, "Other"), None);
+    assert_eq!(of(0x8000_0006, 17, "Overlap"), None);
+    assert_eq!(of(0x8000_0006, 18, "Unlisted"), None);
+    assert_eq!(of(0x8000_0006, 19, "Dup"), None);
+    assert_eq!(of(0x8000_0006, 20, "Contested"), None);
+    assert_eq!(of(0x8000_0007, 20, "Contested"), None);
+    assert_eq!(of(0x8000_0008, 18, "Unlisted"), None);
+}
+
+#[test]
+fn empty_secondary_flat_pattern_table_remains_unresolved() {
+    let roots = vec![
+        root(0, 0x8000_0003, DOCUMENT_SEGMENT),
+        root(10, 0x8000_000c, FLAT_SEGMENT),
+    ];
+    let doc_primary = parameter_table_with(2, 0x8000_0001, &[], &[]);
+    let flat_primary =
+        parameter_table_with(11, 0x8000_000b, &[0x8000_0010], &[("Spilled", 0x8000_0011)]);
+    let flat_secondary = parameter_table_with(12, 0x8000_000b, &[0x8000_0011], &[]);
+    let scopes = resolve_scopes(
+        &roots,
+        &[doc_primary, flat_primary, flat_secondary],
+        &segments(),
+    )
+    .expect("scopes resolve");
+    assert_eq!(
+        scopes.of(
+            "segment",
+            PmDcReference::from_packed(0x8000_000d),
+            16,
+            "Spilled"
+        ),
+        None
+    );
+}

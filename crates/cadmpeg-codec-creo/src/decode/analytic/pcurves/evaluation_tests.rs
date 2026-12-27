@@ -65,10 +65,11 @@ fn upper_semicircle_range(chart_points: &[[f64; 2]]) -> [f64; 2] {
         )
         .expect("plane"),
     ));
-    let surfaces = [10_u32, 11].map(|face| Surface {
-        id: SurfaceId::mint(format!("creo:visibgeom:surface#{face}")).expect("surface identity"),
-        geometry: plane.clone(),
-        source_object: None,
+    let surfaces = [10_u32, 11].map(|face| {
+        Surface::new(
+            SurfaceId::mint(format!("creo:visibgeom:surface#{face}")).expect("surface identity"),
+            plane.clone(),
+        )
     });
     let mut scan = crate::test_support::empty_container_scan();
     scan.curves

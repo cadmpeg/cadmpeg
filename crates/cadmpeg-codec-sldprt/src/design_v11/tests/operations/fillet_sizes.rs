@@ -1,5 +1,6 @@
 //! The sizes that the object of a fillet gives to its edges and its vertices.
 
+use crate::test_support::carchive::walk_of;
 use cadmpeg_ir::design::feature::FeatureOperation as Operation;
 use cadmpeg_ir::design::ops::dressup::{
     FilletProfile, FilletSection, FilletSet, FilletSize, StationAt,
@@ -68,10 +69,10 @@ fn set(
         name: (*name).to_owned(),
         edge: edge.clone(),
     });
-    exact.insert_edge_radii(&lane.id, radii.collect());
+    walk_of(&mut exact, &lane.id).edge_radii = radii.collect();
     let lists = lists.into_iter();
     let lists = lists.map(|members| WalkedList { at, members });
-    exact.insert_fillet_lists(&lane.id, lists.collect());
+    walk_of(&mut exact, &lane.id).fillet_lists = lists.collect();
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
     objects.witnessed.exact_profiles = &exact;
     let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
