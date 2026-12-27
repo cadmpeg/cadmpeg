@@ -491,7 +491,7 @@ See [`formats/creo_prt.md`](formats/creo_prt.md), [`formats/creo_prt-coverage.md
 
 <!-- /generated: dialects pvz -->
 
-Connected B-rep from `.ol` exact-geometry streams establishes L3. Absence of feature history blocks L4. `pvz:pvs-0302` has no recorded evaluation and is a listed gap under scoring rule 2.
+Connected B-rep from `.ol` exact-geometry streams establishes L3. L4 and L6 are inapplicable to Creo View packages; open carrier and face-appearance gaps block L5. `pvz:pvs-0302` has no recorded evaluation and is a listed gap under scoring rule 2.
 
 ### Read profile
 
@@ -520,7 +520,7 @@ See [`formats/creo_view_pvz.md`](formats/creo_view_pvz.md) and [`formats/creo_vi
 
 <!-- /generated: dialects edrawings -->
 
-Placed faceted bodies reconstructed from HSF display meshes establish L2 (`edrawings:hsf-19-10`, `edrawings:hsf-20-90`, and `18-00`/`19-00` for SolidWorks direct exports).
+Placed faceted bodies reconstructed from HSF display meshes establish L2 (`edrawings:hsf-19-10`, `edrawings:hsf-20-90`, and `18-00`/`19-00` for SolidWorks direct exports). L4 and L6 are inapplicable to eDrawings files.
 
 ### Read profile
 
@@ -594,7 +594,7 @@ See [`formats/alibre.md`](formats/alibre.md) and [`formats/alibre-open-items.md`
 
 <!-- /generated: dialects usd -->
 
-Placed meshes, NURBS geometry, intrinsic primitives, and `BrepArray` bodies scaled to millimeters establish L2.
+Placed meshes, NURBS geometry, intrinsic primitives, and `BrepArray` bodies scaled to millimeters establish L2. L4 and L6 are inapplicable to OpenUSD layers.
 
 ### Read profile
 
@@ -795,6 +795,8 @@ See [`formats/onshape.md`](formats/onshape.md) and [`formats/onshape-open-items.
 | `xt:unknown`         | refused  | none    |
 
 <!-- /generated: dialects xt -->
+
+Feature history (L4), design completeness (L6), and assemblies (L7) are inapplicable to bare transmit streams.
 
 ### Read profile
 
@@ -1055,7 +1057,7 @@ See [`formats/rvt.md`](formats/rvt.md) and [`formats/rvt-open-items.md`](formats
 
 <!-- /generated: dialects jt -->
 
-Content detection, container inspection, bounded ZLIB and LZMA segment decompression, LSG scene-graph traversal, transforms, materials, external partition links (`Storage::External`), Range-LOD finest-branch selection, and JT 9 topologically compressed `Int32CDP2` tri-strip mesh decoding through the shared `cadmpeg-jt` crate establish L1. Embedded XT B-Rep (type-17 Parasolid) decoding, JT 8 and JT 10 tri-strip shape-LOD decoders, and semantic PMI segments block L2 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml). Code-built synthetic golden snapshots cover inspect and decode without committed binary fixtures, so the admitted dialect rows remain `detected`.
+Content detection, container inspection, bounded ZLIB and LZMA segment decompression, LSG scene-graph traversal, transforms, materials, external partition links (`Storage::External`), Range-LOD finest-branch selection, and JT 9 topologically compressed `Int32CDP2` tri-strip mesh decoding through the shared `cadmpeg-jt` crate establish L1. Embedded XT B-Rep (type-17 Parasolid) decoding, JT 8 and JT 10 tri-strip shape-LOD decoders, and semantic PMI segments block L2 and above. L4 and L6 are inapplicable to JT files. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml). Code-built synthetic golden snapshots cover inspect and decode without committed binary fixtures, so the admitted dialect rows remain `detected`.
 
 ### Read profile
 

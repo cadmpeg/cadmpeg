@@ -479,41 +479,58 @@ class TestFormatBlocks(SupportCase):
     def test_missing_scored_identity(self):
         self.assertFires(GOOD_SUPPORT.replace('"demo:two"]', '"demo:gone"]', 1), "has no identity row")
 
-    def test_optional_summary_fields_validate(self):
+    def test_inapplicable_and_extras_validate(self):
         writable = GOOD_SUPPORT.replace('write = "none"', 'write = "emitted"', 1).replace(
             "level = 2",
-            'level = 2\ngroup = "cad"\nread_geometry = "partial"\nread_design = "partial"\nwrite_geometry = "partial"\nwrite_design = "partial"',
+            'level = 2\nextras = { read_design = "partial", write_geometry = "full", write_design = "partial" }',
             1,
         )
         self.assertClean(writable)
+        exempt = GOOD_SUPPORT.replace("level = 2", "level = 2\ninapplicable = [4, 6]", 1)
+        self.assertClean(exempt)
 
-    def test_invalid_group_fails(self):
+    def test_inapplicable_must_be_strictly_ascending_digits(self):
         self.assertFires(
-            GOOD_SUPPORT.replace("level = 2", 'level = 2\ngroup = "mesh"', 1),
-            "group must be one of cad, exchange",
+            GOOD_SUPPORT.replace("level = 2", "level = 2\ninapplicable = [6, 4]", 1),
+            "inapplicable levels must be strictly ascending without duplicates",
+        )
+        self.assertFires(
+            GOOD_SUPPORT.replace("level = 2", "level = 2\ninapplicable = [10]", 1),
+            "inapplicable level must be an integer from 0 through 9",
         )
 
-    def test_invalid_capability_value_fails(self):
+    def test_unknown_extra_or_value_fails(self):
         self.assertFires(
-            GOOD_SUPPORT.replace("level = 2", 'level = 2\nread_geometry = "inapplicable"', 1),
-            "read_geometry must be one of full, partial, none",
+            GOOD_SUPPORT.replace("level = 2", 'level = 2\nextras = { mesh = "partial" }', 1),
+            "unknown extra mesh",
+        )
+        self.assertFires(
+            GOOD_SUPPORT.replace("level = 2", 'level = 2\nextras = { read_design = "none" }', 1),
+            "extras.read_design must be one of partial, full",
         )
 
-    def test_exchange_format_cannot_declare_design_capability(self):
+    def test_extras_cannot_contradict_inapplicable_design_levels(self):
         self.assertFires(
             GOOD_SUPPORT.replace(
-                "level = 2", 'level = 2\ngroup = "exchange"\nread_design = "partial"', 1
+                "level = 2",
+                'level = 2\ninapplicable = [4, 6]\nextras = { read_design = "partial" }',
+                1,
             ),
-            "exchange format cannot declare read_design = partial",
+            "extras.read_design contradicts inapplicable levels [4, 6]",
         )
 
-    def test_write_capability_requires_writable_dialect(self):
-        read_only = GOOD_SUPPORT.replace('write = "verified"', 'write = "none"').replace(
-            "level = 2", 'level = 2\nwrite_design = "partial"', 1
-        )
+    def test_extras_cannot_duplicate_or_downgrade_base_capability(self):
         self.assertFires(
-            read_only,
-            "write_design = partial requires at least one verified or emitted write dialect",
+            GOOD_SUPPORT.replace(
+                "level = 2", 'level = 2\nextras = { read_geometry = "partial" }', 1
+            ),
+            "duplicates or downgrades base capability partial",
+        )
+
+    def test_write_extra_requires_writable_dialect(self):
+        self.assertFires(
+            GOOD_SUPPORT.replace("level = 2", 'level = 2\nextras = { write_design = "partial" }', 1),
+            "extras.write_design = partial requires at least one verified or emitted write dialect",
         )
 
 

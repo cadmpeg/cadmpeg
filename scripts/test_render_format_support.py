@@ -93,7 +93,7 @@ class HeadlineCase(unittest.TestCase):
 
 
 class ReadmeTableCase(unittest.TestCase):
-    """The root README renders CAD and exchange tables plus an L0 summary line."""
+    """The root README splits on inapplicable design levels and renders an L0 summary line."""
 
     def test_readme_tables_group_sort_and_render_domain_glyphs(self):
         formats = {
@@ -104,7 +104,7 @@ class ReadmeTableCase(unittest.TestCase):
                 "alpha",
                 3,
                 (renderer.Row("alpha:one", "L3", "emitted"),),
-                read_design="partial",
+                extras=(("read_design", "partial"),),
             ),
             "top": renderer.Format(
                 "top",
@@ -113,14 +113,13 @@ class ReadmeTableCase(unittest.TestCase):
                     renderer.Row("top:old", "detected", "preserved"),
                     renderer.Row("top:cur", "L9", "verified"),
                 ),
-                group="exchange",
+                inapplicable=(4, 6),
             ),
             "mid": renderer.Format(
                 "mid",
                 5,
                 (renderer.Row("mid:one", "L5", "emitted"),),
-                write_geometry="full",
-                write_design="partial",
+                extras=(("write_design", "partial"), ("write_geometry", "full")),
             ),
             "early": renderer.Format(
                 "early", 0, (renderer.Row("early:one", "detected", "none"),)
@@ -140,7 +139,7 @@ class ReadmeTableCase(unittest.TestCase):
         cad_headers = [cell.strip() for cell in blocks[0][0].strip("|").split("|")]
         self.assertEqual(
             cad_headers,
-            ["CAD system", "Level", "Read geometry", "Read design", "Write geometry", "Write design"],
+            ["CAD systems", "Level", "Read geometry", "Read design", "Write geometry", "Write design"],
         )
         cad_rows = [
             [cell.strip() for cell in line.strip("|").split("|")]
@@ -155,15 +154,18 @@ class ReadmeTableCase(unittest.TestCase):
             ],
         )
 
-        ex_headers = [cell.strip() for cell in blocks[1][0].strip("|").split("|")]
-        self.assertEqual(ex_headers[0], "Exchange and kernel format")
-        ex_rows = [
+        geom_headers = [cell.strip() for cell in blocks[1][0].strip("|").split("|")]
+        self.assertEqual(
+            geom_headers,
+            ["Formats without design history", "Level", "Read geometry", "Write geometry"],
+        )
+        geom_rows = [
             [cell.strip() for cell in line.strip("|").split("|")]
             for line in blocks[1][2:]
         ]
         self.assertEqual(
-            ex_rows,
-            [["[Top](docs/format-support.md#top)", "L9", "●", "–", "●", "–"]],
+            geom_rows,
+            [["[Top](docs/format-support.md#top)", "L9", "●", "●"]],
         )
 
         self.assertEqual(
@@ -355,7 +357,7 @@ class CommittedCase(unittest.TestCase):
                     headlines.append(line.split("Support: ", 1)[1].split(" (", 1)[0])
                 elif rel == renderer.README_REL and line.startswith("| "):
                     cells = [cell.strip() for cell in line.strip("|").split("|")]
-                    if len(cells) == 6 and cells[1] != "Level" and cells[1].startswith("L"):
+                    if len(cells) in (4, 6) and cells[1] != "Level" and cells[1].startswith("L"):
                         headlines.append(cells[1])
                 elif line.startswith("**Ladder: "):
                     headlines.append(line.removeprefix("**Ladder: ").removesuffix(".**"))

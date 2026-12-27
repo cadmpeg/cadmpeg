@@ -76,22 +76,23 @@ class Row:
 
 @dataclass(frozen=True)
 class Format:
-    """One format's owner-declared level, summary overrides, and rows."""
+    """One format's owner-declared level, inapplicable levels, extras, and rows."""
 
     fmt: str
     level: int | None
     rows: tuple[Row, ...]
-    group: str = "cad"
-    read_geometry: str | None = None
-    read_design: str | None = None
-    write_geometry: str | None = None
-    write_design: str | None = None
+    inapplicable: tuple[int, ...] = ()
+    extras: tuple[tuple[str, str], ...] = ()
 
     @property
     def headline(self) -> str:
         if self.level is None:
             raise RenderError(f"{SUPPORT_REL}: format.{self.fmt} has no level")
         return f"L{self.level}"
+
+    @property
+    def has_design(self) -> bool:
+        return not (4 in self.inapplicable and 6 in self.inapplicable)
 
 
 def load_formats(root: Path) -> dict[str, Format]:
@@ -121,16 +122,24 @@ def load_formats(root: Path) -> dict[str, Format]:
         block = format_levels.get(fmt)
         is_block = isinstance(block, dict)
         level = block.get("level") if is_block else None
-        group = block.get("group") if is_block and isinstance(block.get("group"), str) else "cad"
+        raw_inapp = block.get("inapplicable") if is_block else None
+        inapplicable = (
+            tuple(raw_inapp)
+            if isinstance(raw_inapp, list) and all(isinstance(v, int) for v in raw_inapp)
+            else ()
+        )
+        raw_extras = block.get("extras") if is_block else None
+        extras = (
+            tuple(sorted(raw_extras.items()))
+            if isinstance(raw_extras, dict)
+            else ()
+        )
         result[fmt] = Format(
             fmt=fmt,
             level=level if isinstance(level, int) else None,
             rows=tuple(rows),
-            group=group,
-            read_geometry=block.get("read_geometry") if is_block else None,
-            read_design=block.get("read_design") if is_block else None,
-            write_geometry=block.get("write_geometry") if is_block else None,
-            write_design=block.get("write_design") if is_block else None,
+            inapplicable=inapplicable,
+            extras=extras,
         )
     return result
 
@@ -229,15 +238,14 @@ CAPABILITY_GLYPHS: dict[str, str] = {
     "full": "●",
     "partial": "◐",
     "none": "",
-    "inapplicable": "–",
 }
 CAPABILITY_RANK: dict[str, int] = {
     "full": 2,
     "partial": 1,
     "none": 0,
-    "inapplicable": 0,
 }
-README_ALIGNMENTS = ("left", "center", "center", "center", "center", "center")
+README_CAD_ALIGNMENTS = ("left", "center", "center", "center", "center", "center")
+README_GEOM_ALIGNMENTS = ("left", "center", "center", "center")
 HEADING_EXT = re.compile(r"`(\.[A-Za-z0-9_-]+)`")
 
 
@@ -254,14 +262,23 @@ def _domains(entry: Format) -> tuple[str, str, str, str]:
     assert entry.level is not None
     level = entry.level
     writes = _write_capability(entry) == "Yes"
-    read_geo = entry.read_geometry or ("full" if level >= 3 else "partial" if level == 2 else "none")
-    read_des = entry.read_design or (
-        "inapplicable" if entry.group == "exchange" else "full" if level >= 4 else "none"
+    extras = dict(entry.extras)
+    read_geo = extras.get("read_geometry") or (
+        "full" if level >= 3 else "partial" if level == 2 else "none"
     )
-    write_geo = entry.write_geometry or (
-        "full" if writes and level >= 8 else "partial" if writes else "none"
+    read_des = (
+        "none"
+        if not entry.has_design
+        else extras.get("read_design") or ("full" if level >= 4 else "none")
     )
-    write_des = entry.write_design or ("inapplicable" if entry.group == "exchange" else "none")
+    write_geo = extras.get("write_geometry") or (
+        "full" if level >= 9 else "partial" if writes else "none"
+    )
+    write_des = (
+        "none"
+        if not entry.has_design
+        else extras.get("write_design") or ("full" if level >= 9 else "none")
+    )
     return read_geo, read_des, write_geo, write_des
 
 
@@ -305,7 +322,7 @@ def readme_lines(
 ) -> str:
     by_id = manifests or {}
     cad_rows: list[tuple[tuple, tuple[str, ...]]] = []
-    exchange_rows: list[tuple[tuple, tuple[str, ...]]] = []
+    geom_rows: list[tuple[tuple, tuple[str, ...]]] = []
     l0_links: list[tuple[str, str]] = []
 
     for fmt, profile in profiles.items():
@@ -328,34 +345,50 @@ def readme_lines(
             -CAPABILITY_RANK[read_des],
             name.casefold(),
         )
-        row = (
-            _format_cell(profile, manifest),
-            entry.headline,
-            CAPABILITY_GLYPHS[read_geo],
-            CAPABILITY_GLYPHS[read_des],
-            CAPABILITY_GLYPHS[write_geo],
-            CAPABILITY_GLYPHS[write_des],
-        )
-        (exchange_rows if entry.group == "exchange" else cad_rows).append((sort_key, row))
+        if entry.has_design:
+            cad_rows.append(
+                (
+                    sort_key,
+                    (
+                        _format_cell(profile, manifest),
+                        entry.headline,
+                        CAPABILITY_GLYPHS[read_geo],
+                        CAPABILITY_GLYPHS[read_des],
+                        CAPABILITY_GLYPHS[write_geo],
+                        CAPABILITY_GLYPHS[write_des],
+                    ),
+                )
+            )
+        else:
+            geom_rows.append(
+                (
+                    sort_key,
+                    (
+                        _format_cell(profile, manifest),
+                        entry.headline,
+                        CAPABILITY_GLYPHS[read_geo],
+                        CAPABILITY_GLYPHS[write_geo],
+                    ),
+                )
+            )
 
     sections: list[str] = []
-    columns = ("Level", "Read geometry", "Read design", "Write geometry", "Write design")
     if cad_rows:
         cad_rows.sort(key=lambda item: item[0])
         sections.append(
             _table(
-                ("CAD system", *columns),
+                ("CAD systems", "Level", "Read geometry", "Read design", "Write geometry", "Write design"),
                 [row for _, row in cad_rows],
-                alignments=README_ALIGNMENTS,
+                alignments=README_CAD_ALIGNMENTS,
             )
         )
-    if exchange_rows:
-        exchange_rows.sort(key=lambda item: item[0])
+    if geom_rows:
+        geom_rows.sort(key=lambda item: item[0])
         sections.append(
             _table(
-                ("Exchange and kernel format", *columns),
-                [row for _, row in exchange_rows],
-                alignments=README_ALIGNMENTS,
+                ("Formats without design history", "Level", "Read geometry", "Write geometry"),
+                [row for _, row in geom_rows],
+                alignments=README_GEOM_ALIGNMENTS,
             )
         )
     if l0_links:

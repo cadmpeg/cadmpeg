@@ -50,7 +50,7 @@ See the [CLI guide](crates/cadmpeg/README.md) for all subcommands and options.
 
 <!-- generated: capability-lines -->
 
-| CAD system                                                                                  | Level | Read geometry | Read design | Write geometry | Write design |
+| CAD systems                                                                                 | Level | Read geometry | Read design | Write geometry | Write design |
 | ------------------------------------------------------------------------------------------- | :---: | :-----------: | :---------: | :------------: | :----------: |
 | [SolidCraft](docs/format-support.md#solidcraft-sc-and-solidcraft) `.sc` `.solidcraft`       |   L5  |       ●       |      ●      |       ●        |      ◐       |
 | [FreeCAD](docs/format-support.md#freecad-fcstd) `.FCStd`                                    |   L5  |       ●       |      ●      |       ◐        |      ◐       |
@@ -68,16 +68,16 @@ See the [CLI guide](crates/cadmpeg/README.md) for all subcommands and options.
 | [Solid Edge](docs/format-support.md#solid-edge-par-psm-and-asm) `.par` `.psm` `.asm` `.dft` |   L2  |       ◐       |             |                |              |
 | [Creo](docs/format-support.md#creo-parametric-prt) `.prt` `.asm` `.drw`                     |   L1  |       ◐       |      ◐      |                |              |
 
-| Exchange and kernel format                                                                          | Level | Read geometry | Read design | Write geometry | Write design |
-| --------------------------------------------------------------------------------------------------- | :---: | :-----------: | :---------: | :------------: | :----------: |
-| [IGES](docs/format-support.md#iges) `.iges` `.igs`                                                  |   L9  |       ●       |      –      |       ●        |      –       |
-| [STEP](docs/format-support.md#step-part-21) `.step` `.stp` `.stpz` `.stpa` `.stpx` `.stpxz`         |   L8  |       ●       |      –      |       ●        |      –       |
-| [ACIS](docs/format-support.md#asmacis-bare-satsmtsmbsab-streams) `.sat` `.sab` `.smt` `.smb`        |   L3  |       ●       |      –      |                |      –       |
-| [Creo View](docs/format-support.md#creo-view-pvz) `.pvz`                                            |   L3  |       ●       |      –      |                |      –       |
-| [USD](docs/format-support.md#openusd-layers) `.usd` `.usda` `.usdc` `.usdz`                         |   L2  |       ◐       |      –      |       ◐        |      –       |
-| [eDrawings](docs/format-support.md#solidworks-edrawings-eprt-easm-and-edrw) `.easm` `.edrw` `.eprt` |   L2  |       ◐       |      –      |                |      –       |
-| [JT](docs/format-support.md#siemens-jt-jt) `.jt`                                                    |   L1  |       ◐       |      –      |                |      –       |
-| [Parasolid](docs/format-support.md#parasolid-transmit-files) `.x_b` `.x_t`                          |   L0  |       ◐       |      –      |       ◐        |      –       |
+| Formats without design history                                                                      | Level | Read geometry | Write geometry |
+| --------------------------------------------------------------------------------------------------- | :---: | :-----------: | :------------: |
+| [IGES](docs/format-support.md#iges) `.iges` `.igs`                                                  |   L9  |       ●       |       ●        |
+| [STEP](docs/format-support.md#step-part-21) `.step` `.stp` `.stpz` `.stpa` `.stpx` `.stpxz`         |   L8  |       ●       |       ●        |
+| [ACIS](docs/format-support.md#asmacis-bare-satsmtsmbsab-streams) `.sat` `.sab` `.smt` `.smb`        |   L3  |       ●       |                |
+| [Creo View](docs/format-support.md#creo-view-pvz) `.pvz`                                            |   L3  |       ●       |                |
+| [USD](docs/format-support.md#openusd-layers) `.usd` `.usda` `.usdc` `.usdz`                         |   L2  |       ◐       |       ◐        |
+| [eDrawings](docs/format-support.md#solidworks-edrawings-eprt-easm-and-edrw) `.easm` `.edrw` `.eprt` |   L2  |       ◐       |                |
+| [JT](docs/format-support.md#siemens-jt-jt) `.jt`                                                    |   L1  |       ◐       |                |
+| [Parasolid](docs/format-support.md#parasolid-transmit-files) `.x_b` `.x_t`                          |   L0  |       ◐       |       ◐        |
 
 Container parsed (L0): [3DXML](docs/format-support.md#3dxml-3dxml), [ArchiCAD](docs/format-support.md#graphisoft-archicad-pln-and-pla), [AutoCAD DWG](docs/format-support.md#autocad-dwg), [AutoCAD DXF](docs/format-support.md#autocad-dxf), [Autodesk Alias WIRE](docs/format-support.md#autodesk-alias-wire), [CATIA CGR](docs/format-support.md#catia-graphical-representation-cgr), [CATIA V4](docs/format-support.md#catia-v4-model-and-exp), [IFC](docs/format-support.md#industry-foundation-classes-ifc-and-ifczip), [MicroStation DGN](docs/format-support.md#bentley-microstation-dgn), [Plasticity](docs/format-support.md#plasticity-plasticity), [PRC](docs/format-support.md#prc-and-3d-pdf-prc-and-pdf), [Revit](docs/format-support.md#autodesk-revit-rvt-and-rfa), [SketchUp](docs/format-support.md#sketchup-skp), [SolveSpace](docs/format-support.md#solvespace-slvs), [SpaceClaim / Discovery](docs/format-support.md#ansys-spaceclaim-and-discovery), [ZW3D](docs/format-support.md#zw3d-z3-z3prt-and-z3asm).
 
