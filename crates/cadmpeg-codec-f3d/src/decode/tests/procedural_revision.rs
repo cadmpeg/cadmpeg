@@ -765,7 +765,7 @@ fn decode_retains_generated_translational_extrusion_and_fit_contract() {
     };
     assert_eq!(*direction, cadmpeg_ir::math::Vector3::new(0.0, 0.0, 20.0));
     assert_eq!(
-        parameter_interval.map(cadmpeg_ir::units::FiniteVector::get),
+        parameter_interval.map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints),
         Some([0.25, 0.75])
     );
     assert_eq!(
@@ -809,7 +809,7 @@ fn decode_retains_versioned_nested_translational_extrusion() {
     let parameter_interval = definition_payload.parameter_interval();
     let native_position = definition_payload.native_position();
     assert_eq!(
-        parameter_interval.map(cadmpeg_ir::units::FiniteVector::get),
+        parameter_interval.map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints),
         Some([0.25, 0.75])
     );
     assert_eq!(*direction, cadmpeg_ir::math::Vector3::new(0.0, 0.0, 20.0));
@@ -858,7 +858,7 @@ fn generated_f3d_rewrites_translational_extrusion_header() {
         };
         let mut parameter_interval_value = definition_payload
             .parameter_interval()
-            .map(cadmpeg_ir::units::FiniteVector::get);
+            .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints);
         let parameter_interval = &mut parameter_interval_value;
         let mut direction_value = definition_payload.direction().get();
         let direction = &mut direction_value;
@@ -905,7 +905,7 @@ fn generated_f3d_rewrites_translational_extrusion_header() {
     let direction = definition_payload.direction();
     let native_position = definition_payload.native_position();
     assert_eq!(
-        parameter_interval.map(cadmpeg_ir::units::FiniteVector::get),
+        parameter_interval.map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints),
         Some([-0.5, 1.25])
     );
     assert_eq!(*direction, cadmpeg_ir::math::Vector3::new(5.0, -10.0, 30.0));

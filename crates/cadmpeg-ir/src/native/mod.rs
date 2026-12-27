@@ -788,7 +788,7 @@ impl NativeRecord {
         Ok(Self::stored(id, json.into_boxed_str(), depth, nesting))
     }
 
-    fn to_typed<T: DeserializeOwned>(
+    pub(crate) fn to_typed<T: DeserializeOwned>(
         &self,
         ctx: &DecodeContext<'_>,
     ) -> Result<T, NativeConvertError> {
@@ -1347,19 +1347,11 @@ impl NativeNamespace {
             return self.arena_as_for_decode(ctx, name);
         }
 
-        let mut chunks = Vec::new();
-        let mut start = 0;
-        let mut bytes = 0;
-        for (at, record) in records.iter().enumerate() {
-            let size = record.text_len();
-            if at > start && (at - start == ROWS || bytes + size > BYTES) {
-                chunks.push((&records[start..at], bytes));
-                start = at;
-                bytes = 0;
-            }
-            bytes += size;
-        }
-        chunks.push((&records[start..], bytes));
+        let chunks = cadmpeg_core::parallelism::weighted_runs(
+            records.iter().map(NativeRecord::text_len),
+            ROWS,
+            BYTES,
+        );
         let checkpoint = ctx.checkpoint();
         let workers = workers.min(chunks.len());
         let mut typed = Vec::new();
@@ -1371,7 +1363,8 @@ impl NativeNamespace {
                 weight: 32 << 20,
             },
             |at| {
-                let (rows, bytes) = chunks[at];
+                let rows = &records[chunks[at].clone()];
+                let bytes = rows.iter().map(NativeRecord::text_len).sum::<usize>();
                 let arena = cadmpeg_core::decode::DecodeArena::new();
                 let local = checkpoint.resume(&arena);
                 let values = rows

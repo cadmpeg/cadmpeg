@@ -184,8 +184,7 @@ pub(super) fn decode(
         EXTENT_TO_NEXT
     };
     let body_group = reference(cursor.checked_add(tail::BODY_GROUP)?)?;
-    let (link, link_end) =
-        fixed_relaxed_guid_text(bytes, cursor.checked_add(tail::LINK_GUID)?).ok()??;
+    let (link, link_end) = fixed_relaxed_guid_text(bytes, cursor.checked_add(tail::LINK_GUID)?)?;
     if extent != expected
         || View::u32_le_at(bytes, cursor.checked_add(tail::ONE_WORD)?)? != tail::ONE_WORD_VALUE
         || link.as_str() != NULL_LINK_GUID
