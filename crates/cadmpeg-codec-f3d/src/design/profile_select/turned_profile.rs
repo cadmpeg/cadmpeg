@@ -11,7 +11,7 @@ use super::{
     cap_regions, histories_of_scope, states_of_scope, ScopedExtrudeProfileResolution,
     SketchProfileResolution,
 };
-use crate::design::profiles::PlanarProfileRef;
+use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::design::revolutions::Revolution;
 
 /// Give `revolution` the axis of its new body when its axis selection states
@@ -20,7 +20,7 @@ use crate::design::revolutions::Revolution;
 /// operand in another component has neither.
 pub(super) fn read(
     revolution: &mut Revolution<'_>,
-    profile: &PlanarProfileRef,
+    profile: &ProfileRef,
     resolution: &SketchProfileResolution<'_>,
     scoped: ScopedExtrudeProfileResolution<'_>,
 ) -> Result<Option<(PlanarProfileRef, LossNote)>, CodecError> {
@@ -44,12 +44,17 @@ pub(super) fn read(
         revolution.axis = cap_regions::turned::axis_of_new_bodies(scoped, states);
         revolution.axis_sense = revolution.axis.as_ref().map(|_| DesignAxisSense::NewBody);
     }
-    let (PlanarProfileRef::SketchSelection { sketch, .. }, Some(axis)) =
+    let (ProfileRef::Planar(PlanarProfileRef::SketchSelection { sketch, .. }), Some(axis)) =
         (profile, revolution.axis.as_ref())
     else {
         return Ok(None);
     };
-    let Some(sketch) = resolution.sketches.iter().find(|held| held.id == *sketch) else {
+    let Some(sketch) = resolution
+        .paths
+        .sketches
+        .iter()
+        .find(|held| held.id == *sketch)
+    else {
         return Ok(None);
     };
     let work = scoped.profile_work;

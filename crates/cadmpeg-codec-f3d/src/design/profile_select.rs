@@ -7786,7 +7786,7 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
             if let Some((shown, loss)) =
                 turned_profile::read(revolution, profile, resolution, scoped)?
             {
-                *profile = shown;
+                *profile = ProfileRef::Planar(shown);
                 inferred.insert(revolution.group.clone());
                 losses.push(loss);
             }

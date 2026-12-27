@@ -151,7 +151,7 @@ impl<'a> NewBodies<'a> {
         let mut edges = Vec::new();
         for loop_ in self.index.face_loops(face).ok()?? {
             for coedge in self.index.loop_coedges(*loop_).ok()?? {
-                edges.push(self.index.coedge_by_id(*coedge).ok()??.edge);
+                edges.push(self.index.points.boundaries().coedges.sole(*coedge)?.edge);
             }
         }
         Some(edges)
@@ -159,7 +159,7 @@ impl<'a> NewBodies<'a> {
 
     /// The start and the end of an edge. A closed edge has one vertex.
     fn ends(&self, edge: i64) -> Option<(Point3, Option<Point3>)> {
-        let row = self.index.edge_vertices(edge).ok()??;
+        let row = self.index.points.edge_vertices(edge).ok()??;
         let position = |vertex| self.index.points.sole_vertex_position(vertex);
         let start = position(row.start_vertex)?;
         if row.start_vertex == row.end_vertex {
@@ -927,9 +927,7 @@ pub(in crate::design::profile_select) fn turned_regions(
     let Some(regions) = regions else {
         return Ok(None);
     };
-    let Some(sampled) = refined_samples(sketch, isolated, &regions) else {
-        return Ok(None);
-    };
+    let sampled = refined_samples(sketch, isolated, &regions);
     let Some(pieces) = pieces(&sampled, &flat, isolated)? else {
         return Ok(None);
     };
@@ -951,7 +949,7 @@ pub(in crate::design::profile_select) fn turned_regions(
         !shown.is_empty()
             && !shown
                 .iter()
-                .any(|region| sampled[*region].region.encloses_island)
+                .any(|region| sampled[*region].region.encloses_island())
     }) else {
         return Ok(None);
     };

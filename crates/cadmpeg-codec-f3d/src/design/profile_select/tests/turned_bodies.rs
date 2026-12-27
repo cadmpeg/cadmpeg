@@ -7,7 +7,7 @@ use super::super::{
     bind_loft_and_revolve_sketch_selections, ProfileGeometryWork, SketchProfileResolution,
 };
 use super::coincident_losses::{line, profile_group, sketch_of, STREAM};
-use crate::design::profiles::PlanarProfileRef;
+use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::design::revolutions::Revolution;
 use crate::design::sketches::SketchGeometry;
 use crate::loss::F3dLossCode;
@@ -107,7 +107,11 @@ fn bind(
     let codes = codes.collect();
     let [revolution] = revolutions;
     assert_eq!(revolution.axis.is_some(), revolution.axis_sense.is_some());
-    (revolution.profile, revolution.axis_sense, codes)
+    let profile = match revolution.profile {
+        Some(ProfileRef::Planar(profile)) => Some(profile),
+        _ => None,
+    };
+    (profile, revolution.axis_sense, codes)
 }
 
 #[test]
