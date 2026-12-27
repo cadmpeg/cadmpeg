@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Edge-recipe selectors and the topology recipe structures they name.
 
+use crate::records::serde_column::SliceColumn;
 use serde::Deserialize;
 use serde::Serialize;
 use std::num::NonZeroU32;
@@ -15,34 +16,16 @@ pub struct DesignEdgeRecipeSelectorContext {
     pub boundary_count_matching_edge_slots: Vec<i64>,
 }
 
-struct EdgeRecipeClauseEntries<'a>(&'a [Option<DesignEdgeRecipeSelectorClause>]);
-struct EdgeRecipeClauseSlots<'a>(&'a [Option<DesignEdgeRecipeSelectorClause>]);
-
-impl Serialize for EdgeRecipeClauseEntries<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(
-            self.0
-                .iter()
-                .map(|clause| clause.as_ref().map(|clause| &clause.entry)),
-        )
-    }
-}
-
-impl Serialize for EdgeRecipeClauseSlots<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(
-            self.0
-                .iter()
-                .map(|clause| clause.as_ref().map(|clause| &clause.triplet_edge_slots)),
-        )
-    }
-}
-
 #[derive(Serialize)]
 struct DesignEdgeRecipeSelectorContextRef<'a> {
     selector: i32,
-    clause_entries: EdgeRecipeClauseEntries<'a>,
-    clause_triplet_edge_slots: EdgeRecipeClauseSlots<'a>,
+    clause_entries: SliceColumn<
+        'a,
+        Option<DesignEdgeRecipeSelectorClause>,
+        Option<&'a DesignTopologyRecipeEntry>,
+    >,
+    clause_triplet_edge_slots:
+        SliceColumn<'a, Option<DesignEdgeRecipeSelectorClause>, Option<&'a [Vec<i64>; 2]>>,
     incidence_matching_edge_slots: &'a [i64],
     #[serde(skip_serializing_if = "Option::is_none")]
     unique_incidence_edge_slot: Option<i64>,
@@ -53,8 +36,12 @@ impl Serialize for DesignEdgeRecipeSelectorContext {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         DesignEdgeRecipeSelectorContextRef {
             selector: self.selector,
-            clause_entries: EdgeRecipeClauseEntries(&self.clauses),
-            clause_triplet_edge_slots: EdgeRecipeClauseSlots(&self.clauses),
+            clause_entries: SliceColumn::new(&self.clauses, |clause| {
+                clause.as_ref().map(|clause| &clause.entry)
+            }),
+            clause_triplet_edge_slots: SliceColumn::new(&self.clauses, |clause| {
+                clause.as_ref().map(|clause| &clause.triplet_edge_slots)
+            }),
             incidence_matching_edge_slots: &self.incidence_matching_edge_slots,
             unique_incidence_edge_slot: self.unique_incidence_edge_slot(),
             boundary_count_matching_edge_slots: &self.boundary_count_matching_edge_slots,

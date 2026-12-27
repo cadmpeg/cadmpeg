@@ -10,7 +10,6 @@ use cadmpeg_ir::scalar::FiniteReal;
 
 use crate::container::ContainerScan;
 use crate::design::assembly::OPERAND_PATH_LOCATOR_TYPE_GUID;
-use crate::layout::{indexed_design_record_header as header, new_component_group_prefix as prefix};
 use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
 use crate::metastream::RecordIndex;
@@ -40,10 +39,7 @@ struct Group {
 }
 
 fn read_group(ctx: &DecodeContext<'_>, mut fields: Fields<'_>) -> Option<Group> {
-    fields.zeros(prefix::FLAG - header::LEN)?;
-    if fields.flag()? {
-        fields.zeros(4)?;
-    }
+    fields.empty_prologue()?;
     let count = fields.count(REFERENCE_LEN + 1)?;
     ctx.retain_bytes(
         u64_from_index(count.checked_mul(std::mem::size_of::<DesignNewComponentRow>())?),

@@ -3,7 +3,6 @@
 use super::mesh;
 use super::meta::CachedDesignPrimaryFrame;
 use crate::container::ContainerScan;
-use crate::design::decode::scopes::shared_frames::zeros_in;
 use crate::layout::indexed_design_record_header as header;
 use crate::layout::mesh_operation_group_prefix as group;
 use crate::layout::mesh_operation_scope_prefix as prefix;
@@ -12,6 +11,7 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::take_reference;
+use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::records::feature::mesh_operation::{
     DesignMeshOperation, DesignMeshSettings, PLANE_CUT_KIND,
 };

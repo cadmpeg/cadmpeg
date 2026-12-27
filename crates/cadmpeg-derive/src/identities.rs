@@ -133,16 +133,8 @@ fn named(owner: &str, tokens: &[TokenTree]) -> Result<Vec<(String, bool)>, Strin
 
 /// Whether an attribute `#[identities(word)]` is at the top of `tokens`.
 fn marked(tokens: &[TokenTree], word: &str) -> bool {
-    tokens.windows(2).any(|pair| {
-        let [TokenTree::Punct(hash), TokenTree::Group(attribute)] = pair else {
-            return false;
-        };
-        let meta: Vec<_> = attribute.stream().into_iter().collect();
-        matches!(meta.as_slice(), [TokenTree::Ident(name), TokenTree::Group(stated)]
-            if hash.as_char() == '#'
-                && name.to_string() == "identities"
-                && stated.stream().to_string() == word)
-    })
+    super::attrs::outer_attrs(tokens, &mut 0, "identities", "Identities")
+        .is_ok_and(|found| found.into_iter().any(|(_, args)| args.to_string() == word))
 }
 
 fn generics(owner: &str, tokens: &[TokenTree]) -> Result<(String, String), String> {

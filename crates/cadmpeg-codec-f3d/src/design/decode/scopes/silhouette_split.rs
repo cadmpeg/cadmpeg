@@ -4,14 +4,13 @@ use super::point_direction::{
     point_direction_carrier_at, selector_identity, PointDirectionBoundary,
 };
 use crate::design::decode::text::fixed_guid_end;
-use crate::layout::{
-    silhouette_split_scope_header as header, silhouette_split_selection_prefix as selection,
-};
+use crate::layout::silhouette_split_selection_prefix as selection;
 use crate::loss::F3dLossCode;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::local_reference_target;
+use cadmpeg_f3d_native::bytes::{empty_prologue_end, marked_references};
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::feature::silhouette_split::{
     DesignSilhouetteDirection, DesignSilhouetteSplit,
@@ -76,18 +75,9 @@ fn prefix(bytes: &[u8], scope: &DesignParameterScope) -> Option<(u32, u32, u32)>
     let start = usize::try_from(scope.byte_offset()).ok()?;
     let table_at = usize::try_from(count_at).ok()?;
     let bytes = bytes.get(..table_at)?;
-    let fixed_header = bytes.get(start..)?.get(..header::LEN)?;
-    if fixed_header[header::ZERO_RUN..header::PROPERTY_FLAG] != [0; 9] {
-        return None;
-    }
     let mut view = View::over_retained(bytes);
-    view.seek(start.checked_add(header::LEN)?)?;
-    match fixed_header[header::PROPERTY_FLAG] {
-        0 => {}
-        1 if view.u32_le()? == 0 => {}
-        _ => return None,
-    }
-    let fixed = view.take(selection::LEN)?;
+    view.seek(empty_prologue_end(bytes, start)?)?;
+    let fixed = view.take(selection::BROWSER_COUNT)?;
     if fixed[selection::ZERO_RUN..selection::CARRIER] != [0; 8]
         || local_reference_target(fixed, selection::CARRIER, false) != Some(carrier)
         || View::u32_le_at(fixed, selection::ZERO_WORD)? != 0
@@ -95,14 +85,8 @@ fn prefix(bytes: &[u8], scope: &DesignParameterScope) -> Option<(u32, u32, u32)>
         return None;
     }
     let mode_word = View::u32_le_at(fixed, selection::RESULT_MODE)?;
-    let browser_count = View::u32_le_at(fixed, selection::BROWSER_COUNT)?;
-    let count = view
-        .counted(u64::from(browser_count), LOCAL_REFERENCE_LEN)?
-        .get();
-    let browser = view.take(count.checked_mul(LOCAL_REFERENCE_LEN)?)?;
-    if !browser.chunks_exact(LOCAL_REFERENCE_LEN).all(|reference| {
-        local_reference_target(reference, 0, false).is_some_and(|target| target != 0)
-    }) || view.u32_le()? != 0
+    if marked_references(&mut view)?.contains(&0)
+        || view.u32_le()? != 0
         || view.u32_le()? != 1
         || local_reference_target(view.take(LOCAL_REFERENCE_LEN)?, 0, false) != Some(group)
     {

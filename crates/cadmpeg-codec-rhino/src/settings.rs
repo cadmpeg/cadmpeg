@@ -1421,6 +1421,13 @@ fn parse_plugin_list(
     Ok(())
 }
 
+/// Validates and skips the earth-anchor chunk.
+///
+/// The openNURBS unset-zero reset (`opennurbs_3dm_settings.cpp:4535-4546`:
+/// `minor_version < 2 && writer_version <= 2348834428` turns all-zero
+/// latitude, longitude, and elevation back into unset) does not apply here
+/// because latitude, longitude, and elevation are not admitted into native or
+/// neutral data.
 fn parse_earth_anchor<'a>(
     data: &'a [u8],
     reader: &mut BoundedReader<'a>,

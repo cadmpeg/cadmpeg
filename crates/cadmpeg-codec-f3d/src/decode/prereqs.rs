@@ -1,7 +1,8 @@
 //! Phase 1 of the Design graph: the Design records that geometry and product
 //! projection read.
 //!
-//! Design-intent decoding reads [`ProductPrereqs`] and never writes it.
+//! Design-intent decoding settles the parameter roles of [`ProductPrereqs`]
+//! once it holds the sketch relations, and writes nothing else of it.
 
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::{decode::DecodeContext, CodecError};
