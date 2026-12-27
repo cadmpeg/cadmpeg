@@ -321,6 +321,23 @@ fn a_helper_line_of_value_zero_joins_points_where_curves_end() {
     );
 }
 
+#[test]
+fn a_curve_record_of_a_deleted_entity_is_a_helper() {
+    let Sample {
+        mut payload, line, ..
+    } = sample();
+    let mut helper = |selector: u16| {
+        payload[line + SELECTOR..line + SELECTOR + 2].copy_from_slice(&selector.to_le_bytes());
+        helper_record(&payload, &SketchRecordLists::new(&payload), line, None)
+    };
+    for selector in [1, 5, 9, 13, 69, 133, 261, 325] {
+        assert_eq!(helper(selector), Some(Helper::Stated), "{selector}");
+    }
+    for selector in [4, 12, 65, 68, 132, 260] {
+        assert_eq!(helper(selector), None, "{selector}");
+    }
+}
+
 /// The u32 after a 48-byte head is `0` for a line that names its points otherwise.
 #[test]
 fn a_line_with_a_short_head_is_no_helper_line() {

@@ -8,6 +8,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::index::records::TopologyRecords;
 use serde::{Deserialize, Serialize};
 
 use super::node::{Node, Nodes};
@@ -196,8 +197,7 @@ pub(crate) fn body_map(
     let link_ids = crate::record_identity::records_by_id(links);
     let join_ids =
         cadmpeg_core::decode::unique_index(joins.iter().map(|join| (join.wrapper.as_str(), join)));
-    let model_bodies =
-        cadmpeg_core::decode::unique_index(geometry.bodies.iter().map(|body| (&body.id, body)));
+    let records = TopologyRecords::new(geometry);
     for join in joins {
         let Some(wrapper) = properties.get(&join.wrapper).and_then(Option::as_ref) else {
             continue;
@@ -223,7 +223,7 @@ pub(crate) fn body_map(
         else {
             continue;
         };
-        if model_bodies.get(&key.body).is_some_and(Option::is_some) {
+        if records.bodies(key.body.as_str()).is_some() {
             bodies.insert(join.wrapper.clone(), key.body.clone());
         }
     }

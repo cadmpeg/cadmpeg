@@ -657,16 +657,6 @@ mod tests {
             },
         );
         let pick = Picked {
-            target: PickTarget::Entity(TopoName::Generated {
-                kind: NameKind::Face,
-                feature,
-                role: None,
-                generator: None,
-                index: None,
-            }),
-            context: None,
-            native: None,
-            domain: None,
             witness: Some(Witness {
                 point: Some(
                     cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
@@ -677,8 +667,13 @@ mod tests {
                 direction: Some(cadmpeg_ir::units::UnitVector3::Z_AXIS),
                 ..Witness::default()
             }),
-            resolved: None,
-            resolution: None,
+            ..Picked::new(PickTarget::Entity(TopoName::Generated {
+                kind: NameKind::Face,
+                feature,
+                role: None,
+                generator: None,
+                index: None,
+            }))
         };
 
         let face = resolve_face_inner(&lineage, &pick, Some(&frame(-1.0)), false).unwrap();
@@ -722,21 +717,13 @@ mod tests {
         use cadmpeg_ir::design::selection::{PickTarget, Picked};
 
         let lineage = Lineage::default();
-        let pick = Picked {
-            target: PickTarget::Entity(TopoName::Generated {
-                kind: NameKind::Face,
-                feature: FeatureId::mint("synthetic:test:feature#Extrude1").unwrap(),
-                role: Some(GenerationRole::End),
-                generator: None,
-                index: None,
-            }),
-            context: None,
-            native: None,
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
-        };
+        let pick = Picked::new(PickTarget::Entity(TopoName::Generated {
+            kind: NameKind::Face,
+            feature: FeatureId::mint("synthetic:test:feature#Extrude1").unwrap(),
+            role: Some(GenerationRole::End),
+            generator: None,
+            index: None,
+        }));
         let meta = super::super::lower::SplitFaceMeta {
             target_id: 4,
             body: "Body1".to_owned(),
@@ -792,29 +779,19 @@ mod tests {
             generator: None,
             index: None,
         };
-        let pick = Picked {
-            target: PickTarget::Entity(TopoName::Bounded {
-                faces: BTreeSet::from([
-                    TopoName::Split {
-                        feature: Some(
-                            FeatureId::mint("synthetic:test:feature#SplitFace1").unwrap(),
-                        ),
-                        from: Box::new(generated(GenerationRole::End)),
-                        piece: None,
-                        side: Some(SplitSide::Positive),
-                    },
-                    generated(GenerationRole::Start),
-                ]),
-                ends: BTreeSet::new(),
-                index: None,
-            }),
-            context: None,
-            native: None,
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
-        };
+        let pick = Picked::new(PickTarget::Entity(TopoName::Bounded {
+            faces: BTreeSet::from([
+                TopoName::Split {
+                    feature: Some(FeatureId::mint("synthetic:test:feature#SplitFace1").unwrap()),
+                    from: Box::new(generated(GenerationRole::End)),
+                    piece: None,
+                    side: Some(SplitSide::Positive),
+                },
+                generated(GenerationRole::Start),
+            ]),
+            ends: BTreeSet::new(),
+            index: None,
+        }));
         let error = resolve_edge_name(&CadIr::empty(), &lineage, &pick).unwrap_err();
         let CodecError::NotImplemented(reason) = error else {
             panic!("expected a refusal");

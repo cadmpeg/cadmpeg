@@ -5872,15 +5872,7 @@ trait NativePlaceholder {
 
 impl NativePlaceholder for Picked {
     fn native_placeholder() -> Self {
-        Self {
-            target: PickTarget::Native { within: None },
-            context: None,
-            native: None,
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
-        }
+        Self::new(PickTarget::Native { within: None })
     }
 }
 

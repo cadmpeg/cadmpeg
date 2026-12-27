@@ -1,0 +1,1 @@
+Fusion sketches keep the source and the results of a projection whose derivation record has type version 3. Before, the projected curves of such a record became free curves, with `sketch.derivation-undecoded`.
