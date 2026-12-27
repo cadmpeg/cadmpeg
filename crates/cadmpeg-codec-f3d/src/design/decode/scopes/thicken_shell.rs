@@ -333,15 +333,6 @@ fn wall_slot(bytes: &[u8], at: usize, typed: bool) -> Option<(Option<(u32, usize
     }
 }
 
-fn zero_run_end(bytes: &[u8], at: usize, len: usize) -> Option<usize> {
-    let end = at.checked_add(len)?;
-    bytes
-        .get(at..end)?
-        .iter()
-        .all(|byte| *byte == 0)
-        .then_some(end)
-}
-
 fn auxiliary_references(bytes: &[u8], count_at: usize, typed: bool) -> Option<(Vec<u32>, usize)> {
     let count = usize::try_from(View::u32_le_at(bytes, count_at)?).ok()?;
     let first = count_at.checked_add(U32_LEN)?;

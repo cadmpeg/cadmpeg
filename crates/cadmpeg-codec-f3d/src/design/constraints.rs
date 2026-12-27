@@ -343,17 +343,15 @@ fn exact_rectangular_pattern(
     {
         return Ok(None);
     }
-    let Some(suppressed) =
-        crate::design::decode::sketch::sketch_pattern_suppressed_ordinals(relation)
-    else {
+    let Some(state) = crate::design::decode::sketch::sketch_pattern_state(relation) else {
         return Ok(None);
     };
-    let distance_form =
-        match crate::design::decode::sketch::rectangular_pattern_flags(relation.raw_bytes()) {
-            Some([0, 0, 0]) => RectangularPatternDistanceForm::AdjacentSpacing,
-            Some([1, 0, 0]) => RectangularPatternDistanceForm::SeedToFinalSpan,
-            _ => return Ok(None),
-        };
+    let distance_form = match state.rectangular_flags {
+        Some([0, 0, 0]) => RectangularPatternDistanceForm::AdjacentSpacing,
+        Some([1, 0, 0]) => RectangularPatternDistanceForm::SeedToFinalSpan,
+        _ => return Ok(None),
+    };
+    let suppressed = state.suppressed;
     let pattern = relation.definition.pattern();
     let Some(SketchPatternDefinition::Rectangular { directions }) = pattern else {
         return Ok(None);
@@ -739,7 +737,7 @@ fn exact_circular_pattern(
     {
         return None;
     }
-    let suppressed = crate::design::decode::sketch::sketch_pattern_suppressed_ordinals(relation)?;
+    let suppressed = crate::design::decode::sketch::sketch_pattern_state(relation)?.suppressed;
     let pattern = relation.definition.pattern();
     let Some(SketchPatternDefinition::Circular {
         angle_parameter,

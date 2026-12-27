@@ -17,7 +17,6 @@ use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
-use std::collections::BTreeSet;
 
 pub(crate) const TYPE_GUID: &str = "8EE00B00-76BB-49AB-8C25-E837FEC5BDA5";
 pub(crate) const OPERATION_BASE_TYPE_GUID: &str = "A2052F46-21B4-4AAA-9AF1-C371F0AB6CAB";
@@ -154,22 +153,6 @@ pub(super) fn assumptions(
             assumed.join("; ")
         ))
     })
-}
-
-pub(super) fn records_without_scope(
-    records: impl Iterator<Item = u32>,
-    scopes: &[DesignParameterScope],
-    stream: &str,
-) -> Option<LossNote> {
-    let mut unread = records.collect::<BTreeSet<_>>();
-    for scope in scopes {
-        unread.remove(&scope.record_index);
-    }
-    let first = unread.first()?;
-    Some(crate::loss::F3dLossCode::PositionEnvelopeUnparsed.note(format!(
-        "{} Position records of {stream}, the first of them record {first}, have no admitted scope frame; their captured rows are not read.",
-        unread.len()
-    )))
 }
 
 fn attempt(

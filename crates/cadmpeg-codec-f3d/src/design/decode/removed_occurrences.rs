@@ -15,7 +15,7 @@ use super::hidden_occurrences::{occurrences_of_paths, stream_roots, CarrierPath}
 use super::new_component::{
     supported, GROUP_BASE as TIMELINE_ITEM_BASE, STEP_BASE as RELATION_BASE,
 };
-use super::scopes::derived_instance::relation_carrier;
+use super::scopes::derived_instance::settled_step;
 use super::scopes::parameter_scope::family::PASTE_TYPE;
 use super::scopes::parameter_scope::{item_tail_flags, ItemForm};
 use crate::container::ContainerScan;
@@ -488,7 +488,7 @@ impl<'a> StreamRemovals<'a> {
                     other_prefix,
                 } => {
                     prefix_assumed = other_prefix;
-                    let Some(target) = carrier(ctx, &records, relation, form, stored.owner)? else {
+                    let Some(target) = carrier(&records, relation, form, stored.owner) else {
                         out.native.push(record.unread(), Reason::Unread);
                         continue;
                     };
@@ -614,21 +614,18 @@ impl<'a> StreamRemovals<'a> {
 /// The placement carrier that the relation `index` names. The relation has
 /// the owner collection `owner` of its Remove.
 fn carrier(
-    ctx: &DecodeContext<'_>,
     records: &HashMap<(RecordKind, u64), RegisteredRecord<'_>>,
     index: u64,
     form: ItemForm,
     owner: u64,
-) -> Result<Option<u32>, CodecError> {
-    let Some(relation) = records
+) -> Option<u32> {
+    let relation = records
         .get(&(RecordKind::Relation, index))
-        .filter(|record| record.owner == owner)
-    else {
-        return Ok(None);
-    };
-    Ok(relation_carrier(ctx, relation.members, form)?
-        .filter(|carrier| carrier.matches_type(OCCURRENCE_PLACEMENT_TYPE_GUID))
-        .and_then(|carrier| u32::try_from(carrier.target).ok()))
+        .filter(|record| record.owner == owner)?;
+    let (target, type_guid) = settled_step(relation.members, form)?.carrier;
+    type_guid
+        .is_none_or(|guid| guid.eq_ignore_ascii_case(OCCURRENCE_PLACEMENT_TYPE_GUID))
+        .then(|| u32::try_from(target).ok())?
 }
 
 /// The effect of a `RemoveInstance` record on the current design state.

@@ -568,13 +568,21 @@ fn exact_pattern_direction_frame(
 
 /// Spelling of a pattern payload.
 #[derive(Clone, Copy)]
-struct PayloadForm {
+pub(super) struct PayloadForm {
     older: bool,
     /// Each reference is a 51-byte typed local reference.
-    typed: bool,
+    pub(super) typed: bool,
 }
 
 impl PayloadForm {
+    /// The form of a path-pattern payload.
+    pub(super) fn path(typed: bool) -> Self {
+        Self {
+            older: false,
+            typed,
+        }
+    }
+
     const ALL: [Self; 3] = [
         Self {
             older: false,
@@ -590,7 +598,7 @@ impl PayloadForm {
         },
     ];
 
-    fn reference_len(self) -> usize {
+    pub(super) fn reference_len(self) -> usize {
         if self.typed {
             cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN
         } else {
@@ -598,11 +606,11 @@ impl PayloadForm {
         }
     }
 
-    fn reference(self, bytes: &[u8], at: usize) -> Option<u32> {
+    pub(super) fn reference(self, bytes: &[u8], at: usize) -> Option<u32> {
         cadmpeg_f3d_native::bytes::local_reference_target(bytes, at, self.typed)
     }
 
-    fn widened(self, offset: usize, references: &[usize]) -> usize {
+    pub(super) fn widened(self, offset: usize, references: &[usize]) -> usize {
         let before = references.iter().filter(|at| **at < offset).count();
         offset + before * (self.reference_len() - PLAIN_REFERENCE_LEN)
     }
@@ -638,7 +646,7 @@ impl PayloadForm {
         }
     }
 
-    fn suffix(self, offset: usize) -> usize {
+    pub(super) fn suffix(self, offset: usize) -> usize {
         use crate::layout::rectangular_pattern_payload_suffix as suffix;
         self.widened(
             offset,
@@ -750,13 +758,25 @@ fn payload_suffix(
     {
         return None;
     }
-    Some(Located {
-        value: (end - keys_len..end)
-            .step_by(4)
-            .map(|at| View::u32_le_at(bytes, at))
-            .collect::<Option<Vec<_>>>()?,
-        offset: u64::try_from(count_at).ok()?,
-    })
+    suppressed_keys(bytes, count_at).map(|(keys, _)| keys)
+}
+
+/// The counted instance keys at `count_at` that end a pattern payload, and the
+/// end of the last one.
+pub(super) fn suppressed_keys(bytes: &[u8], count_at: usize) -> Option<(Located<Vec<u32>>, usize)> {
+    let count = usize::try_from(View::u32_le_at(bytes, count_at)?).ok()?;
+    let first = count_at.checked_add(4)?;
+    let end = first.checked_add(count.checked_mul(4)?)?;
+    let keys = bytes.get(first..end)?;
+    Some((
+        Located {
+            value: (0..count)
+                .map(|ordinal| View::u32_le_at(keys, ordinal * 4))
+                .collect::<Option<Vec<_>>>()?,
+            offset: u64::try_from(count_at).ok()?,
+        },
+        end,
+    ))
 }
 
 /// A rectangular-pattern payload with the offsets of its record, its end, and

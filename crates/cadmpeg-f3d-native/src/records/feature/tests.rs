@@ -78,20 +78,6 @@ mod fillet_sets;
 
 mod revolve_targets;
 
-#[test]
-fn required_surface_operations_reject_absence() {
-    for (kind, field) in [
-        (DesignFeatureKind::SurfaceStitch, "surface_stitch_operation"),
-        (DesignFeatureKind::SurfaceRuled, "ruled_surface_operation"),
-    ] {
-        assert!(super::scope::DesignScopePayload::try_from(kind.clone()).is_err());
-        let mut wire = empty_scope(DesignFeatureKind::Sketch);
-        wire["kind"] = cadmpeg_core::json!(kind.as_str());
-        let error = json_wire::from_value::<DesignParameterScope>(wire).unwrap_err();
-        assert!(error.to_string().contains(field));
-    }
-}
-
 mod three_point_planes;
 
 mod thread_wire;

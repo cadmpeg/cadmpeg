@@ -2,11 +2,10 @@
 //! Fillet set lists named by the prefix of a parameter-owned `Fillet` scope.
 
 use super::shared_frames::{
-    distinct_marked_references, marked_record_reference, Members, MARKED_REFERENCE_LEN, UNSET_LEN,
+    distinct_marked_references, marked_record_reference, treatment_scope_prologue, Members,
+    MARKED_REFERENCE_LEN, UNSET_LEN,
 };
-use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
-use crate::layout::fillet_scope_prologue as prologue;
 use crate::layout::fillet_set_asymmetric as asymmetric;
 use crate::layout::fillet_set_compact_constant as compact;
 use crate::layout::fillet_set_current_flags as flags;
@@ -56,20 +55,7 @@ pub(super) fn fillet_scope_prefix(
     bytes: &[u8],
     scope: &DesignParameterScope,
 ) -> Option<FilletScopePrefix> {
-    if design_feature_family(&scope.kind()) != Some(DesignFeatureFamily::Fillet) {
-        return None;
-    }
-    let start = usize::try_from(scope.byte_offset()).ok()?;
-    let end = start.checked_add(usize::try_from(scope.frame_length()).ok()?)?;
-    let frame = bytes.get(start..end)?;
-    if frame.get(prologue::ZERO_RUN_9..prologue::PROLOGUE_BYTE)? != [0; 9] {
-        return None;
-    }
-    let mut cursor = match *frame.get(prologue::PROLOGUE_BYTE)? {
-        0 => prologue::LEN,
-        1 if View::u32_le_at(frame, prologue::LEN)? == 0 => prologue::LEN + 4,
-        _ => return None,
-    };
+    let (frame, mut cursor) = treatment_scope_prologue(bytes, scope, DesignFeatureFamily::Fillet)?;
     let count = View::u32_le_at(frame, cursor)?;
     cursor += 4;
     let set_references = distinct_marked_references(frame, &mut cursor, count)?;

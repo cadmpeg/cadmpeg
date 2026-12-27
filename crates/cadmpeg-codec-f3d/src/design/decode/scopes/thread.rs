@@ -710,14 +710,10 @@ pub(super) fn parse_thread_payload(
                     == Some(&extended_standard::ZERO_FLAG_VALUE)
                     && bytes.get(trailer_offset + extended_standard::RIGHT_HANDED) == Some(&1) =>
             {
-                match trailer_kind {
-                    ThreadTrailerKind::CompactOwnersLeading => {
-                        DesignThreadForm::CompactOwnersLeading
-                    }
-                    ThreadTrailerKind::CompactOwnersTrailing => {
-                        DesignThreadForm::CompactOwnersTrailing
-                    }
-                    _ => DesignThreadForm::StandardExtended,
+                if matches!(trailer_kind, ThreadTrailerKind::CompactOwnersLeading) {
+                    DesignThreadForm::CompactOwnersLeading
+                } else {
+                    DesignThreadForm::CompactOwnersTrailing
                 }
             }
             ThreadTrailerKind::Standard

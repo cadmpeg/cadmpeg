@@ -3,7 +3,10 @@
 
 use super::assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID;
 use super::scope::DesignParameterScope;
-use crate::layout::{copy_paste_prefix as copy_prefix, cut_paste_prefix as cut_prefix};
+use crate::layout::{
+    copy_paste_identity_source_prefix as copy_identity_prefix, copy_paste_prefix as copy_prefix,
+    cut_paste_prefix as cut_prefix,
+};
 use crate::records::mesh::DesignRelaxedGuidText;
 use crate::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_core::decode::u64_from_index;
@@ -150,7 +153,7 @@ pub enum DesignOccurrenceTransferSource {
     },
     Copy {
         source_transform: SketchPlacementMatrix,
-        source_transform_offset: u64,
+        source_transform_offset: Option<u64>,
     },
 }
 
@@ -281,44 +284,47 @@ impl DesignOccurrenceTransfer {
                 return false;
             }
         }
-        let target_at = match (&self.source, scope.kind_name(), scope.frame_length()) {
-            (DesignOccurrenceTransferSource::Cut { .. }, "CutPaste", 266 | 277) => None,
-            (DesignOccurrenceTransferSource::Cut { .. }, "CutPaste", 394 | 405) => {
-                Some(u64_from_index(cut_prefix::LEN))
-            }
-            (DesignOccurrenceTransferSource::Cut { .. }, "CutPaste", 398 | 409) => {
-                Some(u64_from_index(cut_prefix::LEN) + 4)
-            }
+        let relative = |offset: Option<u64>, matrix: &SketchPlacementMatrix| match offset {
+            Some(at) => at.checked_sub(scope.byte_offset()).map(Some),
+            None => (*matrix == SketchPlacementMatrix::IDENTITY).then_some(None),
+        };
+        let Some(target_at) = relative(self.target_transform_offset, &self.target_transform) else {
+            return false;
+        };
+        let mut layouts = [0, MARKED_PROLOGUE_BYTES]
+            .into_iter()
+            .flat_map(|marked| [(marked, 0), (marked, TYPED_REFERENCE_BYTES)]);
+        let at = |offset: usize, (marked, typed): (usize, usize), references: usize| {
+            u64_from_index(offset + marked + references * typed)
+        };
+        match (&self.source, scope.kind_name()) {
+            (DesignOccurrenceTransferSource::Cut { .. }, "CutPaste") => target_at
+                .is_none_or(|target| layouts.any(|form| target == at(cut_prefix::LEN, form, 4))),
             (
                 DesignOccurrenceTransferSource::Copy {
+                    source_transform,
                     source_transform_offset,
-                    ..
                 },
                 "CopyPaste",
-                _,
-            ) => {
-                let Some(source_at) = source_transform_offset.checked_sub(scope.byte_offset())
-                else {
-                    return false;
-                };
-                if source_at != u64_from_index(copy_prefix::SOURCE_TRANSFORM)
-                    && source_at != u64_from_index(copy_prefix::SOURCE_TRANSFORM) + 4
-                {
-                    return false;
-                }
-                Some(source_at + u64_from_index(copy_prefix::LEN - copy_prefix::SOURCE_TRANSFORM))
-            }
-            _ => return false,
-        };
-        match target_at {
-            Some(offset) => scope.byte_offset().checked_add(offset) == self.target_transform_offset,
-            None => {
-                self.target_transform_offset.is_none()
-                    && self.target_transform == SketchPlacementMatrix::IDENTITY
-            }
+            ) => match relative(*source_transform_offset, source_transform) {
+                None => false,
+                Some(None) => target_at.is_none_or(|target| {
+                    layouts.any(|form| target == at(copy_identity_prefix::LEN, form, 3))
+                }),
+                Some(Some(source)) => layouts.any(|form| {
+                    source == at(copy_prefix::SOURCE_TRANSFORM, form, 1)
+                        && target_at.is_none_or(|target| target == at(copy_prefix::LEN, form, 3))
+                }),
+            },
+            _ => false,
         }
     }
 }
+
+/// Bytes that the marked prologue of a paste scope adds before its references.
+const MARKED_PROLOGUE_BYTES: usize = 4;
+/// Bytes that a stated type adds to a local reference.
+const TYPED_REFERENCE_BYTES: usize = crate::bytes::TYPED_LOCAL_REFERENCE_LEN - 11;
 
 #[cfg(test)]
 mod tests;
