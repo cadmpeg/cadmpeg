@@ -22,7 +22,7 @@ use cadmpeg_container::compound::{
 use cadmpeg_container::compression::{explode_dcl_owned, inflate_deflate_owned};
 use cadmpeg_core::bytes::contains;
 use cadmpeg_core::decode::{
-    index_from_u32, u64_from_index, ArenaClass, DecodeContext, ExpandSpec, View,
+    index_from_u32, u64_from_index, utf16le, ArenaClass, DecodeContext, ExpandSpec, View,
 };
 use cadmpeg_core::dialect::DialectLayers;
 use cadmpeg_core::{CodecError, ContainerEntry};
@@ -1846,9 +1846,7 @@ pub(crate) fn decode_xml_text(
 
 pub(crate) fn xml_text(bytes: &[u8]) -> Option<String> {
     decode_xml_text(bytes, true, |body| {
-        char::decode_utf16(crate::framed_string::utf16_units(body))
-            .collect::<Result<String, _>>()
-            .map_err(|_| CodecError::malformed("invalid UTF-16LE surrogate sequence"))
+        utf16le(body).ok_or_else(|| CodecError::malformed("invalid UTF-16LE surrogate sequence"))
     })
     .ok()
     .map(std::borrow::Cow::into_owned)

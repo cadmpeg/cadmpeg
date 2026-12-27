@@ -25,8 +25,8 @@ fn jet(at: [f64; 3], along: [f64; 3]) -> FootJet<1> {
     let [x, y, z] = at;
     let [dx, dy, dz] = along;
     FootJet {
-        point: FinitePoint3::new(Point3::new(x, y, z)).unwrap(),
         partials: Some([FiniteVector3::new(Vector3::new(dx, dy, dz)).unwrap()]),
+        ..FootJet::new(FinitePoint3::new(Point3::new(x, y, z)).unwrap())
     }
 }
 
@@ -112,11 +112,11 @@ fn sphere_foot(target: Point3, seed: [f64; 2]) -> Foot<2> {
             let cv = if v.get() == FRAC_PI_2 { 0.0 } else { cv };
             let finite = |x, y, z| FiniteVector3::new(Vector3::new(x, y, z)).unwrap();
             Ok::<_, Infallible>(Some(FootJet {
-                point: FinitePoint3::new(Point3::new(cv * cu, cv * su, sv)).unwrap(),
                 partials: Some([
                     finite(-cv * su, cv * cu, 0.0),
                     finite(-sv * cu, -sv * su, cv),
                 ]),
+                ..FootJet::new(FinitePoint3::new(Point3::new(cv * cu, cv * su, sv)).unwrap())
             }))
         },
     )
@@ -215,8 +215,10 @@ fn a_search_past_an_edge_finds_the_foot_on_that_edge() {
                 let [u, v] = ordered(parameters.map(FiniteReal::get));
                 let (du, dv) = (along(1.0, 0.0), along(0.8, 0.6));
                 Ok::<_, Infallible>(Some(FootJet {
-                    point: FinitePoint3::new(Point3::new(u + 0.8 * v, 0.6 * v, 0.0)).unwrap(),
                     partials: Some(if flipped { [dv, du] } else { [du, dv] }),
+                    ..FootJet::new(
+                        FinitePoint3::new(Point3::new(u + 0.8 * v, 0.6 * v, 0.0)).unwrap(),
+                    )
                 }))
             },
         )
@@ -264,11 +266,12 @@ fn a_search_on_a_skew_patch_finds_the_nearest_place_from_everywhere() {
                     let foot =
                         surface_foot(&search, target, [real(u), real(v)], |parameters, _| {
                             Ok::<_, Infallible>(Some(FootJet {
-                                point: FinitePoint3::new(at(parameters.map(FiniteReal::get)))
-                                    .unwrap(),
                                 partials: Some(
                                     [du, dv].map(|way| FiniteVector3::new(way).unwrap()),
                                 ),
+                                ..FootJet::new(
+                                    FinitePoint3::new(at(parameters.map(FiniteReal::get))).unwrap(),
+                                )
                             }))
                         })
                         .unwrap()
@@ -430,11 +433,11 @@ fn surface_foot_flat_zone_contraction_and_fair_share_parity() {
     let paraboloid = |[u, v]: [FiniteReal; 2]| -> FootJet<2> {
         let (u, v) = (u.get(), v.get());
         FootJet {
-            point: FinitePoint3::new(Point3::new(u, v, 0.5 * (u * u + v * v))).unwrap(),
             partials: Some([
                 FiniteVector3::new(Vector3::new(1.0, 0.0, u)).unwrap(),
                 FiniteVector3::new(Vector3::new(0.0, 1.0, v)).unwrap(),
             ]),
+            ..FootJet::new(FinitePoint3::new(Point3::new(u, v, 0.5 * (u * u + v * v))).unwrap())
         }
     };
     let cfg = FootSearch {

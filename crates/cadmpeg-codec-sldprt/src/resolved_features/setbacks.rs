@@ -3,7 +3,7 @@
 //! objects of a `ResolvedFeatures` stream and of its `Config-N` stream write them after the value.
 
 use crate::sole::unanimous_by;
-use cadmpeg_core::decode::View;
+use cadmpeg_core::decode::{utf16le, View};
 
 use super::terminations::dimension_points;
 
@@ -53,9 +53,7 @@ fn name_before(payload: &[u8], end: usize) -> Option<String> {
         if range.end != end || !(1..=NAME_MAX).contains(&(range.len() / 2)) {
             return None;
         }
-        char::decode_utf16(crate::framed_string::utf16_units(payload.get(range)?))
-            .collect::<Result<String, _>>()
-            .ok()
+        utf16le(payload.get(range)?)
     })
 }
 

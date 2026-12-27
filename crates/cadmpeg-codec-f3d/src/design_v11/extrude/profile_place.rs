@@ -15,9 +15,10 @@ use cadmpeg_ir::transform::Transform;
 
 use super::super::body::Source;
 use super::super::read::{LimitReach, ProfileReach};
-use super::other_component::{frame, POSE_ROTATION, POSE_TRANSLATION_MM};
+use super::other_component::frame;
 use crate::design::decode::operands::limit_places::selects_profile;
 use crate::loss::F3dLossCode;
+use crate::xref::operation_pose::agree;
 use cadmpeg_f3d_native::ids::document_prefix;
 use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
 use cadmpeg_f3d_native::records::feature::input_state::DesignInputEntity;
@@ -286,8 +287,4 @@ fn reached(selection: &mut OrderedSelection, context: &PickContext) {
     if let Ok(members) = Members::new(picks.collect()) {
         selection.picks = Picks::Named(members);
     }
-}
-
-fn agree(present: Transform, picked: Transform) -> bool {
-    present.agrees_with(picked, POSE_TRANSLATION_MM, POSE_ROTATION)
 }

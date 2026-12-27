@@ -2963,7 +2963,7 @@ fn build_ir(
             &mut walked_patterns,
         )?;
     }
-    crate::resolved_features::classes::bind_history_classes(&mut histories, &lanes);
+    let assumed = crate::resolved_features::classes::bind_history_classes(&mut histories, &lanes);
     crate::resolved_features::split::enrich(&mut histories, &lanes, &mut pmi_losses);
     let mut design_classes = if modeling || ctx.wants_native("sldprt") {
         crate::history::DesignClasses {
@@ -2973,6 +2973,7 @@ fn build_ir(
                 &exact_profiles,
             ),
             configured: HashMap::new(),
+            assumed,
         }
     } else {
         crate::history::DesignClasses::default()
@@ -3276,6 +3277,7 @@ fn build_ir(
             &read.nodes,
             &read.parameters,
             sketch_lanes,
+            &mut pmi_losses,
         )?;
         let crate::resolved_features::profiles::Finalized {
             unbound_readings,
@@ -3285,22 +3287,24 @@ fn build_ir(
             held_handles,
             &mut pmi_losses,
         );
-        crate::resolved_features::relation_geometry::project_relation_bindings_with_cache(
-            ctx,
-            &mut read.sketch_constraints,
-            &read.sketches,
-            &read.nodes,
-            &read.sketch_entities,
-            &read.parameters,
-            crate::resolved_features::lane_cache::CachedLanes {
-                lanes: sketch_lanes,
-                context: crate::resolved_features::lane_cache::CachedLaneContext {
-                    cache: Some(lane_cache),
-                    plane_frames: None,
-                    exact: Some(&exact_profiles),
+        let rows =
+            crate::resolved_features::relation_geometry::project_relation_bindings_with_cache(
+                ctx,
+                &mut read.sketch_constraints,
+                &read.sketches,
+                &read.nodes,
+                &read.sketch_entities,
+                &read.parameters,
+                crate::resolved_features::lane_cache::CachedLanes {
+                    lanes: sketch_lanes,
+                    context: crate::resolved_features::lane_cache::CachedLaneContext {
+                        cache: Some(lane_cache),
+                        plane_frames: None,
+                        exact: Some(&exact_profiles),
+                    },
                 },
-            },
-        )?;
+            )?;
+        read.row_relations.extend(rows);
         crate::resolved_features::relation_geometry::project_spatial_relation_bindings(
             &mut read.spatial_sketch_constraints,
             &mut read.spatial_sketch_entities,
@@ -4708,7 +4712,14 @@ fn project_design_history(
         active: stream_votes::active_slot(scan, histories),
     };
     let mut semantic_projection = histories.to_vec();
-    crate::history::enrich_design_classes(&mut semantic_projection, design_classes);
+    let assumed = crate::history::enrich_design_classes(&mut semantic_projection, design_classes);
+    if !assumed.is_empty() {
+        losses.push(SldprtLossCode::FeatureClassAssumed.note(format!(
+            "{} record(s) take their native class from other records of their kind, or from the \
+             form of their dimensions: {assumed}.",
+            assumed.count(),
+        )));
+    }
     let (datums, notes) = crate::configuration::enrich_history_semantic(
         ctx,
         &mut semantic_projection,

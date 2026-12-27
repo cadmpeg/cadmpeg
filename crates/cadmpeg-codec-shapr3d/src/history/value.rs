@@ -6,16 +6,17 @@
 
 use std::collections::BTreeMap;
 
+use cadmpeg_core::convert::f64_from_i64;
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
+use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, Magnification};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, UnitVector3};
 
 /// Unit conversion from source metres to canonical CADIR millimetres.
-pub(crate) const METRES_TO_MM: f64 = 1000.0;
+pub(crate) const METRES_TO_MM: f64 = Magnification::MILLIMETERS_PER_METER.get();
 
 /// Origin, normal, and in-plane reference direction frame in metres.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -105,7 +106,7 @@ impl TypedValue {
     pub(crate) fn as_real(&self) -> Option<f64> {
         match self {
             Self::Real(v) | Self::RawFloat(v) => Some(*v),
-            Self::Int(v) => int_to_f64(*v),
+            Self::Int(v) => f64_from_i64(*v),
             _ => None,
         }
     }
@@ -160,22 +161,15 @@ impl TypedValue {
 
     /// Returns all `NameID` entries from a list literal (in order).
     pub(crate) fn as_name_list(&self) -> Option<Vec<u64>> {
-        let items = self.as_list()?;
-        let mut out = Vec::with_capacity(items.len());
-        for item in items {
-            out.push(item.as_name_id()?);
-        }
-        Some(out)
+        self.as_list()?.iter().map(Self::as_name_id).collect()
     }
 
     /// Returns all `ImportedBodyID` entries from a list literal (in order).
     pub(crate) fn as_imported_body_list(&self) -> Option<Vec<u64>> {
-        let items = self.as_list()?;
-        let mut out = Vec::with_capacity(items.len());
-        for item in items {
-            out.push(item.as_imported_body_id()?);
-        }
-        Some(out)
+        self.as_list()?
+            .iter()
+            .map(Self::as_imported_body_id)
+            .collect()
     }
 
     /// Converts this value into a CADIR [`NativeOption`] for retention on
@@ -294,18 +288,6 @@ pub(crate) fn insert_native_option(options: &mut NativeOptions, key: &str, value
         if let Some(name) = CodecName::new(&codec, key) {
             options.insert(name, value);
         }
-    }
-}
-
-/// Convert an integer to `f64` only when representable without lossy cast.
-pub(crate) fn int_to_f64(value: i64) -> Option<f64> {
-    const EXACT_LIMIT: i64 = 1_i64 << 53;
-    if (-EXACT_LIMIT..=EXACT_LIMIT).contains(&value) {
-        let hi = i32::try_from(value.div_euclid(1_i64 << 32)).ok()?;
-        let lo = u32::try_from(value.rem_euclid(1_i64 << 32)).ok()?;
-        Some(f64::from(hi) * 4_294_967_296.0 + f64::from(lo))
-    } else {
-        None
     }
 }
 

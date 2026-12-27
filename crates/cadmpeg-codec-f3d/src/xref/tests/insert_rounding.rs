@@ -2,8 +2,7 @@
 //! Insertions whose carrier stores the scope placement with another rounding.
 
 use super::super::{
-    component_insert_reference, occurrence_transforms_with_precedence, superseded_placement_count,
-    OccurrencePlacement,
+    component_insert_reference, occurrence_transforms_with_precedence, OccurrencePlacement,
 };
 use crate::test_support::component_insert_frames::{
     compact_carrier, fixture, tail_form, typed_fixture, ROLE, SHIFTED_MATRIX, TRANSFORM,
@@ -62,9 +61,8 @@ fn a_placement_that_differs_in_its_last_bit_keeps_the_direct_transform_once() {
         transform: Some(nudged()),
     };
     let direct = vec![(10, TRANSFORM)];
-    let placements = [placement];
-    assert_eq!(superseded_placement_count(&direct, &placements, ROLE), 1);
-    let selected = occurrence_transforms_with_precedence(direct, &placements, ROLE);
+    let (selected, repeated) = occurrence_transforms_with_precedence(direct, &[placement], ROLE);
+    assert_eq!(repeated, 1);
     assert_eq!(
         selected
             .iter()

@@ -7,8 +7,9 @@ use std::ops::Bound;
 use cadmpeg_core::text::{maybe_halfway_tie_f32, maybe_halfway_tie_f64};
 use cadmpeg_ir::codec::taken_names::TakenNames;
 
-use crate::text::grammar::STORED;
+use crate::text::grammar::{scan_path_targets, scan_prim_head, STORED};
 use crate::text::syntax::{Numbers, Packed, Value};
+pub(super) use crate::text::value::unsigned_zero;
 
 const INDENT: usize = 4;
 const CHUNK_LIMIT: usize = 8 << 20;
@@ -832,13 +833,7 @@ impl<const N: usize> Format<[f64; N]> for Binary32 {
     }
 }
 
-fn unsigned_zero(value: f64) -> f64 {
-    if value == 0.0 {
-        0.0
-    } else {
-        value
-    }
-}
+pub(super) const API_SCHEMAS_PREFIX: &str = "prepend apiSchemas = [";
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Cut {
@@ -882,43 +877,6 @@ fn lines_below<'a>(
     needs.get(path).into_iter().chain(nested).flatten().copied()
 }
 
-fn prim_head(line: &str) -> Option<(&str, &str)> {
-    let (keyword, rest) = line.split_once(' ')?;
-    if !matches!(keyword, "def" | "over" | "class") {
-        return None;
-    }
-    let (kind, rest) = rest.split_once('"')?;
-    let (name, _) = rest.split_once('"')?;
-    Some((kind.trim(), name))
-}
-
-fn targets(line: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let mut quoted = false;
-    let mut escaped = false;
-    let mut previous = ' ';
-    for (at, character) in line.char_indices() {
-        if quoted {
-            match (escaped, character) {
-                (false, '\\') => escaped = true,
-                (false, '"') => quoted = false,
-                _ => escaped = false,
-            }
-        } else if character == '"' {
-            quoted = true;
-        } else if character == '<' && previous != '@' {
-            if let Some(length) = line[at + 1..].find('>') {
-                let target = &line[at + 1..at + 1 + length];
-                if target.starts_with('/') {
-                    out.push(target);
-                }
-            }
-        }
-        previous = character;
-    }
-    out
-}
-
 fn prim_of(target: &str) -> &str {
     target.split('.').next().unwrap_or(target)
 }
@@ -939,7 +897,7 @@ pub(super) fn cut_links(text: String, left_out: &[String]) -> Cut {
     for line in &lines {
         let trimmed = line.trim();
         let enclosing = stack.iter().rev().find_map(|block| *block);
-        if let Some((kind, name)) = prim_head(trimmed) {
+        if let Some((kind, name)) = scan_prim_head(trimmed) {
             let parent = enclosing.map_or("", |index| prims[index].path.as_str());
             prims.push(Prim {
                 path: format!("{parent}/{name}"),
@@ -964,7 +922,7 @@ pub(super) fn cut_links(text: String, left_out: &[String]) -> Cut {
     let mut needs: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
     for (at, (line, owner)) in lines.iter().zip(&owners).enumerate() {
         if owner.is_some_and(|index| prims[index].joint || composes(line.trim())) {
-            for target in targets(line) {
+            for target in scan_path_targets(line) {
                 needs.entry(prim_of(target)).or_default().push(at);
             }
         }
@@ -1011,7 +969,7 @@ pub(super) fn cut_links(text: String, left_out: &[String]) -> Cut {
             skipping = line.trim() != ")";
             continue;
         }
-        let dangling: Vec<&str> = targets(line)
+        let dangling: Vec<&str> = scan_path_targets(line)
             .into_iter()
             .filter(|target| below(prim_of(target), &gone))
             .collect();
@@ -1036,7 +994,7 @@ pub(super) fn cut_links(text: String, left_out: &[String]) -> Cut {
             .map(|list| {
                 list.split(", ")
                     .filter(|item| {
-                        !targets(item)
+                        !scan_path_targets(item)
                             .iter()
                             .any(|target| below(prim_of(target), &gone))
                     })
@@ -1140,74 +1098,66 @@ pub(super) fn push_formatted(out: &mut String, arguments: std::fmt::Arguments<'_
     std::fmt::Write::write_fmt(out, arguments).unwrap_or(());
 }
 
+trait FloatFormat: Copy + std::fmt::Display + std::fmt::LowerExp + zmij::Float {
+    const ZMIJ_MAX: f64;
+    fn to_f64(self) -> f64;
+    fn maybe_halfway_tie(self, plain: &str) -> bool;
+}
+
+impl FloatFormat for f64 {
+    const ZMIJ_MAX: f64 = LARGEST_PLAIN;
+
+    fn to_f64(self) -> f64 {
+        self
+    }
+
+    fn maybe_halfway_tie(self, plain: &str) -> bool {
+        maybe_halfway_tie_f64(self, plain)
+    }
+}
+
+impl FloatFormat for f32 {
+    const ZMIJ_MAX: f64 = LARGEST_ZMIJ_F32;
+
+    fn to_f64(self) -> f64 {
+        f64::from(self)
+    }
+
+    fn maybe_halfway_tie(self, plain: &str) -> bool {
+        maybe_halfway_tie_f32(self, plain)
+    }
+}
+
 /// `zmij` uses plain fixed decimal across `dec_exp` -6..=12 for f32; cap below
 /// `2^23` so integer halfway ties never enter the fast path.
 const LARGEST_ZMIJ_F32: f64 = 8_388_608.0;
 
-pub(super) fn push_real(out: &mut String, value: f64) {
-    if !value.is_finite() {
-        out.push_str(non_finite(value));
+fn push_float<F: FloatFormat>(out: &mut String, value: F) {
+    let wide = value.to_f64();
+    if !wide.is_finite() {
+        out.push_str(non_finite(wide));
         return;
     }
-    if value == 0.0 {
-        out.push_str(if value.is_sign_negative() { "-0" } else { "0" });
+    if wide == 0.0 {
+        out.push_str(if wide.is_sign_negative() { "-0" } else { "0" });
         return;
     }
-    if value == 1.0 {
+    if wide == 1.0 {
         out.push('1');
         return;
     }
-    if value == -1.0 {
+    if wide == -1.0 {
         out.push_str("-1");
         return;
     }
-    let magnitude = value.abs();
-    if (SMALLEST_PLAIN..LARGEST_PLAIN).contains(&magnitude) {
-        // `zmij` uses plain fixed decimal across `dec_exp` -5..=15 for f64,
-        // matching Rust's `Display` except for a trailing ".0" on integers
-        // and halfway tie-breaking (round-half-to-even vs `std::fmt`).
+    let magnitude = wide.abs();
+    if (SMALLEST_PLAIN..F::ZMIJ_MAX).contains(&magnitude) {
+        // `zmij` uses plain fixed decimal matching Rust's `Display` except for
+        // a trailing ".0" on integers and halfway tie-breaking.
         let mut buf = zmij::Buffer::new();
         let text = buf.format_finite(value);
         let plain = text.strip_suffix(".0").unwrap_or(text);
-        if !maybe_halfway_tie_f64(value, plain) {
-            out.push_str(plain);
-            return;
-        }
-        push_formatted(out, format_args!("{value}"));
-    } else {
-        push_formatted(out, format_args!("{value:e}"));
-    }
-}
-
-pub(super) fn real32(value: f32) -> String {
-    let mut out = String::new();
-    push_real32(&mut out, value);
-    out
-}
-
-fn push_real32(out: &mut String, value: f32) {
-    if !value.is_finite() {
-        out.push_str(non_finite(f64::from(value)));
-        return;
-    }
-    if value == 0.0 {
-        out.push_str(if value.is_sign_negative() { "-0" } else { "0" });
-        return;
-    }
-    if value == 1.0 {
-        out.push('1');
-        return;
-    }
-    if value == -1.0 {
-        out.push_str("-1");
-        return;
-    }
-    let magnitude = f64::from(value.abs());
-    if (SMALLEST_PLAIN..LARGEST_ZMIJ_F32).contains(&magnitude) {
-        let mut buf = zmij::Buffer::new();
-        let text = buf.format_finite(value);
-        let plain = text.strip_suffix(".0").unwrap_or(text);
-        if !maybe_halfway_tie_f32(value, plain) {
+        if !value.maybe_halfway_tie(plain) {
             out.push_str(plain);
             return;
         }
@@ -1217,6 +1167,55 @@ fn push_real32(out: &mut String, value: f32) {
     } else {
         push_formatted(out, format_args!("{value:e}"));
     }
+}
+
+pub(super) fn push_real(out: &mut String, value: f64) {
+    push_float(out, value);
+}
+
+#[cfg(test)]
+pub(super) fn real32(value: f32) -> String {
+    let mut out = String::new();
+    push_real32(&mut out, value);
+    out
+}
+
+fn push_real32(out: &mut String, value: f32) {
+    push_float(out, value);
+}
+
+fn push_separated<T>(
+    out: &mut String,
+    prefix: &str,
+    suffix: &str,
+    items: &[T],
+    mut push: impl FnMut(&mut String, &T),
+) {
+    out.push_str(prefix);
+    for (at, item) in items.iter().enumerate() {
+        if at > 0 {
+            out.push_str(", ");
+        }
+        push(out, item);
+    }
+    out.push_str(suffix);
+}
+
+pub(super) fn separated_list<T>(
+    prefix: &str,
+    suffix: &str,
+    items: &[T],
+    push: impl FnMut(&mut String, &T),
+) -> String {
+    let mut out = String::new();
+    push_separated(&mut out, prefix, suffix, items, push);
+    out
+}
+
+pub(super) fn api_schemas<S: AsRef<str>>(names: &[S]) -> String {
+    separated_list(API_SCHEMAS_PREFIX, "]", names, |out, name| {
+        out.push_str(&quoted(name.as_ref()));
+    })
 }
 
 pub(super) fn past_binary32(value: f64) -> bool {
@@ -1238,14 +1237,9 @@ fn push_binary32(out: &mut String, value: f64, past_range: &str) {
 }
 
 fn push_binary32_tuple(out: &mut String, values: &[f64], past_range: &str) {
-    out.push('(');
-    for (at, value) in values.iter().enumerate() {
-        if at > 0 {
-            out.push_str(", ");
-        }
+    push_separated(out, "(", ")", values, |out, value| {
         push_binary32(out, *value, past_range);
-    }
-    out.push(')');
+    });
 }
 
 pub(super) fn float(value: f64) -> String {
@@ -1279,25 +1273,11 @@ pub(super) fn tuple(values: &[f64]) -> String {
 }
 
 pub(super) fn push_tuple(out: &mut String, values: &[f64]) {
-    out.push('(');
-    for (at, value) in values.iter().enumerate() {
-        if at > 0 {
-            out.push_str(", ");
-        }
-        push_real(out, *value);
-    }
-    out.push(')');
+    push_separated(out, "(", ")", values, |out, value| push_real(out, *value));
 }
 
 pub(super) fn tuple32(values: &[f32]) -> String {
-    format!(
-        "({})",
-        values
-            .iter()
-            .map(|value| real32(*value))
-            .collect::<Vec<_>>()
-            .join(", ")
-    )
+    separated_list("(", ")", values, |out, value| push_real32(out, *value))
 }
 
 #[cfg(test)]

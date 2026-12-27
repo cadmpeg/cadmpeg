@@ -165,6 +165,14 @@ impl Read<'_> {
             .or_else(|| self.lanes.iter().find(|lane| stored(lane)))
     }
 
+    /// What the object of the flex `record` holds.
+    pub(in crate::design_v11) fn flex(
+        &self,
+        record: &records::Feature,
+    ) -> Option<&crate::carchive::flex::WalkedFlex> {
+        self.held(record, |exact, lane, span| exact.flex(&lane.id, span))
+    }
+
     pub(in crate::design_v11) fn body_retention(
         &self,
         record: &records::Feature,

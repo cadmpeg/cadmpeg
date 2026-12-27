@@ -5,7 +5,7 @@ use super::curves::compact_bounded_curve_tangent;
 use super::endpoints::coordinate_rosters::CoordinateRosters;
 use super::endpoints::{
     compact_indexed_curve_endpoint_indices, extended_wide_horizontal_relation_endpoint_indices,
-    marker_is_selected_construction_line, roster_curve_endpoint_markers,
+    marker_is_selected_construction_line, roster_curve_endpoint_markers, sorted_markers,
     wide_indexed_curve_endpoint_indices,
 };
 use super::grid::{native_cell, QUANTUM};
@@ -112,14 +112,84 @@ fn line_reference_tail(payload: &[u8], tail: usize) -> Option<LineTail> {
     })
 }
 
-/// A line block of an `moLineRef_w` record (sldprt.md §2): two or three
-/// handle words that another handle word does not precede, a zero u32, a
-/// version number, zero bytes or the versioned prefix, and the record tail.
+/// A line block of an `moLineRef_w` record (sldprt.md §2), as
+/// [`line_block_tail`] reads it, with its end.
 pub(super) struct LineBlock {
     pub(super) start: usize,
     pub(super) line: LineTail,
     pub(super) terminated: bool,
     pub(super) flagged: bool,
+}
+
+const HANDLE: [u8; 4] = [0xc7, 0xcf, 0xff, 0xff];
+
+fn is_handle(payload: &[u8], at: usize) -> bool {
+    payload.get(at..at + HANDLE.len()) == Some(HANDLE.as_slice())
+}
+
+/// Where the tail of the line block whose first handle word stands at `start`
+/// begins, and the tail: two or three handle words that another handle word of
+/// the object does not precede, a zero u32, a version number, and zero bytes or
+/// the versioned prefix.
+fn line_block_tail(payload: &[u8], object_start: usize, start: usize) -> Option<(usize, LineTail)> {
+    const GAPS: std::ops::RangeInclusive<usize> = 8..=40;
+    let follows_handle = || {
+        let previous = start.checked_sub(HANDLE.len());
+        previous.is_some_and(|at| at >= object_start && is_handle(payload, at))
+    };
+    if !is_handle(payload, start) || follows_handle() {
+        return None;
+    }
+    let handle_count = (0..4)
+        .take_while(|index| is_handle(payload, start + index * HANDLE.len()))
+        .count();
+    if !(2..=3).contains(&handle_count) {
+        return None;
+    }
+    let handles_end = start + handle_count * HANDLE.len();
+    let version = versioned::VERSION..versioned::VERSION + 4;
+    let field = |offset: usize, value: &[u8]| {
+        payload.get(handles_end + offset..handles_end + offset + value.len()) == Some(value)
+    };
+    GAPS.step_by(4).find_map(|gap| {
+        let tail = handles_end + gap;
+        let zero_gap = payload.get(handles_end..tail).is_some_and(|bytes| {
+            bytes
+                .iter()
+                .enumerate()
+                .all(|(index, byte)| version.contains(&index) || *byte == 0)
+        });
+        let versioned_gap = gap == versioned::LEN
+            && handle_count == 3
+            && field(versioned::ZERO_WORD, &versioned::ZERO_WORD_VALUE)
+            && View::u32_le_at(payload, handles_end + versioned::VERSION)
+                .is_some_and(|version| version != 0)
+            && field(versioned::ZERO_RUN, &versioned::ZERO_RUN_VALUE)
+            && field(versioned::MARKER, &versioned::MARKER_VALUE)
+            && field(versioned::ZERO_SCALAR, &versioned::ZERO_SCALAR_VALUE);
+        if !(zero_gap || versioned_gap) {
+            return None;
+        }
+        Some((tail, line_reference_tail(payload, tail)?))
+    })
+}
+
+fn is_class_boundary(payload: &[u8], at: usize) -> bool {
+    payload.get(at..at + CLASS_MARKER.len()) == Some(CLASS_MARKER)
+        || View::u16_le_at(payload, at).is_some_and(is_class_token)
+}
+
+fn declares_temporary_axis(payload: &[u8], at: usize) -> bool {
+    let field = |offset: usize, value: &[u8]| {
+        payload.get(at + offset..at + offset + value.len()) == Some(value)
+    };
+    field(
+        temporary_axis::CLASS_MARKER,
+        &temporary_axis::CLASS_MARKER_VALUE,
+    ) && field(
+        temporary_axis::NAME_LENGTH,
+        &temporary_axis::NAME_LENGTH_VALUE.to_le_bytes(),
+    ) && field(temporary_axis::NAME, &temporary_axis::NAME_VALUE)
 }
 
 /// The line blocks whose handle words start in an object interval and whose
@@ -136,8 +206,6 @@ pub(super) fn line_blocks(
     object_end: usize,
     part_version: Option<u32>,
 ) -> Vec<LineBlock> {
-    const HANDLE: [u8; 4] = [0xc7, 0xcf, 0xff, 0xff];
-    const GAPS: std::ops::RangeInclusive<usize> = 8..=40;
     const FIRST_VERSION: u32 = 3800;
     if part_version.is_some_and(|version| version < FIRST_VERSION) {
         return Vec::new();
@@ -147,113 +215,41 @@ pub(super) fn line_blocks(
         return Vec::new();
     };
     let payload = &payload[..end];
-    let version = versioned::VERSION..versioned::VERSION + 4;
-    let is_handle =
-        |offset: usize| payload.get(offset..offset + HANDLE.len()) == Some(HANDLE.as_slice());
-    let is_temporary_axis_declaration = |declaration: usize| {
-        let field = |offset: usize, len: usize| payload.get(declaration + offset..)?.get(..len);
-        field(
-            temporary_axis::CLASS_MARKER,
-            temporary_axis::CLASS_MARKER_VALUE.len(),
-        ) == Some(temporary_axis::CLASS_MARKER_VALUE.as_slice())
-            && View::u16_le_at(payload, declaration + temporary_axis::NAME_LENGTH)
-                == Some(temporary_axis::NAME_LENGTH_VALUE)
-            && field(temporary_axis::NAME, temporary_axis::NAME_VALUE.len())
-                == Some(temporary_axis::NAME_VALUE.as_slice())
-    };
-    let mut blocks = Vec::new();
-    for handle_start in object_start..end {
-        if !is_handle(handle_start)
-            || handle_start
-                .checked_sub(HANDLE.len())
-                .is_some_and(|previous| previous >= object_start && is_handle(previous))
-            || handle_start
-                .checked_sub(temporary_axis::HANDLES)
-                .is_some_and(is_temporary_axis_declaration)
+    let block = |start: usize| {
+        let (tail, line) = line_block_tail(payload, object_start, start)?;
+        let declaration = start.checked_sub(temporary_axis::HANDLES);
+        let after = tail + record_tail::LEN;
+        if declaration.is_some_and(|at| declares_temporary_axis(payload, at))
+            || payload.get(tail + record_tail::ZERO..after)
+                != Some(record_tail::ZERO_VALUE.as_slice())
         {
-            continue;
+            return None;
         }
-        let handle_count = (0..4)
-            .take_while(|index| is_handle(handle_start + index * HANDLE.len()))
-            .count();
-        if !(2..=3).contains(&handle_count) {
-            continue;
-        }
-        let handles_end = handle_start + handle_count * HANDLE.len();
-        let field = |offset: usize, value: &[u8]| {
-            payload.get(handles_end + offset..handles_end + offset + value.len()) == Some(value)
-        };
-        let block = GAPS.step_by(4).find_map(|gap| {
-            let tail = handles_end + gap;
-            let zero_gap = payload.get(handles_end..tail).is_some_and(|bytes| {
-                bytes
-                    .iter()
-                    .enumerate()
-                    .all(|(index, byte)| version.contains(&index) || *byte == 0)
+        let terminated = is_class_boundary(payload, after);
+        let flagged = !terminated
+            && payload.get(after).is_some_and(|flag| *flag <= 1)
+            && payload.get(after + 1..).is_some_and(|bytes| {
+                let padding = bytes.iter().take_while(|byte| **byte == 0).count();
+                is_class_boundary(payload, after + 1 + padding)
             });
-            let versioned_gap = gap == versioned::LEN
-                && handle_count == 3
-                && field(versioned::ZERO_WORD, &versioned::ZERO_WORD_VALUE)
-                && View::u32_le_at(payload, handles_end + versioned::VERSION)
-                    .is_some_and(|version| version != 0)
-                && field(versioned::ZERO_RUN, &versioned::ZERO_RUN_VALUE)
-                && field(versioned::MARKER, &versioned::MARKER_VALUE)
-                && field(versioned::ZERO_SCALAR, &versioned::ZERO_SCALAR_VALUE);
-            if !(zero_gap || versioned_gap)
-                || payload.get(tail + record_tail::ZERO..tail + record_tail::LEN)
-                    != Some(record_tail::ZERO_VALUE.as_slice())
-            {
-                return None;
-            }
-            let line = line_reference_tail(payload, tail)?;
-            let after = tail + record_tail::LEN;
-            let boundary = |at: usize| {
-                payload.get(at..at + CLASS_MARKER.len()) == Some(CLASS_MARKER)
-                    || View::u16_le_at(payload, at).is_some_and(is_class_token)
-            };
-            let terminated = boundary(after);
-            let flagged = !terminated
-                && payload.get(after).is_some_and(|flag| *flag <= 1)
-                && payload.get(after + 1..).is_some_and(|bytes| {
-                    let padding = bytes.iter().take_while(|byte| **byte == 0).count();
-                    boundary(after + 1 + padding)
-                });
-            Some(LineBlock {
-                start: handle_start,
-                line,
-                terminated,
-                flagged,
-            })
-        });
-        blocks.extend(block);
-    }
-    blocks
+        Some(LineBlock {
+            start,
+            line,
+            terminated,
+            flagged,
+        })
+    };
+    (object_start..end).filter_map(block).collect()
 }
 
-/// Axes read from the tail of every `moLineRef_w` line block in an object
-/// interval whose tail a class declaration or an instance token follows. The
-/// words before the handles are not read (DI-86).
-fn line_reference_tail_axes(
-    payload: &[u8],
-    object_start: usize,
-    object_end: usize,
-    part_version: Option<u32>,
-) -> Vec<(cadmpeg_ir::units::FinitePoint3, UnitVector3)> {
-    let mut axes = Vec::new();
-    for block in line_blocks(payload, object_start, object_end, part_version) {
-        let axis = (block.line.origin, block.line.direction);
-        if block.terminated && !axes.contains(&axis) {
-            axes.push(axis);
-        }
-    }
-    axes
-}
-
-pub(super) fn circular_pattern_axes(
+/// The axes of the line blocks of an object interval that `read` accepts, each
+/// once. The words before the handles are not read (DI-86).
+pub(super) fn line_block_axes(
     payload: &[u8],
     start: usize,
     end: usize,
     part_version: Option<u32>,
+    read: impl Fn(&LineBlock) -> bool,
 ) -> Vec<AxisValue> {
     let mut axes = Vec::new();
     for block in line_blocks(payload, start, end, part_version) {
@@ -261,7 +257,7 @@ pub(super) fn circular_pattern_axes(
             origin: block.line.origin,
             direction: block.line.direction,
         };
-        if (block.terminated || block.flagged) && !axes.contains(&axis) {
+        if read(&block) && !axes.contains(&axis) {
             axes.push(axis);
         }
     }
@@ -368,19 +364,16 @@ fn revolution_line_reference_inputs(
     object_end: usize,
     profile_sources: &HashSet<u32>,
 ) -> Option<LineReference> {
-    const HANDLE: [u8; 4] = [0xc7, 0xcf, 0xff, 0xff];
+    const CELL_TO_HANDLES: usize = 44;
+    const WIDE_CELL_TO_HANDLES: usize = 48;
+    const LONGEST_PADDING: usize = 24;
 
-    let search_end = super::DeclaredEnd::of(object_end, payload.len())?;
-    let search_end = search_end.get();
     let lookahead = payload;
-    let payload = &payload[..search_end];
-    let scalar = |offset: usize| {
-        let value = View::f64_le_at(payload, offset)?;
-        (value.is_finite() && value.abs() <= 1.0e6).then_some(value)
-    };
+    let payload = &payload[..super::DeclaredEnd::of(object_end, payload.len())?.get()];
+    let word = |at: usize| View::u32_le_at(payload, at);
     let source_cell = |offset: usize| {
-        let source = View::u32_le_at(payload, offset + source_cell::SOURCE)?;
-        let identity = View::u32_le_at(payload, offset + source_cell::IDENTITY)?;
+        let source = word(offset + source_cell::SOURCE)?;
+        let identity = word(offset + source_cell::IDENTITY)?;
         let token = View::u16_le_at(payload, offset + source_cell::TOKEN)?;
         let line = View::u16_le_at(payload, offset + source_cell::LINE)?;
         let marker = offset + source_cell::MARKER;
@@ -391,287 +384,78 @@ fn revolution_line_reference_inputs(
                 == Some(&source_cell::MARKER_VALUE))
         .then_some((source, Some(line)))
     };
-    let reference = |(source, line): (u32, Option<u16>), tail: LineTail| LineReference {
-        source,
-        line,
-        origin: tail.origin,
-        direction: tail.direction,
-        end: Some(tail.end),
-    };
-    let axis_record = |frame: usize, scalar_count: usize| {
-        let record_end = frame.checked_add(scalar_count.checked_mul(8)?)?;
-        let tail = record_end.checked_sub(record_tail::ZERO)?;
-        if tail < frame {
+    let own_source = |handles: usize| {
+        let cell_before = |distance: usize| {
+            let cell = handles.checked_sub(distance)?;
+            (cell >= object_start).then(|| source_cell(cell))?
+        };
+        if word(handles.checked_sub(28)?)? == 0
+            || word(handles - 24)? != 1
+            || word(handles - 20)? != 0
+            || word(handles - 16)? == 0
+            || payload.get(handles - 12..handles) != Some(&[0; 12])
+        {
             return None;
         }
-        for offset in (frame..tail).step_by(8) {
-            scalar(offset)?;
-        }
-        line_reference_tail(payload, tail)
+        cell_before(CELL_TO_HANDLES).or_else(|| {
+            (word(handles.checked_sub(32)?)? == 0)
+                .then(|| cell_before(WIDE_CELL_TO_HANDLES))
+                .flatten()
+        })
     };
-    let next_boundary_after_zeros = |record_end: usize, maximum_padding: usize| {
-        (record_end..=record_end + maximum_padding).find(|offset| {
-            lookahead.get(record_end..*offset).is_some_and(|padding| {
-                padding.iter().all(|byte| *byte == 0)
-                    && (lookahead.get(*offset..*offset + 4) == Some(CLASS_MARKER)
-                        || View::u16_le_at(lookahead, *offset).is_some_and(is_class_token))
+    let object_source = |handles: usize| {
+        let cells = (object_start..handles.checked_sub(15)?).filter_map(&source_cell);
+        let cells = cells.collect::<Vec<_>>();
+        let source = unanimous(cells.iter().map(|(source, _)| *source))?;
+        let line = unanimous(cells.iter().map(|(_, line)| *line)).flatten();
+        Some((source, line))
+    };
+    let mut references = Vec::new();
+    for start in object_start..payload.len() {
+        let Some((tail, line)) = line_block_tail(payload, object_start, start) else {
+            continue;
+        };
+        let own = own_source(start);
+        let record_end = tail + record_tail::ZERO;
+        let padding = lookahead[record_end..]
+            .iter()
+            .take(LONGEST_PADDING)
+            .take_while(|byte| **byte == 0)
+            .count();
+        let nested = || {
+            let end = lookahead.get(record_end..record_end + nested_end::LEN);
+            end.is_some_and(|end| {
+                end[nested_end::ZERO..nested_end::SELECTOR] == nested_end::ZERO_VALUE
+                    && end[nested_end::SELECTOR] != 0
             })
-        })
-    };
-    let leading_values_are_zero = |frame: usize, scalar_count: usize| {
-        (7..scalar_count)
-            .enumerate()
-            .all(|(index, _)| scalar(frame + index * 8) == Some(0.0))
-    };
-    let longest_terminated = |frame: usize, scalar_counts: &[usize]| {
-        scalar_counts.iter().rev().find_map(|&scalar_count| {
-            if !leading_values_are_zero(frame, scalar_count) {
-                return None;
-            }
-            next_boundary_after_zeros(frame + scalar_count * 8, 24)?;
-            Some((scalar_count, axis_record(frame, scalar_count)?))
-        })
-    };
-    let scan_end = search_end.checked_sub(64)?;
-    let mut candidates = Vec::new();
-    for handle_start in object_start..scan_end {
-        if payload.get(handle_start..handle_start + 4) != Some(HANDLE.as_slice()) {
+        };
+        // The low byte of a token can be zero.
+        let bounded = is_class_boundary(lookahead, record_end + padding)
+            || padding > 0 && is_class_boundary(lookahead, record_end + padding - 1);
+        if !(bounded || own.is_some() && nested()) {
             continue;
         }
-        if handle_start >= object_start + 44
-            && payload.get(handle_start + 4..handle_start + 8) == Some(HANDLE.as_slice())
-            && payload.get(handle_start - 28..handle_start - 24) == Some(&1u32.to_le_bytes())
-            && payload.get(handle_start - 24..handle_start - 20) == Some(&1u32.to_le_bytes())
-            && payload.get(handle_start - 20..handle_start - 16) == Some(&[0; 4])
-            && payload.get(handle_start - 12..handle_start) == Some(&[0; 12])
-            && View::u32_le_at(payload, handle_start - 16).is_some_and(|address| address != 0)
-            && payload.get(handle_start + 8..handle_start + 24) == Some(&[0; 16])
-        {
-            let source_offset = handle_start - 44;
-            if let Some(source) = source_cell(source_offset) {
-                let handles_end = handle_start + 8;
-                let frame_gap = 16;
-                let frame = handles_end + frame_gap;
-                if let Some((scalar_count, axis)) = longest_terminated(frame, &[7]) {
-                    candidates.push((handle_start, scalar_count, reference(source, axis)));
-                }
-            }
-        }
-        if handle_start >= object_start + 48
-            && payload.get(handle_start + 4..handle_start + 8) == Some(HANDLE.as_slice())
-            && payload.get(handle_start + 8..handle_start + 12) == Some(HANDLE.as_slice())
-            && payload.get(handle_start - 32..handle_start - 28) == Some(&[0; 4])
-            && View::u32_le_at(payload, handle_start - 28).is_some_and(|variant| variant != 0)
-            && payload.get(handle_start - 24..handle_start - 20) == Some(&1u32.to_le_bytes())
-            && payload.get(handle_start - 20..handle_start - 16) == Some(&[0; 4])
-            && View::u32_le_at(payload, handle_start - 16).is_some_and(|address| address != 0)
-            && payload.get(handle_start - 12..handle_start) == Some(&[0; 12])
-        {
-            let source_offset = handle_start - 48;
-            if let Some(source) = source_cell(source_offset) {
-                let handles_end = handle_start + 12;
-                let compact_frame = handles_end + 4;
-                if payload.get(handles_end..handles_end + 4) == Some(&[0; 4])
-                    && payload.get(handles_end + 4..handles_end + 12) == Some(&[0; 8])
-                {
-                    if let Some((scalar_count, axis)) = longest_terminated(compact_frame, &[10]) {
-                        candidates.push((handle_start, scalar_count, reference(source, axis)));
-                    }
-                }
-                let versioned_frame = handles_end + 24;
-                let versioned_end = versioned_frame + 8 * 8;
-                if payload.get(handles_end..handles_end + 4) == Some(&[0; 4])
-                    && View::u32_le_at(payload, handles_end + 4).is_some_and(|version| version != 0)
-                    && payload.get(handles_end + 8..handles_end + 20) == Some(&[0; 12])
-                    && payload.get(handles_end + 20..handles_end + 24) == Some(&[0xff; 4])
-                    && next_boundary_after_zeros(versioned_end, 24).is_some()
-                {
-                    if let Some(axis) = axis_record(versioned_frame, 8) {
-                        candidates.push((handle_start, 8, reference(source, axis)));
-                    }
-                }
-            }
-        }
-        if handle_start >= object_start + 48
-            && payload.get(handle_start + 4..handle_start + 8) == Some(HANDLE.as_slice())
-            && payload.get(handle_start - 32..handle_start - 28) == Some(&[0; 4])
-            && View::u32_le_at(payload, handle_start - 28).is_some_and(|variant| variant != 0)
-            && payload.get(handle_start - 24..handle_start - 20) == Some(&1u32.to_le_bytes())
-            && payload.get(handle_start - 20..handle_start - 16) == Some(&[0; 4])
-            && View::u32_le_at(payload, handle_start - 16).is_some_and(|address| address != 0)
-            && payload.get(handle_start - 12..handle_start) == Some(&[0; 12])
-        {
-            let source_offset = handle_start - 48;
-            let frame = handle_start + 8;
-            if let Some(source) = source_cell(source_offset) {
-                if payload.get(frame..frame + 8) == Some(&[0; 8]) {
-                    if let Some((scalar_count, axis)) = longest_terminated(frame, &[10]) {
-                        candidates.push((handle_start, scalar_count, reference(source, axis)));
-                    }
-                }
-            }
-        }
-        if handle_start >= object_start + 44
-            && payload.get(handle_start + 4..handle_start + 8) == Some(HANDLE.as_slice())
-            && View::u32_le_at(payload, handle_start - 28).is_some_and(|variant| variant != 0)
-            && payload.get(handle_start - 24..handle_start - 20) == Some(&1u32.to_le_bytes())
-            && payload.get(handle_start - 20..handle_start - 16) == Some(&[0; 4])
-            && View::u32_le_at(payload, handle_start - 16).is_some_and(|address| address != 0)
-            && payload.get(handle_start - 12..handle_start) == Some(&[0; 12])
-            && payload.get(handle_start + 8..handle_start + 12) == Some(&[0; 4])
-            && View::u32_le_at(payload, handle_start + 12).is_some_and(|version| version != 0)
-            && payload.get(handle_start + 16..handle_start + 24) == Some(&[0; 8])
-            && lookahead
-                .get(handle_start + 80..handle_start + 80 + nested_end::LEN)
-                .is_some_and(|record_end| {
-                    record_end[nested_end::ZERO..nested_end::SELECTOR] == nested_end::ZERO_VALUE
-                        && record_end[nested_end::SELECTOR] != 0
-                })
-        {
-            let source_offset = handle_start - 44;
-            if let (Some(source), Some(axis)) = (
-                source_cell(source_offset),
-                axis_record(handle_start + 24, 7),
-            ) {
-                candidates.push((handle_start, 7, reference(source, axis)));
-                continue;
-            }
-        }
-        if handle_start >= object_start + 48
-            && payload.get(handle_start - 32..handle_start - 28) == Some(&[0; 4])
-            && payload.get(handle_start - 28..handle_start - 24) == Some(&1u32.to_le_bytes())
-            && payload.get(handle_start - 24..handle_start - 20) == Some(&1u32.to_le_bytes())
-            && payload.get(handle_start - 20..handle_start - 16) == Some(&[0; 4])
-            && View::u32_le_at(payload, handle_start - 16).is_some_and(|address| address != 0)
-            && payload.get(handle_start - 12..handle_start) == Some(&[0; 12])
-        {
-            let source_offset = handle_start - 48;
-            if let Some(source) = source_cell(source_offset) {
-                let two_handles = payload.get(handle_start + 4..handle_start + 8)
-                    == Some(HANDLE.as_slice())
-                    && payload.get(handle_start + 8..handle_start + 12) == Some(&[0; 4])
-                    && View::u32_le_at(payload, handle_start + 12)
-                        .is_some_and(|version| version != 0);
-                let three_handles = payload.get(handle_start + 4..handle_start + 8)
-                    == Some(HANDLE.as_slice())
-                    && payload.get(handle_start + 8..handle_start + 12) == Some(HANDLE.as_slice())
-                    && payload.get(handle_start + 12..handle_start + 16) == Some(&[0; 4])
-                    && View::u32_le_at(payload, handle_start + 16)
-                        .is_some_and(|version| version != 0)
-                    && payload.get(handle_start + 20..handle_start + 24) == Some(&[0; 4]);
-                let layout: Option<(usize, &[usize])> = if two_handles {
-                    Some((handle_start + 16, &[8, 9]))
-                } else if three_handles {
-                    Some((handle_start + 24, &[9]))
-                } else {
-                    None
-                };
-                if let Some((frame, scalar_counts)) = layout {
-                    if let Some((scalar_count, axis)) = longest_terminated(frame, scalar_counts) {
-                        candidates.push((handle_start, scalar_count, reference(source, axis)));
-                        continue;
-                    }
-                }
-            }
-        }
-        if handle_start >= object_start + 4
-            && payload.get(handle_start - 4..handle_start) == Some(HANDLE.as_slice())
-        {
-            continue;
-        }
-        for handle_count in [2usize, 3] {
-            let handles_end = handle_start.checked_add(handle_count * HANDLE.len())?;
-            if (0..handle_count).any(|index| {
-                let offset = handle_start + index * HANDLE.len();
-                payload.get(offset..offset + HANDLE.len()) != Some(HANDLE.as_slice())
-            }) || payload.get(handles_end..handles_end + 4) != Some(&[0; 4])
-            {
-                continue;
-            }
-            let version = View::u32_le_at(payload, handles_end + 4)?;
-            if version == 0 {
-                continue;
-            }
-            let mut unique_source = None;
-            let mut conflicting_source = false;
-            let Some(source_end) = handle_start.checked_sub(15) else {
-                continue;
-            };
-            for offset in object_start..source_end {
-                if let Some((source, line)) = source_cell(offset) {
-                    match unique_source {
-                        Some((known, _)) if known != source => {
-                            conflicting_source = true;
-                            break;
-                        }
-                        Some((_, known_line)) if known_line != line => {
-                            unique_source = Some((source, None));
-                        }
-                        Some(_) => {}
-                        None => unique_source = Some((source, line)),
-                    }
-                }
-            }
-            let Some(source) = unique_source.filter(|_| !conflicting_source) else {
-                continue;
-            };
-            for frame_gap in [0usize, 4, 8] {
-                if payload
-                    .get(handles_end + 8..handles_end + 8 + frame_gap)
-                    .is_none_or(|bytes| bytes.iter().any(|byte| *byte != 0))
-                {
-                    continue;
-                }
-                let frame = handles_end + 8 + frame_gap;
-                for scalar_count in [7usize, 8, 9, 10] {
-                    let record_end = frame + scalar_count * 8;
-                    let Some(next_record) = (record_end..=record_end + 24).find(|offset| {
-                        lookahead.get(*offset..*offset + 4) == Some(CLASS_MARKER)
-                            || View::u16_le_at(lookahead, *offset).is_some_and(is_class_token)
-                    }) else {
-                        continue;
-                    };
-                    if lookahead
-                        .get(record_end..next_record)
-                        .is_some_and(|bytes| bytes.iter().any(|byte| *byte != 0))
-                    {
-                        continue;
-                    }
-                    if !leading_values_are_zero(frame, scalar_count) {
-                        continue;
-                    }
-                    let Some(axis) = axis_record(frame, scalar_count) else {
-                        continue;
-                    };
-                    let candidate = reference(source, axis);
-                    let ranked = (handle_start, scalar_count, candidate);
-                    if !candidates.contains(&ranked) {
-                        candidates.push(ranked);
-                    }
-                }
-            }
+        let versioned = || {
+            let handles = (0..3).take_while(|index| is_handle(payload, start + index * 4));
+            word(start + handles.count() * 4 + versioned::VERSION).is_some_and(|word| word != 0)
+        };
+        let source = own.or_else(|| versioned().then(|| object_source(start)).flatten());
+        if let Some((source, slot)) = source {
+            references.push(LineReference {
+                source,
+                line: slot,
+                origin: line.origin,
+                direction: line.direction,
+                end: Some(line.end),
+            });
         }
     }
-    let mut ranks = HashMap::<usize, usize>::new();
-    for (handle, rank, _) in &candidates {
-        if let Some(current) = ranks.get_mut(handle) {
-            *current = (*current).max(*rank);
-        } else {
-            ranks.insert(*handle, *rank);
-        }
-    }
-    let mut selected = Vec::new();
-    for (handle, rank, candidate) in candidates {
-        if ranks.get(&handle) == Some(&rank) {
-            selected.push(candidate);
-        }
-    }
-    let first = *selected.first()?;
+    let first = *references.first()?;
     let axis =
-        |candidate: &LineReference| (candidate.source, candidate.origin, candidate.direction);
-    unanimous(selected.iter().map(axis))?;
-    let line = unanimous(selected.iter().map(|candidate| candidate.line)).flatten();
-    let end = unanimous(selected.iter().map(|candidate| candidate.end)).flatten();
+        |reference: &LineReference| (reference.source, reference.origin, reference.direction);
+    unanimous(references.iter().map(axis))?;
+    let line = unanimous(references.iter().map(|reference| reference.line)).flatten();
+    let end = unanimous(references.iter().map(|reference| reference.end)).flatten();
     Some(LineReference { line, end, ..first })
 }
 
@@ -679,38 +463,39 @@ pub(super) fn temporary_axis_reference(
     payload: &[u8],
     object_start: usize,
     object_end: usize,
-) -> Option<(cadmpeg_ir::units::FinitePoint3, UnitVector3)> {
+) -> Option<AxisValue> {
+    const TOKEN_TO_HANDLES: usize =
+        temporary_axis::HANDLES - temporary_axis::NAME - temporary_axis::NAME_VALUE.len() + 2;
     let end = super::DeclaredEnd::of(object_end, payload.len())?.get();
-    let last_declaration = end.checked_sub(temporary_axis::LEN)?;
-    unanimous((object_start..=last_declaration).filter_map(|declaration| {
-        if payload.get(
-            declaration + temporary_axis::CLASS_MARKER
-                ..declaration
-                    + temporary_axis::CLASS_MARKER
-                    + temporary_axis::CLASS_MARKER_VALUE.len(),
-        ) != Some(&temporary_axis::CLASS_MARKER_VALUE)
-            || View::u16_le_at(payload, declaration + temporary_axis::NAME_LENGTH)
-                != Some(temporary_axis::NAME_LENGTH_VALUE)
-            || payload.get(
-                declaration + temporary_axis::NAME
-                    ..declaration + temporary_axis::NAME + temporary_axis::NAME_VALUE.len(),
-            ) != Some(&temporary_axis::NAME_VALUE)
-            || payload.get(
-                declaration + temporary_axis::HANDLES
-                    ..declaration + temporary_axis::HANDLES + temporary_axis::HANDLES_VALUE.len(),
-            ) != Some(&temporary_axis::HANDLES_VALUE)
-            || payload.get(
-                declaration + temporary_axis::ZERO_BEFORE_VERSION
-                    ..declaration
-                        + temporary_axis::ZERO_BEFORE_VERSION
-                        + temporary_axis::ZERO_BEFORE_VERSION_VALUE.len(),
-            ) != Some(&temporary_axis::ZERO_BEFORE_VERSION_VALUE)
+    let is_named = |handles: usize| {
+        let name_at = |distance: usize| {
+            let name = handles.checked_sub(distance)?;
+            (name >= object_start).then_some(name)
+        };
+        let declared = name_at(temporary_axis::HANDLES);
+        declared.is_some_and(|at| declares_temporary_axis(payload, at))
+            || name_at(TOKEN_TO_HANDLES).is_some_and(|token| {
+                View::u16_le_at(payload, token).is_some_and(is_class_token)
+                    && memchr::memmem::find_iter(&payload[..token], &temporary_axis::NAME_VALUE)
+                        .filter_map(|name| name.checked_sub(temporary_axis::NAME))
+                        .any(|declaration| declares_temporary_axis(payload, declaration))
+            })
+    };
+    let payload_to_end = &payload[..end];
+    let runs = memchr::memmem::find_iter(payload_to_end, &temporary_axis::HANDLES_VALUE);
+    unanimous(runs.filter_map(|handles| {
+        // Offsets of the layout begin at the declaration, which the handles fix.
+        let at = |offset: usize| handles + offset - temporary_axis::HANDLES;
+        let zero = at(temporary_axis::ZERO_BEFORE_VERSION);
+        if payload.get(zero..zero + temporary_axis::ZERO_BEFORE_VERSION_VALUE.len())
+            != Some(&temporary_axis::ZERO_BEFORE_VERSION_VALUE)
+            || !is_named(handles)
         {
             return None;
         }
         let mut frame = [0.0; 9];
         for (index, scalar) in frame.iter_mut().enumerate() {
-            let offset = declaration + temporary_axis::AXIS_FRAME + index * 8;
+            let offset = at(temporary_axis::AXIS_FRAME) + index * 8;
             let value = View::f64_le_at(payload, offset)?;
             if !value.is_finite() || value.abs() > 1.0e6 {
                 return None;
@@ -719,7 +504,7 @@ pub(super) fn temporary_axis_reference(
         }
         let origin = millimetres([frame[3], frame[4], frame[5]])?;
         let direction = square_sum_unit_direction([frame[6], frame[7], frame[8]])?;
-        let tail = payload.get(declaration + temporary_axis::LEN..end)?;
+        let tail = payload.get(at(temporary_axis::LEN)..end)?;
         let compact = tail.get(axis_compact_end::ZERO..axis_compact_end::PROLOGUE)
             == Some(axis_compact_end::ZERO_VALUE.as_slice())
             && tail.get(axis_compact_end::PROLOGUE..axis_compact_end::LEN)
@@ -742,7 +527,7 @@ pub(super) fn temporary_axis_reference(
             .then_some(())
         })()
         .is_some();
-        (compact != declared).then_some((origin, direction))
+        (compact != declared).then_some(AxisValue { origin, direction })
     }))
 }
 
@@ -861,8 +646,7 @@ pub(crate) fn revolution_inputs<'a>(
         }
     }
     let mut profiles = HashMap::<String, Vec<Option<u32>>>::new();
-    let mut inputs =
-        HashMap::<String, Vec<Option<(cadmpeg_ir::units::FinitePoint3, UnitVector3)>>>::new();
+    let mut inputs = HashMap::<String, Vec<Option<AxisValue>>>::new();
     let mut senses = HashMap::<String, Vec<Option<TurnSense>>>::new();
     let mut lines = HashMap::<String, Vec<Option<u16>>>::new();
     let mut ends = HashMap::<String, Vec<Option<cadmpeg_ir::units::FinitePoint3>>>::new();
@@ -900,16 +684,21 @@ pub(crate) fn revolution_inputs<'a>(
                     known_profiles,
                 );
                 let tail_axes = if line_reference.is_none() {
-                    line_reference_tail_axes(&lane.native_payload, start, end, part_version)
+                    line_block_axes(&lane.native_payload, start, end, part_version, |block| {
+                        block.terminated
+                    })
                 } else {
                     Vec::new()
                 };
                 let placed_axis = match (line_reference, tail_axes.as_slice()) {
-                    (Some(reference), _) => Some((reference.origin, reference.direction)),
+                    (Some(reference), _) => Some(AxisValue {
+                        origin: reference.origin,
+                        direction: reference.direction,
+                    }),
                     (None, []) => temporary_axis_reference(&lane.native_payload, start, end),
                     (None, [axis]) => {
                         tail_read.insert(feature.id.clone());
-                        Some(*axis)
+                        Some(axis.clone())
                     }
                     (None, _) => {
                         tail_conflict.insert(feature.id.clone());
@@ -951,10 +740,9 @@ pub(crate) fn revolution_inputs<'a>(
                     .get(&id)
                     .and_then(|votes| unanimous(votes.iter().copied()).flatten())
                     .filter(|profile| known.is_some_and(|known| known.contains(profile))),
-                axis: axis.map(|(origin, direction)| AxisValue { origin, direction }),
-                sense: axis.and_then(|_| unanimous(senses.remove(&id)?)?),
-                line: axis.and_then(|_| unanimous(lines.remove(&id)?)?),
-                axis_end: axis.and_then(|_| unanimous(ends.remove(&id)?)?),
+                sense: axis.as_ref().and_then(|_| unanimous(senses.remove(&id)?)?),
+                line: axis.as_ref().and_then(|_| unanimous(lines.remove(&id)?)?),
+                axis_end: axis.as_ref().and_then(|_| unanimous(ends.remove(&id)?)?),
                 tails: if axis.is_some() && tail_read.contains(&id) {
                     Tails::Taken
                 } else if tail_read.contains(&id) || tail_conflict.contains(&id) {
@@ -962,6 +750,7 @@ pub(crate) fn revolution_inputs<'a>(
                 } else {
                     Tails::Absent
                 },
+                axis,
                 first_of_several: false,
             },
         );
@@ -980,6 +769,10 @@ impl RevolutionInputs<'_> {
         exact: &super::profiles::ExactProfiles,
     ) {
         for history in histories {
+            let objects = lanes
+                .iter()
+                .map(|lane| (lane, FeatureObjects::among(&history.features, lane)))
+                .collect::<Vec<_>>();
             for feature in &history.features {
                 let turned = matches!(
                     feature.input_class.as_deref(),
@@ -996,25 +789,15 @@ impl RevolutionInputs<'_> {
                     continue;
                 }
                 let mut several = false;
-                let votes = lanes.iter().filter_map(|lane| {
-                    let names = FeatureObjectNames::new(&lane.names);
-                    let start = usize::try_from(names.of(feature)?.offset).ok()?;
-                    let next = history
-                        .features
-                        .iter()
-                        .filter_map(|other| usize::try_from(names.of(other)?.offset).ok())
-                        .filter(|offset| *offset > start)
-                        .min();
-                    let end = next.unwrap_or(lane.native_payload.len());
+                let votes = objects.iter().filter_map(|(lane, objects)| {
+                    let span = objects.span(feature)?;
                     let after = |at: usize| {
-                        let others = history.features.iter();
-                        let starts = others.filter_map(|other| names.start(other));
-                        let next = starts.filter(|start| *start > at).min();
+                        let next = objects.next_start(at);
                         next.unwrap_or(lane.native_payload.len())
                     };
                     let spans = match feature.source_value() {
-                        Some(source) => exact.own_spans(&lane.id, source, start..end, after),
-                        None => std::iter::once(start..end).collect(),
+                        Some(source) => exact.own_spans(&lane.id, source, span, after),
+                        None => vec![span],
                     };
                     let mut lines = spans.iter().flat_map(|span| exact.lines(&lane.id, span));
                     let line = lines.next()?;
@@ -1522,7 +1305,7 @@ fn profile_roster_principal_axis_endpoints(
             })
             .filter(|[u, v]| {
                 (u * axis_v - v * axis_u).abs()
-                    <= EPS_AXES_PROFILE_ROSTER_PRINCIPAL_AXIS_ENDPOINTS_E9
+                    <= EPS_AXES_PROFILE_ROSTER_PRINCIPAL_AXIS_ENDPOINTS_E9 * u.hypot(*v)
             })
             .count()
     };
@@ -1610,15 +1393,7 @@ fn profile_roster_implicit_axis_endpoints<'a>(
         }
     }
     if let [end] = selected_endpoints.as_slice() {
-        let owned_markers = markers
-            .iter()
-            .copied()
-            .filter(|marker| marker.feature_ref.as_deref() == Some(profile_native));
-        let mut owned = Vec::new();
-        for marker in owned_markers {
-            owned.push(marker);
-        }
-        owned.sort_unstable_by_key(|left| left.offset());
+        let owned = sorted_markers(markers.iter().copied(), Some(profile_native), |_| true);
         if let Some(start) = owned
             .windows(2)
             .find_map(|pair| (pair[1].id() == end.id()).then_some(pair[0]))

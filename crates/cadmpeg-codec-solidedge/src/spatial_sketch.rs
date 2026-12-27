@@ -31,7 +31,7 @@ use crate::feature_list::{
 use crate::layout::{curve_by_table_slots, jline, point_set, sketch_3d, sketch_3d_slots};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
-use crate::slots::{has_slot_header, named, vec3_at};
+use crate::slots::{has_slot_header, named, unit_axis, vec3_at};
 use crate::units::MM_PER_M;
 
 pub(crate) const SKETCH_3D_FUNCTION: &str = "JMSketch3DFeatureRecompute";
@@ -69,9 +69,7 @@ fn read_line(object: &Object<'_>) -> Option<SpatialCurve> {
     }
     let start = vec3_at(object.bytes, jline::START)?;
     let dir = vec3_at(object.bytes, jline::DIRECTION)?;
-    if (dir.norm() - 1.0).abs() > EPS_DIR_UNIT {
-        return None;
-    }
+    unit_axis(dir, EPS_DIR_UNIT)?;
     let t0 = View::f64_le_at(object.bytes, jline::T0)?;
     let len = View::f64_le_at(object.bytes, jline::LENGTH)?;
     if !t0.is_finite() || !len.is_finite() || len <= 0.0 {

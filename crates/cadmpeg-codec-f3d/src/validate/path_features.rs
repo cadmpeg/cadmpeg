@@ -123,22 +123,11 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
                         2 + expected_body_count,
                         free_unclosed,
                     );
-                scope
-                    .reference_members()
-                    .values()
-                    .any(|value| value == angle_record_index)
-                    && opposite_angle.is_none_or(|located| {
-                        scope
-                            .reference_members()
-                            .values()
-                            .any(|value| value == &located.value)
-                    })
+                scope.names_record(*angle_record_index)
+                    && opposite_angle.is_none_or(|located| scope.names_record(located.value))
                     && second_side.is_none_or(|side| {
                         side.angle_record_index != *angle_record_index
-                            && scope
-                                .reference_members()
-                                .values()
-                                .any(|value| value == &side.angle_record_index)
+                            && scope.names_record(side.angle_record_index)
                     })
                     && (closed_groups_hold || unclosed_groups_complete)
             }
@@ -342,12 +331,7 @@ fn loft_conditions_hold(
                 && [condition.angle_owner, condition.weight_owner]
                     .into_iter()
                     .flatten()
-                    .all(|owner| {
-                        scope
-                            .reference_members()
-                            .values()
-                            .any(|member| *member == owner)
-                    })
+                    .all(|owner| scope.names_record(owner))
         })
 }
 
