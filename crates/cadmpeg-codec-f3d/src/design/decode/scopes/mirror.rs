@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact mirror scopes and mirror construction binding.
 
+use cadmpeg_f3d_native::bytes::empty_prologue_end;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
 
@@ -275,48 +276,38 @@ pub(crate) fn bind_mirror_constructions(
             _ => None,
         };
         let records = scan.design_record_offsets(&entry.name)?;
-        let count = unique_match(owners.iter().filter(|owner| {
-            native_stream(owner.id()) == Some(stream.as_str())
-                && owner.scope_record_index() == scope_record_index
-                && owner.local_ordinal() == 0
-                && owner.evaluated_value().get() == 2.0
-        }));
+        let count =
+            unique_match(scopes[index].owners_among(owners).filter(|owner| {
+                owner.local_ordinal() == 0 && owner.evaluated_value().get() == 2.0
+            }));
         let inline_count = exact_legacy_mirror_scope_count(bytes, &records, &scopes[index]);
         let tolerance = unique_match(
-            owners
-                .iter()
-                .filter(|owner| {
-                    native_stream(owner.id()) == Some(stream.as_str())
-                        && owner.scope_record_index() == scope_record_index
-                })
+            scopes[index]
+                .owners_among(owners)
                 .filter(|owner| owner.local_ordinal() == 1)
                 .filter_map(|owner| {
                     Some((owner, PositiveReal::try_from(owner.evaluated_value()).ok()?))
                 }),
         );
-        let count = match (count, inline_count) {
-            (UniqueMatch::One(count), None) => {
-                Some((count.record_index(), count.evaluated_value_offset()))
-            }
-            (UniqueMatch::Zero, Some(count)) => Some(count),
+        let count_record_index = match (count, inline_count) {
+            (UniqueMatch::One(count), None) => Some(Located {
+                value: count.record_index(),
+                offset: count.evaluated_value_offset(),
+            }),
+            (UniqueMatch::Zero, Some((value, offset))) => Some(Located { value, offset }),
             _ => None,
         };
         let stitch_tolerance = match tolerance {
-            UniqueMatch::Zero => None,
+            UniqueMatch::Zero | UniqueMatch::Many => None,
             UniqueMatch::One((owner, value)) => Some(mirror::DesignMirrorStitchTolerance {
                 value,
                 offset: owner.evaluated_value_offset(),
                 owner_record_index: owner.record_index(),
             }),
-            UniqueMatch::Many => continue,
-        };
-        let Some((count_record_index, count_offset)) = count else {
-            continue;
         };
         {
             let construction = Some(DesignMirrorConstruction {
                 count_record_index,
-                count_offset,
                 stitch_tolerance,
                 seed_group_record_index: seed_group.record_index,
                 plane_group_record_index: plane_group.record_index,
@@ -376,13 +367,7 @@ fn mirror_combine(
 ) -> Option<Located<bool>> {
     let construction = scope.mirror_construction()?;
     let start = usize::try_from(scope.byte_offset()).ok()?;
-    let prefix = bytes.get(start.checked_add(11)?..start.checked_add(25)?)?;
-    let reference_at = match prefix.split_at(9) {
-        ([0, 0, 0, 0, 0, 0, 0, 0, 0], [0, ..]) => start.checked_add(21)?,
-        ([0, 0, 0, 0, 0, 0, 0, 0, 0], [1, 0, 0, 0, 0]) => start.checked_add(25)?,
-        _ => return None,
-    };
-    let record = marked_record_reference(bytes, reference_at)?;
+    let record = marked_record_reference(bytes, empty_prologue_end(bytes, start)?)?;
     if stream_types.get(u64::from(record)) != Some(MIRROR_SETTINGS_TYPE) {
         return None;
     }

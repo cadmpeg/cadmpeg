@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Display tessellation from a visualization table and trim chain.
 
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::{index_from_u32, u64_from_index, DecodeContext, View};
 use cadmpeg_ir::codec::DecodeBody;
@@ -17,13 +18,13 @@ use cadmpeg_ir::tessellation::{
 use cadmpeg_ir::topology::Face;
 
 use crate::display_mesh::TopologyIndex;
+use crate::face_carrier::points_on_carrier;
 use crate::face_carrier::FaceCarrier;
-use crate::families::standard::point_run::parse_count;
 use crate::grouped_mesh::{grouped_mesh, oriented, MeshPacket};
 use crate::loss::CatiaLossCode;
-use crate::mesh_owner::{group_vertices, points_on_carrier};
 use crate::surface_distance::{box_holds, point_box, vertex_rounding};
 use crate::visualization_table::{coordinate, TrimChain, VisualizationTable, VisualizationTables};
+use crate::wire::bytes::parse_count;
 
 // resource-cap: MAX_VERTICES = 2
 const MAX_VERTICES: usize = 2_000_000;
@@ -125,7 +126,7 @@ pub(crate) fn read_e5(
     let Some(faces) = e5_faces(ir) else {
         return Ok(None);
     };
-    let boxes = crate::compact_mesh::vertex_boxes(ir);
+    let boxes = crate::surfacic_mesh::vertex_boxes(ir);
     let topology = TopologyIndex::new(ir);
     let read = read_e5_mesh(
         ctx,
@@ -189,7 +190,7 @@ fn one_body_meshes(
     tables: &[VisualizationTable],
     (ir, topology): (&CadIr, &TopologyIndex<'_>),
     faces: &[&Face],
-    boxes: &crate::compact_mesh::VertexBoxes,
+    boxes: &crate::surfacic_mesh::VertexBoxes,
 ) -> Result<BodyMeshes, cadmpeg_core::decode::ResourceLimit> {
     let mut found = BodyMeshes::default();
     let Some(bodies) = faces_by_body(ir, faces).filter(|bodies| bodies.len() > 1) else {
@@ -950,6 +951,72 @@ fn cell_coord(value: f64) -> i64 {
     cadmpeg_core::convert::truncate_f64_to_i64((value / INDEX_CELL_MM).floor()).unwrap_or(0)
 }
 
+pub(crate) struct VertexBoxes {
+    pub(crate) model: Option<[f64; 6]>,
+    pub(crate) bodies: BTreeMap<BodyId, [f64; 6]>,
+}
+
+impl VertexBoxes {
+    pub(crate) fn all(&self) -> Vec<[f64; 6]> {
+        self.model
+            .iter()
+            .chain(self.bodies.values())
+            .copied()
+            .collect()
+    }
+}
+
+pub(crate) fn vertex_boxes(ir: &CadIr) -> VertexBoxes {
+    let geometry = &ir.geometry;
+    let records = TopologyRecords::new(geometry);
+    let positions: HashMap<_, _> = geometry
+        .vertices
+        .iter()
+        .filter_map(|vertex| {
+            Some((
+                &vertex.id,
+                records
+                    .points(vertex.point.as_str())
+                    .map(|point| point.position().get())?,
+            ))
+        })
+        .collect();
+    let all: Vec<Point3> = positions.values().copied().collect();
+    let model = point_box(&all);
+    if geometry.bodies.len() < 2 {
+        return VertexBoxes {
+            model,
+            bodies: BTreeMap::new(),
+        };
+    }
+    let ends: HashMap<_, _> = geometry
+        .edges
+        .iter()
+        .filter_map(|edge| Some((&edge.id, edge.ends.as_ref()?)))
+        .collect();
+    let mut bodies = BTreeMap::<&BodyId, Vec<Point3>>::new();
+    for (body, edge) in geometry.body_edges() {
+        if let Some(ends) = ends.get(edge) {
+            let points = [&ends.start, &ends.end]
+                .into_iter()
+                .filter_map(|vertex| positions.get(vertex).copied());
+            bodies.entry(body).or_default().extend(points);
+        }
+    }
+    let bodies = bodies
+        .into_iter()
+        .filter_map(|(body, points)| Some((body.clone(), point_box(&points)?)))
+        .collect();
+    VertexBoxes { model, bodies }
+}
+
+pub(crate) fn group_vertices(triangles: impl Iterator<Item = [usize; 3]>) -> Vec<usize> {
+    let mut vertices = triangles.flatten().collect::<Vec<_>>();
+    vertices.sort_unstable();
+    vertices.dedup();
+    vertices
+}
+
 #[cfg(test)]
 mod tests {
     use super::{attach, points_on_surface, read_e5, Point3, SolvedSurfaceGeometry, INCIDENCE_MM};
@@ -1004,15 +1071,14 @@ mod tests {
     }
 
     fn plane_z() -> cadmpeg_ir::geometry::Surface {
-        cadmpeg_ir::geometry::Surface {
-            id: cadmpeg_ir::ids::SurfaceId::mint("catia:test:surface#0").expect("surface id"),
-            geometry: test_geometry::plane(
+        cadmpeg_ir::geometry::Surface::new(
+            cadmpeg_ir::ids::SurfaceId::mint("catia:test:surface#0").expect("surface id"),
+            test_geometry::plane(
                 cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
                 cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
                 cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
             ),
-            source_object: None,
-        }
+        )
     }
 
     fn counted_table(points: &[[f32; 3]]) -> Vec<u8> {
@@ -1144,29 +1210,26 @@ mod tests {
                 .expect("finite"),
                 None,
             ));
-            ir.geometry.vertices.push(cadmpeg_ir::topology::Vertex {
-                id: vertex(index),
-                point,
-                tolerance: None,
-            });
+            ir.geometry
+                .vertices
+                .push(cadmpeg_ir::topology::Vertex::new(vertex(index), point));
             ir.geometry.edges.push(cadmpeg_ir::topology::Edge {
-                id: edge.clone(),
-                carrier: cadmpeg_ir::topology::EdgeCarrier::Free,
                 ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                     vertex(index),
                     vertex((index + 1) % corners.len()),
                 )),
-                tolerance: None,
+                ..cadmpeg_ir::topology::Edge::new(
+                    edge.clone(),
+                    cadmpeg_ir::topology::EdgeCarrier::Free,
+                )
             });
-            ir.geometry.coedges.push(cadmpeg_ir::topology::Coedge {
-                id: coedge.clone(),
-                owner_loop: ring.clone(),
+            ir.geometry.coedges.push(cadmpeg_ir::topology::Coedge::new(
+                coedge.clone(),
+                ring.clone(),
                 edge,
-                radial_next: coedge.clone(),
-                sense: cadmpeg_ir::topology::Sense::Forward,
-                pcurves: Vec::new(),
-                use_curve: None,
-            });
+                coedge.clone(),
+                cadmpeg_ir::topology::Sense::Forward,
+            ));
             coedges.push(coedge);
         }
         ir.geometry.loops.push(cadmpeg_ir::topology::Loop {
@@ -1176,16 +1239,13 @@ mod tests {
                 cadmpeg_ir::topology::LoopRing::new(coedges, Vec::new()).expect("ring"),
             ),
         });
-        ir.geometry.faces.push(cadmpeg_ir::topology::Face {
-            id: face,
+        ir.geometry.faces.push(cadmpeg_ir::topology::Face::new(
+            face,
             shell,
-            surface: surface.id.clone(),
-            sense: cadmpeg_ir::topology::Sense::Forward,
-            loops: cadmpeg_ir::topology::FaceLoops::Unspecified { loops: vec![ring] },
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+            surface.id.clone(),
+            cadmpeg_ir::topology::Sense::Forward,
+            cadmpeg_ir::topology::FaceLoops::Unspecified { loops: vec![ring] },
+        ));
         ir.geometry.surfaces.push(surface);
     }
 
@@ -1358,15 +1418,10 @@ mod tests {
         let region = cadmpeg_ir::ids::RegionId::mint("catia:e5:region#0-0").expect("region");
         let shell = cadmpeg_ir::ids::ShellId::mint("catia:e5:shell#0-0").expect("shell");
         let surface = cadmpeg_ir::ids::SurfaceId::mint("catia:test:surface#0").expect("surface");
-        ir.geometry.bodies.push(cadmpeg_ir::topology::Body {
-            id: body.clone(),
-            kind: cadmpeg_ir::topology::BodyKind::Solid,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
-        });
+        ir.geometry.bodies.push(cadmpeg_ir::topology::Body::new(
+            body.clone(),
+            cadmpeg_ir::topology::BodyKind::Solid,
+        ));
         ir.geometry.regions.push(cadmpeg_ir::topology::Region::new(
             region.clone(),
             body,
@@ -1375,27 +1430,23 @@ mod tests {
         ir.geometry
             .shells
             .push(cadmpeg_ir::topology::Shell::new(shell.clone(), region));
-        ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
-            id: surface.clone(),
-            geometry: test_geometry::plane(
-                cadmpeg_ir::math::Point3::new(0.0, 0.0, z),
-                cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
-                cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-            ),
-            source_object: None,
-        });
-        ir.geometry.faces.push(cadmpeg_ir::topology::Face {
-            id: cadmpeg_ir::ids::FaceId::mint("catia:e5:face#2").expect("face"),
+        ir.geometry
+            .surfaces
+            .push(cadmpeg_ir::geometry::Surface::new(
+                surface.clone(),
+                test_geometry::plane(
+                    cadmpeg_ir::math::Point3::new(0.0, 0.0, z),
+                    cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+                    cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+                ),
+            ));
+        ir.geometry.faces.push(cadmpeg_ir::topology::Face::new(
+            cadmpeg_ir::ids::FaceId::mint("catia:e5:face#2").expect("face"),
             shell,
             surface,
-            sense: cadmpeg_ir::topology::Sense::Forward,
-            loops: cadmpeg_ir::topology::FaceLoops::unspecified(
-                Vec::<cadmpeg_ir::ids::LoopId>::new(),
-            ),
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+            cadmpeg_ir::topology::Sense::Forward,
+            cadmpeg_ir::topology::FaceLoops::unspecified(Vec::<cadmpeg_ir::ids::LoopId>::new()),
+        ));
         let point = cadmpeg_ir::ids::PointId::mint("catia:e5:p#0").expect("point");
         ir.geometry.points.push(cadmpeg_ir::topology::Point::new(
             point.clone(),
@@ -1403,11 +1454,10 @@ mod tests {
                 .expect("finite"),
             None,
         ));
-        ir.geometry.vertices.push(cadmpeg_ir::topology::Vertex {
-            id: cadmpeg_ir::ids::VertexId::mint("catia:e5:v#0").expect("vertex"),
+        ir.geometry.vertices.push(cadmpeg_ir::topology::Vertex::new(
+            cadmpeg_ir::ids::VertexId::mint("catia:e5:v#0").expect("vertex"),
             point,
-            tolerance: None,
-        });
+        ));
         ir
     }
 
@@ -1511,15 +1561,14 @@ mod tests {
     }
 
     fn e5_plane(id: &str, z: f64) -> cadmpeg_ir::geometry::Surface {
-        cadmpeg_ir::geometry::Surface {
-            id: cadmpeg_ir::ids::SurfaceId::mint(id).expect("surface"),
-            geometry: test_geometry::plane(
+        cadmpeg_ir::geometry::Surface::new(
+            cadmpeg_ir::ids::SurfaceId::mint(id).expect("surface"),
+            test_geometry::plane(
                 cadmpeg_ir::math::Point3::new(0.0, 0.0, z),
                 cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
                 cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
             ),
-            source_object: None,
-        }
+        )
     }
 
     fn e5_face(
@@ -1527,18 +1576,13 @@ mod tests {
         shell: cadmpeg_ir::ids::ShellId,
         surface: cadmpeg_ir::ids::SurfaceId,
     ) -> cadmpeg_ir::topology::Face {
-        cadmpeg_ir::topology::Face {
-            id: cadmpeg_ir::ids::FaceId::mint(id).expect("face"),
+        cadmpeg_ir::topology::Face::new(
+            cadmpeg_ir::ids::FaceId::mint(id).expect("face"),
             shell,
             surface,
-            sense: cadmpeg_ir::topology::Sense::Forward,
-            loops: cadmpeg_ir::topology::FaceLoops::unspecified(
-                Vec::<cadmpeg_ir::ids::LoopId>::new(),
-            ),
-            name: None,
-            color: None,
-            tolerance: None,
-        }
+            cadmpeg_ir::topology::Sense::Forward,
+            cadmpeg_ir::topology::FaceLoops::unspecified(Vec::<cadmpeg_ir::ids::LoopId>::new()),
+        )
     }
 
     fn e5_two_faces() -> CadIr {
@@ -1546,15 +1590,10 @@ mod tests {
         let body = cadmpeg_ir::ids::BodyId::mint("catia:e5:body#1").expect("body");
         let region = cadmpeg_ir::ids::RegionId::mint("catia:e5:region#0-0").expect("region");
         let shell = cadmpeg_ir::ids::ShellId::mint("catia:e5:shell#0-0").expect("shell");
-        ir.geometry.bodies.push(cadmpeg_ir::topology::Body {
-            id: body.clone(),
-            kind: cadmpeg_ir::topology::BodyKind::Solid,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
-        });
+        ir.geometry.bodies.push(cadmpeg_ir::topology::Body::new(
+            body.clone(),
+            cadmpeg_ir::topology::BodyKind::Solid,
+        ));
         ir.geometry.regions.push(cadmpeg_ir::topology::Region::new(
             region.clone(),
             body,
@@ -1584,11 +1623,10 @@ mod tests {
                     .expect("finite"),
                 None,
             ));
-            ir.geometry.vertices.push(cadmpeg_ir::topology::Vertex {
-                id: cadmpeg_ir::ids::VertexId::mint(format!("catia:e5:v#{index}")).expect("vertex"),
+            ir.geometry.vertices.push(cadmpeg_ir::topology::Vertex::new(
+                cadmpeg_ir::ids::VertexId::mint(format!("catia:e5:v#{index}")).expect("vertex"),
                 point,
-                tolerance: None,
-            });
+            ));
         }
         ir.finalize();
         ir

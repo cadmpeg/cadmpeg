@@ -20,7 +20,8 @@ use std::io::{Cursor, Write};
 use crate::design::decode::body::BodyBinding;
 use crate::design::decode::presentation::{BodyPresentation, BodyPresentationOwner};
 use cadmpeg_container::ArchiveSnapshot;
-use cadmpeg_core::bytes::find_from;
+static ROUGHNESS_MARKER_FINDER: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
+    std::sync::LazyLock::new(|| memchr::memmem::Finder::new(b"\x0e\x20\x00\x00"));
 use cadmpeg_core::decode::{bounded_len, ArenaClass, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
@@ -44,9 +45,9 @@ use cadmpeg_protein::{
 use crate::container::ContainerScan;
 use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
-use cadmpeg_f3d_native::bytes::zero_fill_to;
 use cadmpeg_f3d_native::bytes::{
-    is_guid_prefix, local_reference_target, lp_utf16_bounded, skip_lp_u32_bytes, take_lp_utf8,
+    is_guid_prefix, local_reference_target, lp_utf16_bounded, push_lp_text, skip_lp_u32_bytes,
+    take_lp_utf8, zero_fill_to,
 };
 use cadmpeg_f3d_native::records::presentation::{
     APPEARANCE_LIBRARY_ID, GUID_LEN, MODERN_APPEARANCE_LIBRARY_IDS as APPEARANCE_LIBRARY_ID_PAIR,
@@ -103,7 +104,7 @@ pub(crate) fn encode_protein(appearance: &Appearance) -> Result<Vec<u8>, CodecEr
         name,
         appearance.library_id.as_deref().unwrap_or(NO_ASSET_LIB_ID),
     ] {
-        push_lp(&mut logical, value)?;
+        push_lp_text(&mut logical, value)?;
     }
     let value_block = logical.len();
     match schema {
@@ -150,20 +151,20 @@ pub(crate) fn encode_protein(appearance: &Appearance) -> Result<Vec<u8>, CodecEr
     }
     let instance = page_logical(&logical)?;
     let mut catalog = RECORD_MARKER.to_vec();
-    push_lp(&mut catalog, schema)?;
+    push_lp_text(&mut catalog, schema)?;
     catalog.push(0);
-    push_lp(&mut catalog, name)?;
-    push_lp(&mut catalog, name)?;
+    push_lp_text(&mut catalog, name)?;
+    push_lp_text(&mut catalog, name)?;
     catalog.extend_from_slice(&2_u32.to_le_bytes());
-    push_lp(
+    push_lp_text(
         &mut catalog,
         appearance.category.as_deref().unwrap_or("Generated"),
     )?;
-    push_lp(&mut catalog, "Default")?;
-    push_lp(&mut catalog, "")?;
+    push_lp_text(&mut catalog, "Default")?;
+    push_lp_text(&mut catalog, "")?;
     catalog.extend_from_slice(&0_u32.to_le_bytes());
     catalog.extend_from_slice(&1_u32.to_le_bytes());
-    push_lp(&mut catalog, "")?;
+    push_lp_text(&mut catalog, "")?;
     let catalog = page_logical(&catalog)?;
     let options = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -183,14 +184,6 @@ pub(crate) fn encode_protein(appearance: &Appearance) -> Result<Vec<u8>, CodecEr
             CodecError::malformed(format_args!("cannot finish Protein asset: {error}"))
         })?
         .into_inner())
-}
-
-fn push_lp(out: &mut Vec<u8>, value: &str) -> Result<(), CodecError> {
-    let length = u32::try_from(value.len())
-        .map_err(|_| CodecError::Malformed("Protein string exceeds u32::MAX".into()))?;
-    out.extend_from_slice(&length.to_le_bytes());
-    out.extend_from_slice(value.as_bytes());
-    Ok(())
 }
 
 fn write_color(out: &mut [u8], offset: usize, color: Option<Color>) -> Result<(), CodecError> {
@@ -612,13 +605,13 @@ fn patch_instance_colors<'a>(
                                 )
                             })?
                     }
-                    ("PrismOpaqueSchema", "surface_roughness") => {
-                        find_from(record, b"\x0e\x20\x00\x00", position)
-                            .map(|marker| marker + 4)
-                            .ok_or_else(|| {
-                                CodecError::Malformed("Protein roughness carrier is absent".into())
-                            })?
-                    }
+                    ("PrismOpaqueSchema", "surface_roughness") => record
+                        .get(position..)
+                        .and_then(|rest| ROUGHNESS_MARKER_FINDER.find(rest))
+                        .map(|rel| position + rel + 4)
+                        .ok_or_else(|| {
+                            CodecError::Malformed("Protein roughness carrier is absent".into())
+                        })?,
                     ("PrismTransparentSchema", "refraction_index") => position + 169,
                     _ => {
                         return Err(CodecError::NotImplemented(format!(
@@ -749,7 +742,7 @@ fn decode_protein_entry<'a>(
     let mut untyped_distance_properties = 0usize;
     let mut untyped_distance_textures = Vec::new();
     let source = protein_source(ctx, scan, &entry.name);
-    let losses: Vec<_> = source
+    let mut losses: Vec<_> = source
         .iter()
         .filter_map(|source| source.recovery_loss(&entry.name))
         .collect();
@@ -823,12 +816,25 @@ fn decode_protein_entry<'a>(
             )?);
         }
         let records = outcome.records;
+        let catalog = appearances_from_schema_records(&records)?;
+        losses.extend(
+            catalog
+                .unresolved_texture_messages()
+                .map(|message| F3dLossCode::MaterialTextureUnresolved.note(message)),
+        );
         let AppearanceCatalog {
             appearances: mut decoded,
             untyped_distances,
             untyped_distance_textures: untyped,
+            ambiguous_textures,
             ..
-        } = appearances_from_schema_records(&records)?;
+        } = catalog;
+        if !ambiguous_textures.is_empty() {
+            losses.push(F3dLossCode::MaterialTextureAmbiguous.note(format!(
+                "{} Protein texture GUID(s) name textures that differ; the first of each was used",
+                ambiguous_textures.len()
+            )));
+        }
         untyped_distance_properties = untyped_distances;
         untyped_distance_textures = untyped;
         phys_defs.extend(physical_materials_from_schema_records(
@@ -1402,11 +1408,6 @@ fn appearances_from_schema_records(
             &record.guid,
         )?))
     })?;
-    if let Some(guid) = catalog.ambiguous_textures.first() {
-        return Err(CodecError::malformed(format_args!(
-            "Protein texture asset {guid} has conflicting payloads"
-        )));
-    }
     if let Some(guid) = catalog.invalid_transparencies.first() {
         return Err(CodecError::malformed(format_args!(
             "Protein asset {guid} generic_transparency must be a scalar in [0, 1]"
@@ -1825,9 +1826,7 @@ fn body_presentation_versions(
         .types
         .iter()
         .filter(|row| {
-            row.type_guid.as_str().eq_ignore_ascii_case(
-                cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID,
-            )
+            row.is_type(cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID)
         })
         .flat_map(|row| {
             let version = row.version;
@@ -1850,9 +1849,7 @@ fn collect_body_appearances(
         .types
         .iter()
         .filter(|row| {
-            row.type_guid.as_str().eq_ignore_ascii_case(
-                cadmpeg_f3d_native::records::presentation::BREP_CONTAINER_TYPE_GUID,
-            )
+            row.is_type(cadmpeg_f3d_native::records::presentation::BREP_CONTAINER_TYPE_GUID)
         })
         .flat_map(|row| row.entities.values().copied())
         .collect::<BTreeSet<u64>>();
@@ -2823,12 +2820,9 @@ fn resolve_body_physical_materials(
             materials_by_id
                 .entry(material_id.clone())
                 .or_insert_with(|| PhysicalMaterial {
-                    id: material_id.clone(),
                     name: phys_def.name.clone(),
                     density: phys_def.density,
-                    static_friction: None,
-                    dynamic_friction: None,
-                    restitution: None,
+                    ..PhysicalMaterial::new(material_id.clone())
                 });
             let mass_id = cadmpeg_f3d_native::ids::body_mass_properties_id(&body);
             mass_by_body
@@ -2928,8 +2922,16 @@ fn decode_fixed_record(record: &[u8]) -> Result<Option<Appearance>, CodecError> 
             position + 197 + delta,
         );
     } else if schema == "PrismOpaqueSchema" {
-        if let Some(marker) = find_from(record, b"\x0e\x20\x00\x00", position) {
-            fixed_scalar(&mut properties, "surface_roughness", record, marker + 4);
+        if let Some(rel) = record
+            .get(position..)
+            .and_then(|rest| ROUGHNESS_MARKER_FINDER.find(rest))
+        {
+            fixed_scalar(
+                &mut properties,
+                "surface_roughness",
+                record,
+                position + rel + 4,
+            );
         }
     } else if schema == "PrismTransparentSchema" {
         fixed_scalar(&mut properties, "refraction_index", record, position + 169);

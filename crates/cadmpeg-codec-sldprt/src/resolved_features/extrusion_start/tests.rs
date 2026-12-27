@@ -3,8 +3,9 @@
 
 use super::{
     common_condition, object_condition, object_starts, start_tokens, StartCondition, DECLARATION,
-    SHORT_BLOCK_LEN, WORD_BLOCK_LEN,
+    SHORT_BLOCK_LEN,
 };
+use crate::carchive::start_blocks::WORD_BLOCK_LEN;
 use cadmpeg_test_support::bytes::push_fields;
 
 const BLOCK_AT: usize = 100;

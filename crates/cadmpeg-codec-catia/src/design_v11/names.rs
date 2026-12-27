@@ -9,7 +9,6 @@ use std::rc::Rc;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::edit::{DependencyEdgeKind, DependencyNode, DesignDependencies};
 use cadmpeg_ir::design::feature::OperationFamily;
 use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId};
 use cadmpeg_ir::design::names::{
@@ -21,20 +20,23 @@ use cadmpeg_ir::design::selection::{Anchor, MemberOrder, PickTarget, PrincipalEn
 use cadmpeg_ir::design::walk::{Visit, Walk};
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::FaceId;
+use cadmpeg_ir::queries::history::query::DesignDependencies;
+use cadmpeg_ir::queries::history::{DependencyEdgeKind, DependencyNode};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
-use super::classes;
 use super::placements::FACES;
 use super::producers::face_tags;
+use crate::classes;
 use crate::loss::CatiaLossCode;
 use crate::naming_report::{NamingReport, NamingReports, ReportMember, ReportResult};
 use crate::native::feature_tree::BODY_CLASSES;
 use crate::native::inline_location::{self, LocationNode};
 use crate::native::named_records::{NamedRecord, NamedRecords};
+use crate::object_graph::persistent_identity;
 use crate::operation::{Curve, Operation, Selected, SketchPick};
 use crate::sketch::geometry::projection_mode;
-use crate::sketch::record::SketchRecord;
+use crate::sketch_record::SketchRecord;
 
 mod stored;
 mod targets;
@@ -45,7 +47,7 @@ const TOPO_STORAGE: &str = "CATSHM_FeatForTopoStorage";
 const SHEET_WALL: &str = "CATSmd_Wall";
 const WIRES: &str = "Skt2DWire";
 const BLENDS: [&str; 4] = ["EdgeFillet", "TritangentFillet", "FaceFillet", "Chamfer"];
-const PATTERNS: [&str; 2] = ["RectPattern", "CircPattern"];
+const PATTERNS: [&str; 3] = ["RectPattern", "CircPattern", "UserPattern"];
 const KEEPS: [&str; 12] = [
     "GSMTranslate",
     "GSMRotate",
@@ -178,7 +180,7 @@ pub(super) struct Names<'r, 'a> {
     cells: HashMap<u32, Option<Rc<Cell>>>,
     origins: BTreeMap<TopoName, usize>,
     origin_of: HashMap<u32, usize>,
-    makers: HashMap<usize, usize>,
+    makers: HashMap<usize, Option<()>>,
     whole: Option<bool>,
     room: usize,
     entering: HashMap<u32, u32>,
@@ -529,7 +531,7 @@ impl<'r, 'a> Names<'r, 'a> {
             return Ok(None);
         }
         let origin = self.origins.get(&label.origin).copied();
-        Ok(origin.filter(|origin| !label.partial || self.makers.get(origin) == Some(&1)))
+        Ok(origin.filter(|origin| !label.partial || self.makers.get(origin) == Some(&Some(()))))
     }
 
     fn named_member(&self, id: u32) -> Option<&TopoName> {
@@ -1002,7 +1004,7 @@ impl<'r, 'a> Names<'r, 'a> {
                     .flat_map(|member| &member.sources)
                     .any(|source| self.origin_of.get(source) == Some(&origin));
                 if !derived {
-                    *self.makers.entry(origin).or_default() += 1;
+                    cadmpeg_core::decode::insert_unique(&mut self.makers, origin, ());
                 }
                 self.origin_of.insert(top, origin);
             }
@@ -1073,6 +1075,40 @@ impl<'r, 'a> Names<'r, 'a> {
             })
     }
 
+    /// The owning `Mirror` and seed feature entity of a feature copy inside a
+    /// `Mirror`'s `GenerativeTool` record.
+    fn mirror_copy(&self, record: &'r NamedRecord<'a>) -> Option<(&'r NamedRecord<'a>, u32)> {
+        let mirror = self
+            .pattern_of_copy(record)
+            .filter(|pattern| pattern.class() == "Mirror")?;
+        let (None, seed) = persistent_identity(&record.object.head)? else {
+            return None;
+        };
+        let seed_record = self.named.record(self.graph, seed)?;
+        let listed = mirror.fields().entities("ListSpec").contains(&seed)
+            || mirror.fields().entity("Item") == Some(seed);
+        (listed
+            && seed_record.class() == record.class()
+            && self.stated.features.contains_key(&seed))
+        .then_some((mirror, seed))
+    }
+
+    /// The seed sketch entity of a sketch owned by a `Mirror`'s `GenerativeTool` copy.
+    fn mirror_sketch_seed(&self, sketch: u32) -> Option<u32> {
+        let record = self.named.record(self.graph, sketch)?;
+        let copy = record
+            .object
+            .owner_entity_id()
+            .and_then(|id| self.named.record(self.graph, id))?;
+        self.mirror_copy(copy)?;
+        let (None, seed) = persistent_identity(&record.object.head)? else {
+            return None;
+        };
+        let seed_record = self.named.record(self.graph, seed)?;
+        (seed_record.class() == record.class() && classes::is_sketch(seed_record.class()))
+            .then_some(seed)
+    }
+
     fn cell(
         &self,
         entity: u32,
@@ -1082,6 +1118,7 @@ impl<'r, 'a> Names<'r, 'a> {
         kind: NameKind,
         room: &mut usize,
     ) -> Option<Rc<Cell>> {
+        let raw_sources = sources;
         let mut record = self.maker(entity)?;
         if key.is_empty()
             && !sources.is_empty()
@@ -1120,7 +1157,15 @@ impl<'r, 'a> Names<'r, 'a> {
                 .is_empty()
                 .then(|| Rc::new(Cell::Plane(feature.clone(), plane)));
         }
-        let feature = self.stated.features.get(&entity)?;
+        let Some(feature) = self.stated.features.get(&entity) else {
+            let (mirror, seed) = self.mirror_copy(record)?;
+            let mirror_feature = self.stated.features.get(&mirror.entity.entity_id)?;
+            let seed_cell = self.cell(seed, key, raw_sources, child_entities, kind, room)?;
+            let Cell::Entity(seed_entity) = seed_cell.as_ref() else {
+                return None;
+            };
+            return wrap_instance(mirror_feature, seed_entity, room).map(Rc::new);
+        };
         let made = Making {
             record,
             feature,
@@ -1149,10 +1194,12 @@ impl<'r, 'a> Names<'r, 'a> {
                 }
             }
         }
-        let element = key
-            .parse()
-            .ok()
-            .and_then(|number| self.elements.get(&(sketch, number)));
+        let element = key.parse().ok().and_then(|number| {
+            self.elements.get(&(sketch, number)).or_else(|| {
+                let seed = self.mirror_sketch_seed(sketch)?;
+                self.elements.get(&(seed, number))
+            })
+        });
         Cell::Element(element.cloned())
     }
 
@@ -1420,6 +1467,17 @@ impl<'r, 'a> Names<'r, 'a> {
                     (None, _) => Some(None),
                 })
                 .collect::<Option<Vec<_>>>()?
+        } else if class == "UserPattern" {
+            let numbers = pattern.properties().integers("InstanceNumberList")?;
+            let points = pattern.fields().entities("VertexList").len();
+            (second == 0 && first >= 1 && numbers.len() == points).then_some(())?;
+            let mut matches = numbers
+                .iter()
+                .enumerate()
+                .filter_map(|(position, &number)| (number == first).then_some(position));
+            let position = matches.next()?;
+            matches.next().is_none().then_some(())?;
+            vec![i32::try_from(position.checked_add(1)?).ok()?]
         } else {
             (opens("AngularPosition") && opens("RadialPosition")).then_some(())?;
             selects("Direction")?;
@@ -1496,6 +1554,7 @@ impl<'r, 'a> Names<'r, 'a> {
                         codec: cadmpeg_ir::codec_id!("catia"),
                         value: NativeNameValue::Integers(vec![i64::from(tag)]),
                     }),
+                    ..NameEntry::new()
                 },
             );
         }
@@ -1717,6 +1776,11 @@ fn passed(
     }
     let raw = sources.iter().copied().map(Rc::as_ref).collect::<Vec<_>>();
     match (kind, raw.as_slice()) {
+        (NameKind::Face, _) if selects(class) => {
+            let faces = faces_of(&raw)?;
+            (faces.len() > 1).then_some(())?;
+            merged(None, &raw, room).map(Cell::assume)
+        }
         (NameKind::Edge, [Cell::Entity(first), Cell::Entity(second)]) => {
             edge_between(first, second, room)
         }
@@ -1896,6 +1960,27 @@ fn merged(feature: Option<&FeatureId>, sources: &[&Cell], room: &mut usize) -> O
             from: origins.into_iter().collect(),
         },
     )
+}
+
+fn wrap_instance(feature: &FeatureId, entity: &Entity, room: &mut usize) -> Option<Cell> {
+    let depth = entity.depth.checked_add(1)?;
+    let nodes = entity.nodes.checked_add(1)?;
+    (depth <= MAX_NAME_DEPTH && nodes <= MAX_NAME_NODES).then_some(())?;
+    *room = room.checked_sub(1)?;
+    let wrap = |name: &TopoName| TopoName::Instance {
+        feature: feature.clone(),
+        instance: InstanceIndex(vec![1]),
+        of: Box::new(name.clone()),
+    };
+    Some(Cell::Entity(Entity {
+        kind: entity.kind,
+        name: wrap(&entity.name),
+        partial: entity.partial,
+        assumed: entity.assumed,
+        origin: wrap(&entity.origin),
+        nodes,
+        depth,
+    }))
 }
 
 fn made(name: TopoName, room: &mut usize) -> Option<Cell> {

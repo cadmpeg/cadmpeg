@@ -31,6 +31,8 @@ const NO_SHOWN: &str = "its camera; the document does not state what it shows";
 const NO_SHAPE: &str = "its camera; the shape that it shows has no items of its own in the file";
 const NO_EXTENT: &str = "its camera; the extent of what it shows is not known";
 const NO_SCALE: &str = "its camera; the document does not state its scale";
+const NON_FINITE: &str =
+    "its camera; computed lengths are not finite or do not define a valid volume";
 const NO_PLANE: &str = "its camera; the document does not state the plane of its section";
 
 enum Shown<'a> {
@@ -47,7 +49,7 @@ pub(super) struct Window {
 
 pub(super) type Plane = (Point3, UnitVector3);
 
-impl<'a> Writer<'_, 'a> {
+impl<'b, 'a> Writer<'b, 'a> {
     pub(super) fn camera(
         &mut self,
         planned: &PlannedView<'a>,
@@ -92,20 +94,26 @@ impl<'a> Writer<'_, 'a> {
             }
             (None, Shown::Whole(_)) => return Err(NO_SHAPE),
         };
+        let [across, up] = window.half.map(|half| half * scale);
+        if ![2.0 * across, 2.0 * up]
+            .into_iter()
+            .all(|length| length.is_finite() && length > 0.0)
+        {
+            return Err(NON_FINITE);
+        }
+        let volume = self.view_volume(view, &window)?;
         let what = "window and planes of its camera";
         self.charges.assumed(planned.drawing, what);
         if window.assumed {
             let what = "model point at its origin";
             self.charges.assumed(planned.drawing, what);
         }
-        let volume = self.view_volume(view, &window);
         let name = if window.assumed { ORIGIN_ASSUMED } else { "" };
         let camera = self.camera_model([x, z], &window, plane, volume, removes_hidden, name);
         let cameras = self.cameras.entry(representation.0).or_default();
         cameras.push(camera);
         let e = &mut self.b.emitter;
         let usage = e.emit("CAMERA_USAGE", &format!("{camera},{representation}"));
-        let [across, up] = window.half.map(|half| half * scale);
         let corner = geometry::placement2(e, Point2::new(-across, -up), None);
         let image = e.emit("PLANAR_BOX", &planar_box(across, up, corner));
         Ok(e.emit_raw(
@@ -152,7 +160,7 @@ impl<'a> Writer<'_, 'a> {
         self.b.shape_representations.get(&shape?).copied()
     }
 
-    pub(super) fn bodies_alone(&mut self, bodies: &BTreeSet<&'a str>) -> Ref {
+    pub(super) fn bodies_alone(&mut self, bodies: &BTreeSet<&str>) -> Ref {
         let items = bodies
             .iter()
             .filter_map(|body| self.b.body_item_refs.get(*body))
@@ -171,7 +179,11 @@ impl<'a> Writer<'_, 'a> {
         representation
     }
 
-    pub(super) fn view_volume(&mut self, view: &View, window: &Window) -> Ref {
+    pub(super) fn view_volume(
+        &mut self,
+        view: &View,
+        window: &Window,
+    ) -> Result<Ref, &'static str> {
         let [across, up] = window.half;
         let reach = 2.0 * across.max(up);
         let [low, high] = window
@@ -186,6 +198,18 @@ impl<'a> Writer<'_, 'a> {
             }
             None => (".PARALLEL.", high.max(0.0) + reach, high),
         };
+        let origin = window.origin;
+        let lengths = [origin.x, origin.y, origin.z, low, high, front, eye];
+        let sizes = [2.0 * across, 2.0 * up, eye];
+        if !lengths.into_iter().all(f64::is_finite)
+            || !sizes
+                .into_iter()
+                .all(|length| length.is_finite() && length > 0.0)
+            || front <= low
+            || front >= eye
+        {
+            return Err(NON_FINITE);
+        }
         let e = &mut self.b.emitter;
         let eye = geometry::point(e, Point3::new(0.0, 0.0, eye));
         let corner = geometry::placement(
@@ -197,14 +221,14 @@ impl<'a> Writer<'_, 'a> {
         let window = e.emit("PLANAR_BOX", &planar_box(across, up, corner));
         // ISO 10303-46 camera_image_3d_with_scale WR3: the front plane and the
         // sides of the volume clip.
-        e.emit(
+        Ok(e.emit(
             "VIEW_VOLUME",
             &format!(
                 "{projection},{eye},0.,{},.T.,{},.F.,.T.,{window}",
                 Emitter::real(front),
                 Emitter::real(low)
             ),
-        )
+        ))
     }
 
     pub(super) fn camera_model(
@@ -275,7 +299,7 @@ impl<'a> Writer<'_, 'a> {
     pub(super) fn definition(
         &self,
         shows: &[InstanceTarget<PmiTarget>],
-    ) -> Option<&'a ProductDefinition> {
+    ) -> Option<&'b ProductDefinition> {
         let shows = shows
             .iter()
             .filter(|shown| !matches!(shown.entity, PmiTarget::Annotation { .. }));
@@ -287,12 +311,12 @@ impl<'a> Writer<'_, 'a> {
         }
     }
 
-    fn shown(&self, shows: &'a [InstanceTarget<PmiTarget>]) -> Option<Shown<'a>> {
+    fn shown(&self, shows: &'a [InstanceTarget<PmiTarget>]) -> Option<Shown<'b>> {
         let definition = self.definition(shows);
         let product = definition.filter(|_| !self.b.definition_shapes.is_empty());
         let mut bodies = BTreeSet::new();
         for shown in shows {
-            let here = shown.path.is_none();
+            let here = shown.current().is_some();
             match &shown.entity {
                 PmiTarget::Product { product: id } if here => {
                     let own = definition.is_some_and(|definition| definition.id == *id);
@@ -369,13 +393,18 @@ pub(super) fn window(
         let [x, y, _] = parent_axes;
         let [u, v] = *center.as_raw();
         let offset = x.scale(u) + y.scale(v);
+        let origin = view
+            .origin
+            .map_or_else(|| whole.origin.translated(offset, 1.0), FinitePoint3::get);
+        let heights = bounds.map(|bounds| {
+            let [_, _, heights] = bounds.hull.along(origin, axes);
+            heights
+        });
         return Some(Window {
-            origin: view
-                .origin
-                .map_or_else(|| whole.origin.translated(offset, 1.0), FinitePoint3::get),
+            origin,
             assumed: view.origin.is_none(),
             half: [radius.get(); 2],
-            heights: whole.heights,
+            heights,
         });
     }
     let origin = match (view.origin, bounds) {

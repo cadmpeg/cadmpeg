@@ -2,8 +2,9 @@
 //! Bundle product structure projection.
 
 use super::external::Reference;
-use super::{empty, id, optional_rows, rows, studio, text, Mapping, Model, Report, Session, ROWS};
+use super::{empty, id, optional_rows, rows, studio, text, Mapping, Model, Report, Session};
 use crate::archive::Bundle;
+use crate::archive::ROWS;
 use crate::error::Error;
 use crate::loss::OnshapeLossCode;
 use cadmpeg_core::decode::DecodeContext;
@@ -69,7 +70,7 @@ pub(super) fn read<'a>(
     let mut single_bodies = BTreeMap::new();
     let mut studio_infos = BTreeMap::new();
     let mut all_elements = rows(manifest, "elements").map_err(Error::Decode)?.to_vec();
-    for (_, prefix) in super::external::entries(manifest) {
+    for (_, prefix) in crate::archive::external_entries(manifest) {
         ctx.charge_entities(1, "Onshape fetched studio")?;
         all_elements.push(cadmpeg_core::json!({"id":prefix,"type":"PARTSTUDIO"}));
     }
@@ -669,6 +670,7 @@ struct StudioInfo {
 }
 struct Placement {
     id: OccurrenceId,
+    prototype: ProductDefinitionId,
     world: Option<Transform>,
 }
 struct Structure<'a, 'ctx> {
@@ -726,17 +728,7 @@ impl Structure<'_, '_> {
         let component = if mate.listed.is_empty() {
             None
         } else {
-            let placed = self.placements.get(&mate.listed)?;
-            Some(
-                self.model
-                    .ir
-                    .model
-                    .occurrences
-                    .iter()
-                    .find(|occurrence| occurrence.id == placed.id)?
-                    .prototype
-                    .clone(),
-            )
+            Some(self.placements.get(&mate.listed)?.prototype.clone())
         };
         let local = |path: &[String]| {
             (mate.listed.len() + 1..=path.len())
@@ -1077,7 +1069,7 @@ impl Structure<'_, '_> {
         let oid: OccurrenceId = id("occurrence", &key(&path))
             .try_into()
             .map_err(|e| Error::Decode(format!("{e}")))?;
-        let mut placed = Occurrence::new(oid.clone(), prototype, local);
+        let mut placed = Occurrence::new(oid.clone(), prototype.clone(), local);
         placed.representation = representation;
         placed.name = instance
             .get("name")
@@ -1106,6 +1098,7 @@ impl Structure<'_, '_> {
             path,
             Placement {
                 id: oid.clone(),
+                prototype,
                 world: trusted_world,
             },
         );
@@ -1133,7 +1126,7 @@ impl Structure<'_, '_> {
             self.index
                 .names
                 .get(&(document.clone(), element.clone(), name.into()))
-                == Some(&1)
+                == Some(&Some(()))
         });
         product.label = name.filter(|s| !s.trim().is_empty()).map(str::to_owned);
         let eid = text(instance, "elementId").map_err(Error::Decode)?;
@@ -1147,7 +1140,7 @@ impl Structure<'_, '_> {
             .and_then(Value::as_str)
             .is_none_or(|value| matches!(value, "" | "default"));
         let single_part =
-            part.is_some() && self.index.studios.get(&(document, element)) == Some(&1);
+            part.is_some() && self.index.studios.get(&(document, element)) == Some(&Some(()));
         let single_body = self.single_bodies.get(eid).and_then(Option::as_ref);
         let fetched = super::external::resolve(self.index.manifest, instance);
         let part_id = instance.get("partId").and_then(Value::as_str).unwrap_or("");
@@ -1209,12 +1202,11 @@ impl Structure<'_, '_> {
                             .representations
                             .get_or_insert_with(Vec::new)
                             .push(Representation {
-                                name: rep_name.clone(),
                                 content: Some(RepresentationContent::Listed(ListedContent {
                                     bodies: vec![body.clone()],
-                                    occurrences: Vec::new(),
-                                    features: Vec::new(),
+                                    ..ListedContent::new()
                                 })),
+                                ..Representation::new(rep_name.clone())
                             });
                         let rep = Some(RepresentationRef::Named(rep_name));
                         self.claimed
@@ -1227,7 +1219,7 @@ impl Structure<'_, '_> {
             product.bodies.push(body.clone());
         } else {
             let wanted = Reference::of(instance);
-            let captured = super::external::entries(self.index.manifest)
+            let captured = crate::archive::external_entries(self.index.manifest)
                 .find(|(entry, _)| wanted.same_element(&Reference::of(entry)))
                 .map(|(_, prefix)| prefix);
             if captured.is_some() {

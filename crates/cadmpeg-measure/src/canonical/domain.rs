@@ -2,21 +2,21 @@
 //! Procedural carriers: bounded supports, directly evaluated extrusions,
 //! and solved caches with an admitted fit tolerance.
 
-use cadmpeg_ir::codec::write::approximation::linear_sweep_directrix;
+use cadmpeg_ir::eval::approximation::linear_sweep_directrix;
 use cadmpeg_ir::eval::nurbs_curve_parameter_domain;
 use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::surface_payloads::BlendSurfacePayload;
 use cadmpeg_ir::geometry::{ProceduralSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::CurveId;
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::topology::IncreasingParameterInterval;
 
 use super::curve::CurveChart;
-use super::placement::Placement;
 use super::surface::canal::{CanalChart, CanalSupport, SupportChart};
 use super::surface::procedural::ProceduralChart;
 use super::surface::Chart;
 use super::{Carrier, Shape};
+use crate::cached_values::Placement;
 use crate::failure::{Measure, MeasureFailure};
 use crate::owners::Owners;
 use crate::reason::UnavailableReason;
@@ -30,15 +30,15 @@ impl<'ir> Carrier<'ir> {
     ) -> Measure<Self> {
         let carrier = Self::resolve_procedural(owners, surface, body, true)?;
         if matches!(carrier.shape, Shape::Unsupported { .. }) && !carrier.implicit_outer {
-            if let Some((geometry, fit)) = owners
+            if let Some(fit) = owners
                 .sampled
                 .and_then(|items| items.get(surface.id.as_str()))
             {
-                let mut sampled = Self::resolve_geometry(surface, geometry, body)?;
+                let mut sampled = Self::resolve_geometry(surface, fit.geometry(), body)?;
                 sampled.chain.insert(0, "procedural:sampled".to_owned());
                 sampled.kind = SurfaceKind::Procedural;
                 sampled.leaf = None;
-                sampled.fit = *fit;
+                sampled.fit = fit.error();
                 return Ok(sampled);
             }
         }
@@ -326,7 +326,7 @@ impl<'ir> Carrier<'ir> {
                 let stated = procedural.directrix_carrier_interval().or_else(|| {
                     extrusion
                         .parameter_interval()
-                        .map(FiniteVector::finite_components)
+                        .map(IncreasingParameterInterval::finite_endpoints)
                 });
                 if let Some([start, end]) = stated {
                     low = low.max(start.get());

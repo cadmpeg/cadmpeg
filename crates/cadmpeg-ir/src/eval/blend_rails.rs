@@ -37,7 +37,7 @@ use crate::topology::EdgeCarrier;
 const STEPS: u8 = 16;
 
 /// The radius that a blend proves along its edge or chain.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, cadmpeg_derive::New)]
 pub struct ProvenRadius {
     /// How the radius runs over the length from the start to the end.
     pub law: Interpolation,
@@ -227,8 +227,8 @@ impl<'a> BlendRails<'a> {
         let law = Fit::new(&places, length, resolution).and_then(|fit| fit.law(resolution));
         Ok(match law {
             Ok((Interpolation::Linear, ends)) => Ok(ProvenRadius {
-                law: Interpolation::Linear,
                 ends: Some(ends),
+                ..ProvenRadius::new(Interpolation::Linear)
             }),
             _ => Err(Unproven::ChainLaw),
         })
@@ -252,10 +252,10 @@ impl<'a> BlendRails<'a> {
             Fit::new(&measured.places, length, resolution).and_then(|fit| fit.law(resolution));
         Ok(law.map(|(law, ends)| Shown {
             radius: ProvenRadius {
-                law,
                 ends: measured
                     .to_radius
                     .map(|factor| ends.map(|measure| measure * factor)),
+                ..ProvenRadius::new(law)
             },
             measured,
             length,

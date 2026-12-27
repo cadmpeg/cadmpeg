@@ -2,7 +2,7 @@
 //! Scene units of the `Document Data` stream (`ironcad.md` §4).
 
 use cadmpeg_core::bytes::find_from;
-use cadmpeg_core::decode::View;
+use cadmpeg_core::decode::{utf16le_lossy, View};
 use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem};
 
 use crate::placement::NAME_MARKER;
@@ -148,10 +148,9 @@ pub(crate) fn scene_units(payload: &[u8]) -> SceneUnits {
     }
     let [length, angle, mass] = resolved;
     scene.units = length.map(|length| UnitSystem {
-        length,
         angle,
         mass,
-        time: None,
+        ..UnitSystem::new(length)
     });
     scene
 }
@@ -174,11 +173,7 @@ fn entries(payload: &[u8]) -> Vec<Entry> {
         };
         let start = found + NAME_MARKER.len() + 1;
         let end = start + 2 * usize::from(count);
-        let Some(text) = (0..usize::from(count))
-            .map(|index| View::u16_le_at(payload, start + 2 * index))
-            .collect::<Option<Vec<u16>>>()
-            .map(|units| String::from_utf16_lossy(&units))
-        else {
+        let Some(text) = payload.get(start..end).map(utf16le_lossy) else {
             break;
         };
         if run_end != Some(found) {

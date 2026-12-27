@@ -13,8 +13,9 @@ use cadmpeg_ir::appearance::{Appearance, TextureAssetId, TextureRef};
 use cadmpeg_ir::assets::AssetContent;
 use cadmpeg_ir::scalar::FiniteReal;
 
-use super::text::{asset, float, floats, identifier, quoted};
+use super::text::{float, floats, identifier, quoted};
 use super::Writer;
+use crate::asset_path::asset;
 use crate::schema::shading::{TextureSlot, TEXTURE_SLOTS};
 use crate::schema::texture::SlotKind;
 use crate::usdz;

@@ -33,11 +33,10 @@ fn offset_of_nurbs(normal_reversed: bool, face_sense: Sense) -> cadmpeg_ir::docu
     )
     .expect("a bilinear plane");
     let support = SurfaceId::mint("test:model:surf#nurbs-support").expect("identity grammar");
-    ir.geometry.surfaces.push(Surface {
-        id: support.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(plane)),
-        source_object: None,
-    });
+    ir.geometry.surfaces.push(Surface::new(
+        support.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(plane)),
+    ));
     let mut ir = derived_model(ir, |_| offset(support, DISTANCE, None, true));
     ir.geometry.faces[0].surface = ir.geometry.surfaces.last().expect("the offset").id.clone();
     ir.geometry.faces[0].sense = face_sense;

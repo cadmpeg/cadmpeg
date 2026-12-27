@@ -26,11 +26,12 @@
 //!
 //! [`DialectMatch::declared`] records what `FILE_SCHEMA` says.
 //! [`DialectMatch::dialect`] records which registry row the document satisfies.
-//! A row matches only when *every* one of its discriminants matches. Four rows
+//! A row matches only when *every* one of its discriminants matches. Five rows
 //! share the AP242 schema name and separate on the object identifier, which
 //! Part 21 makes optional: absent is [`Part21Dialect::Ap242`], the region where
 //! the schema is declared and the edition is not; each declared edition has its
-//! own row; an edition claim naming no declared edition satisfies no row and
+//! own row (`step:ap242-e1` through `step:ap242-e4`, with Edition 4 read-only);
+//! an edition claim naming no declared edition satisfies no row and
 //! lands on [`StepDialect::Unknown`], the mandatory totality row. Parsing an
 //! edition out of an id, or expecting an id to agree with the
 //! identifier beside it, is wrong for exactly the files whose declarations are
@@ -46,17 +47,18 @@
 //! [`DialectMatch`] even though no decode report exists.
 
 use crate::loss::StepLossCode;
-use crate::options::StepSchema;
 use crate::parse::schema_identifier::split_schema_identifier;
 use crate::parse::Exchange;
 use cadmpeg_core::dialect::{Admission, DialectId, DialectLayers, DialectMatch, Grammar};
+use cadmpeg_core::target::TargetDescriptor;
 use cadmpeg_core::CodecError;
 use std::collections::BTreeMap;
 
 #[path = "dialect/registry_ids.rs"]
 pub(crate) mod registry_ids;
 use self::registry_ids::{
-    FORMAT, STEP_AP242, STEP_AP242_BO_MODEL_XML, STEP_AP242_DOMAIN_MODEL_XML, STEP_AP242_E2,
+    FORMAT, STEP_AP203_E1, STEP_AP203_E2, STEP_AP214, STEP_AP242, STEP_AP242_BO_MODEL_XML,
+    STEP_AP242_DOMAIN_MODEL_XML, STEP_AP242_E1, STEP_AP242_E2, STEP_AP242_E3, STEP_AP242_E4,
     STEP_PART26_HDF5, STEP_PART28_XML, STEP_UNKNOWN,
 };
 
@@ -77,31 +79,26 @@ const DECLARED_IMPLEMENTATION_LEVEL: &str = "implementation_level";
 pub(crate) enum StepDialect {
     /// A Part 21 identity row: every row with a `FILE_SCHEMA` identifier.
     Part21(Part21Dialect),
+    /// AP242 Business Object Model XML (ISO/TS 10303-3001).
+    Ap242BoModelXml,
+    /// AP242 Domain Model XML (ISO/TS 10303-4442).
+    Ap242DomainModelXml,
     Unknown,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum AlternateEncoding {
     Part28Xml,
-    Ap242BoModelXml,
-    Ap242DomainModelXml,
     Part26Hdf5,
 }
 
 impl AlternateEncoding {
     #[cfg(test)]
-    const ALL: [Self; 4] = [
-        Self::Part28Xml,
-        Self::Ap242BoModelXml,
-        Self::Ap242DomainModelXml,
-        Self::Part26Hdf5,
-    ];
+    const ALL: [Self; 2] = [Self::Part28Xml, Self::Part26Hdf5];
 
     const fn id(self) -> DialectId {
         match self {
             Self::Part28Xml => STEP_PART28_XML,
-            Self::Ap242BoModelXml => STEP_AP242_BO_MODEL_XML,
-            Self::Ap242DomainModelXml => STEP_AP242_DOMAIN_MODEL_XML,
             Self::Part26Hdf5 => STEP_PART26_HDF5,
         }
     }
@@ -110,8 +107,6 @@ impl AlternateEncoding {
         match self {
             Self::Part26Hdf5 => "STEP Part 26 binary/HDF5 encoding",
             Self::Part28Xml => "STEP Part 28 XML encoding",
-            Self::Ap242BoModelXml => "AP242 BO-Model XML sidecar",
-            Self::Ap242DomainModelXml => "AP242 Domain Model XML encoding",
         }
     }
 
@@ -126,6 +121,9 @@ pub(crate) enum Part21Dialect {
     /// The edition-unspecified AP242 row: the schema name with no object
     /// identifier.
     Ap242,
+    /// AP242 edition 4 (`{ 1 0 10303 442 7 1 4 }`), read-only with the shared
+    /// Part 21 entity vocabulary; no write target is declared yet.
+    Ap242Edition4,
 }
 
 impl Part21Dialect {
@@ -133,6 +131,7 @@ impl Part21Dialect {
         match self {
             Self::Schema(schema) => schema.id(),
             Self::Ap242 => STEP_AP242,
+            Self::Ap242Edition4 => STEP_AP242_E4,
         }
     }
 
@@ -140,6 +139,9 @@ impl Part21Dialect {
         match self {
             Self::Schema(schema) => schema.file_schema(),
             Self::Ap242 => "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF",
+            Self::Ap242Edition4 => {
+                "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 7 1 4 }"
+            }
         }
     }
 }
@@ -150,8 +152,10 @@ impl Part21Dialect {
 /// There is one Part 21 grammar and one entity vocabulary here, and it is the
 /// AP242 one: tessellation, semantic PMI, and draughting presentation are
 /// decoded from any exchange, and no reader stage consults `FILE_SCHEMA`.
-/// Edition 3 is the newest of the AP242 rows and the one the reader's other
-/// defaults follow, so it names the strategy used.
+/// Edition 3 stays the nearest strategy because Edition 4-specific entities
+/// (`TESSELLATED_CLOSED_SHELL`, `HYBRID_BREP_SHAPE_REPRESENTATION`,
+/// `UUID_ATTRIBUTE`, and new PMI entities) are not yet decoded and remain
+/// named opaque records.
 const NEAREST_STRATEGY: Part21Dialect = Part21Dialect::Schema(StepSchema::Ap242Edition3);
 
 /// The schema name of the AP214 committee draft, a second name of the
@@ -166,7 +170,7 @@ const AP242_MODULE_EDITION_2: &[u64] = &[1, 0, 10303, 442, 2, 1, 4];
 
 impl StepDialect {
     #[cfg(test)]
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 11] = [
         Self::Part21(Part21Dialect::Schema(StepSchema::Ap203Edition1)),
         Self::Part21(Part21Dialect::Schema(StepSchema::Ap203Edition2)),
         Self::Part21(Part21Dialect::Schema(StepSchema::Ap214)),
@@ -174,12 +178,17 @@ impl StepDialect {
         Self::Part21(Part21Dialect::Schema(StepSchema::Ap242Edition1)),
         Self::Part21(Part21Dialect::Schema(StepSchema::Ap242Edition2)),
         Self::Part21(Part21Dialect::Schema(StepSchema::Ap242Edition3)),
+        Self::Part21(Part21Dialect::Ap242Edition4),
+        Self::Ap242BoModelXml,
+        Self::Ap242DomainModelXml,
         Self::Unknown,
     ];
 
-    const fn id(self) -> DialectId {
+    pub(crate) const fn id(self) -> DialectId {
         match self {
             Self::Part21(row) => row.id(),
+            Self::Ap242BoModelXml => STEP_AP242_BO_MODEL_XML,
+            Self::Ap242DomainModelXml => STEP_AP242_DOMAIN_MODEL_XML,
             Self::Unknown => STEP_UNKNOWN,
         }
     }
@@ -192,7 +201,7 @@ impl StepDialect {
     /// separate no two rows. This matches the reader's own bare-or-arc-bearing
     /// name comparison (`crate::parse::schema_identifier_matches`).
     ///
-    /// The AP242 name is shared by four rows, so the object identifier is the
+    /// The AP242 name is shared by five rows, so the object identifier is the
     /// second discriminant there and its three states are distinct facts:
     ///
     /// - absent — a complete declaration naming no edition, [`Part21Dialect::Ap242`].
@@ -234,7 +243,7 @@ impl StepDialect {
 
     /// The AP242 edition row whose canonical object identifier, or for Edition 2
     /// the ISO/TS 10303-442:2018 module identifier, the declaration names. A
-    /// future or malformed object identifier names no verified row.
+    /// future or malformed object identifier names no declared row.
     fn ap242_edition(object_identifier: Option<&[u64]>) -> Option<Part21Dialect> {
         match object_identifier? {
             [1, 0, 10303, 442, 1, 1, 4] => Some(Part21Dialect::Schema(StepSchema::Ap242Edition1)),
@@ -242,6 +251,7 @@ impl StepDialect {
                 Some(Part21Dialect::Schema(StepSchema::Ap242Edition2))
             }
             [1, 0, 10303, 442, 4, 1, 4] => Some(Part21Dialect::Schema(StepSchema::Ap242Edition3)),
+            [1, 0, 10303, 442, 7, 1, 4] => Some(Part21Dialect::Ap242Edition4),
             _ => None,
         }
     }
@@ -364,14 +374,10 @@ pub(crate) fn schema_edition_loss(
 /// schema/unit/context agreement, conflict policy, and retention of both source
 /// graphs.
 pub(crate) fn refuse_alternate_encoding(bytes: &[u8]) -> Result<(), CodecError> {
-    let encoding = if crate::codec::is_part26_hdf5(bytes) {
+    let encoding = if crate::encodings::is_part26_hdf5(bytes) {
         AlternateEncoding::Part26Hdf5
-    } else if crate::codec::is_part28_xml(bytes) {
+    } else if crate::encodings::is_part28_xml(bytes) {
         AlternateEncoding::Part28Xml
-    } else if crate::codec::is_ap242_bo_model_xml(bytes) {
-        AlternateEncoding::Ap242BoModelXml
-    } else if crate::codec::is_ap242_domain_model_xml(bytes) {
-        AlternateEncoding::Ap242DomainModelXml
     } else {
         return Ok(());
     };
@@ -379,6 +385,160 @@ pub(crate) fn refuse_alternate_encoding(bytes: &[u8]) -> Result<(), CodecError> 
         dialects: Box::new(DialectLayers::of(encoding.refused_match())),
         message: encoding.refusal_message().into(),
     })
+}
+
+/// STEP application-protocol targets supported by the Part 21 writer.
+///
+/// The AP242 edition number and the long-form schema revision are distinct:
+/// editions 1, 2, and 3 use long-form revisions 1, 3, and 4 respectively.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum StepSchema {
+    /// AP203 edition 1 `CONFIG_CONTROL_DESIGN`.
+    Ap203Edition1,
+    /// AP203 edition 2 modular long form.
+    Ap203Edition2,
+    /// AP214 `AUTOMOTIVE_DESIGN`.
+    Ap214,
+    /// AP242 edition 1 modular long form.
+    Ap242Edition1,
+    /// AP242 edition 2 modular long form.
+    Ap242Edition2,
+    /// AP242 edition 3 modular long form.
+    Ap242Edition3,
+}
+
+macro_rules! writer_vocabulary {
+    ($(#[$all_meta:meta])* $count:literal; $($variant:ident),+ $(,)?) => {
+        $(#[$all_meta])*
+        pub(crate) const ALL: [Self; $count] = [$(Self::$variant),+];
+        pub(crate) const TARGETS: &'static [TargetDescriptor] = &[
+            $(Self::$variant.descriptor()),+
+        ];
+        pub(crate) const fn from_target_index(index: usize) -> Option<Self> {
+            if index < Self::ALL.len() {
+                Some(Self::ALL[index])
+            } else {
+                None
+            }
+        }
+    };
+}
+
+impl StepSchema {
+    writer_vocabulary!(
+        /// Every schema the Part 21 writer can emit, and so every row of the
+        /// synthesis catalog. The same invocation projects the generic encoder
+        /// catalog, so adding a typed schema cannot omit its target descriptor.
+        /// Every row names the exact `FILE_SCHEMA` declaration this enum writes;
+        /// AP214 is the cross-format default.
+        6;
+        Ap203Edition1,
+        Ap203Edition2,
+        Ap214,
+        Ap242Edition1,
+        Ap242Edition2,
+        Ap242Edition3,
+    );
+
+    pub(crate) const DEFAULT_INDEX: usize = 2;
+    pub(crate) const DEFAULT: Self = Self::ALL[Self::DEFAULT_INDEX];
+
+    /// Exact schema identifier written in `FILE_SCHEMA`.
+    pub const fn file_schema(self) -> &'static str {
+        match self {
+            Self::Ap203Edition1 => "CONFIG_CONTROL_DESIGN",
+            Self::Ap203Edition2 => "AP203_CONFIGURATION_CONTROLLED_3D_DESIGN_OF_MECHANICAL_PARTS_AND_ASSEMBLIES_MIM_LF { 1 0 10303 403 2 1 2 }",
+            Self::Ap214 => "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+            Self::Ap242Edition1 => "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 1 1 4 }",
+            Self::Ap242Edition2 => "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 3 1 4 }",
+            Self::Ap242Edition3 => "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 4 1 4 }",
+        }
+    }
+
+    pub(crate) const fn id(self) -> DialectId {
+        match self {
+            Self::Ap203Edition1 => STEP_AP203_E1,
+            Self::Ap203Edition2 => STEP_AP203_E2,
+            Self::Ap214 => STEP_AP214,
+            Self::Ap242Edition1 => STEP_AP242_E1,
+            Self::Ap242Edition2 => STEP_AP242_E2,
+            Self::Ap242Edition3 => STEP_AP242_E3,
+        }
+    }
+
+    /// The typed write-target catalog row for this schema.
+    #[must_use]
+    pub const fn descriptor(self) -> TargetDescriptor {
+        let aliases = match self {
+            Self::Ap203Edition1 => &["ap203e1"].as_slice(),
+            Self::Ap203Edition2 => &["ap203e2"].as_slice(),
+            Self::Ap214 => &["ap214"].as_slice(),
+            Self::Ap242Edition1 => &["ap242e1"].as_slice(),
+            Self::Ap242Edition2 => &["ap242e2"].as_slice(),
+            Self::Ap242Edition3 => &["ap242e3"].as_slice(),
+        };
+        TargetDescriptor {
+            id: self.id(),
+            aliases,
+        }
+    }
+
+    pub(crate) const fn supports_tessellation(self) -> bool {
+        matches!(
+            self,
+            Self::Ap242Edition1 | Self::Ap242Edition2 | Self::Ap242Edition3
+        )
+    }
+
+    pub(crate) const fn supports_semantic_pmi(self) -> bool {
+        self.supports_tessellation()
+    }
+
+    /// Whether the schema holds `cartesian_transformation_operator_3d`.
+    pub(crate) const fn supports_operator_3d(self) -> bool {
+        !matches!(self, Self::Ap203Edition1)
+    }
+
+    pub(crate) const fn supports_visibility(self) -> bool {
+        !matches!(self, Self::Ap203Edition1)
+    }
+
+    /// Whether the schema holds `document_file` and the assignments that link
+    /// an external file to product data.
+    pub(crate) const fn supports_external_files(self) -> bool {
+        !matches!(self, Self::Ap203Edition1)
+    }
+
+    pub(crate) const fn application_protocol(self) -> (&'static str, &'static str, i32) {
+        match self {
+            Self::Ap203Edition1 => (
+                "configuration controlled 3d designs of mechanical parts and assemblies",
+                "config_control_design",
+                1994,
+            ),
+            Self::Ap203Edition2 => (
+                "configuration controlled 3d designs of mechanical parts and assemblies",
+                "ap203_configuration_controlled_3d_design_of_mechanical_parts_and_assemblies",
+                2011,
+            ),
+            Self::Ap214 => ("automotive design", "automotive_design", 2000),
+            Self::Ap242Edition1 => (
+                "managed model based 3d engineering",
+                "ap242_managed_model_based_3d_engineering",
+                2014,
+            ),
+            Self::Ap242Edition2 => (
+                "managed model based 3d engineering",
+                "ap242_managed_model_based_3d_engineering",
+                2020,
+            ),
+            Self::Ap242Edition3 => (
+                "managed model based 3d engineering",
+                "ap242_managed_model_based_3d_engineering",
+                2022,
+            ),
+        }
+    }
 }
 
 #[cfg(test)]

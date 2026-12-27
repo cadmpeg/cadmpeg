@@ -1,39 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::unwrap_used)]
 use super::*;
-use crate::features::{feature_id, function_span, Kind};
+use crate::feature_list::{feature_id, function_span, Kind};
 use crate::psm::SpaceMap;
 
 fn unread_scale() -> cadmpeg_ir::design::feature::Feature {
-    cadmpeg_ir::design::feature::Feature {
-        id: feature_id(10),
-        name: None,
-        suppressed: None,
-        definition: cadmpeg_ir::design::feature::FeatureDefinition {
-            operation: FeatureOperation::TransformBodies(Box::new(TransformBodies {
-                bodies: Selection {
-                    at: Anchor::Input,
-                    picks: Picks::Unread,
-                    native: None,
-                },
-                transformation: Transformation {
-                    steps: Vec::new(),
-                    resolved: None,
-                },
-                mode: None,
-                native_options: BTreeMap::new(),
-                source_settings: BTreeMap::new(),
-            })),
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        unstated: None,
-        native_ref: None,
-    }
+    cadmpeg_test_support::design::bare_feature(
+        feature_id(10),
+        FeatureOperation::TransformBodies(Box::new(TransformBodies::new(
+            Selection::new(Anchor::Input, Picks::Unread),
+            Transformation::new(),
+        ))),
+    )
 }
 
 #[test]
@@ -117,7 +95,7 @@ fn factors_and_origin_survive_an_unresolved_body_and_invalid_axis() {
         panic!("expected body key");
     };
     assert_eq!(members.as_slice()[0].resolved, None);
-    let report = cadmpeg_ir::validate::validate_neutral(&ir).expect("validate scale feature");
+    let report = cadmpeg_check::validate::validate_neutral(&ir).expect("validate scale feature");
     assert!(!report
         .findings
         .iter()
@@ -141,7 +119,7 @@ fn decode(factors: [Option<f64>; 3]) -> cadmpeg_ir::codec::DecodeResult {
             &DecodeOptions::default(),
         )
         .expect("decode");
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(result.ir())
         .expect("validate decoded design")
         .is_ok());
     result

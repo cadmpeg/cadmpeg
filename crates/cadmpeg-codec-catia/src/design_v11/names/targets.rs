@@ -2,6 +2,7 @@
 //! The current faces, edges, and planes that the stored selections of a part
 //! name (`catia.md` §7.7).
 
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::{BTreeSet, HashMap};
 
 use cadmpeg_core::decode::u64_from_index;
@@ -12,7 +13,8 @@ use cadmpeg_ir::pmi::PmiTarget;
 
 use super::stored::CurrentFaces;
 use super::{limited, Names, FACES, FACE_LABEL};
-use crate::design_v11::{classes, Selections};
+use crate::classes;
+use crate::design_v11::Selections;
 use crate::native::display::record_key;
 use crate::native::named_records::NamedRecord;
 use crate::operation::Operation;
@@ -32,15 +34,11 @@ struct Meeting<'g> {
 
 impl<'g> Meeting<'g> {
     fn new(geometry: &'g Topology) -> Self {
-        let owners = geometry
-            .loops
-            .iter()
-            .map(|it| (&it.id, &it.face))
-            .collect::<HashMap<_, _>>();
+        let records = TopologyRecords::new(geometry);
         let mut faces = HashMap::<_, BTreeSet<_>>::new();
         let mut edges = HashMap::<_, BTreeSet<_>>::new();
         for coedge in &geometry.coedges {
-            if let Some(face) = owners.get(&coedge.owner_loop).copied() {
+            if let Some(face) = records.loops(coedge.owner_loop.as_str()).map(|it| &it.face) {
                 faces.entry(&coedge.edge).or_default().insert(face);
                 edges.entry(face).or_default().insert(&coedge.edge);
             }

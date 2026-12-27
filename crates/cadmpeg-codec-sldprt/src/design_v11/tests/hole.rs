@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::carchive::walk_of;
 use crate::test_support::put_cstring;
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -76,18 +77,14 @@ fn hole(
         ],
     );
     if let Some(length) = unit {
-        ir.model.product_definitions[0].units = Some(cadmpeg_ir::design::units::UnitSystem {
-            length,
-            angle: None,
-            mass: None,
-            time: None,
-        });
+        ir.model.product_definitions[0].units =
+            Some(cadmpeg_ir::design::units::UnitSystem::new(length));
     }
     let native = crate::test_support::native::sldprt_native(&ir);
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let datums = crate::resolved_features::datums::Datums::default();
     let mut read = crate::design_read::DesignRead {
-        nodes: crate::design_read::nodes::read(
+        nodes: crate::node_read::read(
             &native.feature_histories,
             &datums,
             &native.feature_input_lanes,
@@ -270,7 +267,7 @@ fn hole_before_serialized_profile(
     let datums = crate::resolved_features::datums::Datums::default();
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let mut read = crate::design_read::DesignRead {
-        nodes: crate::design_read::nodes::read(
+        nodes: crate::node_read::read(
             &native.feature_histories,
             &datums,
             &native.feature_input_lanes,
@@ -1088,7 +1085,7 @@ fn a_cosmetic_thread_takes_the_pitch_of_its_values() {
     let at = usize::try_from(at.unwrap().offset).unwrap() + 1;
     for (per_mm, read) in [(0.5, Some(2.0)), (1.0, None)] {
         let mut exact = ExactProfiles::default();
-        exact.insert_thread_values(&lane.id, vec![ThreadValues { at, per_mm }]);
+        walk_of(&mut exact, &lane.id).thread_values = vec![ThreadValues { at, per_mm }];
         let mut objects = super::objects(&native.feature_histories, &native.feature_input_lanes);
         objects.witnessed.exact_profiles = &exact;
         let (timeline, _, typed) = super::typed_timeline_with(&ir, &native, None, objects);
@@ -1359,7 +1356,7 @@ fn spatial_hole_positions_name_only_uniquely_owned_points() {
         }
         let datums = crate::resolved_features::datums::Datums::default();
         let mut read = crate::design_read::DesignRead {
-            nodes: crate::design_read::nodes::read(
+            nodes: crate::node_read::read(
                 &native.feature_histories,
                 &datums,
                 &native.feature_input_lanes,
@@ -1513,7 +1510,7 @@ fn marked_position_picks(
     native.feature_input_lanes = vec![lane];
     let datums = crate::resolved_features::datums::Datums::default();
     let mut read = crate::design_read::DesignRead {
-        nodes: crate::design_read::nodes::read(
+        nodes: crate::node_read::read(
             &native.feature_histories,
             &datums,
             &native.feature_input_lanes,
@@ -1835,4 +1832,33 @@ fn a_hole_object_past_its_lane_leaves_the_data_unread() {
     };
     assert!(hole.standard.is_none());
     assert!(hole.extent.is_none());
+}
+
+#[test]
+fn a_bare_length_without_a_document_unit_reads_alike_in_a_profile_and_a_thread() {
+    let ir = part_with_history(
+        r#"<Keywords Name="Part"><Sketch Name="Sketch1" id="7"/><Sketch Name="Sketch2" id="8"><Dimension Name="D1">&lt;MOD-DIAM&gt;5</Dimension><Dimension Name="D2">12</Dimension><Dimension Name="D3">118°</Dimension></Sketch><Feature Name="Hole1" id="9" DissectableChildren="7,8"/></Keywords>"#
+            .as_bytes(),
+        &[
+            ("moProfileFeature_c", "Sketch1", 7),
+            ("moProfileFeature_c", "Sketch2", 8),
+            ("moHoleWzd_c", "Hole1", 9),
+        ],
+    );
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let (timeline, entries, _) = typed_timeline(&ir, &native);
+    let owner = &timeline_feature(&timeline, "Sketch2").id;
+    let FeatureOperation::Hole(hole) = &timeline_feature(&timeline, "Hole1").definition.operation
+    else {
+        panic!("hole")
+    };
+    let parameter = |name: &str| entries.owned(owner, name).unwrap().clone();
+    assert_eq!(
+        bore(hole).diameter,
+        Some(Dimension::Parameter(parameter("D1")))
+    );
+    assert_eq!(
+        hole.extent,
+        Some(Limit::Amount(Dimension::Parameter(parameter("D2"))))
+    );
 }

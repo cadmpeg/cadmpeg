@@ -9,8 +9,6 @@
 //! `feature.extent-unread`. Stored lengths are metres; the design states
 //! millimetres.
 
-use std::collections::BTreeMap;
-
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{kinds, Construction, FrameValue};
 use cadmpeg_ir::design::dimension::Dimension;
@@ -23,21 +21,23 @@ use cadmpeg_ir::design::options::{Hand, NativeOption, NativeOptions};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveLength};
+use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::units::UnitVector3;
 
 use cadmpeg_ir::design::names::CodecName;
 
-use crate::extents::ScalarSlot::{Double, Measure};
 use crate::extents::{
-    axis_at, axis_length_at, is, named, output, profile_of_selection, real_at, slot, FeatureSlots,
-    Profile, KIND_FINITE, MM_PER_M,
+    axis_at, axis_length_at, output, positive_length, profile_of_selection, slot, FeatureSlots,
+    Profile, KIND_FINITE, KIND_FROM_TO,
 };
-use crate::features::{project_part_functions, Listed};
+use crate::feature_list::{project_part_functions, Listed};
 use crate::layout::{helix_options, sweep_list_header};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::sketches::{HELIX_CUTOUT_FUNCTION, HELIX_FUNCTION};
+use crate::slots::ScalarSlot::{Double, Measure};
+use crate::slots::{is, named, real_at};
+use crate::units::MM_PER_M;
 use cadmpeg_core::decode::View;
 
 fn pitch_increment(pitch: f64, ratio: f64, turns: f64) -> f64 {
@@ -93,24 +93,6 @@ const HAND_RIGHT: f64 = 2.0;
 const EPS_LAW: f64 = 1e-6;
 const EPS_OFF_AXIS: f64 = 1e-9;
 
-fn positive_length(metres: f64, what: &str) -> Result<Dimension<PositiveLength>, String> {
-    PositiveLength::new(metres * MM_PER_M)
-        .map(Dimension::Literal)
-        .ok_or_else(|| format!("the {what} {metres} is not a positive length"))
-}
-
-fn centre(profile: &Profile) -> Option<Vector3> {
-    let samples = profile.samples();
-    let count = f64::from(u32::try_from(samples.len()).ok()?);
-    if samples.is_empty() {
-        return None;
-    }
-    let (x, y, z) = samples.iter().fold((0.0, 0.0, 0.0), |sum, p| {
-        (sum.0 + p.x, sum.1 + p.y, sum.2 + p.z)
-    });
-    Some(Vector3::new(x / count, y / count, z / count))
-}
-
 fn frame(
     axis: &cadmpeg_ir::design::construction::AxisValue,
     reversed: bool,
@@ -122,7 +104,9 @@ fn frame(
         axis.direction
     };
     let origin = axis.origin.get();
-    let centre = centre(profile).ok_or_else(|| "the profile has no curve".to_owned())?;
+    let centre = profile
+        .centre()
+        .ok_or_else(|| "the profile has no curve".to_owned())?;
     let offset = Vector3::new(
         centre.x - origin.x,
         centre.y - origin.y,
@@ -168,7 +152,7 @@ fn helix(
 ) -> Result<(FeatureOperation, TaperSide, bool, Vec<&'static str>), HelixError> {
     let slots = FeatureSlots::new(cluster, types, object, end);
     let kind = slots.scalar(helix_options::EXTENT_KIND, "extent kind", Double)?;
-    if is(kind, 15.0) {
+    if is(kind, KIND_FROM_TO) {
         return Err(HelixError::FromTo("From/To limits remain native: the reverse-side parallel plane sets the extent; turns follow the extent at the stored pitch. The normal-side plane gives no body".to_owned()));
     }
     if !is(kind, KIND_FINITE) {
@@ -199,14 +183,35 @@ fn helix(
     let mut height = slots.scalar(helix_options::HEIGHT, "height", Double)?;
     let mut pitch = slots.scalar(helix_options::PITCH, "pitch", Double)?;
     let mut turns = slots.scalar(helix_options::TURNS, "revolutions", Double)?;
+    let mut law = [None; LAW_SLOTS.len()];
+    for ((after, what), stored) in LAW_SLOTS.into_iter().zip(&mut law) {
+        *stored = slots.optional_scalar(after, what, Double)?;
+    }
+    let [angle, end_pitch, delta_pitch, start_radius, end_radius] =
+        law.map(|value| value.unwrap_or(0.0));
+    // Both together select the constant start pitch.
+    let combined_pitch = end_pitch != 0.0 && delta_pitch != 0.0;
     if height == 0.0 {
         if let Some(axis_length) = axis_length_at(cluster, types, object, end, helix_options::AXIS)
         {
             height = axis_length;
+            let (end_pitch, ratio) = if combined_pitch {
+                (0.0, 0.0)
+            } else {
+                (end_pitch, delta_pitch)
+            };
             if turns == 0.0 && pitch > 0.0 {
-                turns = height / pitch;
+                turns = if end_pitch == 0.0 {
+                    height / (pitch + ratio * height / 2.0)
+                } else {
+                    2.0 * height / (pitch + end_pitch)
+                };
             } else if pitch == 0.0 && turns > 0.0 {
-                pitch = height / turns;
+                pitch = if end_pitch == 0.0 {
+                    height * (1.0 - ratio * turns / 2.0) / turns
+                } else {
+                    2.0 * height / turns - end_pitch
+                };
             }
         }
     }
@@ -215,13 +220,7 @@ fn helix(
             "the height, pitch or revolutions is not positive".to_owned(),
         ));
     }
-    let mut law = [None; LAW_SLOTS.len()];
-    for ((after, what), stored) in LAW_SLOTS.into_iter().zip(&mut law) {
-        *stored = slots.optional_scalar(after, what, Double)?;
-    }
-    let [angle, end_pitch, delta_pitch, start_radius, end_radius] =
-        law.map(|value| value.unwrap_or(0.0));
-    if delta_pitch * turns / 2.0 >= 1.0 {
+    if !combined_pitch && delta_pitch * turns / 2.0 >= 1.0 {
         return Err(HelixError::InvalidPitch(
             "the DeltaPitch ratio times the revolution count divided by two must be less than one"
                 .to_owned(),
@@ -283,32 +282,18 @@ fn helix(
                 "taper_side",
                 NativeOption::Real(Dimension::Literal(value)),
             );
-            if start_radius > 0.0
-                && end_radius > 0.0
-                && (is(value.get(), 4.0) || is(value.get(), 5.0))
-            {
+            let outward = is(value.get(), 5.0);
+            if outward {
+                taper = self::taper(-angle, start_radius, end_radius)?;
+            }
+            if outward || is(value.get(), 4.0) || taper.is_none() {
                 TaperSide::Kept
-            } else if is(value.get(), 5.0) {
-                taper = if angle == 0.0 {
-                    None
-                } else {
-                    Some(HelixTaper::Angle(Dimension::Literal(
-                        Angle::new(angle)
-                            .ok_or_else(|| "the taper angle is not finite".to_owned())?,
-                    )))
-                };
-                TaperSide::Kept
-            } else if is(value.get(), 4.0) {
-                TaperSide::Kept
-            } else if taper.is_some() {
-                TaperSide::Assumed
             } else {
-                TaperSide::Kept
+                TaperSide::Assumed
             }
         }
         Err(reason) => TaperSide::Unread(reason),
     };
-    let combined_pitch = end_pitch != 0.0 && delta_pitch != 0.0;
     if end_pitch != 0.0 || delta_pitch != 0.0 {
         insert(
             &mut native_options,
@@ -351,22 +336,24 @@ fn helix(
         }
     };
     let operation = FeatureOperation::HelicalSweep(Box::new(HelicalSweep {
-        section: HelicalSection::Profile(mode.section),
-        helix: Helix {
-            placement: Construction::<kinds::Frame> {
-                resolved: Some(placement),
-                ..Construction::default()
-            },
-            start: None,
-            shape: HelixShape::Helix {
-                law: Some(law),
-                taper,
-            },
-            hand: Some(Dimension::Literal(hand)),
-        },
-        output: output(mode.cut),
         native_options,
-        source_settings: BTreeMap::new(),
+        ..HelicalSweep::new(
+            HelicalSection::Profile(mode.section),
+            Helix {
+                hand: Some(Dimension::Literal(hand)),
+                ..Helix::new(
+                    Construction::<kinds::Frame> {
+                        resolved: Some(placement),
+                        ..Construction::default()
+                    },
+                    HelixShape::Helix {
+                        law: Some(law),
+                        taper,
+                    },
+                )
+            },
+            output(mode.cut),
+        )
     }));
     Ok((operation, taper_side, hand_assumed, unread_thin_wall))
 }
@@ -412,7 +399,7 @@ fn first_limit_offset(limit: &Object<'_>) -> Result<Length, String> {
 }
 
 fn taper(angle: f64, start_radius: f64, end_radius: f64) -> Result<Option<HelixTaper>, String> {
-    let taper = if start_radius > 0.0 && end_radius > 0.0 {
+    let taper = if start_radius.min(end_radius) >= 0.0 && start_radius.max(end_radius) > 0.0 {
         Some(HelixTaper::Radius(Law::Linear {
             start: Some(Dimension::Literal(
                 Length::new(start_radius * MM_PER_M)

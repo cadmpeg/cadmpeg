@@ -443,18 +443,14 @@ fn text(
     out.entities.append(&mut outline.entities);
     out.sketches.push(Sketch {
         loops: std::mem::take(&mut outline.loops),
-        id: outline.sketch.clone(),
-        owner: feature.id.clone(),
-        name: None,
-        plane: SketchPlane::Placed(Box::new(placed)),
-        origin: None,
-        solve: SketchSolve {
-            state: None,
-            status: outline.status,
-        },
-        native_options: NativeOptions::new(),
         source_settings,
         native_ref: native_record_id(outline.object.clone()),
+        ..Sketch::new(
+            outline.sketch.clone(),
+            feature.id.clone(),
+            SketchPlane::Placed(Box::new(placed)),
+            SketchSolve::new(outline.status),
+        )
     });
     feature.definition.operation = FeatureOperation::Sketch(outline.sketch.clone());
     feature.placement = None;
@@ -551,16 +547,11 @@ fn sketch(
             );
         }
         out.entities.push(SketchEntity {
-            id: entity.id.clone(),
-            sketch: record.id.clone(),
-            definition,
             roles: roles.get(&entity.id).cloned().unwrap_or_default(),
             construction,
-            centerline: None,
-            native: None,
-            native_options: NativeOptions::new(),
             source_settings,
             native_ref: entity.native_ref.clone().and_then(native_record_id),
+            ..SketchEntity::new(entity.id.clone(), record.id.clone(), definition)
         });
     }
     out.entities.extend(minted);
@@ -644,9 +635,6 @@ fn sketch(
             }
         }
         out.constraints.push(SketchConstraint {
-            id: constraint.id.clone(),
-            sketch: record.id.clone(),
-            relation: stated.relation,
             name: if stated.bound {
                 None
             } else {
@@ -656,17 +644,13 @@ fn sketch(
             native_options,
             source_settings,
             native_ref: constraint.native_ref.clone().and_then(native_record_id),
+            ..SketchConstraint::new(constraint.id.clone(), record.id.clone(), stated.relation)
         });
         if let Some((id, relation)) = stated.ends {
             out.constraints.push(SketchConstraint {
-                id,
-                sketch: record.id.clone(),
-                relation,
-                name: None,
                 active: constraint.active.map(Dimension::Literal),
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
                 native_ref: constraint.native_ref.clone().and_then(native_record_id),
+                ..SketchConstraint::new(id, record.id.clone(), relation)
             });
         }
     }
@@ -689,41 +673,36 @@ fn sketch(
     leading_offset(&mut placed, targets);
     if placed.inputs.is_empty() && placed.after.is_empty() && placed.resolved.is_none() {
         placed.inputs.push(ConstructionInput {
-            role: None,
-            reference: Some(InputReference::Picks(Selection {
-                at: unlinked,
-                picks: Picks::Unread,
-                native: None,
-            })),
-            value: None,
-            reversed: None,
+            reference: Some(InputReference::Picks(Selection::new(
+                unlinked,
+                Picks::Unread,
+            ))),
+            ..ConstructionInput::new()
         });
     }
     out.sketches.push(Sketch {
-        loops: Vec::new(),
-        id: record.id.clone(),
-        owner: feature.id.clone(),
-        name: None,
-        plane: SketchPlane::Placed(Box::new(placed)),
-        origin: None,
-        solve: SketchSolve {
-            state: object
-                .and_then(|object| scope.source.property(object, "FullyConstrained"))
-                .and_then(PropertyRecord::sole_flag)
-                .map(|full| {
-                    if full {
-                        SolveState::Full
-                    } else {
-                        SolveState::NotFull
-                    }
-                }),
-            status: object.map_or(EvaluationStatus::Current, |object| {
-                scope.source.status(object)
-            }),
-        },
-        native_options: NativeOptions::new(),
         source_settings,
         native_ref: record.native_ref.clone().and_then(native_record_id),
+        ..Sketch::new(
+            record.id.clone(),
+            feature.id.clone(),
+            SketchPlane::Placed(Box::new(placed)),
+            SketchSolve {
+                state: object
+                    .and_then(|object| scope.source.property(object, "FullyConstrained"))
+                    .and_then(PropertyRecord::sole_flag)
+                    .map(|full| {
+                        if full {
+                            SolveState::Full
+                        } else {
+                            SolveState::NotFull
+                        }
+                    }),
+                ..SketchSolve::new(object.map_or(EvaluationStatus::Current, |object| {
+                    scope.source.status(object)
+                }))
+            },
+        )
     });
     Ok(())
 }
@@ -1296,16 +1275,10 @@ fn definition(
                 entity.id
             )));
         }
-        let (source, piece) = sources.get(&entity.id).cloned().unwrap_or_else(|| {
-            (
-                Selection {
-                    at: anchor.clone(),
-                    picks: Picks::Unread,
-                    native: None,
-                },
-                None,
-            )
-        });
+        let (source, piece) = sources
+            .get(&entity.id)
+            .cloned()
+            .unwrap_or_else(|| (Selection::new(anchor.clone(), Picks::Unread), None));
         let link = stored.flags.map(|flags| {
             if flags & EXTERNAL_GEOMETRY_MISSING_FLAG != 0 {
                 LinkState::Broken
@@ -1334,10 +1307,9 @@ fn definition(
         return (
             EntityDefinition::Defined {
                 form: Box::new(EntityForm::Derived(Box::new(Derivation {
-                    mode: DerivationMode::Project,
-                    source,
                     piece,
                     link,
+                    ..Derivation::new(DerivationMode::Project, source)
                 }))),
                 solved: curve,
             },
@@ -1493,7 +1465,7 @@ fn picks(
 /// reads it: an origin entity as `Principal`, a sketch as the sketch, or as
 /// a principal plane of its frame where `reading` reads a plane, a datum
 /// feature as `Datum`, another feature as its result, and a subelement as a
-/// part of its frame (`sketch_axis`, `datum_part`) or by its native name. A frame reading picks the XY plane of an origin plane
+/// part of its frame (`frame_part`) or by its native name. A frame reading picks the XY plane of an origin plane
 /// and of a datum plane, which is the plane itself, and a plane of a
 /// sketch's frame. `None` where the link names an object that no design
 /// record restates, a feature that places occurrences, which has no result
@@ -1548,12 +1520,8 @@ fn pick_link(
         if matches!(reading, Reading::Frame { .. }) {
             return None;
         }
-        let part = match targets.sketches.get(object) {
-            Some(sketch) => sketch_axis(sketch, sub),
-            None if targets.frames.contains(object) => datum_part(feature, sub),
-            None => None,
-        };
-        return part
+        let frame = targets.frames.contains(object).then_some(feature);
+        return frame_part(targets.sketches.get(object), frame, sub)
             .filter(|part| matches!(reading, Reading::Shape) || targets.is_plane(part))
             .map(|part| pick(part, None))
             .or_else(|| named_pick(NativeOwner::Feature(feature.clone()), sub));
@@ -1627,24 +1595,38 @@ pub(super) fn named_pick(owner: NativeOwner, name: &str) -> Option<Picked> {
     ))
 }
 
-/// The axis of the frame of `sketch` that `FreeCAD` names `name`.
-pub(super) fn sketch_axis(sketch: &SketchId, name: &str) -> Option<PickTarget> {
-    let entity = match name {
+/// The axis or plane that `FreeCAD` names `name` of `sketch`, or of `frame`, a
+/// coordinate system.
+pub(crate) fn frame_part(
+    sketch: Option<&SketchId>,
+    frame: Option<&FeatureId>,
+    name: &str,
+) -> Option<PickTarget> {
+    Some(match sketch {
+        Some(sketch) => PickTarget::SketchFrame {
+            sketch: sketch.clone(),
+            entity: sketch_axis(name)?,
+        },
+        None => PickTarget::Datum {
+            feature: frame?.clone(),
+            part: Some(DatumPart::Principal(datum_part(name)?)),
+        },
+    })
+}
+
+/// The axis that `FreeCAD` names `name` of a sketch.
+pub(crate) fn sketch_axis(name: &str) -> Option<PrincipalEntity> {
+    Some(match name {
         "H_Axis" => PrincipalEntity::XAxis,
         "V_Axis" => PrincipalEntity::YAxis,
         "N_Axis" => PrincipalEntity::ZAxis,
         _ => return None,
-    };
-    Some(PickTarget::SketchFrame {
-        sketch: sketch.clone(),
-        entity,
     })
 }
 
-/// The axis or plane that `FreeCAD` names `name` of `frame`, a datum that is a
-/// coordinate system.
-pub(super) fn datum_part(frame: &FeatureId, name: &str) -> Option<PickTarget> {
-    let entity = match name {
+/// The axis or plane that `FreeCAD` names `name` of a coordinate system.
+pub(crate) fn datum_part(name: &str) -> Option<PrincipalEntity> {
+    Some(match name {
         "X_Axis" | "XAxis" | "X" => PrincipalEntity::XAxis,
         "Y_Axis" | "YAxis" | "Y" => PrincipalEntity::YAxis,
         "Z_Axis" | "ZAxis" | "Z" => PrincipalEntity::ZAxis,
@@ -1652,10 +1634,6 @@ pub(super) fn datum_part(frame: &FeatureId, name: &str) -> Option<PickTarget> {
         "XZ_Plane" | "XZPlane" | "XZ" => PrincipalEntity::XzPlane,
         "YZ_Plane" | "YZPlane" | "YZ" => PrincipalEntity::YzPlane,
         _ => return None,
-    };
-    Some(PickTarget::Datum {
-        feature: frame.clone(),
-        part: Some(DatumPart::Principal(entity)),
     })
 }
 
@@ -1999,10 +1977,11 @@ pub(super) fn attachment(
         None => {}
     }
     construction.mode = NonBlankString::new(mode.to_owned()).map(|method| SourceMode {
-        codec: cadmpeg_core::codec_id!("fcstd"),
-        method: NativeNameValue::Text(method),
-        native_options: NativeOptions::new(),
         source_settings,
+        ..SourceMode::new(
+            cadmpeg_core::codec_id!("fcstd"),
+            NativeNameValue::Text(method),
+        )
     });
     construction
 }
@@ -2100,8 +2079,7 @@ fn support(
     let input = |role, selection| ConstructionInput {
         role,
         reference: Some(InputReference::Picks(selection)),
-        value: None,
-        reversed: None,
+        ..ConstructionInput::new()
     };
     let whole = |relation, selection| {
         input(
@@ -2143,11 +2121,7 @@ fn support(
         );
         vec![input(
             None,
-            native.unwrap_or_else(|| Selection {
-                at: unlinked(targets, feature),
-                picks: Picks::Unread,
-                native: None,
-            }),
+            native.unwrap_or_else(|| Selection::new(unlinked(targets, feature), Picks::Unread)),
         )]
     };
     let Some(shapes) = links
@@ -2282,6 +2256,7 @@ fn proven_inputs(
                 reference: Some(InputReference::Picks(selection.clone())),
                 value: role.value,
                 reversed: role.reversed,
+                ..ConstructionInput::new()
             })
         })
         .collect::<Result<Vec<_>, &'static str>>()?;
@@ -2502,13 +2477,11 @@ fn model_operand(at: &Anchor, text: String) -> Operand<Planar> {
         }),
         ..Picked::new(PickTarget::Native { within: None })
     });
-    Operand::Model(Box::new(Selection {
-        at: at.clone(),
-        picks: pick
-            .and_then(|pick| Members::new(vec![pick]).ok())
+    Operand::Model(Box::new(Selection::new(
+        at.clone(),
+        pick.and_then(|pick| Members::new(vec![pick]).ok())
             .map_or(Picks::Unread, Picks::Named),
-        native: None,
-    }))
+    )))
 }
 
 #[cfg(test)]

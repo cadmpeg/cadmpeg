@@ -3,11 +3,12 @@
 
 use super::super::sketch_ids::{model_sketch_id, section_owner_feature_id};
 use super::super::uniqueness::{
-    exactly_one, unique_feature_definition_for_transform, unique_feature_section_transform,
+    unique_feature_definition_for_transform, unique_section_transforms,
 };
 use crate::container::ContainerScan;
 use crate::decode::feature_record::FeatureRecord;
 use crate::decode::section::{SectionGeometry, SectionUse};
+use crate::uniqueness::exactly_one;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId as IrFeatureId;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
@@ -18,16 +19,7 @@ pub(in super::super) fn link_feature_sketch_history(
     feature_ids: &BTreeSet<IrFeatureId>,
     features: &mut [FeatureRecord],
 ) -> Result<(), CodecError> {
-    for transform in &scan.features.section_transforms {
-        if unique_feature_section_transform(
-            &scan.features.section_transforms,
-            transform.definition_id,
-            transform.offset,
-        )
-        .is_none()
-        {
-            continue;
-        }
+    for transform in unique_section_transforms(&scan.features.section_transforms) {
         let Some(feature_id) = transform.feature_id else {
             continue;
         };

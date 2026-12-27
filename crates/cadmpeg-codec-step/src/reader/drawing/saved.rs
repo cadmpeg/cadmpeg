@@ -25,6 +25,7 @@ use super::super::product::{mapped_item_definition, mapped_item_transform};
 use super::{
     area, drawing_id, named_parameter, representation, Projection, Reader, RecordExt, ValueExt,
 };
+use crate::drawing_words::UNNAMED_VIEW;
 use crate::loss::StepLossCode;
 use crate::parse::{Exchange, RawRecord, Value};
 
@@ -35,7 +36,6 @@ const DEFAULT_VIEW: &str = "DEFAULT_MODEL_GEOMETRIC_VIEW";
 pub(super) const TYPES: [&str; 3] = [MODEL, VIEW, DEFAULT_VIEW];
 
 const ORIGIN_ASSUMED: &str = "origin assumed";
-const UNNAMED_VIEW: &str = "unnamed view ";
 const VIEW_COUNT: &str = "number of views";
 
 const PLACEMENT_LENGTH_TOLERANCE: f64 = 1.0e-6;
@@ -594,8 +594,7 @@ fn styled(record: &RawRecord) -> Option<u64> {
     .reference()
 }
 
-/// Whether a writer made up the name of the draughting model of a view with
-/// no name.
+/// Whether a writer supplied the name of a draughting model for an unnamed view.
 fn is_made_up(name: &str) -> bool {
     name.trim()
         .strip_prefix(UNNAMED_VIEW)

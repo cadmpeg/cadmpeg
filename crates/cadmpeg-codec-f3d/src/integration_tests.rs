@@ -17,6 +17,7 @@ mod component_properties;
 mod configuration_parameters;
 pub(crate) mod configuration_wire;
 mod consumed_outputs;
+mod damaged_scopes;
 mod definition_incomplete;
 mod derived_context;
 mod design_containment;
@@ -205,7 +206,8 @@ fn decode(bytes: Vec<u8>) -> EditableDecodeResult {
 }
 
 fn assert_valid(result: &EditableDecodeResult) {
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 

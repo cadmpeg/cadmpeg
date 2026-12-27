@@ -12,6 +12,7 @@ use cadmpeg_container::compound::{
 };
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
 use cadmpeg_ir::report::loss::LossNote;
@@ -22,6 +23,7 @@ use cadmpeg_ir::{ContainerKind, ContainerSummary};
 use crate::dialect;
 use crate::family;
 use crate::loss::SolidEdgeLossCode;
+use crate::psm::{TypeTable, TYPE_TABLE_STREAM};
 
 const SITES_LIST: &str = "JSitesList";
 const PSM_ROOTS: &str = "PSMroots";
@@ -70,7 +72,7 @@ pub(crate) fn detect(ctx: &DecodeContext<'_>, prefix: View<'_>) -> Result<Confid
             Confidence::High
         }
         _ => match CompoundSnapshot::new(ctx, prefix) {
-            Ok(snapshot) if crate::drawing::is_drawing(ctx, &DocStreams::root(&snapshot))? => {
+            Ok(snapshot) if crate::container::is_drawing(ctx, &DocStreams::root(&snapshot))? => {
                 Confidence::High
             }
             Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
@@ -85,7 +87,7 @@ pub(crate) fn open<'a>(
 ) -> Result<CompoundSnapshot<'a>, CodecError> {
     let snapshot = CompoundSnapshot::new(ctx, root)?;
     if !evidence(|path| snapshot.entry(path).is_some(), snapshot.root_class())
-        && !crate::drawing::is_drawing(ctx, &DocStreams::root(&snapshot))?
+        && !crate::container::is_drawing(ctx, &DocStreams::root(&snapshot))?
     {
         return Err(CodecError::WrongFormat(
             "Solid Edge directory signature or root class is absent".into(),
@@ -101,18 +103,14 @@ pub(crate) struct DocStreams<'s, 'a> {
     opened: Rc<RefCell<BTreeSet<CompoundStreamId>>>,
 }
 
-fn readable<'a>(
+fn open_stream<'a>(
     ctx: &DecodeContext<'a>,
     snapshot: &CompoundSnapshot<'a>,
     opened: &RefCell<BTreeSet<CompoundStreamId>>,
     entry: &CompoundStreamEntry,
 ) -> Result<Option<View<'a>>, CodecError> {
     opened.borrow_mut().insert(entry.id());
-    match snapshot.open(ctx, entry) {
-        Ok(stream) => Ok(Some(stream)),
-        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-        Err(_) => Ok(None),
-    }
+    readable(snapshot.open(ctx, entry))
 }
 
 impl<'s, 'a> DocStreams<'s, 'a> {
@@ -140,7 +138,7 @@ impl<'s, 'a> DocStreams<'s, 'a> {
         }
         let opened = Rc::default();
         let name = match snapshot.stream(FAMILY_INFO) {
-            Some(entry) => readable(ctx, snapshot, &opened, entry)?
+            Some(entry) => open_stream(ctx, snapshot, &opened, entry)?
                 .and_then(|stream| family::active_name(stream.window())),
             None => None,
         };
@@ -160,7 +158,7 @@ impl<'s, 'a> DocStreams<'s, 'a> {
         let mut member = None;
         if let (Some(name), Some(_)) = (&name, &prefix) {
             let table = match snapshot.stream(family::MEMBERS_PATH) {
-                Some(entry) => readable(ctx, snapshot, &opened, entry)?
+                Some(entry) => open_stream(ctx, snapshot, &opened, entry)?
                     .and_then(|stream| family::select(stream.window(), name)),
                 None => None,
             };
@@ -247,7 +245,7 @@ impl<'s, 'a> DocStreams<'s, 'a> {
         path: &str,
     ) -> Result<Option<View<'a>>, CodecError> {
         match self.stream(path) {
-            Some(entry) => readable(ctx, self.snapshot, &self.opened, entry),
+            Some(entry) => open_stream(ctx, self.snapshot, &self.opened, entry),
             None => Ok(None),
         }
     }
@@ -333,9 +331,10 @@ impl<'s, 'a> DocStreams<'s, 'a> {
 
 pub(crate) fn deviation_losses<'s>(
     snapshot: &'s CompoundSnapshot<'_>,
+    given_up: &'s [CompoundStreamId],
 ) -> impl Iterator<Item = LossNote> + 's {
     snapshot
-        .deviation_notes(|_| false)
+        .deviation_notes(|id| given_up.contains(&id))
         .map(|note| SolidEdgeLossCode::ContainerNoncanonical.note(note))
 }
 
@@ -344,7 +343,7 @@ pub(crate) fn summary(
     root: View<'_>,
 ) -> Result<ContainerSummary, CodecError> {
     let snapshot = open(ctx, root)?;
-    let losses = deviation_losses(&snapshot).collect();
+    let losses = deviation_losses(&snapshot, &[]).collect();
     Ok(ContainerSummary::classified(
         dialect::layers(),
         ContainerKind::Cfb,
@@ -355,6 +354,19 @@ pub(crate) fn summary(
         losses,
         Vec::new(),
     ))
+}
+
+pub(crate) fn is_drawing<'a>(
+    ctx: &DecodeContext<'a>,
+    snapshot: &DocStreams<'_, 'a>,
+) -> Result<bool, CodecError> {
+    let Some(entry) = snapshot.stream(TYPE_TABLE_STREAM) else {
+        return Ok(false);
+    };
+    let Some(bytes) = readable(snapshot.open(ctx, entry))? else {
+        return Ok(false);
+    };
+    Ok(TypeTable::parse(bytes.window()).is_some_and(|types| types.has_class("JSheets Object")))
 }
 
 #[cfg(test)]

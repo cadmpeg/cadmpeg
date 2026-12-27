@@ -12,8 +12,8 @@ use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::unknown::part::outcome::PartOutcome;
 use cadmpeg_ir::unknown::part::{Cause, GivenUpPart, Part};
 
-use crate::container::streams::stream_part;
 use crate::layout::protein_header;
+use crate::streams::stream_part;
 
 #[derive(Debug)]
 pub(crate) enum ProteinState<'a> {

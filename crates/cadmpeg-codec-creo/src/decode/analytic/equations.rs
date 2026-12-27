@@ -3,10 +3,11 @@
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::geometry::analytic::{ConeSurface, LineCurve};
+use cadmpeg_ir::geometry::analytic::{ConeSurface, CylinderSurface};
+use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
 use cadmpeg_ir::geometry::section::{
-    plane_cone, plane_cylinder, plane_plane, CylinderSection, CylinderSectionLimits,
+    plane_cone, plane_cylinder, CylinderSection, CylinderSectionLimits,
 };
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::planar::line_circle_intersections;
@@ -15,6 +16,7 @@ use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::units::UnitVector3;
 
 use crate::decode::quadratic::{cancellation_bound, real_roots, Coefficient, QuadraticRoots};
+use crate::plane::PlaneEquation;
 use crate::vecmath::{dot, normalize, unit_direction};
 
 use super::planes::point_on_carrier;
@@ -25,30 +27,9 @@ const EPS_PARAM_UNIQUE: f64 = 1.0e-7;
 const EPS_AGREE: f64 = 1.0e-9;
 const EPS_ORTHO: f64 = 1.0e-10;
 const EPS_NEAR_ZERO: f64 = 1.0e-12;
-const EPS_PARALLEL_PLANES_SINE: f64 = 1.0e-9;
 const EPS_PERPENDICULAR_SINE: f64 = 1.414_213_562_373_095e-5;
 
 const F64_EXPONENT_MASK: u64 = 0x7ff0_0000_0000_0000;
-
-#[derive(Debug, Clone, Copy)]
-pub(in crate::decode) struct PlaneEquation {
-    pub(in crate::decode) origin: [f64; 3],
-    pub(in crate::decode) normal: [f64; 3],
-}
-
-impl PlaneEquation {
-    pub(in crate::decode) fn directed(self) -> Option<(Point3, UnitVector3)> {
-        Some((Point3::from(self.origin), unit_direction(self.normal)?))
-    }
-
-    pub(in crate::decode) fn line_with(self, other: Self) -> Option<LineCurve> {
-        plane_plane(
-            self.directed()?,
-            other.directed()?,
-            EPS_PARALLEL_PLANES_SINE,
-        )
-    }
-}
 
 #[derive(Clone, Copy)]
 pub(in crate::decode) struct CylinderEquation {
@@ -58,7 +39,44 @@ pub(in crate::decode) struct CylinderEquation {
     pub(in crate::decode) radius: f64,
 }
 
+impl From<&CylinderSurface> for CylinderEquation {
+    fn from(surface: &CylinderSurface) -> Self {
+        let frame = surface.frame();
+        Self {
+            origin: surface.origin().get().into(),
+            axis: (*frame.axis().as_raw()).into(),
+            ref_direction: (*frame.reference().as_raw()).into(),
+            radius: surface.radius().get(),
+        }
+    }
+}
+
 impl CylinderEquation {
+    /// Whether two stored cylinders are one: their radii agree and their axes
+    /// are one line.
+    pub(in crate::decode) fn is_same(&self, other: &Self) -> bool {
+        let (Some(axis), Some(other_axis)) =
+            (unit_direction(self.axis), unit_direction(other.axis))
+        else {
+            return false;
+        };
+        let within = EPS_AGREE
+            * self
+                .origin
+                .into_iter()
+                .chain(other.origin)
+                .chain([self.radius, other.radius])
+                .map(f64::abs)
+                .fold(1.0, f64::max);
+        (self.radius - other.radius).abs() <= within
+            && parallel::lines(
+                (Point3::from(self.origin), axis),
+                (Point3::from(other.origin), other_axis),
+                EPS_AGREE,
+            )
+            .is_some_and(|(_, distance)| distance <= within)
+    }
+
     pub(in crate::decode) fn section(
         self,
         plane: PlaneEquation,
@@ -183,78 +201,85 @@ impl CarrierEquation {
         }
     }
 
+    /// The form of a carrier that turns about an axis. The axis of a sphere is
+    /// any axis through its center.
+    pub(in crate::decode) fn revolved_form(self) -> Option<RevolvedForm> {
+        let ruled = |radius, slope, ratio| RevolvedProfile::Ruled {
+            radius,
+            slope,
+            ratio,
+        };
+        let circular = |offset, radius| RevolvedProfile::Circular { offset, radius };
+        let (origin, axis, reference, profile) = match self {
+            Self::Plane(_) => return None,
+            Self::Cylinder(cylinder) => (
+                cylinder.origin,
+                unit_direction(cylinder.axis)?,
+                cylinder.ref_direction,
+                ruled(cylinder.radius, 0.0, 1.0),
+            ),
+            Self::Cone(cone) => (
+                cone.origin,
+                unit_direction(cone.axis)?,
+                cone.ref_direction,
+                ruled(cone.radius, cone.half_angle.tan(), cone.ratio),
+            ),
+            Self::Sphere(sphere) => (
+                sphere.center,
+                UnitVector3::Z_AXIS,
+                sphere.ref_direction,
+                circular(0.0, sphere.radius),
+            ),
+            Self::Torus(torus) => (
+                torus.center,
+                unit_direction(torus.axis)?,
+                torus.ref_direction,
+                circular(torus.major_radius, torus.minor_radius),
+            ),
+        };
+        let reference = axis.perpendicular_part(reference.into());
+        let x = unit_direction(reference.into()).unwrap_or_else(|| axis.derived_reference());
+        let (x, z) = (*x.as_raw(), *axis.as_raw());
+        Some(RevolvedForm {
+            origin: origin.into(),
+            x,
+            y: z.cross(x),
+            z,
+            profile,
+        })
+    }
+
     pub(in crate::decode) fn distance_and_radius(
         self,
         point: [f64; 3],
     ) -> Option<(f64, Option<f64>)> {
         let point = Point3::from(point);
-        let form = |origin: [f64; 3], axis: UnitVector3, reference: [f64; 3], profile| {
-            let reference = axis.perpendicular_part(reference.into());
-            let x = unit_direction(reference.into()).unwrap_or_else(|| axis.derived_reference());
-            let (x, z) = (*x.as_raw(), *axis.as_raw());
-            RevolvedForm {
-                origin: origin.into(),
-                x,
-                y: z.cross(x),
-                z,
-                profile,
-            }
-        };
-        let (form, radius) = match self {
-            Self::Plane(plane) => {
-                let (origin, normal) = plane.directed()?;
-                let distance = point.vector_from(origin).dot(*normal.as_raw());
-                return Some((distance, None));
-            }
-            Self::Cylinder(cylinder) => {
-                let profile = RevolvedProfile::Ruled {
-                    radius: cylinder.radius,
-                    slope: 0.0,
-                    ratio: 1.0,
-                };
-                let axis = unit_direction(cylinder.axis)?;
-                (
-                    form(cylinder.origin, axis, cylinder.ref_direction, profile),
-                    cylinder.radius,
-                )
-            }
-            Self::Cone(cone) => {
-                let profile = RevolvedProfile::Ruled {
-                    radius: cone.radius,
-                    slope: cone.half_angle.tan(),
-                    ratio: cone.ratio,
-                };
-                let axis = unit_direction(cone.axis)?;
-                let form = form(cone.origin, axis, cone.ref_direction, profile);
+        if let Self::Plane(plane) = self {
+            let (origin, normal) = plane.directed()?;
+            let distance = point.vector_from(origin).dot(*normal.as_raw());
+            return Some((distance, None));
+        }
+        let form = self.revolved_form()?;
+        let radius = match form.profile {
+            RevolvedProfile::Ruled { radius, slope, .. } => {
                 let height = point.vector_from(form.origin).dot(form.z);
-                (form, form.radius_at(height).abs().max(cone.radius))
+                let radius = form.radius_at(height).abs().max(radius);
+                if slope == 0.0 {
+                    radius
+                } else {
+                    let extent = point.x.abs().max(point.y.abs()).max(point.z.abs());
+                    radius.max(CONE_APEX_RADIUS_SHARE * extent)
+                }
             }
-            Self::Sphere(sphere) => {
-                let profile = RevolvedProfile::Circular {
-                    offset: 0.0,
-                    radius: sphere.radius,
-                };
-                let axis = UnitVector3::Z_AXIS;
-                (
-                    form(sphere.center, axis, sphere.ref_direction, profile),
-                    sphere.radius,
-                )
-            }
-            Self::Torus(torus) => {
-                let profile = RevolvedProfile::Circular {
-                    offset: torus.major_radius,
-                    radius: torus.minor_radius,
-                };
-                let axis = unit_direction(torus.axis)?;
-                (
-                    form(torus.center, axis, torus.ref_direction, profile),
-                    torus.minor_radius.max(torus.major_radius),
-                )
-            }
+            RevolvedProfile::Circular { offset, radius } => radius.max(offset),
         };
         Some((form.signed_distance(point)?, Some(radius)))
     }
 }
+
+/// The share of its coordinates that a point at the apex of a cone has for a radius, so that a
+/// tolerance on the radius leaves room for the rounding of the point.
+const CONE_APEX_RADIUS_SHARE: f64 = 1.0e-2;
 
 #[derive(Clone, Copy)]
 struct QuadricEquation {
@@ -646,7 +671,9 @@ const POLYNOMIAL_ERROR_FACTOR: f64 = 5.0;
 struct PolynomialRoot {
     value: f64,
     error: f64,
-    certified: bool,
+    /// The error of `value` as the point of the bisection or division that gave
+    /// it. It differs from `error` for a station that is not certified as a root.
+    position_error: f64,
     stationary: bool,
     multiple: bool,
 }
@@ -711,7 +738,7 @@ fn real_polynomial_roots(
         let roots = vec![PolynomialRoot {
             value,
             error,
-            certified: true,
+            position_error: error,
             stationary: false,
             multiple: false,
         }];
@@ -782,7 +809,6 @@ fn real_polynomial_roots(
             && polynomial_is_exactly_zero(&derivative, station.value);
         if certified_crossing || certified_touch || certified_multiple {
             roots.push(PolynomialRoot {
-                certified: true,
                 multiple: certified_multiple,
                 ..station
             });
@@ -794,7 +820,6 @@ fn real_polynomial_roots(
                 error: (station.value + bound)
                     .abs()
                     .max((bound - station.value).abs()),
-                certified: false,
                 multiple: false,
                 ..station
             });
@@ -836,12 +861,13 @@ fn real_polynomial_roots(
         } else {
             (value - complete_lower).max(complete_upper - value)
         };
+        let error = (0.5 * (upper - lower).abs())
+            .max(coefficient_error)
+            .max(cancellation_bound(value));
         roots.push(PolynomialRoot {
             value,
-            error: (0.5 * (upper - lower).abs())
-                .max(coefficient_error)
-                .max(cancellation_bound(value)),
-            certified: true,
+            error,
+            position_error: error,
             stationary: false,
             multiple: false,
         });
@@ -1413,9 +1439,9 @@ pub(in crate::decode) fn intersect_two_planes_with_torus(
         let point = std::array::from_fn(|index| {
             let offset = root.value * direction[index];
             let coordinate = line_origin[index] + offset;
-            let coordinate_bound = direction[index].abs() * root.error
+            let coordinate_bound = direction[index].abs() * root.position_error
                 + cancellation_bound(line_origin[index].abs() + offset.abs());
-            if (root.certified || root.stationary) && coordinate.abs() <= coordinate_bound {
+            if coordinate.abs() <= coordinate_bound {
                 return 0.0;
             }
             coordinate
@@ -1495,10 +1521,11 @@ pub(in crate::decode) fn circle_parameters(
 #[cfg(test)]
 mod tests {
     use super::{
-        BoundedCoefficient, CarrierEquation, ConeEquation, PlaneConicEquation, PlaneEquation,
-        SphereEquation, TorusEquation,
+        BoundedCoefficient, CarrierEquation, ConeEquation, PlaneConicEquation, SphereEquation,
+        TorusEquation,
     };
     use crate::decode::quadratic::Coefficient;
+    use crate::plane::PlaneEquation;
     use cadmpeg_ir::scalar::PositiveLength;
     use std::f64::consts::FRAC_PI_2;
 
@@ -1627,7 +1654,7 @@ mod tests {
         ]);
 
         assert_eq!(roots.len(), 1);
-        assert!(!roots[0].certified);
+        assert!(roots[0].error > roots[0].position_error);
         assert!(!roots[0].multiple);
         assert!(
             (roots[0].value - roots[0].error..=roots[0].value + roots[0].error).contains(&-1.0)

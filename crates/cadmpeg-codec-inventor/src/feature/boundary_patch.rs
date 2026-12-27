@@ -8,7 +8,8 @@ use cadmpeg_ir::native::bytes::NativeBytes;
 
 use super::operation::Operation;
 use super::result::FeatureResult;
-use super::{BoundaryProfile, ClassId, PmDcFeature, PmDcFeatureLabel, ProjectionIndex};
+use super::{BoundaryProfile, PmDcFeature, ProjectionIndex};
+use crate::label::{ClassId, PmDcFeatureLabel};
 
 pub(crate) const CLASS_ID: ClassId = ClassId(NativeBytes::new([
     0x8f, 0xbf, 0x94, 0x8a, 0x9a, 0x40, 0x7b, 0xc5, 0xf5, 0x3d, 0xce, 0xae, 0xad, 0xac, 0x7b, 0x53,
@@ -54,11 +55,9 @@ pub(crate) fn native_losses(
     nodes: super::node::Nodes<'_>,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
     let count = nodes.native().filter(|(_, family)| *family == KIND).count();
-    (count != 0).then(|| {
-        crate::loss::InventorLossCode::FeatureBoundaryPatchOperandsNative.note(format!(
+    crate::loss::InventorLossCode::FeatureBoundaryPatchOperandsNative.counted(count, |count| format!(
             "Retained {count} Boundary Patch feature(s) natively: their boundary is not a profile selection of one sketch, and its loop and segment records are not read."
         ))
-    })
 }
 
 #[cfg(test)]

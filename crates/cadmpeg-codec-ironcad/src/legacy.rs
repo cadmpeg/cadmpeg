@@ -12,8 +12,7 @@ use cadmpeg_core::decode::{ParseError, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::transform::Transform;
 
-use crate::feature_objects::{frame, FRAME_PREFIX, PLACEMENT_TABLE};
-use crate::parameter_table::ParameterTable;
+use crate::parameter_table::{frame, ParameterTable, FRAME_PREFIX, PLACEMENT_TABLE};
 
 pub(crate) const ACCESS_TAG_V14: u16 = 0xfffb;
 pub(crate) const ACCESS_TAG_V11: u16 = 0xfffd;

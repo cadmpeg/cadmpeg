@@ -27,6 +27,7 @@ use crate::metastream::{next_indexed_record_offset_with_index, IndexedRecordOffs
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{index_from_u32, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::bytes::{lp_ascii_filtered_view, take_reference};
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
@@ -35,6 +36,7 @@ use cadmpeg_f3d_native::records::feature::extrude::{
 };
 use cadmpeg_f3d_native::records::feature::mesh_operation::PLANE_CUT_KIND;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::work_geometry::POINT_DATA_TYPE_GUID;
 use cadmpeg_f3d_native::records::references::LostEdgeReference;
 use cadmpeg_f3d_native::records::topology::construction::{
     DesignConstructionOperandGroup, DesignConstructionOperandGroupFrame,
@@ -54,14 +56,14 @@ pub(super) fn reference_group_parse(
     record_index: u32,
     parse: impl FnOnce() -> ConstructionOperandGroupParse,
 ) -> ConstructionOperandGroupParse {
-    use crate::design::decode::{placement_construction, scopes::point_data};
+    use crate::design::decode::placement_construction;
 
     let registered = |expected: &str| {
         stream_types
             .get(u64::from(record_index))
             .is_some_and(|(type_guid, _)| type_guid.eq_ignore_ascii_case(expected))
     };
-    if registered(point_data::POINT_DATA_TYPE_GUID) {
+    if registered(POINT_DATA_TYPE_GUID) {
         return ConstructionOperandGroupParse::NotAGroup;
     }
     match parse() {
@@ -976,19 +978,16 @@ pub(super) fn extended_construction_path_prefix(bytes: &[u8], start: usize) -> O
     let zero_run = start + extended_path::ZERO_RUN;
     let trailing_zero_run = start + extended_path::TRAILING_ZERO_RUN;
     Some(
-        bytes
-            .get(zero_run..start + extended_path::PREFIX_VALUE)?
-            .iter()
-            .all(|byte| *byte == 0)
+        zeros_in(bytes, zero_run..start + extended_path::PREFIX_VALUE)
             && matches!(
                 View::u32_le_at(bytes, start + extended_path::PREFIX_VALUE)?,
                 crate::layout::assembly_locator_prefix_two::WORD_VALUE
                     | extended_path::PREFIX_VALUE_VALUE
             )
-            && bytes
-                .get(trailing_zero_run..start + extended_path::ENTITY_MARKER)?
-                .iter()
-                .all(|byte| *byte == 0)
+            && zeros_in(
+                bytes,
+                trailing_zero_run..start + extended_path::ENTITY_MARKER,
+            )
             && *bytes.get(start + extended_path::ENTITY_MARKER)?
                 == extended_path::ENTITY_MARKER_VALUE,
     )

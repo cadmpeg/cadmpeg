@@ -17,6 +17,8 @@ use crate::layout::thread_standard_legacy_construction_tail as thread_standard_l
 use crate::layout::thread_standard_scope_prefix as thread_standard;
 use crate::layout::thread_standard_typed_owners_trailer as typed_owners_trailer;
 use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::bytes::empty_prologue_end;
+use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::bytes::{
     lp_utf16_bounded, typed_local_reference, TYPED_LOCAL_REFERENCE_LEN,
 };
@@ -248,9 +250,7 @@ fn thread_references_hold(
             | DesignThreadForm::CompactOwnersTrailing
             | DesignThreadForm::StandardOwnersLeading
     ) {
-        let (_, after_designation) = lp_utf16_bounded(bytes, designation_at, 1..=128)?;
-        let (_, after_nominal) = lp_utf16_bounded(bytes, after_designation, 1..=64)?;
-        let (_, after_profile) = lp_utf16_bounded(bytes, after_nominal, 1..=256)?;
+        let (_, after_profile) = thread_texts(bytes, designation_at)?;
         let trailer = after_profile.checked_add(thread_tail::STANDARD_TRAILER)?;
         if construction.form == DesignThreadForm::StandardOwnersLeading {
             let (length_owner, offset_owner, groups) =
@@ -319,9 +319,7 @@ fn extended_standard_face_groups(
     designation_at: usize,
     entries: usize,
 ) -> Option<Vec<u32>> {
-    let (_, after_designation) = lp_utf16_bounded(bytes, designation_at, 1..=128)?;
-    let (_, after_nominal) = lp_utf16_bounded(bytes, after_designation, 1..=64)?;
-    let (_, after_profile) = lp_utf16_bounded(bytes, after_nominal, 1..=256)?;
+    let (_, after_profile) = thread_texts(bytes, designation_at)?;
     let trailer = after_profile.checked_add(thread_tail::STANDARD_TRAILER)?;
     let references = scope
         .reference_members()
@@ -446,8 +444,7 @@ const EXTENDED_PREFIX_ENTRY_LEN: usize = 16;
 const THREAD_CLASS_UNITS: usize = 16;
 
 fn exact_thread_prefix(bytes: &[u8]) -> Result<(ThreadPrefix, usize), ThreadRefusal> {
-    let direct_prologue = bytes.get(thread_standard::ZERO_RUN_10..thread_standard::FIXED_SCALAR)
-        == Some(&[0; 10])
+    let direct_prologue = empty_prologue_end(bytes, 0) == Some(thread_standard::FIXED_SCALAR)
         && thread_angle_at(bytes, thread_standard::FIXED_SCALAR).is_some();
     let direct = direct_prologue
         .then(|| thread_form(bytes, thread_standard::SIDE))
@@ -551,19 +548,11 @@ fn thread_angle_at(bytes: &[u8], at: usize) -> Option<thread::DesignThreadAngle>
 }
 
 fn prologue_thread_angle(bytes: &[u8]) -> Option<thread::DesignThreadAngle> {
-    if owner_prologue(bytes) {
-        thread_angle_at(bytes, thread_owner::FIXED_SCALAR)
-    } else if bytes.get(thread_standard::ZERO_RUN_10..thread_standard::FIXED_SCALAR)? == [0; 10] {
-        thread_angle_at(bytes, thread_standard::FIXED_SCALAR)
-    } else {
-        None
-    }
+    thread_angle_at(bytes, empty_prologue_end(bytes, 0)?)
 }
 
 fn owner_prologue(bytes: &[u8]) -> bool {
-    bytes.get(thread_owner::ZERO_RUN_9..thread_owner::OWNER_MARKER) == Some(&[0; 9])
-        && View::u32_le_at(bytes, thread_owner::OWNER_MARKER) == Some(1)
-        && bytes.get(thread_owner::SEPARATOR) == Some(&0)
+    empty_prologue_end(bytes, 0) == Some(thread_owner::FIXED_SCALAR)
         && thread_angle_at(bytes, thread_owner::FIXED_SCALAR).is_some()
 }
 
@@ -580,15 +569,22 @@ fn thread_form(bytes: &[u8], side_at: usize) -> Option<(ThreadPrefix, usize)> {
     }
 }
 
+/// The designation, the nominal size and the profile name at `at`, and their end.
+fn thread_texts(bytes: &[u8], at: usize) -> Option<([String; 3], usize)> {
+    let (designation, at) = lp_utf16_bounded(bytes, at, 1..=128)?;
+    let (nominal_size, at) = lp_utf16_bounded(bytes, at, 1..=64)?;
+    let (profile, at) = lp_utf16_bounded(bytes, at, 1..=256)?;
+    Some(([designation, nominal_size, profile], at))
+}
+
 pub(super) fn parse_thread_payload(
     bytes: &[u8],
     designation_at: usize,
     expected_form: &ThreadPrefix,
     face_group_record_indices: Vec<u32>,
 ) -> Option<DesignThreadConstruction> {
-    let (designation, after_designation) = lp_utf16_bounded(bytes, designation_at, 1..=128)?;
-    let (nominal_size_text, after_nominal) = lp_utf16_bounded(bytes, after_designation, 1..=64)?;
-    let (profile, after_profile) = lp_utf16_bounded(bytes, after_nominal, 1..=256)?;
+    let ([designation, nominal_size_text, profile], after_profile) =
+        thread_texts(bytes, designation_at)?;
     (|| {
         let extended = match expected_form {
             ThreadPrefix::Extended(prefix) => Some(prefix),
@@ -710,14 +706,10 @@ pub(super) fn parse_thread_payload(
                     == Some(&extended_standard::ZERO_FLAG_VALUE)
                     && bytes.get(trailer_offset + extended_standard::RIGHT_HANDED) == Some(&1) =>
             {
-                match trailer_kind {
-                    ThreadTrailerKind::CompactOwnersLeading => {
-                        DesignThreadForm::CompactOwnersLeading
-                    }
-                    ThreadTrailerKind::CompactOwnersTrailing => {
-                        DesignThreadForm::CompactOwnersTrailing
-                    }
-                    _ => DesignThreadForm::StandardExtended,
+                if matches!(trailer_kind, ThreadTrailerKind::CompactOwnersLeading) {
+                    DesignThreadForm::CompactOwnersLeading
+                } else {
+                    DesignThreadForm::CompactOwnersTrailing
                 }
             }
             ThreadTrailerKind::Standard
@@ -851,9 +843,7 @@ fn counted_group_trailer(
         == Some(groups.len())
         && tail.get(marker_at) == Some(&1)
         && View::u32_le_at(tail, index_at) == Some(*first)
-        && tail
-            .get(padding_at..padding_at + REFERENCE_PADDING)
-            .is_some_and(|padding| padding.iter().all(|byte| *byte == 0))
+        && zeros_in(tail, padding_at..padding_at + REFERENCE_PADDING)
 }
 
 const REFERENCE_PADDING: usize = 4;

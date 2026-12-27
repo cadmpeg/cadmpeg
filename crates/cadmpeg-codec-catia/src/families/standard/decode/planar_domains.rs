@@ -67,7 +67,7 @@ pub(super) fn repair(
             rows.push((id.clone(), points.unwrap_or_default()));
         }
         let classified =
-            crate::boundary_roles::classify_surface_boundaries(surface, &rows, refusal);
+            crate::families::standard::decode::classify_surface_boundaries(surface, &rows, refusal);
         let FaceLoops::Classified { outer, inner } = &classified else {
             continue;
         };

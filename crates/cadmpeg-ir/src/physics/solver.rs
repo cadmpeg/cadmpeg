@@ -25,6 +25,7 @@ use crate::scalar::FiniteReal;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum SolverTarget {
     /// A physics scene.
     Scene {
@@ -72,6 +73,7 @@ pub enum SolverTarget {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum SolverValue {
     /// A switch.
     Bool {
@@ -120,9 +122,10 @@ pub enum SolverValue {
 }
 
 /// The properties that one solver schema states for one target.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct SolverSettings {
     /// Globally unique record identity.
     pub id: SolverSettingsId,
@@ -138,6 +141,7 @@ pub struct SolverSettings {
     pub values: BTreeMap<String, SolverValue>,
 }
 
-mod identity_rewrite;
+entity_schema!(SolverSettings, SolverSettings);
+
 #[cfg(test)]
 mod tests;

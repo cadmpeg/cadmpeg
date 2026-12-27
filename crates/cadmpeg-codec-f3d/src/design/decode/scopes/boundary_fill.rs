@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::layout::{
-    boundary_fill_scope_prefix_plain as plain, boundary_fill_scope_prefix_property as property,
-};
+use crate::layout::boundary_fill_scope_prefix_plain as plain;
 use cadmpeg_core::decode::{BoundedCount, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::skip_empty_prologue;
 use cadmpeg_f3d_native::records::feature::boundary_fill::{
     DesignBoundaryFill, DesignBoundaryFillOperands, DesignBoundaryFillRemoval,
 };
@@ -51,15 +50,7 @@ fn decode_prefix(
 
 fn operation_prefix(mut prefix: View<'_>) -> Option<(u32, View<'_>)> {
     prefix.take(plain::ZERO_RUN_9)?;
-    if prefix.take(plain::PROPERTY_FLAG - plain::ZERO_RUN_9)? != [0; 9] {
-        return None;
-    }
-    let operation_at = match prefix.u8()? {
-        0 => plain::OPERATION,
-        1 if prefix.u32_le()? == property::OPTIONAL_PROPERTY_WORD_VALUE => property::OPERATION,
-        _ => return None,
-    };
-    prefix.seek(prefix.start().checked_add(operation_at)?)?;
+    skip_empty_prologue(&mut prefix)?;
     Some((prefix.u32_le()?, prefix))
 }
 

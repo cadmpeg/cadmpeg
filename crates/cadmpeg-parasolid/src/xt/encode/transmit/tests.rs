@@ -59,7 +59,7 @@ fn a_coloured_cube_writes_its_attribute_family() {
     );
 }
 
-fn pcurve_model() -> cadmpeg_ir::document::CadIr {
+pub(super) fn pcurve_model() -> cadmpeg_ir::document::CadIr {
     use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry};
     use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
     use cadmpeg_ir::topology::PcurveUse;
@@ -83,11 +83,10 @@ fn pcurve_model() -> cadmpeg_ir::document::CadIr {
         metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::default(),
     });
     ir.geometry.coedges[0].pcurves.push(PcurveUse {
-        pcurve: pcurve_id,
-        isoparametric: None,
         parameter_range: Some(
             DirectedParameterRange::new([0.0, 1.0]).expect("ordered parameter range"),
         ),
+        ..PcurveUse::new(pcurve_id)
     });
     ir
 }
@@ -116,11 +115,9 @@ fn carrier_model() -> cadmpeg_ir::document::CadIr {
         let id = cadmpeg_ir::ids::SurfaceId::mint(format!("test:model:surf#carrier{next_id}"))
             .expect("identity grammar");
         next_id += 1;
-        ir.geometry.surfaces.push(Surface {
-            id,
-            geometry: SurfaceGeometry::Solved(geometry),
-            source_object: None,
-        });
+        ir.geometry
+            .surfaces
+            .push(Surface::new(id, SurfaceGeometry::Solved(geometry)));
     };
     let origin = Point3::new(0.0, 0.0, 0.0);
     let axis = Vector3::new(0.0, 0.0, 1.0);
@@ -166,22 +163,18 @@ fn carrier_model() -> cadmpeg_ir::document::CadIr {
     .expect("periodic surface");
     let surface_id =
         cadmpeg_ir::ids::SurfaceId::mint("test:model:surf#periodic").expect("identity grammar");
-    ir.geometry.surfaces.push(Surface {
-        id: surface_id.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs_surface)),
-        source_object: None,
-    });
+    ir.geometry.surfaces.push(Surface::new(
+        surface_id.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs_surface)),
+    ));
     ir.geometry.faces[0].surface = surface_id;
     let mut add_curve = |ir: &mut cadmpeg_ir::document::CadIr, geometry: SolvedCurveGeometry| {
         let id = cadmpeg_ir::ids::CurveId::mint(format!("test:model:curve#carrier{next_id}"))
             .expect("identity grammar");
         next_id += 1;
-        ir.geometry.curves.push(Curve {
-            id,
-            geometry: CurveGeometry::Solved(geometry),
-            parameter_range: None,
-            source_object: None,
-        });
+        ir.geometry
+            .curves
+            .push(Curve::new(id, CurveGeometry::Solved(geometry)));
     };
     add_curve(
         &mut ir,
@@ -208,12 +201,10 @@ fn carrier_model() -> cadmpeg_ir::document::CadIr {
     .expect("line-like NURBS curve");
     let curve_id =
         cadmpeg_ir::ids::CurveId::mint("test:model:curve#nurbs").expect("identity grammar");
-    ir.geometry.curves.push(Curve {
-        id: curve_id,
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs_curve)),
-        parameter_range: None,
-        source_object: None,
-    });
+    ir.geometry.curves.push(Curve::new(
+        curve_id,
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs_curve)),
+    ));
     ir
 }
 
@@ -223,7 +214,7 @@ fn carrier_stream() -> Vec<u8> {
     write_transmit_stream(&ir, &profile).expect("the carriers state a transmit stream")
 }
 
-fn extended_model() -> cadmpeg_ir::document::CadIr {
+pub(super) fn extended_model() -> cadmpeg_ir::document::CadIr {
     use cadmpeg_ir::geometry::analytic::LineCurve;
     use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::ids::{CurveId, PointId, ShellId, VertexId};
@@ -232,15 +223,13 @@ fn extended_model() -> cadmpeg_ir::document::CadIr {
     use cadmpeg_ir::units::FinitePoint3;
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("the example cube");
     let curve_id = CurveId::mint("test:model:curve#local").expect("identity grammar");
-    ir.geometry.curves.push(Curve {
-        id: curve_id.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+    ir.geometry.curves.push(Curve::new(
+        curve_id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
             LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0))
                 .expect("line carrier"),
         )),
-        parameter_range: None,
-        source_object: None,
-    });
+    ));
     ir.geometry.coedges[1].use_curve = Some(CoedgeUseCurve {
         curve: curve_id,
         parameter_range: ParameterInterval::new([0.0, 1.0]).expect("ordered interval"),
@@ -258,11 +247,9 @@ fn extended_model() -> cadmpeg_ir::document::CadIr {
         ));
         let vertex_id =
             VertexId::mint(format!("test:model:vertex#free{ordinal}")).expect("identity grammar");
-        ir.geometry.vertices.push(Vertex {
-            id: vertex_id.clone(),
-            point: point_id,
-            tolerance: None,
-        });
+        ir.geometry
+            .vertices
+            .push(Vertex::new(vertex_id.clone(), point_id));
         free.push(vertex_id);
     }
     let shell = Shell::with_members(
@@ -564,7 +551,13 @@ fn a_face_tolerance_states_its_metre_value() {
         .map(crate::xt::topology::FaceFields::tolerance)
         .collect();
     assert_eq!(tolerances.len(), 6);
-    assert_eq!(tolerances.iter().filter(|value| **value == 0.0).count(), 5);
+    assert_eq!(
+        tolerances
+            .iter()
+            .filter(|value| **value == crate::xt::driver::MISSING_TOLERANCE)
+            .count(),
+        5
+    );
     assert!(tolerances
         .iter()
         .any(|value| (value - 0.000_025).abs() <= 1.0e-18));
@@ -592,7 +585,7 @@ fn every_written_node_frames_under_the_base_schema() {
             count(kind::LINE),
             count(kind::PLANE),
         ],
-        [1, 1, 1, 6, 6, 12, 24, 8, 8, 12, 6]
+        [1, 2, 2, 6, 6, 12, 24, 8, 8, 12, 6]
     );
     assert_eq!(
         records.nodes().last().map(|node| node.range().end),
@@ -794,14 +787,13 @@ fn blend_model(
         ProceduralSurfaceDefinition::Blend(blend),
         None,
     ));
-    ir.geometry.surfaces.push(Surface {
-        id: surface,
-        geometry: SurfaceGeometry::Procedural {
+    ir.geometry.surfaces.push(Surface::new(
+        surface,
+        SurfaceGeometry::Procedural {
             construction,
             cache: None,
         },
-        source_object: None,
-    });
+    ));
     ir
 }
 
@@ -908,7 +900,7 @@ fn a_blend_whose_radius_sign_disagrees_with_its_first_support_states_the_side_si
     );
 }
 
-fn surface_curve_model(range: [f64; 2]) -> cadmpeg_ir::document::CadIr {
+pub(super) fn surface_curve_model(range: [f64; 2]) -> cadmpeg_ir::document::CadIr {
     surface_curve_model_with(range, false, 1)
 }
 
@@ -964,15 +956,13 @@ fn surface_curve_model_with(
     let construction =
         cadmpeg_ir::ids::ProceduralCurveId::mint("test:model:construction#surface-curve")
             .expect("identity grammar");
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: curve.clone(),
-        geometry: CurveGeometry::Procedural {
+    ir.geometry.curves.push(Curve::new(
+        curve.clone(),
+        CurveGeometry::Procedural {
             construction: construction.clone(),
             cache: None,
         },
-        source_object: None,
-    });
+    ));
     ir.geometry
         .add_procedural_curve(
             &curve,
@@ -985,11 +975,9 @@ fn surface_curve_model_with(
                                 IntcurveSupportSide {
                                     surface: Some(surface),
                                     pcurve: Some(PcurveGeometry::Nurbs { nurbs: pcurve }.into()),
+                                    ..IntcurveSupportSide::new()
                                 },
-                                IntcurveSupportSide {
-                                    surface: None,
-                                    pcurve: None,
-                                },
+                                IntcurveSupportSide::new(),
                             ],
                             range,
                             [Vec::new(), Vec::new(), Vec::new()],
@@ -1004,6 +992,66 @@ fn surface_curve_model_with(
         .expect("the construction attaches");
     ir.geometry.edges[0].carrier = cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(curve));
     ir
+}
+
+/// The periodic and the closed mark of each B-curve and of each direction of
+/// each B-surface.
+fn periodic_and_closed(stream: &[u8]) -> Vec<(u16, Option<bool>, Option<bool>)> {
+    use crate::records::node_type as kind;
+    framed(stream)
+        .nodes()
+        .flat_map(|node| {
+            let names: &[[&str; 2]] = match node.kind() {
+                kind::NURBS_CURVE => &[["periodic", "closed"]],
+                kind::NURBS_SURF => &[["u_periodic", "u_closed"], ["v_periodic", "v_closed"]],
+                _ => &[],
+            };
+            names
+                .iter()
+                .map(|[periodic, closed]| {
+                    (node.kind(), node.logical(periodic), node.logical(closed))
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+#[test]
+fn a_periodic_spline_states_that_it_is_closed() {
+    use crate::records::node_type as kind;
+    use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
+    use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
+    use cadmpeg_ir::math::Point3;
+
+    let mut in_space = carrier_model();
+    let points = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]
+        .map(|[x, y]| {
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(x, y, 0.0)).expect("finite pole")
+        })
+        .to_vec();
+    let curve = NurbsCurve::new(
+        2,
+        vec![0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
+        NurbsPoles3::Polynomial { points },
+        true,
+    )
+    .expect("periodic curve");
+    in_space.geometry.curves.push(Curve::new(
+        cadmpeg_ir::ids::CurveId::mint("test:model:curve#periodic").expect("identity grammar"),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+    ));
+    let on_surface = surface_curve_model_with([0.0, 2.0], true, 1);
+    for (ir, kinds) in [
+        (in_space, &[kind::NURBS_CURVE, kind::NURBS_SURF][..]),
+        (on_surface, &[kind::NURBS_CURVE][..]),
+    ] {
+        let stream = write_transmit_stream(&ir, &profile()).expect("the model states a stream");
+        let marks = periodic_and_closed(&stream);
+        for expected in kinds {
+            assert!(marks.contains(&(*expected, Some(true), Some(true))));
+        }
+        assert!(marks.iter().all(|(_, periodic, closed)| periodic == closed));
+    }
 }
 
 #[test]
@@ -1157,16 +1205,6 @@ fn an_axis_revolution_states_a_full_spun_surf_and_reads_back() {
     assert_eq!(read.base, [1.0e-3, 2.0e-3, 3.0e-3]);
     assert_eq!(*read.axis.as_raw(), Vector3::new(0.0, 0.0, 1.0));
     assert!(read.full_revolution);
-}
-
-fn surfaces_by_id(
-    ir: &cadmpeg_ir::document::CadIr,
-) -> std::collections::BTreeMap<&cadmpeg_ir::ids::SurfaceId, &cadmpeg_ir::geometry::Surface> {
-    ir.geometry
-        .surfaces
-        .iter()
-        .map(|surface| (&surface.id, surface))
-        .collect()
 }
 
 #[test]
@@ -1400,12 +1438,9 @@ fn a_pcurve_range_that_rounds_to_its_domain_states_no_fin_trim() {
             None,
         ),
     };
-    let use_ = PcurveUse {
-        pcurve: cadmpeg_ir::ids::PcurveId::mint("test:model:pcurve#chart")
-            .expect("identity grammar"),
-        isoparametric: None,
-        parameter_range: None,
-    };
+    let use_ = PcurveUse::new(
+        cadmpeg_ir::ids::PcurveId::mint("test:model:pcurve#chart").expect("identity grammar"),
+    );
     let rounded = pcurve([first, last - last * f64::EPSILON]);
     assert_eq!(super::use_interval(&use_, Some(&rounded)), None);
     let narrower = [first, 0.5 * (first + last)];

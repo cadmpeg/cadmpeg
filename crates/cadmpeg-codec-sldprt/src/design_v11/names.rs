@@ -46,6 +46,8 @@ use cadmpeg_ir::ids::{BodyId, FaceId};
 use cadmpeg_ir::topology::Face;
 
 use crate::brep::attrib::NativeIdentity;
+use crate::classification::TreeNodeRole;
+use crate::history::classify::{HistoryMetadata, HistoryRoles};
 use crate::records::FeatureHistory;
 use crate::resolved_features::hops::{
     circular_instance, code, split_wrapped, wrapper_words, Wrapped,
@@ -100,13 +102,15 @@ pub(super) fn body_copies(record: &crate::records::Feature) -> Option<u32> {
 /// How a feature copies or offsets the faces whose hops its own hops wrap
 /// (`docs/formats/sldprt.md` §5).
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Copies {
+pub(super) enum Copies {
     MirrorPattern,
     MirrorBody,
     Linear {
         second: bool,
     },
     Circular,
+    /// The instances of a fill pattern, each by the number of its ring and its number in the ring.
+    Filled,
     Steps,
     Offsets,
     Pieces,
@@ -116,7 +120,7 @@ enum Copies {
 }
 
 impl Copies {
-    fn of(record: &crate::records::Feature) -> Option<Self> {
+    pub(super) fn of(record: &crate::records::Feature) -> Option<Self> {
         Some(match record.input_class.as_deref()? {
             "moMirrorPattern_c" => Self::MirrorPattern,
             "moMirrorSolid_c" => Self::MirrorBody,
@@ -126,6 +130,7 @@ impl Copies {
                     .any(|name| record.parameters.contains_key(*name)),
             },
             "moCirPattern_c" => Self::Circular,
+            "moAPattern_c" => Self::Filled,
             "moMoveCopyBody_c" if body_copies(record).is_some_and(|count| count > 0) => Self::Steps,
             "moShell_c" => Self::Offsets,
             "moSplit_c" => Self::Pieces,
@@ -135,17 +140,37 @@ impl Copies {
         })
     }
 
+    /// The codes of the hops that the feature writes around the hops it copies.
+    pub(super) fn codes(self) -> &'static [u32] {
+        match self {
+            Self::MirrorPattern => &[code::MIRROR_PATTERN, code::MIRROR_PATTERN_2],
+            Self::MirrorBody | Self::Bulges => &[code::INDIRECT],
+            Self::Linear { .. } | Self::Filled => &[code::LINEAR_PATTERN],
+            Self::Circular => &[code::CIRCULAR_PATTERN, code::CIRCULAR_PATTERN_2],
+            Self::Steps | Self::Pieces | Self::Remains => &[code::COPY],
+            Self::Offsets => &[code::SHELL],
+        }
+    }
+
+    /// Whether the feature copies the features that made the faces it wraps.
+    pub(super) fn of_features(self) -> bool {
+        matches!(
+            self,
+            Self::MirrorPattern | Self::Linear { .. } | Self::Circular
+        )
+    }
+
     fn instance(self, code: u32, words: &[u32]) -> Option<InstanceIndex> {
         let index = |value: u32| i32::try_from(value).ok();
-        let coordinates = match (self, code, words) {
-            (Self::MirrorPattern, code::MIRROR_PATTERN, [])
-            | (Self::MirrorBody, code::INDIRECT, []) => vec![1],
-            (Self::Linear { second: true }, code::LINEAR_PATTERN, &[first, second]) => {
+        let coordinates = match (self, words) {
+            (Self::MirrorPattern | Self::MirrorBody, []) => vec![1],
+            (Self::Linear { second: true } | Self::Filled, &[first, second]) => {
                 vec![index(first)?, index(second)?]
             }
-            (Self::Linear { second: false }, code::LINEAR_PATTERN, &[first, 0])
-            | (Self::Steps, code::COPY, &[first]) => vec![index(first)?],
-            (Self::Circular, ..) => vec![circular_instance(code, words)?],
+            (Self::Linear { second: false }, &[first, 0]) | (Self::Steps, &[first]) => {
+                vec![index(first)?]
+            }
+            (Self::Circular, _) => vec![circular_instance(code, words)?],
             _ => return None,
         };
         Some(InstanceIndex(coordinates))
@@ -169,7 +194,22 @@ impl<'a> Names<'a> {
         histories: &[FeatureHistory],
         features: &HashMap<String, FeatureId>,
     ) -> Self {
-        let records = histories.iter().flat_map(|history| &history.features);
+        // A node of the tree, such as a folder, makes no geometry, so a feature can have its number.
+        let mut records = Vec::new();
+        for history in histories {
+            let metadata = HistoryMetadata::new(&history.features);
+            let roles = HistoryRoles::new(&history.features);
+            records.extend(history.features.iter().filter(|record| {
+                matches!(roles.role(record), Some(TreeNodeRole::ModelOrigin) | None)
+                    && !metadata.contains(record)
+            }));
+        }
+        let linked = records.iter().filter(|record| {
+            let class = record.input_class.as_deref();
+            class.is_some_and(|class| LINKED_CLASSES.contains(&class))
+        });
+        let linked = linked.filter_map(|record| record.source_value()).collect();
+        let records = records.into_iter();
         let records: HashMap<_, _> =
             unique_entries(records.filter_map(|record| Some((record.source_value()?, record))));
         let producers = records
@@ -179,14 +219,6 @@ impl<'a> Names<'a> {
         let copies = records
             .into_iter()
             .filter_map(|(source, record)| Some((source, Copies::of(record)?)))
-            .collect();
-        let linked = histories.iter().flat_map(|history| &history.features);
-        let linked = linked
-            .filter(|record| {
-                let class = record.input_class.as_deref();
-                class.is_some_and(|class| LINKED_CLASSES.contains(&class))
-            })
-            .filter_map(crate::records::Feature::source_value)
             .collect();
         let (faces, bodies) = persistent.maps();
         Self {
@@ -237,6 +269,17 @@ impl<'a> Names<'a> {
 
     pub(super) fn wrapped(&self) -> &'a [NativeIdentity<FaceId>] {
         self.wrapped
+    }
+
+    /// The faces whose list, plain or wrapped, is `list`.
+    pub(super) fn faces_of<'l>(
+        &self,
+        list: &'l [u32],
+    ) -> impl Iterator<Item = &'a FaceId> + use<'a, 'l> {
+        let identities = self.identities.iter().chain(self.wrapped);
+        identities
+            .filter(move |identity| identity.values == list)
+            .map(|identity| &identity.target)
     }
 
     pub(super) fn producer_feature(&self, source: u32) -> Option<&FeatureId> {
@@ -335,8 +378,8 @@ impl<'a> Names<'a> {
                 table.insert(
                     EntityRef::Body(body.clone()),
                     NameEntry {
-                        name: None,
                         native: Some(native(values)),
+                        ..NameEntry::new()
                     },
                 );
             }
@@ -407,45 +450,40 @@ impl<'a> Names<'a> {
                 });
             }
             let copies = *self.copies.get(&producer)?;
-            let changes = match copies {
-                Copies::Offsets => Some((code::SHELL, None)),
-                Copies::Bulges => {
-                    let code = code::INDIRECT;
-                    let role = CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), &code.to_string());
-                    Some((code, role.map(GenerationRole::Other)))
-                }
-                _ => None,
-            };
-            if let Some((made, role)) = changes {
-                return (code == made).then(|| TopoName::Generated {
+            if !copies.codes().contains(&code) {
+                return None;
+            }
+            let feature = feature.clone();
+            return Some(match copies {
+                Copies::Offsets | Copies::Bulges => TopoName::Generated {
                     kind: NameKind::Face,
-                    feature: feature.clone(),
-                    role,
+                    feature,
+                    role: (copies == Copies::Bulges)
+                        .then(|| {
+                            CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), &code.to_string())
+                        })
+                        .flatten()
+                        .map(GenerationRole::Other),
                     generator: Some(Generator::Entity(of)),
                     index: None,
-                });
-            }
-            if copies == Copies::Remains {
-                return (code == code::COPY).then(|| TopoName::Modified {
-                    feature: feature.clone(),
-                    from: of,
-                });
-            }
-            if copies == Copies::Pieces {
-                let (code::COPY, &[piece]) = (code, words) else {
-                    return None;
-                };
-                return Some(TopoName::Split {
-                    feature: Some(feature.clone()),
-                    from: of,
-                    piece: Some(piece),
-                    side: None,
-                });
-            }
-            return Some(TopoName::Instance {
-                feature: feature.clone(),
-                instance: copies.instance(code, words)?,
-                of,
+                },
+                Copies::Remains => TopoName::Modified { feature, from: of },
+                Copies::Pieces => {
+                    let &[piece] = words else {
+                        return None;
+                    };
+                    TopoName::Split {
+                        feature: Some(feature),
+                        from: of,
+                        piece: Some(piece),
+                        side: None,
+                    }
+                }
+                _ => TopoName::Instance {
+                    instance: copies.instance(code, words)?,
+                    feature,
+                    of,
+                },
             });
         }
         let generator = match (code, fields) {
@@ -592,6 +630,50 @@ mod tests {
         }
     }
 
+    /// A folder of the tree can have the number of a feature. It is no feature of the design.
+    #[test]
+    fn a_feature_makes_the_face_where_a_node_has_its_number() {
+        let boss = mint::<FeatureId>("synthetic:test:feature#boss");
+        let hole = mint::<FeatureId>("synthetic:test:feature#hole");
+        let made = |order: &[&str], known: &[(&str, &FeatureId)]| {
+            let records = order
+                .iter()
+                .map(|name| format!(r#"<Feature Name="{name}" id="45"/>"#));
+            let records = records.collect::<String>();
+            let keywords = format!(r#"<Keywords Name="Part">{records}</Keywords>"#);
+            let ir = crate::design_v11::tests::part_with_history(keywords.as_bytes(), &[]);
+            let mut native = crate::test_support::native::sldprt_native(&ir);
+            for record in &mut native.feature_histories[0].features {
+                let folder = record.name == "Folder";
+                record.input_class = folder.then(|| "moCommentsFolder_c".to_owned());
+            }
+            let histories = &native.feature_histories;
+            let records = histories[0].features.iter();
+            let features = records.filter_map(|record| {
+                let (_, feature) = known.iter().find(|(name, _)| *name == record.name)?;
+                Some((record.id.clone(), (*feature).clone()))
+            });
+            let persistent = Persistent {
+                faces: &[],
+                wrapped: &[],
+                bodies: &[],
+            };
+            let names = Names::new(persistent, histories, &features.collect());
+            names.face(&[74, 45, 3, 0, 5], |_| true).is_some()
+        };
+        let own = [("boss", &boss)];
+        for order in [&["Folder", "boss"][..], &["boss", "Folder"], &["boss"]] {
+            assert!(made(order, &own));
+        }
+        assert!(!made(&["Folder"], &own));
+        // A feature that the timeline leaves out is no node.
+        assert!(!made(&["skipped", "boss"], &own));
+        assert!(!made(
+            &["boss", "hole"],
+            &[("boss", &boss), ("hole", &hole)]
+        ));
+    }
+
     #[test]
     fn a_wrapped_list_names_a_copy_by_the_face_it_copies() {
         let feature = mint::<FeatureId>("synthetic:test:feature#boss");
@@ -608,6 +690,7 @@ mod tests {
             (two, 57, &[2, 0], Some(vec![2, 0])),
             (one, 57, &[2, 0], Some(vec![2])),
             (one, 57, &[2, 1], None),
+            (Copies::Filled, 57, &[3, 16], Some(vec![3, 16])),
             (Copies::Circular, 52, &[3], Some(vec![3])),
             (Copies::Circular, 124, &[3, 0], Some(vec![3])),
             (Copies::Circular, 124, &[0, 2], Some(vec![-2])),

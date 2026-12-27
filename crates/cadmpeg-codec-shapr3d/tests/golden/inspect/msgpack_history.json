@@ -3,8 +3,8 @@
   "entries": [
     {
       "attributes": {
-        "central_header_offset": "2975",
-        "crc32": "ab766cbc",
+        "central_header_offset": "3320",
+        "crc32": "bf1fdef2",
         "data_offset": "39",
         "header_offset": "0"
       },
@@ -12,7 +12,7 @@
       "kind": "deflate",
       "name": "workspace",
       "role": "model-data",
-      "stored": 2936
+      "stored": 3281
     }
   ],
   "identity": {

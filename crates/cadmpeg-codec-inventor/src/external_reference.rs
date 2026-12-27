@@ -6,9 +6,9 @@ use cadmpeg_container::compound::{CompoundSnapshot, CompoundStreamId};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 
-use crate::container::streams::stream_part;
 use crate::reader::Cursor;
 use crate::rse::DocumentKind;
+use crate::streams::stream_part;
 
 #[derive(Debug)]
 pub(crate) enum UfrxState<'a> {
@@ -1331,7 +1331,7 @@ impl Cursor<'_> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use crate::test_support::test_fixtures::push_u16;
     use crate::test_support::test_fixtures::push_u32;
     use crate::test_support::test_fixtures::push_utf16;
@@ -1679,7 +1679,7 @@ mod tests {
         fixture_for_kind(schema, true)
     }
 
-    fn fixture_for_kind(schema: u16, assembly: bool) -> (Vec<u8>, usize) {
+    pub(crate) fn fixture_for_kind(schema: u16, assembly: bool) -> (Vec<u8>, usize) {
         let header_section_version = if schema == 15 { 16 } else { 12 };
         fixture_with_header_version(schema, header_section_version, assembly)
     }

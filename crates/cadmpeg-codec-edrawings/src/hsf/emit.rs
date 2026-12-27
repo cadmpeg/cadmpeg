@@ -16,6 +16,7 @@
 //! and the identity otherwise.
 
 use std::collections::{btree_map, BTreeMap, BTreeSet, HashMap, HashSet};
+use std::iter::successors;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::text::{NamedCount, NonBlankString};
@@ -260,7 +261,7 @@ fn visibility(
         return (Some(false), false);
     }
     match ancestor_listing(structure, listed, node.parent) {
-        Some(component) => (Some(component.visible), true),
+        Some(component) => (Some(component.visible), !component.visible),
         None => (None, false),
     }
 }
@@ -507,8 +508,8 @@ fn build_tessellation(
     if let Some(values) = extras.tri_colours {
         if values.len() == tri_count {
             if let Ok(updated) = tessellation.with_colors(Some(MeshColors {
-                addressing: ColorAddressing::Triangle,
                 values,
+                ..MeshColors::new(ColorAddressing::Triangle)
             })) {
                 tessellation = updated;
             } else {
@@ -522,9 +523,11 @@ fn build_tessellation(
     if let Some(uv_values) = uvs {
         if uv_values.len() == vert_count {
             let uv_set = TextureCoordinates {
-                name: cadmpeg_core::nonblank_const!("uv"),
-                addressing: TextureCoordinateAddressing::Vertex,
                 values: uv_values,
+                ..TextureCoordinates::new(
+                    cadmpeg_core::nonblank_const!("uv"),
+                    TextureCoordinateAddressing::Vertex,
+                )
             };
             if let Ok(updated) = tessellation.with_texture_coordinates(vec![uv_set]) {
                 tessellation = updated;
@@ -544,9 +547,8 @@ fn build_tessellation(
                         .into_iter()
                         .filter(|(_, tris)| !tris.is_empty())
                         .map(|(texture, tris)| TessellationTextureAssignment {
-                            source_id: None,
-                            texture,
                             triangles: tris,
+                            ..TessellationTextureAssignment::new(texture)
                         })
                         .collect();
                     if !assignments.is_empty() {
@@ -627,25 +629,26 @@ fn emit_design(
     claimed: &mut ClaimedSide,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let has_configs = !structure.configurations.is_empty();
-    let emit_arrangements = emitted_occurrences.is_some() && !structure.states.is_empty();
-    if !has_configs && !emit_arrangements {
-        if emitted_occurrences.is_none() && !structure.states.is_empty() {
-            let names: Vec<String> = structure
-                .states
-                .iter()
-                .map(|s| s.name.clone().unwrap_or_else(|| s.segment.clone()))
-                .collect();
-            losses.push(
-                EdrawingsLossCode::StructureDisplayStatesDropped.note(format!(
-                    "{} display states could not be attached to a single-part model without \
-                 occurrences: {}",
-                    names.len(),
-                    lead(&names)
-                )),
-            );
-        }
+    if structure.configurations.is_empty() && structure.states.is_empty() {
         return Ok(());
+    }
+    if emitted_occurrences.is_none() && !structure.states.is_empty() {
+        let names: Vec<String> = structure
+            .states
+            .iter()
+            .map(|s| s.name.clone().unwrap_or_else(|| s.segment.clone()))
+            .collect();
+        losses.push(
+            EdrawingsLossCode::StructureDisplayStatesDropped.note(format!(
+                "{} display states could not be attached to a single-part model without \
+                 occurrences: {}",
+                names.len(),
+                lead(&names)
+            )),
+        );
+        if structure.configurations.is_empty() {
+            return Ok(());
+        }
     }
 
     let mut active_config_id: Option<ConfigurationId> = None;
@@ -661,17 +664,9 @@ fn emit_design(
             }
         }
         ir.design.configurations.push(DesignConfiguration {
-            id,
-            scope: root_def_id.clone(),
             name,
             position: u32::try_from(position).ok(),
-            parent: None,
-            comment: None,
-            overrides: Overrides::default(),
-            active_arrangements: BTreeSet::new(),
-            materials: Vec::new(),
-            unstated: None,
-            native_ref: None,
+            ..DesignConfiguration::new(id, root_def_id.clone(), Overrides::default())
         });
     }
     if structure.duplicate_config_keys > 0 {
@@ -737,17 +732,10 @@ fn emit_design(
                 untransferred_states.push(label.clone());
             }
             ir.design.arrangements.push(Arrangement {
-                id: arrangement_id,
-                scope: root_def_id.clone(),
                 name: NonBlankString::new(label),
                 kind: Some(ArrangementKind::Display),
                 configuration: active_config_id.clone(),
-                overrides,
-                appearances: Vec::new(),
-                moves: Vec::new(),
-                nested: Vec::new(),
-                unstated: None,
-                native_ref: None,
+                ..Arrangement::new(arrangement_id, root_def_id.clone(), overrides)
             });
         }
     }
@@ -843,12 +831,7 @@ pub(super) fn emit(
         materials_xml,
     } = *inputs;
     let unit_scale = structure.unit_scale;
-    let unit_system = structure.unit_symbol.map(|length| UnitSystem {
-        length,
-        angle: None,
-        mass: None,
-        time: None,
-    });
+    let unit_system = structure.unit_symbol.map(UnitSystem::new);
     let instances: Vec<usize> = (0..structure.nodes.len())
         .filter(|&i| structure.nodes.get(i).is_some_and(|n| n.is_instance))
         .collect();
@@ -967,14 +950,19 @@ pub(super) fn emit(
                         }
                     }
                     if prepared.has_textures {
+                        let tex_id = prepared
+                            .group_textures
+                            .get(usize::try_from(group_id).unwrap_or(0))
+                            .cloned()
+                            .flatten();
                         let added_pos = mesh.positions.len() - pos_start;
                         let shell_uvs = parse_shell_uvs(
                             attributes,
                             u32::try_from(added_pos).unwrap_or(0),
                             tree.grammar.version(),
                         );
-                        let mut shell_missing_uv = shell_uvs.is_none();
-                        if shell_uvs.is_some() {
+                        let mut shell_missing_uv = tex_id.is_some() && shell_uvs.is_none();
+                        if tex_id.is_some() && shell_uvs.is_some() {
                             any_uv = true;
                         }
                         for vi in 0..added_pos {
@@ -985,7 +973,9 @@ pub(super) fn emit(
                             {
                                 Some(uv) => uv,
                                 None => {
-                                    shell_missing_uv = true;
+                                    if tex_id.is_some() {
+                                        shell_missing_uv = true;
+                                    }
                                     FinitePoint2::ZERO
                                 }
                             };
@@ -994,11 +984,6 @@ pub(super) fn emit(
                         if shell_missing_uv {
                             missing_uv_shells += 1;
                         }
-                        let tex_id = prepared
-                            .group_textures
-                            .get(usize::try_from(group_id).unwrap_or(0))
-                            .cloned()
-                            .flatten();
                         tri_textures.extend(std::iter::repeat_n(tex_id, added_tris));
                     }
                 }
@@ -1349,9 +1334,22 @@ pub(super) fn emit(
         ir.model.product_definitions.push(definition);
         part_definition.insert(set_index, index);
     }
+    let listed = listings(structure, &matcher);
     if single {
         if let Some(root_id) = root_def_id.as_ref() {
             emit_design(structure, root_id, None, None, ir, claimed, losses)?;
+        }
+        if let Some(node) = single_node {
+            let (visible, inferred) = visibility(structure, &listed, node);
+            for body in &mut ir.geometry.bodies {
+                body.visible = visible;
+            }
+            if inferred {
+                losses.push(inferred_visibility_loss(
+                    "bodies of single parts",
+                    &[display_name(tree, structure, node)],
+                ));
+            }
         }
         appearance.finish(
             ctx,
@@ -1433,7 +1431,6 @@ pub(super) fn emit(
         assembly_definition.insert(index, definition);
     }
 
-    let listed = listings(structure, &matcher);
     let mut invalid_placements = Vec::new();
     let mut inferred_visibility = Vec::new();
     let mut dropped_occurrences = Vec::new();
@@ -1455,9 +1452,8 @@ pub(super) fn emit(
             }
             continue;
         };
-        let owner = node
-            .parent
-            .and_then(|parent| assembly_definition.get(&parent).copied())
+        let owner = successors(node.parent, |&parent| structure.nodes.get(parent)?.parent)
+            .find_map(|ancestor| assembly_definition.get(&ancestor).copied())
             .unwrap_or(root_definition);
         let transform = placement(node.matrix.as_ref(), unit_scale).unwrap_or_else(|| {
             invalid_placements.push(display_name(tree, structure, index));
@@ -1547,13 +1543,10 @@ pub(super) fn emit(
         losses,
     )?;
     if !inferred_visibility.is_empty() {
-        losses.push(EdrawingsLossCode::StructureVisibilityInferred.note(format!(
-            "{} occurrences take their visibility from defaultvisibility=off or from a listed \
-             ancestor, or keep their own listing against a listed ancestor with the other value, \
-             a reading that the format does not settle: {}",
-            inferred_visibility.len(),
-            lead(&inferred_visibility)
-        )));
+        losses.push(inferred_visibility_loss(
+            "occurrences",
+            &inferred_visibility,
+        ));
     }
     appearance.finish(
         ctx,
@@ -1572,6 +1565,16 @@ pub(super) fn emit(
     // discarded-value: bodies were already emitted; return value only suppresses model.no-geometry.
     let _ = super::drawings::emit(ctx, tree, structure, ir, claimed, &mut admitted, losses)?;
     finish(ctx, ir, &mut admitted)
+}
+
+fn inferred_visibility_loss(owners: &str, names: &[String]) -> LossNote {
+    EdrawingsLossCode::StructureVisibilityInferred.note(format!(
+        "{} {owners} take their visibility from defaultvisibility=off or from a hidden listed \
+         ancestor, or keep their own listing against a listed ancestor with the other value, a \
+         reading that the format does not settle: {}",
+        names.len(),
+        lead(names)
+    ))
 }
 
 fn finish(ctx: &DecodeContext<'_>, ir: &mut CadIr, admitted: &mut u64) -> Result<bool, CodecError> {

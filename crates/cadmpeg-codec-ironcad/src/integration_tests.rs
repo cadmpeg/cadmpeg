@@ -531,6 +531,14 @@ fn a_brep_data_stream_that_does_not_open_is_one_unreadable_give_up() {
     });
     let mut actual = losses(&result);
     actual.retain(|(code, _)| *code != record_unreadable_kind().to_string());
+    // Without decoded bodies, SmartPaint appearances in `Public Access Data` are not bound.
+    for (_, message) in &mut expected {
+        if message.starts_with("stream `Public Access Data` of ") {
+            if let Some(prefix) = message.strip_suffix(" is decoded in part") {
+                *message = format!("{prefix} is not decoded");
+            }
+        }
+    }
     assert_eq!(actual, expected);
 }
 
@@ -1447,7 +1455,7 @@ fn smartpaint_appearances_layers_and_empty_auxiliary_streams_project_cleanly() {
             .any(|loss| loss.code == pending && loss.message.contains(cleared)));
     }
     assert!(
-        cadmpeg_ir::validate::validate_neutral(result.ir())
+        cadmpeg_check::validate::validate_neutral(result.ir())
             .unwrap()
             .is_ok(),
         "decoded scene with SmartPaint appearances and layers validates neutrally"
@@ -1534,7 +1542,14 @@ fn legacy_scene_decodes_embedded_image_assets_and_layers() {
     );
     assert_eq!(result.ir().model.presentation_layers.len(), 1);
     assert_eq!(result.ir().model.presentation_layers[0].name, "Base");
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+    assert!(result.report().losses.iter().any(|loss| {
+        loss.message
+            == format!(
+                "stream `Shared Objects` of {} bytes is decoded in part",
+                so.len()
+            )
+    }));
+    assert!(cadmpeg_check::validate::validate_neutral(result.ir())
         .unwrap()
         .is_ok());
 }

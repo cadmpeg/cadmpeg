@@ -26,6 +26,7 @@ mod framed_end;
 mod guid_pairs;
 pub(crate) mod helix;
 mod hole_data;
+mod knit;
 mod mark_word_guid;
 mod mirror_faces;
 pub(crate) mod mirror_stock;
@@ -1197,10 +1198,9 @@ pub(crate) fn split_item(r: &mut Reader<'_>) -> Res<V> {
 #[cfg(test)]
 mod tests;
 
-use super::super::declaration::{declaration_at, Declaration, LONGEST_NAME};
 use super::super::reader::{
     bad, MarkOwner, MeshSource, ParameterRecord, PointPlace, Ptr, RadiusForm, Reader, Res, Stop,
-    ThreadValues, TurnReference, WalkedMirror, WalkedThread, WalkedThreadEnd, V,
+    ThreadValues, TurnReference, WalkedFill, WalkedMirror, WalkedThread, WalkedThreadEnd, V,
 };
 use super::endspec::{
     up_to_body_handle, uptoface, uptoface_at, UPTOFACE_LEAD, UP_TO_BODY_SHORT_ZEROS,
@@ -1209,6 +1209,7 @@ use super::favhandle::view_frames_end;
 use super::frame::{frame, frame_end};
 use super::refs::{pmark_guid_refs_at, refblock};
 use super::{contact, ctx, sketch};
+use crate::declaration::{declaration_at, Declaration, LONGEST_NAME};
 use crate::layout::bend_block_trailer as bend_trailer;
 use crate::layout::bend_flange_block_lead as flange_lead;
 use crate::layout::bend_table_axes_end as table_axes_end;
@@ -1234,6 +1235,7 @@ use crate::layout::flange_edge_zeros as edge_zeros;
 use crate::layout::flat_pattern_tail_block as flat_tail;
 use crate::layout::linear_edge_geometry as edge_geometry;
 use crate::layout::revolution_end_spec as rev_end;
+use crate::sole::sole;
 use axis::axistail;
 use dimension::{
     display_object_at, display_object_within, display_within, displays, next_display_object,
@@ -1528,9 +1530,7 @@ pub(crate) fn block_inputs(reader: &mut Reader<'_>, class: &str) -> Res<(u16, Ve
         let plane = kid.obj_class() == Some("moRefPlane_c");
         kids.push(kid);
         if plane && ref_plane::plndata_at(reader, reader.p)? {
-            let datum = reader.closed_datum();
             reader.ptr(None)?;
-            reader.extend_datum(datum);
         }
         while class == "moFoldUpDownSketchFolder_c"
             && cursor + 1 < count
@@ -1553,10 +1553,10 @@ pub(crate) fn block_inputs(reader: &mut Reader<'_>, class: &str) -> Res<(u16, Ve
         .last()
         .filter(|(class, _)| PROFILE_OWNERS.contains(&class.as_ref()))
     {
-        let mut profiles = kids
-            .iter()
-            .filter(|kid| kid.class() == Some("moProfileFeature_c"));
-        if let (Some(kid), None) = (profiles.next(), profiles.next()) {
+        if let Some(kid) = sole(
+            kids.iter()
+                .filter(|kid| kid.class() == Some("moProfileFeature_c")),
+        ) {
             let profile = match kid {
                 Ptr::Ref { index, .. } => reader
                     .positions
@@ -3472,26 +3472,23 @@ pub(crate) fn scale(r: &mut Reader<'_>) -> Res<V> {
 /// and the center are recorded under `name`.
 fn scale_tail(r: &mut Reader<'_>, name: Option<&str>) -> Res<Vec<V>> {
     r.u32()?;
-    let mut k = Vec::new();
-    for _ in 0..3 {
-        k.push(V::from(r.f64()?));
-    }
+    let factors = [r.f64()?, r.f64()?, r.f64()?];
     let Some(center) = crate::carchive::reader::ScaleCenter::from_word(r.u32()?) else {
         return Err(bad("scale center word"));
     };
     r.expect_zeros(2, "scale u16 0")?;
-    if let [Some(x), Some(y), Some(z)] = [k[0].as_f64(), k[1].as_f64(), k[2].as_f64()] {
+    if crate::carchive::reader::Scale::is_stated(factors) {
         r.scale_tails.push(crate::carchive::reader::ScaleTail {
             name: name.map(str::to_owned),
             scale: crate::carchive::reader::Scale {
-                factors: [x, y, z],
+                factors,
                 center,
                 bodies: None,
             },
         });
     }
     scaled_bodies(r)?;
-    Ok(k)
+    Ok(factors.map(V::from).to_vec())
 }
 
 /// The bytes of a `moScale_c` after its flag word and u16 `0`: a u16 body
@@ -6814,10 +6811,29 @@ pub(crate) fn framedfeature(r: &mut Reader<'_>) -> Res<V> {
     framedfeature_body(r, false)
 }
 
+/// The u16 after the empty second list of a pattern at the cursor, which u32 `1` and u16 `0`
+/// precede and three zero bytes follow.
+fn pattern_copy_word(r: &Reader<'_>) -> Option<u16> {
+    if !isclass(r, r.p, SUOBLIST).unwrap_or(false) || !empty_list_at(r, r.p) {
+        return None;
+    }
+    let body = if r.eq(r.p, &LONG_REF_MARK) {
+        r.p + LONG_REF_MARK.len() + 4
+    } else {
+        r.p + 2
+    };
+    let word = body + 2 + 6;
+    (r.eq(body + 2, &[1, 0, 0, 0, 0, 0]) && r.zeros(word + 2, 3))
+        .then(|| r.pu16(word).ok())
+        .flatten()
+}
+
 fn framedfeature_body(r: &mut Reader<'_>, seed_header: bool) -> Res<V> {
     let class = r.last_class().map_or_else(String::new, |c| c.to_string());
     let mut n = if seed_header {
         let (count, _) = pattern::seed_head(r, &class)?;
+        let word = pattern_copy_word(r);
+        r.note_pattern_copy_word(word);
         r.layout_assumptions.push(
             "sketch-driven pattern: assume the common feature-pattern seed-list header".to_owned(),
         );
@@ -6825,6 +6841,11 @@ fn framedfeature_body(r: &mut Reader<'_>, seed_header: bool) -> Res<V> {
     } else {
         feature(r, &class)?
     };
+    if class == "moSewRefSurface_c" {
+        if let Some(at) = r.open.last().map(|(_, at)| *at) {
+            knit::note(r, at);
+        }
+    }
     let mut parts = Vec::new();
     if let Some(q) = FRAMED_IDENTITY_OWNERS
         .contains(&class.as_str())
@@ -6880,8 +6901,7 @@ pub(crate) fn surfacesweep(r: &mut Reader<'_>) -> Res<V> {
     };
     let (before, after) = parts.split_at(contact);
     let curve = |part: &&&Ptr| is(part, "moGeneralCurveRef_w");
-    let mut sections = before.iter().filter(curve);
-    let section = sections.next().filter(|_| sections.next().is_none());
+    let section = sole(before.iter().filter(curve));
     let Some(path) = after.iter().find(curve) else {
         return Ok(n);
     };
@@ -7508,7 +7528,7 @@ pub(crate) fn movecopydata(r: &mut Reader<'_>) -> Res<V> {
         let words = vec![V::from(r.u32()?), V::from(r.u32()?)];
         bodies.push(V::List(vec![V::from(body), V::List(ids), V::List(words)]));
     }
-    body_move::note(r, data, r.p, reference);
+    body_move::note(r, data, r.p, reference, n);
     let rotation = f64s(r, 9)?;
     let Some(tail) = (r.p..r.p + MOVE_COPY_TAIL_REACH)
         .find(|&q| isclass(r, q, &["moMatrixIndexHelper_c"]).unwrap_or(false))
@@ -9010,6 +9030,7 @@ fn attribute_parameter_at(r: &Reader<'_>, at: usize) -> bool {
 /// record, then a block that ends at the next named object.
 pub(crate) fn fillpattern(r: &mut Reader<'_>) -> Res<V> {
     let mut n = feature(r, "moAPattern_c")?;
+    let mut fill = WalkedFill::new(r.p);
     n.set("head", bodyhead(r, "moAPattern_c")?);
     n.set("mark", V::from(r.ptr(Some(PMARK))?));
     let mut parts = Vec::new();
@@ -9034,8 +9055,16 @@ pub(crate) fn fillpattern(r: &mut Reader<'_>) -> Res<V> {
             return Err(bad(format!("fill pattern: no rings at +{}", r.p)));
         };
         r.p = next;
-        parts.push(r.ptr(None)?);
+        let part = r.ptr(None)?;
+        note_fill_part(r, &mut fill, &parts, &part, next..r.p);
+        parts.push(part);
     };
+    if let Some(seeds) = seed_list(&parts) {
+        if !is_empty_list(seeds) {
+            fill.shape = None;
+        }
+        r.note_pattern_seeds(seeds);
+    }
     r.p = rings_at;
     let count = r.u32()?;
     let mut rings = Vec::new();
@@ -9049,7 +9078,10 @@ pub(crate) fn fillpattern(r: &mut Reader<'_>) -> Res<V> {
         for _ in 0..points {
             let index = r.u32()?;
             r.expect_bytes(&[0], "fill pattern point u8 0")?;
+            let place = r.p;
             let point = f64s(r, 3)?;
+            let place = [r.pf64(place)?, r.pf64(place + 8)?, r.pf64(place + 16)?];
+            fill.points.push(place);
             if r.f64()? != 1.0 {
                 return Err(bad("fill pattern point weight"));
             }
@@ -9063,9 +9095,62 @@ pub(crate) fn fillpattern(r: &mut Reader<'_>) -> Res<V> {
     } else {
         r.expect_bytes(&[1, 0, 0, 0, 0], "fill pattern u32 1 and u8 0")?;
     }
+    r.fills.push(fill);
     n.set("parts", V::from(parts));
     n.set("rings", V::List(rings));
     Ok(n)
+}
+
+/// The list of the seed features among the objects of a fill pattern. A second mark record can stand
+/// before it.
+fn seed_list(parts: &[Ptr]) -> Option<&Ptr> {
+    parts
+        .iter()
+        .find(|part| part.obj_class() == Some("suObList"))
+}
+
+fn is_empty_list(list: &Ptr) -> bool {
+    let entries = list.value().and_then(V::as_list);
+    entries.is_some_and(<[V]>::is_empty)
+}
+
+/// Whether the display dimension of the seed can follow the objects `parts` of a fill pattern: no
+/// reference stands among them.
+fn before_references(parts: &[Ptr]) -> bool {
+    let mut classes = parts.iter().filter_map(Ptr::class);
+    classes.all(|class| !FILL_REFERENCES.contains(&class))
+}
+
+const FILL_REFERENCES: [&str; 3] = ["moLineRef_w", "moGeneralCurveRef_w", "moSingleFaceRef_w"];
+
+/// Keep what the object `part` of a fill pattern, which stands in `span` after `parts`, names or
+/// follows.
+fn note_fill_part(
+    r: &Reader<'_>,
+    fill: &mut WalkedFill,
+    parts: &[Ptr],
+    part: &Ptr,
+    span: std::ops::Range<usize>,
+) {
+    let Ptr::Obj { class, .. } = part else {
+        return;
+    };
+    match &**class {
+        // The seed that the pattern makes: its shape stands before its size.
+        "moDisplayRadialDim_c" | "moDisplayDistanceDim_c"
+            if fill.shape.is_none() && before_references(parts) =>
+        {
+            let shape = span.start.checked_sub(4).and_then(|at| r.pu32(at).ok());
+            fill.shape = shape.filter(|shape| *shape != 0);
+        }
+        "moLineRef_w" if fill.direction.is_none() && fill.line.is_none() => {
+            fill.direction = r.referred(span.start);
+            let mut lines = r.lines.iter().rev();
+            fill.line = lines.find(|line| span.contains(&line.at)).copied();
+        }
+        "moGeneralCurveRef_w" | "moSingleFaceRef_w" => fill.boundary.push(r.referred(span.start)),
+        _ => {}
+    }
 }
 
 const FILL_DIRECTION_UNIT_TOLERANCE: f64 = 1.0e-9;

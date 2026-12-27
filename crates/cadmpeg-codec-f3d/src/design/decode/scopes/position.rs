@@ -1,14 +1,16 @@
 use super::assembly_operand_paths::{exact_position_operand_path, WIDE_PATH_LOCATOR_TYPE_GUID};
+use super::shared_frames::zeros;
 use crate::design::decode::joint_motion::JOINT_TYPE_GUID;
 use crate::design::decode::meta::StreamTypes;
 use crate::layout::{
-    captured_position_matrix as matrix, captured_position_prefix as prefix,
-    captured_position_row as row, captured_position_suffix as suffix, captured_position_v4 as v4,
+    captured_position_prefix as prefix, captured_position_row as row,
+    captured_position_suffix as suffix, captured_position_v4 as v4,
 };
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::{u64_from_index, DecodeArena, DecodeContext, Rollback, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::reference_fields::{read_reference_fields, ReferenceFields};
+use cadmpeg_f3d_native::bytes::skip_empty_prologue;
 use cadmpeg_f3d_native::records::feature::position::{
     suffix_zero_counts, DesignCapturedFreedom, DesignCapturedJoint, DesignCapturedPosition,
     DesignCapturedPositions, DesignCapturedPrefix, DesignPositionVersion, FREEDOM_FIXED_LEN,
@@ -17,7 +19,6 @@ use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
-use std::collections::BTreeSet;
 
 pub(crate) const TYPE_GUID: &str = "8EE00B00-76BB-49AB-8C25-E837FEC5BDA5";
 pub(crate) const OPERATION_BASE_TYPE_GUID: &str = "A2052F46-21B4-4AAA-9AF1-C371F0AB6CAB";
@@ -41,14 +42,12 @@ pub(super) fn registered(
         .flatten()
 }
 
-pub(super) fn operation_base_version(
-    rows: &std::collections::HashMap<u32, &cadmpeg_f3d_native::records::entity_header::SegmentType>,
+pub(crate) fn operation_base_version<'a>(
+    rows: impl IntoIterator<Item = &'a cadmpeg_f3d_native::records::entity_header::SegmentTypeData>,
 ) -> Option<u32> {
-    let mut rows = rows.values().filter(|row| {
-        row.type_guid
-            .as_str()
-            .eq_ignore_ascii_case(OPERATION_BASE_TYPE_GUID)
-    });
+    let mut rows = rows
+        .into_iter()
+        .filter(|row| row.is_type(OPERATION_BASE_TYPE_GUID));
     let version = rows.next()?.version;
     rows.next().is_none().then_some(version)
 }
@@ -154,22 +153,6 @@ pub(super) fn assumptions(
             assumed.join("; ")
         ))
     })
-}
-
-pub(super) fn records_without_scope(
-    records: impl Iterator<Item = u32>,
-    scopes: &[DesignParameterScope],
-    stream: &str,
-) -> Option<LossNote> {
-    let mut unread = records.collect::<BTreeSet<_>>();
-    for scope in scopes {
-        unread.remove(&scope.record_index);
-    }
-    let first = unread.first()?;
-    Some(crate::loss::F3dLossCode::PositionEnvelopeUnparsed.note(format!(
-        "{} Position records of {stream}, the first of them record {first}, have no admitted scope frame; their captured rows are not read.",
-        unread.len()
-    )))
 }
 
 fn attempt(
@@ -309,8 +292,8 @@ fn suffix_identity_at(bytes: &[u8], end: usize, operation_base: Option<u32>) -> 
         .find_map(|zeros| identity_before_zeros(bytes, end, *zeros))
 }
 
-fn identity_before_zeros(bytes: &[u8], end: usize, zeros: usize) -> Option<usize> {
-    let at = end.checked_sub(suffix::ZERO_TAIL - suffix::IDENTITY_LENGTH + zeros)?;
+fn identity_before_zeros(bytes: &[u8], end: usize, zero_run: usize) -> Option<usize> {
+    let at = end.checked_sub(suffix::ZERO_TAIL - suffix::IDENTITY_LENGTH + zero_run)?;
     let mut tail = View::over_retained(bytes).child(at, end)?;
     if tail.u32_le()? != suffix::IDENTITY_LENGTH_VALUE {
         return None;
@@ -320,7 +303,8 @@ fn identity_before_zeros(bytes: &[u8], end: usize, zeros: usize) -> Option<usize
             return None;
         }
     }
-    (tail.take(zeros)?.iter().all(|byte| *byte == 0) && tail.is_empty()).then_some(at)
+    zeros(&mut tail, zero_run)?;
+    tail.is_empty().then_some(at)
 }
 
 pub(super) fn empty_reference_table_at(
@@ -371,19 +355,12 @@ fn joint_list<'a>(
     let start = usize::try_from(scope.byte_offset()).ok()?;
     let mut view = View::over_retained(bytes).child(start, bytes.len())?;
     view.seek(start.checked_add(prefix::ZERO_RUN)?)?;
-    if view.take(prefix::ZERO_RUN_VALUE.len())? != prefix::ZERO_RUN_VALUE {
-        return None;
-    }
-    let flag = match view.u8()? {
-        0 => false,
-        1 => true,
-        _ => return None,
-    };
+    let presence_at = view.position().checked_add(prefix::ZERO_RUN_VALUE.len())?;
+    skip_empty_prologue(&mut view)?;
+    let flag = bytes.get(presence_at) == Some(&1);
     let version_word = matches!(version, DesignPositionVersion::V6);
-    for present in [flag, version_word] {
-        if present && view.u32_le()? != prefix::ZERO_WORD_VALUE {
-            return None;
-        }
+    if version_word && view.u32_le()? != prefix::ZERO_WORD_VALUE {
+        return None;
     }
     let count = view.u32_le()?;
     let count = view.counted(u64::from(count), JOINT_MIN_LEN)?.get();
@@ -500,20 +477,13 @@ fn read_row(bytes: &[u8], view: &mut View<'_>) -> Option<DesignCapturedPosition>
     };
     view.seek(read.end)?;
     let matrix = match view.u8()? {
-        0 => {
-            let offset = u64_from_index(view.position());
+        0 => Some(Located::read(view, |view| {
             let mut values = [FiniteReal::ZERO; 16];
-            let mut coefficients =
-                view.child(view.position(), view.position().checked_add(matrix::LEN)?)?;
             for value in &mut values {
-                *value = FiniteReal::new(coefficients.f64_le()?)?;
+                *value = FiniteReal::new(view.f64_le()?)?;
             }
-            view.seek(coefficients.position())?;
-            Some(Located {
-                value: values,
-                offset,
-            })
-        }
+            Some(values)
+        })?),
         1 => None,
         _ => return None,
     };

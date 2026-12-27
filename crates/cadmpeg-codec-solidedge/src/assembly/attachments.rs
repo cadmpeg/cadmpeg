@@ -31,7 +31,7 @@ const NAMED_OCC_TAIL_LEN: usize = 32;
 const MIN_SITE_LEN: usize = 16 + MATRIX_LEN + BOUNDS_LEN + 16 + OCC_TAIL_V5_LEN;
 const EPS_HOMO: f64 = 1e-9;
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Attachments {
     paths: BTreeMap<u32, NonBlankString>,
 }
@@ -53,7 +53,7 @@ fn valid_homogeneous_placement(bytes: &[u8], at: usize) -> Option<usize> {
     }
     // CADIR rows are the columns of the stored rotation (§9.2).
     let rows = std::array::from_fn(|j| [m[j], m[4 + j], m[8 + j], m[12 + j]]);
-    super::rigid(Transform::affine(rows)?)?;
+    crate::placement::rigid(Transform::affine(rows)?)?;
     at.checked_add(MATRIX_LEN)
 }
 
@@ -68,10 +68,7 @@ fn valid_bounds(bytes: &[u8], at: usize) -> Option<usize> {
 fn utf16_block(bytes: &[u8], at: usize, expected: Option<&str>) -> Option<(u32, usize)> {
     let outer = View::u32_le_at(bytes, at)?;
     let (raw, end) = crate::counted_span(bytes, at.checked_add(4)?, 1)?;
-    if raw.len() % 2 != 0 {
-        return None;
-    }
-    let text = crate::utf16le(raw)?;
+    let text = cadmpeg_core::decode::utf16le(raw)?;
     if expected.is_some_and(|want| text != want) {
         return None;
     }

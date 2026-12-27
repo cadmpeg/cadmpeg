@@ -20,15 +20,14 @@ use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
-use cadmpeg_ir::ids::{CurveId, EdgeId, FaceId, SurfaceId, VertexId};
+use cadmpeg_ir::ids::{CoedgeId, CurveId, EdgeId, FaceId, LoopId, ShellId, SurfaceId, VertexId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::topology::{
-    AnchoredVertexUse, Body, BodyKind, Coedge, Edge, IncreasingParameterInterval, LoopBoundary,
-    LoopRing, PcurveUse, Sense,
+    AnchoredVertexUse, Body, BodyKind, Coedge, Edge, FaceBoundary, IncreasingParameterInterval,
+    LoopBoundary, LoopRing, PcurveUse, Sense,
 };
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::reference::ReferenceRule;
 use cadmpeg_ir::units::{FiniteVector3, UnitVector3};
 
 use cadmpeg_tessellate::{CoedgeTrace, DerivedPcurve, FaceBatch};
@@ -37,6 +36,7 @@ use super::brep::FaceMeshes;
 
 use crate::brep::convert::MAX_ARC_SPANS;
 use crate::brep::nurbs::Nurbs;
+use crate::brep::patch::nesting;
 use crate::brep::{
     AnalyticCurve, AnalyticPcurve, AnalyticSurface, Brep, Catalog, CurveKind, EdgeRecord,
     FaceRecord, Form, Frame, LoopRecord, NurbsCurveRecord, NurbsSurfaceRecord, OrientedEdgeRecord,
@@ -117,15 +117,6 @@ fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
-fn unit(a: [f64; 3]) -> Option<[f64; 3]> {
-    let length = dot(a, a).sqrt();
-    (length.is_finite() && length > 0.0).then(|| a.map(|value| value / length))
-}
-
-fn reference(axis: UnitVector3) -> [f64; 3] {
-    raw(ReferenceRule::USD_BREP.direction(axis).as_raw())
-}
-
 fn similarity(transform: &Transform) -> Option<f64> {
     transform
         .similarity(SIMILARITY_TOLERANCE)
@@ -141,7 +132,7 @@ fn transform_point(transform: &Transform, value: [f64; 3]) -> Option<[f64; 3]> {
 
 fn transform_direction(transform: &Transform, value: [f64; 3]) -> Option<[f64; 3]> {
     let vector = transform.apply_vector(Vector3::new(value[0], value[1], value[2]))?;
-    unit([vector.get().x, vector.get().y, vector.get().z])
+    Some(raw(UnitVector3::normalized_nonzero(vector)?.as_raw()))
 }
 
 fn place_frame(transform: &Transform, frame: &Frame) -> Option<Frame> {
@@ -600,6 +591,8 @@ pub(super) struct Unwritten {
     pub(super) pcurves: usize,
     pub(super) pole_uses: usize,
     pub(super) unmeshed: Vec<String>,
+    /// Faces that do not tell which of their loops is the outer one.
+    pub(super) outer_loops: usize,
 }
 
 pub(super) struct Exported {
@@ -724,7 +717,7 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
                         frame: Frame {
                             position: point(revolution.axis_origin().get()),
                             axis: raw(axis.as_raw()),
-                            ref_direction: reference(axis),
+                            ref_direction: raw(axis.derived_reference().as_raw()),
                         },
                         params: Vec::new(),
                         profile: Some(profile),
@@ -755,7 +748,7 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
                 frame: Frame {
                     position: [0.0; 3],
                     axis: raw(axis.as_raw()),
-                    ref_direction: reference(axis),
+                    ref_direction: raw(axis.derived_reference().as_raw()),
                 },
                 params: Vec::new(),
                 profile: Some(profile),
@@ -1039,10 +1032,11 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
 
     fn derived_use(&mut self, face_id: &FaceId) -> Option<DerivedUse> {
         let face = self.index.faces(face_id.as_str(), StandardIndex)?;
+        let of_plane = has_unordered_loops(face).then_some(DerivedUse::Guide);
         let carrier = self.index.surfaces(face.surface.as_str(), StandardIndex)?;
         if let SurfaceGeometry::Solved(solved) = &carrier.geometry {
             match solved {
-                SolvedSurfaceGeometry::Plane(_) => return None,
+                SolvedSurfaceGeometry::Plane(_) => return of_plane,
                 SolvedSurfaceGeometry::Cylinder(_) | SolvedSurfaceGeometry::Sphere(_) => {
                     return Some(DerivedUse::Guide);
                 }
@@ -1070,7 +1064,7 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
         }
         let (surface, _) = self.surface(&face.surface)?;
         match surface {
-            _ if self.planar(surface) => None,
+            _ if self.planar(surface) => of_plane,
             (Catalog::Analytic, index)
                 if matches!(
                     self.brep.analytic_surfaces[index].kind,
@@ -1096,13 +1090,10 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             return;
         };
         let planar = self.planar(surface);
-        let tessellated = if planar {
-            None
-        } else {
-            self.pending
-                .remove(face_id)
-                .or_else(|| self.meshes.get(face_id).cloned())
-        };
+        let tessellated = self
+            .pending
+            .remove(face_id)
+            .or_else(|| self.meshes.get(face_id).cloned());
         if let Some(Err(refusal)) = &tessellated {
             self.unwritten
                 .unmeshed
@@ -1115,8 +1106,17 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
                 traces.entry(&t.coedge).or_insert(t);
             }
         }
+        let mut loop_ids: Vec<_> = face.loops.boundary().into_iter().flatten().collect();
+        if has_unordered_loops(face) {
+            let periods = self.record_periods(surface);
+            match self.outer_loop(&loop_ids, &traces, chart, periods) {
+                Some(outer) => loop_ids[..=outer].rotate_right(1),
+                None if periods == [None; 2] => self.unwritten.outer_loops += 1,
+                None => {}
+            }
+        }
         let mut loops = Vec::new();
-        for loop_id in face.loops.boundary().into_iter().flatten() {
+        for loop_id in loop_ids {
             let Some(loop_) = self.index.loops(loop_id.as_str(), StandardIndex) else {
                 continue;
             };
@@ -1151,17 +1151,12 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
                         let Some(edge) = self.edge(&coedge.edge) else {
                             continue;
                         };
-                        let trace = traces.get(coedge_id).copied();
+                        let trace = traces.get(coedge_id).copied().filter(|_| !planar);
                         let trusted = trace.is_none_or(|trace| trace.from_pcurve);
                         let pcurve = trusted
                             .then(|| self.pcurve(coedge, chart, planar))
                             .flatten()
-                            .or_else(|| {
-                                if planar {
-                                    return None;
-                                }
-                                self.derived_pcurve(trace?, chart)
-                            });
+                            .or_else(|| self.derived_pcurve(trace?, chart));
                         if pcurve.is_none() && !planar {
                             self.unwritten.pcurves += 1;
                         }
@@ -1207,6 +1202,41 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
         if let Some(tessellated) = tessellated {
             self.meshes.insert(face_id.clone(), tessellated);
         }
+    }
+
+    /// The position of the outer loop among `loop_ids`: a loop that goes
+    /// around a period of the surface, else the one loop that no other loop
+    /// holds.
+    fn outer_loop(
+        &self,
+        loop_ids: &[&LoopId],
+        traces: &BTreeMap<&CoedgeId, &CoedgeTrace>,
+        chart: Chart,
+        periods: [Option<f64>; 2],
+    ) -> Option<usize> {
+        let mut positions = Vec::new();
+        let mut polygons = Vec::new();
+        for (position, id) in loop_ids.iter().enumerate() {
+            let loop_ = self.index.loops(id.as_str(), StandardIndex)?;
+            let LoopBoundary::Ring(ring) = &loop_.boundary else {
+                continue;
+            };
+            let mut polygon: Vec<[f64; 2]> = Vec::new();
+            for coedge in ring.coedges() {
+                polygon.extend(traces.get(coedge)?.uv.iter().map(|uv| chart.apply(*uv)));
+            }
+            let (first, last) = (polygon.first()?, polygon.last()?);
+            let goes_around = (0..2).any(|axis| {
+                periods[axis].is_some_and(|period| (last[axis] - first[axis]).abs() > period / 2.0)
+            });
+            if goes_around {
+                return Some(position);
+            }
+            positions.push(position);
+            polygons.push(polygon);
+        }
+        let outer = nesting(&polygons, periods).outermost()?;
+        positions.get(outer).copied()
     }
 
     fn record_periods(&self, surface: Reference) -> [Option<f64>; 2] {
@@ -1389,20 +1419,21 @@ fn complete_faces<'a, 'ir>(
     body: &Body,
 ) -> Option<Vec<Vec<&'a [&'ir cadmpeg_ir::topology::Face]>>> {
     let lists = index.child_lists();
-    let regions = lists.complete_body_regions(&body.id)?;
-    regions
-        .iter()
-        .map(|region| {
-            lists.complete_shells(region).map(|shells| {
-                shells
-                    .iter()
-                    .filter_map(|shell| index.shells(shell.as_str(), StandardIndex))
-                    .map(|shell| lists.stated_shell_faces(&shell.id))
-                    .filter(|faces| !faces.is_empty())
-                    .collect()
-            })
-        })
-        .collect()
+    let faces = |shells: &[ShellId]| {
+        (shells.iter().map(|shell| lists.stated_shell_faces(shell)))
+            .filter(|faces| !faces.is_empty())
+            .collect()
+    };
+    let regions = lists.complete_body_shells(&body.id)?;
+    Some(regions.into_iter().map(faces).collect())
+}
+
+/// Whether the order of the loops of `face` does not state its outer loop.
+fn has_unordered_loops(face: &cadmpeg_ir::topology::Face) -> bool {
+    matches!(
+        face.loops.boundary(),
+        Some(FaceBoundary::Unspecified([_, _, ..]))
+    )
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

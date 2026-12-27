@@ -37,7 +37,7 @@ use serde_json::Value;
 use crate::CadIr;
 
 /// One differing source attribute.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct AttributeChange {
     /// Attribute key.
@@ -53,7 +53,7 @@ pub struct AttributeChange {
 }
 
 /// Changes in the two documents' source metadata.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[non_exhaustive]
 pub struct SourceDiff {
@@ -287,7 +287,7 @@ impl JsonSchema for ArenaKind {
 }
 
 /// Changes within one entity arena.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[non_exhaustive]
 pub struct ArenaDiff {
@@ -302,7 +302,7 @@ pub struct ArenaDiff {
 }
 
 /// Structural changes between two IR documents.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, cadmpeg_derive::New)]
 #[non_exhaustive]
 pub struct IrDiff {
     /// `(left, right)` tolerances, present only when the two documents' tolerances differ.
@@ -461,10 +461,10 @@ where
         })
         .collect();
     ArenaDiff {
-        kind,
         added,
         removed,
         modified,
+        ..ArenaDiff::new(kind)
     }
 }
 
@@ -590,9 +590,9 @@ fn attribute_changes(
             let before = left.get(key);
             let after = right.get(key);
             (before != after).then(|| AttributeChange {
-                key: key.clone(),
                 left: before.cloned(),
                 right: after.cloned(),
+                ..AttributeChange::new(key.clone())
             })
         })
         .collect()
@@ -621,8 +621,8 @@ pub fn diff(left: &CadIr, right: &CadIr) -> IrDiff {
             .then(|| (left.omitted().clone(), right.omitted().clone())),
         fragment_change: (left.fragment != right.fragment)
             .then_some((left.fragment, right.fragment)),
-        source: diff_source(left, right),
         per_arena,
+        ..IrDiff::new(diff_source(left, right))
     }
 }
 
@@ -823,28 +823,28 @@ mod tests {
         use crate::ids::CurveId;
         use crate::math::Point3;
 
-        let nurbs = |degree: u32| Curve {
-            parameter_range: None,
-            id: CurveId::mint("synthetic:tolerance:curve#nurbs").expect("valid identity"),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-                NurbsCurve::from_lanes(
-                    degree,
-                    if degree == 1 {
-                        vec![0.0, 0.0, 0.5, 1.0, 1.0]
-                    } else {
-                        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0]
-                    },
-                    vec![
-                        Point3::new(0.0, 0.0, 0.0),
-                        Point3::new(1.0, 0.0, 0.0),
-                        Point3::new(2.0, 0.0, 0.0),
-                    ],
-                    None,
-                    false,
-                )
-                .expect("test fixture invariant"),
-            )),
-            source_object: None,
+        let nurbs = |degree: u32| {
+            Curve::new(
+                CurveId::mint("synthetic:tolerance:curve#nurbs").expect("valid identity"),
+                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+                    NurbsCurve::from_lanes(
+                        degree,
+                        if degree == 1 {
+                            vec![0.0, 0.0, 0.5, 1.0, 1.0]
+                        } else {
+                            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0]
+                        },
+                        vec![
+                            Point3::new(0.0, 0.0, 0.0),
+                            Point3::new(1.0, 0.0, 0.0),
+                            Point3::new(2.0, 0.0, 0.0),
+                        ],
+                        None,
+                        false,
+                    )
+                    .expect("test fixture invariant"),
+                )),
+            )
         };
 
         let mut left = unit_cube().expect("valid unit cube fixture");

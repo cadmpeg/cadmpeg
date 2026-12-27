@@ -198,38 +198,18 @@ fn an_unlisted_sketch_owner_precedes_an_extrude_profile_pick() {
         placement: None,
     });
     let mut feature = unresolved_sketch(consumer.as_str());
-    feature.definition.operation = FeatureOperation::Extrude(Box::new(Extrude {
-        profile: Selection {
-            at: Anchor::Input,
-            picks: Picks::Named(
-                Members::new(vec![Picked {
-                    target: PickTarget::Sketch(SketchId::mint(SKETCH).unwrap()),
-                    context: None,
-                    native: None,
-                    domain: None,
-                    witness: None,
-                    resolved: None,
-                    resolution: None,
-                }])
+    feature.definition.operation = FeatureOperation::Extrude(Box::new(Extrude::new(
+        Selection::new(
+            Anchor::Input,
+            Picks::Named(
+                Members::new(vec![Picked::new(PickTarget::Sketch(
+                    SketchId::mint(SKETCH).unwrap(),
+                ))])
                 .unwrap(),
             ),
-            native: None,
-        },
-        loops: None,
-        direction: None,
-        origin: None,
-        span: None,
-        draft: None,
-        fit: None,
-        outside: None,
-        sheet_cut: None,
-        output: SolidOutput {
-            body: None,
-            boolean: None,
-        },
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-    }));
+        ),
+        SolidOutput::new(),
+    )));
     projected.features.push(feature);
     crate::test_support::with_decode_context(|ctx| {
         hold(
@@ -282,7 +262,7 @@ fn an_unlisted_sketch_owner_precedes_an_extrude_profile_pick() {
     });
     unordered.design.scopes[0].roots.push(group);
     let findings_of = |ir: &cadmpeg_ir::CadIr| {
-        cadmpeg_ir::validate::validate_neutral(ir)
+        cadmpeg_check::validate::validate_neutral(ir)
             .unwrap()
             .findings
             .iter()

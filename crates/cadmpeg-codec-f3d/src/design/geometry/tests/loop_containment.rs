@@ -1,15 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{positive_radius, ProfileBoundary};
+use super::{full_circle, loop_of, polygon};
 use cadmpeg_ir::math::Point2;
 
 #[test]
 fn certified_loop_containment_uses_existing_tube_vertices() {
-    let vertices = [
-        Point2::new(0.0, 0.0),
-        Point2::new(2.0, 0.0),
-        Point2::new(0.0, 2.0),
-    ];
-    let loop_ = crate::design::geometry::CertifiedProfileLoop::from_vertices(&vertices).unwrap();
+    let loop_ = polygon(&[(0.0, 0.0), (2.0, 0.0), (0.0, 2.0)]);
     assert_eq!(loop_.contains_point(Point2::new(0.25, 0.25)), Some(true));
     assert_eq!(loop_.contains_point(Point2::new(1.5, 1.5)), Some(false));
     assert_eq!(loop_.contains_point(Point2::new(0.0, 0.0)), None);
@@ -18,16 +13,15 @@ fn certified_loop_containment_uses_existing_tube_vertices() {
 #[test]
 fn loops_lie_beside_each_other_when_they_meet_only_at_ends() {
     let square = |low: (f64, f64), size: f64| {
-        ProfileBoundary::Polygon(vec![
-            Point2::new(low.0, low.1),
-            Point2::new(low.0 + size, low.1),
-            Point2::new(low.0 + size, low.1 + size),
-            Point2::new(low.0, low.1 + size),
+        polygon(&[
+            low,
+            (low.0 + size, low.1),
+            (low.0 + size, low.1 + size),
+            (low.0, low.1 + size),
         ])
     };
-    let circle = |center: (f64, f64), radius: f64| ProfileBoundary::Circle {
-        center: Point2::new(center.0, center.1),
-        radius: positive_radius(radius),
+    let circle = |center: (f64, f64), radius: f64| {
+        loop_of([full_circle(Point2::new(center.0, center.1), radius)])
     };
     let base = square((0.0, 0.0), 10.0);
     for (name, other, beside) in [
@@ -48,7 +42,7 @@ fn loops_lie_beside_each_other_when_they_meet_only_at_ends() {
             false,
         ),
     ] {
-        assert_eq!(base.lies_beside(&other, 1.0e-6), beside, "{name}");
-        assert_eq!(other.lies_beside(&base, 1.0e-6), beside, "{name}");
+        assert_eq!(base.lies_beside(&other), beside, "{name}");
+        assert_eq!(other.lies_beside(&base), beside, "{name}");
     }
 }

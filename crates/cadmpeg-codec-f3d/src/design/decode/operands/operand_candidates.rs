@@ -8,6 +8,7 @@ use crate::layout::{
 };
 use crate::metastream::{indexed_record_header_at, next_indexed_record_offset};
 use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_f3d_native::records::recipes::ConstructionRecipe;
@@ -194,7 +195,7 @@ fn sketch_profile_text_target(bytes: &[u8], selection_at: usize) -> Option<u32> 
     let zeros_at = selection_at.checked_add(text_selection::ZERO_RUN_10)?;
     let text_at = selection_at.checked_add(text_selection::TEXT_RECORD_INDEX)?;
     let end = selection_at.checked_add(text_selection::LEN)?;
-    if bytes.get(zeros_at..text_at)?.iter().any(|&byte| byte != 0) {
+    if !zeros_in(bytes, zeros_at..text_at) {
         return None;
     }
     let text_record = View::u64_le_at(bytes, text_at)?;

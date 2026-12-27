@@ -18,14 +18,13 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::taken_names::TakenNames;
-use cadmpeg_ir::codec::write::parameter_table::{parameter_table, NoExpression, ParameterTable};
 use cadmpeg_ir::codec::write::{
     dependency_cycle_broken, edit_dropped, fit_dropped, parameter_flattened, parameter_renamed,
     record_residual_unavailable, value_unwritable,
 };
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef};
-use cadmpeg_ir::design::edit::{cache_value, Value};
 use cadmpeg_ir::design::expr::Expression;
+use cadmpeg_ir::design::expr_eval::{cache_value, Value};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::{
@@ -37,6 +36,7 @@ use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::schema::EntityKind;
+use cadmpeg_lower::parameter_table::{parameter_table, NoExpression, ParameterTable};
 
 use super::expression;
 use crate::design::configurations::CellValue;
@@ -47,7 +47,7 @@ use crate::writer::generate::configuration_table::columns::linked;
 use crate::writer::generate::configuration_table::{DestinationParameter, DestinationParameters};
 use crate::writer::generate::presentation::GeneratedDesignRegistry;
 use crate::writer::generate::records::{
-    encode_document_parameters, ParameterRecords, UserParameter,
+    encode_document_parameters, write_document_parameters, ParameterRecords, UserParameter,
 };
 use crate::writer::generate::reduce::{named_loss, Failure};
 use crate::writer::generate::renames::Renames;
@@ -1080,7 +1080,6 @@ impl ParameterPlan {
         {
             let record =
                 parameter.record(class_tag.clone(), record_index, ordinal, discriminator)?;
-            out.primaries.push((record_index, out.bytes.len()));
             let record = UserParameter {
                 record: &record,
                 family_discriminator: discriminator,
@@ -1090,8 +1089,7 @@ impl ParameterPlan {
                 evaluated: record.evaluated_value().get(),
                 comment: None,
             };
-            out.bytes
-                .extend(encode_document_parameters(&[record], collection)?.bytes);
+            write_document_parameters(out, &[record], collection)?;
         }
         Ok(())
     }

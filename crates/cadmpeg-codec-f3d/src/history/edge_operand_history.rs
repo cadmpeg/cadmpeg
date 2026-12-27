@@ -31,7 +31,7 @@ use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistoricalTopology, 
 use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::topology::historical_context::DesignEdgeRecipeReferenceContext;
 use cadmpeg_ir::units::UnitVector3;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 
 pub(crate) fn bind_edge_operand_history_candidates(
     operands: &mut [cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand],
@@ -526,7 +526,7 @@ pub(super) struct EdgeOperandTransition<'s, 'a> {
 }
 
 struct TransitionEdgeSets {
-    changed_faces: HashSet<i64>,
+    changed_faces: FastSet<i64>,
     inserted_faces: Vec<i64>,
     deleted_edges: Vec<i64>,
     transition_deleted: Vec<i64>,
@@ -724,7 +724,7 @@ fn bind_edge_operand_transition<'a>(
             transition_deleted.sort_unstable();
             let mut changed_edges = FastSet::with_capacity_and_hasher(
                 deleted_edges.len() + updated_edges.len(),
-                cadmpeg_ir::index::FastBuildHasher::default(),
+                cadmpeg_ir::identity_hash::FastBuildHasher::default(),
             );
             for edge in deleted_edges.iter().chain(&updated_edges) {
                 changed_edges.insert(*edge);
@@ -895,10 +895,9 @@ fn bind_edge_operand_transition<'a>(
         )?;
         let reference_edge_sets =
             collect_reference_edge_sets(&reference_faces, topology, topology_queries);
-        let mut candidate_edges = BTreeSet::new();
-        for edge in reference_edge_sets.iter().flatten() {
-            candidate_edges.insert(*edge);
-        }
+        let mut candidate_edges: Vec<i64> = reference_edge_sets.iter().flatten().copied().collect();
+        candidate_edges.sort_unstable();
+        candidate_edges.dedup();
         let edge_contexts = topology_queries
             .edge_contexts
             .get(topology, EdgeContextIndex::new);
@@ -1128,7 +1127,7 @@ fn bind_edge_operand_transition<'a>(
     Ok(EdgeReading::Plain)
 }
 
-fn face_slots<'f>(faces: impl IntoIterator<Item = &'f cadmpeg_ir::ids::FaceId>) -> BTreeSet<i64> {
+fn face_slots<'f>(faces: impl IntoIterator<Item = &'f cadmpeg_ir::ids::FaceId>) -> FastSet<i64> {
     faces
         .into_iter()
         .filter_map(|face| stable_ref(face.as_str()))
@@ -1137,7 +1136,7 @@ fn face_slots<'f>(faces: impl IntoIterator<Item = &'f cadmpeg_ir::ids::FaceId>) 
 
 fn named_faces(
     operand: &cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand,
-) -> Vec<BTreeSet<i64>> {
+) -> Vec<FastSet<i64>> {
     cadmpeg_f3d_native::records::dimensions::reference_lanes(&operand.recipe_references)
         .into_iter()
         .map(|lane| {
@@ -1179,7 +1178,7 @@ fn path_clause_edge<'a>(
 
 fn clause_edge_slots<'a>(
     operand: &cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand,
-    lanes: &[BTreeSet<i64>],
+    lanes: &[FastSet<i64>],
     candidates: &[i64],
     topology: &'a AsmHistoricalTopology,
     topology_queries: &mut TopologyQueryCache<'a>,
@@ -1227,14 +1226,14 @@ fn endpoint_clauses(
 
 fn agreed_face_lanes(
     operand: &cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand,
-) -> Vec<BTreeSet<i64>> {
+) -> Vec<FastSet<i64>> {
     cadmpeg_f3d_native::records::dimensions::reference_lanes(&operand.recipe_references)
         .into_iter()
         .map(|lane| {
             lane.iter()
                 .map(|reference| face_slots(super::face_resolution::effective_faces(reference)))
                 .filter(|faces| !faces.is_empty())
-                .reduce(|agreed, faces| &agreed & &faces)
+                .reduce(|agreed, faces| agreed.intersection(&faces).copied().collect())
                 .unwrap_or_default()
         })
         .collect()
@@ -1338,7 +1337,7 @@ pub(super) fn historical_edge_axis<'a>(
     {
         return Some((axis.origin, axis.direction));
     }
-    let mut support_surfaces = HashSet::new();
+    let mut support_surfaces = FastSet::default();
     for carrier in contexts
         .get(topology, EdgeContextIndex::new)
         .context(edge)
@@ -1571,10 +1570,9 @@ fn resolve_swept_edge_in_topology<'a>(
     )?;
     let reference_edge_sets =
         collect_reference_edge_sets(&reference_faces, topology, topology_queries);
-    let mut candidate_edges = BTreeSet::new();
-    for edge in reference_edge_sets.iter().flatten() {
-        candidate_edges.insert(*edge);
-    }
+    let mut candidate_edges: Vec<i64> = reference_edge_sets.iter().flatten().copied().collect();
+    candidate_edges.sort_unstable();
+    candidate_edges.dedup();
     let edge_contexts = topology_queries
         .edge_contexts
         .get(topology, EdgeContextIndex::new);
@@ -1654,7 +1652,7 @@ pub(super) fn unique_open_boundary_recipe_edge(
     if !first.candidate_faces.is_empty() || rest.is_empty() {
         return None;
     }
-    let mut corroborated_faces = HashSet::new();
+    let mut corroborated_faces = FastSet::default();
     for reference in rest {
         for face in super::face_resolution::effective_faces(reference) {
             if let Some(slot) = stable_ref(face.as_str()) {
@@ -1674,7 +1672,7 @@ pub(super) fn unique_open_boundary_recipe_edge(
                     continue;
                 }
                 let context = edge_contexts.context(slot);
-                let mut incident_faces = BTreeSet::new();
+                let mut incident_faces = FastSet::default();
                 for incident in &context.incident_loops {
                     incident_faces.insert(incident.face_slot);
                 }
@@ -1741,7 +1739,7 @@ pub(super) fn surface_patch_edge_operand_slot<'a>(
         || face_reference
             .candidate_faces
             .iter()
-            .collect::<HashSet<_>>()
+            .collect::<FastSet<_>>()
             .len()
             != face_reference.candidate_faces.len()
     {
@@ -1764,7 +1762,7 @@ pub(super) fn surface_patch_edge_operand_slot<'a>(
 }
 
 pub(super) fn common_surface_patch_reference(left: &[u32], right: &[u32]) -> Option<u32> {
-    let mut common = left.iter().copied().collect::<HashSet<_>>();
+    let mut common = left.iter().copied().collect::<FastSet<_>>();
     common.retain(|reference| right.contains(reference));
     (common.len() == 1)
         .then(|| common.into_iter().next())
@@ -1897,7 +1895,7 @@ fn named_wire_edge(
         .iter()
         .flat_map(|reference| &reference.candidate_edges)
         .map(|edge| stable_ref(edge.as_str()))
-        .collect::<Option<BTreeSet<_>>>()?;
+        .collect::<Option<FastSet<_>>>()?;
     let mut candidates = candidates.into_iter();
     let edge = candidates.next()?;
     if candidates.next().is_some() || !topology.edges.contains(&edge) {
@@ -2011,15 +2009,14 @@ fn bind_cross_history_pattern_direction_edges(
             collect_reference_edge_sets(&reference_faces, topology, &mut topology_queries);
         let all_reference_edge_sets =
             collect_reference_edge_sets(&all_reference_faces, topology, &mut topology_queries);
-        let mut candidate_edges = BTreeSet::new();
-        for edge in reference_edge_sets
+        let mut boundary_edges: Vec<i64> = reference_edge_sets
             .iter()
             .chain(all_reference_edge_sets.iter())
             .flatten()
-        {
-            candidate_edges.insert(*edge);
-        }
-        let boundary_edges: Vec<i64> = candidate_edges.into_iter().collect();
+            .copied()
+            .collect();
+        boundary_edges.sort_unstable();
+        boundary_edges.dedup();
         let edge_contexts = topology_queries
             .edge_contexts
             .get(topology, EdgeContextIndex::new);

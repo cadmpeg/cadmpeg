@@ -56,11 +56,7 @@ fn seeds<O: MemberOrder + Clone>(selection: &Selection<O>) -> (Vec<i64>, bool) {
         Some(Propagation::Off) => false,
         _ => panic!("expected a stored chain"),
     };
-    let picks = Selection {
-        at: selection.at.clone(),
-        picks: Picks::Named(term.seeds.clone()),
-        native: None,
-    };
+    let picks = Selection::new(selection.at.clone(), Picks::Named(term.seeds.clone()));
     (names::<O>(&picks), chain)
 }
 
@@ -152,11 +148,10 @@ fn expanded<O: MemberOrder + Clone>(selection: &Selection<O>, options: &NativeOp
         options[&cadmpeg_ir::codec_name!("f3d:tangent_chain")],
         NativeOption::Bool(Dimension::Literal(true))
     );
-    names(&Selection::<O> {
-        at: selection.at.clone(),
-        picks: Picks::Named(resolved.clone()),
-        native: None,
-    })
+    names(&Selection::<O>::new(
+        selection.at.clone(),
+        Picks::Named(resolved.clone()),
+    ))
 }
 
 #[test]

@@ -7,13 +7,14 @@
 //! part with no decoded history states a scope only where it holds expressions
 //! or arrangements; its bodies are then unproduced (§5.5).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::configuration::{Arrangement, Overrides};
 use cadmpeg_ir::design::container::{Container, OrderedKind};
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::ContainerId;
@@ -30,6 +31,7 @@ use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::loss::NxLossCode;
 use crate::native::operation::{Definition, History};
+use crate::om::operation_state::OperationState;
 use operation::Operands;
 
 mod native_values;
@@ -123,19 +125,16 @@ fn state(
         }
         features.push(Feature {
             unstated: (stated.operands == Operands::PartlyRead).then_some(Unstated::Members),
-            id: operation.id.clone(),
             name: Some(operation.label.clone()),
-            suppressed: None,
-            definition: FeatureDefinition {
-                operation: stated.operation,
-                assembly: None,
-                refine: None,
-                fuzzy_tolerance: None,
-            },
-            placement: None,
-            component: None,
-            driven_by: None,
+            suppressed: operation
+                .state
+                .and_then(OperationState::suppressed)
+                .map(Dimension::Literal),
             native_ref: native_record_id(operation.native_ref.clone()),
+            ..Feature::new(
+                operation.id.clone(),
+                FeatureDefinition::new(stated.operation),
+            )
         });
     }
     unread.charge(history, &parameters, losses);
@@ -176,22 +175,18 @@ fn state(
         .arrangements
         .extend(history.arrangements.iter().map(|arrangement| {
             Arrangement {
-                id: arrangement.id.clone(),
-                scope: definition.clone(),
                 name: NonBlankString::new(arrangement.name.clone()),
-                kind: None,
-                configuration: None,
-                overrides: Overrides::default(),
-                appearances: Vec::new(),
-                moves: Vec::new(),
-                nested: Vec::new(),
-                native_ref: native_record_id(arrangement.native_ref.clone()),
-                // The arrangement in force is the stored default, which states no
+                native_ref: native_record_id(arrangement.native_ref.clone()), // The arrangement in force is the stored default, which states no
                 // overrides (§5.11).
                 unstated: arrangement
                     .active_use
                     .is_none()
                     .then_some(Unstated::Members),
+                ..Arrangement::new(
+                    arrangement.id.clone(),
+                    definition.clone(),
+                    Overrides::default(),
+                )
             }
         }));
     design
@@ -373,11 +368,8 @@ fn timeline(
         placement: None,
     };
     let current = vec![CurrentState {
-        at,
         bodies,
-        poses: BTreeMap::default(),
-        status: EvaluationStatus::Current,
-        native_ref: None,
+        ..CurrentState::new(at, EvaluationStatus::Current)
     }];
     Ok((container, current))
 }

@@ -12,20 +12,20 @@ use std::f64::consts::TAU;
 
 use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
 use cadmpeg_ir::design::ids::SketchEntityId;
-use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+use cadmpeg_ir::math::planar::same_circle;
 use cadmpeg_ir::math::planar::segment::PlanarSegment;
 use cadmpeg_ir::transform::Transform;
 
 use super::{
-    distance, edge_piece, face_cap, face_outlines_cover_caps, oriented_loops, parallel_plane,
-    polygon_area, push_polyline, HistoricalTopologyIndex, ParallelPlane, PlaneFrame, Step,
+    distance, edge_piece, face_cap, face_outlines_cover_caps, length, oriented_loops,
+    parallel_plane, push_polyline, HistoricalTopologyIndex, ParallelPlane, PlaneFrame, Step,
 };
 use crate::design::extrude_travel::ExtrudeTravel;
-use crate::design::geometry::ProfileGeometryWork;
+use crate::design::geometry::{signed_polygon_area, ProfileGeometryWork};
 use crate::design::profile_select::ScopedExtrudeProfileResolution;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion};
-use crate::design::sketches::{Sketch, SketchFrame, SketchGeometry};
+use crate::design::sketches::{Sketch, SketchFrame};
 
 struct Curve<'a> {
     id: &'a SketchEntityId,
@@ -46,18 +46,6 @@ struct Run<'a> {
 impl Run<'_> {
     fn parameter(&self, along: f64) -> f64 {
         self.first + self.rate * along
-    }
-}
-
-fn line_or_arc(geometry: &SketchGeometry) -> Option<PlanarSegment> {
-    match geometry.curve()? {
-        PlanarCurve::Circle { center, radius } => Some(PlanarSegment::Arc {
-            center: center.get(),
-            radius: *radius,
-            start_angle: 0.0,
-            end_angle: TAU,
-        }),
-        _ => geometry.segment(),
     }
 }
 
@@ -114,7 +102,7 @@ pub(in crate::design::profile_select) fn new_body_regions(
         .filter_map(|entity| {
             Some(Curve {
                 id: entity.id(),
-                segment: line_or_arc(&entity.geometry)?,
+                segment: entity.geometry.whole_segment()?,
             })
         })
         .collect::<Vec<_>>();
@@ -214,7 +202,7 @@ fn face_region(
                 resolution.profile_work,
             )?);
         }
-        rings.push((polygon_area(&polygon), uses));
+        rings.push((signed_polygon_area(&polygon), uses));
     }
     let outer = rings
         .iter()
@@ -294,18 +282,6 @@ fn uses_along(
     Some(uses)
 }
 
-fn length(segment: &PlanarSegment) -> f64 {
-    match *segment {
-        PlanarSegment::Line { start, end } => distance(start, end),
-        PlanarSegment::Arc {
-            radius,
-            start_angle,
-            end_angle,
-            ..
-        } => radius.get() * (end_angle - start_angle).abs(),
-    }
-}
-
 fn runs<'a>(edge: &PlanarSegment, curve: &Curve<'a>, tolerance: f64) -> Vec<Run<'a>> {
     match (*edge, curve.segment) {
         (PlanarSegment::Line { start, end }, PlanarSegment::Line { start: a, end: b }) => {
@@ -341,9 +317,7 @@ fn runs<'a>(edge: &PlanarSegment, curve: &Curve<'a>, tolerance: f64) -> Vec<Run<
             },
         ) => {
             let radius = radius.get();
-            if distance(center, other) > tolerance
-                || (radius - other_radius.get()).abs() > tolerance
-            {
+            if !same_circle((center, radius), (other, other_radius.get()), tolerance) {
                 return Vec::new();
             }
             let turn = (end_angle - start_angle).signum();

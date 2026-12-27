@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Presentation layers of the `Shared Objects` stream (`ironcad.md` §1.7).
 
-use std::collections::BTreeSet;
-
 use cadmpeg_container::compound::CompoundSnapshot;
 use cadmpeg_core::bytes::find_from;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
@@ -12,7 +10,7 @@ use cadmpeg_ir::presentation::PresentationLayer;
 use cadmpeg_ir::CadIr;
 
 use crate::frame;
-use crate::placement::{CLASS_TAIL, NAME_MARKER};
+use crate::placement::{marked_text, CLASS_TAIL, NAME_MARKER};
 
 pub(crate) const SHARED_OBJECTS: &str = "Shared Objects";
 
@@ -46,34 +44,35 @@ pub(crate) struct LayerRecord {
 }
 
 /// Extracts presentation layers from `Shared Objects` into
-/// `ir.model.presentation_layers` under the remaining optional budget. Other
-/// drafting style records in `Shared Objects` (line types, hatch patterns, and
+/// `ir.model.presentation_layers` under the remaining optional budget. Returns
+/// `true` when at least one presentation layer was admitted. Other drafting
+/// style records in `Shared Objects` (line types, hatch patterns, and
 /// dimension/text/table styles) remain reported by `scene_streams`.
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     snapshot: &CompoundSnapshot<'_>,
     ir: &mut CadIr,
-) -> Result<(), CodecError> {
+) -> Result<bool, CodecError> {
     let Some(entry) = snapshot.stream(SHARED_OBJECTS) else {
-        return Ok(());
+        return Ok(false);
     };
     if entry.logical_size() == 0 || entry.chain_error().is_some() {
-        return Ok(());
+        return Ok(false);
     }
     let Ok(stream) = ctx.run_part(|| snapshot.open_part(ctx, entry))? else {
-        return Ok(());
+        return Ok(false);
     };
     let payload = if frame::is_framed(stream.window()) {
         match ctx.run_part(|| frame::payload(ctx, stream))? {
             Ok(decoded) => decoded.payload,
-            Err(_) => return Ok(()),
+            Err(_) => return Ok(false),
         }
     } else {
         stream
     };
     let layers = parse_layers(payload.window());
     if layers.is_empty() {
-        return Ok(());
+        return Ok(false);
     }
     let Some(bytes) = layers.iter().try_fold(0_u64, |acc, layer| {
         acc.checked_add(u64_from_index(layer.name.len()))?
@@ -81,7 +80,7 @@ pub(crate) fn project(
                 layer.description.as_ref().map_or(0, String::len),
             ))
     }) else {
-        return Ok(());
+        return Ok(false);
     };
     if ctx
         .admit_optional(
@@ -91,22 +90,18 @@ pub(crate) fn project(
         )
         .is_err()
     {
-        return Ok(());
+        return Ok(false);
     }
     for (index, layer) in layers.into_iter().enumerate() {
         let id = LayerId::mint(format!("ironcad:presentation:layer#{index}"))
             .map_err(CodecError::malformed)?;
         ir.model.presentation_layers.push(PresentationLayer {
-            id,
-            name: layer.name,
-            parent: None,
             description: layer.description,
             visible: Some(layer.visible),
-            items: BTreeSet::new(),
-            native_ref: None,
+            ..PresentationLayer::new(id, layer.name)
         });
     }
-    Ok(())
+    Ok(true)
 }
 
 pub(crate) fn parse_layers(bytes: &[u8]) -> Vec<LayerRecord> {
@@ -130,8 +125,8 @@ fn parse_layer_at(bytes: &[u8], body: usize) -> Option<(LayerRecord, usize)> {
         && View::u32_le_at(bytes, body + 4)? == 0
         && View::u32_le_at(bytes, body + 8)? == 0
     {
-        let (name, cur) = read_utf16_marked(bytes, body + 12)?;
-        let (desc, cur) = read_utf16_marked(bytes, cur)?;
+        let (name, cur) = marked_text(bytes, body + 12)?;
+        let (desc, cur) = marked_text(bytes, cur)?;
         return finish_layer(bytes, cur, name, desc);
     }
     // Legacy form: 8-byte header (u32 1, u32 0), length-prefixed ASCII strings.
@@ -169,21 +164,6 @@ fn finish_layer(
         },
         cur + 16,
     ))
-}
-
-fn read_utf16_marked(bytes: &[u8], at: usize) -> Option<(String, usize)> {
-    if bytes.get(at..at + NAME_MARKER.len()) != Some(NAME_MARKER.as_slice()) {
-        return None;
-    }
-    let count = usize::from(*bytes.get(at + NAME_MARKER.len())?);
-    let start = at + NAME_MARKER.len() + 1;
-    let end = start.checked_add(count.checked_mul(2)?)?;
-    bytes.get(start..end)?;
-    let units: Vec<u16> = (0..count)
-        .map(|i| View::u16_le_at(bytes, start + 2 * i))
-        .collect::<Option<_>>()?;
-    let text = String::from_utf16(&units).ok()?;
-    text.chars().all(|c| !c.is_control()).then_some((text, end))
 }
 
 fn read_ascii_string(bytes: &[u8], at: usize) -> Option<(String, usize)> {

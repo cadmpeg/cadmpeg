@@ -25,6 +25,7 @@ use super::records::{
 use super::{fit, losses, project_segment, Label, NeedsParameter, Outcome, Selections};
 use crate::loss::InventorLossCode;
 use crate::test_support::reference_list::push_reference_list;
+use crate::test_support::test_fixtures::{push_i32, push_u16, push_u32};
 
 mod frame_rows;
 mod frames_and_leaders;
@@ -60,18 +61,6 @@ const SECOND_KEY: u32 = 101;
 
 const fn qref(ordinal: u32) -> u32 {
     0x8000_0000 | (ordinal + 1)
-}
-
-fn push_u16(bytes: &mut Vec<u8>, value: u16) {
-    bytes.extend(value.to_le_bytes());
-}
-
-fn push_u32(bytes: &mut Vec<u8>, value: u32) {
-    bytes.extend(value.to_le_bytes());
-}
-
-fn push_i32(bytes: &mut Vec<u8>, value: i32) {
-    bytes.extend(value.to_le_bytes());
 }
 
 fn state_header(source: u32) -> Vec<u8> {
@@ -720,11 +709,9 @@ fn version_28_frame_reference_withholds_the_datum_system() {
 }
 
 fn annotation_header_v28(source: u32) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    push_fields(&mut bytes, "u32:3 u16:0x1234 u32:0 u32:0x200 u32:0 u32:0");
-    push_u32(&mut bytes, source);
-    push_i32(&mut bytes, -1);
-    bytes
+    let header = annotation_header(source);
+    let (flags, rest) = header.split_at(14);
+    [flags, &[0; 4], rest].concat()
 }
 
 fn hole_value(flags: [u32; 4], text: &str) -> Vec<u8> {
@@ -918,7 +905,7 @@ fn feature_fixture(top: &FeatureRecord) -> Fixture {
         .put(FEATURE_AT, TOLERANCE_FEATURE, top.bytes())
         .put(
             FEATURE_LABEL_AT,
-            crate::feature::FEATURE_LABEL_TYPE,
+            crate::label::FEATURE_LABEL_TYPE,
             Vec::new(),
         )
         .put(

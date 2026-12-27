@@ -289,6 +289,77 @@ fn shape_features_apply_their_placement_once() {
 }
 
 #[test]
+fn a_root_location_that_is_not_rigid_keeps_what_the_placement_does_not_hold() {
+    let outer = Frame::new([10.0, 0.0, 0.0], true);
+    let member = Frame::new([1.0, 2.0, 0.0], false);
+    let rigid = located_vertex(&member, [1.0, 0.0, 0.0]);
+    for (case, first, rest, expected) in [
+        ("scaled", "2 0 0 1\n", "0 2 0 2\n0 0 2 0\n", [8.0, 3.0, 0.0]),
+        (
+            "mirrored",
+            "-1 0 0 1\n",
+            "0 1 0 2\n0 0 1 0\n",
+            [8.0, 0.0, 0.0],
+        ),
+    ] {
+        let payload = rigid.replace(&member.location_rows(), &format!("{first}{rest}"));
+        assert_ne!(payload, rigid, "{case}");
+        for placement in [None, Some(member.property("Placement"))] {
+            let ir = decode_case(
+                case,
+                &[
+                    (
+                        "Outer",
+                        "App::Part",
+                        vec![
+                            link_list_property("Group", &["Member"]),
+                            outer.property("Placement"),
+                        ],
+                    ),
+                    (
+                        "Member",
+                        "Part::Feature",
+                        std::iter::once(shape("Member")).chain(placement).collect(),
+                    ),
+                ],
+                &[("Member.Shape.brp".to_owned(), payload.clone())],
+            );
+            let world = world_vertices(&ir);
+            assert_world_case(case, &world, "Member.Shape.brp", &[expected]);
+        }
+    }
+}
+
+#[test]
+fn a_body_at_the_placement_of_its_object_has_no_location_of_its_own() {
+    let (sin, cos) = 0.3_f64.sin_cos();
+    let rows = |x: f64| format!("1\n{cos} {} 0 {x}\n{sin} {cos} 0 -7.3\n0 0 1 2.1\n", -sin);
+    let payload = format!(
+        "CASCADE Topology V1, (c) Matra-Datavision\nLocations 2\n{}{}Curve2ds 0\nCurves 0\nPolygon3D 0\nPolygonOnTriangulations 0\nSurfaces 0\nTriangulations 0\nTShapes 1\nVe 0.001 1 0 0 0 0 1001000 *\n+1 1 +1 2",
+        rows(1234.7),
+        rows(1239.7)
+    );
+    let (sin, cos) = 0.15_f64.sin_cos();
+    let placement = format!(
+        r#"<Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="1234.7" Py="-7.3" Pz="2.1" Q0="0" Q1="0" Q2="{sin}" Q3="{cos}"/></Property>"#
+    );
+    let ir = decode(
+        &[
+            (
+                "Outer",
+                "App::Part",
+                vec![link_list_property("Group", &["Pair"])],
+            ),
+            ("Pair", "Part::Feature", vec![shape("Pair"), placement]),
+        ],
+        &[("Pair.Shape.brp".to_owned(), payload)],
+    );
+    let own = ir.geometry.bodies.iter().map(|body| body.transform);
+    let own = own.collect::<Vec<_>>();
+    assert!(matches!(own[..], [None, Some(_)]), "{own:?}");
+}
+
+#[test]
 fn container_member_placement_cases() {
     let zero = Frame::new([0.0, 0.0, 0.0], false);
     #[rustfmt::skip]

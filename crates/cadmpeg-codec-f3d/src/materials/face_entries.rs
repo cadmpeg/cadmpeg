@@ -2,7 +2,6 @@
 //! The per-face appearance entries of a body-presentation record
 //! ([spec §3.2](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#32-materials)).
 
-use cadmpeg_core::bytes::find_from;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::topology::Color;
 
@@ -11,9 +10,9 @@ use super::{
     FaceAppearanceAssignment,
 };
 use cadmpeg_f3d_native::bytes::{
-    lp_utf16_bounded, take_reference, Reference, TYPED_LOCAL_REFERENCE_LEN,
+    lp_utf16_bounded, take_reference, Reference, PLAIN_LOCAL_REFERENCE_LEN,
+    TYPED_LOCAL_REFERENCE_LEN,
 };
-use cadmpeg_f3d_native::records::feature::assembly_features::PLAIN_LOCAL_REFERENCE_LEN;
 use cadmpeg_f3d_native::records::presentation::{
     APPEARANCE_LIBRARY_ID, GUID_LEN, PROTEIN_ASSET_MANAGER_TYPE_GUID,
 };
@@ -229,8 +228,11 @@ pub(super) fn face_entries(bytes: &[u8], version: Option<u32>) -> FaceEntries {
     let Ok(guid_units) = u32::try_from(GUID_LEN) else {
         return out;
     };
+    let needle = guid_units.to_le_bytes();
+    let finder = memchr::memmem::Finder::new(&needle);
     let mut from = 0;
-    while let Some(at) = find_from(bytes, &guid_units.to_le_bytes(), from) {
+    while let Some(rel) = bytes.get(from..).and_then(|rest| finder.find(rest)) {
+        let at = from + rel;
         let Some(entry) = FaceEntry::at(bytes, at) else {
             from = at + 1;
             continue;

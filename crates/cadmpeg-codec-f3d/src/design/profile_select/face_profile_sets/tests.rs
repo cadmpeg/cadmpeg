@@ -46,7 +46,7 @@ enum Reading {
     Capped,
 }
 
-fn read(search: &CapSearch<'_>) -> Reading {
+fn read<S: std::hash::BuildHasher>(search: &CapSearch<'_, S>) -> Reading {
     match cap_profile_faces(search) {
         CapReading::Selected(faces, _) => Reading::Selected(faces),
         CapReading::Disputed(_) | CapReading::Different => Reading::Disputed,
@@ -549,7 +549,7 @@ fn of_two_faces_at_one_place_the_travel_takes_the_one_that_faces_its_profile_nor
             length: 2.0,
             members: 1,
             resolved: &[],
-            changed: &changed.iter().copied().collect(),
+            changed: &changed.iter().copied().collect::<HashSet<_>>(),
             new_body: false,
             reversed,
             tolerance: TOLERANCE,
@@ -1074,4 +1074,24 @@ fn a_capped_search_keeps_the_profile_native_with_a_loss() {
     );
     assert!(losses[0].message.contains(GROUP));
     assert_eq!(profile_faces(&feature), None);
+}
+
+#[test]
+fn coincident_faces_do_not_repeat_a_cap_of_a_third_of_their_area() {
+    let side = 0.02;
+    let square = |faces: Faces, face, z| faces.rectangle(face, (0.0, 0.0), (side, side), z);
+    let cap = square(Faces::new(), 10, -2.0).topology;
+    let stacked = |count: i64| {
+        (1..=count)
+            .fold(Faces::new(), |faces, face| square(faces, face, 0.0))
+            .topology
+    };
+    assert_eq!(
+        caps(&stacked(1), &cap, &[10], 2.0, 1, &[]),
+        Reading::Selected(vec![1])
+    );
+    assert_eq!(
+        caps(&stacked(3), &cap, &[10], 2.0, 3, &[]),
+        Reading::Disputed
+    );
 }

@@ -3,6 +3,7 @@
 //! test of an edge flange's pick points against its edges. All lengths are in
 //! millimetres.
 
+use crate::sole::{same_ends, unanimous_by};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::array::cross;
@@ -118,11 +119,8 @@ impl Sheet {
         self.edges
             .iter()
             .filter(|edge| {
-                on_segment(on_edge, edge.start, edge.end) && {
-                    let [first, second] = edge.planes.map(|at| self.planes[at]);
-                    (first.holds(faces[0]) && second.holds(faces[1]))
-                        || (first.holds(faces[1]) && second.holds(faces[0]))
-                }
+                let planes = edge.planes.map(|at| &self.planes[at]);
+                on_segment(on_edge, edge.start, edge.end) && same_ends(planes, faces, Plane::holds)
             })
             .copied()
             .collect()
@@ -237,8 +235,7 @@ pub(super) fn bend_span(
     if let Some(full) = covered.iter().find(|span| span.is_full()) {
         return Some(*full);
     }
-    let (first, rest) = covered.split_first()?;
-    rest.iter().all(|other| other.same(first)).then_some(*first)
+    unanimous_by(covered, BendSpan::same)
 }
 
 #[cfg(test)]

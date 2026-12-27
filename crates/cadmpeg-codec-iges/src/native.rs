@@ -5,10 +5,11 @@ use cadmpeg_core::text::write_separated;
 use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::native::NativeToken;
 
-use crate::attribute_table::{self, UnstatableAttributeTable};
 use crate::card::{CardScan, ScannedLine, Section};
+use crate::depth::delivers_native_arenas;
+use crate::parameter::attribute_table::{self, UnstatableAttributeTable};
 
-use crate::directory::{DirectoryEntry, SourceStatus, UseFlag};
+use crate::directory::{stated_sequence, DirectoryEntry, SourceStatus};
 use crate::entities::geometry::{entry_transform, BoundaryEndpoint, BoundaryVertexDerivation};
 use crate::entities::properties::{attached_properties, attached_property, PropertyRead};
 use crate::entities::structure::{
@@ -17,13 +18,20 @@ use crate::entities::structure::{
 };
 use crate::global::{MatrixContext, ResolvedGlobal};
 use crate::graph::expectation::{ExpectationLabel, ReferenceExpectation};
-use crate::graph::{ParameterResolver, ReferenceEdge, ReferenceKind};
+use crate::graph::{ParameterResolver, Pointer, ReferenceEdge, ReferenceKind};
+use crate::ids::{directory_entity, DirectoryId};
 use crate::parameter::{
-    connect_node_layout, signal_string_layout, text_node_layout, DefaultTailCount, MacroDataError,
-    OverdeclaredCount, ParameterRecord, ResolvedGroups, TextNodeLayout, Token, TokenValue,
-    TrailingPointerAnalysis, TrailingPointers,
+    connect_node_layout, signal_string_layout, text_node_layout, trailing_groups, CountedList,
+    DefaultTailCount, MacroDataError, OverdeclaredCount, ParameterRecord, ResolvedGroups,
+    TextNodeLayout, Token, TokenValue, TrailingPointerAnalysis, TrailingPointers,
 };
+use crate::profile::{
+    assembly_item_type, boolean_operand_type, color_definition_type, dimension_type, group_type,
+    line_font_definition_type, primitive_solid_type, solid_instance_target_type,
+};
+use annotations::subordinate_annotation;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::graph::keyed_cycles;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::transform::Transform;
@@ -488,6 +496,7 @@ struct NativeProceduralSolid {
 enum NativeBooleanTerm {
     Operand { entity: Option<String>, raw: i64 },
     Operation { operation: i64 },
+    Unreadable,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -1146,6 +1155,7 @@ struct NativeUnitsData {
 }
 
 mod occurrence {
+    use super::directory_entity;
     use cadmpeg_core::text::write_separated;
     use serde::{Serialize, Serializer};
 
@@ -1205,7 +1215,7 @@ mod occurrence {
             let (id, role) = match member {
                 Some(member) => (
                     format!("iges:product:occurrence#{path_key}/D{member}"),
-                    OccurrenceRole::Member(format!("iges:entity:directory#{member}")),
+                    OccurrenceRole::Member(directory_entity(member)),
                 ),
                 None if path.len() == 1 => (
                     format!("iges:product:occurrence#{path_key}"),
@@ -1219,13 +1229,10 @@ mod occurrence {
             Self {
                 id,
                 role,
-                source_instance: format!("iges:entity:directory#{instance_sequence}"),
-                definition: format!("iges:entity:directory#{definition_sequence}"),
+                source_instance: directory_entity(instance_sequence),
+                definition: directory_entity(definition_sequence),
                 neutral_links,
-                instance_path: path
-                    .iter()
-                    .map(|sequence| format!("iges:entity:directory#{sequence}"))
-                    .collect(),
+                instance_path: path.iter().copied().map(directory_entity).collect(),
                 local_transform,
                 world_transform,
             }
@@ -1301,6 +1308,7 @@ impl Serialize for NativeProductOccurrenceExpansion {
 enum ProductOccurrenceIssue {
     OutputLimit,
     DepthLimit,
+    Cycle,
     MalformedDefinition,
     MalformedPlacement,
 }
@@ -1309,6 +1317,7 @@ enum ProductOccurrenceIssue {
 pub(crate) struct ProductOccurrenceExpansion {
     pub(crate) output_truncated_at: Option<u32>,
     pub(crate) depth_truncated_at: Option<u32>,
+    pub(crate) cyclic_sequences: Vec<u32>,
     pub(crate) malformed_definition_sequences: Vec<u32>,
     pub(crate) malformed_placement_sequences: Vec<u32>,
 }
@@ -1367,61 +1376,64 @@ fn attribute_table_rows<'a>(
 struct OverdeclaredCounts(BTreeMap<u32, OverdeclaredCount>);
 
 impl OverdeclaredCounts {
-    fn counted_tail(
+    /// The number of items of `list` before `end`, or none where the count is
+    /// not readable or the record does not hold the items.
+    fn held(
         &mut self,
         sequence: u32,
         record: Option<&ParameterRecord>,
         end: usize,
-        index: usize,
-        stride: usize,
-    ) -> usize {
-        self.admit(sequence, record, |record| {
-            record.count_with_stride_before_default_tail(index, stride, end)
-        })
-    }
-
-    fn counted_tail_at(
-        &mut self,
-        sequence: u32,
-        record: Option<&ParameterRecord>,
-        end: usize,
-        index: usize,
-        item_start: usize,
-        stride: usize,
-    ) -> usize {
-        self.admit(sequence, record, |record| {
-            record.count_with_stride_before_default_tail_at(index, item_start, stride, end)
-        })
-    }
-
-    fn counted_complete(
-        &mut self,
-        sequence: u32,
-        record: Option<&ParameterRecord>,
-        end: usize,
-        index: usize,
-        item_start: usize,
-        stride: usize,
-    ) -> usize {
-        self.admit(sequence, record, |record| {
-            record.count_with_stride_at_complete(index, item_start, stride, end)
-        })
-    }
-
-    fn admit(
-        &mut self,
-        sequence: u32,
-        record: Option<&ParameterRecord>,
-        verdict: impl FnOnce(&ParameterRecord) -> DefaultTailCount,
-    ) -> usize {
-        match record.map_or(DefaultTailCount::Unreadable, verdict) {
-            DefaultTailCount::Held(count) => count,
+        list: CountedList,
+    ) -> Option<usize> {
+        match record?.counted(list, end) {
+            DefaultTailCount::Held(count) => Some(count),
             DefaultTailCount::Overdeclared(count) => {
-                self.0.entry(sequence).or_insert(count);
-                0
+                self.charge(sequence, count);
+                None
             }
-            DefaultTailCount::Unreadable => 0,
+            DefaultTailCount::Unreadable => None,
         }
+    }
+
+    fn counted(
+        &mut self,
+        sequence: u32,
+        record: Option<&ParameterRecord>,
+        end: usize,
+        list: CountedList,
+    ) -> usize {
+        self.held(sequence, record, end, list).unwrap_or_default()
+    }
+
+    /// The number of items of `list` in one item of an outer list. A record
+    /// that ends before the count holds only the outer items before it.
+    fn nested(
+        &mut self,
+        sequence: u32,
+        record: &ParameterRecord,
+        end: usize,
+        list: CountedList,
+        outer: OverdeclaredCount,
+    ) -> Option<usize> {
+        if list.count >= end {
+            self.charge(sequence, outer);
+            return None;
+        }
+        self.held(sequence, Some(record), end, list)
+    }
+
+    /// The declared number of one-field items where `present` fields hold them.
+    fn within(&mut self, sequence: u32, declared: Option<usize>, present: usize) -> Option<usize> {
+        let declared = declared?;
+        if declared > present {
+            self.charge(sequence, OverdeclaredCount { declared, present });
+            return None;
+        }
+        Some(declared)
+    }
+
+    fn charge(&mut self, sequence: u32, count: OverdeclaredCount) {
+        self.0.entry(sequence).or_insert(count);
     }
 }
 
@@ -1666,21 +1678,6 @@ struct NativeDrawing {
 struct OccurrenceDefinition {
     members: Vec<u32>,
     transform: Transform,
-}
-
-#[derive(Clone, Copy)]
-struct DirectoryId(u32);
-
-impl std::fmt::Display for DirectoryId {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(formatter, "iges:entity:directory#{}", self.0)
-    }
-}
-
-impl Serialize for DirectoryId {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_str(self)
-    }
 }
 
 struct NativeEntity<'a> {
@@ -1957,7 +1954,7 @@ fn native_directory_ids(sequences: impl IntoIterator<Item = u32>) -> Vec<Directo
 fn native_entity_ids(sequences: impl IntoIterator<Item = u32>) -> Vec<String> {
     let mut ids = Vec::new();
     for sequence in sequences {
-        ids.push(format!("iges:entity:directory#{sequence}"));
+        ids.push(directory_entity(sequence));
     }
     ids
 }
@@ -1993,10 +1990,6 @@ where
         values.push(build(entry)?);
     }
     Ok(values)
-}
-
-pub(crate) fn delivers_native_arenas(ctx: &DecodeContext<'_>) -> bool {
-    ctx.depth() != cadmpeg_core::decode::DecodeDepth::Geometry
 }
 
 fn native_cards<'a>(scan: &'a CardScan<'_>) -> Vec<NativeCard<'a>> {
@@ -2067,6 +2060,7 @@ pub(crate) fn store_physical_cards(
         occurrence_expansion: ProductOccurrenceExpansion {
             output_truncated_at: None,
             depth_truncated_at: None,
+            cyclic_sequences: Vec::new(),
             malformed_definition_sequences: Vec::new(),
             malformed_placement_sequences: Vec::new(),
         },
@@ -2139,7 +2133,7 @@ pub(crate) fn store(
 
         macro_definitions.push(NativeMacroDefinition {
             id: format!("iges:native:macro-definition#D{}", entry.sequence),
-            source_entity: format!("iges:entity:directory#{}", entry.sequence),
+            source_entity: directory_entity(entry.sequence),
             defined_entity_type: data.defined_entity_type,
             macro_statement: NativeBytes::from(record.bytes[first.clone()].to_vec()),
             language_statements: (language_statements).into_iter().collect(),
@@ -2163,17 +2157,17 @@ pub(crate) fn store(
                     .get(sequence)
                     .is_some_and(|target| target.entity_type == 306)
             })
-            .map(|sequence| format!("iges:entity:directory#{sequence}"));
+            .map(directory_entity);
         let macro_library = structure_sequence
             .filter(|sequence| {
                 entries
                     .get(sequence)
                     .is_some_and(|target| target.entity_type == 416)
             })
-            .map(|sequence| format!("iges:entity:directory#{sequence}"));
+            .map(directory_entity);
         macro_instances.push(NativeMacroInstance {
             id: format!("iges:native:macro-instance#D{}", entry.sequence),
-            source_entity: format!("iges:entity:directory#{}", entry.sequence),
+            source_entity: directory_entity(entry.sequence),
             entity_type: entry.entity_type,
             form: entry.form,
             macro_definition,
@@ -2182,12 +2176,7 @@ pub(crate) fn store(
         });
     }
     let clamped_primary_end = |sequence: u32, record: &ParameterRecord| {
-        trailing_pointer_analysis
-            .get(&sequence)
-            .and_then(|analysis| match analysis {
-                TrailingPointerAnalysis::Unambiguous(groups) => Some(groups),
-                _ => None,
-            })
+        trailing_groups(trailing_pointer_analysis, sequence)
             .map_or(record.parameter_end(), |groups| groups.token_start)
             .min(
                 crate::parameter::entity_primary_end_for_global_table(
@@ -2215,8 +2204,8 @@ pub(crate) fn store(
         for index in 0..count {
             if let Some(sequence) = record
                 .and_then(|record| record.integer(2 + index))
-                .and_then(|value| u32::try_from(value).ok())
-                .filter(|sequence| sequence % 2 == 1 && entries.contains_key(sequence))
+                .and_then(stated_sequence)
+                .filter(|sequence| entries.contains_key(sequence))
             {
                 required_back_pointer_members.insert(sequence);
             }
@@ -2250,12 +2239,7 @@ pub(crate) fn store(
     let resolver_directory = parameter_resolver.directory();
     let build_entity = |entry: &DirectoryEntry| -> (NativeEntity<'_>, Vec<ReferenceEdge>) {
         let parameters = by_directory.get(&entry.sequence).copied();
-        let trailing = trailing_pointer_analysis
-            .get(&entry.sequence)
-            .and_then(|analysis| match analysis {
-                TrailingPointerAnalysis::Unambiguous(groups) => Some(groups),
-                _ => None,
-            });
+        let trailing = trailing_groups(trailing_pointer_analysis, entry.sequence);
         let invalid_trailing = (trailing.is_none()
             && required_back_pointer_members.contains(&entry.sequence))
         .then(|| {
@@ -2289,7 +2273,6 @@ pub(crate) fn store(
                 token_index,
                 raw_pointer,
                 (212, 312, &[402]),
-                |target| matches!(target.entity_type, 212 | 312 | 402),
             ) {
                 entry_edges.push(edge);
             }
@@ -2320,7 +2303,6 @@ pub(crate) fn store(
                 token_index,
                 raw_pointer,
                 (316, 322, &[406, 422]),
-                |target| matches!(target.entity_type, 316 | 322 | 406 | 422),
             ) {
                 entry_edges.push(edge);
             }
@@ -2338,7 +2320,7 @@ pub(crate) fn store(
                 .copied(),
         );
         let entity = NativeEntity {
-            id: format!("iges:entity:directory#{}", entry.sequence),
+            id: directory_entity(entry.sequence),
             directory_sequence: entry.sequence,
             entity_type: entry.entity_type,
             form: entry.form,
@@ -2378,7 +2360,7 @@ pub(crate) fn store(
             let parameters = by_directory.get(&entry.sequence).copied();
             Ok(NativeDirection {
                 id: format!("iges:native:direction#D{}", entry.sequence),
-                source_entity: format!("iges:entity:directory#{}", entry.sequence),
+                source_entity: directory_entity(entry.sequence),
                 components: (0..3)
                     .map(|index| parameters.and_then(|record| record.number(index + 1)))
                     .collect(),
@@ -2396,10 +2378,10 @@ pub(crate) fn store(
             let reference_entity = parameters
                 .and_then(|record| record.integer_or(6, 0))
                 .and_then(|sequence| parameter_resolver.resolve_any(entry.sequence, 6, sequence))
-                .map(|sequence| format!("iges:entity:directory#{sequence}"));
+                .map(directory_entity);
             Ok(NativeFlash {
                 id: format!("iges:native:flash#D{}", entry.sequence),
-                source_entity: format!("iges:entity:directory#{}", entry.sequence),
+                source_entity: directory_entity(entry.sequence),
                 form: entry.form,
                 reference_point: [
                     parameters.and_then(|record| record.number(1)),
@@ -2420,7 +2402,7 @@ pub(crate) fn store(
             let parameters = by_directory.get(&entry.sequence).copied();
             Ok(NativeTransformation {
                 id: format!("iges:native:transformation#D{}", entry.sequence),
-                source_entity: format!("iges:entity:directory#{}", entry.sequence),
+                source_entity: directory_entity(entry.sequence),
                 form: entry.form,
                 coefficients: (0..12)
                     .map(|index| parameters.and_then(|record| record.number(index + 1)))
@@ -2443,13 +2425,11 @@ pub(crate) fn store(
             let tuples = match (layout, parameters) {
                 (Some((start, width)), Some(record)) => {
                     let end = clamped_primary_end(entry.sequence, record);
-                    let count = overdeclared_counts.counted_tail_at(
+                    let count = overdeclared_counts.counted(
                         entry.sequence,
                         Some(record),
                         end,
-                        2,
-                        start,
-                        width,
+                        CountedList::after(2, width).at(start),
                     );
                     (0..count)
                         .map(|tuple| {
@@ -2469,7 +2449,7 @@ pub(crate) fn store(
             };
             Ok(NativeCopiousData {
                 id: format!("iges:native:copious-data#D{}", entry.sequence),
-                source_entity: format!("iges:entity:directory#{}", entry.sequence),
+                source_entity: directory_entity(entry.sequence),
                 form: entry.form,
                 interpretation,
                 declared_tuple_count,
@@ -2481,12 +2461,12 @@ pub(crate) fn store(
     let colors = collect_native_items(
         directory
             .iter()
-            .filter(|entry| entry.entity_type == 314 && entry.form == 0),
+            .filter(|entry| color_definition_type(entry.entity_type, entry.form)),
         |entry| {
             let parameters = by_directory.get(&entry.sequence).copied();
             Ok(NativeColorDefinition {
                 id: format!("iges:presentation:color#D{}", entry.sequence),
-                source_entity: format!("iges:entity:directory#{}", entry.sequence),
+                source_entity: directory_entity(entry.sequence),
                 red_percent: parameters.and_then(|record| record.number(1)),
                 green_percent: parameters.and_then(|record| record.number(2)),
                 blue_percent: parameters.and_then(|record| record.number(3)),
@@ -2499,7 +2479,7 @@ pub(crate) fn store(
     )?;
     let build_display_attributes = |entry: &DirectoryEntry| NativeDisplayAttributes {
         id: format!("iges:presentation:display-attributes#D{}", entry.sequence),
-        source_entity: format!("iges:entity:directory#{}", entry.sequence),
+        source_entity: directory_entity(entry.sequence),
         visible: entry.status.is_visible(),
         line_font: resolve_display_ref(
             references,
@@ -2539,13 +2519,13 @@ pub(crate) fn store(
     let line_fonts = collect_native_items(
         directory
             .iter()
-            .filter(|entry| entry.entity_type == 304 && matches!(entry.form, 1 | 2)),
+            .filter(|entry| line_font_definition_type(entry.entity_type, entry.form)),
         |entry| {
             let parameters = by_directory.get(&entry.sequence).copied();
             Ok(if entry.form == 1 {
                 NativeLineFontDefinition::Template {
                     id: format!("iges:presentation:line-font#D{}", entry.sequence),
-                    source_entity: format!("iges:entity:directory#{}", entry.sequence),
+                    source_entity: directory_entity(entry.sequence),
                     fallback_line_font_number: entry.line_font,
                     tangent_oriented: binary_integer(
                         parameters.and_then(|record| record.integer(1)),
@@ -2555,7 +2535,7 @@ pub(crate) fn store(
                         .and_then(|sequence| {
                             parameter_resolver.resolve_type(entry.sequence, 2, sequence, 308, &[0])
                         })
-                        .map(|sequence| format!("iges:entity:directory#{sequence}")),
+                        .map(directory_entity),
                     spacing: parameters.and_then(|record| record.number(3)),
                     scale: parameters.and_then(|record| record.number(4)),
                 }
@@ -2564,13 +2544,17 @@ pub(crate) fn store(
                     .map(|record| clamped_primary_end(entry.sequence, record))
                     .filter(|end| *end > 0)
                     .map_or(0, |end| end - 1);
-                let count =
-                    overdeclared_counts.counted_tail(entry.sequence, parameters, pattern_end, 1, 1);
+                let count = overdeclared_counts.counted(
+                    entry.sequence,
+                    parameters,
+                    pattern_end,
+                    CountedList::after(1, 1),
+                );
                 let declared = parameters.and_then(|record| record.integer(1));
                 let held = declared.and_then(|value| usize::try_from(value).ok()) == Some(count);
                 NativeLineFontDefinition::VisibleBlankPattern {
                     id: format!("iges:presentation:line-font#D{}", entry.sequence),
-                    source_entity: format!("iges:entity:directory#{}", entry.sequence),
+                    source_entity: directory_entity(entry.sequence),
                     fallback_line_font_number: entry.line_font,
                     segment_count: declared,
                     lengths: (0..count)
@@ -2593,7 +2577,7 @@ pub(crate) fn store(
             let font_code = record.and_then(|record| record.integer(3));
             Ok(NativeTextDisplayTemplate {
                 id: format!("iges:presentation:text-template#D{}", entry.sequence),
-                source_entity: format!("iges:entity:directory#{}", entry.sequence),
+                source_entity: directory_entity(entry.sequence),
                 form: entry.form,
                 character_box: [
                     record.and_then(|record| record.number(1)),
@@ -2603,10 +2587,10 @@ pub(crate) fn store(
                 font_definition: font_code
                     .filter(|value| *value < 0)
                     .and_then(|value| {
-                        parameter_resolver.resolve_negative_type(
+                        parameter_resolver.resolve_type(
                             entry.sequence,
                             3,
-                            value,
+                            Pointer::Negated(value),
                             310,
                             &[0],
                         )
@@ -2630,15 +2614,9 @@ pub(crate) fn store(
             .filter(|entry| entry.entity_type == 310 && entry.form == 0),
         |entry| {
             let record = by_directory.get(&entry.sequence).copied();
-            let count = record
-                .and_then(|record| {
-                    record.count_with_stride_before(
-                        5,
-                        1,
-                        clamped_primary_end(entry.sequence, record),
-                    )
-                })
-                .unwrap_or_default();
+            let end = record.map_or(0, |record| clamped_primary_end(entry.sequence, record));
+            let count =
+                overdeclared_counts.counted(entry.sequence, record, end, CountedList::after(5, 1));
             let supersedes_code = record.and_then(|record| record.integer(3));
             let mut cursor = 6_usize;
             let mut characters = Vec::new();
@@ -2653,10 +2631,15 @@ pub(crate) fn store(
                     break;
                 };
                 let declared_motion_count = record.integer(count_index);
-                let motion_count = record.count_with_stride_before(
-                    count_index,
-                    3,
-                    clamped_primary_end(entry.sequence, record),
+                let motion_count = overdeclared_counts.nested(
+                    entry.sequence,
+                    record,
+                    end,
+                    CountedList::after(count_index, 3).whole(),
+                    OverdeclaredCount {
+                        declared: count,
+                        present: characters.len(),
+                    },
                 );
                 let Some(motion_count) = motion_count else {
                     malformed = true;
@@ -2691,7 +2674,7 @@ pub(crate) fn store(
             }
             Ok(NativeTextFontDefinition {
                 id: format!("iges:presentation:text-font#D{}", entry.sequence),
-                source_entity: format!("iges:entity:directory#{}", entry.sequence),
+                source_entity: directory_entity(entry.sequence),
                 font_code: record.and_then(|record| record.integer(1)),
                 name: record
                     .and_then(|record| record.string(2))
@@ -2700,10 +2683,10 @@ pub(crate) fn store(
                 supersedes_definition: supersedes_code
                     .filter(|value| *value < 0)
                     .and_then(|value| {
-                        parameter_resolver.resolve_negative_type(
+                        parameter_resolver.resolve_type(
                             entry.sequence,
                             3,
-                            value,
+                            Pointer::Negated(value),
                             310,
                             &[0],
                         )
@@ -2722,10 +2705,15 @@ pub(crate) fn store(
         |entry| {
             let parameters = by_directory.get(&entry.sequence).copied();
             let end = parameters.map_or(0, |record| clamped_primary_end(entry.sequence, record));
-            let count = overdeclared_counts.counted_tail(entry.sequence, parameters, end, 1, 1);
+            let count = overdeclared_counts.counted(
+                entry.sequence,
+                parameters,
+                end,
+                CountedList::after(1, 1),
+            );
             Ok(NativeDefinitionLevels {
                 id: format!("iges:presentation:definition-levels#D{}", entry.sequence),
-                source_entity: format!("iges:entity:directory#{}", entry.sequence),
+                source_entity: directory_entity(entry.sequence),
                 declared_count: parameters.and_then(|record| record.integer(1)),
                 levels: (0..count)
                     .map(|index| parameters.and_then(|record| record.integer(2 + index)))
@@ -2736,7 +2724,7 @@ pub(crate) fn store(
     let mut primitive_solids = Vec::new();
     for entry in directory
         .iter()
-        .filter(|entry| matches!(entry.entity_type, 150 | 152 | 154 | 156 | 158 | 160 | 168))
+        .filter(|entry| primitive_solid_type(entry.entity_type))
     {
         let record = by_directory.get(&entry.sequence).copied();
         let number = |index| record.and_then(|record| record.number(index));
@@ -2801,7 +2789,7 @@ pub(crate) fn store(
         let axis = |start: usize| [number(start), number(start + 1), number(start + 2)];
         primitive_solids.push(NativePrimitiveSolid {
             id: format!("iges:solid:primitive#D{}", entry.sequence),
-            source_entity: format!("iges:entity:directory#{}", entry.sequence),
+            source_entity: directory_entity(entry.sequence),
             kind,
             dimensions,
             origin: axis(origin_start),
@@ -2822,7 +2810,7 @@ pub(crate) fn store(
             let revolution = entry.entity_type == 162;
             Ok(NativeProceduralSolid {
                 id: format!("iges:solid:procedural#D{}", entry.sequence),
-                source_entity: format!("iges:entity:directory#{}", entry.sequence),
+                source_entity: directory_entity(entry.sequence),
                 kind: if revolution {
                     ProceduralSolidKind::Revolution
                 } else {
@@ -2845,7 +2833,7 @@ pub(crate) fn store(
                             },
                         )
                     })
-                    .map(|sequence| format!("iges:entity:directory#{sequence}")),
+                    .map(directory_entity),
                 amount: number(2),
                 origin: revolution.then(|| axis(3)),
                 direction: axis(if revolution { 6 } else { 3 }),
@@ -2861,56 +2849,41 @@ pub(crate) fn store(
         |entry| {
             let record = by_directory.get(&entry.sequence).copied();
             let end = record.map_or(0, |record| clamped_primary_end(entry.sequence, record));
-            let count = overdeclared_counts.counted_tail(entry.sequence, record, end, 1, 1);
-            let mut terms = Vec::new();
-            for index in 0..count {
-                let Some(value) = record.and_then(|record| record.integer(2 + index)) else {
-                    continue;
-                };
-
-                terms.push(if value < 0 {
-                    NativeBooleanTerm::Operand {
-                        entity: parameter_resolver
-                            .resolve_negative(
-                                entry.sequence,
-                                2 + index,
-                                value,
-                                if entry.form == 1 {
-                                    ReferenceExpectation::Named(
-                                        ExpectationLabel::ConstructiveSolidOrType186,
-                                    )
-                                } else {
-                                    ReferenceExpectation::Named(ExpectationLabel::ConstructiveSolid)
-                                },
-                                |target| {
-                                    matches!(
-                                        target.entity_type,
-                                        150 | 152
-                                            | 154
-                                            | 156
-                                            | 158
-                                            | 160
-                                            | 162
-                                            | 164
-                                            | 168
-                                            | 180
-                                            | 430
-                                    ) || (entry.form == 1 && target.entity_type == 186)
-                                },
-                            )
-                            .map(|sequence| format!("iges:entity:directory#{sequence}")),
-                        raw: value,
-                    }
-                } else {
-                    NativeBooleanTerm::Operation { operation: value }
-                });
-            }
+            let count =
+                overdeclared_counts.counted(entry.sequence, record, end, CountedList::after(1, 1));
+            let terms =
+                (0..count).map(
+                    |index| match record.and_then(|record| record.integer(2 + index)) {
+                        Some(value) if value < 0 => NativeBooleanTerm::Operand {
+                            entity: parameter_resolver
+                                .resolve(
+                                    entry.sequence,
+                                    2 + index,
+                                    Pointer::Negated(value),
+                                    if entry.form == 1 {
+                                        ReferenceExpectation::Named(
+                                            ExpectationLabel::ConstructiveSolidOrType186,
+                                        )
+                                    } else {
+                                        ReferenceExpectation::Named(
+                                            ExpectationLabel::ConstructiveSolid,
+                                        )
+                                    },
+                                    |target| boolean_operand_type(entry.form, target.entity_type),
+                                )
+                                .map(directory_entity),
+                            raw: value,
+                        },
+                        Some(value) => NativeBooleanTerm::Operation { operation: value },
+                        None => NativeBooleanTerm::Unreadable,
+                    },
+                );
             Ok(NativeBooleanTree {
                 id: format!("iges:solid:boolean-tree#D{}", entry.sequence),
-                source_entity: format!("iges:entity:directory#{}", entry.sequence),
+                source_entity: directory_entity(entry.sequence),
                 form: entry.form,
                 declared_length: record.and_then(|record| record.integer(1)),
-                terms,
+                terms: terms.collect(),
                 transformation: (entry.transform > 0)
                     .then(|| format!("iges:native:transformation#D{}", entry.transform)),
             })
@@ -2924,7 +2897,7 @@ pub(crate) fn store(
             let record = by_directory.get(&entry.sequence).copied();
             Ok(NativeSelectedComponent {
                 id: format!("iges:solid:selected-component#D{}", entry.sequence),
-                source_entity: format!("iges:entity:directory#{}", entry.sequence),
+                source_entity: directory_entity(entry.sequence),
                 boolean_tree: record
                     .and_then(|record| record.integer(1))
                     .and_then(|sequence| {
@@ -2948,10 +2921,15 @@ pub(crate) fn store(
         |entry| {
             let record = by_directory.get(&entry.sequence).copied();
             let end = record.map_or(0, |record| clamped_primary_end(entry.sequence, record));
-            let count = overdeclared_counts.counted_complete(entry.sequence, record, end, 1, 2, 2);
+            let count = overdeclared_counts.counted(
+                entry.sequence,
+                record,
+                end,
+                CountedList::after(1, 2).whole(),
+            );
             Ok(NativeSolidAssembly {
                 id: format!("iges:product:solid-assembly#D{}", entry.sequence),
-                source_entity: format!("iges:entity:directory#{}", entry.sequence),
+                source_entity: directory_entity(entry.sequence),
                 form: entry.form,
                 declared_count: record.and_then(|record| record.integer(1)),
                 items: (0..count)
@@ -2973,25 +2951,10 @@ pub(crate) fn store(
                                                 ExpectationLabel::ConstructiveSolid,
                                             )
                                         },
-                                        |target| {
-                                            matches!(
-                                                target.entity_type,
-                                                150 | 152
-                                                    | 154
-                                                    | 156
-                                                    | 158
-                                                    | 160
-                                                    | 162
-                                                    | 164
-                                                    | 168
-                                                    | 180
-                                                    | 184
-                                                    | 430
-                                            ) || (entry.form == 1 && target.entity_type == 186)
-                                        },
+                                        |target| assembly_item_type(entry.form, target.entity_type),
                                     )
                                 })
-                                .map(|sequence| format!("iges:entity:directory#{sequence}")),
+                                .map(directory_entity),
                             transformation: record
                                 .and_then(|record| record.integer(2 + count + index))
                                 .filter(|sequence| *sequence != 0)
@@ -3025,18 +2988,19 @@ pub(crate) fn store(
         |entry| {
             let record = by_directory.get(&entry.sequence).copied();
             let end = record.map_or(0, |record| clamped_primary_end(entry.sequence, record));
-            let count = overdeclared_counts.counted_tail(entry.sequence, record, end, 3, 2);
+            let count =
+                overdeclared_counts.counted(entry.sequence, record, end, CountedList::after(3, 2));
             let closed_shell = |index: usize| -> Option<String> {
                 record
                     .and_then(|record| record.integer(index))
                     .and_then(|sequence| {
                         parameter_resolver.resolve_type(entry.sequence, index, sequence, 514, &[1])
                     })
-                    .map(|sequence| format!("iges:entity:directory#{sequence}"))
+                    .map(directory_entity)
             };
             Ok(NativeManifoldSolid {
                 id: format!("iges:solid:manifold-brep#D{}", entry.sequence),
-                source_entity: format!("iges:entity:directory#{}", entry.sequence),
+                source_entity: directory_entity(entry.sequence),
                 shell: closed_shell(1),
                 shell_orientation: record.and_then(|record| record.integer(2)),
                 declared_void_count: record.and_then(|record| record.integer(3)),
@@ -3059,7 +3023,7 @@ pub(crate) fn store(
             let record = by_directory.get(&entry.sequence).copied();
             Ok(NativeSolidInstance {
                 id: format!("iges:product:solid-instance#D{}", entry.sequence),
-                source_entity: format!("iges:entity:directory#{}", entry.sequence),
+                source_entity: directory_entity(entry.sequence),
                 form: entry.form,
                 solid: record
                     .and_then(|record| record.integer(1))
@@ -3072,26 +3036,11 @@ pub(crate) fn store(
                                 1,
                                 sequence,
                                 ReferenceExpectation::Named(ExpectationLabel::ConstructiveSolid),
-                                |target| {
-                                    matches!(
-                                        target.entity_type,
-                                        150 | 152
-                                            | 154
-                                            | 156
-                                            | 158
-                                            | 160
-                                            | 162
-                                            | 164
-                                            | 168
-                                            | 180
-                                            | 184
-                                            | 430
-                                    )
-                                },
+                                |target| solid_instance_target_type(entry.form, target.entity_type),
                             )
                         }
                     })
-                    .map(|sequence| format!("iges:entity:directory#{sequence}")),
+                    .map(directory_entity),
                 transformation: (entry.transform > 0)
                     .then(|| format!("iges:native:transformation#D{}", entry.transform)),
             })
@@ -3104,10 +3053,11 @@ pub(crate) fn store(
         |entry| {
             let record = by_directory.get(&entry.sequence).copied();
             let end = record.map_or(0, |record| clamped_primary_end(entry.sequence, record));
-            let count = overdeclared_counts.counted_tail(entry.sequence, record, end, 3, 1);
+            let count =
+                overdeclared_counts.counted(entry.sequence, record, end, CountedList::after(3, 1));
             Ok(NativeSubfigureDefinition {
                 id: format!("iges:product:subfigure-definition#D{}", entry.sequence),
-                source_entity: format!("iges:entity:directory#{}", entry.sequence),
+                source_entity: directory_entity(entry.sequence),
                 depth: record.and_then(|record| record.integer(1)),
                 name: record
                     .and_then(|record| record.string(2))
@@ -3120,7 +3070,7 @@ pub(crate) fn store(
                             .and_then(|sequence| {
                                 parameter_resolver.resolve_any(entry.sequence, 4 + index, sequence)
                             })
-                            .map(|sequence| format!("iges:entity:directory#{sequence}"))
+                            .map(directory_entity)
                     })
                     .collect::<Vec<_>>(),
                 transformation: (entry.transform > 0)
@@ -3141,7 +3091,7 @@ pub(crate) fn store(
             let record = by_directory.get(&entry.sequence).copied();
             Ok(NativeSubfigureInstance {
                 id: format!("iges:product:subfigure-instance#D{}", entry.sequence),
-                source_entity: format!("iges:entity:directory#{}", entry.sequence),
+                source_entity: directory_entity(entry.sequence),
                 definition: record
                     .and_then(|record| record.integer(1))
                     .and_then(|sequence| {
@@ -3165,9 +3115,10 @@ pub(crate) fn store(
             .filter(|entry| entry.entity_type == 320 && entry.form == 0),
         |entry| {
             let record = by_directory.get(&entry.sequence).copied();
-            let member_count = record.and_then(|record| {
-                let end = clamped_primary_end(entry.sequence, record);
-                let count = record.count_with_stride_before(3, 1, end)?;
+            let end = record.map_or(0, |record| clamped_primary_end(entry.sequence, record));
+            let members = CountedList::after(3, 1);
+            let member_count = overdeclared_counts.held(entry.sequence, record, end, members);
+            let member_count = record.zip(member_count).and_then(|(record, count)| {
                 let type_flag = 4 + count;
                 let primary_reference_designator = type_flag + 1;
                 let display_template = type_flag + 2;
@@ -3181,16 +3132,13 @@ pub(crate) fn store(
                 .then_some(count)
             });
             let connect_count_index = member_count.map(|count| 7 + count);
-            let connect_count = record.zip(connect_count_index).and_then(|(record, index)| {
-                record.count_with_stride_before(
-                    index,
-                    1,
-                    clamped_primary_end(entry.sequence, record),
-                )
+            let connect_count = connect_count_index.and_then(|index| {
+                let connections = CountedList::after(index, 1);
+                overdeclared_counts.held(entry.sequence, record, end, connections)
             });
             Ok(NativeNetworkDefinition {
                 id: format!("iges:product:network-definition#D{}", entry.sequence),
-                source_entity: format!("iges:entity:directory#{}", entry.sequence),
+                source_entity: directory_entity(entry.sequence),
                 depth: record.and_then(|record| record.integer(1)),
                 name: record
                     .and_then(|record| record.string(2))
@@ -3208,7 +3156,7 @@ pub(crate) fn store(
                                         sequence,
                                     )
                                 })
-                                .map(|sequence| format!("iges:entity:directory#{sequence}"))
+                                .map(directory_entity)
                         })
                         .collect::<Vec<_>>()
                 } else {
@@ -3239,7 +3187,7 @@ pub(crate) fn store(
                             &[0, 1],
                         )
                     })
-                    .map(|sequence| format!("iges:entity:directory#{sequence}")),
+                    .map(directory_entity),
                 declared_connect_point_count: member_count.and_then(|member_count| {
                     record.and_then(|record| record.integer(7 + member_count))
                 }),
@@ -3260,7 +3208,7 @@ pub(crate) fn store(
                                         &[0],
                                     )
                                 })
-                                .map(|sequence| format!("iges:entity:directory#{sequence}"))
+                                .map(directory_entity)
                         })
                         .collect::<Vec<_>>()
                 } else {
@@ -3284,10 +3232,10 @@ pub(crate) fn store(
             let record = by_directory.get(&entry.sequence).copied();
             let end = record.map_or(0, |record| clamped_primary_end(entry.sequence, record));
             let connect_count =
-                overdeclared_counts.counted_tail(entry.sequence, record, end, 11, 1);
+                overdeclared_counts.counted(entry.sequence, record, end, CountedList::after(11, 1));
             Ok(NativeNetworkInstance {
                 id: format!("iges:product:network-instance#D{}", entry.sequence),
-                source_entity: format!("iges:entity:directory#{}", entry.sequence),
+                source_entity: directory_entity(entry.sequence),
                 definition: record
                     .and_then(|record| record.integer(1))
                     .and_then(|sequence| {
@@ -3315,7 +3263,7 @@ pub(crate) fn store(
                     .and_then(|sequence| {
                         parameter_resolver.resolve_type(entry.sequence, 10, sequence, 312, &[0, 1])
                     })
-                    .map(|sequence| format!("iges:entity:directory#{sequence}")),
+                    .map(directory_entity),
                 declared_connect_point_count: record.and_then(|record| record.integer(11)),
                 connect_points: (0..connect_count)
                     .map(|index| {
@@ -3331,7 +3279,7 @@ pub(crate) fn store(
                                     &[0],
                                 )
                             })
-                            .map(|sequence| format!("iges:entity:directory#{sequence}"))
+                            .map(directory_entity)
                     })
                     .collect::<Vec<_>>(),
                 transformation: (entry.transform > 0)
@@ -3352,7 +3300,7 @@ pub(crate) fn store(
                     .and_then(|sequence| {
                         parameter_resolver.resolve_any(entry.sequence, index, sequence)
                     })
-                    .map(|sequence| format!("iges:entity:directory#{sequence}"))
+                    .map(directory_entity)
             };
             let optional_template_link = |index| -> Option<String> {
                 record
@@ -3367,11 +3315,11 @@ pub(crate) fn store(
                             &[0, 1],
                         )
                     })
-                    .map(|sequence| format!("iges:entity:directory#{sequence}"))
+                    .map(directory_entity)
             };
             Ok(NativeConnectPoint {
                 id: format!("iges:product:connect-point#D{}", entry.sequence),
-                source_entity: format!("iges:entity:directory#{}", entry.sequence),
+                source_entity: directory_entity(entry.sequence),
                 position: [
                     record.and_then(|record| record.number(1)),
                     record.and_then(|record| record.number(2)),
@@ -3395,7 +3343,7 @@ pub(crate) fn store(
                     .and_then(|record| record.integer(14))
                     .filter(|sequence| *sequence != 0)
                     .and_then(|sequence| {
-                        parameter_resolver.resolve(
+                        parameter_resolver.resolve_named(
                             entry.sequence,
                             14,
                             sequence,
@@ -3404,10 +3352,9 @@ pub(crate) fn store(
                                 second: 420,
                                 rest: vec![],
                             },
-                            |target| matches!(target.entity_type, 320 | 420),
                         )
                     })
-                    .map(|sequence| format!("iges:entity:directory#{sequence}")),
+                    .map(directory_entity),
                 transformation: (entry.transform > 0)
                     .then(|| format!("iges:native:transformation#D{}", entry.transform)),
             })
@@ -3420,10 +3367,15 @@ pub(crate) fn store(
         |entry| {
             let record = by_directory.get(&entry.sequence).copied();
             let end = record.map_or(0, |record| clamped_primary_end(entry.sequence, record));
-            let count = overdeclared_counts.counted_tail_at(entry.sequence, record, end, 11, 13, 1);
+            let count = overdeclared_counts.counted(
+                entry.sequence,
+                record,
+                end,
+                CountedList::after(11, 1).at(13),
+            );
             Ok(NativeRectangularArray {
                 id: format!("iges:product:rectangular-array#D{}", entry.sequence),
-                source_entity: format!("iges:entity:directory#{}", entry.sequence),
+                source_entity: directory_entity(entry.sequence),
                 base: record
                     .and_then(|record| record.integer(1))
                     .and_then(|sequence| {
@@ -3435,7 +3387,7 @@ pub(crate) fn store(
                             |target| array_base_type(target.entity_type, target.form),
                         )
                     })
-                    .map(|sequence| format!("iges:entity:directory#{sequence}")),
+                    .map(directory_entity),
                 scale: record.and_then(|record| record.number(2)),
                 origin: [
                     record.and_then(|record| record.number(3)),
@@ -3463,10 +3415,15 @@ pub(crate) fn store(
         |entry| {
             let record = by_directory.get(&entry.sequence).copied();
             let end = record.map_or(0, |record| clamped_primary_end(entry.sequence, record));
-            let count = overdeclared_counts.counted_tail_at(entry.sequence, record, end, 9, 11, 1);
+            let count = overdeclared_counts.counted(
+                entry.sequence,
+                record,
+                end,
+                CountedList::after(9, 1).at(11),
+            );
             Ok(NativeCircularArray {
                 id: format!("iges:product:circular-array#D{}", entry.sequence),
-                source_entity: format!("iges:entity:directory#{}", entry.sequence),
+                source_entity: directory_entity(entry.sequence),
                 base: record
                     .and_then(|record| record.integer(1))
                     .and_then(|sequence| {
@@ -3478,7 +3435,7 @@ pub(crate) fn store(
                             |target| array_base_type(target.entity_type, target.form),
                         )
                     })
-                    .map(|sequence| format!("iges:entity:directory#{sequence}")),
+                    .map(directory_entity),
                 location_count: record.and_then(|record| record.integer(2)),
                 center: [
                     record.and_then(|record| record.number(3)),
@@ -3534,7 +3491,7 @@ pub(crate) fn store(
 
         external_references.push(NativeExternalReference {
             id: format!("iges:product:external-reference#D{}", entry.sequence),
-            source_entity: format!("iges:entity:directory#{}", entry.sequence),
+            source_entity: directory_entity(entry.sequence),
             reference_kind,
             file_identifier: file_index
                 .and_then(|index| {
@@ -3562,14 +3519,15 @@ pub(crate) fn store(
     let groups = collect_native_items(
         directory
             .iter()
-            .filter(|entry| entry.entity_type == 402 && matches!(entry.form, 1 | 7 | 14 | 15)),
+            .filter(|entry| group_type(entry.entity_type, entry.form)),
         |entry| {
             let record = by_directory.get(&entry.sequence).copied();
             let end = record.map_or(0, |record| clamped_primary_end(entry.sequence, record));
-            let count = overdeclared_counts.counted_tail(entry.sequence, record, end, 1, 1);
+            let count =
+                overdeclared_counts.counted(entry.sequence, record, end, CountedList::after(1, 1));
             Ok(NativeGroup {
                 id: format!("iges:product:group#D{}", entry.sequence),
-                source_entity: format!("iges:entity:directory#{}", entry.sequence),
+                source_entity: directory_entity(entry.sequence),
                 ordered: matches!(entry.form, 14 | 15),
                 back_pointers_required: matches!(entry.form, 1 | 14),
                 declared_member_count: record.and_then(|record| record.integer(1)),
@@ -3580,7 +3538,7 @@ pub(crate) fn store(
                             .and_then(|sequence| {
                                 parameter_resolver.resolve_any(entry.sequence, 2 + index, sequence)
                             })
-                            .map(|sequence| format!("iges:entity:directory#{sequence}"))
+                            .map(directory_entity)
                     })
                     .collect::<Vec<_>>(),
             })
@@ -3590,10 +3548,9 @@ pub(crate) fn store(
         directory.iter().filter(|entry| entry.entity_type == 302),
         |entry| {
             let record = by_directory.get(&entry.sequence).copied();
-            let class_count = record.and_then(|record| {
-                record.count_with_stride_before(1, 1, clamped_primary_end(entry.sequence, record))
-            });
             let end = record.map_or(0, |record| clamped_primary_end(entry.sequence, record));
+            let classes = CountedList::after(1, 1);
+            let class_count = overdeclared_counts.held(entry.sequence, record, end, classes);
             let mut cursor = 2_usize;
             let classes = if let Some(class_count) = class_count {
                 let mut classes = Vec::new();
@@ -3607,8 +3564,16 @@ pub(crate) fn store(
                         complete = false;
                         break;
                     };
-                    let Some(item_count) = record.count_with_stride_before(count_index, 1, end)
-                    else {
+                    let Some(item_count) = overdeclared_counts.nested(
+                        entry.sequence,
+                        record,
+                        end,
+                        CountedList::after(count_index, 1),
+                        OverdeclaredCount {
+                            declared: class_count,
+                            present: classes.len(),
+                        },
+                    ) else {
                         complete = false;
                         break;
                     };
@@ -3636,7 +3601,7 @@ pub(crate) fn store(
             };
             Ok(NativeAssociativity::Definition {
                 id: format!("iges:structure:associativity#D{}", entry.sequence),
-                source_entity: format!("iges:entity:directory#{}", entry.sequence),
+                source_entity: directory_entity(entry.sequence),
                 associativity_form: entry.form,
                 declared_class_count: record.and_then(|record| record.integer(1)),
                 classes,
@@ -3655,7 +3620,7 @@ pub(crate) fn store(
         .try_for_each(|entry| -> Result<(), CodecError> {
             let record = by_directory.get(&entry.sequence).copied();
             let id = format!("iges:structure:associativity#D{}", entry.sequence);
-            let source_entity = format!("iges:entity:directory#{}", entry.sequence);
+            let source_entity = directory_entity(entry.sequence);
             let entity_link = |index| -> Option<String> {
                 record
                     .and_then(|record| record.integer(index))
@@ -3663,13 +3628,27 @@ pub(crate) fn store(
                     .and_then(|sequence| {
                         parameter_resolver.resolve_any(entry.sequence, index, sequence)
                     })
-                    .map(|sequence| format!("iges:entity:directory#{sequence}"))
+                    .map(directory_entity)
+            };
+            let dimension_link = || {
+                let sequence = record?.integer(3)?;
+                let expected = ReferenceExpectation::Named(ExpectationLabel::DimensionEntity);
+                parameter_resolver
+                    .resolve(entry.sequence, 3, sequence, expected, |target| {
+                        dimension_type(target.entity_type)
+                    })
+                    .map(directory_entity)
             };
             let association = match entry.form {
                 5 => {
                     let end =
                         record.map_or(0, |record| clamped_primary_end(entry.sequence, record));
-                    let count = overdeclared_counts.counted_tail(entry.sequence, record, end, 1, 7);
+                    let count = overdeclared_counts.counted(
+                        entry.sequence,
+                        record,
+                        end,
+                        CountedList::after(1, 7),
+                    );
                     NativeAssociativity::LabelDisplay {
                         id,
                         source_entity,
@@ -3689,9 +3668,7 @@ pub(crate) fn store(
                                                 &[0, 1],
                                             )
                                         })
-                                        .map(|sequence| {
-                                            format!("iges:entity:directory#{sequence}")
-                                        }),
+                                        .map(directory_entity),
                                     text_location: [
                                         record.and_then(|record| record.number(start + 1)),
                                         record.and_then(|record| record.number(start + 2)),
@@ -3708,9 +3685,7 @@ pub(crate) fn store(
                                                 &[],
                                             )
                                         })
-                                        .map(|sequence| {
-                                            format!("iges:entity:directory#{sequence}")
-                                        }),
+                                        .map(directory_entity),
                                     label_level: record
                                         .and_then(|record| record.integer(start + 5)),
                                     entity: entity_link(start + 6),
@@ -3722,8 +3697,12 @@ pub(crate) fn store(
                 6 => {
                     let end =
                         record.map_or(0, |record| clamped_primary_end(entry.sequence, record));
-                    let count =
-                        overdeclared_counts.counted_tail_at(entry.sequence, record, end, 2, 4, 1);
+                    let count = overdeclared_counts.counted(
+                        entry.sequence,
+                        record,
+                        end,
+                        CountedList::after(2, 1).at(4),
+                    );
                     NativeAssociativity::ViewList {
                         id,
                         source_entity,
@@ -3739,7 +3718,7 @@ pub(crate) fn store(
                                     &[0, 1],
                                 )
                             })
-                            .map(|sequence| format!("iges:entity:directory#{sequence}")),
+                            .map(directory_entity),
                         visible_entities: (0..count)
                             .map(|offset| entity_link(4 + offset))
                             .collect::<Vec<_>>(),
@@ -3748,8 +3727,12 @@ pub(crate) fn store(
                 9 => {
                     let end =
                         record.map_or(0, |record| clamped_primary_end(entry.sequence, record));
-                    let count =
-                        overdeclared_counts.counted_tail_at(entry.sequence, record, end, 2, 4, 1);
+                    let count = overdeclared_counts.counted(
+                        entry.sequence,
+                        record,
+                        end,
+                        CountedList::after(2, 1).at(4),
+                    );
                     NativeAssociativity::SingleParent {
                         id,
                         source_entity,
@@ -3763,7 +3746,12 @@ pub(crate) fn store(
                 2 | 12 => {
                     let end =
                         record.map_or(0, |record| clamped_primary_end(entry.sequence, record));
-                    let count = overdeclared_counts.counted_tail(entry.sequence, record, end, 1, 2);
+                    let count = overdeclared_counts.counted(
+                        entry.sequence,
+                        record,
+                        end,
+                        CountedList::after(1, 2),
+                    );
                     NativeAssociativity::ExternalReferenceIndex {
                         id,
                         source_entity,
@@ -3802,9 +3790,7 @@ pub(crate) fn store(
                                                     &[11],
                                                 )
                                             })
-                                            .map(|sequence| {
-                                                format!("iges:entity:directory#{sequence}")
-                                            })
+                                            .map(directory_entity)
                                     })
                                     .collect::<Vec<_>>();
                                 let geometry_links =
@@ -3829,9 +3815,7 @@ pub(crate) fn store(
                                                         },
                                                     )
                                                     })
-                                                    .map(|sequence| {
-                                                        format!("iges:entity:directory#{sequence}")
-                                                    })
+                                                    .map(directory_entity)
                                             })
                                             .collect::<Vec<_>>()
                                     };
@@ -3874,17 +3858,17 @@ pub(crate) fn store(
                         .zip(font_characteristic)
                         .filter(|(_, value)| *value < 0)
                         .and_then(|(index, value)| {
-                            parameter_resolver.resolve_negative(
+                            parameter_resolver.resolve(
                                 entry.sequence,
                                 index + 2,
-                                value,
+                                Pointer::Negated(value),
                                 ReferenceExpectation::Named(
                                     ExpectationLabel::Type310Form0FontDefinition,
                                 ),
                                 |target| target.entity_type == 310 && target.form == 0,
                             )
                         })
-                        .map(|sequence| format!("iges:entity:directory#{sequence}"));
+                        .map(directory_entity);
                     let geometry_indices = layout
                         .as_ref()
                         .map(TextNodeLayout::geometry)
@@ -3908,7 +3892,7 @@ pub(crate) fn store(
                                             &[0],
                                         )
                                     })
-                                    .map(|sequence| format!("iges:entity:directory#{sequence}"))
+                                    .map(directory_entity)
                             })
                             .collect::<Vec<_>>(),
                         box_width: description_start.and_then(|index| {
@@ -3955,7 +3939,7 @@ pub(crate) fn store(
                                                 &[0],
                                             )
                                         })
-                                        .map(|sequence| format!("iges:entity:directory#{sequence}"))
+                                        .map(directory_entity)
                                 })
                                 .collect::<Vec<_>>();
                             let data_indices = layout.data();
@@ -3982,29 +3966,17 @@ pub(crate) fn store(
                 13 => {
                     let end =
                         record.map_or(0, |record| clamped_primary_end(entry.sequence, record));
-                    let count =
-                        overdeclared_counts.counted_tail_at(entry.sequence, record, end, 2, 4, 1);
+                    let count = overdeclared_counts.counted(
+                        entry.sequence,
+                        record,
+                        end,
+                        CountedList::after(2, 1).at(4),
+                    );
                     NativeAssociativity::DimensionedGeometry {
                         id,
                         source_entity,
                         declared_geometry_count: record.and_then(|record| record.integer(2)),
-                        dimension: record
-                            .and_then(|record| record.integer(3))
-                            .and_then(|sequence| {
-                                parameter_resolver.resolve(
-                                    entry.sequence,
-                                    3,
-                                    sequence,
-                                    ReferenceExpectation::Named(ExpectationLabel::DimensionEntity),
-                                    |target| {
-                                        matches!(
-                                            target.entity_type,
-                                            202 | 206 | 216 | 218 | 220 | 222
-                                        )
-                                    },
-                                )
-                            })
-                            .map(|sequence| format!("iges:entity:directory#{sequence}")),
+                        dimension: dimension_link(),
                         geometry: (0..count)
                             .map(|offset| entity_link(4 + offset))
                             .collect::<Vec<_>>(),
@@ -4013,8 +3985,12 @@ pub(crate) fn store(
                 16 => {
                     let end =
                         record.map_or(0, |record| clamped_primary_end(entry.sequence, record));
-                    let count =
-                        overdeclared_counts.counted_tail_at(entry.sequence, record, end, 2, 4, 1);
+                    let count = overdeclared_counts.counted(
+                        entry.sequence,
+                        record,
+                        end,
+                        CountedList::after(2, 1).at(4),
+                    );
                     NativeAssociativity::Planar {
                         id,
                         source_entity,
@@ -4042,173 +4018,104 @@ pub(crate) fn store(
                         record.map_or(0, |record| clamped_primary_end(entry.sequence, record));
                     let first_list_index = if entry.form == 18 { 10 } else { 9 };
                     let count_options: [Option<usize>; 6] = std::array::from_fn(|offset| {
-                        let index = offset + 2;
-                        record.and_then(|record| record.count_with_stride_before(index, 1, end))
+                        let list = CountedList::after(offset + 2, 1).at(first_list_index);
+                        overdeclared_counts.held(entry.sequence, record, end, list)
                     });
-                    let complete = record.is_some()
-                        && count_options.iter().all(Option::is_some)
-                        && count_options
-                            .iter()
-                            .flatten()
-                            .try_fold(0_usize, |total, count| total.checked_add(*count))
-                            .is_some_and(|total| {
-                                end.checked_sub(first_list_index)
-                                    .is_some_and(|available| total <= available)
-                            });
-                    let counts = if complete {
-                        count_options.map(Option::unwrap_or_default)
-                    } else {
-                        [0; 6]
-                    };
-                    let flow_links = |start, count| -> Vec<Option<String>> {
-                        (0..count)
-                            .map(|offset| {
-                                let index = start + offset;
-                                record
-                                    .and_then(|record| record.integer(index))
-                                    .and_then(|sequence| {
-                                        parameter_resolver.resolve(
-                                            entry.sequence,
-                                            index,
-                                            sequence,
-                                            ReferenceExpectation::Named(
-                                                ExpectationLabel::MatchingFlowAssociativity,
-                                            ),
-                                            |target| {
-                                                target.entity_type == 402
-                                                    && target.form == entry.form
-                                            },
-                                        )
-                                    })
-                                    .map(|sequence| format!("iges:entity:directory#{sequence}"))
+                    let declared = count_options
+                        .iter()
+                        .try_fold(0_usize, |total, count| total.checked_add((*count)?));
+                    let present = (first_list_index..end).len();
+                    let counts = overdeclared_counts
+                        .within(entry.sequence, declared, present)
+                        .map_or([0; 6], |_| count_options.map(Option::unwrap_or_default));
+                    let targets = |indices: std::ops::Range<usize>,
+                                   resolve: &dyn Fn(usize, i64) -> Option<u32>|
+                     -> Vec<Option<String>> {
+                        indices
+                            .map(|index| {
+                                let sequence = record?.integer(index)?;
+                                Some(directory_entity(resolve(index, sequence)?))
                             })
-                            .collect::<Vec<_>>()
+                            .collect()
                     };
                     let mut cursor = first_list_index;
-                    let associated_flows = flow_links(cursor, counts[0]);
-                    cursor += counts[0];
-                    let connections = (0..counts[1])
-                        .map(|offset| {
-                            let index = cursor + offset;
+                    let mut next = |count: usize| {
+                        let start = cursor;
+                        cursor += count;
+                        start..cursor
+                    };
+                    let associated_flows = targets(next(counts[0]), &|index, sequence| {
+                        parameter_resolver.resolve(
+                            entry.sequence,
+                            index,
+                            sequence,
+                            ReferenceExpectation::Named(
+                                ExpectationLabel::MatchingFlowAssociativity,
+                            ),
+                            |target| target.entity_type == 402 && target.form == entry.form,
+                        )
+                    });
+                    let connections = targets(next(counts[1]), &|index, sequence| {
+                        if entry.form == 18 {
+                            let expected =
+                                ReferenceExpectation::Named(ExpectationLabel::Type132OrGroup);
+                            parameter_resolver.resolve(
+                                entry.sequence,
+                                index,
+                                sequence,
+                                expected,
+                                |target| {
+                                    target.entity_type == 132
+                                        || group_type(target.entity_type, target.form)
+                                },
+                            )
+                        } else {
+                            parameter_resolver.resolve_type(
+                                entry.sequence,
+                                index,
+                                sequence,
+                                132,
+                                &[],
+                            )
+                        }
+                    });
+                    let joins = targets(next(counts[2]), &|index, sequence| {
+                        parameter_resolver.resolve(
+                            entry.sequence,
+                            index,
+                            sequence,
+                            ReferenceExpectation::Named(
+                                ExpectationLabel::NonAssociativityOrType402Form7,
+                            ),
+                            |target| flow_join_target_valid(target, global.global_table()),
+                        )
+                    });
+                    let names = next(counts[3])
+                        .map(|index| {
                             record
-                                .and_then(|record| record.integer(index))
-                                .and_then(|sequence| {
-                                    parameter_resolver.resolve(
-                                        entry.sequence,
-                                        index,
-                                        sequence,
-                                        if entry.form == 18 {
-                                            ReferenceExpectation::Named(
-                                                ExpectationLabel::Type132OrGroup,
-                                            )
-                                        } else {
-                                            ReferenceExpectation::Type {
-                                                entity_type: 132,
-                                                forms: vec![],
-                                            }
-                                        },
-                                        |target| {
-                                            target.entity_type == 132
-                                                || (entry.form == 18
-                                                    && target.entity_type == 402
-                                                    && matches!(target.form, 1 | 7 | 14 | 15))
-                                        },
-                                    )
-                                })
-                                .map(|sequence| format!("iges:entity:directory#{sequence}"))
-                        })
-                        .collect::<Vec<_>>();
-                    cursor += counts[1];
-                    let joins = (0..counts[2])
-                        .map(|offset| {
-                            let index = cursor + offset;
-                            record
-                                .and_then(|record| record.integer(index))
-                                .and_then(|sequence| {
-                                    parameter_resolver.resolve(
-                                        entry.sequence,
-                                        index,
-                                        sequence,
-                                        ReferenceExpectation::Named(
-                                            ExpectationLabel::NonAssociativityOrType402Form7,
-                                        ),
-                                        |target| {
-                                            flow_join_target_valid(target, global.global_table())
-                                        },
-                                    )
-                                })
-                                .map(|sequence| format!("iges:entity:directory#{sequence}"))
-                        })
-                        .collect::<Vec<_>>();
-                    cursor += counts[2];
-                    let names = (0..counts[3])
-                        .map(|offset| {
-                            record
-                                .and_then(|record| record.string(cursor + offset))
+                                .and_then(|record| record.string(index))
                                 .map(|bytes| NativeBytes::from(bytes.to_vec()))
                         })
                         .collect::<Vec<_>>();
-                    cursor += counts[3];
-                    let name_displays = (0..counts[4])
-                        .map(|offset| {
-                            let index = cursor + offset;
-                            record
-                                .and_then(|record| record.integer(index))
-                                .and_then(|sequence| {
-                                    parameter_resolver.resolve(
-                                        entry.sequence,
-                                        index,
-                                        sequence,
-                                        if entry.form == 18 {
-                                            ReferenceExpectation::AnyOf {
-                                                first: 312,
-                                                second: 212,
-                                                rest: vec![],
-                                            }
-                                        } else {
-                                            ReferenceExpectation::Type {
-                                                entity_type: 312,
-                                                forms: vec![],
-                                            }
-                                        },
-                                        |target| {
-                                            target.entity_type == 312
-                                                || (entry.form == 18 && target.entity_type == 212)
-                                        },
-                                    )
-                                })
-                                .map(|sequence| format!("iges:entity:directory#{sequence}"))
-                        })
-                        .collect::<Vec<_>>();
-                    cursor += counts[4];
-                    let continuations = (0..counts[5])
-                        .map(|offset| {
-                            let index = cursor + offset;
-                            record
-                                .and_then(|record| record.integer(index))
-                                .filter(|sequence| *sequence != 0)
-                                .and_then(|sequence| {
-                                    if entry.form == 18 {
-                                        parameter_resolver.resolve_type(
-                                            entry.sequence,
-                                            index,
-                                            sequence,
-                                            402,
-                                            &[11, 18],
-                                        )
-                                    } else {
-                                        parameter_resolver.resolve_type(
-                                            entry.sequence,
-                                            index,
-                                            sequence,
-                                            402,
-                                            &[20],
-                                        )
-                                    }
-                                })
-                                .map(|sequence| format!("iges:entity:directory#{sequence}"))
-                        })
-                        .collect::<Vec<_>>();
+                    let name_displays = targets(next(counts[4]), &|index, sequence| {
+                        let expected = if entry.form == 18 {
+                            ReferenceExpectation::AnyOf {
+                                first: 312,
+                                second: 212,
+                                rest: vec![],
+                            }
+                        } else {
+                            ReferenceExpectation::Type {
+                                entity_type: 312,
+                                forms: vec![],
+                            }
+                        };
+                        parameter_resolver.resolve_named(entry.sequence, index, sequence, expected)
+                    });
+                    let continuations = targets(next(counts[5]), &|index, sequence| {
+                        let forms: &[i64] = if entry.form == 18 { &[11, 18] } else { &[20] };
+                        parameter_resolver.resolve_type(entry.sequence, index, sequence, 402, forms)
+                    });
                     NativeAssociativity::Flow {
                         id,
                         source_entity,
@@ -4234,29 +4141,17 @@ pub(crate) fn store(
                 21 => {
                     let end =
                         record.map_or(0, |record| clamped_primary_end(entry.sequence, record));
-                    let count =
-                        overdeclared_counts.counted_tail_at(entry.sequence, record, end, 2, 6, 5);
+                    let count = overdeclared_counts.counted(
+                        entry.sequence,
+                        record,
+                        end,
+                        CountedList::after(2, 5).at(6),
+                    );
                     NativeAssociativity::RecalculableDimension {
                         id,
                         source_entity,
                         declared_geometry_count: record.and_then(|record| record.integer(2)),
-                        dimension: record
-                            .and_then(|record| record.integer(3))
-                            .and_then(|sequence| {
-                                parameter_resolver.resolve(
-                                    entry.sequence,
-                                    3,
-                                    sequence,
-                                    ReferenceExpectation::Named(ExpectationLabel::DimensionEntity),
-                                    |target| {
-                                        matches!(
-                                            target.entity_type,
-                                            202 | 206 | 216 | 218 | 220 | 222
-                                        )
-                                    },
-                                )
-                            })
-                            .map(|sequence| format!("iges:entity:directory#{sequence}")),
+                        dimension: dimension_link(),
                         orientation_flag: record.and_then(|record| record.integer(4)),
                         angle: record.and_then(|record| record.number(5)),
                         geometry: (0..count)
@@ -4289,7 +4184,7 @@ pub(crate) fn store(
             let record = by_directory.get(&entry.sequence).copied();
             let end = record.map_or(0, |record| clamped_primary_end(entry.sequence, record));
             if entry.form == 0 {
-                overdeclared_counts.counted_tail(entry.sequence, record, end, 3, 3);
+                overdeclared_counts.counted(entry.sequence, record, end, CountedList::after(3, 3));
             }
             let attributes = record.and_then(|record| {
                 let (attributes, _) = attribute_table::attributes(record, entry.form, end)?;
@@ -4317,7 +4212,7 @@ pub(crate) fn store(
                                         &[0, 1],
                                     )
                                 })
-                                .map(|sequence| format!("iges:entity:directory#{sequence}")),
+                                .map(directory_entity),
                         })
                         .collect(),
                 };
@@ -4325,7 +4220,7 @@ pub(crate) fn store(
             });
             Ok(NativeAttributeTableDefinition {
                 id: format!("iges:product:attribute-definition#D{}", entry.sequence),
-                source_entity: format!("iges:entity:directory#{}", entry.sequence),
+                source_entity: directory_entity(entry.sequence),
                 form: entry.form,
                 name: record
                     .and_then(|record| record.string(1))
@@ -4374,7 +4269,7 @@ pub(crate) fn store(
             };
             Ok(NativeAttributeTableInstance {
                 id: format!("iges:product:attribute-instance#D{}", entry.sequence),
-                source_entity: format!("iges:entity:directory#{}", entry.sequence),
+                source_entity: directory_entity(entry.sequence),
                 form: entry.form,
                 definition: definition_sequence
                     .map(|sequence| format!("iges:product:attribute-definition#D{sequence}")),
@@ -4393,7 +4288,7 @@ pub(crate) fn store(
             let record = by_directory.get(&entry.sequence).copied();
             Ok(NativeProductProperty {
                 id: format!("iges:product:property#D{}", entry.sequence),
-                source_entity: format!("iges:entity:directory#{}", entry.sequence),
+                source_entity: directory_entity(entry.sequence),
                 property_kind: if entry.form == 7 {
                     ProductPropertyKind::ReferenceDesignator
                 } else {
@@ -4425,7 +4320,12 @@ pub(crate) fn store(
 
         let end = clamped_primary_end(entry.sequence, record);
         let mut counted = |index, stride| {
-            overdeclared_counts.counted_tail(entry.sequence, Some(record), end, index, stride)
+            overdeclared_counts.counted(
+                entry.sequence,
+                Some(record),
+                end,
+                CountedList::after(index, stride),
+            )
         };
         let string = |index| {
             record
@@ -4735,7 +4635,7 @@ pub(crate) fn store(
         };
         properties.push(NativeProperty {
             id: format!("iges:application:property#D{}", entry.sequence),
-            source_entity: format!("iges:entity:directory#{}", entry.sequence),
+            source_entity: directory_entity(entry.sequence),
             form: entry.form,
             declared_value_count: record.integer(1),
             owners: native_entity_ids(
@@ -4757,7 +4657,8 @@ pub(crate) fn store(
         |entry| {
             let record = by_directory.get(&entry.sequence).copied();
             let end = record.map_or(0, |record| clamped_primary_end(entry.sequence, record));
-            let count = overdeclared_counts.counted_tail(entry.sequence, record, end, 1, 3);
+            let count =
+                overdeclared_counts.counted(entry.sequence, record, end, CountedList::after(1, 3));
             let owners = native_entity_ids(
                 trailing
                     .property_owners
@@ -4768,7 +4669,7 @@ pub(crate) fn store(
             );
             Ok(NativeUnitsData {
                 id: format!("iges:metadata:units-data#D{}", entry.sequence),
-                source_entity: format!("iges:entity:directory#{}", entry.sequence),
+                source_entity: directory_entity(entry.sequence),
                 declared_count: record.and_then(|record| record.integer(1)),
                 units: (0..count)
                     .map(|offset| {
@@ -4803,7 +4704,7 @@ pub(crate) fn store(
             };
             Ok(NativeView {
                 id: format!("iges:presentation:view#D{}", entry.sequence),
-                source_entity: format!("iges:entity:directory#{}", entry.sequence),
+                source_entity: directory_entity(entry.sequence),
                 view_number: record.and_then(|record| record.integer(1)),
                 scale: record.and_then(|record| record.number(2)),
                 geometry: if entry.form == 0 {
@@ -4825,7 +4726,7 @@ pub(crate) fn store(
                                             &[],
                                         )
                                     })
-                                    .map(|sequence| format!("iges:entity:directory#{sequence}"))
+                                    .map(directory_entity)
                             })
                             .collect::<Vec<_>>(),
                     }
@@ -4856,24 +4757,19 @@ pub(crate) fn store(
             let record = by_directory.get(&entry.sequence).copied();
             let width = if entry.form == 3 { 1 } else { 5 };
             let end = record.map_or(0, |record| clamped_primary_end(entry.sequence, record));
-            let view_count = record
-                .and_then(|record| record.count_with_stride_before(1, width, end))
-                .and_then(|view_count| {
-                    let entity_count = record.and_then(|record| {
-                        crate::parameter::view_visibility_entity_count(
-                            record,
-                            global.global_table(),
-                        )
-                    })?;
-                    let entity_start = 3_usize.checked_add(view_count.checked_mul(width)?)?;
-                    let finish = entity_start.checked_add(entity_count)?;
-                    (finish <= end).then_some((view_count, entity_count))
-                })
+            let views = CountedList::after(1, width).at(3).whole();
+            let held_views = overdeclared_counts.held(entry.sequence, record, end, views);
+            let view_count = held_views.unwrap_or_default();
+            let entity_start = 3 + view_count * width;
+            let declared = record.filter(|_| held_views.is_some()).and_then(|record| {
+                crate::parameter::view_visibility_entity_count(record, global.global_table())
+            });
+            let entity_count = overdeclared_counts
+                .within(entry.sequence, declared, (entity_start..end).len())
                 .unwrap_or_default();
-            let (view_count, entity_count) = view_count;
             Ok(NativeViewVisibility {
                 id: format!("iges:presentation:view-visibility#D{}", entry.sequence),
-                source_entity: format!("iges:entity:directory#{}", entry.sequence),
+                source_entity: directory_entity(entry.sequence),
                 form: entry.form,
                 declared_view_count: record.and_then(|record| record.integer(1)),
                 displays: (0..view_count)
@@ -4884,10 +4780,10 @@ pub(crate) fn store(
                             .flatten()
                             .filter(|value| *value < 0)
                         {
-                            let _color_reference = parameter_resolver.resolve_negative_type(
+                            let _color_reference = parameter_resolver.resolve_type(
                                 entry.sequence,
                                 start + 3,
-                                color,
+                                Pointer::Negated(color),
                                 314,
                                 &[0],
                             );
@@ -4945,7 +4841,7 @@ pub(crate) fn store(
                                     sequence,
                                 )
                             })
-                            .map(|sequence| format!("iges:entity:directory#{sequence}"))
+                            .map(directory_entity)
                     })
                     .collect::<Vec<_>>(),
             })
@@ -4958,7 +4854,8 @@ pub(crate) fn store(
         |entry| {
             let record = by_directory.get(&entry.sequence).copied();
             let end = record.map_or(0, |record| clamped_primary_end(entry.sequence, record));
-            let count = overdeclared_counts.counted_tail(entry.sequence, record, end, 1, 6);
+            let count =
+                overdeclared_counts.counted(entry.sequence, record, end, CountedList::after(1, 6));
             let value = |index| -> Result<TokenValue, CodecError> {
                 record
                     .and_then(|record| record.token(index))
@@ -4966,7 +4863,7 @@ pub(crate) fn store(
             };
             Ok(NativeSegmentedVisibility {
                 id: format!("iges:presentation:segmented-visibility#D{}", entry.sequence),
-                source_entity: format!("iges:entity:directory#{}", entry.sequence),
+                source_entity: directory_entity(entry.sequence),
                 declared_block_count: record.and_then(|record| record.integer(1)),
                 blocks: (0..count)
                     .map(|index| {
@@ -4975,10 +4872,10 @@ pub(crate) fn store(
                             .and_then(|record| record.integer(start + 3))
                             .filter(|value| *value < 0)
                         {
-                            let _color_reference = parameter_resolver.resolve_negative_type(
+                            let _color_reference = parameter_resolver.resolve_type(
                                 entry.sequence,
                                 start + 3,
-                                color,
+                                Pointer::Negated(color),
                                 314,
                                 &[0],
                             );
@@ -4987,10 +4884,10 @@ pub(crate) fn store(
                             .and_then(|record| record.integer(start + 4))
                             .filter(|value| *value < 0)
                         {
-                            let _line_font_reference = parameter_resolver.resolve_negative_type(
+                            let _line_font_reference = parameter_resolver.resolve_type(
                                 entry.sequence,
                                 start + 4,
-                                line_font,
+                                Pointer::Negated(line_font),
                                 304,
                                 &[1, 2],
                             );
@@ -5027,22 +4924,17 @@ pub(crate) fn store(
             let record = by_directory.get(&entry.sequence).copied();
             let width = if entry.form == 0 { 3 } else { 4 };
             let end = record.map_or(0, |record| clamped_primary_end(entry.sequence, record));
-            let counts = record
-                .and_then(|record| record.count_with_stride_before(1, width, end))
-                .and_then(|view_count| {
-                    let annotation_count_index =
-                        2_usize.checked_add(view_count.checked_mul(width)?)?;
-                    let annotation_count = record.and_then(|record| {
-                        record.count_with_stride_before(annotation_count_index, 1, end)
-                    })?;
-                    let finish = annotation_count_index
-                        .checked_add(1)?
-                        .checked_add(annotation_count)?;
-                    (finish <= end).then_some((view_count, annotation_count))
-                })
-                .unwrap_or_default();
-            let (view_count, annotation_count) = counts;
+            let views = CountedList::after(1, width).whole();
+            let held_views = overdeclared_counts.held(entry.sequence, record, end, views);
+            let view_count = held_views.unwrap_or_default();
             let annotation_count_index = 2 + view_count * width;
+            let annotations = CountedList::after(annotation_count_index, 1);
+            let annotation_count = overdeclared_counts.counted(
+                entry.sequence,
+                record.filter(|_| held_views.is_some()),
+                end,
+                annotations,
+            );
             let declared_view_count = record.and_then(|record| record.integer(1));
             let declared_annotation_count = declared_view_count
                 .and_then(|count| usize::try_from(count).ok())
@@ -5072,7 +4964,7 @@ pub(crate) fn store(
             )?;
             Ok(NativeDrawing {
                 id: format!("iges:presentation:drawing#D{}", entry.sequence),
-                source_entity: format!("iges:entity:directory#{}", entry.sequence),
+                source_entity: directory_entity(entry.sequence),
                 form: entry.form,
                 declared_view_count,
                 views: (0..view_count)
@@ -5114,14 +5006,10 @@ pub(crate) fn store(
                                     ReferenceExpectation::Named(
                                         ExpectationLabel::DrawingSpaceAnnotation,
                                     ),
-                                    |target| {
-                                        target.status.use_flag(global.global_table())
-                                            == Some(UseFlag::Annotation)
-                                            && target.status.is_physically_dependent()
-                                    },
+                                    |target| subordinate_annotation(target, global.global_table()),
                                 )
                             })
-                            .map(|sequence| format!("iges:entity:directory#{sequence}"))
+                            .map(directory_entity)
                     })
                     .collect::<Vec<_>>(),
                 name_property: name_property
@@ -5185,8 +5073,8 @@ pub(crate) fn store(
         for index in 0..count {
             let member = record
                 .integer(4 + index)
-                .and_then(|value| u32::try_from(value).ok())
-                .filter(|sequence| sequence % 2 == 1 && entries.contains_key(sequence));
+                .and_then(stated_sequence)
+                .filter(|sequence| entries.contains_key(sequence));
             match member {
                 Some(member) => {
                     members.push(member);
@@ -5233,6 +5121,16 @@ pub(crate) fn store(
     {
         occurrence_definitions.insert(sequence, definition);
     }
+    let nested = directory
+        .iter()
+        .filter(|entry| matches!(entry.entity_type, 408 | 420) && entry.form == 0)
+        .filter_map(|entry| {
+            let definition = by_directory.get(&entry.sequence)?.integer(1)?;
+            let definition = occurrence_definitions.get(&stated_sequence(definition)?)?;
+            Some((entry.sequence, definition.members.iter().copied()))
+        });
+    let mut cyclic_sequences = keyed_cycles(nested).sets.concat();
+    cyclic_sequences.sort_unstable();
     let mut occurrence_neutral_links = BTreeMap::<u32, Vec<String>>::new();
     for curve in &ir.geometry.curves {
         if let Some(sequence) = curve
@@ -5335,6 +5233,7 @@ pub(crate) fn store(
             depth_truncated_at
                 .is_some()
                 .then_some(ProductOccurrenceIssue::DepthLimit),
+            (!cyclic_sequences.is_empty()).then_some(ProductOccurrenceIssue::Cycle),
             (!malformed_definition_sequences.is_empty())
                 .then_some(ProductOccurrenceIssue::MalformedDefinition),
             (!malformed_placement_sequences.is_empty())
@@ -5462,6 +5361,7 @@ pub(crate) fn store(
         occurrence_expansion: ProductOccurrenceExpansion {
             output_truncated_at,
             depth_truncated_at,
+            cyclic_sequences,
             malformed_definition_sequences,
             malformed_placement_sequences: {
                 let mut sequences = Vec::new();

@@ -159,7 +159,7 @@ fn rollback_indices(bundle: &Bundle<'_>, prefix: &str) -> Mapping<BTreeSet<usize
     let entries = index
         .as_array()
         .or_else(|| index.get("indices").and_then(Value::as_array))
-        .filter(|rows| rows.len() <= super::ROWS)
+        .filter(|rows| rows.len() <= crate::archive::ROWS)
         .ok_or("the bodydetails index is missing or exceeds the rollback limit")?;
     let mut indices = BTreeSet::new();
     for entry in entries {
@@ -451,7 +451,9 @@ impl<'a> Inputs<'a> {
                         else {
                             continue;
                         };
-                        if super::microversion(response, "microversionId", self.mid).is_err() {
+                        if crate::archive::microversion(response, "microversionId", self.mid)
+                            .is_err()
+                        {
                             continue;
                         }
                         if optional_rows(response, "bodies")
@@ -659,11 +661,7 @@ impl<'a> Inputs<'a> {
             .json(&format!("{}/bodydetails/{ordinal}.json", self.prefix))
             .map_err(|_| "the whole-studio rollback snapshot is unreadable")?;
         for body in rows(response, "bodies")? {
-            if text(body, "type")? != "SOLID"
-                || body
-                    .get("consumedByComposite")
-                    .is_some_and(|value| value.as_bool() != Some(false))
-            {
+            if !is_free_solid(body)? {
                 return Err("the whole-studio selection contains an unresolved or non-solid body; select a studio of separate solids".into());
             }
             text(body, "id")?;
@@ -674,13 +672,13 @@ impl<'a> Inputs<'a> {
     pub(super) fn symmetric_caps(
         &self,
         ordinal: usize,
-        normal: Option<[f64; 3]>,
+        sketch: Option<super::sketch::SketchFrame>,
         depth: f64,
     ) -> Mapping<bool> {
-        let Some(normal) = normal else {
+        let Some(sketch) = sketch else {
             return Ok(false);
         };
-        let normal = unit(normal)?;
+        let normal = unit(sketch.normal)?;
         let path = format!("{}/bodydetails/{}.json", self.prefix, ordinal + 1);
         let Ok(response) = self.bundle.json(&path) else {
             return Ok(false);
@@ -699,8 +697,7 @@ impl<'a> Inputs<'a> {
                     .all(|v| v.abs() <= PROFILE_NORMAL_PARALLEL_TOLERANCE)
                 {
                     offsets.push(
-                        frame
-                            .origin
+                        sub(frame.origin, sketch.origin)
                             .into_iter()
                             .zip(normal)
                             .map(|(a, b)| a * b)
@@ -711,11 +708,14 @@ impl<'a> Inputs<'a> {
         }
         offsets.sort_by(f64::total_cmp);
         offsets.dedup_by(|a, b| (*a - *b).abs() <= PROFILE_PLANE_OFFSET_TOLERANCE_MM);
-        if offsets.len() != 2 {
+        let [below, above] = offsets.as_slice() else {
             return Ok(false);
-        }
-        if (offsets[1] - offsets[0] - depth).abs() > PROFILE_PLANE_OFFSET_TOLERANCE_MM {
-            return Err("SYMMETRIC endBound stored caps contradict depth as the total distance between caps parallel to the sketch plane".into());
+        };
+        if [below + depth / 2.0, above - depth / 2.0]
+            .iter()
+            .any(|gap| gap.abs() > PROFILE_PLANE_OFFSET_TOLERANCE_MM)
+        {
+            return Err("SYMMETRIC endBound stored caps contradict depth as the total distance between caps centred on the sketch plane".into());
         }
         Ok(true)
     }
@@ -729,10 +729,8 @@ impl<'a> Inputs<'a> {
             let mut others = BTreeMap::new();
             for body in rows(response, "bodies")? {
                 let kind = text(body, "type")?;
-                let consumed = body
-                    .get("consumedByComposite")
-                    .is_some_and(|value| value.as_bool() != Some(false));
-                if kind != "SOLID" || consumed {
+                let consumed = consumed_by_composite(body)?;
+                if !is_free_solid(body)? {
                     others.insert(text(body, "id")?.to_owned(), format!("{kind}/{consumed}"));
                 }
             }
@@ -767,12 +765,10 @@ impl<'a> Inputs<'a> {
             .map_err(|_| {
                 format!("bodydetails for rollback index {ordinal} is missing or unreadable")
             })?;
-        super::microversion(response, "microversionId", self.mid)?;
+        crate::archive::microversion(response, "microversionId", self.mid)?;
         let mut parts = BTreeMap::new();
         for body in rows(response, "bodies")? {
-            if body.get("type").and_then(Value::as_str) != Some("SOLID")
-                || body.get("consumedByComposite").and_then(Value::as_bool) == Some(true)
-            {
+            if !is_free_solid(body)? {
                 continue;
             }
             let name = body
@@ -786,6 +782,19 @@ impl<'a> Inputs<'a> {
         }
         Ok(parts)
     }
+}
+
+fn consumed_by_composite(body: &Value) -> Mapping<bool> {
+    body.get("consumedByComposite").map_or(Ok(false), |value| {
+        value
+            .as_bool()
+            .ok_or_else(|| "a body does not state whether a composite consumed it".into())
+    })
+}
+
+fn is_free_solid(body: &Value) -> Mapping<bool> {
+    let solid = body.get("type").and_then(Value::as_str) == Some("SOLID");
+    Ok(!consumed_by_composite(body)? && solid)
 }
 
 struct Operand<'a> {
@@ -986,7 +995,7 @@ fn load(
         .map_err(|_| {
             format!("bodydetails for rollback index {ordinal} is missing or unreadable")
         })?;
-    super::microversion(response, "microversionId", mid)?;
+    crate::archive::microversion(response, "microversionId", mid)?;
     load_response(response, ordinal, feature, report)
 }
 
@@ -1008,7 +1017,7 @@ fn load_response(
         if !bodies.insert(text(body, "id")?.to_owned()) {
             return Err("bodydetails repeats a body id".into());
         }
-        let consumed = body.get("consumedByComposite").and_then(Value::as_bool) == Some(true);
+        let consumed = consumed_by_composite(body)?;
         for face in optional_rows(body, "faces")? {
             let face_id = text(face, "id")?;
             if faces.insert(face_id.to_owned(), face.clone()).is_some() {
@@ -1029,7 +1038,7 @@ fn load_response(
                 return Err("bodydetails repeats an input vertex id".into());
             }
         }
-        if vertices.len() > super::ROWS {
+        if vertices.len() > crate::archive::ROWS {
             return Err("bodydetails exceeds the vertex limit".into());
         }
         for edge in optional_rows(body, "edges")? {
@@ -1050,7 +1059,7 @@ fn load_response(
                 return Err("bodydetails repeats an edge id".into());
             }
         }
-        if faces.len() > super::ROWS || edges.len() > super::ROWS {
+        if faces.len() > crate::archive::ROWS || edges.len() > crate::archive::ROWS {
             return Err("bodydetails exceeds the topology limit".into());
         }
     }
@@ -1259,11 +1268,8 @@ fn sample(edge: &Value) -> Mapping<EdgeSample> {
                 let offset = sub(point, center);
                 (dot(offset, major), dot(offset, minor))
             };
-            let scale = [start, mid, end, center]
-                .iter()
-                .flatten()
-                .map(|n| n.abs())
-                .fold(1.0_f64, f64::max);
+            let scale =
+                super::intersection::extent([start, mid, end, center].into_iter().flatten());
             let gap = sub(end, start);
             let closed = dot(gap, gap).sqrt() <= ELLIPSE_CLOSED_RELATIVE * scale;
             let angle = |(x, y): (f64, f64)| (y / b).atan2(x / a);
@@ -1443,7 +1449,9 @@ impl State {
                         .map(|(a, b)| a * b)
                         .sum::<f64>()
                         .abs();
-                    if dot >= 1.0 - 32.0 * f64::EPSILON && selected.insert((*other).to_owned()) {
+                    if dot >= 1.0 - super::intersection::ROUNDOFF
+                        && selected.insert((*other).to_owned())
+                    {
                         pending.push((*other).to_owned());
                     }
                 }
@@ -1604,27 +1612,15 @@ impl State {
 
     pub(in crate::reader) fn cylinder(&self, feature: &Value, key: &str) -> Reading<Cylinder> {
         let selection = self.selection(feature, key, OperandKind::Face)?;
-        let [face_id] = selection.ids.as_slice() else {
-            return Err("a cylindrical axis needs exactly one face".into());
-        };
-        let face = self.faces.get(face_id).ok_or("the axis face is missing")?;
-        let surface = face
-            .get("surface")
-            .ok_or("the axis face surface is missing")?;
-        if text(surface, "type")? != "CYLINDER" {
-            return Err("the selected axis face is not cylindrical".into());
-        }
-        let origin = vector(
-            surface
-                .get("origin")
-                .ok_or("the cylinder origin is missing")?,
-            1000.0,
-        )?;
-        let axis = unit(vector(
-            surface.get("axis").ok_or("the cylinder axis is missing")?,
-            1.0,
-        )?)?;
-        let radius = super::number(surface, "radius")? * 1000.0;
+        let (
+            face,
+            Axis {
+                origin,
+                direction: axis,
+                ..
+            },
+        ) = self.cylinder_axis(&selection)?;
+        let radius = super::number(&face["surface"], "radius")? * 1000.0;
         if !(radius > 0.0 && radius.is_finite()) {
             return Err("the cylinder radius is not positive".into());
         }
@@ -1682,7 +1678,7 @@ impl State {
             Ok(selection) => selection,
             Err(refusal) => {
                 return match self.selection(feature, key, OperandKind::Face) {
-                    Ok(faces) => self.cylinder_axis(&faces),
+                    Ok(faces) => Ok(self.cylinder_axis(&faces)?.1),
                     Err(_) => Err(refusal),
                 }
             }
@@ -1707,19 +1703,19 @@ impl State {
 }
 
 impl State {
-    fn cylinder_axis(&self, faces: &Picked) -> Reading<Axis> {
+    /// The one cylindrical face of `faces`, and its axis.
+    fn cylinder_axis(&self, faces: &Picked) -> Reading<(&Value, Axis)> {
         let [face_id] = faces.ids.as_slice() else {
             return Err("an axis from a face needs exactly one cylindrical face".into());
         };
-        let surface = self
-            .faces
-            .get(face_id)
-            .and_then(|face| face.get("surface"))
+        let face = self.faces.get(face_id).ok_or("the axis face is missing")?;
+        let surface = face
+            .get("surface")
             .ok_or("the axis face surface is missing")?;
         if text(surface, "type")? != "CYLINDER" {
-            return Err("an axis from a face needs a cylindrical face".into());
+            return Err("the selected axis face is not cylindrical".into());
         }
-        Ok(Axis {
+        let axis = Axis {
             origin: vector(
                 surface.get("origin").ok_or("axis origin is missing")?,
                 1000.0,
@@ -1729,7 +1725,8 @@ impl State {
                 1.0,
             )?)?,
             line: None,
-        })
+        };
+        Ok((face, axis))
     }
 }
 

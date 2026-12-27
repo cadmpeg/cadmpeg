@@ -21,9 +21,9 @@ use crate::parallelism::pool::WorkerPool;
 use crate::parallelism::Schedule;
 
 use super::budget::{AtomicWorkPool, WorkBudget};
-use super::error::{LimitScope, ResourceDimension, ResourceFailure, ResourceLimit};
 use super::transaction::{DecodeCheckpoint, DecodeTrace};
 use super::{DecodeArena, DecodeContext};
+use crate::error::resource::{LimitScope, ResourceDimension, ResourceFailure, ResourceLimit};
 
 const CHUNK: u64 = 1 << 20;
 
@@ -503,6 +503,34 @@ impl DecodeContext<'_> {
         self.accept_fork(&forked.trace)
             .then_some((forked.value, forked.trace))
     }
+}
+
+/// Partition `items` into contiguous ranges, each holding at least one item
+/// and otherwise at most `max_items` items and `max_weight` summed weight.
+pub fn wave_ranges<'a, I>(
+    items: &'a [I],
+    max_items: usize,
+    max_weight: u64,
+    weigh: impl Fn(&I) -> u64 + 'a,
+) -> impl Iterator<Item = std::ops::Range<usize>> + 'a {
+    let max_items = max_items.max(1);
+    let mut start = 0;
+    std::iter::from_fn(move || {
+        let mut weight = weigh(items.get(start)?);
+        let mut end = start + 1;
+        while end < items.len() && end - start < max_items {
+            match weight.checked_add(weigh(&items[end])) {
+                Some(sum) if sum <= max_weight => {
+                    weight = sum;
+                    end += 1;
+                }
+                _ => break,
+            }
+        }
+        let range = start..end;
+        start = end;
+        Some(range)
+    })
 }
 
 /// How [`DecodeContext::fork_each_with`] runs the items of one fan-out.

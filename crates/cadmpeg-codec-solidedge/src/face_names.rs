@@ -4,6 +4,7 @@
 //! state `TopoName::Bounded` edge picks and face picks (`docs/formats/solidedge.md`
 //! §7.6 and §12.1).
 
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -23,16 +24,16 @@ use cadmpeg_ir::design::selection::{
 };
 use cadmpeg_ir::design::walk::{VisitMut, WalkMut};
 use cadmpeg_ir::document::Topology;
-use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, LoopId, VertexId};
-use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
+use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, VertexId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 use cadmpeg_parasolid::records::node_type as kind;
 use cadmpeg_parasolid::records::primary::Node;
 
 use crate::brep;
-use crate::features::feature_id;
-use crate::geometry::Nodes;
+use crate::carrier::Nodes;
+use crate::feature_list::feature_id;
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::monikers::{
     parse_edge_moniker, parse_face_moniker, parse_guid_ascii, GUID_BYTES,
@@ -558,27 +559,23 @@ fn all_features_before(
 
 #[derive(Default)]
 struct AmbiguityIndex<'a> {
-    face_counts: BTreeMap<TopoName, usize>,
-    edge_pair_counts: BTreeMap<(BodyId, TopoName, TopoName), usize>,
+    repeated_faces: BTreeSet<TopoName>,
+    edge_pairs: BTreeMap<(BodyId, TopoName, TopoName), Option<()>>,
     face_body: FastMap<&'a FaceId, &'a BodyId>,
 }
 
 impl<'a> AmbiguityIndex<'a> {
     fn build(geometry: &'a Topology, face_topo: &BTreeMap<FaceId, TopoName>) -> Self {
-        let mut face_counts = BTreeMap::new();
-        for name in face_topo.values() {
-            *face_counts.entry(name.clone()).or_default() += 1;
-        }
+        let repeated_faces = cadmpeg_core::decode::repeated_keys(face_topo.values().cloned());
         let face_body = geometry.body_owners().of_faces(&geometry.faces);
-        let loop_face: FastMap<&LoopId, &FaceId> =
-            geometry.loops.iter().map(|lp| (&lp.id, &lp.face)).collect();
+        let records = TopologyRecords::new(geometry);
         let mut edge_faces: BTreeMap<&EdgeId, BTreeSet<&FaceId>> = BTreeMap::new();
         for coedge in &geometry.coedges {
-            if let Some(&face) = loop_face.get(&coedge.owner_loop) {
+            if let Some(face) = records.loops(coedge.owner_loop.as_str()).map(|lp| &lp.face) {
                 edge_faces.entry(&coedge.edge).or_default().insert(face);
             }
         }
-        let mut edge_pair_counts = BTreeMap::new();
+        let mut edge_pairs = BTreeMap::new();
         for faces in edge_faces.values() {
             let list: Vec<&FaceId> = faces.iter().copied().collect();
             for i in 0..list.len() {
@@ -591,15 +588,14 @@ impl<'a> AmbiguityIndex<'a> {
                         continue;
                     };
                     let (lo, hi) = if n0 <= n1 { (n0, n1) } else { (n1, n0) };
-                    *edge_pair_counts
-                        .entry((body.clone(), lo.clone(), hi.clone()))
-                        .or_default() += 1;
+                    let pair = (body.clone(), lo.clone(), hi.clone());
+                    cadmpeg_core::decode::insert_unique(&mut edge_pairs, pair, ());
                 }
             }
         }
         Self {
-            face_counts,
-            edge_pair_counts,
+            repeated_faces,
+            edge_pairs,
             face_body,
         }
     }
@@ -611,9 +607,7 @@ impl<'a> AmbiguityIndex<'a> {
         faces0: &BTreeSet<FaceId>,
         faces1: &BTreeSet<FaceId>,
     ) -> bool {
-        if self.face_counts.get(a).copied().unwrap_or(0) > 1
-            || self.face_counts.get(b).copied().unwrap_or(0) > 1
-        {
+        if self.repeated_faces.contains(a) || self.repeated_faces.contains(b) {
             return true;
         }
         let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
@@ -626,15 +620,11 @@ impl<'a> AmbiguityIndex<'a> {
             .filter_map(|face| self.face_body.get(face).copied())
             .collect();
         let mut common = bodies0.intersection(&bodies1);
-        let matching = match (common.next(), common.next()) {
-            (Some(&body), None) => self
-                .edge_pair_counts
-                .get(&(body.clone(), lo.clone(), hi.clone()))
-                .copied()
-                .unwrap_or(0),
-            _ => 0,
+        let (Some(&body), None) = (common.next(), common.next()) else {
+            return false;
         };
-        matching > 1
+        let pair = (body.clone(), lo.clone(), hi.clone());
+        self.edge_pairs.get(&pair) == Some(&None)
     }
 }
 
@@ -809,7 +799,7 @@ fn moniker(pick: &Picked) -> Option<&[u8]> {
 }
 
 pub(crate) fn sole_stored_body_owner(ir: &CadIr) -> Option<(BodyId, FeatureId)> {
-    let sole = &ir.design.features[crate::features::sole_changing_feature(ir)?];
+    let sole = &ir.design.features[crate::feature_list::sole_changing_feature(ir)?];
     let FeatureOperation::Stored {
         bodies: Some(bodies),
         origin: StoredOrigin::Base {},
@@ -928,7 +918,14 @@ pub(crate) fn project(
             unlinked_faces += 1;
         }
         if name.is_some() || native.is_some() {
-            entries.insert(EntityRef::Face(face_id.clone()), NameEntry { name, native });
+            entries.insert(
+                EntityRef::Face(face_id.clone()),
+                NameEntry {
+                    name,
+                    native,
+                    ..NameEntry::new()
+                },
+            );
         }
     }
     for edge_id in &surviving_edges {
@@ -936,8 +933,8 @@ pub(crate) fn project(
             entries.insert(
                 EntityRef::Edge(edge_id.clone()),
                 NameEntry {
-                    name: None,
                     native: Some(native),
+                    ..NameEntry::new()
                 },
             );
         }
@@ -947,8 +944,8 @@ pub(crate) fn project(
             entries.insert(
                 EntityRef::Vertex(vertex_id.clone()),
                 NameEntry {
-                    name: None,
                     native: Some(native),
+                    ..NameEntry::new()
                 },
             );
         }
@@ -1054,7 +1051,7 @@ pub(crate) fn project(
 }
 
 fn timeline_positions(ir: &CadIr) -> (BTreeMap<FeatureId, usize>, Option<usize>) {
-    let timeline_id = crate::features::container_id();
+    let timeline_id = crate::feature_list::container_id();
     let Some(timeline) =
         ir.design.containers.iter().find(
             |container| matches!(container, Container::Ordered { id, .. } if *id == timeline_id),

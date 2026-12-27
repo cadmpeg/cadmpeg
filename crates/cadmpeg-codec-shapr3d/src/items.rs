@@ -264,12 +264,8 @@ fn read_history_metadata(
     }
 
     // Detect non-unique made_of sets among live instances (split pieces sharing a name set).
-    let mut made_of_counts: HashMap<&BTreeSet<i64>, usize> = HashMap::new();
-    for inst in replay.instances.values() {
-        if !inst.made_of.is_empty() {
-            *made_of_counts.entry(&inst.made_of).or_insert(0) += 1;
-        }
-    }
+    let shared_names =
+        cadmpeg_core::decode::repeated_keys(replay.instances.values().map(|inst| &inst.made_of));
 
     for (&pid, tags) in &replay.instances_by_partition {
         if replay.deleted_partitions.contains(&pid) {
@@ -301,7 +297,7 @@ fn read_history_metadata(
             };
             if inst.made_of.is_empty() {
                 checked_inc(&mut items.unnamed_bodies)?;
-            } else if made_of_counts.get(&inst.made_of).copied().unwrap_or(0) > 1 {
+            } else if shared_names.contains(&inst.made_of) {
                 checked_inc(&mut items.split_ambiguous)?;
                 checked_inc(&mut items.unnamed_bodies)?;
             } else if let Some(meta_rows) = rows_by_body.get(&inst.made_of) {
@@ -355,7 +351,7 @@ fn read_legacy_shapes(
 
     let mut index = 0_usize;
     let outcome = db.scan_table("Shapes", |row| {
-        let shape_id = crate::bodies::shape_key(&row, index);
+        let shape_id = crate::ids::shape_key(&row, index);
         checked_inc(&mut index)?;
         let raw_shape_id = row.get_text("ShapeID");
         let name = if has_name {
@@ -785,25 +781,17 @@ pub(crate) fn apply_to_ir(
             .and_then(|pid| layer_id_by_folder.get(pid).cloned());
         let members = folder_members.remove(&folder.id).unwrap_or_default();
         ir.model.presentation_layers.push(PresentationLayer {
-            id,
-            name: folder.name.clone(),
             parent,
-            description: None,
             visible: Some(!folder.hidden),
             items: members,
-            native_ref: None,
+            ..PresentationLayer::new(id, folder.name.clone())
         });
     }
 
     // Attach display units onto the existing root product definition when present.
     if let Some(existing_root) = ir.model.product_definitions.first_mut() {
         if let Some(unit) = items.units {
-            existing_root.units = Some(UnitSystem {
-                length: unit.symbol,
-                angle: None,
-                mass: None,
-                time: None,
-            });
+            existing_root.units = Some(UnitSystem::new(unit.symbol));
             losses.push(Shapr3dLossCode::DocumentUnitsAssumed.note(format!(
                 "WorkspaceKey.UnitKey {} was mapped to `{}` from grid-density correlation without paired-save verification",
                 unit.unit_key,
@@ -811,16 +799,11 @@ pub(crate) fn apply_to_ir(
             )));
         }
     } else if !ir.geometry.bodies.is_empty() || !ir.model.presentation_layers.is_empty() {
-        let root_id = crate::decode::root_definition_id();
+        let root_id = crate::ids::root_definition_id();
         let mut root = ProductDefinition::root(root_id, ExternalDocument::default());
         root.bodies = ir.geometry.bodies.iter().map(|b| b.id.clone()).collect();
         if let Some(unit) = items.units {
-            root.units = Some(UnitSystem {
-                length: unit.symbol,
-                angle: None,
-                mass: None,
-                time: None,
-            });
+            root.units = Some(UnitSystem::new(unit.symbol));
             losses.push(Shapr3dLossCode::DocumentUnitsAssumed.note(format!(
                 "WorkspaceKey.UnitKey {} was mapped to `{}` from grid-density correlation without paired-save verification",
                 unit.unit_key,

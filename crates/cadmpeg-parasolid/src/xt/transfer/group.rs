@@ -92,14 +92,16 @@ pub fn attach_groups(
             let members = i64::try_from(group.members.len())
                 .map_err(|_| CodecError::malformed("XT group member count exceeds i64"))?;
             attributes.push(SourceAttribute {
-                id: mint(format!("{format}:xt:group#{label}-{}", group.pos))?,
-                target: AttributeTarget::Document.into(),
-                name: GROUP_ATTRIBUTE.to_owned(),
                 values: vec![
                     Some(AttributeValue::Integer(i64::from(group.node_id))),
                     Some(AttributeValue::Integer(i64::from(group.kind))),
                     Some(AttributeValue::Integer(members)),
                 ],
+                ..SourceAttribute::new(
+                    mint(format!("{format}:xt:group#{label}-{}", group.pos))?,
+                    AttributeTarget::Document.into(),
+                    GROUP_ATTRIBUTE.to_owned(),
+                )
             });
             for (member_index, (owner, kind)) in group.members.iter().enumerate() {
                 let targets = match kind {
@@ -110,17 +112,19 @@ pub fn attach_groups(
                 };
                 if targets.is_empty() {
                     attributes.push(SourceAttribute {
-                        id: mint(format!(
-                            "{format}:xt:group-member#{label}-{}-{member_index}",
-                            group.pos
-                        ))?,
-                        target: AttributeTarget::Document.into(),
-                        name: GROUP_MEMBER_ATTRIBUTE.to_owned(),
                         values: vec![
                             Some(AttributeValue::Integer(i64::from(group.node_id))),
                             Some(AttributeValue::Integer(i64::from(group.kind))),
                             Some(AttributeValue::Integer(i64::from(*owner))),
                         ],
+                        ..SourceAttribute::new(
+                            mint(format!(
+                                "{format}:xt:group-member#{label}-{}-{member_index}",
+                                group.pos
+                            ))?,
+                            AttributeTarget::Document.into(),
+                            GROUP_MEMBER_ATTRIBUTE.to_owned(),
+                        )
                     });
                     continue;
                 }
@@ -131,16 +135,18 @@ pub fn attach_groups(
                         format!("{member_index}-{position}")
                     };
                     attributes.push(SourceAttribute {
-                        id: mint(format!(
-                            "{format}:xt:group-member#{label}-{}-{key}",
-                            group.pos
-                        ))?,
-                        target: target.clone().into(),
-                        name: GROUP_MEMBER_ATTRIBUTE.to_owned(),
                         values: vec![
                             Some(AttributeValue::Integer(i64::from(group.node_id))),
                             Some(AttributeValue::Integer(i64::from(group.kind))),
                         ],
+                        ..SourceAttribute::new(
+                            mint(format!(
+                                "{format}:xt:group-member#{label}-{}-{key}",
+                                group.pos
+                            ))?,
+                            target.clone().into(),
+                            GROUP_MEMBER_ATTRIBUTE.to_owned(),
+                        )
                     });
                 }
             }

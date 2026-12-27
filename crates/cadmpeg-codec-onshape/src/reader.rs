@@ -22,7 +22,7 @@ mod regions;
 mod selection;
 pub(in crate::reader) mod sketch;
 mod snapshot;
-pub(super) mod solved;
+mod solved;
 mod sweep;
 mod thin;
 pub(super) mod topology;
@@ -33,15 +33,12 @@ use serde_json::Value;
 
 use crate::error::Error;
 use crate::loss::OnshapeLossCode;
-use archive::Bundle;
+use archive::{microversion, Bundle, ROWS};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_ir::codec::Decoded;
 use cadmpeg_ir::unknown::part::{record_given_up, Cause, GivenUpPart};
 
 type Mapping<T> = Result<T, String>;
-pub(super) const ROWS: usize = 10_000;
-// resource-cap: MAX_REFERENCE_DEPTH = 2
-pub(super) const MAX_REFERENCE_DEPTH: usize = 7;
 
 fn text<'a>(row: &'a Value, key: &str) -> Mapping<&'a str> {
     row.get(key)
@@ -80,20 +77,6 @@ fn optional_rows<'a>(row: &'a Value, key: &str) -> Mapping<&'a [Value]> {
     }
 }
 
-pub(super) fn microversion(row: &Value, key: &str, expected: &str) -> Mapping<()> {
-    if let Some(value) = row.get(key) {
-        let actual = value
-            .as_str()
-            .or_else(|| value.get("theId").and_then(Value::as_str));
-        if actual != Some(expected) {
-            return Err(format!(
-                "{key} does not match the pinned microversion; fetch a new bundle"
-            ));
-        }
-    }
-    Ok(())
-}
-
 pub(super) fn id(kind: &str, native: &str) -> String {
     format!(
         "onshape:model:{kind}#{}",
@@ -104,7 +87,6 @@ pub(super) fn id(kind: &str, native: &str) -> String {
 fn mapping_loss_code(
     feature: &Value,
     region_budget_exhausted: bool,
-    valid_suppression: bool,
     cause: &refusal::Cause,
 ) -> OnshapeLossCode {
     if features::is_custom(feature) {
@@ -118,13 +100,6 @@ fn mapping_loss_code(
         && features::value(feature, "bodyType") == Some("THIN")
     {
         OnshapeLossCode::ThinNotSupported
-    } else if !region_budget_exhausted
-        && valid_suppression
-        && feature.get("featureType").and_then(Value::as_str) == Some("sweep")
-        && sweep::validate_record(feature).is_ok()
-        && *cause != refusal::Cause::PathBudget
-    {
-        OnshapeLossCode::SweepNotSupported
     } else if feature.get("featureType").and_then(Value::as_str) == Some("loft") {
         OnshapeLossCode::LoftNotSupported
     } else if feature.get("featureType").and_then(Value::as_str) == Some("cPlane") {
@@ -280,12 +255,7 @@ pub(super) fn part_studio_bodies(model: &mut Model) {
             let [body] = definition.bodies.as_slice() else {
                 return None;
             };
-            let name = definition
-                .label
-                .as_ref()
-                .or(definition.source_name.as_ref())
-                .filter(|name| !name.trim().is_empty())?;
-            Some((body.as_str().to_owned(), name.clone()))
+            Some((body.as_str().to_owned(), definition.name()?.to_owned()))
         })
         .collect();
     for body in &mut model.ir.geometry.bodies {
@@ -319,13 +289,12 @@ pub(super) fn part_bodies(
     model: &Model,
     final_state: usize,
 ) -> std::collections::BTreeMap<usize, Vec<cadmpeg_ir::ids::BodyId>> {
-    let mut named: std::collections::BTreeMap<&str, Vec<&cadmpeg_ir::ids::BodyId>> =
-        std::collections::BTreeMap::new();
-    for body in &model.ir.geometry.bodies {
-        if let Some(name) = body.name.as_deref() {
-            named.entry(name).or_default().push(&body.id);
-        }
-    }
+    let bodies = &model.ir.geometry.bodies;
+    let named = cadmpeg_core::decode::unique_index(
+        bodies
+            .iter()
+            .filter_map(|body| Some((body.name.as_deref()?, &body.id))),
+    );
     let last = inputs.parts(final_state).ok();
     let mut claims = Vec::new();
     for &ordinal in creators {
@@ -341,7 +310,7 @@ pub(super) fn part_bodies(
             if state.values().filter(|n| n.as_ref() == Some(name)).count() != 1 {
                 continue;
             }
-            if let Some([body]) = named.get(name.as_str()).map(Vec::as_slice) {
+            if let Some(Some(body)) = named.get(name.as_str()) {
                 claims.push((ordinal, *body, evidence.is_some()));
             }
         }
@@ -456,6 +425,7 @@ fn admit_history(ctx: &DecodeContext<'_>, feature: &Value) -> Result<(), Error> 
         cadmpeg_core::decode::u64_from_index(total),
         "Onshape history admission",
     )?;
+    query::admit(ctx, feature)?;
     Ok(())
 }
 
@@ -486,12 +456,13 @@ pub(super) fn read(
     }
     if ctx.container_only() {
         let mut model = Model::from_decoded(empty(ctx, root));
-        report.notes.extend(GivenUpPart::commit_all(
+        GivenUpPart::commit_all(
             std::mem::take(&mut report.parts),
             ctx,
             &mut model.ir,
             &mut model.source_fidelity,
-        )?);
+            &mut report.notes,
+        )?;
         return Ok(model);
     }
     let document = manifest.get("document").unwrap_or(&Value::Null);
@@ -500,9 +471,9 @@ pub(super) fn read(
     for key in ["sourceMicroversion", "microversionId"] {
         microversion(manifest, key, &mid).map_err(Error::Decode)?;
     }
-    bundle.admit_microversions(ctx, &mid, report)?;
-    bundle.admit_topology(ctx, report)?;
-    bundle.apply_solved_sketches(report);
+    bundle.admit_microversions(ctx, &mid, &mut report.notes, &mut report.parts)?;
+    bundle.admit_topology(ctx, &mut report.notes, &mut report.parts)?;
+    solved::apply_to_bundle(&mut bundle, report);
     let manifest = bundle.json("manifest.json")?;
     let elements = rows(manifest, "elements").map_err(Error::Decode)?;
     let studio = studio_root(manifest, elements)?;
@@ -521,12 +492,13 @@ pub(super) fn read(
     report
         .notes
         .extend(bundle.retain_assets(ctx, &mut model.ir)?);
-    report.notes.extend(GivenUpPart::commit_all(
+    GivenUpPart::commit_all(
         std::mem::take(&mut report.parts),
         ctx,
         &mut model.ir,
         &mut model.source_fidelity,
-    )?);
+        &mut report.notes,
+    )?;
     let element = studio.or_else(|| assembly::root_element(manifest, elements));
     let document = root_document(manifest, element);
     if let Some(root) = model.ir.state_root_definition(
@@ -1077,9 +1049,8 @@ fn studio_in(
                     .regions
                     .try_borrow()
                     .is_ok_and(|recovery| recovery.exhausted());
-                let code = ref_loss.unwrap_or_else(|| {
-                    mapping_loss_code(feature, region_budget_exhausted, suppressed.is_ok(), &cause)
-                });
+                let code = ref_loss
+                    .unwrap_or_else(|| mapping_loss_code(feature, region_budget_exhausted, &cause));
                 loss(report, name, &reason, model.final_step, code);
                 if design::Source::independently_projected(feature) && suppressed.is_ok() {
                     let note = report.notes.pop();

@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Attachment-frame transfer unit tests.
 
-use crate::test_support::test_archive::{
-    archive, assert_malformed_document, assert_valid_document,
-};
+use crate::test_support::test_archive::{archive, assert_valid_document};
 use crate::FcstdCodec;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::io::Cursor;
@@ -92,35 +90,27 @@ fn assert_support_attachment_and_offset_frame(support: &str) {
 }
 
 #[test]
-fn rejects_ambiguous_attachment_carriers() {
-    for property in [
-        r#"<Property name="MapMode" type="App::PropertyString"><String value="FlatFace"/><String value="Deformed"/></Property>"#,
-        r#"<Property name="AttachmentSupport" type="App::PropertyLinkSub"><LinkSub value="Support" count="1"><Sub value="Face1"/></LinkSub></Property>"#,
-        r#"<Property name="MapMode" type="App::PropertyEnumeration"><Integer value="55"/></Property>"#,
-    ] {
-        let document = format!(
-            r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="Sketcher::SketchObject" name="Sketch"/></Objects>
-<ObjectData Count="1"><Object name="Sketch"><Properties Count="1">{property}</Properties></Object></ObjectData>
-</Document>"#
-        );
-        assert_malformed_document(&document);
-    }
-}
-
-#[test]
-fn rejects_noncanonical_map_mode_value_grammar() {
-    for property in [
-        r#"<Property name="MapMode" type="App::PropertyEnumeration"><String value="FlatFace"/></Property>"#,
-        r#"<Property name="MapMode" type="App::PropertyEnumeration"><Integer value="5"/><CustomEnumList count="1"><Enum value="FlatFace"/></CustomEnumList></Property>"#,
-        r#"<Property name="MapMode" type="App::PropertyEnumeration"><Integer/></Property>"#,
-    ] {
-        let document = format!(
-            r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="Sketcher::SketchObject" name="Sketch"/></Objects>
-<ObjectData Count="1"><Object name="Sketch"><Properties Count="1">{property}</Properties></Object></ObjectData>
-</Document>"#
-        );
-        assert_malformed_document(&document);
-    }
+fn effective_frame_cancels_large_translations_without_overflow() {
+    let frame = |rows| crate::native::frame::FiniteFrame::try_from(rows).expect("rigid frame");
+    let record = crate::native::AttachmentRecord::try_new(
+        "attachment".to_owned(),
+        "object".to_owned(),
+        Vec::new(),
+        None,
+        Some(frame([
+            [0.6, 0.8, 0.0, -1.79e308],
+            [-0.8, 0.6, 0.0, 0.258e308],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ])),
+        Some(frame([
+            [1.0, 0.0, 0.0, 1.29e308],
+            [0.0, 1.0, 0.0, 1.29e308],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ])),
+    )
+    .expect("the product is finite");
+    let [[_, _, _, x], ..] = record.effective_frame();
+    assert!((x / 1.6e306 - 1.0).abs() < 1.0e-10, "got {x}");
 }

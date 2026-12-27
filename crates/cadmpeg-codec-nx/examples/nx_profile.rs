@@ -376,7 +376,7 @@ fn decode_fixture(path: &Path) -> Result<DecodedFixtureEvidence, Box<dyn std::er
             *loss_details.entry(loss.message.clone()).or_insert(0) += 1;
         }
     }
-    let validation_errors = cadmpeg_ir::validate_neutral(decoded.ir())?
+    let validation_errors = cadmpeg_check::validate::validate_neutral(decoded.ir())?
         .findings
         .iter()
         .filter(|finding| finding.severity >= Severity::Error)
@@ -484,31 +484,11 @@ fn unique_face_body<'a>(
     ir: &'a CadIr,
     face_id: &cadmpeg_ir::ids::FaceId,
 ) -> Option<&'a cadmpeg_ir::topology::Body> {
-    let body_ids = ir
-        .geometry
-        .regions
-        .iter()
-        .filter_map(|region| {
-            let owns_face = region.stated_shells().any(|shell_id| {
-                ir.geometry
-                    .shells
-                    .iter()
-                    .find(|shell| shell.id == *shell_id)
-                    .is_some_and(|shell| {
-                        ir.geometry
-                            .stated_shell_faces(&shell.id)
-                            .any(|face| &face.id == face_id)
-                    })
-            });
-            owns_face.then_some(region.body.clone())
-        })
-        .collect::<std::collections::BTreeSet<_>>();
-    let mut body_ids = body_ids.into_iter();
-    let body_id = body_ids.next()?;
-    if body_ids.next().is_some() {
-        return None;
-    }
-    ir.geometry.bodies.iter().find(|body| body.id == body_id)
+    let mut faces = ir.geometry.faces.iter();
+    let face = faces.find(|face| &face.id == face_id)?;
+    let owners = cadmpeg_ir::topology::owners::BodyOwners::strict(&ir.geometry);
+    let owner = owners.of_face(face)?;
+    ir.geometry.bodies.iter().find(|body| &body.id == owner)
 }
 
 fn canonical_sha256(

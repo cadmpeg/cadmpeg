@@ -15,6 +15,7 @@ use cadmpeg_ir::units::UnitVector3;
 
 use super::camera::{section_plane, window, ORIGIN_ASSUMED};
 use super::{Placement, PlannedView, Writer};
+use crate::drawing_words::UNNAMED_VIEW;
 use crate::geometry;
 use crate::writer::{refs, string, Ref};
 
@@ -55,21 +56,11 @@ impl<'a> Writer<'_, 'a> {
             return;
         }
         let presentations = self.presentations(placements);
-        let occurrences = self.b.ir.model.occurrences.iter();
-        let occurrences = occurrences
-            .map(|occurrence| (occurrence.id.as_str(), occurrence))
-            .collect::<BTreeMap<_, _>>();
         let mut names = BTreeSet::new();
         let mut defaults = BTreeSet::new();
         for planned in saved.values() {
-            let written = self.saved_view(
-                planned,
-                saved,
-                &presentations,
-                &occurrences,
-                &mut names,
-                &mut defaults,
-            );
+            let written =
+                self.saved_view(planned, saved, &presentations, &mut names, &mut defaults);
             if let Err(why) = written {
                 self.charges.not_written(planned.drawing, why);
             }
@@ -81,7 +72,6 @@ impl<'a> Writer<'_, 'a> {
         planned: &PlannedView<'a>,
         saved: &BTreeMap<&'a str, PlannedView<'a>>,
         presentations: &Presentations<'a>,
-        occurrences: &BTreeMap<&'a str, &'a Occurrence>,
         names: &mut BTreeSet<String>,
         defaults: &mut BTreeSet<u64>,
     ) -> Result<(), &'static str> {
@@ -102,6 +92,7 @@ impl<'a> Writer<'_, 'a> {
         };
         let bounds = bounds.filter(|bounds| !bounds.hull.is_empty());
         let window = window(planned, axes, bounds, saved).ok_or(NO_EXTENT)?;
+        let volume = self.view_volume(view, &window)?;
         self.charges
             .assumed(drawing, "window and planes of its camera");
         if window.assumed {
@@ -125,10 +116,9 @@ impl<'a> Writer<'_, 'a> {
             own if own.trim() == ORIGIN_ASSUMED => "",
             own => own,
         };
-        let volume = self.view_volume(view, &window);
         let camera = self.camera_model([x, z], &window, plane, volume, removes_hidden, name);
         let mut items = vec![camera];
-        items.extend(self.items(planned, saved, definition, presentations, occurrences));
+        items.extend(self.items(planned, saved, definition, presentations));
         let title = string(&unique_name(own, names));
         let model = self.b.emitter.emit(
             "DRAUGHTING_MODEL",
@@ -177,12 +167,11 @@ impl<'a> Writer<'_, 'a> {
         &mut self,
         planned: &PlannedView<'a>,
         saved: &BTreeMap<&'a str, PlannedView<'a>>,
-        definition: Option<&'a ProductDefinition>,
+        definition: Option<&ProductDefinition>,
         presentations: &Presentations<'a>,
-        occurrences: &BTreeMap<&'a str, &'a Occurrence>,
     ) -> Vec<Ref> {
         let shows = self.shows(planned, saved);
-        let whole = shows.iter().filter(|shown| shown.path.is_none());
+        let whole = shows.iter().filter(|shown| shown.current().is_some());
         let dimensions = whole.filter_map(|shown| match &shown.entity {
             PmiTarget::Annotation { annotation } => Some(annotation),
             _ => None,
@@ -192,7 +181,7 @@ impl<'a> Writer<'_, 'a> {
         let mut bodies = BTreeSet::new();
         let mut mapped = Vec::new();
         for shown in shows {
-            let here = shown.path.is_none();
+            let here = shown.current().is_some();
             let written = match &shown.entity {
                 PmiTarget::Annotation { annotation } if here => {
                     let presentation = presentations.one_of(annotation, &dimensions);
@@ -207,8 +196,9 @@ impl<'a> Writer<'_, 'a> {
                     self.representation(definition)
                         .map(|shape| mapped.push((shape, None)))
                 }
-                PmiTarget::Occurrence { occurrence } if here => occurrences
-                    .get(occurrence.as_str())
+                PmiTarget::Occurrence { occurrence } if here => self
+                    .extents
+                    .occurrence(occurrence.as_str())
                     .and_then(|occurrence| self.placed(occurrence, definition))
                     .map(|(shape, placement)| mapped.push((shape, Some(placement)))),
                 PmiTarget::Body { body } if here => {
@@ -351,14 +341,14 @@ fn unique_name(own: &str, names: &mut BTreeSet<String>) -> String {
     let own = own.trim();
     let taken = own.bytes().all(|byte| byte.is_ascii_digit())
         || own.starts_with("cameras ")
-        || own.starts_with("unnamed view ");
+        || own.starts_with(UNNAMED_VIEW);
     if !taken && names.insert(own.to_owned()) {
         return own.to_owned();
     }
     let mut number = if own.is_empty() { 1_usize } else { 2 };
     loop {
         let name = if own.is_empty() {
-            format!("unnamed view {number}")
+            format!("{UNNAMED_VIEW}{number}")
         } else {
             format!("{own} ({number})")
         };

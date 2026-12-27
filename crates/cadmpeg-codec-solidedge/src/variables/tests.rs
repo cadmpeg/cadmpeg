@@ -248,7 +248,7 @@ fn run_cluster_project(
 use cadmpeg_test_support::design::parameter_named as param_named;
 
 fn neutral_errors(ir: &cadmpeg_ir::CadIr) -> Vec<String> {
-    cadmpeg_ir::validate::validate_neutral(ir)
+    cadmpeg_check::validate::validate_neutral(ir)
         .unwrap()
         .findings
         .into_iter()
@@ -506,7 +506,7 @@ fn full_decode_links_extrude_depth_to_owned_parameter() {
         .iter()
         .position(|f| matches!(f.definition.operation, FeatureOperation::Extrude(_)))
         .expect("decoded extrude feature");
-    let fid = crate::features::feature_id(10);
+    let fid = crate::feature_list::feature_id(10);
     assert_eq!(ir.design.features[extrude_pos].id, fid);
     let def = ir
         .design
@@ -572,10 +572,8 @@ fn authoring_units_control_neutral_literals_while_unit_is_omitted() {
         cadmpeg_ir::products::ExternalDocument::default(),
     );
     root.units = Some(UnitSystem {
-        length: UnitSymbol::In,
         angle: Some(UnitSymbol::Deg),
-        mass: None,
-        time: None,
+        ..UnitSystem::new(UnitSymbol::In)
     });
     ir.model.product_definitions.push(root);
     let mut losses = Vec::new();
@@ -631,15 +629,11 @@ fn construction_payload(function: &str, size: usize, slots: &[(usize, u32)]) -> 
 }
 
 fn unread_sel<O: cadmpeg_ir::design::selection::MemberOrder>() -> Selection<O> {
-    Selection {
-        at: Anchor::Input,
-        picks: Picks::Unread,
-        native: None,
-    }
+    Selection::new(Anchor::Input, Picks::Unread)
 }
 
 fn feature_stub(oid: u32, operation: FeatureOperation) -> Feature {
-    cadmpeg_test_support::design::bare_feature(crate::features::feature_id(oid), operation)
+    cadmpeg_test_support::design::bare_feature(crate::feature_list::feature_id(oid), operation)
 }
 
 fn run_link_scenario(
@@ -739,8 +733,7 @@ fn round_links_multiple_edge_sets_and_ignores_neighbouring_slot() {
             size: Some(FilletSize::Radius(Dimension::Literal(
                 PositiveLength::new(radius).unwrap(),
             ))),
-            profile: None,
-            weight: None,
+            ..FilletSection::new()
         },
         spine: None,
         hold: [None, None],
@@ -750,18 +743,14 @@ fn round_links_multiple_edge_sets_and_ignores_neighbouring_slot() {
             10,
             FeatureOperation::Fillet(Box::new(Fillet {
                 sets: vec![set(3.0), set(5.0)],
-                controls: BlendControls::default(),
-                native_options: std::collections::BTreeMap::new(),
-                source_settings: std::collections::BTreeMap::new(),
+                ..Fillet::new(BlendControls::default())
             })),
         ),
         feature_stub(
             11,
             FeatureOperation::Fillet(Box::new(Fillet {
                 sets: vec![set(4.0)],
-                controls: BlendControls::default(),
-                native_options: std::collections::BTreeMap::new(),
-                source_settings: std::collections::BTreeMap::new(),
+                ..Fillet::new(BlendControls::default())
             })),
         ),
     ];
@@ -869,28 +858,19 @@ fn hole_links_diameter_depth_head_and_thread_and_skips_absent_thread() {
     ]);
     let hole_stub = |d: f64, head: HoleHead, extent: Limit<Length>, thread: Option<ThreadSpec>| {
         FeatureOperation::Hole(Box::new(Hole {
-            positions: HolePositions::Points {
-                points: unread_sel(),
-                centers: None,
-            },
-            start: None,
-            direction: None,
-            shape: HoleShape::Bore(Bore {
-                diameter: Some(Dimension::Literal(PositiveLength::new(d).unwrap())),
-                head: Some(head),
-                taper: None,
-                bottom: None,
-                near_chamfer: None,
-                neck_chamfer: None,
-                far_chamfer: None,
-            }),
             extent: Some(extent),
-            standard: None,
             thread,
-            targets: None,
-            series: Vec::new(),
-            native_options: std::collections::BTreeMap::new(),
-            source_settings: std::collections::BTreeMap::new(),
+            ..Hole::new(
+                HolePositions::Points {
+                    points: unread_sel(),
+                    centers: None,
+                },
+                HoleShape::Bore(Bore {
+                    diameter: Some(Dimension::Literal(PositiveLength::new(d).unwrap())),
+                    head: Some(head),
+                    ..Bore::new()
+                }),
+            )
         }))
     };
     let features = vec![
@@ -912,10 +892,10 @@ fn hole_links_diameter_depth_head_and_thread_and_skips_absent_thread() {
                 4.0,
                 HoleHead::Countersink(Cone {
                     diameter: Some(Dimension::Literal(PositiveLength::new(8.0).unwrap())),
-                    depth: None,
                     angle: Some(Dimension::Literal(
                         InteriorAngle::new(std::f64::consts::FRAC_PI_2).unwrap(),
                     )),
+                    ..Cone::new()
                 }),
                 Limit::ThroughAll,
                 None,
@@ -928,16 +908,10 @@ fn hole_links_diameter_depth_head_and_thread_and_skips_absent_thread() {
                 HoleHead::Plain,
                 Limit::ThroughAll,
                 Some(ThreadSpec {
-                    standard: None,
-                    major_diameter: None,
-                    minor_diameter: None,
-                    pitch_diameter: None,
-                    pitch: None,
-                    hand: None,
                     length: Some(ThreadLength::Blind(Dimension::Literal(
                         PositiveLength::new(12.0).unwrap(),
                     ))),
-                    modeled: None,
+                    ..ThreadSpec::new()
                 }),
             ),
         ),
@@ -1000,8 +974,8 @@ fn hole_links_diameter_depth_head_and_thread_and_skips_absent_thread() {
         b1.head,
         Some(HoleHead::Countersink(Cone {
             diameter: Some(Dimension::Parameter(param_named(&ir, "cs_hd").id.clone())),
-            depth: None,
             angle: Some(Dimension::Parameter(param_named(&ir, "cs_ang").id.clone())),
+            ..Cone::new()
         }))
     );
     let FeatureOperation::Hole(h2) = &ir.design.features[2].definition.operation else {
@@ -1050,127 +1024,80 @@ fn chamfer_shell_revolve_surface_contour_and_scale_link_via_table() {
             10,
             FeatureOperation::Chamfer(Box::new(Chamfer {
                 sets: vec![ChamferSet {
-                    edges: unread_sel(),
                     size: Some(ChamferSize::Distances {
                         first: Some(Dimension::Literal(PositiveLength::new(1.0).unwrap())),
                         second: Some(Dimension::Literal(PositiveLength::new(2.0).unwrap())),
                     }),
-                    reference: None,
-                    flip: None,
-                    measure: None,
+                    ..ChamferSet::new(unread_sel())
                 }],
-                controls: BlendControls::default(),
-                native_options: std::collections::BTreeMap::new(),
-                source_settings: std::collections::BTreeMap::new(),
+                ..Chamfer::new(BlendControls::default())
             })),
         ),
         feature_stub(
             11,
             FeatureOperation::Chamfer(Box::new(Chamfer {
                 sets: vec![ChamferSet {
-                    edges: unread_sel(),
                     size: Some(ChamferSize::DistanceAngle {
                         distance: Some(Dimension::Literal(PositiveLength::new(1.5).unwrap())),
                         angle: Some(Dimension::Literal(
                             InteriorAngle::new(std::f64::consts::FRAC_PI_3).unwrap(),
                         )),
                     }),
-                    reference: None,
-                    flip: None,
-                    measure: None,
+                    ..ChamferSet::new(unread_sel())
                 }],
-                controls: BlendControls::default(),
-                native_options: std::collections::BTreeMap::new(),
-                source_settings: std::collections::BTreeMap::new(),
+                ..Chamfer::new(BlendControls::default())
             })),
         ),
         feature_stub(
             12,
             FeatureOperation::Shell(Box::new(ShellFeature {
-                bodies: None,
-                removed: unread_sel(),
                 thickness: Some(Thickness::OneSide {
                     value: Some(Dimension::Literal(PositiveLength::new(4.0).unwrap())),
                     side: None,
                 }),
-                faces: Vec::new(),
-                join: None,
-                face_meeting: None,
-                native_options: std::collections::BTreeMap::new(),
-                source_settings: std::collections::BTreeMap::new(),
+                ..ShellFeature::new(unread_sel())
             })),
         ),
         feature_stub(
             13,
             FeatureOperation::Revolve(Box::new(Revolve {
-                profile: unread_sel(),
-                loops: None,
-                axis: None,
                 span: Some(Span::Between {
                     start: Box::new(Limit::AtOrigin),
                     end: Box::new(Limit::Amount(Dimension::Literal(
                         Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
                     ))),
                 }),
-                fit: None,
-                output: SolidOutput {
-                    body: None,
-                    boolean: None,
-                },
-                native_options: std::collections::BTreeMap::new(),
-                source_settings: std::collections::BTreeMap::new(),
+                ..Revolve::new(unread_sel(), SolidOutput::new())
             })),
         ),
         feature_stub(
             14,
             FeatureOperation::Revolve(Box::new(Revolve {
-                profile: unread_sel(),
-                loops: None,
-                axis: None,
                 span: Some(Span::Between {
                     start: Box::new(Limit::AtOrigin),
                     end: Box::new(Limit::Amount(Dimension::Literal(
                         Angle::new(-std::f64::consts::FRAC_PI_2).unwrap(),
                     ))),
                 }),
-                fit: None,
-                output: SolidOutput {
-                    body: None,
-                    boolean: None,
-                },
-                native_options: std::collections::BTreeMap::new(),
-                source_settings: std::collections::BTreeMap::new(),
+                ..Revolve::new(unread_sel(), SolidOutput::new())
             })),
         ),
         feature_stub(
             15,
             FeatureOperation::Extrude(Box::new(cadmpeg_ir::design::ops::swept::Extrude {
-                profile: unread_sel(),
-                loops: None,
-                direction: None,
-                origin: None,
                 span: Some(Span::Between {
                     start: Box::new(Limit::AtOrigin),
                     end: Box::new(Limit::Amount(Dimension::Literal(
                         Length::new(12.0).unwrap(),
                     ))),
                 }),
-                draft: None,
-                fit: None,
-                outside: None,
-                sheet_cut: None,
-                output: SolidOutput {
-                    body: None,
-                    boolean: None,
-                },
-                native_options: std::collections::BTreeMap::new(),
-                source_settings: std::collections::BTreeMap::new(),
+                ..cadmpeg_ir::design::ops::swept::Extrude::new(unread_sel(), SolidOutput::new())
             })),
         ),
         feature_stub(
             16,
-            FeatureOperation::SheetMetal(Box::new(SheetMetal {
-                kind: SheetMetalKind::ContourFlange {
+            FeatureOperation::SheetMetal(Box::new(SheetMetal::new(
+                SheetMetalKind::ContourFlange {
                     profile: unread_sel(),
                     edges: None,
                     width: None,
@@ -1186,22 +1113,18 @@ fn chamfer_shell_revolve_surface_contour_and_scale_link_via_table() {
                     }),
                     bend: BendSpec {
                         radius: Some(Dimension::Literal(NonNegativeLength::new(1.0).unwrap())),
-                        radius_side: None,
-                        relief: None,
+                        ..BendSpec::new()
                     },
                     vertex_bends: Vec::new(),
                     rule: None,
                 },
-                allowance: None,
-                native_options: std::collections::BTreeMap::new(),
-                source_settings: std::collections::BTreeMap::new(),
-            })),
+            ))),
         ),
         feature_stub(
             17,
-            FeatureOperation::TransformBodies(Box::new(TransformBodies {
-                bodies: unread_sel(),
-                transformation: Transformation {
+            FeatureOperation::TransformBodies(Box::new(TransformBodies::new(
+                unread_sel(),
+                Transformation {
                     steps: vec![TransformStep::Scale {
                         center: None,
                         factors: Some(ScaleFactors::PerAxis {
@@ -1213,12 +1136,9 @@ fn chamfer_shell_revolve_surface_contour_and_scale_link_via_table() {
                             frame: None,
                         }),
                     }],
-                    resolved: None,
+                    ..Transformation::new()
                 },
-                mode: None,
-                native_options: std::collections::BTreeMap::new(),
-                source_settings: std::collections::BTreeMap::new(),
-            })),
+            ))),
         ),
     ];
     let objects = vec![
@@ -1460,20 +1380,15 @@ fn a_chamfer_with_two_edge_sets_links_its_one_setback_to_both() {
     ]);
     let literal = |value| Some(Dimension::Literal(PositiveLength::new(value).unwrap()));
     let set = || ChamferSet {
-        edges: unread_sel(),
         size: Some(ChamferSize::Distances {
             first: literal(1.0),
             second: literal(2.0),
         }),
-        reference: None,
-        flip: None,
-        measure: None,
+        ..ChamferSet::new(unread_sel())
     };
     let chamfer = FeatureOperation::Chamfer(Box::new(Chamfer {
         sets: vec![set(), set()],
-        controls: BlendControls::default(),
-        native_options: std::collections::BTreeMap::new(),
-        source_settings: std::collections::BTreeMap::new(),
+        ..Chamfer::new(BlendControls::default())
     }));
     let objects = vec![
         (0, 1, nm),
@@ -1544,15 +1459,12 @@ fn mismatched_slot_value_quantity_or_domain_keeps_literal_and_charges_loss() {
                     size: Some(FilletSize::Radius(Dimension::Literal(
                         PositiveLength::new(radius).unwrap(),
                     ))),
-                    profile: None,
-                    weight: None,
+                    ..FilletSection::new()
                 },
                 spine: None,
                 hold: [None, None],
             }],
-            controls: BlendControls::default(),
-            native_options: std::collections::BTreeMap::new(),
-            source_settings: std::collections::BTreeMap::new(),
+            ..Fillet::new(BlendControls::default())
         }))
     };
     let features = vec![
@@ -1600,7 +1512,7 @@ fn named_sketch_dimensions_link_to_parameters_and_diameter_prefers_tail() {
         DistanceAxis, EntityDefinition, Operand, PlanarCurve, RadialMeasure, SketchConstraint,
         SketchEntity, SketchRelation,
     };
-    use cadmpeg_ir::design::options::NativeOptions;
+
     use cadmpeg_ir::math::Point2;
     use cadmpeg_ir::scalar::{Length, PositiveLength};
     use cadmpeg_ir::units::FinitePoint2;
@@ -1656,31 +1568,19 @@ fn named_sketch_dimensions_link_to_parameters_and_diameter_prefers_tail() {
             },
         ),
     ] {
-        ir.design.sketch_entities.push(SketchEntity {
+        ir.design.sketch_entities.push(SketchEntity::new(
             id,
-            sketch: sketch.id.clone(),
-            definition: EntityDefinition::Free(curve),
-            roles: Vec::new(),
-            construction: None,
-            centerline: None,
-            native: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-            native_ref: None,
-        });
+            sketch.id.clone(),
+            EntityDefinition::Free(curve),
+        ));
     }
     let start_idx = ir.design.sketch_constraints.len();
     let push_constraint = |ir: &mut cadmpeg_ir::CadIr, member: u32, relation: SketchRelation<_>| {
-        ir.design.sketch_constraints.push(SketchConstraint {
-            id: crate::sketches::constraint_id(profile, member),
-            sketch: sketch.id.clone(),
+        ir.design.sketch_constraints.push(SketchConstraint::new(
+            crate::sketches::constraint_id(profile, member),
+            sketch.id.clone(),
             relation,
-            name: None,
-            active: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-            native_ref: None,
-        });
+        ));
     };
     push_constraint(
         &mut ir,
@@ -1730,7 +1630,9 @@ fn named_sketch_dimensions_link_to_parameters_and_diameter_prefers_tail() {
     diam[140..144].copy_from_slice(&77_u32.to_le_bytes());
     diam[190..194].copy_from_slice(&77_u32.to_le_bytes());
     diam[194..202].copy_from_slice(&0.010_f64.to_le_bytes());
-    let without_tail = diam.clone();
+    let diameter_header = diam.clone();
+    diam[15 - 8] = 0x01;
+    let radius_header = diam.clone();
     diam.extend_from_slice(&0.020_f64.to_le_bytes());
     diam.extend_from_slice(&[0x01, 0x00, 0x01, 0x00]);
     diam.extend_from_slice(&2_u32.to_le_bytes());
@@ -1740,16 +1642,18 @@ fn named_sketch_dimensions_link_to_parameters_and_diameter_prefers_tail() {
         (300, "SketchLen", NmOwner::None),
         (301, "SketchDiam", NmOwner::None),
         (302, "MismatchLen", NmOwner::None),
-        (303, "HeaderDiam", NmOwner::None),
-        (304, "LooseDiam", NmOwner::None),
+        (303, "RadiusHeader", NmOwner::None),
+        (304, "DiameterHeader", NmOwner::None),
+        (305, "LooseRadiusHeader", NmOwner::None),
     ]);
     let objects = vec![
         (0, 1, nm),
         (1, 300, jdim_payload(1, 0.050, None, 52)),
         (1, 301, diam),
         (1, 302, jdim_payload(1, 0.050, None, 52)),
-        (1, 303, without_tail.clone()),
-        (1, 304, without_tail),
+        (1, 303, radius_header.clone()),
+        (1, 304, diameter_header),
+        (1, 305, radius_header),
     ];
     let (cluster_bytes, map_bytes, tt_bytes) = build_psm_streams(&classes, &objects);
     let maps = [(0, SpaceMap::parse(&map_bytes).unwrap())];
@@ -1771,15 +1675,19 @@ fn named_sketch_dimensions_link_to_parameters_and_diameter_prefers_tail() {
             .iter()
             .map(|loss| loss.code.local_code())
             .collect::<Vec<_>>(),
-        ["parameters.link-mismatch"]
+        ["parameters.diameter-assumed", "parameters.link-mismatch"]
     );
-    let loose = param_named(&ir, "LooseDiam").value.as_ref();
+    let loose = param_named(&ir, "DiameterHeader").value.as_ref();
     let header = cadmpeg_ir::scalar::FiniteReal::new(10.0).unwrap();
     assert_eq!(loose, Some(&ParameterValue::Number(header)));
     let len_param = param_named(&ir, "SketchLen");
     let diam_param = param_named(&ir, "SketchDiam");
-    let header_param = param_named(&ir, "HeaderDiam");
-    for param in [diam_param, header_param] {
+    let header_param = param_named(&ir, "RadiusHeader");
+    for param in [
+        diam_param,
+        header_param,
+        param_named(&ir, "LooseRadiusHeader"),
+    ] {
         assert_eq!(
             param.value,
             Some(ParameterValue::Number(
@@ -1831,22 +1739,17 @@ fn mismatched_sketch_dimension_link_emits_parameter_link_mismatch() {
         2_u64,
     );
     let mut ir = CadIr::empty();
-    ir.design.sketch_constraints.push(SketchConstraint {
-        id: crate::sketches::constraint_id(10, 302),
-        sketch: sketch.clone(),
-        name: None,
-        relation: SketchRelation::Distance {
+    ir.design.sketch_constraints.push(SketchConstraint::new(
+        crate::sketches::constraint_id(10, 302),
+        sketch.clone(),
+        SketchRelation::Distance {
             a: Operand::Entity(p0),
             b: Operand::Entity(p1),
             along: Some(DistanceAxis::Horizontal),
             doubled: None,
             value: Dimension::Literal(Length::new(10.0).unwrap()),
         },
-        active: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-        native_ref: None,
-    });
+    ));
     let scope_sketches = BTreeMap::from([(sketch, BTreeSet::from([10_u32]))]);
     let param_id = ParameterId::compose(
         &cadmpeg_ir::identity_namespace!("solidedge", "model", "parameter"),

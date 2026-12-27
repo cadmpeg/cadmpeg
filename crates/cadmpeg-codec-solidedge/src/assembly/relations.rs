@@ -12,9 +12,10 @@
 //! Every relation becomes a record of the native arena `assembly_relations`
 //! with its operand occurrences, the identifier of the pick object of each
 //! operand, its local plane point and normal, its offset or angle, its flag
-//! bits and its dimension object. Active zero-offset planar and 56-byte or
-//! 64-byte axial relations whose placed picks pass geometric verification emit
-//! typed `Coincident` or `Concentric` joints alongside their native records.
+//! bits and its dimension object. Active planar relations (fixed offset as
+//! `Coincident`, free offset as `Parallel`) and 56-byte or 64-byte axial
+//! relations whose placed picks pass geometric verification emit typed joints
+//! alongside their native records.
 //! Relations that remain native-only add `assembly.relation-not-typed` once
 //! with the reason counts (suppressed, failed geometric verification, non-zero
 //! offset, reference-plane pick, unread controls, unknown state, or relation
@@ -33,34 +34,39 @@ use cadmpeg_ir::design::construction::{
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::{ContainerId, FeatureId};
-use cadmpeg_ir::design::ops::shared::{Alignment, Joint, JointConnector, JointKind};
+use cadmpeg_ir::design::ops::shared::{
+    Alignment, Joint, JointConnector, JointKind, TangentContact,
+};
 use cadmpeg_ir::design::selection::{
     Anchor, OrderedSelection, PickContext, PickTarget, Picked, Witness,
 };
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::parallel;
+use cadmpeg_ir::geometry::analytic::CylinderSurface;
+use cadmpeg_ir::geometry::{parallel, InlineSurface};
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::topology::Sense;
+use cadmpeg_ir::topology::{Sense, Unstated};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::reference::ReferenceRule;
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use serde::Serialize;
 
-use crate::extents::MM_PER_M;
+use crate::collection;
 use crate::layout::{
     assembly_angular, assembly_angular_operand, assembly_axial, assembly_axial_compact,
     assembly_axis_pick, assembly_center_plane, assembly_coordinate_system, assembly_gear,
     assembly_ground, assembly_planar, assembly_plane_pick, assembly_point, assembly_ratio_value,
-    assembly_rigid_set, assembly_tangent, constraint_entry, constraints_collection,
-    old_constraint_entry, old_constraints_collection,
+    assembly_rigid_set, assembly_tangent, old_constraint_entry, old_constraints_collection,
+    references_collection,
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
+use crate::slots::{real_at, unit_axes, unit_axis};
+use crate::units::MM_PER_M;
 
 type OperandGroup = (usize, Option<usize>, usize);
 
@@ -106,8 +112,12 @@ const ONE: u32 = 1;
 const AXIAL_COMPACT_TAILS: [u32; 3] = [0, 1, 3];
 /// The `u32` word at offset 52 of a tangent relation (§9.7).
 const TANGENT_TAIL: u32 = 4;
-/// The byte of a relation list entry after the object identifier (§9.5).
-const ENTRY_MARK: u8 = 0;
+/// Offset of the `f64` clearance/offset in metres inside a tangent relation (§9.7).
+const TANGENT_OFFSET: usize = 24;
+/// Cylinder pick tag byte and radius-vector offset inside `CLSID_JMembassy` (§9.7).
+const CYLINDER_TAG: u8 = 23;
+const CYLINDER_RADIUS_VECTOR: usize = 71;
+const CYLINDER_PICK_LEN: usize = 95;
 /// Bit of a planar relation's flags that marks opposed plane normals (§9.7).
 const OPPOSED_FLAG: u32 = 0x2;
 /// Bit of a planar relation's flags that marks a free (floating) offset (§9.7).
@@ -159,10 +169,7 @@ fn vec3_at(bytes: &[u8], at: usize) -> Option<[f64; 3]> {
 }
 
 fn stored_unit(direction: [f64; 3]) -> Option<UnitVector3> {
-    let direction = Vector3::from(direction);
-    ((direction.norm() - 1.0).abs() <= EPS_UNIT_VEC)
-        .then(|| UnitVector3::normalized(direction))
-        .flatten()
+    unit_axis(direction.into(), EPS_UNIT_VEC)
 }
 
 /// Header tag and plane-geometry marker inside a `JAsmRefPlane` object (§9.7).
@@ -192,11 +199,11 @@ fn asm_ref_plane_pick(bytes: &[u8]) -> Option<PlaneRecord> {
     let point = vec3_at(bytes, frame_at)?;
     let normal = vec3_at(bytes, frame_at + 24)?;
     let x_axis = vec3_at(bytes, frame_at + 48)?;
-    let n_unit = stored_unit(normal)?;
-    let x_unit = stored_unit(x_axis)?;
-    if n_unit.as_raw().dot(*x_unit.as_raw()).abs() > EPS_UNIT_VEC {
-        return None;
-    }
+    unit_axes(
+        [normal, x_axis].map(Vector3::from),
+        EPS_UNIT_VEC,
+        EPS_UNIT_VEC,
+    )?;
     Some(PlaneRecord {
         point: point.map(|value| value * MM_PER_M),
         normal,
@@ -231,12 +238,40 @@ fn axis_pick(bytes: &[u8]) -> Option<LocalPick> {
     Some((point, stored_unit(direction)?))
 }
 
+fn cylinder_pick(bytes: &[u8]) -> Option<(LocalPick, f64)> {
+    if bytes.len() < CYLINDER_PICK_LEN
+        || View::u16_le_at(bytes, assembly_axis_pick::MARKER)? != assembly_axis_pick::MARKER_VALUE
+        || *bytes.get(assembly_axis_pick::TAG)? != CYLINDER_TAG
+    {
+        return None;
+    }
+    let point = vec3_at(bytes, assembly_axis_pick::POINT)?;
+    let direction = vec3_at(bytes, assembly_axis_pick::DIRECTION)?;
+    let radius_vec = Vector3::from(vec3_at(bytes, CYLINDER_RADIUS_VECTOR)?);
+    let axis = stored_unit(direction)?;
+    let radius_dir = UnitVector3::normalized(radius_vec)?;
+    if axis.as_raw().dot(*radius_dir.as_raw()).abs() > EPS_UNIT_VEC {
+        return None;
+    }
+    let radius_mm = radius_vec.norm() * MM_PER_M;
+    if !radius_mm.is_finite() || radius_mm <= EPS_COINCIDENT_MM {
+        return None;
+    }
+    let point = FinitePoint3::new(Point3::from(point.map(|value| value * MM_PER_M)))?;
+    Some(((point, axis), radius_mm))
+}
+
 type LocalPick = (FinitePoint3, UnitVector3);
 
 enum TypedRelation {
     Planar {
         opposed: bool,
         offset_mm: Option<f64>,
+        occurrences: [Option<OccurrenceId>; 2],
+        planes: [LocalPick; 2],
+    },
+    PlanarParallel {
+        opposed: bool,
         occurrences: [Option<OccurrenceId>; 2],
         planes: [LocalPick; 2],
     },
@@ -249,6 +284,11 @@ enum TypedRelation {
         axes: [LocalPick; 2],
         distance_mm: f64,
     },
+    TangentCylinder {
+        occurrences: [OccurrenceId; 2],
+        cylinders: [(LocalPick, f64); 2],
+        contact: TangentContact,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -256,7 +296,6 @@ enum UntypedReason {
     Suppressed,
     UnreadControls,
     RefPlane,
-    FreeOffset,
     NonZeroOffset,
     UnknownState,
     VerificationFailed(&'static str),
@@ -347,24 +386,39 @@ fn typed_joint(typed: &TypedRelation) -> Result<Joint, CodecError> {
                 None => None,
             };
             Ok(Joint {
-                connectors: [first, second],
-                kind: JointKind::Coincident { offset },
                 alignment: Some(if *opposed {
                     Alignment::Opposed
                 } else {
                     Alignment::Aligned
                 }),
-                native_options: BTreeMap::new(),
-                source_settings: BTreeMap::new(),
+                ..Joint::new([first, second], JointKind::Coincident { offset })
             })
         }
-        TypedRelation::Axial { occurrences, axes } => Ok(Joint {
-            connectors: axial_connectors(occurrences, axes)?,
-            kind: JointKind::Concentric,
-            alignment: None,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-        }),
+        TypedRelation::PlanarParallel {
+            opposed,
+            occurrences,
+            planes,
+        } => {
+            let mut connectors = Vec::with_capacity(2);
+            for (occurrence, &(origin, normal)) in occurrences.iter().zip(planes) {
+                connectors.push(plane_connector(occurrence.clone(), origin, normal));
+            }
+            let [first, second] = connectors
+                .try_into()
+                .map_err(|_| CodecError::malformed("expected two planar connectors"))?;
+            Ok(Joint {
+                alignment: Some(if *opposed {
+                    Alignment::Opposed
+                } else {
+                    Alignment::Aligned
+                }),
+                ..Joint::new([first, second], JointKind::Parallel)
+            })
+        }
+        TypedRelation::Axial { occurrences, axes } => Ok(Joint::new(
+            axial_connectors(occurrences, axes)?,
+            JointKind::Concentric,
+        )),
         TypedRelation::AxialDistance {
             occurrences,
             axes,
@@ -374,16 +428,55 @@ fn typed_joint(typed: &TypedRelation) -> Result<Joint, CodecError> {
                 Length::new(*distance_mm)
                     .ok_or_else(|| CodecError::malformed("non-finite axial distance"))?,
             );
-            Ok(Joint {
-                connectors: axial_connectors(occurrences, axes)?,
-                kind: JointKind::Distance {
+            Ok(Joint::new(
+                axial_connectors(occurrences, axes)?,
+                JointKind::Distance {
                     distance: Some(distance),
                     limits: None,
                 },
-                alignment: None,
-                native_options: BTreeMap::new(),
-                source_settings: BTreeMap::new(),
-            })
+            ))
+        }
+        TypedRelation::TangentCylinder {
+            occurrences,
+            cylinders,
+            contact,
+        } => {
+            let mut connectors = Vec::with_capacity(2);
+            for (occurrence, &((origin, axis), radius_mm)) in occurrences.iter().zip(cylinders) {
+                let ref_dir = ReferenceRule::SOLID_EDGE_PLANE.direction(axis);
+                let surface = CylinderSurface::try_new(
+                    origin.get(),
+                    *axis.as_raw(),
+                    *ref_dir.as_raw(),
+                    radius_mm,
+                )
+                .map_err(CodecError::malformed)?;
+                let pick = Picked {
+                    context: Some(PickContext::Occurrence(
+                        [occurrence.clone()].into_iter().collect(),
+                    )),
+                    witness: Some(Witness {
+                        point: Some(origin),
+                        direction: Some(axis),
+                        surface: Some(InlineSurface::Cylinder(surface)),
+                        ..Witness::default()
+                    }),
+                    ..Picked::new(PickTarget::Native { within: None })
+                };
+                connectors.push(JointConnector::Entity(OrderedSelection::one(
+                    Anchor::Current,
+                    pick,
+                )));
+            }
+            let connectors: [JointConnector; 2] = connectors
+                .try_into()
+                .map_err(|_| CodecError::malformed("expected two cylinder connectors"))?;
+            Ok(Joint::new(
+                connectors,
+                JointKind::Tangent {
+                    contact: Some(*contact),
+                },
+            ))
         }
     }
 }
@@ -431,6 +524,7 @@ fn verify_planar(
     operands: &[OperandRecord],
     opposed: bool,
     offset_mm: f64,
+    free_offset: bool,
 ) -> Result<TypedRelation, &'static str> {
     let [first, second] = operands else {
         return Err("operand count is not two");
@@ -462,6 +556,13 @@ fn verify_planar(
     let (_, distance) = parallel::planes(placed1, placed2, EPS_PARALLEL_SINE)
         .filter(|(sense, _)| *sense == stated)
         .ok_or("plane normal sense mismatch")?;
+    if free_offset {
+        return Ok(TypedRelation::PlanarParallel {
+            opposed,
+            occurrences: [first.occurrence.clone(), second.occurrence.clone()],
+            planes,
+        });
+    }
     if (distance - offset_mm).abs() > EPS_COINCIDENT_MM {
         return Err(if offset_mm.abs() <= EPS_ZERO_OFFSET_MM {
             "non-coplanar planes"
@@ -520,6 +621,47 @@ fn verify_axial(
             distance_mm: offset_mm,
         })
     }
+}
+
+fn verify_tangent(
+    cluster: &Cluster<'_>,
+    placements: &Placements,
+    operands: &[OperandRecord],
+) -> Result<TypedRelation, &'static str> {
+    let [first, second] = operands else {
+        return Err("operand count is not two");
+    };
+    let (Some(occ1), Some(occ2)) = (&first.occurrence, &second.occurrence) else {
+        return Err("missing occurrence");
+    };
+    let local = |operand: &OperandRecord| {
+        operand
+            .pick
+            .and_then(|id| cluster.object(id))
+            .and_then(|object| cylinder_pick(object.bytes))
+            .ok_or("unreadable cylinder pick")
+    };
+    let cylinders = [local(first)?, local(second)?];
+    let placed1 = placed_pick(placements, first, cylinders[0].0)?;
+    let placed2 = placed_pick(placements, second, cylinders[1].0)?;
+    let (_, distance) =
+        parallel::lines(placed1, placed2, EPS_PARALLEL_SINE).ok_or("non-parallel axes")?;
+    let r1 = cylinders[0].1;
+    let r2 = cylinders[1].1;
+    let contact = if (distance - (r1 + r2)).abs() <= EPS_COINCIDENT_MM {
+        TangentContact::Outside
+    } else if (r1 - r2).abs() > EPS_COINCIDENT_MM
+        && (distance - (r1 - r2).abs()).abs() <= EPS_COINCIDENT_MM
+    {
+        TangentContact::Inside
+    } else {
+        return Err("non-tangent cylinders");
+    };
+    Ok(TypedRelation::TangentCylinder {
+        occurrences: [occ1.clone(), occ2.clone()],
+        cylinders,
+        contact,
+    })
 }
 
 /// One relation as the native arena states it.
@@ -594,24 +736,8 @@ fn expect_word(bytes: &[u8], at: usize, want: u32, notes: &mut Vec<String>) -> R
     Ok(())
 }
 
-fn list_frame(bytes: &[u8], count: usize) -> (Option<usize>, usize, bool) {
-    if bytes.get(old_constraints_collection::FORM) == Some(&1) {
-        (
-            Some(old_constraints_collection::LEN),
-            old_constraint_entry::LEN,
-            true,
-        )
-    } else {
-        (
-            constraints_collection::COUNT
-                .checked_add(4)
-                .and_then(|at| at.checked_add(count.div_ceil(8))),
-            constraint_entry::LEN,
-            false,
-        )
-    }
-}
-
+/// The relations of the relation list (§9.5). Form 1 has entries of its own;
+/// the other forms are the entries of an occurrence list.
 fn listing(cluster: &Cluster<'_>, types: &TypeTable, losses: &mut Vec<LossNote>) -> Vec<u32> {
     let Some(object) = cluster
         .objects()
@@ -620,81 +746,43 @@ fn listing(cluster: &Cluster<'_>, types: &TypeTable, losses: &mut Vec<LossNote>)
         return Vec::new();
     };
     let bytes = object.bytes;
-    let unread = |reason: String| {
-        SolidEdgeLossCode::AssemblyRelationUnread.note(format!(
-            "the relation list {reason}; the relations are not transferred"
-        ))
-    };
-    let Some(count) = View::u32_le_at(bytes, constraints_collection::COUNT) else {
-        losses.push(unread("states no readable count".into()));
+    if View::u32_le_at(bytes, references_collection::COUNT).is_none() {
+        losses.push(
+            SolidEdgeLossCode::AssemblyRelationUnread
+                .note("the relation list states no count; the relations are not transferred"),
+        );
         return Vec::new();
-    };
-    let Ok(declared) = usize::try_from(count) else {
-        losses.push(unread(format!(
-            "states the count {count}, which is too large"
-        )));
-        return Vec::new();
-    };
-    let (first, stride, wide) = list_frame(bytes, declared);
-    if wide {
-        losses.push(SolidEdgeLossCode::AssemblyOldListAssumed.note(
-            "collection form 1 uses a four-byte prefix after the count and eight-byte entries; the second word is reported as an uninterpreted entry control",
-        ));
     }
-    let form = bytes.get(old_constraints_collection::FORM).copied();
-    if let Some(form) = form.filter(|form| !wide && *form != 3) {
+    let found = collection::listing(bytes);
+    let ids: Vec<u32> = if bytes.get(references_collection::FORM) == Some(&1) {
+        let (rows, _) = bytes[old_constraints_collection::LEN.min(bytes.len())..]
+            .as_chunks::<{ old_constraint_entry::LEN }>();
+        let rows = rows.iter().take(found.declared);
+        let controls: BTreeSet<Option<u32>> = rows
+            .clone()
+            .map(|row| View::u32_le_at(row, old_constraint_entry::CONTROL))
+            .collect();
         losses.push(SolidEdgeLossCode::AssemblyOldListAssumed.note(format!(
-            "collection form {form} is neither 1 nor 3; the list is read as form 3"
+            "collection form 1 is read with a four-byte control after the count and eight-byte \
+             entries; the second words {controls:?} are not interpreted"
         )));
-    }
-    let room = first
-        .and_then(|first| bytes.len().checked_sub(first))
-        .map_or(0, |rest| rest / stride);
-    if declared > room {
-        losses.push(SolidEdgeLossCode::AssemblyRelationUnread.note(format!(
-            "the relation list states {declared} relation(s) and holds {room} entries; \
-             the others are not transferred"
-        )));
-    }
-    let mut ids = Vec::new();
-    let Some(first) = first else {
-        return ids;
+        rows.filter_map(|row| View::u32_le_at(row, old_constraint_entry::OBJECT))
+            .collect()
+    } else {
+        if let Some(form) = found.assumed_form {
+            losses.push(SolidEdgeLossCode::AssemblyOldListAssumed.note(format!(
+                "collection form {form} is neither 1 nor 3; the list is read as form 3"
+            )));
+        }
+        found.entries.iter().map(|entry| entry.object).collect()
     };
-    for index in 0..declared.min(room) {
-        let Some(at) = index
-            .checked_mul(stride)
-            .and_then(|offset| first.checked_add(offset))
-        else {
-            break;
-        };
-        let id = at
-            .checked_add(constraint_entry::OBJECT)
-            .and_then(|object| View::u32_le_at(bytes, object));
-        let mark = at
-            .checked_add(constraint_entry::MARK)
-            .and_then(|mark| bytes.get(mark).copied());
-        if wide {
-            if let Some(id) = id {
-                ids.push(id);
-                let control = View::u32_le_at(bytes, at + old_constraint_entry::CONTROL);
-                losses.push(SolidEdgeLossCode::AssemblyOldListAssumed.note(format!(
-                    "entry {index} second word is {control:?}; read as an entry control"
-                )));
-            }
-            continue;
-        }
-        match (id, mark) {
-            (Some(id), Some(ENTRY_MARK)) => ids.push(id),
-            (Some(_), Some(mark)) => {
-                losses.push(SolidEdgeLossCode::AssemblyRelationUnread.note(format!(
-                    "entry {index} of the relation list has the mark {mark:#x}, not \
-                     {ENTRY_MARK:#x}; it is not transferred"
-                )));
-            }
-            _ => losses.push(SolidEdgeLossCode::AssemblyRelationUnread.note(format!(
-                "entry {index} of the relation list is unreadable; it is not transferred"
-            ))),
-        }
+    if ids.len() < found.declared {
+        losses.push(SolidEdgeLossCode::AssemblyRelationUnread.note(format!(
+            "the relation list states {} relation(s) and {} entries read; the others are not \
+             transferred",
+            found.declared,
+            ids.len()
+        )));
     }
     ids
 }
@@ -754,7 +842,7 @@ fn ground(placements: &Placements, object: &Object<'_>) -> Result<Relation, Stri
     }
     let reference = word(bytes, assembly_ground::REFERENCE)?;
     let placed = operand(placements, reference)?;
-    let frame = super::rigid(super::stored_matrix(
+    let frame = crate::placement::rigid(crate::placement::stored_matrix(
         bytes,
         assembly_ground::ROTATION,
         assembly_ground::TRANSLATION,
@@ -994,10 +1082,7 @@ fn placement(
                 ) {
                     return Err(format!("ratio object {id:#x} has another class"));
                 }
-                if value.bytes.len() < assembly_ratio_value::LEN {
-                    return Err(format!("ratio object {id:#x} is truncated"));
-                }
-                real(value.bytes, assembly_ratio_value::VALUE)
+                real_at(&value, assembly_ratio_value::VALUE, "ratio")
             });
             record.ratio_values = Some(values.map(Result::ok));
             expect_word(bytes, assembly_gear::ONE, ONE, &mut notes)?;
@@ -1026,10 +1111,15 @@ fn placement(
                 untyped_reason = Some(UntypedReason::RefPlane);
             } else if record.suppressed.is_none() {
                 untyped_reason = Some(UntypedReason::UnknownState);
-            } else if flags & FREE_OFFSET_FLAG != 0 {
-                untyped_reason = Some(UntypedReason::FreeOffset);
             } else {
-                match verify_planar(placements, &record.operands, opposed, offset_mm) {
+                let free_offset = flags & FREE_OFFSET_FLAG != 0;
+                match verify_planar(
+                    placements,
+                    &record.operands,
+                    opposed,
+                    offset_mm,
+                    free_offset,
+                ) {
                     Ok(verified) => typed = Some(verified),
                     Err(reason) => untyped_reason = Some(UntypedReason::VerificationFailed(reason)),
                 }
@@ -1090,10 +1180,26 @@ fn placement(
             check_len(bytes, assembly_tangent::LEN, "tangent relation")?;
             record.operands = pair(cluster, types, placements, bytes)?;
             record.kind = "tangent";
+            let offset_mm = real(bytes, TANGENT_OFFSET)? * MM_PER_M;
+            record.offset = Some(offset_mm);
             record.suppressed = relation_suppressed(bytes, assembly_tangent::ONE, &mut notes)?;
             record.flags = Some(word(bytes, assembly_tangent::FLAGS)?);
             record.dimension = Some(word(bytes, assembly_tangent::DIMENSION)?);
             expect_word(bytes, assembly_tangent::TAIL, TANGENT_TAIL, &mut notes)?;
+            if record.suppressed == Some(true) {
+                untyped_reason = Some(UntypedReason::Suppressed);
+            } else if record.operands.iter().any(|op| op.reference == 0) {
+                untyped_reason = Some(UntypedReason::RefPlane);
+            } else if record.suppressed.is_none() {
+                untyped_reason = Some(UntypedReason::UnknownState);
+            } else if offset_mm.abs() > EPS_ZERO_OFFSET_MM {
+                untyped_reason = Some(UntypedReason::NonZeroOffset);
+            } else {
+                match verify_tangent(cluster, placements, &record.operands) {
+                    Ok(verified) => typed = Some(verified),
+                    Err(reason) => untyped_reason = Some(UntypedReason::VerificationFailed(reason)),
+                }
+            }
         }
     }
     if typed.is_none() && untyped_reason.is_none() {
@@ -1302,20 +1408,14 @@ pub(super) fn project(
         let Some(reference) = relation.grounded else {
             if let Some(typed) = &relation.typed {
                 joints.push(Feature {
-                    id: joint_id(relation.record.object),
-                    name: None,
                     suppressed: relation.record.suppressed.map(Dimension::Literal),
-                    definition: FeatureDefinition {
-                        operation: FeatureOperation::Joint(Box::new(typed_joint(typed)?)),
-                        assembly: None,
-                        refine: None,
-                        fuzzy_tolerance: None,
-                    },
-                    placement: None,
-                    component: None,
-                    driven_by: None,
-                    unstated: None,
                     native_ref: cadmpeg_ir::native::native_record_id(relation.record.id.clone()),
+                    ..Feature::new(
+                        joint_id(relation.record.object),
+                        FeatureDefinition::new(FeatureOperation::Joint(Box::new(typed_joint(
+                            typed,
+                        )?))),
+                    )
                 });
                 continue;
             }
@@ -1375,6 +1475,7 @@ pub(super) fn project(
                     "occurrence object {reference:#x} has an unknown grounding state; grounding \
                      is not transferred"
                 )));
+                ir.scope_entry(root).unstated = Some(Unstated::Members);
             }
         }
         let Err(reason) = &placed.transform else {
@@ -1413,7 +1514,6 @@ pub(super) fn project(
                 UntypedReason::Suppressed => format!("{count} suppressed"),
                 UntypedReason::UnreadControls => format!("{count} with unread control bytes"),
                 UntypedReason::RefPlane => format!("{count} using a reference plane"),
-                UntypedReason::FreeOffset => format!("{count} with free offset"),
                 UntypedReason::NonZeroOffset => format!("{count} with non-zero offset"),
                 UntypedReason::UnknownState => format!("{count} with unknown relation state"),
                 UntypedReason::VerificationFailed(check) => {

@@ -6,14 +6,14 @@ use std::collections::HashMap;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimits};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::edit::state_view::CurrentResult;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::document::{CadIr, Topology};
-use cadmpeg_ir::geometry::carrier_use::reach_named_carriers;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
-use cadmpeg_ir::topology::body_reach::{BodyIndex, ReachedIds, UsedRecord};
+use cadmpeg_ir::queries::carrier_use::reach_bodies;
+use cadmpeg_ir::queries::state_view::CurrentResult;
+use cadmpeg_ir::topology::body_reach::BodyIndex;
 use cadmpeg_ir::topology::BodyKind;
 use serde_json::Value;
 
@@ -39,7 +39,7 @@ pub(super) struct StoredRequest<'a> {
     pub tessellations: &'a [cadmpeg_ir::tessellation::TessellationId],
     pub native_options: &'a cadmpeg_ir::design::options::NativeOptions,
     pub has_later_features: bool,
-    pub body_counter: u64,
+    pub body_counter: &'a crate::body_counter::BodyCounter<FeatureId>,
     pub encoding: Encoding,
     pub step_exporter: Option<crate::StepExporter>,
 }
@@ -66,6 +66,7 @@ pub(super) fn import(
         .scope
         .ok_or_else(|| refuse("stored feature has no design scope"))?;
     let topology = source_topology(
+        &ctx.policy().limits,
         request.ir,
         scope,
         request.configuration,
@@ -74,17 +75,10 @@ pub(super) fn import(
         request.has_later_features,
     )?;
     let subset = selected_bodies(ctx, &topology, request.bodies)?;
-    let names: Vec<String> = request
-        .bodies
-        .iter()
-        .enumerate()
-        .map(|(index, _)| {
-            format!(
-                "Body{}",
-                request.body_counter + cadmpeg_core::decode::u64_from_index(index) + 1
-            )
-        })
-        .collect();
+    let names = request
+        .body_counter
+        .preview_implicit(request.bodies.len())
+        .ok_or_else(|| refuse("SolidCraft body counter is unavailable"))?;
     let boundary = super::import::boundary_ir(request.ir, &subset, scope);
     let (mut record, blob) = super::import::record(
         &boundary,
@@ -104,6 +98,7 @@ pub(super) fn import(
 }
 
 fn source_topology(
+    limits: &ResourceLimits,
     ir: &CadIr,
     scope: &ProductDefinitionId,
     configuration: Option<&ConfigurationId>,
@@ -113,12 +108,7 @@ fn source_topology(
 ) -> Result<Topology, CodecError> {
     let position = Position::After(Member::Feature(feature_id.clone()));
     if let Some((_, state)) = ir
-        .usable_state_at(
-            scope,
-            configuration,
-            [&position],
-            &ResourceLimits::default(),
-        )
+        .usable_state_at(scope, configuration, [&position], limits)
         .map_err(CodecError::ResourceLimit)?
     {
         if state.poses().is_empty() && state.instance_bodies().is_empty() {
@@ -174,8 +164,6 @@ fn selected_bodies(
             return Err(refuse("stored feature repeats a body"));
         }
     }
-    let index = BodyIndex::new(topology);
-    let mut reached = ReachedIds::default();
     for id in ids {
         let body = topology
             .bodies
@@ -192,11 +180,8 @@ fn selected_bodies(
                 "stored body {id} must own exactly one region"
             )));
         }
-        index.walk(UsedRecord::Body(id), |record| {
-            reached.insert(record.as_str())
-        });
     }
-    reach_named_carriers(ctx, topology, &mut reached)?;
+    let reached = reach_bodies(ctx, &BodyIndex::new(topology), topology, ids)?;
     let mut subset = topology.subset(|id| reached.contains(id));
     let place = |body: &BodyId| order.get(body).copied();
     subset.bodies.sort_by_key(|body| place(&body.id));

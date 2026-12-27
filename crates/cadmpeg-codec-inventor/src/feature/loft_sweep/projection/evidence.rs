@@ -770,8 +770,11 @@ fn loft_in(
                             &curve_points(0, tag.first_curve),
                             &curve_points(1, tag.last_curve),
                         )?;
-                        analytic_first.insert(tag.first_curve);
-                        analytic_last.insert(tag.last_curve);
+                        if !analytic_first.insert(tag.first_curve)
+                            || !analytic_last.insert(tag.last_curve)
+                        {
+                            return None;
+                        }
                     }
                 }
             }
@@ -916,21 +919,23 @@ fn loft_owned_consistent(
             let Some(record) = LegacyRecord::read(attribute) else {
                 return false;
             };
-            if !record.names_source(generator) {
+            let [(source, -1)] = record.names[..] else {
+                continue;
+            };
+            if source != i64::from(generator) {
                 continue;
             }
             if !faces.contains(id.as_str()) {
                 return false;
             }
-            matches!(record.names[..], [(_, -1)])
-                && if name == LEGACY_CAP_CLASS {
-                    matches!(record.tail[..], [0, section, 260] if uses(section))
-                } else {
-                    legacy_side_groups(&record.tail, sections).is_some_and(|(first, last)| {
-                        first.iter().all(|curve| first_curves.contains(curve))
-                            && last.iter().all(|curve| last_curves.contains(curve))
-                    })
-                }
+            if name == LEGACY_CAP_CLASS {
+                matches!(record.tail[..], [0, section, 260] if uses(section))
+            } else {
+                legacy_side_groups(&record.tail, sections).is_some_and(|(first, last)| {
+                    first.iter().all(|curve| first_curves.contains(curve))
+                        && last.iter().all(|curve| last_curves.contains(curve))
+                })
+            }
         } else {
             continue;
         };
@@ -1009,14 +1014,14 @@ pub(in crate::feature::loft_sweep) fn loft_proof(
         return Err(Unproved::Result);
     };
     match &*states.after(ctx, generator).map_err(Unproved::Codec)? {
-        StateModel::Model(model) => loft_result_in(
-            model.as_ref().into(),
-            generator,
-            sections,
-            &section_curves,
-            &curve_points,
-        )
-        .ok_or(Unproved::Result),
+        StateModel::Model(model) => {
+            let ir = model.as_ref().into();
+            loft_result_in(ir, generator, sections, &section_curves, &curve_points)
+                .and_then(|()| foreign_faces(ir, generator))
+                .filter(|foreign| *foreign == 0)
+                .map(|_| ())
+                .ok_or(Unproved::Result)
+        }
         StateModel::Unavailable => Err(Unproved::Result),
         StateModel::Failed => Err(Unproved::StateFailed),
         StateModel::Bounded(limit) => Err(Unproved::Bounded(*limit)),
@@ -1102,6 +1107,11 @@ fn joined_result(
         true,
     )
     .or_else(|| legacy_loft_in(ir, generator, sections, section_curves, curve_points, true))?;
+    foreign_faces(ir, generator)
+}
+
+/// The faces of the loft's body that the loft does not own.
+fn foreign_faces(ir: ResultGeometry<'_>, generator: u32) -> Option<usize> {
     let owned = owned_faces_in(ir, generator, true)
         .map(|faces| {
             faces

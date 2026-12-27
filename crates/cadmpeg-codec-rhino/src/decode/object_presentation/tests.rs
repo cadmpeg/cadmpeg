@@ -5,29 +5,29 @@ use cadmpeg_ir::appearance::AppearanceBinding;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::SourceObjectAssociation;
 
 use super::*;
 
 fn free_circle() -> CadIr {
     let mut ir = CadIr::empty();
     ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: CurveId::mint("rhino:object:curve#circle").expect("identity grammar"),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-            cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                2.0,
-            )
-            .expect("circle"),
+        source_object: Some(SourceObjectAssociation::new(
+            cadmpeg_ir::codec_id!("rhino"),
+            cadmpeg_core::nonblank_literal!("circle"),
         )),
-        source_object: Some(SourceObjectAssociation {
-            format: cadmpeg_ir::codec_id!("rhino"),
-            object_id: cadmpeg_core::nonblank_literal!("circle"),
-            geometry_role: None,
-            instance_path: Vec::new(),
-        }),
+        ..Curve::new(
+            CurveId::mint("rhino:object:curve#circle").expect("identity grammar"),
+            CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+                cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+                    Point3::new(0.0, 0.0, 0.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                    2.0,
+                )
+                .expect("circle"),
+            )),
+        )
     });
     ir
 }
@@ -35,9 +35,8 @@ fn free_circle() -> CadIr {
 fn state_with(display: ObjectDisplay) -> (Vec<LossNote>, Vec<AppearanceBinding>) {
     let mut ir = free_circle();
     let mut objects = ObjectPresentations::new();
-    record(
-        &mut objects,
-        ("circle".to_owned(), Vec::new()),
+    objects.insert(
+        "circle".to_owned(),
         ObjectPresentation {
             display,
             layer_index: None,

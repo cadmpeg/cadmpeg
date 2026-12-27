@@ -4,6 +4,7 @@ use crate::layout::mesh_separate_common_envelope as envelope;
 use crate::layout::mesh_separate_scope_tail as tail;
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::bytes::{take_reference, Reference};
 use cadmpeg_f3d_native::records::feature::mesh_operation::{
     DesignMeshOperation, DesignMeshSettings,
@@ -354,11 +355,7 @@ impl<'a> MeshOperationRecords<'a> {
         };
         let mut cursor = ScopeCursor(frame);
         let read = (|| -> Result<Result<(), MeshOperationFraming>, CodecError> {
-            if frame
-                .window()
-                .get(prefix::ZERO_RUN_9..prefix::FLAG + 1)
-                .is_none_or(|bytes| bytes.iter().any(|byte| *byte != 0))
-            {
+            if !zeros_in(frame.window(), prefix::ZERO_RUN_9..prefix::FLAG + 1) {
                 return Ok(Err(MeshOperationFraming("Separate source prefix")));
             }
             if cursor.0.seek(frame.start() + prefix::FLAG + 1).is_none() {
@@ -430,11 +427,7 @@ fn read_scope<'a>(
     };
     let mut cursor = ScopeCursor(frame);
     let read = (|| -> Result<Result<(), MeshOperationFraming>, CodecError> {
-        if frame
-            .window()
-            .get(prefix::ZERO_RUN_9..prefix::FLAG)
-            .is_none_or(|bytes| bytes.iter().any(|byte| *byte != 0))
-        {
+        if !zeros_in(frame.window(), prefix::ZERO_RUN_9..prefix::FLAG) {
             return Ok(Err(MeshOperationFraming("Separate scope prefix")));
         }
         if cursor.0.seek(frame.start() + prefix::FLAG).is_none() {

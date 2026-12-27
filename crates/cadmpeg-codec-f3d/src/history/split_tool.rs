@@ -2,7 +2,7 @@
 //! The faces that a face recipe in the tool group of a `Split` names, where the
 //! bodies of the step show the cut in the plane of these faces.
 
-use super::blend_spine::{edge_ends, edge_points};
+use super::blend_spine::edge_points;
 use super::face_operand_history::FaceOperandTransition;
 use super::face_recipe::own_name::faces_with_every_name;
 use super::face_recipe::MAX_FACE_RECIPE_MATCH_WORK;
@@ -13,36 +13,26 @@ use super::selection::{
 use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
 use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
+use cadmpeg_f3d_native::history_records::body_index::CompleteBodyIndex;
+use cadmpeg_f3d_native::history_records::face_points::{FaceBoundaries, VertexPositions};
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
-use cadmpeg_f3d_native::history_records::keyed_rows::KeyedRows;
 use cadmpeg_f3d_native::history_records::surface_rows::{Carrier, StateRows};
-use cadmpeg_f3d_native::history_records::{
-    AsmHistoricalCoedge, AsmHistoricalRelation, AsmHistoricalTopology,
-};
+use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
 use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
+use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
+use cadmpeg_ir::design::regions::linear_form::Side;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::units::UnitVector3;
 
 const SPLIT_PIECE_SIDE_TOLERANCE: f64 = 1.0e-6;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Side {
-    Across,
-    Above,
-    Below,
-}
-
 struct StateBodies<'a> {
     surfaces: StateRows<'a>,
-    regions: KeyedRows<'a, AsmHistoricalRelation>,
-    shells: KeyedRows<'a, AsmHistoricalRelation>,
-    faces: KeyedRows<'a, AsmHistoricalRelation>,
-    loops: KeyedRows<'a, AsmHistoricalRelation>,
-    coedges: KeyedRows<'a, AsmHistoricalRelation>,
-    edges: KeyedRows<'a, AsmHistoricalCoedge>,
-    ends: FastMap<i64, Option<[Point3; 2]>>,
+    bodies: CompleteBodyIndex<'a>,
+    boundaries: FaceBoundaries<'a>,
+    vertices: VertexPositions,
     interiors: FastMap<i64, Option<Point3>>,
 }
 
@@ -50,37 +40,26 @@ impl<'a> StateBodies<'a> {
     fn new(topology: &'a AsmHistoricalTopology) -> Self {
         Self {
             surfaces: StateRows::new(topology),
-            regions: KeyedRows::new(&topology.body_regions),
-            shells: KeyedRows::new(&topology.region_shells),
-            faces: KeyedRows::new(&topology.shell_faces),
-            loops: KeyedRows::new(&topology.face_loops),
-            coedges: KeyedRows::new(&topology.loop_coedges),
-            edges: KeyedRows::new(&topology.coedge_topology),
-            ends: edge_ends(topology),
+            bodies: CompleteBodyIndex::new(topology),
+            boundaries: FaceBoundaries::new(topology),
+            vertices: VertexPositions::new(topology),
             interiors: edge_points(topology),
         }
     }
 
     fn faces(&self, body: i64) -> Option<Vec<i64>> {
-        let mut faces = Vec::new();
-        for &region in self.regions.members(body)? {
-            for &shell in self.shells.members(region)? {
-                faces.extend_from_slice(self.faces.members(shell)?);
-            }
-        }
-        Some(faces)
+        self.bodies
+            .relation_faces(AsmHistoricalEntityKind::Body, body)
     }
 
     fn points(&self, body: i64) -> Option<Vec<Point3>> {
         let mut points = Vec::new();
         for face in self.faces(body)? {
-            for &ring in self.loops.members(face)? {
-                for &coedge in self.coedges.members(ring)? {
-                    let edge = self.edges.sole(coedge)?.edge;
-                    points.extend((*self.ends.get(&edge)?)?);
-                    points.extend(self.interiors.get(&edge).copied().flatten());
-                }
-            }
+            self.boundaries.visit_complete_edges(face, |edge| {
+                points.extend(self.vertices.edge_ends(edge)?);
+                points.extend(self.interiors.get(&edge).copied().flatten());
+                Some(())
+            })?;
         }
         Some(points)
     }
@@ -88,25 +67,15 @@ impl<'a> StateBodies<'a> {
     /// The side of `plane` on which `body` lies.
     fn side(&self, body: i64, plane: &HistoricalMirrorPlane) -> Option<Side> {
         let normal = Vector3::from(UnitVector3::normalized(plane.normal)?);
-        let (mut above, mut below) = (false, false);
-        for point in self.points(body)? {
-            let height = point.vector_from(plane.origin).dot(normal);
-            above |= height > SPLIT_PIECE_SIDE_TOLERANCE;
-            below |= height < -SPLIT_PIECE_SIDE_TOLERANCE;
-        }
-        match (above, below) {
-            (true, true) => Some(Side::Across),
-            (true, false) => Some(Side::Above),
-            (false, true) => Some(Side::Below),
-            (false, false) => None,
-        }
+        let points = self.points(body)?.into_iter();
+        let heights = points.map(|point| point.vector_from(plane.origin).dot(normal));
+        Some(Side::of_values(heights, SPLIT_PIECE_SIDE_TOLERANCE))
     }
 
-    /// The side of `plane` on which `body` lies with a face in the plane.
-    fn piece_side(&self, body: i64, plane: &HistoricalMirrorPlane) -> Option<Side> {
-        let side = self
-            .side(body, plane)
-            .filter(|side| *side != Side::Across)?;
+    /// Whether `body` lies on the positive side of `plane`, with a face in the
+    /// plane. `None` where it has no such face or does not lie on one side.
+    fn piece_side(&self, body: i64, plane: &HistoricalMirrorPlane) -> Option<bool> {
+        let side = self.side(body, plane)?.positive()?;
         self.faces(body)?
             .into_iter()
             .any(|face| match self.surfaces.carrier(face) {
@@ -139,7 +108,7 @@ fn cuts_a_body(
         .partition(|body| before.bodies.contains(body));
     let kept = kept
         .into_iter()
-        .filter(|body| old.side(*body, plane) == Some(Side::Across))
+        .filter(|body| old.side(*body, plane) == Some(Side::Both))
         .filter_map(|body| new.piece_side(body, plane))
         .collect::<Vec<_>>();
     !kept.is_empty()

@@ -14,7 +14,9 @@ mod assembly;
 mod body_records;
 mod body_targets;
 mod brep;
+mod carrier;
 mod chart;
+mod collection;
 mod construction_features;
 mod container;
 mod coord_system;
@@ -30,6 +32,7 @@ mod extent_proofs;
 mod extents;
 mod face_names;
 mod family;
+mod feature_list;
 mod features;
 mod geometry;
 mod helix;
@@ -40,24 +43,30 @@ mod lofts;
 mod loss;
 mod material;
 mod packed;
+mod part_groups;
 mod partition;
 mod parts_lite;
 mod patterns;
+mod placement;
+mod polyline;
 mod proxy;
 mod psm;
 mod reference_planes;
+mod selection;
 mod settings;
 mod sheet_metal;
 mod sketches;
+mod slots;
 mod sp_curve;
 mod spatial_sketch;
 mod stored_body;
 mod sweeps;
 mod thread;
 mod trace;
+mod units;
 mod variables;
 
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::decode::{utf16le, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
 use cadmpeg_ir::native::NativeToken;
@@ -132,14 +141,8 @@ pub(crate) fn counted_utf16(bytes: &[u8], at: usize) -> Option<(String, usize)> 
     Some((utf16le(raw)?, end))
 }
 
-pub(crate) fn utf16le(bytes: &[u8]) -> Option<String> {
-    let units = bytes
-        .chunks_exact(2)
-        .map(|unit| View::u16_le_at(unit, 0))
-        .collect::<Option<Vec<_>>>()?;
-    String::from_utf16(&units).ok()
-}
-
+#[cfg(test)]
+mod golden_tests;
 #[cfg(test)]
 mod integration_tests;
 #[cfg(test)]

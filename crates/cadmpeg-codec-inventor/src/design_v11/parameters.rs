@@ -8,8 +8,8 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::bounds::MAX_EXPRESSION_DEPTH;
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
-use cadmpeg_ir::design::edit::parameter_expression_matches;
 use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, Neutral};
+use cadmpeg_ir::design::expr_eval::parameter_expression_matches;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
@@ -41,11 +41,7 @@ pub(super) fn project(
     else {
         return Ok(());
     };
-    let raw = unique_index(
-        parameters
-            .iter()
-            .map(|parameter| (parameter.id(), parameter)),
-    );
+    let raw = crate::record_identity::records_by_id(parameters);
     let kinds = admitted
         .iter()
         .map(|parameter| (parameter.id.clone(), kind_of(parameter.dimension)))
@@ -96,22 +92,14 @@ pub(super) fn project(
             ),
         };
         ir.design.parameters.push(DesignParameter {
-            id: parameter.id.clone(),
-            scope: part.id.clone(),
             owner: parameter.owner.clone().map(ParameterOwner::Feature),
             position: places.get(&parameter.id).copied(),
             name: NonBlankString::new(parameter.name.clone()),
             kind: Some(kind),
             unit,
-            definition,
             value,
-            display: None,
-            tolerance: None,
-            decimals: None,
-            comment: None,
-            native_options: BTreeMap::default(),
-            source_settings: BTreeMap::default(),
             native_ref: native_record_id(parameter.native_ref.clone()),
+            ..DesignParameter::new(parameter.id.clone(), part.id.clone(), definition)
         });
     }
     ir.design.parameters.sort_by(|a, b| a.id.cmp(&b.id));
@@ -123,6 +111,9 @@ fn kind_of(dimension: PmDcUnitDimension) -> ValueKind {
         PmDcUnitDimension::Length => Quantity::LENGTH,
         PmDcUnitDimension::Angle => Quantity::ANGLE,
         PmDcUnitDimension::Dimensionless => Quantity::REAL,
+        PmDcUnitDimension::Force => crate::design::FORCE_QUANTITY,
+        PmDcUnitDimension::Mass => crate::design::MASS_QUANTITY,
+        PmDcUnitDimension::Time => crate::design::TIME_QUANTITY,
     })
 }
 
@@ -228,10 +219,7 @@ fn expression(
         .iter()
         .filter(|(_, id)| kinds.contains_key(id))
         .map(|(range, id)| {
-            let reference = ParameterRef {
-                target: RefTarget::Parameter(id.clone()),
-                through: None,
-            };
+            let reference = ParameterRef::new(RefTarget::Parameter(id.clone()));
             (range.clone(), reference)
         });
     Expression::source(ExpressionDialect::Inventor, &formula.text, placed, [])

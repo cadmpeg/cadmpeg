@@ -112,39 +112,6 @@ pub(super) fn edge_points(topology: &AsmHistoricalTopology) -> FastMap<i64, Opti
     .collect()
 }
 
-pub(super) fn edge_ends(topology: &AsmHistoricalTopology) -> FastMap<i64, Option<[Point3; 2]>> {
-    let vertices = unique_rows(
-        topology
-            .edge_vertices
-            .iter()
-            .map(|row| (row.edge, [row.start_vertex, row.end_vertex])),
-    );
-    let points = unique_rows(
-        topology
-            .vertex_points
-            .iter()
-            .map(|row| (row.entity, row.carrier)),
-    );
-    let positions = unique_rows(
-        topology
-            .point_positions
-            .iter()
-            .map(|row| (row.point, row.position)),
-    );
-    let position = |vertex| {
-        unique(&points, vertex)
-            .and_then(|point| unique(&positions, point))
-            .filter(|position| finite(*position))
-    };
-    vertices
-        .into_iter()
-        .map(|(edge, ends)| {
-            let ends = ends.and_then(|[start, end]| Some([position(start)?, position(end)?]));
-            (edge, ends)
-        })
-        .collect()
-}
-
 pub(super) fn plane_rows(
     topology: &AsmHistoricalTopology,
 ) -> FastMap<i64, Option<(Point3, Vector3)>> {

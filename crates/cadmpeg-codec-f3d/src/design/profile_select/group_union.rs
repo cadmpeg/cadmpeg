@@ -3,7 +3,7 @@
 //! further regions.
 
 use super::region_outline::{boundaries_agree, outline_uses};
-use crate::design::geometry::ProfileGeometryWork;
+use crate::design::geometry::{boundary_use_samples, ProfileGeometryWork};
 use crate::design::profiles::SketchProfileRegion;
 use crate::design::sketches::{SketchEntity, SketchEntityUse};
 use cadmpeg_core::decode::DecodeContext;
@@ -105,6 +105,7 @@ pub(super) fn leaves_open_inside(
     ring: &[(SketchEntityUse, [u32; 2])],
     entities: &[SketchEntity],
     tolerance: f64,
+    work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
 ) -> Result<bool, CodecError> {
     const STEPS: u32 = 32;
@@ -121,9 +122,7 @@ pub(super) fn leaves_open_inside(
         {
             continue;
         }
-        let Some(mut points) =
-            crate::design::geometry::boundary_use_samples(use_, entities, STEPS, ctx)?
-        else {
+        let Some(mut points) = boundary_use_samples(use_, entities, Some(work), STEPS, ctx)? else {
             return Ok(false);
         };
         if use_.reversed {
@@ -153,7 +152,8 @@ pub(super) fn borders(regions: &[SketchProfileRegion], face: &SketchProfileRegio
     outline_uses(regions).is_some_and(|remaining| {
         outer_boundary.iter().all(|use_| {
             remaining.iter().any(|other| {
-                other.interval_key() == use_.interval_key() && other.reversed != use_.reversed
+                other.sorted_interval_key() == use_.sorted_interval_key()
+                    && other.runs_backward() != use_.runs_backward()
             })
         })
     })

@@ -2,10 +2,11 @@
 //! The solid primitives of a Design.
 
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::transform::Transform;
 
+use crate::design::decode::placement_construction::{sole_record, support_frame};
 use crate::loss::F3dLossCode;
-use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_f3d_native::records::feature::primitives::{
     DesignBoxPrimitive, DesignTorusPosition, DesignTorusPrimitive,
@@ -104,28 +105,22 @@ pub(crate) fn read(
             }
         }
         DesignScopePayload::SpherePrimitive(Some(stored)) => {
-            let support = stored
-                .support_transform
-                .map_or(SketchPlacementMatrix::IDENTITY, |support| support.value);
-            let local = stored.transform.rows();
-            let row = |axis: usize| {
-                let along = |column: usize| {
-                    support[axis][0] * local[0][column]
-                        + support[axis][1] * local[1][column]
-                        + support[axis][2] * local[2][column]
-                };
-                [
-                    along(0),
-                    along(1),
-                    along(2),
-                    (along(3) + support[axis][3]) * MM_PER_CM,
-                ]
-            };
+            let support = Transform::from_matrix(
+                stored
+                    .support_transform
+                    .map_or(SketchPlacementMatrix::IDENTITY, |support| support.value)
+                    .rows(),
+            )?;
+            let local = Transform::from_matrix(stored.transform.rows())?;
+            let frame = support
+                .compose(local)
+                .ok()?
+                .scaled_translation(PositiveReal::new(MM_PER_CM)?)?;
             Primitive {
                 shape: Shape::Sphere {
                     diameter: size(stored.diameter.get(), stored.diameter_record_index),
                 },
-                frame: Some(Transform::affine([row(0), row(1), row(2)])?),
+                frame: Some(frame),
                 placement: stored.placement_record_index,
                 operation: stored.operation,
             }
@@ -211,8 +206,9 @@ fn supported(
     local: Transform,
 ) -> (Transform, Support) {
     record
-        .and_then(|record| support_frame(scope, record, placements))
-        .and_then(|(support, assumed)| Some((support.compose(local).ok()?, assumed)))
+        .and_then(|record| sole_record(scope, record, placements))
+        .and_then(support_frame)
+        .and_then(|(support, assumed)| Some((frame(support.value)?.compose(local).ok()?, assumed)))
         .map_or((local, Support::Identity), |(placed, assumed)| {
             let support = if assumed {
                 Support::FlagsAssumed
@@ -286,28 +282,51 @@ fn box_frame(
     Some((placed, record))
 }
 
-fn support_frame(
-    scope: &DesignParameterScope,
-    record: u32,
-    placements: &[DesignPlacementConstruction],
-) -> Option<(Transform, bool)> {
-    let stream = native_stream(&scope.id)?;
-    let mut candidates = placements.iter().filter(|placement| {
-        native_stream(&placement.id) == Some(stream) && placement.record_index == u64::from(record)
-    });
-    let placement = candidates.next().filter(|_| candidates.next().is_none())?;
-    let checked = crate::design::decode::placement_construction::checked_solved_frame(placement);
-    let fields = &placement.fields;
-    let assumed =
-        checked.is_none() || fields.inferred_x_axis.value != 0 || fields.inferred_z_axis.value != 0;
-    let matrix = checked
-        .map(|frame| frame.value)
-        .or_else(|| fields.matrix.as_ref().map(|matrix| matrix.value))
-        .or_else(|| {
-            let identity = fields.identity.as_ref()?;
-            identity.value.then_some(SketchPlacementMatrix::IDENTITY)
-        })?;
-    frame(matrix)
-        .filter(Transform::is_proper_rigid)
-        .map(|frame| (frame, assumed))
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::placement_construction::primitive_scope;
+    use cadmpeg_core::serde_erase::json;
+    use cadmpeg_f3d_native::records::feature::primitives::DesignSolidPrimitive;
+    use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+
+    #[test]
+    fn sphere_primitive_cancels_large_translations_without_overflow() {
+        let sphere = json::from_value(cadmpeg_core::json!({
+            "placement_record_index": 255,
+            "transform": [
+                [1.0, 0.0, 0.0, 1.29e308],
+                [0.0, 1.0, 0.0, 1.29e308],
+                [0.0, 0.0, 1.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0]
+            ],
+            "transform_offset": 20,
+            "support_transform": {
+                "value": [
+                    [0.6, 0.8, 0.0, -1.79e308],
+                    [-0.8, 0.6, 0.0, 0.258e308],
+                    [0.0, 0.0, 1.0, 0.0],
+                    [0.0, 0.0, 0.0, 1.0]
+                ],
+                "offset": 40
+            },
+            "diameter": 1.7,
+            "diameter_record_index": 259,
+            "diameter_offset": 440,
+            "operation": "new_body",
+            "operation_offset": 20
+        }))
+        .unwrap();
+        let scope = primitive_scope(
+            "f3d:Design/BulkStream.dat:scope#1",
+            DesignFeatureKind::SpherePrimitive,
+            vec![251, 255, 259, 264],
+            DesignSolidPrimitive::Sphere(sphere),
+        );
+        let mut losses = Vec::new();
+        let primitive =
+            read(&scope, &[], &mut losses).expect("canceling sphere translations must succeed");
+        let tx = primitive.frame.expect("frame").translation().get().x;
+        assert!((tx - 1.6e307).abs() < 1.0e294, "got {tx}");
+    }
 }

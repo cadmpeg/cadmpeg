@@ -42,12 +42,10 @@ fn push_datum(ir: &mut CadIr, name: &str, input: ConstructionInput, resolved: Pl
     design::push_feature(
         ir,
         name,
-        FeatureOperation::Datum(Box::new(Datum {
-            element: DatumElement::Plane(construction(vec![input], Some(resolved))),
-            link: None,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-        })),
+        FeatureOperation::Datum(Box::new(Datum::new(DatumElement::Plane(construction(
+            vec![input],
+            Some(resolved),
+        ))))),
     );
 }
 
@@ -68,42 +66,32 @@ fn push_face_split(ir: &mut CadIr, name: &str, plane: &str, face: TopoName, at: 
     design::push_feature(
         ir,
         name,
-        FeatureOperation::Split(Box::new(Split {
-            mode: SplitMode::ByTools {
-                targets: Some(Selection {
-                    at: Anchor::Input,
-                    picks: Picks::Named(
-                        Members::new(vec![Picked {
-                            target: PickTarget::Entity(face),
-                            context: None,
-                            native: None,
-                            domain: None,
-                            witness: Some(witness_at(at)),
-                            resolved: None,
-                            resolution: None,
-                        }])
-                        .unwrap(),
-                    ),
-                    native: None,
-                }),
-                tools: SplitTool::Plane(Box::new(construction(
-                    vec![plane_input(
-                        Relation::Coincident,
-                        PickTarget::Datum {
-                            feature: design::feature_id(plane),
-                            part: None,
-                        },
-                        None,
-                        None,
-                    )],
-                    Some(resolved),
-                ))),
-                method: Some(SplitMethod::Intersect),
-                kept: Some(Kept::All { form: None }),
-            },
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-        })),
+        FeatureOperation::Split(Box::new(Split::new(SplitMode::ByTools {
+            targets: Some(Selection::new(
+                Anchor::Input,
+                Picks::Named(
+                    Members::new(vec![Picked {
+                        witness: Some(witness_at(at)),
+                        ..Picked::new(PickTarget::Entity(face))
+                    }])
+                    .unwrap(),
+                ),
+            )),
+            tools: SplitTool::Plane(Box::new(construction(
+                vec![plane_input(
+                    Relation::Coincident,
+                    PickTarget::Datum {
+                        feature: design::feature_id(plane),
+                        part: None,
+                    },
+                    None,
+                    None,
+                )],
+                Some(resolved),
+            ))),
+            method: Some(SplitMethod::Intersect),
+            kept: Some(Kept::All { form: None }),
+        }))),
     );
 }
 
@@ -529,14 +517,12 @@ fn a_sketch_on_a_datum_keeps_the_emitted_solidcraft_basis() {
     let (output, _, imported, _, losses) = document(&ir, Encoding::Json, None).unwrap();
     assert!(!imported);
     let losses = without_assumed_joints(losses);
-    // The fixed plane does not follow `lift`.
-    let codes: Vec<_> = losses.iter().map(|loss| loss.code.to_string()).collect();
-    assert_eq!(codes, ["solidcraft/writer.sketch-plane-baked"]);
+    assert_eq!(losses, []);
     assert_eq!(feature(&output, "DatumXZ")["plane"]["type"], "offset");
-    assert_eq!(feature(&output, "Sketch1")["plane"]["type"], "custom");
     assert_eq!(
-        feature(&output, "Sketch1")["plane"]["plane"]["x_dir"],
-        json!([0.0, 0.0, 1.0])
+        feature(&output, "Sketch1")["plane"],
+        json!({"type": "placed", "origin": ["0 mm", "lift", "0 mm"],
+            "x_dir": [0.0, 0.0, 1.0], "y_dir": [1.0, 0.0, 0.0]})
     );
     if let Some(report) = eval_cli("datum-xz-basis", &output) {
         let bbox = &report["bodies"][0]["bbox"];
@@ -569,16 +555,14 @@ fn untargeted_cut(ir: &mut CadIr, name: &str, sketch: &str) {
 
 fn body_pattern(seed: &str, join: bool) -> FeatureOperation {
     use cadmpeg_ir::design::ops::body::{Pattern, PatternInstances, PatternSeeds};
-    FeatureOperation::Pattern(Box::new(Pattern {
-        seeds: PatternSeeds::Bodies {
+    FeatureOperation::Pattern(Box::new(Pattern::new(
+        PatternSeeds::Bodies {
             bodies: design::picked(PickTarget::FeatureResult(design::feature_id(seed))),
             join: Some(join),
         },
-        layout: x_layout(Dimension::Literal(2), literal_length(30.0)),
-        instances: PatternInstances::Implicit(Vec::new()),
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-    }))
+        x_layout(Dimension::Literal(2), literal_length(30.0)),
+        PatternInstances::Implicit(Vec::new()),
+    )))
 }
 
 #[test]

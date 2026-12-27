@@ -327,7 +327,7 @@ fn native_namespace_retains_resolved_consolidated_revolution_carriers() {
     };
     assert_eq!(
         revolution.reference_token,
-        crate::native::CatiaRevolutionReferenceToken::Lead0a
+        crate::families::b2::records::CatiaRevolutionReferenceToken::Lead0a
     );
     assert_eq!(revolution.profile_reference, 0x1234);
     assert_eq!(
@@ -413,7 +413,7 @@ fn native_namespace_retains_resolved_consolidated_revolution_carriers() {
                                 && *ref_direction == cadmpeg_ir::math::Vector3::new(0.0, 1.0, 0.0))
                     })
     }));
-    assert!(cadmpeg_ir::validate::validate_neutral(decoded.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
         .expect("validate the neutral model")
         .is_ok());
     assert!(match revolution.definition() {

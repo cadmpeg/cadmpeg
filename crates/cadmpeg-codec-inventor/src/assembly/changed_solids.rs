@@ -43,12 +43,12 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{DecodeParts, GivenUpPart};
 use cadmpeg_ir::CadIr;
 
-use crate::decode::withheld_part;
-use crate::kernel::{decode_kernel_carrier, select_assembly_carrier, ActiveCarrierState};
+use super::segment_records::SegmentRecords;
+use crate::kernel::{decode_kernel_carrier, ActiveCarrierState};
 use crate::loss::InventorLossCode;
 use crate::reader::Cursor;
-use crate::records::RseRecordTable;
-use crate::rse::{RecordReferenceTargets, RseInventory, SegmentKind};
+use crate::rse::{select_assembly_carrier, withheld_part};
+use crate::rse::{RseInventory, SegmentKind};
 
 pub(crate) const PARTICIPANT_BODY_TYPE: [u8; 16] = [
     0x4e, 0xe1, 0x9b, 0x65, 0xd5, 0x11, 0x40, 0xf3, 0x10, 0x00, 0x25, 0x97, 0x99, 0x49, 0x09, 0xb5,
@@ -77,51 +77,11 @@ pub(crate) struct ChangedSolids {
     pub(crate) unknown_entries: usize,
 }
 
-pub(crate) struct SegmentRecords<'a> {
-    pub(crate) token: String,
-    pub(crate) targets: RecordReferenceTargets,
-    pub(crate) by_ordinal: HashMap<u32, (View<'a>, [u8; 16])>,
-}
-
-impl<'a> SegmentRecords<'a> {
-    pub(crate) fn new(token: &str, version: u8, table: &RseRecordTable<'a>) -> Self {
-        let mut targets = RecordReferenceTargets::default();
-        targets.add_segment(
-            token,
-            version,
-            table.records.iter().map(|record| record.ordinal),
-        );
-        let by_ordinal = table
-            .records
-            .iter()
-            .map(|record| (record.ordinal, (record.payload, record.type_id)))
-            .collect();
-        Self {
-            token: token.to_owned(),
-            targets,
-            by_ordinal,
-        }
-    }
-
-    pub(crate) fn resolve(&self, reference: u32) -> Option<u32> {
-        self.targets.resolve(&self.token, reference)
-    }
-}
-
 pub(crate) fn joins(ctx: &DecodeContext<'_>, document: &RseInventory<'_>) -> ChangedSolids {
     let mut result = ChangedSolids::default();
     let mut descriptors: HashMap<u32, (u32, u8)> = HashMap::new();
     let mut ambiguous: HashSet<u32> = HashSet::new();
-    for segment in &document.segments {
-        if segment.kind != SegmentKind::AmBRep {
-            continue;
-        }
-        let Some(version) = segment.version_major() else {
-            continue;
-        };
-        let Some(table) = segment.record_table() else {
-            continue;
-        };
+    for (_, version, table) in document.record_tables(&[SegmentKind::AmBRep]) {
         for record in &table.records {
             if record.type_id != crate::feature::KERNEL_ENTITY_LINK_TYPE {
                 continue;
@@ -145,17 +105,8 @@ pub(crate) fn joins(ctx: &DecodeContext<'_>, document: &RseInventory<'_>) -> Cha
     }
     let mut named: HashSet<u32> = HashSet::new();
     let mut beads: HashSet<u32> = HashSet::new();
-    for segment in &document.segments {
-        if segment.kind != SegmentKind::AmDc {
-            continue;
-        }
-        let Some(version) = segment.readable_version() else {
-            continue;
-        };
-        let Some(table) = segment.record_table() else {
-            continue;
-        };
-        let records = SegmentRecords::new(segment.pair.token.as_str(), version, table);
+    for (segment, version, table) in document.readable_tables(&[SegmentKind::AmDc]) {
+        let records = SegmentRecords::new(segment.pair.token.as_str(), version, &table.records);
         for record in &table.records {
             if record.type_id == PARTICIPANT_BODY_TYPE {
                 match participant_body(ctx, &records, record.payload, version) {
@@ -220,13 +171,13 @@ fn weldment_body_indices(records: &SegmentRecords<'_>, payload: View<'_>, versio
         let Some(ordinal) = records.resolve(word) else {
             continue;
         };
-        let Some((node_payload, node_type)) = records.by_ordinal.get(&ordinal) else {
+        let Some(node_record) = records.by_ordinal.get(&ordinal) else {
             continue;
         };
-        if *node_type != BODY_NODE_TYPE {
+        if node_record.type_id != BODY_NODE_TYPE {
             continue;
         }
-        let mut node = Cursor::new(*node_payload);
+        let mut node = Cursor::new(node_record.payload);
         let Ok(header) = crate::pmdc::state_content_header(&mut node, version) else {
             continue;
         };
@@ -286,13 +237,14 @@ pub(crate) fn participant_body(
     let Some(context_ordinal) = records.resolve(context_reference.index()) else {
         return Ok(None);
     };
-    let Some((context_payload, context_type)) = records.by_ordinal.get(&context_ordinal) else {
+    let Some(context_record) = records.by_ordinal.get(&context_ordinal) else {
         return Ok(None);
     };
-    if *context_type != crate::assembly::constraints::CONTEXT_TYPE {
+    if context_record.type_id != crate::assembly::constraints::CONTEXT_TYPE {
         return Ok(None);
     }
-    let Ok(path) = crate::assembly::constraints::read_context_path(ctx, *context_payload) else {
+    let Ok(path) = crate::assembly::constraints::read_context_path(ctx, context_record.payload)
+    else {
         return Ok(None);
     };
     if path.is_empty() {
@@ -303,13 +255,13 @@ pub(crate) fn participant_body(
         let Some(ordinal) = records.resolve(reference.index()) else {
             return Ok(None);
         };
-        let Some((node_payload, node_type)) = records.by_ordinal.get(&ordinal) else {
+        let Some(node_record) = records.by_ordinal.get(&ordinal) else {
             return Ok(None);
         };
-        if *node_type != BODY_NODE_TYPE {
+        if node_record.type_id != BODY_NODE_TYPE {
             return Ok(None);
         }
-        let mut node = Cursor::new(*node_payload);
+        let mut node = Cursor::new(node_record.payload);
         let header = crate::pmdc::state_content_header(&mut node, version)?;
         indices.push(header.source_index);
     }
@@ -562,8 +514,8 @@ pub(crate) fn emit(
         );
         ctx.charge_entities(1, "project Inventor assembly changed solid")?;
         root.instance_bodies.push(InstanceBodies {
-            occurrence: std::iter::once(id).collect(),
             bodies,
+            ..InstanceBodies::new(std::iter::once(id).collect())
         });
     }
     for entity in &joined.beads {
@@ -573,13 +525,14 @@ pub(crate) fn emit(
         ctx.charge_entities(1, "project Inventor weld bead body")?;
         root.bodies.push(body.clone());
     }
-    if joined.cosmetic != 0 {
-        losses.push(InventorLossCode::AssemblyCosmeticWeldNative.note(format!(
-            "Retained the cosmetic weld geometry of the weldment as native records: {} body \
-             descriptor(s) at header index 2 state kind 4 and name no solid.",
-            joined.cosmetic
-        )));
-    }
+    losses.extend(
+        InventorLossCode::AssemblyCosmeticWeldNative.counted(joined.cosmetic, |count| {
+            format!(
+                "Retained the cosmetic weld geometry of the weldment as native records: {count} body \
+             descriptor(s) at header index 2 state kind 4 and name no solid."
+            )
+        }),
+    );
     Ok(Some(remainder))
 }
 

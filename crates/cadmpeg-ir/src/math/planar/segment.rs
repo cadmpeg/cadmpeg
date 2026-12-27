@@ -2,8 +2,8 @@
 //! Bounded lines and circular arcs in a plane, and distances to them.
 
 use super::{
-    line_circle_intersections, line_projection_parameter, orientation, point_segment_distance,
-    ray_crosses,
+    joined_bounds, line_circle_intersections, line_projection_parameter, orientation,
+    point_segment_distance, ray_crosses, same_circle,
 };
 use crate::math::portable::Portable;
 use crate::math::{interpolate, Point2};
@@ -13,6 +13,7 @@ use std::cmp::Ordering;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 const EPS_FULL_TURN: f64 = 1.0e-9;
+const EPS_SWEEP: f64 = 1.0e-12;
 
 /// The error of a crossing in units of the radius, and the depth of a chord
 /// that counts as a tangent in units of the distance from the origin.
@@ -170,9 +171,11 @@ impl PlanarSegment {
                     else {
                         continue;
                     };
-                    if gap(center, other_center) <= tolerance
-                        && (radius.get() - other_radius.get()).abs() <= tolerance
-                    {
+                    if same_circle(
+                        (center, radius.get()),
+                        (other_center, other_radius.get()),
+                        tolerance,
+                    ) {
                         let offset = (from.min(to) - low).rem_euclid(TAU);
                         let extent = (to - from).abs();
                         spans.push([offset, offset + extent]);
@@ -187,8 +190,7 @@ impl PlanarSegment {
     /// The low and the high corner of a box that holds the segment.
     pub fn bounds(&self) -> [Point2; 2] {
         let (first, last) = self.ends();
-        let mut low = Point2::new(first.u.min(last.u), first.v.min(last.v));
-        let mut high = Point2::new(first.u.max(last.u), first.v.max(last.v));
+        let mut bounds = joined_bounds([first; 2], [last; 2]);
         if let Self::Arc {
             center,
             radius,
@@ -206,12 +208,11 @@ impl PlanarSegment {
             for angle in [0.0, FRAC_PI_2, PI, -FRAC_PI_2] {
                 if passes_angle(angle, *start_angle, *end_angle) {
                     let point = on_circle(*center, radius, angle);
-                    low = Point2::new(low.u.min(point.u), low.v.min(point.v));
-                    high = Point2::new(high.u.max(point.u), high.v.max(point.v));
+                    bounds = joined_bounds(bounds, [point; 2]);
                 }
             }
         }
-        [low, high]
+        bounds
     }
 
     /// The distance from `point` to the segment.
@@ -449,7 +450,8 @@ fn gap(a: Point2, b: Point2) -> f64 {
     (a.u - b.u).portable_hypot(a.v - b.v)
 }
 
-pub(crate) fn on_circle(center: Point2, radius: f64, angle: f64) -> Point2 {
+/// The point of the circle at `angle`.
+pub fn on_circle(center: Point2, radius: f64, angle: f64) -> Point2 {
     let (sin, cos) = angle.portable_sin_cos();
     Point2::new(center.u + radius * cos, center.v + radius * sin)
 }
@@ -509,6 +511,27 @@ pub fn angle_in_sweep(angle: f64, start: f64, end: f64, slack: f64) -> bool {
     (from_start + slack).rem_euclid(TAU) <= sweep + 2.0 * slack
 }
 
+/// Whether two parts of circles about one center have a common angle, within
+/// `slack`. A part runs from its first angle to its second, or is the whole
+/// circle where it has none. An arc without a sweep has no angle.
+pub fn sweeps_share_an_angle(
+    first: Option<[f64; 2]>,
+    second: Option<[f64; 2]>,
+    slack: f64,
+) -> bool {
+    let has_sweep =
+        |ends: Option<[f64; 2]>| ends.is_none_or(|[start, end]| (end - start).abs() > EPS_SWEEP);
+    let has_end_of = |ends: Option<[f64; 2]>, other: Option<[f64; 2]>| match (ends, other) {
+        (Some([start, end]), Some(other)) => other
+            .into_iter()
+            .any(|angle| angle_in_sweep(angle, start, end, slack)),
+        _ => true,
+    };
+    has_sweep(first)
+        && has_sweep(second)
+        && (has_end_of(first, second) || has_end_of(second, first))
+}
+
 /// The sweep in `[0, 2π]` of the arc that runs counterclockwise from the angle
 /// `start` to the angle `end`. Equal angles give zero; angles that differ by a
 /// whole turn, up to rounding, give the whole turn.
@@ -530,6 +553,7 @@ pub fn counterclockwise_sweep(start: f64, end: f64) -> f64 {
 /// than a correction. A projection outside the interval is not an error: it
 /// states that the point projects beyond an end, and the nearest point of the
 /// line is then that end.
+#[inline]
 pub fn point_chord_distance(point: Point2, (start, end): (Point2, Point2)) -> f64 {
     const SAFE_BOUND: f64 = 1.0e100;
     const SAFE_MIN_LEN_SQ: f64 = 1.0e-100;
@@ -556,6 +580,12 @@ pub fn point_chord_distance(point: Point2, (start, end): (Point2, Point2)) -> f6
             }
         }
     }
+    point_chord_distance_slow(point, start, end)
+}
+
+#[cold]
+#[inline(never)]
+fn point_chord_distance_slow(point: Point2, start: Point2, end: Point2) -> f64 {
     let Some(parameter) = line_projection_parameter(start, end, point) else {
         return gap(point, start).min(gap(point, end));
     };

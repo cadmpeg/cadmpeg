@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What extrusions and revolutions select as their profiles, axes and limits.
 
+use crate::design::geometry::{profile_nesting, ProfileGeometryWork};
 use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry, SpatialSketch};
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
@@ -46,6 +47,7 @@ pub(crate) struct Sources<'a> {
     pub(crate) entities: &'a [SketchEntity],
     pub(crate) trimmed: &'a TrimmedRegions,
     pub(crate) linear_tolerance: f64,
+    pub(crate) work: &'a ProfileGeometryWork,
 }
 
 #[derive(Default)]
@@ -63,44 +65,40 @@ enum StagedProfile {
     Regions { sketch: SketchId, count: usize },
 }
 
-pub(crate) fn read(
-    (extrusions, targets): (&[Extrusion<'_>], &Targets),
-    revolutions: &[Revolution<'_>],
-    sources: &Sources<'_>,
+pub(crate) fn read<'a>(
+    (extrusions, targets): (&'a [Extrusion<'a>], &Targets),
+    revolutions: &'a [Revolution<'a>],
+    sources: &'a Sources<'a>,
 ) -> Selected {
     let mut selected = Selected::default();
     let mut sketches = FastMap::default();
     for sketch in sources.sketches {
         sketches.entry(&sketch.id).or_insert(sketch);
     }
-    let mut pending = Vec::<PendingRegion<'_>>::new();
+    let mut pending = Vec::<PendingRegion<'a>>::new();
     let total = extrusions.len() + revolutions.len();
     let mut staged = Vec::with_capacity(total);
+    let mut stage = |profile: &'a ProfileRef| match profile.planar() {
+        Some(planar) => profile_staged(planar, sources, &sketches, &mut pending),
+        None => spatial_profile_curves(profile, sources.spatial_sketches).map(StagedProfile::Ready),
+    };
     for extrusion in extrusions {
-        let planar = extrusion.profile.planar();
-        let prof = match planar {
-            Some(planar) => profile_staged(planar, sources, &sketches, &mut pending),
-            None => spatial_profile_curves(&extrusion.profile, sources.spatial_sketches)
-                .map(StagedProfile::Ready),
-        };
         staged.push((
             extrusion.scope,
-            prof,
+            stage(&extrusion.profile),
             (None, None),
             extrusion.inferred,
-            face_pick(planar),
+            face_pick(extrusion.profile.planar()),
         ));
     }
     for revolution in revolutions {
-        let planar = revolution.profile.as_ref();
-        let prof =
-            planar.and_then(|planar| profile_staged(planar, sources, &sketches, &mut pending));
+        let profile = revolution.profile.as_ref();
         staged.push((
             revolution.scope,
-            prof,
+            profile.and_then(&mut stage),
             (revolution.axis.clone(), revolution.axis_sense),
             revolution.inferred,
-            face_pick(planar),
+            face_pick(profile.and_then(ProfileRef::planar)),
         ));
     }
     let resolve = |index: usize| {
@@ -267,6 +265,7 @@ pub(crate) struct OperandSources<'a> {
     pub(crate) entities: &'a [SketchEntity],
     pub(crate) trimmed: &'a TrimmedRegions,
     pub(crate) linear_tolerance: f64,
+    pub(crate) work: &'a ProfileGeometryWork,
 }
 
 impl OperandSources<'_> {
@@ -285,26 +284,15 @@ impl OperandSources<'_> {
             })),
             ProfileRef::Planar(PlanarProfileRef::SketchProfiles { sketch, profiles }) => {
                 let held = held(sketch)?;
-                let regions = nested_regions(held, self.entities, profiles, self.linear_tolerance)
-                    .or_else(|| {
-                        let nesting = crate::design::geometry::profile_nesting(
-                            held,
-                            self.entities,
-                            self.linear_tolerance,
-                        )?;
-                        profiles
-                            .iter()
-                            .map(|index| {
-                                let idx = usize::try_from(*index).ok()?;
-                                let outer = ring(held, idx)?;
-                                nesting.inside(idx).is_empty().then_some(())?;
-                                Some(SketchRegion {
-                                    outer,
-                                    holes: Vec::new(),
-                                })
-                            })
-                            .collect()
-                    })?;
+                let regions = nested_regions(
+                    held,
+                    self.entities,
+                    profiles,
+                    self.linear_tolerance,
+                    self.work,
+                )?;
+                let leaves = regions.iter().all(|region| region.holes.is_empty());
+                (leaves || loops_hold_every_curve(held, self.entities)).then_some(())?;
                 Some(DesignSelectedProfile::Regions(DesignSelectedRegions {
                     sketch: sketch.clone(),
                     regions,
@@ -526,8 +514,14 @@ fn profile_staged<'a>(
         }
         PlanarProfileRef::SketchProfiles { sketch, profiles } => {
             let held = held(sketch)?;
-            let regions =
-                nested_regions(held, sources.entities, profiles, sources.linear_tolerance)?;
+            loops_hold_every_curve(held, sources.entities).then_some(())?;
+            let regions = nested_regions(
+                held,
+                sources.entities,
+                profiles,
+                sources.linear_tolerance,
+                sources.work,
+            )?;
             let mut seen = HashSet::new();
             let all_leaf_unique = profiles.iter().all(|index| {
                 usize::try_from(*index)
@@ -587,6 +581,7 @@ fn loop_region(sketch: &Sketch, loops: &SketchProfileLoops) -> Option<SketchRegi
             .iter()
             .map(|index| ring(*index))
             .collect::<Option<_>>()?,
+        ..SketchRegion::new()
     })
 }
 
@@ -598,13 +593,8 @@ fn ring(sketch: &Sketch, index: usize) -> Option<Vec<BoundaryUse>> {
     Some(uses.collect())
 }
 
-fn nested_regions(
-    sketch: &Sketch,
-    entities: &[SketchEntity],
-    selected: &[u32],
-    tolerance: f64,
-) -> Option<Vec<SketchRegion>> {
-    let covered = |entity: &SketchEntity| {
+fn loops_hold_every_curve(sketch: &Sketch, entities: &[SketchEntity]) -> bool {
+    entities.iter().all(|entity: &SketchEntity| {
         entity.sketch != sketch.id
             || entity.construction
             || matches!(
@@ -616,11 +606,19 @@ fn nested_regions(
                 .iter()
                 .flatten()
                 .any(|usage| usage.entity == *entity.id())
-    };
-    if !entities.iter().all(covered) {
-        return None;
-    }
-    let nesting = crate::design::geometry::profile_nesting(sketch, entities, tolerance)?;
+    })
+}
+
+fn nested_regions(
+    sketch: &Sketch,
+    entities: &[SketchEntity],
+    selected: &[u32],
+    tolerance: f64,
+    work: &ProfileGeometryWork,
+) -> Option<Vec<SketchRegion>> {
+    let nesting = profile_nesting(sketch, entities, tolerance, work);
+    work.finish_selection();
+    let nesting = nesting?;
     selected
         .iter()
         .map(|index| {
@@ -632,6 +630,7 @@ fn nested_regions(
                     .iter()
                     .map(|hole| ring(sketch, *hole))
                     .collect::<Option<_>>()?,
+                ..SketchRegion::new()
             })
         })
         .collect()

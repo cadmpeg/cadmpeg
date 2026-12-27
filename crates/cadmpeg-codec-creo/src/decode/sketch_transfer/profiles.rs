@@ -5,7 +5,6 @@ use super::super::feature_history::dimensions::feature_skamp_table_complete;
 use super::super::sketch::radii::trim_segment_id;
 use super::super::sketch::skamp::unique_decoded_section_segment;
 use super::super::sketch_ids::sketch_entity_id;
-use super::super::uniqueness::exactly_one;
 use crate::decode::section::SectionUse;
 use crate::decode::sketch_transfer::identity::saved_section_entity_fallback_allowed;
 use crate::decode::sketch_transfer::loci::{
@@ -17,11 +16,14 @@ use crate::feature::definitions::{
     FeatureDefinition, FeatureRelationTable, FeatureSegment, FeatureSegmentKind,
 };
 use crate::feature::segment_rows::SegmentRow;
+use crate::uniqueness::exactly_one;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::regions::chains::{begun_by_least, chains, Chain, Link};
 use std::collections::{BTreeMap, BTreeSet};
 
-fn chain_uses(
+/// The curves of a chain as uses of section entities. `row` gives the entity
+/// of a chained row, and whether the row runs against that entity.
+pub(in super::super) fn chain_uses(
     sketch: &SketchId,
     links: Vec<Link>,
     row: impl Fn(usize) -> (u32, bool),

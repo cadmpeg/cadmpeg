@@ -30,6 +30,7 @@ use cadmpeg_core::bytes::find;
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::unknown::part::Part;
 
 use crate::layout::directory_entry as dir_entry;
 use crate::layout::directory_file_payload as file_payload;
@@ -1473,7 +1474,7 @@ fn try_entry(
     let Some(raw) = data.get(name_start..name_end) else {
         return Ok(None);
     };
-    if !raw.starts_with(b"/Root") || !raw.iter().all(|&b| (0x20..0x7f).contains(&b)) {
+    if !raw.starts_with(b"/Root") || !raw.iter().all(|&b| (0x01..0x7f).contains(&b)) {
         return Ok(None);
     }
     let payload = name_end;
@@ -1513,6 +1514,24 @@ fn try_entry(
         _ => DirEntryBody::Directory,
     };
     Ok(Some((DirEntry { name, region, body }, next)))
+}
+
+pub(crate) fn within_retained_ceiling<'a>(
+    ctx: &DecodeContext<'_>,
+    part: Part<'a>,
+    length: usize,
+) -> Part<'a> {
+    let length = cadmpeg_core::decode::u64_from_index(length);
+    let available = ctx.retained_bytes_available();
+    if length <= available {
+        return part;
+    }
+    part.digest_only().costing(format!(
+        "the session's retained-byte ceiling, with the caller's max_retained_bytes of {}, \
+         leaves {available} bytes for its {length} bytes, so the part keeps their length and \
+         digest",
+        ctx.policy().limits.max_retained_bytes
+    ))
 }
 
 #[cfg(test)]

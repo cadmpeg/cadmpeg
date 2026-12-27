@@ -200,13 +200,35 @@ impl fmt::Display for FramingError {
 
 impl std::error::Error for FramingError {}
 
-impl crate::wire::DecoderBound for FramingError {
-    fn decoder_bound(self) -> Self {
+impl FramingError {
+    /// The error of a record that is given up. A decode limit ends the decode
+    /// instead.
+    pub(crate) fn unless_limit(self) -> Result<Self, cadmpeg_core::CodecError> {
         match self {
-            Self::Structural { offset, message } => Self::Unsupported { offset, message },
-            Self::Unpositioned { message } => Self::Unbound { message },
-            other => other,
+            Self::Resource(limit) => Err(cadmpeg_core::CodecError::ResourceLimit(limit)),
+            error => Ok(error),
         }
+    }
+}
+
+/// The value that a record holds. Where it does not read, `give_up` states why
+/// and the next record follows. A decode limit ends the decode.
+pub(crate) fn kept<T>(
+    decoded: Result<T, FramingError>,
+    give_up: impl FnOnce(FramingError) -> Result<(), cadmpeg_core::CodecError>,
+) -> Result<Option<T>, cadmpeg_core::CodecError> {
+    match decoded {
+        Ok(value) => Ok(Some(value)),
+        Err(error) => {
+            give_up(error.unless_limit()?)?;
+            Ok(None)
+        }
+    }
+}
+
+impl crate::loss::PartError for FramingError {
+    fn is_limit(&self) -> bool {
+        matches!(self, Self::Resource(_))
     }
 }
 
@@ -423,6 +445,14 @@ pub(crate) fn checked_count_bytes(
         return Err(FramingError::OutOfBounds { offset, end, bound });
     }
     Ok(bytes)
+}
+
+pub(crate) fn bounded_count(
+    reader: &crate::chunks::BoundedReader<'_>,
+    count: i32,
+    width: usize,
+) -> Result<usize, FramingError> {
+    crate::chunks::checked_count_bytes(count, width, reader.remaining(), 1 << 16, reader.position())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sampled curves and polygonal surfaces with checked sample layouts.
 
+use super::edit_atomically;
 use crate::math::Point3;
 use crate::scalar::{FiniteReal, NonNegativeReal, PositiveReal};
 use crate::units::FinitePoint3;
@@ -64,6 +65,7 @@ fn admit_finite_vertices(vertices: Vec<Point3>) -> Result<Vec<FinitePoint3>, Geo
 /// chordal error bound, absent when the source states none.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[derive(cadmpeg_derive::Identities)]
 pub struct PolygonalSurface {
     /// Polygon vertices in source order.
     #[cfg_attr(feature = "schema", schemars(with = "Vec<Point3>"))]
@@ -223,6 +225,7 @@ impl<'de> Deserialize<'de> for PolygonalSurface {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct PolylineVertex<R = f64, P = Point3> {
     /// Source parameter at this sample.
     pub parameter: R,
@@ -246,6 +249,7 @@ pub struct PolylineVertex<R = f64, P = Point3> {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum PolylineSamples<R = f64, P = Point3> {
     /// Samples the source did not parameterize.
     Unparameterized {
@@ -265,6 +269,7 @@ pub enum PolylineSamples<R = f64, P = Point3> {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(with = "PolylineCurveWire"))]
 #[serde(try_from = "PolylineCurveWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct PolylineCurve {
     samples: PolylineSamples<FiniteReal, FinitePoint3>,
     chordal_deflection: Option<NonNegativeReal>,
@@ -325,6 +330,21 @@ impl<R, P> PolylineSamples<R, P> {
     }
 }
 
+impl<R, P> PolylineSamples<R, P> {
+    /// The sample points in order.
+    fn points_mut(&mut self) -> impl Iterator<Item = &mut P> {
+        let (points, vertices) = match self {
+            Self::Unparameterized { points } => (Some(points.iter_mut()), None),
+            Self::Parameterized { vertices } => (None, Some(vertices.iter_mut())),
+        };
+        let vertices = vertices.into_iter().flatten();
+        points
+            .into_iter()
+            .flatten()
+            .chain(vertices.map(|vertex| &mut vertex.point))
+    }
+}
+
 impl<R: Copy, P: Copy> PolylineSamples<R, P> {
     /// Ordered model-space samples.
     pub fn points(&self) -> impl Iterator<Item = P> + '_ {
@@ -356,23 +376,9 @@ impl PolylineSamples {
     /// The closure states its own refusal, which discards the whole edit.
     pub fn edit_points(
         &mut self,
-        mut edit: impl FnMut(&mut Point3) -> Result<(), GeometryLayoutError>,
+        edit: impl FnMut(&mut Point3) -> Result<(), GeometryLayoutError>,
     ) -> Result<(), GeometryLayoutError> {
-        let mut candidate = self.clone();
-        match &mut candidate {
-            Self::Unparameterized { points } => {
-                for point in points.iter_mut() {
-                    edit(point)?;
-                }
-            }
-            Self::Parameterized { vertices } => {
-                for vertex in vertices.iter_mut() {
-                    edit(&mut vertex.point)?;
-                }
-            }
-        }
-        *self = candidate;
-        Ok(())
+        edit_atomically(self, |samples| samples.points_mut().try_for_each(edit))
     }
 }
 
@@ -405,16 +411,12 @@ impl PolylineSamples<FiniteReal, FinitePoint3> {
         &mut self,
         mut edit: impl FnMut(FinitePoint3) -> Result<FinitePoint3, E>,
     ) -> Result<(), E> {
-        match self {
-            Self::Unparameterized { points } => edit_sample_rows(points, |point| {
+        edit_atomically(self, |samples| {
+            samples.points_mut().try_for_each(|point| {
                 *point = edit(*point)?;
                 Ok(())
-            }),
-            Self::Parameterized { vertices } => edit_sample_rows(vertices, |vertex| {
-                vertex.point = edit(vertex.point)?;
-                Ok(())
-            }),
-        }
+            })
+        })
     }
 
     /// The samples with raw parameters and points.
@@ -432,19 +434,6 @@ impl PolylineSamples<FiniteReal, FinitePoint3> {
             },
         }
     }
-}
-
-fn edit_sample_rows<T: Copy, E>(
-    rows: &mut [T],
-    mut edit: impl FnMut(&mut T) -> Result<(), E>,
-) -> Result<(), E> {
-    let mut candidate = rows.to_vec();
-    for row in &mut candidate {
-        edit(row)?;
-    }
-
-    rows.copy_from_slice(&candidate);
-    Ok(())
 }
 
 impl PolylineCurve {
@@ -717,16 +706,7 @@ impl PolygonalSurface {
 
 impl PolylineCurve {
     pub(crate) fn scale_points(&mut self, scale: PositiveReal) -> Result<(), GeometryLayoutError> {
-        match &mut self.samples {
-            PolylineSamples::Unparameterized { points } => {
-                scale_admitted_points(points.iter_mut(), scale, "points must be finite")
-            }
-            PolylineSamples::Parameterized { vertices } => scale_admitted_points(
-                vertices.iter_mut().map(|vertex| &mut vertex.point),
-                scale,
-                "points must be finite",
-            ),
-        }?;
+        scale_admitted_points(self.samples.points_mut(), scale, "points must be finite")?;
         scale_admitted_deflection(&mut self.chordal_deflection, scale)
     }
 }
@@ -735,5 +715,3 @@ cadmpeg_core::named_optional_field!(deserialize_chordal_deflection, f64, "chorda
 
 #[cfg(test)]
 mod tests;
-
-mod identity_rewrite;

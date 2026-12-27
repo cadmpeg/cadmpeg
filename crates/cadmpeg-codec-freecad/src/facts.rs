@@ -21,11 +21,12 @@ use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveLength};
 use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
-use crate::annotation::{bool_property, enumeration_entry, enumeration_property};
+use crate::enumeration::Enumeration;
 use crate::native::{
-    id_key, model_id, native_id, sole_named_property, LinkTarget, PropertyBody, PropertyRecord,
-    ValueRecord,
+    id_key, model_id, native_id, parse_bool, stored_property, LinkTarget, PropertyBody,
+    PropertyRecord, ValueRecord,
 };
+use crate::property_type::link_form;
 
 pub(crate) struct Facts<'a, 'ctx> {
     pub(crate) ctx: &'a DecodeContext<'ctx>,
@@ -49,7 +50,7 @@ impl<'a, 'ctx> Facts<'a, 'ctx> {
     }
 
     pub(crate) fn consume_links(&mut self, names: &[&'static str]) {
-        self.consume_where(names, is_link_type);
+        self.consume_where(names, |stored| link_form(stored).is_some());
     }
 
     fn consume_where(&mut self, names: &[&'static str], admits: impl Fn(&str) -> bool) {
@@ -60,93 +61,58 @@ impl<'a, 'ctx> Facts<'a, 'ctx> {
         }
     }
 
-    pub(crate) fn stored(&self, name: &str) -> Result<Option<&'a PropertyRecord>, CodecError> {
-        sole_named_property("object", self.owned, name)
+    pub(crate) fn stored(&self, name: &str) -> Option<&'a PropertyRecord> {
+        stored_property(self.owned, name)
     }
 
-    pub(crate) fn peek(&self, name: &str, tag: &str) -> Result<Option<&'a str>, CodecError> {
-        Ok(self
-            .stored(name)?
-            .and_then(|property| attribute(property, tag)))
+    pub(crate) fn peek(&self, name: &str, tag: &str) -> Option<&'a str> {
+        attribute(self.stored(name)?, tag)
     }
 
-    pub(crate) fn peek_length(&self, name: &str) -> Result<Option<PositiveLength>, CodecError> {
-        Ok(self
-            .peek(name, "Float")?
-            .and_then(|text| text.parse().ok())
-            .and_then(PositiveLength::new))
+    pub(crate) fn peek_length(&self, name: &str) -> Option<PositiveLength> {
+        PositiveLength::new(self.peek(name, "Float")?.parse().ok()?)
     }
 
-    pub(crate) fn length(
-        &mut self,
-        name: &'static str,
-    ) -> Result<Option<PositiveLength>, CodecError> {
-        let length = self.peek_length(name)?;
-        if length.is_some() {
+    pub(crate) fn consume<T>(&mut self, name: &'static str, value: Option<T>) -> Option<T> {
+        if value.is_some() {
             self.consumed.insert(name);
         }
-        Ok(length)
+        value
     }
 
-    pub(crate) fn real(&mut self, name: &'static str) -> Result<Option<FiniteReal>, CodecError> {
-        let real = self
-            .peek(name, "Float")?
-            .and_then(|text| text.parse().ok())
-            .and_then(FiniteReal::new);
-        if real.is_some() {
-            self.consumed.insert(name);
-        }
-        Ok(real)
+    pub(crate) fn length(&mut self, name: &'static str) -> Option<PositiveLength> {
+        self.consume(name, self.peek_length(name))
     }
 
-    pub(crate) fn flag(&mut self, name: &'static str) -> Result<Option<bool>, CodecError> {
-        let flag = bool_property(self.ctx, self.owned, name)?;
-        if flag.is_some() {
-            self.consumed.insert(name);
-        }
-        Ok(flag)
+    pub(crate) fn real(&mut self, name: &'static str) -> Option<FiniteReal> {
+        let text = self.peek(name, "Float")?;
+        self.consume(name, text.parse().ok().and_then(FiniteReal::new))
+    }
+
+    pub(crate) fn flag(&mut self, name: &'static str) -> Option<bool> {
+        self.consume(name, bool_property(self.owned, name))
     }
 
     pub(crate) fn peek_selection(
         &self,
         name: &str,
         built_in: &[&'static str],
-    ) -> Result<Option<&'static str>, CodecError> {
-        let selected = enumeration_property(self.ctx, self.owned, name)?;
-        let entry = enumeration_entry(selected.as_ref(), built_in);
-        Ok(built_in
-            .iter()
-            .copied()
-            .find(|candidate| entry == Some(*candidate)))
+    ) -> Option<&'static str> {
+        let position = Enumeration::named(self.owned, name)?.position(built_in)?;
+        Some(built_in[position])
     }
 
-    pub(crate) fn text(
-        &mut self,
-        name: &'static str,
-    ) -> Result<Option<NonBlankString>, CodecError> {
-        let Some(text) = self.peek(name, "String")? else {
-            return Ok(None);
-        };
+    pub(crate) fn text(&mut self, name: &'static str) -> Option<NonBlankString> {
+        let text = self.peek(name, "String")?;
         let stated = NonBlankString::new(text.to_owned());
         if stated.is_some() || text.is_empty() {
             self.consumed.insert(name);
         }
-        Ok(stated)
+        stated
     }
 
-    pub(crate) fn vector(
-        &mut self,
-        name: &'static str,
-    ) -> Result<Option<FiniteVector<3>>, CodecError> {
-        let vector = self
-            .stored(name)?
-            .filter(|property| property.type_name == "App::PropertyVector")
-            .and_then(|property| property.values().first())
-            .and_then(vector_value);
-        if vector.is_some() {
-            self.consumed.insert(name);
-        }
-        Ok(vector)
+    pub(crate) fn vector(&mut self, name: &'static str) -> Option<FiniteVector<3>> {
+        self.consume(name, optional_vector_property(self.owned, name))
     }
 
     pub(crate) fn assets(
@@ -198,7 +164,7 @@ impl<'a, 'ctx> Facts<'a, 'ctx> {
         stated: &mut BTreeMap<AssetId, Asset>,
     ) -> Result<Option<AssetId>, CodecError> {
         let markup = self
-            .stored("Symbol")?
+            .stored("Symbol")
             .filter(|property| property.type_name == "App::PropertyString")
             .and_then(|property| Some((property, attribute(property, "String")?)))
             .filter(|(_, text)| text.contains('<'));
@@ -242,10 +208,6 @@ impl<'a, 'ctx> Facts<'a, 'ctx> {
             }
         }
     }
-}
-
-fn is_link_type(type_name: &str) -> bool {
-    type_name.starts_with("App::PropertyLink") || type_name.starts_with("App::PropertyXLink")
 }
 
 pub(crate) fn codec_name(name: &str) -> Option<CodecName> {
@@ -330,7 +292,7 @@ pub(crate) fn link_targets(link: &LinkTarget) -> Option<Vec<PmiTarget>> {
 
 pub(crate) fn option(property: &PropertyRecord) -> Option<NativeOption> {
     let kind = property.type_name.as_str();
-    if is_link_type(kind) {
+    if link_form(kind).is_some() {
         let PropertyBody::Persisted { links, .. } = &property.body else {
             return None;
         };
@@ -428,4 +390,26 @@ pub(crate) fn option(property: &PropertyRecord) -> Option<NativeOption> {
         "App::PropertyIntegerList" => items("I", "v", &integer),
         _ => None,
     }
+}
+
+pub(crate) fn optional_vector_property(
+    properties: &[&PropertyRecord],
+    name: &str,
+) -> Option<FiniteVector<3>> {
+    let property = typed_property(properties, name, &["App::PropertyVector"])?;
+    vector_value(property.values().first()?)
+}
+
+pub(crate) fn bool_property(properties: &[&PropertyRecord], name: &str) -> Option<bool> {
+    let property = typed_property(properties, name, &["App::PropertyBool"])?;
+    parse_bool(attribute(property, "Bool")?)
+}
+
+pub(crate) fn typed_property<'a>(
+    properties: &[&'a PropertyRecord],
+    name: &str,
+    type_names: &[&str],
+) -> Option<&'a PropertyRecord> {
+    stored_property(properties, name)
+        .filter(|property| type_names.contains(&property.type_name.as_str()))
 }

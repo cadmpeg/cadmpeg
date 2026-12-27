@@ -89,6 +89,36 @@ fn a_patch_reuses_the_deflated_members_read_by_its_baseline() {
     assert_eq!(written.act_component_links[0].references.tracked_entity, 5);
 }
 
+#[test]
+fn a_parameter_patch_reads_the_design_streams_once() {
+    use super::configuration_wire::{fixture, length_override, own};
+
+    let source = include_bytes!("../../../../corpus/f3d/region_A.f3d");
+    let limits = with_decompressed_total(
+        least_decompressed_total(source).max(declared_member_total(source)),
+    );
+    let width = fixture(false).1.width;
+    let (mut ir, _, fidelity) = decode_within(source, limits).unwrap().into_parts();
+    let edit = length_override(15.5);
+    let parameter = (ir.design.parameters.iter_mut())
+        .find(|parameter| parameter.id == width)
+        .unwrap();
+    parameter.definition =
+        cadmpeg_ir::design::parameter::ParameterDefinition::Expression(edit.expression.unwrap());
+    parameter.value = edit.value;
+
+    let plan = F3dCodec
+        .plan(EncodeInput::new(&ir, Some(&fidelity)).with_limits(limits))
+        .unwrap();
+
+    let path = plan.report().write_path().clone();
+    assert!(matches!(path, WritePath::Patched { .. }), "{path:?}");
+    let mut bytes = Vec::new();
+    plan.write_to(&mut bytes).unwrap();
+    let read = decode_within(&bytes, ResourceLimits::default()).unwrap();
+    assert_eq!(own(read.ir(), &width), ("15.5 mm".to_owned(), 15.5));
+}
+
 fn repacked(archive: &[u8], method: CompressionMethod) -> zip::ZipWriter<Cursor<Vec<u8>>> {
     let mut source = zip::ZipArchive::new(Cursor::new(archive)).unwrap();
     let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));

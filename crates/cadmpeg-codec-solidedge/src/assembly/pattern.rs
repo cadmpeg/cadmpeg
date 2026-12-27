@@ -31,7 +31,7 @@ use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Unstated;
 
-use crate::features::{charge_legacy_operands, feature_id, holds_assumed_class};
+use crate::feature_list::{charge_legacy_operands, feature_id, holds_assumed_class};
 use crate::layout::{asm_pattern, asm_pattern_occurrence};
 use crate::loss::SolidEdgeLossCode;
 use crate::patterns::sketch_layout;
@@ -102,24 +102,17 @@ fn copy_list(bytes: &[u8]) -> Option<Vec<u32>> {
 
 fn seed_selection(seed: &OccurrenceId) -> Result<OrderedSelection, String> {
     let pick = Picked {
-        target: PickTarget::Component,
-        context: Some(PickContext::Occurrence(OccurrencePath(vec![PathStep {
-            occurrence: StepRef::Occurrence(seed.clone()),
-            configuration: None,
-        }]))),
-        native: None,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
+        context: Some(PickContext::Occurrence(OccurrencePath(vec![
+            PathStep::new(StepRef::Occurrence(seed.clone())),
+        ]))),
+        ..Picked::new(PickTarget::Component)
     };
-    Ok(Selection {
-        at: Anchor::Input,
-        picks: Picks::Named(
+    Ok(Selection::new(
+        Anchor::Input,
+        Picks::Named(
             Members::new(vec![pick]).map_err(|_| "the seed selection is invalid".to_owned())?,
         ),
-        native: None,
-    })
+    ))
 }
 
 fn layout_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Option<u32> {
@@ -296,31 +289,22 @@ fn read_pattern(
             continue;
         };
         instances.push(ComponentInstance {
-            index: InstanceIndex(coordinates),
             occurrences: vec![occurrence.clone()],
+            ..ComponentInstance::new(InstanceIndex(coordinates))
         });
     }
     Ok(Feature {
-        id: feature_id(object.id),
-        name: None,
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation: FeatureOperation::ComponentPattern(Box::new(ComponentPattern {
-                seeds: seed_selection(seed)?,
-                layout,
-                instances,
-                native_options,
-                source_settings: NativeOptions::new(),
-            })),
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
         unstated,
-        native_ref: None,
+        ..Feature::new(
+            feature_id(object.id),
+            FeatureDefinition::new(FeatureOperation::ComponentPattern(Box::new(
+                ComponentPattern {
+                    instances,
+                    native_options,
+                    ..ComponentPattern::new(seed_selection(seed)?, layout)
+                },
+            ))),
+        )
     })
 }
 

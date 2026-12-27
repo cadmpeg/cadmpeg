@@ -10,7 +10,9 @@ use cadmpeg_core::CodecError;
 use crate::scalar;
 use crate::surface::cylinder_frame_readers::positional_cylinder_frames_agree;
 use crate::surface::row_prefix::named_row_identifier;
-use crate::surface::{PositionalCylinderFrame, SurfaceKind, SurfaceParameterRecord, SurfaceRow};
+use crate::surface::{
+    sole_held_axis, PositionalCylinderFrame, SurfaceKind, SurfaceParameterRecord, SurfaceRow,
+};
 
 const EPS_ACTIVE_CYLINDER_RELATIVE: f64 = 1.0e-9;
 const EPS_ACTIVE_CYLINDER_MIN: f64 = 1.0e-12;
@@ -143,13 +145,20 @@ pub(crate) fn cylinders(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Vec<DatumCylinder>, CodecError> {
     let rows = crate::surface::rows(payload);
-    let parameters = crate::surface::parameter_records_with_losses(ctx, payload, losses)?;
     let cache = scalar::ScalarCache::from_section(payload);
     let mut refusals = crate::lane_refusal::LaneRefusals::new();
-    let prototypes = crate::surface::named_cylinder_prototype_records(ctx, payload, &mut refusals)?;
+    let prototypes = crate::surface::named_prototype_records(ctx, payload, &mut refusals)?;
     for refusal in refusals.take_records() {
         losses.push(crate::loss::CreoLossCode::SurfacePrototypeFieldRetained.note(refusal));
     }
+    let parameters = crate::surface::parameter_records_for_rows_cached(
+        ctx,
+        &cache,
+        payload,
+        &rows,
+        &prototypes,
+        losses,
+    )?;
     let frame_bounds = crate::surface::complete_surface_array_bounds(payload);
     let mut cylinders = Vec::new();
     for row in rows
@@ -318,31 +327,35 @@ fn positional_plane(
     let body_start = crate::surface::row_prefix::positional_body_start(payload, row)?;
     let values = datum_slots(payload, body_start, 10, row_end, cache)?;
     let outline = &values[4..];
-    let equal = [
-        slot_equal(&outline[0], &outline[3]),
-        slot_equal(&outline[1], &outline[4]),
-        slot_equal(&outline[2], &outline[5]),
-    ];
-    let mut held = [Axis::X, Axis::Y, Axis::Z]
-        .into_iter()
-        .zip(equal)
-        .filter_map(|(axis, equal)| (equal == Some(true)).then_some(axis));
-    let axis = held.next().filter(|_| held.next().is_none())?;
-    (|| {
-        let plane_offset = outline[axis.index()].value?;
-        let [u, v] = axis.complement().map(Axis::index);
-        DatumPlaneRecord::new(
-            row.id,
-            row.feature_id,
-            DatumPlane::new(axis, plane_offset)?,
-            outline[axis.index() + 3].value?,
-            [
-                [outline[u].value, outline[v].value],
-                [outline[u + 3].value, outline[v + 3].value],
-            ],
-            id_start,
-        )
-    })()
+    let axis = sole_held_axis(held_axes(outline))?;
+    outline_plane([row.id, row.feature_id], axis, outline, id_start)
+}
+
+/// Whether the two corners in the six slots of `outline` are equal on each axis.
+fn held_axes(outline: &[DatumSlot<'_>]) -> [Option<bool>; 3] {
+    std::array::from_fn(|axis| slot_equal(&outline[axis], &outline[axis + 3]))
+}
+
+/// The plane through the two corners in the six slots of `outline`, normal to `axis`.
+fn outline_plane(
+    [id, feature_id]: [u32; 2],
+    axis: usize,
+    outline: &[DatumSlot<'_>],
+    offset: usize,
+) -> Option<DatumPlaneRecord> {
+    let axis = Axis::ALL[axis];
+    let [u, v] = axis.complement().map(Axis::index);
+    DatumPlaneRecord::new(
+        id,
+        feature_id,
+        DatumPlane::new(axis, outline[axis.index()].value?)?,
+        outline[axis.index() + 3].value?,
+        [
+            [outline[u].value, outline[v].value],
+            [outline[u + 3].value, outline[v + 3].value],
+        ],
+        offset,
+    )
 }
 
 pub(crate) fn named_plane(payload: &[u8]) -> Option<DatumPlaneRecord> {
@@ -372,34 +385,15 @@ pub(crate) fn named_plane(payload: &[u8]) -> Option<DatumPlaneRecord> {
     let cache = scalar::ScalarCache::from_section(payload);
     let slots = named_outline_slots(payload, outline + marker.len(), &cache)?;
     let standalone_zero = |slot: &DatumSlot<'_>| matches!(slot.token, [0x18 | 0x0f]);
-    let mut zero_axes = [Axis::X, Axis::Y, Axis::Z].into_iter().filter(|axis| {
-        standalone_zero(&slots[axis.index()]) && standalone_zero(&slots[axis.index() + 3])
+    let zero = std::array::from_fn(|axis| {
+        Some(standalone_zero(&slots[axis]) && standalone_zero(&slots[axis + 3]))
     });
-    let zero_first = zero_axes.next();
-    let zero_second = zero_axes.next();
-    let mut held = [Axis::X, Axis::Y, Axis::Z]
-        .into_iter()
-        .filter(|axis| slot_equal(&slots[axis.index()], &slots[axis.index() + 3]) == Some(true));
-    let axis = match (zero_first, zero_second) {
-        (Some(axis), None) => axis,
-        (None, None) => held.next().filter(|_| held.next().is_none())?,
-        _ => return None,
+    let axis = if zero.contains(&Some(true)) {
+        sole_held_axis(zero)?
+    } else {
+        sole_held_axis(held_axes(&slots))?
     };
-    (|| {
-        let offset = slots[axis.index()].value?;
-        let [u, v] = axis.complement().map(Axis::index);
-        DatumPlaneRecord::new(
-            id,
-            feature_id,
-            DatumPlane::new(axis, offset)?,
-            slots[axis.index() + 3].value?,
-            [
-                [slots[u].value, slots[v].value],
-                [slots[u + 3].value, slots[v + 3].value],
-            ],
-            outline,
-        )
-    })()
+    outline_plane([id, feature_id], axis, &slots, outline)
 }
 
 /// Decode one named-outline slot token at `offset`, given the number of slots

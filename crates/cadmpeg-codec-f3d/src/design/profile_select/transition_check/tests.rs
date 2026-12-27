@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{compare, Checked, Stored};
+use super::{compare, shows_part_of, Checked, Stored};
 use crate::design::geometry::ProfileGeometryWork;
-use crate::design::profile_select::ExtrudeProfileResolution;
+use crate::design::profile_select::{ExtrudeProfileResolution, ScopedExtrudeProfileResolution};
 use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion};
 use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse, SketchGeometry};
+use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::Length;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 const LINEAR_TOLERANCE: f64 = 1.0e-7;
 const ANGULAR_TOLERANCE: f64 = 1.0e-9;
@@ -55,14 +57,14 @@ fn stored(outline: &[usize], named: &[usize], closed: &[usize], complete: bool) 
     Stored {
         outline: outline.iter().copied().map(circle).collect(),
         named: named.iter().copied().map(circle).collect(),
-        holes: HashSet::new(),
+        holes: FastSet::default(),
         exteriors: outline
             .iter()
-            .map(|index| HashSet::from([circle(*index)]))
+            .map(|index| [circle(*index)].into_iter().collect())
             .collect(),
         picked_holes: Vec::new(),
         hole_lost: Vec::new(),
-        sides: HashMap::new(),
+        sides: FastMap::default(),
         closed: closed.iter().copied().map(disc).collect(),
         assumed: Vec::new(),
         complete,
@@ -71,6 +73,12 @@ fn stored(outline: &[usize], named: &[usize], closed: &[usize], complete: bool) 
 }
 
 fn check(shown: &PlanarProfileRef, stored: Stored) -> Checked {
+    with_circles(|sketch, resolution| compare(shown, stored, sketch, resolution))
+}
+
+fn with_circles<T>(
+    read: impl FnOnce(&Sketch, ScopedExtrudeProfileResolution<'_>) -> Result<T, CodecError>,
+) -> T {
     let entities = CIRCLES
         .iter()
         .enumerate()
@@ -113,7 +121,7 @@ fn check(shown: &PlanarProfileRef, stored: Stored) -> Checked {
             ctx,
         }
         .scoped(&[]);
-        compare(shown, stored, &sketch, resolution)
+        read(&sketch, resolution)
     })
     .unwrap()
 }
@@ -148,8 +156,8 @@ fn closed_rings_replace_other_regions() {
 fn ring_with_hole() -> Stored {
     Stored {
         closed: vec![region(3, &[0])],
-        holes: HashSet::from([circle(0)]),
-        exteriors: vec![HashSet::from([circle(3)])],
+        holes: [circle(0)].into_iter().collect(),
+        exteriors: vec![[circle(3)].into_iter().collect()],
         ..stored(&[3, 0], &[3, 0], &[], true)
     }
 }
@@ -181,7 +189,7 @@ fn an_unlisted_loop_is_a_hole_when_a_hole_ring_is_lost() {
         let rings = || Stored {
             absent,
             hole_lost: hole_lost
-                .then(|| HashSet::from([circle(3)]))
+                .then(|| [circle(3)].into_iter().collect())
                 .into_iter()
                 .collect(),
             ..stored(&[3], &[3], &[], false)
@@ -221,7 +229,7 @@ fn an_unlisted_region_with_its_own_boundary_is_no_lost_hole() {
         let rings = Stored {
             absent: true,
             holes: named.then(|| circle(0)).into_iter().collect(),
-            hole_lost: vec![HashSet::from([circle(3)])],
+            hole_lost: vec![[circle(3)].into_iter().collect()],
             ..stored(&[3], &[3], &[], false)
         };
         let Checked::Assumed(profile) = check(&regions(shown), rings) else {
@@ -233,7 +241,7 @@ fn an_unlisted_region_with_its_own_boundary_is_no_lost_hole() {
         let shown = regions(vec![region(3, &[hole]), disc(0)]);
         let rings = Stored {
             absent: true,
-            hole_lost: vec![HashSet::from([circle(3)])],
+            hole_lost: vec![[circle(3)].into_iter().collect()],
             ..stored(&[3], &[3, 4], &[closed], false)
         };
         let Checked::Assumed(profile) = check(&shown, rings) else {
@@ -244,7 +252,7 @@ fn an_unlisted_region_with_its_own_boundary_is_no_lost_hole() {
     let shown = regions(vec![region(3, &[4]), region(0, &[5]), disc(5)]);
     let rings = Stored {
         absent: true,
-        hole_lost: vec![HashSet::new()],
+        hole_lost: vec![FastSet::default()],
         ..stored(&[4], &[4], &[4], false)
     };
     let Checked::Assumed(profile) = check(&shown, rings) else {
@@ -353,7 +361,7 @@ fn regions_on_the_other_side_of_every_stored_curve_are_refused() {
     let shown = PlanarProfileRef::sketch_regions(sketch_id(), vec![region(3, &[0])]).unwrap();
     for (sides, assumed) in [(REVERSED, true), (FORWARD, false)] {
         let rings = Stored {
-            sides: HashMap::from([(circle(0), sides)]),
+            sides: [(circle(0), sides)].into_iter().collect(),
             ..stored(&[3, 0], &[3, 0], &[], false)
         };
         let checked = check(&shown, rings);
@@ -369,8 +377,8 @@ fn a_hole_that_is_picked_too_is_a_region_of_the_profile() {
         } else {
             Vec::new()
         },
-        holes: HashSet::from([circle(0)]),
-        picked_holes: vec![HashSet::from([circle(0)])],
+        holes: [circle(0)].into_iter().collect(),
+        picked_holes: vec![[circle(0)].into_iter().collect()],
         ..stored(&[3, 0], &[3, 0], &[], complete)
     };
     let whole = |outer, holes| SketchProfileRegion::loops(outer, holes).unwrap();
@@ -395,5 +403,26 @@ fn a_hole_that_is_picked_too_is_a_region_of_the_profile() {
             panic!("the stored rings: {shown:?}");
         };
         assert_eq!(profile, both);
+    }
+}
+
+#[test]
+fn a_shown_part_lies_in_the_area_and_beside_its_outline() {
+    let ring = || region(3, &[0]);
+    for (shown, area, is_part) in [
+        (ring(), disc(3), true),
+        (ring(), ring(), true),
+        // No curve around the area is around the disc inside it.
+        (disc(0), disc(3), false),
+        // The two share a curve, on its two sides.
+        (ring(), disc(0), false),
+        // The hole of the area lies inside the disc.
+        (disc(3), ring(), false),
+    ] {
+        let [shown, area] = [shown, area]
+            .map(|region| PlanarProfileRef::sketch_regions(sketch_id(), vec![region]).unwrap());
+        let part =
+            with_circles(|sketch, resolution| shows_part_of(&shown, &area, sketch, resolution));
+        assert_eq!(part, is_part, "{shown:?} in {area:?}");
     }
 }

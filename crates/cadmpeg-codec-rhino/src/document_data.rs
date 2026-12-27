@@ -12,10 +12,11 @@ use serde::Serialize;
 use std::ops::Range;
 
 use crate::chunks::{chunk_at, ArchiveVersion, BoundedReader, FramingError};
-use crate::container::{NativeInstall, OpaqueRecord, Record, Scan};
-use crate::objects::{parse_userdata, UserdataDescriptor};
-use crate::settings::{utf16_retained, MillimeterScale, UnitBinding};
-use crate::wire::{flag_i32, scaled_coordinate, Uuid};
+use crate::class_wrapper::{parse_userdata, UserdataDescriptor};
+use crate::container::{NativeInstall, Scan};
+use crate::records::{OpaqueRecord, Record};
+use crate::settings::{scaled_coordinate, utf16_retained, MillimeterScale, UnitBinding};
+use crate::wire::{flag_i32, Uuid};
 
 const SETTINGS_TABLE: u32 = 0x1000_0015;
 const ANNOTATION_SETTINGS: u32 = 0x2000_8034;
@@ -735,9 +736,6 @@ pub(crate) fn install(
                             });
                             continue;
                         }
-                        Err(FramingError::Resource(limit)) => {
-                            return Err(CodecError::ResourceLimit(limit))
-                        }
                         Err(error) => Err(error),
                     }
                 } else {
@@ -751,10 +749,7 @@ pub(crate) fn install(
                 continue;
             };
             if let Err(error) = result {
-                if let FramingError::Resource(limit) = &error {
-                    return Err(CodecError::ResourceLimit(*limit));
-                }
-
+                let error = error.unless_limit()?;
                 opaque_records.push(OpaqueRecord {
                     table_typecode: table.typecode,
                     record: record.clone(),

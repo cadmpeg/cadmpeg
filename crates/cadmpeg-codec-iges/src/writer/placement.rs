@@ -382,7 +382,7 @@ fn placed(
         for loop_ in face
             .loops
             .stated()
-            .filter_map(|id| index.loops.get(id.as_str()).copied())
+            .filter_map(|id| index.records.loops(id.as_str()))
         {
             if reflected {
                 reflected_loops.insert(loop_.id.as_str(), body);
@@ -411,9 +411,8 @@ fn placed(
     };
     let unstated = |use_: &PcurveUse| {
         let range = index
-            .pcurves
-            .get(use_.pcurve.as_str())
-            .copied()
+            .records
+            .pcurves(use_.pcurve.as_str())
             .and_then(Pcurve::parameter_range)
             .ok_or_else(|| format!("uses pcurve {} with no parameter range", use_.pcurve))?;
         DirectedParameterRange::new(range.get())
@@ -476,7 +475,7 @@ fn loop_pcurves<'ir>(
         LoopBoundary::Ring(ring) => ring
             .coedges()
             .iter()
-            .filter_map(|id| index.coedges.get(id.as_str()).copied())
+            .filter_map(|id| index.records.coedges(id.as_str()))
             .flat_map(|coedge| coedge.pcurves.iter())
             .chain(
                 ring.vertex_uses()
@@ -508,22 +507,14 @@ fn against_edge_chains<'a>(
                 coedge.id
             )))
         };
-        let surface = index
-            .loops
-            .get(coedge.owner_loop.as_str())
-            .and_then(|loop_| index.faces.get(loop_.face.as_str()))
-            .and_then(|face| index.surfaces.get(face.surface.as_str()))
-            .copied()
-            .ok_or_else(missing)?;
+        let surface = index.records.coedge_surface(coedge).ok_or_else(missing)?;
         let edge = index
-            .edges
-            .get(coedge.edge.as_str())
-            .copied()
+            .records
+            .edges(coedge.edge.as_str())
             .ok_or_else(missing)?;
         let curve = edge
             .curve()
-            .and_then(|curve| index.curves.get(curve.as_str()))
-            .copied()
+            .and_then(|curve| index.records.curves(curve.as_str()))
             .ok_or_else(missing)?;
         let orientation = solved_curve(curve)
             .and_then(flatten_curve)
@@ -559,9 +550,8 @@ fn composite_map(
     let mut breaks = vec![[0.0, 0.0]];
     for segment in segments {
         let child = index
-            .curves
-            .get(segment.curve.as_str())
-            .copied()
+            .records
+            .curves(segment.curve.as_str())
             .ok_or_else(|| format!("references missing child {}", segment.curve))?;
         let geometry = solved_curve(child)
             .and_then(flatten_curve)

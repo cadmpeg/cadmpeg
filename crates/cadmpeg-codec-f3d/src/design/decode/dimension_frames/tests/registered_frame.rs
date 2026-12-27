@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::document_parameter::{annotation_frame, located, OWNER, SKETCH_ENTITY, STREAM};
+use crate::design::test_support::typed_dimension_frame::owner;
 use crate::design::test_support::{name_scope_references, parameter_record};
 use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
 use cadmpeg_f3d_native::records::entity_header::{DesignEntityHeader, DesignEntityRegistration};
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use cadmpeg_f3d_native::records::parameters::{
-    DesignParameterCompanion, DesignParameterOwner, DesignParameterOwnerWire,
-};
+use cadmpeg_f3d_native::records::parameters::DesignParameterCompanion;
 use cadmpeg_f3d_native::records::references::DesignClassTag;
 use cadmpeg_f3d_native::records::sketch_geometry::{SketchCurveGeometry, SketchCurveIdentity};
 
@@ -19,25 +18,6 @@ const MEMBER: u32 = 600;
 const LINEAR_FRAME_TYPE: &str = "8C780195-72C0-4a56-A911-E43AB14357F2";
 const FRAME_BASE_TYPE: &str = "0C3F3829-F0DB-4379-9479-CFEF71087971";
 const OTHER_TYPE: &str = "11111111-2222-4333-8444-555555555555";
-
-fn owner(record_index: u32, byte_offset: u64) -> DesignParameterOwner {
-    DesignParameterOwner::from_parts(DesignParameterOwnerWire {
-        id: cadmpeg_f3d_native::ids::native_design_parameter_owner_id(STREAM, byte_offset),
-        byte_offset,
-        frame_length: 104,
-        class_tag: DesignClassTag::try_from("447".to_owned()).unwrap(),
-        record_index,
-        scope_record_index: SCOPE,
-        local_ordinal: 0,
-        evaluated_value: cadmpeg_ir::scalar::FiniteReal::try_from(0.1).unwrap(),
-        evaluated_value_offset: byte_offset + 40,
-        parameter_record_index: record_index + 1,
-        owned_ordinal: 0,
-        variant: Some(0),
-        companion_record_index: record_index + 2,
-    })
-    .unwrap()
-}
 
 fn companion(owner: u32, byte_offset: u64) -> DesignParameterCompanion {
     DesignParameterCompanion::unbound(
@@ -200,7 +180,10 @@ fn decode_measuring(
                 parameter(OWNER + 10, 0),
                 parameter(OWNER, owner_offset + 10),
             ],
-            owners: &[owner(OWNER + 10, 0), owner(OWNER, owner_offset)],
+            owners: &[
+                owner(OWNER + 10, 0, OWNER + 11, OWNER + 12),
+                owner(OWNER, owner_offset, OWNER + 1, OWNER + 2),
+            ],
             companions: &[
                 companion(OWNER + 10, 0),
                 companion(OWNER, owner_offset + 20),

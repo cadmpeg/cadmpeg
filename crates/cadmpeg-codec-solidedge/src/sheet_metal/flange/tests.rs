@@ -5,8 +5,8 @@ use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::sheet_metal::{
-    BendPosition, Flange, FlangeHeight, FlangeWidth, HeightDatum, RadiusSide, ReliefShape,
-    SheetMetal, SheetMetalKind,
+    BendAllowance, BendPosition, BendQuantity, Flange, FlangeHeight, FlangeWidth, HeightDatum,
+    RadiusSide, ReliefShape, SheetMetal, SheetMetalKind,
 };
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::selection::Picks;
@@ -335,8 +335,34 @@ fn own_bend_deduction_and_allowance_are_stated_for_each_extent_layout() {
             };
             assert!((value.get() - millimetres).abs() <= EPS_VALUE);
             assert!(option(&result, "neutral_factor").is_none());
-            assert_eq!(bend_value_losses(&result), 1);
+            assert_eq!(bend_value_losses(&result), 0);
+            let Some(BendAllowance::Equations(equations)) = &sheet_metal(&result, 0).allowance
+            else {
+                panic!("expected the flat length of the bend zone");
+            };
+            assert_eq!(equations.yields, BendQuantity::Allowance);
         }
+    }
+}
+
+/// The value is finite in metres and not in millimetres.
+#[test]
+fn a_bend_value_without_a_length_is_reported() {
+    for bend_method in [1.0, 2.0] {
+        let result = decode_with_rule(FlangeSpec {
+            bend_method,
+            bend_deduction: f64::MAX,
+            bend_allowance: f64::MAX,
+            bend_method_bound: false,
+            bend_values_bound: false,
+            ..FlangeSpec::default()
+        });
+        assert!(sheet_metal(&result, 0).allowance.is_none());
+        assert!(codes(&result).contains(&"sheet-metal.flange-field-unread".to_owned()));
+        assert_eq!(
+            result.ir().design.features[0].unstated,
+            Some(cadmpeg_ir::topology::Unstated::Members)
+        );
     }
 }
 
@@ -591,5 +617,28 @@ fn multi_edge_proxy_rejects_offset_width_with_flange_field_unread() {
         "multi-edge proxy must not compute offset width from first edge alone: {:?}",
         fl.width
     );
+    assert!(codes(&result).contains(&"sheet-metal.flange-field-unread".to_owned()));
+}
+
+#[test]
+fn a_flange_with_a_sharp_bend_states_the_radius_zero() {
+    let result = decode_with_rule(FlangeSpec {
+        radius: 0.0,
+        radius_bound: false,
+        ..FlangeSpec::default()
+    });
+    let radius = radius_millimetres(flange(&result, 0).bend.radius.as_ref());
+    assert!(radius.abs() <= EPS_VALUE);
+    assert_eq!(bend_value_losses(&result), 0);
+}
+
+#[test]
+fn an_edge_object_with_a_lost_record_gives_no_offset_width() {
+    let result = decode(&[FlangeSpec {
+        extent: 138.0,
+        lost_edge_records: 1,
+        ..FlangeSpec::default()
+    }]);
+    assert!(flange(&result, 0).width.is_none());
     assert!(codes(&result).contains(&"sheet-metal.flange-field-unread".to_owned()));
 }
