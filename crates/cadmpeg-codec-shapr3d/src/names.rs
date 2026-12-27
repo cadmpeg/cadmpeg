@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::scalar::PositiveReal;
+use cadmpeg_ir::scalar::Magnification;
 use cadmpeg_ir::transform::Transform;
 use serde_json::Value as JsonValue;
 
@@ -46,7 +46,6 @@ pub(crate) const BODY_QUALIFIER: i64 = 4;
 const IDENTITY_TOL: f64 = 1e-12;
 const RIGID_ROW_TOL: f64 = 1e-9;
 const ORTHO_TOL: f64 = 1e-5;
-const MM_PER_METER: f64 = 1000.0;
 pub(crate) const SELF_TAG_LEGACY: i64 = 2_147_483_647;
 pub(crate) const SELF_TAG_MODERN: i64 = 0;
 const DELETED_MARK: i64 = -1;
@@ -235,58 +234,40 @@ impl HistoryNameTable {
         current
     }
 
+    /// Return the canonical `Type 11` name that `name_id` stands for and its data: the name
+    /// itself, or the one source of a `Type 0` name of a body or of another entity.
+    fn import_name(&self, name_id: i64, of_body: bool) -> Option<(i64, &JsonValue)> {
+        let mut candidate = self.unwrap_wrappers(name_id);
+        let row = self.rows.get(&candidate)?;
+        let qualifier = row.data.get("qualifier").and_then(JsonValue::as_i64);
+        if row.kind == 0 && (qualifier == Some(BODY_QUALIFIER)) == of_body {
+            let [src] = row.data.get("sourceTopologyNames")?.as_array()?.as_slice() else {
+                return None;
+            };
+            candidate = self.canonical(src.as_i64()?);
+        }
+        let target = self.rows.get(&candidate)?;
+        (target.kind == 11).then_some((candidate, &target.data))
+    }
+
     /// Return `(canonical_type11_id, imported_body_id)` when `name_id` identifies an
     /// imported whole body, either via `Type 0 (qualifier=4, sourceTopologyNames=[t11])`
     /// or directly via `Type 11 (identifier: null | absent)`.
     pub(crate) fn unwrap_import_body_name(&self, name_id: i64) -> Option<(i64, i64)> {
-        let unwrapped = self.unwrap_wrappers(name_id);
-        let row = self.rows.get(&unwrapped)?;
-        let candidate = if row.kind == 0
-            && row.data.get("qualifier").and_then(JsonValue::as_i64) == Some(BODY_QUALIFIER)
-        {
-            let [src] = row.data.get("sourceTopologyNames")?.as_array()?.as_slice() else {
-                return None;
-            };
-            self.canonical(src.as_i64()?)
-        } else {
-            unwrapped
-        };
-        let target = self.rows.get(&candidate)?;
-        if target.kind != 11 {
+        let (canonical, data) = self.import_name(name_id, true)?;
+        if data.get("identifier").is_some_and(|value| !value.is_null()) {
             return None;
         }
-        match target.data.get("identifier") {
-            Some(JsonValue::Null) | None => {
-                let body_id = target.data.get("bodyID")?.as_i64()?;
-                Some((candidate, body_id))
-            }
-            Some(_) => None,
-        }
+        Some((canonical, data.get("bodyID")?.as_i64()?))
     }
 
     /// Return `(imported_body_id, face_identifier)` when `name_id` identifies an
     /// imported face via `Type 0 (qualifier!=4, sourceTopologyNames=[t11])` or
     /// directly via `Type 11 (identifier: int)`.
     pub(crate) fn unwrap_import_face_name(&self, name_id: i64) -> Option<(i64, i64)> {
-        let unwrapped = self.unwrap_wrappers(name_id);
-        let row = self.rows.get(&unwrapped)?;
-        let candidate = if row.kind == 0
-            && row.data.get("qualifier").and_then(JsonValue::as_i64) != Some(BODY_QUALIFIER)
-        {
-            let [src] = row.data.get("sourceTopologyNames")?.as_array()?.as_slice() else {
-                return None;
-            };
-            self.canonical(src.as_i64()?)
-        } else {
-            unwrapped
-        };
-        let target = self.rows.get(&candidate)?;
-        if target.kind != 11 {
-            return None;
-        }
-        let face_id = target.data.get("identifier")?.as_i64()?;
-        let body_id = target.data.get("bodyID")?.as_i64()?;
-        Some((body_id, face_id))
+        let (_, data) = self.import_name(name_id, false)?;
+        let face_id = data.get("identifier")?.as_i64()?;
+        Some((data.get("bodyID")?.as_i64()?, face_id))
     }
 
     pub(crate) fn import_body_name_id(&self, imported_body_id: i64) -> Option<i64> {
@@ -433,7 +414,7 @@ impl HistoryNameTable {
     }
 }
 
-fn json_i64_list(value: Option<&JsonValue>) -> Vec<i64> {
+pub(crate) fn json_i64_list(value: Option<&JsonValue>) -> Vec<i64> {
     value
         .and_then(JsonValue::as_array)
         .map(|items| items.iter().filter_map(JsonValue::as_i64).collect())
@@ -1514,7 +1495,7 @@ pub(crate) fn replay_instances(
 
 /// Convert a column-major 4x4 transform matrix in metres to a CADIR affine transform in mm.
 pub(crate) fn mat4_meters_to_transform(m: &[f64; 16]) -> Option<Transform> {
-    mat4_to_transform(m)?.scaled_translation(PositiveReal::new(MM_PER_METER)?)
+    mat4_to_transform(m)?.scaled_translation(Magnification::MILLIMETERS_PER_METER.into())
 }
 
 /// Return true if `mat` is within `IDENTITY_TOL` of the 4x4 identity matrix.

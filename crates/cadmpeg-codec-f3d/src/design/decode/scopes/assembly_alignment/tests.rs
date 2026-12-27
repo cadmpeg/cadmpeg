@@ -12,13 +12,12 @@ use crate::design::test_support::{indexed_record_offsets_for_test, parameter_own
 use crate::loss::F3dLossCode;
 use crate::test_support::{
     indexed_header, lp_utf16, push_reference_u64, translation, typed_local_reference,
-    with_decode_context,
 };
+use cadmpeg_core::decode::View;
 use cadmpeg_f3d_native::records::feature::assembly::DesignJointFrameSense;
 use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignJointOriginTransform, DesignParameterScope, DesignScopePayloadMut,
 };
-use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_f3d_native::records::parameters::{DesignParameterOwner, DesignParameterOwnerWire};
 use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 use std::collections::HashSet;
@@ -35,13 +34,7 @@ fn run(typed: bool, count: u32) -> Option<Vec<u32>> {
             push_reference_u64(&mut bytes, owner);
         }
     }
-    let stride = (bytes.len() - 4) / 2;
-    let count = Located {
-        value: count,
-        offset: 0,
-    };
-    with_decode_context(|ctx| read_owner_run(ctx, &bytes, count, stride))
-        .unwrap()
+    read_owner_run(&mut View::over_retained(&bytes), typed)
         .map(|run| run.references.iter().map(|owner| owner.value).collect())
 }
 
@@ -151,18 +144,14 @@ fn aligned_scope(bytes: &[u8], owners: [u32; 8]) -> DesignParameterScope {
         })
         .collect::<Vec<_>>();
     let grammar = assembly_v3::parse(bytes, &scope, &types).expect("the grammar of version 3");
-    let alignment = with_decode_context(|ctx| {
-        exact_assembly_alignment_with_types(
-            ctx,
-            bytes,
-            &offsets,
-            &scope,
-            &owners,
-            &types,
-            Some(&grammar),
-        )
-    })
-    .unwrap();
+    let alignment = exact_assembly_alignment_with_types(
+        bytes,
+        &offsets,
+        &scope,
+        &owners,
+        &types,
+        Some(&grammar),
+    );
     let DesignScopePayloadMut::Assemble(slot) = scope.payload_mut() else {
         panic!("an Assemble scope")
     };

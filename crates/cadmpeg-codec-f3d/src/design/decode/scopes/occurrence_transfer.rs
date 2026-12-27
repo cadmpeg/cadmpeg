@@ -2,7 +2,7 @@
 //! Read component paste relations without requiring a neutral occurrence join.
 
 use super::component_context::{context_owner, paired_owner};
-use super::derived_instance::{settled_steps, StepReference};
+use super::derived_instance::{paired_after, relations, StepReference};
 use super::shared_frames::{rigid_transform_at, zeros};
 use crate::design::decode::meta::StreamTypes;
 use crate::design::decode::removed_occurrences::removal_key;
@@ -10,10 +10,11 @@ use crate::layout::{
     copy_paste_prefix as copy_prefix, cut_paste_prefix as cut_prefix,
     indexed_design_record_header as indexed_header,
 };
-use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
+use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::View;
 use cadmpeg_f3d_native::bytes::{
-    local_reference_target, lp_utf16_bounded, take_reference, TYPED_LOCAL_REFERENCE_LEN,
+    local_reference_target, lp_utf16_bounded, skip_empty_prologue, take_reference,
+    TYPED_LOCAL_REFERENCE_LEN,
 };
 use cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID;
 use cadmpeg_f3d_native::records::feature::assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID;
@@ -23,6 +24,7 @@ use cadmpeg_f3d_native::records::feature::occurrence_transfer::{
     OWNER_TYPE,
 };
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 
 fn reference(view: &mut View<'_>) -> Option<u32> {
@@ -50,16 +52,16 @@ impl PasteKind {
 }
 
 #[derive(Clone, Default)]
-struct PastePrefix {
+pub(super) struct PastePrefix {
     source_locator_record_index: Option<u32>,
     removal_record_index: Option<u32>,
     occurrence_key: Option<String>,
     relation_record_index: Option<u32>,
     table_relation_record_index: Option<u32>,
-    source_transform: Option<SketchPlacementMatrix>,
-    source_matrix_at: Option<usize>,
-    target_transform: Option<SketchPlacementMatrix>,
-    target_matrix_at: Option<usize>,
+    pub(super) source_transform: Option<SketchPlacementMatrix>,
+    pub(super) source_matrix_at: Option<usize>,
+    pub(super) target_transform: Option<SketchPlacementMatrix>,
+    pub(super) target_matrix_at: Option<usize>,
     table_at: Option<usize>,
     complete: bool,
     progress: u8,
@@ -92,6 +94,25 @@ fn paste_prefix(
     )
 }
 
+/// The complete prefix of a paste scope, when it names the relation `relation`.
+pub(super) fn scope_prefix(
+    bytes: &[u8],
+    scope: &DesignParameterScope,
+    relation: u32,
+) -> Option<PastePrefix> {
+    let start = usize::try_from(scope.byte_offset()).ok()?;
+    let table_at = usize::try_from(scope.reference_count_offset()).ok()?;
+    let paired_at = usize::try_from(scope.paired_byte_offset()).ok()?;
+    let kind = PasteKind::of(scope)?;
+    Some(paste_prefix(
+        kind,
+        bytes.get(..paired_at)?,
+        start,
+        Some(table_at),
+    ))
+    .filter(|prefix| prefix.complete && prefix.relation_record_index == Some(relation))
+}
+
 fn select_prefix(mut candidates: [PastePrefix; 2], scope_table_at: Option<usize>) -> PastePrefix {
     for candidate in &mut candidates {
         if scope_table_at.is_some_and(|table_at| candidate.table_at != Some(table_at)) {
@@ -106,8 +127,6 @@ fn select_prefix(mut candidates: [PastePrefix; 2], scope_table_at: Option<usize>
         std::cmp::Ordering::Equal => PastePrefix::default(),
     }
 }
-
-const MARKED_PROLOGUE: [u8; 15] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0];
 
 /// Reads one paste prefix into `prefix`. A member that holds another value than
 /// its constant makes the prefix invalid and does not end the reading; a member
@@ -128,22 +147,18 @@ struct PrefixReference {
 
 impl PrefixReader<'_> {
     fn read(&mut self, kind: PasteKind, start: usize, shift: usize) -> Option<()> {
-        self.view.seek(start.checked_add(indexed_header::LEN)?)?;
         let first_reference = match kind {
             PasteKind::Copy => copy_prefix::COMPANION_REFERENCE,
             PasteKind::Cut => cut_prefix::REMOVAL_REFERENCE,
         };
-        let prologue = self
-            .view
-            .take(first_reference - indexed_header::LEN + shift)?;
-        let admitted = if shift != 0 && MARKED_PROLOGUE.starts_with(prologue) {
-            true
-        } else {
-            (kind == PasteKind::Copy || shift == 0) && prologue.iter().all(|byte| *byte == 0)
-        };
-        if !admitted {
+        let first_at = start.checked_add(first_reference + shift)?;
+        self.view.seek(start.checked_add(indexed_header::LEN)?)?;
+        skip_empty_prologue(&mut self.view)?;
+        let padding = first_at.checked_sub(self.view.position())?;
+        if kind == PasteKind::Cut && padding != 0 {
             return None;
         }
+        zeros(&mut self.view, padding)?;
         self.prefix.progress += 1;
         match kind {
             PasteKind::Copy => {
@@ -228,8 +243,6 @@ pub(super) fn exact_occurrence_transfer(
     types: &StreamTypes<'_>,
 ) -> Option<DesignOccurrenceTransfer> {
     let start = usize::try_from(scope.byte_offset()).ok()?;
-    let table_at = usize::try_from(scope.reference_count_offset()).ok()?;
-    let paired_at = usize::try_from(scope.paired_byte_offset()).ok()?;
     let kind = PasteKind::of(scope)?;
     let relation_index = *scope.reference_members().values().next()?;
     let relation = relation_targets(
@@ -242,10 +255,7 @@ pub(super) fn exact_occurrence_transfer(
     )?;
     let occurrence_index = relation.occurrence_record_index;
     let component = placement_carrier(bytes, records, types, &relation)?.component?;
-    let prefix = paste_prefix(kind, bytes.get(..paired_at)?, start, Some(table_at));
-    if !prefix.complete || prefix.relation_record_index != Some(relation_index) {
-        return None;
-    }
+    let prefix = scope_prefix(bytes, scope, relation_index)?;
     let source = match kind {
         PasteKind::Cut => {
             let source = cut_source(bytes, records, types, &prefix, &relation, start)?;
@@ -409,40 +419,18 @@ fn relation_targets(
 ) -> Option<RelationTargets> {
     let nonzero =
         |(target, _): StepReference<'_>| u32::try_from(target).ok().filter(|target| *target != 0);
-    let mut found = records
-        .offsets(index)
-        .iter()
-        .copied()
-        .filter(|at| *at < scope_at)
-        .filter_map(|at| {
-            let paired = paired_after(bytes, records, at, index)?;
-            let step = settled_steps(bytes.get(at..paired)?).find(|step| {
-                nonzero(step.middle).is_some()
-                    && nonzero(step.scope).is_some_and(|scope| {
-                        expected_scope.is_none_or(|expected| expected == scope)
-                    })
-            })?;
-            Some(RelationTargets {
-                byte_offset: at,
-                occurrence_record_index: nonzero(step.carrier)?,
-                owner_collection: paired_owner_collection(bytes, types, paired, index),
-            })
-        });
-    let relation = found.next()?;
-    found.next().is_none().then_some(relation)
-}
-
-/// The paired header that ends the record at `at`, when it is the next record
-/// of the stream.
-fn paired_after(
-    bytes: &[u8],
-    records: &IndexedRecordOffsets,
-    at: usize,
-    index: u32,
-) -> Option<usize> {
-    let after = at.checked_add(1)?;
-    next_indexed_record_offset(bytes, after)
-        .filter(|paired| records.first_at_or_after(after, index) == Some(*paired))
+    let relation = sole(relations(bytes, records, index, scope_at, |step| {
+        step.is_settled()
+            && nonzero(step.carrier).is_some()
+            && nonzero(step.middle).is_some()
+            && nonzero(step.scope)
+                .is_some_and(|scope| expected_scope.is_none_or(|expected| expected == scope))
+    }))?;
+    Some(RelationTargets {
+        byte_offset: relation.at,
+        occurrence_record_index: nonzero(relation.step.carrier)?,
+        owner_collection: paired_owner_collection(bytes, types, relation.paired, index),
+    })
 }
 
 fn paired_owner_collection(
@@ -567,7 +555,7 @@ fn cut_source(
 ) -> Option<CutSource> {
     let removal_record_index = prefix.removal_record_index?;
     let occurrence_key = prefix.occurrence_key.as_deref()?;
-    let mut found = records
+    let found = records
         .offsets(removal_record_index)
         .iter()
         .copied()
@@ -576,12 +564,11 @@ fn cut_source(
             let paired = paired_after(bytes, records, removal_at, removal_record_index)?;
             let record = bytes.get(removal_at..paired)?;
             let removal = removal_key(record)?;
-            let mut head = View::over_retained(record);
-            head.seek(indexed_header::LEN)?;
-            zeros(&mut head, 22)?;
-            let relation_record_index = reference(&mut head)?;
-            if head.position() != removal.at
-                || !removal.key.chars().eq(occurrence_key.chars())
+            let (relation, true) = removal.source_relation(record, true)? else {
+                return None;
+            };
+            let relation_record_index = u32::try_from(relation).ok().filter(|index| *index != 0)?;
+            if !removal.key.chars().eq(occurrence_key.chars())
                 || !super::parameter_scope::is_item_tail(record, removal.kind_end, record.len())
             {
                 return None;
@@ -601,8 +588,7 @@ fn cut_source(
                 owner: component_owner(bytes, records, types, collection, scope_at)?,
             })
         });
-    let source = found.next()?;
-    found.next().is_none().then_some(source)
+    sole(found)
 }
 
 fn cut_source_world_placement(

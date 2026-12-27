@@ -73,6 +73,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-brep"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+]
+
+[[package]]
 name = "cadmpeg-check"
 version = "0.7.18"
 dependencies = [
@@ -104,6 +112,16 @@ dependencies = [
  "cadmpeg-ir",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "cadmpeg-codec-brep"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-brep",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "sha2",
 ]
 
 [[package]]
@@ -208,6 +226,7 @@ dependencies = [
 name = "cadmpeg-codec-freecad"
 version = "0.7.18"
 dependencies = [
+ "cadmpeg-brep",
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
@@ -599,6 +618,7 @@ dependencies = [
  "cadmpeg-check",
  "cadmpeg-codec-3dxml",
  "cadmpeg-codec-alibre",
+ "cadmpeg-codec-brep",
  "cadmpeg-codec-catia",
  "cadmpeg-codec-catiav4",
  "cadmpeg-codec-cgr",

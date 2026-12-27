@@ -72,8 +72,8 @@ use crate::brep::nurbs::Nurbs;
 use crate::loss::UsdLossCode;
 use crate::text::syntax::Value;
 use text::{
-    float, floats, past_binary32, point32, quoted, real, tuple, tuple32, Constant, Emitter,
-    Integers, Names,
+    float, floats, past_binary32, point32, quoted, real, tuple, tuple32, unsigned_zero, Constant,
+    Emitter, Integers, Names, API_SCHEMAS_PREFIX,
 };
 
 const AHEAD_FACES: usize = 16384;
@@ -295,14 +295,6 @@ pub(crate) fn units_note(metres: f64) -> String {
     }
 }
 
-fn canonical_zero(value: f64) -> f64 {
-    if value == 0.0 {
-        0.0
-    } else {
-        value
-    }
-}
-
 fn turned(turn: Option<f64>, vector: [f64; 3]) -> [f64; 3] {
     let [x, y, z] = vector;
     match turn {
@@ -331,9 +323,13 @@ struct Unwritten {
     joints: usize,
     joint_drives: usize,
     joint_properties: usize,
+    physics_properties: usize,
     solver_properties: usize,
+    outside_pcurve_ranges: usize,
     unmeshed: Vec<String>,
     coarse: Vec<String>,
+    fallback_normals: Vec<String>,
+    sense_reversed: Vec<String>,
     group_faces: usize,
     /// Prims left out because their geometry holds a point past the
     /// binary32 range.
@@ -989,7 +985,6 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             (None, Some(definition)) => self.owned_occurrences(definition),
             (None, None) => Vec::new(),
         };
-        self.queue_scene(&roots);
         let orphans = self
             .ir
             .geometry
@@ -1007,14 +1002,14 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                     .is_some_and(|definition| self.definition_meshes.contains_key(&definition.id)))
             || self.free_curves().next().is_some()
             || self.free_points().next().is_some();
+        let single_root = matches!(roots.as_slice(), [root] if !orphans && !self.is_leaf(root));
+        self.queue_scene(&roots, single_root);
         let mut names = Names::default();
         let physics = !self.physics.joints.is_empty()
             || !self.ir.model.physical_materials.is_empty()
             || !self.ir.model.physics_scenes.is_empty();
         let first = match roots.as_slice() {
-            [root] if !orphans && !self.is_leaf(root) => {
-                Some(text::identifier(root.name.as_deref().unwrap_or(ROOT)))
-            }
+            [root] if single_root => Some(text::identifier(root.name.as_deref().unwrap_or(ROOT))),
             _ => {
                 if physics {
                     names.reserve(physics::PHYSICS);
@@ -1062,7 +1057,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             }
         }
         let default_prim = match roots.as_slice() {
-            [root] if !orphans && !self.is_leaf(root) => {
+            [root] if single_root => {
                 let name = text::identifier(root.name.as_deref().unwrap_or(ROOT));
                 self.physics.set_parent(&format!("/{name}"));
                 self.occurrence(root, &mut names, Some(&name), &[]);
@@ -1217,6 +1212,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         self.unwritten.past_range_values = finished.values;
         self.unwritten.past_range_values.extend(header_values);
         self.unwritten.solver_properties += self.physics.unwritten_settings;
+        self.unwritten.physics_properties += self.physics.unwritten_properties;
         LayerOutcome::Done {
             text,
             stored: finished.stored,
@@ -1362,7 +1358,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         let Some(definition) = self.definitions.get(&occurrence.prototype) else {
             return;
         };
-        let (effective, expand, path) = Self::effective(occurrence, ancestors);
+        let (_, expand, path) = Self::effective(occurrence, ancestors);
         if !expand && self.shared.contains_key(&definition.id) {
             return;
         }
@@ -1378,12 +1374,12 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             && !self
                 .physics
                 .has_primitives(Some(&occurrence.id), Some(&occurrence.prototype))
-            && matches!(
-                (bodies.as_slice(), meshes.as_slice()),
-                ([body], [])
-                    if self.placed_binding(occurrence, expand).is_none()
-                        && named_as(body.name.as_deref(), effective.name.as_deref().unwrap_or("Occurrence"))
-            );
+            && self.placed_binding(occurrence, expand).is_none()
+            && single_child(
+                &bodies,
+                &meshes,
+                occurrence.name.as_deref().unwrap_or("Occurrence"),
+            ) == Some(SingleChild::Body);
         let inner_depth = if collapsed_single_body {
             depth
         } else {
@@ -1411,20 +1407,16 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         };
         let name = prototype.source_name.unwrap_or(PROTOTYPE);
         prototype.sole = prototype.occurrences.is_empty()
-            && match (prototype.bodies.as_slice(), prototype.meshes.as_slice()) {
-                ([body], []) => named_as(body.name.as_deref(), name),
-                ([], [mesh]) => named_as(own_mesh_name(mesh), name),
-                _ => false,
-            }
+            && single_child(&prototype.bodies, &prototype.meshes, name).is_some()
             && self.display.bindings(id).is_empty()
             && !self.physics.has_primitives(None, Some(id));
         Some(prototype)
     }
 
-    fn queue_scene(&mut self, roots: &[&Occurrence]) {
+    fn queue_scene(&mut self, roots: &[&Occurrence], single_root: bool) {
         let mut queue = std::collections::VecDeque::new();
         for root in roots {
-            self.queue_occurrence(root, &[], 0, true, &mut queue);
+            self.queue_occurrence(root, &[], 0, single_root, &mut queue);
         }
         for body in self
             .ir
@@ -1507,16 +1499,9 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         match definition.map(|definition| &definition.storage) {
             Some(Storage::External(document)) => {
                 if let Some(path) = &document.path {
-                    let target = document
-                        .object
-                        .as_ref()
-                        .map(NonBlankString::as_str)
-                        .filter(|object| object.starts_with('/'))
-                        .map(|object| format!("<{object}>"))
-                        .unwrap_or_default();
                     placement.metadata.push(format!(
-                        "prepend references = {}{target}",
-                        asset(path.as_str())
+                        "prepend references = {}",
+                        external_reference(path.as_str(), document.object.as_ref())
                     ));
                 } else {
                     self.unwritten
@@ -1584,26 +1569,23 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                 .physics
                 .has_primitives(Some(&occurrence.id), Some(&occurrence.prototype))
         {
-            match (bodies.as_slice(), meshes.as_slice()) {
-                ([body], []) => {
-                    if !has_binding
-                        && named_as(
-                            body.name.as_deref(),
-                            occurrence.name.as_deref().unwrap_or("Occurrence"),
-                        )
-                    {
-                        self.bodies(&bodies, names, &placement, Some(&name));
-                        self.stack.pop();
-                        self.occurrence_active.pop();
-                        return;
-                    }
+            match single_child(
+                &bodies,
+                &meshes,
+                occurrence.name.as_deref().unwrap_or("Occurrence"),
+            ) {
+                Some(SingleChild::Body) if !has_binding => {
+                    self.bodies(&bodies, names, &placement, Some(&name));
+                    self.stack.pop();
+                    self.occurrence_active.pop();
+                    return;
                 }
-                ([], [mesh])
-                    if named_as(
-                        own_mesh_name(mesh),
-                        occurrence.name.as_deref().unwrap_or("Occurrence"),
-                    ) && (!has_binding || self.binding_path(&mesh.id).is_none()) =>
+                Some(SingleChild::Mesh)
+                    if meshes.first().is_some_and(|mesh| {
+                        !has_binding || self.binding_path(&mesh.id).is_none()
+                    }) =>
                 {
+                    let mesh = meshes[0];
                     placement.hidden |= !self.display.is_shown(&mesh.id);
                     let instance = path.iter().map(|placed| placed.id.clone()).collect();
                     self.mesh(mesh, &name, None, &placement, None, Some(instance));
@@ -1681,25 +1663,12 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                 .copied()
                 .is_some_and(|definition| {
                     !matches!(definition.storage, Storage::External(_))
-                        && match (
-                            definition.bodies.as_slice(),
-                            self.definition_meshes(&definition.id).as_slice(),
-                        ) {
-                            ([body], []) => self
-                                .index
-                                .bodies(body.as_str(), cadmpeg_ir::index::StandardIndex)
-                                .is_some_and(|body| {
-                                    named_as(
-                                        body.name.as_deref(),
-                                        occurrence.name.as_deref().unwrap_or("Occurrence"),
-                                    )
-                                }),
-                            ([], [mesh]) => named_as(
-                                own_mesh_name(mesh),
-                                occurrence.name.as_deref().unwrap_or("Occurrence"),
-                            ),
-                            _ => false,
-                        }
+                        && single_child(
+                            &self.definition_bodies(definition),
+                            &self.definition_meshes(&definition.id),
+                            occurrence.name.as_deref().unwrap_or("Occurrence"),
+                        )
+                        .is_some()
                 })
     }
 
@@ -1780,14 +1749,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         {
             return None;
         }
-        let target = document
-            .object
-            .as_ref()
-            .map(NonBlankString::as_str)
-            .filter(|object| object.starts_with('/'))
-            .map(|object| format!("<{object}>"))
-            .unwrap_or_default();
-        Some(format!("{}{target}", asset(path.as_str())))
+        Some(external_reference(path.as_str(), document.object.as_ref()))
     }
 
     fn prim_head(&mut self, head: &str, name: &str, metadata: &[String]) {
@@ -1844,9 +1806,9 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                 let [r0, r1, r2] = rows;
                 let matrix = format!(
                     "({}, {}, {}, {})",
-                    tuple(&[r0[0], r1[0], r2[0], 0.0].map(canonical_zero)),
-                    tuple(&[r0[1], r1[1], r2[1], 0.0].map(canonical_zero)),
-                    tuple(&[r0[2], r1[2], r2[2], 0.0].map(canonical_zero)),
+                    tuple(&[r0[0], r1[0], r2[0], 0.0].map(unsigned_zero)),
+                    tuple(&[r0[1], r1[1], r2[1], 0.0].map(unsigned_zero)),
+                    tuple(&[r0[2], r1[2], r2[2], 0.0].map(unsigned_zero)),
                     tuple(
                         &[
                             r0[3] / self.millimetres_per_unit,
@@ -1854,7 +1816,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                             r2[3] / self.millimetres_per_unit,
                             1.0
                         ]
-                        .map(canonical_zero)
+                        .map(unsigned_zero)
                     ),
                 );
                 self.out
@@ -1893,16 +1855,39 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             let count = self.mesh_ahead(&next, AHEAD_FACES);
             self.pending.drain(..count);
         }
-        let mut prims = match self.prepared.pop_front() {
+        let prepared = if self
+            .prepared
+            .front()
+            .is_some_and(|prepared| prepared.body == &body.id)
+        {
+            self.prepared.pop_front()
+        } else {
+            let saved = std::mem::take(&mut self.prepared);
+            let one = [brep_array::QueuedBody {
+                body,
+                parent_depth: self.out.current_depth(),
+            }];
+            self.mesh_ahead(&one, AHEAD_FACES);
+            let built = self.prepared.pop_front();
+            self.prepared = saved;
+            built
+        };
+        let mut prims = match prepared {
             Some(prepared) => {
-                debug_assert_eq!(prepared.body, &body.id);
                 self.unwritten.breps.extend(prepared.breps);
                 self.unwritten
                     .untrimmed_breps
                     .extend(prepared.untrimmed_breps);
                 self.unwritten.pole_breps.extend(prepared.pole_breps);
+                self.unwritten.outside_pcurve_ranges += prepared.outside_pcurve_ranges;
                 self.unwritten.unmeshed.extend(prepared.faults.unmeshed);
                 self.unwritten.coarse.extend(prepared.faults.coarse);
+                self.unwritten
+                    .fallback_normals
+                    .extend(prepared.faults.fallback_normals);
+                self.unwritten
+                    .sense_reversed
+                    .extend(prepared.faults.sense_reversed);
                 self.unwritten.tessellated_bodies += usize::from(prepared.tessellated);
                 self.written_display_meshes
                     .extend(prepared.prims.iter().filter_map(|prim| match prim {
@@ -2105,7 +2090,10 @@ pub(super) fn whole_domain_of(
         && loop_.coedges().iter().all(|coedge| {
             let Some(pcurve) = index
                 .coedges(coedge.as_str(), cadmpeg_ir::index::StandardIndex)
-                .and_then(|coedge| coedge.pcurves.first())
+                .and_then(|coedge| match coedge.pcurves.as_slice() {
+                    [use_] => Some(use_),
+                    _ => None,
+                })
                 .and_then(|use_| {
                     index.pcurves(use_.pcurve.as_str(), cadmpeg_ir::index::StandardIndex)
                 })
@@ -2322,6 +2310,34 @@ impl<'ir> Writer<'ir, '_> {
         }
     }
 
+    fn geom_subset<T: ToString>(
+        &mut self,
+        name: &str,
+        family: &str,
+        indices: &[T],
+        binding: Option<&str>,
+    ) {
+        let metadata = if binding.is_some() {
+            vec![MATERIAL_BINDING_API.to_owned()]
+        } else {
+            Vec::new()
+        };
+        self.prim_head("def GeomSubset", name, &metadata);
+        self.out.open();
+        self.out.line("uniform token elementType = \"face\"");
+        self.out
+            .line(&format!("uniform token familyName = {}", quoted(family)));
+        self.out.array(
+            "int[] indices",
+            &indices.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            "",
+        );
+        if let Some(path) = binding {
+            self.out.line(&format!("rel material:binding = <{path}>"));
+        }
+        self.out.close();
+    }
+
     fn mesh(
         &mut self,
         tessellation: &Tessellation,
@@ -2514,46 +2530,11 @@ impl<'ir> Writer<'ir, '_> {
             } else {
                 GROUP_FAMILY
             };
-            let metadata = if binding.is_some() {
-                vec![MATERIAL_BINDING_API.to_owned()]
-            } else {
-                Vec::new()
-            };
-            self.prim_head("def GeomSubset", &name, &metadata);
-            self.out.open();
-            self.out.line("uniform token elementType = \"face\"");
-            self.out
-                .line(&format!("uniform token familyName = {}", quoted(family)));
-            self.out.array(
-                "int[] indices",
-                &group
-                    .triangles
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect::<Vec<_>>(),
-                "",
-            );
-            if let Some(path) = binding {
-                self.out.line(&format!("rel material:binding = <{path}>"));
-            }
-            self.out.close();
+            self.geom_subset(&name, family, &group.triangles, binding.as_deref());
         }
         for (path, triangles) in face_materials {
             let name = subsets.unique(path.rsplit('/').next().unwrap_or("Faces"));
-            self.prim_head("def GeomSubset", &name, &[MATERIAL_BINDING_API.to_owned()]);
-            self.out.open();
-            self.out.line("uniform token elementType = \"face\"");
-            self.out.line("uniform token familyName = \"materialBind\"");
-            self.out.array(
-                "int[] indices",
-                &triangles
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect::<Vec<_>>(),
-                "",
-            );
-            self.out.line(&format!("rel material:binding = <{path}>"));
-            self.out.close();
+            self.geom_subset(&name, "materialBind", &triangles, Some(&path));
         }
         self.out.close();
         self.drain_stream();
@@ -2570,12 +2551,31 @@ impl<'ir> Writer<'ir, '_> {
         name: &str,
         placement: &Placement<'_>,
     ) {
+        let (u_count, v_count) = (nurbs.u_count(), nurbs.v_count());
+        let weights = if let Some(weights) = nurbs.weights() {
+            let mut lane = Vec::with_capacity(u_count * v_count);
+            for v in 0..v_count {
+                for row in &weights {
+                    if let Some(weight) = row.get(v) {
+                        let Some(positive) = records::positive_weight(*weight) else {
+                            self.unwritten
+                                .unmeshed
+                                .push(format!("{}: non-positive NURBS weight", face.id));
+                            return;
+                        };
+                        lane.push(real(positive));
+                    }
+                }
+            }
+            Some(lane)
+        } else {
+            None
+        };
         let binding = self
             .face_binding_path(&face.id)
             .or_else(|| self.binding_path(&body.id));
         self.geometry_head("NurbsPatch", name, placement, binding.as_deref());
         let grid = nurbs.control_grid();
-        let (u_count, v_count) = (nurbs.u_count(), nurbs.v_count());
         let mut points = Vec::new();
         let mut bounds = None;
         for v in 0..v_count {
@@ -2599,15 +2599,7 @@ impl<'ir> Writer<'ir, '_> {
             .array("double[] uKnots", &knots(nurbs.u_knots().as_slice()), "");
         self.out
             .array("double[] vKnots", &knots(nurbs.v_knots().as_slice()), "");
-        if let Some(weights) = nurbs.weights() {
-            let mut lane = Vec::new();
-            for v in 0..v_count {
-                for row in &weights {
-                    if let Some(weight) = row.get(v) {
-                        lane.push(real(weight.get()));
-                    }
-                }
-            }
+        if let Some(lane) = weights {
             self.out.array("double[] pointWeights", &lane, "");
         }
         self.out.array("point3f[] points", &points, "");
@@ -3120,6 +3112,12 @@ impl<'ir> Writer<'ir, '_> {
         let unwritten = &self.unwritten;
         let model = &self.ir.model;
         let geometry = &self.ir.geometry;
+        if unwritten.physics_properties > 0 {
+            losses.push(UsdLossCode::ExportPhysicsNotWritten.note(format!(
+                "{} physics values overflowed finite float range after unit scaling and were not written",
+                unwritten.physics_properties
+            )));
+        }
         if unwritten.solver_properties > 0 {
             losses.push(UsdLossCode::ExportSolverPropertyNotWritten.note(format!(
                 "{} solver properties have no PhysX attribute, prim, or relationship target to \
@@ -3178,6 +3176,22 @@ impl<'ir> Writer<'ir, '_> {
                 unwritten.coarse.join("; ")
             )));
         }
+        if !unwritten.fallback_normals.is_empty() {
+            losses.push(UsdLossCode::ExportMeshFallbackNormals.note(format!(
+                "the meshes of {} faces emitted a fallback +Z normal for a vertex with no \
+                 incident normal: {}",
+                unwritten.fallback_normals.len(),
+                unwritten.fallback_normals.join("; ")
+            )));
+        }
+        if !unwritten.sense_reversed.is_empty() {
+            losses.push(UsdLossCode::ExportMeshSenseReversed.note(format!(
+                "the meshes of {} faces reversed the stored face sense to match the declared \
+                 outer loop: {}",
+                unwritten.sense_reversed.len(),
+                unwritten.sense_reversed.join("; ")
+            )));
+        }
         if unwritten.tessellated_bodies > 0 {
             losses.push(UsdLossCode::ExportTopologyTessellated.note(format!(
                 "{} bodies were written as meshes; their faces, edges, vertices, and carriers \
@@ -3220,6 +3234,13 @@ impl<'ir> Writer<'ir, '_> {
                  their vertices fix no range on it, or their range crosses its seam and the \
                  curve is open there",
                 unwritten.whole_curves
+            )));
+        }
+        if unwritten.outside_pcurve_ranges > 0 {
+            losses.push(UsdLossCode::ExportCurveRangeNotWritten.note(format!(
+                "{} pcurve uses had an edge range outside the pcurve domain and were written over \
+                 the whole domain",
+                unwritten.outside_pcurve_ranges
             )));
         }
         let use_curves = geometry
@@ -3417,23 +3438,8 @@ fn curve_nurbs(
     let range = across_seam.or(range);
     match geometry {
         SolvedCurveGeometry::Nurbs(nurbs) => {
-            let points: Vec<_> = nurbs
-                .control_points()
-                .iter()
-                .map(|point| point.get())
-                .collect();
-            let weights = nurbs.weights().map_or_else(
-                || points.iter().map(|_| 1.0).collect(),
-                |weights| weights.iter().map(|weight| weight.get()).collect(),
-            );
-            Some(WireCurve {
-                points,
-                knots: nurbs.knots().as_slice().to_vec(),
-                weights,
-                degree: nurbs.degree(),
-                range: range?,
-                whole,
-            })
+            let record = records::nurbs_curve_record(nurbs)?;
+            WireCurve::from_record(record, range?, whole)
         }
         SolvedCurveGeometry::Line(line) => {
             let (start, end) = match (ends, range) {
@@ -3467,8 +3473,6 @@ fn curve_nurbs(
         }
     }
 }
-
-const API_SCHEMAS_PREFIX: &str = "prepend apiSchemas = [";
 
 /// The share of a composite curve by which its range can miss the summed
 /// lengths of its pieces through rounding.
@@ -3547,6 +3551,29 @@ fn mesh_name(tessellation: &Tessellation) -> &str {
 /// which `name` names.
 fn named_as(own: Option<&str>, name: &str) -> bool {
     own.is_none_or(|own| own == name)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SingleChild {
+    Body,
+    Mesh,
+}
+
+fn single_child(bodies: &[&Body], meshes: &[&Tessellation], name: &str) -> Option<SingleChild> {
+    match (bodies, meshes) {
+        ([body], []) if named_as(body.name.as_deref(), name) => Some(SingleChild::Body),
+        ([], [mesh]) if named_as(own_mesh_name(mesh), name) => Some(SingleChild::Mesh),
+        _ => None,
+    }
+}
+
+fn external_reference(path: &str, object: Option<&NonBlankString>) -> String {
+    let target = object
+        .map(NonBlankString::as_str)
+        .filter(|object| object.starts_with('/'))
+        .map(|object| format!("<{object}>"))
+        .unwrap_or_default();
+    format!("{}{target}", asset(path))
 }
 
 fn model_up_axis(ir: &CadIr) -> UpAxis {
@@ -3641,5 +3668,32 @@ mod prototype_parity_tests {
         let serial = render(1);
         let parallel = render(8);
         assert_eq!(serial, parallel);
+    }
+
+    #[test]
+    fn losses_emit_fallback_normals_and_sense_reversed() {
+        let ir = cadmpeg_ir::examples::unit_cube().unwrap();
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let ctx = DecodeContext::new(&arena, &policy, cadmpeg_core::decode::DecodeDepth::Design);
+        let mut writer = Writer::new(
+            &ctx,
+            &ir,
+            "1.0",
+            cadmpeg_ir::codec::write::SceneOptions::default(),
+            1.0,
+        )
+        .unwrap();
+        writer
+            .unwritten
+            .fallback_normals
+            .push("face#fallback".to_owned());
+        writer
+            .unwritten
+            .sense_reversed
+            .push("face#reversed".to_owned());
+        let kinds: Vec<_> = writer.losses().into_iter().map(|loss| loss.code).collect();
+        assert!(kinds.contains(&crate::loss::UsdLossCode::ExportMeshFallbackNormals.kind()));
+        assert!(kinds.contains(&crate::loss::UsdLossCode::ExportMeshSenseReversed.kind()));
     }
 }

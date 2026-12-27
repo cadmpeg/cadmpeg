@@ -287,7 +287,14 @@ fn member_bodies<'ir>(
     definitions_by_id: &FastMap<&'ir str, &'ir cadmpeg_ir::products::ProductDefinition>,
     measure: &DeclaredMeasure,
 ) -> Result<Vec<&'ir Body>, Unmeasured> {
-    let body = |id: &BodyId| records.bodies(id.as_str());
+    let lookup = |id: &BodyId| {
+        records.bodies(id.as_str()).ok_or_else(|| {
+            Unmeasured::gap(
+                Gap::TargetUnresolved,
+                format!("the target body {id} is not in the document"),
+            )
+        })
+    };
     match &measure.target {
         DeclaredTarget::Unresolved => Err(Unmeasured::gap(
             Gap::TargetUnresolved,
@@ -308,14 +315,7 @@ fn member_bodies<'ir>(
                 .iter()
                 .collect::<BTreeSet<_>>()
                 .into_iter()
-                .map(|id| {
-                    body(id).ok_or_else(|| {
-                        Unmeasured::gap(
-                            Gap::TargetUnresolved,
-                            format!("the target body {id} is not in the document"),
-                        )
-                    })
-                })
+                .map(lookup)
                 .collect()
         }
         DeclaredTarget::Definition { definition } => {
@@ -340,12 +340,15 @@ fn member_bodies<'ir>(
                     BodyKind::Sheet
                 }
             };
-            Ok(found
+            let resolved: Vec<&'ir Body> = found
                 .bodies
                 .iter()
                 .collect::<BTreeSet<_>>()
                 .into_iter()
-                .filter_map(body)
+                .map(lookup)
+                .collect::<Result<_, _>>()?;
+            Ok(resolved
+                .into_iter()
                 .filter(|body| body.kind == class && body.visible != Some(false))
                 .collect())
         }
@@ -574,6 +577,28 @@ fn distance(a: Point3, b: Point3) -> f64 {
     (a.x - b.x).hypot(a.y - b.y).hypot(a.z - b.z)
 }
 
+fn disagreement<T>(
+    measured: &Reading<T>,
+    difference: f64,
+    source_error: f64,
+    prefix: impl FnOnce() -> String,
+) -> Result<Option<String>, Unmeasured> {
+    let allowed = combined_error_allowance(
+        measured.numeric_error,
+        measured.model_uncertainty,
+        source_error,
+    )?;
+    Ok((difference > allowed).then(|| {
+        format!(
+            "{}, more than its numeric error {} plus model uncertainty {} plus source error {}",
+            prefix(),
+            measured.numeric_error,
+            measured.model_uncertainty,
+            source_error,
+        )
+    }))
+}
+
 fn scalar_disagreement(
     name: &str,
     declared: f64,
@@ -582,21 +607,13 @@ fn scalar_disagreement(
     source_error: f64,
 ) -> Result<Option<String>, Unmeasured> {
     let difference = (measured.value - declared).abs();
-    let allowed = combined_error_allowance(
-        measured.numeric_error,
-        measured.model_uncertainty,
-        source_error,
-    )?;
-    Ok((difference > allowed).then(|| {
+    disagreement(&measured, difference, source_error, || {
         format!(
             "declared {name} {declared} {unit} differs from the measured {value} {unit} by \
-             {difference} {unit}, more than its numeric error {numeric} plus model uncertainty \
-             {model} plus source error {source_error}",
+             {difference} {unit}",
             value = measured.value,
-            numeric = measured.numeric_error,
-            model = measured.model_uncertainty,
         )
-    }))
+    })
 }
 
 fn point_disagreement(
@@ -606,26 +623,18 @@ fn point_disagreement(
     source_error: f64,
 ) -> Result<Option<String>, Unmeasured> {
     let difference = distance(measured.value, declared);
-    let allowed = combined_error_allowance(
-        measured.numeric_error,
-        measured.model_uncertainty,
-        source_error,
-    )?;
-    Ok((difference > allowed).then(|| {
+    disagreement(&measured, difference, source_error, || {
         format!(
             "declared {name} ({}, {}, {}) mm lies {difference} mm from the measured ({}, {}, {}) \
-             mm, more than its numeric error {} plus model uncertainty {} plus source error {}",
+             mm",
             declared.x,
             declared.y,
             declared.z,
             measured.value.x,
             measured.value.y,
             measured.value.z,
-            measured.numeric_error,
-            measured.model_uncertainty,
-            source_error,
         )
-    }))
+    })
 }
 
 fn point_error(precision: f64) -> f64 {
