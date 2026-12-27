@@ -34,6 +34,7 @@ categories = ["encoding", "parser-implementations", "graphics"]
 
 [dependencies]
 cadmpeg-asm.workspace = true
+cadmpeg-check.workspace = true
 cadmpeg-container.workspace = true
 cadmpeg-core.workspace = true
 cadmpeg-derive.workspace = true

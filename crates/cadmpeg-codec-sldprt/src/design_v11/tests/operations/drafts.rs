@@ -39,6 +39,7 @@ fn drafted_with(
         feature: 9,
         direction: Some(WalkedEntity::Datum(5)),
         members,
+        sides: vec![1],
     };
     let mut exact = ExactProfiles::default();
     walk_of(&mut exact, &lane.id).drafts = vec![draft];
@@ -76,12 +77,17 @@ fn a_draft_of_faces_has_its_direction_as_the_neutral_plane() {
 #[test]
 fn a_draft_of_edges_has_them_as_its_parting_line() {
     let edge = Some(WalkedEntity::Edge(vec![side(1), side(2)]));
-    let (draft, _) = drafted(vec![edge]);
+    let (draft, codes) = drafted_with(vec![edge], None);
     let parting = draft.parting.as_ref().expect("edges");
     assert!(matches!(parting.picks, Picks::Named(_)));
     assert!(draft.neutral.is_none() && draft.pull.is_some());
-    let faces = draft.sets[0].faces.as_ref().expect("unread faces");
-    assert_eq!(faces.picks, Picks::Unread);
+    // The object states no faces. The draft takes those beside its edges.
+    assert_eq!(draft.sets[0].faces, None);
+    assert_eq!(draft.sets[0].fixed.as_ref(), Some(parting));
+    let names = draft.native_options.keys().map(ToString::to_string);
+    assert_eq!(names.collect::<Vec<_>>(), ["sldprt:edge_sides"]);
+    let code = SldprtLossCode::DesignDraftSideNative.kind();
+    assert!(codes.contains(&code));
 }
 
 #[test]

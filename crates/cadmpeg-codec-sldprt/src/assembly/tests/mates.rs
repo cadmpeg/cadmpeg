@@ -266,9 +266,11 @@ fn demand_keeps_the_joint_and_its_native_reference() {
         assert_eq!(ir.model, full.ir().model);
         assert_eq!(ir.design, full.ir().design);
         assert_eq!(result.report().losses, full.report().losses);
-        let validation =
-            cadmpeg_ir::validate_neutral_with_source_fidelity(ir, result.source_fidelity())
-                .unwrap();
+        let validation = cadmpeg_check::validate::validate_neutral_with_source_fidelity(
+            ir,
+            result.source_fidelity(),
+        )
+        .unwrap();
         assert!(validation.is_ok(), "{:#?}", validation.findings);
     }
 }

@@ -23,14 +23,14 @@ const EPS_PARALLEL_SINE: f64 = 1e-6;
 
 const MIN_PLANE_SINE: f64 = 1e-3;
 
-struct Groups<'a> {
+pub(super) struct Groups<'a> {
     members: Vec<Vec<&'a FaceId>>,
     surface_of: HashMap<&'a FaceId, &'a SolvedSurfaceGeometry>,
     instance_of: HashMap<&'a FaceId, i32>,
 }
 
 impl<'a> Groups<'a> {
-    fn new(
+    pub(super) fn new(
         source: u32,
         wrapped: &'a [NativeIdentity<FaceId>],
         identities: &'a [NativeIdentity<FaceId>],
@@ -91,140 +91,120 @@ impl<'a> Groups<'a> {
             instance_of,
         }
     }
-}
 
-pub(super) fn contradicted(
-    axis: &AxisValue,
-    source: u32,
-    wrapped: &[NativeIdentity<FaceId>],
-    identities: &[NativeIdentity<FaceId>],
-    faces: &[Face],
-    surfaces: &[Surface],
-) -> bool {
-    let groups = Groups::new(source, wrapped, identities, faces, surfaces);
-    let point = axis.origin.get();
-    let direction = *axis.direction.as_raw();
-    let mut tested = false;
-    for members in &groups.members {
-        let Some(distances) = members
-            .iter()
-            .map(|face| distance(groups.surface_of.get(face)?, point, direction))
-            .collect::<Option<Vec<_>>>()
-        else {
-            continue;
-        };
-        if distances.len() < 2 || !distances.iter().any(|(_, moves)| *moves) {
-            continue;
-        }
-        tested = true;
-        let (low, high) = distances.iter().fold(
-            (f64::INFINITY, f64::NEG_INFINITY),
-            |(low, high), (at, _)| (low.min(*at), high.max(*at)),
-        );
-        if high - low <= LINEAR_RESOLUTION_MM {
-            return false;
-        }
-    }
-    tested
-}
-
-pub(super) fn placed_axis(
-    axis: &AxisValue,
-    source: u32,
-    wrapped: &[NativeIdentity<FaceId>],
-    identities: &[NativeIdentity<FaceId>],
-    faces: &[Face],
-    surfaces: &[Surface],
-) -> Option<AxisValue> {
-    let groups = Groups::new(source, wrapped, identities, faces, surfaces);
-    let origin = axis.origin.get();
-    let direction = *axis.direction.as_raw();
-    let mut placed: Option<Point3> = None;
-    for members in &groups.members {
-        let Some(centres) = members
-            .iter()
-            .map(|face| centre(groups.surface_of.get(face)?, direction))
-            .collect::<Option<Vec<_>>>()
-        else {
-            continue;
-        };
-        let Some(point) = circle_centre(&centres, origin, axis.direction) else {
-            continue;
-        };
-        match placed {
-            Some(earlier) if earlier.distance(point) > LINEAR_RESOLUTION_MM => return None,
-            Some(_) => {}
-            None => placed = Some(point),
-        }
-    }
-    let placed = AxisValue {
-        origin: FinitePoint3::new(placed?)?,
-        direction: axis.direction,
-    };
-    (!contradicted(&placed, source, wrapped, identities, faces, surfaces)).then_some(placed)
-}
-
-/// The axis about which the copies of the circular pattern whose source id
-/// is `source` stand, for a pattern whose objects state no axis. A group
-/// whose faces are cylinders, cones or tori with parallel axes places it
-/// where their axis points, seen along that direction, are at least three
-/// distinct points on one circle within the linear resolution: the axis runs
-/// along that direction through the circle's centre, directed so that a
-/// right-hand turn about it carries the seed face towards the first copy of the
-/// first arm, or away from the first of the second. Groups that place the axis agree, and the copies hold it.
-pub(super) fn unstated_axis(
-    source: u32,
-    wrapped: &[NativeIdentity<FaceId>],
-    identities: &[NativeIdentity<FaceId>],
-    faces: &[Face],
-    surfaces: &[Surface],
-) -> Option<AxisValue> {
-    let groups = Groups::new(source, wrapped, identities, faces, surfaces);
-    let mut found: Option<(Point3, Vector3)> = None;
-    for members in &groups.members {
-        let Some(lines) = members
-            .iter()
-            .map(|face| {
-                let (point, axis) = groups.surface_of.get(face)?.revolution_axis()?;
-                Some((point.get(), *axis.as_raw()))
-            })
-            .collect::<Option<Vec<_>>>()
-        else {
-            continue;
-        };
-        let Some(&(start, along)) = lines.first() else {
-            continue;
-        };
-        if lines
-            .iter()
-            .any(|(_, axis)| axis.cross(along).norm() >= EPS_PARALLEL_SINE)
-        {
-            continue;
-        }
-        let points = lines.iter().map(|(point, _)| *point).collect::<Vec<_>>();
-        let Some(centre) = circle_centre(&points, start, UnitVector3::normalized(along)?) else {
-            continue;
-        };
-        let Some(direction) = turn_sense(&groups, members, &lines, centre, along) else {
-            continue;
-        };
-        match found {
-            Some((point, earlier))
-                if earlier.dot(direction) < 1.0 - EPS_PARALLEL_SINE
-                    || point_distance(point, earlier, centre) > LINEAR_RESOLUTION_MM =>
-            {
-                return None;
+    pub(super) fn contradicted(&self, axis: &AxisValue) -> bool {
+        let point = axis.origin.get();
+        let direction = *axis.direction.as_raw();
+        let mut tested = false;
+        for members in &self.members {
+            let Some(distances) = members
+                .iter()
+                .map(|face| distance(self.surface_of.get(face)?, point, direction))
+                .collect::<Option<Vec<_>>>()
+            else {
+                continue;
+            };
+            if distances.len() < 2 || !distances.iter().any(|(_, moves)| *moves) {
+                continue;
             }
-            Some(_) => {}
-            None => found = Some((centre, direction)),
+            tested = true;
+            let (low, high) = distances.iter().fold(
+                (f64::INFINITY, f64::NEG_INFINITY),
+                |(low, high), (at, _)| (low.min(*at), high.max(*at)),
+            );
+            if high - low <= LINEAR_RESOLUTION_MM {
+                return false;
+            }
         }
+        tested
     }
-    let (point, direction) = found?;
-    let axis = AxisValue {
-        origin: FinitePoint3::new(point)?,
-        direction: UnitVector3::normalized(direction)?,
-    };
-    (!contradicted(&axis, source, wrapped, identities, faces, surfaces)).then_some(axis)
+
+    pub(super) fn placed_axis(&self, axis: &AxisValue) -> Option<AxisValue> {
+        let origin = axis.origin.get();
+        let direction = *axis.direction.as_raw();
+        let mut placed: Option<Point3> = None;
+        for members in &self.members {
+            let Some(centres) = members
+                .iter()
+                .map(|face| centre(self.surface_of.get(face)?, direction))
+                .collect::<Option<Vec<_>>>()
+            else {
+                continue;
+            };
+            let Some(point) = circle_centre(&centres, origin, axis.direction) else {
+                continue;
+            };
+            match placed {
+                Some(earlier) if earlier.distance(point) > LINEAR_RESOLUTION_MM => return None,
+                Some(_) => {}
+                None => placed = Some(point),
+            }
+        }
+        let placed = AxisValue {
+            origin: FinitePoint3::new(placed?)?,
+            direction: axis.direction,
+        };
+        (!self.contradicted(&placed)).then_some(placed)
+    }
+
+    /// The axis about which the copies of the circular pattern stand, for a
+    /// pattern whose objects state no axis. A group whose faces are
+    /// cylinders, cones or tori with parallel axes places it where their axis
+    /// points, seen along that direction, are at least three distinct points
+    /// on one circle within the linear resolution: the axis runs along that
+    /// direction through the circle's centre, directed so that a right-hand
+    /// turn about it carries the seed face towards the first copy of the first
+    /// arm, or away from the first of the second. Groups that place the axis
+    /// agree, and the copies hold it.
+    pub(super) fn unstated_axis(&self) -> Option<AxisValue> {
+        let mut found: Option<(Point3, Vector3)> = None;
+        for members in &self.members {
+            let Some(lines) = members
+                .iter()
+                .map(|face| {
+                    let (point, axis) = self.surface_of.get(face)?.revolution_axis()?;
+                    Some((point.get(), *axis.as_raw()))
+                })
+                .collect::<Option<Vec<_>>>()
+            else {
+                continue;
+            };
+            let Some(&(start, along)) = lines.first() else {
+                continue;
+            };
+            if lines
+                .iter()
+                .any(|(_, axis)| axis.cross(along).norm() >= EPS_PARALLEL_SINE)
+            {
+                continue;
+            }
+            let points = lines.iter().map(|(point, _)| *point).collect::<Vec<_>>();
+            let Some(centre) = circle_centre(&points, start, UnitVector3::normalized(along)?)
+            else {
+                continue;
+            };
+            let Some(direction) = turn_sense(self, members, &lines, centre, along) else {
+                continue;
+            };
+            match found {
+                Some((point, earlier))
+                    if earlier.dot(direction) <= 0.0
+                        || earlier.cross(direction).norm() >= EPS_PARALLEL_SINE
+                        || point_distance(point, earlier, centre) > LINEAR_RESOLUTION_MM =>
+                {
+                    return None;
+                }
+                Some(_) => {}
+                None => found = Some((centre, direction)),
+            }
+        }
+        let (point, direction) = found?;
+        let axis = AxisValue {
+            origin: FinitePoint3::new(point)?,
+            direction: UnitVector3::normalized(direction)?,
+        };
+        (!self.contradicted(&axis)).then_some(axis)
+    }
 }
 
 /// `along` or its opposite: the direction about which a right-hand turn

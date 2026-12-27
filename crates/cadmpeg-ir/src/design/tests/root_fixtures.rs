@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Hand-built values of the design root's types, one or more per variant.
 
+use crate::test_support::design_root::{
+    constructions, feature, feature_definitions, features, frame, id, length, native_options,
+    selections,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::fixtures::{
-    self, container, entity_refs, feature, id, name_entries, name_tables, occurrence_path, real,
-    record_refs, selections, text,
+    self, container, entity_refs, name_entries, name_tables, occurrence_path, real, record_refs,
+    text,
 };
 use crate::design::configuration::{
     Arrangement, ArrangementAppearance, ArrangementKind, ArrangementMove, ArrangementRef,
@@ -18,10 +22,6 @@ use crate::design::dimension::Dimension;
 use crate::design::evaluation::{
     CurrentState, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
-use crate::design::feature::{
-    Driver, Feature, FeatureDefinition, FeatureOperation, FuzzyTolerance, OperationFamily,
-};
-use crate::design::ops::assembly::{AssemblyContext, ContextEffect};
 use crate::design::ops::body::TransformStep;
 use crate::design::ops::sheet_metal::{BendAllowance, BendSpec, RadiusSide, SheetMetalRule};
 use crate::design::options::{NativeOption, NativeOptions};
@@ -40,13 +40,6 @@ use crate::document::{Design, Topology};
 use crate::products::{NestedOverride, RepresentationRef};
 use crate::scalar::Fraction;
 use crate::transform::Transform;
-
-fn frame() -> Box<crate::design::construction::Construction<kinds::Frame>> {
-    Box::new(
-        fixtures::constructions::<kinds::Frame>(fixtures::frame_value(), fixtures::frame_value())
-            .remove(0),
-    )
-}
 
 pub(super) fn folders() -> Vec<Folder> {
     vec![
@@ -241,68 +234,6 @@ pub(super) fn design_scopes() -> Vec<DesignScope> {
     ]
 }
 
-fn native_options() -> NativeOptions {
-    NativeOptions::from([(
-        crate::codec_name!("sldprt:auto_select"),
-        NativeOption::Bool(Dimension::Literal(true)),
-    )])
-}
-
-pub(super) fn feature_definitions() -> Vec<FeatureDefinition> {
-    vec![
-        FeatureDefinition {
-            operation: FeatureOperation::Sketch(id("sketch", 1)),
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        FeatureDefinition {
-            operation: FeatureOperation::unresolved(OperationFamily::Extrude),
-            assembly: None,
-            refine: Some(false),
-            fuzzy_tolerance: Some(FuzzyTolerance::Automatic),
-        },
-        FeatureDefinition {
-            operation: FeatureOperation::unresolved(OperationFamily::Hole),
-            assembly: Some(AssemblyContext {
-                participants: BTreeMap::from([
-                    (None, selections().remove(0)),
-                    (Some(ContextEffect::Definitions), selections().remove(1)),
-                ]),
-            }),
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-    ]
-}
-
-pub(super) fn features() -> Vec<Feature> {
-    vec![
-        Feature {
-            unstated: None,
-            id: feature(1),
-            name: Some("Boss-Extrude1".to_owned()),
-            suppressed: Some(Dimension::Parameter(id("parameter", 1))),
-            definition: feature_definitions().remove(1),
-            placement: Some(frame()),
-            component: Some(id("product-definition", 1)),
-            driven_by: Some(Driver::Feature(feature(9))),
-            native_ref: Some(crate::ids::Identity::new("sldprt:native:feature#1").unwrap()),
-        },
-        Feature {
-            unstated: None,
-            id: feature(2),
-            name: None,
-            suppressed: None,
-            definition: feature_definitions().remove(0),
-            placement: None,
-            component: None,
-            driven_by: None,
-            native_ref: None,
-        },
-    ]
-}
-
 pub(super) fn feature_state_overrides() -> Vec<FeatureStateOverride> {
     vec![
         FeatureStateOverride {
@@ -456,17 +387,14 @@ pub(super) fn arrangement_moves() -> Vec<ArrangementMove> {
             occurrences: vec![occurrence_path()],
             step: TransformStep::Translate {
                 direction: fixtures::direction_constructions().remove(0),
-                distance: Some(Dimension::Literal(fixtures::length(25.0))),
+                distance: Some(Dimension::Literal(length(25.0))),
             },
         },
         ArrangementMove {
             occurrences: Vec::new(),
             step: TransformStep::Rotate {
-                axis: fixtures::constructions::<kinds::Axis>(
-                    fixtures::axis_value(),
-                    fixtures::axis_value(),
-                )
-                .remove(0),
+                axis: constructions::<kinds::Axis>(fixtures::axis_value(), fixtures::axis_value())
+                    .remove(0),
                 angle: Some(Dimension::Parameter(id("parameter", 1))),
             },
         },
