@@ -50,10 +50,12 @@ fn instance_members_are_unique(members: &[crate::wire::Uuid]) -> bool {
 }
 
 use crate::chunks::ArchiveVersion;
-use crate::container::{OpaqueRecord, Scan};
+use crate::class_wrapper::UserdataDescriptor;
+use crate::container::Scan;
 use crate::history::v11::{NativeObject, PendingNative};
 use crate::loss::RhinoLossCode;
-use crate::objects::{ObjectDescriptor, ObjectRecord, UserdataDescriptor};
+use crate::objects::{ObjectDescriptor, ObjectRecord};
+use crate::records::OpaqueRecord;
 use crate::retention::{self, SourceRetention};
 use crate::settings::MillimeterScale;
 use crate::views::layouts::Layouts;
@@ -77,10 +79,10 @@ impl From<cadmpeg_core::CodecError> for CandidateError {
     }
 }
 
-impl From<crate::curves::GeometryError> for CandidateError {
-    fn from(error: crate::curves::GeometryError) -> Self {
+impl From<crate::geometry_error::GeometryError> for CandidateError {
+    fn from(error: crate::geometry_error::GeometryError) -> Self {
         match error {
-            crate::curves::GeometryError::Codec(error) => Self::Codec(error),
+            crate::geometry_error::GeometryError::Codec(error) => Self::Codec(error),
             error => Self::Admission(error.to_string()),
         }
     }
@@ -850,8 +852,10 @@ impl<'a> DecodeContext<'a> {
                             );
                         }
                     }
-                    Err(crate::curves::GeometryError::Codec(error)) => return Err(error),
-                    Err(error @ crate::curves::GeometryError::UnsupportedVersion { .. }) => {
+                    Err(crate::geometry_error::GeometryError::Codec(error)) => return Err(error),
+                    Err(
+                        error @ crate::geometry_error::GeometryError::UnsupportedVersion { .. },
+                    ) => {
                         self.scan_warning(source_order, format_args!("mesh retained: {error}"));
                     }
                     Err(error) => {
@@ -891,11 +895,11 @@ impl<'a> DecodeContext<'a> {
                         );
                     }
                 }
-                Err(crate::curves::GeometryError::Codec(error)) => return Err(error),
+                Err(crate::geometry_error::GeometryError::Codec(error)) => return Err(error),
                 Err(error) => {
                     let future = matches!(
                         error,
-                        crate::curves::GeometryError::UnsupportedVersion { .. }
+                        crate::geometry_error::GeometryError::UnsupportedVersion { .. }
                     );
                     if procedural_surface || future {
                         self.scan_warning(
@@ -1058,12 +1062,12 @@ impl<'a> DecodeContext<'a> {
         &mut self,
         source_order: usize,
         label: &str,
-        decoded: Result<T, crate::curves::GeometryError>,
+        decoded: Result<T, crate::geometry_error::GeometryError>,
     ) -> Result<Option<T>, cadmpeg_core::CodecError> {
         match decoded {
             Ok(value) => return Ok(Some(value)),
-            Err(crate::curves::GeometryError::Codec(error)) => return Err(error),
-            Err(error @ crate::curves::GeometryError::UnsupportedVersion { .. }) => {
+            Err(crate::geometry_error::GeometryError::Codec(error)) => return Err(error),
+            Err(error @ crate::geometry_error::GeometryError::UnsupportedVersion { .. }) => {
                 self.scan_warning(source_order, format_args!("{label} retained: {error}"));
             }
             Err(error) => {
@@ -2148,7 +2152,7 @@ impl<'a> DecodeContext<'a> {
                     self.commit_unknown_surface(source_order)?;
                 }
             }
-            Err(crate::curves::GeometryError::Codec(error)) => return Err(error),
+            Err(crate::geometry_error::GeometryError::Codec(error)) => return Err(error),
             Err(error) => {
                 self.scan_warning(
                     source_order,
@@ -2166,7 +2170,7 @@ impl<'a> DecodeContext<'a> {
         class: &str,
         failure: &Failure,
     ) -> Result<GivenUpPart, cadmpeg_core::CodecError> {
-        let record = crate::container::object_record_id(source_order);
+        let record = crate::records::object_record_id(source_order);
         crate::container::give_up_object_record(
             self.expand.ctx(),
             self.scan.data,
@@ -2470,7 +2474,7 @@ impl<'a> DecodeContext<'a> {
         for source_order in 0..self.scan.objects.len() {
             let object = &self.scan.objects[source_order];
             let range = object.range();
-            let id = crate::container::object_record_id(source_order);
+            let id = crate::records::object_record_id(source_order);
             let record = self.source_record(id, range)?;
 
             records.push(record);
@@ -3397,8 +3401,8 @@ impl<'a> DecodeContext<'a> {
                     }
                 }
             }
-            Err(crate::curves::GeometryError::Codec(error)) => return Err(error),
-            Err(error @ crate::curves::GeometryError::UnsupportedVersion { .. }) => {
+            Err(crate::geometry_error::GeometryError::Codec(error)) => return Err(error),
+            Err(error @ crate::geometry_error::GeometryError::UnsupportedVersion { .. }) => {
                 self.scan_warning(
                     source_order,
                     format_args!("Brep geometry/topology degraded: {error}"),
@@ -4051,7 +4055,7 @@ impl BrepDraft {
 
 fn stage_brep_carriers(
     input: BrepCarrierInput<'_>,
-) -> Result<BrepCarrierDraft, crate::curves::GeometryError> {
+) -> Result<BrepCarrierDraft, crate::geometry_error::GeometryError> {
     let BrepCarrierInput {
         expand,
         data,
@@ -4113,7 +4117,7 @@ fn stage_brep_carriers(
                         .tessellations
                         .push(mesh.tessellation);
                 }
-                Err(error @ crate::curves::GeometryError::Codec(_)) => return Err(error),
+                Err(error @ crate::geometry_error::GeometryError::Codec(_)) => return Err(error),
                 Err(error) => staged.mesh_cache_slot_dropped(kind, index, &error),
             }
         }
@@ -4145,7 +4149,9 @@ fn stage_brep_carriers(
                     },
                 ) {
                     Ok(id) => id,
-                    Err(error @ crate::curves::GeometryError::Codec(_)) => return Err(error),
+                    Err(error @ crate::geometry_error::GeometryError::Codec(_)) => {
+                        return Err(error)
+                    }
                     Err(error) => {
                         child_cause = Some(format!("C3 slot {index}: {error}"));
                         continue;
@@ -4157,7 +4163,7 @@ fn stage_brep_carriers(
             Ok(_) => {
                 child_cause = Some(format!("C3 slot {index} is not a curve"));
             }
-            Err(error @ crate::curves::GeometryError::Codec(_)) => return Err(error),
+            Err(error @ crate::geometry_error::GeometryError::Codec(_)) => return Err(error),
             Err(error) => {
                 child_cause = Some(format!("C3 slot {index}: {error}"));
             }
@@ -4249,7 +4255,9 @@ fn stage_brep_carriers(
                             },
                         );
                     }
-                    Err(error @ crate::curves::GeometryError::Codec(_)) => return Err(error),
+                    Err(error @ crate::geometry_error::GeometryError::Codec(_)) => {
+                        return Err(error)
+                    }
                     Err(error) => {
                         child_cause = Some(format!("surface slot {index}: {error}"));
                     }
@@ -4258,7 +4266,7 @@ fn stage_brep_carriers(
             Ok(_) => {
                 child_cause = Some(format!("surface slot {index} is not a surface"));
             }
-            Err(error @ crate::curves::GeometryError::Codec(_)) => return Err(error),
+            Err(error @ crate::geometry_error::GeometryError::Codec(_)) => return Err(error),
             Err(error) => {
                 child_cause = Some(format!("surface slot {index}: {error}"));
             }
@@ -4288,15 +4296,15 @@ fn stage_brep_carriers(
 
 fn stage_invalid_brep(
     input: BrepCarrierInput<'_>,
-    semantic_error: &crate::curves::GeometryError,
-) -> Result<BrepDraft, crate::curves::GeometryError> {
+    semantic_error: &crate::geometry_error::GeometryError,
+) -> Result<BrepDraft, crate::geometry_error::GeometryError> {
     let carriers = stage_brep_carriers(input)?;
     Ok(finish_brep_fallback(carriers.staged, semantic_error))
 }
 
 pub(crate) fn stage_brep(
     input: BrepTransferInput<'_>,
-) -> Result<BrepDraft, crate::curves::GeometryError> {
+) -> Result<BrepDraft, crate::geometry_error::GeometryError> {
     let BrepTransferInput {
         expand,
         data,
@@ -4310,7 +4318,7 @@ pub(crate) fn stage_brep(
         mesh_budget,
     } = input;
     let key = IdentityKey::try_new(key.to_owned())
-        .map_err(|error| crate::curves::GeometryError::unpositioned(error.to_string()))?;
+        .map_err(|error| crate::geometry_error::GeometryError::unpositioned(error.to_string()))?;
     let raw = brep.raw();
     let resolved = brep.resolved();
     let BrepCarrierDraft {
@@ -4374,8 +4382,8 @@ pub(crate) fn stage_brep(
             ))
         }?;
         let position =
-            crate::wire::scaled_point(vertex.point.get(), scale).map_err(|unscaled| {
-                unscaled.charge(crate::curves::GeometryError::unpositioned(
+            crate::settings::scaled_point(vertex.point.get(), scale).map_err(|unscaled| {
+                unscaled.charge(crate::geometry_error::GeometryError::unpositioned(
                     "scaled Brep vertex coordinate is invalid",
                 ))
             })?;
@@ -4411,7 +4419,7 @@ pub(crate) fn stage_brep(
                 curve.map(|curve| curve.id.clone()),
                 Some(range),
             )
-            .map_err(crate::curves::GeometryError::unpositioned)?,
+            .map_err(crate::geometry_error::GeometryError::unpositioned)?,
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                 vertex_ids[vertices[0]].clone(),
                 vertex_ids[vertices[1]].clone(),
@@ -4588,7 +4596,7 @@ pub(crate) fn stage_brep(
             face: face_id.clone(),
             boundary: cadmpeg_ir::topology::LoopBoundary::Ring(
                 cadmpeg_ir::topology::LoopRing::new(coedges, Vec::new()).map_err(|error| {
-                    crate::curves::GeometryError::unpositioned(error.to_string())
+                    crate::geometry_error::GeometryError::unpositioned(error.to_string())
                 })?,
             ),
         });
@@ -4639,7 +4647,7 @@ pub(crate) fn stage_brep(
             Vec::new()
         };
         if shell_faces.is_empty() && shell_free_vertices.is_empty() {
-            return Err(crate::curves::GeometryError::unpositioned(
+            return Err(crate::geometry_error::GeometryError::unpositioned(
                 cadmpeg_ir::members::BodySelectionError::Empty.to_string(),
             ));
         }
@@ -4766,7 +4774,7 @@ fn finish_brep_fallback(mut staged: BrepDraft, cause: impl std::fmt::Display) ->
 fn scale_plane_pcurves(
     staged: &mut BrepDraft,
     scale: MillimeterScale,
-) -> Result<(), crate::curves::GeometryError> {
+) -> Result<(), crate::geometry_error::GeometryError> {
     fn insert_id(values: &mut BTreeSet<String>, id: &str) {
         if !values.contains(id) {
             values.insert(id.to_owned());
@@ -4817,7 +4825,7 @@ fn scale_plane_pcurves(
                 ))
                 .ok_or("control_points contains a non-finite point")
             }) {
-                return Err(crate::curves::GeometryError::unpositioned(
+                return Err(crate::geometry_error::GeometryError::unpositioned(
                     message.to_owned(),
                 ));
             }
@@ -4867,9 +4875,9 @@ fn stage_brep_procedural_surface(
     geometry: cadmpeg_ir::geometry::nurbs::NurbsSurface,
     definition: crate::surfaces::DecodedProceduralSurface,
     context: &BrepStageContext<'_>,
-) -> Result<cadmpeg_ir::ids::SurfaceId, crate::curves::GeometryError> {
+) -> Result<cadmpeg_ir::ids::SurfaceId, crate::geometry_error::GeometryError> {
     let key = IdentityKey::try_new(context.key.to_owned())
-        .map_err(|error| crate::curves::GeometryError::unpositioned(error.to_string()))?;
+        .map_err(|error| crate::geometry_error::GeometryError::unpositioned(error.to_string()))?;
     let definition = definition.into_definition(
         |child_index, _, child| {
             stage_curve_tree(
@@ -4882,7 +4890,7 @@ fn stage_brep_procedural_surface(
                 },
             )
         },
-        |error| crate::curves::GeometryError::unpositioned(error.to_string()),
+        |error| crate::geometry_error::GeometryError::unpositioned(error.to_string()),
     )?;
     let surface_id = {
         Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::SurfaceId::compose(
@@ -4907,7 +4915,7 @@ fn stage_brep_procedural_surface(
             &surface_id,
             ProceduralSurface::new(procedural_id.clone(), definition, None),
         )?
-        .map_err(|error| crate::curves::GeometryError::unpositioned(error.to_string()))?;
+        .map_err(|error| crate::geometry_error::GeometryError::unpositioned(error.to_string()))?;
     staged.draft.exactness(&surface_id, Exactness::Derived);
     staged.draft.exactness(&procedural_id, Exactness::Derived);
     staged.links.push(surface_id.to_string());
@@ -4920,7 +4928,7 @@ fn stage_curve_tree(
     curve: crate::curves::DecodedCurve,
     path: &str,
     context: &BrepStageContext<'_>,
-) -> Result<cadmpeg_ir::ids::CurveId, crate::curves::GeometryError> {
+) -> Result<cadmpeg_ir::ids::CurveId, crate::geometry_error::GeometryError> {
     let source = CurveTreeSource {
         key: context.key,
         association: context.association,
@@ -4950,7 +4958,7 @@ fn decode_pcurves(
     resolved: &crate::brep::ResolvedBrep,
     key: &str,
     surfaces: &HashMap<usize, StagedBrepSurface>,
-) -> Result<DecodedPcurves, crate::curves::GeometryError> {
+) -> Result<DecodedPcurves, crate::geometry_error::GeometryError> {
     let mut ids = HashMap::new();
     let mut values = Vec::new();
     let mut warnings = Diagnostics::new();
@@ -4979,7 +4987,7 @@ fn decode_pcurves(
             Entry::Occupied(slot) => slot.into_mut(),
             Entry::Vacant(slot) => {
                 let decoded =
-                    (|| -> Result<crate::curves::NurbsJoin, crate::curves::GeometryError> {
+                    (|| -> Result<crate::curves::NurbsJoin, crate::geometry_error::GeometryError> {
                         let child =
                             raw.c2
                                 .get(trim_curve)
@@ -5011,7 +5019,9 @@ fn decode_pcurves(
                         warnings.append_prefixed(joined.warnings, format_args!("trim {index}"));
                         slot.insert(Some(joined.curve))
                     }
-                    Err(error @ crate::curves::GeometryError::Codec(_)) => return Err(error),
+                    Err(error @ crate::geometry_error::GeometryError::Codec(_)) => {
+                        return Err(error)
+                    }
                     Err(error) => {
                         warnings.push_coded(
                             crate::loss::RhinoLossCode::TrimPcurveDropped,
@@ -5122,18 +5132,18 @@ fn decode_pcurves(
 fn scaled_tolerance(
     value: crate::brep::BrepTolerance,
     scale: MillimeterScale,
-) -> Result<Option<cadmpeg_ir::scalar::PositiveLength>, crate::curves::GeometryError> {
+) -> Result<Option<cadmpeg_ir::scalar::PositiveLength>, crate::geometry_error::GeometryError> {
     let Some(source) = value.positive() else {
         return Ok(None);
     };
-    let scaled = crate::wire::scaled_coordinate(source.get(), scale).map_err(|unscaled| {
-        unscaled.charge(crate::curves::GeometryError::unpositioned(
+    let scaled = crate::settings::scaled_coordinate(source.get(), scale).map_err(|unscaled| {
+        unscaled.charge(crate::geometry_error::GeometryError::unpositioned(
             "scaled tolerance is invalid",
         ))
     })?;
     Ok(Some(
         cadmpeg_ir::scalar::PositiveLength::from_assigned_real(scaled).ok_or_else(|| {
-            crate::curves::GeometryError::unpositioned(
+            crate::geometry_error::GeometryError::unpositioned(
                 "scaled tolerance must be positive and finite",
             )
         })?,
@@ -5157,7 +5167,7 @@ fn face_components(resolved: &crate::brep::ResolvedBrep) -> Vec<usize> {
 fn brep_free_vertex_indices(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     resolved: &crate::brep::ResolvedBrep,
-) -> Result<Vec<usize>, crate::curves::GeometryError> {
+) -> Result<Vec<usize>, crate::geometry_error::GeometryError> {
     let mut attached = ctx.alloc_filled(
         resolved.vertices.len(),
         false,
@@ -5198,7 +5208,7 @@ fn region_shell_groups(
     raw: &crate::brep::RawBrep,
     resolved: &crate::brep::ResolvedBrep,
     components: &[usize],
-) -> Result<ShellGrouping, crate::curves::GeometryError> {
+) -> Result<ShellGrouping, crate::geometry_error::GeometryError> {
     if raw.minor < 3 || raw.regions.is_empty() {
         return component_shells(ctx, components, false);
     }
@@ -5249,7 +5259,7 @@ fn component_shells(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     components: &[usize],
     fallback: bool,
-) -> Result<ShellGrouping, crate::curves::GeometryError> {
+) -> Result<ShellGrouping, crate::geometry_error::GeometryError> {
     let mut face_groups =
         ctx.alloc_filled(components.len(), 0usize, "Rhino Brep incidence face groups")?;
     let mut grouped = BTreeMap::<usize, Vec<usize>>::new();
@@ -5300,7 +5310,7 @@ fn push_curve_tree(
     curves: &mut Vec<Curve>,
     curve: crate::curves::DecodedCurve,
     source: CurveTreeSource<'_>,
-) -> Result<cadmpeg_ir::ids::CurveId, crate::curves::GeometryError> {
+) -> Result<cadmpeg_ir::ids::CurveId, crate::geometry_error::GeometryError> {
     let _nested = ctx.enter_nested("Rhino curve tree")?;
     let (geometry, parameter_range) = match curve {
         crate::curves::DecodedCurve::Leaf { geometry, .. } => (geometry, None),
@@ -5335,7 +5345,9 @@ fn push_curve_tree(
                 });
             }
             let segments = cadmpeg_ir::geometry::CompositeCurveSegments::try_from(segments)
-                .map_err(|error| crate::curves::GeometryError::unpositioned(error.to_string()))?;
+                .map_err(|error| {
+                    crate::geometry_error::GeometryError::unpositioned(error.to_string())
+                })?;
             (
                 CurveGeometry::Solved(SolvedCurveGeometry::Composite {
                     segments,
@@ -5347,7 +5359,7 @@ fn push_curve_tree(
     };
     let part = |text: &str| {
         IdentityKey::try_new(text.to_owned())
-            .map_err(|error| crate::curves::GeometryError::unpositioned(error.to_string()))
+            .map_err(|error| crate::geometry_error::GeometryError::unpositioned(error.to_string()))
     };
     let mut key = part(source.key)?;
     if source.path != "root" {
@@ -5464,7 +5476,9 @@ fn transform_curve(
         (None, SolvedCurveGeometry::Circle(_)) => {
             let decoded = crate::curves::DecodedCurve::leaf(geometry.clone(), Diagnostics::new());
             let exact = crate::curves::exact_nurbs(&decoded, 0).map_err(|error| match error {
-                crate::curves::GeometryError::Codec(error) => ReferenceFailure::Codec(error),
+                crate::geometry_error::GeometryError::Codec(error) => {
+                    ReferenceFailure::Codec(error)
+                }
                 other => ReferenceFailure::Semantic(format!(
                     "analytic instance curve conversion failed: {other}"
                 )),

@@ -18,8 +18,8 @@ use super::edits::{
     HistoryEdits, PersistentReferenceEdit, SketchCurveEdit, SketchPointEdit,
 };
 use cadmpeg_asm::edit::AsmEditSet;
-use cadmpeg_asm::nurbs::reader::LEN_TO_MM;
 use cadmpeg_asm::sab::Record;
+use cadmpeg_asm::units::LEN_TO_MM;
 
 const EPS_RECORDS_LINE_SCALAR_COUNT_E9: f64 = 1.0e-9;
 

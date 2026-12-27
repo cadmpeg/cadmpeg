@@ -39,6 +39,10 @@ pub(crate) fn range_in_knots(range: [f64; 2], knots: [f64; 2]) -> bool {
         && range[1] <= knots[1] + tolerance
 }
 
+pub(crate) fn degrees_to_radians(degrees: f64) -> f64 {
+    degrees * std::f64::consts::PI / 180.0
+}
+
 #[cfg(test)]
 mod tests {
     use super::{distance, distance_at_most, unit_vector};

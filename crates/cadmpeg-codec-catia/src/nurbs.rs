@@ -872,16 +872,19 @@ impl LaneRefusals {
         );
     }
 
-    pub(crate) fn push_relation_dependencies_bounded(&mut self, bounded_relations: usize) {
+    pub(crate) fn push_relation_dependencies_bounded(
+        &mut self,
+        bounded_relations: usize,
+        bytes_per_input_byte: usize,
+    ) {
         if bounded_relations == 0 {
             return;
         }
         self.notes.push(
             crate::loss::CatiaLossCode::HistoryRelationDependenciesBounded.note(format!(
-                "The relation parameter dependencies reached their bound of {} kept text bytes \
-                 per input byte; {bounded_relations} relations keep no parameter dependencies, \
-                 and their expression symbols stay unresolved.",
-                crate::native::MAX_RELATION_DEPENDENCY_BYTES_PER_INPUT_BYTE
+                "The relation parameter dependencies reached their bound of {bytes_per_input_byte} kept \
+                 text bytes per input byte; {bounded_relations} relations keep no parameter \
+                 dependencies, and their expression symbols stay unresolved."
             )),
         );
     }
@@ -919,28 +922,30 @@ impl LaneRefusals {
         );
     }
 
-    pub(crate) fn push_b5_population_bounded(&mut self, bounded_runs: usize) {
+    pub(crate) fn push_b5_population_bounded(
+        &mut self,
+        bounded_runs: usize,
+        bytes_per_stream_byte: usize,
+    ) {
         if bounded_runs == 0 {
             return;
         }
         self.notes.push(
             crate::loss::CatiaLossCode::TopologyB5PopulationBounded.note(format!(
-                "The B5 topology populations of one object stream reached their bound of {} \
-                 attached geometry bytes per stream byte; {bounded_runs} topology runs were \
-                 read without the isolated geometry frames they reference, and those \
-                 surfaces stay unresolved for them.",
-                crate::families::b5::graph::MAX_ATTACHED_GEOMETRY_PER_STREAM_BYTE
+                "The B5 topology populations of one object stream reached their bound of \
+                 {bytes_per_stream_byte} attached geometry bytes per stream byte; {bounded_runs} \
+                 topology runs were read without the isolated geometry frames they reference, \
+                 and those surfaces stay unresolved for them."
             )),
         );
     }
 
-    pub(crate) fn push_surface_resolution_bounded(&mut self) {
+    pub(crate) fn push_surface_resolution_bounded(&mut self, passes: usize) {
         self.notes.push(
             crate::loss::CatiaLossCode::TopologyObjectStreamWorkSliceExhausted.note(format!(
                 "The surfaces of one object stream name each other in a chain that the bound \
-                 of {} passes over its records does not resolve; the surfaces after the bound \
-                 stay unresolved.",
-                crate::families::b5::graph::MAX_SURFACE_RESOLUTION_PASSES
+                 of {passes} passes over its records does not resolve; the surfaces after the \
+                 bound stay unresolved."
             )),
         );
     }

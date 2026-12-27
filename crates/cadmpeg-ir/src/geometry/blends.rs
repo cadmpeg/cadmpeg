@@ -385,7 +385,15 @@ pub struct RollingBallSupportCurve<C = CurveId, R = f64> {
 }
 
 /// The optional rolling-ball extension clause.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    cadmpeg_derive::StructuralOrd,
+    cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(bound(deserialize = "P: ::serde::de::DeserializeOwned"))]
 #[serde(deny_unknown_fields)]
@@ -402,7 +410,15 @@ pub struct RollingBallSideExtension<P = PcurveGeometry> {
 }
 
 /// One complete native rolling-ball support side.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    cadmpeg_derive::StructuralOrd,
+    cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(bound(
     serialize = "S: Serialize, C: Serialize, P: Serialize, R: Serialize, L: Serialize",
@@ -458,7 +474,15 @@ pub struct RollingBallSide<S = SurfaceId, C = CurveId, P = PcurveGeometry, R = f
 }
 
 /// Third support graph appended by `sss_blend_spl_sur`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    cadmpeg_derive::StructuralOrd,
+    cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct RollingBallThirdSide<V = Vector3> {
@@ -759,7 +783,15 @@ pub enum VertexBlendBoundaryGeometry<R = f64, V = Vector3, P = Point3> {
 }
 
 /// Complete native vertex-blend surface construction.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    cadmpeg_derive::StructuralOrd,
+    cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(

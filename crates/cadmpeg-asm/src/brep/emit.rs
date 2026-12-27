@@ -33,8 +33,8 @@ use crate::nurbs::proc_surface::{
     LegacySweepLayout, LoftProfileData, OffsetSupport, ProceduralSurfaceCache, SweepLawOrFormula,
     TaperReference,
 };
-use crate::nurbs::reader::{millimetres, LEN_TO_MM};
 use crate::sab::{Record, Token};
+use crate::units::{millimetres, LEN_TO_MM};
 use cadmpeg_ir::attributes::AttributeTarget;
 use cadmpeg_ir::eval::edge_range::{canonical_conic_range, seam_allowance, snap_to_domain};
 use cadmpeg_ir::geometry::blends::{
@@ -188,8 +188,11 @@ use super::topology::{
     subshell_ancestor_shells_dense,
 };
 #[cfg(test)]
-use super::{id, FastSet, Reachable};
-use super::{AsmBrep, Carriers, FastMap, WireShellTopology};
+use super::{id, Reachable};
+use super::{AsmBrep, Carriers, WireShellTopology};
+use crate::fast_hash::FastMap;
+#[cfg(test)]
+use crate::fast_hash::FastSet;
 use cadmpeg_core::graph::follow;
 use std::ops::ControlFlow;
 const EPS_TOLERANT_COEDGE_KNOT_END: f64 = 1.0e-12;

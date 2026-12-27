@@ -3,11 +3,9 @@
 
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-use cadmpeg_ir::ids::LoopId;
 use cadmpeg_ir::math::period::{nearest_turn, whole_periods};
 use cadmpeg_ir::math::planar::{point_segment_distance, ray_crosses, segments_intersect};
 use cadmpeg_ir::math::{Point2, Point3};
-use cadmpeg_ir::topology::FaceLoops;
 use cadmpeg_ir::units::FinitePoint2;
 
 const EPS_PLANAR_COORDINATE: f64 = 1.0e-10;
@@ -117,29 +115,6 @@ pub(crate) fn outer_boundary(
     polygons.map_or(OuterBoundary::Unstated, |polygons| {
         outer_polygon(polygons, periodic)
     })
-}
-
-pub(crate) fn classify_surface_boundaries(
-    surface: &SurfaceGeometry,
-    rows: &[(LoopId, Vec<Point3>)],
-    refusal: &mut crate::nurbs::LaneRefusals,
-) -> FaceLoops {
-    let boundaries = rows.iter().map(|(_, points)| points).collect::<Vec<_>>();
-    let outer = outer_boundary(surface, &boundaries);
-    let mut ids = rows.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>();
-    match outer {
-        OuterBoundary::At(outer) => {
-            let outer = ids.remove(outer);
-            return FaceLoops::classified(outer, ids);
-        }
-        OuterBoundary::Bounded(points) => {
-            if let Some(first) = ids.first() {
-                refusal.push_planar_boundary_bounded(first.as_str(), points);
-            }
-        }
-        OuterBoundary::Unstated => {}
-    }
-    FaceLoops::unspecified(ids)
 }
 
 /// `point` moved onto `plane`, when it leaves the plane by no more than the
@@ -406,7 +381,11 @@ mod tests {
         surface: &SurfaceGeometry,
         rows: &[(cadmpeg_ir::ids::LoopId, Vec<Point3>)],
     ) -> FaceLoops {
-        super::classify_surface_boundaries(surface, rows, &mut crate::nurbs::LaneRefusals::new())
+        crate::families::standard::decode::classify_surface_boundaries(
+            surface,
+            rows,
+            &mut crate::nurbs::LaneRefusals::new(),
+        )
     }
 
     fn plane() -> SurfaceGeometry {
@@ -485,7 +464,11 @@ mod tests {
             .collect();
         let mut refusal = crate::nurbs::LaneRefusals::new();
         assert_eq!(
-            super::classify_surface_boundaries(&plane(), &rows(vec![outer, hole]), &mut refusal),
+            crate::families::standard::decode::classify_surface_boundaries(
+                &plane(),
+                &rows(vec![outer, hole]),
+                &mut refusal
+            ),
             FaceLoops::unspecified(vec![loop_id(0), loop_id(1)])
         );
         let notes = refusal.take_notes();
@@ -509,7 +492,11 @@ mod tests {
             vec![square(1.0, 1.0, 3.0, 3.0), square(0.0, 0.0, 5.0, 5.0)],
             vec![square(0.0, 0.0, 1.0, 1.0), square(3.0, 0.0, 4.0, 1.0)],
         ] {
-            super::classify_surface_boundaries(&plane(), &rows(boundaries), &mut refusal);
+            crate::families::standard::decode::classify_surface_boundaries(
+                &plane(),
+                &rows(boundaries),
+                &mut refusal,
+            );
         }
         assert_eq!(refusal.note_count(), 0);
     }

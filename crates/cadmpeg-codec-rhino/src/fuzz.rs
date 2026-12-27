@@ -9,8 +9,8 @@ use crate::loss::Diagnostics;
 use std::mem::size_of;
 
 use crate::chunks::{self, ArchiveVersion};
-use crate::container::Record;
 use crate::layout::file_header;
+use crate::records::Record;
 use crate::wire::Uuid;
 
 const ARCHIVES: [ArchiveVersion; 10] = [
