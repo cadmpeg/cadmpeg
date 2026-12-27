@@ -2844,7 +2844,8 @@ fn decode_sketch_text_members(
     payload: &[u8],
     class_version: u32,
 ) -> Option<(SketchTextHead, SketchTextTail)> {
-    let with_tail = |(head, identity): (SketchTextHead, SketchTextIdentity), class_tail| {
+    let with_tail = |(head, identity): (SketchTextHead, SketchTextIdentity),
+                     class_tail: ReadClassTail| {
         let tail = match identity {
             SketchTextIdentity::TxtTag { rotation } => {
                 decode_txt_tag_sketch_text_tail(payload, head.cursor, class_version, rotation)
@@ -2856,7 +2857,7 @@ fn decode_sketch_text_members(
         Some((head, tail))
     };
     decode_sketch_text_head(payload, class_version)
-        .and_then(|head| with_tail(head, textex_class_tail as ReadClassTail))
+        .and_then(|head| with_tail(head, textex_class_tail))
         .or_else(|| {
             with_tail(
                 decode_indexed_sketch_text_head(payload)?,

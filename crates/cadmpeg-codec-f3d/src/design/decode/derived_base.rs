@@ -174,13 +174,10 @@ fn derived_base_run(frame: &[u8], start: usize) -> Option<DesignDerivedBaseRun> 
     let mut results = Vec::new();
     for index in 0..count {
         let (body, end) = read(at)?;
-        if zero_run_end(frame, end, 4).is_none() {
-            return None;
-        }
         if index >= count / 2 {
             results.push(body);
         }
-        at = end.checked_add(4)?;
+        at = zero_run_end(frame, end, 4)?;
     }
     if frame.get(at) != Some(&prefix::COPY_MARKER_VALUE)
         || zero_run_end(frame, at.checked_add(1)?, 4).is_none()

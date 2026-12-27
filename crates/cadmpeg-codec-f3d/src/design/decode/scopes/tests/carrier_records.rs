@@ -123,7 +123,13 @@ fn a_silhouette_carrier_reads_a_typed_selector() {
     typed.splice(input..input + plain.len(), reference);
     let carrier_read = read(&typed, &moved(&scope, input, grown)).expect("a typed input");
     assert_eq!(carrier_read.direction, stored.direction);
-    assert_eq!(carrier_read.selection, stored.selection);
+    let mut selection = stored.selection.unwrap();
+    assert!(selection.primary_identity_offset > u64::try_from(input).unwrap());
+    selection.primary_identity_offset = selection
+        .primary_identity_offset
+        .checked_add_signed(grown)
+        .unwrap();
+    assert_eq!(carrier_read.selection, Some(selection));
 }
 
 #[test]

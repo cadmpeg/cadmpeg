@@ -119,6 +119,11 @@ struct PrefixReader<'a> {
     prefix: PastePrefix,
 }
 
+/// A reference of known width. It has no target when it names no record.
+struct PrefixReference {
+    target: Option<u32>,
+}
+
 impl PrefixReader<'_> {
     fn read(&mut self, kind: PasteKind, start: usize, shift: usize) -> Option<()> {
         self.view.seek(start.checked_add(indexed_header::LEN)?)?;
@@ -144,14 +149,14 @@ impl PrefixReader<'_> {
                 (self.prefix.source_transform, self.prefix.source_matrix_at) = self.placement()?;
             }
             PasteKind::Cut => {
-                self.prefix.removal_record_index = self.reference()?;
-                self.prefix.source_locator_record_index = self.reference()?;
+                self.prefix.removal_record_index = self.reference()?.target;
+                self.prefix.source_locator_record_index = self.reference()?.target;
                 self.constant(&[1])?;
             }
         }
         self.reference()?;
         self.constant(&[0; 4])?;
-        let relation = self.reference()?;
+        let relation = self.reference()?.target;
         self.prefix.relation_record_index = relation;
         self.constant(&[1])?;
         (self.prefix.target_transform, self.prefix.target_matrix_at) = self.placement()?;
@@ -163,22 +168,22 @@ impl PrefixReader<'_> {
         self.constant(&[0; 3])?;
         self.prefix.table_at = Some(self.view.position());
         self.constant(&1_u32.to_le_bytes())?;
-        self.prefix.table_relation_record_index = self.reference()?;
+        self.prefix.table_relation_record_index = self.reference()?.target;
         self.valid &= self.prefix.table_relation_record_index == relation;
         Some(())
     }
 
-    fn reference(&mut self) -> Option<Option<u32>> {
+    fn reference(&mut self) -> Option<PrefixReference> {
         let typed = View::u32_le_at(self.view.unread(), 9) == Some(36);
         if *self.typed.get_or_insert(typed) != typed {
             return None;
         }
         let width = if typed { TYPED_LOCAL_REFERENCE_LEN } else { 11 };
-        let index =
+        let target =
             local_reference_target(self.view.take(width)?, 0, typed).filter(|index| *index != 0);
-        self.valid &= index.is_some();
+        self.valid &= target.is_some();
         self.prefix.progress += 1;
-        Some(index)
+        Some(PrefixReference { target })
     }
 
     fn constant(&mut self, expected: &[u8]) -> Option<()> {
@@ -234,7 +239,7 @@ pub(super) fn exact_occurrence_transfer(
         start,
     )?;
     let occurrence_index = relation.occurrence_record_index;
-    let component = carrier_component(bytes, records, types, &relation)??;
+    let component = placement_carrier(bytes, records, types, &relation)?.component?;
     let prefix = paste_prefix(kind, bytes.get(..paired_at)?, start, Some(table_at));
     if !prefix.complete || prefix.relation_record_index != Some(relation_index) {
         return None;
@@ -338,8 +343,8 @@ pub(crate) fn occurrence_transfer_intent(
         })
     });
     let carrier = relation_links.as_ref().and_then(|links| {
-        let component = carrier_component(bytes, records, types, links)?;
-        Some((links.occurrence_record_index, component))
+        let carrier = placement_carrier(bytes, records, types, links)?;
+        Some((links.occurrence_record_index, carrier.component))
     });
     let occurrence_record_index = carrier.as_ref().map(|(index, _)| *index);
     let component_record_index = carrier.and_then(|(_, component)| component);
@@ -452,15 +457,18 @@ fn paired_owner_collection(
     })
 }
 
-/// The component of the one placement carrier that `relation` names before
-/// itself. The inner value is absent when the carrier names no component
-/// record.
-fn carrier_component(
+struct PlacementCarrier {
+    /// Absent when the carrier names no component record.
+    component: Option<u64>,
+}
+
+/// The one placement carrier that `relation` names before itself.
+fn placement_carrier(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     types: &StreamTypes<'_>,
     relation: &RelationTargets,
-) -> Option<Option<u64>> {
+) -> Option<PlacementCarrier> {
     let is = |record: u32, guid: &str| {
         types
             .get(u64::from(record))
@@ -489,10 +497,12 @@ fn carrier_component(
                         .first_at_or_after(0, component)
                         .is_some_and(|component_at| component_at < relation.byte_offset)
             });
-            Some(component.map(u64::from))
+            Some(PlacementCarrier {
+                component: component.map(u64::from),
+            })
         });
-    let component = carriers.next()?;
-    carriers.next().is_none().then_some(component)
+    let carrier = carriers.next()?;
+    carriers.next().is_none().then_some(carrier)
 }
 
 fn component_owner(
@@ -586,7 +596,7 @@ fn cut_source(
             {
                 return None;
             }
-            carrier_component(bytes, records, types, &source)?;
+            placement_carrier(bytes, records, types, &source)?;
             Some(CutSource {
                 relation_record_index,
                 owner: component_owner(bytes, records, types, collection, scope_at)?,

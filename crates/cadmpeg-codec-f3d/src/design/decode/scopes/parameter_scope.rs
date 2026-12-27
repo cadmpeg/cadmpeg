@@ -2132,7 +2132,7 @@ fn strip_scope_variant_provenance(
                     key.as_str(),
                     "id" | "source_kind" | "history_state_id" | "previous_history_state_id"
                 );
-                !states_place(key, value) && !(top_level && version)
+                !(states_place(key, value) || (top_level && version))
             });
             for field in fields.values_mut() {
                 strip_scope_variant_provenance(ctx, field, false)?;
