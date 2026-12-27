@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The seeds and the copies that the prologue of a component pattern lists.
 
-use super::derived_instance::{relations, OccurrenceStepView};
+use super::derived_instance::relations;
 use cadmpeg_f3d_native::bytes::zeros_in;
 use std::collections::{HashMap, HashSet};
 
@@ -230,13 +230,9 @@ fn joined(
 }
 
 fn step_carrier(bytes: &[u8], records: &IndexedRecordOffsets, step: u32) -> Option<u32> {
-    let mut carriers = relations(
-        bytes,
-        records,
-        step,
-        bytes.len(),
-        OccurrenceStepView::names_placement,
-    )
+    let mut carriers = relations(bytes, records, step, bytes.len(), |step| {
+        step.names_placement()
+    })
     .map(|relation| relation.step.carrier.0);
     let first = carriers.next()?;
     carriers

@@ -288,10 +288,8 @@ impl DesignOccurrenceTransfer {
         match &self.source {
             DesignOccurrenceTransferSource::Cut { .. } => {
                 scope.kind_name() == "CutPaste"
-                    && relative_offset(scope, target).is_some_and(|target| {
-                        target.is_none_or(|target| {
-                            prefix_offsets(cut_prefix::LEN, 4).any(|at| at == target)
-                        })
+                    && stored_or_identity(scope, target, |target| {
+                        prefix_offsets(cut_prefix::LEN, 4).any(|at| at == target)
                     })
             }
             DesignOccurrenceTransferSource::Copy {
@@ -309,34 +307,33 @@ pub fn copy_placements_valid(
     source: (Option<u64>, &SketchPlacementMatrix),
     target: (Option<u64>, &SketchPlacementMatrix),
 ) -> bool {
-    let (Some(source), Some(target)) = (
-        relative_offset(scope, source),
-        relative_offset(scope, target),
-    ) else {
-        return false;
-    };
     scope.kind_name() == "CopyPaste"
-        && match source {
-            None => target.is_none_or(|target| {
-                prefix_offsets(copy_identity_prefix::LEN, 3).any(|at| at == target)
-            }),
-            Some(source) => prefix_offsets(copy_prefix::SOURCE_TRANSFORM, 1)
+        && match source.0 {
+            None => {
+                *source.1 == SketchPlacementMatrix::IDENTITY
+                    && stored_or_identity(scope, target, |target| {
+                        prefix_offsets(copy_identity_prefix::LEN, 3).any(|at| at == target)
+                    })
+            }
+            Some(_) => prefix_offsets(copy_prefix::SOURCE_TRANSFORM, 1)
                 .zip(prefix_offsets(copy_prefix::LEN, 3))
-                .any(|(at, target_at)| {
-                    source == at && target.is_none_or(|target| target == target_at)
+                .any(|(source_at, target_at)| {
+                    stored_or_identity(scope, source, |source| source == source_at)
+                        && stored_or_identity(scope, target, |target| target == target_at)
                 }),
         }
 }
 
-/// The offset of a placement in its scope, or `None` in the option for the
-/// identity that a flag states.
-fn relative_offset(
+/// Whether a placement is the identity that a flag states, or is stored at an
+/// offset in its scope that `admits` accepts.
+fn stored_or_identity(
     scope: &DesignParameterScope,
     (offset, matrix): (Option<u64>, &SketchPlacementMatrix),
-) -> Option<Option<u64>> {
+    admits: impl Fn(u64) -> bool,
+) -> bool {
     match offset {
-        Some(at) => at.checked_sub(scope.byte_offset()).map(Some),
-        None => (*matrix == SketchPlacementMatrix::IDENTITY).then_some(None),
+        Some(at) => at.checked_sub(scope.byte_offset()).is_some_and(admits),
+        None => *matrix == SketchPlacementMatrix::IDENTITY,
     }
 }
 
