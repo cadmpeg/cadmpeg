@@ -903,17 +903,9 @@ fn malformed_class_userdata_keeps_class_wrapper() {
 
 #[test]
 fn active_space_is_normalized_across_v1_and_v2_attributes() {
-    // V1 (archive V4) active_space = 1 means page_space (canonical 2).
-    let mut v1_bytes = fixed_attributes(1, 6, None);
-    let v1_attrs = parse_whole(&v1_bytes, ArchiveVersion::V4, None).expect("v1");
-    // Ensure we inspect with explicit wire byte 1 in V1 active_space slot.
-    let v1_with_page = {
-        // active_space byte sits right before count (i32 = 0) of display materials at tail.
-        let pos = v1_bytes.len() - 5;
-        v1_bytes[pos] = 1;
-        parse_whole(&v1_bytes, ArchiveVersion::V4, None).expect("v1 page")
-    };
-    let _ = v1_attrs;
+    // V1 (archive V4) minor 6 writes active_space = 1, meaning page_space (canonical 2).
+    let v1_bytes = fixed_attributes(6, 0, None);
+    let v1_with_page = parse_whole(&v1_bytes, ArchiveVersion::V4, None).expect("v1 page");
     assert!(!v1_with_page.model_space);
 
     // V2 (archive V5) omitted tag 19 defaults to model_space (canonical 1).

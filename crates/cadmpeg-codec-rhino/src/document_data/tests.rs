@@ -360,7 +360,7 @@ fn render_userdata_crc_mismatch_is_surfaced_by_install() {
     item_body.extend(payload);
     let mut ru_body = long_chunk(archive, CLASS_USERDATA, &item_body);
     ru_body.extend(short_chunk(archive, CLASS_END, 0));
-    let ru_record = long_chunk(archive, super::RENDER_USERDATA, &ru_body);
+    let ru_record = crc_chunk(archive, super::RENDER_USERDATA, &ru_body);
     let bytes = crate::test_support::test_dump::minimal_document(
         "80",
         &[
@@ -392,7 +392,7 @@ fn render_userdata_crc_mismatch_is_surfaced_by_install() {
 #[test]
 fn malformed_render_userdata_before_render_settings_is_validated() {
     let archive = ArchiveVersion::V8;
-    let bad_ru = long_chunk(archive, super::RENDER_USERDATA, &[0xde, 0xad]);
+    let bad_ru = crc_chunk(archive, super::RENDER_USERDATA, &[0xde, 0xad]);
     let bytes = crate::test_support::test_dump::minimal_document(
         "80",
         &[

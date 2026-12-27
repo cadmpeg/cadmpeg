@@ -2576,22 +2576,12 @@ mod tests {
 
     #[test]
     fn degenerate_mesh_face_is_reported_when_dropped() {
-        let mut bytes = vec![0x30];
-        bytes.extend(1_i32.to_le_bytes());
-        bytes.extend(3_i32.to_le_bytes());
-        bytes.extend(2_i32.to_le_bytes());
-        bytes.extend([0_u8; 4]);
-        bytes.extend(1_u32.to_le_bytes());
-        bytes.extend([0_u8, 1, 2, 2, 0, 0, 1, 1]);
-        bytes.push(0_u8);
-        bytes.push(0_u8);
-        for point in [[0.0_f32, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]] {
-            for coord in point {
-                bytes.extend(coord.to_le_bytes());
-            }
-        }
-        bytes.extend([0_u8; 3]);
-        bytes.push(0);
+        let mut bytes = crate::test_support::test_archive::mesh_payload(1, 0, false, false);
+        let face_offset = bytes
+            .windows(4)
+            .position(|window| window == [0, 2, 3, 1])
+            .expect("second face");
+        bytes[face_offset..face_offset + 4].copy_from_slice(&[0, 0, 1, 1]);
         let decoded = decode_record(
             &bytes,
             bytes.len(),
@@ -2613,43 +2603,45 @@ mod tests {
 
     #[test]
     fn unsynced_body_double_vertices_report_redundant_field_repaired() {
-        let mut bytes = vec![0x37];
-        bytes.extend(1_i32.to_le_bytes());
-        bytes.extend(3_i32.to_le_bytes());
-        bytes.extend(1_i32.to_le_bytes());
-        bytes.extend([0_u8; 4]);
-        bytes.extend(1_u32.to_le_bytes());
-        bytes.extend([0_u8, 1, 2, 2]);
-        bytes.extend([0_u8; 2]);
-        for point in [[0.0_f32, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]] {
-            for coord in point {
-                bytes.extend(coord.to_le_bytes());
-            }
-        }
-        bytes.extend([0_u8; 4]);
-        // post-2006 fields for major 3 minor 7 (no writer_version => ArchiveVersion::V6)
-        bytes.push(0); // mapping tag absent
-        bytes.push(0); // ngons absent
-        bytes.push(1); // double vertices present
-        let mut doubles = Vec::new();
-        for point in [[100.0_f64, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]] {
-            for coord in point {
-                doubles.extend(coord.to_le_bytes());
-            }
-        }
-        let mut dbl_body = Vec::new();
-        dbl_body.extend(1_i32.to_le_bytes());
-        dbl_body.extend(0_i32.to_le_bytes());
-        dbl_body.extend(3_i32.to_le_bytes());
-        dbl_body.extend(buffer(&doubles, 0));
-        bytes.extend(chunk(&dbl_body));
-        let decoded = decode_record(
-            &bytes,
-            bytes.len(),
-            ArchiveVersion::V6,
-            "synthetic:test:tessellation#unsynced-doubles",
-            &[],
-        )
+        let mut bytes = crate::test_support::test_archive::mesh_payload(3, 7, false, true);
+        let dbl_chunk = |points: &[[f64; 3]]| {
+            let raw = points
+                .iter()
+                .flatten()
+                .flat_map(|value| value.to_le_bytes())
+                .collect::<Vec<_>>();
+            let mut body = 1_i32.to_le_bytes().to_vec();
+            body.extend(0_i32.to_le_bytes());
+            body.extend(4_u32.to_le_bytes());
+            body.extend(crate::test_support::test_archive::stored_buffer(&raw));
+            chunk(&body)
+        };
+        let original = dbl_chunk(&[
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+        ]);
+        assert!(bytes.ends_with(&original), "trailing double-vertex chunk");
+        bytes.truncate(bytes.len() - original.len());
+        bytes.extend(dbl_chunk(&[
+            [100.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+        ]));
+        let decoded = with_expand_bytes(&bytes, |expand| {
+            let mut options = record_options("synthetic:test:tessellation#unsynced-doubles", &[]);
+            options.writer_version = Some(200_606_010);
+            decode(
+                expand,
+                &bytes,
+                0..bytes.len(),
+                ArchiveVersion::V6,
+                options,
+                &mut MeshBudget::new(),
+            )
+        })
         .expect("mesh decodes with float vertices");
         assert!(
             decoded
