@@ -38,6 +38,7 @@ use super::StageOutcome;
 
 mod annotations;
 mod aspects;
+pub(super) mod counts;
 mod datum_references;
 mod datum_targets;
 pub(crate) mod dimensions;

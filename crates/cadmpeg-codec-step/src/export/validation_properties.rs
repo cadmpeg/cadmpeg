@@ -41,6 +41,27 @@ struct MeasureUnits {
 }
 
 impl Builder<'_> {
+    pub(super) fn emit_child_count(&mut self, shape: Ref, context: Ref, count: usize) {
+        if self.schema == StepSchema::Ap203Edition1 {
+            return;
+        }
+        let item = self.emitter.emit(
+            "INTEGER_REPRESENTATION_ITEM",
+            &format!("'number of children',{count}"),
+        );
+        let representation = self
+            .emitter
+            .emit("REPRESENTATION", &format!("'',({item}),{context}"));
+        let property = self.emitter.emit(
+            "PROPERTY_DEFINITION",
+            &format!("'geometric validation property','',{shape}"),
+        );
+        self.emitter.emit(
+            "PROPERTY_DEFINITION_REPRESENTATION",
+            &format!("{property},{representation}"),
+        );
+    }
+
     pub(super) fn emit_validation_properties(&mut self, context: Ref) {
         let ir = self.ir;
         let mut units = MeasureUnits::default();

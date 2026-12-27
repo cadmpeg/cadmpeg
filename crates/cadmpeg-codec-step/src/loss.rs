@@ -97,6 +97,8 @@ pub(crate) enum StepLossCode {
     TessellationPlacementAmbiguous,
     TessellationRowInvalid,
     ValidationItemUnsupported,
+    AssemblyChildCountDiffers,
+    PmiCountDiffers,
     MaterialPropertyUnread,
     NoExportableSolids,
     LayerItemWithoutCarrier,
@@ -373,6 +375,8 @@ impl StepLossCode {
             Self::TessellationPlacementAmbiguous => "tessellation.placement-ambiguous",
             Self::TessellationRowInvalid => "tessellation.row-invalid",
             Self::ValidationItemUnsupported => "validation.item-unsupported",
+            Self::AssemblyChildCountDiffers => "assembly.child-count-differs",
+            Self::PmiCountDiffers => "pmi.count-differs",
             Self::MaterialPropertyUnread => "material.property-unread",
             Self::NoExportableSolids => "export.no-exportable-solids",
             Self::LayerItemWithoutCarrier => "layer.item-without-carrier",
@@ -633,6 +637,8 @@ impl StepLossCode {
             | Self::OrientedShellOmitsCfsFaces
             | Self::HeaderMetadataNoncanonical => LossTaxonomy::NoncanonicalSourceSyntax,
             Self::DecodeWarning
+            | Self::AssemblyChildCountDiffers
+            | Self::PmiCountDiffers
             | Self::ByteAccountingUnclassified
             | Self::PcurveGlobalFidelityUnproved
             | Self::OccurrenceExpansionOutputTruncated => LossTaxonomy::DecodeDiagnostic,
@@ -979,6 +985,8 @@ mod tests {
                 "tessellation.placement-ambiguous",
                 "tessellation.row-invalid",
                 "validation.item-unsupported",
+                "assembly.child-count-differs",
+                "pmi.count-differs",
                 "material.property-unread",
                 "export.no-exportable-solids",
                 "layer.item-without-carrier",
