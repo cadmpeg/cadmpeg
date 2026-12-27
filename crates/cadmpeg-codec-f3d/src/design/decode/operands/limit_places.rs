@@ -354,7 +354,7 @@ impl<'a> Reader<'a> {
         let mut at = start + root_path::ROOT_KEY;
         let mut keys = Vec::new();
         for _ in 0..count {
-            let (key, next) = occurrence_key_text(bytes, at).ok()??;
+            let (key, next) = occurrence_key_text(bytes, at)?;
             keys.push(key);
             at = next;
         }
@@ -383,7 +383,7 @@ impl<'a> Reader<'a> {
 }
 
 fn guid(bytes: &[u8], at: usize) -> Option<(DesignRelaxedGuidText, usize)> {
-    fixed_relaxed_guid_text(bytes, at).ok()?
+    fixed_relaxed_guid_text(bytes, at)
 }
 
 #[cfg(test)]

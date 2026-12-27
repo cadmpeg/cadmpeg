@@ -73,15 +73,17 @@ fn bind(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<(), CodecError> {
             ));
         }
     }
-    let mut uses = BTreeMap::<BodyId, usize>::new();
-    for (body, _) in shown.iter().flat_map(|(_, bodies)| bodies) {
-        *uses.entry(body.clone()).or_default() += 1;
-    }
+    let once_shown = cadmpeg_core::decode::unique_keys(
+        shown
+            .iter()
+            .flat_map(|(_, bodies)| bodies)
+            .map(|(body, _)| body.clone()),
+    );
     for (mesh, bodies) in shown {
         let Ok([(body, faces)]) = <[ShownBody; 1]>::try_from(bodies) else {
             continue;
         };
-        if uses.get(&body) != Some(&1) {
+        if !once_shown.contains(&body) {
             continue;
         }
         let tessellation = &mut ir.model.tessellations[mesh];

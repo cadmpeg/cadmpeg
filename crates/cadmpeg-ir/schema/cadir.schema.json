@@ -49351,7 +49351,7 @@
       ]
     },
     "Region": {
-      "description": "A connected region of a body.\n\nIts shell list is read through [`Region::stated_shells`] or\n[`crate::document::Topology::complete_shells`], so every reader states\nwhether it accepts a region whose shells are not all stated.",
+      "description": "A connected region of a body.\n\nIts shell list is read through [`Region::stated_shells`] or\n[`ChildLists::complete_shells`], so every reader states\nwhether it accepts a region whose shells are not all stated.",
       "type": "object",
       "properties": {
         "id": {

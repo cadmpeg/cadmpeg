@@ -34,7 +34,8 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::math::{Point2, Vector3};
-use cadmpeg_ir::queries::carrier_use::{drop_unused_carriers, reach_named_carriers, Carrier};
+use cadmpeg_ir::queries::carrier_use::reach_bodies;
+use cadmpeg_ir::queries::carrier_use::{drop_unused_carriers, Carrier};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::body_placement::{stretch_tolerances, BodyCopies};
@@ -770,16 +771,13 @@ impl<'a> Records<'a> {
         ctx: &DecodeContext<'_>,
         images: &BTreeMap<BodyId, Image>,
     ) -> Result<Vec<(BodyId, String)>, CodecError> {
-        let mut named = cadmpeg_ir::topology::body_reach::ReachedIds::default();
-        for body in &self.ir.geometry.bodies {
-            if !images.contains_key(&body.id) {
-                named.extend(self.index.reach(UsedRecord::Body(&body.id)));
-            }
-        }
-        if named.is_empty() {
+        let geometry = &self.ir.geometry;
+        let bodies = geometry.bodies.iter().map(|body| &body.id);
+        let mut others = bodies.filter(|id| !images.contains_key(id)).peekable();
+        if others.peek().is_none() {
             return Ok(Vec::new());
         }
-        reach_named_carriers(ctx, &self.ir.geometry, &mut named)?;
+        let named = reach_bodies(ctx, &self.index, geometry, others)?;
         Ok(images
             .iter()
             .filter_map(|(body, image)| {

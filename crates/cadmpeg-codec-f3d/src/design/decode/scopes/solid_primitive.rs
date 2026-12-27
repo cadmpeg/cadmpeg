@@ -679,7 +679,7 @@ fn primitive_owners<'a, const N: usize>(
 ) -> Option<([&'a DesignParameterOwner; N], bool)> {
     let stream = native_stream(&scope.id)?;
     let mut by_kind = [None; N];
-    for owner in scope_owners(scope, parameter_owners, stream) {
+    for owner in scope.referenced_owners(parameter_owners) {
         let mut held = parameters.iter().filter(|parameter| {
             parameter.owner_record_index() == Some(owner.record_index())
                 && native_stream(&parameter.id) == Some(stream)
@@ -720,31 +720,12 @@ fn all_some<T: Copy, const N: usize>(values: [Option<T>; N]) -> Option<[T; N]> {
     Some(all)
 }
 
-fn scope_owners<'a>(
-    scope: &DesignParameterScope,
-    parameter_owners: &'a [DesignParameterOwner],
-    stream: &str,
-) -> Vec<&'a DesignParameterOwner> {
-    parameter_owners
-        .iter()
-        .filter(|owner| {
-            owner.scope_record_index() == scope.record_index
-                && native_stream(owner.id()) == Some(stream)
-                && scope
-                    .reference_members()
-                    .values()
-                    .any(|value| value == &owner.record_index())
-        })
-        .collect()
-}
-
 fn exact_owned_primitive_parameters<'a, const N: usize>(
     scope: &DesignParameterScope,
     parameter_owners: &'a [DesignParameterOwner],
 ) -> Option<[Option<&'a DesignParameterOwner>; N]> {
-    let stream = native_stream(&scope.id)?;
     let mut owners = [None; N];
-    for owner in scope_owners(scope, parameter_owners, stream) {
+    for owner in scope.referenced_owners(parameter_owners) {
         let ordinal = usize::try_from(owner.local_ordinal()).ok()?;
         let slot = owners.get_mut(ordinal)?;
         if slot.replace(owner).is_some() {

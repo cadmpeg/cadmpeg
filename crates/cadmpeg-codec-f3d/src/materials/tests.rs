@@ -557,6 +557,24 @@ fn an_untyped_texture_distance_is_charged_in_a_file_with_bodies() {
 }
 
 #[test]
+fn the_aspects_of_a_physical_material_are_not_missing_textures() {
+    let decoded = crate::test_support::native_fixture::decode_full(include_bytes!(
+        "../../../../corpus/f3d/box_edited.f3d"
+    ));
+    assert!(decoded
+        .ir()
+        .model
+        .appearances
+        .iter()
+        .any(|appearance| appearance.schema.as_deref() == Some("PhysMatSchema")));
+    assert!(!decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == F3dLossCode::MaterialTextureUnresolved.kind()));
+}
+
+#[test]
 fn a_missing_and_a_contested_texture_are_charged() {
     let bitmap = |path: &str| {
         let mut values = vec![0];

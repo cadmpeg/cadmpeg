@@ -46,6 +46,7 @@ fn with_carrier<T>(
         },
         physical: Some,
         tensors: &BTreeMap::new(),
+        referenced_tensors: RefCell::default(),
         rolling: RollingSupports::default(),
     };
     let mut ir = CadIr::empty();
