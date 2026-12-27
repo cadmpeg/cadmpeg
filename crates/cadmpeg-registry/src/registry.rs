@@ -5,11 +5,9 @@ use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 use cadmpeg_core::dialect::DialectId;
-use cadmpeg_core::target::TargetCatalog;
 use serde::Deserialize;
 
 use crate::disposition::{Disposition, ReadDisposition, WriteDisposition};
-use crate::{build_encoder, Format};
 
 // The registries live inside this crate so the published tarball carries them;
 // `cargo package` omits paths above the crate root.
@@ -228,10 +226,6 @@ pub(crate) fn registries() -> Result<&'static Registries, RegistryLoadError> {
         .get_or_init(Registries::load)
         .as_ref()
         .map_err(Clone::clone)
-}
-
-pub(crate) fn catalog_of(format: &str) -> Result<Option<TargetCatalog>, RegistryLoadError> {
-    Ok(Format::from_name(format)?.map(|format| build_encoder(format).targets()))
 }
 
 pub(crate) fn is_format_name(name: &str) -> Result<bool, RegistryLoadError> {

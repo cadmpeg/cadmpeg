@@ -12,7 +12,8 @@ use cadmpeg_ir::pmi::PmiTarget;
 
 use super::stored::CurrentFaces;
 use super::{limited, Names, FACES, FACE_LABEL};
-use crate::design_v11::{classes, Selections};
+use crate::classes;
+use crate::design_v11::Selections;
 use crate::native::display::record_key;
 use crate::native::named_records::NamedRecord;
 use crate::operation::Operation;

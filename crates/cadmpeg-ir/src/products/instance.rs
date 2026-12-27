@@ -8,7 +8,7 @@ use crate::transform::Transform;
 
 /// The placement, suppression, and display state of an instance; `None`
 /// where nothing states the field.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, cadmpeg_derive::New)]
 pub struct InstanceState {
     /// The placement in the frame of the instance above.
     pub transform: Option<Transform>,

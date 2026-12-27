@@ -86,6 +86,7 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | Siemens JT `.jt`                                   | L1    |
 | AutoCAD `.dwg`                                     | L0    |
 | ZW3D `.z3`, `.z3prt`, and `.z3asm`                 | L0    |
+| Plasticity `.plasticity`                           | L0    |
 
 <!-- /generated: ladder-table -->
 
@@ -180,7 +181,7 @@ The cumulative gate reaches L5. Schema 4 / file 1 is the primary dialect; schema
   - **In-place patching:** Patches retained `Document.xml` via `ir.native["fcstd"]` and repacks retained side entries deterministically with `Document.xml` first. Unedited XML records and side entries remain intact; checked leaf property edits and side-entry replacements update in place while preserving the retained schema (including schemas 2 and 3).
   - **Fidelity and error reporting:** `Encoder::plan` reads the codec digest and untyped retained records from `SourceFidelity` (`NotConsumed`, reporting `export:source.carried` / `export:source.unchecked`). A document of schema 4 with an edit that a patch does not write is constructed only where the new file holds its complete design history or, without a history, each of its bodies; otherwise the file keeps the stored content and reports `export:edit.dropped`. Missing or unreadable side entries report `export:native.records-omitted` and mark owning objects `Touched` in schemas 3 and 4 (or report `export:evaluation.stale` in schema 2).
   - **Target selection:** Target requests differing from the retained schema report `target.request-displaced`. New documents use `fcstd:schema-4`. For a geometry-only decode with bodies, or a model with neither history nor retained entries, the writer builds `Part::Feature` shapes from neutral topology.
-  - **Parametric synthesis:** In a new document, design history takes precedence over stored bodies. The writer maps supported parameters, planar sketches, constraints, and blind new-body or cut extrusions in one scope to a spreadsheet, Sketcher objects, and PartDesign pads or pockets. It writes no shape cache and reports the feature mappings in `export.lowering`. A parameter whose expression has no FreeCAD form is written as its stored value, or left out where it has none, and reports `export:parameter.flattened`. A driven sketch dimension becomes a reference constraint. For unsupported history, including assemblies, configurations, and suppressed features, it writes the stored bodies as `Part::Feature` shapes and reports `fcstd/writer.history-omitted`; without a body to write, it refuses. The CLI edit tier remains `unverified_history`.
+  - **Parametric synthesis:** In a new document, design history takes precedence over stored bodies. The writer maps supported parameters, planar sketches, constraints, and blind new-body or cut extrusions in one scope to a spreadsheet, Sketcher objects, and PartDesign pads or pockets. It writes no shape cache and reports the feature mappings in `export.lowering`. A parameter whose expression has no FreeCAD form is written as its stored value, or left out where it has none, and reports `export:parameter.flattened`. A driven sketch dimension becomes a reference constraint. Where one feature has no FreeCAD form and the document stores the solid behind it with flat faces only, the file holds that solid as the base of the PartDesign Body, keeps the later features live, and reports `fcstd/writer.history-frozen`. For other unsupported history, including assemblies, configurations, and suppressed features without such a solid, it writes the stored bodies as `Part::Feature` shapes and reports `fcstd/writer.history-omitted`; without a body to write, it refuses. The CLI edit tier remains `unverified_history`.
 - **Round trip (Verified):** Public fixtures write deterministically, re-decode to the same semantic fingerprint, accept typed property edits, and preserve named entries by identity and digest. Optional FreeCAD interop verification runs via [`tools/validate_fcstd_interop.py`](../tools/validate_fcstd_interop.py).
 - **Parametric verification:** [`scripts/verify-freecad-parametric.py`](../scripts/verify-freecad-parametric.py) uses FreeCAD to recompute cache-free output. Edit cases change a spreadsheet cell, recompute, and save. They check expressions and geometry on reopen with and without cached shapes. Conversion does not run FreeCAD.
 
@@ -453,11 +454,11 @@ Incomplete model-space coverage across analytic and spline carrier families bloc
 
 ### Read profile
 
-- **Container and versions (Partial):** Detects `#UGC:1`/`#UGC:2`, enumerates sections, distinguishes ND, DEPDB, and legacy `P_OBJECT` layouts, decodes compact integers/floats, expands Unix-compress streams, and retains `double_xar` dictionaries.
+- **Container and versions (Partial):** Detects `#UGC:1`/`#UGC:2` across `.prt`, `.asm`, and `.drw` files (including versioned suffixes detected by content magic, disambiguated from Siemens NX `.prt` and Solid Edge `.asm`), enumerates sections, distinguishes ND, DEPDB, and legacy `P_OBJECT` layouts, decodes compact integers/floats, expands Unix-compress streams, and retains `double_xar` dictionaries.
 - **Geometry and topology (Partial):** Transfers model-space ActDatums/VisibGeom planes, finite `MdlRefInfo` lines/circles, placed ND plane/torus/sphere instances, topology-bound cylinders, evaluated linear and rotational sweep carriers, analytic surface intersections, exact surface-chart pcurves, and connected B-rep topology for resolved base sweeps, full-turn revolutions, and uniquely solved analytic vertex components. Unresolved prototype templates stay attached as unknown carriers.
 - **Tessellation (Partial):** Complete `prim_tristripsetwithatt` position arrays transfer as triangle strips.
 - **Design intent (Partial):** Transfers ordered feature states, `AllFeatur` reference graphs, placed and unplaced section sketches with constraints and dimensions, curve-equation programs, helix semantics, and typed linear/rotational sweep, datum, draft, fill, merge, and protrusion/cut families.
-- **Product structure and metadata (Partial):** Model-name headers emit a root product definition; `NeuAsmSld` assembly rows emit placed child occurrences referencing external `.asm`/`.prt` files (never opened). Container attributes and coverage censuses transfer; materials and display attributes remain open.
+- **Product structure and metadata (Partial):** Model-name headers emit a root product definition (`Assembly` for `ASSEMBLY`, `Part` for parts, unset for `DRAWING`); `NeuAsmSld` assembly rows and legacy component features emit placed child occurrences referencing external `.asm`/`.prt` files (never opened). Drawing `Dwg_Models`, `Dwg_Objects`, `Dwg_Drawing`, and `DwgData` sections emit `DrawingSet`, `Sheet`, and `Template` records with millimetre sheet sizes and report external model references and untransferred views. Container attributes and coverage censuses transfer; materials and display attributes remain open.
 - **Write:** None.
 
 See [`formats/creo_prt.md`](formats/creo_prt.md), [`formats/creo_prt-coverage.md`](formats/creo_prt-coverage.md), and [`formats/creo_prt-open-items.md`](formats/creo_prt-open-items.md).
@@ -1099,6 +1100,35 @@ Content detection for 768-byte `Z3` and legacy `VX` preambles as well as `Z3****
 - **Write:** None.
 
 See [`formats/zw3d.md`](formats/zw3d.md) and [`formats/zw3d-open-items.md`](formats/zw3d-open-items.md).
+
+## Plasticity `.plasticity`
+
+**Container and kernel:** Chunked little-endian binary container opening with the 10-byte ASCII signature `plasticity`, a `u32` LE container version, and a `u32` LE declared file length, followed by unpadded `(length, tag, payload)` chunks (`JSON`, `BIN\0`, and optional `THMB` PNG preview). Body items reference Parasolid neutral-binary transmit streams (`PS\0\0\0`, `SCH_*_13006`) inside the `BIN\0` chunk.
+
+<!-- generated: dialects plasticity -->
+
+**Ladder: L0.**
+
+| Dialect                      | Read                   | Write |
+| ---------------------------- | ---------------------- | ----- |
+| `plasticity:v1-manifest-2`   | detected               | none  |
+| `plasticity:v1-manifest-2.1` | detected               | none  |
+| `plasticity:v1-manifest-2.5` | detected               | none  |
+| `plasticity:v1-manifest-2.8` | detected               | none  |
+| `plasticity:unknown`         | unclassified-recovered | none  |
+
+<!-- /generated: dialects plasticity -->
+
+Content detection, chunked container framing, JSON manifest metadata, scene hierarchy and unit decoding, PBR material bindings, PNG thumbnail inspection, and embedded Parasolid transmit decoding through `cadmpeg-parasolid` establish L0. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Container and manifest:** Detects the 18-byte `plasticity` header and validates declared length and sequential unpadded `JSON`, `BIN\0`, and optional `THMB` chunks. Reports length mismatches, duplicate chunks, trailing bytes, and non-PNG thumbnails as `plasticity/container.noncanonical`, unrecognized chunk tags as `plasticity/container.unknown-chunk`, and missing or unreadable manifests as `plasticity/manifest.unreadable`.
+- **Metadata, hierarchy, and materials:** Reads `asset`, `document`, `meta`, `units`, `grid`, and `snapping` into `SourceMeta` and root `UnitSystem`. Maps `groups` and `nodes` into `PresentationLayer` records with cycle checks, applies node names and visibility flags to decoded bodies, binds `materials[].pbrMetallicRoughness.baseColorFactor` into `Appearance` entries with `plasticity/material.color-assumed`, and reports unmapped manifest arrays as `plasticity/extras.not-transferred`.
+- **Geometry:** Decodes each `items[].bufferView` Parasolid neutral-binary transmit stream through `cadmpeg-parasolid` (`xt::driver::decode` and boundary completion), reporting missing, out-of-bounds, non-Parasolid, or failed items as `plasticity/body.unreadable` and partial or given-up decodes as `plasticity/body.partial`.
+- **Write:** None.
+
+See [`formats/plasticity.md`](formats/plasticity.md) and [`formats/plasticity-open-items.md`](formats/plasticity-open-items.md).
 
 ## Maintaining these profiles
 

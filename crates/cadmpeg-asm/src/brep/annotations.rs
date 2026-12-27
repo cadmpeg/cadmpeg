@@ -17,7 +17,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{AttributeId, Identity, ProceduralCurveId, ProceduralSurfaceId};
 use cadmpeg_ir::StreamName;
 
-use super::{FastMap, FastSet};
+use crate::fast_hash::{FastMap, FastSet};
 use cadmpeg_core::parallelism::Schedule;
 
 /// Provenance tag for a source record or a synthetic procedural entity.

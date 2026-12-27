@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded Rhino point and simple-curve payload decoding.
 
+use crate::geometry_error::GeometryError;
 use crate::loss::Diagnostics;
 use std::f64::consts::TAU;
 use std::ops::Range;
@@ -17,7 +18,7 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::OrthonormalFrame3;
 
 use crate::chunks::{ArchiveVersion, BoundedReader, FramingError};
-use crate::objects::next_class_wrapper;
+use crate::class_wrapper::next_class_wrapper;
 use crate::settings::{bbox, interval, plane, MillimeterScale, Point3 as NativePoint3};
 use crate::wire::{vector, Uuid};
 
@@ -215,119 +216,6 @@ impl DecodedCurve {
 #[cfg(test)]
 static UNKNOWN_REPORTED_CURVE: CurveGeometry =
     CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None });
-
-#[derive(Debug)]
-pub(crate) enum GeometryError {
-    UnsupportedVersion { offset: usize, message: String },
-    Malformed(FramingError),
-    Codec(CodecError),
-}
-
-impl GeometryError {
-    pub(crate) fn malformed(offset: usize, message: impl Into<String>) -> Self {
-        Self::Malformed(FramingError::structural(offset, message))
-    }
-
-    pub(crate) fn allocation_refused(offset: usize, what: &str, error: &CodecError) -> Self {
-        match error {
-            CodecError::ResourceLimit(limit) => Self::Codec(CodecError::ResourceLimit(*limit)),
-            _ => Self::malformed(offset, format!("{what} allocation refused: {error}")),
-        }
-    }
-
-    pub(crate) fn unpositioned(message: impl Into<String>) -> Self {
-        Self::Malformed(FramingError::unpositioned(message))
-    }
-
-    pub(crate) fn undecoded(offset: usize, message: impl Into<String>) -> Self {
-        Self::Malformed(FramingError::unsupported(offset, message))
-    }
-
-    pub(crate) fn unsupported(offset: usize, message: impl Into<String>) -> Self {
-        Self::UnsupportedVersion {
-            offset,
-            message: message.into(),
-        }
-    }
-
-    pub(crate) const fn cause(&self) -> cadmpeg_ir::unknown::part::Cause {
-        match self {
-            Self::UnsupportedVersion { .. } => cadmpeg_ir::unknown::part::Cause::Undecoded,
-            Self::Malformed(error) => error.cause(),
-            Self::Codec(error) => cadmpeg_ir::unknown::part::Cause::Unreadable.of(error),
-        }
-    }
-}
-
-impl crate::wire::DecoderBound for GeometryError {
-    fn decoder_bound(self) -> Self {
-        match self {
-            Self::Malformed(error) => Self::Malformed(error.decoder_bound()),
-            other => other,
-        }
-    }
-}
-
-impl std::fmt::Display for GeometryError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::UnsupportedVersion { offset, message } => {
-                write!(formatter, "unsupported version at {offset}: {message}")
-            }
-            Self::Malformed(error) => error.fmt(formatter),
-            Self::Codec(error) => error.fmt(formatter),
-        }
-    }
-}
-
-impl From<CodecError> for GeometryError {
-    fn from(error: CodecError) -> Self {
-        Self::Codec(error)
-    }
-}
-
-impl From<FramingError> for GeometryError {
-    fn from(error: FramingError) -> Self {
-        match error {
-            FramingError::Resource(limit) => Self::Codec(CodecError::ResourceLimit(limit)),
-            other => Self::Malformed(other),
-        }
-    }
-}
-
-impl From<cadmpeg_core::decode::ParseError> for GeometryError {
-    fn from(error: cadmpeg_core::decode::ParseError) -> Self {
-        use cadmpeg_core::decode::ParseErrorKind;
-        let Ok(offset) = usize::try_from(error.location.offset) else {
-            return Self::Codec(CodecError::NotImplemented(
-                "Rhino parse error offset exceeds address space".to_owned(),
-            ));
-        };
-        match error.kind {
-            ParseErrorKind::UnexpectedEof { needed, .. } => {
-                Self::Malformed(FramingError::Truncated {
-                    offset,
-                    needed: match usize::try_from(needed) {
-                        Ok(needed) => needed,
-                        Err(_) => {
-                            return Self::Codec(CodecError::NotImplemented(
-                                "Rhino parse error length exceeds address space".to_owned(),
-                            ))
-                        }
-                    },
-                })
-            }
-            ParseErrorKind::InvalidValue => Self::Malformed(FramingError::Structural {
-                offset,
-                message: format!("invalid value during {}", error.operation),
-            }),
-            ParseErrorKind::InvalidFraming => Self::Malformed(FramingError::Structural {
-                offset,
-                message: format!("invalid framing during {}", error.operation),
-            }),
-        }
-    }
-}
 
 pub(crate) fn supported_class(uuid: Uuid) -> bool {
     matches!(
@@ -1170,7 +1058,7 @@ fn read_point(
     let version = reader.u8()?;
     require_major(version, reader.position() - 1)?;
     let point = native_point(reader)?;
-    crate::wire::scaled_point(point.0.get(), scale).map_err(|unscaled| {
+    crate::settings::scaled_point(point.0.get(), scale).map_err(|unscaled| {
         unscaled.charge(error(
             reader.position(),
             "scaled point coordinate is invalid",
@@ -1190,7 +1078,7 @@ fn read_cloud(
     for _ in 0..point_count {
         let point = native_point(reader)?;
         points.push(
-            crate::wire::scaled_point(point.0.get(), scale).map_err(|unscaled| {
+            crate::settings::scaled_point(point.0.get(), scale).map_err(|unscaled| {
                 unscaled.charge(error(
                     reader.position(),
                     "scaled point coordinate is invalid",
@@ -1265,7 +1153,7 @@ fn read_line(
 ) -> Result<NurbsCurve, GeometryError> {
     let version = reader.u8()?;
     require_major(version, reader.position() - 1)?;
-    let from = crate::wire::scaled_point(native_point(reader)?.0.get(), scale)
+    let from = crate::settings::scaled_point(native_point(reader)?.0.get(), scale)
         .map_err(|unscaled| {
             unscaled.charge(error(
                 reader.position(),
@@ -1273,7 +1161,7 @@ fn read_line(
             ))
         })?
         .get();
-    let to = crate::wire::scaled_point(native_point(reader)?.0.get(), scale)
+    let to = crate::settings::scaled_point(native_point(reader)?.0.get(), scale)
         .map_err(|unscaled| {
             unscaled.charge(error(
                 reader.position(),
@@ -1318,7 +1206,7 @@ fn read_polyline(
     for _ in 0..point_count {
         let point = native_point(reader)?;
         points.push(
-            crate::wire::scaled_point(point.0.get(), scale).map_err(|unscaled| {
+            crate::settings::scaled_point(point.0.get(), scale).map_err(|unscaled| {
                 unscaled.charge(error(
                     reader.position(),
                     "scaled polyline coordinate is invalid",
@@ -1446,7 +1334,7 @@ fn read_circle(
     let xaxis = vector(native.xaxis.get());
     let yaxis = vector(native.yaxis.get());
     let axis = vector(native.zaxis.get());
-    let center = crate::wire::scaled_point(native.origin.get(), scale).map_err(|unscaled| {
+    let center = crate::settings::scaled_point(native.origin.get(), scale).map_err(|unscaled| {
         unscaled.charge(error(reader.position(), "scaled circle center is invalid"))
     })?;
     let norm_x = xaxis.norm();
@@ -1702,9 +1590,10 @@ mod tests {
 
     use super::{
         canonical_circle, exact_nurbs, join_nurbs_segments, scale_decoded_curve, Circle,
-        DecodedCurve, GeometryError, LINE, MAX_CURVE_DEPTH,
+        DecodedCurve, LINE, MAX_CURVE_DEPTH,
     };
     use crate::chunks::{ArchiveVersion, BoundedReader};
+    use crate::geometry_error::GeometryError;
     use crate::loss::Diagnostics;
     use crate::settings::MillimeterScale;
 

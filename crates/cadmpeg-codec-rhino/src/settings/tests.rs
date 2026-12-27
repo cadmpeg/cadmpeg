@@ -2,8 +2,8 @@
 #![allow(clippy::disallowed_methods)]
 
 use crate::chunks::{ArchiveVersion, BoundedReader};
+use crate::class_wrapper::ClassUserdata;
 use crate::loss::Diagnostics;
-use crate::objects::ClassUserdata;
 use crate::settings;
 use crate::test_support::object_rendering_with_minors;
 use crate::test_support::test_dump::{
@@ -14,7 +14,7 @@ use crate::wire::Uuid;
 fn parse_test_metadata(
     data: &[u8],
     archive: ArchiveVersion,
-    tables: &[crate::container::Table],
+    tables: &[crate::records::Table],
     warnings: &mut Diagnostics,
 ) -> settings::DocumentMetadata {
     let arena = cadmpeg_core::decode::DecodeArena::new();
@@ -41,10 +41,10 @@ const TABLE_FRAMING: usize = 8;
 fn metadata_table(
     typecode: u32,
     len: usize,
-    records: Vec<crate::container::Record>,
-) -> crate::container::Table {
+    records: Vec<crate::records::Record>,
+) -> crate::records::Table {
     let record_count = records.len();
-    crate::container::Table::new(
+    crate::records::Table::new(
         typecode,
         0..len + TABLE_FRAMING,
         0..len,
@@ -292,7 +292,7 @@ fn layer_fixture(
     record_count: usize,
     id: [u8; 16],
     userdata: &[u8],
-) -> (Vec<u8>, Vec<crate::container::Table>) {
+) -> (Vec<u8>, Vec<crate::records::Table>) {
     let archive = ArchiveVersion::V8;
     let mut payload = vec![0x1f];
     payload.extend(0_i32.to_le_bytes());
@@ -348,7 +348,7 @@ fn layer_fixture(
         tables.push(metadata_table(
             0x1000_0014,
             0,
-            vec![crate::container::Record::short(0xa000_0026, 0..0, value)],
+            vec![crate::records::Record::short(0xa000_0026, 0..0, value)],
         ));
     }
     tables.push(table);
@@ -523,6 +523,37 @@ fn rendering_attributes_reject_negative_version_minors_at_each_nested_gate() {
             "negative {label} minor was admitted or wrong error: {result:?}"
         );
     }
+}
+
+#[test]
+fn scaled_coordinate_refuses_nonfinite_inputs_and_overflowing_products() {
+    use super::Unscaled;
+    let scale = crate::test_support::millimeter_scale(25.4);
+    for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert_eq!(
+            super::scaled_coordinate(value, scale),
+            Err(Unscaled::NonFinite),
+            "{value}"
+        );
+    }
+    assert_eq!(
+        super::scaled_coordinate(2.0, scale),
+        Ok(crate::test_support::finite(50.8))
+    );
+
+    let huge = crate::test_support::millimeter_scale(f64::MAX);
+    assert_eq!(
+        super::scaled_coordinate(f64::MAX, huge),
+        Err(Unscaled::Overflow)
+    );
+    assert_eq!(
+        super::scaled_point([1.0, f64::MAX, 0.0], huge),
+        Err(Unscaled::Overflow)
+    );
+    assert_eq!(
+        super::scaled_point([1.0, f64::MAX, f64::NAN], huge),
+        Err(Unscaled::NonFinite)
+    );
 }
 
 mod embedded_records;

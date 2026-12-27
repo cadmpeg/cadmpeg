@@ -6,6 +6,7 @@ use super::geometry::entry_transform;
 use super::push_attributed_loss;
 use cadmpeg_ir::unknown::part::Cause;
 
+use crate::copious_form::expected_interpretation;
 use crate::directory::{DirectoryEntry, UseFlag};
 use crate::global::{GlobalTable, ProjectedGlobal};
 use crate::parameter::ParameterRecord;
@@ -75,15 +76,6 @@ impl CopiousProjectionOutcome {
         wire_edges.extend(self.wire_edges);
 
         free_vertices.extend(self.free_vertices);
-    }
-}
-
-pub(crate) fn expected_interpretation(form: i64) -> Option<i64> {
-    match form {
-        1 | 11 | 20 | 21 | 31..=38 | 40 | 63 => Some(1),
-        2 | 12 => Some(2),
-        3 | 13 => Some(3),
-        _ => None,
     }
 }
 

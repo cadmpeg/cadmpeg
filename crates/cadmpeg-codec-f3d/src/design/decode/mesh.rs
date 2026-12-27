@@ -156,7 +156,7 @@ fn mesh_affine_placement(transform: MeshAffineTransform) -> Option<Transform> {
         transform
             .transform()
             .affine_rows()
-            .map(|row| row.map(|centimetres| centimetres * cadmpeg_asm::nurbs::reader::LEN_TO_MM)),
+            .map(|row| row.map(|centimetres| centimetres * cadmpeg_asm::units::LEN_TO_MM)),
     )
 }
 

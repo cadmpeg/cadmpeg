@@ -1093,7 +1093,7 @@ impl TessellationTriangleGroup {
 }
 
 /// One source texture resource assigned directly to tessellation triangles.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct TessellationTextureAssignment {
@@ -1122,7 +1122,7 @@ pub enum TextureCoordinateAddressing {
 }
 
 /// One named set of `(u, v)` texture coordinates of a tessellation.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct TextureCoordinates {
@@ -1149,7 +1149,7 @@ pub enum ColorAddressing {
 }
 
 /// The colours a source stores per element of a mesh.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct MeshColors {

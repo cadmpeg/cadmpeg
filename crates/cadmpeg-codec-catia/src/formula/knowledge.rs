@@ -19,11 +19,11 @@ use super::{
     charge_text, is_false, native_text, parameter_target, placed_references, read_text, Candidates,
     Definition, FormulaTransfer,
 };
-use crate::decode::ModelingGraphScope;
 use crate::native::entity_record::CatiaEntityRecord;
 use crate::native::named_records::{NamedRecord, NamedRecords};
 use crate::native::named_value::StoredValue;
 use crate::native::{relation_symbols, CatiaRelationExpression, CatiaRelationTypeInput};
+use crate::object_graph::ModelingGraphScope;
 
 const PARAMETER_SET: &str = "ParameterSet";
 const EXTERNAL_SET: &str = "ExternalParameterSet";
