@@ -139,14 +139,32 @@ pub(crate) enum Resolved<'l> {
     Blocked,
 }
 
+impl<'l> Site<'l> {
+    fn metadata(&self, key: &str) -> Option<&'l MetaItem> {
+        let mut items = self.metadata.iter().rev();
+        items.find(|item| item.key == key && item.list_op.is_none())
+    }
+
+    pub(crate) fn metadata_text(&self, key: &str) -> Option<&'l str> {
+        text(self.metadata(key)?)
+    }
+}
+
+fn text(item: &MetaItem) -> Option<&str> {
+    match &item.value {
+        MetaValue::Value(Value::String(text)) => Some(text),
+        _ => None,
+    }
+}
+
 impl<'l> Prim<'l> {
+    /// The name that an application shows for the prim.
+    pub(crate) fn display_name(&self) -> &str {
+        self.metadata_text("displayName").unwrap_or(&self.name)
+    }
+
     pub(crate) fn metadata(&self, key: &str) -> Option<&'l MetaItem> {
-        self.sites.iter().find_map(|site| {
-            site.metadata
-                .iter()
-                .rev()
-                .find(|item| item.key == key && item.list_op.is_none())
-        })
+        self.sites.iter().find_map(|site| site.metadata(key))
     }
 
     pub(crate) fn metadata_bool(&self, key: &str) -> Option<bool> {
@@ -162,10 +180,7 @@ impl<'l> Prim<'l> {
     }
 
     pub(crate) fn metadata_text(&self, key: &str) -> Option<&'l str> {
-        match &self.metadata(key)?.value {
-            MetaValue::Value(Value::String(text)) => Some(text),
-            _ => None,
-        }
+        text(self.metadata(key)?)
     }
 
     pub(crate) fn custom_data_text(&self, key: &str) -> Option<&'l str> {

@@ -5,6 +5,8 @@ use crate::container::ContainerScan;
 use crate::design::decode::image::embedded_image_asset;
 use crate::design::decode::meta::stream_types_by_class_tag;
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
+use crate::design::decode::scopes::shared_frames::zero_run_end;
+use crate::design::decode::scopes::shared_frames::zeros_in;
 use crate::design::decode::scopes::shared_frames::MARKED_REFERENCE_LEN;
 use crate::loss::named_records::NamedRecords;
 use crate::metastream::next_indexed_record_offset;
@@ -146,10 +148,7 @@ fn placement_type_version(
     class_types: &HashMap<u32, &SegmentType>,
 ) -> Option<u32> {
     let row = class_types.get(&class_tag.parse().ok()?)?;
-    row.type_guid
-        .as_str()
-        .eq_ignore_ascii_case(PLACEMENT_TYPE)
-        .then_some(row.version)
+    row.is_type(PLACEMENT_TYPE).then_some(row.version)
 }
 
 fn decal_reference(bytes: &[u8], at: usize, typed: bool, type_guid: &str) -> Option<u32> {
@@ -200,7 +199,7 @@ fn parse_decal_scope_prefix(
     let header = bytes.get(scope_at + 11..scope_at + layout.asset_reference())?;
     if layout.extended() {
         let code_at = decal_extended_scope::EXTRA_CODE - 11;
-        if header.get(..code_at)?.iter().any(|byte| *byte != 0)
+        if !zeros_in(header, 0..code_at)
             || View::u32_le_at(header, code_at)? != decal_extended_scope::EXTRA_CODE_VALUE
             || *header.get(decal_extended_scope::ZERO - 11)? != 0
         {
@@ -393,14 +392,7 @@ fn parse_decal_placement_record(
         return None;
     }
     cursor += 16;
-    let after_zeros = |at: usize, count: u8| {
-        let end = at.checked_add(usize::from(count))?;
-        bytes
-            .get(at..end)?
-            .iter()
-            .all(|byte| *byte == 0)
-            .then_some(end)
-    };
+    let after_zeros = |at: usize, count: u8| zero_run_end(bytes, at, usize::from(count));
     let vector = |at: usize| -> Option<[f64; 3]> {
         let mut vector = [0.0; 3];
         for (lane, value) in vector.iter_mut().enumerate() {

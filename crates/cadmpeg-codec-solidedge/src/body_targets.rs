@@ -3,13 +3,14 @@
 
 use cadmpeg_core::body_count::{single_body_before, BodyEffect};
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::options::{Boolean, Targets};
+use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked, Selection};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 
-use crate::body_records::{DesignBody, RecordedBody};
-use crate::feature_list::{feature_id, Kind, Listed};
-use crate::feature_list::{EXTRUDE_FUNCTION, INTERSECTION_FUNCTION};
+use crate::body_records::{BodyRecords, DesignBody, RecordedBody};
+use crate::feature_list::{feature_id, Kind, Listed, EXTRUDE_FUNCTION, INTERSECTION_FUNCTION};
 use crate::loss::SolidEdgeLossCode;
 
 pub(crate) mod unrecorded;
@@ -17,17 +18,24 @@ pub(crate) mod unrecorded;
 pub(crate) fn project(
     listed: &[Listed],
     record: Option<&DesignBody>,
+    records: &BodyRecords,
+    one_design_body: bool,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
-    let proved = proofs(listed);
-    let record = record.filter(|record| holds_one_body(listed, record));
+    let proved = if one_design_body {
+        proofs(listed)
+    } else {
+        vec![false; listed.len()]
+    };
+    let record = record.filter(|record| one_design_body && holds_one_body(listed, record));
     let mut assumed = 0_usize;
-    for (entry, single) in listed.iter().zip(proved) {
+    for (position, (entry, single)) in listed.iter().zip(proved).enumerate() {
         let recorded = !single
             && entry.suppressed == Some(false)
             && record.is_some_and(|record| record.features.contains(&entry.object));
-        if !(single || recorded) || entry.suppressed.is_none() {
+        let copied = copy_target(listed, position, records);
+        if !(single || recorded || copied.is_some()) || entry.suppressed.is_none() {
             continue;
         }
         let Some(feature) = ir
@@ -39,8 +47,15 @@ pub(crate) fn project(
             continue;
         };
         if let Some(targets) = targets_of(&mut feature.definition.operation) {
-            *targets = Some(Targets::All);
-            assumed += usize::from(recorded);
+            if let Some(copied) = copied {
+                *targets = Some(copied);
+                losses.push(SolidEdgeLossCode::FeatureBooleanTargetAssumed.note(
+                    "the part-copy body record alone lists this feature; its body identifier is assumed to name the input target",
+                ).with_entity(feature_id(entry.object).to_string()));
+            } else {
+                *targets = Some(Targets::All);
+                assumed += usize::from(recorded);
+            }
         }
     }
     if assumed > 0 {
@@ -49,6 +64,35 @@ pub(crate) fn project(
              assumes that no earlier pattern, protrusion or part copy made a second body at their position"
         )));
     }
+}
+
+fn copy_target(listed: &[Listed], position: usize, records: &BodyRecords) -> Option<Targets> {
+    let entry = &listed[position];
+    if entry.suppressed != Some(false) {
+        return None;
+    }
+    let mut named = records
+        .design
+        .iter()
+        .filter(|record| record.features.contains(&entry.object));
+    let record = named.next().filter(|_| named.next().is_none())?;
+    if !record.copied || !listed[..position].iter().any(|earlier| {
+        Some(earlier.object) == record.creator
+            && earlier.suppressed == Some(false)
+            && matches!(&earlier.kind, Kind::Function(Some(name)) if name == "JMPartCopyFunction")
+    }) {
+        return None;
+    }
+    Some(Targets::Selected(Selection::one(
+        Anchor::Input,
+        Picked {
+            native: Some(NativeName {
+                codec: cadmpeg_ir::codec_id!("solidedge"),
+                value: NativeNameValue::Integers(vec![i64::from(record.body_id)]),
+            }),
+            ..Picked::new(PickTarget::Native { within: None })
+        },
+    )))
 }
 
 fn targets_of(operation: &mut FeatureOperation) -> Option<&mut Option<Targets>> {

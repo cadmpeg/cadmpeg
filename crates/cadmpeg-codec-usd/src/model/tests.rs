@@ -309,10 +309,10 @@ fn preview_binding_wins_and_other_purposes_and_collections_are_named() {
         "/Part: material:binding",
         "/Part: material:binding:full",
         "/Part: material:binding:collection:metal",
+        "/Part: material:binding:physics",
     ] {
         assert!(loss.message.contains(name), "{}", loss.message);
     }
-    assert!(!loss.message.contains("material:binding:physics"));
 }
 
 #[test]

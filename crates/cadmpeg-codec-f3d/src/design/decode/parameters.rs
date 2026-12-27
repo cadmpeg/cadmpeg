@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parse Design parameter, owner, and companion frames.
 
+use crate::design::decode::scopes::shared_frames::zeros_in;
 use crate::loss::named_records::NamedRecords;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
@@ -1114,11 +1115,7 @@ fn parameter_tail_targets(
     };
     if let Some(meta) = super::meta::metadata_for_bulk_stream(scan, stream)? {
         for ty in &meta.types {
-            let records = if ty
-                .type_guid
-                .as_str()
-                .eq_ignore_ascii_case(PARAMETER_TAIL_TYPE_GUID)
-            {
+            let records = if ty.is_type(PARAMETER_TAIL_TYPE_GUID) {
                 &mut targets.collections
             } else {
                 &mut targets.others
@@ -1135,9 +1132,7 @@ fn parameter_tail_collection(frame: &[u8]) -> Option<u32> {
     let tail = frame.get(frame.len().checked_sub(parameter_tail::LEN)?..)?;
     if tail[parameter_tail::SEPARATOR] != parameter_tail::SEPARATOR_VALUE
         || tail[parameter_tail::COLLECTION_MARKER] != parameter_tail::COLLECTION_MARKER_VALUE
-        || tail[parameter_tail::ZERO_RUN_6..]
-            .iter()
-            .any(|byte| *byte != 0)
+        || !zeros_in(tail, parameter_tail::ZERO_RUN_6..parameter_tail::LEN)
     {
         return None;
     }
@@ -1488,13 +1483,7 @@ pub(crate) fn decode_parameter_owners(
                     .map(|frames| {
                         frames
                             .iter()
-                            .filter(|frame| {
-                                frame
-                                    .design_type
-                                    .type_guid
-                                    .as_str()
-                                    .eq_ignore_ascii_case(PARAMETER_OWNER_TYPE_GUID)
-                            })
+                            .filter(|frame| frame.design_type.is_type(PARAMETER_OWNER_TYPE_GUID))
                             .map(|frame| frame.start)
                             .collect::<HashSet<_>>()
                     })

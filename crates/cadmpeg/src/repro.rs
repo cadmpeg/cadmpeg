@@ -4,7 +4,7 @@ use crate::application::{
     artifact_store::{FileDestination, ReportDestination},
     refusal::{ApplicationError, ConversionRefusal},
 };
-use crate::commands::reporting::{
+use crate::reporting::{
     command_report_json, payload_report_json, write_payload_report, Payload, ReportBody,
 };
 use anyhow::{bail, Context, Result};
@@ -279,9 +279,9 @@ pub(crate) fn check_fragment(
     json: bool,
     output: Option<&ReportDestination>,
 ) -> Result<(), ApplicationError> {
-    crate::commands::admit_report_destination(
+    crate::reporting::admit_report_destination(
         output,
-        Some(crate::commands::REPORT_ON_STDOUT_ADVICE),
+        Some(crate::reporting::REPORT_ON_STDOUT_ADVICE),
     )?;
     let text = crate::application::artifact_store::read_bounded_text(path, MAX_REPRO_INPUT_BYTES)
         .map_err(|error| crate::application::artifact_store::read_error(path, error))?;
@@ -310,10 +310,10 @@ pub(crate) fn check_fragment(
     if json {
         println!("{}", payload_report_json("check", &payload)?);
     } else {
-        crate::commands::reporting::print_check_report(
+        crate::reporting::print_check_report(
             &mut std::io::stdout(),
             &report,
-            crate::commands::reporting::listing::FullReport::of(output),
+            crate::reporting::listing::FullReport::of(output),
         )?;
     }
     match refusal {

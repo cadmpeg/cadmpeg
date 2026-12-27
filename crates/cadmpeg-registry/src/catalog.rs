@@ -211,39 +211,7 @@ impl InputCatalog {
                         crate::descriptors::FormatKind::Neutral { .. } => {
                             InputKind::Neutral { descriptor }
                         }
-                        #[cfg(any(
-                            feature = "fcstd",
-                            feature = "f3d",
-                            feature = "solidedge",
-                            feature = "ironcad",
-                            feature = "inventor",
-                            feature = "sldprt",
-                            feature = "catia",
-                            feature = "creo",
-                            feature = "nx",
-                            feature = "rhino",
-                            feature = "step",
-                            feature = "iges",
-                            feature = "sat",
-                            feature = "xt",
-                            feature = "pvz",
-                            feature = "edrawings",
-                            feature = "alibre",
-                            feature = "usd",
-                            feature = "onshape",
-                            feature = "solidcraft",
-                            feature = "shapr3d",
-                            feature = "vwx",
-                            feature = "3dxml",
-                            feature = "skp",
-                            feature = "prc",
-                            feature = "rvt",
-                            feature = "jt",
-                            feature = "dwg",
-                            feature = "zw3d",
-                            feature = "plasticity",
-                            feature = "dgn"
-                        ))]
+                        #[cfg(feature = "_codec")]
                         crate::descriptors::FormatKind::Native(native) => InputKind::Native {
                             native,
                             codec: (native.decoder)(),
@@ -494,24 +462,8 @@ mod tests {
         result
     }
 
-    #[cfg(any(
-        feature = "creo",
-        feature = "edrawings",
-        feature = "prc",
-        feature = "pvz",
-        feature = "rvt",
-        feature = "shapr3d",
-        feature = "skp",
-        feature = "solidedge",
-        feature = "usd",
-        feature = "vwx",
-        feature = "3dxml",
-        feature = "jt",
-        feature = "dwg",
-        feature = "zw3d",
-        feature = "plasticity",
-        feature = "dgn"
-    ))]
+    #[cfg(feature = "_codec")]
+    #[allow(dead_code)] // A build can hold only codecs whose tests are elsewhere.
     #[track_caller]
     fn registered_descriptor<'a>(
         catalog: &'a InputCatalog,
@@ -526,15 +478,8 @@ mod tests {
         descriptor
     }
 
-    #[cfg(any(
-        feature = "creo",
-        feature = "edrawings",
-        feature = "pvz",
-        feature = "rvt",
-        feature = "solidedge",
-        feature = "usd",
-        feature = "3dxml"
-    ))]
+    #[cfg(feature = "_codec")]
+    #[allow(dead_code)] // A build can hold only codecs whose tests are elsewhere.
     #[track_caller]
     fn assert_detected_as(catalog: &InputCatalog, source: &[u8], format: &str) {
         let ResolvedSource::Native { codec, selection } =
@@ -588,6 +533,7 @@ mod tests {
         if cfg!(feature = "3dxml") {
             expected.push("3dxml");
         }
+        expected.sort_unstable();
         assert_eq!(
             tie.candidates()
                 .iter()

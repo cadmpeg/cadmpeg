@@ -93,6 +93,8 @@ pub struct Sketch {
     pub native_ref: Option<Identity>,
 }
 
+arena_record!(Sketch, DesignSketch, id);
+
 /// One profile loop of a sketch's loop inventory.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -184,6 +186,8 @@ pub struct SpatialSketch {
     )]
     pub native_ref: Option<Identity>,
 }
+
+arena_record!(SpatialSketch, DesignSpatialSketch, id);
 
 /// How far a sketch's constraints determine its geometry, and the status of
 /// its solved values.
@@ -356,6 +360,10 @@ pub struct SketchEntity<S: SketchSpace> {
     )]
     pub native_ref: Option<Identity>,
 }
+
+arena_record!(SketchEntity<Planar>, DesignSketchEntity, id);
+
+arena_record!(SketchEntity<Spatial>, DesignSpatialSketchEntity, id);
 
 /// An entity's curve: free geometry that the constraints position, or a
 /// defining form with its solved curve.
@@ -1148,6 +1156,10 @@ pub struct SketchConstraint<S: SketchSpace> {
     )]
     pub native_ref: Option<Identity>,
 }
+
+arena_record!(SketchConstraint<Planar>, DesignSketchConstraint, id);
+
+arena_record!(SketchConstraint<Spatial>, DesignSpatialSketchConstraint, id);
 
 /// An operand of a sketch relation.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]

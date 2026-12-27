@@ -1,0 +1,110 @@
+{
+  "container_kind": "cfb",
+  "entries": [
+    {
+      "attributes": {
+        "directory_id": "1",
+        "start_sector": "4294967294"
+      },
+      "kind": "stored",
+      "name": "PSMroots",
+      "role": "stream",
+      "size": {
+        "kind": "exact",
+        "size": 0
+      }
+    },
+    {
+      "attributes": {
+        "directory_id": "2",
+        "start_sector": "4294967294"
+      },
+      "kind": "stored",
+      "name": "JSitesList",
+      "role": "stream",
+      "size": {
+        "kind": "exact",
+        "size": 0
+      }
+    },
+    {
+      "attributes": {
+        "allocation": "mini",
+        "directory_id": "3",
+        "start_sector": "0"
+      },
+      "kind": "stored",
+      "name": "PSMcluster0",
+      "role": "stream",
+      "size": {
+        "kind": "exact",
+        "size": 1709
+      }
+    },
+    {
+      "attributes": {
+        "directory_id": "4"
+      },
+      "kind": "storage",
+      "name": "PSMspacemap",
+      "role": "storage"
+    },
+    {
+      "attributes": {
+        "allocation": "mini",
+        "directory_id": "5",
+        "start_sector": "27"
+      },
+      "kind": "stored",
+      "name": "PSMspacemap/0x00000000",
+      "role": "stream",
+      "size": {
+        "kind": "exact",
+        "size": 354
+      }
+    },
+    {
+      "attributes": {
+        "allocation": "mini",
+        "directory_id": "7",
+        "start_sector": "34"
+      },
+      "kind": "stored",
+      "name": "PSMtypetable",
+      "role": "stream",
+      "size": {
+        "kind": "exact",
+        "size": 1074
+      }
+    },
+    {
+      "attributes": {
+        "allocation": "mini",
+        "directory_id": "6",
+        "start_sector": "33"
+      },
+      "kind": "stored",
+      "name": "PSMclustertable",
+      "role": "stream",
+      "size": {
+        "kind": "exact",
+        "size": 51
+      }
+    }
+  ],
+  "identity": {
+    "dialects": {
+      "extra": [],
+      "primary": {
+        "admission": {
+          "kind": "admitted"
+        },
+        "declared": {},
+        "dialect": "solidedge:cfb"
+      }
+    },
+    "kind": "classified"
+  },
+  "losses": [],
+  "notes": []
+}

@@ -13,8 +13,8 @@ use crate::design::profiles::PlanarProfileRef;
 use crate::design::sketches::{Sketch, SketchGeometry};
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::history_records::body_index::CompleteBodyIndex;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
-use cadmpeg_f3d_native::history_records::sole_relation_members;
 use cadmpeg_f3d_native::history_records::{
     AsmHistoricalEnvelope, AsmHistoricalTopology, AsmHistoricalTransition,
 };
@@ -23,6 +23,7 @@ use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::planar::segment::PlanarSegment;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::topology::BodyKind;
 
 const STRAIGHT_EDGE: f64 = 1.0e-9;
 // resource-cap: MAX_JOIN_ENVELOPE_COMPARISONS = 4
@@ -123,57 +124,15 @@ fn rectangle(cap: &Cap, span: (f64, f64), tolerance: f64) -> Option<(Box3, Vec<P
     .then_some((Box3 { low, high }, sides))
 }
 
-pub(super) fn body_faces(topology: &AsmHistoricalTopology, body: i64) -> Option<Vec<i64>> {
-    for rows in [
-        &topology.body_regions,
-        &topology.region_shells,
-        &topology.shell_faces,
-    ] {
-        let mut seen = FastSet::default();
-        if rows
-            .iter()
-            .flat_map(|row| &row.member_refs)
-            .any(|member| !seen.insert(*member))
-        {
-            return None;
-        }
-    }
-    let mut faces = Vec::new();
-    for &region in sole_relation_members(&topology.body_regions, body)? {
-        for &shell in sole_relation_members(&topology.region_shells, region)? {
-            faces.extend(sole_relation_members(&topology.shell_faces, shell)?);
-        }
-    }
-    Some(faces)
-}
-
 fn affected_body(topology: &AsmHistoricalTopology, faces: &[i64]) -> Option<i64> {
+    let index = CompleteBodyIndex::new(topology);
     let mut matching = topology.bodies.iter().filter(|body| {
-        body_faces(topology, **body)
+        index
+            .sole_owner_body_faces(**body)
             .is_some_and(|owned| faces.iter().all(|face| owned.contains(face)))
     });
     let body = *matching.next()?;
     matching.next().is_none().then_some(body)
-}
-
-fn closed(topology: &AsmHistoricalTopology, body: i64) -> bool {
-    let Some(faces) = body_faces(topology, body) else {
-        return false;
-    };
-    let index = HistoricalTopologyIndex::new(topology);
-    let mut edges = FastMap::default();
-    for face in faces {
-        let Some(loops) = oriented_loops(&index, face) else {
-            return false;
-        };
-        if loops.is_empty() {
-            return false;
-        }
-        for (edge, _, _) in loops.into_iter().flatten() {
-            *edges.entry(edge).or_insert(0usize) += 1;
-        }
-    }
-    !edges.is_empty() && edges.values().all(|count| *count == 2)
 }
 
 fn same_edge_geometry(
@@ -277,10 +236,10 @@ fn unchanged_faces_agree(
         }
         groups
     }
-    let Some(faces) = body_faces(before, body) else {
+    let Some(faces) = CompleteBodyIndex::new(before).sole_owner_body_faces(body) else {
         return false;
     };
-    let Some(result_faces) = body_faces(after, body) else {
+    let Some(result_faces) = CompleteBodyIndex::new(after).sole_owner_body_faces(body) else {
         return false;
     };
     let set = |slots: &[i64]| slots.iter().copied().collect::<FastSet<_>>();
@@ -514,11 +473,14 @@ fn filled(
     prism: Box3,
     tolerance: f64,
 ) -> bool {
-    let Some(faces) = body_faces(topology, body) else {
+    let bodies = CompleteBodyIndex::new(topology);
+    if bodies.complete_solid_kind(body) != Some(BodyKind::Solid) {
+        return false;
+    }
+    let Some(faces) = bodies.sole_owner_body_faces(body) else {
         return false;
     };
     let index = HistoricalTopologyIndex::new(topology);
-    let mut edges = FastMap::default();
     for face in faces {
         let Some(bounds) = face_envelope(topology, &index, face) else {
             return false;
@@ -532,17 +494,8 @@ fn filled(
         {
             return false;
         }
-        let Some(loops) = oriented_loops(&index, face) else {
-            return false;
-        };
-        if loops.is_empty() {
-            return false;
-        }
-        for (edge, _, _) in loops.into_iter().flatten() {
-            *edges.entry(edge).or_insert(0usize) += 1;
-        }
     }
-    !edges.is_empty() && edges.values().all(|count| *count == 2)
+    true
 }
 
 struct PlaneEdges {
@@ -958,7 +911,7 @@ pub(in crate::design::profile_select) fn candidate(
         return Ok(None);
     };
     if affected_body(after, &after_changed) != Some(body)
-        || !closed(before, body)
+        || CompleteBodyIndex::new(before).complete_solid_kind(body) != Some(BodyKind::Solid)
         || !unchanged_faces_agree(before, after, transition, body, tolerance)
     {
         return Ok(None);

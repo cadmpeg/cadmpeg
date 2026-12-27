@@ -6,7 +6,7 @@ use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition};
 use crate::records::{SketchInputEntity, SketchInputKind};
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::stated_relation::{CurvePoint, SketchLocus};
-use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::math::Point2;
 
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};

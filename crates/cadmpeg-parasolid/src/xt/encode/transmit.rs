@@ -2179,23 +2179,11 @@ fn write_faces(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecErr
 }
 
 fn write_shells(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecError> {
-    let mut by_body = BTreeMap::new();
-    for region in &sources.ir.geometry.regions {
-        by_body
-            .entry(&region.body)
-            .or_insert_with(Vec::new)
-            .extend(region.stated_shells());
-    }
-    let mut shell_body = BTreeMap::new();
-    for body in &sources.ir.geometry.bodies {
-        for shell in by_body.get(&body.id).into_iter().flatten() {
-            shell_body.insert(*shell, &body.id);
-        }
-    }
+    let owners = sources.ir.geometry.body_owners();
     for shell in &sources.ir.geometry.shells {
         let xmt = need(&sources.indices.shells, &shell.id, "shell")?;
-        let body = shell_body
-            .get(&shell.id)
+        let body = owners
+            .of_shell(&shell.id)
             .map(|body| need(&sources.indices.bodies, body, "body"))
             .transpose()?
             .unwrap_or(1);

@@ -35,7 +35,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::sketch_measure::{Straight, Tolerance};
 use cadmpeg_ir::design::stated_relation::{CurvePoint, Place, SketchLocus};
-use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length};
 use std::collections::{HashMap, HashSet};

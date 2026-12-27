@@ -29,9 +29,9 @@ use crate::units::Tolerances;
 
 use super::frames::values_frame;
 use super::index::DesignIndex;
-use super::records::MemberKey;
 use super::sketch_shape::EntityShape;
 use super::{Held, Holder};
+use crate::queries::design::MemberKey;
 
 pub(super) fn check<'a>(index: &DesignIndex<'a>, held: &[Held<'a>], findings: &mut Vec<Finding>) {
     let tolerances = &index.records.ir.tolerances;

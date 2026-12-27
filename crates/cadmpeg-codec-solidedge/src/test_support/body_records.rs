@@ -16,6 +16,7 @@ pub(crate) struct CopySpec<'a> {
     pub(crate) plane: Option<([f64; 3], [f64; 3])>,
     pub(crate) last: Option<u32>,
     pub(crate) saved: bool,
+    pub(crate) body_ids: &'a [u32],
 }
 
 impl Default for CopySpec<'_> {
@@ -28,6 +29,7 @@ impl Default for CopySpec<'_> {
             plane: None,
             last: None,
             saved: true,
+            body_ids: &[1],
         }
     }
 }
@@ -90,7 +92,18 @@ pub(crate) fn copy_document(spec: &CopySpec<'_>) -> Vec<u8> {
         id: 1100,
         form: 20,
         flags: 0,
-        body: vec![0; 24],
+        body: {
+            let mut bytes = vec![0; 24];
+            let at = crate::layout::part_reference::SITE - 8;
+            bytes[at..at + 4].copy_from_slice(&4000_u32.to_le_bytes());
+            bytes
+        },
+    });
+    objects.push(Object {
+        id: 4000,
+        form: 21,
+        flags: 0,
+        body: vec![0; 4],
     });
     for (index, value) in spec.scales.into_iter().chain([1.0]).enumerate() {
         objects.push(Object {
@@ -127,20 +140,40 @@ pub(crate) fn copy_document(spec: &CopySpec<'_>) -> Vec<u8> {
         (
             "PSMtypetable",
             type_table(
-                &[DRESSUP_CLASSES.as_slice(), &["CLSID_JMPartReference"]].concat(),
+                &[
+                    DRESSUP_CLASSES.as_slice(),
+                    &["CLSID_JMPartReference", "CLSID_JSite"],
+                ]
+                .concat(),
                 &[],
             ),
         ),
     ];
+    streams.push((
+        "JSite4000/\u{1}Ole",
+        crate::test_support::link_stream(["source.par", "source.par"], [None, None]),
+    ));
+    let saved: Vec<_> = spec
+        .body_ids
+        .iter()
+        .enumerate()
+        .map(|(index, id)| {
+            (
+                format!("PARASOLID/STREAM{index}.P_B"),
+                role_partition_with_identifier(
+                    "MONIKER/BODY_ID_ATTRIB",
+                    "SE 7.0.0.1 Type86",
+                    Some(f64::from(*id)),
+                ),
+            )
+        })
+        .collect();
     if spec.saved {
-        streams.push((
-            "PARASOLID/STREAM0.P_B",
-            role_partition_with_identifier(
-                "MONIKER/BODY_ID_ATTRIB",
-                "SE 7.0.0.1 Type86",
-                Some(1.0),
-            ),
-        ));
+        streams.extend(
+            saved
+                .iter()
+                .map(|(name, bytes)| (name.as_str(), bytes.clone())),
+        );
     }
     document(&streams)
 }
@@ -190,7 +223,6 @@ fn add_hole(body: &mut Vec<u8>, objects: &mut Vec<Object>, set: u32) {
     }
 }
 
-#[allow(dead_code)]
 pub(crate) fn part_copy_body_record(body: u32, creator: &str, features: &[u32]) -> Vec<u8> {
     let mut bytes = vec![1, 0, 1, 0x9c];
     bytes.extend(0x0c_u32.to_le_bytes());

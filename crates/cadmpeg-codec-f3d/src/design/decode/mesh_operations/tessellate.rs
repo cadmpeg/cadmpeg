@@ -1,4 +1,5 @@
 use super::{Cursor, MeshOperationFraming, MeshOperationRecords};
+use crate::design::decode::scopes::shared_frames::zeros_in;
 use crate::layout::mesh_tessellate_operand as operand;
 use crate::layout::mesh_tessellate_scope_prefix as prefix;
 use cadmpeg_core::decode::{bounded_count, DecodeContext};
@@ -88,10 +89,7 @@ pub(crate) fn read_scope(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
 ) -> Result<Result<MeshTessellateScope, MeshOperationFraming>, CodecError> {
-    if bytes
-        .get(prefix::ZERO_RUN_9..prefix::FLAG)
-        .is_none_or(|run| run.iter().any(|byte| *byte != 0))
-    {
+    if !zeros_in(bytes, prefix::ZERO_RUN_9..prefix::FLAG) {
         return Ok(Err(MeshOperationFraming("tessellate scope prefix")));
     }
     if bytes.get(prefix::FLAG) != Some(&prefix::FLAG_VALUE) {
@@ -166,10 +164,7 @@ pub(crate) fn read_scope(
 }
 
 pub(crate) fn read_operand(bytes: &[u8]) -> Result<MeshTessellateOperand, MeshOperationFraming> {
-    if bytes
-        .get(operand::ZERO_RUN_10..operand::GROUP_REFERENCE)
-        .is_none_or(|run| run.iter().any(|byte| *byte != 0))
-    {
+    if !zeros_in(bytes, operand::ZERO_RUN_10..operand::GROUP_REFERENCE) {
         return Err(MeshOperationFraming("tessellation operand prefix"));
     }
     let mut cursor = Cursor {

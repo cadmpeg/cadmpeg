@@ -56,7 +56,14 @@ fn join_and_cut_targets_use_the_shared_input_body_proof() {
                 suppressed: Some(false),
             },
         ];
-        crate::body_targets::project(&listed, None, &mut ir, &mut Vec::new());
+        crate::body_targets::project(
+            &listed,
+            None,
+            &crate::body_records::BodyRecords::default(),
+            true,
+            &mut ir,
+            &mut Vec::new(),
+        );
         let FeatureOperation::Extrude(op) = &ir.design.features[0].definition.operation else {
             panic!("expected extrusion");
         };
@@ -148,7 +155,14 @@ fn the_sole_body_record_states_the_target_of_a_listed_cut_between_patterns() {
         };
         op.output = crate::extents::output(true);
         let mut losses = Vec::new();
-        crate::body_targets::project(&listed, record.as_ref(), &mut ir, &mut losses);
+        crate::body_targets::project(
+            &listed,
+            record.as_ref(),
+            &crate::body_records::BodyRecords::default(),
+            true,
+            &mut ir,
+            &mut losses,
+        );
         let FeatureOperation::Extrude(op) = &ir.design.features[0].definition.operation else {
             panic!("expected extrusion");
         };
@@ -403,7 +417,14 @@ fn part_copy_targets_follow_the_final_body_count_and_the_creator_record() {
             })
             .collect();
         let mut losses = Vec::new();
-        crate::body_targets::project(&listed, record.as_ref(), &mut ir, &mut losses);
+        crate::body_targets::project(
+            &listed,
+            record.as_ref(),
+            &crate::body_records::BodyRecords::default(),
+            true,
+            &mut ir,
+            &mut losses,
+        );
         let all: Vec<_> =
             ir.design
                 .features

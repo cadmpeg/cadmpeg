@@ -2,8 +2,8 @@
 //! The one specification that the prefix of a version-0 `Chamfer` scope stores.
 
 use super::chamfer_set::spec_owners;
-use crate::design::{design_feature_family, DesignFeatureFamily};
-use crate::layout::chamfer_scope_prologue as prologue;
+use super::shared_frames::treatment_scope_prologue;
+use crate::design::DesignFeatureFamily;
 use cadmpeg_core::decode::View;
 use cadmpeg_f3d_native::bytes::{take_reference, Reference};
 use cadmpeg_f3d_native::ids::native_stream;
@@ -20,20 +20,7 @@ pub(super) fn chamfer_specification(
     scope: &DesignParameterScope,
     parameter_owners: &[DesignParameterOwner],
 ) -> Option<DesignChamferSpecification> {
-    if design_feature_family(&scope.kind()) != Some(DesignFeatureFamily::Chamfer) {
-        return None;
-    }
-    let start = usize::try_from(scope.byte_offset()).ok()?;
-    let end = start.checked_add(usize::try_from(scope.frame_length()).ok()?)?;
-    let frame = bytes.get(start..end)?;
-    if frame.get(prologue::ZERO_RUN_9..prologue::PROLOGUE_BYTE)? != [0; 9] {
-        return None;
-    }
-    let mut cursor = match *frame.get(prologue::PROLOGUE_BYTE)? {
-        0 => prologue::LEN,
-        1 if View::u32_le_at(frame, prologue::LEN)? == 0 => prologue::LEN + 4,
-        _ => return None,
-    };
+    let (frame, mut cursor) = treatment_scope_prologue(bytes, scope, DesignFeatureFamily::Chamfer)?;
     let kind = View::u32_le_at(frame, cursor)?;
     if *frame.get(cursor + 4)? != 1 {
         return None;
