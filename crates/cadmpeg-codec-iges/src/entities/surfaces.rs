@@ -1833,7 +1833,7 @@ pub(super) fn project(
     sequences: &mut super::geometry::SourceSequences,
 ) -> Result<ProjectionOutcome, CodecError> {
     let mut procedural_admission =
-        cadmpeg_ir::document::procedural::ProceduralAdmission::new(&ir.geometry);
+        cadmpeg_ir::brep::procedural::ProceduralAdmission::new(&ir.geometry);
 
     let records = crate::parameter::by_directory(parameters);
     let entries = crate::directory::by_sequence(directory);

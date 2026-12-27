@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Boundary-representation topology.
 //!
-//! Flat arenas in [`crate::document::Topology`] store the hierarchy
+//! Flat arenas in [`crate::brep::Topology`] store the hierarchy
 //! `body → region → shell → face → loop → coedge → edge → vertex`. Faces,
 //! edges, coedges, and vertices reference surface, curve, pcurve, and point
 //! carriers by typed ID. Each record names its parent; a child list whose
@@ -557,36 +557,7 @@ impl Shell {
     }
 }
 
-impl crate::document::Topology {
-    /// Every face of `shell` the document states, the faces whose
-    /// [`Face::shell`] names it, in arena order. For reference walks.
-    pub fn stated_shell_faces<'a, 'b>(
-        &'a self,
-        shell: &'b ShellId,
-    ) -> impl Iterator<Item = &'a Face> + use<'a, 'b> {
-        self.faces.iter().filter(move |face| &face.shell == shell)
-    }
-
-    /// Every region of `body` the document states, the regions whose
-    /// [`Region::body`] names it, in arena order. For reference walks.
-    pub fn stated_body_regions<'a, 'b>(
-        &'a self,
-        body: &'b BodyId,
-    ) -> impl Iterator<Item = &'a Region> + use<'a, 'b> {
-        self.regions
-            .iter()
-            .filter(move |region| &region.body == body)
-    }
-
-    /// Every shell's faces and every body's regions, derived from the parent
-    /// pointers in one pass over each arena.
-    #[must_use]
-    pub fn child_lists(&self) -> ChildLists<'_> {
-        ChildLists::of(&self.bodies, &self.regions, &self.shells, &self.faces)
-    }
-}
-
-/// The unordered child lists of a [`crate::document::Topology`], derived from
+/// The unordered child lists of a [`crate::brep::Topology`], derived from
 /// its records' parent pointers. Each list holds its children in arena order.
 #[derive(Debug, Default)]
 pub struct ChildLists<'a> {
@@ -2442,7 +2413,7 @@ mod tests {
         assert_eq!(&json::from_value::<Coedge>(wire).unwrap(), coedge);
 
         let before = coedge_ring_neighbors(&geometry.loops, coedge).expect("a ring neighbor pair");
-        let round_tripped: crate::document::Topology =
+        let round_tripped: crate::brep::Topology =
             json::from_value(json::to_value(&geometry).unwrap()).unwrap();
         let after = coedge_ring_neighbors(&round_tripped.loops, &round_tripped.coedges[0])
             .expect("a ring neighbor pair");
@@ -2775,8 +2746,6 @@ cadmpeg_core::named_optional_field!(
 );
 
 pub mod band_seam;
-pub mod body_placement;
-pub mod body_reach;
 pub mod edge_balance;
 pub mod loop_order;
 pub mod owners;
@@ -2784,4 +2753,3 @@ pub mod radial_rings;
 pub mod reversal;
 pub mod shell_components;
 pub mod shell_volume;
-pub mod wire_body;

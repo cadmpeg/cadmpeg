@@ -12,7 +12,7 @@ fn resolve_symmetric_measures_upgrades_from_states_and_keeps_unproven_unstated()
     use cadmpeg_ir::design::ops::sketch::SolveState;
     use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
     use cadmpeg_ir::design::scope::DesignScope;
-    use cadmpeg_ir::document::Topology;
+    use cadmpeg_ir::brep::Topology;
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
     use cadmpeg_ir::ids::{BodyId, FaceId, RegionId, ShellId, SurfaceId};
     use cadmpeg_ir::math::Vector3;

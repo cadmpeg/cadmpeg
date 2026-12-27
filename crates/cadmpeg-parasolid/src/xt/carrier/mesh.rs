@@ -13,7 +13,7 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::tessellation::{ShadedVertex, Tessellation, TessellationId, TessellationMesh};

@@ -33,7 +33,7 @@ use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::regions::Arrangement;
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picks};
-use cadmpeg_ir::design::timeline::Timelines;
+use cadmpeg_ir::queries::timeline::Timelines;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::queries::configured::ConfiguredFeature;
 use cadmpeg_ir::queries::state_view::CurrentResult;

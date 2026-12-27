@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The arenas of a document by name, and the records in them by id.
 
+pub mod home;
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Arena {
     Home {

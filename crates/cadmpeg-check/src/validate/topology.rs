@@ -84,7 +84,7 @@ pub(super) fn check_tolerances(ir: &CadIr, findings: &mut Vec<Finding>) {
 }
 
 pub(super) fn check_subdivision_schemes(
-    geometry: &cadmpeg_ir::document::Topology,
+    geometry: &cadmpeg_ir::brep::Topology,
     findings: &mut Vec<Finding>,
 ) {
     for surface in &geometry.subds {

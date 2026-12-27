@@ -13,9 +13,8 @@ use cadmpeg_core::CodecError;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use crate::document::{
-    CadIr, SortedDesign, SortedModel, SortedProcess, SortedTopology, SourceMeta,
-};
+use crate::document::{CadIr, SortedDesign, SortedModel, SortedProcess, SortedTopology};
+use crate::provenance::SourceMeta;
 use crate::native::{Native, NativeConvertError, NativeRecord};
 use crate::units::{CanonicalUnitsWire, Tolerances};
 use crate::up_axis::UpAxis;
@@ -869,7 +868,7 @@ mod tests {
 
     fn pinned_document_with_source() -> CadIr {
         let mut ir = pinned_document();
-        ir.source = Some(crate::document::SourceMeta::classified(
+        ir.source = Some(crate::provenance::SourceMeta::classified(
             cadmpeg_core::dialect::DialectLayers::of(
                 cadmpeg_core::dialect::DialectMatch::admitted(cadmpeg_core::dialect_id!(
                     "pin:test"

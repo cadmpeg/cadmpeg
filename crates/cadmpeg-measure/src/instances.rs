@@ -20,9 +20,8 @@ use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::BTreeSet;
 
 use cadmpeg_ir::ids::{BodyId, OccurrenceId};
-use cadmpeg_ir::products::{
-    instance_bodies, InstanceState, Occurrence, Presence, ProductDefinition, Storage,
-};
+use cadmpeg_ir::products::{instance_bodies, InstanceState, Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::queries::presence::Presence;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 

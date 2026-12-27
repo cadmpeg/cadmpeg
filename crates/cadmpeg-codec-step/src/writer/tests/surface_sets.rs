@@ -647,7 +647,7 @@ fn ring_and_disc_sharing_an_edge() -> CadIr {
         .position(|face| face.loops.stated().count() == 1)
         .unwrap();
     let disc = geometry.faces[disc_index].clone();
-    let loop_coedges = |geometry: &cadmpeg_ir::document::Topology,
+    let loop_coedges = |geometry: &cadmpeg_ir::brep::Topology,
                         face: &cadmpeg_ir::topology::Face| {
         geometry
             .loops
@@ -656,7 +656,7 @@ fn ring_and_disc_sharing_an_edge() -> CadIr {
             .flat_map(|face_loop| face_loop.coedges().to_vec())
             .collect::<Vec<_>>()
     };
-    let coedge = |geometry: &cadmpeg_ir::document::Topology, id: &cadmpeg_ir::ids::CoedgeId| {
+    let coedge = |geometry: &cadmpeg_ir::brep::Topology, id: &cadmpeg_ir::ids::CoedgeId| {
         geometry
             .coedges
             .iter()
@@ -664,7 +664,7 @@ fn ring_and_disc_sharing_an_edge() -> CadIr {
             .unwrap()
             .clone()
     };
-    let edge = |geometry: &cadmpeg_ir::document::Topology, id: &cadmpeg_ir::ids::EdgeId| {
+    let edge = |geometry: &cadmpeg_ir::brep::Topology, id: &cadmpeg_ir::ids::EdgeId| {
         geometry
             .edges
             .iter()
@@ -841,7 +841,7 @@ fn ring_and_disc_sharing_a_vertex() -> CadIr {
         .position(|face| face.loops.stated().count() == 1)
         .unwrap();
     let disc = geometry.faces[disc_index].clone();
-    let face_edges = |geometry: &cadmpeg_ir::document::Topology,
+    let face_edges = |geometry: &cadmpeg_ir::brep::Topology,
                       face: &cadmpeg_ir::topology::Face| {
         geometry
             .loops
@@ -852,7 +852,7 @@ fn ring_and_disc_sharing_a_vertex() -> CadIr {
             .map(|coedge| coedge.edge.clone())
             .collect::<Vec<_>>()
     };
-    let at_touch = |geometry: &cadmpeg_ir::document::Topology,
+    let at_touch = |geometry: &cadmpeg_ir::brep::Topology,
                     vertex: &cadmpeg_ir::ids::VertexId| {
         let vertex = geometry.vertices.iter().find(|v| &v.id == vertex).unwrap();
         let point = geometry
@@ -866,7 +866,7 @@ fn ring_and_disc_sharing_a_vertex() -> CadIr {
             .distance(cadmpeg_ir::math::Point3::new(2.0, 0.0, 0.0))
             < 1e-9
     };
-    let vertex_of = |geometry: &cadmpeg_ir::document::Topology,
+    let vertex_of = |geometry: &cadmpeg_ir::brep::Topology,
                      edges: &[cadmpeg_ir::ids::EdgeId]| {
         edges
             .iter()
@@ -945,7 +945,7 @@ fn ring_whose_loops_share_a_vertex() -> CadIr {
     let mut ir = source.ir().clone();
     let geometry = &mut ir.geometry;
     assert_eq!(geometry.faces.len(), 1);
-    let loop_edges = |geometry: &cadmpeg_ir::document::Topology,
+    let loop_edges = |geometry: &cadmpeg_ir::brep::Topology,
                       loop_id: &cadmpeg_ir::ids::LoopId| {
         geometry
             .loops
@@ -956,7 +956,7 @@ fn ring_whose_loops_share_a_vertex() -> CadIr {
             .map(|coedge| coedge.edge.clone())
             .collect::<Vec<_>>()
     };
-    let start_of = |geometry: &cadmpeg_ir::document::Topology,
+    let start_of = |geometry: &cadmpeg_ir::brep::Topology,
                     edges: &[cadmpeg_ir::ids::EdgeId]| {
         let [edge] = edges else {
             panic!("one edge per loop: {edges:?}");
@@ -1024,7 +1024,7 @@ fn ring_whose_loops_share_an_edge() -> CadIr {
     assert_eq!(geometry.faces.len(), 1);
     assert_eq!(geometry.edges.len(), 2);
     let loops: Vec<_> = geometry.faces[0].loops.stated().cloned().collect();
-    let coedge_of = |geometry: &cadmpeg_ir::document::Topology,
+    let coedge_of = |geometry: &cadmpeg_ir::brep::Topology,
                      loop_id: &cadmpeg_ir::ids::LoopId| {
         let face_loop = geometry
             .loops

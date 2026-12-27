@@ -17,7 +17,7 @@ use cadmpeg_ir::design::ops::dressup::{
 };
 use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::design::selection::{OrderedSelection, Picks};
-use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::eval::blend_rails::{BlendEdge, BlendRails};
 use cadmpeg_ir::geometry::InlineCurve;
 use cadmpeg_ir::ids::FaceId;

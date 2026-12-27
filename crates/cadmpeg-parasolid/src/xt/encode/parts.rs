@@ -29,9 +29,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{
-    decisive_path, Absence, InstanceState, Occurrence, Presence, ProductDefinition, Storage,
-};
+use cadmpeg_ir::products::{decisive_path, InstanceState, Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::queries::presence::{Absence, Presence};
 use cadmpeg_ir::transform::Transform;
 
 const EPS_SCALED_ROTATION: f64 = 1.0e-9;

@@ -9,7 +9,7 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
-use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::eval::admission::EvaluationAdmission::Write;
 use cadmpeg_ir::eval::{decode, finite_or_refusal, nurbs_surface_parameter_and_point_near_point};
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;

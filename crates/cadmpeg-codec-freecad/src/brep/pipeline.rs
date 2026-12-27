@@ -4,7 +4,8 @@
 use cadmpeg_core::decode::{DecodeArena, DecodeContext};
 use cadmpeg_core::parallelism::{parallelism, stream, Window};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::Tessellation;

@@ -517,7 +517,7 @@ fn a_free_extrusion_of_an_uncached_directrix_leaves_the_other_free_curves() {
     surface.id = SurfaceId::mint("test:model:surface#swept").expect("valid identity");
     let swept = surface.id.clone();
     let line = ir.geometry.curves[0].clone();
-    ir.geometry = cadmpeg_ir::document::Topology::default();
+    ir.geometry = cadmpeg_ir::brep::Topology::default();
     ir.geometry.surfaces.push(surface);
     ir.geometry.curves.push(line);
     let directrix = add_uncached_helix_curve(&mut ir);

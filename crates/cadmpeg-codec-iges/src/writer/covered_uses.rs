@@ -5,7 +5,7 @@
 //! used interval only, and removes a curve that no reference then names.
 
 use super::same_range;
-use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeneralForm, PcurveMetadata};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::ids::PcurveId;

@@ -15,7 +15,7 @@ use crate::design::refs::{EntityRef, Evaluated, Member, Position};
 use crate::design::scope::DesignScope;
 use crate::design::selection::OccurrencePath;
 use crate::design::state_chain;
-use crate::document::Topology;
+use crate::brep::Topology;
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use crate::queries::entities::{ExtentLocalToGlobal, State};
 pub use crate::queries::entities::{GlobalRowHandle, TopologyArena};

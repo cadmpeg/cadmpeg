@@ -8,7 +8,8 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
 use crate::appearance::AppearanceTarget;
-use crate::document::{CadIr, Topology};
+use crate::document::CadIr;
+use crate::brep::Topology;
 use crate::geometry::pcurve::Pcurve;
 use crate::geometry::{
     Curve, ProceduralCurve, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
@@ -19,9 +20,7 @@ use crate::index::identities::BorrowedIdentities;
 use crate::presentation::PresentationItem;
 use crate::schema::rewrite::typed::RewriteIdentities;
 use crate::schema::EntitySchema;
-use crate::topology::body_reach::{
-    composite_segments, stated_support, BodyIndex, ReachedIds, UsedRecord,
-};
+use crate::queries::body_reach::{composite_segments, stated_support, BodyIndex, ReachedIds, UsedRecord};
 use crate::native::unknown::UnknownRecord;
 
 #[derive(Clone, Copy)]
@@ -545,7 +544,7 @@ impl<'a> ReachedCarriers<'a> {
 pub fn unreached<'a>(
     ctx: &DecodeContext<'_>,
     view: crate::document::native_view::NativeView<'_>,
-    geometry: &'a crate::document::Topology,
+    geometry: &'a crate::brep::Topology,
 ) -> Result<Vec<CarrierUse<'a>>, CodecError> {
     let mut carriers = ReachedCarriers {
         carriers: BorrowedIdentities::new(),

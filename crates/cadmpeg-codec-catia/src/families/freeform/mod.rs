@@ -37,7 +37,7 @@ use cadmpeg_ir::ids::{
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::topology::wire_body::WireBodyIds;
+use cadmpeg_ir::brep::wire_body::WireBodyIds;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, Face, FaceLoops, Loop, LoopBoundary, LoopRing, PcurveUse, Point,
     Region, Sense, Shell, Vertex,

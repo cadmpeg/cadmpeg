@@ -18,13 +18,13 @@ use crate::design::names::NameEntry;
 use crate::design::refs::{EntityRef, Position, RecordRef};
 use crate::design::selection::OccurrencePath;
 use crate::design::state_chain::ArenaChains;
-use crate::document::Topology;
+use crate::brep::Topology;
 use crate::identity_hash::FastBuildHasher;
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use crate::index::identities::FlatStrMap;
 use crate::process::state::ProcessBase;
 use crate::schema::{ArenaRecord, EntitySchema};
-use crate::topology::body_reach::select_where;
+use crate::queries::body_reach::select_where;
 use crate::transform::Transform;
 use crate::CadIr;
 

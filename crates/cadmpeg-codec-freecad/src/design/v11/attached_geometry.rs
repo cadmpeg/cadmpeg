@@ -10,7 +10,7 @@ use cadmpeg_ir::design::construction::{Relation, ScalarDimension, Subject};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::selection::{PickTarget, PrincipalEntity};
-use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::eval::decode::curve_point_solved;
 use cadmpeg_ir::eval::{curve_tangent_solved, finite_or_refusal};
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};

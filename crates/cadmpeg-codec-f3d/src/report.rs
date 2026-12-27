@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use cadmpeg_core::dialect::{DialectLayers, DialectMatch, LayerInstance};
 use cadmpeg_ir::codec::DecodeBody;
-use cadmpeg_ir::document::SourceMeta;
+use cadmpeg_ir::provenance::SourceMeta;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::ContainerSummary;

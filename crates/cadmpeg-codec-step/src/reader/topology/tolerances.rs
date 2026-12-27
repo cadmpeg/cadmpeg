@@ -9,7 +9,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, VertexId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::topology::body_reach::{BodyIndex, UsedRecord};
+use cadmpeg_ir::queries::body_reach::{BodyIndex, UsedRecord};
 
 use super::TopologyData;
 use crate::loss::StepLossCode;

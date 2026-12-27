@@ -36,7 +36,8 @@ use crate::design::spreadsheet::{
     CellAddress, SpreadsheetCell, SpreadsheetDimension, SpreadsheetRange,
 };
 use crate::design::units::{Quantity, ValueKind};
-use crate::document::{Design, Topology};
+use crate::document::Design;
+use crate::brep::Topology;
 use crate::products::{NestedOverride, RepresentationRef};
 use crate::scalar::Fraction;
 use crate::transform::Transform;

@@ -16,7 +16,8 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::refs::{Member, Position};
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::queries::state_view::{CurrentResult, ResolvedState};
 

@@ -12,7 +12,7 @@ use cadmpeg_core::CodecError;
 
 use super::body_reach::{BodyIndex, UsedRecord};
 use super::Body;
-use crate::document::Topology;
+use crate::brep::Topology;
 use crate::identity_hash::FastBuildHasher;
 use crate::ids::BodyId;
 use crate::scalar::PositiveLength;

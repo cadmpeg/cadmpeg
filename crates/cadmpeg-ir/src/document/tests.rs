@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::document::{ArenaName, EntityRewrite, Model, ScopeViolation, SourceMeta, Topology};
+use crate::document::{ArenaName, Model, ScopeViolation};
+use crate::arenas::home::EntityRewrite;
+use crate::provenance::SourceMeta;
+use crate::brep::Topology;
 use crate::examples::unit_cube;
 use crate::geometry::procedural_curves::ProceduralCurveDefinition;
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;

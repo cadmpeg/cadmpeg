@@ -52,7 +52,7 @@ use cadmpeg_ir::design::options::{BooleanOp, NativeOptions, SymmetricMeasure};
 use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
-use cadmpeg_ir::design::projection::project_layer;
+use cadmpeg_ir::changes::projection::project_layer;
 use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
 use cadmpeg_ir::design::regions::linear_form::LinearForm;
 use cadmpeg_ir::design::scope::{DesignScope, OccurrenceDesign};

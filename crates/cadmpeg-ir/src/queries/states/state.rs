@@ -16,7 +16,7 @@ use crate::design::evaluation::StateDelta;
 use crate::design::names::NameEntry;
 use crate::design::refs::EntityRef;
 use crate::design::selection::OccurrencePath;
-use crate::document::Topology;
+use crate::brep::Topology;
 use crate::identity_hash::FastBuildHasher;
 use crate::ids::{BodyId, ProductDefinitionId};
 use crate::transform::Transform;

@@ -5,7 +5,7 @@
 use crate::annotations::Annotations;
 use crate::report::loss::decode::DecodeLossCode;
 use crate::codec::vertex_tolerance::widen;
-use crate::document::Topology;
+use crate::brep::Topology;
 use crate::math::Point3;
 use crate::provenance::Exactness;
 use crate::units::FinitePoint3;

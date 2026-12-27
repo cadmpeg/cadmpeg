@@ -28,7 +28,7 @@ use super::admission::EvaluationAdmission;
 use super::decode::curve_point_solved;
 use super::finite_or_refusal;
 use crate::design::ops::shared::Interpolation;
-use crate::document::Topology;
+use crate::brep::Topology;
 use crate::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use crate::ids::{CurveId, EdgeId, FaceId};
 use crate::math::{interpolate, Point3};

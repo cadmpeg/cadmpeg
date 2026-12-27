@@ -4518,7 +4518,7 @@ pub(crate) fn attach_tolerant_edge_intersections_with_budget(
     profiles: XtProfiles<'_>,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let mut procedural_admission =
-        cadmpeg_ir::document::procedural::ProceduralAdmission::new(&ir.geometry);
+        cadmpeg_ir::brep::procedural::ProceduralAdmission::new(&ir.geometry);
 
     let candidates = {
         struct Probe<'a> {

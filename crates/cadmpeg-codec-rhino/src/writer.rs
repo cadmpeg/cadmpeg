@@ -36,7 +36,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::schema::EntitySchema;
 use cadmpeg_ir::tessellation::MeshProperty;
-use cadmpeg_ir::topology::body_reach::{BodyIndex, UsedRecord};
+use cadmpeg_ir::queries::body_reach::{BodyIndex, UsedRecord};
 use cadmpeg_ir::topology::reversal::reverse_uses;
 use cadmpeg_ir::topology::shell_components::{connected_faces, Join};
 use cadmpeg_ir::topology::shell_volume::ShellVolume;
@@ -364,7 +364,7 @@ fn brep_scopes(
 /// are named as left out: the vertex and pcurves of a loop without edges, the
 /// curve of a coedge use, the segments of a composite curve and the support of
 /// a pcurve.
-fn retain_stored(geometry: &mut cadmpeg_ir::document::Topology) {
+fn retain_stored(geometry: &mut cadmpeg_ir::brep::Topology) {
     let stored = (geometry.faces.iter().map(|face| face.surface.as_str()))
         .chain(
             (geometry.coedges.iter())
@@ -879,7 +879,7 @@ fn placed_brep(
     use cadmpeg_ir::geometry::{
         CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
     };
-    use cadmpeg_ir::topology::body_placement::stretch_tolerances;
+    use cadmpeg_ir::queries::body_placement::stretch_tolerances;
 
     let orientation = transform
         .orientation()
@@ -1023,7 +1023,7 @@ fn placed_brep(
     Ok((placed, loss))
 }
 
-fn reverse_loops(geometry: &mut cadmpeg_ir::document::Topology) {
+fn reverse_loops(geometry: &mut cadmpeg_ir::brep::Topology) {
     let edge_ranges = geometry
         .edges
         .iter()

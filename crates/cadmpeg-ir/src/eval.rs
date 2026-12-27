@@ -104,6 +104,7 @@ pub mod nurbs_projection;
 pub mod offset_nurbs;
 pub mod pole_box;
 mod pole_hull_bounds;
+mod planar_sketch;
 mod polyline;
 pub(crate) mod projected_curve;
 mod rational;
@@ -119,6 +120,9 @@ pub use spine_rolling_ball::{
 };
 mod sweep_law;
 pub mod swept;
+/// Boundary-based spindle torus sheet selection.
+pub mod torus_sheet;
+mod witness;
 #[cfg(test)]
 mod test_support;
 use admission::EvaluationRefusal;

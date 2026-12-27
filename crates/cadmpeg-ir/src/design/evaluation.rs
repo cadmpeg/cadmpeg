@@ -20,7 +20,7 @@ use super::refs::{EntityRef, Evaluated, Position, RecordRef};
 use super::selection::OccurrencePath;
 use super::state_chain;
 use crate::design::ids::ConfigurationId;
-use crate::document::Topology;
+use crate::brep::Topology;
 use crate::ids::{BodyId, Identity, OccurrenceId, ProductDefinitionId};
 use crate::transform::Transform;
 

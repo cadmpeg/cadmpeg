@@ -392,7 +392,7 @@ pub fn cut_with_native(
         document
             .source
             .as_ref()
-            .map(crate::document::SourceMeta::format),
+            .map(crate::provenance::SourceMeta::format),
     )?;
     let mut document = Document::from_projection(value).map_err(CodecError::malformed)?;
     if finding.check != crate::report::check::Check::ArenaOrder {
@@ -421,7 +421,7 @@ impl Bundle {
         fragment.source = document
             .source
             .as_ref()
-            .map(crate::document::SourceMeta::repro_header);
+            .map(crate::provenance::SourceMeta::repro_header);
         Self {
             document: fragment,
             signature: Signature::new(finding, finding_codec(document), Stage::Check),

@@ -974,7 +974,7 @@ fn placed_definition_loss(ir: &CadIr, coverage: &ArenaCoverage, format: &str) ->
         format,
         "holds no product definition and writes the contents of each definition that no \
          occurrence places at the top of the output",
-        crate::products::unplaced_definitions(&ir.model)
+        crate::queries::placed::unplaced_definitions(&ir.model)
             .filter(|definition| {
                 definition.listed_bodies().next().is_some()
                     || !definition.occurrences.is_empty()
@@ -1118,7 +1118,7 @@ pub struct PlannedOutput {
 /// first in that order of preference, then in arena order.
 fn output_definitions(ir: &CadIr, per_file: bool) -> Vec<Option<&ProductDefinition>> {
     let model = &ir.model;
-    let placed = crate::products::placed_definitions(model);
+    let placed = crate::queries::placed::placed_definitions(model);
     let files = || {
         model
             .product_definitions

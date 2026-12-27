@@ -7,7 +7,7 @@ use cadmpeg_asm::brep::records::BodyNativeKey;
 use cadmpeg_core::decode::ResourceLimits;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::outputs::unstated_outputs;
+use cadmpeg_ir::queries::outputs::unstated_outputs;
 use cadmpeg_ir::design::refs::Position;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::native::NativeToken;

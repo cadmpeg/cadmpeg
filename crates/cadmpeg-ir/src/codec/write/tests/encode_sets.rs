@@ -750,9 +750,9 @@ fn document_with_state() -> CadIr {
         content: Some(StateContent {
             base: StateBase::Empty,
             delta: StateDelta {
-                records: crate::document::Topology {
+                records: crate::brep::Topology {
                     faces: vec![face],
-                    ..crate::document::Topology::default()
+                    ..crate::brep::Topology::default()
                 },
                 ..StateDelta::default()
             },
@@ -836,10 +836,10 @@ impl EncoderBackend for PerFileCatalogEncoder {
     }
 }
 
-fn test_source(dialect: Option<&str>) -> crate::document::SourceMeta {
+fn test_source(dialect: Option<&str>) -> crate::provenance::SourceMeta {
     use cadmpeg_core::dialect::{DialectId, DialectLayers, DialectMatch};
     match dialect {
-        Some(dialect) => crate::document::SourceMeta::classified(
+        Some(dialect) => crate::provenance::SourceMeta::classified(
             DialectLayers::of(DialectMatch::admitted(DialectId::parse(dialect).unwrap())),
             std::collections::BTreeMap::new(),
         ),
@@ -851,7 +851,7 @@ fn test_source(dialect: Option<&str>) -> crate::document::SourceMeta {
     }
 }
 
-fn sourced_document(part: crate::document::SourceMeta) -> CadIr {
+fn sourced_document(part: crate::provenance::SourceMeta) -> CadIr {
     let mut ir = two_file_document();
     ir.source = Some(test_source(Some("test:old")));
     let definition = ir
@@ -991,7 +991,7 @@ fn an_output_name_with_list_separators_reads_as_one_name() {
     );
 }
 
-fn step_source() -> crate::document::SourceMeta {
+fn step_source() -> crate::provenance::SourceMeta {
     json::from_value(cadmpeg_core::json!({
         "identity": {"kind": "unclassified", "format": "step"},
         "attributes": {},
@@ -999,7 +999,7 @@ fn step_source() -> crate::document::SourceMeta {
     .unwrap()
 }
 
-fn file_document(files: &[(&str, Option<crate::document::SourceMeta>, &[&str])]) -> CadIr {
+fn file_document(files: &[(&str, Option<crate::provenance::SourceMeta>, &[&str])]) -> CadIr {
     use crate::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
     let mut ir = CadIr::empty();
     for (key, source, places) in files {

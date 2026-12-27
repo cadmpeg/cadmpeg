@@ -13,7 +13,7 @@ use crate::design::feature::FeatureOperation;
 use crate::design::ids::SpreadsheetId;
 use crate::design::ids::{ContainerId, FeatureId};
 use crate::design::ids::{SketchId, SpatialSketchId};
-use crate::design::timeline::Timelines;
+use crate::queries::timeline::Timelines;
 use crate::document::{CadIr, Design};
 use crate::give_up::Released;
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
@@ -75,7 +75,7 @@ pub(super) fn output_document(
     let mut held: BTreeSet<&ProductDefinitionId> = definition.into_iter().collect();
     if is_root {
         held.extend(
-            crate::products::unplaced_definitions(model)
+            crate::queries::placed::unplaced_definitions(model)
                 .filter(|definition| matches!(definition.storage, Storage::Embedded))
                 .map(|definition| &definition.id),
         );

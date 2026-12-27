@@ -39,8 +39,9 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
-use cadmpeg_ir::design::projection::project_layer;
-use cadmpeg_ir::document::{CadIr, SourceMeta};
+use cadmpeg_ir::changes::projection::project_layer;
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::provenance::SourceMeta;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::identity_hash::FastBuildHasher;
@@ -4837,7 +4838,7 @@ fn complete_resolved_configuration_parameter_snapshots(read: &mut DesignRead) {
 
 fn mark_active_configuration(
     configurations: &mut [Configuration],
-    source: Option<&cadmpeg_ir::document::SourceMeta>,
+    source: Option<&cadmpeg_ir::provenance::SourceMeta>,
 ) {
     let selectors = configurations
         .iter()
@@ -4851,7 +4852,7 @@ fn mark_active_configuration(
 
 fn assign_configuration_bodies(
     configurations: &mut Vec<Configuration>,
-    source: Option<&cadmpeg_ir::document::SourceMeta>,
+    source: Option<&cadmpeg_ir::provenance::SourceMeta>,
     configuration_bodies: Vec<(usize, Vec<cadmpeg_ir::ids::BodyId>)>,
     scan: Option<&ContainerScan<'_>>,
 ) -> Result<(), CodecError> {
@@ -4951,7 +4952,7 @@ fn assign_configuration_bodies(
 
 fn bind_active_configuration_partition(
     configurations: &mut [Configuration],
-    source: Option<&cadmpeg_ir::document::SourceMeta>,
+    source: Option<&cadmpeg_ir::provenance::SourceMeta>,
 ) -> Option<(u32, usize)> {
     let active_index = source
         .and_then(|source| source.attributes.get("active_parasolid_block"))

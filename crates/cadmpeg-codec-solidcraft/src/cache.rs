@@ -32,7 +32,8 @@ use cadmpeg_ir::design::evaluation::{
 use cadmpeg_ir::design::ids::EvaluationId;
 use cadmpeg_ir::design::names::{NameEntry, TopoName};
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position, RecordRef};
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::ids::{BodyId, IdentityKey, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationId};
@@ -988,7 +989,8 @@ mod tests {
     use cadmpeg_core::dialect::{DialectLayers, DialectMatch};
     use cadmpeg_core::json;
     use cadmpeg_ir::annotations::Annotations;
-    use cadmpeg_ir::document::{CadIr, SourceMeta};
+    use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::provenance::SourceMeta;
     use cadmpeg_ir::hash::sha256_hex;
 
     use super::*;

@@ -109,3 +109,32 @@ pub enum ProcessBase {
 cadmpeg_core::named_optional_field!(deserialize_configuration, ConfigurationId, "configuration");
 cadmpeg_core::named_optional_field!(deserialize_content, ProcessContent, "content");
 cadmpeg_core::named_optional_field!(deserialize_feature, FeatureId, "feature");
+
+impl<'a> ArenaChains<'a> {
+    pub fn of_process_states(states: &'a [ProcessState], evaluations: &ArenaChains<'_>) -> Self {
+        Self::new(
+            states,
+            |state| state.id.as_str(),
+            |state, by_id| match &state.content {
+                None => StateLink::Unstored,
+                Some(ProcessContent {
+                    base: ProcessBase::State(base),
+                    ..
+                }) => within(by_id, base.as_str()),
+                Some(ProcessContent {
+                    base: ProcessBase::Design(StateBase::Evaluation(base)),
+                    ..
+                }) => StateLink::Below(
+                    evaluations
+                        .by_id
+                        .get(base.as_str())
+                        .map_or(0, |&at| evaluations.chains[at].1.depth),
+                ),
+                Some(ProcessContent {
+                    base: ProcessBase::Design(StateBase::Empty | StateBase::Current(_)),
+                    ..
+                }) => StateLink::Below(0),
+            },
+        )
+    }
+}

@@ -8,7 +8,7 @@
 use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::HashMap;
 
-use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::topology::Sense;
 
 use crate::brep::topology_transfer::TopologyOccurrence;

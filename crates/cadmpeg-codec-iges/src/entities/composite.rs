@@ -1440,7 +1440,7 @@ fn project_with_type_130_policy(
         });
     }
     let mut procedural_admission =
-        cadmpeg_ir::document::procedural::ProceduralAdmission::new(&ir.geometry);
+        cadmpeg_ir::brep::procedural::ProceduralAdmission::new(&ir.geometry);
 
     let mut index = CompositeIndex::from_ir(ir);
     let join_tolerance = global.minimum_resolution_mm();

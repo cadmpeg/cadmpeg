@@ -22,7 +22,7 @@ use crate::design::selection::{
     PrincipalEntity, StepRef, Witness,
 };
 use crate::design::units::{Unit, UnitSymbol};
-use crate::document::Topology;
+use crate::brep::Topology;
 use crate::examples::unit_cube;
 use crate::geometry::procedural_curves::ProceduralCurveDefinition;
 use crate::geometry::ProceduralCurve;

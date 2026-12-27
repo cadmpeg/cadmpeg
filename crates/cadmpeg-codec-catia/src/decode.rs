@@ -60,7 +60,7 @@ struct MergeIdentityCollector<'a, 'b, 'c> {
     map: &'c mut dyn FnMut(&str) -> Result<String, CodecError>,
 }
 
-impl cadmpeg_ir::document::EntityRewrite for MergeIdentityCollector<'_, '_, '_> {
+impl cadmpeg_ir::arenas::home::EntityRewrite for MergeIdentityCollector<'_, '_, '_> {
     type Error = CodecError;
 
     fn rewrite<T: cadmpeg_ir::schema::rewrite::typed::RewriteIdentities>(
@@ -76,7 +76,7 @@ struct WireMergeRewrite<'a, 'b> {
     ids: std::collections::BTreeMap<String, String>,
 }
 
-impl cadmpeg_ir::document::EntityRewrite for WireMergeRewrite<'_, '_> {
+impl cadmpeg_ir::arenas::home::EntityRewrite for WireMergeRewrite<'_, '_> {
     type Error = CodecError;
 
     fn rewrite<T: cadmpeg_ir::schema::rewrite::typed::RewriteIdentities>(
@@ -2393,7 +2393,7 @@ fn finish_decode(
             .map_or_else(std::collections::BTreeMap::new, |(scene, mds)| {
                 scene.symbols(mds)
             });
-        let projected = cadmpeg_ir::design::projection::project_layer(
+        let projected = cadmpeg_ir::changes::projection::project_layer(
             ctx,
             &cadmpeg_ir::codec_id!("catia"),
             &mut ir,

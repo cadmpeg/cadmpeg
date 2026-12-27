@@ -100,7 +100,7 @@ struct NativeRecordPlan<'a> {
 }
 
 impl<'a> NativeRecordPlan<'a> {
-    fn for_model(geometry: &'a cadmpeg_ir::document::Topology) -> Result<Self, CodecError> {
+    fn for_model(geometry: &'a cadmpeg_ir::brep::Topology) -> Result<Self, CodecError> {
         let body_start = 1;
         let region_start = native_record_index(body_start, geometry.bodies.len())?;
         let shell_start = native_record_index(region_start, geometry.regions.len())?;
@@ -176,7 +176,7 @@ impl<'a> NativeRecordPlan<'a> {
 }
 
 fn descending_uses(
-    geometry: &cadmpeg_ir::document::Topology,
+    geometry: &cadmpeg_ir::brep::Topology,
 ) -> HashMap<&cadmpeg_ir::ids::PcurveId, bool> {
     let mut descending = HashMap::new();
     for use_ in geometry.coedges.iter().flat_map(|coedge| &coedge.pcurves) {
@@ -226,7 +226,7 @@ fn native_pcurve_form(
 }
 
 pub(super) fn unwritable_pcurves(
-    geometry: &cadmpeg_ir::document::Topology,
+    geometry: &cadmpeg_ir::brep::Topology,
 ) -> Vec<(cadmpeg_ir::ids::PcurveId, CodecError)> {
     let mut unwritable = Vec::new();
     for coedge in &geometry.coedges {
@@ -261,7 +261,7 @@ pub(super) fn unwritable_pcurves(
     unwritable
 }
 
-fn wire_offsets(geometry: &cadmpeg_ir::document::Topology) -> Vec<usize> {
+fn wire_offsets(geometry: &cadmpeg_ir::brep::Topology) -> Vec<usize> {
     let mut total = 0;
     geometry
         .shells
@@ -375,7 +375,7 @@ fn encode_source_less_wires(
 
 fn encode_owner_records(
     records: &mut Vec<u8>,
-    geometry: &cadmpeg_ir::document::Topology,
+    geometry: &cadmpeg_ir::brep::Topology,
     attributes: &AttributeIndex<'_>,
     starts: &NativeRecordPlan<'_>,
     wire_offsets: &[usize],
@@ -447,7 +447,7 @@ fn encode_owner_records(
 
 fn encode_wire_coedges(
     records: &mut Vec<u8>,
-    geometry: &cadmpeg_ir::document::Topology,
+    geometry: &cadmpeg_ir::brep::Topology,
     edge_positions: &HashMap<&EdgeId, usize>,
     wire_offsets: &[usize],
     wire_start: i64,
@@ -1252,7 +1252,7 @@ fn encode_source_less_edges_vertices_points(
 }
 
 fn vertex_ownership(
-    geometry: &cadmpeg_ir::document::Topology,
+    geometry: &cadmpeg_ir::brep::Topology,
     topology: &NativeGenerationIndex<'_>,
     vertex: &cadmpeg_ir::topology::Vertex,
     edge_positions: &HashMap<&cadmpeg_ir::ids::EdgeId, usize>,

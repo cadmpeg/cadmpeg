@@ -13,7 +13,11 @@ mod caches;
 mod configuration;
 mod install;
 mod members;
+mod products;
+#[doc(hidden)]
+pub mod projection;
 mod removal;
+mod scope;
 
 #[cfg(test)]
 mod tests;

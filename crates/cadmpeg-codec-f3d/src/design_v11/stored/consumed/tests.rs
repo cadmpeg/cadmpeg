@@ -6,7 +6,7 @@ use cadmpeg_ir::design::evaluation::{
 };
 use cadmpeg_ir::design::ids::EvaluationId;
 use cadmpeg_ir::design::refs::Evaluated;
-use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::topology::{Body, BodyKind};
 

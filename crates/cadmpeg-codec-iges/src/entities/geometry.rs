@@ -22,7 +22,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::queries::carrier_display::CarrierRef;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal, PositiveLength, PositiveReal};
-use cadmpeg_ir::topology::wire_body::WireBodyIds;
+use cadmpeg_ir::brep::wire_body::WireBodyIds;
 use cadmpeg_ir::topology::{IncreasingParameterInterval, Point, Vertex};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FinitePoint3;

@@ -22,7 +22,7 @@ use cadmpeg_ir::design::ops::sketch::{Planar, RadialMeasure, SketchConstraint, S
 use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
-use cadmpeg_ir::design::timeline::Timelines;
+use cadmpeg_ir::queries::timeline::Timelines;
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, UnitSystem, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{Identity, ProductDefinitionId};

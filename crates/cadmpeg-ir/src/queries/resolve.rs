@@ -20,7 +20,7 @@ use crate::design::parameter::{DesignParameter, ParameterValue};
 use crate::design::program::ParameterProgram;
 use crate::design::refs::ConfigurationRef;
 use crate::design::scope::DesignScope;
-use crate::design::timeline::Timelines;
+use crate::queries::timeline::Timelines;
 use crate::document::Design;
 use crate::ids::{OccurrenceId, ProductDefinitionId};
 use crate::queries::EditError;

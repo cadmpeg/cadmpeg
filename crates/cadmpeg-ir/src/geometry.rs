@@ -1433,5 +1433,3 @@ cadmpeg_core::named_optional_field!(
 );
 cadmpeg_core::named_optional_field!(deserialize_self_intersect, bool, "self_intersect");
 
-/// Boundary-based spindle torus sheet selection.
-pub mod torus_sheet;

@@ -12,7 +12,7 @@ use cadmpeg_ir::design::ops::shared::{LinearRun, PatternLayout, PatternRun, Spac
 use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::units::Quantity;
-use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::geometry::analytic::{
     ConeSurface, CylinderSurface, PlaneSurface, SphereSurface, TorusSurface,
 };

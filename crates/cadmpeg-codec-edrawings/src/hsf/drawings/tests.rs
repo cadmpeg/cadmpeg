@@ -8,7 +8,8 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::dialect::DialectLayers;
 use cadmpeg_ir::assets::AssetContent;
 use cadmpeg_ir::attributes::AttributeValue;
-use cadmpeg_ir::document::{CadIr, SourceMeta};
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::provenance::SourceMeta;
 use cadmpeg_ir::drawings::{
     CurveSource, CurveVisibility, DrawingCurveGeometry, DrawingDefinition, ScaleFrom,
     ViewDerivation,

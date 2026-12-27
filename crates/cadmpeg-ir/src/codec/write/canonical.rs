@@ -14,7 +14,8 @@ use super::{CadirEncoder, EncoderBackend};
 use crate::arenas::DifferingCopies;
 use crate::arenas::{Arena, Seed};
 use crate::design::evaluation::StateDelta;
-use crate::document::{ArenaName, CadIr, ScopeViolation, Topology};
+use crate::document::{ArenaName, CadIr, ScopeViolation};
+use crate::brep::Topology;
 use crate::report::loss::LossNote;
 
 pub(super) fn canonical_form(

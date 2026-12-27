@@ -37,7 +37,7 @@ use cadmpeg_ir::tessellation::{
     MeshColors, Meshed, ShadedTriangle, ShadedVertex, Tessellation, TessellationMesh,
     TessellationTriangleGroup, TextureCoordinateAddressing, TextureCoordinates,
 };
-use cadmpeg_ir::topology::wire_body::WireBodyIds;
+use cadmpeg_ir::brep::wire_body::WireBodyIds;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Color, Edge, EdgeCarrier, Face, FaceLoops, Point, Region, Sense, Shell, Vertex,
 };

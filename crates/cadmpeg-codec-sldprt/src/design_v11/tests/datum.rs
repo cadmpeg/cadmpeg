@@ -393,7 +393,7 @@ fn a_decoded_reference_plane_and_axis_are_typed_datums() {
     ir.design.features = timeline.features;
     ir.design.parameters = parameters;
     ir.design.sketches = typed.sketches.records;
-    cadmpeg_ir::design::projection::name_sketch_owners(
+    cadmpeg_ir::changes::projection::name_sketch_owners(
         &mut ir.design,
         &cadmpeg_ir::codec_id!("sldprt"),
     );

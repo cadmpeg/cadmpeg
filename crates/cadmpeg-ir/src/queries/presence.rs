@@ -201,3 +201,6 @@ impl<'ir> Presence<'ir> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

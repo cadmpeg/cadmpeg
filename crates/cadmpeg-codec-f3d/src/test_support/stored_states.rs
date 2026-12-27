@@ -10,7 +10,7 @@ use cadmpeg_ir::design::ids::{EvaluationId, FeatureId};
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
-use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::topology::{Body, BodyKind};
 use cadmpeg_ir::CadIr;

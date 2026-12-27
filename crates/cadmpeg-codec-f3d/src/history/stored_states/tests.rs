@@ -115,7 +115,7 @@ fn read_head(
 struct Collected(Vec<(Want, Result<StateRecords, String>)>);
 
 impl super::Sink for Collected {
-    fn head(&mut self, _: cadmpeg_ir::document::Topology, _: u64) {}
+    fn head(&mut self, _: cadmpeg_ir::brep::Topology, _: u64) {}
 
     fn state(&mut self, want: &Want, records: Result<StateRecords, String>) {
         self.0.push((want.clone(), records));
@@ -501,7 +501,7 @@ struct Taking {
 }
 
 impl super::Sink for Taking {
-    fn head(&mut self, _: cadmpeg_ir::document::Topology, _: u64) {}
+    fn head(&mut self, _: cadmpeg_ir::brep::Topology, _: u64) {}
 
     fn state(&mut self, want: &Want, _: Result<StateRecords, String>) {
         self.taken.push(want.clone());
@@ -645,7 +645,7 @@ fn the_states_kept_for_later_steps_fit_the_entity_limit_together() {
     let head = entities(|ctx| {
         read_states(ctx, &bytes, &current_bodies, &BTreeSet::new());
     });
-    let current_topology = cadmpeg_ir::document::Topology::default();
+    let current_topology = cadmpeg_ir::brep::Topology::default();
     let current = Current::new(&current_topology);
     let names = std::collections::HashSet::new();
     let in_walk_order: Vec<Option<Want>> = wanted.iter().rev().cloned().map(Some).collect();
@@ -711,7 +711,7 @@ struct Releasing {
 }
 
 impl super::Sink for Releasing {
-    fn head(&mut self, _: cadmpeg_ir::document::Topology, _: u64) {}
+    fn head(&mut self, _: cadmpeg_ir::brep::Topology, _: u64) {}
 
     fn state(&mut self, want: &Want, records: Result<StateRecords, String>) {
         let copy = records
@@ -891,7 +891,7 @@ fn streaming_parallel_matches_serial_above_24mib_and_reproduces_refusals() {
         targets.push(Some(repeated));
     }
 
-    let current_topology = cadmpeg_ir::document::Topology::default();
+    let current_topology = cadmpeg_ir::brep::Topology::default();
     let current = Current::new(&current_topology);
     let names = std::collections::HashSet::new();
 
@@ -1066,7 +1066,7 @@ fn read_targets(
 ) {
     use crate::design_v11::states::steps::{Current, Stepper};
 
-    let current_topology = cadmpeg_ir::document::Topology::default();
+    let current_topology = cadmpeg_ir::brep::Topology::default();
     let current = Current::new(&current_topology);
     let names = std::collections::HashSet::new();
     crate::test_support::with_decode_policy(&DecodePolicy::default(), |ctx| {
@@ -1212,7 +1212,7 @@ fn each_want_of_one_state_is_stepped_into_in_any_order_of_its_consumed_bodies() 
         .rev()
         .collect::<Vec<_>>();
     let shared = states[states.len() / 2];
-    let current_topology = cadmpeg_ir::document::Topology::default();
+    let current_topology = cadmpeg_ir::brep::Topology::default();
     let current = crate::design_v11::states::steps::Current::new(&current_topology);
     let names = std::collections::HashSet::new();
 

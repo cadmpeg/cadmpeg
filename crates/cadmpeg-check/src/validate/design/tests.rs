@@ -20,7 +20,8 @@ use cadmpeg_ir::design::names::{
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{PickDomain, PickTarget, Picked, SketchRegion, Witness};
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
 

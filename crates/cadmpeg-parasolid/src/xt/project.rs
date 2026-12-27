@@ -33,7 +33,7 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::topology::shell_components::{Join, ShellArenas};
-use cadmpeg_ir::topology::wire_body::WireBodyIds;
+use cadmpeg_ir::brep::wire_body::WireBodyIds;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, Face, IncreasingParameterInterval, Loop, Point, Region, Shell,
     Vertex,
@@ -210,7 +210,7 @@ pub(crate) fn emit_topology(
         part_stream,
     } = topology_losses;
     let mut procedural_admission =
-        cadmpeg_ir::document::procedural::ProceduralAdmission::new(&ir.geometry);
+        cadmpeg_ir::brep::procedural::ProceduralAdmission::new(&ir.geometry);
 
     let &TopologyBudgets {
         exact_transfer: exact_transfer_budget,
@@ -4259,7 +4259,7 @@ pub(crate) struct OffsetEmitter<'a> {
     pub(crate) ir: &'a mut CadIr,
     pub(crate) annotations: &'a mut AnnotationBuilder,
     pub(crate) surfaces_by_xmt: &'a mut BTreeMap<u32, SurfaceId>,
-    pub(crate) procedural_admission: &'a mut cadmpeg_ir::document::procedural::ProceduralAdmission,
+    pub(crate) procedural_admission: &'a mut cadmpeg_ir::brep::procedural::ProceduralAdmission,
     pub(crate) saved: &'a BTreeMap<u32, (SurfaceId, f64)>,
     pub(crate) counts: &'a mut XtCarrierCensus,
     pub(crate) scope: &'a XtIdScope,

@@ -11,7 +11,7 @@ use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, 
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::NameEntry;
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
-use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::ids::{BodyId, Identity, ProductDefinitionId};
 use cadmpeg_parasolid::deltas::replay::MainLine;
 use cadmpeg_parasolid::records::node_type::{GROUP, POINT};

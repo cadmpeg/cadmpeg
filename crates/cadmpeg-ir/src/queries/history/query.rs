@@ -12,7 +12,7 @@ use crate::design::evaluation::StateBase;
 use crate::design::ids::{ContainerId, EvaluationId, FeatureId, ParameterId};
 use crate::design::ops::assembly::creating_features;
 use crate::design::refs::{Evaluated, Member, Position};
-use crate::design::timeline::Timelines;
+use crate::queries::timeline::Timelines;
 use crate::ids::{OccurrenceId, ProductDefinitionId};
 use crate::CadIr;
 

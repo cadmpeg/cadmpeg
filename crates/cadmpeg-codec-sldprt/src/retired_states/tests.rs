@@ -14,7 +14,7 @@ use cadmpeg_ir::design::ids::EvaluationId;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position, StateRef};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::ids::{PointId, ProductDefinitionId, UnknownId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::Point;

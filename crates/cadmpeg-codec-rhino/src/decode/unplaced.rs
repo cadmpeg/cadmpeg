@@ -13,7 +13,7 @@ use cadmpeg_ir::ids::{
 use cadmpeg_ir::ids::{RegionId, ShellId};
 use cadmpeg_ir::products::{ProductDefinition, Storage};
 use cadmpeg_ir::tessellation::{Meshed, Tessellation};
-use cadmpeg_ir::topology::wire_body::WireBodyIds;
+use cadmpeg_ir::brep::wire_body::WireBodyIds;
 use cadmpeg_ir::topology::{Body, Edge, EdgeCarrier, EdgeEnds, ParameterInterval, Point, Vertex};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FinitePoint3;

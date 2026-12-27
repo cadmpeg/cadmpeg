@@ -7,7 +7,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
 use super::ShellMember;
-use crate::document::Topology;
+use crate::brep::Topology;
 use crate::geometry::pcurve::{Pcurve, PcurveMetadata};
 use crate::geometry::{
     CompositeCurveSegments, Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry,

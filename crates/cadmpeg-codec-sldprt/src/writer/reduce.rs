@@ -634,7 +634,7 @@ pub(super) fn opaque_carriers(opaque: &OpaqueOmission) -> impl Iterator<Item = L
     .flatten()
 }
 
-fn dangling_references(geometry: &cadmpeg_ir::document::Topology) -> Vec<(&str, String)> {
+fn dangling_references(geometry: &cadmpeg_ir::brep::Topology) -> Vec<(&str, String)> {
     use std::collections::HashSet;
     let surfaces = geometry
         .surfaces

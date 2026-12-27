@@ -2,7 +2,8 @@
 //! Native record writers for surfaces, curves, and pcurves.
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::geometry::blends::BlendRadiusLaw;
 use cadmpeg_ir::geometry::helix::{HelixFrame, HelixSurfaceConstruction, HelixSurfaceProfile};
 use cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext;

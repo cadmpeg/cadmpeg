@@ -55,8 +55,9 @@ use cadmpeg_ir::codec::write::{
 };
 use cadmpeg_ir::codec::{CodecBackend, Confidence, DecodeBody, Decoded};
 use cadmpeg_ir::ids::FormatId;
-use cadmpeg_ir::design::projection::project_layer;
-use cadmpeg_ir::document::{CadIr, SourceMeta};
+use cadmpeg_ir::changes::projection::project_layer;
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::provenance::SourceMeta;
 use cadmpeg_ir::ids::UnknownId;
 use cadmpeg_ir::native::{NativeConvertError, NativeNamespace, NativeToken};
 use cadmpeg_ir::process::toolpath::ToolpathContent;

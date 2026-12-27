@@ -23,7 +23,7 @@ use crate::design::options::{
     SheetOutput, SolidOutput,
 };
 use crate::design::selection::{Continuity, OrderedSelection, SetSelection};
-use crate::document::Topology;
+use crate::brep::Topology;
 use crate::scalar::{Angle, Fraction, Length, NonNegativeLength, PositiveLength, PositiveReal};
 
 /// A patch: a sheet spanning a closed boundary, optionally through passing

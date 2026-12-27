@@ -7,7 +7,7 @@ use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::text::write_separated;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
-use cadmpeg_ir::design::projection::project_layer;
+use cadmpeg_ir::changes::projection::project_layer;
 use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::arc_chart::{ArcChart, CoordinateArcs};
@@ -29,7 +29,7 @@ use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::{loss::LossNote, Severity};
 use cadmpeg_ir::tessellation::{Meshed, Tessellation};
 use cadmpeg_ir::topology::reversal::reverse_uses;
-use cadmpeg_ir::topology::wire_body::WireBodyIds;
+use cadmpeg_ir::brep::wire_body::WireBodyIds;
 use cadmpeg_ir::topology::{
     radial_rings, Body, BodyKind, Coedge, Color, Edge, Face, Loop, Point, Region, Sense, Shell,
     Vertex,
@@ -1910,7 +1910,7 @@ impl<'a> DecodeContext<'a> {
                 .procedural_surfaces
                 .truncate(procedural_surface_start);
             let mut admission =
-                cadmpeg_ir::document::procedural::ProceduralAdmission::new(&ir.geometry);
+                cadmpeg_ir::brep::procedural::ProceduralAdmission::new(&ir.geometry);
             for (owner, moved) in kept {
                 let id = moved.id.as_str().to_owned();
                 if admission
@@ -4034,7 +4034,7 @@ fn stage_brep_carriers(
     } = input;
     let mut staged = BrepDraft::default();
     let mut procedural_admission =
-        cadmpeg_ir::document::procedural::ProceduralAdmission::new(staged.draft.geometry_mut());
+        cadmpeg_ir::brep::procedural::ProceduralAdmission::new(staged.draft.geometry_mut());
     let mut c3 = HashMap::new();
     let mut surfaces = HashMap::new();
     let mut child_cause = None;
@@ -4838,7 +4838,7 @@ fn coedge_sense(reversed_3d: bool, edge_proxy_reversed: bool, face_reversed: boo
 }
 
 fn stage_brep_procedural_surface(
-    procedural_admission: &mut cadmpeg_ir::document::procedural::ProceduralAdmission,
+    procedural_admission: &mut cadmpeg_ir::brep::procedural::ProceduralAdmission,
     staged: &mut BrepDraft,
     index: usize,
     geometry: cadmpeg_ir::geometry::nurbs::NurbsSurface,
@@ -5652,7 +5652,7 @@ fn color(value: [u8; 4]) -> Color {
 }
 
 fn push_point_body(
-    geometry: &mut cadmpeg_ir::document::Topology,
+    geometry: &mut cadmpeg_ir::brep::Topology,
     ids: WireBodyIds,
     vertices: Vec<cadmpeg_ir::ids::VertexId>,
     display: ObjectDisplay,

@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use cadmpeg_ir::design::outputs::unstated_outputs;
+use cadmpeg_ir::queries::outputs::unstated_outputs;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 

@@ -28,7 +28,8 @@ use crate::annotations::Removed;
 use crate::design::evaluation::StateDelta;
 use crate::design::feature::FeatureOperation;
 use crate::design::refs::{EntityRef, Member, RecordRef};
-use crate::document::{ArenaName, CadIr, Topology};
+use crate::document::{ArenaName, CadIr};
+use crate::brep::Topology;
 use crate::identity_hash::FastBuildHasher;
 use crate::ids::{BodyId, ProductDefinitionId};
 use crate::native_refs;
@@ -642,7 +643,7 @@ impl Lazy {
         let mut stated = self.stated_now.borrow_mut();
         let stated = stated.get_or_insert_with(|| {
             let mut named_ids = BTreeSet::new();
-            for (_, delta) in stored(ir) {
+            for (_, delta) in stored_deltas(ir) {
                 if let Ok(delta) = crate::hash::finite_json::to_json_value(delta) {
                     named(&delta, &mut named_ids);
                 }
@@ -1586,7 +1587,7 @@ fn withdrawn(
     if bodies.is_empty() {
         return Ok(plan);
     }
-    let others: Vec<&StateDelta> = stored(ir)
+    let others: Vec<&StateDelta> = stored_deltas(ir)
         .filter(|(state, _)| *state != holder)
         .map(|(_, delta)| delta)
         .collect();
@@ -1672,7 +1673,7 @@ fn mentions<T: Serialize + ?Sized>(value: &T, gone: &BTreeSet<String>) -> bool {
 
 fn states_naming(ir: &CadIr) -> HashMap<String, BTreeSet<String>> {
     let mut naming: HashMap<String, BTreeSet<String>> = HashMap::new();
-    for (state, delta) in stored(ir) {
+    for (state, delta) in stored_deltas(ir) {
         let Ok(delta) = crate::hash::finite_json::to_json_value(delta) else {
             continue;
         };
@@ -1736,18 +1737,6 @@ fn names_naming(ir: &CadIr) -> HashMap<String, BTreeSet<EntityRef>> {
         }
     }
     naming
-}
-
-pub(crate) fn stored(ir: &CadIr) -> impl Iterator<Item = (&str, &StateDelta)> {
-    let evaluations = ir.design.evaluations.iter().filter_map(|evaluation| {
-        let content = evaluation.content.as_ref()?;
-        Some((evaluation.id.as_str(), &content.delta))
-    });
-    let states = ir.process.states.iter().filter_map(|state| {
-        let content = state.content.as_ref()?;
-        Some((state.id.as_str(), &content.delta))
-    });
-    evaluations.chain(states)
 }
 
 pub(crate) fn named(value: &serde_json::Value, ids: &mut BTreeSet<String>) {

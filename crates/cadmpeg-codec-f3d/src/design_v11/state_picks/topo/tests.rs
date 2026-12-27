@@ -9,7 +9,8 @@ use cadmpeg_ir::design::evaluation::{
 use cadmpeg_ir::design::ids::{ContainerId, EvaluationId, FeatureId};
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::{PointId, ProductDefinitionId};
 use cadmpeg_ir::math::Point3;

@@ -2,7 +2,7 @@
 //! Standard carrier curves, pcurves, and analytic geometry.
 
 use cadmpeg_core::decode::u64_from_index;
-use cadmpeg_ir::document::procedural::ProceduralAdmission;
+use cadmpeg_ir::brep::procedural::ProceduralAdmission;
 use cadmpeg_ir::eval::analytic_surface_parameters;
 use cadmpeg_ir::eval::arc_chart::ArcChart;
 use cadmpeg_ir::eval::carrier_ends::edge_curve_misses;
@@ -13,7 +13,7 @@ use cadmpeg_ir::geometry::section::{
     CylinderSectionLimits,
 };
 use cadmpeg_ir::index::ModelIndex;
-use cadmpeg_ir::topology::wire_body::WireBodyIds;
+use cadmpeg_ir::brep::wire_body::WireBodyIds;
 
 pub(super) mod arc_bounds;
 pub(super) mod cylindrical_arcs;
