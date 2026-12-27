@@ -427,9 +427,7 @@ impl FreecadLossCode {
             Self::WriterHistoryOmitted | Self::WriterHistoryFrozen => {
                 LossTaxonomy::ParametricRecordOmitted
             }
-            Self::WriterRecordOmitted
-            | Self::WriterIntervalAssumed
-            | Self::WriterLineLengthAssumed => LossTaxonomy::RecordNotTyped,
+            Self::WriterLineLengthAssumed => LossTaxonomy::RecordNotTyped,
             Self::EdgePcurveAgreementSampled | Self::EdgePcurveSampledToBspline => {
                 LossTaxonomy::GeometryAgreementSampled
             }
