@@ -213,6 +213,7 @@ pub(crate) fn inspect(
             }
             notes.insert(0, format!("root {}", zip.root_name));
             losses.extend(archive::recovery::losses(&zip.archive));
+            losses.extend(archive::excluded_root_losses(zip));
             return Ok(ContainerSummary::classified(
                 DialectLayers::of(matched),
                 ContainerKind::Zip,
@@ -717,6 +718,10 @@ pub(crate) fn decode(
             .body
             .losses
             .extend(archive::recovery::losses(&zip.archive));
+        decoded
+            .body
+            .losses
+            .extend(archive::excluded_root_losses(zip));
         archive::recovery::retain(ctx, &zip.archive, root, &mut decoded)?;
     }
 
@@ -1381,12 +1386,6 @@ fn make_document_attribute(
     index: usize,
 ) -> SourceAttribute {
     SourceAttribute {
-        id: AttributeId::from(ids::product(
-            kind!("document_reference"),
-            key_word!("stpx-doc").dash(index),
-        )),
-        target: AttributeTarget::ProductDefinition(def_id.clone()).into(),
-        name: "document_reference".to_owned(),
         values: vec![
             doc.document_id
                 .as_ref()
@@ -1398,6 +1397,14 @@ fn make_document_attribute(
                 .as_ref()
                 .map(|s| AttributeValue::String(s.as_str().to_owned())),
         ],
+        ..SourceAttribute::new(
+            AttributeId::from(ids::product(
+                kind!("document_reference"),
+                key_word!("stpx-doc").dash(index),
+            )),
+            AttributeTarget::ProductDefinition(def_id.clone()).into(),
+            "document_reference".to_owned(),
+        )
     }
 }
 

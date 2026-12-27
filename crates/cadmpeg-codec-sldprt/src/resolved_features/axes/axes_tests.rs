@@ -47,18 +47,19 @@ fn write_handles(payload: &mut [u8], at: usize, count: usize) {
 
 #[test]
 fn generated_revolution_axis_requires_multiple_coaxial_surfaces() {
-    let cylinder = |id: &str, origin: Point3| Surface {
-        id: SurfaceId::mint(format!("test:model:entity#{id}")).expect("identity grammar"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                origin,
-                Vector3::new(1.0, 0.0, 0.0),
-                Vector3::new(0.0, 1.0, 0.0),
-                5.0,
-            )
-            .unwrap(),
-        )),
-        source_object: None,
+    let cylinder = |id: &str, origin: Point3| {
+        Surface::new(
+            SurfaceId::mint(format!("test:model:entity#{id}")).expect("identity grammar"),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+                cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+                    origin,
+                    Vector3::new(1.0, 0.0, 0.0),
+                    Vector3::new(0.0, 1.0, 0.0),
+                    5.0,
+                )
+                .unwrap(),
+            )),
+        )
     };
     let first = cylinder("first", Point3::new(0.0, 0.0, 0.0));
     let second = cylinder("second", Point3::new(10.0, 0.0, 0.0));

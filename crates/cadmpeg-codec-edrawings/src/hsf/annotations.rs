@@ -2,8 +2,8 @@
 //! Projection of non-geometry, non-colour model data from a [`SegmentTree`]:
 //!
 //! - 3D annotations (`dim_annot` children) into neutral PMI dimensions,
-//!   presentation notes, and (for `l`/`L`/`G` strokes inside `layer*`
-//!   sub-segments) model-space `Polyline` curves referenced from
+//!   presentation notes, and (for `l`/`L`/`G`/`C` strokes inside `layer*`
+//!   sub-segments) model-space `Polyline` and `Circle` curves referenced from
 //!   [`Presentation::curves`] and [`PresentationLayer`];
 //! - hole markers (`hole markers/axisN`) into diameter PMI dimensions and
 //!   center-mark presentations;
@@ -36,13 +36,16 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::geometry::analytic::CircleCurve;
 use cadmpeg_ir::geometry::sampled::{PolylineCurve, PolylineSamples};
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::{
     AttributeId, CurveId, DeclaredMeasureId, IdentityKey, LayerId, MassPropertiesId, OccurrenceId,
     PhysicalMaterialId, PmiId, ProductDefinitionId,
 };
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::array::dot;
+use cadmpeg_ir::math::planar::circle;
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::members::NonEmptyMembers;
 use cadmpeg_ir::physics::{MassProperties, PhysicalMaterial, PhysicsTarget, PrincipalInertia};
 use cadmpeg_ir::pmi::{
@@ -76,6 +79,7 @@ const RETAIN_IMAGE: &str = "edrawings_sketch_image";
 const RETAIN_ANNOT_CURVE: &str = "edrawings_annotation_curve";
 const CURVE_OVERHEAD_BYTES: u64 = 64;
 const CURVE_POINT_BYTES: u64 = 24;
+const CURVE_CIRCLE_BYTES: u64 = 96;
 const SQUARE_MM_PER_SQUARE_M: f64 = 1.0e6;
 const CUBIC_MM_PER_CUBIC_M: f64 = 1.0e9;
 const KG_MM2_PER_KG_M2: f64 = 1.0e6;
@@ -694,7 +698,7 @@ impl Projector<'_, '_> {
         }
 
         let mut curve_ids = Vec::new();
-        for (slot_id, layer_name, polylines) in collected.curves {
+        for (slot_id, layer_name, geoms) in collected.curves {
             let layer_pos = if let Some(pos) = ir
                 .model
                 .presentation_layers
@@ -717,17 +721,21 @@ impl Projector<'_, '_> {
                     .push(PresentationLayer::new(id, layer_name));
                 pos
             };
-            for polyline in polylines {
-                let bytes = u64_from_index(polyline.point_count())
-                    .checked_mul(CURVE_POINT_BYTES)
-                    .and_then(|n| n.checked_add(CURVE_OVERHEAD_BYTES))
-                    .ok_or_else(|| CodecError::malformed("annotation curve size overflow"))?;
+            for geom in geoms {
+                let bytes = match &geom {
+                    SolvedCurveGeometry::Polyline(polyline) => {
+                        u64_from_index(polyline.point_count())
+                            .checked_mul(CURVE_POINT_BYTES)
+                            .and_then(|n| n.checked_add(CURVE_OVERHEAD_BYTES))
+                    }
+                    _ => CURVE_OVERHEAD_BYTES.checked_add(CURVE_CIRCLE_BYTES),
+                }
+                .ok_or_else(|| CodecError::malformed("annotation curve size overflow"))?;
                 self.ctx.retain_bytes(bytes, RETAIN_ANNOT_CURVE)?;
                 let curve_id = self.next_curve_id();
-                ir.geometry.curves.push(Curve::new(
-                    curve_id.clone(),
-                    CurveGeometry::Solved(SolvedCurveGeometry::Polyline(polyline)),
-                ));
+                ir.geometry
+                    .curves
+                    .push(Curve::new(curve_id.clone(), CurveGeometry::Solved(geom)));
                 if let Some(layer) = ir.model.presentation_layers.get_mut(layer_pos) {
                     layer.items.insert(
                         PresentationItem::Curve {
@@ -1752,7 +1760,10 @@ fn has_dim_curve_record(tree: &SegmentTree<'_>, id: u32) -> bool {
         reopened.records.iter().any(|record| {
             matches!(
                 record.kind,
-                RecordKind::Line { .. } | RecordKind::Polyline(_) | RecordKind::Polygon(_)
+                RecordKind::Line { .. }
+                    | RecordKind::Polyline(_)
+                    | RecordKind::Polygon(_)
+                    | RecordKind::Circle { .. }
             )
         })
     })
@@ -1783,12 +1794,50 @@ fn build_dim_polyline(pts: Vec<FinitePoint3>) -> Option<PolylineCurve> {
     PolylineCurve::from_checked_samples(PolylineSamples::Unparameterized { points }, None).ok()
 }
 
+fn is_uniform_similarity_matrix(matrix: &[f32; 12]) -> bool {
+    let m = matrix.map(f64::from);
+    let r0 = [m[0], m[1], m[2]];
+    let r1 = [m[3], m[4], m[5]];
+    let r2 = [m[6], m[7], m[8]];
+    let (n0, n1, n2) = (dot(r0, r0), dot(r1, r1), dot(r2, r2));
+    if !n0.is_finite() || !n1.is_finite() || !n2.is_finite() || n0 <= 0.0 {
+        return false;
+    }
+    let tol = RIGID_MATRIX_TOL * n0;
+    (n1 - n0).abs() <= tol
+        && (n2 - n0).abs() <= tol
+        && dot(r0, r1).abs() <= tol
+        && dot(r1, r2).abs() <= tol
+        && dot(r2, r0).abs() <= tol
+}
+
+fn build_dim_circle(pts: &[FinitePoint3]) -> Option<CircleCurve> {
+    let [p0, p1, p2] = [pts.first()?.get(), pts.get(1)?.get(), pts.get(2)?.get()];
+    let e1 = p1.vector_from(p0);
+    let e2 = p2.vector_from(p0);
+    let axis = *UnitVector3::normalized(e1.cross(e2))?.as_raw();
+    let u_dir = *UnitVector3::normalized(e1)?.as_raw();
+    let v_dir = *UnitVector3::normalized(axis.cross(u_dir))?.as_raw();
+    let pa = Point2::new(0.0, 0.0);
+    let pb = Point2::new(e1.dot(u_dir), e1.dot(v_dir));
+    let pc = Point2::new(e2.dot(u_dir), e2.dot(v_dir));
+    let (center_2d, radius) = circle::through(pa, pb, pc)?;
+    let cu = center_2d.get().u;
+    let cv = center_2d.get().v;
+    let center_3d = Point3::new(
+        p0.x + u_dir.x * cu + v_dir.x * cv,
+        p0.y + u_dir.y * cu + v_dir.y * cv,
+        p0.z + u_dir.z * cu + v_dir.z * cv,
+    );
+    CircleCurve::try_new(center_3d, axis, u_dir, radius).ok()
+}
+
 fn read_dim_curves(
     tree: &SegmentTree<'_>,
     id: u32,
     matrix: [f32; 12],
     unit_scale: f64,
-) -> Option<Vec<PolylineCurve>> {
+) -> Option<Vec<SolvedCurveGeometry>> {
     let reopened = tree.reopened_object(id)?;
     let mut out = Vec::new();
     for record in &reopened.records {
@@ -1801,7 +1850,7 @@ fn read_dim_curves(
                 if pts.len() != 2 {
                     return None;
                 }
-                out.push(build_dim_polyline(pts)?);
+                out.push(SolvedCurveGeometry::Polyline(build_dim_polyline(pts)?));
             }
             RecordKind::Polyline(span) => {
                 let Some(Record::Polyline { points }) = tree.parse_record(span) else {
@@ -1811,7 +1860,7 @@ fn read_dim_curves(
                 if pts.len() < 2 {
                     return None;
                 }
-                out.push(build_dim_polyline(pts)?);
+                out.push(SolvedCurveGeometry::Polyline(build_dim_polyline(pts)?));
             }
             RecordKind::Polygon(span) => {
                 let Some(Record::Polygon { points }) = tree.parse_record(span) else {
@@ -1826,11 +1875,20 @@ fn read_dim_curves(
                         pts.push(first);
                     }
                 }
-                out.push(build_dim_polyline(pts)?);
+                out.push(SolvedCurveGeometry::Polyline(build_dim_polyline(pts)?));
+            }
+            RecordKind::Circle { points } => {
+                if points.len() != 36 || !is_uniform_similarity_matrix(&matrix) {
+                    return None;
+                }
+                let pts = transform_points_mm(points, matrix, unit_scale)?;
+                if pts.len() != 3 {
+                    return None;
+                }
+                out.push(SolvedCurveGeometry::Circle(build_dim_circle(&pts)?));
             }
             RecordKind::Image(_)
             | RecordKind::Marker(_)
-            | RecordKind::Circle { .. }
             | RecordKind::CircularArc { .. }
             | RecordKind::Ellipse { .. }
             | RecordKind::EllipticalArc(_)
@@ -1849,7 +1907,7 @@ struct DimCollect {
     text_font: DecodedFont,
     fallback_matrix: Option<[f32; 12]>,
     texts: Vec<DimText>,
-    curves: Vec<(u32, String, Vec<PolylineCurve>)>,
+    curves: Vec<(u32, String, Vec<SolvedCurveGeometry>)>,
     seen_curve_slots: BTreeSet<u32>,
     undecoded_texts: usize,
     non_rigid_matrices: usize,

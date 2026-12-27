@@ -176,7 +176,7 @@ fn multi_population_selections_pair_vertex_rosters_in_logical_stream_order() {
     file.extend_from_slice(&inner);
 
     let (first, rest) = crate::test_support::with_service_context(|ctx| {
-        let scan = crate::container::scan_bytes(ctx, file.as_slice())?;
+        let scan = crate::families::scan::FamilyScan::read(ctx, file.as_slice())?;
         crate::families::standard::decode::standard_population_selections(ctx, &scan)
     })
     .expect("scan and select populations")

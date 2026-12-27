@@ -140,6 +140,13 @@ reader!(
     &["sat", "sab", "smt", "smb"],
     || Box::new(cadmpeg_codec_sat::SatCodec)
 );
+#[cfg(feature = "scdoc")]
+reader!(
+    SCDOC,
+    cadmpeg_ir::format_id!("scdoc"),
+    &["scdoc", "scdocx", "dsco"],
+    || Box::new(cadmpeg_codec_scdoc::ScdocCodec)
+);
 #[cfg(feature = "shapr3d")]
 reader!(
     SHAPR3D,
@@ -245,6 +252,8 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     &RVT,
     #[cfg(feature = "sat")]
     &SAT,
+    #[cfg(feature = "scdoc")]
+    &SCDOC,
     #[cfg(feature = "shapr3d")]
     &SHAPR3D,
     #[cfg(feature = "skp")]
