@@ -5,7 +5,7 @@ use cadmpeg_core::decode::View;
 use cadmpeg_ir::scalar::{PositiveAngle, PositiveLength};
 use cadmpeg_ir::units::Tolerances;
 
-use crate::nurbs::reader::LEN_TO_MM;
+use crate::units::LEN_TO_MM;
 
 /// The kernel family of a stream: the magic of a binary stream names it, and
 /// the end line of a text stream does.
@@ -91,48 +91,6 @@ pub struct BinaryHeader {
     pub metadata: KernelHeader,
 }
 
-impl BinaryHeader {
-    /// Parse the header of a binary stream of either family. `None` when the
-    /// bytes start with no binary kernel magic.
-    #[must_use]
-    pub fn parse(bytes: &[u8]) -> Option<Self> {
-        crate::asm_header::parse(bytes).or_else(|| crate::acis_header::parse(bytes))
-    }
-
-    /// Byte offset of the first record in `bytes`, the stream this header was
-    /// parsed from. `None` when the three product strings and the three
-    /// tolerance doubles do not frame.
-    #[must_use]
-    pub fn record_stream_start(&self, bytes: &[u8]) -> Option<usize> {
-        let strings_at = match (self.family, self.width) {
-            (KernelFamily::Acis, _) => crate::layout::acisheader_binaryfile4::LEN,
-            (KernelFamily::Asm, RefWidth::Four) => crate::layout::asmheader_binaryfile4::LEN,
-            (KernelFamily::Asm, RefWidth::Eight) => crate::layout::asmheader_binaryfile8::LEN,
-        };
-        let (strings, doubles, position) = scan_string_region(bytes, strings_at);
-        if strings != 3 || doubles != 3 {
-            return None;
-        }
-        Some(if self.metadata.has_extended_records() {
-            crate::acis_header::skip_key(bytes, position)
-        } else {
-            position
-        })
-    }
-
-    /// Byte offset of the construction history in `bytes`, the stream this
-    /// header was parsed from. `None` when the header declares no history
-    /// partition or the records before it do not lex.
-    #[must_use]
-    pub fn solved_record_limit(&self, bytes: &[u8]) -> Option<usize> {
-        if !self.metadata.has_history_partition() {
-            return None;
-        }
-        let start = self.record_stream_start(bytes)?;
-        crate::sab::scan_history_boundary(bytes, start, self.width)
-    }
-}
-
 /// The recognized metadata fields of an ASM or ACIS model stream.
 #[derive(Debug, Clone, PartialEq)]
 pub struct KernelHeader {
@@ -178,24 +136,34 @@ impl KernelHeader {
         .filter_map(|(name, value)| value.is_none().then_some(name))
     }
 
-    /// States the two tolerances of the header in `tolerances`, the linear one
-    /// in millimetres. Returns the name and the stored value of each tolerance
-    /// that is not positive and finite; it leaves its default in place.
-    pub fn state_tolerances(&self, tolerances: &mut Tolerances) -> Vec<(&'static str, f64)> {
-        let mut refused = Vec::new();
-        if let Some(value) = self.linear {
-            match PositiveLength::new(value * LEN_TO_MM) {
-                Some(linear) => tolerances.linear = linear,
-                None => refused.push(("linear", value)),
-            }
-        }
-        if let Some(value) = self.angular {
-            match PositiveAngle::new(value) {
-                Some(angular) => tolerances.angular = angular,
-                None => refused.push(("angular", value)),
-            }
-        }
-        refused
+    /// The absolute distance tolerance in millimetres, where the stored value
+    /// is positive and finite.
+    #[must_use]
+    pub fn linear_tolerance(&self) -> Option<PositiveLength> {
+        PositiveLength::new(self.linear? * LEN_TO_MM)
+    }
+
+    /// The normal tolerance, where the stored value is positive and finite.
+    #[must_use]
+    pub fn angular_tolerance(&self) -> Option<PositiveAngle> {
+        PositiveAngle::new(self.angular?)
+    }
+
+    /// The name and the stored value of each stated tolerance that is not
+    /// positive and finite.
+    pub fn refused_tolerances(&self) -> impl Iterator<Item = (&'static str, f64)> {
+        let linear = self.linear.filter(|_| self.linear_tolerance().is_none());
+        let angular = self.angular.filter(|_| self.angular_tolerance().is_none());
+        [("linear", linear), ("angular", angular)]
+            .into_iter()
+            .filter_map(|(name, value)| Some((name, value?)))
+    }
+
+    /// States the two tolerances of the header in `tolerances`. One that the
+    /// header does not state, or that is refused, keeps its default.
+    pub fn state_tolerances(&self, tolerances: &mut Tolerances) {
+        tolerances.linear = self.linear_tolerance().unwrap_or(tolerances.linear);
+        tolerances.angular = self.angular_tolerance().unwrap_or(tolerances.angular);
     }
 
     /// Major component of the encoded ACIS save-format version.
@@ -413,5 +381,42 @@ mod tests {
         }
         let (start, key_at) = stream(21_800, b"\x0b");
         assert_eq!(start, Some(key_at));
+    }
+
+    #[test]
+    fn a_refused_tolerance_keeps_its_default_beside_a_stated_one() {
+        let default = cadmpeg_ir::units::Tolerances::default();
+        for (linear, angular, refused) in [
+            (Some(2.0e-5), Some(-1.0), vec![("angular", -1.0)]),
+            (Some(0.0), Some(1.0e-3), vec![("linear", 0.0)]),
+            (Some(f64::MAX), None, vec![("linear", f64::MAX)]),
+            (None, None, vec![]),
+        ] {
+            let header = super::KernelHeader {
+                save_format_version: None,
+                entity_count: None,
+                flags: None,
+                product_family: None,
+                product_version: None,
+                save_date: None,
+                scale: None,
+                linear,
+                angular,
+            };
+            let mut tolerances = default;
+            header.state_tolerances(&mut tolerances);
+            let stated = |name| refused.iter().all(|(held, _)| *held != name);
+            let expected_linear = linear.filter(|_| stated("linear"));
+            let expected_angular = angular.filter(|_| stated("angular"));
+            assert_eq!(
+                tolerances.linear.get(),
+                expected_linear.map_or(default.linear.get(), |value| value * 10.0)
+            );
+            assert_eq!(
+                tolerances.angular.get(),
+                expected_angular.unwrap_or(default.angular.get())
+            );
+            assert_eq!(header.refused_tolerances().collect::<Vec<_>>(), refused);
+        }
     }
 }

@@ -310,7 +310,7 @@ fn t5_whole_table_admission_subtype_depth_passthrough_shells_and_withheld_bytes_
         "T5 withheld face marks shell unstated",
     );
     assert_eq!(
-        out_w.to_asm_brep_for_oracle().shells[0].unstated,
+        out_w.to_asm_brep().shells[0].unstated,
         Some(Unstated::Members)
     );
 
@@ -449,7 +449,7 @@ fn t6_pcurve_decoded_and_pcurve_restate_point_only_reverse_dep_and_veto() {
         "t6",
         "T6 step 1 outside restatement accepted",
     );
-    let brep1 = out1.to_asm_brep_for_oracle();
+    let brep1 = out1.to_asm_brep();
     assert_eq!(brep1.pcurves.len(), 1);
     let PcurveGeometry::Nurbs { nurbs } = &brep1.pcurves[0].geometry else {
         panic!("expected nurbs pcurve");
@@ -479,7 +479,7 @@ fn t6_pcurve_decoded_and_pcurve_restate_point_only_reverse_dep_and_veto() {
         "T6 step 2 point-only revision reverts PcurveRestate",
     );
     assert!(matches!(out2.plan(), AsmStepPlan::Incremental { .. }));
-    let brep2 = out2.to_asm_brep_for_oracle();
+    let brep2 = out2.to_asm_brep();
     let PcurveGeometry::Nurbs { nurbs } = &brep2.pcurves[0].geometry else {
         panic!("expected nurbs pcurve");
     };
@@ -498,7 +498,7 @@ fn t6_pcurve_decoded_and_pcurve_restate_point_only_reverse_dep_and_veto() {
         "t6-veto",
         "T6 whole_domain vetoes outside expansion",
     );
-    let brep3 = out3.to_asm_brep_for_oracle();
+    let brep3 = out3.to_asm_brep();
     let PcurveGeometry::Nurbs { nurbs } = &brep3.pcurves[0].geometry else {
         panic!("expected nurbs pcurve");
     };
@@ -517,7 +517,7 @@ fn t6_pcurve_decoded_and_pcurve_restate_point_only_reverse_dep_and_veto() {
         "t6-veto",
         "T6 whole_domain allows in-domain correction",
     );
-    let brep4 = out4.to_asm_brep_for_oracle();
+    let brep4 = out4.to_asm_brep();
     let ce5 = brep4
         .coedges
         .iter()
@@ -557,7 +557,7 @@ fn t6_pcurve_decoded_and_pcurve_restate_point_only_reverse_dep_and_veto() {
         "t6",
         "T6 selector 1->3 drops PcurveDecoded",
     );
-    let brep5 = out5.to_asm_brep_for_oracle();
+    let brep5 = out5.to_asm_brep();
     assert!(brep5.pcurves.is_empty());
     assert!(brep5.coedges[0].pcurves.is_empty());
 }
@@ -606,7 +606,7 @@ fn t7_cacheless_intcurve_recovery_and_sticky_undecoded_carrier() {
         "t7",
         "T7 exact analytic SSI plane-plane recovery",
     );
-    let brep1 = out1.to_asm_brep_for_oracle();
+    let brep1 = out1.to_asm_brep();
     assert!(
         brep1.curves.iter().any(|c| c.id.as_str().ends_with("#13")),
         "plane-plane SSI should recover curve #13"
@@ -628,7 +628,7 @@ fn t7_cacheless_intcurve_recovery_and_sticky_undecoded_carrier() {
         "t7",
         "T7 failed recovery sets R_UNDECODED_CARRIER",
     );
-    let brep2 = out2.to_asm_brep_for_oracle();
+    let brep2 = out2.to_asm_brep();
     assert_eq!(brep2.unknowns.len(), 1);
     assert_eq!(brep2.undecoded_procedural_curve_edges.len(), 1);
 
@@ -646,7 +646,7 @@ fn t7_cacheless_intcurve_recovery_and_sticky_undecoded_carrier() {
         "T7 plane edit re-recovers curve incrementally",
     );
     assert!(matches!(out3.plan(), AsmStepPlan::Incremental { .. }));
-    assert!(out3.to_asm_brep_for_oracle().unknowns.is_empty());
+    assert!(out3.to_asm_brep().unknowns.is_empty());
 }
 
 // ---------------------------------------------------------------------------
@@ -681,7 +681,7 @@ fn t8_radial_next_subshell_ancestry_and_transform_only_edits() {
         "t8",
         "T8 initial state",
     );
-    let brep1 = out1.to_asm_brep_for_oracle();
+    let brep1 = out1.to_asm_brep();
     assert!(brep1.bodies[0].transform.is_some());
     let ce7 = brep1
         .coedges
@@ -705,7 +705,7 @@ fn t8_radial_next_subshell_ancestry_and_transform_only_edits() {
     );
     assert!(matches!(out2.plan(), AsmStepPlan::Incremental { .. }));
     assert_eq!(
-        out2.to_asm_brep_for_oracle().bodies[0]
+        out2.to_asm_brep().bodies[0]
             .transform
             .expect("transform")
             .affine_rows()[0][3],
@@ -724,7 +724,7 @@ fn t8_radial_next_subshell_ancestry_and_transform_only_edits() {
         "t8",
         "T8 transform valid->undecodable",
     );
-    assert!(out2b.to_asm_brep_for_oracle().bodies[0].transform.is_none());
+    assert!(out2b.to_asm_brep().bodies[0].transform.is_none());
 
     // 2. Subshell ancestor edit: reparent subshell 25 from shell 2 -> shell 27!
     //    Descendant Face 4 record is UNCHANGED, yet Face 4's `Face.shell` MUST update to #27!
@@ -749,7 +749,7 @@ fn t8_radial_next_subshell_ancestry_and_transform_only_edits() {
         "T8 subshell ancestor edit updates descendant Face.shell",
     );
     let f4 = out3
-        .to_asm_brep_for_oracle()
+        .to_asm_brep()
         .faces
         .into_iter()
         .find(|f| f.id.as_str().ends_with("#4"))
@@ -772,7 +772,7 @@ fn t8_radial_next_subshell_ancestry_and_transform_only_edits() {
         "T8 partner face unreachable flips radial_next to self",
     );
     let ce7_after = out4
-        .to_asm_brep_for_oracle()
+        .to_asm_brep()
         .coedges
         .into_iter()
         .find(|c| c.id.as_str().ends_with("#7"))
@@ -801,10 +801,7 @@ fn t9_coedge_sense_flip_and_loopless_double_sided_sphere_purpose_unit_vs_state()
         "t9",
         "T9 initial solid",
     );
-    assert_eq!(
-        out1.to_asm_brep_for_oracle().bodies[0].kind,
-        BodyKind::Solid
-    );
+    assert_eq!(out1.to_asm_brep().bodies[0].kind, BodyKind::Solid);
 
     let ce9_flipped = coedge_rec(9, 10, 10, 7, 11, false, 6, -1);
     let mut recs_sheet = recs_solid.clone();
@@ -818,10 +815,7 @@ fn t9_coedge_sense_flip_and_loopless_double_sided_sphere_purpose_unit_vs_state()
         "t9",
         "T9 coedge sense flip Solid -> Sheet",
     );
-    assert_eq!(
-        out2.to_asm_brep_for_oracle().bodies[0].kind,
-        BodyKind::Sheet
-    );
+    assert_eq!(out2.to_asm_brep().bodies[0].kind, BodyKind::Sheet);
 
     let ce9_restored = coedge_rec(9, 10, 10, 7, 11, true, 6, -1);
     let out3 = run_step_and_assert_oracle(
@@ -833,10 +827,7 @@ fn t9_coedge_sense_flip_and_loopless_double_sided_sphere_purpose_unit_vs_state()
         "t9",
         "T9 coedge sense flip Sheet -> Solid",
     );
-    assert_eq!(
-        out3.to_asm_brep_for_oracle().bodies[0].kind,
-        BodyKind::Solid
-    );
+    assert_eq!(out3.to_asm_brep().bodies[0].kind, BodyKind::Solid);
 
     // 2. Loopless double-sided sphere (`double_sided = false` constantly in Purpose::Unit,
     //    including StepPlan::DecodeWhole; `Sheet` ONLY under Purpose::State fallback!).
@@ -858,10 +849,7 @@ fn t9_coedge_sense_flip_and_loopless_double_sided_sphere_purpose_unit_vs_state()
         "t9-sphere",
         "T9 loopless double-sided sphere Purpose::Unit",
     );
-    assert_eq!(
-        out_inc.to_asm_brep_for_oracle().bodies[0].kind,
-        BodyKind::Solid
-    );
+    assert_eq!(out_inc.to_asm_brep().bodies[0].kind, BodyKind::Solid);
 
     // Forced `DecodeWhole` MUST also stay `BodyKind::Solid`!
     let arena = DecodeArena::new();
@@ -883,10 +871,7 @@ fn t9_coedge_sense_flip_and_loopless_double_sided_sphere_purpose_unit_vs_state()
             1,
         )
         .expect("whole unit decode");
-    assert_eq!(
-        out_whole.to_asm_brep_for_oracle().bodies[0].kind,
-        BodyKind::Solid
-    );
+    assert_eq!(out_whole.to_asm_brep().bodies[0].kind, BodyKind::Solid);
 
     // `decode_whole_unit_local` -> `Solid`; `decode_whole_state_local` -> `Sheet`!
     let unit_local = decode_whole_unit_local(
@@ -946,7 +931,7 @@ fn t10_attribute_edits_converging_first_claim_and_scoped_local_attr_refs() {
         "t10",
         "T10 initial converging chains",
     );
-    let brep1 = out1.to_asm_brep_for_oracle();
+    let brep1 = out1.to_asm_brep();
     assert_eq!(brep1.bodies[0].name.as_deref(), Some("BodyAlpha"));
     let attr32 = brep1
         .attributes
@@ -975,7 +960,7 @@ fn t10_attribute_edits_converging_first_claim_and_scoped_local_attr_refs() {
     );
     assert!(matches!(out2.plan(), AsmStepPlan::Incremental { .. }));
     assert_eq!(
-        out2.to_asm_brep_for_oracle().bodies[0].name.as_deref(),
+        out2.to_asm_brep().bodies[0].name.as_deref(),
         Some("BodyBeta")
     );
 
@@ -995,7 +980,7 @@ fn t10_attribute_edits_converging_first_claim_and_scoped_local_attr_refs() {
     );
     assert!(matches!(out3.plan(), AsmStepPlan::Incremental { .. }));
     let attr32_after = out3
-        .to_asm_brep_for_oracle()
+        .to_asm_brep()
         .attributes
         .into_iter()
         .find(|a| a.id.as_str().ends_with("#32"))
@@ -1028,7 +1013,7 @@ fn t10_attribute_edits_converging_first_claim_and_scoped_local_attr_refs() {
             1,
         )
         .expect("scoped step");
-    let scoped_brep = scoped_out.to_asm_brep_for_oracle();
+    let scoped_brep = scoped_out.to_asm_brep();
     assert_eq!(
         scoped_brep.bodies[0].id.as_str(),
         "f3d:brep/blob-7/brep:entity#0"
@@ -1119,7 +1104,7 @@ fn t11_wire_endpoint_reachability_and_saved_edge_unit_emission_and_reversion() {
     );
     assert!(
         !out1
-            .to_asm_brep_for_oracle()
+            .to_asm_brep()
             .points
             .iter()
             .any(|p| p.id.as_str().ends_with("#53")),
@@ -1139,7 +1124,7 @@ fn t11_wire_endpoint_reachability_and_saved_edge_unit_emission_and_reversion() {
         "t11",
         "T11 wire-only edge introduces newly reached endpoints",
     );
-    let brep2 = out2.to_asm_brep_for_oracle();
+    let brep2 = out2.to_asm_brep();
     assert!(brep2.points.iter().any(|p| p.id.as_str().ends_with("#53")));
     assert!(brep2
         .vertices
@@ -1163,7 +1148,7 @@ fn t11_wire_endpoint_reachability_and_saved_edge_unit_emission_and_reversion() {
         "t11",
         "T11 SavedEdgeUnit emits synthetic saved-edge body/region/shell",
     );
-    let brep3 = out3.to_asm_brep_for_oracle();
+    let brep3 = out3.to_asm_brep();
     assert!(
         brep3
             .bodies
@@ -1185,7 +1170,7 @@ fn t11_wire_endpoint_reachability_and_saved_edge_unit_emission_and_reversion() {
         "T11 SavedEdgeUnit reverts on re-attachment",
     );
     assert!(!out4
-        .to_asm_brep_for_oracle()
+        .to_asm_brep()
         .bodies
         .iter()
         .any(|b| b.id.as_str().contains("saved-edge-body#12")));
@@ -1256,7 +1241,7 @@ fn t12_reversed_curve_payload_ident_point_edge_and_body_ordinal_shift() {
         "t12",
         "T12 reversed curve + point-edge + payload-ident + unequal neg edge",
     );
-    let brep1 = out1.to_asm_brep_for_oracle();
+    let brep1 = out1.to_asm_brep();
     assert!(brep1
         .curves
         .iter()
@@ -1288,7 +1273,7 @@ fn t12_reversed_curve_payload_ident_point_edge_and_body_ordinal_shift() {
         "T12 point-only edit regenerates point-edge carrier",
     );
     let pe_curve = out2
-        .to_asm_brep_for_oracle()
+        .to_asm_brep()
         .curves
         .into_iter()
         .find(|c| c.id.as_str().ends_with("point-edge-curve#25"))
@@ -1315,7 +1300,7 @@ fn t12_reversed_curve_payload_ident_point_edge_and_body_ordinal_shift() {
         "t12",
         "T12 lower-index keyed body shifts ordinals",
     );
-    let brep3 = out3.to_asm_brep_for_oracle();
+    let brep3 = out3.to_asm_brep();
     assert_eq!(brep3.body_native_keys.len(), 2);
     assert_eq!(brep3.body_native_keys[0].record_index, 50);
     assert_eq!(brep3.body_native_keys[0].body_ordinal, 0);

@@ -75,6 +75,73 @@ fn a_chain_without_the_present_container_does_not_pose_the_occurrence() {
 }
 
 #[test]
+fn a_chain_through_a_sourced_frame_outside_its_container_still_poses_the_occurrence() {
+    const EMPTY: (u64, u64) = (170, 171);
+    const BESIDE: u64 = 700;
+    let (carriers, mut components) = fixture(1);
+    components.get_mut(STREAM).unwrap().roots.insert(
+        EMPTY.0,
+        ComponentDefinition {
+            root_entity: EMPTY.1,
+            context_uuid: guid("00000000-0000-4000-8000-000000000170"),
+            name: None,
+        },
+    );
+    let source = std::num::NonZeroU64::new(90).unwrap();
+    let mut plain = carrier(
+        BESIDE,
+        "00000000-0000-4000-8000-000000000007",
+        DesignComponentOccurrencePlacement::Base,
+        101,
+    );
+    plain.component_record_index = EMPTY.0;
+    let sourced = plain.clone().with_source_record(source).unwrap();
+    let id = leaf(&carriers);
+    let stored = world(&project(&carriers, &components, &[]), &id);
+    // The first chain has the frame outside its container, the second one has
+    // the target outside the component that the frame places.
+    for chain in [&[BESIDE, LEAF][..], &[MODULE, BESIDE, LEAF]] {
+        let path = chained(900, LEAF, chain, old_pose());
+        for (beside, posed) in [(None, true), (Some(&sourced), true), (Some(&plain), false)] {
+            let carriers = carriers.iter().chain(beside).cloned().collect::<Vec<_>>();
+            let projection = project(&carriers, &components, std::slice::from_ref(&path));
+            let expected = if posed {
+                millimetres(old_pose())
+            } else {
+                stored
+            };
+            assert_close(world(&projection, &id), expected);
+            assert_eq!(
+                has(&projection, F3dLossCode::LocalOccurrencePathPoseSuperseded),
+                !posed
+            );
+            assert_eq!(
+                has(&projection, F3dLossCode::LocalOccurrenceCarrierAssumed),
+                posed && beside.is_some()
+            );
+        }
+    }
+    // A sourced target follows the rule of the chain.
+    let carriers = carriers
+        .into_iter()
+        .map(|carrier| {
+            if u64::from(carrier.record_index) == LEAF {
+                carrier.with_source_record(source).unwrap()
+            } else {
+                carrier
+            }
+        })
+        .collect::<Vec<_>>();
+    let path = chained(900, LEAF, &[LEAF], old_pose());
+    let projection = project(&carriers, &components, &[path]);
+    assert_close(world(&projection, &id), stored);
+    assert!(has(
+        &projection,
+        F3dLossCode::LocalOccurrencePathPoseSuperseded
+    ));
+}
+
+#[test]
 fn a_chain_that_cannot_be_followed_leaves_the_listed_elements_to_decide() {
     let (carriers, components) = fixture(1);
     for chain in [&[UNKNOWN, LEAF][..], &[CHILD]] {

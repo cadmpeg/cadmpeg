@@ -12,7 +12,8 @@ use cadmpeg_ir::ids::{EdgeId, FaceId};
 use cadmpeg_ir::index::ModelIndex;
 
 use crate::boundary::{EdgeSamples, Sampled};
-use crate::face::{FaceMesh, Refusal};
+use crate::face::FaceMesh;
+use crate::refusal::Refusal;
 use crate::Options;
 
 pub(crate) enum Pending<R> {

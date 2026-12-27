@@ -293,44 +293,30 @@ pub fn truncated_smbh() -> Result<Vec<u8>, ZipError> {
 }
 
 pub fn f3d_with_smbh(smbh: &[u8]) -> Result<Vec<u8>, ZipError> {
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
-    zip.start_file("Manifest.dat", stored)?;
-    zip.write_all(b"synthetic-manifest")?;
-    zip.start_file("FusionAssetName[Active]/Breps.BlobParts/Body1.smbh", stored)?;
-    zip.write_all(smbh)?;
-    Ok(zip.finish()?.into_inner())
+    cadmpeg_codec_f3d::fuzz::archive_with_smbh(smbh)
+        .map_err(|error| ZipError::Io(io::Error::other(error.to_string())))
 }
 
 pub fn synthetic_f3d(include_smbh: bool) -> Result<Vec<u8>, ZipError> {
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
-    let deflated = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
-
     let folder = "FusionAssetName[Active]";
-    zip.start_file("Manifest.dat", stored)?;
-    zip.write_all(b"synthetic-manifest")?;
-
-    if include_smbh {
-        zip.start_file(format!("{folder}/Breps.BlobParts/Body1.smbh"), deflated)?;
-        zip.write_all(&synthetic_smbh()?)?;
-    }
-
+    let smbh = synthetic_smbh()?;
     let mut smb = synthetic_smbh()?;
     smb.truncate(60);
-    zip.start_file(format!("{folder}/Breps.BlobParts/Body1.smb"), stored)?;
-    zip.write_all(&smb)?;
-
-    zip.start_file(
-        format!("{folder}/FusionDesignSegmentType1/BulkStream.dat"),
-        stored,
-    )?;
-    zip.write_all(b"design-bulk")?;
-
-    zip.start_file(format!("{folder}/Previews/thumbnail.png"), stored)?;
-    zip.write_all(b"\x89PNG")?;
-
-    Ok(zip.finish()?.into_inner())
+    let thumbnail = b"\x89PNG";
+    let smb_name = format!("{folder}/Breps.BlobParts/Body1.smb");
+    let bulk_name = format!("{folder}/FusionDesignSegmentType1/BulkStream.dat");
+    let preview_name = format!("{folder}/Previews/thumbnail.png");
+    let smbh_name = format!("{folder}/Breps.BlobParts/Body1.smbh");
+    let mut members = vec![
+        (smb_name.as_str(), smb.as_slice()),
+        (bulk_name.as_str(), b"design-bulk".as_slice()),
+        (preview_name.as_str(), thumbnail.as_slice()),
+    ];
+    if include_smbh {
+        members.insert(0, (smbh_name.as_str(), smbh.as_slice()));
+    }
+    cadmpeg_codec_f3d::fuzz::archive_with_members(&members)
+        .map_err(|error| ZipError::Io(io::Error::other(error.to_string())))
 }
 
 #[cfg(test)]

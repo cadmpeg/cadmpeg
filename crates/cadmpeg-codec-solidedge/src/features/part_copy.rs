@@ -16,9 +16,11 @@ use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 
-use super::{feature_id, feature_indices, function_span, sole_changing_feature, Kind, Listed};
 use crate::assembly::{site_definition, site_document, SITE_CLASSES};
 use crate::container::DocStreams;
+use crate::feature_list::{
+    feature_id, feature_indices, function_span, sole_changing_feature, Kind, Listed,
+};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
 
@@ -79,9 +81,8 @@ pub(super) fn project<'a>(
                 object.bytes,
                 end.checked_add(crate::layout::part_copy::SOURCE)?,
             )?;
-            let source = cluster.object(source_id)?;
-            (types.class_name(source.form, source.flags) == Some("CLSID_JMPartReference"))
-                .then_some((object, end, source))
+            let source = cluster.object_of_class(types, source_id, "CLSID_JMPartReference")?;
+            Some((object, end, source))
         });
         let Some((object, end, source)) = source_and_object else {
             let feature = &mut ir.design.features[index];
@@ -94,19 +95,10 @@ pub(super) fn project<'a>(
             }
             continue;
         };
-        let reference = |offset: usize| {
-            let id = View::u32_le_at(object.bytes, end.checked_add(offset)?)?;
-            cluster.object(id)
-        };
         let mut native_options = BTreeMap::new();
         let mut scales = Vec::new();
         let site = View::u32_le_at(source.bytes, crate::layout::part_reference::SITE)
-            .and_then(|id| cluster.object(id))
-            .filter(|o| {
-                types
-                    .class_name(o.form, o.flags)
-                    .is_some_and(|name| SITE_CLASSES.contains(&name))
-            });
+            .and_then(|id| cluster.object_of_classes(types, id, &SITE_CLASSES));
         let document = match site {
             Some(site) => source_document(ctx, snapshot, site.id, &mut known, ir, losses)?,
             None => None,
@@ -127,9 +119,10 @@ pub(super) fn project<'a>(
             (crate::layout::part_copy::DOUBLE_3, "copy_scale_z"),
             (crate::layout::part_copy::DOUBLE_4, "copy_double_4"),
         ] {
-            let value = reference(offset)
-                .filter(|o| types.class_name(o.form, o.flags) == Some("Double Value Object"))
-                .and_then(|o| View::f64_le_at(o.bytes, crate::layout::double_value::VALUE))
+            let value = end
+                .checked_add(offset)
+                .and_then(|at| View::u32_le_at(object.bytes, at))
+                .and_then(|id| crate::slots::double_object(cluster, types, id))
                 .and_then(FiniteReal::new);
             if value.is_none() {
                 unread.push(name);

@@ -218,7 +218,7 @@ impl UnitSymbol {
 
 /// The authoring unit system of a definition: the units the source document
 /// displays and types values in.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct UnitSystem {

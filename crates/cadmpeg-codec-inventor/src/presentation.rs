@@ -12,12 +12,12 @@ use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::Color;
 
-use crate::assembly::count_unresolved;
 use crate::pmdc::{PmDcPairedReferenceList, PmDcReference};
 use crate::reader::Cursor;
 use crate::record_identity::{Located, RecordIdentity};
 use crate::record_issue::{RecordIssue, RecordIssueFamily};
 use crate::rse::{RecordReferenceTargets, RseInventory, SegmentKind};
+use crate::unresolved::count_unresolved;
 
 const DEFAULT_STYLE_TYPE: [u8; 16] = [
     0xcd, 0xec, 0xfb, 0x11, 0xd1, 0x11, 0x6b, 0x25, 0x00, 0x08, 0xeb, 0xbb, 0x21, 0xed, 0xdc, 0x09,
@@ -349,13 +349,14 @@ fn project_face_bindings(
     }
     let mut collections = std::collections::HashMap::new();
     for collection in &inventory.graphics_style_collections {
-        collections
-            .entry((
+        cadmpeg_core::decode::insert_unique(
+            &mut collections,
+            (
                 collection.identity.segment_token.as_str(),
                 collection.identity.record_ordinal,
-            ))
-            .and_modify(|entry| *entry = None)
-            .or_insert(Some(collection));
+            ),
+            collection,
+        );
     }
     let mut styles = std::collections::HashMap::new();
     for style in &inventory.graphics_primary_color_styles {

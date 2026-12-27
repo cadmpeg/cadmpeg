@@ -37,7 +37,7 @@ use serde_json::Value;
 use crate::CadIr;
 
 /// One differing source attribute.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct AttributeChange {
     /// Attribute key.
@@ -53,7 +53,7 @@ pub struct AttributeChange {
 }
 
 /// Changes in the two documents' source metadata.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[non_exhaustive]
 pub struct SourceDiff {
@@ -287,7 +287,7 @@ impl JsonSchema for ArenaKind {
 }
 
 /// Changes within one entity arena.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[non_exhaustive]
 pub struct ArenaDiff {
@@ -302,7 +302,7 @@ pub struct ArenaDiff {
 }
 
 /// Structural changes between two IR documents.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, cadmpeg_derive::New)]
 #[non_exhaustive]
 pub struct IrDiff {
     /// `(left, right)` tolerances, present only when the two documents' tolerances differ.

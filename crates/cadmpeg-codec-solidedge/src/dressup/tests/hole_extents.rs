@@ -100,6 +100,37 @@ fn finite_both_sides_hole_places_each_start_and_keeps_each_depth() {
 }
 
 #[test]
+fn six_mm_both_sides_hole_removes_a_twenty_mm_cylinder() {
+    for depth_slot in [None, Some(Slot::Dim(0.01)), Some(Slot::Double(0.01))] {
+        let extra: Vec<_> = depth_slot
+            .map(|slot| (264, Dress::Value(slot)))
+            .into_iter()
+            .collect();
+        let result = hole_with(
+            HoleProps {
+                depth: if depth_slot.is_some() { 0.004 } else { 0.01 },
+                ..props(0, 0.006)
+            },
+            13.0,
+            3.0,
+            &[[0.0, 0.0]],
+            &extra,
+        );
+        let h = hole(&result);
+        let start_z = placed(h)[0][2];
+        let stop_z = start_z + drills_z(h) * extent_mm(h);
+        assert!(near(start_z, 10.0));
+        assert!(near(stop_z, -10.0));
+        let cut_length = start_z.max(stop_z).min(25.0) - start_z.min(stop_z).max(-25.0);
+        let radius = mm(bore(h).diameter.as_ref()) / 2.0;
+        let removed_volume = std::f64::consts::PI * radius.powi(2) * cut_length;
+        let expected_volume = std::f64::consts::PI * 9.0 * 20.0;
+        assert!(near(removed_volume, expected_volume));
+        assert_eq!(design_errors(&result), Vec::<String>::new());
+    }
+}
+
+#[test]
 fn plain_hole_between_planes_uses_both_planes_in_either_order() {
     for (from, to, sign) in [
         (0.009, -0.016, -1.0),

@@ -15,7 +15,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use cadmpeg_parasolid::records::primary::Node;
 
-use crate::geometry::{self, Nodes};
+use crate::carrier::{self, Nodes};
 
 const EPS_PLANAR_SUPPORT_MM: f64 = 1.0e-9;
 
@@ -75,7 +75,7 @@ pub(crate) fn planar_nurbs_support(nodes: &Nodes<'_>, node: Node<'_>) -> bool {
         .flatten()
         .filter_map(|index| nodes.get(&index).copied())
         .filter(|support| support.kind() == cadmpeg_parasolid::records::node_type::B_SURFACE)
-        .filter_map(|support| geometry::surface(nodes, support))
+        .filter_map(|support| carrier::surface(nodes, support))
         .any(|surface| surface.solved().and_then(plane_support).is_some())
 }
 
@@ -91,7 +91,7 @@ pub(crate) fn nurbs_isoline(
         nodes
             .get(&index)
             .copied()
-            .and_then(|node| geometry::surface(nodes, node))
+            .and_then(|node| carrier::surface(nodes, node))
     });
     let [Some(SurfaceGeometry::Solved(first)), Some(SurfaceGeometry::Solved(second))] = surfaces
     else {
@@ -121,8 +121,8 @@ pub(crate) fn curve(nodes: &Nodes<'_>, node: Node<'_>) -> Result<CurveGeometry, 
     let support_reversed =
         (first.char("sense") == Some(b'-')) != (second.char("sense") == Some(b'-'));
     let [Some(SurfaceGeometry::Solved(first)), Some(SurfaceGeometry::Solved(second))] = [
-        geometry::surface(nodes, first),
-        geometry::surface(nodes, second),
+        carrier::surface(nodes, first),
+        carrier::surface(nodes, second),
     ] else {
         return Err("support carriers are unsupported");
     };

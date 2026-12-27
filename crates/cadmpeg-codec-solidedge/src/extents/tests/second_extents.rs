@@ -67,8 +67,16 @@ fn recognized_second_extent_refuses_wrong_side_unread_depth_and_unsupported_kind
         (Slot::Double(13.0), Slot::Double(1.0), Slot::Empty),
         (Slot::Double(13.0), Slot::Double(1.0), Slot::Dim(0.0)),
         (Slot::Double(13.0), Slot::Double(1.0), Slot::Double(-0.003)),
-        (Slot::Double(13.0), Slot::Double(1.0), Slot::Double(f64::NAN)),
-        (Slot::Double(13.0), Slot::Double(1.0), Slot::Double(f64::INFINITY)),
+        (
+            Slot::Double(13.0),
+            Slot::Double(1.0),
+            Slot::Double(f64::NAN),
+        ),
+        (
+            Slot::Double(13.0),
+            Slot::Double(1.0),
+            Slot::Double(f64::INFINITY),
+        ),
         (Slot::Double(15.0), Slot::Double(1.0), Slot::Empty),
         (Slot::Double(72.0), Slot::Double(1.0), Slot::Empty),
     ];
@@ -136,7 +144,7 @@ fn symmetric_first_extent_keeps_its_total_measure() {
 fn sheet_cut_option_is_not_a_second_extent_even_when_it_matches_a_kind() {
     use crate::test_support::sheet_cutout::sheet_cutout_document;
     let result = decode(sheet_cutout_document(
-        crate::features::SHEET_CUTOUT_FUNCTION,
+        crate::feature_list::SHEET_CUTOUT_FUNCTION,
         1,
         Slot::Double(13.0),
         None,

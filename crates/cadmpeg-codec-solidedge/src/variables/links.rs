@@ -21,9 +21,11 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::{same_value, BoundParam};
-use crate::dressup::{round_radius_offset, round_set_count};
+use crate::dressup::{
+    chamfer_first_offset, chamfer_set_count, round_radius_offset, round_set_count,
+};
 use crate::extents::extrude_profile_shift;
-use crate::features::{construction_function, feature_id, function_span};
+use crate::feature_list::{construction_function, feature_id, function_span};
 use crate::layout::{
     chamfer_slots, construction_extrude_slots, contour_slots, extent_slots, helix_options,
     hole_slots, insert_bend_slots, revolve_slots, scale_body, thin_wall_slots,
@@ -47,6 +49,8 @@ enum SlotOffset {
     ExtrudeProfileShifted(usize),
     TabThickness { is_tab: bool },
     RoundSetRadii,
+    ChamferFirst,
+    ChamferSecond,
 }
 
 #[derive(Clone, Copy)]
@@ -98,14 +102,14 @@ const PARAM_LINKS: &[ParamSlotSpec] = &[
     },
     ParamSlotSpec {
         class_kind: FeatureClassKind::Part,
-        function: crate::features::SHEET_CUTOUT_FUNCTION,
+        function: crate::feature_list::SHEET_CUTOUT_FUNCTION,
         offset: SlotOffset::ExtrudeProfileShifted(extent_slots::DEPTH),
         input: FeatureInput::ExtrudeDepth,
         input_name: "depth",
     },
     ParamSlotSpec {
         class_kind: FeatureClassKind::Construction,
-        function: crate::construction_features::EXTRUDE_FUNCTION,
+        function: crate::feature_list::EXTRUDE_FUNCTION,
         offset: SlotOffset::Fixed(construction_extrude_slots::DEPTH),
         input: FeatureInput::ExtrudeDepth,
         input_name: "depth",
@@ -176,14 +180,14 @@ const PARAM_LINKS: &[ParamSlotSpec] = &[
     ParamSlotSpec {
         class_kind: FeatureClassKind::Part,
         function: "JMChamferFunction",
-        offset: SlotOffset::Fixed(chamfer_slots::FIRST),
+        offset: SlotOffset::ChamferFirst,
         input: FeatureInput::ChamferFirst,
         input_name: "first setback",
     },
     ParamSlotSpec {
         class_kind: FeatureClassKind::Part,
         function: "JMChamferFunction",
-        offset: SlotOffset::Fixed(chamfer_slots::SECOND),
+        offset: SlotOffset::ChamferSecond,
         input: FeatureInput::ChamferSecond,
         input_name: "second setback or angle",
     },
@@ -314,10 +318,10 @@ pub(super) fn link_feature_inputs(
 
     for (object, idx) in objects {
         let Some((class_kind, function, end)) = (match types.class_name(object.form, object.flags) {
-            Some(crate::features::PART_CLASS) => {
+            Some(crate::feature_list::PART_CLASS) => {
                 function_span(&object).map(|(name, end)| (FeatureClassKind::Part, name, end))
             }
-            Some(crate::features::CONSTRUCTION_CLASS) => construction_function(object.bytes)
+            Some(crate::feature_list::CONSTRUCTION_CLASS) => construction_function(object.bytes)
                 .map(|(name, end)| (FeatureClassKind::Construction, name, end)),
             _ => None,
         }) else {
@@ -387,6 +391,19 @@ pub(super) fn link_feature_inputs(
                             break;
                         };
                         resolve_at(slot_oid, set_index);
+                    }
+                }
+                SlotOffset::ChamferFirst => {
+                    let count = chamfer_set_count(cluster, types, &object, end);
+                    if let Some(slot_oid) = chamfer_first_offset(count).and_then(slot_id) {
+                        resolve_at(slot_oid, 0);
+                    }
+                }
+                SlotOffset::ChamferSecond => {
+                    if chamfer_set_count(cluster, types, &object, end) == 1 {
+                        if let Some(slot_oid) = slot_id(chamfer_slots::SECOND) {
+                            resolve_at(slot_oid, 0);
+                        }
                     }
                 }
             }
@@ -571,7 +588,8 @@ fn resolve_feature_slot(
             }
         }
         (FeatureInput::ChamferFirst, FeatureOperation::Chamfer(chamfer)) => {
-            if let Some(set) = chamfer.sets.first_mut() {
+            // The sets share the slot, so the first mismatch states it for all.
+            for set in &mut chamfer.sets {
                 let target = match &mut set.size {
                     Some(
                         ChamferSize::Distance(dim @ Dimension::Literal(_))
@@ -589,6 +607,9 @@ fn resolve_feature_slot(
                 if let Some(dim) = target {
                     if let Dimension::Literal(len) = *dim {
                         ctx.bind(dim, len.get(), LEN_POS, param, param_value, losses);
+                    }
+                    if matches!(dim, Dimension::Literal(_)) {
+                        break;
                     }
                 }
             }
@@ -1328,7 +1349,7 @@ mod tests {
         ));
         let mut members = Vec::new();
         for (idx, operation) in ops.into_iter().enumerate() {
-            let fid = crate::features::feature_id(u32::try_from(idx + 100).unwrap());
+            let fid = crate::feature_list::feature_id(u32::try_from(idx + 100).unwrap());
             members.push(Member::Feature(fid.clone()));
             ir.design.features.push(Feature {
                 id: fid,

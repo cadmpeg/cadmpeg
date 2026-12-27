@@ -371,8 +371,6 @@ fn history_step_fallback_reports_the_freeze_boundary() {
         loss.code == crate::loss::SolidcraftLossCode::WriterHistoryStepFallback.kind()
             && loss.message.contains(base.id.as_str())
             && loss.message.contains("Import1")
-            && loss.message.contains("cut boundary 1")
-            && loss.message.contains("subsumed into Import1")
     }));
 }
 

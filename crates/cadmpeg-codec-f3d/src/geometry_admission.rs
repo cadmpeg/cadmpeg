@@ -45,11 +45,12 @@ impl Note {
                 } else {
                     "its parameter is its vertex's projection onto the line"
                 };
-                F3dLossCode::LineEndpointOffCarrier
-                    .note(format!("Edge {key} endpoint {end} is off its line carrier; {parameter}"))
+                F3dLossCode::LineEndpointOffCarrier.note(format!(
+                    "Edge {key} endpoint {end} is off its line carrier; {parameter}"
+                ))
             }
             Self::SupportChart { side, .. } => F3dLossCode::ProceduralSupportChartUnresolved.note(
-                format!("Curve {key} support side {side} retains its native support fields without a neutral surface chart"),
+                cadmpeg_asm::brep::loss::unmapped_support_chart_message(key, *side),
             ),
             Self::SpringPcurve { .. } => F3dLossCode::SpringSupportPcurveUnresolved.note(format!(
                 "Curve {key} retains native support pcurves whose endpoint relation is unresolved"
@@ -195,10 +196,7 @@ pub(crate) fn spring_supports(
     let mut owners = FastMap::default();
     for curve in &ir.geometry.curves {
         if let Some(construction) = curve.geometry.procedural_construction() {
-            owners
-                .entry(construction)
-                .and_modify(|owner| *owner = None)
-                .or_insert(Some(curve));
+            cadmpeg_core::decode::insert_unique(&mut owners, construction, curve);
         }
     }
     let mut candidates = Vec::new();
@@ -367,21 +365,6 @@ pub(crate) fn compute_edge_projection(
             }),
     );
     (Some(parameters), out)
-}
-
-pub(crate) fn project_edge(
-    edge: &mut cadmpeg_ir::topology::Edge,
-    linear: f64,
-    line: Option<&cadmpeg_ir::geometry::analytic::LineCurve>,
-    ends: [End<'_>; 2],
-) -> Result<Projection, CodecError> {
-    let (parameters, out) = compute_edge_projection(edge, linear, line, ends);
-    if let Some(parameters) = parameters {
-        edge.carrier =
-            cadmpeg_ir::topology::EdgeCarrier::new(edge.curve().cloned(), Some(parameters))
-                .map_err(CodecError::malformed)?;
-    }
-    Ok(out)
 }
 
 pub(crate) fn record_projected(coverage: &mut cadmpeg_ir::report::decode::Coverage, count: usize) {

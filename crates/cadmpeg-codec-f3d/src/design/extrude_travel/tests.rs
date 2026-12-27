@@ -525,6 +525,29 @@ fn the_reach_is_the_start_offset_and_the_longer_side() {
 }
 
 #[test]
+fn the_distance_between_the_ends_is_the_sum_of_two_sides() {
+    let drafted = TravelEnd::Distance {
+        length: 9.0,
+        drafted: true,
+    };
+    for (sides, apart) in [
+        (TravelSides::One(distance(-4.0)), Some(4.0)),
+        (TravelSides::Symmetric(distance(4.0)), Some(4.0)),
+        (TravelSides::Two(distance(4.0), drafted), Some(13.0)),
+        (TravelSides::Two(distance(4.0), TravelEnd::ThroughAll), None),
+        (TravelSides::Unread, None),
+    ] {
+        let travel = ExtrudeTravel {
+            operation: DesignExtrudeOperation::Join,
+            reversed: None,
+            start: TravelStart::Unread,
+            sides,
+        };
+        assert_eq!(travel.distance(), apart);
+    }
+}
+
+#[test]
 fn a_distance_that_disagrees_with_its_lane_is_unread() {
     let along = |stored| {
         with_lanes(

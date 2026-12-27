@@ -21,7 +21,8 @@ use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
 
-use crate::history::{Curve, Sketch, Vec2};
+use crate::frame::Vec2;
+use crate::sketch::{Curve, Sketch};
 use crate::stored_body::{height, placed, StoredFace, Unproven};
 
 const BORDER_PARTS: u32 = 16;

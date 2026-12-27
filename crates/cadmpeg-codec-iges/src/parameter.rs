@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parameter Data assembly and count-driven token spans.
 
-use crate::attribute_table;
+pub(crate) mod attribute_table;
+
 use crate::card::{
     counted_string, right_justified_number, CardScan, CountedString, CountedStringFault,
     FramingDefect, FramingRecoveries, PhysicalLine, Section,
@@ -40,12 +41,16 @@ pub(crate) enum TokenValue {
     Omitted,
     Integer(i64),
     Real(FiniteReal),
-    String(cadmpeg_ir::native::bytes::NativeBytes),
+    String(Box<cadmpeg_ir::native::bytes::NativeBytes>),
     /// The field boundaries are known, but its literal cannot be interpreted.
     Unreadable(ParameterDefect),
 }
 
 impl TokenValue {
+    pub(crate) fn string(bytes: Vec<u8>) -> Self {
+        Self::String(Box::new(bytes.into()))
+    }
+
     fn as_integer(&self) -> Option<i64> {
         match self {
             Self::Integer(value) => Some(*value),
@@ -79,7 +84,50 @@ impl TokenValue {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Token {
     pub(crate) value: TokenValue,
-    pub(crate) span: Range<usize>,
+    span_start: u32,
+    span_end: u32,
+}
+
+const _: () = assert!(std::mem::size_of::<Token>() == 24);
+
+impl Token {
+    fn new(value: TokenValue, span: Range<usize>) -> Result<Self, TokenizeFailure> {
+        let span_start = u32::try_from(span.start).map_err(|_| {
+            TokenizeFailure::Error(CodecError::malformed("IGES parameter record exceeds 4 GiB"))
+        })?;
+        let span_end = u32::try_from(span.end).map_err(|_| {
+            TokenizeFailure::Error(CodecError::malformed("IGES parameter record exceeds 4 GiB"))
+        })?;
+        Ok(Self {
+            value,
+            span_start,
+            span_end,
+        })
+    }
+
+    #[inline]
+    pub(crate) const fn span_start(&self) -> usize {
+        cadmpeg_core::decode::index_from_u32(self.span_start)
+    }
+
+    #[inline]
+    pub(crate) const fn span_end(&self) -> usize {
+        cadmpeg_core::decode::index_from_u32(self.span_end)
+    }
+
+    #[inline]
+    pub(crate) fn span(&self) -> Range<usize> {
+        self.span_start()..self.span_end()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn from_test(value: TokenValue, span: Range<usize>) -> Self {
+        Self {
+            value,
+            span_start: u32::try_from(span.start).expect("test token span fits u32"),
+            span_end: u32::try_from(span.end).expect("test token span fits u32"),
+        }
+    }
 }
 
 impl Serialize for Token {
@@ -91,8 +139,8 @@ impl Serialize for Token {
             value: &'a TokenValue,
         }
         Wire {
-            end: self.span.end,
-            start: self.span.start,
+            end: self.span_end(),
+            start: self.span_start(),
             value: &self.value,
         }
         .serialize(serializer)
@@ -105,6 +153,8 @@ pub(crate) struct ParameterRecord {
     pub(crate) line_range: Range<u32>,
     pub(crate) bytes: Vec<u8>,
     tokens: Vec<Token>,
+    token_count: usize,
+    unreadable_defects: Option<Box<[(usize, ParameterDefect)]>>,
     parameter_end: usize,
     pub(crate) comment: Vec<u8>,
 }
@@ -275,6 +325,43 @@ impl ParameterRecord {
         &self.tokens
     }
 
+    /// Release the lexical token buffer after geometry projection has consumed
+    /// it, preserving any unreadable-field defects for loss reporting.
+    pub(crate) fn clear_tokens(&mut self) {
+        if self.tokens.is_empty() {
+            return;
+        }
+        let defects: Vec<(usize, ParameterDefect)> = self
+            .tokens
+            .iter()
+            .enumerate()
+            .filter_map(|(index, token)| match token.value {
+                TokenValue::Unreadable(defect) => Some((index, defect)),
+                _ => None,
+            })
+            .collect();
+        self.unreadable_defects = (!defects.is_empty()).then(|| defects.into_boxed_slice());
+        self.tokens = Vec::new();
+    }
+
+    pub(crate) fn for_each_unreadable_defect(
+        &self,
+        mut visit: impl FnMut(usize, ParameterDefect) -> Result<(), CodecError>,
+    ) -> Result<(), CodecError> {
+        if let Some(defects) = &self.unreadable_defects {
+            for &(index, defect) in defects {
+                visit(index, defect)?;
+            }
+            return Ok(());
+        }
+        for (index, token) in self.tokens.iter().enumerate() {
+            if let TokenValue::Unreadable(defect) = token.value {
+                visit(index, defect)?;
+            }
+        }
+        Ok(())
+    }
+
     #[cfg(test)]
     pub(crate) fn from_test_tokens(
         directory_sequence: u32,
@@ -284,11 +371,14 @@ impl ParameterRecord {
         tokens: Vec<Token>,
         comment: Vec<u8>,
     ) -> Self {
+        let token_count = tokens.len();
         Self {
             directory_sequence,
             line_range,
             bytes,
             tokens,
+            token_count,
+            unreadable_defects: None,
             parameter_end,
             comment,
         }
@@ -389,7 +479,7 @@ impl ParameterRecord {
         if !matches!(token.value, TokenValue::Real(_)) {
             return base;
         }
-        let Some(bytes) = self.bytes.get(token.span.clone()) else {
+        let Some(bytes) = self.bytes.get(token.span()) else {
             return base;
         };
         let Some(written) = decimal_token_half_ulp(bytes) else {
@@ -403,7 +493,7 @@ impl ParameterRecord {
         if !matches!(token.value, TokenValue::Real(_)) {
             return None;
         }
-        let bytes = self.bytes.get(token.span.clone())?;
+        let bytes = self.bytes.get(token.span())?;
         if bytes.iter().any(|byte| matches!(byte, b'D' | b'd')) {
             Some(precision.double_significance)
         } else {
@@ -596,7 +686,7 @@ impl ParameterRecord {
         }
         let end = end.min(self.parameter_end());
         let available = end.checked_sub(item_start)?;
-        Some(if end < self.tokens.len() {
+        Some(if end < self.token_count {
             available / stride
         } else {
             available.div_ceil(stride)
@@ -610,7 +700,7 @@ pub(crate) fn uses_double_precision(records: &[ParameterRecord]) -> bool {
             matches!(&token.value, TokenValue::Real(_))
                 && record
                     .bytes
-                    .get(token.span.clone())
+                    .get(token.span())
                     .is_some_and(|bytes| bytes.iter().any(|byte| matches!(byte, b'D' | b'd')))
         })
     })
@@ -1338,7 +1428,7 @@ fn entity_primary_end_for_global_table_in(
         (410, 1) => Some(fixed_primary_end(record, 23)),
         (416, 0 | 2 | 4) => Some(fixed_primary_end(record, 3)),
         (416, 1 | 3) => Some(fixed_primary_end(record, 2)),
-        (106, form) if crate::entities::copious::expected_interpretation(form).is_some() => {
+        (106, form) if crate::copious_form::expected_interpretation(form).is_some() => {
             Some(copious_primary_end(record, form))
         }
         (110, 0..=2) => Some(7),
@@ -1865,8 +1955,7 @@ fn trimmed_surface_primary_end(record: &ParameterRecord) -> usize {
 }
 
 fn copious_primary_end(record: &ParameterRecord, form: i64) -> usize {
-    let Some(expected_interpretation) = crate::entities::copious::expected_interpretation(form)
-    else {
+    let Some(expected_interpretation) = crate::copious_form::expected_interpretation(form) else {
         return record.tokens.len();
     };
     let Some(interpretation) = record.integer(1) else {
@@ -2232,10 +2321,10 @@ fn hollerith(
                 .is_some_and(|byte| byte == parameter_delimiter || byte == record_delimiter) =>
         {
             return Ok(Some((
-                Token {
-                    value: TokenValue::Unreadable(ParameterDefect::HollerithCountZero),
-                    span: start..header_end,
-                },
+                Token::new(
+                    TokenValue::Unreadable(ParameterDefect::HollerithCountZero),
+                    start..header_end,
+                )?,
                 header_end,
             )));
         }
@@ -2253,10 +2342,7 @@ fn hollerith(
         ));
     }
     Ok(Some((
-        Token {
-            value: TokenValue::String(payload.to_vec().into()),
-            span: start..end,
-        },
+        Token::new(TokenValue::string(payload.to_vec()), start..end)?,
         end,
     )))
 }
@@ -2491,26 +2577,23 @@ fn tokenize_macro(
                 MacroDataError::Error(error) => TokenizeFailure::Error(error),
             }
         })?;
-    let mut tokens = vec![Token {
-        value: TokenValue::Integer(306),
-        span: data.entity_type_span,
-    }];
+    let mut tokens = vec![Token::new(TokenValue::Integer(306), data.entity_type_span)?];
     if let Some(span) = data
         .statement_spans
         .first()
         .map(|statement| data.header_payload_start..statement.end)
         .filter(|span| span.start < span.end)
     {
-        tokens.push(Token {
-            value: TokenValue::String(bytes[span.clone()].to_vec().into()),
+        tokens.push(Token::new(
+            TokenValue::string(bytes[span.clone()].to_vec()),
             span,
-        });
+        )?);
     }
     for span in data.statement_spans.iter().skip(1) {
-        tokens.push(Token {
-            value: TokenValue::String(bytes[span.clone()].to_vec().into()),
-            span: span.clone(),
-        });
+        tokens.push(Token::new(
+            TokenValue::string(bytes[span.clone()].to_vec()),
+            span.clone(),
+        )?);
     }
     Ok((tokens, data.record_end))
 }
@@ -2619,10 +2702,7 @@ fn numeric_with_limits(
         .position(|byte| *byte != b' ')
         .unwrap_or(raw.len());
     if first == raw.len() {
-        return Ok(Token {
-            value: TokenValue::Omitted,
-            span,
-        });
+        return Token::new(TokenValue::Omitted, span);
     }
     let text_bytes = &raw[first..];
     if text_bytes.contains(&b' ') {
@@ -2686,7 +2766,7 @@ fn numeric_with_limits(
         }
         TokenValue::Integer(value)
     };
-    Ok(Token { value, span })
+    Token::new(value, span)
 }
 
 fn tokenize_with_limits(
@@ -2707,10 +2787,7 @@ fn tokenize_with_limits(
             return Ok((tokens, cursor + 1));
         }
         if bytes.get(cursor) == Some(&parameter_delimiter) {
-            tokens.push(Token {
-                value: TokenValue::Omitted,
-                span: cursor..cursor,
-            });
+            tokens.push(Token::new(TokenValue::Omitted, cursor..cursor)?);
             cursor += 1;
             continue;
         }
@@ -2763,10 +2840,7 @@ fn tokenize_with_limits(
                             | ParameterDefect::NumericOutOfRange
                     ) =>
                 {
-                    Token {
-                        value: TokenValue::Unreadable(defect),
-                        span,
-                    }
+                    Token::new(TokenValue::Unreadable(defect), span)?
                 }
                 Err(error) => return Err(error),
             };
@@ -3236,7 +3310,7 @@ fn assemble_owned(
     {
         return quarantined(
             ParameterDefect::EntityTypeTokenMismatch,
-            tokens.first().map(|token| token.span.start),
+            tokens.first().map(Token::span_start),
         );
     }
     let line_start = owned.cards.first().copied().unwrap_or_default();
@@ -3246,7 +3320,8 @@ fn assemble_owned(
             .ok_or_else(|| CodecError::malformed("IGES parameter card sequence overflow"))?,
         None => line_start,
     };
-    let parameter_end = tokens.len();
+    let token_count = tokens.len();
+    let parameter_end = token_count;
     Ok(Assembled::Record(ParameterRecord {
         directory_sequence: entry.sequence,
         line_range: line_start..line_end,
@@ -3257,6 +3332,8 @@ fn assemble_owned(
             .to_vec(),
         bytes: owned_bytes.bytes,
         tokens,
+        token_count,
+        unreadable_defects: None,
         parameter_end,
     }))
 }
@@ -3384,7 +3461,7 @@ pub(crate) fn summary_notes(records: &[ParameterRecord]) -> Vec<String> {
         "parameter_tokens={}",
         records
             .iter()
-            .map(|record| record.tokens.len())
+            .map(|record| record.token_count)
             .sum::<usize>()
     ));
     notes.push(format!(

@@ -20,16 +20,50 @@ fn center_record(ordinal: u32, point: u32) -> PmDcSketchConstraint {
     located(parsed, CIRCLE_CENTER_TYPE, ordinal)
 }
 
-#[test]
-fn a_circle_center_record_binds_only_the_stored_center_point() {
-    let (mut inventory, _) = closed_square_inventory();
-    let circle = parse(
+fn stored_circle() -> PmDcSketchEntityPayload {
+    parse(
         &circle_bytes(CIRCLE_ORDINAL, SKETCH_REFERENCE, [0, 0], 4, 1),
         |_, source| parse_entity(SketchEntityTag::Circle, source, 22).expect("circle"),
-    );
+    )
+}
+
+fn stored_ellipse() -> PmDcSketchEntityPayload {
+    let mut payload = stored_circle();
+    let PmDcSketchEntityKind::Circle {
+        points,
+        auxiliary,
+        center,
+        radius,
+        state,
+    } = payload.kind
+    else {
+        panic!("circle entity");
+    };
+    payload.kind = PmDcSketchEntityKind::Ellipse {
+        points,
+        auxiliary,
+        center,
+        major_direction: [FiniteReal::ONE, FiniteReal::ZERO],
+        major_radius: radius,
+        minor_radius: radius,
+        state,
+    };
+    payload
+}
+
+#[test]
+fn a_circle_center_record_binds_only_the_stored_center_point() {
+    for curve in [stored_circle(), stored_ellipse()] {
+        assert_binds_only_the_stored_center(curve);
+    }
+}
+
+fn assert_binds_only_the_stored_center(curve: PmDcSketchEntityPayload) {
+    let (mut inventory, _) = closed_square_inventory();
+    let curve_type = curve.kind.record_type_id();
     inventory
         .entities
-        .push(located(circle, CIRCLE_TYPE, CIRCLE_ORDINAL));
+        .push(located(curve, curve_type, CIRCLE_ORDINAL));
     let twin = parse(
         &point_bytes(TWIN_ORDINAL, SKETCH_REFERENCE, [0.0, 0.0]),
         |_, source| parse_entity(SketchEntityTag::Point, source, 22).expect("point"),

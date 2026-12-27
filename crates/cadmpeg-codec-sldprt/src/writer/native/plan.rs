@@ -11,7 +11,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::taken_names::TakenNames;
-use cadmpeg_ir::codec::write::lowering::{lowering_report, FreezeCut};
 use cadmpeg_ir::codec::write::{
     evaluation_missing, parameter_flattened, parameter_renamed, value_unwritable,
 };
@@ -42,6 +41,8 @@ use cadmpeg_ir::report::export::LoweringReport;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::ArenaRecord;
 use cadmpeg_ir::topology::BodyKind;
+use cadmpeg_lower::freeze::{self, Effect, Timeline};
+use cadmpeg_lower::lowering::lowering_report;
 
 use super::extrude::{Extrusion, DEPTH_NAME};
 use super::Feature;
@@ -70,7 +71,7 @@ pub(in crate::writer) struct Plan<'a> {
 struct Row<'a> {
     feature: &'a DesignFeature,
     name: Option<String>,
-    held: bool,
+    effect: Effect,
 }
 
 impl<'a> Plan<'a> {
@@ -323,22 +324,22 @@ impl<'a> Plan<'a> {
         ir: &CadIr,
         stored: Vec<NonBlankString>,
     ) -> Result<LoweringReport, CodecError> {
-        let frozen = self
+        let steps = self
             .rows
             .iter()
-            .filter(|row| row.held && row.name.is_none())
-            .map(|row| row.feature.id.clone())
+            .map(|row| freeze::Step {
+                feature: &row.feature.id,
+                effect: row.effect,
+            })
             .collect::<Vec<_>>();
-        let cut = frozen
-            .first()
-            .cloned()
+        let cut = ir
+            .root_scope()
             .filter(|_| !stored.is_empty())
-            .map(|trigger| FreezeCut {
-                targets: stored,
-                trigger,
-                frozen,
-                downstream: Vec::new(),
-            });
+            .and_then(|scope| {
+                let configuration = scope.active_configuration.as_ref();
+                Timeline::new(ir, &scope.definition, configuration, steps).at_end(None)
+            })
+            .map(|boundary| boundary.written_as(stored));
         let rows = self.rows.iter().map(|row| {
             let targets = row.name.as_deref().map(NonBlankString::new);
             (row.feature, targets.map(|name| name.into_iter().collect()))
@@ -416,10 +417,19 @@ impl<'a> Step<'a> {
     }
 
     fn row(&self, ir: &CadIr, name: Option<String>) -> Row<'a> {
+        let effect = if self.rolled_back {
+            Effect::RolledBack
+        } else if self.is_stateless(ir) {
+            Effect::Keeps
+        } else if name.is_some() {
+            Effect::Stated
+        } else {
+            Effect::Builds
+        };
         Row {
             feature: self.feature,
             name,
-            held: !self.rolled_back && !self.is_stateless(ir),
+            effect,
         }
     }
 

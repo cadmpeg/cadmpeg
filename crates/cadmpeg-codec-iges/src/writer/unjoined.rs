@@ -12,24 +12,17 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const RESTATED: &str = ":unjoined.";
 
-/// The document with each sheet body of more than one face, and each solid
-/// body where `version` defines no solid (Type 186), restated as one sheet
-/// body per face, with a copy of each edge for each further use, and a
-/// `writer.open-shell-unjoined` or `writer.solid-unjoined` note per restated
-/// body, and the body each added sheet body is split from, by its id. `None`
-/// when `version` defines the open shell (Type 514 Form 2), or when the
-/// document needs no restatement or has no trimmed-surface form.
-pub(super) fn unjoined_open_shells(
-    ir: &CadIr,
-    version: crate::IgesVersion,
-) -> Option<(CadIr, Vec<LossNote>, BTreeMap<BodyId, BodyId>)> {
+/// Whether `version` holds the faces of `body` as trimmed surfaces only.
+fn is_restated(body: &Body, version: crate::IgesVersion) -> bool {
+    !is_decoder_free_geometry_body(body)
+        && (body.kind == BodyKind::Sheet
+            || (body.kind == BodyKind::Solid && !version.defines_solids()))
+}
+
+/// Whether `version` holds the B-rep faces of `ir` as trimmed surfaces only,
+/// and the document states each region and shell in full.
+pub(super) fn restates_bodies(ir: &CadIr, version: crate::IgesVersion) -> bool {
     let geometry = &ir.geometry;
-    let restated_kind = |body: &Body| {
-        !is_decoder_free_geometry_body(body)
-            && (body.kind == BodyKind::Sheet
-                || (body.kind == BodyKind::Solid && !version.defines_solids()))
-    };
-    // The members of a wire body are free curves and points in every version.
     let wire_bodies = geometry
         .bodies
         .iter()
@@ -42,24 +35,40 @@ pub(super) fn unjoined_open_shells(
         .filter(|region| wire_bodies.contains(&region.body))
         .map(|region| &region.id)
         .collect::<BTreeSet<_>>();
-    if version.defines_open_shells()
-        || !has_brep_topology(ir)
-        || geometry
+    !version.defines_open_shells()
+        && has_brep_topology(ir)
+        && !geometry
             .bodies
             .iter()
-            .any(|body| body.kind == BodyKind::Solid && !restated_kind(body))
+            .any(|body| body.kind == BodyKind::Solid && !is_restated(body, version))
+        && !geometry
+            .regions
+            .iter()
+            .any(|region| region.unstated.is_some())
+        && !geometry.shells.iter().any(|shell| {
+            shell.unstated.is_some()
+                || (!shell.members.is_empty() && !wire_regions.contains(&shell.region))
+        })
+}
+
+/// The document with each sheet body of more than one face, and each solid
+/// body where `version` defines no solid (Type 186), restated as one sheet
+/// body per face, with a copy of each edge for each further use, and a
+/// `writer.open-shell-unjoined` or `writer.solid-unjoined` note per restated
+/// body, and the body each added sheet body is split from, by its id. `None`
+/// when `version` defines the open shell (Type 514 Form 2), or when the
+/// document needs no restatement or has no trimmed-surface form.
+pub(super) fn unjoined_open_shells(
+    ir: &CadIr,
+    version: crate::IgesVersion,
+) -> Option<(CadIr, Vec<LossNote>, BTreeMap<BodyId, BodyId>)> {
+    let geometry = &ir.geometry;
+    let restated_kind = |body: &Body| is_restated(body, version);
+    if !restates_bodies(ir, version)
         || geometry
             .loops
             .iter()
             .any(|loop_| loop_.vertices().next().is_some())
-        || geometry
-            .regions
-            .iter()
-            .any(|region| region.unstated.is_some())
-        || geometry.shells.iter().any(|shell| {
-            shell.unstated.is_some()
-                || (!shell.members.is_empty() && !wire_regions.contains(&shell.region))
-        })
     {
         return None;
     }

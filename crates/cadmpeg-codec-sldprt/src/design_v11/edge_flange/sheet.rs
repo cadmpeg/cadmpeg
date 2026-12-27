@@ -170,27 +170,52 @@ fn span(
     })
 }
 
-pub(super) fn bend_spans_edge(
+/// The length of an edge, and the part of it that a bend covers.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct BendSpan {
+    /// The length of the edge.
+    pub(super) length: f64,
+    /// The start of the bend, from the start of the edge.
+    pub(super) low: f64,
+    /// The end of the bend, from the start of the edge.
+    pub(super) high: f64,
+}
+
+impl BendSpan {
+    /// Whether the bend runs the whole edge from one end to the other.
+    pub(super) fn is_full(&self) -> bool {
+        self.low.abs() <= BEND_TOLERANCE && (self.high - self.length).abs() <= BEND_TOLERANCE
+    }
+
+    fn same(&self, other: &Self) -> bool {
+        (self.low - other.low).abs() <= BEND_TOLERANCE
+            && (self.high - other.high).abs() <= BEND_TOLERANCE
+    }
+}
+
+/// The part of the edge from `start` to `end` that the bend of a flange on it
+/// covers in `brep`: a cylindrical face of radius `inner` and one of radius
+/// `inner` plus `thickness`, each with its axis parallel to the edge and no
+/// further from the edge than twice the outer radius, cover it alike. A bend
+/// over the whole edge comes before a shorter one, and two different shorter
+/// ones state none.
+pub(super) fn bend_span(
     brep: &TopologyRecords<'_>,
     start: Vec3,
     end: Vec3,
     inner: f64,
     thickness: f64,
-) -> bool {
-    let Some(direction) = unit(sub(end, start)) else {
-        return false;
-    };
+) -> Option<BendSpan> {
+    let direction = unit(sub(end, start))?;
     let length = dot(sub(end, start), direction);
     let reach = 2.0 * (inner + thickness);
     let spans = |radius: f64| {
-        brep.geometry().faces.iter().any(|face| {
-            let Some(surface) = brep.surfaces(face.surface.as_str()) else {
-                return false;
-            };
+        brep.geometry().faces.iter().filter_map(move |face| {
+            let surface = brep.surfaces(face.surface.as_str())?;
             let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)) =
                 &surface.geometry
             else {
-                return false;
+                return None;
             };
             let axis = cylinder.frame().axis().as_raw();
             let axis = [axis.x, axis.y, axis.z];
@@ -198,15 +223,22 @@ pub(super) fn bend_spans_edge(
             let origin = [origin.x, origin.y, origin.z];
             let across = sub(origin, start);
             let off = sub(across, scale(direction, dot(across, direction)));
-            (cylinder.radius().get() - radius).abs() <= BEND_TOLERANCE
+            let bends = (cylinder.radius().get() - radius).abs() <= BEND_TOLERANCE
                 && dot(axis, direction).abs() >= 1.0 - PARALLEL_SLACK
-                && dot(off, off).sqrt() <= reach
-                && span(brep, face, start, direction).is_some_and(|(low, high)| {
-                    low.abs() <= BEND_TOLERANCE && (high - length).abs() <= BEND_TOLERANCE
-                })
+                && dot(off, off).sqrt() <= reach;
+            let (low, high) = bends.then(|| span(brep, face, start, direction))??;
+            Some(BendSpan { length, low, high })
         })
     };
-    spans(inner) && spans(inner + thickness)
+    let outer = spans(inner + thickness).collect::<Vec<_>>();
+    let covered = spans(inner)
+        .filter(|span| outer.iter().any(|other| other.same(span)))
+        .collect::<Vec<_>>();
+    if let Some(full) = covered.iter().find(|span| span.is_full()) {
+        return Some(*full);
+    }
+    let (first, rest) = covered.split_first()?;
+    rest.iter().all(|other| other.same(first)).then_some(*first)
 }
 
 #[cfg(test)]

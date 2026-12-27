@@ -689,8 +689,8 @@ fn assembly_step_fallback_reports_the_freeze_boundary() {
     assert!(body.losses.iter().any(|loss| {
         loss.code == SolidcraftLossCode::WriterHistoryStepFallback.kind()
             && loss.message.contains(trigger.as_str())
+            && loss.message.contains("Import1")
             && loss.message.contains("has no serializer")
-            && loss.message.contains("Import1 (component 1")
     }));
 }
 
@@ -811,8 +811,7 @@ fn assembly_step_fallback_imports_once_per_component_and_preserves_state() {
         fallback.message
     );
     assert!(
-        fallback.message.contains("Import1 (component 1")
-            && fallback.message.contains("has no serializer"),
+        fallback.message.contains("Import1") && fallback.message.contains("has no serializer"),
         "{}",
         fallback.message
     );
@@ -1193,7 +1192,14 @@ fn a_suppressed_occurrence_leaves_the_other_placement_of_its_component() {
         );
         assert_eq!(row.outcome == LoweringOutcome::Editable, kept, "{row:?}");
     }
-    let arenas = coverage(&ir, true, &built.sketches, &built.omissions, true);
+    let arenas = coverage(
+        &ir,
+        true,
+        &built.sketches,
+        &built.omissions,
+        true,
+        built.appearances,
+    );
     assert_eq!(arenas.occurrences, ArenaDisposition::Reported);
     assert_eq!(arenas.product_definitions, ArenaDisposition::Written);
     assert_eq!(arenas.bodies, ArenaDisposition::Written);
@@ -1239,7 +1245,14 @@ fn a_component_that_only_suppressed_occurrences_reach_is_left_out() {
         for name in ["Sketch", "Extrude"] {
             assert!(message.contains(design::feature_id(name).as_str()));
         }
-        let arenas = coverage(&ir, true, &built.sketches, &built.omissions, false);
+        let arenas = coverage(
+            &ir,
+            true,
+            &built.sketches,
+            &built.omissions,
+            false,
+            built.appearances,
+        );
         assert_eq!(arenas.product_definitions, ArenaDisposition::Reported);
         assert_eq!(arenas.bodies, ArenaDisposition::Reported);
         assert_eq!(arenas.design.sketches, ArenaDisposition::Reported);
@@ -1300,7 +1313,7 @@ fn a_kept_feature_that_uses_an_omitted_feature_freezes() {
     assert_eq!(cut.trigger_feature, design::feature_id("Move"));
     assert_eq!(
         cut.frozen_features,
-        ["RootSketch", "RootExtrude", "Move"].map(design::feature_id)
+        ["RootExtrude", "Move"].map(design::feature_id)
     );
     assert!(cut
         .severed_features

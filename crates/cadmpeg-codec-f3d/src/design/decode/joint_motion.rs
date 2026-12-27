@@ -94,7 +94,7 @@ pub(crate) fn joint_record_version(
     let joint = u64::from(scope.record_index.checked_sub(1)?);
     let entry = cadmpeg_f3d_native::ids::native_stream(&scope.id)?
         .strip_prefix("f3d:")
-        .and_then(cadmpeg_f3d_native::ids::decode_identity_key_component)?;
+        .and_then(cadmpeg_core::text::percent_decoded)?;
     types
         .iter()
         .find(|row| {
@@ -300,6 +300,35 @@ struct StreamMotions {
     external: Vec<u32>,
 }
 
+static FREEDOM_ENTRY_FINDER: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
+    std::sync::LazyLock::new(|| memchr::memmem::Finder::new(&FREEDOM_ENTRY_PREFIX));
+static LOCKED_FREEDOM_ENTRY_FINDER: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
+    std::sync::LazyLock::new(|| memchr::memmem::Finder::new(&LOCKED_FREEDOM_ENTRY_PREFIX));
+static ZERO_LANE_FREEDOM_ENTRY_FINDER: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
+    std::sync::LazyLock::new(|| memchr::memmem::Finder::new(&ZERO_LANE_FREEDOM_ENTRY_PREFIX));
+
+fn find_short_needle(haystack: &[u8], needle: [u8; 5]) -> impl Iterator<Item = usize> + '_ {
+    let pivot = needle[1..]
+        .iter()
+        .position(|&b| b != 0)
+        .map_or(0, |idx| idx + 1);
+    let anchor = needle[pivot];
+    let tail = needle.len() - 1 - pivot;
+    let mut pos = 0_usize;
+    std::iter::from_fn(move || {
+        while pos + needle.len() <= haystack.len() {
+            let rel = memchr::memchr(anchor, &haystack[pos + pivot..haystack.len() - tail])?;
+            let at = pos + rel;
+            if haystack[at..at + needle.len()] == needle {
+                pos = at + needle.len();
+                return Some(at);
+            }
+            pos = at + 1;
+        }
+        None
+    })
+}
+
 fn decode_stream(
     bytes: &[u8],
     entry_name: &str,
@@ -312,14 +341,14 @@ fn decode_stream(
     let (unnamed, external) = take_unnamed(&mut by_record);
     let registered: cadmpeg_f3d_native::history_records::fast_map::FastSet<usize> =
         by_record.iter().map(|record| record.start).collect();
-    let mut starts = memchr::memmem::find_iter(bytes, &FREEDOM_ENTRY_PREFIX)
-        .chain(memchr::memmem::find_iter(
-            bytes,
-            &LOCKED_FREEDOM_ENTRY_PREFIX,
-        ))
+    let mut starts = FREEDOM_ENTRY_FINDER
+        .find_iter(bytes)
+        .chain(LOCKED_FREEDOM_ENTRY_FINDER.find_iter(bytes))
         .map(|at| (at, false))
         .chain(
-            memchr::memmem::find_iter(bytes, &ZERO_LANE_FREEDOM_ENTRY_PREFIX).map(|at| (at, true)),
+            ZERO_LANE_FREEDOM_ENTRY_FINDER
+                .find_iter(bytes)
+                .map(|at| (at, true)),
         )
         .collect::<Vec<_>>();
     starts.sort_unstable();
@@ -736,7 +765,7 @@ impl<'a> JointRecord<'a> {
         let mut needle = [0u8; 5];
         needle[0] = 1;
         needle[1..].copy_from_slice(&index.to_le_bytes());
-        let references = memchr::memmem::find_iter(window, &needle)
+        let references = find_short_needle(window, needle)
             .filter_map(|at| {
                 Some(SelfReference {
                     marker: first + at + self_reference(window, at, index)?,
@@ -914,8 +943,7 @@ fn contains_reference(bytes: &[u8], start: usize, end: usize, target: u32) -> bo
     let Some(window) = bytes.get(start + 11..end) else {
         return false;
     };
-    memchr::memmem::find_iter(window, &needle)
-        .any(|at| marked_record_reference(window, at) == Some(target))
+    find_short_needle(window, needle).any(|at| marked_record_reference(window, at) == Some(target))
 }
 
 fn partner_of(
@@ -936,7 +964,7 @@ fn partner_of(
     let Some(window) = record.get(first..) else {
         return false;
     };
-    memchr::memmem::find_iter(window, &needle).any(|at| {
+    find_short_needle(window, needle).any(|at| {
         let at = first + at;
         if marked_record_reference(record, at) != Some(target) || at < first + 2 * REFERENCE_LEN {
             return false;

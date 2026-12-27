@@ -14,14 +14,14 @@ use cadmpeg_ir::math::Point3;
 
 use crate::wire::bytes::{allocation_reference, AllocationReference, AllocationReferenceEncoding};
 use crate::wire::records::{
-    parse_consolidated_allocation_record, physical_offset, ConsolidatedFamily as Family,
-    ConsolidatedFrameFlag as Flag, ConsolidatedRecord, SourceExtent,
+    parse_consolidated_allocation_record, ConsolidatedFamily as Family,
+    ConsolidatedFrameFlag as Flag, ConsolidatedRecord, LogicalExtents,
 };
 
 use super::super::standard_carriers::u32_nurbs_surface;
 use super::roster::{
-    allocation_width, legacy_body, logical_bytes, payload, roster_tail, sheet_references,
-    sheet_references_with_flags, wide_roster, BodyRoots, Member, SheetMembers,
+    allocation_width, legacy_body, payload, roster_tail, sheet_references,
+    sheet_references_with_flags, wide_roster, BodyRoots, Member, SheetMembers, ROSTER_SOURCE,
 };
 use super::trimmed_face::{RollingSupports, Source};
 use super::{boundary, fit, CadIr, Patch, Stream};
@@ -1072,12 +1072,11 @@ fn selected_indices(alloc: &Allocations, ends: &[usize]) -> Option<Vec<usize>> {
 fn selected_groups(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     data: &[u8],
-    sources: &[Vec<SourceExtent>],
+    extents: &LogicalExtents,
     records: &[ConsolidatedRecord],
     selection: &crate::container::body_selection::BodySelection,
 ) -> Result<Option<SelectedGroups>, cadmpeg_core::CodecError> {
-    let extents = &sources[selection.source];
-    let bytes = logical_bytes(ctx, data, extents)?;
+    let bytes = extents.read(ctx, data, ROSTER_SOURCE)?;
     let allocation_starts = allocation_record_starts(&bytes);
     for journal in [Journal::Compact, Journal::Signed, Journal::Identity] {
         match selected_groups_in_journal(
@@ -1103,7 +1102,7 @@ fn selected_groups(
 
 fn selected_groups_by_identity_tokens(
     bytes: &[u8],
-    extents: &[SourceExtent],
+    extents: &LogicalExtents,
     selection: &crate::container::body_selection::BodySelection,
     allocation_starts: &[usize],
 ) -> Option<SelectedGroups> {
@@ -1159,7 +1158,7 @@ fn selected_groups_by_identity_tokens(
 
 fn legacy_bodies(
     bytes: &[u8],
-    extents: &[SourceExtent],
+    extents: &LogicalExtents,
     source: usize,
     records: &[ConsolidatedRecord],
     groups: impl IntoIterator<Item = usize>,
@@ -1174,11 +1173,11 @@ fn legacy_bodies(
         if shells.as_deref() != Some(&[0]) || !legacy_body(run, bytes) {
             continue;
         }
-        let Some(body) = physical_offset(extents, run[0].byte_offset()) else {
+        let Some(body) = extents.physical(run[0].byte_offset()) else {
             continue;
         };
         bodies.insert((source, body));
-        if let Some(root) = physical_offset(extents, records[group].byte_offset()) {
+        if let Some(root) = extents.physical(records[group].byte_offset()) {
             roots.entry((source, body)).or_default().insert(root);
         }
     }
@@ -1207,7 +1206,7 @@ enum JournalSelection {
 
 fn selected_groups_in_journal(
     bytes: &[u8],
-    extents: &[SourceExtent],
+    extents: &LogicalExtents,
     records: &[ConsolidatedRecord],
     selection: &crate::container::body_selection::BodySelection,
     journal: Journal,
@@ -1293,8 +1292,12 @@ pub(super) fn patches(
         records,
         selection,
     } = stream;
+    let sources = sources
+        .iter()
+        .map(|source| LogicalExtents::of_source(source))
+        .collect::<Result<Vec<_>, _>>()?;
     let selected = selection
-        .map(|selection| selected_groups(ctx, data, sources, records, selection))
+        .map(|selection| selected_groups(ctx, data, &sources[selection.source], records, selection))
         .transpose()?
         .flatten();
     if selection.is_some() && selected.is_none() {
@@ -1306,7 +1309,7 @@ pub(super) fn patches(
         }
         (_, Some(selected)) => {
             let extents = &sources[selected.source];
-            let bytes = logical_bytes(ctx, data, extents)?;
+            let bytes = extents.read(ctx, data, ROSTER_SOURCE)?;
             Some(shown_wires::ShownWires::read(selected, &bytes, extents))
         }
         _ => None,
@@ -1340,7 +1343,7 @@ pub(super) fn patches(
         .collect::<BTreeMap<_, _>>();
     if let Some(selected) = &selected {
         for &start in &selected.groups {
-            let physical = physical_offset(&sources[selected.source], start).ok_or_else(|| {
+            let physical = sources[selected.source].physical(start).ok_or_else(|| {
                 cadmpeg_core::CodecError::malformed(
                     "governing sheet root is outside its logical source",
                 )
@@ -1357,7 +1360,7 @@ pub(super) fn patches(
         let extents = &sources[source];
         let bytes = match source_bytes.entry(source) {
             Entry::Occupied(entry) => entry.into_mut(),
-            Entry::Vacant(entry) => entry.insert(logical_bytes(ctx, data, extents)?),
+            Entry::Vacant(entry) => entry.insert(extents.read(ctx, data, ROSTER_SOURCE)?),
         };
         let bytes = bytes.as_ref();
         if selected.as_ref().is_some_and(|selected| {
@@ -1448,7 +1451,7 @@ pub(super) fn patches(
                             |idx, reference, end_anchored| {
                                 alloc.resolve(idx, reference, end_anchored)
                             },
-                            |pos| physical_offset(extents, pos),
+                            |pos| extents.physical(pos),
                         );
                     }
                 }
@@ -1588,7 +1591,7 @@ pub(super) fn patches(
             let frame = alloc.records.get(target)?;
             (frame.family() == family && frame.class() == class).then_some(target)
         };
-        let physical = |position| physical_offset(extents, position);
+        let physical = |position| extents.physical(position);
         let decode_uncached = |tensor_refusals: &mut BTreeMap<
             usize,
             Vec<cadmpeg_ir::report::loss::LossNote>,

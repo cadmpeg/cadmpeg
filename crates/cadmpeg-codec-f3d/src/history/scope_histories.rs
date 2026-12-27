@@ -2,7 +2,7 @@
 //! Scope history binding.
 
 use super::brep_source::{active_brep_face_matches_source, is_history_of_blob, sole_history};
-use cadmpeg_f3d_native::history_records::fast_map::FastMap;
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::states::{insert_scope_history_binding, StateLookup};
 use cadmpeg_f3d_native::history_records::AsmHistory;
 use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
@@ -11,6 +11,16 @@ use cadmpeg_f3d_native::records::feature::derived_base::derived_base_results;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use std::collections::{BTreeMap, HashMap, HashSet};
+
+/// The histories of the states of the scopes.
+pub(crate) struct ScopeHistories {
+    /// The history that each scope reads, by scope id.
+    pub(crate) bound: HashMap<String, String>,
+    /// The scopes whose history an edge recipe selects, or that take it from
+    /// such a scope, and the scopes of derived bases whose saved result bodies
+    /// the Design body map does not place in the history.
+    pub(crate) inferred: HashSet<String>,
+}
 
 pub(crate) fn bind_scope_histories(
     scopes: &[cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
@@ -21,6 +31,27 @@ pub(crate) fn bind_scope_histories(
     timelines: &[DesignFeatureTimeline],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> HashMap<String, String> {
+    read_scope_histories(
+        scopes,
+        body_bindings,
+        body_recipe_operands,
+        edge_recipes,
+        histories,
+        timelines,
+        losses,
+    )
+    .bound
+}
+
+pub(crate) fn read_scope_histories(
+    scopes: &[cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
+    body_bindings: &[cadmpeg_f3d_native::records::bodies::DesignBodyBinding],
+    body_recipe_operands: &[cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand],
+    edge_recipes: super::edge_recipe_scope::Sources<'_>,
+    histories: &[AsmHistory],
+    timelines: &[DesignFeatureTimeline],
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> ScopeHistories {
     let positions = TimelinePositions::new(timelines);
     let lookup = StateLookup::new(histories);
     let mut by_occurrence = FastMap::<_, Vec<_>>::default();
@@ -68,7 +99,7 @@ pub(crate) fn bind_scope_histories(
             candidates.push((scope, scope_candidates));
         }
     }
-    let mut stored_results = HashMap::new();
+    let mut stored_results = FastMap::default();
     for scope in scopes {
         for suffix in scope
             .base_feature_construction()
@@ -187,12 +218,16 @@ pub(crate) fn bind_scope_histories(
     }
     for scope in unconfirmed {
         if let Some(history) = resolved.get(scope) {
+            inferred_scopes.insert(scope.to_owned());
             losses.push(crate::loss::F3dLossCode::DerivedBaseHistoryAssumed.note(format!(
                 "scope {scope}: it is taken to commit its states to {history}, and the Design body map does not name the BREP blob of that history for each of its saved result bodies."
             )));
         }
     }
-    resolved
+    ScopeHistories {
+        bound: resolved,
+        inferred: inferred_scopes,
+    }
 }
 
 type ScopeCandidates<'a> = (&'a DesignParameterScope, Vec<&'a AsmHistory>);
@@ -216,7 +251,7 @@ fn bind_by_state_pair_groups(
         groups.entry(key).or_default().push(index);
     }
     for members in groups.values() {
-        let mut candidate_histories = HashSet::new();
+        let mut candidate_histories = FastSet::default();
         for index in members {
             for history in &candidates[*index].1 {
                 candidate_histories.insert(history.id.as_str());
@@ -226,7 +261,7 @@ fn bind_by_state_pair_groups(
             continue;
         }
         loop {
-            let mut assigned = HashSet::new();
+            let mut assigned = FastSet::default();
             for index in members {
                 if let Some(history_id) = resolved.get(&candidates[*index].0.id) {
                     let copy = history_id.to_owned();
@@ -279,11 +314,11 @@ fn bind_by_state_pair_groups(
 /// run of a timeline gives authored construction order (f3d.md, feature
 /// timeline); record order is creation order, and a feature inserted after a
 /// rollback is recorded after the features it precedes.
-struct TimelinePositions(HashMap<(String, u32), (u64, usize)>);
+struct TimelinePositions(FastMap<(String, u32), (u64, usize)>);
 
 impl TimelinePositions {
     fn new(timelines: &[DesignFeatureTimeline]) -> Self {
-        let mut positions = HashMap::new();
+        let mut positions = FastMap::default();
         for timeline in timelines {
             let Some(stream) = cadmpeg_f3d_native::ids::native_stream(timeline.id()) else {
                 continue;
@@ -374,7 +409,7 @@ fn confirms_results(
     let [sole] = candidates else {
         return derived_result_history(scope, body_bindings, candidates).is_some();
     };
-    let results = results.into_iter().collect::<HashSet<_>>();
+    let results = results.into_iter().collect::<FastSet<_>>();
     body_bindings
         .iter()
         .filter(|binding| results.contains(&binding.entity_suffix))

@@ -15,6 +15,7 @@ use super::{
     refusal::{require, PlateError, PlateRefusal, Refuse},
     style::Style,
 };
+use crate::feature::edge_selection::historical;
 use crate::feature::maps::ProfileRead;
 use crate::feature::node::Node;
 use crate::feature::operation::{
@@ -23,10 +24,11 @@ use crate::feature::operation::{
 };
 use crate::feature::result::FeatureResult;
 use crate::feature::{
-    body_result, edge_selection::historical, feature_result, length_reference, resolve_property,
-    FeatureInventory, HistoryItem, PmDcFeature, PmDcFeatureLabel, PmDcFeatureProperty,
-    PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, ProjectionIndex,
+    body_result, feature_result, length_reference, resolve_property, FeatureInventory, HistoryItem,
+    PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily,
+    ProjectionIndex,
 };
+use crate::label::PmDcFeatureLabel;
 use crate::sketch::read::SketchAxes;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -708,7 +710,7 @@ fn historical_producers(
             let Some(&Some(identity)) = by_source.get(&(token, *generator)) else {
                 return Ok(None);
             };
-            features.push(crate::feature::history_feature_id(identity)?);
+            features.push(crate::record_identity::history_feature_id(identity)?);
         }
     }
     Ok(Some(features))
