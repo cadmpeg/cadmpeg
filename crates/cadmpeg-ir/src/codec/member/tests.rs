@@ -277,140 +277,224 @@ fn free_text_fields_outside_source_text_list_keep_identity_shaped_text() {
 }
 
 #[test]
-fn schema_free_text_fields_under_design_and_process_are_covered() {
-    use std::collections::{BTreeSet, VecDeque};
-
-    fn is_entity_id(name: &str) -> bool {
-        name.ends_with("Id") || name == "Identity" || name == "IdentityKey"
-    }
-
-    fn is_id_or_codec(name: &str) -> bool {
-        is_entity_id(name) || matches!(name, "CodecId" | "CodecName" | "StreamName")
-    }
-
-    fn walk_refs(node: &Value, queue: &mut VecDeque<String>) {
-        match node {
-            Value::Object(map) => {
-                if let Some(target) = map.get("$ref").and_then(Value::as_str) {
-                    if let Some(name) = target.rsplit('/').next() {
-                        queue.push_back(name.to_owned());
-                    }
-                }
-                for child in map.values() {
-                    walk_refs(child, queue);
+fn publication_witness_body_rescopes_edge_ends_and_skin_surface_path() {
+    let mut doc = decoded(b"component", "part");
+    let pub_value = json!({
+        "id": "test:model:publication#1",
+        "scope": "test:model:definition#root",
+        "name": "edge_and_skin",
+        "target": {
+            "target": { "kind": "native", "value": {} },
+            "witness": {
+                "curves": [],
+                "body": {
+                    "bodies": [],
+                    "regions": [],
+                    "shells": [],
+                    "faces": [],
+                    "loops": [],
+                    "coedges": [],
+                    "edges": [{
+                        "id": "test:model:edge#0",
+                        "carrier": {},
+                        "ends": {
+                            "start": "test:model:vertex#0",
+                            "end": "test:model:vertex#1"
+                        }
+                    }],
+                    "vertices": [],
+                    "points": [],
+                    "surfaces": [],
+                    "curves": [],
+                    "subds": [],
+                    "pcurves": [],
+                    "procedural_surfaces": [{
+                        "id": "test:model:procedural-surface#0",
+                        "definition": {
+                            "kind": "skin",
+                            "construction": {
+                                "surface_boolean": 0,
+                                "surface_normal": 0,
+                                "surface_direction": 0,
+                                "count": 0,
+                                "parameter": 0.0,
+                                "layout": {
+                                    "kind": "profiles",
+                                    "profiles": [],
+                                    "path": "test:model:curve#0",
+                                    "tail": [0, 0]
+                                },
+                                "direction": { "x": 0.0, "y": 0.0, "z": 1.0 },
+                                "trailing_parameter": 0.0,
+                                "formula": { "kind": "null" },
+                                "parameter_curve": "test:model:curve#1",
+                                "discontinuities": [],
+                                "discontinuity_flag": false
+                            }
+                        }
+                    }],
+                    "procedural_curves": []
                 }
             }
-            Value::Array(items) => {
-                for item in items {
-                    walk_refs(item, queue);
-                }
-            }
-            _ => {}
         }
-    }
+    });
+    let publication: crate::design::configuration::Publication =
+        cadmpeg_core::serde_erase::json::from_value(pub_value).unwrap();
+    doc.ir.design.publications.push(publication);
+
+    let rescoped = with_ctx(|ctx| doc.rescoped(ctx, &in_part, &|_| None)).unwrap();
+    let body = rescoped.ir.design.publications[0]
+        .target
+        .as_ref()
+        .unwrap()
+        .witness
+        .as_ref()
+        .unwrap()
+        .body
+        .as_ref()
+        .unwrap();
+    let ends = body.edges[0].ends.as_ref().unwrap();
+    assert_eq!(ends.start.as_str(), "test:part@model:vertex#0");
+    assert_eq!(ends.end.as_str(), "test:part@model:vertex#1");
+    let skin_json =
+        cadmpeg_core::serde_erase::json::to_value(&body.procedural_surfaces[0].definition).unwrap();
+    assert_eq!(
+        skin_json["construction"]["layout"]["path"].as_str(),
+        Some("test:part@model:curve#0")
+    );
+    assert_eq!(
+        skin_json["construction"]["parameter_curve"].as_str(),
+        Some("test:part@model:curve#1")
+    );
+
+    // Free-text fields sharing the same key names keep identity-shaped text.
+    let ext = crate::products::ExternalDocument {
+        path: Some(cadmpeg_core::text::NonBlankString::new(BODY).unwrap()),
+        ..crate::products::ExternalDocument::new()
+    };
+    let ext_moved =
+        with_ctx(|ctx| super::rescoped_def(ctx, &ext, "ExternalDocument", &in_part)).unwrap();
+    assert_eq!(ext_moved.path.as_deref(), Some(BODY));
+
+    let schema = crate::give_up::restate::Schema::cadir().unwrap();
+    let mut range_json = json!({ "start": BODY, "end": BODY });
+    with_ctx(|ctx| schema.rescope_def(ctx, "SpreadsheetRange", &mut range_json, &in_part)).unwrap();
+    assert_eq!(range_json, json!({ "start": BODY, "end": BODY }));
+}
+
+#[test]
+fn schema_free_text_fields_under_design_and_process_are_covered() {
+    use std::collections::BTreeSet;
 
     fn unwrap_option<'a>(
-        schema: &'a Value,
+        mut schema: &'a Value,
         defs: &'a serde_json::Map<String, Value>,
     ) -> (Option<&'a str>, &'a Value) {
-        if let Some(target) = schema.get("$ref").and_then(Value::as_str) {
-            if let Some(name) = target.rsplit('/').next() {
-                if let Some(def) = defs.get(name) {
-                    return (Some(name), def);
+        let mut seen = BTreeSet::new();
+        let mut last_name = None;
+        loop {
+            if let Some(target) = schema.get("$ref").and_then(Value::as_str) {
+                if let Some(name) = target.rsplit('/').next() {
+                    if let Some(def) = defs.get(name) {
+                        if !seen.insert(name) {
+                            return (last_name, schema);
+                        }
+                        last_name = Some(name);
+                        schema = def;
+                        continue;
+                    }
                 }
             }
-        }
-        if let Some(any_of) = schema.get("anyOf").and_then(Value::as_array) {
-            let non_null: Vec<_> = any_of
-                .iter()
-                .filter(|item| item.get("type").and_then(Value::as_str) != Some("null"))
-                .collect();
-            if let [single] = non_null.as_slice() {
-                return unwrap_option(single, defs);
+            if let Some(any_of) = schema.get("anyOf").and_then(Value::as_array) {
+                let non_null: Vec<_> = any_of
+                    .iter()
+                    .filter(|item| item.get("type").and_then(Value::as_str) != Some("null"))
+                    .collect();
+                if let [single] = non_null.as_slice() {
+                    schema = single;
+                    continue;
+                }
             }
+            return (last_name, schema);
         }
-        (None, schema)
     }
 
-    let raw = include_str!("../../../schema/cadir.schema.json");
-    let schema: Value = serde_json::from_str(raw).expect("parse committed schema");
-    let defs = schema["$defs"].as_object().expect("$defs object");
-    let mut seen = BTreeSet::new();
-    let mut queue = VecDeque::from(["Design".to_owned(), "Process".to_owned()]);
-    let mut missing_fields = BTreeSet::new();
-    let mut missing_tags = BTreeSet::new();
-    let mut bad_fields = BTreeSet::new();
-    let mut bad_tags = BTreeSet::new();
+    let schema_json: Value = serde_json::from_str(crate::CADIR_JSON_SCHEMA).unwrap();
+    let defs = schema_json["$defs"].as_object().expect("$defs object");
+    let schema = crate::give_up::restate::Schema::cadir().unwrap();
 
-    while let Some(def_name) = queue.pop_front() {
-        if !seen.insert(def_name.clone()) {
-            continue;
-        }
-        let Some(def) = defs.get(&def_name) else {
-            continue;
-        };
-        let mut variants = Vec::new();
-        for key in ["oneOf", "anyOf"] {
-            if let Some(list) = def.get(key).and_then(Value::as_array) {
-                variants.extend(list.iter());
-            }
-        }
-        if def.get("properties").is_some() {
-            variants.push(def);
-        }
-        for variant in variants {
-            let Some(props) = variant.get("properties").and_then(Value::as_object) else {
+    // Every arena of Design and Process has a schema entry (except NameTable, rescoped explicitly).
+    for home in ["Design", "Process"] {
+        let props = schema_json["properties"][home]
+            .get("$ref")
+            .and_then(Value::as_str)
+            .and_then(|link| link.strip_prefix("#/$defs/"))
+            .and_then(|name| defs.get(name))
+            .and_then(|def| def.get("properties"))
+            .and_then(Value::as_object)
+            .expect("home properties");
+        for field in props.keys() {
+            if home == "Design" && field == "names" {
                 continue;
-            };
-            let kind_const = props
-                .get("kind")
-                .and_then(|k| k.get("const"))
-                .and_then(Value::as_str);
-            for (field, prop_schema) in props {
-                walk_refs(prop_schema, &mut queue);
-                if field == "bom_properties" {
-                    continue;
-                }
-                let (ref_name, resolved) = unwrap_option(prop_schema, defs);
-                if resolved.get("type").and_then(Value::as_str) != Some("string")
-                    || resolved.get("enum").is_some()
-                    || resolved.get("const").is_some()
-                {
-                    continue;
-                }
-                let entity_id = ref_name.is_some_and(is_entity_id);
-                let id_or_codec = ref_name.is_some_and(is_id_or_codec);
-                if let (Some(tag), "value") = (kind_const, field.as_str()) {
-                    if entity_id && super::SOURCE_TEXT_TAGS.contains(&tag) {
-                        bad_tags.insert(tag.to_owned());
-                    } else if !id_or_codec && !super::SOURCE_TEXT_TAGS.contains(&tag) {
-                        missing_tags.insert(tag.to_owned());
-                    }
-                } else if field != "kind" {
-                    if entity_id && super::SOURCE_TEXT.contains(&field.as_str()) {
-                        bad_fields.insert(field.clone());
-                    } else if !id_or_codec && !super::SOURCE_TEXT.contains(&field.as_str()) {
-                        missing_fields.insert(field.clone());
-                    }
-                }
             }
+            assert!(
+                schema.holds(home, field),
+                "missing schema entry for {home}.{field}"
+            );
         }
     }
 
-    assert!(
-        missing_fields.is_empty(),
-        "missing free-text fields in SOURCE_TEXT: {missing_fields:?}"
+    // Transitive $ref resolution distinguishes Identity from free-text under identical key names.
+    for (def_name, variant_idx, field, expected_identity) in [
+        ("EdgeEnds", None, "start", true),
+        ("EdgeEnds", None, "end", true),
+        ("SkinSurfaceLayout", Some(0), "path", true),
+        ("RevisionSkinEntry", None, "path", true),
+        ("CompoundLoftScale", None, "path", true),
+        ("ExternalDocument", None, "path", false),
+        ("SpreadsheetRange", None, "start", false),
+        ("SpreadsheetRange", None, "end", false),
+    ] {
+        let owner = match variant_idx {
+            Some(idx) => &defs[def_name]["oneOf"][idx],
+            None => &defs[def_name],
+        };
+        let (target_name, _) = unwrap_option(&owner["properties"][field], defs);
+        assert_eq!(
+            target_name == Some("Identity"),
+            expected_identity,
+            "{def_name}.{field} resolved to {target_name:?}"
+        );
+    }
+
+    let curve_id = "test:model:curve#7";
+    let mut revision_skin = json!({
+        "scalars": [0.0, 0.0, 0.0, 0.0, 0.0],
+        "members": [],
+        "path": curve_id,
+        "path_endpoints": null,
+        "auxiliaries": [],
+        "flag": false,
+        "vector": { "x": 0.0, "y": 0.0, "z": 1.0 },
+        "scalar": 0.0
+    });
+    with_ctx(|ctx| schema.rescope_def(ctx, "RevisionSkinEntry", &mut revision_skin, &in_part))
+        .unwrap();
+    assert_eq!(
+        revision_skin["path"].as_str(),
+        Some("test:part@model:curve#7")
     );
-    assert!(
-        missing_tags.is_empty(),
-        "missing free-text kind tags in SOURCE_TEXT_TAGS: {missing_tags:?}"
-    );
-    assert!(
-        bad_fields.is_empty(),
-        "entity-id fields mistakenly in SOURCE_TEXT: {bad_fields:?}"
-    );
-    assert!(
-        bad_tags.is_empty(),
-        "entity-id kind tags mistakenly in SOURCE_TEXT_TAGS: {bad_tags:?}"
+
+    let mut compound_loft = json!({
+        "members": [],
+        "path": curve_id,
+        "auxiliaries": [],
+        "tail": [0, 0]
+    });
+    with_ctx(|ctx| schema.rescope_def(ctx, "CompoundLoftScale", &mut compound_loft, &in_part))
+        .unwrap();
+    assert_eq!(
+        compound_loft["path"].as_str(),
+        Some("test:part@model:curve#7")
     );
 }

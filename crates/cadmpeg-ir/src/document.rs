@@ -846,7 +846,13 @@ macro_rules! declare_home_rescope {
                 identity: crate::codec::member::Moved<'_>,
             ) -> Result<(), CodecError> {
                 $(for record in &mut self.$field {
-                    *record = crate::codec::member::rescoped(ctx, record, identity)?;
+                    *record = crate::codec::member::rescoped_record(
+                        ctx,
+                        record,
+                        stringify!($home),
+                        stringify!($field),
+                        identity,
+                    )?;
                 })*
                 Ok(())
             }
