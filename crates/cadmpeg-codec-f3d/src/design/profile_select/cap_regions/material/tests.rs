@@ -1025,7 +1025,7 @@ fn a_strip_that_the_step_leaves_inside_a_region_refuses_it() {
     let x = [1.2, 1.3];
     for depth in [1.0, 5.0] {
         let long = |slot, bottom, top| Block {
-            depth,
+            y: [0.0, depth],
             ..block(slot, x, bottom, top)
         };
         let solid = vec![long(14, -2.0, 12.0)];
@@ -1058,6 +1058,23 @@ fn an_unread_face_inside_a_region_refuses_it_in_the_reach() {
             picked_from(states, DesignExtrudeOperation::Cut),
             expected,
             "{heights:?}"
+        );
+    }
+}
+
+#[test]
+fn a_change_in_a_narrow_part_off_the_picked_region_shows_no_region() {
+    for (x, expected) in [
+        ([0.2, 0.3], None),
+        ([3.2, 3.3], None),
+        ([1.2, 1.3], Some(middle_cell())),
+    ] {
+        let step = [block(12, [1.0, 2.0], 0.0, 5.0), block(16, x, 5.0, 6.0)];
+        let states = step_beside(&step, &[], 5.0, over_all(OFF));
+        assert_eq!(
+            picked_from(states, DesignExtrudeOperation::Cut),
+            expected,
+            "{x:?}"
         );
     }
 }
