@@ -4,10 +4,10 @@ use super::{
     is_solver_point_operand, relation_declaration_candidates, relation_instances,
     relation_signature, relation_uses_dynamic_operands, CircleHandleDrivers, UNKNOWN_FEATURE_SPAN,
 };
+use crate::classification::FeatureInputRelationFamily;
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::FeatureInputOperand;
 use crate::records::FeatureInputOperandKind;
-use crate::records::FeatureInputRelationFamily;
 use crate::records::FeatureInputScalar;
 use crate::records::FeatureInputScalarRole;
 use crate::records::{

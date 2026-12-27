@@ -12,11 +12,12 @@ use crate::layout::{
     combine_operand_list_operation_prefix as combine_lists,
 };
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::records::feature::combine::DesignCombineForm;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::{native, records};
 use cadmpeg_ir::report::check::{Check, Finding};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 pub(super) fn body_recipe_reference_table_is_admitted(
     scope: Option<&DesignParameterScope>,
@@ -418,7 +419,7 @@ pub(super) fn valid_class_363_operand_path_link(
 
 pub(super) fn valid_class_307_joint_origin_qualifier(
     native: &native::F3dNative,
-    records_by_index: &HashMap<(&str, u32), &records::decal::DesignRecordHeader>,
+    records_by_index: &FastMap<(&str, u32), &records::decal::DesignRecordHeader>,
     stream: &str,
     frame: &records::feature::assembly::DesignAssemblyOperandFrame,
     qualifier: &records::feature::assembly::DesignAssemblyOperandQualifier,
@@ -465,7 +466,7 @@ pub(super) fn valid_class_307_joint_origin_qualifier(
 }
 
 pub(super) fn design_header_matches(
-    records_by_index: &HashMap<(&str, u32), &records::decal::DesignRecordHeader>,
+    records_by_index: &FastMap<(&str, u32), &records::decal::DesignRecordHeader>,
     stream: &str,
     record_index: u32,
     class_tag: &str,
@@ -479,7 +480,7 @@ pub(super) fn design_header_matches(
 }
 
 pub(super) fn valid_axial_selector_identity(
-    records_by_index: &HashMap<(&str, u32), &records::decal::DesignRecordHeader>,
+    records_by_index: &FastMap<(&str, u32), &records::decal::DesignRecordHeader>,
     stream: &str,
     scope: &records::feature::scope::DesignParameterScope,
     selector: &records::feature::assembly::DesignAssemblyAxialSelectorIdentity,
@@ -610,7 +611,7 @@ pub(super) fn valid_axial_selector_identity(
 
 pub(super) fn valid_axial_assembly_targets(
     native: &native::F3dNative,
-    records_by_index: &HashMap<(&str, u32), &records::decal::DesignRecordHeader>,
+    records_by_index: &FastMap<(&str, u32), &records::decal::DesignRecordHeader>,
     stream: &str,
     scope: &records::feature::scope::DesignParameterScope,
     frames: &[records::feature::assembly::DesignAssemblyOperandFrame; 2],

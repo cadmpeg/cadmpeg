@@ -4,7 +4,6 @@
 use crate::design::edge_resolve::group_edges::{bind, BindInputs};
 use crate::test_support::two_clause_edge_recipe::decoded_with_the_tail_alone;
 use cadmpeg_ir::design::ops::surface::Extend;
-use cadmpeg_ir::design::options::NativeOptions;
 
 use super::*;
 
@@ -51,8 +50,8 @@ fn a_reloaded_extension_keeps_the_edge_of_the_tail() {
         let extend = feature(
             "f3d:model:feature#extend",
             Some(&source.scope.id),
-            FeatureOperation::Extend(Box::new(Extend {
-                edges: json::from_value(cadmpeg_core::json!({
+            FeatureOperation::Extend(Box::new(Extend::new(
+                json::from_value(cadmpeg_core::json!({
                     "at": {"kind": "input"},
                     "picks": {"kind": "named", "value": [{
                         "target": {"kind": "native", "value": {}},
@@ -62,12 +61,7 @@ fn a_reloaded_extension_keeps_the_edge_of_the_tail() {
                     }]}
                 }))
                 .unwrap(),
-                limit: None,
-                method: None,
-                output: None,
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
-            })),
+            ))),
         );
         let prior_id = prior.id.clone();
         let (mut ir, definition) = base_ir(vec![prior, extend], Some((&prior_id, topology)));

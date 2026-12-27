@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::carchive::walk_of;
 use crate::test_support::design;
 use crate::test_support::history::bare_lane;
 use crate::test_support::history::{component_face, record_id};
@@ -840,7 +841,7 @@ fn a_walked_sketch_path_is_the_one_chain_of_the_sketch() {
         chain: None,
         partial: false,
     };
-    exact.insert_sweeps(&native.feature_input_lanes[0].id, vec![sweep]);
+    walk_of(&mut exact, &native.feature_input_lanes[0].id).sweeps = vec![sweep];
     let sides = read.sketch_entities.iter().filter(|entity| {
         matches!(
             entity.geometry.definition(),

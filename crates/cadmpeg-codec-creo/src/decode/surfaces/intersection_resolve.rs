@@ -116,6 +116,29 @@ fn curve_contains_points_impl(
         CurveGeometry::Solved(SolvedCurveGeometry::Hyperbola(_)) => points
             .into_iter()
             .all(|point| nonperiodic_conic_parameter(geometry, point).is_some()),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) if position_relative => {
+            let poles = nurbs.control_points();
+            let weights = nurbs.weights().map(|values| {
+                values
+                    .into_iter()
+                    .map(cadmpeg_ir::scalar::NonZeroReal::get)
+                    .collect::<Vec<_>>()
+            });
+            points.into_iter().all(|point| {
+                let scale = point.into_iter().map(f64::abs).fold(1.0, f64::max);
+                let bound = tolerance * scale;
+                bound.is_finite()
+                    && cadmpeg_ir::eval::nurbs_contains_point(
+                        nurbs.degree(),
+                        nurbs.knots().as_slice(),
+                        poles.len(),
+                        |index| poles.get(index).map(|p| p.get().into()),
+                        weights.as_deref(),
+                        point,
+                        bound,
+                    ) == Some(true)
+            })
+        }
         _ => false,
     }
 }
@@ -267,5 +290,37 @@ mod tests {
             1.0e-5
         ));
         assert!(!curve_contains_points(&circle, [within_linear_scale; 2]));
+    }
+
+    #[test]
+    fn stored_sample_nurbs_check_accepts_on_curve_and_rejects_off_curve_points() {
+        let curve = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+            cadmpeg_ir::geometry::nurbs::NurbsCurve::new(
+                2,
+                vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                cadmpeg_ir::geometry::nurbs::NurbsPoles3::Polynomial {
+                    points: vec![
+                        Point3::new(0.0, 0.0, 0.0),
+                        Point3::new(5.0, 10.0, 0.0),
+                        Point3::new(10.0, 0.0, 0.0),
+                    ],
+                },
+                false,
+            )
+            .expect("quadratic NURBS fixture"),
+        ));
+        let on_curve = [5.0, 5.0, 0.0];
+        let off_curve = [5.0, 5.01, 0.0];
+        assert!(super::curve_contains_stored_sample(
+            &curve,
+            [on_curve; 2],
+            1.0e-5
+        ));
+        assert!(!super::curve_contains_stored_sample(
+            &curve,
+            [off_curve; 2],
+            1.0e-5
+        ));
+        assert!(!curve_contains_points(&curve, [on_curve; 2]));
     }
 }

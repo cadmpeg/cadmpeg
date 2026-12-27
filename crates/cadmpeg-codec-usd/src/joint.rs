@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Maps USD joint records to design joints and their connector frames.
 
-use std::collections::BTreeMap;
-
 use cadmpeg_ir::design::construction::FrameAxis;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::FeatureId;
@@ -168,12 +166,7 @@ fn motion(motion: JointMotion, limits: Vec<AxisLimits>, drives: Vec<JointDrive>)
     JointKind::Motion {
         motion,
         axes: None,
-        offset: JointOffset {
-            x: None,
-            y: None,
-            z: None,
-            angle: None,
-        },
+        offset: JointOffset::new(),
         limits,
         drives,
     }
@@ -274,13 +267,7 @@ pub(crate) fn from_source(
         }
     };
     let [first, second] = sides;
-    Some(Joint {
-        connectors: [connector(first), connector(second)],
-        kind,
-        alignment: None,
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
-    })
+    Some(Joint::new([connector(first), connector(second)], kind))
 }
 
 pub(crate) fn side(connector: &JointConnector) -> Option<(Option<OccurrenceId>, Transform)> {

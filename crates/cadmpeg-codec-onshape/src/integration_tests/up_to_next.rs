@@ -385,3 +385,35 @@ fn up_to_next_refuses_a_circular_profile_that_leaves_the_face() {
         "exact coverage and first intersection",
     );
 }
+
+#[test]
+fn up_to_next_proves_its_end_on_the_side_that_the_current_reversal_key_names() {
+    for (key, stale) in [
+        ("oppositeDirection", None),
+        ("oppositeExtrudeDirection", Some("oppositeDirection")),
+    ] {
+        let bytes = changed(&up_to_next("REMOVE", None), |path, value| {
+            if path.ends_with("features.json") {
+                let rows = value["features"][2]["parameters"].as_array_mut().unwrap();
+                rows.push(json!({"parameterId": key, "value": true}));
+                rows.extend(stale.map(|key| json!({"parameterId": key, "value": false})));
+            }
+            if path.ends_with("bodydetails/2.json") {
+                let (edges, faces) = box_body([0.0, 0.0, -0.002], [0.02, 0.01, 0.0], "");
+                value["bodies"][0]["edges"] = json!(edges);
+                value["bodies"][0]["faces"] = json!(faces);
+            }
+        });
+        let (model, report) = read(&bytes).unwrap();
+        let operation = crate::test_support::review::design_operation(&model.ir, "toNext");
+        assert_eq!(operation["value"]["span"]["end"]["kind"], "next");
+        assert!(
+            !report
+                .losses()
+                .iter()
+                .any(|loss| loss.code.as_deref() == Some("onshape/history.not-supported")),
+            "{key}: {:?}",
+            report.losses()
+        );
+    }
+}

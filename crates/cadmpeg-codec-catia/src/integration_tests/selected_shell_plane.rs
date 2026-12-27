@@ -10,7 +10,7 @@ use crate::test_support::test_container::{
 
 fn complete_streams() -> (Vec<u8>, Vec<u8>) {
     let (mut main, mut surfaces) = crate::test_support::with_service_context(|ctx| {
-        let scan = crate::container::scan_bytes(ctx, tetrahedron_topology_catpart())
+        let scan = crate::families::scan::FamilyScan::read(ctx, tetrahedron_topology_catpart())
             .expect("authored closed tetrahedron");
         let main = scan.main_data_stream().expect("main stream");
         let surfaces = &scan.brep.as_ref().expect("standard streams")[main.len()..];

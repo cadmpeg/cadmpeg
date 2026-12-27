@@ -3,6 +3,7 @@
 
 use crate::design_read::nodes::{Node, Role};
 use crate::records::FeatureHistory;
+use crate::sole::sole;
 pub(crate) fn bind_unique_sketch_feature(
     nodes: &mut [Node],
     sketches: &[crate::design_read::sketches::Sketch],
@@ -28,15 +29,13 @@ pub(crate) fn bind_unique_sketch_feature(
         {
             continue;
         }
-        let mut matches = sketches
-            .iter()
-            .filter(|sketch| sketch.name.as_deref() == Some(name));
-        let Some(sketch) = matches.next() else {
+        let Some(sketch) = sole(
+            sketches
+                .iter()
+                .filter(|sketch| sketch.name.as_deref() == Some(name)),
+        ) else {
             continue;
         };
-        if matches.next().is_some() {
-            continue;
-        }
         bound.push((index, sketch));
     }
     if bound.is_empty() {
@@ -65,18 +64,14 @@ pub(crate) fn bind_unique_sketch_feature(
             continue;
         };
         let alias = native_features.get(nodes[index].native_ref.as_str());
-        let mut candidates = sketch_nodes.iter().copied().filter(|&base| {
+        let Some(base) = sole(sketch_nodes.iter().copied().filter(|&base| {
             nodes[base].name.as_deref() == Some(base_name)
                 && alias
                     .zip(native_features.get(nodes[base].native_ref.as_str()))
                     .is_some_and(|(alias, base)| repeats_sketch_record(alias, base))
-        });
-        let Some(base) = candidates.next() else {
+        })) else {
             continue;
         };
-        if candidates.next().is_some() {
-            continue;
-        }
         let dependency = nodes[base].id.clone();
         nodes[index].references.push(dependency);
         if bound.iter().any(|(index, _)| *index == base) {
@@ -92,7 +87,7 @@ pub(crate) fn repeats_sketch_record(
     let compatible_class = alias.input_class == base.input_class
         || (alias.input_class.is_none()
             && base.input_class.as_deref() == Some("moProfileFeature_c")
-            && crate::resolved_features::component_paths::is_dissected_profile_feature(alias));
+            && crate::records::is_dissected_profile_feature(alias));
     alias.xml_tag == base.xml_tag
         && compatible_class
         && alias.parameters == base.parameters

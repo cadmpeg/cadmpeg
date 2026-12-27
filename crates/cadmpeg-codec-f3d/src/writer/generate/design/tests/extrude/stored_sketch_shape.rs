@@ -50,29 +50,27 @@ fn with_stored_wire(mut ir: CadIr, object: &str) -> CadIr {
         FinitePoint3::new(start).expect("a finite point"),
         None,
     ));
-    geometry.vertices.push(Vertex {
-        id: id(VertexId::mint, "vertex", "wire"),
-        point: id(PointId::mint, "point", "wire"),
-        tolerance: None,
-    });
+    geometry.vertices.push(Vertex::new(
+        id(VertexId::mint, "vertex", "wire"),
+        id(PointId::mint, "point", "wire"),
+    ));
     geometry.curves.push(Curve {
-        parameter_range: None,
-        id: id(CurveId::mint, "curve", "wire"),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-            CircleCurve::try_new(
-                Point3::new(SIDE / 2.0, SIDE / 2.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                2.0,
-            )
-            .expect("a circle"),
+        source_object: Some(SourceObjectAssociation::new(
+            cadmpeg_ir::codec_id!("fcstd"),
+            cadmpeg_core::text::NonBlankString::new(object).expect("an object id"),
         )),
-        source_object: Some(SourceObjectAssociation {
-            format: cadmpeg_ir::codec_id!("fcstd"),
-            geometry_role: None,
-            object_id: cadmpeg_core::text::NonBlankString::new(object).expect("an object id"),
-            instance_path: Vec::new(),
-        }),
+        ..Curve::new(
+            id(CurveId::mint, "curve", "wire"),
+            CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+                CircleCurve::try_new(
+                    Point3::new(SIDE / 2.0, SIDE / 2.0, 0.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                    2.0,
+                )
+                .expect("a circle"),
+            )),
+        )
     });
     geometry.edges.push(closed_edge("wire", "wire", "wire"));
     geometry.shells.push(Shell::with_wire_edge(
@@ -83,15 +81,9 @@ fn with_stored_wire(mut ir: CadIr, object: &str) -> CadIr {
     geometry
         .regions
         .push(Region::new(region, body.clone(), vec![shell]));
-    geometry.bodies.push(Body {
-        id: body.clone(),
-        kind: BodyKind::Wire,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
+    geometry
+        .bodies
+        .push(Body::new(body.clone(), BodyKind::Wire));
     ir.design.scopes[0].unproduced.insert(body);
     ir
 }

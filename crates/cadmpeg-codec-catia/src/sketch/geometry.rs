@@ -368,12 +368,11 @@ pub(crate) fn circle_of(scalars: [FiniteReal; 7]) -> Option<PlanarCurve> {
 pub(crate) fn ellipse_of(scalars: [FiniteReal; 8]) -> Option<PlanarCurve> {
     let [center_u, center_v, rotation, radius0, radius1, bound0, bound1, sense] = scalars;
     let axes = EllipseAxes {
-        angle: rotation.get(),
-        radii: [radius0.get(), radius1.get()],
         range: match turn(bound0, bound1, sense)? {
             Turn::Full => None,
             Turn::Range(range) => Some(range),
         },
+        ..EllipseAxes::new(rotation.get(), [radius0.get(), radius1.get()])
     }
     .major_first();
     let (sin, cos) = axes.angle.portable_sin_cos();

@@ -1408,16 +1408,17 @@ fn current_base(
     };
     ctx.charge_entities(1, "project F3D current stored feature state")?;
     out.push(Evaluation {
-        id: evaluation_id(stream, *record)?,
-        scope: scope.definition.clone(),
         configuration: configuration.cloned(),
-        of: Evaluated::State(scope.at.clone()),
-        status: EvaluationStatus::Current,
         content: Some(StateContent {
             base: StateBase::Current(scope.at.clone()),
             delta: StateDelta::default(),
         }),
-        native_ref: None,
+        ..Evaluation::new(
+            evaluation_id(stream, *record)?,
+            scope.definition.clone(),
+            Evaluated::State(scope.at.clone()),
+            EvaluationStatus::Current,
+        )
     });
     Ok(())
 }
@@ -6180,16 +6181,18 @@ impl<'r> Reader<'r, '_> {
             for (stated, native_ref) in forwarded.chain([(entry, entry_native_ref)]) {
                 let id = evaluation_id(stated.stream, stated.record)?;
                 out.push(Evaluation {
-                    id: id.clone(),
-                    scope: scope.definition.clone(),
                     configuration: configuration.cloned(),
-                    of: Evaluated::State(Position::After(Member::Feature(stated.feature.clone()))),
-                    status: EvaluationStatus::Current,
                     content: Some(StateContent {
-                        base: bases.link(id)?,
+                        base: bases.link(id.clone())?,
                         delta: std::mem::take(&mut delta),
                     }),
                     native_ref,
+                    ..Evaluation::new(
+                        id,
+                        scope.definition.clone(),
+                        Evaluated::State(Position::After(Member::Feature(stated.feature.clone()))),
+                        EvaluationStatus::Current,
+                    )
                 });
             }
             for (key, body) in marking {
@@ -7246,8 +7249,9 @@ fn bind(histories: &[History<'_>], tail: &Tail<'_>, state: i64) -> Kind {
     }
 }
 
-const HEAVY_WS_BUDGET: u64 = 768 << 20;
+const HEAVY_WS_BUDGET: u64 = 512 << 20;
 const MASSIVE_HEAVY_BLOB_BYTES: usize = 16 << 20;
+const LARGE_HEAVY_BLOB_BYTES: usize = 32 << 20;
 const EXTREME_HEAVY_BLOB_BYTES: usize = 128 << 20;
 
 fn heavy_concurrency_plan(
@@ -7261,11 +7265,16 @@ fn heavy_concurrency_plan(
     let ws_cap = if max_heavy_blob >= EXTREME_HEAVY_BLOB_BYTES {
         1
     } else {
+        let (min_cap, max_cap) = if max_heavy_blob >= LARGE_HEAVY_BLOB_BYTES {
+            (1, 4)
+        } else {
+            (2, 8)
+        };
         u64_from_index(max_heavy_blob)
             .checked_mul(6)
             .map(|ws| ws.max(64 << 20))
             .and_then(|est_ws| usize::try_from(HEAVY_WS_BUDGET / est_ws).ok())
-            .map_or(1, |n| n.clamp(2, 8))
+            .map_or(1, |n| n.clamp(min_cap, max_cap))
     };
     let heavy_concurrent = (workers / 2).clamp(2, 8).min(workers).min(ws_cap);
     let heavy_wave_cap = heavy_concurrent.min(if max_heavy_blob >= MASSIVE_HEAVY_BLOB_BYTES {

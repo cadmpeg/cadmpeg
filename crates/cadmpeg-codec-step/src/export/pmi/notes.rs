@@ -9,11 +9,10 @@ use crate::writer::{refs, string, Ref};
 
 impl<'a> Writer<'_, 'a> {
     pub(super) fn semantic_text(&mut self, annotation: &'a PmiAnnotation, text: &str) {
-        let of_part = annotation.targets.iter().all(|target| {
-            matches!(target.entity, PmiTarget::Product { .. })
-                && target.path.is_none()
-                && target.state.is_none()
-        });
+        let of_part = annotation
+            .targets
+            .iter()
+            .all(|target| matches!(target.current(), Some(PmiTarget::Product { .. })));
         let (owner, shape) = if of_part {
             match self.owner(annotation, &annotation.targets) {
                 Ok(shape) => (shape, shape),

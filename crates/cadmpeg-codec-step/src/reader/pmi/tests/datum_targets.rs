@@ -163,7 +163,7 @@ fn coordinates_are_stated_in_the_one_definition_of_the_target() {
     }
     for (related, records) in [(false, &two), (true, &of_other)] {
         let result = decode(related, records);
-        assert_eq!(placed(&result), (None, Some(Movable { direction: None })));
+        assert_eq!(placed(&result), (None, Some(Movable::new())));
         let unread = unread(&result);
         for item in ["orientation", "movable direction"] {
             assert!(unread.iter().any(|why| why.contains(item)), "{item}");

@@ -107,6 +107,7 @@ fn turned_over(face: &SubdFace) -> Result<SubdFace, cadmpeg_ir::subd::SubdError>
                 reversed: !used.reversed,
             })
             .collect(),
+        ..SubdFaceSide::new()
     };
     SubdFace::new(face.sides().iter().rev().map(turned).collect())
 }
@@ -157,6 +158,7 @@ pub(crate) enum UnmappedSubdContent {
     FaceMaterialChannels,
     FaceColors,
     ComponentGroups,
+    EdgeSharpness,
 }
 
 impl fmt::Display for UnmappedSubdContent {
@@ -170,6 +172,9 @@ impl fmt::Display for UnmappedSubdContent {
             Self::FaceMaterialChannels => "face material channels",
             Self::FaceColors => "face colors",
             Self::ComponentGroups => "component group IDs",
+            Self::EdgeSharpness => {
+                "an edge sharpness, which the class reads only from archive version 80 on"
+            }
         })
     }
 }
@@ -312,7 +317,7 @@ struct RawVertex {
 struct RawEdge {
     base: ComponentBase,
     tag: Option<SubdEdgeTag>,
-    sector_coefficients: [FiniteReal; 2],
+    sector_coefficients: Option<[FiniteReal; 2]>,
     sharpness: [NonNegativeReal; 2],
     vertices: [ComponentPointer; 2],
     faces: Vec<ComponentPointer>,
@@ -343,13 +348,57 @@ pub(crate) fn supported_class(class_uuid: crate::wire::Uuid) -> bool {
     class_uuid == ON_SUBD
 }
 
+/// The first encoded writer version of openNURBS 7.17. Earlier versions store
+/// a wrong sector coefficient on a smooth edge that ends at a corner.
+const CORNER_COEFFICIENT_VERSION: i64 = 0x8000_0000 | ((7 * 128 + 17) << 18);
+
+fn drop_corner_coefficients(level: &mut RawLevel, warnings: &mut Diagnostics) {
+    let corners = level
+        .vertices
+        .iter()
+        .filter(|vertex| vertex.tag == Some(SubdVertexTag::Corner))
+        .map(|vertex| vertex.base.archive_id)
+        .collect::<HashSet<_>>();
+    let mut dropped = 0_usize;
+    for edge in &mut level.edges {
+        let wrong = edge.tag != Some(SubdEdgeTag::Crease)
+            && edge.sector_coefficients.is_some_and(|values| {
+                edge.vertices.iter().zip(values).any(|(vertex, value)| {
+                    corners.contains(&vertex.archive_id) && (0.0..=1.0).contains(&value.get())
+                })
+            });
+        if wrong {
+            edge.sector_coefficients = None;
+            dropped += 1;
+        }
+    }
+    if dropped > 0 {
+        warnings.push_coded(
+            crate::loss::RhinoLossCode::RedundantFieldRepaired,
+            format_args!(
+                "redundant sector coefficients of {dropped} smooth SubD edges that end at a corner were dropped, because writers before openNURBS 7.17 store wrong ones"
+            ),
+        );
+    }
+}
+
+pub(crate) struct SubdDecodeOptions {
+    pub(crate) writer_version: Option<i64>,
+    pub(crate) scale: MillimeterScale,
+    pub(crate) id: cadmpeg_ir::ids::SubdId,
+}
+
 pub(crate) fn decode(
     data: &[u8],
     range: Range<usize>,
     archive: ArchiveVersion,
-    scale: MillimeterScale,
-    id: cadmpeg_ir::ids::SubdId,
+    options: SubdDecodeOptions,
 ) -> Result<Option<DecodedSubd>, SubdError> {
+    let SubdDecodeOptions {
+        writer_version,
+        scale,
+        id,
+    } = options;
     let mut reader = BoundedReader::new(data, range.start, range.end)?;
     let mut warnings = Diagnostics::new();
     let has_subdimple = reader.u8()?;
@@ -371,7 +420,7 @@ pub(crate) fn decode(
             }
             let mut enum_diagnostics = Vec::new();
             let SubDimple {
-                level,
+                mut level,
                 symmetry,
                 mut unmapped,
                 children,
@@ -388,6 +437,9 @@ pub(crate) fn decode(
             };
             if mirror.is_none() && !matches!(symmetry, StoredSymmetry::Absent) {
                 unmapped.insert(UnmappedSubdContent::Symmetry);
+            }
+            if writer_version.is_some_and(|version| version < CORNER_COEFFICIENT_VERSION) {
+                drop_corner_coefficients(&mut level, &mut warnings);
             }
             let surface = materialize(level, mirror, scale, id)?;
             let direct = crate::chunks::direct_checksum_ranges(&chunk.body(), &children)?;
@@ -411,8 +463,7 @@ pub(crate) fn decode_mesh_proxy(
     data: &[u8],
     extra: &ClassUserdata,
     archive: ArchiveVersion,
-    scale: MillimeterScale,
-    id: cadmpeg_ir::ids::SubdId,
+    options: SubdDecodeOptions,
     fingerprint: MeshProxyFingerprint,
     warnings: &mut Diagnostics,
 ) -> Result<Option<DecodedSubd>, SubdError> {
@@ -445,7 +496,7 @@ pub(crate) fn decode_mesh_proxy(
 
     let embedded_start = reader.position();
     let embedded_end = embedded_subd_end(&reader, archive)?;
-    let decoded = decode(data, embedded_start..embedded_end, archive, scale, id)?;
+    let decoded = decode(data, embedded_start..embedded_end, archive, options)?;
     reader.skip(embedded_end - reader.position())?;
     let face_count = reader.i32()?;
     let vertex_count = reader.i32()?;
@@ -618,7 +669,7 @@ fn read_level(
         BoundedReader::new(parent.backing_bytes(), chunk.body().start, chunk.body().end)?;
     let major = reader.i32()?;
     let minor = reader.i32()?;
-    if major != 1 || minor < 1 {
+    if major != 1 || minor < 0 {
         return Err(SubdError::UnsupportedVersion {
             offset: chunk.body().start,
             message: format!("unsupported SubD level version {major}.{minor}"),
@@ -693,15 +744,8 @@ fn read_level(
             unmapped,
         )?);
     }
-    match reader.u8()? {
-        0 => {}
-        1 => consume_anonymous(&mut reader, archive, "SubD render mesh")?,
-        value => {
-            return Err(malformed(
-                reader.position() - 1,
-                format!("invalid SubD render-mesh flag {value}"),
-            ));
-        }
+    if minor >= 1 {
+        reader.u8()?;
     }
     let level = RawLevel {
         source_offset: chunk.header_start,
@@ -805,7 +849,7 @@ fn read_edge(
             "SubD edge sector coefficient is not finite",
         ));
     };
-    let sector_coefficients = [first, second];
+    let sector_coefficients = Some([first, second]);
     let start = validate_sharpness(reader.f64()?, reader.position() - 8)?;
     if reader.u16()? != 2 {
         return Err(malformed(
@@ -823,7 +867,14 @@ fn read_edge(
         ));
     }
     let faces = read_pointers(reader, face_count, false)?;
-    let mut sharpness = [start, start];
+    if archive.value() < 80 && start != NonNegativeReal::ZERO {
+        unmapped.insert(UnmappedSubdContent::EdgeSharpness);
+    }
+    let mut sharpness = if archive.value() < 80 {
+        [NonNegativeReal::ZERO; 2]
+    } else {
+        [start, start]
+    };
     if archive.value() < 70 {
         expect_zero(reader, "SubD edge end marker")?;
     } else {
@@ -1450,13 +1501,12 @@ fn materialize(
         .map_err(|error| malformed(level.source_offset, error.to_string()))?
         .into_iter()
         .collect();
-    Ok(SubdSurface {
+    Ok(SubdSurface::new(
         id,
-        scheme: SubdScheme::CatmullClark,
-        source_object: None,
-        cage: cadmpeg_ir::subd::SubdCage::new(vertices, edges, faces, symmetries)
+        SubdScheme::CatmullClark,
+        cadmpeg_ir::subd::SubdCage::new(vertices, edges, faces, symmetries)
             .map_err(|error| malformed(level.source_offset, error.to_string()))?,
-    })
+    ))
 }
 
 fn validate_partitions(partitions: [u32; 4], offset: usize) -> Result<(), SubdError> {

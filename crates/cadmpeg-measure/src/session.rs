@@ -24,7 +24,7 @@ use crate::aggregate::{BoxUnion, ReadingSum};
 use crate::body::BodyInput;
 use crate::boundary::EdgeGeometry;
 use crate::budget::{ItemBudget, ItemKind, PassAllowance, WorkProfile};
-use crate::canonical::placement::Placement;
+use crate::cached_values::Placement;
 use crate::canonical::surface::Chart;
 use crate::canonical::Carrier;
 use crate::checked_fit::CheckedFit;

@@ -99,59 +99,24 @@ impl MemoryLedger {
         Arc::ptr_eq(&self.state, &other.state)
     }
 
+    fn update_live(&self, next: impl FnMut(u64) -> Option<u64>) -> bool {
+        self.state
+            .live
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, next)
+            .is_ok()
+    }
+
     fn try_grow(&self, bytes: u64) -> bool {
         let budget = self.state.budget;
-        let mut live = self.state.live.load(Ordering::Acquire);
-        loop {
-            let Some(next) = live.checked_add(bytes).filter(|&next| next <= budget) else {
-                return false;
-            };
-            match self.state.live.compare_exchange_weak(
-                live,
-                next,
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            ) {
-                Ok(_) => return true,
-                Err(actual) => live = actual,
-            }
-        }
+        self.update_live(|live| live.checked_add(bytes).filter(|&next| next <= budget))
     }
 
     fn grow(&self, bytes: u64) {
-        let mut live = self.state.live.load(Ordering::Acquire);
-        loop {
-            let Some(next) = live.checked_add(bytes) else {
-                return;
-            };
-            match self.state.live.compare_exchange_weak(
-                live,
-                next,
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            ) {
-                Ok(_) => return,
-                Err(actual) => live = actual,
-            }
-        }
+        self.update_live(|live| live.checked_add(bytes));
     }
 
     fn release(&self, bytes: u64) {
-        let mut live = self.state.live.load(Ordering::Acquire);
-        loop {
-            let Some(next) = live.checked_sub(bytes) else {
-                return;
-            };
-            match self.state.live.compare_exchange_weak(
-                live,
-                next,
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            ) {
-                Ok(_) => return,
-                Err(actual) => live = actual,
-            }
-        }
+        self.update_live(|live| live.checked_sub(bytes));
     }
 }
 

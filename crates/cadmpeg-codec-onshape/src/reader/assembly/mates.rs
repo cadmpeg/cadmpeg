@@ -6,6 +6,7 @@ use super::{split_rows, Rows};
 use crate::archive::source_record;
 use crate::error::Error;
 use crate::loss::OnshapeLossCode;
+use crate::reader::history::History;
 use crate::reader::{expression, parameter};
 use crate::reader::{id, optional_rows, rows, text, Mapping};
 use cadmpeg_ir::design::construction::FrameAxis;
@@ -14,7 +15,6 @@ use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ops::shared::{Alignment, AxisLimits, Bounds, DriveAxis, JointMotion};
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::products::JointId;
-use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::unknown::part::dropped_with;
 use cadmpeg_ir::unknown::part::Cause;
@@ -128,7 +128,7 @@ pub(super) fn project(
                         "nested matedCS is interpreted in the placed part coordinates; ONSHAPE-011",
                     )?;
                 }
-                if mate.alignment.is_none() {
+                if mate.alignment.is_none() && mate.motion != JointMotion::Ball {
                     structure.mate_loss(
                         &mut notes,
                         native,
@@ -245,6 +245,7 @@ fn mate(
             )))
         }
     };
+    let alignment = alignment.filter(|_| motion != JointMotion::Ball);
     let native = text(feature, "id").map_err(unsupported)?;
     let joint = id("joint", &format!("{}:{native}", key(path)))
         .try_into()
@@ -447,8 +448,7 @@ fn quantities(
         .and_then(|row| row.get("value"))
         .and_then(Value::as_bool)
         == Some(true);
-    let mut rotations = BTreeMap::<FrameAxis, Bounds<Angle>>::new();
-    let mut translations = BTreeMap::<FrameAxis, Bounds<Length>>::new();
+    let mut limits = BTreeMap::<(bool, FrameAxis), [Option<parameter::Parameter>; 2]>::new();
     for (name, value) in parameters {
         if matches!(
             name.as_str(),
@@ -477,20 +477,13 @@ fn quantities(
                 if row.get("isNull").and_then(Value::as_bool) == Some(true) {
                     continue;
                 }
-                let dimension = match freedom {
-                    DriveAxis::Rotation { .. } => expression::Dimension::Angle,
-                    DriveAxis::Translation { .. } => expression::Dimension::Length,
+                let (turns, axis, dimension) = match freedom {
+                    DriveAxis::Rotation { axis } => (true, axis, expression::Dimension::Angle),
+                    DriveAxis::Translation { axis } => (false, axis, expression::Dimension::Length),
                 };
                 if let Some(parameter) = limit_parameter(row, dimension, mate) {
-                    match freedom {
-                        DriveAxis::Rotation { axis } => {
-                            bind(rotations.entry(axis), minimum, &parameter.id);
-                        }
-                        DriveAxis::Translation { axis } => {
-                            bind(translations.entry(axis), minimum, &parameter.id);
-                        }
-                    }
-                    mate.parameters.push(parameter);
+                    let [min, max] = limits.entry((turns, axis)).or_default();
+                    *(if minimum { min } else { max }) = Some(parameter);
                     continue;
                 }
             }
@@ -542,24 +535,31 @@ fn quantities(
         }
         ids.insert(name);
     }
-    mate.limits.extend(
-        translations
-            .into_iter()
-            .map(|(axis, bounds)| AxisLimits::Translation {
+    for ((turns, axis), pair) in limits {
+        if let [Some(min), Some(max)] = &pair {
+            if min.value.zip(max.value).is_some_and(|(min, max)| min > max) {
+                ids.extend([min.name.clone(), max.name.clone()]);
+                continue;
+            }
+        }
+        let named = pair
+            .each_ref()
+            .map(|bound| Some(bound.as_ref()?.id.clone()));
+        mate.limits.push(if turns {
+            AxisLimits::Rotation {
                 axis,
-                limits: Some(bounds),
+                limits: Some(bounds(named)),
                 rest: None,
-            }),
-    );
-    mate.limits.extend(
-        rotations
-            .into_iter()
-            .map(|(axis, bounds)| AxisLimits::Rotation {
+            }
+        } else {
+            AxisLimits::Translation {
                 axis,
-                limits: Some(bounds),
+                limits: Some(bounds(named)),
                 rest: None,
-            }),
-    );
+            }
+        });
+        mate.parameters.extend(pair.into_iter().flatten());
+    }
     if !mate.limits.is_empty() {
         structure.mate_loss(
             notes,
@@ -574,17 +574,11 @@ fn quantities(
     })
 }
 
-fn bind<Q>(
-    entry: std::collections::btree_map::Entry<'_, FrameAxis, Bounds<Q>>,
-    minimum: bool,
-    parameter: &ParameterId,
-) {
-    let bound = entry.or_insert(Bounds::new());
-    let binding = Some(Dimension::Parameter(parameter.clone()));
-    if minimum {
-        bound.min = binding;
-    } else {
-        bound.max = binding;
+fn bounds<Q>([min, max]: [Option<ParameterId>; 2]) -> Bounds<Q> {
+    Bounds {
+        min: min.map(Dimension::Parameter),
+        max: max.map(Dimension::Parameter),
+        ..Bounds::new()
     }
 }
 
@@ -673,7 +667,7 @@ fn limit_parameter(
         owner: Some(cadmpeg_ir::design::ids::FeatureId::mint(mate.id.as_str()).ok()?),
         name: name.to_owned(),
         dimension,
-        value: stored.value,
+        value: expression::value(row, dimension, &History::default()),
         definition: expression::Definition::stated(text),
         kind: parameter::Kind::Quantity("mate-limit"),
         row: stored,

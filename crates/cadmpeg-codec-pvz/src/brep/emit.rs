@@ -7,8 +7,8 @@
 //! is turned (see [`topology::resolve`]); coedge senses and pcurve ranges
 //! follow that traversal.
 
-use cadmpeg_ir::math::array::cross;
-use std::collections::{BTreeMap, BTreeSet};
+use cadmpeg_ir::math::array::{cross, distance, dot, norm, scale};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -20,6 +20,7 @@ use cadmpeg_ir::geometry::{
     Curve, CurveGeometry as IrCurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
     SurfaceGeometry as IrSurfaceGeometry,
 };
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, IdentityKey, LoopId, PcurveId, PointId, RegionId,
     ShellId, SurfaceId, VertexId,
@@ -27,6 +28,7 @@ use cadmpeg_ir::ids::{
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::topology::owners::loops_from_faces;
 use cadmpeg_ir::topology::shell_components::{connected_faces, Join};
 use cadmpeg_ir::topology::{
     radial_rings, Body, BodyKind, Coedge, Edge, EdgeCarrier, Face, FaceLoops, Loop, LoopBoundary,
@@ -35,13 +37,13 @@ use cadmpeg_ir::topology::{
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::Exactness;
 
-use super::eval::{curve_interval, dot, nearest_distance, norm, scale};
+use super::eval::{curve_interval, nearest_distance};
 use super::frames::{self, CarrierRefusal, CurveChart, SurfaceChart, UvMap, MILLIMETRES_PER_METRE};
 use super::model::{CurveGeometry, ExactModel, SurfaceGeometry, Vec2, Vec3};
 use super::residue;
 use super::resolve::{domain_point, PcurveSlot};
 use super::topology::{self, Topology};
-use crate::loss::PvzLossCode;
+use crate::loss::{LossTally, PvzLossCode};
 use crate::tolerance::ENDPOINT_TOLERANCE;
 
 const RESIDUAL_MARGIN: f64 = 1.5;
@@ -125,26 +127,6 @@ struct FaceCarrier {
     side: f64,
 }
 
-#[derive(Default)]
-struct LossTally {
-    counts: BTreeMap<PvzLossCode, usize>,
-}
-
-impl LossTally {
-    fn add(&mut self, code: PvzLossCode, count: usize) {
-        if count > 0 {
-            *self.counts.entry(code).or_default() += count;
-        }
-    }
-
-    fn notes(self, sink: &mut Sink<'_>) {
-        for (code, count) in self.counts {
-            sink.losses
-                .push(code.note(code.tally_message(sink.member, count)));
-        }
-    }
-}
-
 fn finite_point(value: Vec3) -> Result<FinitePoint3, CodecError> {
     let [x, y, z] = scale(value, MILLIMETRES_PER_METRE);
     FinitePoint3::new(Point3::new(x, y, z))
@@ -189,7 +171,8 @@ fn emit_with_work(
             None,
             face_id,
         )?);
-        tally.notes(sink);
+        sink.losses
+            .extend(tally.notes(&format!("geometry member {:?}: ", sink.member)));
         return Ok(Vec::new());
     }
     let topology = topology::resolve(exact, work)?;
@@ -220,7 +203,8 @@ fn emit_with_work(
         open.map(|body| &body.id),
         |index| ids.face(Ids::pair(index, 0)),
     )?);
-    tally.notes(sink);
+    sink.losses
+        .extend(tally.notes(&format!("geometry member {:?}: ", sink.member)));
     Ok(bodies)
 }
 
@@ -370,7 +354,13 @@ impl Writer<'_, '_, '_, '_> {
             },
             (geometry, Some(PcurveSlot::Secondary)) => {
                 if edgeless {
-                    return Ok(self.embedded_fallback(index, CarrierRefusal::Untyped, embedded()));
+                    return Ok(self.embedded_fallback(
+                        index,
+                        CarrierRefusal::Frame(
+                            "an analytic face with secondary pcurves has an edgeless coedge",
+                        ),
+                        embedded(),
+                    ));
                 }
                 if let SurfaceGeometry::Torus(torus) = geometry {
                     if norm(torus.major_cos) <= norm(torus.minor_cos) {
@@ -526,7 +516,7 @@ impl Writer<'_, '_, '_, '_> {
                             == self.topology.slot_vertex.get(2 * edge + 1);
                         let extent = loop_topology.coedges[*position]
                             .uv_ends
-                            .map_or(0.0, |[start, end]| super::eval::distance(start, end));
+                            .map_or(0.0, |[start, end]| distance(start, end));
                         let singular_chart = matches!(carrier.transfer, PcurveTransfer::Mapped(_))
                             && extent > DOMAIN_EXTENT_TOLERANCE;
                         self.topology.singular_edges.contains(&edge)
@@ -614,6 +604,10 @@ impl Writer<'_, '_, '_, '_> {
         self.tally.add(
             PvzLossCode::ExactEdgeUsesMerged,
             self.topology.partners.len(),
+        );
+        self.tally.add(
+            PvzLossCode::ExactEdgePartnerAssumed,
+            self.topology.contested_partners,
         );
         for edge in used {
             let record = &self.exact.edges[*edge];
@@ -980,15 +974,12 @@ impl Writer<'_, '_, '_, '_> {
         let loops = &geometry.loops[first.loops..];
         let coedges = &geometry.coedges[first.coedges..];
         let shell_of_face = connected_faces(faces, loops, coedges, &[], Join::Edge);
-        let face_shells: BTreeMap<&FaceId, usize> = faces
+        let face_shells: HashMap<&FaceId, usize, FastBuildHasher> = faces
             .iter()
             .map(|face| &face.id)
             .zip(shell_of_face.iter().copied())
             .collect();
-        let loop_shells: BTreeMap<&LoopId, usize> = loops
-            .iter()
-            .filter_map(|loop_| Some((&loop_.id, *face_shells.get(&loop_.face)?)))
-            .collect();
+        let loop_shells = loops_from_faces(&face_shells, loops);
         let mut uses: BTreeMap<&EdgeId, (usize, usize)> = BTreeMap::new();
         for coedge in coedges {
             if let Some(&shell) = loop_shells.get(&coedge.owner_loop) {
@@ -1013,23 +1004,51 @@ impl Writer<'_, '_, '_, '_> {
         } else {
             self.ids.body()
         };
+        let shell_of = |face: usize, region: usize| {
+            face_shells
+                .get(&self.ids.face(Ids::pair(face, region)))
+                .copied()
+        };
+        let mut exteriors: BTreeMap<usize, usize> = BTreeMap::new();
+        for (face, exterior) in &self.topology.voids {
+            let Some(exterior) = shell_of(*exterior, 0) else {
+                continue;
+            };
+            let regions = self.topology.faces[*face].regions.len().max(1);
+            let shells = (0..regions).filter_map(|region| shell_of(*face, region));
+            exteriors.extend(shells.map(|shell| (shell, exterior)));
+        }
+        self.tally
+            .add(PvzLossCode::ExactShellVoidAssumed, exteriors.len());
+        let mut void_shells: BTreeMap<RegionId, Vec<ShellId>> = BTreeMap::new();
+        for (void, exterior) in &exteriors {
+            void_shells
+                .entry(self.ids.region(*exterior))
+                .or_default()
+                .push(self.ids.shell(*void));
+        }
         let mut regions: [Vec<RegionId>; 2] = [Vec::new(), Vec::new()];
         for (shell, closed) in closed.into_iter().enumerate() {
             let closed = closed == Some(true);
             let body = if closed { &solid } else { &sheet };
             let shell_id = self.ids.shell(shell);
-            let region_id = self.ids.region(shell);
-            self.ctx.charge_entities(2, "pvz exact shell")?;
+            let region_id = self.ids.region(*exteriors.get(&shell).unwrap_or(&shell));
+            self.ctx.charge_entities(1, "pvz exact shell")?;
             self.sink
                 .geometry
                 .shells
                 .push(Shell::new(shell_id.clone(), region_id.clone()));
             self.derived(&shell_id);
-            self.sink.geometry.regions.push(Region::new(
-                region_id.clone(),
-                body.clone(),
-                vec![shell_id],
-            ));
+            if exteriors.contains_key(&shell) {
+                continue;
+            }
+            self.ctx.charge_entities(1, "pvz exact region")?;
+            let mut shells = vec![shell_id];
+            shells.extend(void_shells.remove(&region_id).unwrap_or_default());
+            self.sink
+                .geometry
+                .regions
+                .push(Region::new(region_id.clone(), body.clone(), shells));
             self.derived(&region_id);
             regions[usize::from(!closed)].push(region_id);
         }

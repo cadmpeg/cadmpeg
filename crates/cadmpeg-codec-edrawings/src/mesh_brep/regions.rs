@@ -4,8 +4,9 @@
 use std::collections::HashMap;
 
 use cadmpeg_ir::identity_hash::FastBuildHasher;
+use cadmpeg_ir::math::array::{dot, sub};
 
-use super::geom::{dot, sub, to_u32, to_usize, Slot, NONE, V3};
+use super::geom::{to_u32, to_usize, Slot, NONE, V3};
 use super::mesh::Mesh;
 use super::{MeshBrepError, PLANE_DISTANCE_TOLERANCE_MM};
 

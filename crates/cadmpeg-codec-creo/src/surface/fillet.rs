@@ -244,6 +244,21 @@ fn read_points(body: &[u8], offset: usize, count: usize) -> Option<(Vec<[f64; 3]
     Some((points, end))
 }
 
+/// The point count and the start of the first point of an `f9 <count> 03` array.
+fn read_point_array_header(body: &[u8], offset: usize) -> Option<(usize, usize)> {
+    let header = scalar::dimensioned_scalar_header(body.get(offset..)?)?;
+    (header.count == 3).then_some(())?;
+    let count = usize::try_from(header.dimensions).ok()?;
+    Some((count, offset + header.values_start))
+}
+
+fn read_named_tangents(body: &[u8], offset: usize) -> Option<(Vec<[f64; 3]>, usize)> {
+    let (_, header) = read_named_field_prefix(body, offset, "end_tangts")
+        .or_else(|| read_named_field_prefix(body, offset, "tangts"))?;
+    let (count, start) = read_point_array_header(body, header)?;
+    read_points(body, start, count)
+}
+
 pub(super) fn skip_optional_ref(body: &[u8], offset: usize) -> Option<usize> {
     if body.get(offset) != Some(&psb::token::ENTITY_REF) {
         return Some(offset);
@@ -307,27 +322,14 @@ fn read_positional_spline_block(
     cursor = skip_optional_ref(body, next)?;
 
     let tangents = if allow_named_tangents && body.get(cursor) == Some(&psb::token::NAMED_RECORD) {
-        let after_name =
-            if let Some((_, after)) = read_named_field_prefix(body, cursor, "end_tangts") {
-                after
-            } else if let Some((_, after)) = read_named_field_prefix(body, cursor, "tangts") {
-                after
-            } else {
-                return None;
-            };
-        (body.get(after_name) == Some(&0xf9)).then_some(())?;
-        let (t_count, after_count) = psb::complete_compact_int(body, after_name + 1)?;
-        let t_count = usize::try_from(t_count).ok()?;
-        (body.get(after_count) == Some(&0x03)).then_some(())?;
-        let (vecs, next) = read_points(body, after_count + 1, t_count)?;
+        let (vecs, next) = read_named_tangents(body, cursor)?;
         cursor = next;
         vecs
     } else {
-        let mut t_count = if body.get(cursor) == Some(&0xf9) {
-            let (declared, after_count) = psb::complete_compact_int(body, cursor + 1)?;
-            (body.get(after_count) == Some(&0x03)).then_some(())?;
-            cursor = after_count + 1;
-            usize::try_from(declared).ok()?
+        let mut t_count = if body.get(cursor) == Some(&psb::token::SCALAR_BODY) {
+            let (declared, start) = read_point_array_header(body, cursor)?;
+            cursor = start;
+            declared
         } else if tan_cond == TAN_COND_ALL_POINTS {
             count
         } else {
@@ -491,28 +493,13 @@ pub(crate) fn decode_named_fillet_prototype_body(body: &[u8]) -> Option<FilletSu
     let (_, after_tc) = psb::complete_compact_int(body, after_tc_name)?;
 
     let (_, after_ipnts_name) = read_named_field_prefix(body, after_tc, "i_pnts")?;
-    (body.get(after_ipnts_name) == Some(&0xf9)).then_some(())?;
-    let (n_u32, after_n) = psb::complete_compact_int(body, after_ipnts_name + 1)?;
-    let count = usize::try_from(n_u32).ok()?;
+    let (count, points_start) = read_point_array_header(body, after_ipnts_name)?;
     if !(2..=MAX_FILLET_SPLINE_POINTS).contains(&count) {
         return None;
     }
-    (body.get(after_n) == Some(&0x03)).then_some(())?;
-    let (pnt_points, after_pnt_points) = read_points(body, after_n + 1, count)?;
+    let (pnt_points, after_pnt_points) = read_points(body, points_start, count)?;
 
-    let tangents_name_after =
-        if let Some((_, after)) = read_named_field_prefix(body, after_pnt_points, "end_tangts") {
-            after
-        } else if let Some((_, after)) = read_named_field_prefix(body, after_pnt_points, "tangts") {
-            after
-        } else {
-            return None;
-        };
-    (body.get(tangents_name_after) == Some(&0xf9)).then_some(())?;
-    let (t_count, after_t_count) = psb::complete_compact_int(body, tangents_name_after + 1)?;
-    let t_count = usize::try_from(t_count).ok()?;
-    (body.get(after_t_count) == Some(&0x03)).then_some(())?;
-    let (pnt_tangents, after_pnt_tangents) = read_points(body, after_t_count + 1, t_count)?;
+    let (pnt_tangents, after_pnt_tangents) = read_named_tangents(body, after_pnt_points)?;
 
     let (_, after_params_name) = read_named_field_prefix(body, after_pnt_tangents, "params")?;
     (body.get(after_params_name) == Some(&0xf8)).then_some(())?;
