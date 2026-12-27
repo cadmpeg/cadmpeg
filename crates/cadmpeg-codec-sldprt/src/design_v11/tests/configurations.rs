@@ -460,22 +460,23 @@ fn a_sample_equal_to_a_driven_value_of_the_base_stays_beside_an_override() {
         ("C", length(21.0)),
     ];
     let without_the_measured = [stored[0].clone(), stored[2].clone()];
-    for (stored, kept, value) in [
-        (&stored[..], "D2", 20.0),
-        (&without_the_measured[..], "C", 21.0),
+    for (stored, kept) in [
+        (&stored[..], &[("D2", 20.0), ("C", 21.0)][..]),
+        (&without_the_measured[..], &[("C", 21.0)][..]),
     ] {
         let mut ir = part_with_a_measured_dimension();
         let (large, losses) = project_samples(&mut ir, &[("Default", &base), ("Large", stored)]);
-        let overrides = &large.overrides.parameters;
-        assert_eq!(overrides.len(), 2, "{overrides:#?}");
-        assert!(overrides.contains_key(&parameter_named(&ir, "D1").id));
-        assert_eq!(
-            overrides[&parameter_named(&ir, kept).id],
-            ParameterOverride {
-                expression: None,
-                value: Some(number(value)),
-            }
-        );
+        let mut overrides = large.overrides.parameters;
+        assert!(overrides.remove(&parameter_named(&ir, "D1").id).is_some());
+        let sample = |&(name, value): &(&str, f64)| {
+            let value = Some(number(value));
+            let expression = None;
+            (
+                parameter_named(&ir, name).id.clone(),
+                ParameterOverride { expression, value },
+            )
+        };
+        assert_eq!(overrides, kept.iter().map(sample).collect());
         assert!(losses.is_empty(), "{losses:#?}");
     }
 }
