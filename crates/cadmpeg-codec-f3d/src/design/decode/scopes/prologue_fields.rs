@@ -44,12 +44,6 @@ pub(super) fn u32_pair_at(bytes: &[u8], [first, second]: [usize; 2]) -> Option<[
     ])
 }
 
-pub(super) fn zeros_in(bytes: &[u8], range: std::ops::Range<usize>) -> bool {
-    bytes
-        .get(range)
-        .is_some_and(|run| run.iter().all(|byte| *byte == 0))
-}
-
 pub(super) fn nullable_slots(
     bytes: &[u8],
     at: usize,

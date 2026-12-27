@@ -4,10 +4,10 @@
 use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_u32};
 use cadmpeg_core::decode::u64_from_index;
 
-use super::prologue_fields::zeros_in;
 use super::shared_frames::exact_fixed_scalar;
 use super::shared_frames::marked_record_reference;
 use super::shared_frames::rigid_transform_at;
+use super::shared_frames::zeros_in;
 use crate::design::decode::operands::entity_selections::{
     parse_compact_three_record_entity_selection_frame, parse_entity_selection_frame,
 };
@@ -690,11 +690,10 @@ fn distribution_block(
         })
     };
     let compute_option = word(block::COMPUTE_OPTION)?;
-    let holds = bytes
-        .get(at + block::ZERO_RUN + shift..field(block::COMPUTE_OPTION))?
-        .iter()
-        .all(|byte| *byte == 0)
-        && compute_option.value <= LAST_COMPUTE_OPTION
+    let holds = zeros_in(
+        bytes,
+        at + block::ZERO_RUN + shift..field(block::COMPUTE_OPTION),
+    ) && compute_option.value <= LAST_COMPUTE_OPTION
         && (form.older || View::u32_le_at(bytes, at + block::SENTINEL) == Some(u32::MAX));
     if !holds {
         return None;

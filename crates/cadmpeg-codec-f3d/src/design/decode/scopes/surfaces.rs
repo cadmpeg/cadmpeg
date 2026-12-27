@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact surface extend, offset, boundary and stitch operation scopes.
 
+use super::shared_frames::zeros_in;
 use cadmpeg_core::decode::u64_from_index;
 
 use super::shared_frames::exact_fixed_scalar;
@@ -115,8 +116,7 @@ fn surface_extend_method(
     let at = |offset: usize| start.checked_add(offset);
     let all_zero = |from: Option<usize>, to: Option<usize>| {
         from.zip(to)
-            .and_then(|(from, to)| bytes.get(from..to))
-            .is_some_and(|run| run.iter().all(|byte| *byte == 0))
+            .is_some_and(|(from, to)| zeros_in(bytes, from..to))
     };
     let names_distance = |offset: Option<usize>| {
         offset.and_then(|offset| marked_record_reference(bytes, offset))

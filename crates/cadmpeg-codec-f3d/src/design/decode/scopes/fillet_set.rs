@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Fillet set lists named by the prefix of a parameter-owned `Fillet` scope.
 
+use super::shared_frames::zeros_in;
 use super::shared_frames::{
     distinct_marked_references, marked_record_reference, treatment_scope_prologue, Members,
     MARKED_REFERENCE_LEN, UNSET_LEN,
@@ -518,7 +519,7 @@ fn asymmetric_set(frame: &[u8]) -> Option<(u32, DesignFilletSetLaw)> {
         || View::u32_le_at(frame, layout::SECOND_CONTROL_WORD)? != layout::SECOND_CONTROL_WORD_VALUE
         || !zero_runs
             .iter()
-            .all(|&(start, end)| frame[start..end].iter().all(|&byte| byte == 0))
+            .all(|&(start, end)| zeros_in(frame, start..end))
     {
         return None;
     }

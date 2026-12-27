@@ -4,6 +4,7 @@
 use super::shared_frames::exact_indexed_header_at;
 use super::shared_frames::exact_same_segment_record_reference;
 use super::shared_frames::rigid_transform_at;
+use super::shared_frames::zeros_in;
 use crate::design::assembly::{
     path_keys_allow_wrapper_gap, typed_path_wrapper_gap, RigidGroupLocatorLayout,
 };
@@ -769,9 +770,7 @@ fn exact_assembly_operand_path(
                     });
                     position = after_guid;
                 }
-                if View::u32_le_at(bytes, position)? != 2
-                    || !bytes.get(position + 4..end)?.iter().all(|byte| *byte == 0)
-                {
+                if View::u32_le_at(bytes, position)? != 2 || !zeros_in(bytes, position + 4..end) {
                     return None;
                 }
             }
@@ -934,7 +933,7 @@ fn exact_assembly_operand_path(
                                 }
                                 occurrence_lists.push(list);
                             }
-                            if !bytes.get(position..limit)?.iter().all(|byte| *byte == 0) {
+                            if !zeros_in(bytes, position..limit) {
                                 return None;
                             }
                         }

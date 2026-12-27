@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::parameter_scope::payload_prologue;
-use super::prologue_fields::zeros_in;
+use super::shared_frames::zeros_in;
 use super::shared_frames::{exact_indexed_header_at, rigid_transform_at};
 use crate::design::assembly::RigidGroupLocatorLayout;
 use crate::design::decode::meta::StreamTypes;

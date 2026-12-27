@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parse Design sketch placements, headers, relations, and geometry.
 
+use crate::design::decode::scopes::shared_frames::zeros_in;
 use crate::loss::named_records::NamedRecords;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_f3d_native::bytes::{lp_utf16_bounded, lp_utf16_bounded_view};
@@ -2883,12 +2884,7 @@ fn textex_class_tail(
     };
     cursor = cursor.checked_add(SKETCH_TEXT_TRAILING_RUN)?;
     let owner = [0, TEXTEX_OWNER_PADDING].into_iter().find_map(|padding| {
-        let mut at = cursor.checked_add(padding)?;
-        payload
-            .get(cursor..at)?
-            .iter()
-            .all(|byte| *byte == 0)
-            .then_some(())?;
+        let mut at = zero_run_end(payload, cursor, padding)?;
         let owner = take_reference(payload, &mut at)?;
         (at == payload.len()).then_some(owner)
     })?;
@@ -3146,12 +3142,8 @@ fn indexed_text_suffix(payload: &[u8], at: usize) -> Option<u32> {
     if !scale_u.is_finite() || !scale_v.is_finite() || scale_u <= 0.0 || scale_v <= 0.0 {
         return None;
     }
-    (payload
-        .get(scale_view.position()..at.checked_add(31)?)?
-        .iter()
-        .all(|byte| *byte == 0))
-    .then_some(())?;
     let mut cursor = at.checked_add(31)?;
+    zeros_in(payload, scale_view.position()..cursor).then_some(())?;
     let owner = take_reference(payload, &mut cursor)?;
     (cursor == payload.len()).then_some(())?;
     reference_index(&owner)
@@ -5206,14 +5198,7 @@ fn decode_text_frame_line(
         let mut cursor = geometry_shift.checked_add(133)?;
         for zero_count in [7, 6] {
             let (_, end) = marked_u32(payload, cursor)?;
-            if !payload
-                .get(end..end + zero_count)?
-                .iter()
-                .all(|byte| *byte == 0)
-            {
-                return None;
-            }
-            cursor = end + zero_count;
+            cursor = zero_run_end(payload, end, zero_count)?;
         }
         let (class_tag, after_tag) =
             lp_ascii_filtered_view(payload, cursor, 0..=2000, u8::is_ascii_graphic)?;

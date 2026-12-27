@@ -17,10 +17,11 @@ use super::legacy_class_397;
 use super::legacy_class_415;
 use super::prologue_fields::{
     all_members, flag_byte_at, member_slots_end, nullable_slots, reference_slots_end, u32_pair_at,
-    unit_normal_at, zeros_in, CurrentParts, Fields,
+    unit_normal_at, CurrentParts, Fields,
 };
 use super::shared_frames::extrude_operation_at;
 use super::shared_frames::marked_record_reference;
+use super::shared_frames::zeros_in;
 use crate::design::decode::text::fixed_guid_end;
 use crate::layout::class_296_261_legacy_extrude_prefix as class_296_legacy_prefix;
 use crate::layout::class_296_261_two_sided_to_faces_extrude_prefix as class_296_two_faces;

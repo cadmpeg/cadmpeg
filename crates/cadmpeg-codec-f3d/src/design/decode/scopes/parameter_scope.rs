@@ -9,6 +9,7 @@ pub(crate) fn scan_kind(
     family::from_type_guid(guid)
 }
 
+use super::shared_frames::zeros_in;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
@@ -2268,9 +2269,8 @@ fn unparsed_rigid_group_frame(
                 kind_at.checked_sub(ordinary::KIND - ordinary::JOINT_REFERENCE - stride)?;
             let guid_end = crate::design::decode::text::fixed_guid_end(bytes, guid_at)?;
             let padding = ordinary::REFERENCE_COUNT - ordinary::ZERO_RUN_150;
-            (guid_end.checked_add(padding)? == table
-                && bytes.get(guid_end..table)?.iter().all(|byte| *byte == 0))
-            .then_some(tail_length)
+            (guid_end.checked_add(padding)? == table && zeros_in(bytes, guid_end..table))
+                .then_some(tail_length)
         });
     if let Some(tail_length) = known_tail {
         return Some((tail_length, paired));
@@ -3344,10 +3344,7 @@ fn reciprocal_hole_members(
         && duration >= 0.0
         && reference(second_at)? == first.checked_sub(1)?
         && flag(flag_at)
-        && tail
-            .get(flag_at + 1..third_at)?
-            .iter()
-            .all(|byte| *byte == 0)
+        && zeros_in(tail, flag_at + 1..third_at)
         && reference(third_at)? == first.checked_sub(2)?
         && reference(closing_at)? == hole
         && tail.get(closing_at + REFERENCE) == Some(&0)

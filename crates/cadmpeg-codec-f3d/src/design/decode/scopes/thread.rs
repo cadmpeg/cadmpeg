@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact thread construction scopes and thread payloads.
 
+use super::shared_frames::zeros_in;
 use crate::layout::marked_thread_hole_companion_flags as marked_flags;
 use crate::layout::thread_compact_construction_tail as thread_compact_tail;
 use crate::layout::thread_compact_hole_owners_prefix as hole_owners;
@@ -850,9 +851,7 @@ fn counted_group_trailer(
         == Some(groups.len())
         && tail.get(marker_at) == Some(&1)
         && View::u32_le_at(tail, index_at) == Some(*first)
-        && tail
-            .get(padding_at..padding_at + REFERENCE_PADDING)
-            .is_some_and(|padding| padding.iter().all(|byte| *byte == 0))
+        && zeros_in(tail, padding_at..padding_at + REFERENCE_PADDING)
 }
 
 const REFERENCE_PADDING: usize = 4;

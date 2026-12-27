@@ -2,6 +2,7 @@
 //! Bodies that a `Combine`, Remove, `MeshTessellate`, `SurfaceStitch`,
 //! `Extrude`, solid primitive, Coil, or `Pipe` scope names as consumed.
 
+use crate::design::decode::scopes::shared_frames::zeros_in;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::container::ContainerRole;
@@ -661,11 +662,7 @@ fn is_join_extrude(bytes: &[u8], frame: PrimaryRecordFrame) -> bool {
     let Some(record) = bytes.get(frame.start..frame.member_end) else {
         return false;
     };
-    let zeros = |at: usize, len: usize| {
-        record
-            .get(at..at + len)
-            .is_some_and(|run| run.iter().all(|byte| *byte == 0))
-    };
+    let zeros = |at: usize, len: usize| zeros_in(record, at..at + len);
     zeros(
         boolean_frame::ZERO_RUN_9,
         boolean_frame::FLAG - boolean_frame::ZERO_RUN_9,

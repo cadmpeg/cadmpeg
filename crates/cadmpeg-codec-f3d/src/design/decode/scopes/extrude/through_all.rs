@@ -8,10 +8,9 @@ use super::frame_layouts::{
     CLASS_349_THROUGH_ALL,
 };
 use super::shifted_prefix_holds;
-use crate::design::decode::scopes::prologue_fields::{
-    nullable_slots, u32_pair_at, unit_normal_at, zeros_in,
-};
+use crate::design::decode::scopes::prologue_fields::{nullable_slots, u32_pair_at, unit_normal_at};
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
+use crate::design::decode::scopes::shared_frames::zeros_in;
 use crate::layout::class_349_two_sided_through_all_extrude_frame as full;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded_view;
 use cadmpeg_f3d_native::records::feature::derived_context::ZERO_GUID;

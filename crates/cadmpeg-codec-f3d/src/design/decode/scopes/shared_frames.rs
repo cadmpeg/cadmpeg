@@ -286,6 +286,10 @@ pub(in crate::design::decode) fn zero_run_end(
     Some(end)
 }
 
+pub(in crate::design::decode) fn zeros_in(bytes: &[u8], range: std::ops::Range<usize>) -> bool {
+    bytes.get(range).and_then(all_zero).is_some()
+}
+
 fn all_zero(bytes: &[u8]) -> Option<()> {
     bytes.iter().all(|byte| *byte == 0).then_some(())
 }

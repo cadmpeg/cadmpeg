@@ -5,6 +5,7 @@ use crate::container::ContainerScan;
 use crate::design::decode::image::embedded_image_asset;
 use crate::design::decode::meta::stream_types_by_class_tag;
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
+use crate::design::decode::scopes::shared_frames::zero_run_end;
 use crate::design::decode::scopes::shared_frames::MARKED_REFERENCE_LEN;
 use crate::loss::named_records::NamedRecords;
 use crate::metastream::next_indexed_record_offset;
@@ -393,14 +394,7 @@ fn parse_decal_placement_record(
         return None;
     }
     cursor += 16;
-    let after_zeros = |at: usize, count: u8| {
-        let end = at.checked_add(usize::from(count))?;
-        bytes
-            .get(at..end)?
-            .iter()
-            .all(|byte| *byte == 0)
-            .then_some(end)
-    };
+    let after_zeros = |at: usize, count: u8| zero_run_end(bytes, at, usize::from(count));
     let vector = |at: usize| -> Option<[f64; 3]> {
         let mut vector = [0.0; 3];
         for (lane, value) in vector.iter_mut().enumerate() {

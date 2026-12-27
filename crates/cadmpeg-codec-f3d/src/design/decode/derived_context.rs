@@ -3,6 +3,7 @@
 //! older derive operations (f3d.md §1.5, "An older derive operation is stored
 //! as one `DerivedContext` record", and f3d-open-items.md, DR-4548).
 
+use crate::design::decode::scopes::shared_frames::zero_run_end;
 use std::collections::BTreeSet;
 
 use cadmpeg_core::container::ContainerRole;
@@ -141,13 +142,7 @@ impl Fields<'_> {
     }
 
     fn zeros(&mut self, count: usize) -> Option<()> {
-        let end = self.at.checked_add(count)?;
-        self.frame
-            .get(self.at..end)?
-            .iter()
-            .all(|byte| *byte == 0)
-            .then_some(())?;
-        self.at = end;
+        self.at = zero_run_end(self.frame, self.at, count)?;
         Some(())
     }
 
