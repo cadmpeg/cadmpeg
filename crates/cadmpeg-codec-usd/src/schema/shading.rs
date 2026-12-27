@@ -354,7 +354,7 @@ fn input_value(
 ) -> InputValue {
     let mut numeric = |owner: &Prim<'_>, property: &str, issues: &mut Issues| {
         let value = attribute(owner, property, issues)?;
-        let space = color_input.then(|| crate::color::color_space(stage, owner, property, issues));
+        let space = color_input.then(|| crate::schema::color_space(stage, owner, property, issues));
         *unsupported |= space == Some(crate::color::ColorSpace::Unsupported);
         let mut numbers = value.numbers().or_else(|| {
             value.bools().map(|flags| {

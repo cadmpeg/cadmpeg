@@ -3771,9 +3771,11 @@ fn read_placed_geometry(
                 None
             };
             let axes = cadmpeg_ir::design::ops::sketch::EllipseAxes {
-                angle: major_direction[1].get().atan2(major_direction[0].get()),
-                radii: [major_radius.get(), minor_radius.get()],
                 range,
+                ..cadmpeg_ir::design::ops::sketch::EllipseAxes::new(
+                    major_direction[1].get().atan2(major_direction[0].get()),
+                    [major_radius.get(), minor_radius.get()],
+                )
             }
             .major_first();
             let major_angle = Angle::new(axes.angle)?;

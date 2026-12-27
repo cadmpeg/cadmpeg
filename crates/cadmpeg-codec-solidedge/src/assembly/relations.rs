@@ -347,24 +347,18 @@ fn typed_joint(typed: &TypedRelation) -> Result<Joint, CodecError> {
                 None => None,
             };
             Ok(Joint {
-                connectors: [first, second],
-                kind: JointKind::Coincident { offset },
                 alignment: Some(if *opposed {
                     Alignment::Opposed
                 } else {
                     Alignment::Aligned
                 }),
-                native_options: BTreeMap::new(),
-                source_settings: BTreeMap::new(),
+                ..Joint::new([first, second], JointKind::Coincident { offset })
             })
         }
-        TypedRelation::Axial { occurrences, axes } => Ok(Joint {
-            connectors: axial_connectors(occurrences, axes)?,
-            kind: JointKind::Concentric,
-            alignment: None,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-        }),
+        TypedRelation::Axial { occurrences, axes } => Ok(Joint::new(
+            axial_connectors(occurrences, axes)?,
+            JointKind::Concentric,
+        )),
         TypedRelation::AxialDistance {
             occurrences,
             axes,
@@ -374,16 +368,13 @@ fn typed_joint(typed: &TypedRelation) -> Result<Joint, CodecError> {
                 Length::new(*distance_mm)
                     .ok_or_else(|| CodecError::malformed("non-finite axial distance"))?,
             );
-            Ok(Joint {
-                connectors: axial_connectors(occurrences, axes)?,
-                kind: JointKind::Distance {
+            Ok(Joint::new(
+                axial_connectors(occurrences, axes)?,
+                JointKind::Distance {
                     distance: Some(distance),
                     limits: None,
                 },
-                alignment: None,
-                native_options: BTreeMap::new(),
-                source_settings: BTreeMap::new(),
-            })
+            ))
         }
     }
 }
@@ -1245,20 +1236,14 @@ pub(super) fn project(
         let Some(reference) = relation.grounded else {
             if let Some(typed) = &relation.typed {
                 joints.push(Feature {
-                    id: joint_id(relation.record.object),
-                    name: None,
                     suppressed: relation.record.suppressed.map(Dimension::Literal),
-                    definition: FeatureDefinition {
-                        operation: FeatureOperation::Joint(Box::new(typed_joint(typed)?)),
-                        assembly: None,
-                        refine: None,
-                        fuzzy_tolerance: None,
-                    },
-                    placement: None,
-                    component: None,
-                    driven_by: None,
-                    unstated: None,
                     native_ref: cadmpeg_ir::native::native_record_id(relation.record.id.clone()),
+                    ..Feature::new(
+                        joint_id(relation.record.object),
+                        FeatureDefinition::new(FeatureOperation::Joint(Box::new(typed_joint(
+                            typed,
+                        )?))),
+                    )
                 });
                 continue;
             }

@@ -5,7 +5,7 @@ use crate::{
     directory::{DirectoryEntry, SeqIndex},
     parameter::ParameterRecord,
 };
-use cadmpeg_ir::{index::FastBuildHasher, CadIr, SourceGeometryRole};
+use cadmpeg_ir::{identity_hash::FastBuildHasher, CadIr, SourceGeometryRole};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 pub(crate) fn mark_supports(

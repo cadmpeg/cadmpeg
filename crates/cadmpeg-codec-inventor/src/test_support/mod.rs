@@ -216,10 +216,7 @@ pub(crate) fn formula(
     use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
     let refs = references
         .iter()
-        .map(|id| ParameterRef {
-            target: RefTarget::Parameter((*id).clone()),
-            through: None,
-        })
+        .map(|id| ParameterRef::new(RefTarget::Parameter((*id).clone())))
         .collect::<Vec<_>>();
     let mut text = neutral.to_owned();
     let mut placed = Vec::new();

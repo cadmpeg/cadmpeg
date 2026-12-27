@@ -24,6 +24,7 @@ use crate::ids::{
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum EntityRef {
     /// A body.
     Body(BodyId),
@@ -131,6 +132,7 @@ impl RecordRef {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum ConfigurationRef {
     /// A configuration of this document.
     Local(ConfigurationId),
@@ -149,6 +151,7 @@ pub enum ConfigurationRef {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum Member {
     /// A feature.
     Feature(FeatureId),
@@ -179,6 +182,7 @@ impl Member {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum Position {
     /// The start of a container, before its first member.
     Start(ContainerId),
@@ -229,6 +233,7 @@ impl Position {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum Evaluated {
     /// The state at a position.
     State(Position),
@@ -262,6 +267,7 @@ impl Evaluated {
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct StateRef {
     /// The configuration of the state. `None` is the configuration in use.
     #[serde(
