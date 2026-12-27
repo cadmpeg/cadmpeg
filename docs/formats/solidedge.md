@@ -3836,9 +3836,10 @@ A surface with one direction ends before the second slots or stores `0` in
 those slots. A second slot exists only behind the slot header
 `(0x10, 0x80000000)`, which lies 8 bytes before the identifier. In older
 releases the object ends its slots before them and stores other data there; the
-surface then has one direction. A surface with two directions states side `1` or `2` in the first slots and the other
-of the two in the second slots. Each direction has its own extent kind and
-its own depth or key point, and extends from the profile plane.
+surface then has one direction. A surface with two directions states side `1`
+or `2` in the first slots and the other of the two in the second slots. Each
+direction has its own extent kind and its own depth or key point, and extends
+from the profile plane.
 
 The decoder reads the operation as an extrusion of the profile into a sheet
 body of its own, with no draft and with open ends, and charges
