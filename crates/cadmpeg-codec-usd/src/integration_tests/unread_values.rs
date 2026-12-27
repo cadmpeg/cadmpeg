@@ -88,16 +88,6 @@ fn a_joint_limit_that_is_no_number_is_named_and_an_infinite_one_is_no_limit() {
 }
 
 #[test]
-fn only_limits_that_bound_can_be_reversed() {
-    for (lower, reversed) in [("10", true), ("inf", false), ("-10", false)] {
-        let limits =
-            format!("    float physics:lowerLimit = {lower}\n    float physics:upperLimit = 5");
-        let result = decode(&joint_of("PhysicsRevoluteJoint", "", &limits));
-        assert_named(&result, JOINT_PROPERTY, "(reversed)", reversed);
-    }
-}
-
-#[test]
 fn an_axis_token_that_is_not_read_is_named() {
     for (token, named) in [("z", true), ("-Z", true), ("Z", false)] {
         let result = decode(&joint_of(

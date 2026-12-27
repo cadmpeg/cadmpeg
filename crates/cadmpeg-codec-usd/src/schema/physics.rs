@@ -93,10 +93,10 @@ impl Limit {
         }
     }
 
-    /// Whether the ends that bound the freedom are reversed, which locks the
-    /// freedom of a `PhysicsLimitAPI`.
+    /// Whether the ends are reversed, which locks the freedom of a
+    /// `PhysicsLimitAPI`.
     pub(crate) fn locks(&self) -> bool {
-        matches!(self.range(), [Some(low), Some(high)] if low > high)
+        matches!((self.low, self.high), (Some(low), Some(high)) if low > high)
     }
 
     /// The ends that bound the freedom; an infinite end does not.

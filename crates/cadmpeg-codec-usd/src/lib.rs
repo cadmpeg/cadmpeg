@@ -149,24 +149,10 @@ impl EncoderBackend for UsdCodec {
             .synthesized_row()
             .is_some_and(|(_, entry)| entry.id == dialect::registry_ids::USD_USDC_0_8_0);
         let spool = (!packaged && !binary).then_some(input.spool).flatten();
-        let start = std::time::Instant::now();
         let (mut body, members, stored) =
             writer::plan(ctx, input, &target, packaged, binary, spool)?;
-        let planned = start.elapsed();
         if binary {
-            let text = std::str::from_utf8(&body.bytes).unwrap_or_default();
-            let again = std::time::Instant::now();
-            std::hint::black_box(writer::replay(text));
-            let made = again.elapsed();
             let (bytes, left_out) = crate_layer(ctx, &body.bytes, stored)?;
-            #[allow(clippy::print_stderr)]
-            {
-                eprintln!(
-                    "SHARE text_bytes={} plan={planned:?} remake={made:?} color_micros={}",
-                    body.bytes.len(),
-                    writer::LOOKED.swap(0, std::sync::atomic::Ordering::Relaxed)
-                );
-            }
             body.bytes = bytes;
             body.losses
                 .extend(cadmpeg_ir::codec::write::value_unwritable(
@@ -199,7 +185,6 @@ fn crate_layer(
     text: &[u8],
     stored: Vec<text::syntax::Value>,
 ) -> Result<(Vec<u8>, Vec<String>), CodecError> {
-    let start = std::time::Instant::now();
     let layer = text::grammar::parse_written_layer(ctx, text, stored).inspect_err(|error| {
         debug_assert!(
             matches!(error, CodecError::ResourceLimit(_)),
@@ -209,15 +194,7 @@ fn crate_layer(
     if let Some(limit) = ctx.resource_refusal() {
         return Err(CodecError::ResourceLimit(limit));
     }
-    let parsed = start.elapsed();
-    let start = std::time::Instant::now();
-    let out = usdc::write::write(&layer);
-    let written = start.elapsed();
-    #[allow(clippy::print_stderr)]
-    {
-        eprintln!("SHARE parse={parsed:?} write={written:?}");
-    }
-    out
+    usdc::write::write(&layer)
 }
 
 #[cfg(test)]

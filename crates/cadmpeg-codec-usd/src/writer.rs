@@ -177,16 +177,6 @@ fn design_losses(ir: &CadIr) -> Option<LossNote> {
 
 pub(crate) type Member = (String, Vec<u8>);
 
-pub(crate) static LOOKED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-pub(crate) fn replay(text: &str) -> usize {
-    let mut out = Emitter::holding();
-    for line in text.lines() {
-        out.line(&format!("{}", line.trim_start()));
-    }
-    out.finish().text.len()
-}
-
 pub(crate) fn plan(
     ctx: &DecodeContext<'_>,
     input: EncodeInput<'_>,
@@ -2415,8 +2405,7 @@ impl<'ir> Writer<'ir, '_> {
                     path: instance,
                     state,
                 };
-                let looked = std::time::Instant::now();
-                let found = self.ir.effective_display_color(&target).ok().map(|color| {
+                self.ir.effective_display_color(&target).ok().map(|color| {
                     color.or_else(|| {
                         let body = AppearanceTarget::Body(body?.id.clone());
                         let target = cadmpeg_ir::references::InstanceTarget {
@@ -2425,12 +2414,7 @@ impl<'ir> Writer<'ir, '_> {
                         };
                         self.ir.effective_display_color(&target).ok().flatten()
                     })
-                });
-                LOOKED.fetch_add(
-                    u64::try_from(looked.elapsed().as_micros()).unwrap_or(0),
-                    std::sync::atomic::Ordering::Relaxed,
-                );
-                found
+                })
             };
             match (of_mesh, body) {
                 (Some(color), _) => self.color_primvars(color),

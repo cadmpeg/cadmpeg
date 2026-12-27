@@ -490,7 +490,7 @@ fn full_turn_cylinder_solid_with_seam_round_trips_and_measures() {
 }
 
 /// A range of 20,000 turns needs more arc spans than one arc can have. The
-/// body has no exact B-rep then, and its faces are still written.
+/// body keeps its exact B-rep then, without trim curves, and the report names it.
 #[test]
 fn a_body_whose_pcurve_turns_too_often_keeps_its_faces() {
     let radius = 5.0;
@@ -517,10 +517,14 @@ fn a_body_whose_pcurve_turns_too_often_keeps_its_faces() {
             .filter(|loss| loss.code.to_string().ends_with(code))
             .count()
     };
-    assert_eq!(named("export.brep-not-written"), 1, "{:?}", report.losses);
-    assert_eq!(named("export.face-not-written"), 0, "{:?}", report.losses);
-    assert!(!text.contains("def BrepArray"), "{text}");
-    assert!(text.contains("def Mesh"), "{text}");
+    for (code, count) in [
+        ("export.brep-untrimmed", 1),
+        ("export.brep-not-written", 0),
+        ("export.face-not-written", 0),
+    ] {
+        assert_eq!(named(code), count, "{code}: {:?}", report.losses);
+    }
+    assert!(text.contains("def BrepArray"), "{text}");
 }
 
 #[test]
