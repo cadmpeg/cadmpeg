@@ -110,6 +110,7 @@ macro_rules! two_radius_conic_pcurve {
     (
         $(#[$doc:meta])*
         pub struct $name:ident ($wire:ident = $wire_str:literal) {
+            center_doc: $center_doc:literal,
             major_doc: $major_doc:literal,
             minor_doc: $minor_doc:literal,
             errors: $errors:expr,
@@ -134,7 +135,7 @@ macro_rules! two_radius_conic_pcurve {
         #[cfg_attr(feature = "schema", derive(JsonSchema))]
         #[serde(deny_unknown_fields)]
         struct $wire {
-            /// Parameter-space conic center.
+            #[doc = $center_doc]
             center: Point2,
             /// First parameter-space axis.
             x_axis: Point2,
@@ -902,6 +903,7 @@ impl TryFrom<CirclePcurveWire> for CirclePcurve {
 two_radius_conic_pcurve! {
     /// Parameter-space ellipse with positive radii and finite nonzero axes.
     pub struct EllipsePcurve (EllipsePcurveWire = "EllipsePcurveWire") {
+        center_doc: "Parameter-space ellipse center.",
         major_doc: "Major semiaxis radius in parameter space.",
         minor_doc: "Minor semiaxis radius in parameter space.",
         errors: [
@@ -1134,6 +1136,7 @@ impl TryFrom<ParabolaPcurveWire> for ParabolaPcurve {
 two_radius_conic_pcurve! {
     /// Parameter-space hyperbola with positive radii and finite nonzero axes.
     pub struct HyperbolaPcurve (HyperbolaPcurveWire = "HyperbolaPcurveWire") {
+        center_doc: "Parameter-space hyperbola center.",
         major_doc: "Transverse semiaxis radius in parameter space.",
         minor_doc: "Conjugate semiaxis radius in parameter space.",
         errors: [
