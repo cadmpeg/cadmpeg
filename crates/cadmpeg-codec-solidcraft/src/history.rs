@@ -1356,23 +1356,18 @@ fn extrude_draft(
         keep("taper2");
         None
     };
-    let drafted = [&end, &start]
-        .into_iter()
-        .flatten()
-        .any(|angle| !matches!(angle, Dimension::Literal(angle) if angle.get() == 0.0));
-    if !drafted {
-        return Some((None, options));
+    let draft = ExtrudeDraft::for_span(
+        Some(span),
+        end,
+        start,
+        false,
+        Some(DraftNeutral::Origin),
+        Some(HoleDraft::WithRegion),
+    );
+    if draft.is_some() {
+        keep("corner");
     }
-    keep("corner");
-    Some((
-        Some(ExtrudeDraft {
-            end,
-            start,
-            neutral: Some(DraftNeutral::Origin),
-            holes: Some(HoleDraft::WithRegion),
-        }),
-        options,
-    ))
+    Some((draft, options))
 }
 
 fn start(record: &Value, scope: &Scope, reversed: bool) -> Option<ExtrudeOrigin> {

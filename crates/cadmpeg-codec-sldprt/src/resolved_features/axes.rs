@@ -30,8 +30,10 @@ use cadmpeg_core::decode::index_from_u64;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::NamedCount;
-use cadmpeg_ir::design::construction::AxisValue;
+use cadmpeg_ir::design::construction::{AxisValue, FrameValue};
 use cadmpeg_ir::design::ids::SketchId;
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::design::regions::linear_form::{LinearForm, Side};
 use cadmpeg_ir::geometry::{parallel, Surface, SurfaceGeometry};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
@@ -43,7 +45,7 @@ const EPS_AXES_PROFILE_ROSTER_CONSTRUCTION_AXIS_E9: f64 = 1e-9;
 const EPS_AXES_PROFILE_GENERATED_SURFACE_AXIS_E9: f64 = 1e-9;
 const EPS_AXES_PROFILE_ROSTER_ORIGIN_AXIS_ENDPOINTS_E9: f64 = 1e-9;
 const EPS_AXES_PROFILE_ROSTER_PRINCIPAL_AXIS_ENDPOINTS_E9: f64 = 1e-9;
-const EPS_AXES_AXIS_IN_PLANE_DIRECTION_E9: f64 = 1e-9;
+pub(crate) const EPS_AXES_AXIS_IN_PLANE_DIRECTION_E9: f64 = 1e-9;
 
 pub(super) fn without_rounding(direction: UnitVector3) -> UnitVector3 {
     const EPS_ROUNDED_COMPONENT: f64 = 1.0e-12;
@@ -1155,6 +1157,7 @@ pub(crate) struct PlacedProfile<'a> {
     pub(crate) record: &'a str,
     pub(crate) sketch: &'a SketchId,
     pub(crate) frame: Frame,
+    pub(crate) curves: Option<&'a [&'a PlanarCurve]>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1182,28 +1185,6 @@ pub(crate) fn profile_axis<'a>(
         }
     }
     Some((axis, source))
-}
-
-/// Whether the axis through `point` along `direction` lies in the plane through `origin` with
-/// normal `normal`: its direction within `1e-9` of the plane and its point
-/// within the linear resolution of it. `None` where the normal is degenerate.
-pub(crate) fn axis_in_plane(
-    point: Point3,
-    direction: Vector3,
-    origin: cadmpeg_ir::units::FinitePoint3,
-    normal: cadmpeg_ir::units::FiniteVector3,
-) -> Option<bool> {
-    let normal = normal.get();
-    let length = normal.norm();
-    if !length.is_finite() || length <= 0.0 {
-        return None;
-    }
-    let offset = Vector3::new(point.x - origin.x, point.y - origin.y, point.z - origin.z);
-    Some(
-        (direction.dot(normal) / length).abs() <= EPS_AXES_AXIS_IN_PLANE_DIRECTION_E9
-            && (offset.dot(normal) / length).abs()
-                <= cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM,
-    )
 }
 
 fn profile_roster_construction_axis(
@@ -1325,22 +1306,16 @@ fn profile_generated_surface_axis(
     let (origin, normal, u_axis) = profile.frame;
 
     let mut axis = common_generated_surface_axis(surfaces)?;
-    let relative_origin = Vector3::new(
-        axis.origin.x - origin.x,
-        axis.origin.y - origin.y,
-        axis.origin.z - origin.z,
-    );
+    let frame = FrameValue::from_normal_and_u_axis(origin, normal, u_axis)?;
     let direction = *axis.direction.as_raw();
-    if direction.dot(normal.get()).abs() > EPS_AXES_PROFILE_GENERATED_SURFACE_AXIS_E9
-        || relative_origin.dot(normal.get()).abs() > LINE_TOLERANCE
-    {
-        return None;
-    }
-    let origin_offset = Vector3::new(
-        origin.x - axis.origin.x,
-        origin.y - axis.origin.y,
-        origin.z - axis.origin.z,
-    );
+    let form = LinearForm::toward_normal_in_plane(
+        &frame,
+        axis.origin.get(),
+        direction,
+        EPS_AXES_PROFILE_GENERATED_SURFACE_AXIS_E9,
+        Some(LINE_TOLERANCE),
+    )?;
+    let origin_offset = origin.get().vector_from(axis.origin.get());
     let perpendicular = origin_offset.cross(direction);
     if perpendicular.norm() <= LINE_TOLERANCE {
         axis.origin = origin;
@@ -1353,13 +1328,16 @@ fn profile_generated_surface_axis(
         ))?;
         axis.origin = projected_origin;
     }
+    let side = profile
+        .curves
+        .and_then(|curves| form.side_over(curves.iter().copied(), LINE_TOLERANCE));
+    if side == Some(Side::Both) {
+        return None;
+    }
     let mut endpoint_ids = HashSet::new();
-    let v_axis = normal.cross(u_axis.get());
     let mut observed_one = false;
     let mut observed_two = false;
-    let mut off_axis = false;
-    let mut positive = false;
-    let mut negative = false;
+    let mut points = Side::On;
     for curve in markers
         .iter()
         .copied()
@@ -1375,29 +1353,13 @@ fn profile_generated_surface_axis(
             }
             endpoint_ids.insert(endpoint.id());
             let coordinates = endpoint.coordinates_m?;
-            let at = transform.place(native_cell(coordinates.get()))?;
-            let point = Point3::new(
-                origin.x + at.u * u_axis.x + at.v * v_axis.x,
-                origin.y + at.u * u_axis.y + at.v * v_axis.y,
-                origin.z + at.u * u_axis.z + at.v * v_axis.z,
-            );
-            let relative = Vector3::new(
-                point.x - axis.origin.x,
-                point.y - axis.origin.y,
-                point.z - axis.origin.z,
-            );
-            let side = direction.cross(relative).dot(normal.get());
+            let height = form.at(transform.place(native_cell(coordinates.get()))?);
             observed_two |= observed_one;
             observed_one = true;
-            off_axis |= side.abs() > LINE_TOLERANCE;
-            positive |= side > LINE_TOLERANCE;
-            negative |= side < -LINE_TOLERANCE;
+            points = points.and(Side::of([height; 2], LINE_TOLERANCE));
         }
     }
-    if !observed_two || !off_axis || (positive && negative) {
-        return None;
-    }
-    Some(axis)
+    (observed_two && points.positive().is_some()).then_some(axis)
 }
 
 fn common_generated_surface_axis(surfaces: &[Surface]) -> Option<AxisValue> {
@@ -1750,12 +1712,11 @@ fn bounded_profile_axis_coordinates(
     if !length.is_finite() || length <= TOLERANCE_M {
         return false;
     }
-    let tangent_u = delta_u / length;
-    let tangent_v = delta_v / length;
-    let mut minimum_side = f64::INFINITY;
-    let mut maximum_side = f64::NEG_INFINITY;
-    let mut observed = false;
-    for [u, v] in markers.iter().filter_map(|marker| {
+    let left = LinearForm::left_of(
+        Point2::new(start_u, start_v),
+        [delta_u / length, delta_v / length],
+    );
+    let points = markers.iter().filter_map(|marker| {
         (marker.feature_ref.as_deref() == Some(profile_native)
             && matches!(
                 marker.kind(),
@@ -1769,15 +1730,9 @@ fn bounded_profile_axis_coordinates(
                 .map(cadmpeg_ir::units::FiniteVector::get),
         )
         .flatten()
-    }) {
-        let relative_u = u - start_u;
-        let relative_v = v - start_v;
-        let side = relative_u * -tangent_v + relative_v * tangent_u;
-        observed = true;
-        minimum_side = minimum_side.min(side);
-        maximum_side = maximum_side.max(side);
-    }
-    observed && (minimum_side >= -TOLERANCE_M || maximum_side <= TOLERANCE_M)
+    });
+    left.hull(points.map(|[u, v]| Point2::new(u, v)))
+        .is_some_and(|range| Side::of(range, TOLERANCE_M) != Side::Both)
 }
 
 #[cfg(test)]

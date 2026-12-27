@@ -554,8 +554,6 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
-const EPS_STORED_TRAVEL_ALIGNMENT: f64 = 1.0e-9;
-
 const EPS_NAMED_DIRECTION_SIDE: f64 = 1.0e-6;
 
 const THIN_CUT: &str = "moCutThin_c";
@@ -584,9 +582,9 @@ impl Reader<'_> {
                 .map(|travel| (*travel.as_raw()).into())
         });
         let along = offset.span.zip(travel).and_then(|(span, travel)| {
-            let cosine = span[0] * travel[0] + span[1] * travel[1] + span[2] * travel[2];
-            let length = (span[0] * span[0] + span[1] * span[1] + span[2] * span[2]).sqrt();
-            (cosine.abs() >= (1.0 - EPS_STORED_TRAVEL_ALIGNMENT) * length).then_some(cosine > 0.0)
+            let span = UnitVector3::normalized(Vector3::new(span[0], span[1], span[2]))?;
+            let travel = UnitVector3::normalized(Vector3::new(travel[0], travel[1], travel[2]))?;
+            ExtrudeDirection::reversal_against_normal(span, travel).map(|reversed| !reversed)
         });
         let zero = self.record.parameters.get(offset.dimension.as_str());
         let zero = zero
@@ -727,16 +725,9 @@ impl Reader<'_> {
             let second = second.and_then(|narrows| self.draft_side("D4", narrows));
             (first, second)
         };
-        if end.is_none() && start.is_none() {
-            return None;
-        }
+        let draft = ExtrudeDraft::for_span(Some(span), end, start, false, None, None)?;
         self.inferred("definition.operation.value.draft");
-        Some(ExtrudeDraft {
-            end,
-            start,
-            neutral: None,
-            holes: None,
-        })
+        Some(draft)
     }
 
     fn draft_angle(&self, name: &str) -> Option<f64> {
@@ -817,12 +808,15 @@ impl Reader<'_> {
             .as_ref()
             .zip(sketch)
             .and_then(|(side, sketch)| self.first_travel(sketch, side));
-        let cosine = travel.map(|travel| {
-            let [x, y, z] = named;
-            cadmpeg_ir::math::Vector3::new(x, y, z).dot(*travel.as_raw())
-        });
-        let against = match cosine {
-            Some(cosine) if cosine.abs() >= 1.0 - EPS_STORED_TRAVEL_ALIGNMENT => return side,
+        let [x, y, z] = named;
+        let vector = Vector3::new(x, y, z);
+        let parallel = UnitVector3::normalized(vector)
+            .zip(travel)
+            .and_then(|(named, travel)| ExtrudeDirection::reversal_against_normal(named, travel));
+        if parallel.is_some() {
+            return side;
+        }
+        let against = match travel.map(|travel| vector.dot(*travel.as_raw())) {
             Some(cosine) if cosine.abs() > EPS_NAMED_DIRECTION_SIDE => cosine < 0.0,
             None if side.is_none() => return None,
             _ => {
@@ -844,10 +838,9 @@ impl Reader<'_> {
 
     fn stored_reversal(&self, sketch: &SketchId, travel: [f64; 3]) -> Option<bool> {
         let (_, normal, _) = self.context.stored.get(sketch)?.frame?;
-        let normal = normal.get();
-        let cosine = normal.x * travel[0] + normal.y * travel[1] + normal.z * travel[2];
-        let length = (normal.x * normal.x + normal.y * normal.y + normal.z * normal.z).sqrt();
-        (cosine.abs() >= (1.0 - EPS_STORED_TRAVEL_ALIGNMENT) * length).then_some(cosine < 0.0)
+        let normal = UnitVector3::normalized(normal.get())?;
+        let travel = UnitVector3::normalized(Vector3::new(travel[0], travel[1], travel[2]))?;
+        ExtrudeDirection::reversal_against_normal(travel, normal)
     }
 
     fn cut_side(
@@ -1068,15 +1061,9 @@ impl Reader<'_> {
                 if amount.is_none() {
                     self.unread("the depth of an extrude");
                 }
-                return Span::Symmetric {
-                    amount,
-                    measure: Some(SymmetricMeasure::Total),
-                    limit: None,
-                };
+                return Span::symmetric_partial(amount, Some(SymmetricMeasure::Total));
             }
-            Some(Termination::ThroughAllBoth) => {
-                return Span::between(Limit::ThroughAll, Limit::ThroughAll)
-            }
+            Some(Termination::ThroughAllBoth) => return Span::each_side(Limit::ThroughAll),
             Some(Termination::BlindTwoDirections { depth_m, second }) => {
                 let parameters = &self.record.parameters;
                 let second_only = DEPTHS[1].iter().any(|name| parameters.contains_key(*name));
