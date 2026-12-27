@@ -7,7 +7,7 @@
 //! is worse or every edge is a face boundary. Boundary edges never split, so
 //! the faces on both sides of an edge keep the same boundary points.
 
-use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::math::portable::Portable;
 use std::collections::{HashMap, VecDeque};
 

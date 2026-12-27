@@ -20,7 +20,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, Length, PositiveLength};
 
 use super::{code_of, option_key, positive};
-use crate::extents::{output, FeatureSlots, ScalarSlot::Double};
+use crate::extents::{output, FeatureSlots};
 use crate::feature_list::{feature_id, project_part_functions, Listed};
 use crate::layout::lofted_flange_slots as slots;
 use crate::loss::SolidEdgeLossCode;
@@ -29,7 +29,7 @@ use crate::sketches::lofted_thickness_side;
 use crate::sketches::{
     loft_section_words, profile_side_curves, LOFTED_FLANGE_FUNCTION, LOFT_SECTION_STRIDE,
 };
-use crate::slots::is;
+use crate::slots::{is, ScalarSlot::Double};
 use crate::units::MM_PER_M;
 
 /// The fewest sections a lofted flange has.
@@ -139,14 +139,7 @@ impl Flange<'_, '_> {
                 false,
                 "section",
             )?;
-            sections.push(Section {
-                form: SectionForm::Profile(selection),
-                flip: None,
-                seam: None,
-                condition: None,
-                trim_support: None,
-                spine_point: None,
-            });
+            sections.push(Section::new(SectionForm::Profile(selection)));
         }
         let metres = self.value(slots::THICKNESS, "thickness")?;
         let thickness =
@@ -222,27 +215,9 @@ impl Flange<'_, '_> {
         wall.corner_round = corner_round;
         output.body = Some(BodyForm::Thin(wall));
         Ok(Loft {
-            start: None,
             sections,
-            end: None,
-            cross: Vec::new(),
-            spine: None,
-            guides: Vec::new(),
-            correspondence: None,
-            shape: LoftShape {
-                style: None,
-                max_degree: None,
-                rebuild: None,
-                ruled: None,
-                closed: None,
-                relimit: None,
-                merge_tangent_faces: None,
-                smoothing: None,
-                section_law: None,
-            },
-            output,
             native_options,
-            source_settings: NativeOptions::new(),
+            ..Loft::new(LoftShape::new(), output)
         })
     }
 }

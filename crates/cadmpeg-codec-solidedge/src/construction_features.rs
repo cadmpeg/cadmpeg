@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Construction surface operations.
 
-use crate::extents::ScalarSlot::{Double, Measure};
 use crate::extents::{
-    charge_key_point, extrusion, key_point_limit, named, optional_slot, slot, FeatureSlots,
-    KIND_FINITE, KIND_KEY_POINT,
+    charge_key_point, extrusion, finite_depth, key_point_limit, optional_slot, profile_side, slot,
+    FeatureSlots, KIND_KEY_POINT,
 };
-use crate::feature_list::{construction_function, feature_id, Kind, Listed};
-use crate::feature_list::{EXTRUDE_FUNCTION, INTERSECTION_FUNCTION};
+use crate::feature_list::{
+    apply, construction_function, feature_id, Kind, Listed, EXTRUDE_FUNCTION, INTERSECTION_FUNCTION,
+};
 use crate::layout::{
     all_faces_proxy, construction_extrude_slots, construction_intersection_slots,
     construction_loft_slots, construction_offset_slots, feature_predecessor, sweep_list_header,
@@ -18,7 +18,11 @@ use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{counted_name_end, PROXY_CLASS};
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::sketches::{profiles_selection, LOFT_SECTION_STRIDE};
-use crate::slots::{is, SIDE_AGAINST, SIDE_ALONG, SIDE_BOTH};
+use crate::slots::{
+    is, named,
+    ScalarSlot::{Double, Measure},
+    SIDE_BOTH,
+};
 use crate::units::MM_PER_M;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -36,7 +40,6 @@ use cadmpeg_ir::design::selection::{
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, Length};
-use cadmpeg_ir::topology::Unstated;
 use std::collections::BTreeMap;
 
 pub(crate) const LOFT_SURFACE_FUNCTION: &str = "JMLoftedSurfaceAssocFunc";
@@ -80,15 +83,11 @@ fn read_offset(
     let (mut faces, complete) = crate::proxy::face_selection(&proxy_object);
     faces.native = native;
     let operation = FeatureOperation::Offset(Box::new(Offset {
-        sets: vec![OffsetSet { faces, distance }],
-        result: OffsetResult::Copy(SheetOutput {
-            solid: None,
-            boolean: None,
-        }),
-        join: None,
-        face_meeting: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
+        sets: vec![OffsetSet {
+            distance,
+            ..OffsetSet::new(faces)
+        }],
+        ..Offset::new(OffsetResult::Copy(SheetOutput::new()))
     }));
     Ok((operation, complete))
 }
@@ -123,23 +122,11 @@ fn read_direction(
     let slots = FeatureSlots::new(cluster, types, object, end);
     let kind = slots.scalar(direction.kind, "extent kind", Double)?;
     let side = slots.scalar(direction.side, "side", Double)?;
-    if !is(side, SIDE_AGAINST) && !is(side, SIDE_ALONG) && !is(side, SIDE_BOTH) {
-        return Err(format!("the side value {side} is not 1, 2 or 3"));
-    }
+    profile_side(side)?;
     let limit = if is(kind, KIND_KEY_POINT) {
         key_point_limit(cluster, types, object, end, direction.extent)?
-    } else if is(kind, KIND_FINITE) {
-        let depth = slots.scalar(direction.extent, "depth", Measure)?;
-        if depth <= 0.0 {
-            return Err(format!("the depth {depth} is not positive"));
-        }
-        Limit::Amount(Dimension::Literal(
-            Length::new(depth * MM_PER_M).ok_or("the depth is out of range")?,
-        ))
     } else {
-        return Err(format!(
-            "the extent kind {kind} of a surface is not 13 or 72"
-        ));
+        Limit::Amount(finite_depth(&slots, direction.kind, direction.extent)?)
     };
     Ok((side, limit))
 }
@@ -177,7 +164,7 @@ fn read_span(
     } else {
         Span::symmetric_limit(limit)
     };
-    Ok((span, is(side, SIDE_AGAINST)))
+    Ok((span, profile_side(side)?.0))
 }
 
 fn read_extrude(
@@ -201,6 +188,7 @@ fn read_extrude(
     let output = SolidOutput {
         body: Some(BodyForm::Sheet),
         boolean: Some(Boolean::NewBody),
+        ..SolidOutput::new()
     };
     Ok(extrusion(selection, span, against, output))
 }
@@ -240,7 +228,7 @@ fn read_loft(
     ];
     let mut unread = Vec::new();
     if incomplete {
-        unread.push("a section proxy does not state every edge".to_owned());
+        unread.push("a section or a guide does not read whole".to_owned());
     }
     let closed = lofts::closed(cluster, types, object, end, sections, ends);
     if closed.is_none() {
@@ -273,6 +261,7 @@ fn read_loft(
     let output = SolidOutput {
         body: Some(BodyForm::Sheet),
         boolean: Some(Boolean::NewBody),
+        ..SolidOutput::new()
     };
     let mut operation = lofts::operation(operands, closed, output);
     if let FeatureOperation::Loft(loft) = &mut operation {
@@ -340,13 +329,10 @@ fn faces_of_feature(
         resolved: None,
         resolution: None,
     };
-    let selection = Selection {
-        at: Anchor::Input,
-        picks: Picks::Named(
-            Members::new(vec![pick]).map_err(|_| "the face set selection is invalid")?,
-        ),
-        native: None,
-    };
+    let selection = Selection::new(
+        Anchor::Input,
+        Picks::Named(Members::new(vec![pick]).map_err(|_| "the face set selection is invalid")?),
+    );
     Ok((feature, selection))
 }
 
@@ -364,11 +350,9 @@ fn read_intersection(
     if first_feature == second_feature {
         return Err("both face sets name one feature".into());
     }
-    Ok(FeatureOperation::Curve(Box::new(CurveFeature {
-        definition: CurveDefinition::Intersection { first, second },
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-    })))
+    Ok(FeatureOperation::Curve(Box::new(CurveFeature::new(
+        CurveDefinition::Intersection { first, second },
+    ))))
 }
 
 fn project_construction(
@@ -418,23 +402,18 @@ fn project_construction(
     else {
         return;
     };
-    match read {
-        Ok((operation, missing)) => {
-            charge_key_point(&operation, entry.object, losses);
-            if !missing.is_empty() {
-                feature.unstated = Some(Unstated::Members);
-            }
-            for reason in missing {
-                losses.push(unread.note(format!("feature object {:#x}: {reason}", entry.object)));
-            }
-            feature.definition.operation = operation;
-            losses.push(assumed.note(format!("feature object {:#x}: {assumption}", entry.object)));
+    let object = entry.object;
+    if let Ok((operation, missing)) = &read {
+        charge_key_point(operation, object, losses);
+        for reason in missing {
+            losses.push(unread.note(format!("feature object {object:#x}: {reason}")));
         }
-        Err(reason) => {
-            feature.unstated = Some(Unstated::Members);
-            losses.push(unread.note(format!("feature object {:#x}: {reason}", entry.object)));
-        }
+        losses.push(assumed.note(format!("feature object {object:#x}: {assumption}")));
     }
+    let projected = read
+        .map(|(operation, missing)| (operation, !missing.is_empty()))
+        .map_err(|reason| (unread, format!("feature object {object:#x}: {reason}")));
+    apply(feature, projected, losses);
 }
 
 pub(crate) fn project(

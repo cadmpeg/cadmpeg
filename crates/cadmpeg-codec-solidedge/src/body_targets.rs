@@ -8,8 +8,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::body_records::DesignBody;
-use crate::feature_list::{feature_id, Kind, Listed};
-use crate::feature_list::{EXTRUDE_FUNCTION, INTERSECTION_FUNCTION};
+use crate::feature_list::{feature_id, Kind, Listed, EXTRUDE_FUNCTION, INTERSECTION_FUNCTION};
 use crate::loss::SolidEdgeLossCode;
 
 pub(crate) mod unrecorded;

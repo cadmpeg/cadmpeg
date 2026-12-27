@@ -7,8 +7,6 @@
 //! than two stated sections stays unresolved and adds
 //! `feature.extent-unread`.
 
-use std::collections::BTreeMap;
-
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::swept::{Guide, Loft, LoftShape, Section, SectionForm};
@@ -16,7 +14,6 @@ use cadmpeg_ir::design::selection::{OrderedSelection, Picks};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 
-use crate::extents::ScalarSlot::Double;
 use crate::extents::{output, slot, FeatureSlots};
 use crate::feature_list::{feature_id, project_part_functions, Listed};
 use crate::layout::loft_slots;
@@ -29,6 +26,7 @@ use crate::sketches::{
     LOFT_SECTION_STRIDE,
 };
 use crate::slots::is;
+use crate::slots::ScalarSlot::Double;
 
 const MIN_SECTIONS: usize = 2;
 /// Bytes from the end of the function name to the two extent slots of a loft
@@ -112,14 +110,7 @@ pub(crate) fn operands(
         } else {
             select(profile, "section")?
         };
-        sections.push(Section {
-            form: SectionForm::Profile(selection),
-            flip: None,
-            seam: None,
-            condition: None,
-            trim_support: None,
-            spine_point: None,
-        });
+        sections.push(Section::new(SectionForm::Profile(selection)));
     }
     if sections.len() < MIN_SECTIONS {
         return Err(format!(
@@ -142,13 +133,20 @@ pub(crate) fn operands(
     let mut guides = Vec::new();
     let stored = loft_guides(cluster, types, object, end, sections.len());
     for word in stored.words {
-        let profile = word.map_err(|()| "the guide list does not read".to_owned())?;
-        let selection = select(profile, "guide")?;
-        guides.push(Guide {
-            path: selection,
-            tangency: None,
-            influence: None,
-        });
+        let path = word
+            .map_err(|()| "the guide list does not read to its end".to_owned())
+            .and_then(|profile| select(profile, "guide"));
+        match path {
+            Ok(path) => guides.push(Guide::new(path)),
+            Err(reason) => {
+                incomplete = true;
+                losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
+                    "loft feature object {:#x}: {reason}; the loft states its sections and its \
+                     other guides",
+                    object.id
+                )));
+            }
+        }
     }
     if stored.assumed {
         losses.push(SolidEdgeLossCode::FeatureLoftGuidesAssumed.note(format!(
@@ -169,27 +167,15 @@ pub(crate) fn operation(
     output: cadmpeg_ir::design::options::SolidOutput,
 ) -> FeatureOperation {
     FeatureOperation::Loft(Box::new(Loft {
-        start: None,
         sections: operands.sections,
-        end: None,
-        cross: Vec::new(),
-        spine: None,
         guides: operands.guides,
-        correspondence: None,
-        shape: LoftShape {
-            style: None,
-            max_degree: None,
-            rebuild: None,
-            ruled: None,
-            closed: closed.map(Dimension::Literal),
-            relimit: None,
-            merge_tangent_faces: None,
-            smoothing: None,
-            section_law: None,
-        },
-        output,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
+        ..Loft::new(
+            LoftShape {
+                closed: closed.map(Dimension::Literal),
+                ..LoftShape::new()
+            },
+            output,
+        )
     }))
 }
 

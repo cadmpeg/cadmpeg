@@ -193,21 +193,23 @@ fn complete_body_boundary_rejects_incomplete_or_ambiguous_incidence() {
         ..AsmHistoricalTopology::default()
     };
     assert_eq!(
-        crate::history::body_index::CompleteBodyIndex::new(&topology).faces(1),
+        cadmpeg_f3d_native::history_records::body_index::CompleteBodyIndex::new(&topology).faces(1),
         Some(vec![10, 11])
     );
 
     let mut incomplete = topology.clone();
     incomplete.shell_faces[0].member_refs.clear();
     assert_eq!(
-        crate::history::body_index::CompleteBodyIndex::new(&incomplete).faces(1),
+        cadmpeg_f3d_native::history_records::body_index::CompleteBodyIndex::new(&incomplete)
+            .faces(1),
         None
     );
 
     let mut ambiguous = topology;
     ambiguous.shell_faces.push(relation(4, vec![10]));
     assert_eq!(
-        crate::history::body_index::CompleteBodyIndex::new(&ambiguous).faces(1),
+        cadmpeg_f3d_native::history_records::body_index::CompleteBodyIndex::new(&ambiguous)
+            .faces(1),
         None
     );
 }

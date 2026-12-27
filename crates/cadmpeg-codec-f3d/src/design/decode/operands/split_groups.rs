@@ -16,30 +16,14 @@ pub(super) fn registered_companion(
     }) else {
         return false;
     };
-    group_type.version == 1
-        && group_type.module == "Fusion"
-        && group_type
-            .type_guid
-            .as_str()
-            .eq_ignore_ascii_case("2CA5A1CD-C99B-4C9B-91AF-57989148E841")
-        && group_type.base_type_guid.value().is_some_and(|base| {
-            base.as_str()
-                .eq_ignore_ascii_case("F8CD0BB3-2CE6-4236-8C1B-6D0638BF215F")
-        })
+    group_type.is_registered_as(("2CA5A1CD-C99B-4C9B-91AF-57989148E841", 1, "Fusion"))
+        && group_type.has_base("F8CD0BB3-2CE6-4236-8C1B-6D0638BF215F")
         && registered_type(bytes, metadata, companion, |offset| {
             offset > group.byte_offset
         })
         .is_some_and(|companion_type| {
-            companion_type.version == 0
-                && companion_type.module == "Fusion"
-                && companion_type
-                    .type_guid
-                    .as_str()
-                    .eq_ignore_ascii_case("5FBE538E-139B-46D4-BCAF-CC796D1E1F78")
-                && companion_type.base_type_guid.value().is_some_and(|base| {
-                    base.as_str()
-                        .eq_ignore_ascii_case("98542EB9-A4F2-4137-A808-DBB5B3CD6159")
-                })
+            companion_type.is_registered_as(("5FBE538E-139B-46D4-BCAF-CC796D1E1F78", 0, "Fusion"))
+                && companion_type.has_base("98542EB9-A4F2-4137-A808-DBB5B3CD6159")
         })
 }
 

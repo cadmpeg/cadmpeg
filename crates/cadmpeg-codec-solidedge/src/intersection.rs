@@ -16,6 +16,7 @@ use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use cadmpeg_parasolid::records::primary::Node;
 
 use crate::carrier::{self, Nodes};
+use crate::units::MM_PER_M;
 
 const EPS_PLANAR_SUPPORT_MM: f64 = 1.0e-9;
 
@@ -28,8 +29,6 @@ const CYLINDER_SECTION: CylinderSectionLimits = CylinderSectionLimits {
     perpendicular: EPS_PARALLEL,
     contact: EPS_CONTACT,
 };
-
-const MM_PER_METRE: f64 = cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get();
 
 pub(crate) fn reaches_vertices(
     ctx: &DecodeContext<'_>,
@@ -153,9 +152,9 @@ fn chart_direction(nodes: &Nodes<'_>, node: Node<'_>) -> Result<[Point3; 2], &'s
         .iter()
         .map(|p| {
             cadmpeg_ir::units::FinitePoint3::new(Point3::new(
-                p[0] * MM_PER_METRE,
-                p[1] * MM_PER_METRE,
-                p[2] * MM_PER_METRE,
+                p[0] * MM_PER_M,
+                p[1] * MM_PER_M,
+                p[2] * MM_PER_M,
             ))
             .map(cadmpeg_ir::units::FinitePoint3::get)
         })

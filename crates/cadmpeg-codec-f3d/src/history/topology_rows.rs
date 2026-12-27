@@ -3,7 +3,7 @@
 
 use super::body_closures::stable_ref;
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
-use cadmpeg_f3d_native::history_records::keyed_rows::{sized_unique_rows, KeyedRows};
+use cadmpeg_f3d_native::history_records::keyed_rows::KeyedRows;
 use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalEdge,
     AsmHistoricalOptionalCarrierBinding, AsmHistoricalPlane, AsmHistoricalPoint,
@@ -44,18 +44,6 @@ pub(super) fn plane_of_face(
     face: i64,
 ) -> Option<&AsmHistoricalPlane> {
     plane_of_surface(topology, surface_of_face(topology, face)?)
-}
-
-pub(super) fn sole_owners(
-    relations: &cadmpeg_f3d_native::history_records::SharedVec<AsmHistoricalRelation>,
-) -> FastMap<i64, Option<i64>> {
-    let members = relations.iter().flat_map(|relation| {
-        relation
-            .member_refs
-            .iter()
-            .map(|member| (*member, relation.owner_ref))
-    });
-    sized_unique_rows(relations.len(), members)
 }
 
 pub(super) struct ShellRanks {

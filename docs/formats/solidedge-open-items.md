@@ -940,3 +940,11 @@ Each value slot precedes an operand list and a one-entry value list. End kinds
 **Need.** Save a lofted surface between two section sketches. Change each end
 condition and its value separately. Add one guide curve, then close the loft.
 Compare the operand lists, values and resulting sheet surfaces.
+
+### DR-5426. `Attachments` stream of a drawing
+
+**Question.** Does a drawing store the root stream `Attachments`, and does it hold the site records of an assembly?
+
+**Known.** An assembly stores the stream (§9.3). The decoder asks for the stream in each document type and accepts its absence, so a drawing view whose link does not read states a definition without a path when the stream is absent.
+
+**Need.** Save a drawing with views of two model documents and compare its root streams with those of an assembly of the same documents.

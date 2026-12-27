@@ -98,7 +98,7 @@ pub(crate) fn joint_record_version(
     types
         .iter()
         .find(|row| {
-            row.type_guid.as_str().eq_ignore_ascii_case(JOINT_TYPE_GUID)
+            row.is_type(JOINT_TYPE_GUID)
                 && row.entities.values().any(|entity| *entity == joint)
                 && cadmpeg_f3d_native::ids::native_stream(row.id())
                     .is_some_and(|stream| super::meta::meta_scope_matches_bulk(stream, &entry))
@@ -365,40 +365,16 @@ fn decode_stream(
         let Some(record) = bytes.get(..record_end(record_start)) else {
             continue;
         };
-        let word_at = at + FREEDOM_ENTRY_PREFIX.len();
-        let code_at = word_at + 4;
-        let (Some(word), Some(code)) = (
-            View::u32_le_at(record, word_at),
-            View::u32_le_at(record, code_at),
-        ) else {
+        let mut view = View::over_retained(record);
+        let Some(entry) = view
+            .seek(at + entry::LOCKED)
+            .and_then(|()| entries::freedom_entry(&mut view, None))
+            .filter(|entry| {
+                FREEDOM_ENTRY_WORDS.contains(&entry.word.word)
+                    && (!zero_second_value || entry.word.word == 1)
+            })
+        else {
             continue;
-        };
-        if !FREEDOM_ENTRY_WORDS.contains(&word) || (zero_second_value && word != 1) {
-            continue;
-        }
-        let value = match word {
-            1 => match cadmpeg_f3d_native::bytes::f64s_at::<1>(record, code_at + 4) {
-                Some([value]) if value.is_finite() => Some(value),
-                _ => continue,
-            },
-            _ => None,
-        };
-        let located = Located {
-            value: code,
-            offset: u64_from_index(code_at),
-        };
-        let entry = FreedomEntry {
-            code: located,
-            word: DesignJointFreedomWord {
-                word,
-                maximum: zero_second_value.then_some(0.0),
-                value,
-                expression: None,
-            },
-            locked: Located {
-                value: bytes.get(at + entry::LOCKED) == Some(&1),
-                offset: u64_from_index(at + entry::LOCKED),
-            },
         };
         match by_record.last_mut() {
             Some(record) if record.start == record_start => record.entries.push(entry),

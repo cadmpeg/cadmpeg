@@ -133,7 +133,7 @@ fn moved(
         .iter()
         .all(|body| map(body) == map(first))
         .then(|| match map(first) {
-            Some(transform) => crate::design::components::neutral_affine(transform),
+            Some(transform) => crate::design::components::neutral_motion(transform),
             None => Some(Transform::identity()),
         })
         .flatten();

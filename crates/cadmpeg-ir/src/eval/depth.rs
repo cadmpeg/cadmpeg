@@ -11,7 +11,7 @@ use cadmpeg_core::decode::{
 
 use super::{admission::EvaluationAdmission, EvaluationFailure};
 use crate::geometry::{Curve, Surface};
-use crate::index::FastBuildHasher;
+use crate::identity_hash::FastBuildHasher;
 
 const INDEPENDENT_MODEL_EVALUATION_DEPTH: usize = 256;
 
