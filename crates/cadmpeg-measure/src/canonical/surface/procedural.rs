@@ -185,10 +185,10 @@ pub(super) fn refine<'a>(
             Err(failure) => return Err(failure),
         };
         Ok(FinitePoint3::new(partials.point).map(|point| FootJet {
-            point,
             partials: FiniteVector3::new(partials.du)
                 .zip(FiniteVector3::new(partials.dv))
                 .map(|(du, dv)| [du, dv]),
+            ..FootJet::new(point)
         }))
     };
     let foot = if noise == 0.0 {

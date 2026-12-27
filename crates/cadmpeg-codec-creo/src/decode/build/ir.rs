@@ -74,14 +74,6 @@ pub(in super::super) fn build_container_ir(
     })
 }
 
-fn entity_row_counts(entity_ids: impl Iterator<Item = u32>) -> BTreeMap<u32, usize> {
-    let mut counts = BTreeMap::new();
-    for entity_id in entity_ids {
-        *counts.entry(entity_id).or_default() += 1;
-    }
-    counts
-}
-
 /// The identity of a reference curve and the name of its entity in the source.
 /// A row whose entity id is not unique is named with its offset.
 fn reference_curve_identity(
@@ -109,18 +101,13 @@ fn transfer_reference_lines(
     annotations: &mut AnnotationBuilder,
     source_carriers: &mut SourceUnitCarriers,
 ) -> Result<(), CodecError> {
-    let line3d_id_counts =
-        entity_row_counts(
-            scan.references
-                .lines
-                .iter()
-                .filter_map(|line| match line.kind() {
-                    crate::reference::ReferenceLineKind::Line3d { entity_id, .. } => {
-                        Some(*entity_id)
-                    }
-                    crate::reference::ReferenceLineKind::Line => None,
-                }),
-        );
+    let unique_line3d_ids =
+        cadmpeg_core::decode::unique_keys(scan.references.lines.iter().filter_map(|line| {
+            match line.kind() {
+                crate::reference::ReferenceLineKind::Line3d { entity_id, .. } => Some(*entity_id),
+                crate::reference::ReferenceLineKind::Line => None,
+            }
+        }));
     for line in &scan.references.lines {
         let start: [f64; 3] = line.start().get().into();
         let end: [f64; 3] = line.end().get().into();
@@ -142,7 +129,7 @@ fn transfer_reference_lines(
                     "line3d",
                     *entity_id,
                     line.offset,
-                    line3d_id_counts.get(entity_id) == Some(&1),
+                    unique_line3d_ids.contains(entity_id),
                 )?
             }
         };
@@ -172,7 +159,7 @@ fn transfer_reference_circles(
     annotations: &mut AnnotationBuilder,
     source_carriers: &mut SourceUnitCarriers,
 ) -> Result<(), CodecError> {
-    let circle_id_counts = entity_row_counts(
+    let unique_circle_ids = cadmpeg_core::decode::unique_keys(
         scan.references
             .circles
             .iter()
@@ -190,7 +177,7 @@ fn transfer_reference_circles(
             "arc_z",
             circle.entity_id,
             circle.offset,
-            circle_id_counts.get(&circle.entity_id) == Some(&1),
+            unique_circle_ids.contains(&circle.entity_id),
         )?;
         let frame = cadmpeg_ir::units::OrthonormalFrame3::from_units(circle.axis(), reference)
             .ok_or_else(|| {
@@ -228,7 +215,7 @@ fn transfer_reference_ellipses(
     annotations: &mut AnnotationBuilder,
     source_carriers: &mut SourceUnitCarriers,
 ) -> Result<(), CodecError> {
-    let ellipse_id_counts = entity_row_counts(
+    let unique_ellipse_ids = cadmpeg_core::decode::unique_keys(
         scan.references
             .ellipses
             .iter()
@@ -240,7 +227,7 @@ fn transfer_reference_ellipses(
             "conic",
             ellipse.source_entity_id,
             ellipse.offset,
-            ellipse_id_counts.get(&ellipse.source_entity_id) == Some(&1),
+            unique_ellipse_ids.contains(&ellipse.source_entity_id),
         )?;
         source_carriers.admit_row_curve(
             ctx,

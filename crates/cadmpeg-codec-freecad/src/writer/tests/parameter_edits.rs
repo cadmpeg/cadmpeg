@@ -47,10 +47,7 @@ fn parameter<'ir>(ir: &'ir CadIr, name: &str) -> &'ir DesignParameter {
 fn set(ir: &mut CadIr, name: &str, text: &str, reads: Option<&str>) {
     let id = parameter(ir, name).id.clone();
     let reads = reads
-        .map(|read| ParameterRef {
-            target: RefTarget::Parameter(parameter(ir, read).id.clone()),
-            through: None,
-        })
+        .map(|read| ParameterRef::new(RefTarget::Parameter(parameter(ir, read).id.clone())))
         .into_iter()
         .collect::<Vec<_>>();
     let tree = expr::parse(text, &reads, &[]).expect("expression");

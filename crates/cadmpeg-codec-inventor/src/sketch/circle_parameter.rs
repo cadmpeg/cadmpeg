@@ -87,19 +87,14 @@ pub(super) fn admitted_keys(inventory: &SketchInventory) -> HashSet<(&str, u32)>
             )
         })
         .collect::<HashMap<_, _>>();
-    let mut listers: HashMap<(&str, u32), usize> = HashMap::new();
-    for sketch in &inventory.sketches {
-        for ordinal in sketch
-            .entities
-            .references()
-            .iter()
-            .filter_map(|reference| reference.record_ordinal())
-        {
-            *listers
-                .entry((sketch.identity.segment_token.as_str(), ordinal))
-                .or_insert(0) += 1;
-        }
-    }
+    let listed_once =
+        cadmpeg_core::decode::unique_keys(inventory.sketches.iter().flat_map(|sketch| {
+            let token = sketch.identity.segment_token.as_str();
+            let references = sketch.entities.references();
+            references
+                .iter()
+                .filter_map(move |reference| Some((token, reference.record_ordinal()?)))
+        }));
     let mut admitted = HashSet::new();
     for sketch in &inventory.sketches {
         for ordinal in sketch
@@ -109,7 +104,7 @@ pub(super) fn admitted_keys(inventory: &SketchInventory) -> HashSet<(&str, u32)>
             .filter_map(|reference| reference.record_ordinal())
         {
             let key = (sketch.identity.segment_token.as_str(), ordinal);
-            if listers.get(&key) == Some(&1)
+            if listed_once.contains(&key)
                 && constraints
                     .get(&key)
                     .is_some_and(|constraint| roles_hold(constraint, sketch, &entities))

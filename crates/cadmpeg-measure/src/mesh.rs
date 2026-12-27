@@ -138,7 +138,7 @@ fn vertex_identity(vertices: impl Iterator<Item = Point3>) -> Vec<usize> {
 }
 
 fn closed(identity: &[usize], triangles: &[[u32; 3]]) -> bool {
-    let mut sides: HashMap<(usize, usize), u32> = HashMap::new();
+    let mut sides: HashMap<(usize, usize), Option<()>> = HashMap::new();
     for triangle in triangles {
         let mut ids = [0; 3];
         for (slot, index) in ids.iter_mut().zip(triangle) {
@@ -153,13 +153,13 @@ fn closed(identity: &[usize], triangles: &[[u32; 3]]) -> bool {
         for k in 0..3 {
             let side = (ids[k], ids[(k + 1) % 3]);
             if side.0 != side.1 {
-                *sides.entry(side).or_insert(0) += 1;
+                cadmpeg_core::decode::insert_unique(&mut sides, side, ());
             }
         }
     }
     sides
         .iter()
-        .all(|(&(p, q), &count)| count == 1 && sides.get(&(q, p)) == Some(&1))
+        .all(|(&(p, q), once)| once.is_some() && sides.get(&(q, p)) == Some(&Some(())))
 }
 
 #[cfg(test)]

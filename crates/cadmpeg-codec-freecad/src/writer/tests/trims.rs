@@ -132,11 +132,10 @@ fn pointed(surface: &SolvedSurfaceGeometry, tip: f64, stated: bool) -> CadIr {
             FinitePoint3::new(Point3::new(0.0, 0.0, tip)).expect("a point"),
             None,
         ));
-        ir.geometry.vertices.push(Vertex {
-            id: vertex.clone(),
-            point: point.try_into().expect("a point id"),
-            tolerance: None,
-        });
+        ir.geometry.vertices.push(Vertex::new(
+            vertex.clone(),
+            point.try_into().expect("a point id"),
+        ));
         let boundary = LoopBoundary::Vertex {
             vertex,
             pcurves: Vec::new(),
