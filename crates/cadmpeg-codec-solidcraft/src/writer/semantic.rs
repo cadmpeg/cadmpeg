@@ -250,7 +250,7 @@ pub(super) fn patch(
                 .and_then(crate::document::design_version),
         ) {
             let mut baseline = CadIr::empty();
-            baseline.source = ir.source.clone();
+            baseline.source.clone_from(&ir.source);
             // discarded-value: only baseline.design parameters are read by edits()
             let _ = crate::history::decode(
                 ctx,

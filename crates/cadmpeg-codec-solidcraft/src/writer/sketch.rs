@@ -13,7 +13,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::{ParameterId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
     AngleOperands, AngleSector, Contact, DistanceAxis, Operand, Planar, RadialMeasure,
-    SketchRelation,
+    SketchConstraint, SketchRelation,
 };
 use cadmpeg_ir::design::ops::sketch::{
     DefiningRole, EntityDefinition, EntityForm, PlanarCurve, SketchPlane, SketchText, TextLayout,
@@ -1471,10 +1471,11 @@ fn relation_records(
     map: &SketchEntityMap,
     origin: usize,
     sketch: &SketchId,
-    relation: &SketchRelation<Planar>,
-    native_options: &cadmpeg_ir::design::options::NativeOptions,
+    entry: &SketchConstraint<Planar>,
     constraints: &mut Vec<Value>,
 ) -> Result<(), CodecError> {
+    let relation = &entry.relation;
+    let native_options = &entry.native_options;
     if let SketchRelation::Equal { members } = relation {
         if members.len() < 2 {
             return Err(refuse("equal constraint needs two curves"));
@@ -2143,7 +2144,7 @@ pub(super) fn record(
             }
             _ => {}
         }
-        relations.push((&entry.relation, &entry.native_options));
+        relations.push(entry);
     }
     if !outputs.is_empty() {
         check_output_points(&outputs, &entities, &curves, &fixed_points)?;
@@ -2167,7 +2168,7 @@ pub(super) fn record(
     )?;
     let copied: Vec<_> = relations
         .iter()
-        .filter_map(|(relation, _)| match relation {
+        .filter_map(|entry| match &entry.relation {
             SketchRelation::Pattern(pattern) => Some(pattern.as_ref()),
             _ => None,
         })
@@ -2175,7 +2176,8 @@ pub(super) fn record(
     pattern::join_copies(&copied, &entities, &points.0, &mut welds);
     points.weld(&welds, &mut entities, &mut curves);
     let mut patterns = Vec::new();
-    for (relation, native_options) in relations {
+    for entry in relations {
+        let relation = &entry.relation;
         if let SketchRelation::Pattern(pattern) = relation {
             let ctx = Construct {
                 source,
@@ -2194,8 +2196,7 @@ pub(super) fn record(
             &entities,
             origin_index,
             id,
-            relation,
-            native_options,
+            entry,
             &mut constraints,
         ) {
             Err(CodecError::NotImplemented(reason)) if names_an_axis(relation) => {
