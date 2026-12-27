@@ -477,9 +477,7 @@ fn bend_block_headed(reader: &Reader<'_>, at: usize) -> bool {
 /// window and its head lies 215 or 287 bytes before the trailer's end; the flange's feature-object block follows (zero
 /// bytes, a fixed run and the block tail) and ends [`BLOCK_END`] bytes after its +55 string.
 fn bend_flange_block_end(reader: &Reader<'_>, from: usize) -> Option<usize> {
-    let Some(trailer_end) = bend_trailer_end(reader, from) else {
-        return None;
-    };
+    let trailer_end = bend_trailer_end(reader, from)?;
     let headed = BEND_BLOCK_LENGTHS.iter().any(|&len| {
         trailer_end
             .checked_sub(len)
@@ -489,9 +487,7 @@ fn bend_flange_block_end(reader: &Reader<'_>, from: usize) -> Option<usize> {
     if !headed || !reader.zeros(trailer_end + flange_lead::ZEROS, lead_zeros) {
         return None;
     }
-    let Some(string_end) = tailat(reader, trailer_end + flange_lead::LEN) else {
-        return None;
-    };
+    let string_end = tailat(reader, trailer_end + flange_lead::LEN)?;
     Some(string_end + BLOCK_END)
 }
 
@@ -1381,9 +1377,7 @@ const FEATURE_MESSAGE_REACH: usize = 32;
 /// The tail string of a feature block that opens with a group identifier
 /// (u32 `100000` + *k*), zero bytes and 35 or 37 fixed bytes.
 fn grouped_block_tail(r: &Reader<'_>, class: &str) -> Option<usize> {
-    if contour_group_at(r, r.p).is_none() {
-        return None;
-    }
+    contour_group_at(r, r.p)?;
     let at = r.p + 4;
     for z in 0..FEATURE_MESSAGE_REACH {
         if !r.zeros(at, z) {
