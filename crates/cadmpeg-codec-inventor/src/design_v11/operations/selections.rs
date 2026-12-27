@@ -196,7 +196,7 @@ pub(super) fn edges(value: &EdgeRead) -> Projected<OrderedSelection> {
             edges
                 .iter()
                 .map(|edge| {
-                    let mut pick = source_pick(edge.selector);
+                    let mut pick = source_pick(edge.selector.source);
                     pick.witness = Some(edge_witness(&edge.sample));
                     pick
                 })

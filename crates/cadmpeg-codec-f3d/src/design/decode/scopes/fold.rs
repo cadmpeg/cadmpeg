@@ -83,17 +83,11 @@ fn bend_line(
         if view.take(line_layout::CONTROL_BYTES - line_layout::ZERO_RUN)? != [0; 10] {
             return None;
         }
-        let control_offset = u64_from_index(view.position());
-        let control = view.take(line_layout::LINE_POSITION - line_layout::CONTROL_BYTES)?;
-        let control_bytes = Located {
-            value: NativeBytes::new(control.try_into().ok()?),
-            offset: control_offset,
-        };
-        let position_offset = u64_from_index(view.position());
-        let line_position = Located {
-            value: view.u32_le()?,
-            offset: position_offset,
-        };
+        let control_bytes = Located::read(&mut view, |view| {
+            let control = view.take(line_layout::LINE_POSITION - line_layout::CONTROL_BYTES)?;
+            Some(NativeBytes::new(control.try_into().ok()?))
+        })?;
+        let line_position = Located::read(&mut view, View::u32_le)?;
         let angle_owner = local(&mut view, types, None)?;
         let line_group = local(&mut view, types, Some(SELECTION_GUID))?;
         view.is_empty().then_some(DesignBendLine {
@@ -157,10 +151,7 @@ fn unfold(
         return None;
     }
     let mut view = scope_prefix(bytes, scope, scope.paired_byte_offset())?;
-    let control = Located {
-        offset: u64_from_index(view.position()),
-        value: view.u8()?,
-    };
+    let control = Located::read(&mut view, View::u8)?;
     let bend_group = local(&mut view, types, Some(SELECTION_GUID))?;
     let settings = local(&mut view, types, Some(SETTINGS_GUID))?;
     let wrapper = local(&mut view, types, Some(WRAPPER_GUID))?;

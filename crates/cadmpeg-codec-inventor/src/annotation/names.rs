@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Name records and the generated-name attributes of the active body.
 
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::View;
@@ -253,14 +254,12 @@ impl<'m> BodyNames<'m> {
                     tail,
                 });
         }
-        let loop_faces = ir
-            .geometry
-            .loops
-            .iter()
-            .map(|entry| (entry.id.as_str(), entry.face.as_str()))
-            .collect::<HashMap<_, _>>();
+        let records = TopologyRecords::new(&ir.geometry);
         for coedge in &ir.geometry.coedges {
-            if let Some(face) = loop_faces.get(coedge.owner_loop.as_str()) {
+            if let Some(face) = records
+                .loops(coedge.owner_loop.as_str())
+                .map(|entry| entry.face.as_str())
+            {
                 names
                     .face_edges
                     .entry(face)
@@ -268,15 +267,10 @@ impl<'m> BodyNames<'m> {
                     .insert(coedge.edge.as_str());
             }
         }
-        let surfaces = ir
-            .geometry
-            .surfaces
-            .iter()
-            .map(|surface| (&surface.id, &surface.geometry))
-            .collect::<HashMap<_, _>>();
         for face in &ir.geometry.faces {
-            if let Some(SolvedSurfaceGeometry::Cylinder(cylinder)) = surfaces
-                .get(&face.surface)
+            if let Some(SolvedSurfaceGeometry::Cylinder(cylinder)) = records
+                .surfaces(face.surface.as_str())
+                .map(|surface| &surface.geometry)
                 .and_then(|geometry| geometry.solved())
             {
                 names.cylinders.insert(

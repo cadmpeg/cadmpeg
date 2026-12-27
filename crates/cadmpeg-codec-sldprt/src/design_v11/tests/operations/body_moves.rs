@@ -8,7 +8,9 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::*;
-use crate::carchive::reader::{BodyMotion, TurnReference, WalkedBodyMove, WalkedEntity};
+use crate::carchive::reader::{
+    BodyMotion, TurnReference, WalkedBodyMove, WalkedEntity, WalkedMate,
+};
 use crate::resolved_features::profiles::ExactProfiles;
 
 const QUARTER: f64 = std::f64::consts::FRAC_PI_2;
@@ -24,6 +26,8 @@ fn rest() -> BodyMotion {
         delta_m: [0.0; 3],
         copies: None,
         reference: None,
+        bodies: 1,
+        mates: Vec::new(),
     }
 }
 
@@ -190,6 +194,74 @@ fn a_transform_without_a_motion_of_its_own_leaves_the_mates_unread() {
     assert!(unread);
     assert!(operation.transformation.resolved.is_some());
     assert!(!moved(rest(), "the mates of a body move").1);
+}
+
+/// `docs/formats/sldprt.md` §2: a move that its mates place states them, with the entity on a
+/// moved body first. A mate with a dimension, an entity that names nothing and an unknown
+/// alignment leave the mates unread.
+#[test]
+fn the_mates_of_a_move_place_its_bodies() {
+    use cadmpeg_ir::design::ops::shared::{Alignment, JointConnector, JointKind};
+
+    let mate = |class: &str, alignment, faces: [u32; 2]| WalkedMate {
+        class: class.to_owned(),
+        number: None,
+        alignment: Some(alignment),
+        entities: faces
+            .map(|source| {
+                let face = WalkedEntity::Face(vec![40, source, 7, 0, 1, 0]);
+                ("moPlaneRef_w".to_owned(), Some(face))
+            })
+            .to_vec(),
+    };
+    let placed = |mates: Vec<WalkedMate>, bodies| BodyMotion {
+        shift_m: [0.0, 0.0, 0.8],
+        mates,
+        bodies,
+        ..rest()
+    };
+    let read = [
+        mate("moMateCoincident", 2, [5, 5]),
+        mate("moMateParallel", 1, [5, 5]),
+        mate("moMatePerpendicular", 0, [5, 5]),
+    ];
+    let (operation, notes) = moved_with(placed(read.to_vec(), 0), "");
+    let [TransformStep::Constrained { mates }] = &operation.transformation.steps[..] else {
+        panic!("mates")
+    };
+    let read = mates.iter().map(|mate| {
+        assert!(matches!(
+            mate.connectors,
+            [JointConnector::Plane(_), JointConnector::Plane(_)]
+        ));
+        (mate.kind.clone(), mate.alignment.clone())
+    });
+    let expected = [
+        (
+            JointKind::Coincident { offset: None },
+            Some(Alignment::Opposed),
+        ),
+        (JointKind::Parallel, Some(Alignment::Aligned)),
+        (JointKind::Perpendicular, None),
+    ];
+    assert_eq!(read.collect::<Vec<_>>(), expected);
+    // The list of the feature holds no body.
+    assert!(matches!(&operation.bodies.picks, Picks::Named(picks) if picks.as_slice().is_empty()));
+    let assumed = SldprtLossCode::DesignBodyMateSideAssumed.kind();
+    assert!(notes.iter().any(|note| note.code == assumed));
+    let names = operation.native_options.keys().map(ToString::to_string);
+    assert_eq!(
+        names.collect::<Vec<_>>(),
+        ["sldprt:D1", "sldprt:D2", "sldprt:D3"]
+    );
+
+    for unread in [
+        mate("moMateDistanceDim_c", 1, [5, 5]),
+        mate("moMateCoincident", 1, [5, 999]),
+        mate("moMateCoincident", 3, [5, 5]),
+    ] {
+        assert!(moved(placed(vec![unread], 1), "the mates of a body move").1);
+    }
 }
 
 /// The object of the feature states its copies. The record can repeat them.

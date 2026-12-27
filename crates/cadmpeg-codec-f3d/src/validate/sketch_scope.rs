@@ -4,7 +4,7 @@
 use cadmpeg_core::decode::u64_from_index;
 
 use super::{design_stream, Ctx};
-use crate::design::decode::placement_construction::work_planes::names_placement;
+use crate::design::decode::placement_construction::sole_referenced;
 use crate::layout::sketch_profile_region_selection_prefix as region_selection;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::topology::sketch_profile::{
@@ -21,22 +21,15 @@ pub(super) fn placement_link(ctx: &Ctx<'_, '_>, scope: &DesignParameterScope) ->
     {
         return true;
     }
-    let mut placements = ctx
-        .native
-        .design_placement_constructions
-        .iter()
-        .filter(|placement| names_placement(scope, placement));
-    let Some(placement) = placements.next() else {
+    let Some(placement) = sole_referenced(scope, &ctx.native.design_placement_constructions) else {
         return false;
     };
-    placements.next().is_none()
-        && u32::try_from(placement.record_index)
-            .ok()
-            .and_then(|index| ctx.records_by_index.get(&(stream, index)))
-            .is_some_and(|header| {
-                header.byte_offset == placement.byte_offset
-                    && header.class_tag == placement.class_tag
-            })
+    u32::try_from(placement.record_index)
+        .ok()
+        .and_then(|index| ctx.records_by_index.get(&(stream, index)))
+        .is_some_and(|header| {
+            header.byte_offset == placement.byte_offset && header.class_tag == placement.class_tag
+        })
         && ctx.native.design_types.iter().any(|kind| {
             cadmpeg_f3d_native::ids::design_segment(kind.id())
                 == cadmpeg_f3d_native::ids::design_segment(&scope.id)
