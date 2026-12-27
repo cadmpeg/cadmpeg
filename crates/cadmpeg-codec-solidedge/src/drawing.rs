@@ -289,10 +289,10 @@ fn transfer(
             );
             drawing.name = name;
             set.sheets.push(SetSheet {
-                sheet: drawing.id.clone(),
                 number: cadmpeg_core::text::NonBlankString::new(
                     (sheet_offset + index + 1).to_string(),
                 ),
+                ..SetSheet::new(drawing.id.clone())
             });
             ir.model.drawings.push(drawing);
         }
@@ -558,9 +558,9 @@ fn views(
                 })
             {
                 sheet.items.push(Placed {
-                    drawing: drawing.clone(),
                     position,
                     rotation,
+                    ..Placed::new(drawing.clone())
                 });
             }
         } else {
@@ -1343,9 +1343,8 @@ fn conic(raw: &[u8], range: Option<[f64; 2]>) -> Option<DrawingCurveGeometry> {
     let (sin, cos) = read(cp::ROTATION)?.portable_sin_cos();
     let ratio = read(cp::RATIO)?;
     let stored = EllipseAxes {
-        angle: 0.0,
-        radii: [radius, radius * ratio],
         range,
+        ..EllipseAxes::new(0.0, [radius, radius * ratio])
     };
     let EllipseAxes { radii, range, .. } = stored.major_first();
     DrawingCurveGeometry::conic_piece(
@@ -1434,10 +1433,8 @@ fn curve_record_base(raw: &[u8]) -> Option<(usize, Vec<DrawingCurve>)> {
             return None;
         }
         curves.push(DrawingCurve {
-            geometry,
             displayed,
-            visibility: None,
-            source: None,
+            ..DrawingCurve::new(geometry)
         });
     }
     Some((size, curves))
@@ -1595,10 +1592,9 @@ fn curve_record(raw: &[u8]) -> Option<(usize, Vec<DrawingCurve>)> {
         let geometry = trim_curve(&geometry, raw, start, end)?;
         let (displayed, visibility) = interval_display(*raw.get(display + index)?);
         curves.push(DrawingCurve {
-            geometry,
             displayed,
             visibility,
-            source: None,
+            ..DrawingCurve::new(geometry)
         });
         start = end;
     }

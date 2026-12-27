@@ -15,6 +15,7 @@ use crate::transform::Transform;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct NestedOverride {
     /// The nested occurrence's path. It states no step configuration.
     pub path: OccurrencePath,

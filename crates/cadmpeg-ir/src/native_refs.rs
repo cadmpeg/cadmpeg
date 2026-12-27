@@ -10,8 +10,8 @@ use std::collections::HashSet;
 
 use crate::design::feature::{FeatureOperation, StoredOrigin};
 use crate::document::{Design, Model, Process};
+use crate::identity_hash::FastBuildHasher;
 use crate::ids::Identity;
-use crate::index::FastBuildHasher;
 use crate::process::setup::{ProgramStep, Step};
 use crate::schema::ArenaRecord;
 

@@ -277,7 +277,8 @@ pub(crate) fn project(
                     (false, false) => Span::one_side(Limit::Amount(amount)),
                 };
                 FeatureOperation::SheetMetal(Box::new(SheetMetal {
-                    kind: SheetMetalKind::ContourFlange {
+                    native_options,
+                    ..SheetMetal::new(SheetMetalKind::ContourFlange {
                         profile,
                         edges: None,
                         width: None,
@@ -291,7 +292,7 @@ pub(crate) fn project(
                         bend: BendSpec {
                             radius: Some(radius),
                             radius_side: Some(RadiusSide::Inside),
-                            relief: None,
+                            ..BendSpec::new()
                         },
                         vertex_bends: Vec::new(),
                         rule: ir
@@ -299,10 +300,7 @@ pub(crate) fn project(
                             .sheet_metal_rules
                             .first()
                             .map(|rule| rule.id.clone()),
-                    },
-                    allowance: None,
-                    native_options,
-                    source_settings: NativeOptions::new(),
+                    })
                 }))
             } else {
                 native(FUNCTION, native_options)

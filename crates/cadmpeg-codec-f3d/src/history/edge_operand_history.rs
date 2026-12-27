@@ -724,7 +724,7 @@ fn bind_edge_operand_transition<'a>(
             transition_deleted.sort_unstable();
             let mut changed_edges = FastSet::with_capacity_and_hasher(
                 deleted_edges.len() + updated_edges.len(),
-                cadmpeg_ir::index::FastBuildHasher::default(),
+                cadmpeg_ir::identity_hash::FastBuildHasher::default(),
             );
             for edge in deleted_edges.iter().chain(&updated_edges) {
                 changed_edges.insert(*edge);

@@ -54,6 +54,8 @@ pub struct ProcessState {
     pub feature: Option<FeatureId>,
 }
 
+arena_record!(ProcessState, ProcessState, id);
+
 /// A stored process state: its base with a delta applied.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]

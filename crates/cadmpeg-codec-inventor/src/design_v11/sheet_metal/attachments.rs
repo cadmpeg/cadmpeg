@@ -99,48 +99,43 @@ pub(crate) fn definition<'a>(
     }
     let native = |text: String| -> Result<_, CodecError> {
         Ok(Selection {
-            at: Anchor::Input,
-            picks: Picks::Unread,
             native: Some(
                 vec![text]
                     .try_into()
                     .map_err(|_| CodecError::malformed("Inventor contour selection is blank"))?,
             ),
+            ..Selection::new(Anchor::Input, Picks::Unread)
         })
     };
     let edges = Selection {
-        at: Anchor::Input,
-        picks: Picks::Named(Members::new(picks).map_err(CodecError::malformed)?),
         native: Some(
             vec![selection.id()]
                 .try_into()
                 .map_err(|_| CodecError::malformed("Inventor contour attachment is blank"))?,
         ),
+        ..Selection::new(
+            Anchor::Input,
+            Picks::Named(Members::new(picks).map_err(CodecError::malformed)?),
+        )
     };
     let controls = source.id();
     let controls = cadmpeg_core::text::NonBlankString::new(controls)
         .ok_or_else(|| CodecError::malformed("Inventor contour controls are blank"))?;
     Ok(Some(FeatureOperation::SheetMetal(Box::new(SheetMetal {
-        kind: SheetMetalKind::ContourFlange {
+        native_options: BTreeMap::from([(
+            cadmpeg_ir::codec_name!("inventor:contour_controls"),
+            NativeOption::Text(Dimension::Literal(controls)),
+        )]),
+        ..SheetMetal::new(SheetMetalKind::ContourFlange {
             profile: native(profile.id())?,
             edges: Some(edges),
             width: None,
             extent: None,
             thickness: None,
-            bend: BendSpec {
-                radius: None,
-                radius_side: None,
-                relief: None,
-            },
+            bend: BendSpec::new(),
             vertex_bends: Vec::new(),
             rule: None,
-        },
-        allowance: None,
-        native_options: BTreeMap::from([(
-            cadmpeg_ir::codec_name!("inventor:contour_controls"),
-            NativeOption::Text(Dimension::Literal(controls)),
-        )]),
-        source_settings: BTreeMap::new(),
+        })
     }))))
 }
 

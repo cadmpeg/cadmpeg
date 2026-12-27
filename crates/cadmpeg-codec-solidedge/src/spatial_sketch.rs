@@ -2,8 +2,6 @@
 //! 3D sketches (`JMSketch3DFeatureRecompute`) and curves by table
 //! (`JMCurveByTableFeatureAssocFunc`) (`docs/formats/solidedge.md` §12.1).
 
-use std::collections::BTreeMap;
-
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{kinds, Construction};
@@ -86,8 +84,8 @@ fn read_line(object: &Object<'_>) -> Option<SpatialCurve> {
     .ok()?;
     let range = IncreasingParameterInterval::new([t0 * MM_PER_M, (t0 + len) * MM_PER_M])?;
     Some(SpatialCurve::Bounded(BoundedCurve {
-        carrier: InlineCurve::Line(line),
         range: Some(range),
+        ..BoundedCurve::new(InlineCurve::Line(line))
     }))
 }
 
@@ -149,35 +147,21 @@ fn read_sketch_3d(
         };
         if member_class == LINE_CLASS {
             if let Some(curve) = read_line(&member) {
-                entities.push(SketchEntity::<Spatial> {
-                    id: spatial_entity_id(member_id),
-                    sketch: sketch_id.clone(),
-                    definition: EntityDefinition::Free(curve),
-                    roles: Vec::new(),
-                    construction: None,
-                    centerline: None,
-                    native: None,
-                    native_options: BTreeMap::new(),
-                    source_settings: BTreeMap::new(),
-                    native_ref: None,
-                });
+                entities.push(SketchEntity::<Spatial>::new(
+                    spatial_entity_id(member_id),
+                    sketch_id.clone(),
+                    EntityDefinition::Free(curve),
+                ));
                 continue;
             }
         }
         unread += 1;
     }
-    let sketch = SpatialSketch {
-        id: sketch_id,
-        owner: feature_id(owner_id),
-        name: None,
-        solve: SketchSolve {
-            state: None,
-            status: EvaluationStatus::Current,
-        },
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-        native_ref: None,
-    };
+    let sketch = SpatialSketch::new(
+        sketch_id,
+        feature_id(owner_id),
+        SketchSolve::new(EvaluationStatus::Current),
+    );
     Ok(Ok(ReadSketch3d {
         sketch,
         entities,
@@ -251,14 +235,10 @@ fn read_curve_by_table(
         .map(|point| {
             let resolved = FinitePoint3::new(point)
                 .ok_or_else(|| "a point in the table is not finite".to_owned())?;
-            Ok(SplinePoint {
-                point: Construction::<kinds::Point> {
-                    resolved: Some(resolved),
-                    ..Construction::default()
-                },
-                tangent: None,
-                tension: None,
-            })
+            Ok(SplinePoint::new(Construction::<kinds::Point> {
+                resolved: Some(resolved),
+                ..Construction::default()
+            }))
         })
         .collect::<Result<Vec<_>, String>>()
     {
@@ -287,13 +267,12 @@ fn read_curve_by_table(
         }
     }
     Ok(Ok(FeatureOperation::Curve(Box::new(CurveFeature {
-        definition: CurveDefinition::Spline(SplineCurve {
+        native_options,
+        ..CurveFeature::new(CurveDefinition::Spline(SplineCurve {
             points,
             closed: Some(Dimension::Literal(closed)),
-            support: None,
-        }),
-        native_options,
-        source_settings: BTreeMap::new(),
+            ..SplineCurve::new()
+        }))
     }))))
 }
 

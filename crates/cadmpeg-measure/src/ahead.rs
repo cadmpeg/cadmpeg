@@ -22,7 +22,8 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, RwLock};
 use std::thread::Scope;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeCheckpoint, DecodeTrace};
-use cadmpeg_ir::index::{FastBuildHasher, ModelIndex};
+use cadmpeg_ir::identity_hash::FastBuildHasher;
+use cadmpeg_ir::index::ModelIndex;
 
 use crate::boundary::piece::{Piece, Sample};
 use crate::budget::{idle_threads, Memo, PassAllowance, Record};
