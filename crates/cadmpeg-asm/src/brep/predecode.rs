@@ -110,10 +110,10 @@ pub(super) fn predecode_carriers(
     let mut surf_positions = Vec::new();
     for &pos in &view.faces {
         let r = records[pos].as_ref();
-        if view.ref_at(pos, r, 5).is_none() {
+        if r.ref_at(5).is_none() {
             continue;
         }
-        let Some(surf_ref) = view.ref_at(pos, r, 7) else {
+        let Some(surf_ref) = r.ref_at(7) else {
             continue;
         };
         let Some(surf_pos) = view.pos_of(surf_ref) else {
@@ -134,7 +134,7 @@ pub(super) fn predecode_carriers(
     let mut curve_positions = Vec::new();
     for &e_pos in &view.edges {
         let edge = records[e_pos].as_ref();
-        let Some(cv) = view.ref_at(e_pos, edge, 8) else {
+        let Some(cv) = edge.ref_at(8) else {
             continue;
         };
         let Some(c_pos) = view.pos_of(cv) else {
@@ -159,7 +159,7 @@ pub(super) fn predecode_carriers(
         }
         let prec = records[pc_pos].as_ref();
         if let (Some(Token::Long(selector)), Some(Token::Ref(reference))) =
-            (view.chunk(pc_pos, prec, 3), view.chunk(pc_pos, prec, 4))
+            (prec.chunk(3), prec.chunk(4))
         {
             if matches!(*selector, 1 | 2 | -1 | -2) {
                 if let Some(ip) = view.pos_of(*reference) {

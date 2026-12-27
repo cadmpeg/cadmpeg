@@ -10,6 +10,7 @@ use super::dense::{
     R_CURVE_REVERSED_USE, R_EDGE, R_EMITTED_SHELL, R_FACE, R_INWARD_NORMAL, R_LOOP,
     R_UNDECODED_CARRIER,
 };
+use super::entity;
 use super::predecode::PreDecoded;
 use super::records::{MeshSurfaceSentinel, WireMembers, WireSide, WireTopology};
 use crate::ids::{brep_id, IdFormat};
@@ -137,10 +138,10 @@ pub(super) fn keep_faces_and_carriers_dense(
     let mut decoded = crate::fast_hash::FastSet::default();
     for &pos in &view.faces {
         let r = records[pos].as_ref();
-        if view.ref_at(pos, r, 5).is_none() {
+        if r.ref_at(5).is_none() {
             continue;
         }
-        let Some(surf_ref) = view.ref_at(pos, r, 7) else {
+        let Some(surf_ref) = r.ref_at(7) else {
             count_kind(&mut out.stats.missing_face_surface_kinds, "null-reference");
             continue;
         };
@@ -296,11 +297,7 @@ pub(super) fn keep_faces_and_carriers_dense(
                         source_namespace:
                             crate::brep::records::identity::NativeRecordNamespace::new(format),
                         surface: SurfaceId::from(id_cache.for_pos(surf_pos, surf_ref)),
-                        record_index: u32::try_from(surf_rec.index).map_err(|_| {
-                            cadmpeg_core::CodecError::malformed(
-                                "ASM native record index exceeds the u32 range",
-                            )
-                        })?,
+                        record_index: entity::native_index(surf_rec)?,
                     });
                 }
                 out.stats.mesh_surface_faces += 1;
@@ -362,7 +359,7 @@ fn walk_single_face(
     };
     let face = records[face_pos].as_ref();
     let mut face_chart: Option<Option<nurbs::support_chart::SupportChart>> = None;
-    let mut loop_ref = view.ref_at(face_pos, face, 4);
+    let mut loop_ref = face.ref_at(4);
     while let Some(li) = loop_ref {
         let Some(lp_pos) = view.pos_of(li) else {
             break;
@@ -374,7 +371,7 @@ fn walk_single_face(
         if !reach.mark_loop(lp_pos) {
             break;
         }
-        if let Some(first_ce) = view.ref_at(lp_pos, lp, 4) {
+        if let Some(first_ce) = lp.ref_at(4) {
             let mut ce_ref = Some(first_ce);
             while let Some(ci) = ce_ref {
                 let Some(ce_pos) = view.pos_of(ci) else {
@@ -396,7 +393,7 @@ fn walk_single_face(
                             reach.mark_pcurve(pc_pos);
                         } else {
                             let prec = records[pc_pos].as_ref();
-                            let decoded = match (view.chunk(pc_pos, prec, 3), view.chunk(pc_pos, prec, 4)) {
+                            let decoded = match (prec.chunk(3), prec.chunk(4)) {
                                 (Some(Token::Long(0)), Some(Token::True | Token::False)) => {
                                     if let Some(span) =
                                         nurbs::toks::payload_subtype_toks(prec, 5, "exp_par_cur")
@@ -450,15 +447,14 @@ fn walk_single_face(
                                 _ => None,
                             }
                             .transpose()?;
-                            let edge = view
-                                .ref_at(ce_pos, ce, 6)
+                            let edge = ce
+                                .ref_at(6)
                                 .and_then(|ei| view.pos_of(ei))
                                 .map(|ep| records[ep].as_ref());
                             let decoded = decoded
                                 .map(|(mut decoded, native_chart)| -> Result<_, cadmpeg_core::CodecError> {
                                     let Some(chart) = *face_chart.get_or_insert_with(|| {
-                                        match view
-                                            .ref_at(face_pos, face, 7)
+                                        match face.ref_at(7)
                                             .and_then(|s| view.pos_of(s))
                                         {
                                             Some(sp) => {
@@ -490,8 +486,8 @@ fn walk_single_face(
                                     Ok(coedge_pcurve_interval(
                                         &decoded,
                                         edge,
-                                        view.sense_at(ce_pos, ce, 7),
-                                        matches!(view.chunk(pc_pos, prec, 4), Some(Token::True)),
+                                        sense_at(ce, 7),
+                                        matches!(prec.chunk(4), Some(Token::True)),
                                     )
                                     .map(|interval| (decoded, interval)))
                                 })
@@ -514,11 +510,11 @@ fn walk_single_face(
                         count_kind(&mut out.stats.undecoded_pcurve_kinds, "dangling-reference");
                     }
                 }
-                if let Some(ei) = view.ref_at(ce_pos, ce, 6) {
+                if let Some(ei) = ce.ref_at(6) {
                     if let Some(e_pos) = view.pos_of(ei) {
                         if view.kinds[e_pos].is_edge() {
                             let edge = records[e_pos].as_ref();
-                            let curve_ref = view.ref_at(e_pos, edge, 8);
+                            let curve_ref = edge.ref_at(8);
                             let curve_pos = curve_ref.and_then(|cv| view.pos_of(cv));
                             let curve_known =
                                 curve_ref.is_some_and(|cv| carriers.curve_geo.contains_key(&cv));
@@ -527,7 +523,7 @@ fn walk_single_face(
                                 && curve_pos.is_some_and(|cp| !view.kinds[cp].is_analytic_curve())
                             {
                                 edge_coedge_uses.entry(ei).or_default().push(CoedgeUseRef {
-                                    surface: view.ref_at(face_pos, face, 7),
+                                    surface: face.ref_at(7),
                                     pcurve: coedge_pcurve_ref(ce),
                                 });
                             }
@@ -573,13 +569,13 @@ fn walk_single_face(
                         }
                     }
                 }
-                ce_ref = view.ref_at(ce_pos, ce, 3);
+                ce_ref = ce.ref_at(3);
                 if ce_ref == Some(first_ce) {
                     break;
                 }
             }
         }
-        loop_ref = view.ref_at(lp_pos, lp, 3);
+        loop_ref = lp.ref_at(3);
     }
     Ok(())
 }
@@ -737,23 +733,21 @@ pub(super) fn collect_wire_topology_dense(
                 }
                 let Some(w_pos) = view.pos_of(wire_index).filter(|&wp| {
                     view.kinds[wp] == RecordKind::Wire
-                        && view
-                            .ref_at(wp, records[wp].as_ref(), 5)
-                            .is_some_and(|owner| {
-                                resolves_to_shell(owner, shell_index, subshell_shells)
-                            })
+                        && records[wp].as_ref().ref_at(5).is_some_and(|owner| {
+                            resolves_to_shell(owner, shell_index, subshell_shells)
+                        })
                 }) else {
                     break;
                 };
                 let wire = records[w_pos].as_ref();
-                let side = match view.chunk(w_pos, wire, 7) {
+                let side = match wire.chunk(7) {
                     Some(Token::True) => Some(WireSide::In),
                     Some(Token::False) => Some(WireSide::Out),
                     _ => None,
                 };
                 let mut wire_edges = Vec::new();
                 let mut wire_edge_set = FastSet::default();
-                if let Some(first_coedge) = view.ref_at(w_pos, wire, 4) {
+                if let Some(first_coedge) = wire.ref_at(4) {
                     let mut coedge_ref = Some(first_coedge);
                     while let Some(coedge_index) = coedge_ref {
                         if !walked_coedges.insert(coedge_index) {
@@ -766,7 +760,7 @@ pub(super) fn collect_wire_topology_dense(
                             break;
                         };
                         let coedge = records[ce_pos].as_ref();
-                        if let Some(edge_index) = view.ref_at(ce_pos, coedge, 6) {
+                        if let Some(edge_index) = coedge.ref_at(6) {
                             if wire_edge_set.insert(edge_index) {
                                 wire_edges.push(edge_index);
                             }
@@ -785,14 +779,14 @@ pub(super) fn collect_wire_topology_dense(
                                 )?;
                             }
                         }
-                        coedge_ref = view.ref_at(ce_pos, coedge, 3);
+                        coedge_ref = coedge.ref_at(3);
                         if coedge_ref == Some(first_coedge) {
                             break;
                         }
                     }
                 }
-                let free_vertex = if view.ref_at(w_pos, wire, 4).is_none() {
-                    view.ref_at(w_pos, wire, 6).filter(|&vertex| {
+                let free_vertex = if wire.ref_at(4).is_none() {
+                    wire.ref_at(6).filter(|&vertex| {
                         view.pos_of(vertex)
                             .is_some_and(|vp| view.kinds[vp].is_vertex())
                     })
@@ -822,11 +816,7 @@ pub(super) fn collect_wire_topology_dense(
                         shell: ShellId::from(
                             id_cache.for_pos(view.canon_pos(shell_pos), shell_index),
                         ),
-                        record_index: u32::try_from(wire.index).map_err(|_| {
-                            cadmpeg_core::CodecError::malformed(
-                                "ASM native record index exceeds the u32 range",
-                            )
-                        })?,
+                        record_index: entity::native_index(wire)?,
                         members: match free_vertex {
                             Some(vertex) => WireMembers::Vertex(VertexId::from(
                                 id_cache.for_index(&view.lookup, vertex),
@@ -843,7 +833,7 @@ pub(super) fn collect_wire_topology_dense(
                         side,
                     });
                 }
-                wire_ref = view.ref_at(w_pos, wire, 3);
+                wire_ref = wire.ref_at(3);
             }
         }
     }
@@ -862,8 +852,8 @@ fn mark_edge_ends(
 ) {
     let edge = records[edge_pos].as_ref();
     for slot in [3usize, 5] {
-        let Some(vertex_pos) = view
-            .ref_at(edge_pos, edge, slot)
+        let Some(vertex_pos) = edge
+            .ref_at(slot)
             .and_then(|vertex| view.pos_of(vertex))
             .filter(|&pos| view.kinds[pos].is_vertex())
         else {
@@ -1040,7 +1030,7 @@ fn keep_wire_edge_dense(
     }
     mark_edge_ends(records, view, edge_pos, reach);
     let edge = records[edge_pos].as_ref();
-    let Some(curve_index) = view.ref_at(edge_pos, edge, 8) else {
+    let Some(curve_index) = edge.ref_at(8) else {
         return Ok(());
     };
     let known = carriers.curve_geo.contains_key(&curve_index);
@@ -1076,7 +1066,7 @@ pub(super) fn classify_edge_curve_senses_dense(
 ) {
     for &pos in &view.edges {
         let edge = records[pos].as_ref();
-        let Some(curve) = view.ref_at(pos, edge, 8) else {
+        let Some(curve) = edge.ref_at(8) else {
             continue;
         };
         let Some(c_pos) = view.pos_of(curve) else {
@@ -1085,7 +1075,7 @@ pub(super) fn classify_edge_curve_senses_dense(
         if !reach.has(c_pos, R_CURVE) {
             continue;
         }
-        let flag = match view.sense_at(pos, edge, 9) {
+        let flag = match sense_at(edge, 9) {
             Sense::Reversed => R_CURVE_REVERSED_USE,
             Sense::Forward => R_CURVE_FORWARD_USE,
         };
@@ -1102,7 +1092,7 @@ pub(super) fn ring_coedges_dense(
     visited: &mut VisitedMarks,
     id_cache: &mut IdCache,
 ) -> Vec<CoedgeId> {
-    let Some(first) = view.ref_at(loop_pos, loop_rec, 4) else {
+    let Some(first) = loop_rec.ref_at(4) else {
         return Vec::new();
     };
     let mut out = Vec::with_capacity(4);
@@ -1120,11 +1110,11 @@ pub(super) fn ring_coedges_dense(
             break;
         }
         let ce = records[ce_pos].as_ref();
-        if view.ref_at(ce_pos, ce, 8) != Some(parent_index) {
+        if ce.ref_at(8) != Some(parent_index) {
             break;
         }
         out.push(CoedgeId::from(id_cache.for_pos(ce_pos, ci)));
-        cur = view.ref_at(ce_pos, ce, 3);
+        cur = ce.ref_at(3);
         if cur == Some(first) {
             break;
         }
@@ -1154,7 +1144,7 @@ fn sibling_chain_dense(
             break;
         }
         member(pos, index);
-        cur = view.ref_at(pos, record, 3);
+        cur = record.ref_at(3);
     }
 }
 
@@ -1167,14 +1157,14 @@ pub(super) fn loop_chain_dense(
     visited: &mut VisitedMarks,
     id_cache: &mut IdCache,
 ) -> Vec<LoopId> {
-    let first = view.ref_at(face_pos, face_rec, 4);
+    let first = face_rec.ref_at(4);
     let mut out = Vec::with_capacity(usize::from(first.is_some()));
     let parent_index = view.indices[face_pos];
     visited.next_epoch();
     sibling_chain_dense(
         first,
         RecordKind::Loop,
-        |pos, lp| view.ref_at(pos, lp, 5) == Some(parent_index),
+        |pos, lp| lp.ref_at(5) == Some(parent_index),
         records,
         view,
         visited,
@@ -1225,7 +1215,7 @@ pub(super) fn subshell_ancestor_shells_dense(
     let mut known = FastMap::default();
     let shells = view.subshells.iter().filter_map(|&subshell| {
         let shell = follow(subshell, &mut known, |pos| {
-            let owner = view.ref_at(pos, records[pos].as_ref(), 3);
+            let owner = records[pos].as_ref().ref_at(3);
             let Some((owner, parent)) = owner.and_then(|owner| Some((owner, view.pos_of(owner)?)))
             else {
                 return ControlFlow::Break(None);
@@ -1270,14 +1260,14 @@ fn walk_subshells_dense(
     mut visit: impl FnMut(usize, &Record),
 ) {
     let shell_index = view.indices[shell_pos];
-    walk_subshells(view.ref_at(shell_pos, shell, 4), |index| {
+    walk_subshells(shell.ref_at(4), |index| {
         let pos = view.pos_of(index).filter(|&pos| {
             view.kinds[pos] == RecordKind::Subshell
                 && subshell_shells.get(&index) == Some(&shell_index)
         })?;
         let subshell = records[pos].as_ref();
         visit(pos, subshell);
-        Some([4, 5].map(|slot| view.ref_at(pos, subshell, slot)))
+        Some([4, 5].map(|slot| subshell.ref_at(slot)))
     });
 }
 
@@ -1294,8 +1284,8 @@ pub(super) fn shell_faces_dense(
     let in_shell = |owner: i64| resolves_to_shell(owner, shell_index, subshell_shells);
     state.visited.next_epoch();
     face_chain_dense(
-        view.ref_at(shell_pos, shell, 5),
-        |f_pos, face| view.ref_at(f_pos, face, 5) == Some(shell_index),
+        shell.ref_at(5),
+        |f_pos, face| face.ref_at(5) == Some(shell_index),
         records,
         state,
         &mut out,
@@ -1303,8 +1293,8 @@ pub(super) fn shell_faces_dense(
     let shell = (shell_pos, shell);
     walk_subshells_dense(shell, records, view, subshell_shells, |pos, subshell| {
         face_chain_dense(
-            view.ref_at(pos, subshell, 6),
-            |f_pos, face| view.ref_at(f_pos, face, 5).is_some_and(in_shell),
+            subshell.ref_at(6),
+            |f_pos, face| face.ref_at(5).is_some_and(in_shell),
             records,
             state,
             &mut out,
@@ -1324,10 +1314,10 @@ fn shell_wire_roots_dense(
     view: &RecordTableView,
     subshell_shells: &FastMap<i64, i64>,
 ) -> Vec<i64> {
-    let mut out = Vec::from_iter(view.ref_at(shell_pos, shell, 6));
+    let mut out = Vec::from_iter(shell.ref_at(6));
     let shell = (shell_pos, shell);
     walk_subshells_dense(shell, records, view, subshell_shells, |pos, subshell| {
-        out.extend(view.ref_at(pos, subshell, 7));
+        out.extend(subshell.ref_at(7));
     });
     out
 }
@@ -1345,9 +1335,9 @@ pub(super) fn shell_chain_dense(
     let parent_index = view.indices[region_pos];
     visited.next_epoch();
     sibling_chain_dense(
-        view.ref_at(region_pos, region_rec, 4),
+        region_rec.ref_at(4),
         RecordKind::Shell,
-        |pos, shell| view.ref_at(pos, shell, 7) == Some(parent_index),
+        |pos, shell| shell.ref_at(7) == Some(parent_index),
         records,
         view,
         visited,
@@ -1372,9 +1362,9 @@ pub(super) fn region_chain_dense(
     let parent_index = view.indices[body_pos];
     visited.next_epoch();
     sibling_chain_dense(
-        view.ref_at(body_pos, body_rec, 3),
+        body_rec.ref_at(3),
         RecordKind::RegionOrLump,
-        |pos, region| view.ref_at(pos, region, 5) == Some(parent_index),
+        |pos, region| region.ref_at(5) == Some(parent_index),
         records,
         view,
         visited,

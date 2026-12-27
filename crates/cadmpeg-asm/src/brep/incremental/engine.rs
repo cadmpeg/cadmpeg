@@ -31,15 +31,14 @@ use super::graph::{
 use super::minter::ScopeMinter;
 use super::paged::{PagedArena, PagedMap, PagedSet, SlotPagedMap, SlotPagedSet, SmallRevSet};
 use super::subphases::{
-    build_source_attribute, clamp_single_edge_to_curve, compute_body_unit, compute_coedge_unit,
-    compute_curve_unit, compute_edge_unit, compute_face_unit, compute_loop_unit,
-    compute_pcurve_restate, compute_point_edge_carrier, compute_point_unit,
-    compute_raw_pcurve_unit, compute_region_unit, compute_saved_edge_unit, compute_shell_unit,
-    compute_surface_unit, compute_vertex_unit, is_edge_collapsed, BodyUnitResult, CoedgeUnitResult,
-    CurveUnitResult, EdgeUnitResult, FaceUnitResult, LoopUnitResult, PcurveRestateLookup,
-    PcurveRestateOutput, PointUnitResult, RawPcurveUnitResult, RegionUnitResult,
-    SavedEdgeUnitResult, ShellUnitOutcome, SurfaceUnitResult, UnknownSurfaceFaceStat,
-    VertexUnitResult,
+    build_source_attribute, compute_body_unit, compute_coedge_unit, compute_curve_unit,
+    compute_edge_unit, compute_face_unit, compute_loop_unit, compute_pcurve_restate,
+    compute_point_unit, compute_raw_pcurve_unit, compute_region_unit, compute_saved_edge_unit,
+    compute_shell_unit, compute_surface_unit, compute_vertex_unit, is_edge_collapsed,
+    BodyUnitResult, CoedgeUnitResult, CurveUnitResult, EdgeUnitResult, FaceUnitResult,
+    LoopUnitResult, PcurveRestateLookup, PcurveRestateOutput, PointUnitResult, RawPcurveUnitResult,
+    RegionUnitResult, SavedEdgeUnitResult, ShellUnitOutcome, SurfaceUnitResult,
+    UnknownSurfaceFaceStat, VertexUnitResult,
 };
 use super::types::{
     AdditiveTraceTotals, ArenaKind, AsmSlotChange, AsmStepPlan, DirtyEditManifest, InputSource,
@@ -48,9 +47,10 @@ use super::types::{
 use crate::brep::attributes::{attribute_chain, attribute_owner};
 use crate::brep::carriers::StreamCarriers;
 use crate::brep::dense::{
-    record_flags, ref_at, RecordKind, FLAG_ENDS_WITH_ATTRIB, R_COEDGE, R_EDGE, R_FACE, R_LOOP,
-    R_POINT, R_VERTEX,
+    record_flags, RecordKind, FLAG_ENDS_WITH_ATTRIB, R_COEDGE, R_EDGE, R_FACE, R_LOOP, R_POINT,
+    R_VERTEX,
 };
+use crate::brep::entity;
 use crate::brep::geometry::{coedge_pcurve_ref, collect_carrier, vertex_point_ref};
 use crate::brep::records::BodyNativeKey;
 use crate::brep::{
@@ -5112,48 +5112,15 @@ impl AsmIncrementalEngine {
                 effective_workers,
                 &checkpoint,
                 |_, &e_slot| {
-                    let now_collapsed = is_edge_collapsed(graph, e_slot);
-                    let Some(edge_unit) = edge_units.get(e_slot) else {
-                        return Ok((e_slot, now_collapsed, None));
-                    };
-                    let Some((e_key, raw_edge)) = &edge_unit.raw_edge else {
-                        return Ok((e_slot, now_collapsed, None));
-                    };
-                    let mut final_edge = (**raw_edge).clone();
-                    let point_edge = compute_point_edge_carrier(
+                    compute_post_edge_row(
                         graph,
+                        edge_units,
+                        vertex_units,
+                        point_units,
+                        curve_units,
                         e_slot,
-                        &final_edge,
-                        |v_id| {
-                            let v_slot = parse_entity_slot(v_id.as_str())?;
-                            let v_unit = vertex_units.get(v_slot)?;
-                            let (_, vertex) = v_unit.emitted.as_ref()?;
-                            let p_slot = parse_entity_slot(vertex.point.as_str())?;
-                            let p_unit = point_units.get(p_slot)?;
-                            let (_, pt) = p_unit.emitted.as_ref()?;
-                            Some(pt.position())
-                        },
                         minter_ref,
-                    );
-                    let pe_curve = if let Some((curve_id, curve)) = point_edge {
-                        final_edge.carrier = EdgeCarrier::Curve(curve_id);
-                        Some(Arc::new(curve))
-                    } else {
-                        None
-                    };
-                    if let Some(curve_id) = final_edge.curve() {
-                        let curve_arc = find_emitted_curve_in(curve_units, curve_id);
-                        if let Some(clamped) =
-                            clamp_single_edge_to_curve(&final_edge, curve_arc.as_deref())?
-                        {
-                            final_edge = clamped;
-                        }
-                    }
-                    Ok((
-                        e_slot,
-                        now_collapsed,
-                        Some((*e_key, Arc::new(final_edge), pe_curve)),
-                    ))
+                    )
                 },
             )?
         };
@@ -5938,10 +5905,9 @@ impl AsmIncrementalEngine {
 
     fn is_slot_withheld(&self, slot: i64, kind: RecordKind, r: &Record) -> bool {
         let g = &self.state.graph;
-        let flags = g.flag(slot);
         match kind {
-            RecordKind::Face if ref_at(flags, r, 5).is_none() => true,
-            RecordKind::Face => match ref_at(flags, r, 7) {
+            RecordKind::Face if r.ref_at(5).is_none() => true,
+            RecordKind::Face => match r.ref_at(7) {
                 None => true,
                 Some(surf) => g.record(surf).is_none(),
             },
@@ -5954,7 +5920,7 @@ impl AsmIncrementalEngine {
             {
                 true
             }
-            RecordKind::RegionOrLump if ref_at(flags, r, 5).is_none() => true,
+            RecordKind::RegionOrLump if r.ref_at(5).is_none() => true,
             _ => false,
         }
     }
@@ -6188,31 +6154,31 @@ fn compute_post_edge_row(
         return Ok((e_slot, now_collapsed, None));
     };
     let mut final_edge = (**raw_edge).clone();
-    let point_edge = compute_point_edge_carrier(
-        graph,
-        e_slot,
-        &final_edge,
-        |v_id| {
-            let v_slot = parse_entity_slot(v_id.as_str())?;
-            let v_unit = vertex_units.get(v_slot)?;
-            let (_, vertex) = v_unit.emitted.as_ref()?;
-            let p_slot = parse_entity_slot(vertex.point.as_str())?;
-            let p_unit = point_units.get(p_slot)?;
-            let (_, pt) = p_unit.emitted.as_ref()?;
-            Some(pt.position())
-        },
-        minter,
-    );
-    let pe_curve = if let Some((curve_id, curve)) = point_edge {
-        final_edge.carrier = EdgeCarrier::Curve(curve_id);
-        Some(Arc::new(curve))
-    } else {
-        None
+    let position_of = |v_id: &VertexId| {
+        let v_unit = vertex_units.get(parse_entity_slot(v_id.as_str())?)?;
+        let (_, vertex) = v_unit.emitted.as_ref()?;
+        let p_unit = point_units.get(parse_entity_slot(vertex.point.as_str())?)?;
+        let (_, pt) = p_unit.emitted.as_ref()?;
+        Some(pt.position())
     };
-    if let Some(curve_id) = final_edge.curve() {
-        let curve_arc = find_emitted_curve_in(curve_units, curve_id);
-        if let Some(clamped) = clamp_single_edge_to_curve(&final_edge, curve_arc.as_deref())? {
-            final_edge = clamped;
+    let pe_curve = graph
+        .kind(e_slot)
+        .zip(graph.record(e_slot))
+        .filter(|(kind, record)| entity::is_point_edge(*kind, record))
+        .and_then(|_| {
+            entity::point_edge_curve(raw_edge, || minter.point_edge_curve(e_slot), position_of)
+        })
+        .map(Arc::new);
+    if let Some(curve) = &pe_curve {
+        final_edge.carrier = EdgeCarrier::Curve(curve.id.clone());
+    }
+    let domain = final_edge
+        .curve()
+        .and_then(|curve| find_emitted_curve_in(curve_units, curve))
+        .and_then(|curve| entity::nurbs_domain(&curve));
+    if let Some(domain) = domain {
+        if let Some(carrier) = entity::clamped_edge_carrier(&final_edge, domain)? {
+            final_edge.carrier = carrier;
         }
     }
     Ok((

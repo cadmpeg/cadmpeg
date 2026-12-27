@@ -1809,7 +1809,7 @@ fn legacy_loft_scale<D>(
                 data,
             }))
         },
-        Cur::take_curve_block,
+        |cur| cur.take_curve_block(),
     )?;
     Some(scale)
 }

@@ -2302,7 +2302,7 @@ mod tests {
 
     #[test]
     fn sat_framing_refuses_entities_before_record_materialization() {
-        let source = asm_stream("point $-1 -1 $-1 10 0 0 #\n");
+        let source = asm_stream("point $-1 -1 $-1 10 0 0 #\npoint $-1 -1 $-1 20 0 0 #\n");
         let arena = DecodeArena::new();
         let mut policy = DecodePolicy::service();
         policy.limits.max_entities = 1;
@@ -2318,7 +2318,7 @@ mod tests {
                 .expect("parse the point stream")
                 .records
                 .len(),
-            1
+            2
         );
     }
 

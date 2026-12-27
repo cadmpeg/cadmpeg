@@ -27,8 +27,8 @@ use crate::history::{
 };
 use crate::kernel_header::RefWidth;
 use crate::sab::{
-    history_section_chain, Extent, FrameGate, RecordScan, RecordScanner, RecordSink, ScanToken,
-    SessionGate, Token,
+    history_section_chain, is_attribute_name, AttributeBase, ChunkClass, Extent, FrameGate,
+    RecordScan, RecordScanner, RecordSink, ScanToken, SessionGate, Token,
 };
 use crate::stream_error::StreamFailure;
 use crate::units::LEN_TO_MM;

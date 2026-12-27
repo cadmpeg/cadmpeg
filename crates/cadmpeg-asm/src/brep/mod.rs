@@ -22,6 +22,7 @@ pub mod attributes;
 pub mod carriers;
 mod dense;
 pub mod emit;
+mod entity;
 pub mod geometry;
 pub mod given_up;
 pub mod incremental;

@@ -445,7 +445,9 @@ pub(super) fn owned_curve_cache_resolving_refs(
     scope: toks::SubtypeScope<'_>,
     table: &toks::SubtypeTable,
 ) -> Option<NurbsCurve> {
-    curve_through_refs(scope.tokens(), table, solved_curve)
+    curve_through_refs(scope.tokens(), table, |tokens| {
+        owned_curve_cache(toks::subtype_span(tokens, 0)?)
+    })
 }
 
 fn curve_through_refs(

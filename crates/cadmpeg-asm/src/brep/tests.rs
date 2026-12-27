@@ -9,8 +9,8 @@ use super::dense::{
 };
 use super::emit::{emit_attributes_dense, emit_container_rows, emit_edges, CurveSenseRefs};
 use super::geometry::{
-    analytic_procedural_surface, classify_body_kinds, coedge_pcurve_interval, collapsed_edges,
-    point_vector, rational_four_arc_circle, straight_parameter_scale,
+    analytic_procedural_surface, classify_body_kinds, coedge_pcurve_interval,
+    collapsed_edges_dense, point_vector, rational_four_arc_circle, straight_parameter_scale,
 };
 use super::records;
 use super::{decode_with_purpose, id, AsmBrep, DecodePurpose, Reachable};
@@ -1454,18 +1454,17 @@ fn collapsed_edges_need_one_vertex_and_a_point_carrier() {
         curve(20, "degenerate_curve"),
         curve(21, "intcurve-curve"),
     ];
-    let by_index = records
-        .iter()
-        .map(|record| (i64::try_from(record.index).expect("index fits"), record))
-        .collect();
+    let view = RecordTableView::new(None, &records).expect("record table");
+    let reach = ReachableBits::from_reachable(
+        &view,
+        &Reachable {
+            edges: FastSet::from_iter([1, 2, 3, 4]),
+            ..Reachable::default()
+        },
+    );
 
-    let collapsed = collapsed_edges(
-        &records,
-        &by_index,
-        &FastSet::from_iter([1, 2, 3, 4]),
-        FORMAT,
-    )
-    .expect("edge indices fit");
+    let collapsed =
+        collapsed_edges_dense(&records, &view, &reach, &mut IdCache::new(FORMAT, &view));
 
     assert_eq!(
         collapsed,

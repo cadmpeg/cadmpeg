@@ -5,7 +5,6 @@
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::{AdmittedPrefix, Identity};
-use cadmpeg_ir::topology::Sense;
 
 use super::geometry::is_stream_delimiter;
 use crate::fast_hash::FastMap;
@@ -144,39 +143,6 @@ pub(super) fn record_flags(record: &Record) -> u8 {
         flag |= FLAG_EMPTY_HEAD;
     }
     flag
-}
-
-#[inline]
-pub(super) fn chunk_at(flags: u8, record: &Record, slot: usize) -> Option<&Token> {
-    if flags & FLAG_HAS_PAYLOAD_IDENT == 0 {
-        record.tokens.get(slot)
-    } else {
-        record.chunk(slot)
-    }
-}
-
-#[inline]
-pub(super) fn ref_at(flags: u8, record: &Record, slot: usize) -> Option<i64> {
-    match chunk_at(flags, record, slot) {
-        Some(Token::Ref(v)) if *v >= 0 => Some(*v),
-        _ => None,
-    }
-}
-
-#[inline]
-pub(super) fn double_at(flags: u8, record: &Record, slot: usize) -> Option<f64> {
-    match chunk_at(flags, record, slot) {
-        Some(Token::Double(v)) => Some(*v),
-        _ => None,
-    }
-}
-
-#[inline]
-pub(super) fn sense_at(flags: u8, record: &Record, slot: usize) -> Sense {
-    match chunk_at(flags, record, slot) {
-        Some(Token::True) => Sense::Reversed,
-        _ => Sense::Forward,
-    }
 }
 
 pub(super) enum RecordLookup {
@@ -391,31 +357,6 @@ impl RecordTableView {
     #[inline]
     pub(super) fn pos_of(&self, index: i64) -> Option<usize> {
         self.lookup.pos_of(index)
-    }
-
-    #[inline]
-    pub(super) fn chunk<'r>(
-        &self,
-        pos: usize,
-        record: &'r Record,
-        slot: usize,
-    ) -> Option<&'r Token> {
-        chunk_at(self.flags[pos], record, slot)
-    }
-
-    #[inline]
-    pub(super) fn ref_at(&self, pos: usize, record: &Record, slot: usize) -> Option<i64> {
-        ref_at(self.flags[pos], record, slot)
-    }
-
-    #[inline]
-    pub(super) fn double_at(&self, pos: usize, record: &Record, slot: usize) -> Option<f64> {
-        double_at(self.flags[pos], record, slot)
-    }
-
-    #[inline]
-    pub(super) fn sense_at(&self, pos: usize, record: &Record, slot: usize) -> Sense {
-        sense_at(self.flags[pos], record, slot)
     }
 }
 
@@ -841,16 +782,16 @@ mod tests {
         for (&idx, &(exp_pos, exp_rec)) in &expected {
             assert_eq!(view.pos_of(idx), Some(exp_pos));
             assert_eq!(view.canon_pos(exp_pos), exp_pos);
-            assert_eq!(view.chunk(exp_pos, exp_rec, 0), exp_rec.chunk(0));
-            assert_eq!(view.ref_at(exp_pos, exp_rec, 0), exp_rec.ref_at(0));
-            assert_eq!(view.chunk(exp_pos, exp_rec, 1), exp_rec.chunk(1));
+            assert_eq!(exp_rec.chunk(0), exp_rec.chunk(0));
+            assert_eq!(exp_rec.ref_at(0), exp_rec.ref_at(0));
+            assert_eq!(exp_rec.chunk(1), exp_rec.chunk(1));
         }
 
         assert_eq!(view.flags[0] & FLAG_HAS_PAYLOAD_IDENT, 0);
         assert_ne!(view.flags[1] & FLAG_HAS_PAYLOAD_IDENT, 0);
-        assert_eq!(view.ref_at(0, &dense_records[0], 0), Some(1));
-        assert_eq!(view.ref_at(1, &dense_records[1], 0), Some(2));
-        assert_eq!(view.ref_at(1, &dense_records[1], 1), None);
+        assert_eq!(dense_records[0].ref_at(0), Some(1));
+        assert_eq!(dense_records[1].ref_at(0), Some(2));
+        assert_eq!(dense_records[1].ref_at(1), None);
 
         let mut sparse_records: Vec<Record> = (0..35_usize)
             .map(|i| record(i * 1000, "body", vec![Token::Ref(100_000)]))

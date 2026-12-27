@@ -12,10 +12,8 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext, DecodeTrace};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, SourceAttribute};
 use cadmpeg_ir::eval::decode::{pcurve_uv, surface_point};
-use cadmpeg_ir::eval::edge_range::{canonical_conic_range, seam_allowance, snap_to_domain};
 use cadmpeg_ir::eval::end_order::EndOrder;
 use cadmpeg_ir::eval::{nurbs_curve_parameter_domain, EvaluationFailure};
-use cadmpeg_ir::geometry::analytic::DegenerateCurve;
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::pcurve::{
     Pcurve, PcurveGeneralForm, PcurveGeometry, PcurveInlineForm, PcurveMetadata, PcurveNurbs,
@@ -29,13 +27,12 @@ use cadmpeg_ir::ids::{
     CurveId, EdgeId, FaceId, LoopId, PointId, RegionId, ShellId, SurfaceId, VertexId,
 };
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
+use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::{
-    Body, BodyKind, Coedge, CoedgeUseCurve, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops,
-    IncreasingParameterInterval, Loop, LoopBoundary, LoopRing, ParameterInterval, PcurveUse, Point,
-    Region, Sense, Shell, Vertex,
+    Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
+    LoopRing, Point, Region, Sense, Shell, Vertex,
 };
-use cadmpeg_ir::units::{binding_allowance, FinitePoint3, FiniteVector, COINCIDENCE_TOLERANCE};
+use cadmpeg_ir::units::{binding_allowance, FiniteVector, COINCIDENCE_TOLERANCE};
 
 use super::graph::{LiveSlotGraph, PcurveUseSite};
 use super::minter::ScopeMinter;
@@ -47,19 +44,19 @@ use crate::brep::attributes::{
 };
 use crate::brep::carriers::{CarrierDecodes, StreamCarriers};
 use crate::brep::dense::{
-    chunk_at, double_at, ref_at, sense_at, RecordKind, FLAG_HAS_BSPLINE_MARKER,
-    FLAG_HAS_SUBTYPE_OPEN, R_COEDGE, R_EDGE, R_FACE, R_LOOP, R_POINT, R_VERTEX,
+    RecordKind, FLAG_HAS_BSPLINE_MARKER, FLAG_HAS_SUBTYPE_OPEN, R_COEDGE, R_EDGE, R_FACE, R_LOOP,
+    R_POINT, R_VERTEX,
 };
 use crate::brep::emit::{
-    clamp_to_knot_domain, edge_tolerance, emit_carrier_curve_dense, emit_carrier_surface_dense,
-    evaluated_vertex_tolerance, invalid_vertex_tolerance, SurfaceEmission,
+    edge_tolerance, emit_carrier_curve_dense, emit_carrier_surface_dense,
+    evaluated_vertex_tolerance, SurfaceEmission,
 };
+use crate::brep::entity;
 use crate::brep::geometry::{
-    analytic_procedural_surface, coedge_pcurve_interval, coedge_pcurve_ref, collect_carrier,
-    decode_curve, decode_surface, pcurve_inline_tail_flags, pcurve_uv_offset,
+    analytic_procedural_surface, coedge_pcurve_interval, coedge_pcurve_ref, decode_curve,
+    decode_surface, pcurve_inline_tail_flags, pcurve_uv_offset,
     procedural_surface_definition_is_exact_carrier, record_reversed,
-    reverse_procedural_curve_definition, straight_parameter_scale, tolerant_coedge_extension,
-    tolerant_coedge_interval, tolerant_coedge_parameter_start, vertex_point_ref, ExtensionTail,
+    reverse_procedural_curve_definition, vertex_point_ref,
 };
 use crate::brep::line_pcurves::{line_of, same_values, EVALUATION_ROUNDING};
 use crate::brep::records::BodyNativeKey;
@@ -75,7 +72,6 @@ use crate::fast_hash::FastMap;
 use crate::nurbs;
 use crate::nurbs::toks::SubtypeTable;
 use crate::sab::{Record, Token};
-use crate::units::{millimetres, LEN_TO_MM};
 
 // ---------------------------------------------------------------------------
 // Subphase 1: Point, Vertex, Surface, RawPcurve
@@ -97,13 +93,9 @@ pub(super) fn compute_point_unit(
     let Some(rec) = graph.record(slot) else {
         return Ok(PointUnitResult { emitted: None });
     };
-    let carrier = collect_carrier(rec);
-    let Some(pos) = carrier.first_position() else {
+    let Some(position) = entity::point_position(rec)? else {
         return Ok(PointUnitResult { emitted: None });
     };
-    let position = FinitePoint3::new(millimetres(pos))
-        .ok_or(Point::NON_FINITE_POSITION)
-        .map_err(CodecError::malformed)?;
     let point = Arc::new(Point::new(minter.point(slot), position, None));
     Ok(PointUnitResult {
         emitted: Some((OrderKey::new(OrderPass::Points, slot, 0), point)),
@@ -135,22 +127,9 @@ pub(super) fn compute_vertex_unit(
     if !graph.has_reach(pi, R_POINT) {
         return Ok(VertexUnitResult { emitted: None });
     }
-    let flags = graph.flag(slot);
-    // Preserve exact baseline finite check on TVertex leading tolerances (`emit.rs:4248-4259`).
-    if kind == RecordKind::TVertex && !invalid_vertex_tolerance(rec) {
-        if let (Some(Token::Double(first)), Some(Token::Double(second))) =
-            (chunk_at(flags, rec, 6), chunk_at(flags, rec, 7))
-        {
-            if FiniteReal::new(*first).is_none() || FiniteReal::new(*second).is_none() {
-                return Err(CodecError::malformed(
-                    "vertex leading tolerance must be finite",
-                ));
-            }
-        }
-    }
+    entity::vertex_leading_tolerances(kind, rec)?;
     let vertex = Arc::new(Vertex {
-        tolerance: evaluated_vertex_tolerance(rec)
-            .and_then(|value| PositiveLength::new(value * LEN_TO_MM)),
+        tolerance: entity::evaluated_vertex_tolerance(rec).and_then(entity::tolerance_length),
         ..Vertex::new(minter.vertex(slot), minter.point(pi))
     });
     Ok(VertexUnitResult {
@@ -497,7 +476,7 @@ fn compute_raw_pcurve_unit_inner(
         ..
     } in sites.iter()
     {
-        let decoded = match (chunk_at(pc_flags, prec, 3), chunk_at(pc_flags, prec, 4)) {
+        let decoded = match (prec.chunk(3), prec.chunk(4)) {
             (Some(Token::Long(0)), Some(Token::True | Token::False)) => {
                 if let Some(span) = nurbs::toks::payload_subtype_toks(prec, 5, "exp_par_cur")
                     .or_else(|| nurbs::toks::payload_subtype_toks(prec, 5, "exppc"))
@@ -540,9 +519,9 @@ fn compute_raw_pcurve_unit_inner(
         .transpose()?;
 
         let edge_rec = edge_slot.and_then(|ei| graph.record(ei));
-        let ce_sense = graph.record(coedge_slot).map_or(Sense::Forward, |ce| {
-            sense_at(graph.flag(coedge_slot), ce, 7)
-        });
+        let ce_sense = graph
+            .record(coedge_slot)
+            .map_or(Sense::Forward, |ce| sense_at(ce, 7));
 
         let normalized = decoded
             .map(|(mut decoded, native_chart)| -> Result<_, CodecError> {
@@ -568,7 +547,7 @@ fn compute_raw_pcurve_unit_inner(
                     &decoded,
                     edge_rec,
                     ce_sense,
-                    matches!(chunk_at(pc_flags, prec, 4), Some(Token::True)),
+                    matches!(prec.chunk(4), Some(Token::True)),
                 )
                 .map(|interval| (decoded, interval)))
             })
@@ -609,11 +588,9 @@ fn compute_raw_pcurve_unit_inner(
 }
 
 fn build_pcurve_metadata(pc_flags: u8, r: &Record) -> Result<PcurveMetadata, CodecError> {
-    let wrapper_reversed = match chunk_at(pc_flags, r, 4) {
-        Some(Token::True) if matches!(chunk_at(pc_flags, r, 3), Some(Token::Long(0))) => Some(true),
-        Some(Token::False) if matches!(chunk_at(pc_flags, r, 3), Some(Token::Long(0))) => {
-            Some(false)
-        }
+    let wrapper_reversed = match r.chunk(4) {
+        Some(Token::True) if matches!(r.chunk(3), Some(Token::Long(0))) => Some(true),
+        Some(Token::False) if matches!(r.chunk(3), Some(Token::Long(0))) => Some(false),
         _ => None,
     };
     let native_tail_flags = pcurve_inline_tail_flags(r);
@@ -621,7 +598,7 @@ fn build_pcurve_metadata(pc_flags: u8, r: &Record) -> Result<PcurveMetadata, Cod
         .map(|offset| FiniteVector::new(offset).ok_or(PcurveMetadata::NON_FINITE_UV_OFFSET))
         .transpose()
         .map_err(CodecError::malformed)?;
-    let fit_tolerance = match (chunk_at(pc_flags, r, 3), chunk_at(pc_flags, r, 4)) {
+    let fit_tolerance = match (r.chunk(3), r.chunk(4)) {
         (Some(Token::Long(0)), Some(Token::True | Token::False)) => {
             nurbs::toks::payload_subtype_toks(r, 5, "exp_par_cur")
                 .or_else(|| nurbs::toks::payload_subtype_toks(r, 5, "exppc"))
@@ -776,7 +753,7 @@ fn compute_curve_unit_inner<'s>(
     if let Some(edges) = graph.curve_edges_rev.get(cv_slot) {
         for e_slot in edges.iter() {
             if let Some(e_rec) = graph.record(e_slot) {
-                match sense_at(graph.flag(e_slot), e_rec, 9) {
+                match sense_at(e_rec, 9) {
                     Sense::Reversed => has_reversed_use = true,
                     Sense::Forward => has_forward_use = true,
                 }
@@ -877,7 +854,7 @@ fn compute_curve_unit_inner<'s>(
                     start,
                     end,
                     raw_range: edge_raw_range(edge),
-                    sense: sense_at(graph.flag(ei), edge, 9),
+                    sense: sense_at(edge, 9),
                     tolerance,
                     adjacent_surfaces,
                     coedge_pcurves,
@@ -945,7 +922,7 @@ fn compute_curve_unit_inner<'s>(
                 start,
                 end,
                 raw_range: edge_raw_range(edge),
-                sense: sense_at(graph.flag(ei), edge, 9),
+                sense: sense_at(edge, 9),
                 tolerance,
                 adjacent_surfaces: Vec::new(),
                 coedge_pcurves: Vec::new(),
@@ -1206,11 +1183,10 @@ pub(super) fn compute_edge_unit(
     let Some(r) = graph.record(edge_slot) else {
         return Ok(empty);
     };
-    let flags = graph.flag(edge_slot);
-    let curve_ref = ref_at(flags, r, 8);
+    let curve_ref = r.ref_at(8);
     let dangling_curve_stat = curve_ref.is_some_and(|cv| graph.record(cv).is_none());
 
-    let (Some(start), Some(end)) = (ref_at(flags, r, 3), ref_at(flags, r, 5)) else {
+    let (Some(start), Some(end)) = (r.ref_at(3), r.ref_at(5)) else {
         return Ok(EdgeUnitResult {
             dangling_curve_stat,
             ..empty
@@ -1225,28 +1201,11 @@ pub(super) fn compute_edge_unit(
 
     let curve_decoded = curve_unit.is_some_and(|cu| cu.curve_decoded);
     let curve_slot = curve_ref.filter(|_| curve_decoded);
-    let param_range = match (double_at(flags, r, 4), double_at(flags, r, 6)) {
-        (Some(a), Some(b)) => {
-            let mut range = [a, b];
-            if let Some((c_slot, curve_rec)) = curve_slot.and_then(|c| Some((c, graph.record(c)?)))
-            {
-                let c_kind = graph.kind(c_slot);
-                if c_kind == Some(RecordKind::Ellipse) {
-                    let seam = seam_allowance(IncreasingParameterInterval::TURN);
-                    range = canonical_conic_range(range, seam).unwrap_or(range);
-                } else if c_kind == Some(RecordKind::Straight) {
-                    let scale = straight_parameter_scale(curve_rec);
-                    range = range.map(|p| p * (scale * LEN_TO_MM));
-                }
-            }
-            Some(range)
-        }
-        _ => None,
-    };
+    let curve_record = curve_slot.and_then(|c| Some((graph.kind(c)?, graph.record(c)?)));
+    let param_range = entity::edge_chart_range(r, curve_record);
 
     let edge_id = minter.edge(edge_slot);
-    let record_index = u32::try_from(r.index)
-        .map_err(|_| CodecError::malformed("ASM native record index exceeds the u32 range"))?;
+    let record_index = entity::native_index(r)?;
     let order_key = OrderKey::new(OrderPass::Edges, edge_slot, 0);
 
     let mut undecoded_edge = None;
@@ -1277,24 +1236,18 @@ pub(super) fn compute_edge_unit(
         }
     }
 
-    let curve_id = curve_slot.map(|c| match sense_at(flags, r, 9) {
-        Sense::Reversed => {
-            if curve_unit.is_some_and(|cu| cu.use_senses.is_both()) {
-                minter.reversed_curve(c)
-            } else {
-                minter.curve(c)
-            }
+    let curve_id = curve_slot.map(|c| {
+        let both_uses = || curve_unit.is_some_and(|cu| cu.use_senses.is_both());
+        if entity::takes_reversed_copy(r, both_uses) {
+            minter.reversed_curve(c)
+        } else {
+            minter.curve(c)
         }
-        Sense::Forward => minter.curve(c),
     });
-
-    let raw_tol = edge_tolerance(r);
-    let tolerance = raw_tol.and_then(|value| PositiveLength::new(value * LEN_TO_MM));
-    let tedge_tol_unresolved = raw_tol.is_some() && tolerance.is_none();
 
     let edge = Arc::new(Edge {
         ends: Some(EdgeEnds::new(minter.vertex(start), minter.vertex(end))),
-        tolerance,
+        tolerance: entity::edge_tolerance(r).and_then(entity::tolerance_length),
         ..Edge::new(
             edge_id,
             EdgeCarrier::new(curve_id, param_range).map_err(CodecError::malformed)?,
@@ -1306,7 +1259,7 @@ pub(super) fn compute_edge_unit(
         undecoded_edge,
         approximated_edge,
         dangling_curve_stat,
-        tedge_tol_unresolved,
+        tedge_tol_unresolved: entity::invalid_edge_tolerance(r),
     })
 }
 
@@ -1348,13 +1301,9 @@ pub(super) fn compute_coedge_unit(
     let Some(r) = graph.record(ce_slot) else {
         return Ok(empty);
     };
-    let flags = graph.flag(ce_slot);
-    let (Some(next), Some(prev), Some(edge), Some(owner)) = (
-        ref_at(flags, r, 3),
-        ref_at(flags, r, 4),
-        ref_at(flags, r, 6),
-        ref_at(flags, r, 8),
-    ) else {
+    let (Some(next), Some(prev), Some(edge), Some(owner)) =
+        (r.ref_at(3), r.ref_at(4), r.ref_at(6), r.ref_at(8))
+    else {
         return Ok(empty);
     };
     if !graph.has_reach(next, R_COEDGE)
@@ -1365,124 +1314,28 @@ pub(super) fn compute_coedge_unit(
         return Ok(empty);
     }
 
-    let partner = ref_at(flags, r, 5).filter(|&p| graph.has_reach(p, R_COEDGE));
+    let partner = r.ref_at(5).filter(|&p| graph.has_reach(p, R_COEDGE));
     let mut stats = Stats::default();
-    let tolerant = if kind == RecordKind::TCoedge {
-        let parameter_start = tolerant_coedge_parameter_start(r);
-        match (
-            chunk_at(flags, r, parameter_start),
-            chunk_at(flags, r, parameter_start + 1),
-        ) {
-            (Some(Token::Double(start)), Some(Token::Double(end))) => {
-                let parameter_range = FiniteVector::new([*start, *end]).ok_or_else(|| {
-                    CodecError::malformed("tolerant coedge parameter interval must be finite")
-                })?;
-                let extension = match save_format_major {
-                    Some(218..=224) => {
-                        tolerant_coedge_extension(r, parameter_start + 2, ExtensionTail::RecordEnd)
-                    }
-                    Some(major) if major > 224 => {
-                        tolerant_coedge_extension(r, parameter_start + 2, ExtensionTail::LongZero)
-                    }
-                    Some(214 | 216..=217) => match chunk_at(flags, r, parameter_start + 2) {
-                        Some(Token::Ref(target)) => {
-                            Some(crate::brep::records::TolerantCoedgeExtension::Reference {
-                                target: (*target >= 0).then_some(*target),
-                            })
-                        }
-                        None => Some(crate::brep::records::TolerantCoedgeExtension::None {}),
-                        Some(_) => None,
-                    },
-                    Some(213 | 215) => {
-                        count_kind(
-                            &mut stats.other_record_kinds,
-                            crate::brep::stats::TCOEDGE_EXTENSION_UNSETTLED,
-                        );
-                        Some(crate::brep::records::TolerantCoedgeExtension::None {})
-                    }
-                    Some(_) => Some(crate::brep::records::TolerantCoedgeExtension::None {}),
-                    None => None,
-                };
-                let row = match extension {
-                    Some(extension) => (parameter_range, extension),
-                    None => {
-                        count_kind(
-                            &mut stats.other_record_kinds,
-                            crate::brep::stats::TCOEDGE_EXTENSION_TAIL_UNREAD,
-                        );
-                        (
-                            parameter_range,
-                            crate::brep::records::TolerantCoedgeExtension::None {},
-                        )
-                    }
-                };
-                Some(row)
-            }
-            _ => None,
-        }
-    } else {
-        None
-    };
+    let tolerant = entity::TolerantUse::read(kind, r, save_format_major, &mut stats)?;
 
     let order_key = OrderKey::new(OrderPass::Coedges, ce_slot, 0);
-    let mut emitted_use_curve = None;
-    let use_curve = match tolerant.as_ref() {
-        Some((
-            range,
-            crate::brep::records::TolerantCoedgeExtension::EmbeddedCurve {
-                curve_reversed,
-                parameter_range,
-                ..
-            },
-        )) => match ParameterInterval::from_finite_endpoints(parameter_range.unwrap_or(*range)) {
-            Ok(parameter_range) => {
-                match nurbs::core::curve_cache_resolving_refs(&r.tokens, token_table) {
-                    Some(mut curve) => {
-                        if *curve_reversed {
-                            curve.reverse_parameterization();
-                        }
-                        let parameter_range = clamp_to_knot_domain(parameter_range, &curve);
-                        let curve_id = minter.tolerant_coedge_curve(ce_slot);
-                        emitted_use_curve = Some((
-                            order_key,
-                            Arc::new(Curve::new(
-                                curve_id.clone(),
-                                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
-                            )),
-                        ));
-                        Some(CoedgeUseCurve {
-                            curve: curve_id,
-                            parameter_range,
-                        })
-                    }
-                    None => None,
-                }
-            }
-            Err(_) => {
-                count_kind(
-                    &mut stats.other_record_kinds,
-                    crate::brep::stats::INVALID_USE_CURVE_INTERVAL,
-                );
-                None
-            }
-        },
-        _ => None,
-    };
+    let (emitted_use_curve, use_curve) = tolerant
+        .as_ref()
+        .and_then(|tolerant| {
+            tolerant.embedded_curve(r, token_table, &mut stats, || {
+                minter.tolerant_coedge_curve(ce_slot)
+            })
+        })
+        .map(|(curve, used)| ((order_key, Arc::new(curve)), used))
+        .unzip();
 
     let coedge_id = minter.coedge(ce_slot);
     let pc_ref = coedge_pcurve_ref(r);
     let decoded_pc = pc_ref.filter(|_| pcurve_unit.is_some_and(|u| u.pcurve_decoded));
     let pcurves = decoded_pc
-        .map(|p| -> Result<PcurveUse, CodecError> {
-            let parameter_range = pcurve_unit
-                .and_then(|u| u.coedge_ranges.get(&ce_slot).copied())
-                .map(DirectedParameterRange::new)
-                .transpose()
-                .map_err(CodecError::malformed)?;
-            Ok(PcurveUse {
-                parameter_range,
-                ..PcurveUse::new(minter.pcurve(p))
-            })
+        .map(|p| {
+            let range = pcurve_unit.and_then(|u| u.coedge_ranges.get(&ce_slot).copied());
+            entity::pcurve_use(minter.pcurve(p), range)
         })
         .transpose()?
         .into_iter()
@@ -1499,13 +1352,9 @@ pub(super) fn compute_coedge_unit(
                 Some(p) => minter.coedge(p),
                 None => coedge_id,
             },
-            sense_at(flags, r, 7),
+            sense_at(r, 7),
         )
     });
-
-    let tolerant_interval = (kind == RecordKind::TCoedge)
-        .then(|| tolerant_coedge_interval(r))
-        .flatten();
 
     Ok(CoedgeUnitResult {
         raw_coedge: Some((order_key, coedge)),
@@ -1513,7 +1362,7 @@ pub(super) fn compute_coedge_unit(
         edge_slot: Some(edge),
         use_curve: emitted_use_curve,
         pcurve_slot: decoded_pc,
-        tolerant_interval,
+        tolerant_interval: tolerant.map(|tolerant| tolerant.parameter_range.get()),
         stats,
     })
 }
@@ -1594,8 +1443,7 @@ pub(super) fn compute_face_unit(
             name_retained_bytes: 0,
         });
     };
-    let flags = graph.flag(face_slot);
-    let (Some(surface), Some(owner)) = (ref_at(flags, r, 7), ref_at(flags, r, 5)) else {
+    let (Some(surface), Some(owner)) = (r.ref_at(7), r.ref_at(5)) else {
         return Ok(FaceUnitResult {
             emitted: None,
             shell_slot: None,
@@ -1609,17 +1457,13 @@ pub(super) fn compute_face_unit(
         .into_iter()
         .map(|li| minter.loop_id(li))
         .collect();
-    let native_sense = sense_at(flags, r, 8);
-    let mut sense = native_sense;
-    let carrier_flipped = (graph.kind(surface) == Some(RecordKind::Spline)
-        && graph.record(surface).is_some_and(record_reversed))
-        ^ surface_unit.is_some_and(|su| su.inward_normal);
-    if carrier_flipped {
-        sense = sense.reversed();
-    }
+    let sense = entity::FaceSense::read(
+        r,
+        graph.kind(surface).zip(graph.record(surface)),
+        surface_unit.is_some_and(|su| su.inward_normal),
+    );
 
-    let record_index = u32::try_from(r.index)
-        .map_err(|_| CodecError::malformed("ASM native record index exceeds the u32 range"))?;
+    let record_index = entity::native_index(r)?;
     let surface_id = minter.surface(surface);
     let carrier = if loops.is_empty() {
         surface_unit
@@ -1661,7 +1505,13 @@ pub(super) fn compute_face_unit(
     let face = Arc::new(Face {
         name,
         color,
-        ..Face::new(face_id, minter.shell(shell_index), surface_id, sense, loops)
+        ..Face::new(
+            face_id,
+            minter.shell(shell_index),
+            surface_id,
+            sense.on_carrier(),
+            loops,
+        )
     });
 
     Ok(FaceUnitResult {
@@ -1812,7 +1662,6 @@ pub(super) fn compute_body_unit(
             name_retained_bytes: 0,
         });
     };
-    let flags = graph.flag(body_slot);
     let order_key = OrderKey::new(OrderPass::Containers, body_slot, 0);
     let body_id = minter.body(body_slot);
 
@@ -1825,9 +1674,8 @@ pub(super) fn compute_body_unit(
         .collect();
 
     // Strict `Token::Long` check at chunk 1 (`emit.rs:5048`).
-    let native_key = if let Some(Token::Long(key)) = chunk_at(flags, r, 1) {
-        let record_index = u32::try_from(r.index)
-            .map_err(|_| CodecError::malformed("ASM native record index exceeds the u32 range"))?;
+    let native_key = if let Some(Token::Long(key)) = r.chunk(1) {
+        let record_index = entity::native_index(r)?;
         Some((
             order_key,
             BodyNativeKey {
@@ -1843,7 +1691,8 @@ pub(super) fn compute_body_unit(
         None
     };
 
-    let transform = ref_at(flags, r, 5)
+    let transform = r
+        .ref_at(5)
         .and_then(|tr| graph.record(tr))
         .and_then(decode_transform);
     let color =
@@ -2167,105 +2016,10 @@ pub(super) fn build_source_attribute(
 // Subphase 4c: Collapsed edge, Synthetic point-edge carrier, Edge clamping
 // ---------------------------------------------------------------------------
 
-/// Complete collapsed-edge predicate matching `collapsed_edges_dense` (`geometry.rs:1001-1028`).
 pub(super) fn is_edge_collapsed(graph: &LiveSlotGraph, edge_slot: i64) -> bool {
-    if !graph.kind(edge_slot).is_some_and(RecordKind::is_edge)
-        || !graph.has_reach(edge_slot, R_EDGE)
-    {
-        return false;
-    }
-    let Some(r) = graph.record(edge_slot) else {
-        return false;
-    };
-    let flags = graph.flag(edge_slot);
-    let (Some(start), Some(end)) = (ref_at(flags, r, 3), ref_at(flags, r, 5)) else {
-        return false;
-    };
-    if start != end {
-        return false;
-    }
-    match chunk_at(flags, r, 8) {
-        Some(Token::Ref(curve)) if *curve < 0 => true,
-        Some(Token::Ref(curve)) => graph.kind(*curve) == Some(RecordKind::DegenerateCurve),
-        _ => false,
-    }
-}
-
-/// Complete synthetic point-edge carrier predicate matching
-/// `attach_point_edge_carriers_dense` (`geometry.rs:1066-1138`).
-///
-/// Requires:
-/// - `RecordKind::Edge` ONLY (never `TEdge`),
-/// - RAW `record.tokens.get(8)` is `Some(Token::Ref(c))` with `c < 0`
-///   (`RAW_TOKEN8_NEG_REF`, ignoring payload-identifier shift!),
-/// - logical `ref_at(3)` present and equal to `ref_at(5)`,
-/// - emitted `ends.start == ends.end`,
-/// - `edge.curve().is_none()`,
-/// - resolvable emitted vertex -> emitted point position.
-pub(super) fn compute_point_edge_carrier(
-    graph: &LiveSlotGraph,
-    edge_slot: i64,
-    raw_edge: &Edge,
-    vertex_pos: impl Fn(&VertexId) -> Option<FinitePoint3>,
-    minter: &ScopeMinter,
-) -> Option<(CurveId, Curve)> {
-    if graph.kind(edge_slot) != Some(RecordKind::Edge) {
-        return None;
-    }
-    let rec = graph.record(edge_slot)?;
-    if !matches!(rec.tokens.get(8), Some(Token::Ref(c)) if *c < 0) {
-        return None;
-    }
-    let flags = graph.flag(edge_slot);
-    let start = ref_at(flags, rec, 3)?;
-    if Some(start) != ref_at(flags, rec, 5) {
-        return None;
-    }
-    let ends = raw_edge.ends.as_ref().filter(|e| e.start == e.end)?;
-    if raw_edge.curve().is_some() {
-        return None;
-    }
-    let position = vertex_pos(&ends.start)?;
-    let curve_id = minter.point_edge_curve(edge_slot);
-    let curve = Curve::new(
-        curve_id.clone(),
-        CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(DegenerateCurve::new(
-            position,
-        ))),
-    );
-    Some((curve_id, curve))
-}
-
-const EPS_EDGE_CLAMP: f64 = 1.0e-9;
-
-/// Clamp one edge's parameter range to its NURBS curve domain identically to
-/// `clamp_edge_ranges_to_carrier_domains` (`geometry.rs:963-999`).
-pub(super) fn clamp_single_edge_to_curve(
-    edge: &Edge,
-    curve: Option<&Curve>,
-) -> Result<Option<Edge>, CodecError> {
-    let Some([orig_start, orig_end]) = edge.param_range().map(FiniteVector::get) else {
-        return Ok(None);
-    };
-    let Some(Curve {
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
-        ..
-    }) = curve
-    else {
-        return Ok(None);
-    };
-    let Some(domain) = nurbs_curve_parameter_domain(nurbs) else {
-        return Ok(None);
-    };
-    let [first, last] = domain.endpoints();
-    let tolerance = (last * 0.5 - first * 0.5) * (2.0 * EPS_EDGE_CLAMP);
-    let start = snap_to_domain(orig_start, domain, [tolerance, 0.0]);
-    let end = snap_to_domain(orig_end, domain, [0.0, tolerance]);
-    if start == orig_start && end == orig_end {
-        return Ok(None);
-    }
-    let mut updated = edge.clone();
-    updated.carrier = EdgeCarrier::new(edge.curve().cloned(), Some([start, end]))
-        .map_err(CodecError::malformed)?;
-    Ok(Some(updated))
+    graph.kind(edge_slot).is_some_and(RecordKind::is_edge)
+        && graph.has_reach(edge_slot, R_EDGE)
+        && graph
+            .record(edge_slot)
+            .is_some_and(|edge| entity::is_collapsed(edge, |curve| graph.kind(curve)))
 }

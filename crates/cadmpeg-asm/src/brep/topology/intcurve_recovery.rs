@@ -2,7 +2,7 @@
 //! Recover 3D curve carriers for procedural `intcurve` edges that store no
 //! inline B-spline cache.
 
-use super::super::emit::{edge_tolerance, evaluated_vertex_tolerance};
+use super::super::entity::{edge_tolerance, evaluated_vertex_tolerance};
 use super::super::geometry::collect_carrier;
 use crate::nurbs::proc_curve::{
     analytic_surface_isoline_along, conic_edge_arc, exact_line_nurbs, CachelessCurveSupports,

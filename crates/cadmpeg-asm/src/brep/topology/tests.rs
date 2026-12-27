@@ -183,14 +183,8 @@ fn faces_sharing_one_loop_walk_and_list_its_ring_once() {
         .pos_of(as_ref(first_coedge))
         .expect("first coedge is present in record table");
     assert!(reach_bits.has(first_coedge_pos, R_COEDGE));
-    assert_eq!(
-        view.ref_at(borrowed_pos, &records[borrowed_pos], 4),
-        Some(as_ref(first_coedge))
-    );
-    assert_ne!(
-        view.ref_at(first_coedge_pos, &records[first_coedge_pos], 8),
-        Some(as_ref(borrowed))
-    );
+    assert_eq!(records[borrowed_pos].ref_at(4), Some(as_ref(first_coedge)));
+    assert_ne!(records[first_coedge_pos].ref_at(8), Some(as_ref(borrowed)));
     assert!(super::ring_coedges_dense(
         borrowed_pos,
         &records[borrowed_pos],
