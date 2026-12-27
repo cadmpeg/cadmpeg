@@ -4900,7 +4900,7 @@ Additional mate-level assumptions and omissions report the following losses:
 
 ## 12. Codec digests
 
-The `SourceFidelity.codec_digests` of a SLDPRT decode (CADIR §3.1, Rule B) holds the SHA-256 digests below. Each digest covers the canonical JSON of the records its row names, as the decode states them. Each covers values computed with floating-point functions.
+The `SourceFidelity.codec_digests` of a SLDPRT decode (CADIR §3.1, Rule B) holds the SHA-256 digests below. Each digest covers the canonical JSON of the records its row names, as the decode states them; `sldprt_pmi_local_sha256` covers their compact JSON. Each covers values computed with floating-point functions.
 
 | Key | Records |
 | --- | --- |

@@ -3235,6 +3235,9 @@ mod nurbs_write_tests {
             source_settings: cadmpeg_ir::design::options::NativeOptions::new(),
         });
         let hash = LocalDigest::Pmi.of(&ctx, &ir).expect("PMI baseline hash");
+        let compact =
+            cadmpeg_core::serde_erase::json::to_vec(&ir.model.pmi).expect("PMI annotations");
+        assert_eq!(hash, cadmpeg_ir::hash::sha256_hex(&compact));
         let digests = CodecDigests::from([(
             LocalDigest::Pmi.key(),
             Sha256Digest::try_from(hash).expect("SHA-256 digest"),

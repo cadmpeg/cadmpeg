@@ -3,11 +3,12 @@
 //! patch compares.
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::{nonblank_literal, CodecError};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::hash::canonical_json_sha256;
 use cadmpeg_ir::hash::digest::Sha256Digest;
+use cadmpeg_ir::hash::{canonical_json_sha256, sha256_hex};
 use cadmpeg_ir::source_fidelity::CodecDigests;
 
 use super::{materials, metadata_attributes};
@@ -64,7 +65,11 @@ impl LocalDigest {
                     .iter()
                     .filter(|pmi| crate::swift::supplies(pmi))
                     .collect::<Vec<_>>();
-                canonical_json_sha256(ctx, &supplied)
+                // Saved CADIR files hold the digest of the compact form.
+                let bytes = json::to_vec(&supplied).map_err(|error| {
+                    CodecError::malformed(format_args!("cannot hash SLDPRT PMI: {error}"))
+                })?;
+                return Ok(sha256_hex(&bytes));
             }
             Self::Swobjects => {
                 canonical_json_sha256(ctx, &(attributes().collect::<Vec<_>>(), materials()))
