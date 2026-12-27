@@ -102,6 +102,7 @@ fn clash(pieces: &mut [Piece], rings: &[Vec<u32>], normal: V3) -> bool {
                     return false;
                 }
                 let near = !meet && close(a, b);
+                if near || crosses(a, b, normal) { eprintln!("DBG hit near {near} meet {meet} count {count} ring {} {} place {} {} a {:.4?}-{:.4?} b {:.4?}-{:.4?}", a.ring,b.ring,a.place,b.place,a.from,a.to,b.from,b.to); }
                 near || crosses(a, b, normal) && (meet || height(a, b, normal) < CLEARANCE_MM)
             })
     })
