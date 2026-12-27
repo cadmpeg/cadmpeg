@@ -1632,3 +1632,105 @@ fn body_face_extrude_refuses_up_to_next() {
         .iter()
         .any(|loss| loss.code.local_code() == "extrude.body-face-unsupported"));
 }
+
+#[test]
+fn an_extrude_charges_each_side_that_no_stored_rule_gives_a_sign() {
+    let draft = [
+        json!({"parameterId":"hasDraft","value":true}),
+        json!({"parameterId":"draftAngle","expression":"5 deg"}),
+        json!({"parameterId":"draftPullDirection","value":true}),
+    ];
+    let offset = [
+        json!({"parameterId":"endBoundEntityFace","queries":[{"deterministicIds":["limit-face"]}]}),
+        json!({"parameterId":"hasOffset","value":true}),
+        json!({"parameterId":"offsetDistance","expression":"2 mm"}),
+        json!({"parameterId":"offsetOppositeDirection","value":false}),
+    ];
+    for (drafted, translated) in [(false, false), (true, false), (false, true), (true, true)] {
+        let bytes = part_studio("plate-fillet", |document| {
+            let extrude = &mut document["features"][1];
+            if drafted {
+                rows(extrude).extend(draft.clone());
+            }
+            if translated {
+                parameter(extrude, "endBound")["value"] = json!("UP_TO_SURFACE");
+                rows(extrude).extend(offset.clone());
+            }
+        });
+        let result = decode(&bytes);
+        assert_eq!(design_operation(result.ir(), "Plate")["kind"], "extrude");
+        for (code, charged) in [
+            ("history.draft-side-assumed", drafted),
+            ("history.limit-offset-side-assumed", translated),
+        ] {
+            let count = result
+                .report()
+                .losses
+                .iter()
+                .filter(|loss| loss.code.local_code() == code)
+                .count();
+            assert_eq!(count, usize::from(charged), "{code}");
+        }
+        validate(result);
+    }
+}
+
+fn unprojected(result: &cadmpeg_ir::codec::DecodeResult, key: &str) -> usize {
+    result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| {
+            loss.code.local_code() == "history.parameter-not-projected"
+                && loss.message.contains(key)
+        })
+        .count()
+}
+
+#[test]
+fn a_native_feature_names_a_selection_of_an_unknown_shape() {
+    let bytes = part_studio("plate-fillet", |document| {
+        document["features"][2] = feature(
+            "Unknown",
+            "syntheticFeature",
+            json!([
+                {"parameterId":"picked","queries":[{"btType":"SyntheticQuery-1","token":"x"}]},
+                {"parameterId":"empty","queries":[]},
+                {"parameterId":"amount","expression":"2 mm"}
+            ]),
+        );
+    });
+    let result = decode(&bytes);
+    assert_eq!(
+        unprojected(&result, "picked"),
+        1,
+        "{:?}",
+        result.report().losses
+    );
+    assert_eq!(unprojected(&result, "empty"), 0);
+    assert_eq!(unprojected(&result, "amount"), 0);
+    validate(result);
+}
+
+#[test]
+fn a_native_sketch_constraint_names_a_row_that_it_cannot_state() {
+    let bytes = part_studio("plate-fillet", |document| {
+        document["features"][0]["constraints"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"btType":"BTMSketchConstraint-2","entityId":"odd","constraintType":"SYNTHETIC",
+                "parameters":[
+                    {"parameterId":"stated","value":"text"},
+                    {"parameterId":"odd-shape","value":{"nested":1}}
+                ]}));
+    });
+    let result = decode(&bytes);
+    assert_eq!(
+        unprojected(&result, "odd-shape"),
+        1,
+        "{:?}",
+        result.report().losses
+    );
+    assert_eq!(unprojected(&result, "stated"), 0);
+    validate(result);
+}
