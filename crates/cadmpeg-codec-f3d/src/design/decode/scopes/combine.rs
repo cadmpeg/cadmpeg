@@ -170,8 +170,13 @@ pub(super) fn exact_combine_operation(
                     )));
                 }
                 if let Some(reason) = &operand_list_refusal {
+                    let prologue = match operation.form {
+                        DesignCombineForm::Compact => "compact",
+                        DesignCombineForm::ExtendedReference => "extended-reference",
+                        DesignCombineForm::Standard | DesignCombineForm::OperandLists => "standard",
+                    };
                     losses.push(F3dLossCode::FeatureCombinePrologueAssumed.note(format!(
-                        "{}: the Combine frame matches the fixed operand-list fields and {reason}; it is read in the standard prologue",
+                        "{}: the Combine frame matches the fixed operand-list fields and {reason}; it is read in the {prologue} prologue",
                         scope.id
                     )));
                 }
@@ -255,14 +260,14 @@ fn combine_prologues(
         .ok()
         .and_then(|table_at| bytes.get(..table_at))
         .and_then(|prologue| operand_list_prologue(prologue, start));
-    let [first, second] = if compact && scope.combine_named_tail().is_none() {
-        [compact_prologue(bytes, start), lists]
+    let fixed = if compact && scope.combine_named_tail().is_none() {
+        compact_prologue(bytes, start)
     } else if extended_reference && scope.combine_named_tail().is_none() {
-        [extended_reference_prologue(bytes, start), lists]
+        extended_reference_prologue(bytes, start)
     } else {
-        [lists, standard_prologue(bytes, start)]
+        standard_prologue(bytes, start)
     };
-    first.into_iter().chain(second).collect()
+    lists.into_iter().chain(fixed).collect()
 }
 
 fn compact_prologue(bytes: &[u8], start: usize) -> Option<CombinePrologue> {

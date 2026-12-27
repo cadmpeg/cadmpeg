@@ -6,26 +6,22 @@ use std::collections::HashMap;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::geometry::SurfaceGeometry;
-use cadmpeg_ir::ids::{FaceId, LoopId, PcurveId, SurfaceId};
+use cadmpeg_ir::ids::{LoopId, PcurveId, SurfaceId};
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::topology::Loop;
 
 pub(in crate::writer) struct PcurveSupports<'a> {
     uses: HashMap<&'a PcurveId, Vec<Result<&'a Loop, &'a LoopId>>>,
-    face_surfaces: HashMap<&'a FaceId, &'a SurfaceId>,
-    surfaces: HashMap<&'a SurfaceId, &'a SurfaceGeometry>,
+    records: TopologyRecords<'a>,
 }
 
 impl<'a> PcurveSupports<'a> {
     pub(in crate::writer) fn new(geometry: &'a Topology) -> Self {
-        let mut loops = HashMap::new();
-        for loop_ in &geometry.loops {
-            loops.entry(&loop_.id).or_insert(loop_);
-        }
+        let records = TopologyRecords::new(geometry);
         let mut uses: HashMap<_, Vec<_>> = HashMap::new();
         for coedge in &geometry.coedges {
-            let owner = loops
-                .get(&coedge.owner_loop)
-                .copied()
+            let owner = records
+                .loops(coedge.owner_loop.as_str())
                 .ok_or(&coedge.owner_loop);
             for use_ in &coedge.pcurves {
                 uses.entry(&use_.pcurve).or_default().push(owner);
@@ -36,19 +32,7 @@ impl<'a> PcurveSupports<'a> {
                 uses.entry(&use_.pcurve).or_default().push(Ok(loop_));
             }
         }
-        let mut face_surfaces = HashMap::new();
-        for face in &geometry.faces {
-            face_surfaces.entry(&face.id).or_insert(&face.surface);
-        }
-        let mut surfaces = HashMap::new();
-        for surface in &geometry.surfaces {
-            surfaces.entry(&surface.id).or_insert(&surface.geometry);
-        }
-        Self {
-            uses,
-            face_surfaces,
-            surfaces,
-        }
+        Self { uses, records }
     }
 
     pub(in crate::writer) fn surface(
@@ -63,9 +47,9 @@ impl<'a> PcurveSupports<'a> {
                 ))
             })?;
             let surface = self
-                .face_surfaces
-                .get(&loop_.face)
-                .copied()
+                .records
+                .faces(loop_.face.as_str())
+                .map(|face| &face.surface)
                 .ok_or_else(|| {
                     CodecError::malformed(format_args!(
                         "pcurve {pcurve_id} is used by loop {} with missing face {}",
@@ -91,7 +75,8 @@ impl<'a> PcurveSupports<'a> {
         pcurve_id: &PcurveId,
     ) -> Result<&'a SurfaceGeometry, CodecError> {
         let surface_id = self.surface(pcurve_id)?;
-        self.surfaces.get(surface_id).copied().ok_or_else(|| {
+        let surface = self.records.surfaces(surface_id.as_str());
+        surface.map(|surface| &surface.geometry).ok_or_else(|| {
             CodecError::malformed(format_args!(
                 "F3D pcurve {pcurve_id} references missing support {surface_id}"
             ))

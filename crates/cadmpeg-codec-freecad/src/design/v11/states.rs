@@ -2121,31 +2121,6 @@ fn restate_references(
             ..InState::new(state)
         })
     })?;
-    // The presentation records of a shape that no state holds stay in the GUI
-    // document and the shape's side entry.
-    let away = |id: &str| {
-        payload_of(id, |key| {
-            native.contains(key) || payload_states.contains(key)
-        })
-        .is_some()
-    };
-    let before = ir.model.appearance_bindings.len();
-    ir.model.appearance_bindings.retain(|binding| {
-        let entity = binding.target.entity.record_id();
-        binding.target.state.is_some() || !entity.is_some_and(away)
-    });
-    let bindings = before - ir.model.appearance_bindings.len();
-    let before = ir.model.tessellations.len();
-    ir.model
-        .tessellations
-        .retain(|mesh| mesh.state.is_some() || !away(mesh.id.as_str()));
-    let tessellations = before - ir.model.tessellations.len();
-    if bindings + tessellations > 0 {
-        losses.push(FreecadLossCode::AppearanceStateNotTransferred.note(format!(
-            "{bindings} appearance binding(s) and {tessellations} tessellation(s) of records held outside the current geometry that no state binding names remain in the GUI document and the side entries of their shapes"
-        )));
-    }
-
     let tip_repeats = homes
         .iter()
         .filter(|(_, (home, payload))| {
@@ -2173,6 +2148,57 @@ fn restate_references(
         .first()
         .map(|scope| scope.current.clone())
         .unwrap_or_default();
+    let appearances = ir
+        .model
+        .appearances
+        .iter()
+        .map(|appearance| (appearance.id.as_str(), appearance))
+        .collect::<HashMap<_, _>>();
+    let uniform_current = uniform_current_appearances(
+        &ir.model.appearance_bindings,
+        &current,
+        &tip_repeats,
+        &appearances,
+    );
+    let away = |id: &str| {
+        payload_of(id, |key| {
+            native.contains(key) || payload_states.contains(key)
+        })
+        .is_some()
+    };
+    let mut bindings = 0usize;
+    ir.model.appearance_bindings.retain(|binding| {
+        let entity = binding.target.entity.record_id();
+        if binding.target.state.is_some() || !entity.is_some_and(away) {
+            return true;
+        }
+        let redundant = binding.target.path.is_none()
+            && binding.channels.is_empty()
+            && entity
+                .and_then(|id| {
+                    let key = payload_of(id, |key| tip_repeats.contains_key(key))?;
+                    let state = tip_repeats[key];
+                    let kind = tip_entity_kind(&binding.target.entity)?;
+                    let current = uniform_current.get(&(state, kind))?.as_ref()?;
+                    let tip = appearances.get(binding.appearance.as_str())?;
+                    Some(same_appearance_value(current, tip))
+                })
+                .unwrap_or(false);
+        if !redundant {
+            bindings += 1;
+        }
+        false
+    });
+    let before = ir.model.tessellations.len();
+    ir.model
+        .tessellations
+        .retain(|mesh| mesh.state.is_some() || !away(mesh.id.as_str()));
+    let tessellations = before - ir.model.tessellations.len();
+    if bindings + tessellations > 0 {
+        losses.push(FreecadLossCode::AppearanceStateNotTransferred.note(format!(
+            "{bindings} appearance binding(s) and {tessellations} tessellation(s) of records held outside the current geometry that no state binding names remain in the GUI document and the side entries of their shapes"
+        )));
+    }
     for feature in &mut ir.design.features {
         let FeatureOperation::Stored {
             bodies: Some(named),
@@ -2197,6 +2223,94 @@ fn restate_references(
         *named = restated;
     }
     Ok(())
+}
+
+fn tip_entity_kind(target: &cadmpeg_ir::appearance::AppearanceTarget) -> Option<u8> {
+    use cadmpeg_ir::appearance::AppearanceTarget;
+    match target {
+        AppearanceTarget::Body(_) => Some(0),
+        AppearanceTarget::Face(_) => Some(1),
+        AppearanceTarget::Edge(_) => Some(2),
+        AppearanceTarget::Vertex(_) => Some(3),
+        _ => None,
+    }
+}
+
+fn same_appearance_value(
+    left: &cadmpeg_ir::appearance::Appearance,
+    right: &cadmpeg_ir::appearance::Appearance,
+) -> bool {
+    left.base_color == right.base_color
+        && left.properties == right.properties
+        && left.asset_guid == right.asset_guid
+        && left.library_id == right.library_id
+        && left.visual_guid == right.visual_guid
+        && left.physical_token == right.physical_token
+        && left.schema == right.schema
+        && left.category == right.category
+        && left.textures == right.textures
+}
+
+/// For each current state referenced by a `Tip` repeat, record the single
+/// uniform appearance held on that Body's current geometry for each entity
+/// kind (`Body`, `Face`, `Edge`, `Vertex`). A non-uniform kind stores `None`
+/// so a `Tip` binding of that kind is never assumed to match.
+fn uniform_current_appearances<'a>(
+    appearance_bindings: &[cadmpeg_ir::appearance::AppearanceBinding],
+    current: &[cadmpeg_ir::design::evaluation::CurrentState],
+    tip_repeats: &HashMap<&str, usize>,
+    appearances: &HashMap<&str, &'a cadmpeg_ir::appearance::Appearance>,
+) -> HashMap<(usize, u8), Option<&'a cadmpeg_ir::appearance::Appearance>> {
+    let mut state_by_payload = HashMap::<&str, usize>::default();
+    let wanted_states = tip_repeats.values().copied().collect::<HashSet<_>>();
+    for state in wanted_states {
+        let Some(entry) = current.get(state) else {
+            continue;
+        };
+        for body in &entry.bodies {
+            if let Some(key) = id_key(body.as_str())
+                .rsplit_once(':')
+                .map(|(prefix, _)| prefix)
+            {
+                state_by_payload.insert(key, state);
+            }
+        }
+    }
+    if state_by_payload.is_empty() {
+        return HashMap::default();
+    }
+    let mut uniform =
+        HashMap::<(usize, u8), Option<&'a cadmpeg_ir::appearance::Appearance>>::default();
+    for binding in appearance_bindings {
+        if binding.target.state.is_some()
+            || binding.target.path.is_some()
+            || !binding.channels.is_empty()
+        {
+            continue;
+        }
+        let Some(kind) = tip_entity_kind(&binding.target.entity) else {
+            continue;
+        };
+        let Some(entity) = binding.target.entity.record_id() else {
+            continue;
+        };
+        let Some(key) = payload_of(entity, |key| state_by_payload.contains_key(key)) else {
+            continue;
+        };
+        let Some(&appearance) = appearances.get(binding.appearance.as_str()) else {
+            continue;
+        };
+        let state = state_by_payload[key];
+        uniform
+            .entry((state, kind))
+            .and_modify(|existing| {
+                if existing.is_some_and(|first| !same_appearance_value(first, appearance)) {
+                    *existing = None;
+                }
+            })
+            .or_insert(Some(appearance));
+    }
+    uniform
 }
 
 fn mint<T: TryFrom<String>>(id: String) -> Result<T, CodecError>

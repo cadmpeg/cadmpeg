@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Standard edge curves selected by consolidated allocation identities.
 
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
@@ -329,7 +330,7 @@ fn decode_representation_candidates(
     out
 }
 
-struct LiftedPlanContext<'a> {
+struct LiftedPlanContext<'a, 'r> {
     ctx: &'a DecodeContext<'a>,
     ir: &'a CadIr,
     data: &'a [u8],
@@ -345,9 +346,7 @@ struct LiftedPlanContext<'a> {
     tori: &'a HashMap<usize, crate::families::b2::records::B2Torus>,
     b2_revolutions: &'a HashMap<usize, (NurbsSurface, RationalArc)>,
     face_revolution_charts: &'a HashMap<cadmpeg_ir::ids::SurfaceId, (usize, RationalArc)>,
-    loop_faces: &'a HashMap<cadmpeg_ir::ids::LoopId, cadmpeg_ir::ids::FaceId>,
-    faces: &'a HashMap<cadmpeg_ir::ids::FaceId, &'a cadmpeg_ir::topology::Face>,
-    surfaces: &'a HashMap<cadmpeg_ir::ids::SurfaceId, &'a cadmpeg_ir::geometry::Surface>,
+    topology: &'a TopologyRecords<'r>,
     edge_coedges: &'a HashMap<cadmpeg_ir::ids::EdgeId, Vec<usize>>,
     vertex_indices: &'a HashMap<cadmpeg_ir::ids::VertexId, usize>,
 }
@@ -362,7 +361,7 @@ struct LiftedEdgeTarget {
 }
 
 fn resolve_support_surface_and_chart<'a>(
-    env: &'a LiftedPlanContext<'a>,
+    env: &'a LiftedPlanContext<'a, '_>,
     rep_index: usize,
     support_ref: Option<AllocationReference>,
     face_surface: Option<(&'a cadmpeg_ir::ids::SurfaceId, &'a SolvedSurfaceGeometry)>,
@@ -599,7 +598,7 @@ fn unique_matching_coedge(matching: &[usize]) -> Option<usize> {
 
 #[inline(never)]
 fn build_general_lifted_plan(
-    env: &LiftedPlanContext<'_>,
+    env: &LiftedPlanContext<'_, '_>,
     target: LiftedEdgeTarget,
     candidates: &[LiftedEdgeCandidate<'_>],
     refusal: &mut crate::nurbs::LaneRefusals,
@@ -610,9 +609,7 @@ fn build_general_lifted_plan(
         data,
         journal,
         jets,
-        loop_faces,
-        faces,
-        surfaces,
+        topology,
         edge_coedges,
         vertex_indices,
         ..
@@ -659,13 +656,9 @@ fn build_general_lifted_plan(
                 .copied()
                 .filter(|&ci| {
                     let c = &ir.geometry.coedges[ci];
-                    loop_faces
-                        .get(&c.owner_loop)
-                        .and_then(|f| faces.get(f))
-                        .and_then(|f| surfaces.get(&f.surface))
-                        .is_some_and(|s| {
-                            source_tag(s.source_object.as_ref(), "carrier") == Some(face_tag)
-                        })
+                    topology.coedge_surface(c).is_some_and(|s| {
+                        source_tag(s.source_object.as_ref(), "carrier") == Some(face_tag)
+                    })
                 })
                 .collect();
             unique_matching_coedge(&matching)
@@ -681,9 +674,7 @@ fn build_general_lifted_plan(
             continue;
         }
         let face_surface = coedge_index
-            .and_then(|ci| loop_faces.get(&ir.geometry.coedges[ci].owner_loop))
-            .and_then(|f| faces.get(f))
-            .and_then(|f| surfaces.get(&f.surface))
+            .and_then(|ci| topology.coedge_surface(&ir.geometry.coedges[ci]))
             .and_then(|s| match &s.geometry {
                 SurfaceGeometry::Solved(solved)
                     if !matches!(solved, SolvedSurfaceGeometry::Unknown { .. }) =>
@@ -1132,17 +1123,12 @@ pub(in crate::families) fn attach_with_journal(
         .enumerate()
         .map(|(index, procedure)| (procedure.id.clone(), index))
         .collect();
-    let points: HashMap<_, _> = ir
-        .geometry
-        .points
-        .iter()
-        .map(|p| (p.id.clone(), p))
-        .collect();
+    let topology = TopologyRecords::new(&ir.geometry);
     let vertices: HashMap<_, _> = ir
         .geometry
         .vertices
         .iter()
-        .filter_map(|v| Some((v.id.clone(), *points.get(&v.point)?)))
+        .filter_map(|v| Some((v.id.clone(), topology.points(v.point.as_str())?)))
         .collect();
     let vertex_indices: HashMap<_, _> = ir
         .geometry
@@ -1150,24 +1136,6 @@ pub(in crate::families) fn attach_with_journal(
         .iter()
         .enumerate()
         .map(|(i, vertex)| (vertex.id.clone(), i))
-        .collect();
-    let loop_faces: HashMap<_, _> = ir
-        .geometry
-        .loops
-        .iter()
-        .map(|l| (l.id.clone(), l.face.clone()))
-        .collect();
-    let faces: HashMap<_, _> = ir
-        .geometry
-        .faces
-        .iter()
-        .map(|f| (f.id.clone(), f))
-        .collect();
-    let surfaces: HashMap<_, _> = ir
-        .geometry
-        .surfaces
-        .iter()
-        .map(|s| (s.id.clone(), s))
         .collect();
     let mut edge_coedges: HashMap<_, Vec<usize>> = HashMap::new();
     for (index, coedge) in ir.geometry.coedges.iter().enumerate() {
@@ -1273,9 +1241,7 @@ pub(in crate::families) fn attach_with_journal(
                         tori,
                         b2_revolutions: &revolution_map.by_pos,
                         face_revolution_charts: &revolution_map.by_face_surface,
-                        loop_faces: &loop_faces,
-                        faces: &faces,
-                        surfaces: &surfaces,
+                        topology: &topology,
                         edge_coedges: &edge_coedges,
                         vertex_indices: &vertex_indices,
                     },
@@ -1363,9 +1329,7 @@ pub(in crate::families) fn attach_with_journal(
                         tori,
                         b2_revolutions: &revolution_map.by_pos,
                         face_revolution_charts: &revolution_map.by_face_surface,
-                        loop_faces: &loop_faces,
-                        faces: &faces,
-                        surfaces: &surfaces,
+                        topology: &topology,
                         edge_coedges: &edge_coedges,
                         vertex_indices: &vertex_indices,
                     },
@@ -1421,10 +1385,7 @@ pub(in crate::families) fn attach_with_journal(
                 .flatten()
                 .filter_map(|index| {
                     let coedge = &ir.geometry.coedges[*index];
-                    let surface = loop_faces
-                        .get(&coedge.owner_loop)
-                        .and_then(|face| faces.get(face))
-                        .and_then(|face| surfaces.get(&face.surface))?;
+                    let surface = topology.coedge_surface(coedge)?;
                     source_tag(surface.source_object.as_ref(), "carrier")
                 })
                 .collect();
@@ -1470,18 +1431,14 @@ pub(in crate::families) fn attach_with_journal(
                     .copied()
                     .filter(|i| {
                         let c = &ir.geometry.coedges[*i];
-                        loop_faces
-                            .get(&c.owner_loop)
-                            .and_then(|f| faces.get(f))
-                            .and_then(|f| surfaces.get(&f.surface))
-                            .is_some_and(|s| {
-                                source_tag(s.source_object.as_ref(), "carrier")
-                                    == Some(occurrence.face_tag)
-                                    && s.geometry
-                                        == SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
-                                            (*surface).clone(),
-                                        ))
-                            })
+                        topology.coedge_surface(c).is_some_and(|s| {
+                            source_tag(s.source_object.as_ref(), "carrier")
+                                == Some(occurrence.face_tag)
+                                && s.geometry
+                                    == SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+                                        (*surface).clone(),
+                                    ))
+                        })
                     })
                     .collect();
                 if face_coedges.len() != 1 {
@@ -1582,11 +1539,7 @@ pub(in crate::families) fn attach_with_journal(
                         .copied()
                         .filter(|i| {
                             let c = &ir.geometry.coedges[*i];
-                            let Some(face_surface) = loop_faces
-                                .get(&c.owner_loop)
-                                .and_then(|f| faces.get(f))
-                                .and_then(|f| surfaces.get(&f.surface))
-                            else {
+                            let Some(face_surface) = topology.coedge_surface(c) else {
                                 return false;
                             };
                             if source_tag(face_surface.source_object.as_ref(), "carrier")
@@ -1644,11 +1597,7 @@ pub(in crate::families) fn attach_with_journal(
                     };
                     let coedge = &ir.geometry.coedges[plane_coedges[0]];
                     let Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(face_plane))) =
-                        loop_faces
-                            .get(&coedge.owner_loop)
-                            .and_then(|f| faces.get(f))
-                            .and_then(|f| surfaces.get(&f.surface))
-                            .map(|s| &s.geometry)
+                        topology.coedge_surface(coedge).map(|s| &s.geometry)
                     else {
                         continue;
                     };
@@ -1826,9 +1775,7 @@ pub(in crate::families) fn attach_with_journal(
                     tori,
                     b2_revolutions: &revolution_map.by_pos,
                     face_revolution_charts: &revolution_map.by_face_surface,
-                    loop_faces: &loop_faces,
-                    faces: &faces,
-                    surfaces: &surfaces,
+                    topology: &topology,
                     edge_coedges: &edge_coedges,
                     vertex_indices: &vertex_indices,
                 },
@@ -2277,28 +2224,11 @@ mod tests {
         let cones = HashMap::new();
         let spheres = HashMap::new();
         let tori = HashMap::new();
-        let loop_faces: HashMap<_, _> = ir
-            .geometry
-            .loops
-            .iter()
-            .map(|l| (l.id.clone(), l.face.clone()))
-            .collect();
-        let faces: HashMap<_, _> = ir
-            .geometry
-            .faces
-            .iter()
-            .map(|f| (f.id.clone(), f))
-            .collect();
-        let surfaces: HashMap<_, _> = ir
-            .geometry
-            .surfaces
-            .iter()
-            .map(|s| (s.id.clone(), s))
-            .collect();
         let edge_coedges: HashMap<_, _> = [(edge_id, vec![0usize])].into_iter().collect();
         let vertex_indices: HashMap<_, _> =
             [(v0_id, 0usize), (v1_id, 1usize)].into_iter().collect();
 
+        let topology = super::TopologyRecords::new(&ir.geometry);
         let env = super::LiftedPlanContext {
             ctx: &ctx,
             ir: &ir,
@@ -2314,9 +2244,7 @@ mod tests {
             tori: &tori,
             b2_revolutions: &rev_map.by_pos,
             face_revolution_charts: &rev_map.by_face_surface,
-            loop_faces: &loop_faces,
-            faces: &faces,
-            surfaces: &surfaces,
+            topology: &topology,
             edge_coedges: &edge_coedges,
             vertex_indices: &vertex_indices,
         };

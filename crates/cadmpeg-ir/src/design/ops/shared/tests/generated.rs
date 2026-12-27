@@ -15,21 +15,13 @@ use crate::design::selection::{MemberOrder, PickTarget, Picked, Selection};
 use crate::units::UnitVector3;
 
 fn picked(kind: NameKind, key: u32) -> Picked {
-    Picked {
-        target: PickTarget::Entity(TopoName::Generated {
-            kind,
-            feature: super::fixtures::id("feature", key),
-            role: None,
-            generator: None,
-            index: None,
-        }),
-        context: None,
-        native: None,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
-    }
+    Picked::new(PickTarget::Entity(TopoName::Generated {
+        kind,
+        feature: super::fixtures::id("feature", key),
+        role: None,
+        generator: None,
+        index: None,
+    }))
 }
 
 pub(in crate::design::ops) fn face_selection<O: MemberOrder>(key: u32) -> Selection<O> {

@@ -76,8 +76,8 @@ pub(super) fn compound(
     (operation, reading.skipped)
 }
 
-struct Reading<'a> {
-    stating: &'a Stating<'a>,
+struct Reading<'a, 'c> {
+    stating: &'a Stating<'c>,
     once: bool,
     targets: Vec<Picked>,
     repeated: usize,
@@ -85,8 +85,8 @@ struct Reading<'a> {
     skipped: bool,
 }
 
-impl<'a> Reading<'a> {
-    fn new(stating: &'a Stating<'a>, once: bool) -> Self {
+impl<'a, 'c> Reading<'a, 'c> {
+    fn new(stating: &'a Stating<'c>, once: bool) -> Self {
         Self {
             stating,
             once,

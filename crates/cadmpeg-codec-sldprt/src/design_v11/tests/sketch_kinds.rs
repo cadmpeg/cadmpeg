@@ -739,6 +739,48 @@ fn a_native_relation_states_each_operand_of_its_record() {
 }
 
 #[test]
+fn a_relation_row_of_flag_one_is_no_relation_of_the_design() {
+    const ROW: &str = "sldprt:model:sketch-constraint#test:row";
+    use crate::design_read::relations::SketchConstraintDefinitionInput as Kind;
+    for (flag, stays) in [(0, true), (1, false)] {
+        let (mut ir, native, mut read) = sketch_and_extrude();
+        add_constraint(
+            &mut read,
+            ROW,
+            Kind::Native {
+                native_kind: cadmpeg_core::nonblank_literal!("sldprt:sketch-relation:9"),
+                native_flags: Some(flag),
+                native_properties: std::collections::BTreeMap::default(),
+                entities: vec![entity_id("a")],
+                parameter: None,
+                operands: Vec::new(),
+            },
+        );
+        let losses = project_read(
+            &mut ir,
+            &read,
+            &native.feature_histories,
+            &native.feature_input_lanes,
+        );
+        let charged = |code: SldprtLossCode| {
+            losses
+                .iter()
+                .any(|note| note.code == code.kind() && note.message.contains(ROW))
+        };
+        let mut relations = ir.design.sketch_constraints.iter();
+        assert_eq!(
+            [
+                relations.any(|relation| relation.id.as_str() == ROW),
+                charged(SldprtLossCode::DesignSketchRelationNative),
+                charged(SldprtLossCode::DesignSketchRelationNotApplied),
+            ],
+            [stays, stays, !stays],
+            "{losses:#?}"
+        );
+    }
+}
+
+#[test]
 fn a_coincidence_of_two_ends_one_point_holds_is_charged_and_not_restated() {
     const SAME: &str = "sldprt:model:sketch-constraint#test:0";
     let (mut ir, native, read) = sketch_and_extrude();
