@@ -86,7 +86,7 @@ pub(super) fn unjoined_open_shells(
     }
     let children = geometry.child_lists();
     let records = TopologyRecords::new(geometry);
-    let mut moved_faces = (unjoined.geometry.faces.iter_mut())
+    let mut unjoined_faces = (unjoined.geometry.faces.iter_mut())
         .map(|face| (face.id.clone(), face))
         .collect::<BTreeMap<_, _>>();
     for body in geometry.bodies.iter().filter(|body| restated_kind(body)) {

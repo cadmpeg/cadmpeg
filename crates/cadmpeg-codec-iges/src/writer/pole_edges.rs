@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
+use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::ids::{CoedgeId, EdgeId, VertexId};
 use cadmpeg_ir::report::loss::LossNote;
@@ -95,7 +96,7 @@ fn traversed_uses(
             let range = index
                 .records
                 .pcurves(use_.pcurve.as_str())
-                .and_then(|pcurve| pcurve.parameter_range())
+                .and_then(Pcurve::parameter_range)
                 .and_then(|range| {
                     let [start, end] = range.get();
                     DirectedParameterRange::new(match coedge.sense {

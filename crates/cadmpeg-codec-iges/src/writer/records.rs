@@ -2,13 +2,13 @@
 //! Model records by id for one semantic write.
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::geometry::{pcurve::Pcurve, Curve, Surface};
+use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::ids::{Identity, SurfaceId};
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::schema::EntitySchema;
-use cadmpeg_ir::topology::{Body, Coedge, Edge, Face, Loop, Point, Shell, Vertex};
+use cadmpeg_ir::topology::{Coedge, Edge, Face, Loop, Point, Vertex};
 use cadmpeg_ir::units::binding_allowance;
 use cadmpeg_ir::CadIr;
 use std::collections::BTreeMap;

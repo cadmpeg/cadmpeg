@@ -56,7 +56,7 @@ use cadmpeg_ir::topology::radial_rings::ring;
 use cadmpeg_ir::topology::shell_components::{connected_faces, Join};
 use cadmpeg_ir::topology::{
     BodyKind, Coedge, Color, Edge, FaceBoundary, IncreasingParameterInterval, Loop,
-    LoopBoundaryRole, PcurveUse, Region, Sense,
+    LoopBoundaryRole, PcurveUse, Region, Sense, Shell,
 };
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{FinitePoint2, FiniteVector, OrthonormalFrame3};
@@ -1952,7 +1952,7 @@ impl UsedTopology {
                 .flat_map(|body| index.ir.geometry.stated_body_regions(&body.id))
                 .flat_map(cadmpeg_ir::topology::Region::stated_shells)
                 .filter_map(|shell| index.records.shells(shell.as_str()))
-                .flat_map(|shell| shell.free_vertices())
+                .flat_map(Shell::free_vertices)
                 .map(|vertex| vertex.as_str().to_owned())
                 .chain(self.vertices.union(&ignored.vertices).cloned())
                 .collect(),

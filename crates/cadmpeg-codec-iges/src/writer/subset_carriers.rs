@@ -12,6 +12,7 @@ use std::collections::{HashMap, HashSet};
 
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::topology::IncreasingParameterInterval;
 use cadmpeg_ir::CadIr;
 
