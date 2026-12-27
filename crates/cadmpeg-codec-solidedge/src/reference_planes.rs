@@ -493,7 +493,7 @@ fn stored_options(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> NativeOp
             );
         }
     }
-    if let Some(end) = parents::function_end(object).filter(|_| prefix.is_empty()) {
+    if let Some(end) = parents::function_end(&object) {
         if let (Some(value), Some(key)) = (
             end.checked_add(crate::layout::reference_plane_parent_slots::KEY_POINT)
                 .and_then(|at| View::u32_le_at(object.bytes, at)),
