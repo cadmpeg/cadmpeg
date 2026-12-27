@@ -38,6 +38,7 @@ pub(crate) fn int_le_at(bytes: &[u8], offset: usize, width: RefWidth) -> Option<
 pub(crate) enum Boundary {
     History,
     End,
+    Unread,
 }
 
 impl Boundary {
@@ -71,8 +72,13 @@ pub(crate) fn scan_history_boundary(
     bytes: &[u8],
     start: usize,
     ref_width: RefWidth,
+    interned_names: bool,
 ) -> Option<usize> {
     let mut pos = start;
+    let mut names = NameTable {
+        enabled: interned_names,
+        entries: crate::fast_hash::FastMap::default(),
+    };
     while pos < bytes.len() {
         let rec_start = pos;
         let mut words: [&[u8]; BOUNDARY_WORDS] = [&[]; BOUNDARY_WORDS];
@@ -85,9 +91,9 @@ pub(crate) fn scan_history_boundary(
             let last_word = matches!(lexed, Lexed::Ident(_));
             match lexed {
                 Lexed::SubIdent(word) | Lexed::Ident(word) if !name_done => {
-                    word.text().ok()?;
+                    let part = names.resolve(word, word.offset).ok()?;
                     if let Some(slot) = words.get_mut(word_count) {
-                        *slot = word.bytes;
+                        *slot = part.as_bytes();
                     }
                     word_count += 1;
                     if last_word {
@@ -96,6 +102,11 @@ pub(crate) fn scan_history_boundary(
                         if Boundary::of(chain) == Some(Boundary::History) {
                             return Some(rec_start);
                         }
+                    }
+                }
+                Lexed::SubIdent(word) | Lexed::Ident(word) => {
+                    if names.enabled {
+                        names.resolve(word, word.offset).ok()?;
                     }
                 }
                 Lexed::Terminator if depth == 0 => break,
@@ -181,14 +192,19 @@ enum SymInner {
 pub struct SymStr(SymInner);
 
 impl SymStr {
+    #[inline]
+    fn intern_with<T: AsRef<str>>(value: T, own: impl FnOnce(T) -> Box<str>) -> Self {
+        if let Some(static_str) = static_ident_bytes(value.as_ref().as_bytes()) {
+            Self(SymInner::Static(static_str))
+        } else {
+            Self(SymInner::Owned(own(value)))
+        }
+    }
+
     /// Intern `s` against the static ASM/ACIS identifier table or box it.
     #[must_use]
     pub fn intern(s: &str) -> Self {
-        if let Some(static_str) = static_ident_bytes(s.as_bytes()) {
-            Self(SymInner::Static(static_str))
-        } else {
-            Self(SymInner::Owned(Box::from(s)))
-        }
+        Self::intern_with(s, Box::from)
     }
 
     /// Borrow as `&str`.
@@ -200,11 +216,6 @@ impl SymStr {
             SymInner::Owned(s) => s,
         }
     }
-}
-
-#[inline]
-fn static_ident(s: &str) -> Option<&'static str> {
-    static_ident_bytes(s.as_bytes())
 }
 
 fn static_ident_bytes(bytes: &[u8]) -> Option<&'static str> {
@@ -479,22 +490,14 @@ impl From<&str> for SymStr {
 impl From<String> for SymStr {
     #[inline]
     fn from(value: String) -> Self {
-        if let Some(static_str) = static_ident(&value) {
-            Self(SymInner::Static(static_str))
-        } else {
-            Self(SymInner::Owned(value.into_boxed_str()))
-        }
+        Self::intern_with(value, String::into_boxed_str)
     }
 }
 
 impl From<Box<str>> for SymStr {
     #[inline]
     fn from(value: Box<str>) -> Self {
-        if let Some(static_str) = static_ident(&value) {
-            Self(SymInner::Static(static_str))
-        } else {
-            Self(SymInner::Owned(value))
-        }
+        Self::intern_with(value, std::convert::identity)
     }
 }
 
@@ -1400,6 +1403,24 @@ pub struct ExtendedBaseRemoval {
 }
 
 impl ExtendedBaseRemoval {
+    /// Record a stripped extended base integer and count any deviation from
+    /// [`EXTENDED_BASE_INTEGER`].
+    pub(crate) fn record_base(&mut self, value: i64) {
+        self.base_integers += 1;
+        if value != EXTENDED_BASE_INTEGER {
+            self.base_deviations += 1;
+        }
+    }
+
+    /// Record a stripped extended `body` integer and count any deviation from
+    /// [`EXTENDED_BODY_INTEGER`].
+    pub(crate) fn record_body(&mut self, value: i64) {
+        self.body_integers += 1;
+        if value != EXTENDED_BODY_INTEGER {
+            self.body_deviations += 1;
+        }
+    }
+
     /// What the source stored in the removed integers and the decode does not
     /// state, or `None` where each one holds the constant of its position.
     #[must_use]
@@ -1441,16 +1462,15 @@ fn normalize_extended_base(records: &mut [Record]) -> ExtendedBaseRemoval {
         ) {
             continue;
         }
-        removed.base_integers += 1;
-        if !matches!(value(2), Some(Token::Long(EXTENDED_BASE_INTEGER))) {
-            removed.base_deviations += 1;
-        }
+        let Token::Long(base_value) = *value(2)? else {
+            continue;
+        };
+        removed.record_base(base_value);
         let mut drop = vec![value_positions[2]];
-        if record.head() == "body" && matches!(value(4), Some(Token::Long(_))) {
-            drop.push(value_positions[4]);
-            removed.body_integers += 1;
-            if !matches!(value(4), Some(Token::Long(EXTENDED_BODY_INTEGER))) {
-                removed.body_deviations += 1;
+        if record.head() == "body" {
+            if let Some(Token::Long(body_value)) = value(4) {
+                drop.push(value_positions[4]);
+                removed.record_body(*body_value);
             }
         }
         let kept: Vec<Token> = record
@@ -1576,6 +1596,9 @@ pub enum PartitionEnd {
     History,
     /// The stream ends without an end record.
     Unmarked,
+    /// A record before the end is malformed or truncated; preceding complete
+    /// records are kept.
+    Unread,
 }
 
 impl SolvedPartition {
@@ -1583,7 +1606,9 @@ impl SolvedPartition {
     #[must_use]
     pub const fn unread(&self) -> Option<usize> {
         match self.end {
-            PartitionEnd::Trailing | PartitionEnd::History => Some(self.limit),
+            PartitionEnd::Trailing | PartitionEnd::History | PartitionEnd::Unread => {
+                Some(self.limit)
+            }
             PartitionEnd::Closed | PartitionEnd::Unmarked => None,
         }
     }
@@ -1666,6 +1691,7 @@ pub fn frame_solved_with_workers(
             Some(Boundary::History) => PartitionEnd::History,
             Some(Boundary::End) if limit < bytes.len() => PartitionEnd::Trailing,
             Some(Boundary::End) => PartitionEnd::Closed,
+            Some(Boundary::Unread) => PartitionEnd::Unread,
             None => PartitionEnd::Unmarked,
         },
     })
@@ -1902,7 +1928,7 @@ impl<'b> RecordScanner<'b> {
                     name_done = true;
                     if let Some(boundary) = self.extent.boundary(&self.parts) {
                         let next = match boundary {
-                            Boundary::History => start,
+                            Boundary::History | Boundary::Unread => start,
                             Boundary::End => past_terminator(bytes, pos),
                         };
                         return Ok(RecordScan::Boundary { boundary, next });
@@ -2119,6 +2145,11 @@ pub(crate) trait FrameGate {
     fn nest(&mut self, depth: usize) -> Result<(), Self::Refusal>;
     /// Pay for a population of `records`.
     fn admit(&mut self, records: usize) -> Result<(), Self::Refusal>;
+    /// Whether a scan refusal ends a solved partition as unread instead of
+    /// failing the stream.
+    fn tolerate_unread(&self, _err: &Self::Refusal) -> bool {
+        false
+    }
 }
 
 /// Charges the decode session.
@@ -2160,6 +2191,10 @@ impl FrameGate for SessionGate<'_, '_> {
                 "admit SAB native record",
             )
             .map_err(StreamFailure::from_operation)
+    }
+
+    fn tolerate_unread(&self, err: &StreamFailure) -> bool {
+        matches!(err, StreamFailure::Malformed(_))
     }
 }
 
@@ -2310,18 +2345,27 @@ fn frame_records<G: FrameGate>(
     let mut limit = span.start;
     let mut boundary = None;
     while boundary.is_none() && limit < span.end {
-        match scanner.scan(limit, &mut sink)? {
-            RecordScan::Record { end } => {
+        match scanner.scan(limit, &mut sink) {
+            Ok(RecordScan::Record { end }) => {
                 sink.end_record(scanner.name(), limit..end)?;
                 limit = end;
             }
-            RecordScan::Boundary {
+            Ok(RecordScan::Boundary {
                 boundary: found,
                 next,
-            } => {
+            }) => {
                 boundary = Some(found);
                 limit = next;
             }
+            Err(err)
+                if matches!(scanner.extent, Extent::Solved { .. })
+                    && gate.tolerate_unread(&err)
+                    && (!sink.records.is_empty() || !sink.pending.is_empty()) =>
+            {
+                boundary = Some(Boundary::Unread);
+                break;
+            }
+            Err(err) => return Err(err),
         }
     }
     sink.tokens.truncate(sink.first);
@@ -2947,5 +2991,39 @@ mod tests {
             Some(ResourceDimension::Entities)
         );
         assert_eq!(ctx_p.resource_refusal(), ctx_s.resource_refusal());
+    }
+
+    #[test]
+    fn frame_solved_keeps_complete_records_before_truncated_tail() {
+        let mut bytes = Vec::from(crate::acis_header::MAGIC.as_slice());
+        for value in [21_800_u32, 0, 2, 0] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        for value in ["ACIS", "218.0 synthetic", "Synthetic"] {
+            bytes.push(0x07);
+            bytes.push(u8::try_from(value.len()).expect("short string"));
+            bytes.extend_from_slice(value.as_bytes());
+        }
+        for value in [10.0_f64, 1.0e-6, 1.0e-10] {
+            bytes.push(0x06);
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        let start = bytes.len();
+        bytes.extend_from_slice(b"\x0d\x04body\x0c");
+        bytes.extend_from_slice(&(-1_i32).to_le_bytes());
+        bytes.push(0x11);
+        let tail_start = bytes.len();
+        // Truncated double (0x06 expects 8 bytes, only 3 follow).
+        bytes.extend_from_slice(b"\x0d\x05point\x06\x00\x01\x02");
+        let header = crate::acis_header::parse(&bytes).expect("ACIS header");
+        crate::test_support::with_service_context(&bytes, |ctx| {
+            let solved = super::frame_solved(ctx, &bytes, start, &header)
+                .expect("preceding complete record should be preserved");
+            assert_eq!(solved.records.len(), 1);
+            assert_eq!(solved.records[0].head(), "body");
+            assert_eq!(solved.end, super::PartitionEnd::Unread);
+            assert_eq!(solved.unread(), Some(tail_start));
+        })
+        .unwrap();
     }
 }
