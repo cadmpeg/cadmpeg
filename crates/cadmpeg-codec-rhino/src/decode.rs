@@ -2865,7 +2865,7 @@ impl<'a> DecodeContext<'a> {
                         return self.commit_procedural_surface(
                             source_order,
                             key.as_str(),
-                            association,
+                            &association,
                             geometry,
                             definition,
                         );
@@ -2881,7 +2881,7 @@ impl<'a> DecodeContext<'a> {
         &mut self,
         source_order: usize,
         key: &str,
-        association: SourceObjectAssociation,
+        association: &SourceObjectAssociation,
         geometry: cadmpeg_ir::geometry::nurbs::NurbsSurface,
         definition: crate::surfaces::DecodedProceduralSurface,
     ) -> Result<bool, cadmpeg_core::CodecError> {
@@ -2899,7 +2899,7 @@ impl<'a> DecodeContext<'a> {
                         child,
                         CurveTreeSource {
                             key,
-                            association: &association,
+                            association,
                             path,
                         },
                     )
@@ -2912,7 +2912,7 @@ impl<'a> DecodeContext<'a> {
                 candidate,
                 candidate_annotations,
                 &mut links,
-                procedural_surface_records(key, &association, geometry, ir_definition),
+                procedural_surface_records(key, association, geometry, ir_definition),
             )?;
             Ok::<_, CandidateError>(links)
         });
@@ -5485,8 +5485,8 @@ fn restate_circle_ranges(
         }
         if let Some(range) = edge.param_range() {
             let range = range.get().map(|angle| turn.parameter_from_even(angle));
-            let range = cadmpeg_ir::topology::ParameterInterval::new(range)
-                .map_err(|error| error.to_string())?;
+            let range =
+                cadmpeg_ir::topology::ParameterInterval::new(range).map_err(ToString::to_string)?;
             edge.set_param_range(Some(range));
         }
     }

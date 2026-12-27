@@ -2939,8 +2939,13 @@ mod tests {
     /// chunk leaves out.
     fn anonymous_mixed(direct: &[u8], nested: &[&[u8]]) -> Vec<u8> {
         let body = [direct, &nested.concat()].concat();
-        let children = [direct.len()..body.len()];
-        crc_chunk_excluding(ArchiveVersion::V5, crate::wire::ANONYMOUS, &body, &children)
+        let children = direct.len()..body.len();
+        crc_chunk_excluding(
+            ArchiveVersion::V5,
+            crate::wire::ANONYMOUS,
+            &body,
+            std::slice::from_ref(&children),
+        )
     }
 
     fn region_face_side(index: i32, region: i32, face: i32, direction: i32) -> Vec<u8> {
