@@ -138,17 +138,9 @@ pub(in crate::design::decode::scopes) fn bind<'c>(
         })
     };
     names_paths(bytes, records, types, grammar.joint, &paths, names)?;
-    match claims().get(&grammar.joint)? {
-        Some(owner) if *owner == scope.record_index => {}
-        Some(_) => return None,
-        None => {
-            return Some(F3dLossCode::AssemblyJointClaimedTwice.note(format!(
-                "Design Assemble scope {} at {} names joint record {}, and another assembly scope names it too; the occurrence paths of the joint are not assigned to the scope.",
-                scope.record_index,
-                scope.byte_offset(),
-                grammar.joint
-            )));
-        }
+    let claims = claims();
+    if *claims.get(&grammar.joint)? != Some(scope.record_index) {
+        return claimed_twice(claims, grammar.joint, scope.record_index);
     }
     let mut bound = alignment.clone();
     bound.form = Some(DesignAssemblyAlignmentForm::qualified(
@@ -165,6 +157,14 @@ pub(in crate::design::decode::scopes) fn bind<'c>(
         *alignment = bound;
     }
     None
+}
+
+fn claimed_twice(claims: &JointClaims, joint: u32, scope: u32) -> Option<LossNote> {
+    claims.get(&joint)?.is_none().then(|| {
+        F3dLossCode::AssemblyJointClaimedTwice.note(format!(
+            "Design Assemble scope {scope} names joint record {joint}, and another assembly scope names it too; the occurrence paths of the joint are not assigned to the scope."
+        ))
+    })
 }
 
 fn names_paths(

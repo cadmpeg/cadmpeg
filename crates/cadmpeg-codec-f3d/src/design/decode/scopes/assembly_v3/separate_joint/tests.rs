@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{joint_claims, names_paths, JOINT_VERSION, TYPE_GUID};
+use super::{claimed_twice, joint_claims, names_paths, JointClaims, JOINT_VERSION, TYPE_GUID};
 use crate::design::decode::joint_motion::JOINT_TYPE_GUID;
 use crate::design::decode::meta::StreamTypes;
 use crate::design::test_support::indexed_record_offsets_for_test;
+use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::records::feature::assembly::{
     DesignAssemblyOperandPath, DesignAssemblyOperandPathLink,
 };
@@ -107,8 +108,9 @@ fn a_joint_record_names_its_paths_with_and_without_properties() {
     }
 }
 
-#[test]
-fn a_reference_beside_the_stated_joint_claims_no_joint() {
+/// The claims of two scopes whose bytes both refer to `JOINT` and whose
+/// grammars name the joints `stated`.
+fn claims_of_two_scopes(stated: [u32; 2]) -> JointClaims {
     let types = [
         (u64::from(JOINT), (JOINT_TYPE_GUID, JOINT_VERSION)),
         (u64::from(OTHER_SCOPE - 1), (JOINT_TYPE_GUID, JOINT_VERSION)),
@@ -123,12 +125,25 @@ fn a_reference_beside_the_stated_joint_claims_no_joint() {
         reference(&mut bytes, JOINT);
     }
     let records = indexed_record_offsets_for_test(&bytes);
-    let claims = joint_claims(&bytes, &records, &types, |scope, _| {
-        Some(if scope == SCOPE {
-            JOINT
-        } else {
-            OTHER_SCOPE - 1
-        })
-    });
+    joint_claims(&bytes, &records, &types, |scope, _| {
+        Some(stated[usize::from(scope == OTHER_SCOPE)])
+    })
+}
+
+#[test]
+fn a_reference_beside_the_stated_joint_claims_no_joint() {
+    let claims = claims_of_two_scopes([JOINT, OTHER_SCOPE - 1]);
     assert_eq!(claims.get(&JOINT), Some(&Some(SCOPE)));
+    assert_eq!(claimed_twice(&claims, JOINT, SCOPE), None);
+}
+
+#[test]
+fn a_joint_that_two_scopes_state_is_one_loss_for_each() {
+    let claims = claims_of_two_scopes([JOINT, JOINT]);
+    for scope in [SCOPE, OTHER_SCOPE] {
+        assert_eq!(
+            claimed_twice(&claims, JOINT, scope).map(|loss| loss.code),
+            Some(F3dLossCode::AssemblyJointClaimedTwice.kind())
+        );
+    }
 }
