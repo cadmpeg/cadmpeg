@@ -14,39 +14,7 @@ type ScanConstructor = fn(
     &cadmpeg_core::scan::ScanBudget<'_>,
 ) -> cadmpeg_core::scan::DesignScan;
 
-#[cfg(any(
-    feature = "fcstd",
-    feature = "f3d",
-    feature = "inventor",
-    feature = "sldprt",
-    feature = "catia",
-    feature = "creo",
-    feature = "nx",
-    feature = "rhino",
-    feature = "step",
-    feature = "iges",
-    feature = "sat",
-    feature = "xt",
-    feature = "pvz",
-    feature = "usd",
-    feature = "solidedge",
-    feature = "ironcad",
-    feature = "edrawings",
-    feature = "alibre",
-    feature = "onshape",
-    feature = "solidcraft",
-    feature = "shapr3d",
-    feature = "vwx",
-    feature = "3dxml",
-    feature = "skp",
-    feature = "prc",
-    feature = "rvt",
-    feature = "jt",
-    feature = "dwg",
-    feature = "zw3d",
-    feature = "plasticity",
-    feature = "dgn"
-))]
+#[cfg(feature = "_codec")]
 macro_rules! scan_backend {
     (F3D) => {
         Some(cadmpeg_codec_f3d::F3dCodec::scan_design_with_budget)
@@ -113,53 +81,14 @@ pub(crate) enum FormatKind {
         id: FormatId,
         input_extensions: &'static [&'static str],
     },
-    #[cfg(any(
-        feature = "fcstd",
-        feature = "f3d",
-        feature = "solidedge",
-        feature = "ironcad",
-        feature = "inventor",
-        feature = "sldprt",
-        feature = "catia",
-        feature = "creo",
-        feature = "nx",
-        feature = "rhino",
-        feature = "step",
-        feature = "iges",
-        feature = "sat",
-        feature = "xt",
-        feature = "pvz",
-        feature = "edrawings",
-        feature = "alibre",
-        feature = "usd",
-        feature = "onshape",
-        feature = "solidcraft",
-        feature = "shapr3d",
-        feature = "vwx",
-        feature = "3dxml",
-        feature = "skp",
-        feature = "prc",
-        feature = "rvt",
-        feature = "jt",
-        feature = "dwg",
-        feature = "zw3d",
-        feature = "plasticity",
-        feature = "dgn"
-    ))]
+    #[cfg(feature = "_codec")]
     Native(NativeDescriptor),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OutputPhysics {
     Text,
-    #[cfg(any(
-        feature = "fcstd",
-        feature = "f3d",
-        feature = "sldprt",
-        feature = "rhino",
-        feature = "solidcraft",
-        feature = "xt"
-    ))]
+    #[cfg(feature = "_binary")]
     Binary,
 }
 
@@ -167,14 +96,7 @@ impl OutputPhysics {
     pub(crate) const fn is_binary(self) -> bool {
         match self {
             Self::Text => false,
-            #[cfg(any(
-                feature = "fcstd",
-                feature = "f3d",
-                feature = "sldprt",
-                feature = "rhino",
-                feature = "solidcraft",
-                feature = "xt"
-            ))]
+            #[cfg(feature = "_binary")]
             Self::Binary => true,
         }
     }
@@ -198,39 +120,7 @@ impl FormatDescriptor {
     pub(crate) const fn id(&self) -> FormatId {
         match &self.kind {
             FormatKind::Neutral { id, .. } => *id,
-            #[cfg(any(
-                feature = "fcstd",
-                feature = "f3d",
-                feature = "solidedge",
-                feature = "ironcad",
-                feature = "inventor",
-                feature = "sldprt",
-                feature = "catia",
-                feature = "creo",
-                feature = "nx",
-                feature = "rhino",
-                feature = "step",
-                feature = "iges",
-                feature = "sat",
-                feature = "xt",
-                feature = "pvz",
-                feature = "edrawings",
-                feature = "alibre",
-                feature = "usd",
-                feature = "onshape",
-                feature = "solidcraft",
-                feature = "shapr3d",
-                feature = "vwx",
-                feature = "3dxml",
-                feature = "skp",
-                feature = "prc",
-                feature = "rvt",
-                feature = "jt",
-                feature = "dwg",
-                feature = "zw3d",
-                feature = "plasticity",
-                feature = "dgn"
-            ))]
+            #[cfg(feature = "_codec")]
             FormatKind::Native(native) => native.id,
         }
     }
@@ -240,39 +130,7 @@ impl FormatDescriptor {
             FormatKind::Neutral {
                 input_extensions, ..
             } => input_extensions,
-            #[cfg(any(
-                feature = "fcstd",
-                feature = "f3d",
-                feature = "solidedge",
-                feature = "ironcad",
-                feature = "inventor",
-                feature = "sldprt",
-                feature = "catia",
-                feature = "creo",
-                feature = "nx",
-                feature = "rhino",
-                feature = "step",
-                feature = "iges",
-                feature = "sat",
-                feature = "xt",
-                feature = "pvz",
-                feature = "edrawings",
-                feature = "alibre",
-                feature = "usd",
-                feature = "onshape",
-                feature = "solidcraft",
-                feature = "shapr3d",
-                feature = "vwx",
-                feature = "3dxml",
-                feature = "skp",
-                feature = "prc",
-                feature = "rvt",
-                feature = "jt",
-                feature = "dwg",
-                feature = "zw3d",
-                feature = "plasticity",
-                feature = "dgn"
-            ))]
+            #[cfg(feature = "_codec")]
             FormatKind::Native(native) => native.input_extensions,
         }
     }
@@ -280,92 +138,30 @@ impl FormatDescriptor {
     fn forced_input(&'static self) -> ForcedInput {
         match &self.kind {
             FormatKind::Neutral { .. } => ForcedInput::Cadir,
-            #[cfg(any(
-                feature = "fcstd",
-                feature = "f3d",
-                feature = "solidedge",
-                feature = "ironcad",
-                feature = "inventor",
-                feature = "sldprt",
-                feature = "catia",
-                feature = "creo",
-                feature = "nx",
-                feature = "rhino",
-                feature = "step",
-                feature = "iges",
-                feature = "sat",
-                feature = "xt",
-                feature = "pvz",
-                feature = "edrawings",
-                feature = "alibre",
-                feature = "usd",
-                feature = "onshape",
-                feature = "solidcraft",
-                feature = "shapr3d",
-                feature = "vwx",
-                feature = "3dxml",
-                feature = "skp",
-                feature = "prc",
-                feature = "rvt",
-                feature = "jt",
-                feature = "dwg",
-                feature = "zw3d",
-                feature = "plasticity",
-                feature = "dgn"
-            ))]
+            #[cfg(feature = "_codec")]
             FormatKind::Native(native) => ForcedInput::Codec(native),
         }
     }
 }
 
-#[cfg(any(
-    feature = "solidedge",
-    feature = "ironcad",
-    feature = "inventor",
-    feature = "catia",
-    feature = "creo",
-    feature = "nx",
-    feature = "sat",
-    feature = "pvz",
-    feature = "edrawings",
-    feature = "alibre",
-    feature = "onshape",
-    feature = "shapr3d",
-    feature = "vwx",
-    feature = "3dxml",
-    feature = "skp",
-    feature = "prc",
-    feature = "rvt",
-    feature = "jt",
-    feature = "dwg",
-    feature = "zw3d",
-    feature = "plasticity",
-    feature = "dgn"
-))]
+#[cfg(feature = "_reader")]
 macro_rules! reader {
     ($name:ident, $id:expr, $input_exts:expr, $decoder:expr) => {
-        static $name: FormatDescriptor = FormatDescriptor {
-            kind: FormatKind::Native(NativeDescriptor {
-                id: $id,
-                input_extensions: $input_exts,
-                decoder: $decoder,
-                scanner: scan_backend!($name),
-            }),
-        };
+        pub(super) static $name: $crate::descriptors::FormatDescriptor =
+            $crate::descriptors::FormatDescriptor {
+                kind: $crate::descriptors::FormatKind::Native(
+                    $crate::descriptors::NativeDescriptor {
+                        id: $id,
+                        input_extensions: $input_exts,
+                        decoder: $decoder,
+                        scanner: scan_backend!($name),
+                    },
+                ),
+            };
     };
 }
 
-#[cfg(any(
-    feature = "fcstd",
-    feature = "f3d",
-    feature = "sldprt",
-    feature = "rhino",
-    feature = "step",
-    feature = "iges",
-    feature = "usd",
-    feature = "solidcraft",
-    feature = "xt"
-))]
+#[cfg(feature = "_writer")]
 macro_rules! writable {
     ($name:ident, $output:ident, $id:expr, $input_exts:expr, $decoder:expr, $output_exts:expr, $physics:expr, $encoder:expr) => {
         writable!(
@@ -381,159 +177,27 @@ macro_rules! writable {
         );
     };
     ($name:ident, $output:ident, $id:expr, $input_exts:expr, $decoder:expr, $output_exts:expr, $physics:expr, $encoder:expr, $extension_dialects:expr) => {
-        static $output: OutputDescriptor = OutputDescriptor {
-            extensions: $output_exts,
-            extension_dialects: $extension_dialects,
-            physics: $physics,
-            encoder: $encoder,
-        };
-        static $name: FormatDescriptor = FormatDescriptor {
-            kind: FormatKind::Native(NativeDescriptor {
-                id: $id,
-                input_extensions: $input_exts,
-                decoder: $decoder,
-                scanner: scan_backend!($name),
-            }),
-        };
+        pub(super) static $output: $crate::descriptors::OutputDescriptor =
+            $crate::descriptors::OutputDescriptor {
+                extensions: $output_exts,
+                extension_dialects: $extension_dialects,
+                physics: $physics,
+                encoder: $encoder,
+            };
+        pub(super) static $name: $crate::descriptors::FormatDescriptor =
+            $crate::descriptors::FormatDescriptor {
+                kind: $crate::descriptors::FormatKind::Native(
+                    $crate::descriptors::NativeDescriptor {
+                        id: $id,
+                        input_extensions: $input_exts,
+                        decoder: $decoder,
+                        scanner: scan_backend!($name),
+                    },
+                ),
+            };
     };
 }
 
-#[cfg(feature = "fcstd")]
-writable!(
-    FCSTD,
-    FCSTD_OUTPUT,
-    cadmpeg_ir::format_id!("fcstd"),
-    &["fcstd"],
-    || Box::new(cadmpeg_codec_freecad::FcstdCodec),
-    &["fcstd"],
-    OutputPhysics::Binary,
-    || Box::new(cadmpeg_codec_freecad::FcstdCodec)
-);
-#[cfg(feature = "f3d")]
-writable!(
-    F3D,
-    F3D_OUTPUT,
-    cadmpeg_ir::format_id!("f3d"),
-    &["f3d", "f3z"],
-    || Box::new(cadmpeg_codec_f3d::F3dCodec),
-    &["f3d"],
-    OutputPhysics::Binary,
-    || Box::new(cadmpeg_codec_f3d::F3dCodec)
-);
-#[cfg(feature = "solidedge")]
-reader!(
-    SOLIDEDGE,
-    cadmpeg_ir::format_id!("solidedge"),
-    &["par", "psm", "asm", "dft"],
-    || Box::new(cadmpeg_codec_solidedge::SolidEdgeCodec)
-);
-#[cfg(feature = "ironcad")]
-reader!(IRONCAD, cadmpeg_ir::format_id!("ironcad"), &["ics"], || {
-    Box::new(cadmpeg_codec_ironcad::IronCadCodec)
-});
-#[cfg(feature = "shapr3d")]
-reader!(
-    SHAPR3D,
-    cadmpeg_ir::format_id!("shapr3d"),
-    &["shapr"],
-    || { Box::new(cadmpeg_codec_shapr3d::Shapr3dCodec) }
-);
-#[cfg(feature = "vwx")]
-reader!(VWX, cadmpeg_ir::format_id!("vwx"), &["vwx"], || {
-    Box::new(cadmpeg_codec_vwx::VwxCodec)
-});
-#[cfg(feature = "3dxml")]
-reader!(
-    THREE_DXML,
-    cadmpeg_ir::format_id!("3dxml"),
-    &["3dxml"],
-    || { Box::new(cadmpeg_codec_3dxml::ThreeDxmlCodec) }
-);
-#[cfg(feature = "skp")]
-reader!(SKP, cadmpeg_ir::format_id!("skp"), &["skp", "skb"], || {
-    Box::new(cadmpeg_codec_skp::SkpCodec)
-});
-#[cfg(feature = "prc")]
-reader!(PRC, cadmpeg_ir::format_id!("prc"), &["prc", "pdf"], || {
-    Box::new(cadmpeg_codec_prc::PrcCodec)
-});
-#[cfg(feature = "rvt")]
-reader!(RVT, cadmpeg_ir::format_id!("rvt"), &["rvt", "rfa"], || {
-    Box::new(cadmpeg_codec_rvt::RvtCodec)
-});
-#[cfg(feature = "jt")]
-reader!(JT, cadmpeg_ir::format_id!("jt"), &["jt"], || Box::new(
-    cadmpeg_codec_jt::JtCodec
-));
-#[cfg(feature = "dwg")]
-reader!(DWG, cadmpeg_ir::format_id!("dwg"), &["dwg"], || {
-    Box::new(cadmpeg_codec_dwg::DwgCodec)
-});
-#[cfg(feature = "zw3d")]
-reader!(
-    ZW3D,
-    cadmpeg_ir::format_id!("zw3d"),
-    &["z3", "z3prt", "z3asm"],
-    || Box::new(cadmpeg_codec_zw3d::Zw3dCodec)
-);
-#[cfg(feature = "plasticity")]
-reader!(
-    PLASTICITY,
-    cadmpeg_ir::format_id!("plasticity"),
-    &["plasticity"],
-    || { Box::new(cadmpeg_codec_plasticity::PlasticityCodec) }
-);
-#[cfg(feature = "dgn")]
-reader!(DGN, cadmpeg_ir::format_id!("dgn"), &["dgn"], || {
-    Box::new(cadmpeg_codec_dgn::DgnCodec)
-});
-#[cfg(feature = "inventor")]
-reader!(
-    INVENTOR,
-    cadmpeg_ir::format_id!("inventor"),
-    &["ipt", "iam"],
-    || { Box::new(cadmpeg_codec_inventor::InventorCodec) }
-);
-#[cfg(feature = "sldprt")]
-writable!(
-    SLDPRT,
-    SLDPRT_OUTPUT,
-    cadmpeg_ir::format_id!("sldprt"),
-    &["sldprt", "sldasm"],
-    || Box::new(cadmpeg_codec_sldprt::SldprtCodec),
-    &["sldprt", "sldasm"],
-    OutputPhysics::Binary,
-    || Box::new(cadmpeg_codec_sldprt::SldprtCodec)
-);
-#[cfg(feature = "catia")]
-reader!(
-    CATIA,
-    cadmpeg_ir::format_id!("catia"),
-    &["catpart", "catproduct", "catdrawing"],
-    || Box::new(cadmpeg_codec_catia::CatiaCodec)
-);
-#[cfg(feature = "creo")]
-reader!(
-    CREO,
-    cadmpeg_ir::format_id!("creo"),
-    &["prt", "asm", "drw"],
-    || Box::new(cadmpeg_codec_creo::CreoCodec)
-);
-#[cfg(feature = "nx")]
-reader!(NX, cadmpeg_ir::format_id!("nx"), &["prt"], || Box::new(
-    cadmpeg_codec_nx::NxCodec
-));
-#[cfg(feature = "rhino")]
-writable!(
-    RHINO,
-    RHINO_OUTPUT,
-    cadmpeg_ir::format_id!("rhino"),
-    &["3dm"],
-    || Box::new(cadmpeg_codec_rhino::RhinoCodec),
-    &["3dm"],
-    OutputPhysics::Binary,
-    || Box::new(cadmpeg_codec_rhino::RhinoCodec)
-);
 #[cfg(feature = "step")]
 writable!(
     STEP,
@@ -544,53 +208,6 @@ writable!(
     &["step", "stp"],
     OutputPhysics::Text,
     || Box::new(crate::step_shells::StepWriter)
-);
-#[cfg(feature = "iges")]
-writable!(
-    IGES,
-    IGES_OUTPUT,
-    cadmpeg_ir::format_id!("iges"),
-    &["iges", "igs"],
-    || Box::new(cadmpeg_codec_iges::IgesCodec),
-    &["iges", "igs"],
-    OutputPhysics::Text,
-    || Box::new(cadmpeg_codec_iges::IgesCodec)
-);
-#[cfg(feature = "sat")]
-reader!(
-    SAT,
-    cadmpeg_ir::format_id!("sat"),
-    &["sat", "sab", "smt", "smb"],
-    || Box::new(cadmpeg_codec_sat::SatCodec)
-);
-#[cfg(feature = "xt")]
-writable!(
-    XT,
-    XT_OUTPUT,
-    cadmpeg_ir::format_id!("xt"),
-    &["x_b", "x_t"],
-    || Box::new(cadmpeg_codec_xt::XtCodec),
-    &["x_b"],
-    OutputPhysics::Binary,
-    || Box::new(cadmpeg_codec_xt::XtCodec)
-);
-#[cfg(feature = "pvz")]
-reader!(PVZ, cadmpeg_ir::format_id!("pvz"), &["pvz"], || Box::new(
-    cadmpeg_codec_pvz::PvzCodec
-));
-#[cfg(feature = "alibre")]
-reader!(
-    ALIBRE,
-    cadmpeg_ir::format_id!("alibre"),
-    &["ad_prt", "ad_asm"],
-    || Box::new(cadmpeg_codec_alibre::AlibreCodec)
-);
-#[cfg(feature = "edrawings")]
-reader!(
-    EDRAWINGS,
-    cadmpeg_ir::format_id!("edrawings"),
-    &["easm", "edrw", "eprt"],
-    || Box::new(cadmpeg_codec_edrawings::EdrawingsCodec)
 );
 #[cfg(feature = "onshape")]
 reader!(
@@ -690,6 +307,9 @@ writable!(
         }
     }
 );
+mod formats;
+pub(crate) use formats::FORMAT_DESCRIPTORS;
+
 static CADIR_OUTPUT: OutputDescriptor = OutputDescriptor {
     extensions: &["cadir", "json"],
     extension_dialects: &[],
@@ -702,72 +322,6 @@ static CADIR: FormatDescriptor = FormatDescriptor {
         input_extensions: &["cadir", "json"],
     },
 };
-pub(crate) static FORMAT_DESCRIPTORS: &[&FormatDescriptor] = &[
-    #[cfg(feature = "fcstd")]
-    &FCSTD,
-    #[cfg(feature = "f3d")]
-    &F3D,
-    #[cfg(feature = "inventor")]
-    &INVENTOR,
-    #[cfg(feature = "solidedge")]
-    &SOLIDEDGE,
-    #[cfg(feature = "ironcad")]
-    &IRONCAD,
-    #[cfg(feature = "sldprt")]
-    &SLDPRT,
-    #[cfg(feature = "catia")]
-    &CATIA,
-    #[cfg(feature = "creo")]
-    &CREO,
-    #[cfg(feature = "nx")]
-    &NX,
-    #[cfg(feature = "rhino")]
-    &RHINO,
-    #[cfg(feature = "step")]
-    &STEP,
-    #[cfg(feature = "iges")]
-    &IGES,
-    #[cfg(feature = "sat")]
-    &SAT,
-    #[cfg(feature = "pvz")]
-    &PVZ,
-    #[cfg(feature = "edrawings")]
-    &EDRAWINGS,
-    #[cfg(feature = "alibre")]
-    &ALIBRE,
-    #[cfg(feature = "usd")]
-    &USD,
-    #[cfg(feature = "onshape")]
-    &ONSHAPE,
-    #[cfg(feature = "solidcraft")]
-    &SOLIDCRAFT,
-    #[cfg(feature = "shapr3d")]
-    &SHAPR3D,
-    #[cfg(feature = "vwx")]
-    &VWX,
-    #[cfg(feature = "skp")]
-    &SKP,
-    #[cfg(feature = "prc")]
-    &PRC,
-    #[cfg(feature = "rvt")]
-    &RVT,
-    #[cfg(feature = "dwg")]
-    &DWG,
-    #[cfg(feature = "zw3d")]
-    &ZW3D,
-    #[cfg(feature = "plasticity")]
-    &PLASTICITY,
-    #[cfg(feature = "dgn")]
-    &DGN,
-    #[cfg(feature = "xt")]
-    &XT,
-    #[cfg(feature = "3dxml")]
-    &THREE_DXML,
-    #[cfg(feature = "jt")]
-    &JT,
-    &CADIR,
-];
-
 impl Format {
     pub(crate) fn descriptor(self) -> (&'static FormatDescriptor, &'static OutputDescriptor) {
         match self {
@@ -775,21 +329,21 @@ impl Format {
             #[cfg(feature = "step")]
             Self::Step => (&STEP, &STEP_OUTPUT),
             #[cfg(feature = "fcstd")]
-            Self::Fcstd => (&FCSTD, &FCSTD_OUTPUT),
+            Self::Fcstd => (&formats::FCSTD, &formats::FCSTD_OUTPUT),
             #[cfg(feature = "f3d")]
-            Self::F3d => (&F3D, &F3D_OUTPUT),
+            Self::F3d => (&formats::F3D, &formats::F3D_OUTPUT),
             #[cfg(feature = "sldprt")]
-            Self::Sldprt => (&SLDPRT, &SLDPRT_OUTPUT),
+            Self::Sldprt => (&formats::SLDPRT, &formats::SLDPRT_OUTPUT),
             #[cfg(feature = "rhino")]
-            Self::Rhino => (&RHINO, &RHINO_OUTPUT),
+            Self::Rhino => (&formats::RHINO, &formats::RHINO_OUTPUT),
             #[cfg(feature = "iges")]
-            Self::Iges => (&IGES, &IGES_OUTPUT),
+            Self::Iges => (&formats::IGES, &formats::IGES_OUTPUT),
             #[cfg(feature = "usd")]
             Self::Usd => (&USD, &USD_OUTPUT),
             #[cfg(feature = "solidcraft")]
             Self::Solidcraft => (&SOLIDCRAFT, &SOLIDCRAFT_OUTPUT),
             #[cfg(feature = "xt")]
-            Self::Xt => (&XT, &XT_OUTPUT),
+            Self::Xt => (&formats::XT, &formats::XT_OUTPUT),
         }
     }
 }

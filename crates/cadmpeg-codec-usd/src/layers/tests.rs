@@ -3,8 +3,7 @@
 use cadmpeg_core::decode::{u64_from_index, DecodeArena, DecodeContext, DecodePolicy};
 
 use super::load;
-use crate::test_support::Files;
-use crate::text::grammar::parse_layer;
+use crate::test_support::{parse_layer, Files};
 
 const ROOT: &str = "#usda 1.0\n(\n    subLayers = [@./base.usda@, @./absent.usda@]\n)\ndef Xform \"A\" (\n    references = @./part.usda@\n)\n{\n}\n";
 

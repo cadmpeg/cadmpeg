@@ -160,37 +160,26 @@ fn emit_point_operand(
         PointSource::CurveRoles { roles, pos_mm } => {
             let helper_id = ids::point_entity_id(controller_key, "p", point_key);
             entities.push(SketchEntity {
-                id: helper_id.clone(),
-                sketch: sketch_id.clone(),
-                definition: EntityDefinition::Free(PlanarCurve::Point(pos_mm)),
                 roles: roles
                     .into_iter()
                     .map(|(of, role)| EntityRole { of, role })
                     .collect(),
-                construction: None,
-                centerline: None,
-                native: None,
-                native_options: BTreeMap::new(),
-                source_settings: BTreeMap::new(),
-                native_ref: None,
+                ..SketchEntity::new(
+                    helper_id.clone(),
+                    sketch_id.clone(),
+                    EntityDefinition::Free(PlanarCurve::Point(pos_mm)),
+                )
             });
             emitted_helpers.insert(point_key.to_owned(), helper_id.clone());
             Some(Operand::Entity(helper_id))
         }
         PointSource::Standalone { tag, pos_mm } => {
             let helper_id = ids::point_entity_id(controller_key, tag, point_key);
-            entities.push(SketchEntity {
-                id: helper_id.clone(),
-                sketch: sketch_id.clone(),
-                definition: EntityDefinition::Free(PlanarCurve::Point(pos_mm)),
-                roles: Vec::new(),
-                construction: None,
-                centerline: None,
-                native: None,
-                native_options: BTreeMap::new(),
-                source_settings: BTreeMap::new(),
-                native_ref: None,
-            });
+            entities.push(SketchEntity::new(
+                helper_id.clone(),
+                sketch_id.clone(),
+                EntityDefinition::Free(PlanarCurve::Point(pos_mm)),
+            ));
             emitted_helpers.insert(point_key.to_owned(), helper_id.clone());
             Some(Operand::Entity(helper_id))
         }
@@ -423,38 +412,21 @@ pub(crate) fn decode_into(
                 );
             }
             let sketch = Sketch {
-                id: acc.sketch_id.clone(),
-                owner: acc.feature_id.clone(),
-                name: None,
-                plane: SketchPlane::Placed(Box::new(Construction::new(
-                    Vec::new(),
-                    Some(acc.frame),
-                ))),
                 origin: Some(cadmpeg_ir::design::ops::sketch::SketchOrigin::Stored),
-                solve: SketchSolve {
-                    state: None,
-                    status: EvaluationStatus::Current,
-                },
-                loops: Vec::new(),
-                native_options: BTreeMap::new(),
                 source_settings,
-                native_ref: None,
+                ..Sketch::new(
+                    acc.sketch_id.clone(),
+                    acc.feature_id.clone(),
+                    SketchPlane::Placed(Box::new(Construction::new(Vec::new(), Some(acc.frame)))),
+                    SketchSolve::new(EvaluationStatus::Current),
+                )
             };
             let feature = Feature {
-                id: acc.feature_id.clone(),
                 name: acc.name,
-                suppressed: None,
-                definition: FeatureDefinition {
-                    operation: FeatureOperation::Sketch(acc.sketch_id),
-                    assembly: None,
-                    refine: None,
-                    fuzzy_tolerance: None,
-                },
-                placement: None,
-                component: None,
-                driven_by: None,
-                unstated: None,
-                native_ref: None,
+                ..Feature::new(
+                    acc.feature_id.clone(),
+                    FeatureDefinition::new(FeatureOperation::Sketch(acc.sketch_id)),
+                )
             };
             members.push(Member::Feature(acc.feature_id));
             ir.design.sketches.push(sketch);
@@ -1188,18 +1160,11 @@ impl LegacyCtx<'_> {
                 end_pt,
             },
         );
-        self.ir.design.sketch_entities.push(SketchEntity {
-            id: entity_id.clone(),
-            sketch: acc.sketch_id.clone(),
-            definition: EntityDefinition::Free(curve),
-            roles: Vec::new(),
-            construction: None,
-            centerline: None,
-            native: None,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-            native_ref: None,
-        });
+        self.ir.design.sketch_entities.push(SketchEntity::new(
+            entity_id.clone(),
+            acc.sketch_id.clone(),
+            EntityDefinition::Free(curve),
+        ));
         Some((sk_key.clone(), entity_id))
     }
 
@@ -1566,32 +1531,21 @@ fn read_cg_plane(row: &Row<'_, '_>, out: &mut Vec<Feature>, losses: &mut Vec<Los
         );
     }
     out.push(Feature {
-        id: ids::datum_feature_id("cg-plane", &key),
         name: row.get_text("Name").filter(|s| !s.is_empty()),
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation: FeatureOperation::Datum(Box::new(Datum {
-                element: DatumElement::Plane(Construction::new(
+        ..Feature::new(
+            ids::datum_feature_id("cg-plane", &key),
+            FeatureDefinition::new(FeatureOperation::Datum(Box::new(Datum {
+                source_settings,
+                ..Datum::new(DatumElement::Plane(Construction::new(
                     Vec::new(),
                     Some(PlaneValue {
                         origin,
                         normal,
                         x_axis,
                     }),
-                )),
-                link: None,
-                native_options: BTreeMap::new(),
-                source_settings,
-            })),
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        unstated: None,
-        native_ref: None,
+                )))
+            }))),
+        )
     });
 }
 
@@ -1645,28 +1599,17 @@ fn read_cg_line(row: &Row<'_, '_>, out: &mut Vec<Feature>, losses: &mut Vec<Loss
         );
     }
     out.push(Feature {
-        id: ids::datum_feature_id("cg-axis", &key),
         name: row.get_text("Name").filter(|s| !s.is_empty()),
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation: FeatureOperation::Datum(Box::new(Datum {
-                element: DatumElement::Axis(Construction::new(
+        ..Feature::new(
+            ids::datum_feature_id("cg-axis", &key),
+            FeatureDefinition::new(FeatureOperation::Datum(Box::new(Datum {
+                source_settings,
+                ..Datum::new(DatumElement::Axis(Construction::new(
                     Vec::new(),
                     Some(AxisValue { origin, direction }),
-                )),
-                link: None,
-                native_options: BTreeMap::new(),
-                source_settings,
-            })),
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        unstated: None,
-        native_ref: None,
+                )))
+            }))),
+        )
     });
 }
 

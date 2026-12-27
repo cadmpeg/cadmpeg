@@ -1826,9 +1826,7 @@ fn body_presentation_versions(
         .types
         .iter()
         .filter(|row| {
-            row.type_guid.as_str().eq_ignore_ascii_case(
-                cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID,
-            )
+            row.is_type(cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID)
         })
         .flat_map(|row| {
             let version = row.version;
@@ -1851,9 +1849,7 @@ fn collect_body_appearances(
         .types
         .iter()
         .filter(|row| {
-            row.type_guid.as_str().eq_ignore_ascii_case(
-                cadmpeg_f3d_native::records::presentation::BREP_CONTAINER_TYPE_GUID,
-            )
+            row.is_type(cadmpeg_f3d_native::records::presentation::BREP_CONTAINER_TYPE_GUID)
         })
         .flat_map(|row| row.entities.values().copied())
         .collect::<BTreeSet<u64>>();

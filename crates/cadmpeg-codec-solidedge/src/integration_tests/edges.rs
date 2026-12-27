@@ -256,12 +256,121 @@ fn tolerant_edges_sample_construction_supports_in_model_parameters() {
             a.distance(origin).max(b.distance(end)) < 1e-9
                 || b.distance(origin).max(a.distance(end)) < 1e-9
         );
-        assert!(ir
+        let uses: Vec<_> = ir
             .geometry
             .coedges
             .iter()
-            .all(|coedge| coedge.pcurves.is_empty()));
+            .flat_map(|coedge| &coedge.pcurves)
+            .collect();
+        assert_eq!(uses.len(), 1);
+        assert_eq!(uses[0].pcurve, ir.geometry.pcurves[0].id);
+        assert!(!charged(
+            &result,
+            crate::loss::SolidEdgeLossCode::EdgePcurveUnattached
+        ));
     }
+}
+
+#[test]
+fn a_ring_edge_on_a_trimmed_circle_takes_its_vertex_at_the_low_limit() {
+    use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
+    let trimmed = |limits| {
+        let mut nodes = XtNodes::new();
+        nodes.trimmed_curve(20, 9, [[0.0; 3]; 2], limits);
+        decode_partition(test_support::relinked(
+            test_support::disc_partition(),
+            &[(8, "curve", 20)],
+            &nodes,
+        ))
+    };
+    let result = trimmed([1.0, 1.0 + std::f64::consts::TAU]);
+    let ir = result.ir();
+    assert_eq!(ir.geometry.edges.len(), 1);
+    let position = ir.geometry.points[0].position().get();
+    let expected = cadmpeg_ir::math::Point3::new(5.0 * 1.0_f64.cos(), 5.0 * 1.0_f64.sin(), 0.0);
+    assert!(position.distance(expected) < EPS_RING_VERTEX_MM);
+    assert_geometry_valid(ir);
+
+    let half = trimmed([0.0, std::f64::consts::PI]);
+    assert!(half.ir().geometry.edges.is_empty());
+    assert!(half.report().losses.iter().any(|loss| loss.code
+        == cadmpeg_ir::unknown::part::record_unreadable_kind()
+        && loss.message.contains("traverse its closed curve once")));
+}
+
+#[test]
+fn a_fin_curve_on_its_face_is_the_parameter_curve_of_the_coedge() {
+    use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
+    for (shift, attached) in [(0.0, true), (0.001, false)] {
+        let mut nodes = XtNodes::new();
+        nodes
+            .planar_nurbs_curve(
+                101,
+                110,
+                1,
+                &[[shift, 0.0], [shift, -0.004]],
+                &[0.0, 1.0],
+                &[2, 2],
+            )
+            .sp_curve(100, 10, 101)
+            .trimmed_curve(103, 100, [[0.0; 3]; 2], [0.0, 0.5]);
+        let result = decode_partition(test_support::relinked(
+            test_support::cube_partition(),
+            &[(62, "curve", 103)],
+            &nodes,
+        ));
+        let ir = result.ir();
+        assert_geometry_valid(ir);
+        assert_eq!(
+            charged(
+                &result,
+                crate::loss::SolidEdgeLossCode::EdgePcurveUnattached
+            ),
+            !attached
+        );
+        let uses: Vec<_> = ir
+            .geometry
+            .coedges
+            .iter()
+            .flat_map(|coedge| &coedge.pcurves)
+            .collect();
+        if !attached {
+            assert!(uses.is_empty() && ir.geometry.pcurves.is_empty());
+            continue;
+        }
+        let [use_] = uses.as_slice() else {
+            panic!("one parameter curve: {uses:?}");
+        };
+        assert_eq!(
+            use_.parameter_range
+                .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints),
+            Some([0.0, 0.5])
+        );
+        let cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs { nurbs } =
+            &ir.geometry.pcurves[0].geometry
+        else {
+            panic!("a NURBS parameter curve")
+        };
+        let poles: Vec<_> = nurbs
+            .pole_rows()
+            .points()
+            .iter()
+            .map(|pole| [pole.u, pole.v])
+            .collect();
+        assert_eq!(poles, [[0.0, 0.0], [0.0, -4.0]]);
+    }
+}
+
+#[test]
+fn a_body_that_states_no_kind_takes_the_kind_of_its_edge_uses() {
+    let mut partition = test_support::cube_partition();
+    let range = first_field_range(&partition, node_type::BODY, "body_type");
+    partition[range].copy_from_slice(&[0]);
+    let result = decode_partition(partition);
+    assert_eq!(
+        result.ir().geometry.bodies[0].kind,
+        cadmpeg_ir::topology::BodyKind::Solid
+    );
 }
 
 #[test]

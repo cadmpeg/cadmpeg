@@ -978,6 +978,102 @@ fn homogeneous_curve_boundary_matches(
     Some(true)
 }
 
+fn clamped_seam_is_c1_continuous(
+    surface: &NurbsSurface,
+    axis: SurfaceParameterAxis,
+    range: [f64; 2],
+) -> bool {
+    const SEAM_C1_REL_TOL: f64 = 1.0e-6;
+    let (degree_u32, knots, count, other_count) = match axis {
+        SurfaceParameterAxis::U => (
+            surface.u_degree(),
+            surface.u_knots().as_slice(),
+            surface.u_count(),
+            surface.v_count(),
+        ),
+        SurfaceParameterAxis::V => (
+            surface.v_degree(),
+            surface.v_knots().as_slice(),
+            surface.v_count(),
+            surface.u_count(),
+        ),
+    };
+    let Some(degree) = usize::try_from(degree_u32)
+        .ok()
+        .filter(|&d| d >= 1 && count >= 2)
+    else {
+        return false;
+    };
+    if knots.len() != count + degree + 1 {
+        return false;
+    }
+    let start = knots[0];
+    let end = knots[knots.len() - 1];
+    if !start.is_finite() || !end.is_finite() || start >= end {
+        return false;
+    }
+    if range != [start, end]
+        || knots[..=degree].iter().any(|&k| k != start)
+        || knots[count..].iter().any(|&k| k != end)
+    {
+        return false;
+    }
+    let first_span = knots[degree + 1] - start;
+    let last_span = end - knots[count - 1];
+    if !first_span.is_finite() || !last_span.is_finite() || first_span <= 0.0 || last_span <= 0.0 {
+        return false;
+    }
+    let grid = surface.control_grid();
+    let weights = surface.weights();
+    let pole = |i: usize, j: usize| -> (Point3, f64) {
+        let (u, v) = match axis {
+            SurfaceParameterAxis::U => (i, j),
+            SurfaceParameterAxis::V => (j, i),
+        };
+        let point = grid[u][v].get();
+        let weight = weights.as_ref().map_or(1.0, |w| w[u][v].get());
+        (point, weight)
+    };
+    let degree_f = f64::from(degree_u32);
+    let mut saw_nonzero_derivative = false;
+    for j in 0..other_count {
+        let (p0, w0) = pole(0, j);
+        let (p1, w1) = pole(1, j);
+        let (pm1, wm1) = pole(count - 1, j);
+        let (pm2, wm2) = pole(count - 2, j);
+        if w0 <= 0.0 || w1 <= 0.0 || wm1 <= 0.0 || wm2 <= 0.0 {
+            return false;
+        }
+        let s0 = degree_f * w1 / (w0 * first_span);
+        let s1 = degree_f * wm2 / (wm1 * last_span);
+        if !s0.is_finite() || !s1.is_finite() {
+            return false;
+        }
+        let d0 = Vector3::new((p1.x - p0.x) * s0, (p1.y - p0.y) * s0, (p1.z - p0.z) * s0);
+        let d1 = Vector3::new(
+            (pm1.x - pm2.x) * s1,
+            (pm1.y - pm2.y) * s1,
+            (pm1.z - pm2.z) * s1,
+        );
+        let scale =
+            d0.x.hypot(d0.y)
+                .hypot(d0.z)
+                .max(d1.x.hypot(d1.y).hypot(d1.z));
+        if !scale.is_finite() {
+            return false;
+        }
+        if scale == 0.0 {
+            continue;
+        }
+        saw_nonzero_derivative = true;
+        let diff_mag = (d0.x - d1.x).hypot(d0.y - d1.y).hypot(d0.z - d1.z);
+        if !diff_mag.is_finite() || diff_mag > SEAM_C1_REL_TOL * scale {
+            return false;
+        }
+    }
+    saw_nonzero_derivative
+}
+
 pub(crate) fn surface_boundary_is_closed(
     admission: cadmpeg_ir::eval::admission::EvaluationAdmission<'_, '_>,
     surface: &NurbsSurface,
@@ -1644,6 +1740,8 @@ fn stage_type128_entry(
             return Ok((losses, None));
         }
     }
+    let mut u_periodic = surface.u_periodic();
+    let mut v_periodic = surface.v_periodic();
     for (declared, fixed_axis, fixed_range, varying_range, direction) in [
         (
             flags[0] == Some(1),
@@ -1684,6 +1782,45 @@ fn stage_type128_entry(
                 crate::loss::IgesLossCode::SplineClaimRecovered,
                 format_args!("{direction}-closed surface flag disagrees with boundary curves"),
             );
+        }
+        if declared && actual {
+            match fixed_axis {
+                SurfaceParameterAxis::U
+                    if !u_periodic
+                        && clamped_seam_is_c1_continuous(&surface, fixed_axis, fixed_range) =>
+                {
+                    u_periodic = true;
+                }
+                SurfaceParameterAxis::V
+                    if !v_periodic
+                        && clamped_seam_is_c1_continuous(&surface, fixed_axis, fixed_range) =>
+                {
+                    v_periodic = true;
+                }
+                _ => {}
+            }
+        }
+    }
+    if u_periodic != surface.u_periodic() || v_periodic != surface.v_periodic() {
+        let points: Vec<Vec<Point3>> = surface
+            .control_grid()
+            .into_iter()
+            .map(|row| row.into_iter().map(FinitePoint3::get).collect())
+            .collect();
+        let weights = surface.weights().map(|rows| {
+            rows.into_iter()
+                .map(|row| row.into_iter().map(NonZeroReal::get).collect())
+                .collect()
+        });
+        if let Ok(promoted) = NurbsPoleGrid::from_lanes(points, weights).and_then(|poles| {
+            NurbsSurface::new(
+                NurbsSurfaceAxis::new(surface.u_degree(), surface.u_knots().to_vec(), u_periodic),
+                NurbsSurfaceAxis::new(surface.v_degree(), surface.v_knots().to_vec(), v_periodic),
+                poles,
+                surface.normal_reversed(),
+            )
+        }) {
+            surface = promoted;
         }
     }
     let surface_id = crate::ids::surface(&crate::ids::Stem::directory(entry.sequence));

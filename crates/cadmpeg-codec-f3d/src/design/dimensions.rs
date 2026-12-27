@@ -3925,14 +3925,12 @@ fn radial_measure(
 /// relates all of them (DR-1285).
 pub(crate) fn repeats_a_radial_size<'a>(
     parameter: &DesignParameter,
-    owner_reference: u32,
     curves: impl Iterator<Item = &'a SketchCurveIdentity>,
 ) -> bool {
     /// The largest difference of two sizes that one dimension can state, in
     /// millimetres.
     const SAME_SIZE: f64 = 1e-3;
     curves
-        .filter(|curve| curve.owner_reference == Some(owner_reference))
         .filter(|curve| {
             let Some(SketchCurveGeometry::Arc { radius, .. }) = &curve.geometry else {
                 return false;

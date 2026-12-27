@@ -114,13 +114,15 @@ pub(crate) fn picked_body(bytes: &[u8]) -> Option<u32> {
     View::u32_le_at(bytes, topology_proxy::BODY_KEY)
 }
 
-pub(crate) fn has_several_records(bytes: &[u8]) -> bool {
-    geometry_records(bytes).nth(1).is_some()
+/// Whether a proxy states one geometry record and holds no other.
+pub(crate) fn holds_one_record(bytes: &[u8]) -> bool {
+    stated_records(bytes) == Some(1) && geometry_records(bytes).nth(1).is_none()
 }
 
-pub(crate) fn selects_several_edges(proxy: &Object<'_>) -> bool {
-    let (picks, unread, _) = edge_picks(proxy);
-    picks.iter().chain(&unread).nth(1).is_some()
+/// Whether a proxy selects one edge and holds each record that it states.
+pub(crate) fn selects_one_edge(proxy: &Object<'_>) -> bool {
+    let (picks, unread, count_matches) = edge_picks(proxy);
+    count_matches && picks.len() + unread.len() == 1
 }
 
 fn vector(bytes: &[u8], at: usize) -> Option<Vector3> {
@@ -173,15 +175,7 @@ fn point(at: Vector3) -> Option<FinitePoint3> {
 }
 
 fn empty_witness() -> Witness {
-    Witness {
-        point: None,
-        direction: None,
-        endpoints: None,
-        frame: None,
-        curves: Vec::new(),
-        surface: None,
-        body: None,
-    }
+    Witness::new()
 }
 
 fn geometry_class(bytes: &[u8], at: usize, class: [u8; 6]) -> Option<()> {
@@ -254,25 +248,18 @@ pub(crate) fn face_witness(bytes: &[u8]) -> Option<Witness> {
     face_witness_at(bytes, geometry_at(bytes)?)
 }
 
-fn reals(bytes: &[u8], at: usize, count: usize) -> Option<(Vec<f64>, usize)> {
-    let count = bounded_len(
-        u64::try_from(count).ok()?,
-        REAL,
-        bytes.len().checked_sub(at)?,
-    )?;
-    let end = at.checked_add(count.checked_mul(REAL)?)?;
-    let values = (at..end)
-        .step_by(REAL)
-        .map(|offset| View::f64_le_at(bytes, offset).filter(|value| value.is_finite()))
-        .collect::<Option<Vec<_>>>()?;
-    Some((values, end))
+fn finite_reals(bytes: &[u8]) -> Option<Vec<f64>> {
+    bytes
+        .chunks_exact(REAL)
+        .map(|real| View::f64_le_at(real, 0).filter(|value| value.is_finite()))
+        .collect()
 }
 
 fn knots(bytes: &[u8], at: usize, poles: usize) -> Option<(NurbsSurfaceAxis, usize)> {
-    let count = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
-    let degree = u32::try_from(count.checked_sub(poles)?.checked_sub(1)?).ok()?;
-    let (values, next) = reals(bytes, at.checked_add(WORD)?, count)?;
-    Some((NurbsSurfaceAxis::new(degree, values, false), next))
+    let (knots, next) = crate::counted_span(bytes, at, REAL)?;
+    let knots = finite_reals(knots)?;
+    let degree = u32::try_from(knots.len().checked_sub(poles)?.checked_sub(1)?).ok()?;
+    Some((NurbsSurfaceAxis::new(degree, knots, false), next))
 }
 
 /// The spline surface of the face record whose kind byte is at `at`, in
@@ -297,8 +284,8 @@ fn spline_surface(bytes: &[u8], at: usize) -> Option<NurbsSurface> {
     let (weights, u_at) = match View::u32_le_at(bytes, flag_at)? {
         0 => (None, after_flag),
         1 => {
-            let (weights, next) = reals(bytes, after_flag, pole_count)?;
-            (Some(weights), next)
+            let next = after_flag.checked_add(pole_count.checked_mul(REAL)?)?;
+            (Some(finite_reals(bytes.get(after_flag..next)?)?), next)
         }
         _ => return None,
     };
@@ -327,20 +314,20 @@ fn spline_surface(bytes: &[u8], at: usize) -> Option<NurbsSurface> {
 }
 
 fn spline_edge_witness(bytes: &[u8], at: usize) -> Option<Witness> {
-    let count = usize::try_from(View::u32_le_at(
+    let (poles, flag_at) = crate::counted_rows(
         bytes,
         at.checked_add(spline_edge::POLE_COUNT)?,
-    )?)
-    .ok()?;
-    let first = at.checked_add(spline_edge::LEN)?;
-    let (coordinates, flag_at) = reals(bytes, first, count.checked_mul(3)?)?;
+        at.checked_add(spline_edge::LEN)?,
+        POLE,
+    )?;
+    let coordinates = finite_reals(poles)?;
+    let count = poles.len() / POLE;
     if View::u32_le_at(bytes, flag_at)? != 0 {
         return None;
     }
-    let knot_count_at = flag_at.checked_add(WORD)?;
-    let knot_count = usize::try_from(View::u32_le_at(bytes, knot_count_at)?).ok()?;
-    let order = knot_count.checked_sub(count).filter(|order| *order > 1)?;
-    let (knots, _) = reals(bytes, knot_count_at.checked_add(WORD)?, knot_count)?;
+    let (knots, _) = crate::counted_span(bytes, flag_at.checked_add(WORD)?, REAL)?;
+    let knots = finite_reals(knots)?;
+    let order = knots.len().checked_sub(count).filter(|order| *order > 1)?;
     let poles = coordinates
         .chunks_exact(3)
         .map(|pole| {
@@ -512,23 +499,21 @@ pub(crate) fn dressup_edge_selection<O: MemberOrder>(proxy: &Object<'_>) -> (Sel
                 (Members::new(seed_picks), Members::new(picks.clone()))
             {
                 return (
-                    Selection {
-                        at: Anchor::Input,
-                        picks: Picks::Rule {
+                    Selection::new(
+                        Anchor::Input,
+                        Picks::Rule {
                             terms: vec![RuleTerm {
-                                rule: SelectionRule::Explicit,
-                                seeds,
                                 propagation: Some(Propagation::Connected {
                                     continuity: Some(Continuity::G1),
                                     angle: None,
                                     gap: None,
                                 }),
+                                ..RuleTerm::new(SelectionRule::Explicit, seeds)
                             }],
                             excluded: Vec::new(),
                             resolved: Some(resolved),
                         },
-                        native: None,
-                    },
+                    ),
                     true,
                 );
             }
@@ -664,14 +649,7 @@ fn selection<O: MemberOrder>(picks: Vec<Picked>, complete: bool) -> (Selection<O
         .flatten();
     let stated = complete && read.is_some();
     let picks = read.map_or(Picks::Unread, Picks::Named);
-    (
-        Selection {
-            at: Anchor::Input,
-            picks,
-            native: None,
-        },
-        stated,
-    )
+    (Selection::new(Anchor::Input, picks), stated)
 }
 
 #[cfg(test)]

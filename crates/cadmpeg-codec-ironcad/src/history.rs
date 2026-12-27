@@ -217,8 +217,16 @@ fn confirm_whole_part(
     };
     let removes = first
         .as_ref()
-        .and_then(|first| swept(&part.shapes[first.source]))
-        .is_some_and(|swept| swept.removes);
+        .is_some_and(|first| match &part.shapes[first.source].shape {
+            Shape::Sweep {
+                swept: Some(swept), ..
+            } => swept.removes,
+            Shape::Loft {
+                removes: Some(removes),
+            } => *removes,
+            Shape::Shell { .. } => true,
+            _ => false,
+        });
     let complete = first
         .as_ref()
         .is_some_and(|first| first.boundary.covers(result.faces, result.bodies));
@@ -230,7 +238,11 @@ fn confirm_whole_part(
 fn swept(shape: &FeatureObject) -> Option<&Swept> {
     match &shape.shape {
         Shape::Sweep { swept, .. } => swept.as_ref(),
-        Shape::EdgeTreatment { .. } | Shape::Part | Shape::Other => None,
+        Shape::EdgeTreatment { .. }
+        | Shape::Loft { .. }
+        | Shape::Shell { .. }
+        | Shape::Part
+        | Shape::Other => None,
     }
 }
 
@@ -246,9 +258,17 @@ fn verify(
     let record = &records[record_at];
     let (shape, definition) = (&part.shapes[at], &part.shapes[source]);
     let swept = swept(definition);
+    let known_solid = match &definition.shape {
+        Shape::Part => Some(None),
+        Shape::Loft {
+            removes: Some(removes),
+        } => Some(Some(*removes)),
+        Shape::Shell { thickness: Some(_) } if at != 0 => Some(Some(true)),
+        _ => None,
+    };
     let Some(placement) = shape
         .placement
-        .filter(|_| swept.is_some() || definition.shape == Shape::Part)
+        .filter(|_| swept.is_some() || known_solid.is_some())
     else {
         return Ok(None);
     };
@@ -277,9 +297,13 @@ fn verify(
     let PartResult { faces, bodies } = *result;
     let on_part = match swept {
         Some(swept) => boundary.meets(faces, bodies, swept.removes),
-        None => {
-            boundary.meets(faces, bodies, false) || (at != 0 && boundary.meets(faces, bodies, true))
-        }
+        None => match known_solid.flatten() {
+            Some(removes) => boundary.meets(faces, bodies, removes),
+            None => {
+                boundary.meets(faces, bodies, false)
+                    || (at != 0 && boundary.meets(faces, bodies, true))
+            }
+        },
     };
     if !on_part || !boundary.goes_through(faces, bodies) {
         return Ok(None);
@@ -447,22 +471,10 @@ fn state(
                         )));
                     }
                     for mut attribute in stated {
-                        attribute.target.state = Some(StateRef {
-                            configuration: None,
-                            of: of.clone(),
-                        });
+                        attribute.target.state = Some(StateRef::new(of.clone()));
                         ir.model.attributes.push(attribute);
                     }
                     ir.design.evaluations.push(Evaluation {
-                        id: EvaluationId::mint(format!(
-                            "ironcad:design:evaluation#{}",
-                            key(part, shape).as_str()
-                        ))
-                        .map_err(CodecError::malformed)?,
-                        scope: part.definition.clone(),
-                        configuration: None,
-                        of,
-                        status: EvaluationStatus::Current,
                         content: Some(StateContent {
                             base: StateBase::Empty,
                             delta: StateDelta {
@@ -470,7 +482,16 @@ fn state(
                                 ..StateDelta::default()
                             },
                         }),
-                        native_ref: None,
+                        ..Evaluation::new(
+                            EvaluationId::mint(format!(
+                                "ironcad:design:evaluation#{}",
+                                key(part, shape).as_str()
+                            ))
+                            .map_err(CodecError::malformed)?,
+                            part.definition.clone(),
+                            of,
+                            EvaluationStatus::Current,
+                        )
                     });
                 }
                 if !repeats {
@@ -490,11 +511,11 @@ fn state(
     let mut scope = DesignScope {
         roots: vec![container.clone()],
         current: vec![CurrentState {
-            at: Position::After(Member::Container(container.clone())),
             bodies,
-            poses: BTreeMap::new(),
-            status: EvaluationStatus::Current,
-            native_ref: None,
+            ..CurrentState::new(
+                Position::After(Member::Container(container.clone())),
+                EvaluationStatus::Current,
+            )
         }],
         ..DesignScope::new(part.definition.clone())
     };
@@ -526,20 +547,8 @@ const fn in_a_state(entity: &AttributeTarget) -> bool {
 
 fn feature(id: FeatureId, name: Option<&str>, operation: FeatureOperation) -> Feature {
     Feature {
-        id,
         name: name.filter(|name| !name.is_empty()).map(str::to_owned),
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation,
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        unstated: None,
-        native_ref: None,
+        ..Feature::new(id, FeatureDefinition::new(operation))
     }
 }
 
@@ -580,6 +589,34 @@ fn native_operation(shape: &Shape) -> Result<FeatureOperation, CodecError> {
                 },
             }
         }
+        Shape::Loft { removes } => {
+            let mut native_options = NativeOptions::new();
+            if let Some(removes) = *removes {
+                native_options.insert(
+                    name("removes")?,
+                    NativeOption::Bool(Dimension::Literal(removes)),
+                );
+            }
+            FeatureOperation::Unresolved {
+                family: OperationFamily::Loft,
+                native_options,
+                source_settings: NativeOptions::new(),
+            }
+        }
+        Shape::Shell { thickness } => {
+            let mut native_options = NativeOptions::new();
+            if let Some(thickness) = thickness.and_then(Length::new) {
+                native_options.insert(
+                    name("thickness")?,
+                    NativeOption::Length(Dimension::Literal(thickness)),
+                );
+            }
+            FeatureOperation::Unresolved {
+                family: OperationFamily::Shell,
+                native_options,
+                source_settings: NativeOptions::new(),
+            }
+        }
         Shape::Part => FeatureOperation::native(name("part")?),
         Shape::Other => FeatureOperation::native(name("shape")?),
     })
@@ -611,24 +648,15 @@ fn sketch(
         frame = Transform::affine(rows).ok_or_else(|| unstated("profile frame"))?;
     }
     let frame = FrameValue::from_transform(&frame).ok_or_else(|| unstated("profile frame"))?;
-    ir.design.sketches.push(Sketch {
-        loops: Vec::new(),
-        id: id.clone(),
-        owner: owner.clone(),
-        name: None,
-        plane: SketchPlane::Placed(Box::new(Construction {
+    ir.design.sketches.push(Sketch::new(
+        id.clone(),
+        owner.clone(),
+        SketchPlane::Placed(Box::new(Construction {
             resolved: Some(frame),
             ..Construction::default()
         })),
-        origin: None,
-        solve: SketchSolve {
-            state: None,
-            status: EvaluationStatus::Current,
-        },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-        native_ref: None,
-    });
+        SketchSolve::new(EvaluationStatus::Current),
+    ));
     ir.design
         .features
         .push(feature(owner, None, FeatureOperation::Sketch(id.clone())));
@@ -669,19 +697,15 @@ fn sketch(
     ctx.charge_entities(u64_from_index(entities.len()), "IronCAD profile curves")?;
     for (at, (curve, construction)) in entities.into_iter().enumerate() {
         ir.design.sketch_entities.push(SketchEntity::<Planar> {
-            id: SketchEntityId::compose(
-                &cadmpeg_ir::identity_namespace!("ironcad", "design", "sketch-entity"),
-                key(part, shape).dash(u64_from_index(at)),
-            ),
-            sketch: id.clone(),
-            definition: EntityDefinition::Free(curve),
-            roles: Vec::new(),
             construction: Some(construction),
-            centerline: None,
-            native: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-            native_ref: None,
+            ..SketchEntity::<Planar>::new(
+                SketchEntityId::compose(
+                    &cadmpeg_ir::identity_namespace!("ironcad", "design", "sketch-entity"),
+                    key(part, shape).dash(u64_from_index(at)),
+                ),
+                id.clone(),
+                EntityDefinition::Free(curve),
+            )
         });
     }
     Ok(id)
@@ -745,6 +769,7 @@ fn operation(
     let output = SolidOutput {
         body: Some(BodyForm::Solid),
         boolean: Some(boolean),
+        ..SolidOutput::new()
     };
     Ok(match swept.extent {
         Extent::Length { behind, ahead } => {
@@ -768,7 +793,6 @@ fn operation(
                 None,
             );
             FeatureOperation::Extrude(Box::new(Extrude {
-                profile,
                 loops,
                 direction: Some(ExtrudeDirection::ProfileNormal {
                     reversed: Some(Dimension::Literal(false)),
@@ -776,12 +800,7 @@ fn operation(
                 origin: Some(ExtrudeOrigin::ProfilePlane),
                 span: Some(span),
                 draft,
-                fit: None,
-                outside: None,
-                sheet_cut: None,
-                output,
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
+                ..Extrude::new(profile, output)
             }))
         }
         Extent::Turn(turn) => {
@@ -803,17 +822,13 @@ fn operation(
             };
             let turn = Angle::new(turn).ok_or_else(|| unstated("finite angle"))?;
             FeatureOperation::Revolve(Box::new(Revolve {
-                profile,
                 loops,
                 axis: Some(Construction::<kinds::Axis> {
                     resolved: Some(AxisValue { origin, direction }),
                     ..Construction::default()
                 }),
                 span: Some(Span::one_side(Limit::Amount(Dimension::Literal(turn)))),
-                fit: None,
-                output,
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
+                ..Revolve::new(profile, output)
             }))
         }
     })

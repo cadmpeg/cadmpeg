@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact coil placements, discriminators and coil extents.
 
+use super::shared_frames::zeros_in;
 use cadmpeg_core::decode::u64_from_index;
 
 use super::shared_frames::exact_indexed_header_at;
@@ -675,7 +676,7 @@ fn exact_ten_reference_compact_coil(
             *kind == scope::DesignFeatureKind::CoilPrimitive
                 && reference_members.len() == 10
                 && matches!(frame_length, TEN_REFERENCE_COMPACT_FRAME | coil_short::LEN)
-                && bytes.get(zero_run)?.iter().all(|byte| *byte == 0)
+                && zeros_in(bytes, zero_run)
                 && View::u32_le_at(bytes, at(coil_ten::FORM_CONSTANT)?)?
                     == coil_ten::FORM_CONSTANT_VALUE
                 && member(coil_ten::FIRST_MEMBER_REFERENCE).is_some()

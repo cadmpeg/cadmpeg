@@ -2,6 +2,7 @@
 //! IR → STEP Part 21 builder.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::convert::Infallible;
 use std::io::Write;
 use std::ops::Deref;
 
@@ -14,6 +15,7 @@ use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 use cadmpeg_ir::display::{DisplayIndex, Look};
 use cadmpeg_ir::eval::approximation;
 use cadmpeg_ir::eval::helix_nurbs::{helix_nurbs, helix_surface_nurbs, HelixNurbsError};
+use cadmpeg_ir::eval::swept::{walk_offset_lineage, OffsetStep, MAX_OFFSET_DEPTH};
 use cadmpeg_ir::geometry::analytic::{unsigned::UnsignedChart, TorusSurface};
 use cadmpeg_ir::geometry::helix::{HelixCurveConstruction, HelixSurfaceConstruction};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
@@ -23,15 +25,16 @@ use cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction;
 use cadmpeg_ir::geometry::{
     CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry,
 };
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{
     AppearanceBindingId, AppearanceId, BodyId, EdgeId, FaceId, Identity, LayerId, OccurrenceId,
     ProductDefinitionId, ShellId, VertexId,
 };
-use cadmpeg_ir::index::{FastBuildHasher, ModelIndex};
+use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::pmi::{PmiDefinition, PmiTarget};
-use cadmpeg_ir::presentation::carriers::{CarrierRef, LooseCarriers, UsedCarriers, WireCarriers};
 use cadmpeg_ir::presentation::PresentationItem;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
+use cadmpeg_ir::queries::carrier_display::{CarrierRef, LooseCarriers, UsedCarriers, WireCarriers};
 #[cfg(test)]
 use cadmpeg_ir::report::export::ExportReport;
 use cadmpeg_ir::report::loss::LossNote;
@@ -40,9 +43,10 @@ use cadmpeg_ir::topology::{BodyKind, Edge, Face, FaceBoundary, Loop, LoopBoundar
 use cadmpeg_ir::CadIr;
 use cadmpeg_lower::solved_form_pcurves::{redrawn_pcurves, undrawn_message};
 
+use crate::dialect::StepSchema;
 use crate::geometry;
 use crate::loss::StepLossCode;
-use crate::options::{RegionShells, ShellRoles, StepSchema, StepWriteOptions};
+use crate::options::{RegionShells, ShellRoles, StepWriteOptions};
 use crate::writer::{push_ref, refs, string, Emitter, Ref, StepEmit};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -479,18 +483,16 @@ mod tests {
 
         let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
         let id = cadmpeg_ir::ids::CurveId::mint("test:model:curve#input").unwrap();
-        ir.geometry.curves.push(Curve {
-            id: id.clone(),
-            parameter_range: None,
-            source_object: None,
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+        ir.geometry.curves.push(Curve::new(
+            id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(
                 cadmpeg_ir::geometry::analytic::LineCurve::new(
                     cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
                     cadmpeg_ir::units::UnitVector3::normalized(Vector3::new(1.0, 0.0, 0.0))
                         .unwrap(),
                 ),
             )),
-        });
+        ));
         let surface = ir.geometry.faces[0].surface.clone();
         ir.geometry
             .add_procedural_surface(
@@ -6404,8 +6406,10 @@ impl Builder<'_> {
     fn finish(self) -> (StepWriteOutcome, Emitter) {
         let outcome = StepWriteOutcome {
             census: cadmpeg_ir::report::export::EntityCensus {
-                basis: cadmpeg_ir::report::export::CensusBasis::TargetRecords,
                 counts: cadmpeg_ir::CensusKey::count_map(self.emitter.counts()),
+                ..cadmpeg_ir::report::export::EntityCensus::new(
+                    cadmpeg_ir::report::export::CensusBasis::TargetRecords,
+                )
             },
             losses: self.losses,
             notes: Vec::new(),
@@ -6461,25 +6465,22 @@ fn states_construction(
     }
 }
 
-fn offsets_a_linear_sweep<'a>(
-    mut surface: &'a str,
-    procedural_surfaces: &FastMap<&str, &'a ProceduralSurface>,
+fn offsets_a_linear_sweep(
+    surface: &str,
+    procedural_surfaces: &FastMap<&str, &ProceduralSurface>,
 ) -> bool {
-    for _ in 0..procedural_surfaces.len() {
+    let Ok(base) = walk_offset_lineage(surface, MAX_OFFSET_DEPTH + 1, |surface| {
         let found = procedural_surfaces.get(surface).copied();
-        match found.map(ProceduralSurface::definition) {
-            Some(ProceduralSurfaceDefinition::Offset(offset)) => {
-                surface = offset.support().as_str();
-            }
-            definition => {
-                return matches!(
-                    definition,
-                    Some(ProceduralSurfaceDefinition::LinearSweep(_))
-                )
-            }
-        }
-    }
-    false
+        Ok::<_, Infallible>(match found.map(ProceduralSurface::definition) {
+            Some(ProceduralSurfaceDefinition::Offset(offset)) => OffsetStep::Offset {
+                support: offset.support().as_str(),
+                distance: offset.distance().get(),
+            },
+            Some(ProceduralSurfaceDefinition::LinearSweep(_)) => OffsetStep::Base(()),
+            _ => OffsetStep::Stop,
+        })
+    });
+    base.is_some()
 }
 
 fn will_emit_procedural_curve(definition: &ProceduralCurveDefinition) -> bool {

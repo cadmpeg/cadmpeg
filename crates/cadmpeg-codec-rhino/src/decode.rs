@@ -814,14 +814,20 @@ impl<'a> DecodeContext<'a> {
                                     key.clone(),
                                 ))
                             }?;
-                            match crate::subd::decode_mesh_proxy(
+                            let mut proxy_warnings = Diagnostics::new();
+                            let proxy_result = crate::subd::decode_mesh_proxy(
                                 self.scan.data,
                                 &extra,
                                 self.archive(),
                                 scale,
                                 subd_id,
                                 fingerprint,
-                            ) {
+                                &mut proxy_warnings,
+                            );
+                            for warning in proxy_warnings {
+                                self.scan_diagnostic(source_order, &warning);
+                            }
+                            match proxy_result {
                                 Ok(Some(decoded)) => {
                                     proxy_transferred = self.commit_subd_surface(
                                         source_order,
@@ -1925,7 +1931,6 @@ impl<'a> DecodeContext<'a> {
                     omitted.insert(procedure.id.as_str().to_owned());
                 }
             }
-            self.annotations = annotations.build();
             ir.geometry
                 .procedural_curves
                 .truncate(procedural_curve_start);
@@ -1940,10 +1945,13 @@ impl<'a> DecodeContext<'a> {
                     .add_surface(&mut ir.geometry, &owner, moved)?
                     .is_err()
                 {
+                    annotations.remove_entity(&id);
                     omitted.insert(id);
                 }
             }
+            self.annotations = annotations.build();
             if !omitted.is_empty() {
+                links.retain(|link| !omitted.contains(link));
                 self.report.phase_warnings.push(format_args!("instance: transformed procedural definition omitted; exact solved carrier retained"));
                 self.drop_expansion_links(&omitted)?;
             }
@@ -2844,56 +2852,61 @@ impl<'a> DecodeContext<'a> {
                 };
                 self.append_link(source_order, &link)?;
             }
-            crate::curves::DecodedGeometry::Surface { surface } => match surface {
-                crate::surfaces::DecodedSurface::Typed {
-                    geometry, derived, ..
-                } => {
-                    if !self.charge_entities(source_order, 1)? {
-                        return Ok(false);
-                    }
-                    let surface_id = {
-                        Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::SurfaceId::compose(
-                            &cadmpeg_ir::identity_namespace!("rhino", "object", "surface"),
-                            key.clone(),
-                        ))
-                    }?;
-                    self.session.append_geometry_mut()?.surfaces.push(Surface {
-                        id: surface_id.clone(),
-                        geometry: geometry.into_geometry(),
-                        source_object: Some(association.clone()),
-                    });
-                    set_exactness(
-                        &mut self.annotations,
-                        &surface_id,
-                        if derived {
-                            Exactness::Derived
-                        } else {
-                            Exactness::ByteExact
-                        },
-                    );
-                    self.append_link(source_order, surface_id.as_str())?;
+            crate::curves::DecodedGeometry::Surface { surface, warnings } => {
+                for warning in warnings {
+                    self.scan_diagnostic(source_order, &warning);
                 }
-                crate::surfaces::DecodedSurface::Procedural {
-                    geometry,
-                    definition,
-                } => {
-                    for child in definition.children() {
-                        append_curve_warnings(
-                            self.expand.ctx(),
-                            &mut self.report.phase_warnings,
-                            child,
-                            &identity.record_id(),
-                        )?;
+                match surface {
+                    crate::surfaces::DecodedSurface::Typed {
+                        geometry, derived, ..
+                    } => {
+                        if !self.charge_entities(source_order, 1)? {
+                            return Ok(false);
+                        }
+                        let surface_id = {
+                            Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::SurfaceId::compose(
+                                &cadmpeg_ir::identity_namespace!("rhino", "object", "surface"),
+                                key.clone(),
+                            ))
+                        }?;
+                        self.session.append_geometry_mut()?.surfaces.push(Surface {
+                            id: surface_id.clone(),
+                            geometry: geometry.into_geometry(),
+                            source_object: Some(association.clone()),
+                        });
+                        set_exactness(
+                            &mut self.annotations,
+                            &surface_id,
+                            if derived {
+                                Exactness::Derived
+                            } else {
+                                Exactness::ByteExact
+                            },
+                        );
+                        self.append_link(source_order, surface_id.as_str())?;
                     }
-                    return self.commit_procedural_surface(
-                        source_order,
-                        key.as_str(),
-                        association,
+                    crate::surfaces::DecodedSurface::Procedural {
                         geometry,
                         definition,
-                    );
+                    } => {
+                        for child in definition.children() {
+                            append_curve_warnings(
+                                self.expand.ctx(),
+                                &mut self.report.phase_warnings,
+                                child,
+                                &identity.record_id(),
+                            )?;
+                        }
+                        return self.commit_procedural_surface(
+                            source_order,
+                            key.as_str(),
+                            association,
+                            geometry,
+                            definition,
+                        );
+                    }
                 }
-            },
+            }
         }
         self.geometry_transferred = true;
         Ok(true)
@@ -4179,7 +4192,14 @@ fn stage_brep_carriers(
         match decoded {
             Ok(crate::curves::DecodedGeometry::Surface {
                 surface: crate::surfaces::DecodedSurface::Typed { geometry, derived },
+                warnings,
             }) => {
+                for warning in warnings {
+                    staged.warnings.push_coded(
+                        warning.code,
+                        format_args!("surface slot {index}: {}", warning.message),
+                    );
+                }
                 let plane_parameterization = geometry.plane_parameterization();
                 let surface_key = match IdentityKey::try_new(key.to_owned()) {
                     Ok(key) => key,
@@ -4223,7 +4243,14 @@ fn stage_brep_carriers(
                         geometry,
                         definition,
                     },
+                warnings,
             }) => {
+                for warning in warnings {
+                    staged.warnings.push_coded(
+                        warning.code,
+                        format_args!("surface slot {index}: {}", warning.message),
+                    );
+                }
                 for child in definition.children() {
                     append_curve_warnings(
                         expand.ctx(),

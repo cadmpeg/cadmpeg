@@ -12,14 +12,26 @@ use super::attrs::{split, unwrapped};
 use super::structural::{clause, generics, skip_attributes, skip_visibility};
 use super::tagged::closing_angle;
 
-const OPTIONAL: [&str; 5] = ["Option", "Vec", "BTreeMap", "BTreeSet", "NativeOptions"];
+const OPTIONAL: [(&str, &str); 5] = [
+    ("Option", "::core::option::Option::None"),
+    ("Vec", "::std::vec::Vec::new()"),
+    ("BTreeMap", "::std::collections::BTreeMap::new()"),
+    ("BTreeSet", "::std::collections::BTreeSet::new()"),
+    ("NativeOptions", "::std::collections::BTreeMap::new()"),
+];
 /// Past this number a position no longer says what an argument is.
 const MOST_ARGUMENTS: usize = 7;
 
+enum Value {
+    /// The type of a required field.
+    Required(String),
+    /// The value that leaves an optional field unstated.
+    Unstated(&'static str),
+}
+
 struct Field {
     name: String,
-    /// The type of a required field.
-    required: Option<String>,
+    value: Value,
 }
 
 pub(super) fn derive(input: TokenStream) -> Result<String, String> {
@@ -58,7 +70,10 @@ pub(super) fn derive(input: TokenStream) -> Result<String, String> {
     let fields = fields(&name, body.stream())?;
     let required: Vec<_> = fields
         .iter()
-        .filter_map(|field| Some((&field.name, field.required.as_ref()?)))
+        .filter_map(|field| match &field.value {
+            Value::Required(kind) => Some((&field.name, kind)),
+            Value::Unstated(_) => None,
+        })
         .collect();
     if required.len() == fields.len() {
         return Err(format!(
@@ -89,9 +104,9 @@ pub(super) fn derive(input: TokenStream) -> Result<String, String> {
         .collect();
     let values: Vec<_> = fields
         .iter()
-        .map(|field| match field.required {
-            Some(_) => field.name.clone(),
-            None => format!("{}: ::core::default::Default::default()", field.name),
+        .map(|field| match field.value {
+            Value::Required(_) => field.name.clone(),
+            Value::Unstated(value) => format!("{}: {value}", field.name),
         })
         .collect();
     Ok(format!(
@@ -100,7 +115,7 @@ pub(super) fn derive(input: TokenStream) -> Result<String, String> {
 impl{declared} {name}{arguments} {clause} {{
     #[doc = {doc:?}]
     #[must_use]
-    pub fn new({}) -> Self {{ Self {{ {} }} }}
+    pub const fn new({}) -> Self {{ Self {{ {} }} }}
 }}",
         parameters.join(", "),
         values.join(", ")
@@ -118,11 +133,15 @@ fn fields(owner: &str, stream: TokenStream) -> Result<Vec<Field>, String> {
             return Err(format!("New cannot read a field of {owner}"));
         };
         let kind = part.get(at + 2..).unwrap_or_default();
-        let optional = head(kind).is_some_and(|name| OPTIONAL.contains(&name.as_str()));
+        let unstated = head(kind)
+            .and_then(|head| OPTIONAL.iter().find(|(optional, _)| *optional == head))
+            .map(|(_, value)| *value);
         found.push(Field {
             name: name.to_string(),
-            required: (!optional)
-                .then(|| kind.iter().cloned().collect::<TokenStream>().to_string()),
+            value: unstated.map_or_else(
+                || Value::Required(kind.iter().cloned().collect::<TokenStream>().to_string()),
+                Value::Unstated,
+            ),
         });
     }
     Ok(found)

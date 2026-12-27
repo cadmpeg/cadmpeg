@@ -19,8 +19,7 @@ use crate::test_support::timeline_fixture::{append_timeline_of, TIMELINE_TYPE};
 use crate::test_support::zip_fixture::{
     f3d_with_smbh_and_instance_properties_and_design_with_metastream, with_scan,
 };
-use crate::test_support::{local_reference, lp_utf16, with_decode_policy};
-use cadmpeg_core::decode::DecodePolicy;
+use crate::test_support::{local_reference, lp_utf16};
 use cadmpeg_f3d_native::records::entity_header::DesignTimelineItemTail;
 use cadmpeg_f3d_native::records::feature::occurrence_transfer::{
     DesignOccurrenceTransfer, DesignPasteOwner,
@@ -207,10 +206,7 @@ fn read_streams(bytes: &[u8], meta: &[u8], stated: StreamScopes) -> Removals {
         stated,
         magic: MODERN_SERIALIZER_MAGIC,
     };
-    with_decode_policy(&DecodePolicy::default(), |ctx| {
-        stream.read(ctx, &remove_records(&meta), &mut out)
-    })
-    .unwrap();
+    stream.read(&remove_records(&meta), &mut out).unwrap();
     out
 }
 
@@ -225,10 +221,7 @@ fn removals(
     scopes: &[DesignParameterScope],
     timelines: &[DesignFeatureTimeline],
 ) -> Removals {
-    with_decode_policy(&DecodePolicy::default(), |ctx| {
-        decode_removals(ctx, scan, scopes, timelines)
-    })
-    .unwrap()
+    decode_removals(scan, scopes, timelines).unwrap()
 }
 
 fn decoded(archive: &[u8], scopes: &[DesignParameterScope]) -> Removals {

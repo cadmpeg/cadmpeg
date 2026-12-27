@@ -29,8 +29,9 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
 
 use super::{write_step_outcome_with_workers, write_step_outcome_with_workers_and_pole_budget};
+use crate::dialect::StepSchema;
 use crate::loss::StepLossCode;
-use crate::options::{StepSchema, StepWriteOptions};
+use crate::options::StepWriteOptions;
 use crate::test_support::cylinder_on_spline::attach_cylinder_on_spline_edge;
 use crate::test_support::write_context;
 
@@ -341,9 +342,8 @@ fn shared_edge_pcurves_and_coincident_open_edge_match_serial() {
     });
     for coedge in ir.geometry.coedges.iter_mut().step_by(5) {
         coedge.pcurves.push(PcurveUse {
-            pcurve: pcurve_id.clone(),
-            isoparametric: None,
             parameter_range: Some(DirectedParameterRange::new([0.0, 1.0]).unwrap()),
+            ..PcurveUse::new(pcurve_id.clone())
         });
     }
     let target_edge_id = ir.geometry.coedges[ir.geometry.coedges.len() - 1]
@@ -413,10 +413,11 @@ fn approximator_budget_order_matches_serial_with_multiple_workers() {
         let cid = CurveId::mint(format!("test:model:curve#sum_{tag}")).unwrap();
         let nurbs = linear_nurbs_curve(axis, spans);
         ir.geometry.curves.push(Curve {
-            id: cid.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
             parameter_range: Some(IncreasingParameterInterval::new([0.0, 10.0]).unwrap()),
-            source_object: None,
+            ..Curve::new(
+                cid.clone(),
+                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
+            )
         });
         cid
     };
@@ -439,14 +440,13 @@ fn approximator_budget_order_matches_serial_with_multiple_workers() {
             )
             .unwrap(),
         );
-        ir.geometry.surfaces.push(Surface {
-            id: sid.clone(),
-            geometry: SurfaceGeometry::Procedural {
+        ir.geometry.surfaces.push(Surface::new(
+            sid.clone(),
+            SurfaceGeometry::Procedural {
                 construction: pid.clone(),
                 cache: None,
             },
-            source_object: None,
-        });
+        ));
         ir.geometry
             .add_procedural_surface(&sid, ProceduralSurface::new(pid, def, None))
             .unwrap();
@@ -534,9 +534,8 @@ fn parallel_regions_byte_identical_to_serial() {
         .filter(|c| c.edge == target_edge)
     {
         coedge.pcurves.push(PcurveUse {
-            pcurve: pcurve_id.clone(),
-            isoparametric: None,
             parameter_range: Some(DirectedParameterRange::new([0.0, 1.0]).unwrap()),
+            ..PcurveUse::new(pcurve_id.clone())
         });
     }
 
@@ -547,12 +546,11 @@ fn parallel_regions_byte_identical_to_serial() {
         (&v_cid, Vector3::new(0.0, 1.0, 0.0)),
     ] {
         ir.geometry.curves.push(Curve {
-            id: cid.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(linear_nurbs_curve(
-                axis, 4,
-            ))),
             parameter_range: Some(IncreasingParameterInterval::new([0.0, 10.0]).unwrap()),
-            source_object: None,
+            ..Curve::new(
+                cid.clone(),
+                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(linear_nurbs_curve(axis, 4))),
+            )
         });
     }
     let sum_sid = SurfaceId::mint("test:model:surface#sc_sum").unwrap();
@@ -560,14 +558,13 @@ fn parallel_regions_byte_identical_to_serial() {
     let sum_def = ProceduralSurfaceDefinition::Sum(
         SumSurfaceConstruction::try_new(u_cid, v_cid, Vector3::new(0.0, 0.0, 0.0), None).unwrap(),
     );
-    ir.geometry.surfaces.push(Surface {
-        id: sum_sid.clone(),
-        geometry: SurfaceGeometry::Procedural {
+    ir.geometry.surfaces.push(Surface::new(
+        sum_sid.clone(),
+        SurfaceGeometry::Procedural {
             construction: sum_pid.clone(),
             cache: None,
         },
-        source_object: None,
-    });
+    ));
     ir.geometry
         .add_procedural_surface(&sum_sid, ProceduralSurface::new(sum_pid, sum_def, None))
         .unwrap();
@@ -733,11 +730,10 @@ fn periodic_implicit_outer_seam_ring_and_construction_only_are_byte_identical_be
         5.0,
     )
     .unwrap();
-    ir.geometry.surfaces.push(Surface {
-        id: cyl_sid.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cyl)),
-        source_object: None,
-    });
+    ir.geometry.surfaces.push(Surface::new(
+        cyl_sid.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cyl)),
+    ));
     let per_pc = PcurveId::mint("test:model:pcurve#periodic_shift").unwrap();
     let shifted_nurbs = PcurveNurbs::new(
         1,
@@ -781,9 +777,8 @@ fn periodic_implicit_outer_seam_ring_and_construction_only_are_byte_identical_be
         .find(|c| c.id == first_coedge_id)
     {
         coedge.pcurves.push(PcurveUse {
-            pcurve: per_pc,
-            isoparametric: None,
             parameter_range: Some(DirectedParameterRange::new([0.0, 1.0]).unwrap()),
+            ..PcurveUse::new(per_pc)
         });
     }
 
@@ -793,19 +788,17 @@ fn periodic_implicit_outer_seam_ring_and_construction_only_are_byte_identical_be
         let bounded_sid = SurfaceId::mint(format!("test:model:surface#imp_bnd_{k}")).unwrap();
         let bounded_pid =
             ProceduralSurfaceId::mint(format!("test:model:proc_surf#imp_bnd_{k}")).unwrap();
-        ir.geometry.surfaces.push(Surface {
-            id: support_sid.clone(),
-            geometry: SurfaceGeometry::Solved(patch.clone()),
-            source_object: None,
-        });
-        ir.geometry.surfaces.push(Surface {
-            id: bounded_sid.clone(),
-            geometry: SurfaceGeometry::Procedural {
+        ir.geometry.surfaces.push(Surface::new(
+            support_sid.clone(),
+            SurfaceGeometry::Solved(patch.clone()),
+        ));
+        ir.geometry.surfaces.push(Surface::new(
+            bounded_sid.clone(),
+            SurfaceGeometry::Procedural {
                 construction: bounded_pid.clone(),
                 cache: Some(patch.clone()),
             },
-            source_object: None,
-        });
+        ));
         ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
             bounded_pid,
             ProceduralSurfaceDefinition::CurveBounded {
@@ -820,15 +813,9 @@ fn periodic_implicit_outer_seam_ring_and_construction_only_are_byte_identical_be
         let imp_shell_id = ShellId::mint(format!("test:model:shell#imp_{k}")).unwrap();
         let imp_reg_id = RegionId::mint(format!("test:model:region#imp_{k}")).unwrap();
         let imp_body_id = BodyId::mint(format!("test:model:body#imp_{k}")).unwrap();
-        ir.geometry.bodies.push(Body {
-            id: imp_body_id.clone(),
-            kind: BodyKind::Sheet,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
-        });
+        ir.geometry
+            .bodies
+            .push(Body::new(imp_body_id.clone(), BodyKind::Sheet));
         ir.geometry.regions.push(Region::new(
             imp_reg_id.clone(),
             imp_body_id,
@@ -838,30 +825,25 @@ fn periodic_implicit_outer_seam_ring_and_construction_only_are_byte_identical_be
             imp_shell_id.clone(),
             imp_reg_id,
         ));
-        ir.geometry.faces.push(cadmpeg_ir::topology::Face {
-            id: imp_face_id,
-            shell: imp_shell_id,
-            surface: bounded_sid,
-            sense: Sense::Forward,
-            loops: FaceLoops::unspecified(Vec::new()),
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+        ir.geometry.faces.push(cadmpeg_ir::topology::Face::new(
+            imp_face_id,
+            imp_shell_id,
+            bounded_sid,
+            Sense::Forward,
+            FaceLoops::unspecified(Vec::new()),
+        ));
     }
 
     let local_cid = CurveId::mint("test:model:curve#par_construction_only").unwrap();
-    ir.geometry.curves.push(Curve {
-        id: local_cid.clone(),
-        parameter_range: None,
-        source_object: None,
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+    ir.geometry.curves.push(Curve::new(
+        local_cid.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
             cadmpeg_ir::geometry::analytic::LineCurve::new(
                 FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
                 UnitVector3::normalized(Vector3::new(1.0, 0.0, 0.0)).unwrap(),
             ),
         )),
-    });
+    ));
     ir.geometry.coedges[0].use_curve = Some(CoedgeUseCurve {
         curve: local_cid,
         parameter_range: ParameterInterval::new([0.0, 1.0]).unwrap(),
@@ -891,25 +873,25 @@ fn periodic_implicit_outer_seam_ring_and_construction_only_are_byte_identical_be
         None,
     ));
     let ring_v_id = VertexId::mint("test:model:vertex#ring_pole").unwrap();
-    ir.geometry.vertices.push(cadmpeg_ir::topology::Vertex {
-        id: ring_v_id.clone(),
-        point: ring_pt_id,
-        tolerance: None,
-    });
+    ir.geometry.vertices.push(cadmpeg_ir::topology::Vertex::new(
+        ring_v_id.clone(),
+        ring_pt_id,
+    ));
     let ring_e_id = EdgeId::mint("test:model:edge#ring_curveless").unwrap();
     ir.geometry.edges.push(cadmpeg_ir::topology::Edge {
-        id: ring_e_id.clone(),
-        carrier: cadmpeg_ir::topology::EdgeCarrier::unbounded(None),
         ends: Some(EdgeEnds {
             start: ring_v_id.clone(),
             end: ring_v_id,
         }),
-        tolerance: None,
+        ..cadmpeg_ir::topology::Edge::new(
+            ring_e_id.clone(),
+            cadmpeg_ir::topology::EdgeCarrier::unbounded(None),
+        )
     });
     let ring_sf_id = SurfaceId::mint("test:model:surface#ring_plane").unwrap();
-    ir.geometry.surfaces.push(Surface {
-        id: ring_sf_id.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+    ir.geometry.surfaces.push(Surface::new(
+        ring_sf_id.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
             PlaneSurface::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
@@ -917,23 +899,22 @@ fn periodic_implicit_outer_seam_ring_and_construction_only_are_byte_identical_be
             )
             .unwrap(),
         )),
-        source_object: None,
-    });
+    ));
     let ring_face_id = FaceId::mint("test:model:face#ring").unwrap();
     let ring_loop_id = LoopId::mint("test:model:loop#ring").unwrap();
     let ring_ce_id = CoedgeId::mint("test:model:coedge#ring").unwrap();
     ir.geometry.coedges.push(cadmpeg_ir::topology::Coedge {
-        id: ring_ce_id.clone(),
-        owner_loop: ring_loop_id.clone(),
-        edge: ring_e_id,
-        radial_next: ring_ce_id.clone(),
-        sense: Sense::Forward,
         pcurves: vec![PcurveUse {
-            pcurve: ring_pc,
-            isoparametric: None,
             parameter_range: Some(DirectedParameterRange::new([0.0, 1.0]).unwrap()),
+            ..PcurveUse::new(ring_pc)
         }],
-        use_curve: None,
+        ..cadmpeg_ir::topology::Coedge::new(
+            ring_ce_id.clone(),
+            ring_loop_id.clone(),
+            ring_e_id,
+            ring_ce_id.clone(),
+            Sense::Forward,
+        )
     });
     ir.geometry.loops.push(cadmpeg_ir::topology::Loop {
         id: ring_loop_id.clone(),
@@ -943,16 +924,13 @@ fn periodic_implicit_outer_seam_ring_and_construction_only_are_byte_identical_be
         ),
     });
     let ring_shell_id = ir.geometry.shells[0].id.clone();
-    ir.geometry.faces.push(cadmpeg_ir::topology::Face {
-        id: ring_face_id,
-        shell: ring_shell_id,
-        surface: ring_sf_id,
-        sense: Sense::Forward,
-        loops: FaceLoops::unspecified(vec![ring_loop_id]),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+    ir.geometry.faces.push(cadmpeg_ir::topology::Face::new(
+        ring_face_id,
+        ring_shell_id,
+        ring_sf_id,
+        Sense::Forward,
+        FaceLoops::unspecified(vec![ring_loop_id]),
+    ));
 
     assert_serial_parallel_identical(&ir, StepSchema::Ap214);
     assert_serial_parallel_identical(&ir, StepSchema::Ap242Edition3);
@@ -986,15 +964,16 @@ fn self_contained_regions_with_intersections_surfaces_and_helices_match_1t_and_1
         ProceduralCurveDefinition::Helix(helix),
     ));
     ir.geometry.curves.push(Curve {
-        id: helix_cid.clone(),
-        geometry: CurveGeometry::Procedural {
-            construction: helix_pid,
-            cache: None,
-        },
         parameter_range: Some(
             IncreasingParameterInterval::new([0.0, std::f64::consts::TAU]).unwrap(),
         ),
-        source_object: None,
+        ..Curve::new(
+            helix_cid.clone(),
+            CurveGeometry::Procedural {
+                construction: helix_pid,
+                cache: None,
+            },
+        )
     });
     let cube1_edge = &mut ir.geometry.edges[12];
     cube1_edge.set_curve(Some(helix_cid)).unwrap();
@@ -1006,10 +985,11 @@ fn self_contained_regions_with_intersections_surfaces_and_helices_match_1t_and_1
         let cid = CurveId::mint(format!("test:model:curve#sc_sum_{tag}")).unwrap();
         let nurbs = linear_nurbs_curve(axis, spans);
         ir.geometry.curves.push(Curve {
-            id: cid.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
             parameter_range: Some(IncreasingParameterInterval::new([0.0, 10.0]).unwrap()),
-            source_object: None,
+            ..Curve::new(
+                cid.clone(),
+                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
+            )
         });
         cid
     };
@@ -1030,14 +1010,13 @@ fn self_contained_regions_with_intersections_surfaces_and_helices_match_1t_and_1
             )
             .unwrap(),
         );
-        ir.geometry.surfaces.push(Surface {
-            id: sid.clone(),
-            geometry: SurfaceGeometry::Procedural {
+        ir.geometry.surfaces.push(Surface::new(
+            sid.clone(),
+            SurfaceGeometry::Procedural {
                 construction: pid.clone(),
                 cache: None,
             },
-            source_object: None,
-        });
+        ));
         ir.geometry
             .add_procedural_surface(&sid, ProceduralSurface::new(pid, def, None))
             .unwrap();

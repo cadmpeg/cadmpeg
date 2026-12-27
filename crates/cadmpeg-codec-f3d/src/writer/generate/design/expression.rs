@@ -2,8 +2,9 @@
 //! Fusion parameter expression text and generated parameter caches.
 
 use cadmpeg_ir::design::dimension::ParameterRef;
-use cadmpeg_ir::design::edit::{self, EvalError, Value};
 use cadmpeg_ir::design::expr::{format_number, Node};
+use cadmpeg_ir::design::expr_eval;
+use cadmpeg_ir::design::expr_eval::{EvalError, Value};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol};
 
@@ -29,7 +30,7 @@ pub(super) fn evaluate(
     node: &Node<ParameterRef>,
     value: &impl Fn(&ParameterId) -> Option<Value>,
 ) -> Option<f64> {
-    match edit::evaluate(node, &mut |reference| value(reference.local()?)) {
+    match expr_eval::evaluate(node, &mut |reference| value(reference.local()?)) {
         Ok(Value::Number { value, .. }) => Some(value.get()),
         Err(EvalError::Domain(_)) => Some(f64::NAN),
         _ => None,

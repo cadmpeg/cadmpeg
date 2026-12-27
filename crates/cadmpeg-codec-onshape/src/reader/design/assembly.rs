@@ -17,7 +17,6 @@ use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ops::shared::{Joint, JointConnector, JointKind, JointOffset};
-use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::scope::{DesignScope, OccurrenceDesign};
 use cadmpeg_ir::design::selection::Anchor;
@@ -78,36 +77,24 @@ pub(in crate::reader) fn project(
         let feature = joint_feature(&stated.mate.id)?;
         features.push(Feature {
             unstated: stated.mate.unread.then_some(Unstated::Members),
-            id: feature,
-            name: None,
             suppressed: Some(Dimension::Literal(stated.mate.suppressed)),
-            definition: FeatureDefinition {
-                operation: FeatureOperation::Joint(Box::new(Joint {
-                    connectors,
-                    kind: JointKind::Motion {
-                        motion: stated.mate.motion.clone(),
-                        axes: None,
-                        offset: JointOffset {
-                            x: None,
-                            y: None,
-                            z: None,
-                            angle: None,
-                        },
-                        limits: stated.mate.limits.clone(),
-                        drives: Vec::new(),
-                    },
-                    alignment: stated.mate.alignment.clone(),
-                    native_options: NativeOptions::new(),
-                    source_settings: NativeOptions::new(),
-                })),
-                assembly: None,
-                refine: None,
-                fuzzy_tolerance: None,
-            },
-            placement: None,
             component: stated.component.clone(),
-            driven_by: None,
-            native_ref: None,
+            ..Feature::new(
+                feature,
+                FeatureDefinition::new(FeatureOperation::Joint(Box::new(Joint {
+                    alignment: stated.mate.alignment.clone(),
+                    ..Joint::new(
+                        connectors,
+                        JointKind::Motion {
+                            motion: stated.mate.motion.clone(),
+                            axes: None,
+                            offset: JointOffset::new(),
+                            limits: stated.mate.limits.clone(),
+                            drives: Vec::new(),
+                        },
+                    )
+                }))),
+            )
         });
     }
     if features.is_empty() && grounded.is_empty() {

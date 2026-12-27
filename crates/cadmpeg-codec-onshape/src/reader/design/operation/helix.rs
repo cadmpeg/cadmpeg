@@ -15,7 +15,7 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::surface::{CurveDefinition, CurveFeature};
 use cadmpeg_ir::design::ops::swept::{Helix, HelixLaw, HelixShape, HelixStart};
-use cadmpeg_ir::design::options::{Hand, NativeOptions};
+use cadmpeg_ir::design::options::Hand;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{PositiveLength, PositiveReal};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, UnitVector3};
@@ -26,11 +26,7 @@ pub(super) fn standalone(
 ) -> Reading<(FeatureOperation, Option<Assumption>)> {
     let (helix, assumed) = decode(source, context)?;
     Ok((
-        FeatureOperation::Curve(Box::new(CurveFeature {
-            definition: CurveDefinition::Helix(helix),
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        })),
+        FeatureOperation::Curve(Box::new(CurveFeature::new(CurveDefinition::Helix(helix)))),
         assumed,
     ))
 }
@@ -143,21 +139,6 @@ pub(super) fn decode(
     let hand = hand(source)?;
     Ok((
         Helix {
-            placement: Construction {
-                inputs: Vec::new(),
-                after: Vec::new(),
-                solution: None,
-                mode: None,
-                resolved: Some(
-                    FrameValue::from_axes(
-                        FinitePoint3::new(origin).ok_or("helix origin is not finite")?,
-                        z,
-                        x,
-                    )
-                    .ok_or("helix frame is degenerate")?,
-                ),
-                resolved_in: BTreeMap::new(),
-            },
             start: Some(HelixStart::Point(Construction {
                 inputs: Vec::new(),
                 after: Vec::new(),
@@ -166,11 +147,28 @@ pub(super) fn decode(
                 resolved: Some(FinitePoint3::new(start).ok_or("helix start is not finite")?),
                 resolved_in: BTreeMap::new(),
             })),
-            shape: HelixShape::Helix {
-                law: Some(law),
-                taper: None,
-            },
             hand: Some(Dimension::Literal(hand)),
+            ..Helix::new(
+                Construction {
+                    inputs: Vec::new(),
+                    after: Vec::new(),
+                    solution: None,
+                    mode: None,
+                    resolved: Some(
+                        FrameValue::from_axes(
+                            FinitePoint3::new(origin).ok_or("helix origin is not finite")?,
+                            z,
+                            x,
+                        )
+                        .ok_or("helix frame is degenerate")?,
+                    ),
+                    resolved_in: BTreeMap::new(),
+                },
+                HelixShape::Helix {
+                    law: Some(law),
+                    taper: None,
+                },
+            )
         },
         None,
     ))
@@ -216,21 +214,6 @@ fn on_face(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<Helix> {
     let height = PositiveLength::new(face.height).ok_or("helix face height is not positive")?;
     let direction = |v: [f64; 3]| FiniteVector3::new(v.into()).ok_or("helix frame is degenerate");
     Ok(Helix {
-        placement: Construction {
-            inputs: Vec::new(),
-            after: Vec::new(),
-            solution: None,
-            mode: None,
-            resolved: Some(
-                FrameValue::from_normal_and_u_axis(
-                    FinitePoint3::new(face.origin.into()).ok_or("helix origin is not finite")?,
-                    direction(face.z)?,
-                    direction(face.x)?,
-                )
-                .ok_or("helix frame is degenerate")?,
-            ),
-            resolved_in: BTreeMap::new(),
-        },
         start: Some(HelixStart::Point(Construction {
             inputs: Vec::new(),
             after: Vec::new(),
@@ -241,14 +224,32 @@ fn on_face(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<Helix> {
             ),
             resolved_in: BTreeMap::new(),
         })),
-        shape: HelixShape::Helix {
-            law: Some(HelixLaw::HeightTurns {
-                height: Some(Dimension::Literal(height)),
-                turns: Some(super::bound(context.owned(source, "Turns"), turns)),
-            }),
-            taper: None,
-        },
         hand: Some(Dimension::Literal(hand)),
+        ..Helix::new(
+            Construction {
+                inputs: Vec::new(),
+                after: Vec::new(),
+                solution: None,
+                mode: None,
+                resolved: Some(
+                    FrameValue::from_normal_and_u_axis(
+                        FinitePoint3::new(face.origin.into())
+                            .ok_or("helix origin is not finite")?,
+                        direction(face.z)?,
+                        direction(face.x)?,
+                    )
+                    .ok_or("helix frame is degenerate")?,
+                ),
+                resolved_in: BTreeMap::new(),
+            },
+            HelixShape::Helix {
+                law: Some(HelixLaw::HeightTurns {
+                    height: Some(Dimension::Literal(height)),
+                    turns: Some(super::bound(context.owned(source, "Turns"), turns)),
+                }),
+                taper: None,
+            },
+        )
     })
 }
 

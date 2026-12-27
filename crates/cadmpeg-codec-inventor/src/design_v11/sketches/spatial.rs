@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Spatial sketch statements from the members read with the sketch.
 
-use std::collections::BTreeMap;
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::DecodeContext;
@@ -230,16 +229,8 @@ impl TransferredSketch<'_, '_> {
         self.entity_ids.insert(key.clone(), id.clone());
         self.curves.insert(key.clone(), shape);
         self.entities.push(SketchEntity {
-            id,
-            sketch: self.sketch.clone(),
-            definition: EntityDefinition::Free(geometry),
-            roles: Vec::new(),
-            construction: None,
-            centerline: None,
-            native: None,
-            native_options: BTreeMap::default(),
-            source_settings: BTreeMap::default(),
             native_ref,
+            ..SketchEntity::new(id, self.sketch.clone(), EntityDefinition::Free(geometry))
         });
     }
 }
@@ -470,16 +461,13 @@ fn project_record(
         counts,
     )?;
     ir.design.spatial_sketches.push(SpatialSketch {
-        id: id.clone(),
-        owner: owner.clone(),
         name: node.name.clone(),
-        solve: SketchSolve {
-            state: None,
-            status: EvaluationStatus::Current,
-        },
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
         native_ref: native_record_id(record.id()),
+        ..SpatialSketch::new(
+            id.clone(),
+            owner.clone(),
+            SketchSolve::new(EvaluationStatus::Current),
+        )
     });
     if let Some(target) = ir
         .design
@@ -663,8 +651,8 @@ fn emit_line(
             length,
         },
         SpatialCurve::Bounded(BoundedCurve {
-            carrier: InlineCurve::Line(LineCurve::new(origin, direction)),
             range: Some(range),
+            ..BoundedCurve::new(InlineCurve::Line(LineCurve::new(origin, direction)))
         }),
         native_record_id(property.id()),
     );
@@ -727,8 +715,8 @@ fn emit_arc(
             end_point,
         },
         SpatialCurve::Bounded(BoundedCurve {
-            carrier: InlineCurve::Circle(carrier),
             range: Some(range),
+            ..BoundedCurve::new(InlineCurve::Circle(carrier))
         }),
         native_record_id(arc.id()),
     );
@@ -855,8 +843,8 @@ fn emit_spline(
             end_point: last_pole,
         },
         SpatialCurve::Bounded(BoundedCurve {
-            carrier: InlineCurve::Nurbs(carrier),
             range: Some(range),
+            ..BoundedCurve::new(InlineCurve::Nurbs(carrier))
         }),
         native_record_id(spline.id()),
     );
@@ -933,8 +921,8 @@ fn emit_route(
             length,
         },
         SpatialCurve::Bounded(BoundedCurve {
-            carrier: InlineCurve::Line(LineCurve::new(origin, direction)),
             range: Some(range),
+            ..BoundedCurve::new(InlineCurve::Line(LineCurve::new(origin, direction)))
         }),
         native_record_id(route.id()),
     );
@@ -1028,8 +1016,8 @@ fn emit_ellipse_arc(
             end_point: stored_end,
         },
         SpatialCurve::Bounded(BoundedCurve {
-            carrier: InlineCurve::Ellipse(carrier),
             range: Some(range),
+            ..BoundedCurve::new(InlineCurve::Ellipse(carrier))
         }),
         native_record_id(arc.id()),
     );
@@ -1269,14 +1257,8 @@ fn emit_relations(
         };
         ctx.charge_entities(1, "project Inventor v11 spatial sketch constraint")?;
         arena.push(SketchConstraint {
-            id: constraint_id,
-            sketch: transferred.sketch.clone(),
-            relation,
-            name: None,
-            active: None,
-            native_options: BTreeMap::default(),
-            source_settings: BTreeMap::default(),
             native_ref: native_record_id(constraint.id()),
+            ..SketchConstraint::new(constraint_id, transferred.sketch.clone(), relation)
         });
     }
     Ok(())

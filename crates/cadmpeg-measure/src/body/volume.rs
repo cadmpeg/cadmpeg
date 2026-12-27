@@ -11,13 +11,13 @@
 
 use cadmpeg_ir::math::Point3;
 
+use crate::body::Density;
 use crate::eigen::symmetric_eigen;
 use crate::face::{FaceFlux, FaceResult, Verdict};
 use crate::failure::Missing;
 use crate::flux::Flux;
 use crate::reason::{Category, UnavailableReason};
 use crate::report::{BodyOrientation, ClosureFlux, NormalReading, RegionRule};
-use crate::session::Density;
 use crate::tolerance::PRINCIPAL_AXIS_RELATIVE_SEPARATION;
 use crate::value::{
     measured, Candidate, Errors, Measured, Method, Point, Quantity, Reading, Scalar, Tensor,
