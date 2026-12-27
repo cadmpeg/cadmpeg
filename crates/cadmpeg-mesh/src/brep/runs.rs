@@ -187,6 +187,20 @@ impl RunSet {
                 run.curve = curve;
                 continue;
             }
+            {
+                let off: Vec<String> = chain
+                    .iter()
+                    .map(|&p| format!("{:.4}/{:.4}", shapes[0].distance(p), shapes[1].distance(p)))
+                    .collect();
+                eprintln!(
+                    "DBG edge n{} {here}:{:.3?} {there}:{:.3?} chain {:.3?} off {:?}",
+                    chain.len(),
+                    shapes[0],
+                    shapes[1],
+                    &chain[..chain.len().min(4)],
+                    &off[..off.len().min(4)]
+                );
+            }
             let mut sides = [here, there];
             sides.sort_by_key(|&side| {
                 usize::try_from(side)
