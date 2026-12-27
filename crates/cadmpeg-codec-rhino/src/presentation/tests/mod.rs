@@ -118,11 +118,7 @@ fn model_attributes_status_chunk(statuses: [u8; 5], name: &str, suffix: &[u8]) -
         }
     }
     payload.extend(suffix);
-    payload.extend(crc32fast::hash(&payload).to_le_bytes());
-    let mut bytes = MODEL_ATTRIBUTES.to_le_bytes().to_vec();
-    bytes.extend((i64::try_from(payload.len()).expect("fixture value fits i64")).to_le_bytes());
-    bytes.extend(payload);
-    bytes
+    crate::test_support::test_dump::crc_chunk(ArchiveVersion::V8, MODEL_ATTRIBUTES, &payload)
 }
 
 fn dimension_style_with_attributes(mut body: Vec<u8>, minor: i32, override_bits: &[u8]) -> Vec<u8> {
