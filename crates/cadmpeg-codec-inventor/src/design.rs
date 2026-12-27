@@ -1148,10 +1148,7 @@ impl<'a, 'b> ExpressionRenderer<'a, 'b> {
                     references.push((start..text.len(), id.clone()));
                     operands.push(ExpressionOperand {
                         value: target.model_value.get(),
-                        tree: Some(Node::Reference(ParameterRef {
-                            target: RefTarget::Parameter(id),
-                            through: None,
-                        })),
+                        tree: Some(Node::Reference(ParameterRef::new(RefTarget::Parameter(id)))),
                     });
                 }
                 PmDcExpressionKind::Function {

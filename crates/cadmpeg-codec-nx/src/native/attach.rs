@@ -575,10 +575,12 @@ fn attach_part_attributes<'a>(
             .map_err(cadmpeg_core::CodecError::from)?;
 
         ir.model.attributes.push(SourceAttribute {
-            id,
-            target: AttributeTarget::Document.into(),
-            name: attribute_title.to_string(),
             values: vec![Some(AttributeValue::String(attribute_value.to_string()))],
+            ..SourceAttribute::new(
+                id,
+                AttributeTarget::Document.into(),
+                attribute_title.to_string(),
+            )
         });
     }
     Ok(())

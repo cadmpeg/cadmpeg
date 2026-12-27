@@ -14,8 +14,9 @@ use std::collections::BTreeSet;
 
 use cadmpeg_ir::appearance::Appearance;
 
-use super::text::{asset, float, floats, quoted};
+use super::text::{float, floats, quoted};
 use super::Writer;
+use crate::asset_path::asset;
 
 const PREVIEW: &str = "UsdPreviewSurface";
 const OPEN_PBR: &str = "ND_open_pbr_surface_surfaceshader";
