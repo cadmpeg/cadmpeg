@@ -277,6 +277,7 @@ fn complete_row_callers_keep_point_box_coordinates_and_frame_origin_separate() {
         std::slice::from_mut(&mut envelope),
         std::slice::from_ref(&system),
         &scalar::ScalarCache::default(),
+        &mut Vec::new(),
     );
     assert_eq!(envelope, before);
     assert_eq!(

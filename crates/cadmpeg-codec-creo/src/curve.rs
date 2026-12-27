@@ -6978,11 +6978,11 @@ fn named_curve_matrix_shape(
     (owner != 0 && kind == 8).then_some(())?;
     let points = unique_find_in(payload, b"\xe0\x02crv_pnt_arr\0", start, topology_label)?
         + b"\xe0\x02crv_pnt_arr\0".len();
-    (payload.get(points) == Some(&0xf9)).then_some(())?;
-    let (count, cursor) = generic_compact_at(payload, points + 1)?;
-    let (columns, cursor) = generic_compact_at(payload, cursor)?;
-    (count >= 2 && columns == 4).then_some(())?;
-    let matrix_end = scalar_matrix_end(payload.get(..topology_label)?, cursor, count)?;
+    let header = scalar::dimensioned_scalar_header(payload.get(points..)?)?;
+    let count = header.dimensions;
+    (count >= 2 && header.count == 4).then_some(())?;
+    let values_start = points + header.values_start;
+    let matrix_end = scalar_matrix_end(payload.get(..topology_label)?, values_start, count)?;
     (payload.get(matrix_end..matrix_end + b"\xe0\x01crv_hdr_geom_ptr[0]\0".len())
         == Some(b"\xe0\x01crv_hdr_geom_ptr[0]\0"))
     .then_some(())?;

@@ -98,16 +98,13 @@ fn bottom(value: &operation::Hole) -> Option<HoleBottom> {
 }
 
 fn hole_direction(placements: &[HolePlacement]) -> Option<cadmpeg_ir::units::UnitVector3> {
-    let mut directions = placements.iter().map(|placement| match placement {
+    let directions = placements.iter().map(|placement| match placement {
         HolePlacement::Directed { direction, .. } => {
             cadmpeg_ir::units::UnitVector3::normalized_nonzero((*direction).into())
         }
         HolePlacement::Axis { .. } => None,
     });
-    let direction = directions.next()??;
-    directions
-        .all(|other| other == Some(direction))
-        .then_some(direction)
+    crate::uniqueness::all_equal(directions).flatten()
 }
 
 pub(super) fn hole(

@@ -10,6 +10,7 @@ use super::{
 };
 use crate::psb;
 use crate::scalar;
+use crate::uniqueness::all_equal;
 use crate::vecmath::local_system_lanes;
 
 pub(crate) mod complete_rows;
@@ -162,18 +163,16 @@ pub(crate) fn counted_rotation_parameter_bounds(
 ) -> Option<[[f64; 2]; 2]> {
     let (id, owner, offset) = identity;
     let rows = super::counted_row_bounds(payload);
-    let (row, frame_end) = crate::uniqueness::exactly_one(rows.iter().filter(|(row, _)| {
-        row.id == id
-            && row.feature_id == owner
-            && row.offset == offset
-            && row.kind == super::SurfaceKind::Cylinder
-    }))?;
+    let (index, (row, frame_end)) =
+        crate::uniqueness::exactly_one(rows.iter().enumerate().filter(|(_, (row, _))| {
+            row.id == id
+                && row.feature_id == owner
+                && row.offset == offset
+                && row.kind == super::SurfaceKind::Cylinder
+        }))?;
     let end = rows
-        .iter()
-        .filter(|(next, _)| next.offset > row.offset && next.offset < *frame_end)
-        .map(|(next, _)| next.offset)
-        .min()
-        .unwrap_or(*frame_end);
+        .get(index + 1)
+        .map_or(*frame_end, |(next, _)| next.offset.min(*frame_end));
     let start = super::row_prefix::positional_body_start(payload, row)?;
     let cache = scalar::ScalarCache::from_section(payload);
     bounded_rotation_parameter_bounds(payload.get(start..end)?, frame, &cache)
@@ -229,37 +228,19 @@ pub(crate) fn named_rotation_cylinder_frame(
     parameter: &super::SurfaceParameterRecord,
     rows: &[super::SurfaceRow],
     prototypes: &[crate::surface::SurfacePrototypeRecord],
-    frame_bounds: &[(usize, usize)],
+    frames: &[std::ops::Range<usize>],
     cache: &scalar::ScalarCache,
 ) -> Option<CylinderRotationFrame> {
-    let (frame_start, frame_end) = *frame_bounds
-        .iter()
-        .find(|(start, end)| row.offset >= *start && row.offset < *end)?;
-    let row_end = rows
-        .iter()
-        .filter(|candidate| candidate.offset > row.offset && candidate.offset < frame_end)
-        .map(|candidate| candidate.offset)
-        .min()
-        .unwrap_or(frame_end);
-    (row.offset >= frame_start).then_some(())?;
-    let mut candidates = prototypes.iter().filter(|prototype| {
-        matches!(
-            prototype.family,
-            crate::surface::SurfacePrototypeFamily::Cylinder
-        ) && prototype.offset > row.offset
-            && prototype.offset < row_end
-    });
+    let (frame, own) = super::row_spans(row, rows, frames)?;
+    let mut candidates = super::cylinder_prototypes_in(prototypes, own);
     if let Some(prototype) = candidates.next() {
         candidates.next().is_none().then_some(())?;
         return named_rotation_cylinder_parameter_frame(parameter, prototype, cache);
     }
-    let mut candidates = prototypes.iter().filter(|prototype| {
-        prototype.family == super::SurfacePrototypeFamily::Cylinder
-            && prototype.offset >= frame_start
-            && prototype.offset < row.offset
-    });
-    let prototype = candidates.next()?;
-    candidates.next().is_none().then_some(())?;
+    let prototype = crate::uniqueness::exactly_one(super::cylinder_prototypes_in(
+        prototypes,
+        frame.start..row.offset,
+    ))?;
     let (_, complete, _) = named_rotation_cylinder_slots(prototype, cache)?;
     complete.then_some(())?;
     named_cylinder_radius(prototype)?;
@@ -365,40 +346,44 @@ pub(super) fn decode_positional_cylinder_frame(
         .or_else(|| decode_positional_orthonormal_cylinder_frame(body, cache))
 }
 
-pub(super) fn decode_positional_orthonormal_cylinder_frame(
+fn decode_positional_orthonormal_cylinder_frame(
     body: &[u8],
     cache: &scalar::ScalarCache,
 ) -> Option<PositionalCylinderFrame> {
-    let mut candidate = None;
-    for (offset, byte) in body.iter().enumerate() {
-        if *byte != psb::token::COMPOUND_CLOSE {
-            continue;
-        }
-        let Some(frame) =
-            decode_positional_orthonormal_cylinder_after_envelope(body, offset + 1, cache)
-        else {
-            continue;
-        };
-        if candidate.is_some_and(|existing| existing != frame) {
-            return None;
-        }
-        candidate = Some(frame);
-    }
-    candidate
+    all_equal(
+        positional_orthonormal_cylinder_frames(body, cache)
+            .filter_map(|(frame, end)| (end == body.len()).then_some(frame)),
+    )
+}
+
+pub(super) fn first_closed_orthonormal_cylinder_frame(
+    body: &[u8],
+    cache: &scalar::ScalarCache,
+) -> Option<(PositionalCylinderFrame, usize)> {
+    super::first_closed_frame(body, positional_orthonormal_cylinder_frames(body, cache))
+}
+
+fn positional_orthonormal_cylinder_frames<'a>(
+    body: &'a [u8],
+    cache: &'a scalar::ScalarCache,
+) -> impl Iterator<Item = (PositionalCylinderFrame, usize)> + 'a {
+    super::frames_after_closes(body, |start| {
+        decode_positional_orthonormal_cylinder_after_envelope(body, start, cache)
+    })
 }
 
 fn decode_positional_orthonormal_cylinder_after_envelope(
     body: &[u8],
     local_start: usize,
     cache: &scalar::ScalarCache,
-) -> Option<PositionalCylinderFrame> {
+) -> Option<(PositionalCylinderFrame, usize)> {
     let local = body.get(local_start..)?;
     let (slots, frame_end) = scalar::decode_positional_torus_local_system_prefix(local, cache)?;
     let cursor = local_start.checked_add(frame_end)?;
     let (radius, end) = scalar::decode_type26_radius_slot(body, cursor, cache)?;
-    (end == body.len() && radius.is_finite() && radius > 0.0).then_some(())?;
     let (origin, stored_axis, ref_direction) = super::orthonormal_local_system_frame(slots.get())?;
-    PositionalCylinderFrame::new(origin, stored_axis, ref_direction, radius, None)
+    let frame = PositionalCylinderFrame::new(origin, stored_axis, ref_direction, radius, None)?;
+    Some((frame, end))
 }
 
 pub(super) fn decode_selector_corner_interval_cylinder_frame(
@@ -433,11 +418,8 @@ pub(super) fn decode_selector_corner_interval_cylinder_frame(
             cursor = next;
         }
     }
-    if body.get(cursor) == Some(&psb::token::ENTITY_REF) {
-        let (_, next) = psb::reference_id(body, cursor + 1).ok()?;
-        cursor = next;
-    }
-    (cursor == body.len()).then_some(())?;
+    let tail = body.get(cursor..)?;
+    (tail.is_empty() || psb::is_entity_reference(tail)).then_some(())?;
 
     let parameter_span = (second_parameter - first_parameter).abs();
     let mut spans =

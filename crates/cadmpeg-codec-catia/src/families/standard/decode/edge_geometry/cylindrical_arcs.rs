@@ -2087,11 +2087,10 @@ mod tests {
             radius,
         )
         .expect("cylinder");
-        ir.geometry.surfaces.push(Surface {
-            id: surf_id.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)),
-            source_object: None,
-        });
+        ir.geometry.surfaces.push(Surface::new(
+            surf_id.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)),
+        ));
         let ellipse = EllipseCurve::try_new(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(half_sqrt3, 0.0, 0.5),
@@ -2101,34 +2100,26 @@ mod tests {
         )
         .expect("ellipse");
         let e_curve_id = CurveId::mint("catia:test:ellipse#0").expect("cid0");
-        ir.geometry.curves.push(Curve {
-            id: e_curve_id.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse)),
-            parameter_range: None,
-            source_object: None,
-        });
-        ir.geometry.edges.push(Edge {
-            id: EdgeId::mint("catia:test:edge#0").expect("eid0"),
-            carrier: EdgeCarrier::new(Some(e_curve_id.clone()), None).expect("carrier0"),
-            ends: None,
-            tolerance: None,
-        });
+        ir.geometry.curves.push(Curve::new(
+            e_curve_id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse)),
+        ));
+        ir.geometry.edges.push(Edge::new(
+            EdgeId::mint("catia:test:edge#0").expect("eid0"),
+            EdgeCarrier::new(Some(e_curve_id.clone()), None).expect("carrier0"),
+        ));
         for (i, &(a, b)) in [(1, 2), (2, 0)].iter().enumerate() {
             let cid = CurveId::mint(format!("catia:test:line#{i}")).expect("lcid");
             let dir = points[b].vector_from(points[a]);
             let len = dir.norm();
-            ir.geometry.curves.push(Curve {
-                id: cid.clone(),
-                geometry: line_curve(points[a], dir.scale(1.0 / len)),
-                parameter_range: None,
-                source_object: None,
-            });
-            ir.geometry.edges.push(Edge {
-                id: EdgeId::mint(format!("catia:test:edge#{}", i + 1)).expect("leid"),
-                carrier: EdgeCarrier::new(Some(cid), Some([0.0, len])).expect("lcarrier"),
-                ends: None,
-                tolerance: None,
-            });
+            ir.geometry.curves.push(Curve::new(
+                cid.clone(),
+                line_curve(points[a], dir.scale(1.0 / len)),
+            ));
+            ir.geometry.edges.push(Edge::new(
+                EdgeId::mint(format!("catia:test:edge#{}", i + 1)).expect("leid"),
+                EdgeCarrier::new(Some(cid), Some([0.0, len])).expect("lcarrier"),
+            ));
         }
 
         let bindings = [(surf_id.clone(), false, 0)];
@@ -2270,27 +2261,22 @@ mod tests {
 
         fn add_circle(ir: &mut CadIr, idx: usize, z: f64, r: f64) -> CurveId {
             let cid = CurveId::mint(format!("catia:test:curve#{idx}")).expect("cid");
-            ir.geometry.curves.push(Curve {
-                id: cid.clone(),
-                geometry: circle_curve(
+            ir.geometry.curves.push(Curve::new(
+                cid.clone(),
+                circle_curve(
                     Point3::new(0.0, 0.0, z),
                     Vector3::new(0.0, 0.0, 1.0),
                     Vector3::new(1.0, 0.0, 0.0),
                     r,
                 ),
-                parameter_range: None,
-                source_object: None,
-            });
+            ));
             cid
         }
         fn add_line(ir: &mut CadIr, idx: usize, p: Point3, dir: Vector3) -> CurveId {
             let cid = CurveId::mint(format!("catia:test:curve#{idx}")).expect("cid");
-            ir.geometry.curves.push(Curve {
-                id: cid.clone(),
-                geometry: line_curve(p, dir),
-                parameter_range: None,
-                source_object: None,
-            });
+            ir.geometry
+                .curves
+                .push(Curve::new(cid.clone(), line_curve(p, dir)));
             cid
         }
 
@@ -2302,21 +2288,19 @@ mod tests {
         let r = 10.0_f64;
         let cyl_id = SurfaceId::mint("catia:test:surf#0").expect("surf0");
         let cap_id = SurfaceId::mint("catia:test:surf#1").expect("surf1");
-        ir.geometry.surfaces.push(Surface {
-            id: cyl_id.clone(),
-            geometry: cylinder_surface(
+        ir.geometry.surfaces.push(Surface::new(
+            cyl_id.clone(),
+            cylinder_surface(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
                 Vector3::new(1.0, 0.0, 0.0),
                 r,
             ),
-            source_object: None,
-        });
-        ir.geometry.surfaces.push(Surface {
-            id: cap_id.clone(),
-            geometry: xy_plane(Point3::new(0.0, 0.0, 0.0)),
-            source_object: None,
-        });
+        ));
+        ir.geometry.surfaces.push(Surface::new(
+            cap_id.clone(),
+            xy_plane(Point3::new(0.0, 0.0, 0.0)),
+        ));
 
         let coords = [
             Point3::new(r, 0.0, 0.0),
@@ -2333,11 +2317,7 @@ mod tests {
                     None,
                 ));
                 let vid = VertexId::mint(format!("catia:test:v#{i}")).expect("vid");
-                ir.geometry.vertices.push(Vertex {
-                    id: vid.clone(),
-                    point: pid,
-                    tolerance: None,
-                });
+                ir.geometry.vertices.push(Vertex::new(vid.clone(), pid));
                 vid
             })
             .collect();
@@ -2362,13 +2342,14 @@ mod tests {
         let curves_ref = [c0, c1, c2, c3, c4];
         for i in 0..5 {
             ir.geometry.edges.push(Edge {
-                id: eids[i].clone(),
-                carrier: EdgeCarrier::new(Some(curves_ref[i].clone()), ranges[i]).expect("carrier"),
                 ends: Some(EdgeEnds::new(
                     vids[ends_idx[i].0].clone(),
                     vids[ends_idx[i].1].clone(),
                 )),
-                tolerance: None,
+                ..Edge::new(
+                    eids[i].clone(),
+                    EdgeCarrier::new(Some(curves_ref[i].clone()), ranges[i]).expect("carrier"),
+                )
             });
         }
 
@@ -2405,20 +2386,14 @@ mod tests {
                        sense: Sense,
                        pc: Option<PcurveId>| {
             ir.geometry.coedges.push(Coedge {
-                id: co_ids[idx].clone(),
-                owner_loop: owner_loop.clone(),
-                edge: edge.clone(),
-                radial_next: next.clone(),
-                sense,
-                pcurves: pc
-                    .into_iter()
-                    .map(|pcurve| PcurveUse {
-                        pcurve,
-                        isoparametric: None,
-                        parameter_range: None,
-                    })
-                    .collect(),
-                use_curve: None,
+                pcurves: pc.into_iter().map(PcurveUse::new).collect(),
+                ..Coedge::new(
+                    co_ids[idx].clone(),
+                    owner_loop.clone(),
+                    edge.clone(),
+                    next.clone(),
+                    sense,
+                )
             });
         };
         push_co(
@@ -2500,26 +2475,20 @@ mod tests {
                     .expect("cap ring"),
             ),
         });
-        ir.geometry.faces.push(Face {
-            id: face_cyl_id,
-            shell: shell_id.clone(),
-            surface: cyl_id,
-            sense: Sense::Forward,
-            loops: FaceLoops::unspecified(vec![loop_cyl_id]),
-            name: None,
-            color: None,
-            tolerance: None,
-        });
-        ir.geometry.faces.push(Face {
-            id: face_cap_id,
-            shell: shell_id,
-            surface: cap_id,
-            sense: Sense::Forward,
-            loops: FaceLoops::unspecified(vec![loop_cap_id]),
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+        ir.geometry.faces.push(Face::new(
+            face_cyl_id,
+            shell_id.clone(),
+            cyl_id,
+            Sense::Forward,
+            FaceLoops::unspecified(vec![loop_cyl_id]),
+        ));
+        ir.geometry.faces.push(Face::new(
+            face_cap_id,
+            shell_id,
+            cap_id,
+            Sense::Forward,
+            FaceLoops::unspecified(vec![loop_cap_id]),
+        ));
 
         let sampled = BTreeSet::from([0, 1].map(|row| ir.geometry.edges[row].id.clone()));
         let places = Places::new(&ir);

@@ -1542,6 +1542,7 @@ impl<'r, 'a> Names<'r, 'a> {
                         codec: cadmpeg_ir::codec_id!("catia"),
                         value: NativeNameValue::Integers(vec![i64::from(tag)]),
                     }),
+                    ..NameEntry::new()
                 },
             );
         }

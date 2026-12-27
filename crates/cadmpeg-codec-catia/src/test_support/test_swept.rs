@@ -27,12 +27,10 @@ pub(crate) fn swept_segment(ir: &mut CadIr, profile: [Point3; 2], sweep: Sweep) 
         ProceduralSurfaceId::mint(format!("catia:test:sweep#{key}")).expect("construction id");
     let curve = NurbsCurve::from_lanes(1, vec![0.0, 0.0, 1.0, 1.0], profile.to_vec(), None, false)
         .expect("segment");
-    ir.geometry.curves.push(Curve {
-        id: directrix.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
-        source_object: None,
-        parameter_range: None,
-    });
+    ir.geometry.curves.push(Curve::new(
+        directrix.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+    ));
     let definition = match sweep {
         Sweep::Along(direction) => ProceduralSurfaceDefinition::LinearSweep(
             LinearSweepSurfaceConstruction::try_new(directrix, direction).expect("extrusion"),

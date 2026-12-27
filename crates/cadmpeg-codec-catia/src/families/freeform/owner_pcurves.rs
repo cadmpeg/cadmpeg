@@ -543,9 +543,8 @@ pub(in crate::families) fn attach_in_sources_with_journal(
                     ctx.alloc_filled(
                         1,
                         PcurveUse {
-                            pcurve: id,
-                            isoparametric: None,
                             parameter_range: Some(directed),
+                            ..PcurveUse::new(id)
                         },
                         OPERATION,
                     )?
@@ -598,9 +597,8 @@ pub(in crate::families) fn attach_in_sources_with_journal(
             coedge.pcurves = plan.use_slots;
         } else {
             coedge.pcurves[0] = PcurveUse {
-                pcurve: plan.pcurve.id.clone(),
-                isoparametric: None,
                 parameter_range: Some(plan.directed),
+                ..PcurveUse::new(plan.pcurve.id.clone())
             };
         }
         annotations.derived(&coedge.id, "pcurves")?;

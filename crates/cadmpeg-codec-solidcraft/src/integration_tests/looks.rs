@@ -137,13 +137,11 @@ fn a_body_without_a_name_is_visible_where_the_design_states_visibility() {
     let mut looks = crate::look::Looks::new(document.as_object());
     let mut visible = |name: Option<&str>| {
         let mut body = Body {
-            id: cadmpeg_ir::ids::BodyId::mint("synthetic:test:body#1").unwrap(),
-            kind: BodyKind::General,
-            transform: None,
             name: name.map(str::to_owned),
-            color: None,
-            visible: None,
-            unstated: None,
+            ..Body::new(
+                cadmpeg_ir::ids::BodyId::mint("synthetic:test:body#1").unwrap(),
+                BodyKind::General,
+            )
         };
         looks.body(&mut body, &[], &[]);
         body.visible
