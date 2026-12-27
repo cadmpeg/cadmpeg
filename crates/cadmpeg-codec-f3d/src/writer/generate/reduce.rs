@@ -38,7 +38,9 @@ use cadmpeg_ir::eval::edge_range::closure;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
-use cadmpeg_ir::ids::{BodyId, EdgeId, Identity, IdentityKeyTail, PointId, ShellId, VertexId};
+use cadmpeg_ir::ids::{
+    BodyId, EdgeId, Identity, IdentityKeyTail, LoopId, PcurveId, PointId, ShellId, VertexId,
+};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::queries::carrier_use::reach_bodies;
@@ -61,9 +63,8 @@ use crate::design_v11::configurations::rebase::rebased_features;
 use crate::loss::F3dLossCode;
 
 use super::design::{Culprit, RecordFailure};
-use super::native_geometry::{
-    native_procedural_curve, native_procedural_surface, ProceduralOwners,
-};
+use super::native_geometry::{native_procedural_curve, native_procedural_surface, Carriers};
+use super::presentation::deterministic_guid;
 
 const BREP_ARENAS: &[&str] = &[
     "body_native_keys",
@@ -498,8 +499,7 @@ impl<'a> Reduction<'a> {
         self.drop_rolled_back_native_design();
         self.write_sketches_beside_empty_native();
         self.drop_native_design_beside_neutral_timeline();
-        self.drop_unmatched_asm_histories();
-        self.drop_header_only_asm_histories();
+        self.drop_unwritable_asm_histories();
         if !self.writes_design() && !self.writes_neutral_design() {
             let dropped = self.remove_native_arenas(|arena| arena == "design_configurations");
             self.native.drop_records(
@@ -1069,18 +1069,7 @@ impl<'a> Reduction<'a> {
             return;
         }
         let geometry = &mut self.ir.to_mut().geometry;
-        for face in &mut geometry.faces {
-            match &mut face.loops {
-                FaceLoops::Unspecified { loops } | FaceLoops::PartialUnspecified { loops } => {
-                    loops.retain(|id| !poles.contains(id));
-                }
-                FaceLoops::Classified { inner, .. }
-                | FaceLoops::PartialClassified { inner, .. } => {
-                    inner.retain(|id| !poles.contains(id));
-                }
-            }
-        }
-        geometry.loops.retain(|row| !poles.contains(&row.id));
+        remove_loops(geometry, &poles);
         let used = geometry
             .edges
             .iter()
@@ -1379,7 +1368,7 @@ impl<'a> Reduction<'a> {
         let mut allocated = Vec::new();
         for appearance in &mut self.ir.to_mut().model.appearances {
             if appearance.visual_guid.is_none() && appearance.asset_guid.is_none() {
-                let guid = allocated_guid(appearance.id.as_str());
+                let guid = deterministic_guid("appearance", appearance.id.as_str());
                 appearance.asset_guid = Some(guid.clone());
                 if crate::materials::encode_protein(appearance).is_ok() {
                     allocated.push(format!("{} as {guid}", appearance.id));
@@ -1458,7 +1447,7 @@ impl<'a> Reduction<'a> {
             let Some(appearance) = appearances.get_mut(index) else {
                 continue;
             };
-            let guid = allocated_guid(appearance.id.as_str());
+            let guid = deterministic_guid("appearance", appearance.id.as_str());
             let slot = if appearance.visual_guid.is_some() {
                 &mut appearance.visual_guid
             } else {
@@ -1602,47 +1591,21 @@ impl<'a> Reduction<'a> {
         }
     }
 
-    /// The generator writes every body in one B-rep stream, whose history
-    /// tail holds one ASM history. Where the document holds more than one,
-    /// the records do not state which the written stream continues, so
-    /// every ASM history record is dropped (W1).
-    fn drop_unmatched_asm_histories(&mut self) {
-        let histories = self
-            .ir
-            .native
-            .own(self.token)
-            .and_then(|namespace| namespace.arenas().get("asm_histories"))
-            .map_or(0, Vec::len);
-        if histories < 2 {
-            return;
-        }
-        let dropped = self.remove_native_arenas(|arena| arena.starts_with("asm_"));
-        self.native.drop_records(
-            "f3d",
-            &format!("of {histories} ASM history streams (the generator writes the bodies in one B-rep stream, whose history tail holds one history, and the records do not state which history that stream continues)"),
-            dropped,
-        );
-    }
-
-    /// A decoded document keeps the state headers of its ASM histories and
-    /// no history record: the source image holds the history bytes. The
-    /// generator writes a history tail from its records, so the ASM history
-    /// records of a document without history records are dropped (W1).
-    fn drop_header_only_asm_histories(&mut self) {
+    /// Drop every ASM history record where the generator cannot write the
+    /// history tail of its one B-rep stream (W1).
+    fn drop_unwritable_asm_histories(&mut self) {
         let Some(namespace) = self.ir.native.own(self.token) else {
             return;
         };
         let arena_len = |name: &str| namespace.arenas().get(name).map_or(0, Vec::len);
-        let histories = arena_len("asm_histories");
-        if histories == 0 || arena_len("asm_history_records") != 0 {
-            return;
-        }
+        let reason = match arena_len("asm_histories") {
+            0 => return,
+            1 if arena_len("asm_history_records") != 0 => return,
+            1 => "of 1 ASM history stream(s) whose bulletin boards and records were not retained (the generator writes a history tail from its records)".to_owned(),
+            histories => format!("of {histories} ASM history streams (the generator writes the bodies in one B-rep stream, whose history tail holds one history, and the records do not state which history that stream continues)"),
+        };
         let dropped = self.remove_native_arenas(|arena| arena.starts_with("asm_"));
-        self.native.drop_records(
-            "f3d",
-            &format!("of {histories} ASM history stream(s) whose bulletin boards and records were not retained (the generator writes a history tail from its records)"),
-            dropped,
-        );
+        self.native.drop_records("f3d", &reason, dropped);
     }
 
     fn drop_unwritable(&mut self, unwritable: &Unwritable) -> bool {
@@ -2076,6 +2039,48 @@ fn closed_curve_start(
     Ok(Ok(first))
 }
 
+/// Remove `loops` with their coedges, and the parameter curves that only these
+/// use.
+fn remove_loops(geometry: &mut Topology, loops: &HashSet<LoopId>) {
+    fn pcurves(geometry: &Topology, of: impl Fn(&LoopId) -> bool) -> HashSet<PcurveId> {
+        let coedges = (geometry.coedges.iter())
+            .filter(|row| of(&row.owner_loop))
+            .flat_map(|row| &row.pcurves);
+        let poles = (geometry.loops.iter())
+            .filter(|row| of(&row.id))
+            .filter_map(|row| match &row.boundary {
+                LoopBoundary::Vertex { pcurves, .. } => Some(pcurves),
+                LoopBoundary::Ring(_) => None,
+            });
+        (coedges.chain(poles.flatten()))
+            .map(|row| row.pcurve.clone())
+            .collect()
+    }
+
+    let removed = pcurves(geometry, |id| loops.contains(id));
+    let kept = pcurves(geometry, |id| !loops.contains(id));
+    for face in &mut geometry.faces {
+        match &mut face.loops {
+            FaceLoops::Unspecified { loops: members }
+            | FaceLoops::PartialUnspecified { loops: members } => {
+                members.retain(|id| !loops.contains(id));
+            }
+            FaceLoops::Classified { inner, .. } => inner.retain(|id| !loops.contains(id)),
+            FaceLoops::PartialClassified { outer, inner } => {
+                inner.retain(|id| !loops.contains(id));
+                outer.take_if(|id| loops.contains(id));
+            }
+        }
+    }
+    geometry.loops.retain(|row| !loops.contains(&row.id));
+    geometry
+        .coedges
+        .retain(|row| !loops.contains(&row.owner_loop));
+    geometry
+        .pcurves
+        .retain(|row| !removed.contains(&row.id) || kept.contains(&row.id));
+}
+
 fn omit_vertex_free_edge(geometry: &mut Topology, edge: &EdgeId) -> bool {
     let coedges = geometry
         .coedges
@@ -2107,69 +2112,30 @@ fn omit_vertex_free_edge(geometry: &mut Topology, edge: &EdgeId) -> bool {
             return false;
         }
     }
-    let pcurves = geometry
-        .coedges
-        .iter()
-        .filter(|coedge| coedge_ids.contains(&coedge.id))
-        .flat_map(|coedge| coedge.pcurves.iter().map(|use_| use_.pcurve.clone()))
-        .filter(|pcurve| {
-            !geometry.coedges.iter().any(|coedge| {
-                !coedge_ids.contains(&coedge.id)
-                    && coedge.pcurves.iter().any(|use_| use_.pcurve == *pcurve)
-            })
-        })
-        .collect::<HashSet<_>>();
     let loops = loops.into_iter().cloned().collect::<HashSet<_>>();
-    let coedge_ids = coedge_ids.into_iter().cloned().collect::<HashSet<_>>();
-    for face in &mut geometry.faces {
-        match &mut face.loops {
-            FaceLoops::Unspecified { loops: members }
-            | FaceLoops::PartialUnspecified { loops: members } => {
-                members.retain(|id| !loops.contains(id));
-            }
-            FaceLoops::Classified { inner, .. } => inner.retain(|id| !loops.contains(id)),
-            FaceLoops::PartialClassified { outer, inner } => {
-                inner.retain(|id| !loops.contains(id));
-                if outer.as_ref().is_some_and(|id| loops.contains(id)) {
-                    *outer = None;
-                }
-            }
-        }
-    }
+    remove_loops(geometry, &loops);
     for shell in &mut geometry.shells {
         shell
             .members
             .retain(|member| !matches!(member, ShellMember::WireEdge { id } if id == edge));
     }
-    geometry.loops.retain(|row| !loops.contains(&row.id));
-    geometry
-        .coedges
-        .retain(|coedge| !coedge_ids.contains(&coedge.id));
-    geometry
-        .pcurves
-        .retain(|pcurve| !pcurves.contains(&pcurve.id));
     geometry.edges.retain(|row| row.id != *edge);
     true
 }
 
 fn unwritable_faces(ir: &CadIr) -> BTreeMap<String, Vec<(String, String)>> {
     let geometry = &ir.geometry;
-    let owners = ProceduralOwners::new(ir);
+    let model = Carriers::new(geometry);
     let surfaces = geometry
         .surfaces
         .iter()
-        .filter(|surface| {
-            matches!(
-                super::smbh::surface_has_no_form(ir, &owners, surface),
-                Ok(true)
-            )
-        })
+        .filter(|surface| matches!(super::smbh::surface_has_no_form(&model, surface), Ok(true)))
         .map(|surface| surface.id.as_str())
         .collect::<HashSet<_>>();
     let curves = geometry
         .curves
         .iter()
-        .filter(|curve| matches!(super::smbh::curve_has_no_form(&owners, curve), Ok(true)))
+        .filter(|curve| matches!(super::smbh::curve_has_no_form(&model, curve), Ok(true)))
         .map(|curve| curve.id.as_str())
         .collect::<HashSet<_>>();
     if surfaces.is_empty() && curves.is_empty() {
@@ -2303,15 +2269,6 @@ fn split_shells(geometry: &mut Topology, shells: &BTreeSet<ShellId>) {
     );
 }
 
-/// A hyphenated GUID allocated from `id`: the first 16 bytes of its SHA-256.
-fn allocated_guid(id: &str) -> String {
-    use sha2::Digest as _;
-    let digest = sha2::Sha256::digest(id.as_bytes());
-    let mut bytes = [0; 16];
-    bytes.copy_from_slice(&digest[..16]);
-    cadmpeg_core::text::guid_text(bytes)
-}
-
 fn mentions(value: &Value, removed: &BTreeSet<String>) -> bool {
     let mut found = false;
     let read = string_values(value, &mut |text| found |= removed.contains(text));
@@ -2350,7 +2307,7 @@ struct ProceduralReduction {
 
 fn procedural_reductions(ir: &CadIr) -> Vec<ProceduralReduction> {
     let geometry = &ir.geometry;
-    let owners = ProceduralOwners::new(ir);
+    let model = Carriers::new(geometry);
     let mut reductions = Vec::new();
     let mut scratch = Vec::new();
     let mut surface_carriers = HashMap::<&str, Vec<&cadmpeg_ir::geometry::Surface>>::new();
@@ -2389,8 +2346,8 @@ fn procedural_reductions(ir: &CadIr) -> Vec<ProceduralReduction> {
         }
         scratch.clear();
         let reason = match surface.geometry.solved_cache() {
-            Some(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
-                native_procedural_surface(&mut scratch, ir, &owners, surface, nurbs)
+            Some(SolvedSurfaceGeometry::Nurbs(_)) => {
+                native_procedural_surface(&mut scratch, &model, surface)
                     .err()
                     .map(|error| error.to_string())
             }
@@ -2447,8 +2404,8 @@ fn procedural_reductions(ir: &CadIr) -> Vec<ProceduralReduction> {
         }
         scratch.clear();
         let reason = match curve.geometry.solved_cache() {
-            Some(SolvedCurveGeometry::Nurbs(nurbs)) => {
-                native_procedural_curve(&mut scratch, ir, &owners, &curve.id, nurbs, false)
+            Some(SolvedCurveGeometry::Nurbs(_)) => {
+                native_procedural_curve(&mut scratch, &model, curve, false)
                     .err()
                     .map(|error| error.to_string())
             }

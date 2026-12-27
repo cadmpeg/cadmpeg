@@ -4,7 +4,6 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 
 use cadmpeg_core::container::ContainerRole;
-use cadmpeg_core::decode::{u64_from_index, ByteRange, DecodeArena, DecodeContext, View};
 use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{evaluation_stale, value_unwritable};
@@ -66,8 +65,7 @@ struct Replacement {
 
 impl Parameters {
     pub(super) fn plan(
-        ctx: &DecodeContext<'_>,
-        archive: &[u8],
+        scan: &ContainerScan<'_>,
         baseline: &DecodeResult,
         edits: &[Edit<'_>],
         native: Option<&F3dNative>,
@@ -108,19 +106,7 @@ impl Parameters {
             return Ok(plan);
         };
 
-        let arena = DecodeArena::new();
-        let result = ctx.with_arena(&arena, |local| {
-            let root = local.register_slice(
-                View::over_retained(archive),
-                ByteRange {
-                    start: 0,
-                    end: u64_from_index(archive.len()),
-                },
-            )?;
-            let scan = crate::container::scan_configurations(local, root)?;
-            plan.locate(&scan, native, &baseline.ir().design)
-        });
-        readable(result)?;
+        readable(plan.locate(scan, native, &baseline.ir().design))?;
         for edit in plan.bulk.values().flatten() {
             plan.written.insert(
                 edit.id.clone(),

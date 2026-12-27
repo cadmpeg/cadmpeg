@@ -8,11 +8,11 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::transform::Transform;
 
 use super::{
-    decode_rigid_matrix, lp_ascii_strict, take_owned_reference, XrefReference, IDENTITY_ROWS,
+    decode_matrix, lp_ascii_strict, take_owned_reference, XrefPlacementTransform, XrefReference,
+    IDENTITY_ROWS,
 };
 use crate::layout::operation_table_header as header;
 use crate::loss::named_records::NamedRecords;
-use crate::metastream::sole_rows;
 use cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID;
 use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence;
 
@@ -286,7 +286,7 @@ fn parse_form(body: &[u8], form: TableForm) -> Option<ParsedTable> {
                 at += 1;
             }
             0 => {
-                matrix = decode_rigid_matrix(body, at + 1)?;
+                matrix = decode_matrix::<XrefPlacementTransform>(body, at + 1)?;
                 at += 129;
             }
             _ => return None,
@@ -345,58 +345,18 @@ pub(crate) fn read(
             continue;
         };
         let meta = scan.parsed_metastream(&meta_entry.name)?;
-        if !meta
-            .types
-            .iter()
-            .any(|entry| entry.module == "Fusion" && entry.is_type(TYPE_GUID))
-        {
-            continue;
-        }
-        let types = sole_rows(
-            meta.types
-                .iter()
-                .enumerate()
-                .filter(|(_, ty)| ty.module == "Fusion" && ty.is_type(TYPE_GUID)),
-        );
-        let bytes = scan.entry_bytes(&entry.name)?;
-        for record in crate::metastream::primary_record_frames(&meta, bytes.len())? {
-            let Some(binding) = types.get(&record.entity_id) else {
-                continue;
-            };
-            let Some(ordinal) = binding else {
-                table
-                    .native
-                    .push(&table_name(&entry.name, record.entity_id));
-                continue;
-            };
-            if TableForm::of_version(meta.types[*ordinal].version).is_empty() {
-                table
-                    .native
-                    .push(&table_name(&entry.name, record.entity_id));
-                continue;
+        let index = crate::metastream::RecordIndex::new(scan.entry_bytes(&entry.name)?, &meta)?;
+        for (frame, record) in index.registered("Fusion", TYPE_GUID) {
+            match record.filter(|record| {
+                !TableForm::of_version(record.design_type.version).is_empty()
+                    && carrier_index(record.members) == Some(frame.entity_id)
+            }) {
+                Some(record) => {
+                    let version = Some(record.design_type.version);
+                    register(ctx, &mut table, &entry.name, record.members, version)?;
+                }
+                None => (table.native).push(&table_name(&entry.name, frame.entity_id)),
             }
-            let Some(body) = bytes.get(record.start..record.member_end) else {
-                table
-                    .native
-                    .push(&table_name(&entry.name, record.entity_id));
-                continue;
-            };
-            let class =
-                class_tag(body).and_then(cadmpeg_f3d_native::records::references::tagged_row);
-            let identity = carrier_index(body);
-            if class != Some(*ordinal) || identity != Some(record.entity_id) {
-                table
-                    .native
-                    .push(&table_name(&entry.name, record.entity_id));
-                continue;
-            }
-            register(
-                ctx,
-                &mut table,
-                &entry.name,
-                body,
-                Some(meta.types[*ordinal].version),
-            )?;
         }
     }
     Ok(table)
