@@ -28,7 +28,7 @@ pub(super) fn same_component_path_semantics(
         })
 }
 
-pub(super) fn component_path_features(
+pub(crate) fn component_path_features(
     components: &[FeatureInputComponentPathEntry],
     features: &FeatureIndex<'_>,
 ) -> Vec<String> {
@@ -72,7 +72,7 @@ pub(super) fn component_feature_precedes(
     }
 }
 
-pub(super) fn component_path_input_features(
+pub(crate) fn component_path_input_features(
     components: &[FeatureInputComponentPathEntry],
     features: &FeatureIndex<'_>,
     consumer_ref: &str,
@@ -97,16 +97,11 @@ pub(super) fn component_path_input_features(
     producers
 }
 
-pub(crate) fn surface_selection_producer_features(
-    components: &[FeatureInputComponentPathEntry],
-    terminal_feature_ref: Option<&str>,
-    features: &FeatureIndex<'_>,
-) -> Vec<String> {
-    let mut producers = component_path_features(components, features);
-    if let Some(terminal) = terminal_feature_ref {
-        if !producers.iter().any(|producer| producer == terminal) {
-            producers.push(terminal.to_owned());
-        }
+/// `producers` with the feature `named` that the selection names besides its
+/// path.
+pub(crate) fn with_named_producer(mut producers: Vec<String>, named: Option<&str>) -> Vec<String> {
+    if let Some(named) = named.filter(|named| producers.iter().all(|producer| producer != named)) {
+        producers.push(named.to_owned());
     }
     producers
 }

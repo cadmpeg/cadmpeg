@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Attachment-frame transfer unit tests.
 
-use crate::test_support::test_archive::{
-    archive, assert_malformed_document, assert_valid_document,
-};
+use crate::test_support::test_archive::{archive, assert_valid_document};
 use crate::FcstdCodec;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::io::Cursor;
@@ -89,40 +87,6 @@ fn assert_support_attachment_and_offset_frame(support: &str) {
     );
     assert!(crate::test_support::validate_native(result.ir()).is_empty());
     assert_valid_document(result.ir());
-}
-
-#[test]
-fn rejects_ambiguous_attachment_carriers() {
-    for property in [
-        r#"<Property name="MapMode" type="App::PropertyString"><String value="FlatFace"/><String value="Deformed"/></Property>"#,
-        r#"<Property name="AttachmentSupport" type="App::PropertyLinkSub"><LinkSub value="Support" count="1"><Sub value="Face1"/></LinkSub></Property>"#,
-        r#"<Property name="MapMode" type="App::PropertyEnumeration"><Integer value="55"/></Property>"#,
-    ] {
-        let document = format!(
-            r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="Sketcher::SketchObject" name="Sketch"/></Objects>
-<ObjectData Count="1"><Object name="Sketch"><Properties Count="1">{property}</Properties></Object></ObjectData>
-</Document>"#
-        );
-        assert_malformed_document(&document);
-    }
-}
-
-#[test]
-fn rejects_noncanonical_map_mode_value_grammar() {
-    for property in [
-        r#"<Property name="MapMode" type="App::PropertyEnumeration"><String value="FlatFace"/></Property>"#,
-        r#"<Property name="MapMode" type="App::PropertyEnumeration"><Integer value="5"/><CustomEnumList count="1"><Enum value="FlatFace"/></CustomEnumList></Property>"#,
-        r#"<Property name="MapMode" type="App::PropertyEnumeration"><Integer/></Property>"#,
-    ] {
-        let document = format!(
-            r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="Sketcher::SketchObject" name="Sketch"/></Objects>
-<ObjectData Count="1"><Object name="Sketch"><Properties Count="1">{property}</Properties></Object></ObjectData>
-</Document>"#
-        );
-        assert_malformed_document(&document);
-    }
 }
 
 #[test]

@@ -17,7 +17,7 @@ use crate::CadIr;
 
 const EPS_INTERSECTION_FIXTURE: f64 = 1.0e-9;
 
-pub(crate) fn cyclic_model() -> (CadIr, CurveId, SurfaceId) {
+pub fn cyclic_model() -> (CadIr, CurveId, SurfaceId) {
     let support = SurfaceId::mint("test:model:surface#first").expect("valid identity");
     let other = SurfaceId::mint("test:model:surface#second").expect("valid identity");
     let curve = CurveId::mint("test:model:curve#intersection").expect("valid identity");
@@ -30,9 +30,9 @@ pub(crate) fn cyclic_model() -> (CadIr, CurveId, SurfaceId) {
         (support.clone(), Vector3::new(0.0, 0.0, 1.0)),
         (other.clone(), Vector3::new(0.0, -1.0, 0.0)),
     ] {
-        ir.geometry.surfaces.push(Surface {
+        ir.geometry.surfaces.push(Surface::new(
             id,
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                 crate::geometry::analytic::PlaneSurface::try_new(
                     Point3::new(0.0, 0.0, 0.0),
                     normal,
@@ -40,21 +40,18 @@ pub(crate) fn cyclic_model() -> (CadIr, CurveId, SurfaceId) {
                 )
                 .expect("plane fixture"),
             )),
-            source_object: None,
-        });
+        ));
     }
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: curve.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+    ir.geometry.curves.push(Curve::new(
+        curve.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
             crate::geometry::analytic::LineCurve::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(1.0, 0.0, 0.0),
             )
             .expect("line curve fixture"),
         )),
-        source_object: None,
-    });
+    ));
     ir.geometry
         .add_procedural_curve(
             &curve,

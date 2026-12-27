@@ -49,9 +49,9 @@ fn paste(carriers: &[DesignComponentOccurrence]) -> DesignParameterScope {
             source_occurrence_guid: source.occurrence_guid.clone(),
             copied_occurrence_guid: copy.occurrence_guid.clone(),
             source_transform: first_placement().try_into().unwrap(),
-            source_transform_offset: 0,
+            source_transform_offset: Some(0),
             copied_transform: second_placement().try_into().unwrap(),
-            copied_transform_offset: 0,
+            copied_transform_offset: Some(0),
         });
     }
     scope

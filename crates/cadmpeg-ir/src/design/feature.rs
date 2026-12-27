@@ -551,11 +551,63 @@ impl FeatureOperation {
     }
 
     pub(crate) fn family(&self) -> Option<OperationFamily> {
-        if let Self::Unresolved { family, .. } = self {
-            return Some(*family);
-        }
-        let wire = crate::hash::finite_json::to_json_value(self).ok()?;
-        cadmpeg_core::serde_erase::from_json_value::<OperationFamily>(wire.get("kind")?).ok()
+        Some(match self {
+            Self::Sketch(_) => OperationFamily::Sketch,
+            Self::SpatialSketch(_) => OperationFamily::SpatialSketch,
+            Self::Spreadsheet(_) => OperationFamily::Spreadsheet,
+            Self::Datum(_) => OperationFamily::Datum,
+            Self::Extrude(_) => OperationFamily::Extrude,
+            Self::Revolve(_) => OperationFamily::Revolve,
+            Self::Sweep(_) => OperationFamily::Sweep,
+            Self::HelicalSweep(_) => OperationFamily::HelicalSweep,
+            Self::Rib(_) => OperationFamily::Rib,
+            Self::Primitive(_) => OperationFamily::Primitive,
+            Self::Loft(_) => OperationFamily::Loft,
+            Self::Fillet(_) => OperationFamily::Fillet,
+            Self::Chamfer(_) => OperationFamily::Chamfer,
+            Self::Shell(_) => OperationFamily::Shell,
+            Self::Draft(_) => OperationFamily::Draft,
+            Self::Thicken(_) => OperationFamily::Thicken,
+            Self::Offset(_) => OperationFamily::Offset,
+            Self::Hole(_) => OperationFamily::Hole,
+            Self::Thread(_) => OperationFamily::Thread,
+            Self::Emboss(_) => OperationFamily::Emboss,
+            Self::Dome(_) => OperationFamily::Dome,
+            Self::Decal(_) => OperationFamily::Decal,
+            Self::Pattern(_) => OperationFamily::Pattern,
+            Self::TemplateInstance(_) => OperationFamily::TemplateInstance,
+            Self::Combine(_) => OperationFamily::Combine,
+            Self::Split(_) => OperationFamily::Split,
+            Self::DeleteBodies(_) => OperationFamily::DeleteBodies,
+            Self::ReverseBodies(_) => OperationFamily::ReverseBodies,
+            Self::Extract(_) => OperationFamily::Extract,
+            Self::TransformBodies(_) => OperationFamily::TransformBodies,
+            Self::Flex(_) => OperationFamily::Flex,
+            Self::MoveFaces(_) => OperationFamily::MoveFaces,
+            Self::DeleteFaces(_) => OperationFamily::DeleteFaces,
+            Self::ReplaceFaces(_) => OperationFamily::ReplaceFaces,
+            Self::Graft(_) => OperationFamily::Graft,
+            Self::Patch(_) => OperationFamily::Patch,
+            Self::Knit(_) => OperationFamily::Knit,
+            Self::Unsew(_) => OperationFamily::Unsew,
+            Self::UnsewFaces(_) => OperationFamily::UnsewFaces,
+            Self::Extend(_) => OperationFamily::Extend,
+            Self::ImplicitSweep(_) => OperationFamily::ImplicitSweep,
+            Self::BoundaryFill(_) => OperationFamily::BoundaryFill,
+            Self::Curve(_) => OperationFamily::Curve,
+            Self::Form(_) => OperationFamily::Form,
+            Self::SheetMetal(_) => OperationFamily::SheetMetal,
+            Self::Mesh(_) => OperationFamily::Mesh,
+            Self::Place(_) => OperationFamily::Place,
+            Self::PlaceSet(_) => OperationFamily::PlaceSet,
+            Self::Joint(_) => OperationFamily::Joint,
+            Self::RigidGroup(_) => OperationFamily::RigidGroup,
+            Self::ComponentPattern(_) => OperationFamily::ComponentPattern,
+            Self::MirrorComponents(_) => OperationFamily::MirrorComponents,
+            Self::MaterialRemoval => OperationFamily::MaterialRemoval,
+            Self::Unresolved { family, .. } => *family,
+            Self::Stored { .. } | Self::Native { .. } => return None,
+        })
     }
 }
 
@@ -795,6 +847,15 @@ enum Built<Output, Field> {
     Absent,
 }
 
+impl<Output, Field> Built<Output, Field> {
+    fn solid(self) -> Option<Output> {
+        match self {
+            Self::Solid(output) => Some(output),
+            Self::Joined(_) | Self::Unstated | Self::Absent => None,
+        }
+    }
+}
+
 /// What `$operation` states about the body it builds, borrowed with
 /// `$borrow`.
 macro_rules! built {
@@ -912,18 +973,12 @@ impl FeatureOperation {
     /// that a swept, primitive, or implicit operation builds.
     #[must_use]
     pub fn solid_output(&self) -> Option<&SolidOutput> {
-        match built!(self, &) {
-            Built::Solid(output) => Some(output),
-            Built::Joined(_) | Built::Unstated | Built::Absent => None,
-        }
+        built!(self, &).solid()
     }
 
     /// The output that [`Self::solid_output`] gives, to change it.
     pub fn solid_output_mut(&mut self) -> Option<&mut SolidOutput> {
-        match built!(self, &mut) {
-            Built::Solid(output) => Some(output),
-            Built::Joined(_) | Built::Unstated | Built::Absent => None,
-        }
+        built!(self, &mut).solid()
     }
 
     /// The `Boolean` field of the operation's result.
@@ -977,9 +1032,8 @@ pub fn builds_tool_body(operation: &FeatureOperation) -> Option<bool> {
 }
 
 impl crate::document::Design {
-    pub(crate) fn feature_definitions(
-        &self,
-    ) -> impl Iterator<Item = (&str, &str, &FeatureDefinition)> {
+    #[doc(hidden)]
+    pub fn feature_definitions(&self) -> impl Iterator<Item = (&str, &str, &FeatureDefinition)> {
         let overrides = self
             .configurations
             .iter()

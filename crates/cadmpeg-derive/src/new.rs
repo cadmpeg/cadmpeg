@@ -49,7 +49,7 @@ pub(super) fn derive(input: TokenStream) -> Result<String, String> {
     if matches!(tokens.get(at), Some(TokenTree::Punct(punct)) if punct.as_char() == '<') {
         let end = closing_angle(&tokens, at)
             .map_err(|_| format!("New cannot read the generic parameters of {name}"))?;
-        (declared, arguments) = generics(&name, &tokens[at + 1..end], None)?;
+        (declared, arguments) = generics(&name, &tokens[at + 1..end], None, "New")?;
         at = end + 1;
     }
     let rest = &tokens[at..];

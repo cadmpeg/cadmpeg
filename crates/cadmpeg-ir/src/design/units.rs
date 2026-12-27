@@ -403,6 +403,19 @@ checked_quantity!(
 );
 
 checked_quantity!(
+    /// A finite area in square millimetres.
+    Area, value, true, "an Area is finite"
+);
+
+impl Area {
+    /// Converts a finite real directly into an area in square millimetres.
+    #[must_use]
+    pub const fn from_assigned_real(value: crate::scalar::FiniteReal) -> Self {
+        Self(value.get() + 0.0)
+    }
+}
+
+checked_quantity!(
     /// A positive finite area in square millimetres.
     PositiveArea, value, value > 0.0, "a PositiveArea is finite and positive"
 );

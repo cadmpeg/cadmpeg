@@ -224,7 +224,8 @@ impl UnknownRecord {
         &self.links
     }
 
-    pub(crate) fn id_and_links_mut(&mut self) -> (&str, &mut Vec<String>) {
+    #[doc(hidden)]
+    pub fn id_and_links_mut(&mut self) -> (&str, &mut Vec<String>) {
         (self.id.as_str(), &mut self.links)
     }
 
