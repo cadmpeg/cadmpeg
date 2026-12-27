@@ -774,6 +774,10 @@ impl<S: SketchSpace> SketchRelation<S> {
         value: Option<f64>,
         tolerance: &impl Tolerance,
     ) -> Option<Residual> {
+        let shape = |operand: &Operand<S>| match operand {
+            Operand::Frame(frame) => Shape::of_frame(*frame),
+            other => shape(other),
+        };
         let entity = |id: &S::Entity| shape(&Operand::Entity(id.clone()));
         match self {
             Self::Coincident { a, b } => shape(a)?.meets(shape(b)?, tolerance),

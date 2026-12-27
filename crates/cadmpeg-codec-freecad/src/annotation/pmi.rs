@@ -28,7 +28,7 @@ use cadmpeg_ir::pmi::{
 };
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveReal};
+use cadmpeg_ir::scalar::{Angle, FiniteReal, PositiveReal};
 use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
@@ -1111,17 +1111,11 @@ fn annotation_id(object: &str, part: &str) -> Result<PmiId, CodecError> {
 }
 
 fn quantity_option(value: f64, quantity: Option<PmiQuantity>) -> Option<NativeOption> {
-    match quantity {
-        Some(PmiQuantity::Length) => Some(NativeOption::Length(Dimension::Literal(Length::new(
-            value,
-        )?))),
-        Some(PmiQuantity::Angle) => {
-            Some(NativeOption::Angle(Dimension::Literal(Angle::new(value)?)))
-        }
-        _ => Some(NativeOption::Real(Dimension::Literal(FiniteReal::new(
-            value,
-        )?))),
-    }
+    let value = FiniteReal::new(value)?;
+    Some(match quantity {
+        Some(quantity) => NativeOption::measured(PmiValue::from_parts(value, quantity)),
+        None => NativeOption::Real(Dimension::Literal(value)),
+    })
 }
 
 pub(crate) struct Measurement {

@@ -1108,8 +1108,40 @@ macro_rules! declare_model {
 
         impl Model {
             declare_home_merge!(pub(crate), "model");
+
+            /// Snapshots the `Model` arenas a design projection can mutate.
+            /// Bulk arenas such as tessellations, point clouds, and embedded
+            /// assets are not cloned.
+            pub(crate) fn snapshot_for_projection(&self) -> ProjectionModelSnapshot {
+                ProjectionModelSnapshot {
+                    product_definitions: self.product_definitions.clone(),
+                    occurrences: self.occurrences.clone(),
+                    appearance_bindings: self.appearance_bindings.clone(),
+                    attributes: self.attributes.clone(),
+                    pmi: self.pmi.clone(),
+                }
+            }
+
+            /// Restores the mutable arenas captured by
+            /// [`Self::snapshot_for_projection`].
+            pub(crate) fn restore_projection(&mut self, snapshot: ProjectionModelSnapshot) {
+                self.product_definitions = snapshot.product_definitions;
+                self.occurrences = snapshot.occurrences;
+                self.appearance_bindings = snapshot.appearance_bindings;
+                self.attributes = snapshot.attributes;
+                self.pmi = snapshot.pmi;
+            }
         }
     };
+}
+
+/// Snapshot of the `Model` arenas a design projection can mutate.
+pub(crate) struct ProjectionModelSnapshot {
+    product_definitions: Vec<ProductDefinition>,
+    occurrences: Vec<Occurrence>,
+    appearance_bindings: Vec<AppearanceBinding>,
+    attributes: Vec<SourceAttribute>,
+    pmi: Vec<crate::pmi::PmiAnnotation>,
 }
 
 macro_rules! declare_design {

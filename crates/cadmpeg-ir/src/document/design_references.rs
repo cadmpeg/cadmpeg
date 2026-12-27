@@ -272,17 +272,7 @@ const fn kept_if(changed: bool) -> Fate {
 }
 
 fn target<E>(target: &mut InstanceTarget<E>) -> bool {
-    let mut changed = target.state.take().is_some();
-    for step in target.path.iter_mut().flat_map(|path| path.0.iter_mut()) {
-        if matches!(
-            step.configuration,
-            Some(crate::design::refs::ConfigurationRef::Local(_))
-        ) {
-            step.configuration = None;
-            changed = true;
-        }
-    }
-    changed
+    target.clear_design()
 }
 
 fn targets<E>(listed: &mut [InstanceTarget<E>]) -> bool {

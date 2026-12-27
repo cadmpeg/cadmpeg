@@ -418,3 +418,28 @@ fn line_symmetry_checks_reflected_endpoints() {
     assert!(holds(first.mirrors(mirror_swapped, axis, &tolerances())));
     assert!(!holds(first.mirrors(wrong, axis, &tolerances())));
 }
+
+#[test]
+fn sketch_relation_residual_resolves_frame_operand_itself() {
+    let relation = SketchRelation::<Planar>::Angle {
+        between: AngleOperands::Between([
+            Operand::Entity(entity("a")),
+            Operand::Frame(PrincipalEntity::YAxis),
+        ]),
+        sector: None,
+        value: crate::design::dimension::Dimension::Literal(
+            crate::scalar::Angle::new(FRAC_PI_2).expect("angle"),
+        ),
+    };
+    let line = segment([0.0, 0.0], [2.0, 0.0]);
+    let caller_shape = |operand: &Operand<Planar>| match operand {
+        Operand::Entity(_) => Some(line),
+        Operand::Frame(_) => Some(line),
+        Operand::Model(_) => None,
+    };
+    assert!(holds(relation.residual(
+        caller_shape,
+        Some(FRAC_PI_2),
+        &tolerances()
+    )));
+}
