@@ -35,8 +35,10 @@ use crate::layout::sketch_null_compact_member_head as null_compact;
 use crate::layout::sketch_null_explicit_member_head as null_head;
 use crate::layout::sketch_typed_explicit_member_head as typed_head;
 use crate::loss::F3dLossCode;
+use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::ids::{self, native_stream};
 use cadmpeg_f3d_native::records::sketch_geometry::TextPlacement;
 use cadmpeg_f3d_native::records::{
@@ -1536,15 +1538,9 @@ pub(crate) fn decode_entity_headers(
     scan: &ContainerScan,
 ) -> Result<Vec<DesignEntityHeader>, CodecError> {
     let mut out = Vec::new();
-    let mut entity_modules = HashMap::<&str, HashMap<u64, &str>>::new();
     let types = decode_types(scan)?;
     let mut legacy_sketch_candidates = HashMap::<&str, std::collections::HashSet<u32>>::new();
     for design_type in &types {
-        if let Some(stream) = native_stream(design_type.id()) {
-            for &entity_id in design_type.entities.values() {
-                insert_entity_module(&mut entity_modules, stream, entity_id, &design_type.module);
-            }
-        }
         if design_type.module == DESIGN_MODULE_SKETCH && !is_sketch_geometry_group_type(design_type)
         {
             let Some(stream) = native_stream(design_type.id()) else {
@@ -1566,9 +1562,12 @@ pub(crate) fn decode_entity_headers(
         let bytes = scan.entry_bytes(&entry.name)?;
         let scope = cadmpeg_f3d_native::ids::native_scope(&entry.name);
         let meta_scope = ids::meta_stream_name(&scope);
-        let stream_modules = meta_scope
-            .as_ref()
-            .and_then(|name| entity_modules.get(name.as_str()));
+        let mut modules = FastMap::default();
+        for design_type in super::meta::bulk_stream_types(&types, &entry.name) {
+            for &entity_id in design_type.entities.values() {
+                insert_consistent(&mut modules, entity_id, design_type.module.as_str());
+            }
+        }
         let records = scan.design_record_offsets(&entry.name)?;
         for &raw in records.headers() {
             let start = raw.offset;
@@ -1590,9 +1589,10 @@ pub(crate) fn decode_entity_headers(
                 continue;
             };
             let entity_suffix = entity_id.suffix();
-            let module = stream_modules
-                .and_then(|modules| modules.get(&entity_suffix))
-                .map(|module| (*module).to_owned());
+            let module = modules
+                .get(&entity_suffix)
+                .and_then(|module| *module)
+                .map(str::to_owned);
             let in_sketch_module = module.as_deref() == Some(DESIGN_MODULE_SKETCH);
             let list = if in_sketch_module {
                 decode_reference_list(bytes, end)
@@ -1695,16 +1695,6 @@ pub(crate) fn decode_entity_headers(
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(out)
-}
-
-fn insert_entity_module<'a>(
-    entity_modules: &mut HashMap<&'a str, HashMap<u64, &'a str>>,
-    stream: &'a str,
-    entity_id: u64,
-    module: &'a str,
-) {
-    let stream_modules = entity_modules.entry(stream).or_default();
-    stream_modules.entry(entity_id).or_insert(module);
 }
 
 /// Decode the indexed dynamic-class record headers ([spec §3.1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#31-design-metadata)) that `entities`'
