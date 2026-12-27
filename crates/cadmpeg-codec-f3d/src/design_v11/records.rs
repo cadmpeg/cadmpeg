@@ -386,6 +386,7 @@ macro_rules! declare_records {
             pub(super) design_dimension_null_locus_pairs: DesignDimensionNullLocusPairs,
             pub(super) design_configurations: Vec<DesignConfiguration>,
             pub(super) histories: Vec<AsmHistory>,
+            pub(crate) removed_occurrences: crate::design::decode::removed_occurrences::RemovalTargets,
             pub(super) body_slots: BodySlotIndex,
             pub(super) stored_histories: bool,
             pub(super) body_states: BTreeSet<String>,
@@ -434,6 +435,7 @@ macro_rules! declare_records {
                     component_paths: Vec::new(),
                     histories,
                     body_slots: BodySlotIndex::default(),
+                    removed_occurrences: crate::design::decode::removed_occurrences::RemovalTargets::default(),
                 };
                 records.compact_histories(&[], None);
                 Ok(records)
@@ -487,6 +489,7 @@ macro_rules! declare_records {
                     component_paths: native.design_component_paths,
                     histories: native.asm_histories,
                     body_slots: BodySlotIndex::default(),
+                    removed_occurrences: crate::design::decode::removed_occurrences::RemovalTargets::default(),
                 }
             }
         }

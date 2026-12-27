@@ -1084,7 +1084,7 @@ struct AttemptCore {
     losses: Vec<LossNote>,
     head_consumed: BTreeMap<(String, u64), BodyId>,
     pairs: stored_consumed::PairBodies,
-    unbound: BTreeMap<FeatureId, output_states::Unbound>,
+    unbound: BTreeMap<FeatureId, Vec<output_states::Reported>>,
     inferred: BTreeSet<FeatureId>,
 }
 

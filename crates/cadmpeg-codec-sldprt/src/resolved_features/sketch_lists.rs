@@ -701,6 +701,15 @@ fn unread_head_record(payload: &[u8], offset: usize) -> Option<u16> {
     .then_some(word)
 }
 
+/// Where the object pointer of the external record at `offset` stands. `None` for a record of the
+/// sketch itself.
+pub(super) fn external_pointer(payload: &[u8], offset: usize) -> Option<usize> {
+    let head = RecordHead::at(payload, offset);
+    head.external(payload, offset)
+        .then(|| offset.checked_add(head.pointer))
+        .flatten()
+}
+
 pub(super) fn external_record(payload: &[u8], offset: usize) -> bool {
     RecordHead::at(payload, offset).external(payload, offset)
 }

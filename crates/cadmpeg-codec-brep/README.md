@@ -2,7 +2,7 @@
 
 # cadmpeg-codec-brep
 
-Read-only inspector and decoder for standalone Open CASCADE BRep (`.brep`,
+Inspector, decoder, and text writer for standalone Open CASCADE BRep (`.brep`,
 `.brp`) files using the shared `cadmpeg-brep` parser and topology transfer
 crate.
 
@@ -11,7 +11,10 @@ Supports text (`CASCADE Topology V1..V3`, with or without the
 streams, decoding exact B-rep topology, analytic/NURBS/procedural curves and
 surfaces, parameter-space curves, locations, and triangulations into `CadIr`.
 Because BRep files carry no unit metadata, lengths are assumed to be
-millimeters (`brep/document.units-assumed`).
+millimeters (`brep/document.units-assumed`). `BrepEncoder` writes
+`CASCADE Topology V3` text files with every shown placed body via a
+caller-supplied planner; `cadmpeg-registry` supplies the planner of
+`cadmpeg-codec-freecad`.
 
 <!-- generated: capability brep -->
 

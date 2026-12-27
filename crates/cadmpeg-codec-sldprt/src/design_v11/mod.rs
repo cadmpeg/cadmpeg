@@ -1148,6 +1148,7 @@ pub(crate) fn project(
     });
     design.containers.extend(containers);
     design.features.extend(features);
+    sketches.derive_entities();
     design.sketches.extend(sketches.records);
     design.sketch_entities.extend(sketches.entities);
     design.sketch_constraints.extend(sketches.constraints);
@@ -1256,6 +1257,7 @@ pub(crate) fn project(
             .single_point
             .into_iter()
             .chain(sketches.not_applied)
+            .chain(sketches.projection_rows)
             .collect(),
         annotations: annotations.build(),
     })
