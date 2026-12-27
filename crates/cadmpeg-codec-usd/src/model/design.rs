@@ -14,6 +14,7 @@ use cadmpeg_ir::design::ids::{ContainerId, FeatureId};
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
+use cadmpeg_ir::physics::material_data::MaterialData;
 use cadmpeg_ir::unknown::part::{Cause, GivenUpRecord};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -22,10 +23,11 @@ use super::Builder;
 use crate::design::record::{decode, Data, Element, Link, Property, Sources};
 use crate::design::table::{self, Form, Operand};
 use crate::design::{
-    factor, sketch, Arena, APPEARANCE, ARENAS, BODY, CONSTRAINT, DEFINITION, DESIGN, EDGE, ENTITY,
-    FACE, FEATURE, HISTORY, MATERIAL, MESH, OCCURRENCE, OPERANDS, PARAMETER, PRIM_TYPES,
-    REFERENCES, SKETCH, TOPOLOGY_NAMES, VERTEX,
+    factor, sketch, view, Arena, APPEARANCE, ARENAS, BODY, CONSTRAINT, DEFINITION, DESIGN, EDGE,
+    ENTITY, FACE, FEATURE, HISTORY, MATERIAL, MATERIAL_DATA, MATERIAL_DATA_API, MESH, OCCURRENCE,
+    OPERANDS, PARAMETER, PRIM_TYPES, REFERENCES, SKETCH, TOPOLOGY_NAMES, VERTEX,
 };
+use crate::schema::Issues;
 use crate::stage::{Prim, Stage};
 use crate::text::value::{Components, Typed};
 
@@ -257,6 +259,77 @@ fn operand(form: Form, data: &Data, resolver: &Resolver<'_, '_, '_>) -> Option<O
 
 type Held = BTreeMap<String, Data>;
 
+/// The values of the properties of `prim` that a design schema can state.
+fn held(prim: &Prim<'_>, issues: &mut Issues) -> Held {
+    let mut held = Held::new();
+    for name in prim.property_names() {
+        if !name.starts_with("cadmpeg:") && name != "xformOp:transform" {
+            continue;
+        }
+        let Some(typed) = crate::schema::attribute(prim, name, issues) else {
+            continue;
+        };
+        let mut data = data(typed);
+        if let Some(path) = prim.connections(name).into_iter().next() {
+            data = Some(match data {
+                Some(Data::Real(value)) => Data::Driven(value, path),
+                _ => Data::Driven(f64::NAN, path),
+            });
+        }
+        if let Some(data) = data {
+            held.insert(name.to_owned(), data);
+        }
+    }
+    held
+}
+
+/// The operands of a prim whose records name no prim.
+struct Unlinked;
+
+impl Sources for Unlinked {
+    fn identity(&mut self, _: &Link) -> Result<String, String> {
+        Err("material data names no prim".to_owned())
+    }
+
+    fn parameter(&mut self, path: &str) -> Result<String, String> {
+        Err(format!("{path} drives no value of material data"))
+    }
+}
+
+fn operands(held: &Held, sources: &mut dyn Sources) -> Result<Value, String> {
+    let prefix = format!("{OPERANDS}:");
+    let properties = held.iter().filter_map(|(name, data)| {
+        Some(Property {
+            name: name.strip_prefix(&prefix)?.to_owned(),
+            data: data.clone(),
+        })
+    });
+    decode(properties, sources)
+}
+
+/// The engineering data of a physical material (spec §16.6).
+pub(super) fn material_data(
+    prim: &Prim<'_>,
+    issues: &mut Issues,
+) -> Result<Option<MaterialData>, String> {
+    if !prim.api_schemas().contains(MATERIAL_DATA_API) {
+        return Ok(None);
+    }
+    let held = held(prim, issues);
+    let mut record = operands(&held, &mut Unlinked)?;
+    for (field, _, name) in MATERIAL_DATA {
+        if let Some(text) = token(&held, name) {
+            table::put(&mut record, field, Value::from(text));
+        }
+    }
+    for list in ["other_designations", "similar_to", "sources", "properties"] {
+        if table::at(&record, list).is_none() {
+            table::put(&mut record, list, Value::Array(Vec::new()));
+        }
+    }
+    typed(record).map(Some)
+}
+
 fn token<'h>(held: &'h Held, name: &str) -> Option<&'h str> {
     match held.get(name)? {
         Data::Text(text) => Some(text),
@@ -277,6 +350,8 @@ struct Reading<'r> {
     /// The definition whose design holds the prim.
     owner: String,
     units: f64,
+    /// The camera of the `Camera` prim below a record.
+    camera: Option<Value>,
 }
 
 impl Reading<'_> {
@@ -302,18 +377,13 @@ impl Reading<'_> {
     }
 
     fn record(&self) -> Result<Value, String> {
-        let prefix = format!("{OPERANDS}:");
-        let properties = self.held.iter().filter_map(|(name, data)| {
-            Some(Property {
-                name: name.strip_prefix(&prefix)?.to_owned(),
-                data: data.clone(),
-            })
-        });
-        let mut links = Links {
-            resolver: self.resolver,
-            targets: self.targets(REFERENCES),
-        };
-        decode(properties, &mut links)
+        operands(
+            &self.held,
+            &mut Links {
+                resolver: self.resolver,
+                targets: self.targets(REFERENCES),
+            },
+        )
     }
 
     fn name(&self, record: &mut Value, path: &str) {
@@ -753,25 +823,7 @@ impl Builder<'_, '_, '_, '_> {
         let mut read = Vec::new();
         for prim in prims {
             let since = self.issues.malformed.len();
-            let mut held = Held::new();
-            for name in prim.property_names() {
-                if !name.starts_with("cadmpeg:") && name != "xformOp:transform" {
-                    continue;
-                }
-                let Some(typed) = crate::schema::attribute(prim, name, &mut self.issues) else {
-                    continue;
-                };
-                let mut data = data(typed);
-                if let Some(path) = prim.connections(name).into_iter().next() {
-                    data = Some(match data {
-                        Some(Data::Real(value)) => Data::Driven(value, path),
-                        _ => Data::Driven(f64::NAN, path),
-                    });
-                }
-                if let Some(data) = data {
-                    held.insert(name.to_owned(), data);
-                }
-            }
+            let held = held(prim, &mut self.issues);
             let mut owner = None;
             let mut above = Some(*prim);
             while let Some(at) = above {
@@ -782,15 +834,25 @@ impl Builder<'_, '_, '_, '_> {
                 above = at.parent.and_then(|parent| stage.prims.get(parent));
             }
             let owner = owner.unwrap_or_else(|| crate::ids::stage().to_string());
+            let camera = prim
+                .children
+                .iter()
+                .filter_map(|child| stage.prims.get(*child))
+                .find(|child| child.type_name() == Some(view::CAMERA))
+                .map(|child| view::read(child, self.scale, &mut self.issues))
+                .transpose();
             let reading = Reading {
                 prim,
                 held,
                 resolver: &resolver,
                 owner: owner.clone(),
                 units: self.scale,
+                camera: camera.clone().unwrap_or_default(),
             };
             let malformed = self.issues.malformed.get(since..).unwrap_or_default();
-            let outcome = if malformed.is_empty() {
+            let outcome = if let Err(reason) = camera {
+                Err(reason)
+            } else if malformed.is_empty() {
                 reading.read()
             } else {
                 Err(super::joined(
@@ -958,6 +1020,11 @@ impl Reading<'_> {
                 if arena.scoped {
                     self.scope(&mut record);
                 }
+                if let Some(camera) = &self.camera {
+                    if arena.field == "saved_views" && table::at(&record, "camera").is_none() {
+                        table::put(&mut record, "camera", camera.clone());
+                    }
+                }
                 table::put(&mut record, "id", id);
                 Record::Arena(arena, record)
             }
@@ -1041,7 +1108,9 @@ macro_rules! arenas {
 fn add_record(ir: &mut cadmpeg_ir::CadIr, arena: &Arena, value: Value) -> Result<(), String> {
     arenas!(ir, arena, value,
         design.spreadsheets design.sheet_metal_rules design.programs design.configurations
-        design.arrangements design.publications
+        design.arrangements design.publications design.configuration_rules
+        design.welds design.cable_routes design.motion_studies design.motion_traces
+        design.contact_sets model.saved_views
         model.pmi model.attributes model.presentation_layers model.drawings
         model.declared_measures
         process.setups process.operations process.features process.groups process.tools

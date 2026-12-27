@@ -1903,6 +1903,8 @@ class CadmpegRecord "CadmpegRecord" (
     a spreadsheet, a program, a drawing view, or a manufacturing setup.
     Its content is additional typed properties below cadmpeg:op, by the
     record encoding of the proposal.
+    A saved view can have a child Camera, and a cable route or a motion
+    trace a child BasisCurves with the purpose guide.
     """
 )
 {
@@ -1919,6 +1921,42 @@ class CadmpegRecord "CadmpegRecord" (
     uniform token cadmpeg:record:recordType (
         doc = """
         Type of the record, by its CADIR name in camel case.
+        """
+    )
+}
+
+class "CadmpegMaterialDataAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+        string className = "MaterialDataAPI"
+        token apiSchemaType = "singleApply"
+    }
+    doc = """
+    The engineering data of a physical material. It applies to a Material
+    with PhysicsMaterialAPI. The other designations, the sources, and the
+    properties with their conditions are additional typed properties below
+    cadmpeg:op, by the record encoding of the proposal.
+    """
+)
+{
+    uniform string cadmpeg:material:designation (
+        doc = """
+        Designation of the material, for example the number of a standard.
+        """
+    )
+
+    uniform token cadmpeg:material:family (
+        allowedTokens = [
+            "wood", "polymer", "glass", "metal", "other"
+        ]
+        doc = """
+        Family of the material.
+        """
+    )
+
+    uniform string cadmpeg:material:description (
+        doc = """
+        Description of the material.
         """
     )
 }
