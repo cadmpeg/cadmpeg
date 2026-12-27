@@ -14,7 +14,7 @@ use cadmpeg_ir::design::selection::{Continuity, Propagation};
 use cadmpeg_ir::scalar::{Length, PositiveReal};
 
 use super::{switch, Reader, TurnEnd, Value, OPERAND_CLASSES};
-use crate::design_v11::classes;
+use crate::classes;
 use crate::native::display::stated_text;
 use crate::native::named_records::NamedRecord;
 use crate::native::named_value::StoredValue;

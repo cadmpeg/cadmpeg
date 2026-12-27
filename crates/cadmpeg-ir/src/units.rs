@@ -386,6 +386,24 @@ impl Tolerances {
                 .ok_or_else(|| "angular tolerance must be positive and finite".to_owned())?,
         })
     }
+
+    /// The larger linear and the larger angular tolerance of two parts that
+    /// one document holds.
+    #[must_use]
+    pub fn larger(self, other: Self) -> Self {
+        Self {
+            linear: if other.linear.get() > self.linear.get() {
+                other.linear
+            } else {
+                self.linear
+            },
+            angular: if other.angular.get() > self.angular.get() {
+                other.angular
+            } else {
+                self.angular
+            },
+        }
+    }
 }
 
 const EPS_UNIT_FRAME: f64 = 1.0e-9;
@@ -463,6 +481,18 @@ impl UnitVector3 {
     #[must_use]
     pub fn derived_reference(self) -> Self {
         Self(crate::geometry::derive_reference_direction(self.0))
+    }
+    /// A right-handed pair of unit directions perpendicular to this axis:
+    /// `[u, v]` where `u` is [`Self::derived_reference`] and `v = self × u`.
+    #[must_use]
+    pub fn derived_basis(self) -> [Self; 2] {
+        let reference = self.derived_reference();
+        let binormal = OrthonormalFrame3 {
+            axis: self,
+            reference,
+        }
+        .binormal();
+        [reference, binormal]
     }
     /// The part of `value` perpendicular to this direction: `value` less its
     /// projection onto the direction, at its own length.

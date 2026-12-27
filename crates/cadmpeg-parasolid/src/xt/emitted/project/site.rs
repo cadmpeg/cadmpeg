@@ -1737,7 +1737,7 @@ fn surface_foot(
         trials: REFINED_FOOT_TRIALS,
         reach: REFINED_CHART_NEAR_MM,
     };
-    let foot = foot::surface_foot(&search, target, seed.coordinates(), |[u, v]| {
+    let foot = foot::surface_foot(&search, target, seed.coordinates(), |[u, v], _| {
         super::super::evaluate::solved_surface_partials(ctx, surface, u.get(), v.get())
             .map(|partials| partials.map(FootJet::from))
     })?;
@@ -3409,7 +3409,7 @@ impl<'a> RollingIndex<'a> {
         &self,
         surface: &cadmpeg_ir::ids::SurfaceId,
     ) -> Option<(&'a cadmpeg_ir::geometry::SurfaceGeometry, f64)> {
-        use crate::xt::carrier::blend::{walk_offset_lineage, OffsetStep};
+        use cadmpeg_ir::eval::swept::{walk_offset_lineage, OffsetStep};
         use cadmpeg_ir::geometry::SurfaceGeometry;
         let Ok(result) = walk_offset_lineage(
             surface,
@@ -4285,10 +4285,7 @@ pub fn clear_off_contract_support_pcurves_with_solves(
         let mut owners = HashMap::default();
         for curve in &ir.geometry.curves {
             if let Some(construction) = curve.geometry.procedural_construction() {
-                owners
-                    .entry(construction)
-                    .and_modify(|owner| *owner = None)
-                    .or_insert(Some(curve));
+                cadmpeg_core::decode::insert_unique(&mut owners, construction, curve);
             }
         }
         let mut failing = Vec::new();

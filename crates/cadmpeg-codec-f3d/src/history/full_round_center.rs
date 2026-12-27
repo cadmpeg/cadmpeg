@@ -9,6 +9,7 @@ use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::HashSet;
+use std::hash::BuildHasher;
 
 /// Distance in millimetres within which a face holds the stored center point.
 const CENTER_POINT_TOLERANCE: f64 = 1.0e-6;
@@ -59,9 +60,9 @@ fn center_point(face: &DesignFullRoundFace) -> Point3 {
 
 /// The one face of `deleted` whose plane or cylinder and whose bounds hold
 /// `point`.
-fn deleted_face_at(
+fn deleted_face_at<S: BuildHasher>(
     topology: &AsmHistoricalTopology,
-    deleted: &HashSet<i64>,
+    deleted: &HashSet<i64, S>,
     point: Point3,
 ) -> Option<i64> {
     let mut faces = topology

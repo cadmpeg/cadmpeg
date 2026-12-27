@@ -992,11 +992,7 @@ pub(super) fn try_decode_freeform_surfaces(
             } else {
                 shown_groups
             };
-        let body_selection = admitted!(container::body_selection::bind(
-            scan,
-            &sources,
-            consolidated_shown
-        ));
+        let body_selection = container::body_selection::bind(scan, &sources, consolidated_shown);
         let owned_patch_outcome = if topology_transferred {
             owned_patch::OwnedPatchOutcome {
                 loss: None,
@@ -1849,6 +1845,10 @@ fn freeform_surface_carriers_scoped(
     let resolved =
         crate::families::a5a8::records::a8_surfaces_in_sources(data, sources, &mut a8_refusal)?;
     scoped.unscoped.extend(a8_refusal.take_notes());
+    let extents = sources
+        .iter()
+        .map(|source| crate::wire::records::LogicalExtents::of_source(source))
+        .collect::<Result<Vec<_>, _>>()?;
     let mut a5 = Vec::new();
     for record in records.iter().filter(|record| {
         record.family() == crate::wire::records::ConsolidatedFamily::A && record.class() == 0x34
@@ -1861,11 +1861,9 @@ fn freeform_surface_carriers_scoped(
         )?;
         let notes = local.take_notes();
         if !notes.is_empty() {
-            let pos = sources
+            let pos = extents
                 .get(record.source_index())
-                .and_then(|extents| {
-                    crate::wire::records::physical_offset(extents, record.source_range().start)
-                })
+                .and_then(|extents| extents.physical(record.source_range().start))
                 .unwrap_or_else(|| record.byte_offset());
             scoped.by_a5_offset.entry(pos).or_default().extend(notes);
         }
@@ -1957,16 +1955,12 @@ fn standard_carrier_surface_ids(ir: &CadIr) -> HashMap<u32, Option<SurfaceId>> {
         else {
             continue;
         };
-        if let Some(selected) = by_tag.get_mut(&tag) {
-            *selected = None;
-            continue;
-        }
         let candidate = (!matches!(
             surface.geometry,
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. })
         ))
         .then(|| surface.id.clone());
-        by_tag.insert(tag, candidate);
+        cadmpeg_core::decode::insert_unique_with(&mut by_tag, tag, || candidate);
     }
     by_tag
 }
@@ -2172,7 +2166,7 @@ fn selected_singleton_face_orientation(
     }) {
         return None;
     }
-    crate::native::class61::singleton_face_orientation_bit(data, &pair[0])
+    crate::families::b2::records::singleton_face_orientation_bit(data, &pair[0])
 }
 
 fn append_a5_rolling_ball_pools(

@@ -241,7 +241,7 @@ fn unselected_parameter_complement_does_not_change_primary_chart() {
         |_| {},
         |ctx| {
             let scan =
-                crate::decode::scan(ctx, cadmpeg_core::decode::View::over_retained(&file)).unwrap();
+                crate::scan::scan(ctx, cadmpeg_core::decode::View::over_retained(&file)).unwrap();
             let sources = crate::native::substrate::topology_streams(&scan).unwrap();
             assert_eq!(sources[0], base.as_slice());
             assert!(sources[1].is_empty());

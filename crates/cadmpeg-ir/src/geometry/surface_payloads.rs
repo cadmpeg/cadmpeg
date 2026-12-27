@@ -373,9 +373,17 @@ impl ExtrusionSurfaceConstruction {
     pub fn directrix(&self) -> &CurveId {
         &self.directrix
     }
+    /// Replace the directrix while preserving every other admitted field.
+    pub fn set_directrix(&mut self, directrix: CurveId) {
+        self.directrix = directrix;
+    }
     /// Return the parameter interval.
     pub fn parameter_interval(&self) -> Option<FiniteVector<2>> {
         self.parameter_interval
+    }
+    /// Replace the parameter interval while preserving every other admitted field.
+    pub fn set_parameter_interval(&mut self, parameter_interval: Option<FiniteVector<2>>) {
+        self.parameter_interval = parameter_interval;
     }
     /// Return the direction.
     pub fn direction(&self) -> &FiniteVector3 {
@@ -627,6 +635,10 @@ impl RevolutionSurfaceConstruction {
     pub fn directrix(&self) -> &CurveId {
         &self.directrix
     }
+    /// Replace the directrix while preserving every other admitted field.
+    pub fn set_directrix(&mut self, directrix: CurveId) {
+        self.directrix = directrix;
+    }
     /// Return the admitted axis origin.
     #[must_use]
     pub const fn axis_origin(&self) -> FinitePoint3 {
@@ -660,6 +672,13 @@ impl RevolutionSurfaceConstruction {
     /// [`Self::angular_interval`].
     pub const fn parameter_interval(&self) -> Option<IncreasingParameterInterval> {
         self.parameter_interval
+    }
+    /// Replace the parameter interval while preserving every other admitted field.
+    pub fn set_parameter_interval(
+        &mut self,
+        parameter_interval: Option<IncreasingParameterInterval>,
+    ) {
+        self.parameter_interval = parameter_interval;
     }
     /// Whether the first surface parameter turns about the axis.
     pub fn transposed(&self) -> &bool {
@@ -827,6 +846,10 @@ impl OffsetSurfaceConstruction {
     pub fn distance(&self) -> FiniteReal {
         self.distance
     }
+    /// Replace the signed offset distance while preserving every other field.
+    pub fn set_distance(&mut self, distance: FiniteReal) {
+        self.distance = distance;
+    }
     /// Return the ASM record, when one was stated.
     pub fn asm(&self) -> Option<&OffsetAsm<FiniteReal>> {
         self.asm.as_ref()
@@ -986,9 +1009,17 @@ impl SubsetSurfaceConstruction {
     pub fn support(&self) -> &SurfaceId {
         &self.support
     }
+    /// Replace the support identity while preserving every other field.
+    pub fn set_support(&mut self, support: SurfaceId) {
+        self.support = support;
+    }
     /// Return the parameter ranges.
     pub fn parameter_ranges(&self) -> [DirectedParameterRange; 2] {
         self.parameter_ranges
+    }
+    /// Replace the parameter ranges while preserving every other field.
+    pub fn set_parameter_ranges(&mut self, parameter_ranges: [DirectedParameterRange; 2]) {
+        self.parameter_ranges = parameter_ranges;
     }
     /// Return the u sense.
     pub fn u_sense(&self) -> &Option<bool> {
@@ -1063,9 +1094,17 @@ impl ParallelOffsetSurfaceConstruction {
     pub fn support(&self) -> &SurfaceId {
         &self.support
     }
+    /// Replace the support identity while preserving every other field.
+    pub fn set_support(&mut self, support: SurfaceId) {
+        self.support = support;
+    }
     /// Return the distance.
     pub fn distance(&self) -> FiniteReal {
         self.distance
+    }
+    /// Replace the signed offset distance while preserving every other field.
+    pub fn set_distance(&mut self, distance: FiniteReal) {
+        self.distance = distance;
     }
     /// Return the self intersect.
     pub fn self_intersect(&self) -> &Option<bool> {
@@ -1198,6 +1237,10 @@ impl AxisRevolutionSurfaceConstruction {
     /// Return the directrix.
     pub fn directrix(&self) -> &CurveId {
         &self.directrix
+    }
+    /// Replace the directrix while preserving every other admitted field.
+    pub fn set_directrix(&mut self, directrix: CurveId) {
+        self.directrix = directrix;
     }
     /// Return the admitted axis origin.
     #[must_use]

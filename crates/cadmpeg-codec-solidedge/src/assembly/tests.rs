@@ -870,3 +870,61 @@ fn non_assembly_cluster_with_sites_and_no_collection_adds_no_occurrence_warning(
     assert!(occurrences(&with_ref).is_empty());
     assert_eq!(count(&with_ref, "assembly.occurrence-unread"), 1);
 }
+
+#[test]
+fn corrupt_structure_list_falls_back_to_visibility_table() {
+    use crate::test_support::{assembly_streams, document_of};
+
+    let specs = [20, 21, 22].map(|id| OccurrenceSpec::at_identity(id, SITE));
+    let words = [
+        2,
+        0x9000_0000,
+        0,
+        0,
+        2,
+        0x24,
+        4,
+        1,
+        0x25,
+        4,
+        0,
+        3,
+        0x4000_0001,
+        0,
+        20,
+        0x8000_000D,
+        0x9000_0002,
+        0,
+        21,
+        1,
+        0x24,
+        4,
+        1,
+        1,
+        0x4000_0002,
+        0,
+        20,
+        0x4008_0003,
+        0,
+        22,
+        0x8000_0074,
+        0x8000_0018,
+        0x155,
+    ];
+    let bytes = document_of(&assembly_streams(
+        &[20, 21, 22],
+        &specs,
+        &[site()],
+        Some(vec![0xFF, 0xFF, 0xFF, 0xFF]),
+        Some(words_bytes(&words)),
+    ));
+    let result = decode(bytes);
+    assert_eq!(
+        visible_states(&result),
+        [Some(true), Some(false), Some(false)]
+    );
+    for occurrence in occurrences(&result) {
+        assert_eq!(occurrence.suppressed, None);
+    }
+    assert_eq!(count(&result, "assembly.visibility-unread"), 1);
+}

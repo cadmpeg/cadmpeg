@@ -3781,7 +3781,7 @@ mod tests {
             |ctx| {
                 let root = cadmpeg_core::decode::View::over_retained(&bytes);
 
-                let scan = crate::decode::scan(ctx, root).unwrap();
+                let scan = crate::scan::scan(ctx, root).unwrap();
                 let xt_streams = crate::parasolid::xt_streams(&scan.streams);
                 let mut parsed = cadmpeg_parasolid::xt::graph::ParsedStreams::parse(
                     &xt_streams,

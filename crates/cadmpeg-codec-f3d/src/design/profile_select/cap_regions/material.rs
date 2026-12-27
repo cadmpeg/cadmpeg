@@ -28,7 +28,6 @@ use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::math::planar::segment::PlanarSegment;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
-use super::joined::body_faces;
 use super::{
     atomic_sketch_regions_cached, boundary_use_carrier_indexed, carrier_pieces_contain,
     chosen_regions, distance, edge_piece, full_circle, oriented_loops, refined_samples,
@@ -40,6 +39,7 @@ use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profile_select::{ResolvedProfileSelection, ScopedExtrudeProfileResolution};
 use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion};
 use crate::design::sketches::{Sketch, SketchEntity};
+use cadmpeg_f3d_native::history_records::body_index::CompleteBodyIndex;
 
 const PERPENDICULAR_WALL: f64 = 1.0e-9;
 // resource-cap: MAX_COLUMN_FACES = 4
@@ -175,6 +175,7 @@ struct State<'a> {
     frame: &'a PlaneFrame,
     topology: &'a AsmHistoricalTopology,
     index: HistoricalTopologyIndex<'a>,
+    bodies: CompleteBodyIndex<'a>,
     cones: FastMap<i64, Option<&'a AsmHistoricalCone>>,
     envelopes: FastMap<i64, Option<&'a AsmHistoricalEnvelope>>,
     edge_envelopes: FastMap<i64, Option<&'a AsmHistoricalEnvelope>>,
@@ -211,6 +212,7 @@ impl<'a> State<'a> {
             frame,
             topology,
             index: HistoricalTopologyIndex::new(topology),
+            bodies: CompleteBodyIndex::new(topology),
             cones,
             envelopes,
             edge_envelopes,
@@ -285,7 +287,7 @@ impl<'a> State<'a> {
     /// surface.
     fn covers(&self, body: i64) -> Option<Vec<CoverFace>> {
         let mut covers = Vec::new();
-        for face in body_faces(self.topology, body)? {
+        for face in self.bodies.sole_owner_body_faces(body)? {
             if let Reading::Cover(cover) = self.face(face)? {
                 covers.push(CoverFace {
                     face,
@@ -471,10 +473,11 @@ fn changed_bodies(
     topology: &AsmHistoricalTopology,
     changed: &FastSet<i64>,
 ) -> Option<FastSet<i64>> {
+    let index = CompleteBodyIndex::new(topology);
     let mut bodies = FastSet::default();
     let mut owned = 0;
     for body in &topology.bodies {
-        let faces = body_faces(topology, *body)?;
+        let faces = index.sole_owner_body_faces(*body)?;
         let count = faces.iter().filter(|face| changed.contains(*face)).count();
         if count > 0 {
             bodies.insert(*body);
@@ -599,7 +602,7 @@ impl Change {
                 .filter(|body| bodies.contains(*body))
             {
                 let mut covers = Vec::new();
-                for face in body_faces(state.topology, *body)? {
+                for face in state.bodies.sole_owner_body_faces(*body)? {
                     match state.face(face)? {
                         Reading::Cover(cover) => covers.push(CoverFace {
                             face,

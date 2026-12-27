@@ -41,6 +41,7 @@ pub(crate) mod hem_fixture;
 pub(crate) mod inline_mesh_fixture;
 pub(crate) mod mesh_design_fixture;
 pub(crate) mod mesh_feature;
+pub(crate) mod occurrence_tree;
 pub(crate) mod operand_records;
 pub(crate) mod origin_types;
 pub(crate) mod own_path_fixture;
@@ -702,6 +703,7 @@ pub(crate) mod work_point;
 
 pub(crate) mod component_body_fixture;
 pub(crate) mod component_design;
+pub(crate) mod remove_instance;
 pub(crate) mod roster_design;
 
 pub(crate) mod round_trip;

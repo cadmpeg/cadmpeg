@@ -53,8 +53,18 @@ GENERATED_ID_OWNERS = {
     "creo": GeneratedIdOwner(
         Path("crates/cadmpeg-codec-creo/src/dialect/registry_ids.rs"), "pub(crate)"
     ),
+    "dgn": GeneratedIdOwner(
+        Path("crates/cadmpeg-codec-dgn/src/dialect/registry_ids.rs"), "pub(crate)"
+    ),
     "dwg": GeneratedIdOwner(
         Path("crates/cadmpeg-codec-dwg/src/dialect/registry_ids.rs"), "pub(crate)"
+    ),
+    "zw3d": GeneratedIdOwner(
+        Path("crates/cadmpeg-codec-zw3d/src/dialect/registry_ids.rs"), "pub(crate)"
+    ),
+    "plasticity": GeneratedIdOwner(
+        Path("crates/cadmpeg-codec-plasticity/src/dialect/registry_ids.rs"),
+        "pub(crate)",
     ),
     "f3d": GeneratedIdOwner(
         Path("crates/cadmpeg-codec-f3d/src/dialect/registry_ids.rs"), "pub(crate)"

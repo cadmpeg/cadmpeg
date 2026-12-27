@@ -13,7 +13,7 @@
 
 use proc_macro::{Delimiter, Spacing, TokenStream, TokenTree};
 
-use super::{names_serde, transparent};
+use super::attrs::{items, outer_serde_attrs, split, unwrapped, Item};
 
 struct Enumeration {
     name: String,
@@ -55,12 +55,6 @@ struct Field {
     ty: Vec<TokenTree>,
 }
 
-struct Item {
-    key: String,
-    text: String,
-    value: Option<TokenTree>,
-}
-
 pub(super) fn derive(input: TokenStream) -> Result<String, String> {
     parse(input).map(|enumeration| expand(&enumeration))
 }
@@ -68,7 +62,7 @@ pub(super) fn derive(input: TokenStream) -> Result<String, String> {
 fn parse(input: TokenStream) -> Result<Enumeration, String> {
     let tokens: Vec<TokenTree> = input.into_iter().collect();
     let mut at = 0;
-    let container = attributes(&tokens, &mut at)?;
+    let container = outer_serde_attrs(&tokens, &mut at, "DeserializeTagged")?;
     let keyword = tokens[at..].iter().position(|token| {
         matches!(token, TokenTree::Ident(ident)
             if ["enum", "struct", "union"].contains(&&*ident.to_string()))
@@ -112,7 +106,7 @@ fn parse(input: TokenStream) -> Result<Enumeration, String> {
         variants: Vec::new(),
     };
     let mut stated_bound = None;
-    for item in container.into_iter().flatten() {
+    for item in container.into_iter().flat_map(|attr| attr.items) {
         match item.key.as_str() {
             "tag" => enumeration.tag = literal(&item)?,
             "content" => enumeration.content = Some(literal(&item)?),
@@ -146,7 +140,7 @@ fn deserialize_bound(item: &Item) -> Result<Option<String>, String> {
     let Some(TokenTree::Group(group)) = item.value.as_ref().map(unwrapped) else {
         return Err("DeserializeTagged cannot read serde `bound`".to_owned());
     };
-    for inner in items(group.stream())? {
+    for inner in items(group.stream(), "DeserializeTagged")? {
         if inner.key == "deserialize" {
             return literal(&inner).map(Some);
         }
@@ -222,72 +216,6 @@ fn split_predicates(text: &str) -> Vec<&str> {
     parts
 }
 
-pub(super) fn unwrapped(token: &TokenTree) -> TokenTree {
-    let mut tokens = transparent(token.clone().into()).into_iter();
-    match (tokens.next(), tokens.next()) {
-        (Some(only), None) => only,
-        _ => token.clone(),
-    }
-}
-
-/// Reads the outer attributes at `tokens[*at..]`, advancing `at` past them,
-/// and returns the arguments of each `#[serde(...)]` among them.
-fn attributes(tokens: &[TokenTree], at: &mut usize) -> Result<Vec<Vec<Item>>, String> {
-    let mut serde = Vec::new();
-    while matches!(tokens.get(*at), Some(TokenTree::Punct(punct)) if punct.as_char() == '#') {
-        let Some(TokenTree::Group(group)) = tokens.get(*at + 1) else {
-            return Err("DeserializeTagged cannot read an attribute".to_owned());
-        };
-        *at += 2;
-        let meta = transparent(group.stream());
-        let mut parts = meta.clone().into_iter();
-        let head = parts.next().as_ref().map(ToString::to_string);
-        match head.as_deref() {
-            Some("serde") => match parts.next() {
-                Some(TokenTree::Group(arguments))
-                    if arguments.delimiter() == Delimiter::Parenthesis =>
-                {
-                    serde.push(items(arguments.stream())?);
-                }
-                _ => return Err("DeserializeTagged cannot read a serde attribute".to_owned()),
-            },
-            Some("cfg_attr") if names_serde(&meta) => {
-                return Err(
-                    "DeserializeTagged reads serde attributes stated without a condition"
-                        .to_owned(),
-                )
-            }
-            Some("cfg") => {
-                return Err("DeserializeTagged reads items stated without a condition".to_owned())
-            }
-            _ => {}
-        }
-    }
-    Ok(serde)
-}
-
-fn items(stream: TokenStream) -> Result<Vec<Item>, String> {
-    let tokens: Vec<TokenTree> = stream.into_iter().collect();
-    let mut found = Vec::new();
-    for part in split(&tokens, false) {
-        let Some(TokenTree::Ident(key)) = part.first() else {
-            return Err("DeserializeTagged cannot read a serde argument".to_owned());
-        };
-        let value = match part {
-            [_] => None,
-            [_, TokenTree::Punct(punct), value] if punct.as_char() == '=' => Some(value.clone()),
-            [_, group @ TokenTree::Group(_)] => Some(group.clone()),
-            _ => return Err(format!("DeserializeTagged cannot read serde `{key}`")),
-        };
-        found.push(Item {
-            key: key.to_string(),
-            text: part.iter().cloned().collect::<TokenStream>().to_string(),
-            value,
-        });
-    }
-    Ok(found)
-}
-
 fn literal(item: &Item) -> Result<String, String> {
     let refused = || {
         format!(
@@ -306,32 +234,6 @@ fn literal(item: &Item) -> Result<String, String> {
         Some(inner) if !inner.contains('\\') => Ok(inner.to_owned()),
         _ => Err(refused()),
     }
-}
-
-pub(super) fn split(tokens: &[TokenTree], angles: bool) -> Vec<&[TokenTree]> {
-    let mut parts = Vec::new();
-    let mut depth = 0_usize;
-    let mut start = 0;
-    let mut arrow = false;
-    for (index, token) in tokens.iter().enumerate() {
-        if let TokenTree::Punct(punct) = token {
-            match punct.as_char() {
-                '<' if angles => depth += 1,
-                '>' if angles && !arrow && depth > 0 => depth -= 1,
-                ',' if depth == 0 => {
-                    parts.push(&tokens[start..index]);
-                    start = index + 1;
-                }
-                _ => {}
-            }
-            arrow = punct.as_char() == '-' && punct.spacing() == Spacing::Joint;
-        } else {
-            arrow = false;
-        }
-    }
-    parts.push(&tokens[start..]);
-    parts.retain(|part| !part.is_empty());
-    parts
 }
 
 pub(super) fn closing_angle(tokens: &[TokenTree], open: usize) -> Result<usize, String> {
@@ -405,7 +307,7 @@ fn variants(owner: &str, body: TokenStream) -> Result<Vec<Variant>, String> {
     let mut found = Vec::new();
     for part in split(&tokens, false) {
         let mut at = 0;
-        let serde = attributes(part, &mut at)?;
+        let serde = outer_serde_attrs(part, &mut at, "DeserializeTagged")?;
         let name = match part.get(at).map(unwrapped) {
             Some(TokenTree::Ident(ident)) => ident.to_string(),
             _ => {
@@ -434,7 +336,7 @@ fn variants(owner: &str, body: TokenStream) -> Result<Vec<Variant>, String> {
             deserialize_with: None,
             shape,
         };
-        for item in serde.into_iter().flatten() {
+        for item in serde.into_iter().flat_map(|attr| attr.items) {
             match item.key.as_str() {
                 "rename" | "alias" => variant.names.push(item.text),
                 "deserialize_with" if matches!(variant.shape, Shape::Unit) => {
@@ -468,7 +370,10 @@ fn newtype(owner: &str, variant: &str, stream: TokenStream) -> Result<Shape, Str
     };
     let mut at = 0;
     let mut reader = None;
-    for item in attributes(part, &mut at)?.into_iter().flatten() {
+    for item in outer_serde_attrs(part, &mut at, "DeserializeTagged")?
+        .into_iter()
+        .flat_map(|attr| attr.items)
+    {
         match item.key.as_str() {
             "deserialize_with" => reader = Some(literal(&item)?),
             "with" => reader = Some(format!("{}::deserialize", literal(&item)?)),
@@ -488,37 +393,10 @@ fn fields(owner: &str, variant: &str, stream: TokenStream) -> Result<Vec<Field>,
     let mut found = Vec::new();
     for part in split(&tokens, true) {
         let mut at = 0;
-        let mut serde = Vec::new();
-        while matches!(part.get(at), Some(TokenTree::Punct(punct)) if punct.as_char() == '#') {
-            let Some(TokenTree::Group(group)) = part.get(at + 1) else {
-                return Err(format!(
-                    "DeserializeTagged cannot read a field of {owner}::{variant}"
-                ));
-            };
-            let meta = transparent(group.stream());
-            let head = meta
-                .clone()
-                .into_iter()
-                .next()
-                .as_ref()
-                .map(ToString::to_string);
-            match head.as_deref() {
-                Some("serde") => serde.push(format!("#[{meta}]")),
-                Some("cfg_attr") if names_serde(&meta) => {
-                    return Err(
-                        "DeserializeTagged reads serde attributes stated without a condition"
-                            .to_owned(),
-                    )
-                }
-                Some("cfg") => {
-                    return Err(
-                        "DeserializeTagged reads items stated without a condition".to_owned()
-                    )
-                }
-                _ => {}
-            }
-            at += 2;
-        }
+        let serde = outer_serde_attrs(part, &mut at, "DeserializeTagged")?
+            .into_iter()
+            .map(|attr| attr.raw)
+            .collect();
         let name = match part.get(at).map(unwrapped) {
             Some(TokenTree::Ident(ident)) => ident.to_string(),
             _ => {

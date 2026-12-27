@@ -5,18 +5,17 @@ pub(crate) mod constraints;
 pub(crate) mod frame;
 pub(crate) mod geometry;
 pub(crate) mod outer_sheet;
-pub(crate) mod record;
 
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::{unique_index, DecodeContext};
 use cadmpeg_core::CodecError;
 
-use crate::decode::ModelingGraphScope;
 use crate::design_feature::DesignFeatureTransfer;
 use crate::native::named_records::{NamedRecord, NamedRecords};
 use crate::native::{CatiaDesignObject, CatiaNative};
-use record::SketchRecord;
+use crate::object_graph::ModelingGraphScope;
+use crate::sketch_record::SketchRecord;
 
 pub(crate) fn transfer<'a>(
     ctx: &DecodeContext<'_>,

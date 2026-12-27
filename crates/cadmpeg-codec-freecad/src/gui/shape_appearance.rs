@@ -71,7 +71,14 @@ pub(super) fn transfer_shape_appearances(
             None => Vec::new(),
         };
         let faces = Subelements::of(object_id, Subelement::Face, lookups)?;
-        let spread = faces.spread(materials.len());
+        let spread = match faces.spread(materials.len()) {
+            Spread::Mismatch { mapped }
+                if mapped > 0 && is_uniform(materials) && !body_ids.is_empty() =>
+            {
+                Spread::Whole
+            }
+            other => other,
+        };
         match spread {
             Spread::Whole => retired.retire(object_appearance_id(&provider_key)?),
             Spread::Each => {}
@@ -91,6 +98,11 @@ pub(super) fn transfer_shape_appearances(
                 continue;
             }
         }
+        let materials = if spread == Spread::Whole {
+            &materials[..1]
+        } else {
+            materials.as_slice()
+        };
         for (index, material) in materials.iter().enumerate() {
             let appearance_id = shape_material_appearance_id(&provider_key, index)?;
             plan.appearances.push(material_appearance(
@@ -132,6 +144,23 @@ pub(super) fn transfer_shape_appearances(
     }
     retired.apply(plan);
     Ok(())
+}
+
+fn is_uniform(materials: &[GuiMaterial]) -> bool {
+    let Some(first) = materials.first() else {
+        return false;
+    };
+    materials[1..].iter().all(|material| {
+        material.ambient == first.ambient
+            && material.diffuse == first.diffuse
+            && material.specular == first.specular
+            && material.emissive == first.emissive
+            && material.shininess.get() == first.shininess.get()
+            && material.transparency.get() == first.transparency.get()
+            && material.image == first.image
+            && material.image_path == first.image_path
+            && material.uuid == first.uuid
+    })
 }
 
 pub(super) fn material_appearance(

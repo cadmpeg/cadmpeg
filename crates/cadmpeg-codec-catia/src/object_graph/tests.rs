@@ -517,8 +517,8 @@ fn a_long_interior_fe_run_is_read_once() {
 
 #[test]
 fn complete_list_members_require_one_more_than_the_member_count() {
-    use crate::native::feature_tree::CatiaFieldToken;
     use crate::object_graph::{complete_list_members, ListItem};
+    use crate::wire::tokens::CatiaFieldToken;
 
     let items = [
         ListItem::Reference {
@@ -745,7 +745,7 @@ fn nonzero_opener_object_list_reads_prefixed_descriptor_and_field_members() {
             vec![
                 ListItem::FieldOf {
                     value: 3,
-                    field: crate::native::feature_tree::CatiaFieldToken::Tag(0x35),
+                    field: crate::wire::tokens::CatiaFieldToken::Tag(0x35),
                     offset: 2,
                 },
                 ListItem::Reference {
@@ -764,7 +764,7 @@ fn nonzero_opener_object_list_reads_prefixed_descriptor_and_field_members() {
             vec![
                 ListItem::FieldOf {
                     value: 0,
-                    field: crate::native::feature_tree::CatiaFieldToken::Tag(0x35),
+                    field: crate::wire::tokens::CatiaFieldToken::Tag(0x35),
                     offset: 2,
                 },
                 ListItem::Reference {
