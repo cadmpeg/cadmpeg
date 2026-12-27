@@ -27,21 +27,7 @@ WRITTEN = {
 }
 # Crates whose literals are not rewritten yet. Remove a crate with its last
 # full literal, and add none.
-UNFINISHED = frozenset({
-    "cadmpeg-asm",
-    "cadmpeg-codec-freecad",
-    "cadmpeg-codec-iges",
-    "cadmpeg-codec-rhino",
-    "cadmpeg-codec-sldprt",
-    "cadmpeg-ir",
-    "cadmpeg-lower",
-    "cadmpeg-measure",
-    "cadmpeg-parasolid",
-    "cadmpeg-protein",
-    "cadmpeg-registry",
-    "cadmpeg-tessellate",
-    "cadmpeg-test-support",
-})
+UNFINISHED = frozenset({"cadmpeg-codec-freecad", "cadmpeg-codec-sldprt", "cadmpeg-ir"})
 UNSTATED = re.compile(
     r"(?:None|(?:std::vec::)?Vec::new\(\)|vec!\[\s*\]|"
     r"(?:\w+::)*(?:BTreeMap|BTreeSet|NativeOptions)::new\(\)|"
