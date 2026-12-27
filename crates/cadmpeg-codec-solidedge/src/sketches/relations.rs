@@ -17,6 +17,7 @@ use cadmpeg_ir::design::ops::sketch::{
     SketchEntity, SketchRelation,
 };
 use cadmpeg_ir::design::selection::PrincipalEntity;
+use cadmpeg_ir::design::sketch_measure::Shape;
 use cadmpeg_ir::ids::IdentityKey;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::units::FinitePoint2;
@@ -44,7 +45,7 @@ pub(super) const SEL_CENTER: u32 = 0x4;
 pub(super) const SEL_MIDPOINT: u32 = 0x20;
 
 const EPS_DIR: f64 = 1e-6;
-const EPS_ORIGIN_FIT_MM: f64 = 1e-2;
+const EPS_POINT_FIT_MM: f64 = 1e-2;
 
 pub(super) enum MemberOutcome {
     Emitted,
@@ -464,12 +465,21 @@ fn project_keypoint(
     )
 }
 
-fn origin_fit(kind: PointRelationKind, (u, v): (f64, f64)) -> bool {
+fn points_fit(kind: PointRelationKind, (u, v): (f64, f64)) -> bool {
     match kind {
-        PointRelationKind::Coincident => u.hypot(v) <= EPS_ORIGIN_FIT_MM,
-        PointRelationKind::Horizontal => v.abs() <= EPS_ORIGIN_FIT_MM,
-        PointRelationKind::Vertical => u.abs() <= EPS_ORIGIN_FIT_MM,
+        PointRelationKind::Coincident => u.hypot(v) <= EPS_POINT_FIT_MM,
+        PointRelationKind::Horizontal => v.abs() <= EPS_POINT_FIT_MM,
+        PointRelationKind::Vertical => u.abs() <= EPS_POINT_FIT_MM,
     }
+}
+
+/// Whether the saved point is off the line or the circle of `curve`. Another
+/// curve does not decide it.
+fn misses_curve(point: Option<(f64, f64)>, curve: &PlanarCurve) -> bool {
+    point
+        .zip(Shape::of_planar(curve))
+        .and_then(|((u, v), curve)| Shape::point([u, v]).meets(curve, &dimensions::SavedGeometry))
+        .is_some_and(|residual| !residual.holds() && residual.off() > EPS_POINT_FIT_MM)
 }
 
 fn build_point_relation(
@@ -500,6 +510,16 @@ fn project_points(
         ) else {
             return Ok(MemberOutcome::Unread("unsupported keypoint selector"));
         };
+        if let (Some(a), Some(b)) = (
+            rctx.keypoints.coords(&plan_a),
+            rctx.keypoints.coords(&plan_b),
+        ) {
+            if !points_fit(kind, (a.0 - b.0, a.1 - b.1)) {
+                return Ok(MemberOutcome::Disagrees(
+                    "the saved points do not have the relation",
+                ));
+            }
+        }
         let a = rctx.keypoints.realize(rctx.ctx, plan_a, rctx.out)?;
         let b = rctx.keypoints.realize(rctx.ctx, plan_b, rctx.out)?;
         rctx.emit(
@@ -528,7 +548,7 @@ fn project_points(
             if rctx
                 .keypoints
                 .coords(&plan)
-                .is_some_and(|coords| origin_fit(kind, coords))
+                .is_some_and(|coords| points_fit(kind, coords))
             {
                 let entity = rctx.keypoints.realize(rctx.ctx, plan, rctx.out)?;
                 let (a, b) = if proxy_first {
@@ -579,8 +599,13 @@ fn project_point_on(
         }
         return Ok(MemberOutcome::Unread("unsupported keypoint selector"));
     };
-    if let Some((curve_id, _)) = rctx.sketch.curves.get(&curve) {
+    if let Some((curve_id, saved)) = rctx.sketch.curves.get(&curve) {
         let curve_id = curve_id.clone();
+        if misses_curve(rctx.keypoints.coords(&plan_a), saved) {
+            return Ok(MemberOutcome::Disagrees(
+                "the saved point is not on the curve",
+            ));
+        }
         let a = rctx.keypoints.realize(rctx.ctx, plan_a, rctx.out)?;
         rctx.emit(
             constraint_id(rctx.source_profile, object.id),
@@ -603,7 +628,7 @@ fn project_point_on(
         if rctx
             .keypoints
             .coords(&plan_a)
-            .is_some_and(|coords| line.signed_distance(coords).abs() <= EPS_ORIGIN_FIT_MM)
+            .is_some_and(|coords| line.signed_distance(coords).abs() <= EPS_POINT_FIT_MM)
         {
             let a = rctx.keypoints.realize(rctx.ctx, plan_a, rctx.out)?;
             rctx.emit(
@@ -677,7 +702,7 @@ fn project_intersect(
     ) else {
         return Ok(MemberOutcome::Unread("unexpected record length"));
     };
-    let (true, Some((c1, _)), Some((c2, _))) = (
+    let (true, Some((c1, saved_1)), Some((c2, saved_2))) = (
         rctx.sketch.curves.contains_key(&target),
         rctx.sketch.curves.get(&first),
         rctx.sketch.curves.get(&second),
@@ -690,6 +715,12 @@ fn project_intersect(
     let Some(plan_pt) = rctx.keypoints.plan(rctx.sketch, target, sel) else {
         return Ok(MemberOutcome::Unread("unsupported keypoint selector"));
     };
+    let coords = rctx.keypoints.coords(&plan_pt);
+    if misses_curve(coords, saved_1) || misses_curve(coords, saved_2) {
+        return Ok(MemberOutcome::Disagrees(
+            "the saved point is not on both curves",
+        ));
+    }
     let point = rctx.keypoints.realize(rctx.ctx, plan_pt, rctx.out)?;
     for (curve, index) in [(c1, 0_u32), (c2, 1_u32)] {
         rctx.emit(

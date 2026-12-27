@@ -478,7 +478,9 @@ impl Shape {
         }
     }
 
-    fn meets(self, other: Self, tolerance: &impl Tolerance) -> Option<Residual> {
+    /// A point that is another point or that lies on a line or a circle.
+    #[must_use]
+    pub fn meets(self, other: Self, tolerance: &impl Tolerance) -> Option<Residual> {
         match (self, other) {
             (Self::Point(first), Self::Point(second)) => {
                 Some(Residual::positions(first, second, tolerance))
