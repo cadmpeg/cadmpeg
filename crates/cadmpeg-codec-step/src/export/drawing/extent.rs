@@ -222,7 +222,7 @@ fn face_bounds<'a>(
     edges: &mut HashSet<&'a str>,
     bounds: &mut Bounds,
 ) -> Option<()> {
-    let mut uses = HashMap::<&str, usize>::new();
+    let mut uses = HashMap::<&str, Option<()>>::new();
     for id in face.loops.stated() {
         let boundary = b.loops.get(id.as_str()).copied()?;
         for vertex in boundary.vertices() {
@@ -230,10 +230,10 @@ fn face_bounds<'a>(
         }
         for coedge in boundary.coedges() {
             let edge = b.coedges.get(coedge.as_str()).copied()?.edge.as_str();
-            *uses.entry(edge).or_default() += 1;
+            cadmpeg_core::decode::insert_unique(&mut uses, edge, ());
         }
     }
-    let covered = uses.iter().all(|(edge, uses)| {
+    let covered = uses.iter().all(|(edge, single)| {
         let curve = b.edges.get(edge).and_then(|edge| edge.curve());
         let curve = curve.and_then(|curve| b.curves.get(curve.as_str()));
         let pole = curve.is_none_or(|curve| {
@@ -242,7 +242,7 @@ fn face_bounds<'a>(
                 Some(SolvedCurveGeometry::Degenerate(_))
             )
         });
-        pole || *uses > 1
+        pole || single.is_none()
     });
     edges.extend(uses.into_keys());
     let surface = b.surfaces.get(face.surface.as_str())?;

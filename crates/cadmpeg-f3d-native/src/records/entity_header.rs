@@ -180,10 +180,9 @@ impl std::ops::Deref for SegmentType {
 /// The rows of `types` that the type table beside `stream` states, in table
 /// order.
 pub fn type_table<'a>(types: &'a [SegmentType], stream: &str) -> Vec<&'a SegmentType> {
-    let segment = stream.strip_suffix("BulkStream.dat");
     let mut rows = types
         .iter()
-        .filter(|row| row.id.stream().strip_suffix("MetaStream.dat") == segment)
+        .filter(|row| crate::ids::are_paired_streams(row.id.stream(), stream))
         .collect::<Vec<_>>();
     rows.sort_by_key(|row| row.byte_offset);
     rows

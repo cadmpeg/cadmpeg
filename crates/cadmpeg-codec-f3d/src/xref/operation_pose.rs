@@ -341,14 +341,10 @@ pub(crate) fn read(
     for entry in scan.entries.iter().filter(|entry| {
         scan.is_design_stream(entry, cadmpeg_core::container::ContainerRole::Bulkstream)
     }) {
-        let Some(prefix) = entry.name.strip_suffix("BulkStream.dat") else {
+        let Some(meta_entry) = scan.paired_meta(&entry.name) else {
             continue;
         };
-        let meta_name = format!("{prefix}MetaStream.dat");
-        if !scan.entries.iter().any(|entry| entry.name == meta_name) {
-            continue;
-        }
-        let meta = scan.parsed_metastream(&meta_name)?;
+        let meta = scan.parsed_metastream(&meta_entry.name)?;
         let index = crate::metastream::RecordIndex::new(scan.entry_bytes(&entry.name)?, &meta)?;
         for (frame, record) in index.registered("Fusion", TYPE_GUID) {
             match record.filter(|record| {
@@ -409,14 +405,10 @@ fn stream_numbers(
     name: &str,
     numbers: &mut BTreeMap<u32, Option<u64>>,
 ) -> Result<(), CodecError> {
-    let Some(prefix) = name.strip_suffix("BulkStream.dat") else {
+    let Some(meta_entry) = scan.paired_meta(name) else {
         return Ok(());
     };
-    let meta_name = format!("{prefix}MetaStream.dat");
-    if !scan.entries.iter().any(|entry| entry.name == meta_name) {
-        return Ok(());
-    }
-    let meta = scan.parsed_metastream(&meta_name)?;
+    let meta = scan.parsed_metastream(&meta_entry.name)?;
     let instances = meta
         .types
         .iter()

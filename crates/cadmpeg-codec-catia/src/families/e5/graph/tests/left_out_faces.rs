@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The records of a result after a face leaves it or loses its carrier.
 
-use super::{parse_topology, E5Pcurve, E5Topology};
+use super::{parse_topology, E5Topology};
 use crate::families::e5::tests::two_sided_square_stream;
 use std::collections::HashSet;
 
@@ -10,7 +10,7 @@ fn a_face_that_leaves_the_result_takes_its_records_with_it() {
     let topology = parse_topology(&two_sided_square_stream(1, |_| None)).expect("two faces");
     let surfaces = |topology: &E5Topology| -> Vec<u32> {
         let carried = topology.carried_pcurves();
-        carried.map(E5Pcurve::surface_record_id).collect()
+        carried.map(|pcurve| pcurve.surface).collect()
     };
     assert_eq!(surfaces(&topology), [50, 50, 50, 50, 51, 51, 51, 51]);
     assert_eq!(topology.curve_supports.len(), 4);

@@ -185,7 +185,7 @@ fn member_placements<'a>(
             if occurrence.id.as_str() != expected {
                 scope = format!(
                     "{scope}/instance-{}",
-                    EscapedOccurrenceComponent(occurrence.id.as_str())
+                    occurrence_component(occurrence.id.as_str())
                 );
             }
             placements.push(MemberPlacement {
@@ -1916,29 +1916,15 @@ fn rescope_stream(stream: &str, occurrence: &str) -> String {
 }
 
 fn occurrence_key(reference: &XrefReference) -> String {
-    let role = EscapedOccurrenceComponent(&reference.neutron_role);
+    let role = occurrence_component(&reference.neutron_role);
     format!(
         "role-{role}/reference-{}/occurrence-{}",
         reference.ordinal, reference.occurrence_ordinal
     )
 }
 
-struct EscapedOccurrenceComponent<'a>(&'a str);
-
-impl std::fmt::Display for EscapedOccurrenceComponent<'_> {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for character in self.0.chars() {
-            if character == '/' || cadmpeg_ir::ids::IdentityKeyTail::escapes(character) {
-                let mut bytes = [0; 4];
-                for byte in character.encode_utf8(&mut bytes).as_bytes() {
-                    write!(formatter, "%{byte:02X}")?;
-                }
-            } else {
-                write!(formatter, "{character}")?;
-            }
-        }
-        Ok(())
-    }
+fn occurrence_component(text: &str) -> String {
+    cadmpeg_f3d_native::ids::identity_key_component(text).replace('/', "%2F")
 }
 
 pub(super) fn rescope(text: &str, occurrence: &str) -> Option<String> {

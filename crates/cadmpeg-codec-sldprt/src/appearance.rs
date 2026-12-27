@@ -12,6 +12,7 @@ use crate::container::{ContainerScan, Section};
 use crate::framed_string::text_range;
 use crate::layout::display_lists_inline_visual_properties_prefix as inline_visual;
 use crate::layout::visual_states_feature_appearance_prefix as feature_visual;
+use crate::sole::sole;
 use crate::tessellation::DisplayFace;
 
 pub(crate) mod visual_states;
@@ -192,10 +193,7 @@ fn display_assignments(
             face.metadata.start(),
             face.metadata.end().min(class.content.end()),
         )?;
-        if definitions.len() == 1 {
-            let Some(definition) = definitions.into_iter().next() else {
-                continue;
-            };
+        if let Some(definition) = sole(definitions) {
             assignments.push(DisplayAppearanceAssignment {
                 target: DisplayAppearanceTarget::Face(table_index),
                 definition,

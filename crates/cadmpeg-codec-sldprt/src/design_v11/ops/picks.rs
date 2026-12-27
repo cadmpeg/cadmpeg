@@ -33,7 +33,7 @@ use crate::classification::FeatureClass;
 use crate::records;
 use crate::records::classify;
 use crate::sole::sole;
-use crate::stored::NATIVE_TO_IR;
+use crate::stored::millimetres;
 
 impl<'a> Reader<'a> {
     pub(super) fn edges<'e, O: MemberOrder>(
@@ -830,8 +830,7 @@ struct PlacedSketch<'a> {
 
 impl PlacedSketch<'_> {
     fn at(&self, point_m: [f64; 3]) -> Option<[f64; 2]> {
-        let [x, y, z] = point_m.map(|value| value * NATIVE_TO_IR);
-        let from = Point3::new(x, y, z).vector_from(self.origin);
+        let from = millimetres(point_m)?.get().vector_from(self.origin);
         (from.dot(self.normal).abs() <= EPS_SKETCH_POINT).then(|| {
             [
                 from.dot(self.x_axis),

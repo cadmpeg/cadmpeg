@@ -14,6 +14,7 @@ mod block;
 mod config;
 mod detailing;
 pub(super) mod extrude;
+mod nodes;
 pub(super) mod plan;
 pub(super) mod sketch;
 pub(crate) mod streams;
@@ -37,37 +38,6 @@ const PLANE_HALF_EXTENT: f64 = 0.05;
 
 const NODE_NAME_CLASS: &str = "moNodeName_c";
 
-const MATERIAL_NAME: &str = "Material <not specified>";
-
-/// The object identifiers of the default tree's nodes: the first layout and
-/// the first identifier set of sldprt.md §2.3, "Object identifiers". `15`
-/// and `18` stay free: the set's third directional light, which the
-/// skeleton does not write (open item EV-34), and an object the tree does
-/// not hold.
-pub(crate) mod ids {
-    pub(super) const ANNOTATIONS: u32 = 1;
-    pub(super) const FRONT_PLANE: u32 = 2;
-    pub(super) const TOP_PLANE: u32 = 3;
-    pub(super) const RIGHT_PLANE: u32 = 4;
-    pub(super) const ORIGIN: u32 = 5;
-    pub(super) const LIGHTS: u32 = 6;
-    pub(super) const DESIGN_BINDER: u32 = 7;
-    pub(super) const COMMENTS: u32 = 8;
-    pub(super) const SOLID_BODIES: u32 = 9;
-    pub(super) const SURFACE_BODIES: u32 = 10;
-    pub(super) const MATERIAL: u32 = 11;
-    pub(super) const AMBIENT: u32 = 12;
-    pub(super) const DIRECTIONAL_1: u32 = 13;
-    pub(super) const DIRECTIONAL_2: u32 = 14;
-    pub(super) const EQUATIONS: u32 = 16;
-    pub(super) const EXPLODED_VIEWS: u32 = 17;
-    pub(super) const SENSORS: u32 = 19;
-    pub(super) const FAVORITES: u32 = 20;
-    pub(super) const HISTORY: u32 = 21;
-    pub(super) const SELECTION_SETS: u32 = 22;
-    pub(crate) const FIRST_USER: u32 = 23;
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Numbering {
     pub(super) first_body: u32,
@@ -78,6 +48,10 @@ pub(super) struct Numbering {
 }
 
 impl Numbering {
+    const fn nodes(&self) -> [nodes::Node; 3] {
+        nodes::numbered(self.notes, self.notes_end, self.markups)
+    }
+
     pub(super) fn new(bodies: usize, features: &[Feature]) -> Result<Self, CodecError> {
         let after = |id: u32, count: usize| {
             u32::try_from(count)
@@ -85,7 +59,7 @@ impl Numbering {
                 .and_then(|count| id.checked_add(count))
         };
         let parameters = features.iter().map(Feature::parameters).sum();
-        let first_body = after(ids::FIRST_USER, features.len());
+        let first_body = after(nodes::FIRST_USER, features.len());
         let first_parameter = first_body.and_then(|id| after(id, bodies));
         let notes = first_parameter.and_then(|id| after(id, parameters));
         let notes_end = notes.and_then(|id| id.checked_add(1));
