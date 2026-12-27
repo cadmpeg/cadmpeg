@@ -982,6 +982,34 @@ fn an_edge_on_a_parameter_line_gives_each_coedge_its_parameter_curve() {
 }
 
 #[test]
+fn a_stated_edge_curve_with_one_parameter_curve_gives_the_other_coedge_its_own() {
+    let up = turned(0.0, 0.0, 1.0).vector_from(turned(0.0, 0.0, 0.0));
+    let ahead = turned(1.0, 0.0, 0.0).vector_from(turned(0.0, 0.0, 0.0));
+    for border in BORDERS {
+        for empty in 0..2 {
+            let touching = [
+                SolvedSurfaceGeometry::Nurbs(grazing(border)),
+                plane(turned(0.0, 0.0, 0.0), up, ahead),
+            ];
+            let samples = [0.0, 2.9, 6.2, 10.0].map(grazed);
+            let mut ir = edge_between(touching, &samples, true);
+            complete(&mut ir);
+            let stated = curve(&ir).0.clone();
+            ir.geometry.coedges[empty].pcurves.clear();
+
+            assert!(complete(&mut ir).is_empty());
+            assert_eq!(curve(&ir).0, &stated);
+            let uses = |side: usize| ir.geometry.coedges[side].pcurves.len();
+            assert_eq!([uses(0), uses(1)], [1, 1]);
+            assert_eq!(
+                test_geometry::assert_pcurve_uses_follow_their_coedges(&ir.geometry, 1.0e-6),
+                2
+            );
+        }
+    }
+}
+
+#[test]
 fn an_edge_on_a_displayed_border_gives_each_coedge_its_parameter_curve() {
     let samples =
         [0.0, 2.5, 5.0, 7.5, 10.0].map(|x: f64| Point3::new(x, 0.04 * x * (10.0 - x), 0.0));

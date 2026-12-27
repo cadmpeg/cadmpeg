@@ -87,6 +87,80 @@ pub(crate) fn complete(
     annotations: &mut Annotations,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
+    complete_curves(ctx, ir, annotations, losses)?;
+    complete_parameter_curves(ctx, ir, annotations)
+}
+
+/// Give the other faces of an edge their parameter curves where a record states
+/// the edge curve and the parameter curve on one face only.
+fn complete_parameter_curves(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    annotations: &mut Annotations,
+) -> Result<(), CodecError> {
+    let edges = edges_with_some_parameter_curves(ir);
+    if edges.is_empty() {
+        return Ok(());
+    }
+    let targets = targets(ir, &edges);
+    let index = ModelIndex::new_model_only(ir);
+    let records = TopologyRecords::new(&ir.geometry);
+    let supports = build_supports(&index, &records, &targets);
+    let mut found = Vec::new();
+    for target in &targets {
+        let curve = target
+            .curve
+            .and_then(|curve| ir.geometry.curves[curve].geometry.solved());
+        let (Some(curve), EdgeCarrier::Bounded(_, range)) =
+            (curve, &ir.geometry.edges[target.edge].carrier)
+        else {
+            continue;
+        };
+        let (surfaces, supports) = target
+            .surfaces
+            .iter()
+            .filter_map(|&surface| Some((surface, supports.get(surface.0)?.as_ref()?)))
+            .unzip();
+        let sides = Sides { ctx, supports };
+        let part = Target {
+            surfaces,
+            uses: Vec::new(),
+            ..*target
+        };
+        let stations = stations(curve, range.endpoints());
+        found.push((
+            *range,
+            parameter_curves(ir, &sides, &part, curve, &stations)?,
+        ));
+    }
+    let mut builder = AnnotationBuilder::resume(std::mem::take(annotations));
+    for (range, pcurves) in found {
+        store_parameter_curves(ir, &mut builder, range, pcurves)?;
+    }
+    *annotations = builder.build();
+    Ok(())
+}
+
+/// The edges with a parameter curve on some, but not all, of their coedges.
+fn edges_with_some_parameter_curves(ir: &CadIr) -> Vec<usize> {
+    let mut stated = HashMap::<_, [bool; 2]>::new();
+    for coedge in &ir.geometry.coedges {
+        let sides = stated.entry(&coedge.edge).or_default();
+        sides[usize::from(coedge.pcurves.is_empty())] = true;
+    }
+    let edges = ir.geometry.edges.iter().enumerate();
+    edges
+        .filter(|(_, edge)| stated.get(&edge.id) == Some(&[true; 2]))
+        .map(|(index, _)| index)
+        .collect()
+}
+
+fn complete_curves(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    annotations: &mut Annotations,
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
     let missing = missing_edges(ir);
     if missing.is_empty() {
         return Ok(());
@@ -1439,7 +1513,16 @@ fn store(
         }
         annotations.derived(&procedure.id, "definition")?;
     }
-    for (coedge, geometry, fit) in found.pcurves {
+    store_parameter_curves(ir, annotations, found.range, found.pcurves)
+}
+
+fn store_parameter_curves(
+    ir: &mut CadIr,
+    annotations: &mut AnnotationBuilder,
+    range: ParameterInterval,
+    pcurves: Vec<(usize, PcurveGeometry, FitTolerance)>,
+) -> Result<(), CodecError> {
+    for (coedge, geometry, fit) in pcurves {
         let id = crate::resource::compose_index_id(
             &cadmpeg_ir::identity_namespace!("catia", "section", "pcurve"),
             ir.geometry.pcurves.len(),
@@ -1458,15 +1541,15 @@ fn store(
             geometry,
             metadata: PcurveMetadata::general(
                 None,
-                FiniteVector::new(found.range.endpoints()),
+                FiniteVector::new(range.endpoints()),
                 Some(fit),
             ),
         });
         let coedge = &mut ir.geometry.coedges[coedge];
         let against = coedge.sense == Sense::Reversed;
-        coedge.pcurves.push(
-            PcurveUse::over(id, found.range.endpoints(), against).map_err(CodecError::malformed)?,
-        );
+        coedge
+            .pcurves
+            .push(PcurveUse::over(id, range.endpoints(), against).map_err(CodecError::malformed)?);
         annotations.derived(&coedge.id, "pcurves")?;
     }
     Ok(())
