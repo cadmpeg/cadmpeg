@@ -851,6 +851,7 @@ Feature history (L4), design completeness (L6), and assemblies (L7) are inapplic
 | --- | --- |
 | `xt:writer.occurrence-assumed` | Placement or definition written under an assumption (including a root part naming one body twice). |
 | `xt:writer.pcurve-ends-unreached` | Parameter-space use misses its edge vertices beyond endpoint allowance; pcurve omitted. |
+| `xt:writer.curve-fitted` | Edge curve that states only a construction lacking an XT record, such as the offset of an ellipse, written as a curve fitted to it within the model tolerance. |
 | `xt:writer.pcurve-fitted` | Polar harmonic or polar NURBS pcurve fitted as a non-rational B-curve (`<= 1e-11` residual). |
 | `xt:writer.pcurve-omitted` | Polar pcurve without 3D curves on all edge uses omitted, or pcurve on an edge that states a 3D curve and no tolerance omitted. |
 | `xt:writer.procedural-reduced-to-carrier` | Procedural carrier written as its solved cache. |

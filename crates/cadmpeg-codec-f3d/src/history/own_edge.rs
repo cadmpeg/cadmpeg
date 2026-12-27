@@ -3,8 +3,8 @@
 
 use super::body_closures::stable_ref;
 use super::edge_operand_history::EdgeReading;
-use super::face_resolution::effective_faces;
 use super::selection::EdgeContextIndex;
+use crate::design::face_resolve::effective_faces;
 use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
 use cadmpeg_f3d_native::records::dimensions::{reference_lanes, DesignRecipeReference};
 use cadmpeg_f3d_native::records::feature::scope_layout::sole;

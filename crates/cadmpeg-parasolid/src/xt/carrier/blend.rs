@@ -11,6 +11,7 @@ use super::offset::{
     refine_offset_surface_parameters_with_index_and_budget, surface_parameter_domain_with_index,
 };
 use super::support_uv::parameterization_equivalent_surfaces_with_index;
+use crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 use crate::xt::emitted::replay_solves::ReplaySolves;
 #[cfg(any(test, feature = "test-support"))]
 use cadmpeg_ir::document::CadIr;
@@ -2854,39 +2855,63 @@ pub(super) fn blend_boundary_parameter_from_contact_pcurve(
         )?,
         None => None,
     };
-    let parameter = match seeded {
-        Some(parameter) => Some(parameter),
-        None => closest_pcurve_parameter_from_coarse_grid(
+    let surface_point = |uv: FinitePoint2| {
+        decoded_surface_point_with_geometry_and_budget(
+            index,
+            support,
+            support_geometry,
+            uv.u,
+            uv.v,
+            0,
+            geometry_budget,
+        )
+    };
+    let reaching =
+        |parameter: f64, from: Point3, tolerance: f64| {
+            let Some(uv) = cadmpeg_ir::eval::finite_or_refusal(
+                cadmpeg_ir::eval::decode::pcurve_uv(geometry_budget.ctx, contact_pcurve, parameter),
+            )?
+            else {
+                return Ok(false);
+            };
+            let at = surface_point(uv)?;
+            Ok::<_, cadmpeg_core::decode::ResourceLimit>(
+                at.is_some_and(|at| at.distance(from) <= tolerance),
+            )
+        };
+    let whole = || {
+        closest_pcurve_parameter_from_coarse_grid(
             geometry_budget.ctx,
             contact_pcurve,
             support_uv.get(),
-        )?,
+        )
     };
-    let Some(parameter) = parameter else {
+    let mut found = seeded;
+    if found.is_none() {
+        found = whole()?;
+    }
+    let Some(mut parameter) = found else {
         return Ok(None);
     };
-    let Some(uv) = cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::pcurve_uv(
-        geometry_budget.ctx,
-        contact_pcurve,
-        parameter,
-    ))?
-    else {
-        return Ok(None);
-    };
-    let Some(candidate) = decoded_surface_point_with_geometry_and_budget(
-        index,
-        support,
-        support_geometry,
-        uv.u,
-        uv.v,
-        0,
-        geometry_budget,
-    )?
-    else {
-        return Ok(None);
-    };
-    if Point3::distance(candidate, target.point) > target.tolerance {
-        return Ok(None);
+    if !reaching(parameter, target.point, target.tolerance)? {
+        // The foot from the seed can lie on another part of the pcurve. The
+        // foot on the whole pcurve counts only for a point of the rail itself:
+        // a wide tolerance would move a curve beside the rail onto it.
+        if seeded.is_none() {
+            return Ok(None);
+        }
+        let (Some(whole), Some(on_support)) = (whole()?, surface_point(support_uv)?) else {
+            return Ok(None);
+        };
+        if !reaching(
+            whole,
+            on_support,
+            target.tolerance.min(LINEAR_RESOLUTION_MM),
+        )? || on_support.distance(target.point) > target.tolerance
+        {
+            return Ok(None);
+        }
+        parameter = whole;
     }
     let boundary = blend_support_section_boundary_with_index_and_budget(
         index,
@@ -5271,6 +5296,16 @@ fn settled_blend_rail_start(
     blend_rail_start_at_points(index, surface, spine, &points, depth, ctx)
 }
 
+/// What [`state_blend_supports_in_rail_order`] changed.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct RailOrders {
+    /// The blends reordered.
+    pub reordered: usize,
+    /// The completed pcurves on them that no measurement in the new order
+    /// places within the bound of their completion.
+    pub unconfirmed_pcurves: usize,
+}
+
 type DerivedLane = (cadmpeg_ir::ids::ProceduralCurveId, usize, PcurveGeometry);
 
 /// The rail orders in which pcurve completion stated its lanes on blends,
@@ -5279,6 +5314,10 @@ type DerivedLane = (cadmpeg_ir::ids::ProceduralCurveId, usize, PcurveGeometry);
 pub struct CompletedRailOrders {
     serialized: BTreeSet<String>,
     assumed: BTreeMap<SurfaceId, Vec<DerivedLane>>,
+    departures: Vec<(
+        cadmpeg_ir::ids::PcurveId,
+        super::support_uv::DepartureStatement,
+    )>,
 }
 
 impl CompletedRailOrders {
@@ -5358,6 +5397,16 @@ impl CompletedRailOrders {
                 ));
             }
         }
+    }
+
+    pub(crate) fn hold_departures(
+        &mut self,
+        departures: Vec<(
+            cadmpeg_ir::ids::PcurveId,
+            super::support_uv::DepartureStatement,
+        )>,
+    ) {
+        self.departures = departures;
     }
 
     fn restate_swapped(&self, ir: &mut cadmpeg_ir::document::CadIr, swapped: &[SurfaceId]) {
@@ -5445,7 +5494,7 @@ impl CompletedRailOrders {
     }
 }
 
-fn section_parameter_flipped(geometry: &PcurveGeometry) -> Option<PcurveGeometry> {
+pub(super) fn section_parameter_flipped(geometry: &PcurveGeometry) -> Option<PcurveGeometry> {
     let PcurveGeometry::Nurbs { nurbs } = geometry else {
         return None;
     };
@@ -5470,8 +5519,9 @@ fn section_parameter_flipped(geometry: &PcurveGeometry) -> Option<PcurveGeometry
 /// slice of its own. A blend whose lanes `completed` states in the serialized
 /// order, read from its sections, keeps that order. A reordered blend whose
 /// lanes completion derived under an assumed order takes those lanes, and the
-/// coedge pcurves that copy them, in its new order. Returns the number of
-/// blends reordered.
+/// coedge pcurves that copy them, in its new order. The fit tolerance of each
+/// completed pcurve on it is measured again, and a pcurve that is nearer to its
+/// edge in the new order when reversed is reversed.
 ///
 /// # Errors
 ///
@@ -5480,7 +5530,7 @@ pub fn state_blend_supports_in_rail_order(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &mut cadmpeg_ir::document::CadIr,
     completed: &CompletedRailOrders,
-) -> Result<usize, cadmpeg_core::decode::ResourceLimit> {
+) -> Result<RailOrders, cadmpeg_core::decode::ResourceLimit> {
     state_blend_supports_in_rail_order_with_solves(ctx, ir, completed, None)
 }
 
@@ -5504,7 +5554,7 @@ pub fn state_blend_supports_in_rail_order_with_solves(
     ir: &mut cadmpeg_ir::document::CadIr,
     completed: &CompletedRailOrders,
     solves: Option<&ReplaySolves>,
-) -> Result<usize, cadmpeg_core::decode::ResourceLimit> {
+) -> Result<RailOrders, cadmpeg_core::decode::ResourceLimit> {
     let reordered = {
         type Lookup<K, V> =
             std::collections::HashMap<K, V, cadmpeg_ir::identity_hash::FastBuildHasher>;
@@ -5520,7 +5570,7 @@ pub fn state_blend_supports_in_rail_order_with_solves(
             })
             .collect();
         if proc_surfaces.is_empty() {
-            return Ok(0);
+            return Ok(RailOrders::default());
         }
         let faces: Lookup<_, _> = ir
             .geometry
@@ -5530,7 +5580,7 @@ pub fn state_blend_supports_in_rail_order_with_solves(
             .map(|face| (&face.id, (&face.id, &face.surface)))
             .collect();
         if faces.is_empty() {
-            return Ok(0);
+            return Ok(RailOrders::default());
         }
         let loop_faces = loops_from_faces(&faces, &ir.geometry.loops);
         let mut needed_edges: Membership<&str> = Membership::default();
@@ -5646,7 +5696,7 @@ pub fn state_blend_supports_in_rail_order_with_solves(
             });
         }
         if candidates.is_empty() {
-            return Ok(0);
+            return Ok(RailOrders::default());
         }
         let version = solves.and_then(ReplaySolves::version);
         let starts = ReplaySolves::rail_starts(
@@ -5713,5 +5763,10 @@ pub fn state_blend_supports_in_rail_order_with_solves(
         });
     }
     completed.restate_swapped(ir, &swapped);
-    Ok(reordered.len())
+    let unconfirmed_pcurves =
+        super::support_uv::restate_departures(ctx, ir, &completed.departures, &swapped)?;
+    Ok(RailOrders {
+        reordered: reordered.len(),
+        unconfirmed_pcurves,
+    })
 }

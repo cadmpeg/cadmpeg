@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, DecodeTrace, ResourceLimit};
-use cadmpeg_core::parallelism::Schedule;
+use cadmpeg_core::parallelism::{Schedule, WorkerLease};
 use cadmpeg_core::CodecError;
 #[cfg(test)]
 use cadmpeg_ir::eval::nurbs_projection::SurfaceKey;
@@ -97,7 +97,7 @@ type RestateEdgeMemo = RwLock<Memo<(Option<[f64; 2]>, f64), CompactInputKey>>;
 type RestatePcurveMemo = RwLock<Memo<(f64, Option<(PcurveGeometry, f64)>), CompactInputKey>>;
 
 struct SharedSolves {
-    blend_workers: AtomicUsize,
+    workers: AtomicUsize,
     projections: Arc<Projections>,
     spines: SolvedSpines,
     sections: RwLock<Memo<Option<Arc<SolvedBlend>>, CompactInputKey>>,
@@ -118,9 +118,9 @@ struct SharedSolves {
     curve_parameters: RwLock<Memo<InverseResolution<f64>, CompactInputKey>>,
     surface_residuals: RwLock<Memo<Option<f64>, CompactInputKey>>,
     compact_edges: Budget,
-    support_deviations: RwLock<CompactMemo<SupportDevKey, (u64, bool)>>,
-    side_departures: RwLock<CompactMemo<SideDepartureKey, (u64, bool)>>,
-    support_endpoint_checks: RwLock<CompactMemo<SupportEndpointKey, u8>>,
+    support_deviations: RwLock<CompactMemo<[CompactInputKey; 2], (u64, bool)>>,
+    side_departures: RwLock<CompactMemo<[CompactInputKey; 3], (u64, bool)>>,
+    support_endpoint_checks: RwLock<CompactMemo<CompactInputKey, u8>>,
     offset_fits: RwLock<CompactMemo<CompactInputKey, Option<u64>>>,
     fin_endpoints: RwLock<Memo<Option<[Point3; 2]>, CompactInputKey>>,
     fin_budget: Budget,
@@ -144,7 +144,7 @@ struct SharedSolves {
 impl Default for SharedSolves {
     fn default() -> Self {
         Self {
-            blend_workers: AtomicUsize::new(0),
+            workers: AtomicUsize::new(0),
             projections: Arc::default(),
             spines: SolvedSpines::default(),
             sections: RwLock::default(),
@@ -410,8 +410,9 @@ impl MemoKey for InputKey {
     }
 }
 
+/// A digest of the exact bits of the inputs of a solve.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) struct CompactInputKey {
+pub struct CompactInputKey {
     words: u64,
     digest: [u64; 4],
 }
@@ -592,66 +593,6 @@ impl<K: Eq + std::hash::Hash, V: Copy> CompactMemo<K, V> {
     }
 }
 
-/// Canonical bit-exact geometry stamp for compact cross-state memos.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct SupportStamp {
-    hash: [u64; 2],
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-struct SupportDevKey {
-    curve: SupportStamp,
-    surface: SupportStamp,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-struct SideDepartureKey {
-    chart: SupportStamp,
-    surface: SupportStamp,
-    pcurve: SupportStamp,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) struct SupportEndpointKey {
-    curve: SupportStamp,
-    surfaces: [Option<SupportStamp>; 2],
-    context_hash: [u64; 2],
-}
-
-pub(super) struct BlendWorkers<'a> {
-    active: &'a AtomicUsize,
-    pub(super) count: usize,
-}
-
-impl Drop for BlendWorkers<'_> {
-    fn drop(&mut self) {
-        self.active.fetch_sub(self.count, Ordering::Relaxed);
-    }
-}
-
-/// Worker reservation held by a host phase that shares the site's thread budget.
-pub struct FitWorkers<'a>(BlendWorkers<'a>);
-
-impl FitWorkers<'_> {
-    /// Number of worker threads leased to this caller (`0` means run serially).
-    #[must_use]
-    pub const fn count(&self) -> usize {
-        self.0.count
-    }
-}
-
-/// Reservation of active state-decode threads against the shared worker budget.
-pub struct StateWorkers<'a> {
-    active: &'a AtomicUsize,
-    count: usize,
-}
-
-impl Drop for StateWorkers<'_> {
-    fn drop(&mut self) {
-        self.active.fetch_sub(self.count, Ordering::Relaxed);
-    }
-}
-
 /// Active state-decode guard so cache eviction prefers retired states.
 pub struct ActiveState<'a> {
     solves: &'a ReplaySolves,
@@ -703,96 +644,52 @@ impl ReplaySolves {
         &self.shared.spines
     }
 
-    pub(super) fn blend_workers(&self, requested: usize) -> BlendWorkers<'_> {
-        self.blend_workers_within(requested, cadmpeg_core::parallelism())
+    /// Lease up to `requested` workers of the thread budget that all solves of
+    /// the site share. A worker that waits for the solve of another is idle. A
+    /// single worker is no gain over the calling thread, so the lease has two
+    /// at least or none.
+    #[must_use]
+    pub fn fit_workers(&self, requested: usize) -> WorkerLease<'_> {
+        self.fit_workers_within(requested, cadmpeg_core::parallelism())
     }
 
-    pub(super) fn blend_workers_within(&self, requested: usize, limit: usize) -> BlendWorkers<'_> {
-        let available = |active: usize| {
+    fn fit_workers_within(&self, requested: usize, limit: usize) -> WorkerLease<'_> {
+        WorkerLease::take(&self.shared.workers, |active| {
             let waiting = self.shared.waiting_flights.load(Ordering::Relaxed);
-            let idle = match active.checked_sub(waiting) {
-                Some(busy) => limit.checked_sub(busy),
-                None => Some(limit),
-            };
-            let Some(idle) = idle else {
-                return 0;
-            };
-            let count = requested.min(idle);
-            if count >= 2 {
-                count
-            } else {
-                0
-            }
-        };
-        let mut active = self.shared.blend_workers.load(Ordering::Relaxed);
-        let count = loop {
-            let count = available(active);
-            match self.shared.blend_workers.compare_exchange_weak(
-                active,
-                active + count,
-                Ordering::Relaxed,
-                Ordering::Relaxed,
-            ) {
-                Ok(_) => break count,
-                Err(actual) => active = actual,
-            }
-        };
-        BlendWorkers {
-            active: &self.shared.blend_workers,
-            count,
-        }
+            let busy = active - waiting.min(active);
+            Some(requested.min(limit - busy.min(limit)))
+                .filter(|&count| count >= 2)
+                .unwrap_or(0)
+        })
     }
 
-    /// Lease up to `requested` workers without exceeding the shared concurrency budget.
+    /// Lease up to `requested` threads that decode states from the budget of
+    /// [`Self::fit_workers`].
     #[must_use]
-    pub fn fit_workers(&self, requested: usize) -> FitWorkers<'_> {
-        FitWorkers(self.blend_workers(requested))
-    }
-
-    /// Reserve `requested` active state-decode threads against the shared worker budget.
-    #[must_use]
-    pub fn reserve_state_workers(&self, requested: usize) -> StateWorkers<'_> {
+    pub fn reserve_state_workers(&self, requested: usize) -> WorkerLease<'_> {
         self.reserve_state_workers_within(requested, cadmpeg_core::parallelism())
     }
 
-    fn reserve_state_workers_within(&self, requested: usize, limit: usize) -> StateWorkers<'_> {
-        let mut active = self.shared.blend_workers.load(Ordering::Relaxed);
-        let count = loop {
-            let count = if active >= limit {
-                0
-            } else {
-                (limit - active).min(requested)
-            };
-            match self.shared.blend_workers.compare_exchange_weak(
-                active,
-                active + count,
-                Ordering::Relaxed,
-                Ordering::Relaxed,
-            ) {
-                Ok(_) => break count,
-                Err(actual) => active = actual,
-            }
-        };
-        StateWorkers {
-            active: &self.shared.blend_workers,
-            count,
-        }
+    fn reserve_state_workers_within(&self, requested: usize, limit: usize) -> WorkerLease<'_> {
+        WorkerLease::take(&self.shared.workers, |active| {
+            requested.min(limit - active.min(limit))
+        })
     }
 
     /// Stamp solved curve geometry for compact cross-state memos.
     #[must_use]
-    pub fn support_curve_stamp(&self, curve: &CurveGeometry) -> Option<SupportStamp> {
-        let mut mix = HashMix::new();
-        mix.solved_curve(curve.solved()?)?;
-        Some(mix.stamp())
+    pub fn support_curve_stamp(&self, curve: &CurveGeometry) -> Option<CompactInputKey> {
+        let mut key = CompactInputKey::default();
+        key.solved_curve(curve.solved()?)?;
+        Some(key)
     }
 
     /// Stamp solved surface geometry for compact cross-state memos.
     #[must_use]
-    pub fn support_surface_stamp(&self, surface: &SurfaceGeometry) -> Option<SupportStamp> {
-        let mut mix = HashMix::new();
-        mix.surface(surface.solved()?)?;
-        Some(mix.stamp())
+    pub fn support_surface_stamp(&self, surface: &SurfaceGeometry) -> Option<CompactInputKey> {
+        let mut key = CompactInputKey::default();
+        key.surface(surface.solved()?)?;
+        Some(key)
     }
 
     /// Memoize a pure `support_deviation` check across unchanged states; refusals are never cached.
@@ -802,15 +699,14 @@ impl ReplaySolves {
     /// Propagates any resource limit returned by `run`.
     pub fn support_deviation(
         &self,
-        curve: Option<SupportStamp>,
-        surface: Option<SupportStamp>,
+        curve: Option<CompactInputKey>,
+        surface: Option<CompactInputKey>,
         run: impl FnOnce() -> Result<(f64, bool), ResourceLimit>,
     ) -> Result<(f64, bool), ResourceLimit> {
         let (Some(curve), Some(surface)) = (curve, surface) else {
             return run();
         };
-        let key = SupportDevKey { curve, surface };
-        self.compact_measurement(&self.shared.support_deviations, key, run)
+        self.compact_measurement(&self.shared.support_deviations, [curve, surface], run)
     }
 
     /// Stamp a support pcurve over the construction interval `solved` and the
@@ -821,18 +717,12 @@ impl ReplaySolves {
         pcurve: &PcurveGeometry,
         solved: [f64; 2],
         pcurve_range: Option<[f64; 2]>,
-    ) -> Option<SupportStamp> {
-        let mut mix = HashMix::new();
-        mix.pcurve(pcurve)?;
-        mix.numbers(&solved)?;
-        match pcurve_range {
-            Some(range) => {
-                mix.add([1].into_iter())?;
-                mix.numbers(&range)?;
-            }
-            None => mix.add([0].into_iter())?,
-        }
-        Some(mix.stamp())
+    ) -> Option<CompactInputKey> {
+        let mut key = CompactInputKey::default();
+        key.pcurve(pcurve)?;
+        key.numbers(&solved)?;
+        key.optional_range(pcurve_range)?;
+        Some(key)
     }
 
     /// Memoize a pure side-pcurve departure measurement across unchanged
@@ -843,20 +733,15 @@ impl ReplaySolves {
     /// Propagates any resource limit returned by `run`.
     pub fn support_side_departure(
         &self,
-        chart: Option<SupportStamp>,
-        surface: Option<SupportStamp>,
-        pcurve: Option<SupportStamp>,
+        chart: Option<CompactInputKey>,
+        surface: Option<CompactInputKey>,
+        pcurve: Option<CompactInputKey>,
         run: impl FnOnce() -> Result<(f64, bool), ResourceLimit>,
     ) -> Result<(f64, bool), ResourceLimit> {
         let (Some(chart), Some(surface), Some(pcurve)) = (chart, surface, pcurve) else {
             return run();
         };
-        let key = SideDepartureKey {
-            chart,
-            surface,
-            pcurve,
-        };
-        self.compact_measurement(&self.shared.side_departures, key, run)
+        self.compact_measurement(&self.shared.side_departures, [chart, surface, pcurve], run)
     }
 
     fn compact_measurement<K: Eq + std::hash::Hash>(
@@ -982,7 +867,7 @@ impl ReplaySolves {
     pub(crate) fn cached_support_endpoint_check(
         &self,
         ctx: &DecodeContext<'_>,
-        key: &SupportEndpointKey,
+        key: &CompactInputKey,
     ) -> Option<u8> {
         if ctx.resource_refusal().is_some() {
             return None;
@@ -994,15 +879,12 @@ impl ReplaySolves {
     pub(crate) fn record_support_endpoint_check(
         &self,
         ctx: &DecodeContext<'_>,
-        key: Option<SupportEndpointKey>,
+        key: CompactInputKey,
         mask: u8,
     ) {
         if ctx.resource_refusal().is_some() {
             return;
         }
-        let Some(key) = key else {
-            return;
-        };
         let state = self.shared.compact_state.load(Ordering::Relaxed);
         let min_active = self.shared.compact_min_active.load(Ordering::Relaxed);
         write_lock(&self.shared.support_endpoint_checks).insert(key, mask, state, min_active);
@@ -1042,8 +924,8 @@ impl ReplaySolves {
         let speculative = usize::try_from(ctx.policy().limits.max_entities)
             .map_or(items.len(), |limit| items.len().min(limit));
         let leased = workers.min(speculative);
-        let permit = solves.map(|shared| shared.blend_workers(leased));
-        let fork_workers = permit.as_ref().map_or(leased, |permit| permit.count);
+        let permit = solves.map(|shared| shared.fit_workers(leased));
+        let fork_workers = permit.as_ref().map_or(leased, WorkerLease::count);
         let shared_projections = solves.map(|site| &site.shared.projections);
         let read = |ctx: &DecodeContext<'_>, item: &I| {
             Projections::scoped(shared_projections, || read(ctx, item))
@@ -1314,6 +1196,7 @@ impl ReplaySolves {
         let Some(solves) = solves else {
             return blend_fit::fit(ctx, spine, sides, signed_radius, points, solved_spines);
         };
+        let reads_boundary = blend_fit::reads_boundary(ctx, spine)?;
         let key = (|| {
             let mut key = CompactInputKey::default();
             let mut aliases = KeyAliases::new();
@@ -1323,7 +1206,9 @@ impl ReplaySolves {
             }
             key.numbers(&[signed_radius])?;
             key.points(points.vertices)?;
-            key.points(points.boundary)?;
+            if reads_boundary {
+                key.points(points.boundary)?;
+            }
             Some(key)
         })();
         solves.fit(
@@ -2013,6 +1898,13 @@ pub(crate) trait KeySink {
         }
     }
 
+    fn optional_range(&mut self, range: Option<[f64; 2]>) -> Option<()> {
+        match range {
+            Some([first, last]) => self.add([1, first.to_bits(), last.to_bits()].into_iter()),
+            None => self.add([0].into_iter()),
+        }
+    }
+
     fn text(&mut self, value: &str) -> Option<()> {
         let bytes = value.as_bytes();
         self.add([u64_from_index(bytes.len())].into_iter())?;
@@ -2335,128 +2227,55 @@ impl InputKey {
     }
 }
 
-struct HashMix {
-    fast: <FastBuildHasher as std::hash::BuildHasher>::Hasher,
-    alt: u64,
-}
-
-impl HashMix {
-    const ALT_SEED: u64 = 0xd6e8_feb8_6659_fd93_u64;
-    const ALT_MULT: u64 = 0xa076_1d64_78bd_642f_u64;
-
-    fn new() -> Self {
-        Self {
-            fast: std::hash::BuildHasher::build_hasher(&FastBuildHasher::default()),
-            alt: Self::ALT_SEED,
-        }
-    }
-
-    #[inline]
-    fn write_u64(&mut self, value: u64) {
-        std::hash::Hasher::write_u64(&mut self.fast, value);
-        let mixed = (self.alt ^ value).rotate_left(31);
-        // wrapping-exception: 64-bit multiplicative hash mixing operates modulo 2^64
-        self.alt = mixed.wrapping_mul(Self::ALT_MULT);
-    }
-
-    fn stamp(self) -> SupportStamp {
-        SupportStamp {
-            hash: self.finish_u64_pair(),
-        }
-    }
-
-    fn finish_u64_pair(self) -> [u64; 2] {
-        let mut alt = self.alt;
-        // wrapping-exception: 64-bit finalizer avalanche operates modulo 2^64
-        alt = (alt ^ (alt >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9_u64);
-        // wrapping-exception: 64-bit finalizer avalanche operates modulo 2^64
-        alt = (alt ^ (alt >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb_u64);
-        alt ^= alt >> 31;
-        [std::hash::Hasher::finish(&self.fast), alt]
-    }
-}
-
-impl KeySink for HashMix {
-    fn clear(&mut self) {
-        *self = Self::new();
-    }
-
-    #[inline]
-    fn add(&mut self, words: impl ExactSizeIterator<Item = u64>) -> Option<()> {
-        for word in words {
-            self.write_u64(word);
-        }
-        Some(())
-    }
-
-    fn nurbs_surface(&mut self, surface: &NurbsSurface) -> Option<()> {
-        self.nurbs_surface_words(surface)
-    }
-}
-
-impl SupportEndpointKey {
-    pub(crate) fn from_inputs(
-        solves: &ReplaySolves,
+impl CompactInputKey {
+    /// The key of the endpoint check of an intersection curve against the
+    /// supports of `context`.
+    pub(crate) fn from_support_endpoints(
         index: &cadmpeg_ir::index::ModelIndex<'_>,
         owner: &cadmpeg_ir::geometry::Curve,
         context: &cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext,
         cache_fit_tolerance: Option<f64>,
     ) -> Option<Self> {
-        let curve = solves.support_curve_stamp(&owner.geometry)?;
-        let mut mix = HashMix::new();
-        mix.numbers(&[index.ir().tolerances.linear.get()])?;
-        mix.optional(cache_fit_tolerance)?;
-        mix.numbers(&context.parameter_range().endpoints())?;
-        match index.curve_use_hull(owner.id.as_str()) {
-            Some(hull) => {
-                mix.add([1].into_iter())?;
-                mix.numbers(&hull)?;
-            }
-            None => mix.add([0].into_iter())?,
-        }
-        let mut surfaces = [None, None];
-        for (slot, side) in context.sides().iter().enumerate() {
+        let mut key = Self::default();
+        key.solved_curve(owner.geometry.solved()?)?;
+        key.numbers(&[index.ir().tolerances.linear.get()])?;
+        key.optional(cache_fit_tolerance)?;
+        key.numbers(&context.parameter_range().endpoints())?;
+        key.optional_range(index.curve_use_hull(owner.id.as_str()))?;
+        for side in context.sides() {
             let (Some(surface_id), Some(pcurve)) = (&side.surface, &side.pcurve) else {
-                mix.add([0].into_iter())?;
+                key.add([0].into_iter())?;
                 continue;
             };
             let Some(surface) =
                 index.surfaces(surface_id.as_str(), cadmpeg_ir::index::StandardIndex)
             else {
-                mix.add([1].into_iter())?;
+                key.add([1].into_iter())?;
                 continue;
             };
-            let surface_stamp = solves.support_surface_stamp(&surface.geometry)?;
-            surfaces[slot] = Some(surface_stamp);
-            mix.add([2].into_iter())?;
+            key.add([2].into_iter())?;
+            let solved = surface.geometry.solved()?;
+            key.surface(solved)?;
             let surface_fit = index
                 .procedural_surface_for_surface(
                     surface_id.as_str(),
                     cadmpeg_ir::index::StandardIndex,
                 )
                 .and_then(cadmpeg_ir::geometry::ProceduralSurface::cache_fit_tolerance)
-                .or_else(|| {
-                    surface.geometry.solved().and_then(|solved| match solved {
-                        SolvedSurfaceGeometry::Nurbs(nurbs) => nurbs.cache_fit_tolerance(),
-                        _ => None,
-                    })
+                .or_else(|| match solved {
+                    SolvedSurfaceGeometry::Nurbs(nurbs) => nurbs.cache_fit_tolerance(),
+                    _ => None,
                 })
                 .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get);
-            mix.optional(surface_fit)?;
-            match side.pcurve_parameter_range() {
-                Some(range) => {
-                    mix.add([1].into_iter())?;
-                    mix.numbers(&range.endpoints())?;
-                }
-                None => mix.add([0].into_iter())?,
-            }
-            mix.pcurve(&pcurve.geometry)?;
+            key.optional(surface_fit)?;
+            key.optional_range(
+                side.pcurve_parameter_range().map(
+                    cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints,
+                ),
+            )?;
+            key.pcurve(&pcurve.geometry)?;
         }
-        Some(Self {
-            curve,
-            surfaces,
-            context_hash: mix.finish_u64_pair(),
-        })
+        Some(key)
     }
 }
 
