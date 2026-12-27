@@ -579,6 +579,24 @@ fn ring_limits<'a>(nodes: &Nodes<'a>, curve: Node<'a>) -> Result<Option<[f64; 2]
         return Ok(None);
     };
     let basis = geometry::trim_basis(nodes, curve);
+    if basis.kind() == kind::INTERSECTION {
+        let Some(solved) = geometry::curve(nodes, basis)
+            .as_ref()
+            .and_then(CurveGeometry::solved)
+        else {
+            return Ok(None);
+        };
+        if solved.closed_traversal_range().is_none() {
+            return Ok(None);
+        }
+        return crate::chart::closed_trim_range(nodes, basis, limits, solved)
+            .map(Some)
+            .ok_or_else(|| {
+                broken(
+                    "vertexless edge has a trimmed intersection range that does not traverse its closed curve once",
+                )
+            });
+    }
     if !matches!(basis.kind(), kind::CIRCLE | kind::ELLIPSE | kind::B_CURVE) {
         return Ok(None);
     }

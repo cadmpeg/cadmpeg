@@ -148,6 +148,99 @@ pub(crate) fn project(
     })
 }
 
+/// Maps the chart-space `limits` of a `TRIMMED_CURVE` whose `INTERSECTION`
+/// basis solves to the closed curve `solved` onto a one-turn interval on
+/// `solved`. Returns `None` when the chart is missing or invalid, does not
+/// close, or `limits` do not traverse it once.
+pub(crate) fn closed_trim_range(
+    nodes: &Nodes<'_>,
+    source: Node<'_>,
+    limits: [f64; 2],
+    solved: &cadmpeg_ir::geometry::SolvedCurveGeometry,
+) -> Option<[f64; 2]> {
+    let chart = source
+        .pointer("chart")
+        .and_then(|index| nodes.get(&index))
+        .copied()?;
+    let raw = chart.hvec_points("hvec")?;
+    let rows = chart
+        .integer("chart_count")
+        .and_then(|count| raw.get(..usize::try_from(count).ok()?))
+        .filter(|rows| rows.len() >= 2)?;
+    if chart.is_null("base_scale") == Some(true) {
+        return None;
+    }
+    let preamble = ChartPreamble::new(
+        chart.real("base_parameter")?,
+        chart.real("base_scale")?,
+        chart.real("chordal_error")?,
+        chart.real("angular_error")?,
+    )
+    .ok()?;
+    let mut points: Vec<Point3> = rows.iter().copied().map(millimetres).collect();
+    points.dedup();
+    let samples = ChartSamples::along_chords(points, preamble)?;
+    let allowance = chart_allowance(preamble.fit_tolerance().ok()?);
+    let [start_pt, end_pt] = samples.endpoints();
+    if start_pt.distance(end_pt) > allowance {
+        return None;
+    }
+    let [p0, p1] = samples.parameter_range();
+    let (chart_low, chart_high) = (p0.min(p1), p0.max(p1));
+    let chart_span = chart_high - chart_low;
+    let [t0, t1] = [limits[0].min(limits[1]), limits[0].max(limits[1])];
+    let trim_span = t1 - t0;
+    let param_allowance = allowance / MM_PER_M * preamble.base_scale().abs();
+    if !(chart_span > 0.0 && trim_span > 0.0 && (trim_span - chart_span).abs() <= param_allowance) {
+        return None;
+    }
+    let target = chart_low + (t0 - chart_low).rem_euclid(chart_span);
+    let point = if (target - chart_low).abs() <= param_allowance
+        || (chart_high - target).abs() <= param_allowance
+    {
+        start_pt
+    } else {
+        let pts = samples.points();
+        let params = samples.parameters();
+        let mut found = start_pt;
+        for i in 0..params.len().saturating_sub(1) {
+            let (a, b) = (params[i], params[i + 1]);
+            if (a - target) * (b - target) <= 0.0 && a != b {
+                let u = ((target - a) / (b - a)).clamp(0.0, 1.0);
+                found = Point3::new(
+                    pts[i].x + (pts[i + 1].x - pts[i].x) * u,
+                    pts[i].y + (pts[i + 1].y - pts[i].y) * u,
+                    pts[i].z + (pts[i + 1].z - pts[i].z) * u,
+                );
+                break;
+            }
+        }
+        found
+    };
+    use cadmpeg_ir::geometry::SolvedCurveGeometry;
+    match solved {
+        SolvedCurveGeometry::Circle(circle) => {
+            let frame = circle.frame();
+            let rel = point.vector_from(frame.origin().get());
+            let angle = rel
+                .dot(*frame.y_axis().as_raw())
+                .atan2(rel.dot(*frame.x_axis().as_raw()));
+            Some([angle, angle + std::f64::consts::TAU])
+        }
+        SolvedCurveGeometry::Ellipse(ellipse) => {
+            let frame = ellipse.frame();
+            let rel = point.vector_from(frame.origin().get());
+            let y = rel.dot(*frame.y_axis().as_raw()) / ellipse.minor_radius().get();
+            let x = rel.dot(*frame.x_axis().as_raw()) / ellipse.major_radius().get();
+            let angle = y.atan2(x);
+            Some([angle, angle + std::f64::consts::TAU])
+        }
+        _ => (start_pt.distance(point) <= allowance)
+            .then(|| solved.closed_traversal_range().map(|r| r.endpoints()))
+            .flatten(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{project, ChartError};
