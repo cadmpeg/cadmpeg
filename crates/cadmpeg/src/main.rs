@@ -20,6 +20,7 @@ mod measure;
 mod query;
 mod registry_view;
 mod reject_json;
+mod reporting;
 mod repro;
 #[cfg(feature = "sldprt")]
 mod scrub;
@@ -27,6 +28,7 @@ mod selection;
 mod standard_input;
 #[cfg(test)]
 mod test_support;
+mod transcoder;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -36,7 +38,7 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use registry_view::{print_dialects, print_formats};
 
 use crate::application::artifact_store::{OutputDestinations, ReportFile};
-use crate::application::transcoder::{
+use crate::transcoder::{
     ConversionDestinations, DestinationPolicy, LossyFloor, LossyScope, StrictnessFlags,
 };
 
@@ -742,7 +744,7 @@ fn main() -> ExitCode {
     sigpipe::reset();
     let mut command = Cli::parse().command;
     let (verbose, file) = command.startup_handles();
-    commands::reporting::listing::set_verbose(verbose);
+    reporting::listing::set_verbose(verbose);
     let _standard_input = match file.map(inspect::FileArg::spool_standard_input) {
         Some(Ok(spooled)) => spooled,
         Some(Err(error)) => {
