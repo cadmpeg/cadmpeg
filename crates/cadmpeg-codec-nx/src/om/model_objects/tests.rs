@@ -180,7 +180,7 @@ fn model_ref_decodes_null_relative_and_absolute_encodings() {
 #[test]
 fn ext_link_table_parses_wide_oids_and_two_byte_timestamps() {
     let mut section = vec![0x99; 24]; // prefix payload
-                                      // Row 0: 1-byte oid=5, 1-byte t1=1, t2=2
+                                      // Row 0: 1-byte oid=4, 1-byte t1=1, t2=2
     section.extend_from_slice(&[0x05, 0x01, 0x05, 0x01, 0x02, 0x4e]);
     // Row 1: 2-byte oid=0x0123, 2-byte t1=0x0105, 1-byte t2=0x10
     section.extend_from_slice(&[0x05, 0x02, 0x81, 0x23, 0x81, 0x05, 0x10, 0x4e]);
@@ -200,7 +200,7 @@ fn ext_link_table_parses_wide_oids_and_two_byte_timestamps() {
         table.get(0),
         Some(ExtLink {
             section_kind: 1,
-            object_id: 5
+            object_id: 4
         })
     );
     assert_eq!(
@@ -225,6 +225,23 @@ fn ext_link_table_parses_wide_oids_and_two_byte_timestamps() {
         })
     );
     assert_eq!(table.get(4), None);
+}
+
+#[test]
+fn the_one_byte_object_id_of_a_link_row_is_stored_plus_one() {
+    let table = |ids: [&[u8]; 2]| {
+        let mut section = vec![0x99; 24];
+        for id in ids {
+            section.extend_from_slice(&[0x05, 0x02]);
+            section.extend_from_slice(id);
+            section.extend_from_slice(&[0x01, 0x02, 0x4e]);
+        }
+        ExtLinkTable::parse(&section)
+    };
+    let ids = table([&[0x7f], &[0x80, 0x7f]]).expect("ext link table");
+    assert_eq!(ids.get(0).map(|link| link.object_id), Some(126));
+    assert_eq!(ids.get(1).map(|link| link.object_id), Some(127));
+    assert_eq!(table([&[0x7f], &[0x00]]), None);
 }
 
 #[test]

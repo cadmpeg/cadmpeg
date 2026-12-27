@@ -209,12 +209,15 @@ fn read_ext_link_row(bytes: &[u8], at: usize) -> Option<(ExtLink, usize)> {
     ))
 }
 
+/// Reads an object number. The one-byte form is one more than the number, so
+/// `00` is none; the longer forms start at 127.
 fn read_state_object_id(bytes: &[u8], at: &mut usize) -> Option<u32> {
     let b0 = *bytes.get(*at)?;
     match b0 {
-        0x00..=0x7f => {
+        0x00 => None,
+        0x01..=0x7f => {
             *at += 1;
-            Some(u32::from(b0))
+            Some(u32::from(b0 - 1))
         }
         0x80..=0x9f => {
             let b1 = *bytes.get(*at + 1)?;

@@ -74,6 +74,7 @@ mod deltas_source;
 mod dialect;
 mod enlarge;
 mod extract_face;
+mod extrude_spans;
 mod intersection;
 mod nurbs;
 mod operation_order;
