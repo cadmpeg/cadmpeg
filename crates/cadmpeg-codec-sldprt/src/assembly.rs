@@ -36,8 +36,9 @@ use cadmpeg_core::bytes::contains;
 
 use crate::container::{
     active_configuration_index, is_embedded_document, section_payload, unwrapped_name,
-    virtual_component_key, walk_version, xml_text, ContainerScan,
+    virtual_component_key, xml_text, ContainerScan,
 };
+use crate::dialect::walk_version;
 use crate::loss::{named, SldprtLossCode};
 use crate::sole::{sole, unanimous};
 use crate::stored::NATIVE_TO_IR;
@@ -167,7 +168,7 @@ impl AssemblyProjection {
         }
         let root = decoded.ir.state_root_definition(
             ctx,
-            crate::root_definition_id(),
+            root_definition_id(),
             ExternalDocument::default(),
         )?;
         if let Some(root) = root.map(|root| root.id.clone()) {
@@ -1526,6 +1527,13 @@ pub(crate) fn placement(text: &str) -> Option<Transform> {
         row[3] = values[12 + i] * NATIVE_TO_IR;
     }
     Transform::affine(rows)?.component_placement(EPS_PLACEMENT_SIMILARITY)
+}
+
+pub(crate) fn root_definition_id() -> ProductDefinitionId {
+    ProductDefinitionId::compose(
+        &cadmpeg_ir::identity_namespace!("sldprt", "model", "product-definition"),
+        cadmpeg_ir::identity_key!("root"),
+    )
 }
 
 #[cfg(test)]

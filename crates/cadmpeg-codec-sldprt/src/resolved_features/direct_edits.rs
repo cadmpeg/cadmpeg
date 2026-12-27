@@ -2,7 +2,8 @@
 
 use super::axes::{line_blocks, without_rounding};
 use super::scalars::{FeatureObjects, LaneObjects};
-use crate::classification::{classify, FeatureClass};
+use crate::classification::FeatureClass;
+use crate::records::classify;
 use crate::records::{indexed_features, FeatureInputLane};
 use crate::sole::{sole, unanimous_by};
 use crate::stored::NATIVE_TO_IR;

@@ -15,8 +15,9 @@ use cadmpeg_ir::design::selection::{
     Anchor, Members, PickTarget, Picked, Picks, PrincipalEntity, Selection,
 };
 
-use crate::classification::{classify, FeatureClass};
+use crate::classification::FeatureClass;
 use crate::history::classify::PrincipalPlanes;
+use crate::records::classify;
 use crate::records::Feature;
 
 use super::ops::source::SourceForm;
