@@ -1084,13 +1084,7 @@ pub(crate) fn project(
             && matches!(&entity.definition, cadmpeg_ir::design::ops::sketch::EntityDefinition::Defined { form, .. }
                 if matches!(form.as_ref(), cadmpeg_ir::design::ops::sketch::EntityForm::BlockInstance(block) if block.placement.is_some()))
     }).filter_map(|entity| entity.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str)).collect();
-    imported::project(
-        &mut features,
-        histories,
-        local_body_owners,
-        &bodies,
-        losses,
-    );
+    imported::project(&mut features, histories, local_body_owners, &bodies, losses);
     mirrored::project(&mut features, histories, losses);
     let mut corners_unproven = typed.corner_breaks.missing;
     for feature in typed.corner_breaks.operations.into_keys() {
