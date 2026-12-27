@@ -104,7 +104,7 @@ pub(super) fn bind(
     bind_typed_scope(
         scopes,
         types,
-        (DesignFeatureKind::CornerClosure, CORNER_CLOSURE_GUID),
+        (DesignFeatureKind::CornerClosure, CORNER_CLOSURE_GUID, 1),
         |scope| operation(bytes, records, scope, types),
         |payload| match payload {
             DesignScopePayloadMut::CornerClosure(slot) => Some(slot),

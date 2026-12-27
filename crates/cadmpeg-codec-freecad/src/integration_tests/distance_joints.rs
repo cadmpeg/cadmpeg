@@ -642,9 +642,11 @@ fn demand_keeps_current_shapes_and_driven_joints_in_usda() {
         ] {
             let result = decode(demand);
             let ir = result.ir();
-            let validation =
-                cadmpeg_ir::validate_neutral_with_source_fidelity(ir, result.source_fidelity())
-                    .unwrap();
+            let validation = cadmpeg_check::validate::validate_neutral_with_source_fidelity(
+                ir,
+                result.source_fidelity(),
+            )
+            .unwrap();
             assert!(validation.is_ok(), "{demand:?} {:#?}", validation.findings);
             assert_eq!(ir.geometry, original.geometry);
             let mut expected_model = original.model.clone();

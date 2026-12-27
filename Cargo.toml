@@ -4,6 +4,8 @@ resolver = "2"
 members = [
   "crates/cadmpeg",
   "crates/cadmpeg-asm",
+  "crates/cadmpeg-brep",
+  "crates/cadmpeg-check",
   "crates/cadmpeg-core",
   "crates/cadmpeg-layout-tables",
   "crates/cadmpeg-derive",
@@ -43,6 +45,7 @@ members = [
   "crates/cadmpeg-codec-prc",
   "crates/cadmpeg-codec-rvt",
   "crates/cadmpeg-codec-dwg",
+  "crates/cadmpeg-codec-brep",
   "crates/cadmpeg-codec-zw3d",
   "crates/cadmpeg-codec-plasticity",
   "crates/cadmpeg-codec-dgn",
@@ -52,6 +55,8 @@ members = [
   "crates/cadmpeg-codec-dxf",
   "crates/cadmpeg-codec-pln",
   "crates/cadmpeg-codec-slvs",
+  "crates/cadmpeg-codec-ifc",
+  "crates/cadmpeg-codec-cgr",
   "crates/cadmpeg-codec-xt",
   "crates/cadmpeg-codec-3dxml",
   "crates/cadmpeg-codec-jt",
@@ -74,6 +79,8 @@ rust-version = "1.89"
 
 [workspace.dependencies]
 cadmpeg-asm = { path = "crates/cadmpeg-asm", version = "=0.7.18" }
+cadmpeg-brep = { path = "crates/cadmpeg-brep", version = "=0.7.18" }
+cadmpeg-check = { path = "crates/cadmpeg-check", version = "=0.7.18" }
 cadmpeg-core = { path = "crates/cadmpeg-core", version = "=0.7.18" }
 cadmpeg-derive = { path = "crates/cadmpeg-derive", version = "=0.7.18" }
 cadmpeg-container = { path = "crates/cadmpeg-container", version = "=0.7.18" }
@@ -116,6 +123,7 @@ cadmpeg-codec-prc = { path = "crates/cadmpeg-codec-prc", version = "=0.7.18" }
 cadmpeg-codec-rvt = { path = "crates/cadmpeg-codec-rvt", version = "=0.7.18" }
 cadmpeg-codec-jt = { path = "crates/cadmpeg-codec-jt", version = "=0.7.18" }
 cadmpeg-codec-dwg = { path = "crates/cadmpeg-codec-dwg", version = "=0.7.18" }
+cadmpeg-codec-brep = { path = "crates/cadmpeg-codec-brep", version = "=0.7.18" }
 cadmpeg-codec-zw3d = { path = "crates/cadmpeg-codec-zw3d", version = "=0.7.18" }
 cadmpeg-codec-plasticity = { path = "crates/cadmpeg-codec-plasticity", version = "=0.7.18" }
 cadmpeg-codec-dgn = { path = "crates/cadmpeg-codec-dgn", version = "=0.7.18" }
@@ -125,6 +133,8 @@ cadmpeg-codec-scdoc = { path = "crates/cadmpeg-codec-scdoc", version = "=0.7.18"
 cadmpeg-codec-dxf = { path = "crates/cadmpeg-codec-dxf", version = "=0.7.18" }
 cadmpeg-codec-pln = { path = "crates/cadmpeg-codec-pln", version = "=0.7.18" }
 cadmpeg-codec-slvs = { path = "crates/cadmpeg-codec-slvs", version = "=0.7.18" }
+cadmpeg-codec-ifc = { path = "crates/cadmpeg-codec-ifc", version = "=0.7.18" }
+cadmpeg-codec-cgr = { path = "crates/cadmpeg-codec-cgr", version = "=0.7.18" }
 
 # 1.0.229 is the floor, not a preference: serde_derive gained the
 # collected_deny_unknown_fields epilogue there, which is what makes
@@ -258,6 +268,9 @@ opt-level = 1
 opt-level = 1
 
 [profile.dev.package.cadmpeg-jt]
+opt-level = 1
+
+[profile.dev.package.cadmpeg-brep]
 opt-level = 1
 
 # Measurement tests spend most of their time in this crate's quadrature;

@@ -89,6 +89,8 @@ pub enum AsmLoss<'a> {
     SurfaceCacheUntyped {
         /// The number of constructions.
         surfaces: usize,
+        /// Residual counts, including cached constructions keyed by subtype.
+        kinds: &'a Kinds,
     },
     /// Blend constructions are read without their native fields.
     SurfaceFieldsUnprojected {
@@ -110,6 +112,12 @@ pub enum AsmLoss<'a> {
     },
     /// Edges carry a curve fitted to the intersection of their surfaces.
     CurveApproximated(&'a [ApproximatedProceduralCurveEdge]),
+    /// Curves run round the closed intersection of their surfaces in a way that
+    /// the records do not state.
+    IntersectionWayAssumed {
+        /// The number of curves.
+        curves: usize,
+    },
     /// Coedges name parameter curve records without a decoded carrier.
     PcurveUndecoded {
         /// The coedges, by native record name.
@@ -231,10 +239,17 @@ impl fmt::Display for AsmLoss<'_> {
                 formatter,
                 "{faces} face(s) use zero-payload mesh_surface sentinels. Their exact surfaces are absent by definition; the emitted unknown surface preserves that distinction from tessellation attributes"
             ),
-            Self::SurfaceCacheUntyped { surfaces } => write!(
-                formatter,
-                "{surfaces} surface construction(s) are untyped; solved caches and source records retained"
-            ),
+            Self::SurfaceCacheUntyped { surfaces, kinds } => {
+                write!(formatter, "{surfaces} surface construction(s) are untyped; solved caches and source records retained. Construction kinds: ")?;
+                write_separated(
+                    formatter,
+                    kinds.iter().filter_map(|(key, count)| {
+                        stats::cached_surface_kind(key).map(|kind| (kind, count))
+                    }),
+                    ", ",
+                    |formatter, (kind, count)| write!(formatter, "{kind}={count}"),
+                )
+            }
             Self::SurfaceFieldsUnprojected { surfaces } => write!(
                 formatter,
                 "{surfaces} blend construction(s) decode without their native fields: the revision-0 integer and double, calibrated enum, side support kinds, locations and bounds, subtype bounds, fit tolerances, discontinuity arrays, and trailing curve slot and Booleans"
@@ -275,6 +290,10 @@ impl fmt::Display for AsmLoss<'_> {
                     |formatter, id| write!(formatter, "{id}"),
                 )
             }
+            Self::IntersectionWayAssumed { curves } => write!(
+                formatter,
+                "{curves} intersection curve record(s) without a stored curve do not state which way round the intersection the edge runs; the shorter way is assumed, and for a whole turn the direction"
+            ),
             Self::PcurveUndecoded { coedges } => write!(
                 formatter,
                 "{} coedge(s) name a pcurve record with no decodable 2D carrier; those coedges carry no pcurve. Source kinds: {}",
@@ -364,15 +383,20 @@ fn losses<'a>(
     let mut cached_surfaces = 0;
     let mut unprojected_surfaces = 0;
     let mut dropped_support_pcurves = 0;
+    let mut assumed_ways = 0;
     let mut invalid_use_curves = 0;
     let mut unsettled_extensions = 0;
     let mut unread_extension_tails = 0;
     let mut unread_records = BTreeMap::new();
     for (kind, &count) in other_record_kinds {
+        if stats::cached_surface_kind(kind).is_some() {
+            cached_surfaces += count;
+            continue;
+        }
         match kind.as_str() {
-            stats::CACHED_SURFACE_UNTYPED => cached_surfaces = count,
             stats::SURFACE_FIELDS_UNPROJECTED => unprojected_surfaces = count,
             stats::SUPPORT_PCURVE_DROPPED => dropped_support_pcurves = count,
+            stats::INTERSECTION_WAY_ASSUMED => assumed_ways = count,
             stats::INVALID_USE_CURVE_INTERVAL => invalid_use_curves = count,
             stats::TCOEDGE_EXTENSION_UNSETTLED => unsettled_extensions = count,
             stats::TCOEDGE_EXTENSION_TAIL_UNREAD => unread_extension_tails = count,
@@ -409,6 +433,7 @@ fn losses<'a>(
     if cached_surfaces > 0 {
         losses.push(AsmLoss::SurfaceCacheUntyped {
             surfaces: cached_surfaces,
+            kinds: other_record_kinds,
         });
     }
     if unprojected_surfaces > 0 {
@@ -429,6 +454,11 @@ fn losses<'a>(
     }
     if !approximated_edges.is_empty() {
         losses.push(AsmLoss::CurveApproximated(approximated_edges));
+    }
+    if assumed_ways > 0 {
+        losses.push(AsmLoss::IntersectionWayAssumed {
+            curves: assumed_ways,
+        });
     }
     if !undecoded_pcurve_kinds.is_empty() {
         losses.push(AsmLoss::PcurveUndecoded {

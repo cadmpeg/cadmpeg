@@ -6,7 +6,7 @@ use crate::test_support::design_facts::{bodies_after, rows, wire};
 
 fn bodies(bytes: &'static [u8]) -> (usize, Vec<bool>) {
     let result = super::corpus_decode(bytes);
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     let native = crate::test_support::native_fixture::f3d_native(result.ir());
     let mut history_only = native

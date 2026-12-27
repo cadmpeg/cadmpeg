@@ -140,7 +140,7 @@ fn header_literal_recovery_preserves_geometry_and_exact_source() {
                 .data(),
             Some(record.as_bytes())
         );
-        assert!(cadmpeg_ir::validate_neutral(recovered.ir())
+        assert!(cadmpeg_check::validate::validate_neutral(recovered.ir())
             .unwrap()
             .is_ok());
     }

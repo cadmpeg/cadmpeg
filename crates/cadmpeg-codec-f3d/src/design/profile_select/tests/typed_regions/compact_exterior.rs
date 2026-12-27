@@ -9,7 +9,8 @@ const COMPACT_UNION_ANGULAR_TOLERANCE: f64 = 1.0e-9;
 fn compact_exteriors_bind_for_a_join_from_a_face_without_cap_assumptions() {
     use crate::design::extrude_travel::TravelStart;
     use crate::design::profile_select::{
-        bind_extrude_profile_selections, ExtrudeBindInputs, SketchCurveSelectionResolution,
+        bind_extrude_profile_selections, EntitySelectionPathResolution, ExtrudeBindInputs,
+        SketchCurveSelectionResolution,
     };
     use crate::design::profiles::{PlanarProfileRef, ProfileRef};
     use cadmpeg_core::json;
@@ -109,14 +110,16 @@ fn compact_exteriors_bind_for_a_join_from_a_face_without_cap_assumptions() {
                 sketches: &sketches,
                 curve_resolution: &SketchCurveSelectionResolution {
                     groups: &groups,
-                    operands: &[],
-                    profile_curves: &selections,
-                    placements: &placements,
-                    curve_identities: &curves,
-                    sketches: &sketches,
-                    sketch_entities: &entities,
-                    spatial_sketches: &[],
-                    spatial_sketch_entities: &[],
+                    paths: EntitySelectionPathResolution {
+                        operands: &[],
+                        profile_curves: &selections,
+                        placements: &placements,
+                        curve_identities: &curves,
+                        sketches: &sketches,
+                        sketch_entities: &entities,
+                        spatial_sketches: &[],
+                        spatial_sketch_entities: &[],
+                    },
                 },
                 resolution: ExtrudeProfileResolution {
                     entities: &entities,

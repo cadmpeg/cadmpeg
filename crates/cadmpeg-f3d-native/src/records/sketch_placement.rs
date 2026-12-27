@@ -2,7 +2,9 @@
 //! Sketch visibility, placement and the frame a sketch is placed on.
 
 use super::feature::scope_layout::sole;
-use super::identity::{DesignAffineTransform, DesignEntityId, IDENTITY_MATRIX};
+use super::identity::{
+    require_identity_rows, DesignAffineTransform, DesignEntityId, Located, IDENTITY_MATRIX,
+};
 use super::references::DesignClassTag;
 use crate::ids::native_stream;
 use crate::layout::sketch_explicit_member_head as marked_head;
@@ -161,6 +163,17 @@ impl SketchPlacementMatrix {
     pub fn rows(self) -> [[f64; 4]; 4] {
         self.0.rows()
     }
+    /// The stored matrix at `offset`, or `None` for the encoded identity form,
+    /// which has no offset.
+    pub(super) fn stored_at(self, offset: Option<u64>) -> Result<Option<Located<Self>>, String> {
+        match offset {
+            Some(offset) => Ok(Some(Located {
+                value: self,
+                offset,
+            })),
+            None => require_identity_rows(&self.0).map(|()| None),
+        }
+    }
     /// Whether the basis columns form a right-handed frame.
     pub fn is_right_handed(&self) -> bool {
         Transform::from_matrix(self.rows())
@@ -208,10 +221,10 @@ impl TryFrom<[[f64; 4]; 4]> for SketchPlacementMatrix {
     type Error = String;
     fn try_from(value: [[f64; 4]; 4]) -> Result<Self, Self::Error> {
         const EPS_ORTHONORMAL: f64 = 1.0e-10;
-        Transform::from_matrix(value)
-            .filter(|transform| transform.rigid_deviation() <= EPS_ORTHONORMAL)
-            .ok_or("transform must be a finite affine matrix with orthonormal columns")?;
-        Ok(Self(DesignAffineTransform::try_from(value)?))
+        let (placement, map) = DesignAffineTransform::with_map(value)?;
+        (map.rigid_deviation() <= EPS_ORTHONORMAL)
+            .then_some(Self(placement))
+            .ok_or_else(|| "transform must have orthonormal columns".into())
     }
 }
 
@@ -564,14 +577,8 @@ impl TryFrom<DesignSketchPlacementWire> for DesignSketchPlacement {
             _ => return Err("frame_length is invalid for member_run_head".into()),
         };
         let frame = DesignSketchFrame::new(wire.byte_offset, form)?;
-        if frame
-            .transform()
-            .iter()
-            .flatten()
-            .zip(wire.transform.iter().flatten())
-            .any(|(left, right)| left.to_bits() != right.to_bits())
-        {
-            return Err("transform disagrees with the compact frame identity".into());
+        if frame.transform_offset().is_none() {
+            require_identity_rows(&wire.transform)?;
         }
         if wire.transform_offset != frame.transform_offset() {
             return Err("transform_offset disagrees with the sketch frame layout".into());

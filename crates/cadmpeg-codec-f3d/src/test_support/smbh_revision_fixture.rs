@@ -152,16 +152,15 @@ pub(crate) fn regenerated_procedural_surface_span(ir: &cadmpeg_ir::document::Cad
         .iter()
         .find(|surface| ir.geometry.procedural_surface_owner(&procedural.id) == Some(&surface.id))
         .expect("solved surface");
-    let Some(SolvedSurfaceGeometry::Nurbs(cache)) = surface.geometry.solved_cache() else {
-        panic!("expected a solved NURBS cache")
-    };
+    assert!(matches!(
+        surface.geometry.solved_cache(),
+        Some(SolvedSurfaceGeometry::Nurbs(_))
+    ));
     let mut bytes = Vec::new();
     crate::writer::generate::native_geometry::native_procedural_surface(
         &mut bytes,
-        ir,
-        &crate::writer::generate::native_geometry::ProceduralOwners::new(ir),
+        &crate::writer::generate::native_geometry::Carriers::new(&ir.geometry),
         surface,
-        cache,
     )
     .expect("regenerate procedural surface");
     construction_scope(&bytes).to_vec()

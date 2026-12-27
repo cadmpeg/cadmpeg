@@ -7,7 +7,7 @@ use crate::test_support::design_facts::{feature, operation, picks, rows, scalar,
 
 fn sheet(bytes: &'static [u8], name: &str) -> (Value, Value) {
     let result = super::corpus_decode(bytes);
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     let findings = crate::test_support::with_decode_context(|ctx| {
         crate::validate::validate_native(ctx, result.ir()).expect("validate the native namespace")

@@ -4,9 +4,9 @@
 
 use std::io::Cursor;
 
+use cadmpeg_check::validate::validate_neutral;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
-use cadmpeg_ir::validate::validate_neutral;
 
 use super::tests::{plate_with_bore_p21, sorted_occurrence_translations, zip_of, DM_ED5_NS};
 use crate::codec::StepCodec;
@@ -821,5 +821,898 @@ fn ed5_pmi_unresolved_and_malformed_elements_stay_honest_without_guessing() {
     assert!(
         codes.contains(&StepLossCode::OpaqueRecordPreserved.kind()),
         "{codes:?}"
+    );
+}
+
+#[test]
+fn ed5_pmi_distinguishes_absent_length_unit_from_invalid_nested_unit() {
+    let codec = StepCodec::default();
+    let base_xml = |magnitude_xml: &str| {
+        format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<n0:Uos xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:n0="{DM_ED5_NS}">
+  <Header><Name>nested_unit.stpx</Name></Header>
+  <DataContainer xsi:type="n0:AP242DataContainer">
+    <ExchangeContext uid="ec-1"><DefaultUnit uidRef="u-mm"/></ExchangeContext>
+    <Unit uid="u-mm">
+      <Name><ClassString>metre</ClassString></Name>
+      <Prefix><ClassString>milli</ClassString></Prefix>
+      <Quantity><ClassString>length</ClassString></Quantity>
+    </Unit>
+    <Unit uid="u-m">
+      <Name><ClassString>metre</ClassString></Name>
+      <Quantity><ClassString>length</ClassString></Quantity>
+    </Unit>
+    <Unit uid="u-ang">
+      <Name><ClassString>radian</ClassString></Name>
+      <Quantity><ClassString>plane angle</ClassString></Quantity>
+    </Unit>
+    <PositionTolerance uid="p-test">
+      <Name><CharacterString>Nested Unit Pos</CharacterString></Name>
+      {magnitude_xml}
+    </PositionTolerance>
+  </DataContainer>
+</n0:Uos>"#
+        )
+    };
+
+    let decode_pos = |magnitude_xml: &str| {
+        let xml = base_xml(magnitude_xml);
+        let decoded = codec
+            .decode(&mut Cursor::new(xml.as_bytes()), &DecodeOptions::default())
+            .expect("decode position tolerance unit case");
+        assert_eq!(
+            validate_neutral(decoded.ir())
+                .expect("validate")
+                .error_count(),
+            0
+        );
+        let pos = decoded
+            .ir()
+            .model
+            .pmi
+            .iter()
+            .find(|a| {
+                matches!(
+                    &a.definition,
+                    cadmpeg_ir::pmi::PmiDefinition::GeometricTolerance {
+                        tolerance: cadmpeg_ir::pmi::GeometricToleranceKind::Position,
+                        ..
+                    }
+                )
+            })
+            .expect("position tolerance record remains traceable")
+            .clone();
+        let mag = match &pos.definition {
+            cadmpeg_ir::pmi::PmiDefinition::GeometricTolerance { magnitude, .. } => {
+                magnitude.map(|m| m.get().value.get())
+            }
+            _ => panic!("expected GeometricTolerance definition"),
+        };
+        let has_unit_loss = decoded
+            .report()
+            .losses
+            .iter()
+            .any(|l| l.code == StepLossCode::PmiLengthUnitUnresolved.kind());
+        (decoded, pos, mag, has_unit_loss)
+    };
+
+    // 1. Nested missing unit reference -> unresolved, NO fallback to default (0.00020 mm).
+    let (dec_missing, pos_missing, mag_missing, loss_missing) = decode_pos(
+        r#"<Magnitude><MeasureWithUnit><ValueComponent>0.00020</ValueComponent><Unit uidRef="missing"/></MeasureWithUnit></Magnitude>"#,
+    );
+    assert!(
+        loss_missing,
+        "expected pmi.length-unit-unresolved for missing nested unit"
+    );
+    assert_eq!(
+        mag_missing, None,
+        "invalid nested unit must not fall back to default scale"
+    );
+    assert!(pos_missing.id.as_str().contains("p-test"));
+
+    // Export check: with a real target face, unresolved magnitude must still not
+    // become a default-scaled tolerance in STEP.
+    let plate = plate_with_bore_and_anchors_p21();
+    let export_xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<n0:Uos xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:n0="{DM_ED5_NS}">
+  <Header><Name>nested_unit_export.stpx</Name></Header>
+  <DataContainer xsi:type="n0:AP242DataContainer">
+    <ExchangeContext uid="ec-1"><DefaultUnit uidRef="u-mm"/></ExchangeContext>
+    <Unit uid="u-mm">
+      <Name><ClassString>metre</ClassString></Name>
+      <Prefix><ClassString>milli</ClassString></Prefix>
+      <Quantity><ClassString>length</ClassString></Quantity>
+    </Unit>
+    <File xsi:type="n0:DigitalFile" uid="df-plate">
+      <Id id="plate.stp"/>
+      <FileLocations>
+        <FileLocationIdentification uid="fli-plate">
+          <SourceId>parts/plate.stp</SourceId>
+        </FileLocationIdentification>
+      </FileLocations>
+    </File>
+    <RepresentationContext uid="rc-1" xsi:type="n0:GeometricCoordinateSpace">
+      <Representations>
+        <Representation uid="egm-plate" xsi:type="n0:ExternalGeometricModel">
+          <Id id="plate.stp"/>
+          <ExternalFile uidRef="df-plate"/>
+        </Representation>
+      </Representations>
+    </RepresentationContext>
+    <Part uid="p-plate">
+      <Id id="PLATE-1"/>
+      <Versions><PartVersion uid="pv-plate"><Id id="B"/><Views>
+        <PartView uid="pvv-plate"><Id id="design"/><DefiningGeometry uidRef="egm-plate"/></PartView>
+      </Views></PartVersion></Versions>
+    </Part>
+    <ShapeElement uid="se-bore">
+      <ExternalElementReference uid="eer-bore">
+        <ExternalGeometricModel uidRef="egm-plate"/>
+        <Anchor>#154</Anchor>
+      </ExternalElementReference>
+    </ShapeElement>
+    <PositionTolerance uid="p-test">
+      <Name><CharacterString>Nested Unit Pos</CharacterString></Name>
+      <Target uidRef="se-bore"/>
+      <Magnitude><MeasureWithUnit><ValueComponent>0.00020</ValueComponent><Unit uidRef="missing"/></MeasureWithUnit></Magnitude>
+    </PositionTolerance>
+  </DataContainer>
+</n0:Uos>"#
+    );
+    let export_pkg = zip_of(&[
+        ("assembly.stpx", export_xml.as_bytes()),
+        ("parts/plate.stp", plate.as_bytes()),
+    ]);
+    let dec_export = codec
+        .decode_root(
+            &mut Cursor::new(&export_pkg),
+            "assembly.stpx",
+            &DecodeOptions::default(),
+        )
+        .expect("decode targeted position tolerance with invalid nested unit");
+    assert!(dec_export
+        .report()
+        .losses
+        .iter()
+        .any(|l| l.code == StepLossCode::PmiLengthUnitUnresolved.kind()));
+    let _ = (&dec_missing, &pos_missing);
+    for schema in [StepSchema::Ap242Edition2, StepSchema::Ap242Edition3] {
+        let (exported, _report) = written_step(dec_export.ir(), schema);
+        assert!(
+            exported.contains("POSITION_TOLERANCE("),
+            "{schema:?}: expected POSITION_TOLERANCE record in export"
+        );
+        assert!(
+            !exported.contains("0.0002") && !exported.contains("LENGTH_MEASURE_WITH_UNIT"),
+            "{schema:?}: exported STEP must not fabricate a default-scaled tolerance: {exported}"
+        );
+        let back = codec
+            .decode(
+                &mut Cursor::new(exported.as_bytes()),
+                &DecodeOptions::default(),
+            )
+            .expect("re-read exported unresolved magnitude");
+        let pos_back = back
+            .ir()
+            .model
+            .pmi
+            .iter()
+            .find_map(|ann| match &ann.definition {
+                cadmpeg_ir::pmi::PmiDefinition::GeometricTolerance {
+                    tolerance: cadmpeg_ir::pmi::GeometricToleranceKind::Position,
+                    magnitude,
+                    ..
+                } => Some(magnitude),
+                _ => None,
+            })
+            .expect("re-read must keep POSITION_TOLERANCE record traceable");
+        assert_eq!(
+            *pos_back, None,
+            "{schema:?}: re-read must keep magnitude unresolved"
+        );
+    }
+
+    // 2. Nested angular unit reference -> unresolved, NO fallback to default scale.
+    let (_dec_ang, _pos_ang, mag_ang, loss_ang) = decode_pos(
+        r#"<Magnitude><MeasureWithUnit><ValueComponent>0.00020</ValueComponent><Unit uidRef="u-ang"/></MeasureWithUnit></Magnitude>"#,
+    );
+    assert!(
+        loss_ang,
+        "expected pmi.length-unit-unresolved for angular nested unit"
+    );
+    assert_eq!(mag_ang, None);
+
+    // 3. Nested invalid unit with a valid enclosing unit -> MUST still fail closed.
+    let (_dec_override, _pos_override, mag_override, loss_override) = decode_pos(
+        r#"<Magnitude><Unit uidRef="u-m"/><MeasureWithUnit><ValueComponent>0.00020</ValueComponent><Unit uidRef="missing"/></MeasureWithUnit></Magnitude>"#,
+    );
+    assert!(
+        loss_override,
+        "invalid inner unit must not fall back to enclosing unit"
+    );
+    assert_eq!(mag_override, None);
+
+    // 4. Nested invalid magnitude with a sibling zone diameter -> MUST still fail closed.
+    let (_dec_zone, _pos_zone, mag_zone, loss_zone) = decode_pos(
+        r#"<Magnitude><MeasureWithUnit><ValueComponent>0.00020</ValueComponent><Unit uidRef="missing"/></MeasureWithUnit></Magnitude><ToleranceZone><Diameter>0.50</Diameter></ToleranceZone>"#,
+    );
+    assert!(loss_zone);
+    assert_eq!(
+        mag_zone, None,
+        "invalid Magnitude unit must not be replaced by ToleranceZone diameter"
+    );
+
+    // 5. Direct form negative test.
+    let (_dec_direct, _pos_direct, mag_direct, loss_direct) = decode_pos(
+        r#"<Magnitude><ValueComponent>0.00020</ValueComponent><Unit uidRef="missing"/></Magnitude>"#,
+    );
+    assert!(loss_direct);
+    assert_eq!(mag_direct, None);
+
+    // 6. Nested valid metre unit -> 0.20 mm.
+    let (_dec_m, _pos_m, mag_m, loss_m) = decode_pos(
+        r#"<Magnitude><MeasureWithUnit><ValueComponent>0.00020</ValueComponent><Unit uidRef="u-m"/></MeasureWithUnit></Magnitude>"#,
+    );
+    assert!(!loss_m);
+    assert!((mag_m.expect("resolved metre magnitude") - 0.20).abs() < 1e-12);
+
+    // 7. Nested with valid enclosing metre unit and absent inner unit -> 0.20 mm.
+    let (_dec_enc, _pos_enc, mag_enc, loss_enc) = decode_pos(
+        r#"<Magnitude><Unit uidRef="u-m"/><MeasureWithUnit><ValueComponent>0.00020</ValueComponent></MeasureWithUnit></Magnitude>"#,
+    );
+    assert!(!loss_enc);
+    assert!((mag_enc.expect("resolved enclosing metre magnitude") - 0.20).abs() < 1e-12);
+
+    // 8. Nested with no explicit unit anywhere -> 0.00020 mm from document default.
+    let (_dec_def, _pos_def, mag_def, loss_def) = decode_pos(
+        r"<Magnitude><MeasureWithUnit><ValueComponent>0.00020</ValueComponent></MeasureWithUnit></Magnitude>",
+    );
+    assert!(!loss_def);
+    assert!((mag_def.expect("default mm magnitude") - 0.00020).abs() < 1e-12);
+
+    // 9. DiameterSize nested invalid unit on nominal/deviations does not fall back.
+    let diam_xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<n0:Uos xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:n0="{DM_ED5_NS}">
+  <Header><Name>diam_nested_unit.stpx</Name></Header>
+  <DataContainer xsi:type="n0:AP242DataContainer">
+    <ExchangeContext uid="ec-1"><DefaultUnit uidRef="u-mm"/></ExchangeContext>
+    <Unit uid="u-mm">
+      <Name><ClassString>metre</ClassString></Name>
+      <Prefix><ClassString>milli</ClassString></Prefix>
+      <Quantity><ClassString>length</ClassString></Quantity>
+    </Unit>
+    <DiameterSize uid="d-nested-bad">
+      <NominalValue><MeasureWithUnit><ValueComponent>0.010</ValueComponent><Unit uidRef="missing"/></MeasureWithUnit></NominalValue>
+      <PlusMinusTolerance>
+        <LowerDeviation>-0.05</LowerDeviation>
+        <UpperDeviation><MeasureWithUnit><ValueComponent>0.05</ValueComponent><Unit uidRef="missing"/></MeasureWithUnit></UpperDeviation>
+      </PlusMinusTolerance>
+    </DiameterSize>
+  </DataContainer>
+</n0:Uos>"#
+    );
+    let dec_diam = codec
+        .decode(
+            &mut Cursor::new(diam_xml.as_bytes()),
+            &DecodeOptions::default(),
+        )
+        .expect("decode diameter with nested invalid unit");
+    let diam_dim = dec_diam
+        .ir()
+        .model
+        .pmi
+        .iter()
+        .find_map(|a| match &a.definition {
+            cadmpeg_ir::pmi::PmiDefinition::Dimension(d) => Some(d),
+            _ => None,
+        })
+        .expect("diameter kept");
+    assert!(diam_dim.nominal.is_none());
+    assert!(diam_dim.tolerance.is_none());
+    assert!(dec_diam
+        .report()
+        .losses
+        .iter()
+        .any(|l| l.code == StepLossCode::PmiLengthUnitUnresolved.kind()));
+}
+
+#[test]
+fn ed5_pmi_broken_file_ref_never_falls_back_to_another_member() {
+    let datum_order = r#"
+        <DatumReference precedence="1"><Datum uidRef="dat-a"/></DatumReference>
+        <DatumReference precedence="2"><Datum uidRef="dat-b"/></DatumReference>
+        <DatumReference precedence="3"><Datum uidRef="dat-c"/></DatumReference>
+    "#;
+    let base_xml = dm_ed5_plate_pmi_xml(PmiFixture {
+        plate_path: "parts/plate.stp",
+        bore_target: "#154",
+        datum_order_xml: datum_order,
+        unit_prefix: "<Prefix><ClassString>milli</ClassString></Prefix>",
+        unit_name: "metre",
+        nom: "10.0",
+        plus_minus: "0.05",
+        pos_mag: "0.20",
+    });
+    let broken_xml = base_xml.replace(
+        "<ExternalElementReference uid=\"eer-b\">\n        <ExternalFile uidRef=\"df-plate\"/>",
+        "<ExternalElementReference uid=\"eer-b\">\n        <ExternalFile uidRef=\"missing\"/>",
+    );
+    assert_ne!(
+        base_xml, broken_xml,
+        "fixture must patch eer-b file qualifier"
+    );
+
+    let plate = plate_with_bore_and_anchors_p21();
+    let codec = StepCodec::default();
+
+    // Broken file ref: plate is loaded and has #126, yet datum B MUST stay unresolved.
+    let broken_pkg = zip_of(&[
+        ("assembly.stpx", broken_xml.as_bytes()),
+        ("parts/plate.stp", plate.as_bytes()),
+    ]);
+    let decoded_broken = codec
+        .decode_root(
+            &mut Cursor::new(&broken_pkg),
+            "assembly.stpx",
+            &DecodeOptions::default(),
+        )
+        .expect("decode with broken file ref on datum B");
+    assert_eq!(
+        validate_neutral(decoded_broken.ir())
+            .expect("validate")
+            .error_count(),
+        0
+    );
+    let dat_b = decoded_broken
+        .ir()
+        .model
+        .pmi
+        .iter()
+        .find(|a| {
+            matches!(
+                &a.definition,
+                cadmpeg_ir::pmi::PmiDefinition::Datum { identification: Some(id) }
+                    if id.as_str() == "B"
+            )
+        })
+        .expect("datum B kept");
+    assert_eq!(dat_b.targets.len(), 1);
+    assert!(
+        matches!(
+            &dat_b.targets[0].entity,
+            cadmpeg_ir::pmi::PmiTarget::External { document, object }
+                if document.as_str() == "missing" && object.as_str() == "#126"
+        ),
+        "broken file ref must stay External(missing, #126), got {:?}",
+        dat_b.targets[0].entity
+    );
+    assert!(
+        decoded_broken.report().losses.iter().any(|l| {
+            l.code == StepLossCode::ContainerReferenceUnresolved.kind()
+                && l.message.contains("missing")
+                && l.message.contains("#126")
+        }),
+        "expected unresolved loss naming both 'missing' and '#126'"
+    );
+
+    // Export preserves unresolved datum B without attaching a DATUM_FEATURE face.
+    for schema in [StepSchema::Ap242Edition2, StepSchema::Ap242Edition3] {
+        let (exported, _report) = written_step(decoded_broken.ir(), schema);
+        let back = codec
+            .decode(
+                &mut Cursor::new(exported.as_bytes()),
+                &DecodeOptions::default(),
+            )
+            .expect("re-read STEP export with unresolved datum B");
+        let dat_b_back = back
+            .ir()
+            .model
+            .pmi
+            .iter()
+            .find(|a| {
+                matches!(
+                    &a.definition,
+                    cadmpeg_ir::pmi::PmiDefinition::Datum { identification: Some(id) }
+                        if id.as_str() == "B"
+                )
+            })
+            .expect("datum B round-trips");
+        assert!(
+            dat_b_back.targets.iter().all(|t| matches!(
+                t.entity,
+                cadmpeg_ir::pmi::PmiTarget::Unresolved { .. }
+                    | cadmpeg_ir::pmi::PmiTarget::External { .. }
+            )),
+            "{schema:?}: unresolved datum B must not bind to a face on export: {:?}",
+            dat_b_back.targets
+        );
+    }
+
+    // Restoring df-plate binds datum B back to face #126.
+    let restored_pkg = zip_of(&[
+        ("assembly.stpx", base_xml.as_bytes()),
+        ("parts/plate.stp", plate.as_bytes()),
+    ]);
+    let decoded_restored = codec
+        .decode_root(
+            &mut Cursor::new(&restored_pkg),
+            "assembly.stpx",
+            &DecodeOptions::default(),
+        )
+        .expect("decode with restored df-plate ref");
+    let dat_b_ok = decoded_restored
+        .ir()
+        .model
+        .pmi
+        .iter()
+        .find(|a| {
+            matches!(
+                &a.definition,
+                cadmpeg_ir::pmi::PmiDefinition::Datum { identification: Some(id) }
+                    if id.as_str() == "B"
+            )
+        })
+        .expect("datum B");
+    assert_eq!(face_step_entity_of(&dat_b_ok.targets[0].entity), Some(126));
+}
+
+#[test]
+fn ed5_pmi_unqualified_target_preserves_per_member_ambiguity_and_order_stability() {
+    let base_a = plate_with_bore_p21().replace("PLATE-1", "PLATE-A");
+    let header_end_a = base_a.find("DATA;").expect("DATA A");
+    let header_a = base_a[..header_end_a].replace("'2;1'", "'4;2'");
+    // Two faces in member A share the name 'SHARED_DATUM'; unique_a exists only in A.
+    let data_a = base_a[header_end_a..]
+        .replace(
+            "#108 = ADVANCED_FACE('',(#103,#107),#91,.F.);",
+            "#108 = ADVANCED_FACE('SHARED_DATUM',(#103,#107),#91,.F.);",
+        )
+        .replace(
+            "#126 = ADVANCED_FACE('',(#125),#93,.F.);",
+            "#126 = ADVANCED_FACE('SHARED_DATUM',(#125),#93,.F.);",
+        );
+    let plate_a =
+        format!("{header_a}ANCHOR;\n<unique_a>=#126;\n<shared_tok>=#126;\nENDSEC;\n{data_a}");
+
+    let base_b = plate_with_bore_p21().replace("PLATE-1", "PLATE-B");
+    let header_end_b = base_b.find("DATA;").expect("DATA B");
+    let header_b = base_b[..header_end_b].replace("'2;1'", "'4;2'");
+    // Only one face in member B has the name 'SHARED_DATUM'.
+    let data_b = base_b[header_end_b..].replace(
+        "#126 = ADVANCED_FACE('',(#125),#93,.F.);",
+        "#126 = ADVANCED_FACE('SHARED_DATUM',(#125),#93,.F.);",
+    );
+    let plate_b = format!("{header_b}ANCHOR;\n<shared_tok>=#126;\nENDSEC;\n{data_b}");
+
+    let xml_for = |target_el: &str| {
+        format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<n0:Uos xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:n0="{DM_ED5_NS}">
+  <Header><Name>two_parts.stpx</Name></Header>
+  <DataContainer xsi:type="n0:AP242DataContainer">
+    <File xsi:type="n0:DigitalFile" uid="df-a">
+      <Id id="plate_a.stp"/>
+      <FileLocations><FileLocationIdentification uid="fli-a"><SourceId>parts/plate_a.stp</SourceId></FileLocationIdentification></FileLocations>
+    </File>
+    <File xsi:type="n0:DigitalFile" uid="df-b">
+      <Id id="plate_b.stp"/>
+      <FileLocations><FileLocationIdentification uid="fli-b"><SourceId>parts/plate_b.stp</SourceId></FileLocationIdentification></FileLocations>
+    </File>
+    <RepresentationContext uid="rc-1" xsi:type="n0:GeometricCoordinateSpace">
+      <Representations>
+        <Representation uid="egm-a" xsi:type="n0:ExternalGeometricModel"><Id id="plate_a.stp"/><ExternalFile uidRef="df-a"/></Representation>
+        <Representation uid="egm-b" xsi:type="n0:ExternalGeometricModel"><Id id="plate_b.stp"/><ExternalFile uidRef="df-b"/></Representation>
+      </Representations>
+    </RepresentationContext>
+    <Part uid="p-assy">
+      <Id id="ASSY-1"/>
+      <Versions><PartVersion uid="pv-assy"><Id id="1"/><Views>
+        <PartView uid="pvv-assy" xsi:type="n0:AssemblyDefinition">
+          <ViewOccurrenceRelationship uid="nauo-a" xsi:type="n0:NextAssemblyOccurrenceUsage">
+            <Id id="a.1"/><Related uidRef="pvv-a"/><RelationType><ClassString>next assembly occurrence</ClassString></RelationType>
+          </ViewOccurrenceRelationship>
+          <ViewOccurrenceRelationship uid="nauo-b" xsi:type="n0:NextAssemblyOccurrenceUsage">
+            <Id id="b.1"/><Related uidRef="pvv-b"/><RelationType><ClassString>next assembly occurrence</ClassString></RelationType>
+          </ViewOccurrenceRelationship>
+        </PartView>
+      </Views></PartVersion></Versions>
+    </Part>
+    <Part uid="p-a">
+      <Id id="PLATE-A"/>
+      <Versions><PartVersion uid="pv-a"><Id id="1"/><Views>
+        <PartView uid="pvv-a"><Id id="design"/><DefiningGeometry uidRef="egm-a"/></PartView>
+      </Views></PartVersion></Versions>
+    </Part>
+    <Part uid="p-b">
+      <Id id="PLATE-B"/>
+      <Versions><PartVersion uid="pv-b"><Id id="1"/><Views>
+        <PartView uid="pvv-b"><Id id="design"/><DefiningGeometry uidRef="egm-b"/></PartView>
+      </Views></PartVersion></Versions>
+    </Part>
+    <Datum uid="dat-b">
+      <Identification>B</Identification>
+    </Datum>
+    <DatumFeature uid="df-dat-b">
+      <OfDatum uidRef="dat-b"/>
+      <ExternalElementReference uid="eer-b">
+        {target_el}
+      </ExternalElementReference>
+    </DatumFeature>
+  </DataContainer>
+</n0:Uos>"#
+        )
+    };
+
+    let codec = StepCodec::default();
+    let run = |target_el: &str, reversed: bool| {
+        let xml = xml_for(target_el);
+        let pkg = if reversed {
+            zip_of(&[
+                ("assembly.stpx", xml.as_bytes()),
+                ("parts/plate_b.stp", plate_b.as_bytes()),
+                ("parts/plate_a.stp", plate_a.as_bytes()),
+            ])
+        } else {
+            zip_of(&[
+                ("assembly.stpx", xml.as_bytes()),
+                ("parts/plate_a.stp", plate_a.as_bytes()),
+                ("parts/plate_b.stp", plate_b.as_bytes()),
+            ])
+        };
+        let decoded = codec
+            .decode_root(
+                &mut Cursor::new(&pkg),
+                "assembly.stpx",
+                &DecodeOptions::default(),
+            )
+            .expect("decode two-member package");
+        assert_eq!(
+            validate_neutral(decoded.ir())
+                .expect("validate")
+                .error_count(),
+            0
+        );
+        let dat_b = decoded
+            .ir()
+            .model
+            .pmi
+            .iter()
+            .find(|a| {
+                matches!(
+                    &a.definition,
+                    cadmpeg_ir::pmi::PmiDefinition::Datum { identification: Some(id) }
+                        if id.as_str() == "B"
+                )
+            })
+            .expect("datum B")
+            .clone();
+        (decoded, dat_b)
+    };
+
+    // 1. Unique candidate with no file qualifier binds stably in both member orders.
+    let (_d1, u_fwd) = run("<Anchor>unique_a</Anchor>", false);
+    let (_d2, u_rev) = run("<Anchor>unique_a</Anchor>", true);
+    assert_eq!(face_step_entity_of(&u_fwd.targets[0].entity), Some(126));
+    assert_eq!(u_fwd.targets[0].entity, u_rev.targets[0].entity);
+
+    // 2. Token shared by both members stays unresolved in both member orders.
+    let (d_sh_fwd, sh_fwd) = run("<Anchor>shared_tok</Anchor>", false);
+    let (d_sh_rev, sh_rev) = run("<Anchor>shared_tok</Anchor>", true);
+    assert!(matches!(
+        sh_fwd.targets[0].entity,
+        cadmpeg_ir::pmi::PmiTarget::Unresolved { .. }
+    ));
+    assert_eq!(sh_fwd.targets[0].entity, sh_rev.targets[0].entity);
+    assert!(d_sh_fwd
+        .report()
+        .losses
+        .iter()
+        .any(|l| l.code == StepLossCode::ContainerReferenceUnresolved.kind()));
+    assert!(d_sh_rev
+        .report()
+        .losses
+        .iter()
+        .any(|l| l.code == StepLossCode::ContainerReferenceUnresolved.kind()));
+
+    // 3. Ambiguous in member A (2 faces) + unique in member B (1 face) MUST stay
+    //    unresolved/ambiguous regardless of member order.
+    for reversed in [false, true] {
+        let (dec, amb) = run("<EntityLabel>SHARED_DATUM</EntityLabel>", reversed);
+        assert!(
+            matches!(
+                amb.targets[0].entity,
+                cadmpeg_ir::pmi::PmiTarget::Unresolved { .. }
+            ),
+            "reversed={reversed}: ambiguous match in A must not select B, got {:?}",
+            amb.targets[0].entity
+        );
+        assert!(
+            dec.report().losses.iter().any(|l| {
+                l.code == StepLossCode::ContainerReferenceUnresolved.kind()
+                    && l.message.contains("ambiguous")
+            }),
+            "reversed={reversed}: expected ambiguity diagnostic"
+        );
+        let (exported, _report) = written_step(dec.ir(), StepSchema::Ap242Edition3);
+        let back = codec
+            .decode(
+                &mut Cursor::new(exported.as_bytes()),
+                &DecodeOptions::default(),
+            )
+            .expect("re-read exported ambiguous target");
+        let dat_b_back = back
+            .ir()
+            .model
+            .pmi
+            .iter()
+            .find(|a| {
+                matches!(
+                    &a.definition,
+                    cadmpeg_ir::pmi::PmiDefinition::Datum { identification: Some(id) }
+                        if id.as_str() == "B"
+                )
+            })
+            .expect("datum B round-trips");
+        assert!(
+            dat_b_back.targets.iter().all(|t| matches!(
+                t.entity,
+                cadmpeg_ir::pmi::PmiTarget::Unresolved { .. }
+                    | cadmpeg_ir::pmi::PmiTarget::External { .. }
+            )),
+            "reversed={reversed}: ambiguous datum B must not bind to a face on export: {:?}",
+            dat_b_back.targets
+        );
+    }
+}
+
+#[test]
+fn ed5_pmi_invalid_datum_precedence_reports_unresolved_without_inferred_order() {
+    let codec = StepCodec::default();
+    let plate = plate_with_bore_and_anchors_p21();
+
+    for bad_rank in ["0", "bad", "4294967296", "-1", ""] {
+        let datum_order = format!(
+            r#"
+            <DatumReference precedence="1"><Datum uidRef="dat-a"/></DatumReference>
+            <DatumReference precedence="{bad_rank}"><Datum uidRef="dat-b"/></DatumReference>
+            <DatumReference precedence="3"><Datum uidRef="dat-c"/></DatumReference>
+            "#
+        );
+        let xml = dm_ed5_plate_pmi_xml(PmiFixture {
+            plate_path: "parts/plate.stp",
+            bore_target: "#154",
+            datum_order_xml: &datum_order,
+            unit_prefix: "<Prefix><ClassString>milli</ClassString></Prefix>",
+            unit_name: "metre",
+            nom: "10.0",
+            plus_minus: "0.05",
+            pos_mag: "0.20",
+        });
+        let pkg = zip_of(&[
+            ("assembly.stpx", xml.as_bytes()),
+            ("parts/plate.stp", plate.as_bytes()),
+        ]);
+        let decoded = codec
+            .decode_root(
+                &mut Cursor::new(&pkg),
+                "assembly.stpx",
+                &DecodeOptions::default(),
+            )
+            .unwrap_or_else(|e| panic!("bad_rank={bad_rank}: decode failed: {e}"));
+        let ir = decoded.ir();
+        assert_eq!(
+            validate_neutral(ir).expect("validate").error_count(),
+            0,
+            "bad_rank={bad_rank}"
+        );
+
+        assert!(
+            decoded.report().losses.iter().any(|l| {
+                l.code == StepLossCode::PmiDatumSystemUnresolved.kind()
+                    && l.message.contains("ds-abc")
+                    && l.message.contains("dat-b")
+            }),
+            "bad_rank={bad_rank}: expected pmi.datum-system-unresolved naming ds-abc and dat-b, got {:?}",
+            decoded.report().losses
+        );
+
+        assert!(
+            !ir.model.pmi.iter().any(|a| matches!(
+                &a.definition,
+                cadmpeg_ir::pmi::PmiDefinition::DatumSystem { .. }
+            )),
+            "bad_rank={bad_rank}: malformed datum system must not emit a valid DatumSystem"
+        );
+
+        let pos = ir
+            .model
+            .pmi
+            .iter()
+            .find(|a| {
+                matches!(
+                    &a.definition,
+                    cadmpeg_ir::pmi::PmiDefinition::GeometricTolerance {
+                        tolerance: cadmpeg_ir::pmi::GeometricToleranceKind::Position,
+                        ..
+                    }
+                )
+            })
+            .expect("position tolerance kept");
+        let cadmpeg_ir::pmi::PmiDefinition::GeometricTolerance { datum_system, .. } =
+            &pos.definition
+        else {
+            panic!("expected GeometricTolerance definition");
+        };
+        assert_eq!(
+            *datum_system, None,
+            "bad_rank={bad_rank}: position tolerance must not reference a fabricated frame"
+        );
+
+        // Export check: position tolerance referencing the malformed datum system
+        // cannot be exported as a fully resolved frame.
+        for schema in [StepSchema::Ap242Edition2, StepSchema::Ap242Edition3] {
+            let (exported, _report) = written_step(ir, schema);
+            assert!(
+                !exported.contains("DATUM_SYSTEM(")
+                    && !exported.contains("GEOMETRIC_TOLERANCE_WITH_DATUM_REFERENCE"),
+                "bad_rank={bad_rank} {schema:?}: export must not emit a resolved datum frame"
+            );
+            let back = codec
+                .decode(
+                    &mut Cursor::new(exported.as_bytes()),
+                    &DecodeOptions::default(),
+                )
+                .expect("re-read exported tolerance with unresolved datum system");
+            let pos_back = back
+                .ir()
+                .model
+                .pmi
+                .iter()
+                .find_map(|a| match &a.definition {
+                    cadmpeg_ir::pmi::PmiDefinition::GeometricTolerance {
+                        tolerance: cadmpeg_ir::pmi::GeometricToleranceKind::Position,
+                        datum_system,
+                        ..
+                    } => Some(datum_system),
+                    _ => None,
+                })
+                .expect("re-read position tolerance");
+            assert_eq!(
+                *pos_back, None,
+                "bad_rank={bad_rank} {schema:?}: re-read must not carry a datum system"
+            );
+        }
+    }
+
+    // Explicit empty child <Precedence/> also fails closed.
+    let empty_child_order = r#"
+        <DatumReference><Datum uidRef="dat-a"/><Precedence>1</Precedence></DatumReference>
+        <DatumReference><Datum uidRef="dat-b"/><Precedence/></DatumReference>
+        <DatumReference><Datum uidRef="dat-c"/><Precedence>3</Precedence></DatumReference>
+    "#;
+    let xml_empty = dm_ed5_plate_pmi_xml(PmiFixture {
+        plate_path: "parts/plate.stp",
+        bore_target: "#154",
+        datum_order_xml: empty_child_order,
+        unit_prefix: "<Prefix><ClassString>milli</ClassString></Prefix>",
+        unit_name: "metre",
+        nom: "10.0",
+        plus_minus: "0.05",
+        pos_mag: "0.20",
+    });
+    let pkg_empty = zip_of(&[
+        ("assembly.stpx", xml_empty.as_bytes()),
+        ("parts/plate.stp", plate.as_bytes()),
+    ]);
+    let dec_empty = codec
+        .decode_root(
+            &mut Cursor::new(&pkg_empty),
+            "assembly.stpx",
+            &DecodeOptions::default(),
+        )
+        .expect("decode empty Precedence tag");
+    assert!(dec_empty.report().losses.iter().any(|l| {
+        l.code == StepLossCode::PmiDatumSystemUnresolved.kind()
+            && l.message.contains("ds-abc")
+            && l.message.contains("dat-b")
+    }));
+    assert!(!dec_empty.ir().model.pmi.iter().any(|a| matches!(
+        &a.definition,
+        cadmpeg_ir::pmi::PmiDefinition::DatumSystem { .. }
+    )));
+
+    // Omitted ranks still follow document order (C, A, B -> 1, 2, 3).
+    let omitted_order = r#"
+        <DatumReference><Datum uidRef="dat-c"/></DatumReference>
+        <DatumReference><Datum uidRef="dat-a"/></DatumReference>
+        <DatumReference><Datum uidRef="dat-b"/></DatumReference>
+    "#;
+    let xml_omitted = dm_ed5_plate_pmi_xml(PmiFixture {
+        plate_path: "parts/plate.stp",
+        bore_target: "#154",
+        datum_order_xml: omitted_order,
+        unit_prefix: "<Prefix><ClassString>milli</ClassString></Prefix>",
+        unit_name: "metre",
+        nom: "10.0",
+        plus_minus: "0.05",
+        pos_mag: "0.20",
+    });
+    let pkg_omitted = zip_of(&[
+        ("assembly.stpx", xml_omitted.as_bytes()),
+        ("parts/plate.stp", plate.as_bytes()),
+    ]);
+    let dec_omitted = codec
+        .decode_root(
+            &mut Cursor::new(&pkg_omitted),
+            "assembly.stpx",
+            &DecodeOptions::default(),
+        )
+        .expect("decode omitted precedence");
+    let ds_omitted = dec_omitted
+        .ir()
+        .model
+        .pmi
+        .iter()
+        .find_map(|a| match &a.definition {
+            cadmpeg_ir::pmi::PmiDefinition::DatumSystem { .. } => Some(&a.id),
+            _ => None,
+        })
+        .expect("omitted ranks emit valid DatumSystem");
+    assert_eq!(
+        datum_order_of(dec_omitted.ir(), ds_omitted),
+        vec![
+            (1, "C".to_owned()),
+            (2, "A".to_owned()),
+            (3, "B".to_owned()),
+        ]
+    );
+
+    // Positive control: C3, A1, B2 resolves to A, B, C.
+    let positive_order = r#"
+        <DatumReference precedence="3"><Datum uidRef="dat-c"/></DatumReference>
+        <DatumReference precedence="1"><Datum uidRef="dat-a"/></DatumReference>
+        <DatumReference precedence="2"><Datum uidRef="dat-b"/></DatumReference>
+    "#;
+    let xml_pos = dm_ed5_plate_pmi_xml(PmiFixture {
+        plate_path: "parts/plate.stp",
+        bore_target: "#154",
+        datum_order_xml: positive_order,
+        unit_prefix: "<Prefix><ClassString>milli</ClassString></Prefix>",
+        unit_name: "metre",
+        nom: "10.0",
+        plus_minus: "0.05",
+        pos_mag: "0.20",
+    });
+    let pkg_pos = zip_of(&[
+        ("assembly.stpx", xml_pos.as_bytes()),
+        ("parts/plate.stp", plate.as_bytes()),
+    ]);
+    let dec_pos = codec
+        .decode_root(
+            &mut Cursor::new(&pkg_pos),
+            "assembly.stpx",
+            &DecodeOptions::default(),
+        )
+        .expect("decode C3, A1, B2 positive control");
+    let ds_pos = dec_pos
+        .ir()
+        .model
+        .pmi
+        .iter()
+        .find_map(|a| match &a.definition {
+            cadmpeg_ir::pmi::PmiDefinition::DatumSystem { .. } => Some(&a.id),
+            _ => None,
+        })
+        .expect("positive control emits DatumSystem");
+    assert_eq!(
+        datum_order_of(dec_pos.ir(), ds_pos),
+        vec![
+            (1, "A".to_owned()),
+            (2, "B".to_owned()),
+            (3, "C".to_owned()),
+        ]
     );
 }

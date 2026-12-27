@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact assembly operand frames, including as-built frames.
 
-use super::shared_frames::zeros_in;
 use crate::layout::assembly_compact_wide_limit_owner_run as limit_run;
 use crate::layout::assembly_compact_wide_scope as compact_wide;
-use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_f3d_native::bytes::{empty_prologue_end, zeros_in};
+use cadmpeg_f3d_native::records::identity::located_references_at;
 
 use super::legacy_operand_paths::exact_legacy_class_388_scope;
 use super::shared_frames::marked_record_reference;
@@ -26,21 +27,27 @@ pub(super) fn exact_assembly_operand_frames(
     let start = usize::try_from(scope.byte_offset()).ok()?;
     let frame_variant = generation.operand_frame_variant()?;
     let frame_offsets = frame_variant.frame_offsets();
+    let prologue_end = match frame_variant {
+        AssemblyOperandFrameVariant::Compact | AssemblyOperandFrameVariant::CompactWide => {
+            compact_wide::OPERAND_FLAG
+        }
+        AssemblyOperandFrameVariant::Standard
+        | AssemblyOperandFrameVariant::VariableReference
+        | AssemblyOperandFrameVariant::LegacyClass383
+        | AssemblyOperandFrameVariant::Axial
+        | AssemblyOperandFrameVariant::LegacyClass388
+        | AssemblyOperandFrameVariant::Wide => wide_scope::FRAME_SENSE,
+    };
     if usize::try_from(scope.paired_byte_offset()).ok()?
         != start.checked_add(usize::try_from(scope.frame_length()).ok()?)?
-        || bytes.get(start + 11..start + 20)? != [0; 9]
+        || empty_prologue_end(bytes, start)? != start + prologue_end
     {
         return None;
     }
     match frame_variant {
         AssemblyOperandFrameVariant::LegacyClass388 => {
             exact_legacy_class_388_scope(bytes, scope)?;
-            if bytes.get(start + 11..start + class_388_assemble::SCOPE_FLAGS)?
-                != [0; class_388_assemble::SCOPE_FLAGS - 11]
-                || bytes.get(
-                    start + class_388_assemble::SCOPE_FLAGS
-                        ..start + class_388_assemble::SCOPE_FLAGS + 6,
-                )? != class_388_assemble::SCOPE_FLAGS_VALUE
+            if bytes.get(start + prologue_end) != Some(&1)
                 || bytes.get(start + 26..start + class_388_assemble::FIRST_OPERAND_REFERENCE)?
                     != [0; 2]
                 || bytes.get(start + 39) != Some(&0)
@@ -54,8 +61,7 @@ pub(super) fn exact_assembly_operand_frames(
         AssemblyOperandFrameVariant::Standard
         | AssemblyOperandFrameVariant::VariableReference
         | AssemblyOperandFrameVariant::LegacyClass383 => {
-            if bytes.get(start + 20..start + 25)? != [1, 0, 0, 0, 0]
-                || !matches!(bytes.get(start + 25), Some(0 | 1))
+            if !matches!(bytes.get(start + prologue_end), Some(0 | 1))
                 || bytes.get(start + 26..start + 28)? != [0; 2]
                 || bytes.get(start + 33..start + 40)? != [0; 7]
                 || bytes.get(start + 173..start + 180)? != [0; 7]
@@ -66,9 +72,7 @@ pub(super) fn exact_assembly_operand_frames(
             }
         }
         AssemblyOperandFrameVariant::CompactWide => {
-            if bytes.get(start + compact_wide::ZERO_RUN_11..start + compact_wide::OPERAND_FLAG)?
-                != [0; compact_wide::OPERAND_FLAG - compact_wide::ZERO_RUN_11]
-                || !matches!(bytes.get(start + compact_wide::OPERAND_FLAG), Some(0 | 1))
+            if !matches!(bytes.get(start + compact_wide::OPERAND_FLAG), Some(0 | 1))
                 || bytes.get(
                     start + compact_wide::ZERO_RUN_22
                         ..start + compact_wide::FIRST_OPERAND_REFERENCE,
@@ -82,27 +86,21 @@ pub(super) fn exact_assembly_operand_frames(
             // owner-local ordinals 4 and 5, and the other forms store count 0.
             let limit_owners = generation.limit_owner_count();
             let run = start + 526;
-            let stride =
-                limit_run::SECOND_LIMIT_OWNER_REFERENCE - limit_run::FIRST_LIMIT_OWNER_REFERENCE;
-            if usize::try_from(View::u32_le_at(bytes, run + limit_run::LIMIT_OWNER_COUNT)?).ok()?
-                != limit_owners
-                || (0..limit_owners).any(|ordinal| {
-                    marked_record_reference(
-                        bytes,
-                        run + limit_run::FIRST_LIMIT_OWNER_REFERENCE + stride * ordinal,
-                    ) != scope.reference_members().values().nth(4 + ordinal).copied()
-                })
+            let (stored, _) =
+                located_references_at(bytes, run + limit_run::LIMIT_OWNER_COUNT, false)?;
+            if stored.len() != limit_owners
+                || !scope
+                    .reference_members()
+                    .values()
+                    .skip(4)
+                    .take(limit_owners)
+                    .eq(stored.iter().map(|owner| &owner.value))
             {
                 return None;
             }
         }
         AssemblyOperandFrameVariant::Wide => {
-            if bytes.get(start + wide_scope::WIDE_MARKER) != Some(&1)
-                || !zeros_in(
-                    bytes,
-                    start + wide_scope::ZERO_RUN_21..start + wide_scope::FRAME_SENSE,
-                )
-                || !matches!(bytes.get(start + wide_scope::FRAME_SENSE), Some(0 | 1))
+            if !matches!(bytes.get(start + wide_scope::FRAME_SENSE), Some(0 | 1))
                 || !zeros_in(
                     bytes,
                     start + wide_scope::ZERO_RUN_26..start + frame_offsets[0],
@@ -114,8 +112,8 @@ pub(super) fn exact_assembly_operand_frames(
             }
         }
         AssemblyOperandFrameVariant::Compact => {
-            let compact_flags = bytes.get(start + 20..start + 24)?;
-            if (compact_flags != [0; 4] && compact_flags != [0, 1, 0, 0])
+            let compact_flags = bytes.get(start + prologue_end..start + 24)?;
+            if (compact_flags != [0; 3] && compact_flags != [1, 0, 0])
                 || bytes.get(start + 29..start + 36)? != [0; 7]
                 || bytes.get(start + 169..start + 176)? != [0; 7]
                 || bytes.get(start + 304..start + 308)? != [0; 4]
@@ -124,8 +122,7 @@ pub(super) fn exact_assembly_operand_frames(
             }
         }
         AssemblyOperandFrameVariant::Axial => {
-            if bytes.get(start + 20..start + 25)? != [1, 0, 0, 0, 0]
-                || !matches!(bytes.get(start + 25), Some(0 | 1))
+            if !matches!(bytes.get(start + prologue_end), Some(0 | 1))
                 || bytes.get(start + 26..start + 28)? != [0; 2]
                 || bytes.get(start + 33..start + 39)? != [0; 6]
                 || bytes.get(start + 172..start + 178)? != [0; 6]

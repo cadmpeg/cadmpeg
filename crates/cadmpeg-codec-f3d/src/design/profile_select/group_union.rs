@@ -152,7 +152,8 @@ pub(super) fn borders(regions: &[SketchProfileRegion], face: &SketchProfileRegio
     outline_uses(regions).is_some_and(|remaining| {
         outer_boundary.iter().all(|use_| {
             remaining.iter().any(|other| {
-                other.interval_key() == use_.interval_key() && other.reversed != use_.reversed
+                other.sorted_interval_key() == use_.sorted_interval_key()
+                    && other.runs_backward() != use_.runs_backward()
             })
         })
     })

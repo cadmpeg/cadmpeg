@@ -14,6 +14,7 @@ use crate::loss::IronCadLossCode;
 use crate::test_support::{corpus, scene_cfb};
 use crate::IronCadCodec;
 
+mod spare_streams;
 mod step_twins;
 
 const BOX: &str = "Box_50x40x25.ics";
@@ -535,7 +536,9 @@ fn a_brep_data_stream_that_does_not_open_is_one_unreadable_give_up() {
     for (_, message) in &mut expected {
         if message.starts_with("stream `Public Access Data` of ") {
             if let Some(prefix) = message.strip_suffix(" is decoded in part") {
-                *message = format!("{prefix} is not decoded");
+                *message = format!(
+                    "{prefix} is not decoded: no part result has a body for its appearances"
+                );
             }
         }
     }
@@ -1455,7 +1458,7 @@ fn smartpaint_appearances_layers_and_empty_auxiliary_streams_project_cleanly() {
             .any(|loss| loss.code == pending && loss.message.contains(cleared)));
     }
     assert!(
-        cadmpeg_ir::validate::validate_neutral(result.ir())
+        cadmpeg_check::validate::validate_neutral(result.ir())
             .unwrap()
             .is_ok(),
         "decoded scene with SmartPaint appearances and layers validates neutrally"
@@ -1549,7 +1552,7 @@ fn legacy_scene_decodes_embedded_image_assets_and_layers() {
                 so.len()
             )
     }));
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(result.ir())
         .unwrap()
         .is_ok());
 }

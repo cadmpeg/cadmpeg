@@ -34,10 +34,7 @@ pub(crate) fn references(
     placement: &DesignPlacementConstruction,
 ) -> bool {
     native_stream(&scope.id).is_some_and(|stream| native_stream(&placement.id) == Some(stream))
-        && scope
-            .reference_members()
-            .values()
-            .any(|index| u64::from(*index) == placement.record_index)
+        && u32::try_from(placement.record_index).is_ok_and(|index| scope.names_record(index))
 }
 
 /// The only placement that `scope` references.

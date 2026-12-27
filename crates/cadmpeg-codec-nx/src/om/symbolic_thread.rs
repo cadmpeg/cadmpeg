@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Checked duplicate coordinate witness adjoining a symbolic-thread mode frame.
 
+use super::core_reader::Reader;
 use super::operation_record::OperationPayload;
 use super::reference_index::PayloadIndexToken;
 use super::scalar::{PayloadScalarAtom, PayloadScalarEncoding};
@@ -117,23 +118,20 @@ impl SymbolicThreadWitness {
             return Ok(None);
         };
         for tail in first_tail..cut {
-            if bytes.get(tail..tail + 2) != Some(&[1, 3]) {
+            let mut r = Reader { bytes, at: tail };
+            if r.fixed(&[1, 3]).is_none() {
                 continue;
             }
-            let mut cursor = tail + 2;
-            let mut read_reference = || {
-                let token = PayloadIndexToken::read(bytes.get(cursor..)?)?;
-                cursor += token.raw().len();
-                Some(token)
-            };
             let [Some(first), Some(second), Some(third)] =
-                std::array::from_fn::<_, 3, _>(|_| read_reference())
+                std::array::from_fn::<_, 3, _>(|_| r.payload())
             else {
                 continue;
             };
-            let tail_sentinel = bytes.get(cursor) == Some(&255);
-            cursor += usize::from(tail_sentinel);
-            if cursor != cut {
+            let tail_sentinel = r.bytes.get(r.at) == Some(&255);
+            if tail_sentinel {
+                r.at += 1;
+            }
+            if r.at != cut {
                 continue;
             }
             for width in 3..=24 {

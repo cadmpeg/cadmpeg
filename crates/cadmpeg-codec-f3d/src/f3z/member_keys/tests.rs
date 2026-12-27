@@ -59,7 +59,7 @@ fn member_definitions(decoded: &EditableDecodeResult) -> Vec<&str> {
 }
 
 fn scope_findings(decoded: &EditableDecodeResult) -> Vec<String> {
-    cadmpeg_ir::validate::validate_neutral_with_source_fidelity(
+    cadmpeg_check::validate::validate_neutral_with_source_fidelity(
         decoded.ir(),
         decoded.source_fidelity(),
     )

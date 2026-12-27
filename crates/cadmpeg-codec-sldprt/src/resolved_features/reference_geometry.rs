@@ -1,5 +1,6 @@
 //! Reference-plane, reference-axis, reference-point, and coordinate-system geometry.
 
+use super::curve_cells::{identity, is_identity};
 use super::curves::SketchPlaneUAxisSource;
 use super::datums::{
     parallel_plane_offset, AxesFrame, Axis, Plane, PlaneDataForm, PlaneFace, PlaneFrame,
@@ -961,11 +962,8 @@ fn coordinate_system_endpoint_origins(
         {
             return None;
         }
-        let selector = View::u32_le_at(record, prefix + ep_path_pre::SELECTOR)?;
-        let token = View::u32_le_at(record, prefix + ep_path_pre::TOKEN)?;
-        if matches!(selector, 0 | u32::MAX) || matches!(token, 0 | u32::MAX) {
-            return None;
-        }
+        identity(record, prefix + ep_path_pre::SELECTOR)?;
+        identity(record, prefix + ep_path_pre::TOKEN)?;
         let path_end = compact_component_path_end_at(record, marker)?;
         if record.get(path_end..path_end + 8)? != NULL_SLOT {
             return None;
@@ -983,10 +981,9 @@ fn coordinate_system_endpoint_origins(
         {
             return None;
         }
-        let object = View::u32_le_at(record, trailer + ep_path_suf::OBJECT_ID)?;
+        identity(record, trailer + ep_path_suf::OBJECT_ID)?;
         let handles = trailer.checked_add(ep_path_suf::HANDLES)?;
-        if matches!(object, 0 | u32::MAX)
-            || record.get(handles..handles + 8)? != HANDLES
+        if record.get(handles..handles + 8)? != HANDLES
             || record.get(
                 trailer + ep_path_suf::ZERO_BEFORE_GENERATION..trailer + ep_path_suf::GENERATION,
             )? != [0; 4]
@@ -996,10 +993,7 @@ fn coordinate_system_endpoint_origins(
         {
             return None;
         }
-        let generation = View::u32_le_at(record, trailer + ep_path_suf::GENERATION)?;
-        if matches!(generation, 0 | u32::MAX) {
-            return None;
-        }
+        let generation = identity(record, trailer + ep_path_suf::GENERATION)?;
         Some(CoordinateSystemOrigin {
             point: stored::point(record, trailer + ep_path_suf::ORIGIN)?,
             generation,
@@ -1041,10 +1035,7 @@ fn coordinate_system_origins(record: &[u8]) -> impl Iterator<Item = CoordinateSy
                     extended: false,
                 });
             }
-            let stamp = View::u32_le_at(record, prefix + cs_pt::SOURCE_STAMP)?;
-            if stamp == 0 || stamp == u32::MAX {
-                return None;
-            }
+            identity(record, prefix + cs_pt::SOURCE_STAMP)?;
             let (object, generation, origin_offset, record_len, extended) = if record
                 .get(prefix + cs_pt::ZERO_SELECTOR..prefix + cs_pt::ONE_SELECTOR)
                 == Some(&[0; 2])
@@ -1085,11 +1076,8 @@ fn coordinate_system_origins(record: &[u8]) -> impl Iterator<Item = CoordinateSy
                 && record.get(prefix + cs_ext::ZERO_BEFORE_ORIGIN..prefix + cs_ext::ORIGIN)
                     == Some(&[0; 8])
             {
-                let reference = View::u32_le_at(record, prefix + cs_ext::REFERENCE_ID)?;
-                let count = View::u32_le_at(record, prefix + cs_ext::REFERENCE_COUNT)?;
-                if matches!(reference, 0 | u32::MAX) || matches!(count, 0 | u32::MAX) {
-                    return None;
-                }
+                identity(record, prefix + cs_ext::REFERENCE_ID)?;
+                identity(record, prefix + cs_ext::REFERENCE_COUNT)?;
                 (
                     View::u32_le_at(record, prefix + cs_ext::OBJECT_ID)?,
                     View::u32_le_at(record, prefix + cs_ext::GENERATION)?,
@@ -1100,7 +1088,7 @@ fn coordinate_system_origins(record: &[u8]) -> impl Iterator<Item = CoordinateSy
             } else {
                 return None;
             };
-            if object == 0 || generation == 0 || generation == u32::MAX {
+            if object == 0 || !is_identity(generation) {
                 return None;
             }
             Some(CoordinateSystemOrigin {
@@ -1194,10 +1182,9 @@ fn coordinate_system_component_path_origin(
     {
         return None;
     }
-    let object = View::u32_le_at(record, trailer + cs_path_suf::OBJECT_ID)?;
+    identity(record, trailer + cs_path_suf::OBJECT_ID)?;
     let handles = trailer.checked_add(cs_path_suf::HANDLES)?;
-    if matches!(object, 0 | u32::MAX)
-        || record.get(handles..handles + 8)? != HANDLES
+    if record.get(handles..handles + 8)? != HANDLES
         || record
             .get(trailer + cs_path_suf::ZERO_BEFORE_GENERATION..trailer + cs_path_suf::GENERATION)?
             != [0; 4]
@@ -1206,10 +1193,7 @@ fn coordinate_system_component_path_origin(
     {
         return None;
     }
-    let generation = View::u32_le_at(record, trailer + cs_path_suf::GENERATION)?;
-    if matches!(generation, 0 | u32::MAX) {
-        return None;
-    }
+    let generation = identity(record, trailer + cs_path_suf::GENERATION)?;
     Some((
         stored::point(record, trailer + cs_path_suf::ORIGIN)?,
         generation,
@@ -2332,9 +2316,7 @@ fn legacy_offset_plane_face_alias(payload: &[u8]) -> Option<(usize, u32, u32)> {
             {
                 return None;
             }
-            let identity = View::u32_le_at(body, 73)?;
-            let owner = View::u32_le_at(body, 91)?;
-            (owner != 0 && owner != u32::MAX).then_some((offset, identity, owner))
+            Some((offset, View::u32_le_at(body, 73)?, identity(body, 91)?))
         })();
         let Some(alias) = alias else {
             continue;
