@@ -13,6 +13,7 @@ use std::io::Write;
 use crate::brep::patch::StreamPatch;
 use crate::design_read::sketches::{SketchGeometry, SketchGeometryDefinition};
 use crate::design_read::DesignRead;
+use crate::stored::IR_TO_NATIVE;
 
 const EPS_SKETCH_WRITE_GEOMETRY: f64 = 1.0e-9;
 
@@ -275,7 +276,7 @@ fn lift_point(point: Point2, origin: Point3, u_axis: Vector3, v_axis: Vector3) -
 }
 
 fn point_metres(point: Point3) -> [f64; 3] {
-    [point.x, point.y, point.z].map(|value| metres(value, 0.001))
+    [point.x, point.y, point.z].map(|value| metres(value, IR_TO_NATIVE))
 }
 
 fn patch_direct_curve_body(
@@ -314,7 +315,7 @@ fn patch_direct_curve_body(
     ));
     let (_, values) = cadmpeg_parasolid::xt::encode::curve_values(
         &curve,
-        0.001,
+        IR_TO_NATIVE,
         crate::writer::XT_PRODUCT_LABEL,
     )?;
     if !patch.curve_values(request.carrier_attr, &values) {
@@ -504,7 +505,7 @@ fn patch_direct_ellipse(
     ));
     let (_, values) = cadmpeg_parasolid::xt::encode::curve_values(
         &curve,
-        0.001,
+        IR_TO_NATIVE,
         crate::writer::XT_PRODUCT_LABEL,
     )?;
     if !patch.curve_values(request.carrier_attr, &values) {

@@ -65,11 +65,10 @@ fn standard_full_circle_edge_uses_vertex_seam_and_radian_domain() {
         None,
     ));
     let surface_id = SurfaceId::mint("catia:test:surface#surface-0").expect("identity grammar");
-    ir.geometry.surfaces.push(Surface {
-        id: surface_id.clone(),
-        geometry: xy_plane(Point3::new(0.0, 0.0, 0.0)),
-        source_object: None,
-    });
+    ir.geometry.surfaces.push(Surface::new(
+        surface_id.clone(),
+        xy_plane(Point3::new(0.0, 0.0, 0.0)),
+    ));
     let support = StandardCurveSupport {
         pos: 0,
         tag: 1,

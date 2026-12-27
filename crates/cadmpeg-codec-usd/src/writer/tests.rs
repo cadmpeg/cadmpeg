@@ -17,10 +17,7 @@ fn has_loss(report: &cadmpeg_ir::report::export::ExportReport, code: UsdLossCode
 
 fn nested_override(id: cadmpeg_ir::ids::OccurrenceId) -> cadmpeg_ir::products::NestedOverride {
     use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
-    let path = OccurrencePath(vec![PathStep {
-        occurrence: StepRef::Occurrence(id),
-        configuration: None,
-    }]);
+    let path = OccurrencePath(vec![PathStep::new(StepRef::Occurrence(id))]);
     cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({"path": path})).unwrap()
 }
 
@@ -536,10 +533,11 @@ fn push_curve(
 ) -> cadmpeg_ir::ids::CurveId {
     let id: cadmpeg_ir::ids::CurveId = format!("test:model:curve#{key}").try_into().unwrap();
     ir.geometry.curves.push(cadmpeg_ir::geometry::Curve {
-        id: id.clone(),
-        geometry: cadmpeg_ir::geometry::CurveGeometry::Solved(shape),
         parameter_range: cadmpeg_ir::topology::IncreasingParameterInterval::new([0.0, 1.0]),
-        source_object: None,
+        ..cadmpeg_ir::geometry::Curve::new(
+            id.clone(),
+            cadmpeg_ir::geometry::CurveGeometry::Solved(shape),
+        )
     });
     id
 }
@@ -620,9 +618,10 @@ fn a_curve_that_only_supports_another_carrier_is_a_loss_and_no_free_curve() {
     ir.geometry.curves.last_mut().unwrap().source_object =
         Some(cadmpeg_ir::SourceObjectAssociation {
             geometry_role: Some(cadmpeg_ir::SourceGeometryRole::Support),
-            format: cadmpeg_ir::codec_id!("step"),
-            object_id: cadmpeg_core::text::NonBlankString::new("#1").unwrap(),
-            instance_path: Vec::new(),
+            ..cadmpeg_ir::SourceObjectAssociation::new(
+                cadmpeg_ir::codec_id!("step"),
+                cadmpeg_core::text::NonBlankString::new("#1").unwrap(),
+            )
         });
     assert_eq!(count(&ir).as_deref(), Some("3"));
 }
@@ -717,10 +716,6 @@ fn a_hidden_layer_hides_the_meshes_at_the_top_of_the_file() {
     };
     assert_eq!(hidden_prims(&ir), 0);
     ir.model.presentation_layers = vec![PresentationLayer {
-        id: "test:model:layer#off".try_into().unwrap(),
-        name: "off".to_owned(),
-        parent: None,
-        description: None,
         visible: Some(false),
         items: ir
             .model
@@ -733,7 +728,7 @@ fn a_hidden_layer_hides_the_meshes_at_the_top_of_the_file() {
                 .into()
             })
             .collect(),
-        native_ref: None,
+        ..PresentationLayer::new("test:model:layer#off".try_into().unwrap(), "off".to_owned())
     }];
     assert_eq!(hidden_prims(&ir), 2);
 }
@@ -1116,13 +1111,6 @@ fn spooled_plan_matches_in_memory_for_normal_past_range_and_physx_layers() {
     let mut physx_ir = normal.ir().clone();
     let occ = physx_ir.model.occurrences[0].id.clone();
     let settings = cadmpeg_ir::physics::solver::SolverSettings {
-        id: cadmpeg_ir::ids::SolverSettingsId::mint("test:model:solver#0").unwrap(),
-        solver: "physx".to_owned(),
-        schema: "PhysxRigidBodyAPI".to_owned(),
-        target: cadmpeg_ir::physics::solver::SolverTarget::Occurrence {
-            occurrence: occ.clone(),
-        }
-        .into(),
         values: std::collections::BTreeMap::from([(
             "physxRigidBody:sleepThreshold".to_owned(),
             cadmpeg_ir::physics::solver::SolverValue::Real {
@@ -1130,6 +1118,15 @@ fn spooled_plan_matches_in_memory_for_normal_past_range_and_physx_layers() {
                 dimension: cadmpeg_ir::design::units::Quantity::of(2, 0, 0, -2),
             },
         )]),
+        ..cadmpeg_ir::physics::solver::SolverSettings::new(
+            cadmpeg_ir::ids::SolverSettingsId::mint("test:model:solver#0").unwrap(),
+            "physx".to_owned(),
+            "PhysxRigidBodyAPI".to_owned(),
+            cadmpeg_ir::physics::solver::SolverTarget::Occurrence {
+                occurrence: occ.clone(),
+            }
+            .into(),
+        )
     };
     physx_ir.model.solver_settings.push(settings);
     check(&physx_ir, false);
@@ -1140,16 +1137,18 @@ fn spooled_plan_matches_in_memory_for_normal_past_range_and_physx_layers() {
         occurrence: rel_occ.clone(),
     };
     let rel_settings = cadmpeg_ir::physics::solver::SolverSettings {
-        id: cadmpeg_ir::ids::SolverSettingsId::mint("test:model:solver#1").unwrap(),
-        solver: "newton".to_owned(),
-        schema: "NewtonMimicAPI".to_owned(),
-        target: target_occ.clone().into(),
         values: std::collections::BTreeMap::from([(
             "newton:mimicJoint".to_owned(),
             cadmpeg_ir::physics::solver::SolverValue::Targets {
-                targets: vec![target_occ.into()],
+                targets: vec![target_occ.clone().into()],
             },
         )]),
+        ..cadmpeg_ir::physics::solver::SolverSettings::new(
+            cadmpeg_ir::ids::SolverSettingsId::mint("test:model:solver#1").unwrap(),
+            "newton".to_owned(),
+            "NewtonMimicAPI".to_owned(),
+            target_occ.into(),
+        )
     };
     rel_ir.model.solver_settings.push(rel_settings);
     check(&rel_ir, false);

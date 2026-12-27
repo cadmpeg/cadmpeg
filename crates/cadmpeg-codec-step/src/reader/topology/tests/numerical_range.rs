@@ -15,18 +15,19 @@ fn with_context<T>(run: impl FnOnce(&DecodeContext<'_>) -> T) -> T {
 fn plane() -> (cadmpeg_ir::CadIr, SurfaceId) {
     let mut ir = cadmpeg_ir::CadIr::empty();
     let id = SurfaceId::mint("test:audit:surface#1").unwrap();
-    ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
-        id: id.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(0., 0., 0.),
-                Vector3::new(0., 0., 1.),
-                Vector3::new(1., 0., 0.),
-            )
-            .unwrap(),
-        )),
-        source_object: None,
-    });
+    ir.geometry
+        .surfaces
+        .push(cadmpeg_ir::geometry::Surface::new(
+            id.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                    Point3::new(0., 0., 0.),
+                    Vector3::new(0., 0., 1.),
+                    Vector3::new(1., 0., 0.),
+                )
+                .unwrap(),
+            )),
+        ));
     (ir, id)
 }
 #[track_caller]
@@ -130,11 +131,12 @@ fn periodic_surface_selection_keeps_quarter_seeds_across_a_wide_domain() {
         false,
     )
     .expect("wide periodic surface");
-    ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
-        id: id.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
-        source_object: None,
-    });
+    ir.geometry
+        .surfaces
+        .push(cadmpeg_ir::geometry::Surface::new(
+            id.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
+        ));
     let pcurve = PcurveGeometry::Line(
         cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
             Point2::new(0.0, 0.0),
@@ -159,18 +161,16 @@ fn periodic_surface_selection_keeps_quarter_seeds_across_a_wide_domain() {
 fn pcurve_locus_accepts_a_wide_finite_line_parameter_interval() {
     let (mut ir, surface_id) = plane();
     let curve_id = CurveId::from(ids::data(kind!("curve"), 54));
-    ir.geometry.curves.push(cadmpeg_ir::geometry::Curve {
-        parameter_range: None,
-        id: curve_id,
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+    ir.geometry.curves.push(cadmpeg_ir::geometry::Curve::new(
+        curve_id,
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
             cadmpeg_ir::geometry::analytic::LineCurve::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(1.0, 0.0, 0.0),
             )
             .expect("finite line"),
         )),
-        source_object: None,
-    });
+    ));
     let index = ModelIndex::new_model_only(&ir);
     let (exchange, _) = crate::test_support::with_service_context(
         include_bytes!("../../../../tests/fixtures/ap214_sheet.p21"),
@@ -236,15 +236,13 @@ fn pcurve_locus_finds_an_interior_curve_branch_near_the_float_limit() {
     let controls = (0..control_count)
         .map(|index| Point3::new(if index == control_count / 2 { 1.0 } else { 0.0 }, 0.0, 0.0))
         .collect();
-    ir.geometry.curves.push(cadmpeg_ir::geometry::Curve {
-        parameter_range: None,
-        id: curve_id.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+    ir.geometry.curves.push(cadmpeg_ir::geometry::Curve::new(
+        curve_id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
             cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(1, knots, controls, None, false)
                 .expect("finite many-span curve"),
         )),
-        source_object: None,
-    });
+    ));
     let index = ModelIndex::new_model_only(&ir);
     let midpoint = lower.midpoint(upper);
     for x in [0.5, 0.6] {
@@ -536,22 +534,19 @@ fn a_boundary_foot_is_found_in_a_narrow_pocket_of_a_meridian() {
 
     let mut ir = CadIr::empty();
     let directrix = CurveId::mint("step:test:curve#meridian").unwrap();
-    ir.geometry.curves.push(Curve {
-        id: directrix.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(meridian)),
-        parameter_range: None,
-        source_object: None,
-    });
+    ir.geometry.curves.push(Curve::new(
+        directrix.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(meridian)),
+    ));
     let surface_id = SurfaceId::mint("step:test:surface#rev").unwrap();
     let proc_id = ProceduralSurfaceId::mint("step:test:proc#rev").unwrap();
-    ir.geometry.surfaces.push(Surface {
-        id: surface_id.clone(),
-        geometry: SurfaceGeometry::Procedural {
+    ir.geometry.surfaces.push(Surface::new(
+        surface_id.clone(),
+        SurfaceGeometry::Procedural {
             construction: proc_id.clone(),
             cache: None,
         },
-        source_object: None,
-    });
+    ));
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
         proc_id,
         ProceduralSurfaceDefinition::AxisRevolution(
