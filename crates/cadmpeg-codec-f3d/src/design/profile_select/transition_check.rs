@@ -8,6 +8,7 @@ use super::{
     native_stream, profile_curve_selection_candidates, DesignOperandRole, DesignParameterScope,
     ScopedExtrudeProfileResolution, SketchCurveSelectionResolution,
 };
+use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::geometry::{
     boundary_use_carrier, boundary_use_samples, detached_curves, entities_share_carrier,
     profile_nesting, sketch_geometry_parameter_range,
@@ -223,7 +224,7 @@ pub(super) fn of_extrude(
                     .iter()
                     .any(|region| coincident.contains(region) && !shown_regions.contains(region))
                 {
-                    resolution.profile_work.note_coincident_direction_assumed();
+                    resolution.profile_work.note(ProfileNotes::COINCIDENT);
                 }
             }
             Ok(checked)
