@@ -713,7 +713,7 @@ impl PrettyVecRenderer {
         Ok(self.peak)
     }
 
-    fn expect_infallible(result: Result<(), SerError>) {
+    fn expect_infallible(result: &Result<(), SerError>) {
         debug_assert!(
             result.is_ok(),
             "Vec<u8> sink and () hooks are infallible: {result:?}"
@@ -789,7 +789,7 @@ impl PrettyVecRenderer {
 
     #[inline]
     pub(crate) fn write_bool(&mut self, value: bool) {
-        Self::expect_infallible(self.write_bool_checked(value));
+        Self::expect_infallible(&self.write_bool_checked(value));
     }
 
     #[inline]
@@ -819,7 +819,7 @@ impl PrettyVecRenderer {
 
     #[inline]
     pub(crate) fn write_null(&mut self) {
-        Self::expect_infallible(self.write_null_checked());
+        Self::expect_infallible(&self.write_null_checked());
     }
 
     #[inline]
@@ -861,17 +861,17 @@ impl PrettyVecRenderer {
 
     #[inline]
     pub(crate) fn begin_seq(&mut self) {
-        Self::expect_infallible(self.begin_seq_checked());
+        Self::expect_infallible(&self.begin_seq_checked());
     }
 
     #[inline]
     pub(crate) fn begin_map(&mut self) {
-        Self::expect_infallible(self.begin_map_checked());
+        Self::expect_infallible(&self.begin_map_checked());
     }
 
     #[inline]
     pub(crate) fn begin_struct(&mut self, name: &'static str) {
-        Self::expect_infallible(self.begin_struct_checked(name));
+        Self::expect_infallible(&self.begin_struct_checked(name));
     }
 
     #[inline]
@@ -914,12 +914,12 @@ impl PrettyVecRenderer {
 
     #[inline]
     pub(crate) fn end_seq(&mut self) {
-        Self::expect_infallible(self.close_container("]"));
+        Self::expect_infallible(&self.close_container("]"));
     }
 
     #[inline]
     pub(crate) fn end_object(&mut self) {
-        Self::expect_infallible(self.close_container("}"));
+        Self::expect_infallible(&self.close_container("}"));
     }
 
     #[inline]
