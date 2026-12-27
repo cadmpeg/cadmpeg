@@ -673,8 +673,6 @@ fn square_to_terminal_point_resolves_in_both_section_orders() {
 
 #[test]
 fn one_selected_region_of_a_two_region_sketch_selects_only_that_region() {
-    use std::collections::BTreeMap;
-
     use cadmpeg_ir::design::evaluation::EvaluationStatus;
     use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId, SketchId};
     use cadmpeg_ir::design::ops::sketch::{

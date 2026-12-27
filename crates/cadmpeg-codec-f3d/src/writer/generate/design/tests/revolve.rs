@@ -18,9 +18,7 @@ use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{DefiningRole, PlanarCurve};
 use cadmpeg_ir::design::ops::swept::Revolve;
-use cadmpeg_ir::design::options::{
-    BodyForm, Boolean, BooleanOp, LoopNesting, NativeOptions, SolidOutput,
-};
+use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, LoopNesting, SolidOutput};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterOwner, ParameterValue};
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;

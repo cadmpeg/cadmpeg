@@ -18,7 +18,6 @@ use cadmpeg_ir::design::ops::sketch::{
     Contact, DefiningRole, EntityDefinition, EntityRole, Operand, Planar, PlanarCurve, Sketch,
     SketchConstraint, SketchEntity, SketchPlane, SketchRelation, SketchSolve,
 };
-use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::{
     Anchor, Members, PickTarget, Picked, Picks, PrincipalEntity, Selection,

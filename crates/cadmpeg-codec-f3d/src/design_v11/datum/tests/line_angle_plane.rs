@@ -152,7 +152,7 @@ fn compact_plane(
                 UnitVector3::normalized(vector(line).cross(vector(sketch_y))).unwrap(),
                 UnitVector3::normalized(vector(line)).unwrap(),
             ),
-            resolved_in: BTreeMap::default(),
+            resolved_in: std::collections::BTreeMap::default(),
         })),
         SketchSolve::new(cadmpeg_ir::design::evaluation::EvaluationStatus::Current),
     ));

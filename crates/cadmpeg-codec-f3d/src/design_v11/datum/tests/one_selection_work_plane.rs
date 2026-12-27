@@ -317,7 +317,7 @@ fn add_sketch(
                 y_axis: unit(y_axis),
                 z_axis: UnitVector3::normalized(normal).unwrap(),
             }),
-            resolved_in: BTreeMap::default(),
+            resolved_in: std::collections::BTreeMap::default(),
         })),
         SketchSolve::new(cadmpeg_ir::design::evaluation::EvaluationStatus::Current),
     ));

@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ops::body::ReverseBodies;
-use cadmpeg_ir::design::options::{Boolean, NativeOptions, SolidOutput, Targets};
+use cadmpeg_ir::design::options::{Boolean, SolidOutput, Targets};
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::SetSelection;
 use cadmpeg_ir::document::CadIr;

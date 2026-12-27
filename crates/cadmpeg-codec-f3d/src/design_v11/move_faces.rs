@@ -7,7 +7,6 @@ use cadmpeg_ir::design::construction::Construction;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::body::{MoveFaces, TransformStep, Transformation};
-use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::UnitVector3;
 

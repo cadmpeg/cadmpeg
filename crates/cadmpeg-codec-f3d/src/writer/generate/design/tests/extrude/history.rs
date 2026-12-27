@@ -1168,7 +1168,7 @@ fn dimensioned_second_extrude() -> (CadIr, FeatureId, String) {
     use cadmpeg_ir::design::ops::sketch::{
         DistanceAxis, Operand, SketchConstraint, SketchRelation,
     };
-    use cadmpeg_ir::design::options::NativeOptions;
+
     let (mut ir, second) = with_a_second_extrude(Boolean::NewBody);
     let operand = |name: &str| Operand::Entity(super::super::sketch::entity_id("second", name));
     ir.design.sketch_constraints.push(SketchConstraint::new(

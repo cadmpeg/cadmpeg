@@ -664,7 +664,7 @@ pub(super) fn prism(loops: &[Vec<([f64; 2], Side)>], [bottom, top]: [f64; 2]) ->
     }
     for (face, sense, loops) in faces {
         geometry.faces.push(Face {
-            name: Some(face),
+            name: Some(face.clone()),
             ..Face::new(
                 id(FaceId::mint, "face", &face),
                 shell.clone(),

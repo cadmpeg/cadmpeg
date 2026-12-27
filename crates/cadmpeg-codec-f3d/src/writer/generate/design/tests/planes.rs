@@ -11,7 +11,6 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
 use cadmpeg_ir::design::ops::sketch::{DefiningRole, DistanceAxis, PlanarCurve, SketchRelation};
-use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::parameter::{ParameterOwner, ParameterValue};
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::{PickTarget, PrincipalEntity};

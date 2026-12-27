@@ -10,7 +10,7 @@ use cadmpeg_ir::design::ops::swept::{
     Apex, HelicalSection, HelicalSweep, Helix, HelixLaw, HelixShape, HelixStart, HelixTaper,
     SectionPlacement, SectionShape, SpiralLaw,
 };
-use cadmpeg_ir::design::options::{BodyForm, Hand, NativeOptions, SolidOutput};
+use cadmpeg_ir::design::options::{BodyForm, Hand, SolidOutput};
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::geometry::parallel::planes;

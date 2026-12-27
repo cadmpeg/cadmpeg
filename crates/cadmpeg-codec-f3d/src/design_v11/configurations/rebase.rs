@@ -434,7 +434,6 @@ fn taken<'a>(
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
 
     use cadmpeg_ir::design::configuration::{DesignConfiguration, FeatureStateOverride, Overrides};
     use cadmpeg_ir::design::dimension::Dimension;

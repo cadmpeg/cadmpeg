@@ -869,7 +869,7 @@ fn an_offset_work_plane_resolves_a_matching_sketch_profile_parent_and_rejects_mi
                 solution: None,
                 mode: None,
                 resolved: Some(sk_frame),
-                resolved_in: BTreeMap::default(),
+                resolved_in: std::collections::BTreeMap::default(),
             })),
             SketchSolve::new(cadmpeg_ir::design::evaluation::EvaluationStatus::Current),
         ));

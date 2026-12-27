@@ -7,7 +7,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::ToolDisposition;
 use cadmpeg_ir::design::ops::surface::BoundaryFill;
-use cadmpeg_ir::design::options::{Boolean, BooleanOp, NativeOptions, Targets};
+use cadmpeg_ir::design::options::{Boolean, BooleanOp, Targets};
 use cadmpeg_ir::design::selection::{Anchor, SetSelection};
 
 use super::body::Source;

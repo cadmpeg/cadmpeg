@@ -8,7 +8,7 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::swept::{
     Guide, Loft, LoftShape, PointCondition, PointSection, Section, SectionForm, Spine,
 };
-use cadmpeg_ir::design::options::{NativeOptions, SectionCondition};
+use cadmpeg_ir::design::options::SectionCondition;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 
 use super::body::{names_bodies, output, Source, TARGET_BODIES};

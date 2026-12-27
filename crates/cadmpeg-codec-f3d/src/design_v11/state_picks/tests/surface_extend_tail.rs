@@ -4,7 +4,6 @@
 use crate::design::edge_resolve::group_edges::{bind, BindInputs};
 use crate::test_support::two_clause_edge_recipe::decoded_with_the_tail_alone;
 use cadmpeg_ir::design::ops::surface::Extend;
-use cadmpeg_ir::design::options::NativeOptions;
 
 use super::*;
 

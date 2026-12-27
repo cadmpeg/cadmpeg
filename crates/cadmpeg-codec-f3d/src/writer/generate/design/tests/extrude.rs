@@ -18,9 +18,7 @@ use cadmpeg_ir::design::ops::sketch::{
     DefiningRole, DistanceAxis, EntityDefinition, Planar, PlanarCurve, SketchEntity, SketchRelation,
 };
 use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin};
-use cadmpeg_ir::design::options::{
-    BodyForm, Boolean, NativeOptions, SolidOutput, SymmetricMeasure,
-};
+use cadmpeg_ir::design::options::{BodyForm, Boolean, SolidOutput, SymmetricMeasure};
 use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::refs::{Member, Position};

@@ -6183,12 +6183,12 @@ impl<'r> Reader<'r, '_> {
                 out.push(Evaluation {
                     configuration: configuration.cloned(),
                     content: Some(StateContent {
-                        base: bases.link(id)?,
+                        base: bases.link(id.clone())?,
                         delta: std::mem::take(&mut delta),
                     }),
                     native_ref,
                     ..Evaluation::new(
-                        id.clone(),
+                        id,
                         scope.definition.clone(),
                         Evaluated::State(Position::After(Member::Feature(stated.feature.clone()))),
                         EvaluationStatus::Current,

@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Configuration cells and their actual timeline record bindings.
 
-use std::collections::BTreeSet;
-
 use cadmpeg_ir::design::configuration::{
     DesignConfiguration, FeatureStateOverride, Overrides, ParameterOverride,
 };
