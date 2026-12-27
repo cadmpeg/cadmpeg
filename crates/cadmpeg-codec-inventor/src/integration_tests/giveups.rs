@@ -551,7 +551,7 @@ fn a_connection_to_an_absent_protein_texture_is_charged() {
     record.extend_from_slice(&[1, 1]);
     record.extend_from_slice(&1_u32.to_le_bytes());
     push_lp(&mut record, "absent-texture");
-    push_lp(&mut record, &"k".repeat(160));
+    push_lp(&mut record, "k".repeat(160));
     let bytes = protein_fixture(
         archive(&[
             RawEntry::stored("Schemas/SimpleSchema.xml", schema),

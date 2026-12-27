@@ -6790,6 +6790,8 @@ fn container_losses(
     losses
 }
 
+/// Withdraws the loss of all materials once appearances are decoded, or states
+/// in it that no assignment resolved. The other material losses stay.
 pub(crate) fn reconcile_appearance_loss(
     report: &mut DecodeBody,
     ir: &CadIr,
@@ -6798,11 +6800,12 @@ pub(crate) fn reconcile_appearance_loss(
     if ir.model.appearances.is_empty() {
         return;
     }
+    let untransferred = F3dLossCode::MaterialNotTransferred.kind();
     if has_topology_assignments && ir.model.appearance_bindings.is_empty() {
         if let Some(loss) = report
             .losses
             .iter_mut()
-            .find(|loss| loss.code.category() == LossCategory::Material)
+            .find(|loss| loss.code == untransferred)
         {
             loss.message = format!(
                 "{} Protein appearance asset(s) were decoded, but no topology assignment was resolved.",
@@ -6811,9 +6814,7 @@ pub(crate) fn reconcile_appearance_loss(
         }
         return;
     }
-    report
-        .losses
-        .retain(|loss| loss.code.category() != LossCategory::Material);
+    report.losses.retain(|loss| loss.code != untransferred);
 }
 
 /// Join per-face appearance assignments to BREP faces through the face GUID
