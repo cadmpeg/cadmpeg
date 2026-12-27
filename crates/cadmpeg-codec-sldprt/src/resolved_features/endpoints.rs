@@ -4199,6 +4199,7 @@ fn compact_indexed_curve_endpoint_indices_for_prefixes(
     };
     if !prefixes.contains(&prefix)
         || !selected
+        || View::u32_le_at(payload, offset + 17)? > 2
         || compact_indexed_curve_record_end(payload, offset).is_none()
     {
         return None;
@@ -4352,6 +4353,7 @@ pub(super) fn wide_indexed_curve_endpoint_indices(
     };
     if !supported_prefix
         || !selected
+        || View::u32_le_at(payload, offset + 17)? > 2
         || !curve_body(payload, offset, 64, 1)
         || !wide_indexed_curve_record_ends_at(payload, offset, prefix)
     {

@@ -93,15 +93,16 @@ pub(super) struct ArcTail(pub(super) i32, pub(super) u16, pub(super) u16);
 
 impl ArcTail {
     pub(super) fn at(payload: &[u8], offset: usize, ends: usize) -> Option<Self> {
-        let at = (offset + ends).checked_sub(arc::ENDPOINT_FIRST)?;
-        if payload.get(at + arc::REFERENCE_SENTINELS..at + arc::TERMINATOR) != Some(&MINUS_TWO_QUAD)
+        let cell = |field: usize| offset + ends + field - arc::ENDPOINT_FIRST;
+        if payload.get(cell(arc::REFERENCE_SENTINELS)..cell(arc::TERMINATOR))
+            != Some(&MINUS_TWO_QUAD)
         {
             return None;
         }
         Some(Self(
-            View::i32_le_at(payload, at + arc::ARC_SELECTOR)?,
-            View::u16_le_at(payload, at + arc::CENTER_INDEX)?,
-            View::u16_le_at(payload, at + arc::TERMINATOR)?,
+            View::i32_le_at(payload, cell(arc::ARC_SELECTOR))?,
+            View::u16_le_at(payload, cell(arc::CENTER_INDEX))?,
+            View::u16_le_at(payload, cell(arc::TERMINATOR))?,
         ))
     }
 }
