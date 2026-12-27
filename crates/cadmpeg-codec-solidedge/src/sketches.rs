@@ -1916,6 +1916,10 @@ pub(crate) fn project(
                 .map(|(member, _)| *member)
                 .collect();
             relations::SketchContext {
+                members_by_entity: curves
+                    .iter()
+                    .map(|(member, (id, _))| (id.clone(), *member))
+                    .collect(),
                 construction,
                 profile: pending.primary_profile,
                 user_object: pending.user_object,

@@ -75,20 +75,18 @@ impl RelationCtx<'_, '_> {
         self.ctx.charge_entities(1, operation)?;
         let residual = relation.residual(
             |operand| match operand {
-                Operand::Entity(id) => self
-                    .sketch
-                    .curves
-                    .values()
-                    .find(|(curve_id, _)| curve_id == id)
-                    .and_then(|(_, curve)| Shape::of_planar(curve))
-                    .or_else(|| {
-                        self.out
-                            .entities
-                            .iter()
-                            .find(|entity| &entity.id == id)
-                            .and_then(|entity| entity.definition.solved_curve())
-                            .and_then(Shape::of_planar)
-                    }),
+                Operand::Entity(id) => match self.sketch.members_by_entity.get(id) {
+                    Some(member) => self
+                        .sketch
+                        .curves
+                        .get(member)
+                        .and_then(|(_, curve)| Shape::of_planar(curve)),
+                    None => self
+                        .keypoints
+                        .coords
+                        .get(id)
+                        .map(|&(u, v)| Shape::point([u, v])),
+                },
                 Operand::Frame(entity) => Shape::of_frame(*entity),
                 Operand::Model(_) => None,
             },
@@ -131,6 +129,7 @@ pub(super) struct SketchContext {
     pub(super) sketch: SketchId,
     pub(super) frame: FrameValue,
     pub(super) curves: BTreeMap<u32, (SketchEntityId, PlanarCurve)>,
+    pub(super) members_by_entity: BTreeMap<SketchEntityId, u32>,
     pub(super) construction: BTreeSet<u32>,
     pub(super) cw_arcs: BTreeSet<u32>,
     pub(super) members: Vec<(u32, u32)>,

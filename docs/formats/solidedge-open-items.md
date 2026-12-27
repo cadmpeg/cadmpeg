@@ -176,7 +176,7 @@ reads its value as the radius with `feature.round-radius-assumed` (§7.3).
 
 **Note.** The construction API rejected the boss extrusion with a type mismatch. Later retries failed at the shared part save. Cylinder and edge relations were not saved.
 
-### DR-1099. Axial normal sense
+### DR-1099. Axial normal sense and driven dimensions
 
 **Question.** Which field states axial normal sense?
 
