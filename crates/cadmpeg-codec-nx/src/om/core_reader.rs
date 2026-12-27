@@ -2,6 +2,7 @@
 //! Bounded reference and result-frame reads shared by complete operation cores.
 
 use super::body_write::BodyWriteIndex;
+use super::compact::CompactIndexAtom;
 use super::reference_index::{FeatureReferenceToken, PayloadIndexToken};
 use super::scalar::ShiftedBinary64;
 use std::num::NonZeroU8;
@@ -46,6 +47,20 @@ impl<'a> Reader<'a> {
         self.at += token.raw().len();
         Some(token)
     }
+    pub(super) fn compact(&mut self) -> Option<CompactIndexAtom> {
+        let atom = CompactIndexAtom::read(self.bytes.get(self.at..)?)?;
+        self.at += usize::from(atom.byte_len());
+        Some(atom)
+    }
+    pub(super) fn body_write_frame(&mut self) -> Option<u8> {
+        self.fixed(b"\x01\x02")?;
+        self.byte()?;
+        self.body()?;
+        self.fixed(b"\x97\x75\x01\x02")?;
+        let endpoint = NonZeroU8::new(self.byte()?)?.get();
+        self.body()?;
+        Some(endpoint)
+    }
     pub(super) fn image(&mut self) -> Option<(NonZeroU8, BodyWriteIndex, usize)> {
         let class = NonZeroU8::new(self.byte()?)?;
         let offset = self.at;
@@ -65,6 +80,12 @@ impl<'a> Reader<'a> {
         self.byte()?;
         self.fixed(b"\xc0\x1f\xff\xff\x01")?;
         self.fixed(&control)
+    }
+    pub(super) fn inherited_tail(&mut self, control: [u8; 2]) -> Option<()> {
+        self.inherited_prefix(control)?;
+        self.feature()?;
+        self.feature()?;
+        self.fixed(b"\x01\x03\x02")
     }
     pub(super) fn repeated_ordinal(&mut self) -> Option<()> {
         let ordinal = self.feature()?;

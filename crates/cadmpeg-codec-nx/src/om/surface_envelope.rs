@@ -2,7 +2,7 @@
 //! Surface construction envelopes and derived token positions.
 
 use super::operation_record::OperationPayload;
-use super::reference_index::PayloadIndexToken;
+use super::reference_index::{located_tokens, relocate_token_field, PayloadIndexToken};
 use super::thru_curve_controls::ThruCurveControls;
 use std::num::NonZeroU8;
 
@@ -21,37 +21,23 @@ pub(crate) struct SurfaceFeaturePayloadReferenceField {
 
 impl SurfaceFeaturePayloadReferenceField {
     pub(crate) fn relocate(mut self, base: u64) -> Option<Self> {
-        let origin = base.checked_add(self.origin)?;
-        let leading_len = 17
-            + self.tokens[..11]
-                .iter()
-                .map(|token| cadmpeg_core::decode::u64_from_index(token.raw().len()))
-                .sum::<u64>();
-        let trailing_len = self.tokens[11..]
-            .iter()
-            .map(|token| cadmpeg_core::decode::u64_from_index(token.raw().len()))
-            .sum::<u64>()
-            + cadmpeg_core::decode::u64_from_index(TRAILING_SUFFIX.len());
-        origin.checked_add(leading_len)?;
-        origin
-            .checked_add(cadmpeg_core::decode::u64_from_index(self.trailing_start))?
-            .checked_add(trailing_len)?;
+        let origin = relocate_token_field(self.origin, base, 17, &self.tokens[..11])?;
+        let trailing =
+            origin.checked_add(cadmpeg_core::decode::u64_from_index(self.trailing_start))?;
+        relocate_token_field(
+            trailing,
+            0,
+            cadmpeg_core::decode::u64_from_index(TRAILING_SUFFIX.len()),
+            &self.tokens[11..],
+        )?;
         self.origin = origin;
         Some(self)
     }
     pub(crate) fn references(&self) -> [(PayloadIndexToken, u64); 14] {
-        let mut at = self.origin + 5;
-        std::array::from_fn(|slot| {
-            if slot == 3 {
-                at += 12;
-            }
-            if slot == 11 {
-                at = self.origin + cadmpeg_core::decode::u64_from_index(self.trailing_start);
-            }
-            let token = self.tokens[slot];
-            let offset = at;
-            at += cadmpeg_core::decode::u64_from_index(token.raw().len());
-            (token, offset)
+        located_tokens(&self.tokens, self.origin + 5, |slot, at| match slot {
+            3 => at + 12,
+            11 => self.origin + cadmpeg_core::decode::u64_from_index(self.trailing_start),
+            _ => at,
         })
     }
 }
@@ -78,21 +64,16 @@ impl ThruCurvePayloadReferenceField {
             .sum::<usize>()
     }
     pub(crate) fn relocate(mut self, base: u64) -> Option<Self> {
-        let origin = base.checked_add(self.origin)?;
-        origin.checked_add(cadmpeg_core::decode::u64_from_index(self.byte_len()))?;
-        self.origin = origin;
+        self.origin = relocate_token_field(self.origin, base, 23, &self.tokens)?;
         Some(self)
     }
     pub(crate) fn references(&self) -> [(PayloadIndexToken, u64); 9] {
-        let mut at = self.origin + 5;
-        std::array::from_fn(|slot| {
+        located_tokens(&self.tokens, self.origin + 5, |slot, at| {
             if slot == 3 {
-                at += 11;
+                at + 11
+            } else {
+                at
             }
-            let token = self.tokens[slot];
-            let offset = at;
-            at += cadmpeg_core::decode::u64_from_index(token.raw().len());
-            (token, offset)
         })
     }
 }

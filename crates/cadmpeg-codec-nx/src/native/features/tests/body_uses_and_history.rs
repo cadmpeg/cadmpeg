@@ -22,7 +22,8 @@ fn body_reference(id: &str, body: u8, source_offset: u64) -> FeatureBodyReferenc
             u32::from(body),
             &[body],
         )
-        .unwrap(),
+        .unwrap()
+        .into(),
         source_offset,
     }
 }
@@ -266,7 +267,8 @@ fn feature_body_segment_uses_bridge_unique_offset_store_aliases() {
         object: crate::om::compact::LocatedCompactIndex {
             atom: parsed_frames[0].atom,
             offset: 100,
-        },
+        }
+        .into(),
     };
     let uses = feature_body_segment_uses(
         std::slice::from_ref(&reference),

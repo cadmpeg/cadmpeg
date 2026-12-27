@@ -2,7 +2,7 @@
 //! Exact draft construction graph with derived reference positions.
 
 use super::operation_record::OperationPayload;
-use super::reference_index::PayloadIndexToken;
+use super::reference_index::{located_tokens, relocate_token_field, PayloadIndexToken};
 
 const PAYLOAD_PREFIX: [u8; 14] = [
     0x67, 0x00, 0x00, 0x01, 0x00, 0x2f, 0xa4, 0x7a, 0xe1, 0x47, 0xae, 0x14, 0x7b, 0x03,
@@ -22,31 +22,21 @@ pub(crate) struct DraftFeaturePayloadReferenceField {
 
 impl DraftFeaturePayloadReferenceField {
     pub(crate) fn relocate(mut self, base: u64) -> Option<Self> {
-        let origin = base.checked_add(self.origin)?;
-        let width = self
-            .tokens
-            .iter()
-            .map(|token| cadmpeg_core::decode::u64_from_index(token.raw().len()))
-            .sum::<u64>();
-        origin.checked_add(
+        self.origin = relocate_token_field(
+            self.origin,
+            base,
             2 * cadmpeg_core::decode::u64_from_index(GRAPH_PREFIX.len())
                 + cadmpeg_core::decode::u64_from_index(MIDDLE.len())
-                + 5
-                + width,
+                + 5,
+            &self.tokens,
         )?;
-        self.origin = origin;
         Some(self)
     }
     pub(crate) fn references(&self) -> [(PayloadIndexToken, u64); 4] {
-        let mut at = self.origin;
-        std::array::from_fn(|slot| {
-            at += cadmpeg_core::decode::u64_from_index(
+        located_tokens(&self.tokens, self.origin, |slot, at| {
+            at + cadmpeg_core::decode::u64_from_index(
                 [GRAPH_PREFIX.len(), GRAPH_PREFIX.len(), MIDDLE.len(), 4][slot],
-            );
-            let offset = at;
-            let token = self.tokens[slot];
-            at += cadmpeg_core::decode::u64_from_index(token.raw().len());
-            (token, offset)
+            )
         })
     }
 }
