@@ -1056,36 +1056,19 @@ fn embedded_deformable(
             }
         }
         3 => {
-            let mut leading_vectors = [Vector3::new(0.0, 0.0, 0.0); 4];
-            for vector in &mut leading_vectors {
-                let value = cur.take_vector3()?;
-                *vector = Vector3::new(value[0], value[1], value[2]);
-            }
-            let leading_parameter = cur.take_f64()?;
-            let leading_flags = [cur.take_bool()?, cur.take_bool()?, cur.take_bool()?];
-            let value = cur.take_position()?;
-            let trailing_point = Point3::new(
-                value[0] * LEN_TO_MM,
-                value[1] * LEN_TO_MM,
-                value[2] * LEN_TO_MM,
-            );
-            let mut trailing_vectors = [Vector3::new(0.0, 0.0, 0.0); 2];
-            for vector in &mut trailing_vectors {
-                let value = cur.take_vector3()?;
-                *vector = Vector3::new(value[0], value[1], value[2]);
-            }
-            let frame_parameter = cur.take_f64()?;
-            let frame_flags = [cur.take_bool()?, cur.take_bool()?];
-            let parameters = [cur.take_f64()?, cur.take_f64()?, cur.take_f64()?];
-            let trailing_flags = [
-                cur.take_bool()?,
-                cur.take_bool()?,
-                cur.take_bool()?,
-                cur.take_bool()?,
-                cur.take_bool()?,
-            ];
-            let trailing_parameter = cur.take_f64()?;
-            let trailing_value = cur.take_long()?;
+            let crate::nurbs::proc_surface::DeformableMode3 {
+                leading_vectors,
+                leading_parameter,
+                leading_flags,
+                trailing_point,
+                trailing_vectors,
+                frame_parameter,
+                frame_flags,
+                parameters,
+                trailing_flags,
+                trailing_parameter,
+                trailing_value,
+            } = crate::nurbs::proc_surface::take_deformable_mode3(&mut cur)?;
             EmbeddedDeformableData::Mode3 {
                 leading_vectors,
                 leading_parameter,

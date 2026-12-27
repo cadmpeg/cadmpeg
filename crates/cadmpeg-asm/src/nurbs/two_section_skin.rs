@@ -63,7 +63,7 @@ pub(super) fn ruled_two_section_skin(scope: &[Token]) -> Option<RuledSkin> {
         if section.line
             && row
                 .iter()
-                .any(|pole| distance_to_line(*pole, section.start, section.end) > tolerance)
+                .any(|pole| !(distance_to_line(*pole, section.start, section.end) <= tolerance))
         {
             return None;
         }
@@ -161,6 +161,9 @@ fn distance_to_line(at: Point3, start: Point3, end: Point3) -> f64 {
     let along = [end.x - start.x, end.y - start.y, end.z - start.z];
     let offset = [at.x - start.x, at.y - start.y, at.z - start.z];
     let length = along[0].hypot(along[1]).hypot(along[2]);
+    if length == 0.0 {
+        return distance(at, start);
+    }
     let cross = [
         along[1] * offset[2] - along[2] * offset[1],
         along[2] * offset[0] - along[0] * offset[2],
