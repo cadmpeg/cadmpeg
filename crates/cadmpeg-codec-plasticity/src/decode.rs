@@ -515,13 +515,10 @@ fn apply_manifest_scene(
         };
         let items = layer_items.remove(&group_idx).unwrap_or_default();
         ir.model.presentation_layers.push(PresentationLayer {
-            id,
-            name,
             parent,
-            description: None,
             visible,
             items,
-            native_ref: None,
+            ..PresentationLayer::new(id, name)
         });
     }
 
