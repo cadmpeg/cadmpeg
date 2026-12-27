@@ -167,20 +167,15 @@ fn a_jump_over_bytes_without_an_object_leaves_the_map_certain() {
 }
 
 #[test]
-fn a_jump_takes_the_bytes_of_a_stored_value_as_no_class_tag() {
-    let count = |mantissa: [u8; 5]| {
-        let mut bytes = mantissa.to_vec();
-        bytes.extend_from_slice(&tagged_word());
-        bytes.extend_from_slice(&[0xbf, 0, 0, 0]);
-        let arena = DecodeArena::new();
-        let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop())
-            .expect("context");
-        let mut reader = jump_reader(&ctx, &bytes);
-        reader.jump(bytes.len()).expect("the jump moves");
-        reader.counter - START_COUNTER
-    };
-    assert_eq!(count([0xe5, 0xa9, 0xf1, 0xd2, 0x4d]), 0);
-    assert_eq!(count([0; 5]), 1, "a field word after a tag opens an object");
+fn a_jump_takes_a_negative_zero_as_no_class_tag() {
+    let bytes = [(-0.0_f64).to_le_bytes(), 1.0_f64.to_le_bytes()].concat();
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let known = HashMap::from([(0, std::sync::Arc::<str>::from("moPart_c"))]);
+    let mut reader = Reader::new(&ctx, &bytes, 0, known, START_COUNTER, None);
+    reader.jump(bytes.len()).expect("the jump moves");
+    assert_eq!((reader.jumped, reader.counter), (false, START_COUNTER));
 }
 
 #[test]
