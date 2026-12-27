@@ -1784,19 +1784,6 @@ pub(super) fn validate_history_state_edits(
                 history.id
             )));
         }
-        if let Some(preamble) = history.preamble {
-            if history
-                .states()
-                .first()
-                .is_none_or(|state| state.state_id != preamble.stream_size)
-                || preamble.history_entry_count < 0
-            {
-                return Err(CodecError::malformed(format_args!(
-                    "F3D history {} requires head state_id == stream_size and nonnegative history_entry_count",
-                    history.id
-                )));
-            }
-        }
         if history.preamble != before.preamble {
             let (Some(preamble), Some(_)) = (history.preamble, before.preamble) else {
                 return Err(CodecError::NotImplemented(format!(
@@ -1804,9 +1791,9 @@ pub(super) fn validate_history_state_edits(
                     history.id
                 )));
             };
-            if history.byte_offset == 0 || preamble.history_entry_count < 0 {
+            if history.byte_offset == 0 {
                 return Err(CodecError::malformed(format_args!(
-                    "F3D history {} requires head state_id == stream_size and nonnegative history_entry_count",
+                    "F3D history {} states no offset of its source record",
                     history.id
                 )));
             }

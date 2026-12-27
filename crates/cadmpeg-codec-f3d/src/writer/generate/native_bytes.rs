@@ -251,17 +251,6 @@ pub(super) fn native_history_tail(
     }
     let history = &histories[0];
     if let Some(preamble) = history.preamble {
-        if history
-            .states()
-            .first()
-            .is_none_or(|state| state.state_id != preamble.stream_size)
-            || preamble.history_entry_count < 0
-        {
-            return Err(CodecError::malformed(format_args!(
-                "F3D history {} requires head state_id == stream_size and nonnegative history_entry_count",
-                history.id
-            )));
-        }
         for name in ["Begin", "of", "ASM", "History"] {
             native_subident(bytes, name)?;
         }
