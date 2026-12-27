@@ -2066,14 +2066,14 @@ impl<'a> F3dDecodeSession<'a> {
             ),
         );
         let path = self.decode_products(path, &mut prereqs, material_assets)?;
-        let design = self.decode_design_state(&path, &prereqs)?;
+        let design = self.decode_design_state(&path, &mut prereqs)?;
         self.finalize(path, prereqs, design)
     }
 
     fn decode_design_state(
         &mut self,
         path: &FinalizePath,
-        prereqs: &prereqs::ProductPrereqs,
+        prereqs: &mut prereqs::ProductPrereqs,
     ) -> Result<DesignState, CodecError> {
         if self.ctx.depth() < DecodeDepth::Design {
             if self.cuts_design_intent(path, prereqs)? {
@@ -2091,8 +2091,9 @@ impl<'a> F3dDecodeSession<'a> {
             );
         }
         let charged = |error: &CodecError| (Cause::Unreadable.of(error), error.to_string());
-        let (failure_cause, failure) = match &prereqs.design_feature_timelines {
-            Ok(timelines) => match self.decode_design_intent(path, prereqs, timelines) {
+        let unread_timelines = prereqs.design_feature_timelines.as_ref().err().map(charged);
+        let (failure_cause, failure) = match unread_timelines {
+            None => match self.decode_design_intent(path, prereqs) {
                 Ok(design) => {
                     return Ok(DesignState::Projected(Box::new(self.merge_design(design))));
                 }
@@ -2104,9 +2105,9 @@ impl<'a> F3dDecodeSession<'a> {
                 }
                 Err(error) => charged(&error),
             },
-            Err(error) => match self.ctx.resource_refusal() {
+            Some(unread) => match self.ctx.resource_refusal() {
                 Some(limit) => return Err(CodecError::ResourceLimit(limit)),
-                None => charged(error),
+                None => unread,
             },
         };
         let code = match failure_cause {
@@ -2296,8 +2297,7 @@ impl<'a> F3dDecodeSession<'a> {
     fn decode_design_intent(
         &self,
         path: &FinalizePath,
-        prereqs: &prereqs::ProductPrereqs,
-        timelines: &[cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline],
+        prereqs: &mut prereqs::ProductPrereqs,
     ) -> Result<design_intent::DesignOutputs, CodecError> {
         let model = &self.ir.model;
         let geometry = &self.ir.geometry;
@@ -2306,15 +2306,14 @@ impl<'a> F3dDecodeSession<'a> {
                 self.ctx,
                 self.scan,
                 prereqs,
-                timelines,
+                prereqs.feature_timelines().unwrap_or_default(),
                 &model.assets,
             );
         }
-        let outputs = design_intent::decode(&design_intent::DesignInputs {
+        let outputs = design_intent::decode(design_intent::DesignInputs {
             ctx: self.ctx,
             scan: self.scan,
             prereqs,
-            timelines,
             products: design_intent::DesignProducts {
                 occurrences: &model.occurrences,
                 definitions: &model.product_definitions,

@@ -909,6 +909,7 @@ fn multi_asset_f3d(include_design_brep: bool, design_subtype: &str) -> Vec<u8> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SketchAnnotationCase {
     Valid,
+    LocalizedKind,
     Residual,
     Ambiguous,
     UnknownOperand,
@@ -939,6 +940,19 @@ pub(crate) fn f3d_with_sketch_annotation_records(
     order: &[AnnotationRecord],
 ) -> Vec<u8> {
     let (mut bulk, mut records) = generated_design_sketch_dimension_bulkstream();
+    if case == SketchAnnotationCase::LocalizedKind {
+        let utf16 = |text: &str| {
+            text.encode_utf16()
+                .flat_map(u16::to_le_bytes)
+                .collect::<Vec<_>>()
+        };
+        let (stated, localized) = (utf16("Linear Dimension-2"), utf16("Lineare Skizzenmaß"));
+        let at = bulk
+            .windows(stated.len())
+            .position(|bytes| bytes == stated)
+            .expect("the second dimension");
+        bulk[at..at + stated.len()].copy_from_slice(&localized);
+    }
     let offset = |index| {
         usize::try_from(
             records
@@ -955,7 +969,10 @@ pub(crate) fn f3d_with_sketch_annotation_records(
     if case == SketchAnnotationCase::Residual {
         let second_point_u = offset(1302) + 89;
         bulk[second_point_u..second_point_u + 8].copy_from_slice(&(1.0f64 + 5e-7).to_le_bytes());
-    } else if case != SketchAnnotationCase::Valid {
+    } else if !matches!(
+        case,
+        SketchAnnotationCase::Valid | SketchAnnotationCase::LocalizedKind
+    ) {
         let second_point_v = offset(1302) + 97;
         bulk[second_point_v..second_point_v + 8].copy_from_slice(&1.0f64.to_le_bytes());
     }
@@ -1046,6 +1063,16 @@ pub(crate) fn f3d_with_sketch_annotation_records(
     }
     insert_frame_in_preceding_companion(&mut bulk, &mut records, &inserted);
     records.extend(position_at.map(|at| (500, at)));
+    if case == SketchAnnotationCase::LocalizedKind {
+        super::streams_fixture::append_parameter_scope(
+            &mut bulk,
+            &mut records,
+            b"260",
+            1100,
+            &[1200, 1203],
+            "Sketch",
+        );
+    }
     records.sort_by_key(|(_, offset)| *offset);
     let meta = design_metastream_with_records(&types, &records);
     let mut smbh = synthetic_geometry_smbh();

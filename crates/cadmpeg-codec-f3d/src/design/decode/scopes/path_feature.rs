@@ -263,11 +263,7 @@ pub(super) fn tail_second_reference(bytes: &[u8], scope: &DesignParameterScope) 
         return None;
     }
     let target = View::u64_le_at(bytes, marker.checked_add(1)?)?;
-    (!scope
-        .reference_members()
-        .values()
-        .any(|&member| u64::from(member) == target))
-    .then_some(target)
+    (!u32::try_from(target).is_ok_and(|target| scope.names_record(target))).then_some(target)
 }
 
 pub(super) fn referenced_revolve_reference_loss(
@@ -866,7 +862,7 @@ struct LoftEnd {
 
 fn loft_end_condition(
     bytes: &[u8],
-    members: &[&u32],
+    scope: &DesignParameterScope,
     at: &mut usize,
     stated: bool,
 ) -> Option<LoftEnd> {
@@ -879,7 +875,7 @@ fn loft_end_condition(
         let target = cadmpeg_f3d_native::bytes::take_reference(bytes, at)?
             .local()
             .and_then(|(target, _)| u32::try_from(target).ok())
-            .filter(|target| members.contains(&target));
+            .filter(|target| scope.names_record(*target));
         listed &= target.is_some();
         Some(target)
     };
@@ -909,10 +905,9 @@ fn loft_end_condition(
 }
 
 fn loft_scope_body(bytes: &[u8], scope: &DesignParameterScope, body: usize) -> Option<LoftBody> {
-    let members = scope.reference_members().values().collect::<Vec<_>>();
     let counted = |at: &mut usize| -> Option<Vec<u32>> {
         let count = usize::try_from(View::u32_le_at(bytes, *at)?).ok()?;
-        if count > members.len() {
+        if count > scope.reference_members().len() {
             return None;
         }
         *at += 4;
@@ -925,14 +920,14 @@ fn loft_scope_body(bytes: &[u8], scope: &DesignParameterScope, body: usize) -> O
     };
     let reading = |stated: bool| -> Option<LoftBody> {
         let mut at = body;
-        let last_condition = loft_end_condition(bytes, &members, &mut at, stated)?.condition;
+        let last_condition = loft_end_condition(bytes, scope, &mut at, stated)?.condition;
         let rails = counted(&mut at)?;
         let trailer = at;
         at = at.checked_add(loft_trailer::LEN)?;
         cadmpeg_f3d_native::bytes::take_reference(bytes, &mut at)?;
         let sections = counted(&mut at)?;
         let in_table =
-            |record: Option<u32>| record.is_some_and(|record| members.contains(&&record));
+            |record: Option<u32>| record.is_some_and(|record| scope.names_record(record));
         (sections.len() >= 2
             && rails.iter().all(|rail| in_table(Some(*rail)))
             && sections
@@ -942,7 +937,7 @@ fn loft_scope_body(bytes: &[u8], scope: &DesignParameterScope, body: usize) -> O
             sections,
             rails,
             trailer,
-            first_condition: loft_end_condition(bytes, &members, &mut at, stated)
+            first_condition: loft_end_condition(bytes, scope, &mut at, stated)
                 .and_then(|end| end.condition),
             last_condition,
         })

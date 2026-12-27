@@ -210,7 +210,7 @@ fn empty_model_maps_archive(
             &mut records,
             b"260",
             scope_record,
-            1200,
+            &[1200],
             "Parameter Group",
         );
         super::streams_fixture::append_owner(

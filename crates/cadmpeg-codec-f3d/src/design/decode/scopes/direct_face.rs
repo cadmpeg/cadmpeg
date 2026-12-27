@@ -289,12 +289,11 @@ fn marked_move_transform(
     cursor = cursor.checked_add(4)?;
     let (group, _) = take_reference(bytes, &mut cursor)?.into_local()?;
     let group_record_index = u32::try_from(group).ok()?;
-    let mut members = scope.reference_members().values();
-    let first = *members.clone().next()?;
+    let first = *scope.reference_members().values().next()?;
     if group_record_index == transform_record_index
         || !(first == group_record_index || first == transform_record_index)
-        || !members.clone().any(|index| *index == group_record_index)
-        || !members.any(|index| *index == transform_record_index)
+        || !scope.names_record(group_record_index)
+        || !scope.names_record(transform_record_index)
     {
         return None;
     }
@@ -1059,13 +1058,8 @@ fn matrix_scale(
         _ => return None,
     };
     let word = View::u32_le_at(bytes, start + word_at)?;
-    let references = scope
-        .reference_members()
-        .values()
-        .copied()
-        .collect::<Vec<_>>();
     let count = usize::try_from(View::u32_le_at(bytes, start + count_at)?).ok()?;
-    if count == 0 || count > references.len() {
+    if count == 0 || count > scope.reference_members().len() {
         return None;
     }
     let mut at = start + groups_at;
@@ -1095,7 +1089,7 @@ fn matrix_scale(
         .iter()
         .chain([&center_record_index])
         .chain(slots.iter().flatten());
-    if named.into_iter().any(|index| !references.contains(index)) {
+    if named.into_iter().any(|index| !scope.names_record(*index)) {
         return None;
     }
     if u64_from_index(at.checked_add(204)?) > scope.paired_byte_offset() {

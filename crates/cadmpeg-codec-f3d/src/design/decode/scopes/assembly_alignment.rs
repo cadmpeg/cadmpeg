@@ -92,7 +92,7 @@ fn placement_ordered_owner_run(
                     bytes,
                     start + as_built::ADDITIONAL_OWNER_REFERENCES + shift + 11 * ordinal,
                 ) == Some(owner.record_index())
-                    && table.values().any(|value| *value == owner.record_index())
+                    && scope.names_record(owner.record_index())
             })
         && (0..table.len())
             .filter(|&at| {

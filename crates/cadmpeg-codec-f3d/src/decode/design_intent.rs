@@ -72,8 +72,7 @@ use std::collections::{HashMap, HashSet};
 pub(super) struct DesignInputs<'a> {
     pub(super) ctx: &'a DecodeContext<'a>,
     pub(super) scan: &'a ContainerScan<'a>,
-    pub(super) prereqs: &'a ProductPrereqs,
-    pub(super) timelines: &'a [DesignFeatureTimeline],
+    pub(super) prereqs: &'a mut ProductPrereqs,
     pub(super) products: DesignProducts<'a>,
     pub(super) geometry: DesignGeometry<'a>,
 }
@@ -822,19 +821,19 @@ pub(crate) fn inject_failure(failure: fn() -> CodecError) {
     INJECTED_FAILURE.with(|slot| slot.set(Some(failure)));
 }
 
-pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecError> {
+pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecError> {
     #[cfg(test)]
     if let Some(failure) = INJECTED_FAILURE.with(std::cell::Cell::take) {
         return Err(failure());
     }
-    let &DesignInputs {
+    let DesignInputs {
         ctx,
         scan,
-        prereqs,
-        timelines,
+        prereqs: settled,
         ref products,
         ref geometry,
     } = inputs;
+    let prereqs = &*settled;
     let mut design = DesignNative {
         design_parameter_scopes: prereqs.design_parameter_scopes.clone(),
         design_record_headers: prereqs.record_headers(),
@@ -964,6 +963,9 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         pre_body_bounds,
         given_up_frames,
     ) = pre_sketch_res?;
+    let _ = settled;
+    let prereqs = &*settled;
+    let timelines = prereqs.feature_timelines().unwrap_or_default();
     let (given_up_res, placements_res) = {
         let workers = cadmpeg_core::parallelism();
         let warm_targets: Vec<usize> = if workers > 1 {

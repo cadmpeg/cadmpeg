@@ -1,7 +1,8 @@
 //! Phase 1 of the Design graph: the Design records that geometry and product
 //! projection read.
 //!
-//! Design-intent decoding reads [`ProductPrereqs`] and never writes it.
+//! Design-intent decoding settles the parameter roles of [`ProductPrereqs`]
+//! once it holds the sketch relations, and writes nothing else of it.
 
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::{decode::DecodeContext, CodecError};
@@ -117,6 +118,21 @@ impl ProductPrereqs {
 
     pub(super) fn feature_timelines(&self) -> Option<&[DesignFeatureTimeline]> {
         self.design_feature_timelines.as_deref().ok()
+    }
+
+    pub(super) fn settle_parameter_roles(
+        &mut self,
+        relations: &[cadmpeg_f3d_native::records::sketch_relations::SketchRelation],
+        texts: &[cadmpeg_f3d_native::records::sketch_geometry::SketchText],
+    ) -> Option<cadmpeg_ir::report::loss::LossNote> {
+        crate::design::parameter_roles::ParameterRoles::new(
+            &self.design_parameter_owners,
+            &self.design_parameter_scopes,
+            self.design_feature_timelines.as_deref().unwrap_or_default(),
+            relations,
+            texts,
+        )
+        .settle(&mut self.design_parameters)
     }
 
     pub(super) fn record_headers(&self) -> Vec<DesignRecordHeader> {

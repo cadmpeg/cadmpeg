@@ -479,6 +479,7 @@ pub(crate) enum F3dLossCode {
     /// Decoded parameters set the uninterpreted header flag at offset 21.
     ParameterHeaderFlagUninterpreted,
     ParameterDrivenFlagAssumed,
+    ParameterRoleAssumed,
     ParameterCompanionPayloadAssumed,
     DimensionFrameIntervalAssumed,
     DimensionFrameUnread,
@@ -1547,6 +1548,7 @@ impl F3dLossCode {
             Self::ParameterTrailerFlagUninterpreted => "parameter.trailer-flag-uninterpreted",
             Self::ParameterHeaderFlagUninterpreted => "parameter.header-flag-uninterpreted",
             Self::ParameterDrivenFlagAssumed => "parameter.driven-flag-assumed",
+            Self::ParameterRoleAssumed => "parameter.role-assumed",
             Self::ParameterCompanionPayloadAssumed => "parameter.companion-payload-assumed",
             Self::DimensionFrameIntervalAssumed => "dimension.frame-interval-assumed",
             Self::DimensionFrameUnread => "dimension.frame-unread",
@@ -2680,6 +2682,7 @@ impl F3dLossCode {
             | Self::ParameterTrailerFlagUninterpreted
             | Self::ParameterHeaderFlagUninterpreted
             | Self::ParameterDrivenFlagAssumed
+            | Self::ParameterRoleAssumed
             | Self::ParameterCompanionPayloadAssumed
             | Self::DimensionFrameIntervalAssumed
             | Self::DimensionFrameUnread
@@ -3477,6 +3480,7 @@ impl F3dLossCode {
             | Self::ParameterTrailerFlagUninterpreted
             | Self::ParameterHeaderFlagUninterpreted
             | Self::ParameterDrivenFlagAssumed
+            | Self::ParameterRoleAssumed
             | Self::ParameterCompanionPayloadAssumed
             | Self::DimensionFrameIntervalAssumed
             | Self::DimensionFrameUnread
@@ -4469,6 +4473,7 @@ mod tests {
                 "parameter.trailer-flag-uninterpreted",
                 "parameter.header-flag-uninterpreted",
                 "parameter.driven-flag-assumed",
+                "parameter.role-assumed",
                 "parameter.companion-payload-assumed",
                 "dimension.frame-interval-assumed",
                 "dimension.frame-unread",

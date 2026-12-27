@@ -4,6 +4,7 @@
 use cadmpeg_core::decode::u64_from_index;
 
 use super::{design_stream, Ctx};
+use crate::design::decode::placement_construction::work_planes::names_placement;
 use crate::layout::sketch_profile_region_selection_prefix as region_selection;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::topology::sketch_profile::{
@@ -24,13 +25,7 @@ pub(super) fn placement_link(ctx: &Ctx<'_, '_>, scope: &DesignParameterScope) ->
         .native
         .design_placement_constructions
         .iter()
-        .filter(|placement| {
-            design_stream(&placement.id) == stream
-                && scope
-                    .reference_members()
-                    .values()
-                    .any(|index| u64::from(*index) == placement.record_index)
-        });
+        .filter(|placement| names_placement(scope, placement));
     let Some(placement) = placements.next() else {
         return false;
     };

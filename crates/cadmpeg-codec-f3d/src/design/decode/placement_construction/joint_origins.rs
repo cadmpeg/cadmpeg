@@ -7,6 +7,8 @@ use cadmpeg_f3d_native::records::feature::scope::{
 };
 use cadmpeg_f3d_native::records::placement_construction::DesignPlacementConstruction;
 
+use super::work_planes::names_placement;
+
 const VERSIONS: std::ops::RangeInclusive<u32> = 4..=8;
 
 pub(crate) fn solved_frame(
@@ -17,13 +19,9 @@ pub(crate) fn solved_frame(
         return None;
     }
     let stream = native_stream(&scope.id)?;
-    let mut carriers = placements.iter().filter(|placement| {
-        native_stream(&placement.id) == Some(stream)
-            && scope
-                .reference_members()
-                .values()
-                .any(|index| u64::from(*index) == placement.record_index)
-    });
+    let mut carriers = placements
+        .iter()
+        .filter(|placement| names_placement(scope, placement));
     let carrier = carriers.next().filter(|_| carriers.next().is_none())?;
     if !VERSIONS.contains(&carrier.type_version) || !names_scope(carrier, scope.record_index) {
         return None;

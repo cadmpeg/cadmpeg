@@ -156,7 +156,7 @@ pub(super) fn ruled_surface_operation_valid(
         && operation.direction.as_ref().is_none_or(|direction| {
             operation.method == records::feature::surface_ops::DesignRuledSurfaceMethod::Direction
                 && operation.input_record_indices.last() == Some(&direction.carrier_record_index)
-                && members.contains(&direction.selector_record_index)
+                && scope.names_record(direction.selector_record_index)
         })
 }
 

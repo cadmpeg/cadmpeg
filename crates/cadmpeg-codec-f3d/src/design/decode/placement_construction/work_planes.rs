@@ -24,15 +24,15 @@ pub(crate) fn has_operand(
 ) -> bool {
     placements
         .iter()
-        .any(|placement| references(scope, placement))
+        .any(|placement| names_placement(scope, placement))
 }
 
-fn references(scope: &DesignParameterScope, placement: &DesignPlacementConstruction) -> bool {
+pub(crate) fn names_placement(
+    scope: &DesignParameterScope,
+    placement: &DesignPlacementConstruction,
+) -> bool {
     native_stream(&scope.id).is_some_and(|stream| native_stream(&placement.id) == Some(stream))
-        && scope
-            .reference_members()
-            .values()
-            .any(|index| u64::from(*index) == placement.record_index)
+        && u32::try_from(placement.record_index).is_ok_and(|index| scope.names_record(index))
 }
 
 pub(crate) fn unique_placement<'a>(
@@ -44,7 +44,7 @@ pub(crate) fn unique_placement<'a>(
     }
     let mut candidates = placements
         .iter()
-        .filter(|placement| references(scope, placement));
+        .filter(|placement| names_placement(scope, placement));
     let placement = candidates.next()?;
     candidates.next().is_none().then_some(placement)
 }

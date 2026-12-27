@@ -756,7 +756,7 @@ pub(crate) fn placement_ordered_references_hold(
                             + u64_from_index(
                                 layout::ADDITIONAL_OWNER_REFERENCES + shift + 11 * ordinal,
                             )
-                    && table.values().any(|value| value == index)
+                    && scope.names_record(*index)
             })
         && (0..table.len())
             .filter(|&start| {
