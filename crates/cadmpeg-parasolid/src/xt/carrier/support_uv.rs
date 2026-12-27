@@ -139,6 +139,7 @@ pub struct CompletionLedger {
     chart_completed: std::cell::RefCell<BTreeSet<(ProceduralCurveId, usize)>>,
     transferred: std::cell::RefCell<BTreeSet<(ProceduralCurveId, usize)>>,
     off_edge_boundaries: std::cell::RefCell<BTreeSet<(ProceduralCurveId, usize)>>,
+    departures: std::cell::RefCell<Vec<(PcurveId, DepartureStatement)>>,
 }
 
 /// Where one lane completion attempt stopped.
@@ -225,6 +226,10 @@ impl CompletionLedger {
     #[must_use]
     pub fn transferred_lanes(&self) -> BTreeSet<(ProceduralCurveId, usize)> {
         self.transferred.borrow().clone()
+    }
+
+    pub(crate) fn take_departures(&self) -> Vec<(PcurveId, DepartureStatement)> {
+        self.departures.take()
     }
 
     pub(super) fn note_off_edge_boundary(&self, procedural: &ProceduralCurveId, side: usize) {
@@ -4810,6 +4815,7 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
             candidate_endpoints.insert(*key, endpoints);
         }
         let mut pending = Vec::new();
+        let mut owners = Vec::new();
         let default_schedule = Schedule::default();
         let workers = workers.max(1);
         let schedule = Schedule {
@@ -4821,14 +4827,27 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
             },
         };
         let started = (!schedule.runs_serially()).then(std::time::Instant::now);
-        let mut flush = |pending: &mut Vec<MatchedPcurve<'_>>| -> Result<(), ResourceLimit> {
+        let mut flush = |pending: &mut Vec<MatchedPcurve<'_>>,
+                         owners: &mut Vec<(&cadmpeg_ir::ids::CoedgeId, usize)>|
+         -> Result<(), ResourceLimit> {
             measure_departures(&model_index, geometry_budget, pending, schedule, started)?;
-            for statement in pending.drain(..) {
+            for (statement, (coedge, source_index)) in pending.drain(..).zip(owners.drain(..)) {
                 if let Some(metadata) = statement.metadata() {
+                    let departure = statement.raised.map(|raised| DepartureStatement {
+                        curve: statement.curve.clone(),
+                        surface: statement.surface.clone(),
+                        interval: statement.interval,
+                        trimmed: statement.trimmed,
+                        edge_endpoints: statement.edge_endpoints,
+                        edge_tolerance: statement.edge_tolerance,
+                        raised,
+                        stated: metadata.clone(),
+                    });
                     replacements.push((
-                        statement.coedge.clone(),
-                        statement.source_index,
+                        coedge.clone(),
+                        source_index,
                         (statement.geometry.clone(), metadata),
+                        departure,
                     ));
                 }
             }
@@ -4866,7 +4885,7 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
                 if !witnessed_keys.remove(&key) {
                     continue;
                 }
-                flush(&mut pending)?;
+                flush(&mut pending, &mut owners)?;
                 let fallback = pcurve_surface_endpoints_with_index_and_budget(
                     &model_index,
                     key.1,
@@ -4902,9 +4921,8 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
                         && (interval[0] - lower > noise || upper - interval[1] > noise)
                 })
                 .unwrap_or(candidate.1);
+            owners.push((coedge_id, source_index));
             pending.push(MatchedPcurve {
-                coedge: coedge_id,
-                source_index,
                 curve,
                 surface,
                 geometry: &candidate.0,
@@ -4917,10 +4935,10 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
                 departure: None,
             });
             if pending.len() == STATEMENT_BATCH {
-                flush(&mut pending)?;
+                flush(&mut pending, &mut owners)?;
             }
         }
-        flush(&mut pending)?;
+        flush(&mut pending, &mut owners)?;
     }
     let mut existing_pcurves: HashSet<PcurveId, FastBuildHasher> =
         HashSet::with_capacity_and_hasher(
@@ -4937,7 +4955,7 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
             coedge_indices.entry(coedge.id.clone()).or_insert(index);
         }
     }
-    for (coedge_id, source_index, (geometry, metadata)) in replacements {
+    for (coedge_id, source_index, (geometry, metadata), departure) in replacements {
         let source = &sources[source_index];
         let Some(fin_xmt) = coedge_id
             .as_str()
@@ -4981,6 +4999,12 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
                 .map_err(cadmpeg_core::CodecError::from)?;
         }
 
+        if let Some(departure) = departure {
+            raises
+                .departures
+                .borrow_mut()
+                .push((pcurve_id.clone(), departure));
+        }
         ir.geometry.pcurves.push(Pcurve {
             id: pcurve_id.clone(),
             geometry,
@@ -5002,7 +5026,7 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
 
 const EDGE_INTERVAL_RELATIVE_NOISE: f64 = 1.0e-6;
 
-const COMPLETED_PCURVE_STATEMENT_WORK: usize = 1_000_000;
+const COMPLETED_PCURVE_STATEMENT_WORK: usize = 8_000_000;
 const COMPLETED_PCURVE_SAMPLES: usize = 32;
 const COMPLETED_PCURVE_FOOT_STEPS: usize = 16;
 const COMPLETED_PCURVE_FOOT_TRIALS: usize = 13;
@@ -5014,8 +5038,6 @@ const STATEMENT_BATCH: usize = 512;
 const DEPARTURES_PER_WORKER: usize = 8;
 
 struct MatchedPcurve<'a> {
-    coedge: &'a cadmpeg_ir::ids::CoedgeId,
-    source_index: usize,
     curve: &'a CurveId,
     surface: &'a SurfaceId,
     geometry: &'a PcurveGeometry,
@@ -5026,6 +5048,87 @@ struct MatchedPcurve<'a> {
     edge_tolerance: Option<f64>,
     raised: Option<f64>,
     departure: Option<f64>,
+}
+
+/// What the fit tolerance of a completed pcurve was measured from. The
+/// measurement depends on the support order of a blend, which can change
+/// after completion.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct DepartureStatement {
+    pub(super) curve: CurveId,
+    pub(super) surface: SurfaceId,
+    pub(super) interval: [f64; 2],
+    pub(super) trimmed: bool,
+    pub(super) edge_endpoints: [Point3; 2],
+    pub(super) edge_tolerance: Option<f64>,
+    pub(super) raised: f64,
+    pub(super) stated: cadmpeg_ir::geometry::pcurve::PcurveMetadata,
+}
+
+/// Measures the pcurves of `statements` that lie on a surface of `surfaces`
+/// again, and states the new fit tolerance on each that still has the stated
+/// metadata.
+pub(super) fn restate_departures(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    ir: &mut CadIr,
+    statements: &[(PcurveId, DepartureStatement)],
+    surfaces: &[SurfaceId],
+) -> Result<(), ResourceLimit> {
+    let surfaces: BTreeSet<_> = surfaces.iter().collect();
+    let statements: BTreeMap<_, _> = statements
+        .iter()
+        .filter(|(_, statement)| surfaces.contains(&statement.surface))
+        .map(|(pcurve, statement)| (pcurve, statement))
+        .collect();
+    if statements.is_empty() {
+        return Ok(());
+    }
+    let restated = {
+        let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+        let (positions, mut matched): (Vec<_>, Vec<_>) = ir
+            .geometry
+            .pcurves
+            .iter()
+            .enumerate()
+            .filter_map(|(position, pcurve)| {
+                let statement = statements.get(&pcurve.id)?;
+                (pcurve.metadata == statement.stated).then_some((
+                    position,
+                    MatchedPcurve {
+                        curve: &statement.curve,
+                        surface: &statement.surface,
+                        geometry: &pcurve.geometry,
+                        interval: statement.interval,
+                        trimmed: statement.trimmed,
+                        ends: None,
+                        edge_endpoints: statement.edge_endpoints,
+                        edge_tolerance: statement.edge_tolerance,
+                        raised: Some(statement.raised),
+                        departure: None,
+                    },
+                ))
+            })
+            .unzip();
+        let budget =
+            GeometryWorkBudget::from_context(ctx, super::geometry_work::MAX_ADAPTIVE_GEOMETRY_WORK);
+        measure_departures(
+            &index,
+            &budget,
+            &mut matched,
+            Schedule::default(),
+            Some(std::time::Instant::now()),
+        )?;
+        positions
+            .into_iter()
+            .zip(matched.iter().map(MatchedPcurve::metadata))
+            .collect::<Vec<_>>()
+    };
+    for (position, metadata) in restated {
+        if let Some(metadata) = metadata {
+            ir.geometry.pcurves[position].metadata = metadata;
+        }
+    }
+    Ok(())
 }
 
 impl MatchedPcurve<'_> {
@@ -5063,13 +5166,14 @@ impl MatchedPcurve<'_> {
         index: &cadmpeg_ir::index::ModelIndex<'_>,
         budget: &GeometryWorkBudget<'_>,
     ) -> Result<Measured, ResourceLimit> {
-        let ends = if self.trimmed {
-            let at = |t| pcurve_surface_point(index, self.surface, self.geometry, t, budget);
-            let first = at(self.interval[0])?;
-            let last = at(self.interval[1])?;
-            first.zip(last).map(|(a, b)| [a, b])
-        } else {
-            self.ends
+        let ends = match self.ends {
+            Some(ends) if !self.trimmed => Some(ends),
+            _ => {
+                let at = |t| pcurve_surface_point(index, self.surface, self.geometry, t, budget);
+                let first = at(self.interval[0])?;
+                let last = at(self.interval[1])?;
+                first.zip(last).map(|(a, b)| [a, b])
+            }
         };
         if self.raised.is_none() || ends.is_none() {
             return Ok((ends, None));
@@ -5261,11 +5365,6 @@ fn completed_pcurve_departure(
         let Some(point) = point else {
             return Ok(None);
         };
-        // The foot is no farther than the point it is sought from.
-        let beside = at(t.clamp(lower, upper))?;
-        if beside.is_some_and(|beside| beside.distance(point) <= departure) {
-            continue;
-        }
         let Some(t) = FiniteReal::new(t) else {
             return Ok(None);
         };

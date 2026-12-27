@@ -3861,7 +3861,7 @@ fn finish_decode(
         support_uv_lane_geometry_exhausted,
         chart_edges,
         bounded_trims,
-        completed_rail_orders,
+        mut completed_rail_orders,
         blend_boundaries,
         record_provenance,
     } = state;
@@ -3888,6 +3888,7 @@ fn finish_decode(
         && !host
             .hooks
             .skip_lane_completion_for_bodies(&ir.geometry.bodies);
+    completed_rail_orders.hold_departures(completion_ledger.take_departures());
     let lane_attempts = completion_ledger.into_attempts(&ir, derives_lanes);
 
     if counts.points == 0

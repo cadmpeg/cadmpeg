@@ -5574,6 +5574,10 @@ type DerivedLane = (cadmpeg_ir::ids::ProceduralCurveId, usize, PcurveGeometry);
 pub struct CompletedRailOrders {
     serialized: BTreeSet<String>,
     assumed: BTreeMap<SurfaceId, Vec<DerivedLane>>,
+    departures: Vec<(
+        cadmpeg_ir::ids::PcurveId,
+        super::support_uv::DepartureStatement,
+    )>,
 }
 
 impl CompletedRailOrders {
@@ -5653,6 +5657,16 @@ impl CompletedRailOrders {
                 ));
             }
         }
+    }
+
+    pub(crate) fn hold_departures(
+        &mut self,
+        departures: Vec<(
+            cadmpeg_ir::ids::PcurveId,
+            super::support_uv::DepartureStatement,
+        )>,
+    ) {
+        self.departures = departures;
     }
 
     fn restate_swapped(&self, ir: &mut cadmpeg_ir::document::CadIr, swapped: &[SurfaceId]) {
@@ -5770,7 +5784,8 @@ fn section_parameter_flipped(geometry: &PcurveGeometry) -> Option<PcurveGeometry
 /// slice of its own. A blend whose lanes `completed` states in the serialized
 /// order, read from its sections, keeps that order. A reordered blend whose
 /// lanes completion derived under an assumed order takes those lanes, and the
-/// coedge pcurves that copy them, in its new order. Returns the number of
+/// coedge pcurves that copy them, in its new order. The fit tolerance of each
+/// completed pcurve on it is measured again. Returns the number of
 /// blends reordered.
 ///
 /// # Errors
@@ -6018,5 +6033,6 @@ pub fn state_blend_supports_in_rail_order_with_solves(
         });
     }
     completed.restate_swapped(ir, &swapped);
+    super::support_uv::restate_departures(ctx, ir, &completed.departures, &swapped)?;
     Ok(reordered.len())
 }
