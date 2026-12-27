@@ -7,6 +7,8 @@ use cadmpeg_ir::attributes::{AttributeTarget, SourceAttribute};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::AttributeId;
 
+use crate::writer::digests::LocalDigest;
+
 fn metadata_document() -> CadIr {
     let mut ir = CadIr::empty();
     for (id, name) in [
@@ -31,7 +33,8 @@ fn metadata_digest_retains_only_the_digest() {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
     assert_eq!(
-        crate::writer::swobjects_metadata_identity_local_sha256(&ctx, &ir)
+        LocalDigest::SwobjectsMetadataIdentity
+            .of(&ctx, &ir)
             .unwrap()
             .len(),
         64
@@ -46,8 +49,9 @@ fn metadata_digest_preserves_recursion_refusal() {
     let mut policy = DecodePolicy::service();
     policy.limits.max_recursion_depth = 0;
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    let CodecError::ResourceLimit(limit) =
-        crate::writer::swobjects_metadata_identity_local_sha256(&ctx, &ir).unwrap_err()
+    let CodecError::ResourceLimit(limit) = LocalDigest::SwobjectsMetadataIdentity
+        .of(&ctx, &ir)
+        .unwrap_err()
     else {
         panic!("metadata digest must preserve refusal");
     };

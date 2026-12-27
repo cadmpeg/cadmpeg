@@ -3,7 +3,6 @@
 //! edge or one face alone.
 
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
-use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
 
@@ -25,8 +24,8 @@ type ParsedSide = (DesignTopologyRecipeSide, Vec<i32>);
 type ParsedSideSeq<'w> = (Vec<ParsedSide>, &'w [i32]);
 
 struct MixedLanes {
-    faces: Vec<BTreeSet<i64>>,
-    edges: Vec<BTreeSet<i64>>,
+    faces: Vec<FastSet<i64>>,
+    edges: Vec<FastSet<i64>>,
 }
 
 #[derive(Clone)]
@@ -367,7 +366,7 @@ fn parse_mixed_nodes(
     Ok(found)
 }
 
-fn lane_contains(lanes: &[BTreeSet<i64>], ordinal: i32, slot: i64) -> bool {
+fn lane_contains(lanes: &[FastSet<i64>], ordinal: i32, slot: i64) -> bool {
     usize::try_from(ordinal)
         .ok()
         .and_then(|index| lanes.get(index))
@@ -378,7 +377,7 @@ fn vertex_has_distinct_edges(
     index: &FaceRecipeIndex,
     vertex: i64,
     edge_ordinals: &[i32],
-    edge_lanes: &[BTreeSet<i64>],
+    edge_lanes: &[FastSet<i64>],
     budget: &WorkBudget,
 ) -> Result<bool, BudgetExhausted> {
     if edge_ordinals.is_empty() {
@@ -461,7 +460,7 @@ fn open_fan(index: &FaceRecipeIndex, vertex: i64) -> Option<Vec<i64>> {
     }
 }
 
-fn open_fan_matches(ordinals: &[i32], fan: &[i64], lanes: &[BTreeSet<i64>]) -> bool {
+fn open_fan_matches(ordinals: &[i32], fan: &[i64], lanes: &[FastSet<i64>]) -> bool {
     if ordinals.len() != fan.len() {
         return false;
     }
@@ -517,7 +516,7 @@ fn end_faces_match(
     vertex: i64,
     first_face: i64,
     ordinals: &[i32],
-    lanes: &[BTreeSet<i64>],
+    lanes: &[FastSet<i64>],
 ) -> bool {
     if let Some(fan) = index.fan(edge, vertex, first_face) {
         return fan_matches(ordinals, &fan.faces, lanes);
@@ -679,12 +678,12 @@ pub(super) fn resolve_mixed_boundary_program(
     {
         return Ok(None);
     }
-    let mut face_lanes = Vec::<BTreeSet<i64>>::new();
-    let mut edge_lanes = Vec::<BTreeSet<i64>>::new();
+    let mut face_lanes = Vec::<FastSet<i64>>::new();
+    let mut edge_lanes = Vec::<FastSet<i64>>::new();
     for (reference, &ordinal) in operand.recipe_references.iter().zip(&ordinals) {
         if ordinal == face_lanes.len() {
-            face_lanes.push(BTreeSet::new());
-            edge_lanes.push(BTreeSet::new());
+            face_lanes.push(FastSet::default());
+            edge_lanes.push(FastSet::default());
         }
         if reference.design_reference < 0 {
             continue;
@@ -730,7 +729,7 @@ pub(super) fn resolve_mixed_boundary_program(
             .and_then(|i| lanes.edges.get(i))
             .is_some_and(|lane| !lane.is_empty())
     };
-    let mut candidates = None::<BTreeSet<i64>>;
+    let mut candidates = None::<FastSet<i64>>;
     for node in &nodes {
         if node.edge_ordinal().is_some_and(|edge| !valid_edge(edge)) {
             return Ok(None);
@@ -788,6 +787,8 @@ pub(super) fn resolve_mixed_boundary_program(
     let Some(candidates) = candidates else {
         return Ok(None);
     };
+    let mut candidates: Vec<i64> = candidates.into_iter().collect();
+    candidates.sort_unstable();
     let mut resolved = None;
     for face in candidates {
         let Some(edges) = index.distinct_edges(face) else {

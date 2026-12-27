@@ -469,11 +469,12 @@ fn revolve_tube_draft_and_mirror_decode_cross_section_operands() {
         &[model_table],
         &[exp_table],
         &BTreeMap::new(),
+        25.4,
     );
     assert_eq!(rev.start_angle_expression.as_deref(), Some("p10"));
     assert_eq!(rev.end_angle_expression.as_deref(), Some("p11"));
     assert_eq!(rev.boolean, Some(FeatureBooleanMode::Create));
-    assert_eq!(rev.axis.unwrap().origin.get(), Point3::new(1.0, 0.0, 0.0));
+    assert_eq!(rev.axis.unwrap().origin.get(), Point3::new(25.4, 0.0, 0.0));
 
     // Tube: UGS::SWEEP_cable_parms with outer p10, inner p11.
     let types = type_defs(&["UGS::SWEEP_cable_parms"]);
@@ -507,13 +508,14 @@ fn revolve_tube_draft_and_mirror_decode_cross_section_operands() {
         &ext_links,
         &[model_table],
         &[exp_table],
+        25.4,
         &tolerances,
     );
     assert_eq!(draft.angle_expression.as_deref(), Some("p12"));
     assert!((Vector3::from(draft.pull.unwrap()).z - 1.0).abs() < 1e-12);
     assert_eq!(
         draft.neutral.unwrap().origin.get(),
-        Point3::new(0.0, 0.0, 2.0)
+        Point3::new(0.0, 0.0, 50.8)
     );
 
     // Mirror: plane oid 603.
@@ -629,8 +631,14 @@ fn legacy_blend_chamfer_sphere_block_thicken_and_alt_revolve_boolean_decode() {
     ];
     rev_neg.extend_from_slice(&REVOLVE_AXIS_GAP);
     rev_neg.extend_from_slice(&[0xf0, 0x07]);
-    let rev =
-        parse_revolve_construction(&rev_neg, &ext_links, &[], &[exp_table()], &BTreeMap::new());
+    let rev = parse_revolve_construction(
+        &rev_neg,
+        &ext_links,
+        &[],
+        &[exp_table()],
+        &BTreeMap::new(),
+        1.0,
+    );
     assert_eq!(rev.start_angle_expression.as_deref(), Some("p10"));
     assert_eq!(rev.end_angle_expression.as_deref(), Some("p11"));
 

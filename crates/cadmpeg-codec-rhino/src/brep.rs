@@ -769,6 +769,12 @@ fn body_kind(
     (kind, loss)
 }
 
+/// Cutoff for trusting a serialized Brep `m_is_solid` cache (2 October 2002).
+///
+/// `OpenNURBS` checks `ArchiveOpenNURBSVersion() < 20021002` (eight digits),
+/// which is always false for nine-digit `YYYYMMDDn` stamps (`>= 200012210`).
+/// This codec deliberately uses the nine-digit date cutoff `200210020` so
+/// pre-2-October-2002 caches fall back to the closed-shell topology gauge.
 const SOLID_FLAG_WRITER_VERSION: i64 = 200_210_020;
 
 fn body_kind_rests_on_missing_stamp(
@@ -1506,6 +1512,12 @@ pub(crate) fn legacy_topology(
                 curve.endpoints[1],
                 curve.offset,
             )?;
+            warnings.push_coded(
+                crate::loss::RhinoLossCode::RedundantFieldRepaired,
+                format_args!(
+                    "legacy major-2 Brep edge {edge_index} has no trim; synthesized vertices from its C3 endpoints"
+                ),
+            );
             [start, end]
         };
         for (vertex, point) in endpoints
@@ -1574,20 +1586,19 @@ pub(crate) fn legacy_topology(
         }
     }
     for edge in &edges {
-        let mut loop_counts = std::collections::HashMap::new();
+        let mut loops = std::collections::HashMap::new();
         if edge.trims.len() > 1 {
             for &t in &edge.trims {
                 let i = slot(t, trims.len(), "legacy Brep edge trim")?;
-                *loop_counts.entry(trims[i].loop_index).or_insert(0usize) += 1;
+                cadmpeg_core::decode::insert_unique(&mut loops, trims[i].loop_index, ());
             }
         }
         for trim_index in &edge.trims {
             let trim_index = slot(*trim_index, trims.len(), "legacy Brep edge trim")?;
             let loop_index = trims[trim_index].loop_index;
-            let same_loop = loop_counts.get(&loop_index).copied().unwrap_or_default();
             trims[trim_index].trim_type = if edge.trims.len() == 1 {
                 RawTrimKind::Boundary
-            } else if same_loop > 1 {
+            } else if loops.get(&loop_index) == Some(&None) {
                 RawTrimKind::Seam
             } else {
                 RawTrimKind::Mated
@@ -3275,6 +3286,58 @@ mod tests {
             Some(&crate::loss::RhinoLossCode::TopologyBodyKindGaugeSubstituted.kind())
         );
         assert_eq!(validated.body_kind(Some(200_210_020)).1, None);
+    }
+
+    #[test]
+    fn solid_flag_cutoff_discriminates_pre_and_post_200210020() {
+        for state in [SolidState::OutwardNormals, SolidState::InwardNormals] {
+            assert_eq!(
+                serialized_body_kind(RawSolidFlag::Known(state), Some(200_210_019), false),
+                BrepBodyKind::Sheet
+            );
+            assert_eq!(
+                serialized_body_kind(RawSolidFlag::Known(state), Some(200_210_020), false),
+                BrepBodyKind::Solid
+            );
+            assert_eq!(
+                serialized_body_kind(RawSolidFlag::Known(state), Some(200_210_019), true),
+                BrepBodyKind::Solid
+            );
+        }
+    }
+
+    #[test]
+    fn trimless_legacy_edge_synthesizes_vertices_with_warning() {
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let domain = finite_interval([0.0, 1.0]);
+        let mut raw = RawBrep::default();
+        let mut curves = vec![
+            super::LegacyEdgeCurve {
+                offset: 0,
+                domain,
+                endpoints: [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
+            },
+            super::LegacyEdgeCurve {
+                offset: 1,
+                domain,
+                endpoints: [[0.0, 0.0, 0.0], [1.0 + f64::EPSILON, 0.0, 0.0]],
+            },
+        ];
+        let mut warnings = crate::loss::Diagnostics::new();
+        super::legacy_topology(&ctx, 0, &mut curves, &mut raw, &mut warnings)
+            .expect("legacy topology");
+        // Exact shared origin merges; 1.0 and 1.0 + EPSILON stay distinct.
+        assert_eq!(raw.vertices.len(), 3);
+        assert_eq!(raw.edges.len(), 2);
+        assert_eq!(raw.edges[0].vertices[0], raw.edges[1].vertices[0]);
+        assert_ne!(raw.edges[0].vertices[1], raw.edges[1].vertices[1]);
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
+        assert!(
+            warnings.iter().all(|warning| {
+                warning.code == Some(crate::loss::RhinoLossCode::RedundantFieldRepaired)
+            }),
+            "{warnings:?}"
+        );
     }
 
     fn degenerate_trim_raw(trim_type: RawTrimKind, curve: Option<i32>) -> RawBrep {

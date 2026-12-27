@@ -7,9 +7,7 @@ use std::collections::BTreeMap;
 
 use cadmpeg_core::text::NonBlankString;
 
-use super::{
-    assert_finding, assert_no_finding, entity, id, named, pick, unsolved_construction, with,
-};
+use super::{assert_finding, assert_no_finding, entity, id, named, unsolved_construction, with};
 use crate::design::construction::{kinds, Construction, ConstructionInput, InputReference};
 use crate::design::feature::FeatureOperation;
 use crate::design::names::NameKind;
@@ -40,7 +38,7 @@ fn through(picked: Picked) -> Construction<kinds::Axis> {
 
 fn chain(links: ChainLinks) -> FeatureOperation {
     FeatureOperation::ComponentPattern(Box::new(ComponentPattern {
-        seeds: named(vec![under(pick(PickTarget::Component), &["a"])]),
+        seeds: named(vec![under(Picked::new(PickTarget::Component), &["a"])]),
         layout: PatternLayout::Chain(ChainLayout {
             path: named(Vec::new()),
             links,
@@ -63,7 +61,7 @@ fn chain_pins_are_two_axes_of_a_seed() {
     assert_finding(&with(chain(links([pin(&["a"]), pin(&["b"])]))), off);
     let native = |path: &[&str]| ChainLinks::Native {
         kind: NonBlankString::new("test:chain").unwrap(),
-        picks: named(vec![under(pick(PickTarget::Component), path)]),
+        picks: named(vec![under(Picked::new(PickTarget::Component), path)]),
     };
     let off = "design.chain-native-picks-off-seeds";
     assert_no_finding(&with(chain(native(&["a", "c"]))), off);

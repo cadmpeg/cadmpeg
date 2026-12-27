@@ -285,6 +285,18 @@ fn an_image_on_a_surface_of_revolution_follows_its_curve() {
 }
 
 #[test]
+fn an_almost_round_ellipse_on_a_cylinder_has_the_line_of_the_circle() {
+    let (level, oblique) = ([0.0, 0.0, 1.0], [0.6, 0.8, 0.0]);
+    let round = circle([0.0, 0.0, 1.0], level, oblique, 2.0);
+    let ellipse = ellipse([0.0, 0.0, 1.0], level, oblique, 2.0 + 1.0e-12, 2.0);
+    for at in [0.0, 2.0, -5.0, 9.0] {
+        let [expected, found] = [&round, &ellipse].map(|curve| image(&cylinder(2.0), curve, at));
+        assert_eq!(found.pcurve, expected.pcurve);
+        assert!(found.departure.radius < 2.0e-12, "{:?}", found.departure);
+    }
+}
+
+#[test]
 fn a_meridian_takes_the_chart_of_the_sphere_that_holds_the_parameter() {
     let great_circle = circle([0.0; 3], [0.0, -1.0, 0.0], [1.0, 0.0, 0.0], 5.0);
     let line = |radius: f64, at: f64| image(&sphere(radius), &great_circle, at).pcurve;

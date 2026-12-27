@@ -352,7 +352,7 @@ pub(super) fn emit_edges(
     payload: &cadmpeg_ir::ids::UnknownId,
     plan: &mut TransferPlan,
     surface_ids: &HashMap<u32, SurfaceId>,
-    admission: &mut crate::families::FamilyEntityAdmission<'_, '_>,
+    admission: &mut crate::admission::FamilyEntityAdmission<'_, '_>,
 ) -> Result<HashMap<u32, EdgeId>, cadmpeg_core::CodecError> {
     let mut edge_id_map = HashMap::new();
     let edge_ids = std::mem::take(&mut plan.edge_ids);

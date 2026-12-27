@@ -234,13 +234,8 @@ fn face_of(feature: &str) -> TopoName {
 
 fn named(feature: &str, resolved: Option<Vec<EntityRef>>) -> Picked {
     Picked {
-        target: PickTarget::Entity(face_of(feature)),
-        context: None,
-        native: None,
-        domain: None,
-        witness: None,
         resolved,
-        resolution: None,
+        ..Picked::new(PickTarget::Entity(face_of(feature)))
     }
 }
 
@@ -297,13 +292,8 @@ fn resolved_process_faces_must_belong_to_the_selected_workpiece() {
         .bodies
         .push(other_body.clone());
     let pick = |body| Picked {
-        target: PickTarget::Native { within: None },
-        context: None,
-        native: None,
-        domain: None,
-        witness: None,
         resolved: Some(vec![EntityRef::Body(body)]),
-        resolution: None,
+        ..Picked::new(PickTarget::Native { within: None })
     };
     let selection = |body| Selection {
         at: Anchor::Current,
@@ -380,13 +370,8 @@ fn a_setup_wcs_pick_resolves_to_an_entity_of_the_selected_workpiece() {
         .bodies
         .push(other_body.clone());
     let body = |id| Picked {
-        target: PickTarget::Native { within: None },
-        context: None,
-        native: None,
-        domain: None,
-        witness: None,
         resolved: Some(vec![EntityRef::Body(id)]),
-        resolution: None,
+        ..Picked::new(PickTarget::Native { within: None })
     };
     let bodies = |id| Selection {
         at: Anchor::Current,
@@ -472,16 +457,7 @@ fn names_can_establish_that_a_pick_is_outside_the_workpiece() {
     ir.process.setups[0].workpieces[0].workpiece = Selection {
         at: Anchor::Current,
         picks: Picks::Named(
-            Members::new(vec![Picked {
-                target: PickTarget::Entity(body_name),
-                context: None,
-                native: None,
-                domain: None,
-                witness: None,
-                resolved: None,
-                resolution: None,
-            }])
-            .unwrap(),
+            Members::new(vec![Picked::new(PickTarget::Entity(body_name))]).unwrap(),
         ),
         native: None,
     };
@@ -508,13 +484,8 @@ fn body_selection(body: crate::ids::BodyId) -> SetSelection {
         at: Anchor::Current,
         picks: Picks::Named(
             Members::new(vec![Picked {
-                target: PickTarget::Native { within: None },
-                context: None,
-                native: None,
-                domain: None,
-                witness: None,
                 resolved: Some(vec![EntityRef::Body(body)]),
-                resolution: None,
+                ..Picked::new(PickTarget::Native { within: None })
             }])
             .unwrap(),
         ),
@@ -621,16 +592,7 @@ fn a_name_that_matches_inside_and_outside_reports_the_outside_body() {
     selected.selection = Selection {
         at: Anchor::Current,
         picks: Picks::Named(
-            Members::new(vec![Picked {
-                target: PickTarget::Entity(body_name),
-                context: None,
-                native: None,
-                domain: None,
-                witness: None,
-                resolved: None,
-                resolution: None,
-            }])
-            .unwrap(),
+            Members::new(vec![Picked::new(PickTarget::Entity(body_name))]).unwrap(),
         ),
         native: None,
     };

@@ -12,6 +12,8 @@ use cadmpeg_ir::math::array::cross;
 use cadmpeg_ir::math::portable::Portable;
 use std::collections::BTreeMap;
 
+use crate::schema::intrinsic::Axis;
+
 use super::{
     AnalyticCurve, AnalyticSurface, Brep, Catalog, CurveKind, EdgeRecord, FaceRecord, Frame,
     LoopRecord, OrientedEdgeRecord, ShellRecord, SolidRecord, SurfaceKind, DEFAULT_TOLERANCE,
@@ -19,13 +21,6 @@ use super::{
 
 const X: [f64; 3] = [1.0, 0.0, 0.0];
 const Z: [f64; 3] = [0.0, 0.0, 1.0];
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Axis {
-    X,
-    Y,
-    Z,
-}
 
 impl Axis {
     fn rotate(self, [x, y, z]: [f64; 3]) -> [f64; 3] {

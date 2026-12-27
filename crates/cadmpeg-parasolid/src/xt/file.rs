@@ -5,7 +5,7 @@
 //! two banner lines, `**PART<n>;` sections of `KEY=value;` lines, and an
 //! end-of-header line. [`read`] frames the preamble and states where the
 //! transmit stream starts, and [`write()`] states a preamble that it frames. The binary stream after it is the neutral-binary
-//! form that [`crate::xt::stream`] reads.
+//! form that [`crate::stream`] reads.
 
 use cadmpeg_core::bytes::find;
 

@@ -12,7 +12,7 @@
 
 use super::archive::Archive;
 use super::block::{block, named, Schema, Tail, TAIL};
-use super::tree::{unit_component, Plane};
+use super::tree::{unit_component, Plane, ORIGIN_PLANE_REFERENCE};
 use super::TIME_STAMP;
 use crate::records::SketchRelationKind;
 
@@ -67,7 +67,7 @@ pub(super) fn take_id(archive: &mut Archive, next_id: &mut u32) -> u32 {
     let id = *next_id;
     *next_id = match id.checked_add(1) {
         Some(next) => next,
-        None => archive.count32(usize::MAX, "object identifier"),
+        None => archive.count(usize::MAX, "object identifier"),
     };
     id
 }
@@ -238,7 +238,7 @@ pub(super) fn profile_feature(
     archive.zeros(10);
     archive.object("sgSketch");
     let about_origin = one_circle_about_origin(sketch);
-    let points = archive.count32(
+    let points = archive.count(
         sketch.points.len() + usize::from(about_origin),
         "sketch point count",
     );
@@ -262,20 +262,12 @@ pub(super) fn profile_feature(
     archive.object("suObList");
     archive.u16(0);
     archive.zeros(12);
-    settings(archive);
+    settings(archive, 4, 1);
     archive.object("suObList");
     archive.u16(0);
     archive.zeros(CHAIN_LIST_ZEROS);
     chain_list(archive, &sketch.chains);
-    archive.u32(PROFILE_MARKER);
-    archive.u8(1);
-    archive.u32(0);
-    archive.u16(0);
-    archive.u32(0);
-    archive.u32(NO_CONTOUR_GROUPS);
-    archive.u16(0);
-    archive.null();
-    plane(archive, sketch.plane, reference);
+    sketch_end(archive, sketch.plane, PlaneUse::User(reference));
     index
 }
 
@@ -328,7 +320,7 @@ fn point_record(archive: &mut Archive, sketch: &Sketch, index: usize, point: &Po
         .filter(|&end| end == index)
         .count();
     archive.u16(0);
-    let ends = archive.count16(ends, "point incidence count");
+    let ends = archive.count(ends, "point incidence count");
     archive.u16(ends);
     let meeting = sketch
         .curves
@@ -347,7 +339,7 @@ fn point_record(archive: &mut Archive, sketch: &Sketch, index: usize, point: &Po
     archive.zeros(36);
     let last = index + 1 == sketch.points.len();
     let lines = lines(sketch);
-    let next_array = archive.count32(if last { lines } else { 0 }, "line count");
+    let next_array = archive.count(if last { lines } else { 0 }, "line count");
     archive.u32(next_array);
     archive.u16(0);
     let id = match (last, lines) {
@@ -355,7 +347,7 @@ fn point_record(archive: &mut Archive, sketch: &Sketch, index: usize, point: &Po
         (true, 0) => 0,
         (true, _) => chain_identifier(0),
     };
-    let id = archive.count32(id, "point identifier");
+    let id = archive.count(id, "point identifier");
     archive.u32(id);
 }
 
@@ -470,7 +462,7 @@ fn origin_projection(archive: &mut Archive, reference: u32) {
     archive.zeros(24);
     archive.bytes(&[0xff; 16]);
     archive.zeros(20);
-    archive.u32(super::ids::ORIGIN);
+    archive.u32(super::nodes::ORIGIN.id);
     archive.u32(TIME_STAMP);
     handle(archive, Operand::Point(0));
     archive.u32(1);
@@ -504,14 +496,14 @@ fn handle(archive: &mut Archive, operand: Operand) {
         Operand::Arc(position) => ("sgArcHandle", position),
     };
     archive.object(class);
-    let slot = archive.count16(position, "handle slot");
+    let slot = archive.count(position, "handle slot");
     archive.u16(slot);
     archive.u32(u32::MAX);
     archive.u32(0);
 }
 
 fn dimension_groups(archive: &mut Archive, sketch: &Sketch, next_id: &mut u32) {
-    let count = archive.count16(sketch.dimensions.len(), "dimension count");
+    let count = archive.count(sketch.dimensions.len(), "dimension count");
     archive.u16(count);
     for dimension in &sketch.dimensions {
         archive.object(dimension.class.name());
@@ -527,7 +519,7 @@ fn dimension_groups(archive: &mut Archive, sketch: &Sketch, next_id: &mut u32) {
         archive.zeros(16);
         archive.u32(dimension.code);
         let placeholder = dimension.operands.len() == 1;
-        let operands = archive.count16(
+        let operands = archive.count(
             dimension.operands.len() + usize::from(placeholder),
             "dimension operand count",
         );
@@ -583,19 +575,10 @@ fn relation_groups(archive: &mut Archive, sketch: &Sketch, about_origin: bool) {
                     .filter(|relation| group_of(relation) == written),
             )
             .collect::<Vec<_>>();
-        let count = archive.count16(group.len(), "relation count");
+        let count = archive.count(group.len(), "relation count");
         archive.u16(count);
         for relation in group {
-            archive.zeros(8);
-            archive.i32(-1);
-            archive.zeros(16);
-            archive.u32(relation.code);
-            archive.u32(2);
-            archive.u16(0);
-            archive.u32(0xfffe);
-            for &operand in &relation.operands {
-                handle(archive, operand);
-            }
+            self::relation(archive, relation.code, &relation.operands);
             if relation.operands.len() == 2 {
                 archive.zeros(6);
                 archive.u16(0);
@@ -605,6 +588,20 @@ fn relation_groups(archive: &mut Archive, sketch: &Sketch, about_origin: bool) {
         }
     }
     archive.zeros(2 * (RELATION_GROUPS - RELATION_GROUPS_WRITTEN + 1));
+}
+
+/// A relation up to its operand handles.
+pub(super) fn relation(archive: &mut Archive, code: u32, operands: &[Operand]) {
+    archive.zeros(8);
+    archive.i32(-1);
+    archive.zeros(16);
+    archive.u32(code);
+    archive.u32(2);
+    archive.u16(0);
+    archive.u32(0xfffe);
+    for &operand in operands {
+        handle(archive, operand);
+    }
 }
 
 const RELATION_GROUPS: usize = 8;
@@ -624,7 +621,7 @@ const RELATION_GROUPS_WRITTEN: usize = 3;
 fn curve_lists(archive: &mut Archive, sketch: &Sketch, head: (u32, [u16; 2])) {
     let lines = lines(sketch);
     let arcs = sketch.curves.len() - lines;
-    let arc_count = archive.count16(arcs, "arc count");
+    let arc_count: u16 = archive.count(arcs, "arc count");
     let arc_count_high = u32::from(arc_count) << 16;
     archive.u32(match (lines, arcs) {
         (0, 0) => u32::MAX,
@@ -634,7 +631,7 @@ fn curve_lists(archive: &mut Archive, sketch: &Sketch, head: (u32, [u16; 2])) {
     for (index, curve) in sketch.curves.iter().enumerate() {
         if index == lines {
             archive.u32(0);
-            let chain = archive.count32(chain_identifier(index), "chain identifier");
+            let chain = archive.count(chain_identifier(index), "chain identifier");
             archive.u32(chain);
             archive.u32(1);
         }
@@ -644,8 +641,8 @@ fn curve_lists(archive: &mut Archive, sketch: &Sketch, head: (u32, [u16; 2])) {
             (index - lines, arcs)
         };
         let next = if kind_index + 1 < kind_count {
-            let chain = archive.count32(chain_identifier(index + 1), "chain identifier");
-            let record = archive.count32(kind_index + 2, "curve identifier");
+            let chain = archive.count(chain_identifier(index + 1), "chain identifier");
+            let record = archive.count(kind_index + 2, "curve identifier");
             (chain, record)
         } else if index < lines {
             (0, arc_count_high)
@@ -666,8 +663,8 @@ fn curve_lists(archive: &mut Archive, sketch: &Sketch, head: (u32, [u16; 2])) {
 fn curve_record(archive: &mut Archive, curve: Curve, next: (u32, u32), head: (u32, [u16; 2])) {
     record_head(archive, head.0, head.1, 1, None);
     let [start, end] = curve.ends();
-    let start = archive.count16(start, "curve endpoint");
-    let end = archive.count16(end, "curve endpoint");
+    let start = archive.count(start, "curve endpoint");
+    let end = archive.count(end, "curve endpoint");
     archive.u16(start);
     archive.u16(end);
     archive.u32(1);
@@ -677,7 +674,7 @@ fn curve_record(archive: &mut Archive, curve: Curve, next: (u32, u32), head: (u3
         Curve::Arc { centre, .. } | Curve::Circle { centre, .. } => {
             archive.u16(1);
             archive.u16(0);
-            let centre = archive.count16(centre, "arc centre");
+            let centre = archive.count(centre, "arc centre");
             archive.u16(centre);
             archive.u32s(&[0xffff_fffe; 4]);
         }
@@ -700,19 +697,19 @@ fn lines(sketch: &Sketch) -> usize {
 /// u16 `1` and the chain's position, [`CHAIN_WORDS`], an empty `CString`, u16
 /// `0` (no handles), i32 `-1` and twenty zero bytes.
 fn chain_list(archive: &mut Archive, chains: &[Vec<usize>]) {
-    let count = archive.count32(chains.len(), "chain count");
+    let count = archive.count(chains.len(), "chain count");
     archive.u32(count);
     archive.u32(count);
     for (position, chain) in chains.iter().enumerate() {
         archive.object("moSketchChain_c");
-        let curves = archive.count16(chain.len(), "chain curve count");
+        let curves = archive.count(chain.len(), "chain curve count");
         archive.u16(curves);
         for &curve in chain {
-            let id = archive.count32(chain_identifier(curve), "chain identifier");
+            let id = archive.count(chain_identifier(curve), "chain identifier");
             archive.u32(id);
         }
         archive.u16(1);
-        let position = archive.count32(position, "chain position");
+        let position = archive.count(position, "chain position");
         archive.u32(position);
         archive.u32s(&CHAIN_WORDS);
         archive.cstring("");
@@ -722,27 +719,50 @@ fn chain_list(archive: &mut Archive, chains: &[Vec<usize>]) {
     }
 }
 
-/// The settings block: 76 bytes, an empty `CString`, 42 bytes, u32 `4`,
-/// u32 `1`, no extension-line indicators and 24 zero bytes (EV-11, EV-16).
-fn settings(archive: &mut Archive) {
+/// The settings block: 76 bytes, an empty `CString`, 42 bytes, two u32 (`4`
+/// and `1` in a user sketch, `1` and `0` in the origin sketch), no
+/// extension-line indicators and 24 zero bytes (EV-11, EV-16).
+pub(super) fn settings(archive: &mut Archive, first: u32, second: u32) {
     archive.zeros(76);
     archive.cstring("");
     archive.zeros(42);
-    archive.u32(4);
-    archive.u32(1);
+    archive.u32(first);
+    archive.u32(second);
     archive.u32(0);
     archive.zeros(24);
 }
 
-/// The sketch's plane: a `moCompRefPlane_c` naming the default plane by its
-/// feature number and its u16 word, with its frame (flag `0` and three zero
-/// f64 for Front; flag `1`, the rotation and a zero translation for Top and
-/// Right), f64 `1` and the trailer of a user sketch (three zero bytes, u32
-/// `4`, i32 `-1`, u32 `0`, the identifier `reference`, u32 `1`, no hops).
-fn plane(archive: &mut Archive, plane: Plane, reference: u32) {
+/// The sketch that names a plane.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum PlaneUse {
+    Origin,
+    /// A user sketch, by its plane-reference identifier.
+    User(u32),
+}
+
+/// The end of a sketch: its marker, no contour groups and its plane.
+pub(super) fn sketch_end(archive: &mut Archive, plane: Plane, of: PlaneUse) {
+    archive.u32(PROFILE_MARKER);
+    archive.u8(1);
+    archive.u32(0);
+    archive.u16(0);
+    archive.u32(0);
+    archive.u32(NO_CONTOUR_GROUPS);
+    archive.u16(0);
+    archive.null();
+    reference_plane(archive, plane, of);
+}
+
+/// A `moCompRefPlane_c` naming the default plane by its feature number and
+/// its u16 word, with its frame (flag `0` and three zero f64 for Front; flag
+/// `1`, the rotation and a zero translation for Top and Right), f64 `1` and
+/// the trailer: three zero bytes, u32 `4`, i32 `-7` in the origin sketch and
+/// `-1` in a user sketch, u32 `0`, the plane-reference identifier, u32 `0`
+/// or `1` and no hops.
+fn reference_plane(archive: &mut Archive, plane: Plane, of: PlaneUse) {
     archive.object("moCompRefPlane_c");
     unit_component(archive, 0);
-    archive.u32(plane.tree_id());
+    archive.u32(plane.node().id);
     archive.u32(TIME_STAMP);
     archive.u16(0);
     archive.u16(plane.reference_word());
@@ -757,10 +777,14 @@ fn plane(archive: &mut Archive, plane: Plane, reference: u32) {
     archive.f64s(&[0.0, 0.0, 0.0, 1.0]);
     archive.zeros(3);
     archive.u32(4);
-    archive.i32(-1);
+    let (word, reference, user) = match of {
+        PlaneUse::Origin => (-7, ORIGIN_PLANE_REFERENCE, 0),
+        PlaneUse::User(reference) => (-1, reference, 1),
+    };
+    archive.i32(word);
     archive.u32(0);
     archive.u32(reference);
-    archive.u32(1);
+    archive.u32(user);
     archive.u16(0);
     archive.u16(0);
     archive.zeros(4);

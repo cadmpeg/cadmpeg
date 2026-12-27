@@ -21,6 +21,7 @@ default = [
   "creo",
   "dgn",
   "dwg",
+  "dxf",
   "edrawings",
   "f3d",
   "fcstd",
@@ -31,14 +32,17 @@ default = [
   "nx",
   "onshape",
   "plasticity",
+  "pln",
   "prc",
   "pvz",
   "rhino",
   "rvt",
   "sat",
+  "scdoc",
   "shapr3d",
   "skp",
   "sldprt",
+  "slvs",
   "solidcraft",
   "solidedge",
   "step",
@@ -57,6 +61,7 @@ catiav4 = ["_reader", "dep:cadmpeg-codec-catiav4"]
 creo = ["_reader", "dep:cadmpeg-codec-creo"]
 dgn = ["_reader", "dep:cadmpeg-codec-dgn"]
 dwg = ["_reader", "dep:cadmpeg-codec-dwg"]
+dxf = ["_reader", "dep:cadmpeg-codec-dxf"]
 edrawings = ["_reader", "dep:cadmpeg-codec-edrawings"]
 f3d = ["_binary", "dep:cadmpeg-codec-f3d"]
 fcstd = ["_binary", "dep:cadmpeg-codec-freecad"]
@@ -67,14 +72,17 @@ jt = ["_reader", "dep:cadmpeg-codec-jt"]
 nx = ["_reader", "dep:cadmpeg-codec-nx"]
 onshape = ["_reader", "dep:cadmpeg-codec-onshape", "step"]
 plasticity = ["_reader", "dep:cadmpeg-codec-plasticity"]
+pln = ["_reader", "dep:cadmpeg-codec-pln"]
 prc = ["_reader", "dep:cadmpeg-codec-prc"]
 pvz = ["_reader", "dep:cadmpeg-codec-pvz"]
 rhino = ["_binary", "dep:cadmpeg-codec-rhino"]
 rvt = ["_reader", "dep:cadmpeg-codec-rvt"]
 sat = ["_reader", "dep:cadmpeg-codec-sat"]
+scdoc = ["_reader", "dep:cadmpeg-codec-scdoc"]
 shapr3d = ["_reader", "dep:cadmpeg-codec-shapr3d"]
 skp = ["_reader", "dep:cadmpeg-codec-skp"]
 sldprt = ["_binary", "dep:cadmpeg-codec-sldprt"]
+slvs = ["_reader", "dep:cadmpeg-codec-slvs"]
 solidcraft = ["_binary", "dep:cadmpeg-codec-solidcraft"]
 solidedge = ["_reader", "dep:cadmpeg-codec-solidedge"]
 step = ["_writer", "dep:cadmpeg-codec-step"]
@@ -104,6 +112,7 @@ cadmpeg-codec-catiav4 = { workspace = true, optional = true }
 cadmpeg-codec-creo = { workspace = true, optional = true }
 cadmpeg-codec-dgn = { workspace = true, optional = true }
 cadmpeg-codec-dwg = { workspace = true, optional = true }
+cadmpeg-codec-dxf = { workspace = true, optional = true }
 cadmpeg-codec-edrawings = { workspace = true, optional = true }
 cadmpeg-codec-f3d = { workspace = true, optional = true }
 cadmpeg-codec-freecad = { workspace = true, optional = true }
@@ -114,14 +123,17 @@ cadmpeg-codec-jt = { workspace = true, optional = true }
 cadmpeg-codec-nx = { workspace = true, optional = true }
 cadmpeg-codec-onshape = { workspace = true, optional = true }
 cadmpeg-codec-plasticity = { workspace = true, optional = true }
+cadmpeg-codec-pln = { workspace = true, optional = true }
 cadmpeg-codec-prc = { workspace = true, optional = true }
 cadmpeg-codec-pvz = { workspace = true, optional = true }
 cadmpeg-codec-rhino = { workspace = true, optional = true }
 cadmpeg-codec-rvt = { workspace = true, optional = true }
 cadmpeg-codec-sat = { workspace = true, optional = true }
+cadmpeg-codec-scdoc = { workspace = true, optional = true }
 cadmpeg-codec-shapr3d = { workspace = true, optional = true }
 cadmpeg-codec-skp = { workspace = true, optional = true }
 cadmpeg-codec-sldprt = { workspace = true, optional = true }
+cadmpeg-codec-slvs = { workspace = true, optional = true }
 cadmpeg-codec-solidcraft = { workspace = true, optional = true }
 cadmpeg-codec-solidedge = { workspace = true, optional = true }
 cadmpeg-codec-step = { workspace = true, optional = true }

@@ -265,6 +265,7 @@ fn compose_with_workers(
             .cloned(),
         &mut ir,
         &mut fidelity,
+        &mut Vec::new(),
     )?;
     if let Some(drawing_root) = &session.omitted_drawing_root {
         push_loss(&mut report.losses, F3dLossCode::DrawingDocumentOmitted, format_args!(
@@ -1136,9 +1137,13 @@ fn finalize_result(
                 }
             })
             .collect();
-        let mut resolved =
-            crate::design_v11::state_picks::resolve_scopes(&mut ir, &records, &requests)?
-                .into_iter();
+        let mut resolved = crate::design_v11::state_picks::resolve_scopes(
+            &mut ir,
+            &records,
+            &requests,
+            &ctx.policy().limits,
+        )?
+        .into_iter();
         let mut cleared = std::collections::BTreeSet::new();
         for member in pending_picks {
             body.losses.extend(member.losses);
