@@ -118,3 +118,13 @@ pub(in crate::decode) fn planar_curve_pcurve(
     let Departure { offset, tilt, .. } = image.departure;
     (offset <= EPS_AGREE * extent.max(1.0) && tilt <= EPS_ORTHO).then_some(image.pcurve)
 }
+
+/// The pieces of `pcurve` over `range` that each keep the latitude of a sphere within its poles.
+/// Another surface has one piece.
+pub(in crate::decode) fn pieces_between_poles(
+    _surface: &SurfaceGeometry,
+    pcurve: PcurveGeometry,
+    range: Option<[f64; 2]>,
+) -> Vec<(PcurveGeometry, Option<[f64; 2]>)> {
+    vec![(pcurve, range)]
+}

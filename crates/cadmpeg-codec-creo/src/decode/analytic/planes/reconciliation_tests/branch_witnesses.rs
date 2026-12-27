@@ -171,6 +171,34 @@ fn a_cap_circle_on_two_rows_of_one_curve_id_gives_no_cylinder_witness() {
     assert!(super::super::fc05_cylinder_branch_witnesses(&scan).is_empty());
 }
 
+#[test]
+fn a_cylinder_with_two_equal_positions_is_reported() {
+    let mut scan = fc05_witness_scan();
+    scan.planes.local_systems.clear();
+    scan.planes.outlines.push(crate::surface::OutlinePlane {
+        surface_id: 1,
+        origin: [0.0, 2.0, 0.0],
+        normal: cadmpeg_ir::units::UnitVector3::Y_AXIS,
+        u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+        offset: 5,
+    });
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    let mut losses = Vec::new();
+    crate::decode::with_service_context(|ctx| {
+        crate::decode::surfaces::transfer_fc05_cap_circles(
+            ctx,
+            &scan,
+            &mut ir,
+            &mut cadmpeg_ir::annotations::AnnotationBuilder::new(),
+            &mut losses,
+            &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
+        )
+    })
+    .expect("transfer the cap circle");
+    assert_eq!(ir.geometry.surfaces.len(), 1);
+    assert_eq!(losses.len(), 1, "{losses:?}");
+}
+
 fn stored_frame_branch_scan(with_pcurve: bool) -> crate::container::ContainerScan<'static> {
     let mut scan = crate::test_support::empty_container_scan();
     for id in [1, 2] {
