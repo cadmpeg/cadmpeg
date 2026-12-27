@@ -270,7 +270,7 @@ pub(crate) fn recovers_product_prototypes_occurrences_and_placements() {
     corrupted.model.occurrences[0].prototype =
         cadmpeg_ir::ids::ProductDefinitionId::mint("fcstd:model:component#missing")
             .expect("identity grammar");
-    assert!(cadmpeg_ir::validate_neutral(&corrupted)
+    assert!(cadmpeg_check::validate::validate_neutral(&corrupted)
         .expect("validate the neutral model")
         .findings
         .iter()

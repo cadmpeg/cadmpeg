@@ -306,7 +306,7 @@ pub fn conic_angle_within(
     }
 }
 
-pub(crate) fn bounded_domain(curve: &Curve) -> Option<[f64; 2]> {
+pub fn bounded_domain(curve: &Curve) -> Option<[f64; 2]> {
     curve
         .parameter_range
         .or_else(|| {

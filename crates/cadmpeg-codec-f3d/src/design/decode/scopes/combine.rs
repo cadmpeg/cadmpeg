@@ -103,7 +103,9 @@ impl ListForm {
     ) -> Self {
         Self {
             middle: MiddleLists::of(scope, class_types),
-            guid_tail: GuidTail::of(operation_base_version(class_types)),
+            guid_tail: GuidTail::of(operation_base_version(
+                class_types.values().map(|row| &***row),
+            )),
         }
     }
 }

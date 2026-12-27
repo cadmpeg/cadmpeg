@@ -1314,6 +1314,16 @@ pub(crate) fn looks_like_catia(prefix: &[u8]) -> bool {
     prefix.starts_with(OUTER_MAGIC)
 }
 
+/// Whether a byte prefix holds a standalone `.cgr` outer directory (`SceneGraph`
+/// without `Data` and `MainDataStream`).
+pub(crate) fn is_standalone_cgr_prefix(prefix: &[u8]) -> bool {
+    let Some(dir) = parse_outer_stream_directory(prefix) else {
+        return false;
+    };
+    let has = |name: &str| dir.descriptors.iter().any(|desc| desc.name == name);
+    has("SceneGraph") && !has("Data") && !has("MainDataStream")
+}
+
 pub(crate) fn fbb_run_ranges(body: &[u8]) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
     let mut position = 0;

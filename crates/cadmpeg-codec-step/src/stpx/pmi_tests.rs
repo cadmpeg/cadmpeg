@@ -4,9 +4,9 @@
 
 use std::io::Cursor;
 
+use cadmpeg_check::validate::validate_neutral;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
-use cadmpeg_ir::validate::validate_neutral;
 
 use super::tests::{plate_with_bore_p21, sorted_occurrence_translations, zip_of, DM_ED5_NS};
 use crate::codec::StepCodec;

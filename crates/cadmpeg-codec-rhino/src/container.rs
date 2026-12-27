@@ -1096,10 +1096,7 @@ fn scan_with_record_limit<'a>(
                     &mut warnings,
                 ) {
                     Ok(descriptor) => descriptor,
-                    Err(FramingError::Resource(limit)) => {
-                        return Err(CodecError::ResourceLimit(limit));
-                    }
-                    Err(error) => degraded_object_record(&record, &error),
+                    Err(error) => degraded_object_record(&record, &error.unless_limit()?),
                 };
                 let typecode = descriptor.framed().map_or(0, |object| object.object_type);
                 count_object_typecode(&mut object_typecodes, typecode);

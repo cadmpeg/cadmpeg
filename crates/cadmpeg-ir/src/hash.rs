@@ -1106,7 +1106,7 @@ mod tests {
         use crate::design::configuration::Publication;
         use crate::design::program::{ParameterProgram, ProgramBody};
         use crate::design::selection::{PickTarget, Picked};
-        use crate::validate::design::fixture as design;
+        use crate::test_support::design;
 
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
@@ -1115,7 +1115,7 @@ mod tests {
             document_local_sha256(&ctx, ir, None, "test", "test:file:source#0").unwrap()
         };
         let content = |ir: &CadIr| super::content_digest(&ctx, ir).unwrap().to_string();
-        let base = crate::validate::process::fixture::document();
+        let base = crate::test_support::process::document();
         let base_local = local(&base);
         let base_content = content(&base);
 

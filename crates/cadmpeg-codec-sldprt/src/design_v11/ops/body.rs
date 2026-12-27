@@ -501,14 +501,45 @@ fn scale_factors(record: &records::Feature) -> Option<ScaleFactors> {
     })
 }
 
-fn scale_center(record: &records::Feature) -> Option<Locus> {
-    let text = record.properties.get("ScaleCenter")?;
+/// The Origin feature before the feature of `reader`, which states the origin of the part.
+fn origin_feature(reader: &Reader<'_>) -> Option<cadmpeg_ir::design::ids::FeatureId> {
+    use crate::classification::TreeNodeRole;
+    use crate::history::classify::HistoryRoles;
+
+    let context = reader.context;
+    let histories = context.read.histories.iter();
+    let mut origins = histories.flat_map(|history| {
+        let roles = HistoryRoles::new(&history.features);
+        let records = history.features.iter();
+        records.filter(move |record| roles.role(record) == Some(TreeNodeRole::ModelOrigin))
+    });
+    let origin = origins.next().filter(|_| origins.next().is_none())?;
+    let feature = context.features.get(&origin.id)?;
+    context
+        .precedes(feature, &reader.feature.id)
+        .then(|| feature.clone())
+}
+
+fn scale_center(reader: &mut Reader<'_>) -> Option<Locus> {
+    let text = reader.record.properties.get("ScaleCenter")?;
     let center = [ScaleCenter::Centroid, ScaleCenter::Origin]
         .into_iter()
         .find(|center| center.property() == text.as_str())?;
     Some(match center {
         ScaleCenter::Centroid => Locus::Centroid,
-        ScaleCenter::Origin => Locus::Point(Box::new(principal(PrincipalEntity::Origin))),
+        ScaleCenter::Origin => {
+            let origin = origin_feature(reader).and_then(|feature| {
+                let target = PickTarget::Datum {
+                    feature,
+                    part: None,
+                };
+                named(std::iter::once(Some(Picked::new(target))))
+            });
+            Locus::Point(Box::new(match origin {
+                Some(origin) => coincident(reader.selection(origin)),
+                None => principal(PrincipalEntity::Origin),
+            }))
+        }
     })
 }
 
@@ -557,16 +588,22 @@ pub(super) fn transform(mut reader: Reader<'_>) -> FeatureOperation {
         None => None,
     };
     let step = if scale {
-        let center = scale_center(reader.record);
+        let center = scale_center(&mut reader);
         match &center {
             None => reader.unread("the center of a scale"),
             Some(Locus::Centroid) => reader.out.centroid_centers.push(reader.feature.id.clone()),
             Some(Locus::Point(_)) => reader.out.origin_centers.push(reader.feature.id.clone()),
         }
-        let factors = scale_factors(reader.record);
-        match &factors {
+        let mut factors = scale_factors(reader.record);
+        match &mut factors {
             None => reader.unread("the factors of a scale"),
-            Some(ScaleFactors::PerAxis { .. }) => reader.unread("the frame of a per-axis scale"),
+            // A scale about another center can have the axes of a coordinate system.
+            Some(ScaleFactors::PerAxis { .. }) if center.is_none() => {
+                reader.unread("the frame of a per-axis scale");
+            }
+            Some(ScaleFactors::PerAxis { frame, .. }) => {
+                *frame = Some(Box::new(principal(PrincipalEntity::Frame)));
+            }
             Some(ScaleFactors::Uniform(_)) => {}
         }
         TransformStep::Scale { center, factors }
