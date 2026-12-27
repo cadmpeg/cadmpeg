@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The mesh of a B-rep body with no tessellation of its own.
 
-use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
-use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::tessellation::{Tessellation, TessellationMesh};
 use cadmpeg_ir::topology::Body;
 
@@ -126,6 +127,144 @@ fn grow_carrier(
     }
 }
 
+fn grow_curve(geometry: &SolvedCurveGeometry, grow: &mut impl FnMut(Point3)) {
+    match geometry {
+        SolvedCurveGeometry::Nurbs(nurbs) => {
+            for point in nurbs.control_points() {
+                grow(point.get());
+            }
+        }
+        SolvedCurveGeometry::Circle(circle) => {
+            let radius = circle.radius().get().abs();
+            grow_ring(circle.center().get(), circle.frame(), radius, radius, grow);
+        }
+        SolvedCurveGeometry::Ellipse(ellipse) => {
+            grow_ring(
+                ellipse.center().get(),
+                ellipse.frame(),
+                ellipse.major_radius().get().abs(),
+                ellipse.minor_radius().get().abs(),
+                grow,
+            );
+        }
+        SolvedCurveGeometry::Transformed(placed) => {
+            let transform = placed.transform();
+            grow_curve(placed.basis(), &mut |point| {
+                if let Some(mapped) = transform.apply_point(point) {
+                    grow(mapped);
+                }
+            });
+        }
+        _ => {}
+    }
+}
+
+fn grow_procedural(
+    index: &ModelIndex<'_>,
+    surface_id: &str,
+    vertices: &[Point3],
+    grow: &mut impl FnMut(Point3),
+) {
+    let query = StandardIndex;
+    let Some(procedural) = index.procedural_surface_for_surface(surface_id, query) else {
+        return;
+    };
+    let (directrix, extrusion, revolution) = match procedural.definition() {
+        ProceduralSurfaceDefinition::LinearSweep(sweep) => {
+            (sweep.directrix(), Some(sweep.direction().get()), None)
+        }
+        ProceduralSurfaceDefinition::Extrusion(extrusion) => (
+            extrusion.directrix(),
+            Some(extrusion.direction().get()),
+            None,
+        ),
+        ProceduralSurfaceDefinition::AxisRevolution(revolution) => (
+            revolution.directrix(),
+            None,
+            Some((revolution.axis_origin().get(), revolution.axis_direction())),
+        ),
+        _ => return,
+    };
+    let Some(curve) = index
+        .curves(directrix.as_str(), query)
+        .and_then(|curve| curve.geometry.solved())
+    else {
+        return;
+    };
+    let mut profile = Vec::new();
+    grow_curve(curve, &mut |point| profile.push(point));
+    if let Some(direction) = extrusion {
+        let length =
+            (direction.x * direction.x + direction.y * direction.y + direction.z * direction.z)
+                .sqrt();
+        if length == 0.0 || !length.is_finite() {
+            return;
+        }
+        let unit = Vector3::new(
+            direction.x / length,
+            direction.y / length,
+            direction.z / length,
+        );
+        let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+        for vertex in vertices {
+            let h = vertex.x * unit.x + vertex.y * unit.y + vertex.z * unit.z;
+            lo = lo.min(h);
+            hi = hi.max(h);
+        }
+        if lo <= hi && !profile.is_empty() {
+            let (mut plo, mut phi) = (f64::INFINITY, f64::NEG_INFINITY);
+            for point in &profile {
+                let h = point.x * unit.x + point.y * unit.y + point.z * unit.z;
+                plo = plo.min(h);
+                phi = phi.max(h);
+            }
+            for point in &profile {
+                for offset in [lo - plo, hi - phi] {
+                    grow(Point3::new(
+                        point.x + offset * unit.x,
+                        point.y + offset * unit.y,
+                        point.z + offset * unit.z,
+                    ));
+                }
+            }
+        } else {
+            for point in &profile {
+                grow(*point);
+            }
+        }
+    } else if let Some((origin, axis)) = revolution {
+        let w = *axis.as_raw();
+        let ref_dir = if w.x.abs() < 0.9 {
+            Vector3::new(1.0, 0.0, 0.0)
+        } else {
+            Vector3::new(0.0, 1.0, 0.0)
+        };
+        let [rx, ry, rz] =
+            cadmpeg_ir::math::array::cross([w.x, w.y, w.z], [ref_dir.x, ref_dir.y, ref_dir.z]);
+        let Some(frame) = cadmpeg_ir::units::OrthonormalFrame3::new(w, Vector3::new(rx, ry, rz))
+        else {
+            return;
+        };
+        let mut radius = 0.0_f64;
+        let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+        for point in profile.iter().chain(vertices) {
+            let [dx, dy, dz] = [point.x - origin.x, point.y - origin.y, point.z - origin.z];
+            let h = dx * w.x + dy * w.y + dz * w.z;
+            let [px, py, pz] = [dx - h * w.x, dy - h * w.y, dz - h * w.z];
+            radius = radius.max((px * px + py * py + pz * pz).sqrt());
+            lo = lo.min(h);
+            hi = hi.max(h);
+        }
+        if lo <= hi && radius > 0.0 {
+            for h in [lo, hi] {
+                let center =
+                    Point3::new(origin.x + h * w.x, origin.y + h * w.y, origin.z + h * w.z);
+                grow_ring(center, &frame, radius, radius, grow);
+            }
+        }
+    }
+}
+
 pub(super) fn mesh_options(index: &ModelIndex<'_>, body: &Body) -> cadmpeg_tessellate::Options {
     let query = StandardIndex;
     let mut low = [f64::INFINITY; 3];
@@ -157,11 +296,12 @@ pub(super) fn mesh_options(index: &ModelIndex<'_>, body: &Body) -> cadmpeg_tesse
                 face_vertices.push(position);
             }
         }
-        if let Some(geometry) = index
+        match index
             .surfaces(face.surface.as_str(), query)
             .and_then(|surface| surface.geometry.solved())
         {
-            grow_carrier(geometry, &face_vertices, &mut grow);
+            Some(geometry) => grow_carrier(geometry, &face_vertices, &mut grow),
+            None => grow_procedural(index, face.surface.as_str(), &face_vertices, &mut grow),
         }
     }
     let diagonal = (0..3)

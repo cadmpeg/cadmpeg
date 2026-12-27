@@ -1163,22 +1163,75 @@ fn two_root_scene_indents_collapsed_body_properties_at_root_depth() {
          def Cube \"Root1\" {}\n\
          def Cube \"Root2\" {}\n",
     );
-    let ir = source.ir();
-    let root_def = ir
-        .model
-        .product_definitions
-        .iter()
-        .find(|d| d.is_root())
-        .expect("root definition");
-    crate::test_support::with_context(&[], |ctx| {
-        let mut writer = super::Writer::new(ctx, ir, "1.0", SceneOptions::DEFAULT, 1.0).unwrap();
-        let roots = writer.owned_occurrences(root_def);
-        assert_eq!(roots.len(), 2);
-        writer.queue_scene(&roots, false);
-        assert_eq!(writer.pending[0].parent_depth, 0);
-        writer.queue_scene(&roots, true);
-        assert_eq!(writer.pending[0].parent_depth, 1);
-    });
+    let scene = SceneOptions {
+        exact_brep: false,
+        ..SceneOptions::DEFAULT
+    };
+    let (text, _) = crate::test_support::encode_with(source.ir(), scene);
+    assert!(
+        text.contains("def Mesh \"Root1\""),
+        "expected Root1 collapsed to def Mesh:\n{text}"
+    );
+    let root1 = text.split("def Mesh \"Root1\"").nth(1).expect("Root1 prim");
+    let counts = root1
+        .lines()
+        .find(|line| line.contains("faceVertexCounts"))
+        .expect("faceVertexCounts line");
+    assert!(
+        counts.starts_with("    int[] faceVertexCounts"),
+        "expected 4-space indent for collapsed root body, got: {counts:?}\n{text}"
+    );
+}
+
+#[test]
+fn nurbs_patch_rejects_negative_weights() {
+    use cadmpeg_ir::geometry::nurbs::NurbsSurface;
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+    use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::units::FinitePoint3;
+
+    let mut ir = decode(
+        "#usda 1.0\n\
+         def NurbsPatch \"P\"\n{\n\
+             int uVertexCount = 2\n\
+             int vVertexCount = 2\n\
+             int uOrder = 2\n\
+             int vOrder = 2\n\
+             double[] uKnots = [0, 0, 1, 1]\n\
+             double[] vKnots = [0, 0, 1, 1]\n\
+             point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 0)]\n\
+         }\n",
+    )
+    .ir()
+    .clone();
+    let grid = vec![
+        vec![
+            FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+            FinitePoint3::new(Point3::new(0.0, 1.0, 0.0)).unwrap(),
+        ],
+        vec![
+            FinitePoint3::new(Point3::new(1.0, 0.0, 0.0)).unwrap(),
+            FinitePoint3::new(Point3::new(1.0, 1.0, 0.0)).unwrap(),
+        ],
+    ];
+    let negative = NurbsSurface::from_grid(
+        1,
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        vec![0.0, 0.0, 1.0, 1.0],
+        grid,
+        Some(vec![vec![1.0, -1.0], vec![1.0, 1.0]]),
+        false,
+        false,
+    )
+    .expect("IR allows negative NonZeroReal weight");
+    ir.geometry.surfaces[0].geometry =
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(negative));
+    let (text, _) = encode(&ir);
+    assert!(
+        !text.contains("pointWeights"),
+        "negative weight leaked into NurbsPatch:\n{text}"
+    );
 }
 
 #[test]

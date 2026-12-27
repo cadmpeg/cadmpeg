@@ -107,3 +107,76 @@ fn overflowed_break_torque_is_not_written_as_inf() {
         report.losses
     );
 }
+
+#[test]
+fn overflowed_scaled_physics_values_are_not_written_as_inf() {
+    use cadmpeg_ir::codec::write::SceneOptions;
+    use cadmpeg_ir::ids::{MassPropertiesId, PhysicalMaterialId, PhysicsSceneId, RigidBodyId};
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::physics::{
+        InertiaTensor, MassProperties, PhysicalMaterial, PhysicsScene, PhysicsTarget, RigidBody,
+    };
+    use cadmpeg_ir::scalar::{NonNegativeReal, PositiveReal};
+    use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+
+    let source = crate::test_support::decode(
+        "#usda 1.0\n\
+         def Xform \"A\"\n{\n    def Cube \"A\" {}\n}\n\
+         def Xform \"B\"\n{\n    def Cube \"B\" {}\n}\n\
+         def Scope \"Physics\"\n{\n\
+             def PhysicsRevoluteJoint \"Hinge\"\n{\n\
+                 rel physics:body0 = </A>\n\
+                 rel physics:body1 = </B>\n\
+                 point3f physics:localPos0 = (1e30, 0, 0)\n\
+                 uniform token physics:axis = \"Z\"\n\
+             }\n\
+         }\n",
+    );
+    let mut ir = source.ir().clone();
+    let occ = ir.model.occurrences[0].id.clone();
+    let target = PhysicsTarget::Occurrence { occurrence: occ };
+    ir.model.rigid_bodies.push(RigidBody {
+        linear_velocity: Some(FiniteVector3::new(Vector3::new(1e305, 0.0, 0.0)).unwrap()),
+        ..RigidBody::new(
+            RigidBodyId::mint("test:model:rb#0").unwrap(),
+            target.clone().into(),
+        )
+    });
+    ir.model.mass_properties.push(MassProperties {
+        density: Some(PositiveReal::new(1e305).unwrap()),
+        center_of_mass: Some(FinitePoint3::new(Point3::new(1e305, 0.0, 0.0)).unwrap()),
+        inertia: Some(InertiaTensor::new(
+            [NonNegativeReal::new(1e305).unwrap(); 3],
+            None,
+        )),
+        ..MassProperties::new(
+            MassPropertiesId::mint("test:model:mass#0").unwrap(),
+            target.into(),
+        )
+    });
+    ir.model.physics_scenes.push(PhysicsScene {
+        gravity_magnitude: Some(NonNegativeReal::new(1e305).unwrap()),
+        ..PhysicsScene::new(PhysicsSceneId::mint("test:model:scene#0").unwrap())
+    });
+    ir.model.physical_materials.push(PhysicalMaterial {
+        density: Some(PositiveReal::new(1e305).unwrap()),
+        ..PhysicalMaterial::new(PhysicalMaterialId::mint("test:model:mat#0").unwrap())
+    });
+    let scene = SceneOptions {
+        meters_per_unit: Some(PositiveReal::new(1e-9).expect("positive")),
+        ..SceneOptions::DEFAULT
+    };
+    let (text, report) = crate::test_support::encode_with(&ir, scene);
+    assert!(
+        !text.contains("inf"),
+        "wrote literal inf in physics output:\n{text}"
+    );
+    assert!(
+        report
+            .losses
+            .iter()
+            .any(|loss| loss.code == crate::loss::UsdLossCode::ExportPhysicsNotWritten.kind()),
+        "expected ExportPhysicsNotWritten loss, got {:?}",
+        report.losses
+    );
+}

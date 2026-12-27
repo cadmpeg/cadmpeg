@@ -323,7 +323,9 @@ struct Unwritten {
     joints: usize,
     joint_drives: usize,
     joint_properties: usize,
+    physics_properties: usize,
     solver_properties: usize,
+    outside_pcurve_ranges: usize,
     unmeshed: Vec<String>,
     coarse: Vec<String>,
     group_faces: usize,
@@ -1208,6 +1210,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         self.unwritten.past_range_values = finished.values;
         self.unwritten.past_range_values.extend(header_values);
         self.unwritten.solver_properties += self.physics.unwritten_settings;
+        self.unwritten.physics_properties += self.physics.unwritten_properties;
         LayerOutcome::Done {
             text,
             stored: finished.stored,
@@ -1373,7 +1376,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             && single_child(
                 &bodies,
                 &meshes,
-                effective.name.as_deref().unwrap_or("Occurrence"),
+                occurrence.name.as_deref().unwrap_or("Occurrence"),
             ) == Some(SingleChild::Body);
         let inner_depth = if collapsed_single_body {
             depth
@@ -1874,6 +1877,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                     .untrimmed_breps
                     .extend(prepared.untrimmed_breps);
                 self.unwritten.pole_breps.extend(prepared.pole_breps);
+                self.unwritten.outside_pcurve_ranges += prepared.outside_pcurve_ranges;
                 self.unwritten.unmeshed.extend(prepared.faults.unmeshed);
                 self.unwritten.coarse.extend(prepared.faults.coarse);
                 self.unwritten.tessellated_bodies += usize::from(prepared.tessellated);
@@ -2539,12 +2543,31 @@ impl<'ir> Writer<'ir, '_> {
         name: &str,
         placement: &Placement<'_>,
     ) {
+        let (u_count, v_count) = (nurbs.u_count(), nurbs.v_count());
+        let weights = if let Some(weights) = nurbs.weights() {
+            let mut lane = Vec::with_capacity(u_count * v_count);
+            for v in 0..v_count {
+                for row in &weights {
+                    if let Some(weight) = row.get(v) {
+                        let Some(positive) = records::positive_weight(*weight) else {
+                            self.unwritten
+                                .unmeshed
+                                .push(format!("{}: non-positive NURBS weight", face.id));
+                            return;
+                        };
+                        lane.push(real(positive));
+                    }
+                }
+            }
+            Some(lane)
+        } else {
+            None
+        };
         let binding = self
             .face_binding_path(&face.id)
             .or_else(|| self.binding_path(&body.id));
         self.geometry_head("NurbsPatch", name, placement, binding.as_deref());
         let grid = nurbs.control_grid();
-        let (u_count, v_count) = (nurbs.u_count(), nurbs.v_count());
         let mut points = Vec::new();
         let mut bounds = None;
         for v in 0..v_count {
@@ -2568,15 +2591,7 @@ impl<'ir> Writer<'ir, '_> {
             .array("double[] uKnots", &knots(nurbs.u_knots().as_slice()), "");
         self.out
             .array("double[] vKnots", &knots(nurbs.v_knots().as_slice()), "");
-        if let Some(weights) = nurbs.weights() {
-            let mut lane = Vec::new();
-            for v in 0..v_count {
-                for row in &weights {
-                    if let Some(weight) = row.get(v) {
-                        lane.push(real(weight.get()));
-                    }
-                }
-            }
+        if let Some(lane) = weights {
             self.out.array("double[] pointWeights", &lane, "");
         }
         self.out.array("point3f[] points", &points, "");
@@ -3089,6 +3104,12 @@ impl<'ir> Writer<'ir, '_> {
         let unwritten = &self.unwritten;
         let model = &self.ir.model;
         let geometry = &self.ir.geometry;
+        if unwritten.physics_properties > 0 {
+            losses.push(UsdLossCode::ExportPhysicsNotWritten.note(format!(
+                "{} physics values overflowed finite float range after unit scaling and were not written",
+                unwritten.physics_properties
+            )));
+        }
         if unwritten.solver_properties > 0 {
             losses.push(UsdLossCode::ExportSolverPropertyNotWritten.note(format!(
                 "{} solver properties have no PhysX attribute, prim, or relationship target to \
@@ -3189,6 +3210,13 @@ impl<'ir> Writer<'ir, '_> {
                  their vertices fix no range on it, or their range crosses its seam and the \
                  curve is open there",
                 unwritten.whole_curves
+            )));
+        }
+        if unwritten.outside_pcurve_ranges > 0 {
+            losses.push(UsdLossCode::ExportCurveRangeNotWritten.note(format!(
+                "{} pcurve uses had an edge range outside the pcurve domain and were written over \
+                 the whole domain",
+                unwritten.outside_pcurve_ranges
             )));
         }
         let use_curves = geometry

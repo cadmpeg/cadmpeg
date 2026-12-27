@@ -97,6 +97,7 @@ pub(super) struct Plan {
     material_settings: BTreeMap<PhysicalMaterialId, PrimPhysics>,
     scene_settings: BTreeMap<PhysicsSceneId, PrimPhysics>,
     pub(super) unwritten_settings: usize,
+    pub(super) unwritten_properties: usize,
     has_placeholders: bool,
     scope: String,
 }
@@ -113,23 +114,24 @@ fn mass_lines(
     density: Option<PositiveReal>,
     length: f64,
     unwritten: &mut Vec<MassPropertiesId>,
+    unwritten_properties: &mut usize,
 ) -> Vec<String> {
     let mut lines = Vec::new();
     if let Some(value) = mass.mass {
         lines.push(format!("float physics:mass = {}", float(value.get())));
     }
     if let Some(value) = density {
-        lines.push(format!(
-            "float physics:density = {}",
-            float(value.get() * density_scale(length))
-        ));
+        match finite_float(value.get() * density_scale(length)) {
+            Some(text) => lines.push(format!("float physics:density = {text}")),
+            None => *unwritten_properties += 1,
+        }
     }
     if let Some(point) = mass.center_of_mass {
         let point = point.get();
-        lines.push(format!(
-            "point3f physics:centerOfMass = {}",
-            floats(&[point.x, point.y, point.z].map(|value| value / length))
-        ));
+        match finite_floats([point.x, point.y, point.z].map(|value| value / length)) {
+            Some(text) => lines.push(format!("point3f physics:centerOfMass = {text}")),
+            None => *unwritten_properties += 1,
+        }
     }
     let Some(inertia) = &mass.inertia else {
         return lines;
@@ -139,14 +141,14 @@ fn mass_lines(
         None => Some([1.0, 0.0, 0.0, 0.0]),
     };
     if let Some(axes) = axes {
-        lines.push(format!(
-            "float3 physics:diagonalInertia = {}",
-            floats(
-                &inertia
-                    .moments
-                    .map(|moment| moment.get() / (length * length))
-            )
-        ));
+        match finite_floats(
+            inertia
+                .moments
+                .map(|moment| moment.get() / (length * length)),
+        ) {
+            Some(text) => lines.push(format!("float3 physics:diagonalInertia = {text}")),
+            None => *unwritten_properties += 1,
+        }
         lines.push(format!("quatf physics:principalAxes = {}", floats(&axes)));
     } else {
         unwritten.push(mass.id.clone());
@@ -243,6 +245,7 @@ impl Plan {
             .cloned()
             .collect();
         joints.sort_by(|a, b| a.id.cmp(&b.id));
+        let mut unwritten_properties = 0;
         let mut rigid: BTreeSet<OccurrenceId> = BTreeSet::new();
         for body in &model.rigid_bodies {
             if let PhysicsTarget::Occurrence { occurrence } = &body.target.entity {
@@ -256,9 +259,15 @@ impl Plan {
                 lines.push("bool physics:rigidBodyEnabled = 0".to_owned());
             }
             let velocity = Velocity {
-                linear: body.linear_velocity.map(|velocity| {
+                linear: body.linear_velocity.and_then(|velocity| {
                     let velocity = velocity.get();
-                    [velocity.x, velocity.y, velocity.z].map(|value| value / length)
+                    let scaled = [velocity.x, velocity.y, velocity.z].map(|value| value / length);
+                    if scaled.iter().all(|value| value.is_finite()) {
+                        Some(scaled)
+                    } else {
+                        unwritten_properties += 1;
+                        None
+                    }
                 }),
                 angular: body.angular_velocity.map(|velocity| {
                     let velocity = velocity.get();
@@ -330,7 +339,13 @@ impl Plan {
             add(
                 &mass.target.entity,
                 "PhysicsMassAPI",
-                mass_lines(mass, density, length, &mut unwritten_inertias),
+                mass_lines(
+                    mass,
+                    density,
+                    length,
+                    &mut unwritten_inertias,
+                    &mut unwritten_properties,
+                ),
             );
         }
         let scope_path = String::new();
@@ -495,6 +510,7 @@ impl Plan {
             material_settings,
             scene_settings,
             unwritten_settings,
+            unwritten_properties,
             has_placeholders,
             scope: String::new(),
         }
@@ -708,13 +724,20 @@ fn literals<Q>(bounds: &Bounds<Q>, value: impl Fn(&Q) -> f64) -> [Option<f64>; 2
     })
 }
 
-fn joint_float(value: f64) -> Option<String> {
+fn finite_float(value: f64) -> Option<String> {
     value.is_finite().then(|| float(unsigned_zero(value)))
+}
+
+fn finite_floats<const N: usize>(values: [f64; N]) -> Option<String> {
+    values
+        .iter()
+        .all(|value| value.is_finite())
+        .then(|| floats(&values.map(unsigned_zero)))
 }
 
 impl Writer<'_, '_> {
     fn emit_joint_float(&mut self, line_prefix: &str, value: f64) {
-        match joint_float(value) {
+        match finite_float(value) {
             Some(text) => self.out.line(&format!("{line_prefix}{text}")),
             None => self.unwritten.joint_properties += 1,
         }
@@ -722,13 +745,12 @@ impl Writer<'_, '_> {
 
     fn frame_lines(&mut self, side: usize, frame: &Transform) {
         let [r0, r1, r2] = frame.affine_rows();
-        self.out.line(&format!(
-            "point3f physics:localPos{side} = {}",
-            floats(
-                &[r0[3], r1[3], r2[3]]
-                    .map(|value| unsigned_zero(value / self.millimetres_per_unit))
-            )
-        ));
+        match finite_floats([r0[3], r1[3], r2[3]].map(|value| value / self.millimetres_per_unit)) {
+            Some(text) => self
+                .out
+                .line(&format!("point3f physics:localPos{side} = {text}")),
+            None => self.unwritten.joint_properties += 1,
+        }
         let Some(rotation) = quaternion(frame) else {
             self.unwritten.joint_properties += 1;
             return;
@@ -1004,11 +1026,11 @@ impl Writer<'_, '_> {
                 }
                 let line = match (key.as_str(), value) {
                     ("usd:physics:breakForce", NativeOption::Real(Dimension::Literal(value))) => {
-                        joint_float(value.get() / self.millimetres_per_unit)
+                        finite_float(value.get() / self.millimetres_per_unit)
                             .map(|text| format!("float physics:breakForce = {text}"))
                     }
                     ("usd:physics:breakTorque", NativeOption::Real(Dimension::Literal(value))) => {
-                        joint_float(value.get() / self.millimetres_per_unit.powi(2))
+                        finite_float(value.get() / self.millimetres_per_unit.powi(2))
                             .map(|text| format!("float physics:breakTorque = {text}"))
                     }
                     ("usd:physics:axis", NativeOption::Text(Dimension::Literal(value)))
@@ -1024,7 +1046,7 @@ impl Writer<'_, '_> {
                         "usd:physics:coneAngle0Limit" | "usd:physics:coneAngle1Limit",
                         NativeOption::Angle(Dimension::Literal(value)),
                     ) if joint_type == "PhysicsSphericalJoint" => {
-                        joint_float(value.get().to_degrees())
+                        finite_float(value.get().to_degrees())
                             .map(|text| format!("float {} = {text}", &key.as_str()[4..]))
                     }
                     (
@@ -1240,7 +1262,7 @@ impl Writer<'_, '_> {
             _ => return,
         };
         self.out.line("bool physics:excludeFromArticulation = 1");
-        match ratio.and_then(joint_float) {
+        match ratio.and_then(finite_float) {
             Some(text) => self.out.line(&format!("float {} = {text}", names[0])),
             None => self.unwritten.joint_properties += 1,
         }
@@ -1287,10 +1309,12 @@ impl Writer<'_, '_> {
                 ));
             }
             if let Some(magnitude) = scene.gravity_magnitude {
-                self.out.line(&format!(
-                    "float physics:gravityMagnitude = {}",
-                    float(magnitude.get() / self.millimetres_per_unit)
-                ));
+                match finite_float(magnitude.get() / self.millimetres_per_unit) {
+                    Some(text) => self
+                        .out
+                        .line(&format!("float physics:gravityMagnitude = {text}")),
+                    None => self.unwritten.physics_properties += 1,
+                }
             }
             for line in &settings_lines {
                 self.out.line(line);
@@ -1346,8 +1370,10 @@ impl Writer<'_, '_> {
                 ),
             ] {
                 if let Some(value) = value {
-                    self.out
-                        .line(&format!("float physics:{field} = {}", float(value)));
+                    match finite_float(value) {
+                        Some(text) => self.out.line(&format!("float physics:{field} = {text}")),
+                        None => self.unwritten.physics_properties += 1,
+                    }
                 }
             }
             self.out.close();

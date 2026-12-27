@@ -9,6 +9,7 @@ use cadmpeg_ir::codec::taken_names::TakenNames;
 
 use crate::text::grammar::{scan_path_targets, scan_prim_head, STORED};
 use crate::text::syntax::{Numbers, Packed, Value};
+pub(super) use crate::text::value::unsigned_zero;
 
 const INDENT: usize = 4;
 const CHUNK_LIMIT: usize = 8 << 20;
@@ -833,14 +834,6 @@ impl<const N: usize> Format<[f64; N]> for Binary32 {
 }
 
 pub(super) const API_SCHEMAS_PREFIX: &str = "prepend apiSchemas = [";
-
-pub(super) fn unsigned_zero(value: f64) -> f64 {
-    if value == 0.0 {
-        0.0
-    } else {
-        value
-    }
-}
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Cut {

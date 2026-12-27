@@ -69,7 +69,7 @@ fn outward(value: f64, upper: bool) -> f32 {
         f64::from(rounded) > value
     };
     if !inside {
-        return if rounded == 0.0 { 0.0 } else { rounded };
+        return crate::text::value::unsigned_zero(rounded);
     }
     let bits = rounded.to_bits();
     let away = (rounded >= 0.0) == upper;
@@ -109,6 +109,7 @@ pub(super) struct Prepared<'ir> {
     pub(super) breps: Vec<String>,
     pub(super) untrimmed_breps: Vec<String>,
     pub(super) pole_breps: Vec<String>,
+    pub(super) outside_pcurve_ranges: usize,
     pub(super) faults: super::brep::FaceFaults,
     pub(super) tessellated: bool,
 }
@@ -130,6 +131,7 @@ impl<'ir> Prepared<'ir> {
             breps: Vec::new(),
             untrimmed_breps: Vec::new(),
             pole_breps: Vec::new(),
+            outside_pcurve_ranges: 0,
             faults: super::brep::FaceFaults::default(),
             tessellated: false,
         };
@@ -175,7 +177,15 @@ impl<'ir> Prepared<'ir> {
         } else if !job.faces.is_empty() {
             let mut meshed = Vec::new();
             for &(face, nurbs, whole) in &job.faces {
-                let patch = match nurbs {
+                let positive = nurbs.is_some_and(|surface| {
+                    surface.weights().is_none_or(|rows| {
+                        rows.iter()
+                            .flatten()
+                            .copied()
+                            .all(|weight| records::positive_weight(weight).is_some())
+                    })
+                });
+                let patch = match nurbs.filter(|_| positive) {
                     Some(surface) if whole => Some((surface, None)),
                     Some(surface) if !exact => super::trims::trim_loops(index, face, surface)
                         .map(|loops| (surface, Some(loops))),
@@ -278,6 +288,7 @@ impl<'ir> Prepared<'ir> {
         if exported.unwritten.pole_uses > 0 {
             self.pole_breps.push(name.clone());
         }
+        self.outside_pcurve_ranges += exported.unwritten.outside_pcurve_ranges;
         let mut packed = Packed::default();
         if let Err(reason) = packed.push(&converted.brep, converted.trimmed) {
             self.breps.push(format!("{name}: {reason}"));

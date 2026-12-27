@@ -5,7 +5,7 @@ use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::topology::{Face, FaceBoundary, LoopBoundary, PcurveUse, Sense};
 
-use super::records::{pcurve_nurbs, use_range};
+use super::records::{pcurve_nurbs, use_range, UseRange};
 use super::text::{real, tuple};
 use super::Writer;
 use crate::brep::nurbs::Nurbs;
@@ -18,7 +18,11 @@ fn use_curve(
     edge_range: Option<[f64; 2]>,
 ) -> Option<Nurbs<2>> {
     let pcurve = index.pcurves(use_.pcurve.as_str(), StandardIndex)?;
-    let range = use_range(use_, pcurve, sense, edge_range);
+    let range = match use_range(use_, pcurve, sense, edge_range) {
+        UseRange::Range(range) => Some(range),
+        UseRange::OutsideDomain => return None,
+        UseRange::Missing => None,
+    };
     pcurve_nurbs(&pcurve.geometry, range)
 }
 
