@@ -12,7 +12,7 @@ use cadmpeg_core::decode::index_from_u32;
 use cadmpeg_ir::design::regions::linear_form::Side;
 use cadmpeg_ir::geometry::{
     analytic::{unsigned::UnsignedChart, ConeSurface},
-    nurbs::{arc::RationalArc, NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface},
+    nurbs::{arc::RationalArc, NurbsCurve, NurbsPoleGrid, NurbsSurface},
     pcurve::{PcurveGeometry, PcurveNurbs, PcurveNurbsPoles},
     placement,
     revolved::RevolvedForm,
@@ -24,9 +24,11 @@ use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::transform::{Transform, Transform2};
 use cadmpeg_ir::units::{DirectionAboveEpsilon, FinitePoint2, UnitVector3, COINCIDENCE_TOLERANCE};
 
-use self::joined_knots::{Direction, Joined};
 use self::parabola::WrittenParabola;
 use crate::writer::{push_ref, push_refs, Emitter, Ref, StepEmit};
+use cadmpeg_lower::joined_knots::{
+    curve_direction, surface_direction, weighted_pole, Direction, Joined,
+};
 
 const EPS_OPERATOR_SIMILARITY: f64 = 2.0e-10;
 const EPS_GEOMETRY_SIMILARITY_TRANSFORM_2D_E10: f64 = 1.0e-10;
@@ -58,21 +60,6 @@ fn cone_is_writable(cone: &ConeSurface) -> bool {
 /// The parameter of a spline in the plane has no unit of length.
 const EPS_PCURVE_JOIN: f64 = 1.0e-9;
 
-fn curve_direction(n: &NurbsCurve) -> Direction<'_, impl Fn(usize, usize) -> (Point3, f64) + '_> {
-    Direction {
-        knots: n.knots(),
-        degree: index_from_u32(n.degree()),
-        periodic: n.periodic(),
-        rows: n.pole_count(),
-        across: 1,
-        tolerance: COINCIDENCE_TOLERANCE,
-        pole: |row: usize, _: usize| match n.pole_rows() {
-            NurbsPoles3::Polynomial { points } => (points[row].get(), 1.0),
-            NurbsPoles3::Rational { points } => (points[row].point.get(), points[row].weight.get()),
-        },
-    }
-}
-
 fn pcurve_direction(n: &PcurveNurbs) -> Direction<'_, impl Fn(usize, usize) -> (Point3, f64) + '_> {
     Direction {
         knots: n.knots(),
@@ -93,45 +80,16 @@ fn pcurve_direction(n: &PcurveNurbs) -> Direction<'_, impl Fn(usize, usize) -> (
     }
 }
 
-/// The `u` direction of `n`, or its `v` direction.
-fn surface_direction(
-    n: &NurbsSurface,
-    along_u: bool,
-) -> Direction<'_, impl Fn(usize, usize) -> (Point3, f64) + '_> {
-    let (knots, degree, periodic, rows, across) = if along_u {
-        let (rows, across) = (n.u_count(), n.v_count());
-        (n.u_knots(), n.u_degree(), n.u_periodic(), rows, across)
-    } else {
-        let (rows, across) = (n.v_count(), n.u_count());
-        (n.v_knots(), n.v_degree(), n.v_periodic(), rows, across)
-    };
-    Direction {
-        knots,
-        degree: index_from_u32(degree),
-        periodic,
-        rows,
-        across,
-        tolerance: COINCIDENCE_TOLERANCE,
-        pole: move |row: usize, across: usize| {
-            if along_u {
-                weighted_pole(n, row, across)
-            } else {
-                weighted_pole(n, across, row)
-            }
-        },
-    }
-}
-
 fn joined_surface(n: &NurbsSurface) -> Option<[Joined; 2]> {
     Some([
-        surface_direction(n, true).joined()?,
-        surface_direction(n, false).joined()?,
+        surface_direction(n, true, COINCIDENCE_TOLERANCE).joined()?,
+        surface_direction(n, false, COINCIDENCE_TOLERANCE).joined()?,
     ])
 }
 
 /// The parameter ranges of the pieces of `n`. `None` where they all meet.
 pub(crate) fn curve_pieces(n: &NurbsCurve) -> Option<Vec<[f64; 2]>> {
-    Some(curve_direction(n).pieces()).filter(|pieces| pieces.len() > 1)
+    Some(curve_direction(n, COINCIDENCE_TOLERANCE).pieces()).filter(|pieces| pieces.len() > 1)
 }
 
 /// As [`curve_pieces`], for a parameter-space curve.
@@ -141,18 +99,12 @@ pub(crate) fn pcurve_pieces(n: &PcurveNurbs) -> Option<Vec<[f64; 2]>> {
 
 /// As [`curve_pieces`], in each direction of a surface.
 pub(crate) fn surface_pieces(n: &NurbsSurface) -> Option<[Vec<[f64; 2]>; 2]> {
-    let pieces = [true, false].map(|along_u| surface_direction(n, along_u).pieces());
+    let pieces =
+        [true, false].map(|along_u| surface_direction(n, along_u, COINCIDENCE_TOLERANCE).pieces());
     pieces
         .iter()
         .any(|pieces| pieces.len() > 1)
         .then_some(pieces)
-}
-
-fn weighted_pole(n: &NurbsSurface, u: usize, v: usize) -> (Point3, f64) {
-    match n.pole_grid() {
-        NurbsPoleGrid::Polynomial { rows } => (rows[u][v].get(), 1.0),
-        NurbsPoleGrid::Rational { rows } => (rows[u][v].point.get(), rows[u][v].weight.get()),
-    }
 }
 
 pub(crate) fn is_elliptical_cone(cone: &ConeSurface) -> bool {
@@ -293,7 +245,9 @@ fn leaf_curve_is_supported(curve: &SolvedCurveGeometry) -> bool {
             | SolvedCurveGeometry::Hyperbola(_)
             | SolvedCurveGeometry::Degenerate(_)
             | SolvedCurveGeometry::Polyline(_) => true,
-            SolvedCurveGeometry::Nurbs(n) => curve_direction(n).joined().is_some(),
+            SolvedCurveGeometry::Nurbs(n) => {
+                curve_direction(n, COINCIDENCE_TOLERANCE).joined().is_some()
+            }
             SolvedCurveGeometry::Transformed(_)
             | SolvedCurveGeometry::Composite { .. }
             | SolvedCurveGeometry::Unknown { .. } => false,
@@ -1028,7 +982,7 @@ fn stated_weights(poles: &[(Point3, f64)], joined: &Joined) -> Vec<f64> {
 }
 
 fn nurbs_curve(e: &mut impl StepEmit, n: &NurbsCurve) -> Option<Ref> {
-    let joined = curve_direction(n).joined()?;
+    let joined = curve_direction(n, COINCIDENCE_TOLERANCE).joined()?;
     let poles: Vec<_> = n.weighted_poles().collect();
     let points: Vec<_> = joined
         .poles
@@ -1140,7 +1094,8 @@ pub(crate) fn nurbs_surface(e: &mut impl StepEmit, n: &NurbsSurface) -> Option<R
 
 #[cfg(test)]
 mod elliptical_cone_tests;
-mod joined_knots;
+#[cfg(test)]
+mod joined_spline_tests;
 mod parabola;
 #[cfg(test)]
 mod replica_tests;

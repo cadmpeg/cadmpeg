@@ -38,6 +38,7 @@ fn pattern(name: &str, angle: f64) -> PatternSeeds {
         reverse: None,
         table_pattern: None,
         other_sources: false,
+        copy_word: None,
     }
 }
 

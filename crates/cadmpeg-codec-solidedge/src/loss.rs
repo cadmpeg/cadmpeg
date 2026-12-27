@@ -59,6 +59,7 @@ pub(crate) enum SolidEdgeLossCode {
     ParameterValueUnread,
     ParameterExpressionUnread,
     ParameterLinkMismatch,
+    ParameterDiameterAssumed,
     FeatureStorageUnread,
     FeatureChainAssumed,
     FeatureLegacyOperandsAssumed,
@@ -175,6 +176,7 @@ pub(crate) enum SolidEdgeLossCode {
     SheetMetalContourThicknessAssumed,
     SheetMetalBendOperandUnread,
     SheetMetalCornerFieldUnread,
+    SheetMetalCornerUnstated,
     AssemblyRelationUnread,
     AssemblyOldRelationPrefixAssumed,
     AssemblyOldListAssumed,
@@ -418,6 +420,10 @@ impl SolidEdgeLossCode {
             Self::ParameterLinkMismatch => {
                 ("parameters.link-mismatch", LossTaxonomy::DecodeDiagnostic)
             }
+            Self::ParameterDiameterAssumed => (
+                "parameters.diameter-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::AssemblyCopyHeaderUnread => (
                 "assembly.copy-header-unread",
                 LossTaxonomy::MetadataNotTransferred,
@@ -784,6 +790,10 @@ impl SolidEdgeLossCode {
                 "sheet-metal.corner-field-unread",
                 LossTaxonomy::RecordNotTyped,
             ),
+            Self::SheetMetalCornerUnstated => (
+                "sheet-metal.corner-unstated",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
             Self::SheetMetalBendOperandUnread => (
                 "sheet-metal.bend-operand-unread",
                 LossTaxonomy::RecordNotTyped,
@@ -1108,6 +1118,7 @@ mod tests {
             SolidEdgeLossCode::ParameterValueUnread,
             SolidEdgeLossCode::ParameterExpressionUnread,
             SolidEdgeLossCode::ParameterLinkMismatch,
+            SolidEdgeLossCode::ParameterDiameterAssumed,
             SolidEdgeLossCode::SketchRelationDisagrees,
             SolidEdgeLossCode::FeatureLoftCutoutAssumed,
             SolidEdgeLossCode::FeatureLoftProxySectionAssumed,
