@@ -14,14 +14,11 @@ use cadmpeg_asm::sab::{Record, Token};
 use cadmpeg_core::decode::{u64_from_index, unique_entries, work_units, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
 
-use super::{SelectedEdge, StoredSelector};
-use crate::feature::history_states::{Closed, Cut, Stream, Walked};
-
-// resource-cap: MAX_INPUT_STATES = 4
-const MAX_INPUT_STATES: usize = 8;
+use super::{EdgeKey, SelectedEdge, StoredSelector};
+use crate::feature::history_states::{Closed, Cut, StateReader, Stream};
 
 // resource-cap: MAX_INPUT_STATE_WORK = 4
-const MAX_INPUT_STATE_WORK: usize = 1 << 22;
+pub(super) const MAX_INPUT_STATE_WORK: usize = 1 << 22;
 
 const WINDOW_DEPTH: usize = 4;
 
@@ -165,14 +162,14 @@ fn resolve(
     ctx: &DecodeContext<'_>,
     stream: Stream<'_>,
     attributes: &[Attribute],
-    selectors: &HashMap<u32, &StoredSelector>,
-    sources: &[u32],
+    selectors: &HashMap<EdgeKey, &StoredSelector>,
+    keys: &[EdgeKey],
     before: &BTreeMap<i64, i64>,
     after: &BTreeMap<i64, Option<i64>>,
-) -> Result<HashMap<u32, SelectedEdge>, CodecError> {
+) -> Result<HashMap<EdgeKey, SelectedEdge>, CodecError> {
     let mut windows = Vec::new();
-    for &source in sources {
-        let Some(selector) = selectors.get(&source) else {
+    for key in keys {
+        let Some(selector) = selectors.get(key) else {
             continue;
         };
         let pieces = pieces(
@@ -190,10 +187,10 @@ fn resolve(
             before,
             &pieces.iter().map(|(slot, _)| *slot).collect::<Vec<_>>(),
         );
-        windows.push((source, pieces, records));
+        windows.push((*key, pieces, records));
     }
     let mut edges = HashMap::new();
-    for (source, pieces, records) in windows {
+    for (key, pieces, records) in windows {
         let Some((owner, _)) = pieces.first().copied() else {
             continue;
         };
@@ -205,18 +202,11 @@ fn resolve(
         else {
             continue;
         };
-        let Some(selector) = selectors.get(&source) else {
-            continue;
-        };
-        let Some(item) = selector.item.record_ordinal() else {
-            continue;
-        };
         edges.insert(
-            source,
+            key,
             SelectedEdge {
                 owner,
                 owners: pieces.len(),
-                item,
                 faces: if pieces.len() == 1 {
                     super::super::adjacency::faces(owner, &records)
                 } else {
@@ -236,33 +226,30 @@ pub(super) fn selected(
     closed: &Closed<'_>,
     schema: u32,
     selectors: &[StoredSelector],
-    wanted: &[(u32, Vec<u32>)],
-) -> Result<HashMap<u32, SelectedEdge>, CodecError> {
-    let selectors: HashMap<_, _> =
-        unique_entries(selectors.iter().map(|selector| (selector.source, selector)));
+    wanted: &[(u32, Vec<EdgeKey>)],
+    limit: usize,
+) -> Result<HashMap<EdgeKey, SelectedEdge>, CodecError> {
+    let selectors: HashMap<_, _> = unique_entries(
+        selectors
+            .iter()
+            .filter_map(|selector| Some((selector.key()?, selector))),
+    );
     if wanted.is_empty() || selectors.is_empty() {
         return Ok(HashMap::new());
     }
-    let mut before = BTreeMap::<u32, Vec<u32>>::new();
+    let mut before = BTreeMap::<u32, (usize, Vec<EdgeKey>)>::new();
     let mut after = BTreeSet::new();
-    for (feature, sources) in wanted {
+    for (feature, keys) in wanted {
         let Some(ordinal) = closed.index.first.get(feature).copied() else {
             continue;
         };
         let Some(older) = ordinal.checked_sub(1) else {
             continue;
         };
-        before
-            .entry(older)
-            .or_default()
-            .extend(sources.iter().copied());
+        let (features, wanted) = before.entry(older).or_default();
+        *features += 1;
+        wanted.extend(keys.iter().copied());
         after.insert(ordinal);
-    }
-    while before.len() > MAX_INPUT_STATES {
-        let Some((ordinal, _)) = before.pop_last() else {
-            break;
-        };
-        after.remove(&(ordinal + 1));
     }
     let Some((&oldest, _)) = before.first_key_value() else {
         return Ok(HashMap::new());
@@ -272,10 +259,10 @@ pub(super) fn selected(
     };
     let attributes = attributes(stream.archive, schema);
     let named = named_slots(&attributes);
-    let work = WorkBudget::new(MAX_INPUT_STATE_WORK);
+    let work = WorkBudget::new(limit);
     let mut newer = HashMap::<u32, BTreeMap<i64, Option<i64>>>::new();
     let mut edges = HashMap::new();
-    let walked = closed.walk_back_to(oldest, |state| {
+    closed.walk_back_to(oldest, |state| {
         if after.contains(&state.ordinal) {
             if !work.charge_by(work_units(named.len())) {
                 return Err(Cut::Bounded);
@@ -288,7 +275,7 @@ pub(super) fn selected(
                     .collect(),
             );
         }
-        let Some(sources) = before.get(&state.ordinal) else {
+        let Some((_, keys)) = before.get(&state.ordinal) else {
             return Ok(());
         };
         if !work.charge_by(work_units(state.versions.len())) {
@@ -297,23 +284,24 @@ pub(super) fn selected(
         let later = state
             .ordinal
             .checked_add(1)
-            .and_then(|later| newer.get(&later))
-            .cloned()
+            .and_then(|later| newer.remove(&later))
             .unwrap_or_default();
         edges.extend(resolve(
             ctx,
             stream,
             &attributes,
             &selectors,
-            sources,
+            keys,
             state.versions,
             &later,
         )?);
+        before.remove(&state.ordinal);
         Ok(())
     })?;
-    if walked == Walked::Bounded {
-        return Ok(HashMap::new());
-    }
+    closed.note_cut(
+        StateReader::TreatmentEdges,
+        before.values().map(|(features, _)| features).sum(),
+    );
     ctx.charge_entities(
         u64_from_index(edges.len()),
         "join Inventor treatment edges to their input state",

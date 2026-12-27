@@ -998,11 +998,17 @@ impl Reader<'_, '_> {
         if available < requested {
             return std::thread::scope(|scope| {
                 for _ in 0..requested {
+                    lock(&queue.shared).pending_workers += 1;
                     if std::thread::Builder::new()
                         .name("cadmpeg-state-test".to_owned())
                         .spawn_scoped(scope, worker_task)
                         .is_err()
                     {
+                        let mut shared = lock(&queue.shared);
+                        shared.pending_workers = shared.pending_workers.saturating_sub(1);
+                        if shared.no_workers() {
+                            queue.wait_signal.notify_all();
+                        }
                         break;
                     }
                 }
@@ -1202,13 +1208,14 @@ impl Reader<'_, '_> {
                 "admit SLDPRT stored state records",
             )?;
             output.between.evaluations.push(Evaluation {
-                id,
-                scope: self.definition.clone(),
                 configuration: end.configuration.cloned(),
-                of: Evaluated::State(Position::After(Member::Feature(feature))),
-                status: end.status,
                 content: Some(content),
-                native_ref: None,
+                ..Evaluation::new(
+                    id,
+                    self.definition.clone(),
+                    Evaluated::State(Position::After(Member::Feature(feature))),
+                    end.status,
+                )
             });
         }
         joined.refuse("the replay does not reach their mark");
@@ -1464,7 +1471,10 @@ fn read_state_written(
         |id| prefix.includes(mark, id),
     );
     Ok(Ok(Ok(Read {
-        held: HeldState { records, names },
+        held: HeldState {
+            names,
+            ..HeldState::new(records)
+        },
         faces: decoded.faces,
         annotations: decoded.annotations,
         losses: decoded.losses,
@@ -1728,10 +1738,25 @@ struct Queue {
 struct Shared {
     jobs: VecDeque<Job>,
     done: BTreeMap<usize, (Outcome, usize)>,
+    #[cfg(test)]
+    pending_workers: usize,
     active_workers: usize,
     scout_done: bool,
     closed: bool,
     failed: bool,
+}
+
+impl Shared {
+    fn no_workers(&self) -> bool {
+        #[cfg(test)]
+        {
+            self.active_workers == 0 && self.pending_workers == 0
+        }
+        #[cfg(not(test))]
+        {
+            self.active_workers == 0
+        }
+    }
 }
 
 struct ActiveWorker<'q>(&'q Queue);
@@ -1756,7 +1781,14 @@ impl Queue {
               + Sync),
         prefix: &Prefix,
     ) {
-        lock(&self.shared).active_workers += 1;
+        {
+            let mut shared = lock(&self.shared);
+            #[cfg(test)]
+            {
+                shared.pending_workers = shared.pending_workers.saturating_sub(1);
+            }
+            shared.active_workers += 1;
+        }
         let _active = ActiveWorker(self);
         let _failing = Failing(self);
         loop {
@@ -1827,13 +1859,13 @@ impl Queue {
             {
                 return WaitStep::Refill;
             }
-            if shared.active_workers == 0 {
+            if shared.no_workers() {
                 let (guard, timed_out) = self
                     .wait_signal
                     .wait_timeout(shared, std::time::Duration::from_millis(5))
                     .unwrap_or_else(PoisonError::into_inner);
                 shared = guard;
-                if timed_out.timed_out() && shared.active_workers == 0 {
+                if timed_out.timed_out() && shared.no_workers() {
                     if let Some(pos) = shared.jobs.iter().position(|job| job.index == index) {
                         if let Some(job) = shared.jobs.remove(pos) {
                             self.pending_bytes

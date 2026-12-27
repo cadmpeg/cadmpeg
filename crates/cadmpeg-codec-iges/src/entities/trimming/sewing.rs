@@ -4,10 +4,10 @@
 
 use super::super::geometry::BoundaryVertexDerivation;
 use crate::directory::DirectoryEntry;
+use cadmpeg_check::draft::ModelDraft;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::disjoint_set;
-use cadmpeg_ir::draft::ModelDraft;
 use cadmpeg_ir::eval::{finite_or_refusal, ModelSurfaceEvaluator};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
@@ -1718,11 +1718,7 @@ fn component_signed_volume(
             return Ok(None);
         }
     }
-    Ok(if volume.is_flat() {
-        None
-    } else {
-        volume.signed()
-    })
+    Ok(volume.signed())
 }
 
 fn inside_curved_face(

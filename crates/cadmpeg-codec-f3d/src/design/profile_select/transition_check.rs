@@ -608,22 +608,25 @@ fn inner_of(
     inner([exterior, meets(&stored.holes, curves), hole_lost, shown])
 }
 
+fn given_regions(shown: &PlanarProfileRef) -> Option<Vec<SketchProfileRegion>> {
+    match shown {
+        PlanarProfileRef::SketchProfiles { profiles, .. } => profiles
+            .as_slice()
+            .iter()
+            .map(|index| SketchProfileRegion::loops(*index, Vec::new()).ok())
+            .collect(),
+        PlanarProfileRef::SketchRegions { regions, .. } => Some(regions.as_slice().to_vec()),
+        _ => None,
+    }
+}
+
 fn shown_regions(
     shown: &PlanarProfileRef,
     stored: &Stored,
     sketch: &Sketch,
     resolution: ScopedExtrudeProfileResolution<'_>,
 ) -> Result<Option<Vec<SketchProfileRegion>>, CodecError> {
-    let given = match shown {
-        PlanarProfileRef::SketchProfiles { profiles, .. } => profiles
-            .as_slice()
-            .iter()
-            .map(|index| SketchProfileRegion::loops(*index, Vec::new()).ok())
-            .collect::<Option<Vec<_>>>(),
-        PlanarProfileRef::SketchRegions { regions, .. } => Some(regions.as_slice().to_vec()),
-        _ => None,
-    };
-    let Some(given) = given else {
+    let Some(given) = given_regions(shown) else {
         return Ok(None);
     };
     let by_index = matches!(shown, PlanarProfileRef::SketchProfiles { .. });
@@ -809,6 +812,78 @@ fn own_regions(
         .collect())
 }
 
+/// Whether each region of `shown` is a part of `area` beside its outline: it
+/// lies in `area`, a curve around `area` is around it too, and none runs inside
+/// it. `false` when this cannot be measured.
+pub(super) fn shows_part_of(
+    shown: &PlanarProfileRef,
+    area: &PlanarProfileRef,
+    sketch: &Sketch,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> Result<bool, CodecError> {
+    let (Some(shown), PlanarProfileRef::SketchRegions { regions: area, .. }) =
+        (given_regions(shown), area)
+    else {
+        return Ok(false);
+    };
+    let area = area.as_slice();
+    let Some(outline) = area
+        .iter()
+        .map(|region| boundary_rings(region, sketch, resolution))
+        .collect::<Option<Vec<_>>>()
+    else {
+        return Ok(false);
+    };
+    let outline = outline.into_iter().flatten().flatten().collect::<Vec<_>>();
+    for region in &shown {
+        let beside = region_curves(region, sketch).is_some_and(|curves| {
+            let outline = outline.iter().map(|use_| &use_.entity);
+            curves
+                .iter()
+                .any(|curve| lies_on(curve, outline.clone(), resolution))
+        });
+        if !beside || covers(area, region, sketch, resolution)? != Some(true) {
+            return Ok(false);
+        }
+        for use_ in &outline {
+            if runs_inside(use_, region, sketch, resolution)? != Some(false) {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(!shown.is_empty())
+}
+
+/// Whether the middle of `use_` lies inside `region` and not on its boundary.
+fn runs_inside(
+    use_: &SketchProfileBoundaryUse,
+    region: &SketchProfileRegion,
+    sketch: &Sketch,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> Result<Option<bool>, CodecError> {
+    let carrier = |use_: &SketchProfileBoundaryUse| {
+        boundary_use_carrier(use_, resolution.entities, Some(resolution.profile_work))
+    };
+    let around = boundary_rings(region, sketch, resolution).and_then(|rings| {
+        rings
+            .iter()
+            .flatten()
+            .map(carrier)
+            .collect::<Option<Vec<_>>>()
+    });
+    let (Some(segment), Some(around)) = (carrier(use_), around) else {
+        return Ok(None);
+    };
+    let middle = segment.middle();
+    if around
+        .iter()
+        .any(|segment| segment.distance(middle) <= resolution.linear_tolerance)
+    {
+        return Ok(Some(false));
+    }
+    contains(region, middle, sketch, resolution)
+}
+
 fn holds_outline(
     regions: &[SketchProfileRegion],
     stored: &Stored,
@@ -915,16 +990,14 @@ fn outline_curves<'a>(
     regions: &'a [SketchProfileRegion],
     sketch: &'a Sketch,
 ) -> Option<Vec<&'a SketchEntityId>> {
-    let mut counts = FastMap::<_, usize>::default();
+    let mut uses = FastMap::<_, Option<()>>::default();
     for region in regions {
-        for curve in region_curves(region, sketch)? {
-            *counts.entry(curve).or_default() += 1;
-        }
+        let curves = region_curves(region, sketch)?.into_iter();
+        cadmpeg_core::decode::extend_unique(&mut uses, curves.map(|curve| (curve, ())));
     }
     Some(
-        counts
-            .into_iter()
-            .filter_map(|(curve, count)| (count == 1).then_some(curve))
+        uses.into_iter()
+            .filter_map(|(curve, once)| once.map(|()| curve))
             .collect(),
     )
 }

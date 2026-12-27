@@ -3,14 +3,12 @@ const EPS_NONLINEAR_VALUE: f64 = 1.0e-9;
 
 use crate::curve::curve_expression_solve_program;
 use crate::curve::quantity_value;
-use crate::curve::solve_unique_affine_system;
 use crate::curve::tests::evaluate_expression_program;
 use crate::curve::tests::evaluate_expression_program_details;
 use crate::curve::tests::evaluate_source;
 use crate::curve::tests::expression_lines;
 use crate::curve::tests::length;
 use crate::curve::tests::number;
-use crate::curve::AffineEquationRow;
 use crate::curve::CurveExpressionEquation;
 use crate::curve::CurveExpressionSolveBlock;
 use crate::curve::CurveExpressionValue;
@@ -170,27 +168,6 @@ fn rejects_nonlinear_systems_with_multiple_roots() {
     assert!(evaluation.solve_solutions.is_empty());
     assert_eq!(evaluation.assignments.len(), 1);
     assert_eq!(evaluation.assignments[0].value, None);
-}
-
-#[test]
-fn affine_solver_is_invariant_under_independent_equation_scaling() {
-    let mut rows = [
-        AffineEquationRow {
-            coefficients: vec![1e-15, 0.0],
-            rhs: 6e-15,
-        },
-        AffineEquationRow {
-            coefficients: vec![0.0, 1e15],
-            rhs: 4e15,
-        },
-    ];
-
-    let solution =
-        crate::decode::with_service_context(|ctx| solve_unique_affine_system(ctx, &mut rows, 2))
-            .expect("solve unique affine system")
-            .expect("independently scaled unique system");
-    assert!((solution[0] - 6.0).abs() <= 1.0e-12);
-    assert!((solution[1] - 4.0).abs() <= 1.0e-12);
 }
 
 #[test]

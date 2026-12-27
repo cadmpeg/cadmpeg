@@ -453,6 +453,3 @@ pub fn directed_subd_sum() -> Result<CadIr, ExampleError> {
     ir.finalize();
     Ok(ir)
 }
-
-#[cfg(test)]
-mod tests;

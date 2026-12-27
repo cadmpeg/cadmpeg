@@ -5,6 +5,7 @@ use cadmpeg_ir::appearance::AppearanceBinding;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::SourceObjectAssociation;
 
 use super::*;
 
@@ -34,9 +35,8 @@ fn free_circle() -> CadIr {
 fn state_with(display: ObjectDisplay) -> (Vec<LossNote>, Vec<AppearanceBinding>) {
     let mut ir = free_circle();
     let mut objects = ObjectPresentations::new();
-    record(
-        &mut objects,
-        ("circle".to_owned(), Vec::new()),
+    objects.insert(
+        "circle".to_owned(),
         ObjectPresentation {
             display,
             layer_index: None,

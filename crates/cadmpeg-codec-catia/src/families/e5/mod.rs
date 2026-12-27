@@ -40,7 +40,8 @@ fn expand_knots<T: Copy + PartialOrd>(
     multiplicities: &[u32],
     admits: impl Fn(usize, usize) -> bool,
 ) -> Option<(Vec<T>, usize)> {
-    if knots.len() != multiplicities.len()
+    if knots.len() < 2
+        || knots.len() != multiplicities.len()
         || knots.windows(2).any(|pair| pair[0] >= pair[1])
         || multiplicities.contains(&0)
     {

@@ -141,8 +141,8 @@ fn a_shell_that_loses_its_joining_face_is_written_as_one_shell_per_group() {
     let decoded = IgesCodec
         .decode(&mut Cursor::new(output), &DecodeOptions::default())
         .expect("decode the written strip");
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
+    let validation = cadmpeg_check::validate::validate_neutral(decoded.ir())
+        .expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
     let bodies = &decoded.ir().geometry.bodies;
     assert_eq!(bodies.len(), 2);
@@ -173,8 +173,8 @@ fn a_hollow_solid_that_loses_a_face_is_written_as_one_shell_for_each_of_its_shel
     let decoded = IgesCodec
         .decode(&mut Cursor::new(output), &DecodeOptions::default())
         .expect("decode the written cube");
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
+    let validation = cadmpeg_check::validate::validate_neutral(decoded.ir())
+        .expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
     let geometry = &decoded.ir().geometry;
     assert_eq!(geometry.bodies.len(), 2);

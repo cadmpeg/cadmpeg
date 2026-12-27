@@ -57,7 +57,7 @@ fn nist_ftc_07_states_no_extrude_profile(decoded: &EditableDecodeResult) {
 }
 
 fn nist_ftc_07_transfers_every_solid_face_carrier(decoded: &EditableDecodeResult) {
-    let validation = cadmpeg_ir::validate::validate_neutral_with_annotations(
+    let validation = cadmpeg_check::validate::validate_neutral_with_annotations(
         decoded.ir(),
         &decoded.source_fidelity().annotations,
     )

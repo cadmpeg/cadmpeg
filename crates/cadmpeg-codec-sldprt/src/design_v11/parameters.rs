@@ -77,7 +77,6 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, Neutral, Node};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
-use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::parameter::{
     DesignParameter, DimensionDisplay, ParameterDefinition, ParameterOwner, ParameterValue,
 };
@@ -729,9 +728,12 @@ impl<'a> Readings<'a> {
     }
 }
 
+#[derive(Default)]
 pub(super) struct Entries<'a> {
     list: Vec<Entry<'a>>,
     outside: Vec<Outside>,
+    /// The global variables that another record states first, by another text.
+    apart: Vec<ParameterId>,
     by_owner: HashMap<(FeatureId, String), ParameterId>,
     ids: HashSet<ParameterId>,
     held: HashMap<ParameterId, (ValueKind, Option<f64>)>,
@@ -755,8 +757,9 @@ impl<'a> Entries<'a> {
         parameter_histories: &'a [FeatureHistory],
         timeline: &Timeline,
     ) -> Result<Self, CodecError> {
-        let (entries, outside) = entries(histories, parameter_histories, timeline)?;
-        let by_owner = entries
+        let mut entries = entries(histories, parameter_histories, timeline)?;
+        entries.by_owner = entries
+            .list
             .iter()
             .filter_map(|entry| {
                 Some((
@@ -765,19 +768,8 @@ impl<'a> Entries<'a> {
                 ))
             })
             .collect();
-        let ids = entries.iter().map(|entry| entry.id.clone()).collect();
-        Ok(Self {
-            list: entries,
-            outside,
-            by_owner,
-            ids,
-            held: HashMap::new(),
-            length_unit: None,
-            configuration_only: HashSet::new(),
-            shown: repeats::Shown::default(),
-            own: HashSet::new(),
-            repeated: HashSet::new(),
-        })
+        entries.ids = entries.list.iter().map(|entry| entry.id.clone()).collect();
+        Ok(entries)
     }
 
     pub(super) fn mark_configuration_only(
@@ -910,6 +902,17 @@ impl<'a> Entries<'a> {
             );
         }
         notes
+    }
+
+    pub(super) fn apart(&self) -> Option<LossNote> {
+        (!self.apart.is_empty()).then(|| {
+            SldprtLossCode::ParameterAmbiguousIdentity.note(format!(
+                "{} global variables have the name of an earlier one and another text; the \
+                 earlier one gives the value: {}",
+                self.apart.len(),
+                NamedCount::of(self.apart.iter())
+            ))
+        })
     }
 
     /// Drop the parameters whose owner `gone` names, a feature that leaves the timeline after
@@ -1292,7 +1295,7 @@ fn entries<'a>(
     histories: &'a [FeatureHistory],
     parameter_histories: &'a [FeatureHistory],
     timeline: &Timeline,
-) -> Result<(Vec<Entry<'a>>, Vec<Outside>), CodecError> {
+) -> Result<Entries<'a>, CodecError> {
     let under = timeline
         .skipped
         .iter()
@@ -1300,7 +1303,8 @@ fn entries<'a>(
         .collect::<HashSet<_>>();
     let mut entries = Vec::new();
     let mut outside = Vec::new();
-    let mut user_names = HashSet::new();
+    let mut apart = Vec::new();
+    let mut user_texts = HashMap::new();
     let raw = HistoryFeatures::new(histories);
     let enriched = HistoryFeatures::new(parameter_histories);
     for enriched in enriched.iter() {
@@ -1365,8 +1369,14 @@ fn entries<'a>(
                         None => continue,
                     },
                 };
-            if owner.is_none() && !user_names.insert(name.clone()) {
-                continue;
+            if owner.is_none() {
+                if let Some(held) = user_texts.get(&name) {
+                    if *held != text {
+                        apart.push(neutral_parameter_id(enriched, ordinal)?);
+                    }
+                    continue;
+                }
+                user_texts.insert(name.clone(), text);
             }
             let alias = listed_feature
                 .dimension_properties
@@ -1407,7 +1417,12 @@ fn entries<'a>(
             entry.position = None;
         }
     }
-    Ok((entries, outside))
+    Ok(Entries {
+        list: entries,
+        outside,
+        apart,
+        ..Entries::default()
+    })
 }
 
 fn parameter(
@@ -1417,30 +1432,26 @@ fn parameter(
     readings: &Readings<'_>,
 ) -> DesignParameter {
     DesignParameter {
-        id: entry.id.clone(),
-        scope: scope.clone(),
         owner: entry.owner.clone().map(ParameterOwner::Feature),
         position: entry.position,
         name: Some(entry.name.clone()),
         kind: Some(reading.kind),
-        unit: None,
-        definition: if readings.driven.contains(&entry.id) {
-            ParameterDefinition::Driven
-        } else {
-            ParameterDefinition::Expression(reading.expression)
-        },
         value: reading.value,
         display: reading.display,
-        tolerance: None,
-        decimals: None,
-        comment: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
         native_ref: readings
             .decoded
             .parameter(&entry.id, entry.name.as_str())
             .and_then(|parameter| parameter.native_ref.clone())
             .and_then(native_record_id),
+        ..DesignParameter::new(
+            entry.id.clone(),
+            scope.clone(),
+            if readings.driven.contains(&entry.id) {
+                ParameterDefinition::Driven
+            } else {
+                ParameterDefinition::Expression(reading.expression)
+            },
+        )
     }
 }
 
@@ -2361,10 +2372,8 @@ fn named_parameters(
     owner: Option<&FeatureId>,
     names: &ParameterNames,
 ) -> Vec<(Range<usize>, ParameterRef)> {
-    let reference = |parameter: &ParameterId| ParameterRef {
-        target: RefTarget::Parameter(parameter.clone()),
-        through: None,
-    };
+    let reference =
+        |parameter: &ParameterId| ParameterRef::new(RefTarget::Parameter(parameter.clone()));
     if is_text(text) {
         let name = text.trim();
         let start = text.len() - text.trim_start().len();

@@ -1071,11 +1071,7 @@ fn datum_references(datums: &[&PmiId]) -> Option<Vec<DatumReference>> {
             let precedence = u32::try_from(index.checked_add(1)?)
                 .ok()
                 .and_then(NonZeroU32::new)?;
-            Some(DatumReference {
-                datum: (*datum).clone(),
-                precedence,
-                modifiers: Vec::new(),
-            })
+            Some(DatumReference::new((*datum).clone(), precedence))
         })
         .collect()
 }

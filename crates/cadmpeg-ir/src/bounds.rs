@@ -85,7 +85,8 @@ fn leading_spaces(bytes: &[u8]) -> usize {
 }
 
 /// The depth of JSON text (§2.5), read without parsing it.
-pub(crate) fn text_depth(text: &str) -> usize {
+#[doc(hidden)]
+pub fn text_depth(text: &str) -> usize {
     let bytes = text.as_bytes();
     let mut pos = 0;
     let mut depth = 0_usize;

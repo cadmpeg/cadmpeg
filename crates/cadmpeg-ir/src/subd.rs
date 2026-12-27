@@ -560,9 +560,9 @@ pub struct SubdRadialSymmetryMap {
 }
 
 /// Typed editor symmetry state for one subdivision cage.
-#[derive(Debug, Clone, PartialEq, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(try_from = "SubdSymmetryWire", into = "SubdSymmetryWire")]
+#[serde(try_from = "SubdSymmetryWire")]
 #[derive(cadmpeg_derive::Identities)]
 pub struct SubdSymmetry {
     /// Symmetry mode and its radial controls, when present.
@@ -577,7 +577,7 @@ pub struct SubdSymmetry {
     vertex_pairs: Vec<[u32; 2]>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "SubdSymmetry"))]
 #[serde(deny_unknown_fields)]
@@ -1324,8 +1324,6 @@ cadmpeg_core::named_optional_field!(
 );
 cadmpeg_core::named_optional_field!(deserialize_knot_interval, f64, "knot_interval");
 cadmpeg_core::named_optional_field!(deserialize_user_knot, SubdUserKnot, "user_knot");
-
-mod serialization;
 
 cadmpeg_core::named_optional_field!(deserialize_sector_face, u32, "sector_face");
 cadmpeg_core::named_optional_field!(deserialize_edge, u32, "edge");

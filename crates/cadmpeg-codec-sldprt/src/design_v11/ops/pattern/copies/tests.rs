@@ -3,14 +3,14 @@
 use std::f64::consts::TAU;
 
 use cadmpeg_ir::design::construction::AxisValue;
-use cadmpeg_ir::geometry::analytic::PlaneSurface;
+use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::{FaceId, ShellId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{Face, FaceLoops, Sense};
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
-use super::{contradicted, placed_axis, unstated_axis};
+use super::Groups;
 use crate::brep::attrib::NativeIdentity;
 
 const PATTERN: u32 = 30;
@@ -33,55 +33,45 @@ impl Solid {
         let key = self.faces.len();
         let surface = SurfaceId::mint(format!("sldprt:test:surface#{key}")).unwrap();
         let face = FaceId::mint(format!("sldprt:test:face#{key}")).unwrap();
-        self.surfaces.push(Surface {
-            id: surface.clone(),
-            geometry: SurfaceGeometry::Solved(geometry),
-            source_object: None,
-        });
-        self.faces.push(Face {
-            id: face.clone(),
-            shell: ShellId::mint(format!("sldprt:test:shell#{shell}")).unwrap(),
+        self.surfaces.push(Surface::new(
+            surface.clone(),
+            SurfaceGeometry::Solved(geometry),
+        ));
+        self.faces.push(Face::new(
+            face.clone(),
+            ShellId::mint(format!("sldprt:test:shell#{shell}")).unwrap(),
             surface,
-            sense: Sense::Forward,
-            loops: FaceLoops::unspecified(Vec::new()),
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+            Sense::Forward,
+            FaceLoops::unspecified(Vec::new()),
+        ));
         self.identities.push(NativeIdentity {
             target: face,
             values: list,
         });
     }
 
-    fn contradict(&self, centre: [f64; 3]) -> bool {
+    fn groups<T>(&self, read: impl FnOnce(Groups<'_>) -> T) -> T {
         let (wrapped, native) = self.lists();
-        contradicted(
-            &z_axis(centre),
+        read(Groups::new(
             PATTERN,
             &wrapped,
             &native,
             &self.faces,
             &self.surfaces,
-        )
+        ))
+    }
+
+    fn contradict(&self, centre: [f64; 3]) -> bool {
+        self.groups(|groups| groups.contradicted(&z_axis(centre)))
     }
 
     fn place(&self, centre: [f64; 3]) -> Option<Point3> {
-        let (wrapped, native) = self.lists();
-        placed_axis(
-            &z_axis(centre),
-            PATTERN,
-            &wrapped,
-            &native,
-            &self.faces,
-            &self.surfaces,
-        )
-        .map(|axis| axis.origin.get())
+        let axis = self.groups(|groups| groups.placed_axis(&z_axis(centre)))?;
+        Some(axis.origin.get())
     }
 
     fn state(&self) -> Option<(Point3, Vector3)> {
-        let (wrapped, native) = self.lists();
-        unstated_axis(PATTERN, &wrapped, &native, &self.faces, &self.surfaces).map(|axis| {
+        self.groups(|groups| groups.unstated_axis()).map(|axis| {
             let point = axis.origin.get();
             let direction = *axis.direction.as_raw();
             let along = Vector3::new(point.x, point.y, point.z).dot(direction);
@@ -262,4 +252,35 @@ fn copies_on_the_second_arm_test_and_state_the_axis() {
         "{point:?}"
     );
     assert!((direction - Vector3::new(0.0, 0.0, 1.0)).norm() <= 1e-12);
+}
+
+#[test]
+fn groups_about_axes_that_are_not_parallel_state_no_axis() {
+    let about = |tilt: f64| {
+        let mut solid = holes(52);
+        let centre = Point3::new(2.0, 3.0, 0.0);
+        let along = Vector3::new(tilt.sin(), 0.0, tilt.cos());
+        let [u, v] = [
+            Vector3::new(tilt.cos(), 0.0, -tilt.sin()),
+            Vector3::new(0.0, 1.0, 0.0),
+        ];
+        for instance in 0..4u32 {
+            let turn = TAU * f64::from(instance) / 4.0;
+            let at = centre
+                .translated(u, 20.0 * turn.cos())
+                .translated(v, 20.0 * turn.sin());
+            let geometry = SolvedSurfaceGeometry::Cylinder(
+                CylinderSurface::try_new(at, along, u, 1.0).unwrap(),
+            );
+            let list = if instance == 0 {
+                SEED.to_vec()
+            } else {
+                copy(52, instance)
+            };
+            solid.face_in(1, geometry, list);
+        }
+        solid.state()
+    };
+    assert!(about(0.0).is_some());
+    assert_eq!(about(1.0e-4), None);
 }

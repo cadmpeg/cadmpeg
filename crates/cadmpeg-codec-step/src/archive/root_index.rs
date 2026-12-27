@@ -8,6 +8,30 @@ pub(super) fn is_index(name: &str) -> bool {
     name.eq_ignore_ascii_case(NAME)
 }
 
+/// Parsed root declarations from `stpa.ini`.
+pub(super) struct DeclaredRoots {
+    /// Unique root names in first-seen declaration order.
+    pub(super) names: Vec<String>,
+    /// Repeated root names in order of each duplicate occurrence.
+    pub(super) duplicates: Vec<String>,
+}
+
+/// Parses `[root files] Names` from `stpa.ini`, preserving declaration order
+/// and separating duplicate entries.
+pub(super) fn declared_roots(text: &str) -> DeclaredRoots {
+    let mut seen = std::collections::HashSet::new();
+    let mut names = Vec::new();
+    let mut duplicates = Vec::new();
+    for name in root_files(text) {
+        if seen.insert(name.clone()) {
+            names.push(name);
+        } else {
+            duplicates.push(name);
+        }
+    }
+    DeclaredRoots { names, duplicates }
+}
+
 /// The values of the key `Names` of the section `[root files]`: each quoted
 /// string, or the whole value where it holds no quote. A semicolon outside a
 /// quoted string starts a comment.
@@ -80,5 +104,19 @@ mod tests {
         for (text, expected) in cases {
             assert_eq!(root_files(text), expected, "{text:?}");
         }
+    }
+
+    #[test]
+    fn declared_roots_separates_duplicates_in_declaration_order() {
+        let declared = super::declared_roots(
+            "[root files]\nNames = \"a.stp\" \"sub/b.stp\" \"a.stp\" \"sub/b.stp\"\n",
+        );
+        assert_eq!(declared.names, ["a.stp", "sub/b.stp"]);
+        assert_eq!(declared.duplicates, ["a.stp", "sub/b.stp"]);
+
+        let across_lines =
+            super::declared_roots("[root files]\nNames = \"a.stp\"\nNames = \"b.stp\" \"a.stp\"\n");
+        assert_eq!(across_lines.names, ["a.stp", "b.stp"]);
+        assert_eq!(across_lines.duplicates, ["a.stp"]);
     }
 }

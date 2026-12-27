@@ -9,7 +9,7 @@
 //! result does not join is a native operation. A joined mirror whose plane,
 //! orientation code, or placements do not read is unresolved.
 
-use cadmpeg_core::decode::View;
+use cadmpeg_core::decode::{utf16le_units, View};
 use cadmpeg_ir::design::construction::{Construction, PlaneValue};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
@@ -121,10 +121,8 @@ fn named_object(bytes: &[u8], at: usize) -> Option<(Vec<u16>, u32, usize)> {
     if count == usize::from(u8::MAX) {
         return None;
     }
-    let units = (0..count)
-        .map(|index| View::u16_le_at(bytes, marker + 4 + 2 * index))
-        .collect::<Option<Vec<_>>>()?;
     let after = marker + 4 + 2 * count;
+    let units = utf16le_units(bytes.get(marker + 4..after)?).collect();
     if View::u32_le_at(bytes, after)? != 0 {
         return None;
     }
@@ -308,14 +306,14 @@ fn operands(
     };
     let picked = Picked::component(std::iter::once(seed.occurrence.clone()).collect());
     Ok(MirrorComponents {
-        seeds: Selection::one(Anchor::Current, picked),
-        plane: Construction::new(Vec::new(), Some(plane)),
         results: vec![MirrorResult {
-            occurrence: result.occurrence.clone(),
             orientation,
+            ..MirrorResult::new(result.occurrence.clone())
         }],
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..MirrorComponents::new(
+            Selection::one(Anchor::Current, picked),
+            Construction::new(Vec::new(), Some(plane)),
+        )
     })
 }
 
@@ -358,19 +356,9 @@ pub(super) fn project(
             Some(ProjectedMirror {
                 feature: Feature {
                     unstated,
-                    id,
                     name: (!mirror.name.is_empty()).then(|| mirror.name.clone()),
                     suppressed: Some(Dimension::Literal(mirror.suppressed)),
-                    definition: FeatureDefinition {
-                        operation,
-                        assembly: None,
-                        refine: None,
-                        fuzzy_tolerance: None,
-                    },
-                    placement: None,
-                    component: None,
-                    driven_by: None,
-                    native_ref: None,
+                    ..Feature::new(id, FeatureDefinition::new(operation))
                 },
                 untyped,
             })

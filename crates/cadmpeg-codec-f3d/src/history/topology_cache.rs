@@ -6,15 +6,17 @@ use cadmpeg_f3d_native::history_records::face_points::{FaceBoundaries, LazyFaceB
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::keyed_rows::{unique_rows, LazyKeyedRows};
 use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
+use std::cell::{OnceCell, RefCell};
 #[cfg(test)]
 use std::ops::Range;
-use std::sync::{Arc, OnceLock};
+use std::rc::Rc;
 
 pub(super) type EdgeEndpoints = FastMap<i64, Option<[i64; 2]>>;
 
 struct LazyBoundarySource {
     faces: LazyKeyedRows<i64>,
     boundaries: LazyFaceBoundaries,
+    scratch: RefCell<Vec<i64>>,
 }
 
 impl LazyBoundarySource {
@@ -22,27 +24,29 @@ impl LazyBoundarySource {
         Self {
             faces: LazyKeyedRows::new(&topology.faces),
             boundaries: LazyFaceBoundaries::new(topology),
+            scratch: RefCell::new(Vec::new()),
         }
     }
 
     fn compute_edges(&self, face: i64) -> Option<Box<[i64]>> {
-        let mut edges = Vec::new();
+        let mut edges = self.scratch.borrow_mut();
+        edges.clear();
         self.boundaries.visit_complete_edges(face, |edge| {
             edges.push(edge);
             Some(())
         })?;
         edges.sort_unstable();
         edges.dedup();
-        Some(edges.into_boxed_slice())
+        Some(edges.as_slice().into())
     }
 }
 
-type BoundarySlots = Box<[OnceLock<Option<Box<[i64]>>>]>;
+type BoundarySlots = Box<[OnceCell<Option<Box<[i64]>>>]>;
 
 enum BoundaryEdgesInner {
     Lazy {
-        source: Arc<LazyBoundarySource>,
-        slots: OnceLock<BoundarySlots>,
+        source: Rc<LazyBoundarySource>,
+        slots: OnceCell<BoundarySlots>,
     },
     #[cfg(test)]
     Eager {
@@ -65,8 +69,8 @@ impl BoundaryEdges {
     pub(super) fn new(topology: &AsmHistoricalTopology) -> Self {
         Self {
             inner: BoundaryEdgesInner::Lazy {
-                source: Arc::new(LazyBoundarySource::new(topology)),
-                slots: OnceLock::new(),
+                source: Rc::new(LazyBoundarySource::new(topology)),
+                slots: OnceCell::new(),
             },
         }
     }
@@ -74,15 +78,16 @@ impl BoundaryEdges {
     pub(super) fn get(&self, face: i64) -> Option<&[i64]> {
         match &self.inner {
             BoundaryEdgesInner::Lazy { source, slots } => {
-                let rank = source.faces.first_rank(face)?;
                 let slots = slots.get_or_init(|| {
+                    source.faces.ensure_dense();
                     source.boundaries.face_loops.ensure_dense();
                     source.boundaries.loop_coedges.ensure_dense();
                     source.boundaries.coedges.ensure_dense();
                     (0..source.faces.rows().len())
-                        .map(|_| OnceLock::new())
+                        .map(|_| OnceCell::new())
                         .collect()
                 });
+                let rank = source.faces.first_rank(face)?;
                 slots[rank]
                     .get_or_init(|| source.compute_edges(face))
                     .as_deref()

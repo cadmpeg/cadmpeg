@@ -22,6 +22,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::bytes::find_from as find;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::units::Quantity;
 
 use crate::assembly;
 use crate::compress::{expand_lzw_section, SectionExpansionLoss, UNIX_COMPRESS_MAGIC};
@@ -342,7 +343,7 @@ pub(crate) struct PrimitiveScan {
     pub(crate) double_xar_tables: Vec<ModelDoubleXarTable>,
     pub(crate) scalar_arrays: Vec<PrimitiveScalarArray>,
     pub(crate) triangle_strips: Vec<PrimitiveTriangleStrip>,
-    pub(crate) conflicting_triangle_strip_representation_count: usize,
+    pub(crate) conflicting_triangle_strips: Vec<usize>,
 }
 
 pub(crate) struct ReferenceScan {
@@ -427,6 +428,11 @@ pub(crate) struct CurveScan {
 }
 
 impl CurveScan {
+    /// The only visible topology row with `id`; an id on two rows names neither.
+    pub(crate) fn topology_row(&self, id: u32) -> Option<&CurveTopologyRow> {
+        crate::uniqueness::exactly_one(self.topology_rows.iter().filter(|row| row.id == id))
+    }
+
     pub(crate) fn joined_topology_rows(&self) -> impl Iterator<Item = &CurveTopologyRow> {
         self.topology_rows
             .iter()
@@ -592,10 +598,7 @@ fn scan_sections(data: &[u8], body_start: usize) -> Result<Vec<ScannedSection<'_
         };
         let name_bytes = &data[name_start..nl];
         i = nl;
-        if !name_bytes.iter().all(|&b| is_name_byte(b))
-            || name_bytes.len() < 2
-            || !name_bytes.iter().any(u8::is_ascii_alphanumeric)
-        {
+        if !is_section_name(name_bytes) {
             continue;
         }
         let name = std::str::from_utf8(name_bytes)
@@ -874,10 +877,7 @@ fn legacy_directory_rows(data: &[u8], banner_offset: usize) -> Vec<DirectoryRow>
         {
             continue;
         }
-        if raw_name.len() < 2
-            || !raw_name.bytes().all(is_name_byte)
-            || !raw_name.bytes().any(|byte| byte.is_ascii_alphanumeric())
-        {
+        if !is_section_name(raw_name.as_bytes()) {
             continue;
         }
         let (Ok(relative_offset), Ok(length)) = (
@@ -995,8 +995,12 @@ fn toc_listed_names(toc: &[u8]) -> BTreeSet<&[u8]> {
     names
 }
 
-fn is_name_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || matches!(b, b'_' | b':' | b'.' | b'-' | b'#')
+fn is_section_name(name: &[u8]) -> bool {
+    name.len() >= 2
+        && name.iter().any(u8::is_ascii_alphanumeric)
+        && name.iter().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b':' | b'.' | b'-' | b'#')
+        })
 }
 
 const DEPDB_ROOT_RECORD: &[u8] = b"\xe0\x00p_dep_db\0\xe3";
@@ -1235,18 +1239,6 @@ enum BinaryUnitSelection {
     Selected(legacy::PrincipalUnitSystem),
     Unsupported,
     Conflicting,
-}
-
-fn unit_length_name_mm(name: &str) -> Option<f64> {
-    Some(match name.to_ascii_lowercase().as_str() {
-        "mm" => 1.0,
-        "cm" => 10.0,
-        "m" => 1000.0,
-        "in" | "inch" => 25.4,
-        "ft" | "foot" => 304.8,
-        "um" | "micron" => 0.001,
-        _ => return None,
-    })
 }
 
 fn unit_system_from_length_scale_mm(
@@ -1843,26 +1835,20 @@ fn two_chart_pcurves_with_modes(
         |record, base| record.offset += base,
         |record| record.offset,
     )?;
-    let mut counts = BTreeMap::new();
-    for record in &records {
-        let count = match counts.entry(record.curve_id) {
-            std::collections::btree_map::Entry::Vacant(entry) => entry.insert(0usize),
-            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-        };
-        *count += 1;
-    }
-    let ambiguous = counts
+    let ambiguous_ids =
+        cadmpeg_core::decode::repeated_keys(records.iter().map(|record| record.curve_id));
+    records.retain(|record| !ambiguous_ids.contains(&record.curve_id));
+    let read = records
         .iter()
-        .filter_map(|(&id, &count)| (count > 1).then_some(id))
-        .collect();
-    records.retain(|record| counts.get(&record.curve_id) == Some(&1));
-    angular_ids.retain(|id| counts.get(id) == Some(&1));
-    legacy_compatible_ids.retain(|id| counts.get(id) == Some(&1));
+        .map(|record| record.curve_id)
+        .collect::<BTreeSet<_>>();
+    angular_ids.retain(|id| read.contains(id));
+    legacy_compatible_ids.retain(|id| read.contains(id));
     Ok(TwoChartPcurveScan {
         samples: records,
         angular_ids,
         legacy_compatible_ids,
-        ambiguous_ids: ambiguous,
+        ambiguous_ids,
     })
 }
 
@@ -2828,7 +2814,10 @@ pub(crate) fn scan_bytes<'a>(
         .iter()
         .find(|section| section.name.contains("UnitSystemDef_L03"))
         .and_then(|section| crate::double_xar::unit_length_name(&section.data));
-    let unit_heap_name_mm = unit_heap_name.as_deref().and_then(unit_length_name_mm);
+    let unit_heap_name_mm = unit_heap_name.as_deref().and_then(|name| {
+        let (millimetres, quantity) = curve::neutral_unit(name)?.canonical();
+        (quantity == Quantity::LENGTH).then_some(millimetres)
+    });
     let unit_heap_scale_metres = primitives
         .double_xar_tables
         .iter()
@@ -2887,8 +2876,15 @@ pub(crate) fn scan_bytes<'a>(
                 .map(|section| section.region),
         ),
     };
-    let model_accuracy =
-        legacy_ascii.and_then(|framing| crate::model_accuracy::from_text(&framing.persistence));
+    let model_accuracy = match legacy_ascii {
+        Some(framing) => crate::model_accuracy::from_text(&framing.persistence),
+        None => crate::model_accuracy::from_binary(
+            sections
+                .iter()
+                .filter(|section| section.section.name() == "BasBasData")
+                .map(|section| section.region),
+        ),
+    };
     let nonvisible_geometry_sections = nonvisible_geometry_sections(sections);
     let loop_array_sections = loop_array_sections(
         &model_geometry_sections,
@@ -3545,7 +3541,7 @@ fn scan_primitives(
     let mut double_xar_tables = Vec::new();
     let mut primitive_scalar_arrays = Vec::new();
     let mut primitive_triangle_strips = Vec::new();
-    let mut conflicting_triangle_strip_representation_count = 0usize;
+    let mut conflicting_triangle_strips = Vec::new();
     let mut primitive_namespace_seen = false;
     for section in expanded_sections {
         let tables = crate::double_xar::tables(ctx, &section.name, &section.data)?;
@@ -3570,15 +3566,14 @@ fn scan_primitives(
             primitive_scalar_arrays.extend(arrays);
             let scan = primdata::triangle_strips(&section.data);
             primitive_triangle_strips.extend(scan.strips);
-            conflicting_triangle_strip_representation_count +=
-                scan.conflicting_representation_count;
+            conflicting_triangle_strips.extend(scan.conflicting);
         }
     }
     Ok(PrimitiveScan {
         double_xar_tables,
         scalar_arrays: primitive_scalar_arrays,
         triangle_strips: primitive_triangle_strips,
-        conflicting_triangle_strip_representation_count,
+        conflicting_triangle_strips,
     })
 }
 

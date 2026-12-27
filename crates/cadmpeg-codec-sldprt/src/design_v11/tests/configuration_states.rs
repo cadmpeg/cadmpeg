@@ -129,7 +129,7 @@ fn a_configuration_state_is_not_after_its_suppressed_feature() {
         feature.clone(),
         FeatureStateOverride {
             suppressed: Some(true),
-            definition: None,
+            ..FeatureStateOverride::new()
         },
     );
     let config_id = configuration.id.clone();

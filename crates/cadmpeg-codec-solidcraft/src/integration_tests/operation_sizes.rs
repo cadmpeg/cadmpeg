@@ -25,7 +25,7 @@ fn negated(name: &str) -> Value {
 }
 
 fn operations(document: &Value) -> Vec<Value> {
-    let validation = cadmpeg_ir::validate::validate_neutral(&design_ir(document)).unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral(&design_ir(document)).unwrap();
     assert!(validation.is_ok(), "{:?}", validation.findings);
     features(&serde_json::to_vec(document).unwrap())
         .into_iter()
@@ -114,7 +114,11 @@ fn a_parameter_that_names_a_size_drives_the_operation() {
     assert_eq!(steps[0]["value"]["angle"], bound("lean"));
     assert_eq!(
         steps[1]["value"]["delta"],
-        json!([bound("size"), negated("wide"), literal(4.0)])
+        json!([
+            bound("size"),
+            negated("wide"),
+            bound("9%3Alength%202%20size")
+        ])
     );
     assert_eq!(
         value(9)["transformation"]["steps"][0]["value"]["factors"]["value"],

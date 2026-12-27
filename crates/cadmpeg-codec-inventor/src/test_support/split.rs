@@ -23,8 +23,9 @@ pub(crate) fn face_fixture(side: bool) -> (PmDcFeature, Vec<PmDcFeatureProperty>
     let mut slots = payload.properties.references().to_vec();
     slots[2] = reference(73);
     slots[9] = reference(0);
+    let count = u32::try_from(slots.len()).expect("fixture slot count");
     payload.properties =
-        PmDcReferenceList::new(2, Some(PmDcListMetadata::U32([10, 0])), slots).expect("ten slots");
+        PmDcReferenceList::new(2, Some(PmDcListMetadata::U32([count, 0])), slots).expect("slots");
     let source = Located::new(
         payload,
         source.identity.type_id.clone(),

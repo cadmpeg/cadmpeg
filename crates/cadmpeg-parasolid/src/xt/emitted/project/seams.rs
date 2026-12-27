@@ -242,16 +242,14 @@ pub fn synthesize_band_seams(
         vertices,
         ..
     } = arenas;
-    let mut edge_uses: HashMap<&VertexId, usize> = HashMap::new();
-    for edge in edges {
-        let Some(ends) = &edge.ends else {
-            continue;
-        };
-        *edge_uses.entry(&ends.start).or_default() += 1;
-        if ends.end != ends.start {
-            *edge_uses.entry(&ends.end).or_default() += 1;
-        }
-    }
+    let shared_vertices = cadmpeg_core::decode::repeated_keys(
+        edges
+            .iter()
+            .filter_map(|edge| edge.ends.as_ref())
+            .flat_map(|ends| {
+                std::iter::once(&ends.start).chain((ends.end != ends.start).then_some(&ends.end))
+            }),
+    );
     let vertex_point_ids: HashMap<_, _> =
         vertices.iter().rev().map(|v| (&v.id, &v.point)).collect();
     let point_positions = points
@@ -345,18 +343,14 @@ pub fn synthesize_band_seams(
             continue;
         }
         let pinned = |edge: &Edge| {
-            (edge
-                .start()
-                .and_then(|vertex| edge_uses.get(vertex))
-                .copied()
-                .unwrap_or(0)
-                > 1)
-            .then(|| {
-                edge.start()
-                    .and_then(|vertex| vertex_positions.get(vertex))
-                    .copied()
-            })
-            .flatten()
+            edge.start()
+                .is_some_and(|vertex| shared_vertices.contains(vertex))
+                .then(|| {
+                    edge.start()
+                        .and_then(|vertex| vertex_positions.get(vertex))
+                        .copied()
+                })
+                .flatten()
         };
         rings.push(SeamRings {
             vertices: [start_a.clone(), start_b.clone()],

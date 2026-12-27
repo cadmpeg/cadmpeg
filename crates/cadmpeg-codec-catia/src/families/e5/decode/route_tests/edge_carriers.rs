@@ -5,11 +5,12 @@ use super::e5_lift_chart_point;
 use super::{
     affine_support, e5_boundary_curve, e5_loop_members, e5_pcurve_on_surface, finite_lane,
     finite_pair, fixture_carrier, plan_e5_boundary, positive, CurveGeometry, E5CurveSupportKind,
-    E5Edge, E5EdgeSupport, E5Face, E5Loop, E5OrientedMember, E5Pcurve, E5Surface, E5Topology,
-    NurbsSurface, Point3, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry, SurfaceId,
-    Vector3, EPS_E5_DECODE_EXACT_GEOMETRY,
+    E5Edge, E5EdgeSupport, E5Face, E5Loop, E5OrientedMember, E5Surface, E5Topology, NurbsSurface,
+    Point3, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry, SurfaceId, Vector3,
+    EPS_E5_DECODE_EXACT_GEOMETRY,
 };
 use crate::families::e5::decode::{E5BoundaryPlan, E5RefusedFaces};
+use crate::families::e5::graph::{E5Pcurve, E5PcurveKind};
 use crate::test_support::test_geometry::{self, cylinder_surface};
 use cadmpeg_ir::geometry::nurbs::{NurbsSurfaceAxis, NurbsSurfaceLanes};
 use cadmpeg_ir::scalar::NonNegativeLength;
@@ -47,11 +48,13 @@ fn a_chart_line_along_a_spline_axis_lifts_to_the_exact_isoparametric_curve() {
         ([1.5, 0.0], [0.0, 1.0]),
         ([1.5, 2.0], [0.0, -1.0]),
     ] {
-        let native = E5Pcurve::Line {
+        let native = E5Pcurve {
             surface: 0,
-            origin: finite_pair(origin),
-            direction: finite_pair(direction),
             range: finite_pair([0.25, 1.75]),
+            kind: E5PcurveKind::Line {
+                origin: finite_pair(origin),
+                direction: finite_pair(direction),
+            },
         };
         crate::test_support::with_service_context(|ctx| {
             let mut refusal = crate::nurbs::LaneRefusals::new();
@@ -127,24 +130,30 @@ fn quarter_rim(map_accuracy: f64) -> (E5Topology, [E5Surface; 2]) {
         pcurves: BTreeMap::from([
             (
                 20,
-                E5Pcurve::Nurbs {
+                E5Pcurve {
                     surface: 100,
-                    degree: 1,
-                    knots: finite_lane(&[0.0, 0.0, FRAC_PI_2, FRAC_PI_2]),
-                    control_points: vec![finite_pair([0.0, 0.0]), finite_pair([FRAC_PI_2, 0.0])],
-                    weights: None,
                     range: finite_pair([0.0, FRAC_PI_2]),
+                    kind: E5PcurveKind::Nurbs {
+                        degree: 1,
+                        knots: finite_lane(&[0.0, 0.0, FRAC_PI_2, FRAC_PI_2]),
+                        control_points: vec![
+                            finite_pair([0.0, 0.0]),
+                            finite_pair([FRAC_PI_2, 0.0]),
+                        ],
+                        weights: None,
+                    },
                 },
             ),
             (
                 21,
-                E5Pcurve::Circle {
+                E5Pcurve {
                     surface: 101,
-                    center: finite_pair([0.0, 0.0]),
-                    arcs: [1, 1],
-                    radius: positive(1.0),
                     range: finite_pair([0.0, FRAC_PI_2]),
-                    tail: finite_pair([0.0, 0.0]),
+                    kind: E5PcurveKind::Circle {
+                        center: finite_pair([0.0, 0.0]),
+                        arcs: [1, 1],
+                        radius: positive(1.0),
+                    },
                 },
             ),
         ]),
@@ -223,11 +232,13 @@ fn a_first_facet_outside_the_result_supplies_its_exact_curve() {
     topology.faces.retain(|face| face.surface == 101);
     topology.pcurves.insert(
         20,
-        E5Pcurve::Line {
+        E5Pcurve {
             surface: 100,
-            origin: finite_pair([0.0, 0.0]),
-            direction: finite_pair([1.0, 0.0]),
             range: finite_pair([0.0, FRAC_PI_2]),
+            kind: E5PcurveKind::Line {
+                origin: finite_pair([0.0, 0.0]),
+                direction: finite_pair([1.0, 0.0]),
+            },
         },
     );
     planned_rim(&topology, &carriers, |plan| {
@@ -253,11 +264,13 @@ fn one_of_two_co_facets_supplies_the_curve_of_a_first_facet_outside_the_result()
         curves[0] = 22;
         topology.pcurves.insert(
             22,
-            E5Pcurve::Line {
+            E5Pcurve {
                 surface: 102,
-                origin: finite_pair([0.0, 0.0]),
-                direction: finite_pair([1.0, 0.0]),
                 range: finite_pair([0.0, FRAC_PI_2]),
+                kind: E5PcurveKind::Line {
+                    origin: finite_pair([0.0, 0.0]),
+                    direction: finite_pair([1.0, 0.0]),
+                },
             },
         );
         planned_rim(&topology, &carriers, |plan| {
@@ -326,11 +339,13 @@ fn a_line_of_constant_angle_on_a_revolution_lifts_to_the_turned_profile() {
             ..E5Surface::unread(0)
         };
         for direction in [1.0, -1.0] {
-            let native = E5Pcurve::Line {
+            let native = E5Pcurve {
                 surface: 0,
-                origin: finite_pair([0.7, 1.0]),
-                direction: finite_pair([0.0, direction]),
                 range: finite_pair([0.0, 0.5]),
+                kind: E5PcurveKind::Line {
+                    origin: finite_pair([0.7, 1.0]),
+                    direction: finite_pair([0.0, direction]),
+                },
             };
             crate::test_support::with_service_context(|ctx| {
                 let mut refusal = crate::nurbs::LaneRefusals::new();
@@ -394,7 +409,9 @@ fn one_pass_refuses_every_face_that_misses_its_vertices() {
 #[test]
 fn a_refused_plan_states_each_refused_lane_once() {
     let (mut topology, carriers) = quarter_rim(1.0e-3);
-    let Some(E5Pcurve::Nurbs { knots, .. }) = topology.pcurves.get_mut(&20) else {
+    let Some(E5PcurveKind::Nurbs { knots, .. }) =
+        topology.pcurves.get_mut(&20).map(|pcurve| &mut pcurve.kind)
+    else {
         panic!("spline facet");
     };
     knots.reverse();

@@ -851,3 +851,89 @@ fn an_arc_between_two_points_of_the_listed_edge_decides_by_its_side() {
         assert_eq!(edges.len(), if closes { 4 } else { 1 });
     }
 }
+
+#[test]
+fn crossing_circles_meet_at_two_points() {
+    let first = circle("first", [-24.0, 26.0], 36.0);
+    let second = circle("second", [34.0, 10.0], 37.0);
+    let points = carrier_intersections(&first, &second).unwrap();
+    assert_eq!(points.len(), 2, "{points:?}");
+    for point in points {
+        assert!((distance(point, [-24.0, 26.0]) - 36.0).abs() < 1e-9);
+        assert!((distance(point, [34.0, 10.0]) - 37.0).abs() < 1e-9);
+    }
+}
+
+#[test]
+fn a_stored_tangent_ellipse_and_conic_meet_at_one_point() {
+    let (major, minor) = (2.0, 1.0);
+    let oval = ellipse("oval", major, minor, 0.0);
+    for at in [0.4_f64, 1.1, 2.6, 4.0] {
+        let touch = [major * at.cos(), minor * at.sin()];
+        let normal = [minor * at.cos(), major * at.sin()];
+        let length = normal[0].hypot(normal[1]);
+        for (radius, side) in [(0.7, 1.0), (0.2, -1.0), (9.0, -1.0)] {
+            let center: [f64; 2] =
+                std::array::from_fn(|i| touch[i] + side * radius * normal[i] / length);
+            let round = circle("round", center, radius);
+            for (first, second) in [(&oval, &round), (&round, &oval)] {
+                let point = tangent_contact(first, second).unwrap().unwrap();
+                assert!(
+                    distance(point, touch) < 1e-6,
+                    "{at} {radius}: {point:?} {touch:?}"
+                );
+            }
+            let moved = circle("moved", center.map(|v| v + 0.05), radius);
+            assert_eq!(tangent_contact(&oval, &moved).unwrap(), None);
+        }
+    }
+}
+
+#[test]
+fn a_stored_ellipse_tangency_without_one_proved_contact_meets_where_its_carriers_do() {
+    let mut oval = ellipse("oval", 2.0, 1.0, 0.0);
+    oval.tangent_peers.insert(circle("round", [0.0; 2], 1.0).id);
+    let at = 1.1_f64;
+    let touch = [2.0 * at.cos(), at.sin()];
+    let normal = [at.cos(), 2.0 * at.sin()];
+    let length = normal[0].hypot(normal[1]);
+    for (gap, count) in [(1e-10, 0), (-1e-10, 2)] {
+        let center = std::array::from_fn(|i| touch[i] + (0.7 + gap) * normal[i] / length);
+        let points = intersections(&oval, &circle("round", center, 0.7)).unwrap();
+        assert_eq!(points.len(), count, "{gap}: {points:?}");
+        assert!(points.iter().all(|point| distance(*point, touch) < 1e-3));
+    }
+    for (radius, touches) in [
+        (1.0, [[0.0, 1.0], [0.0, -1.0]]),
+        (2.0, [[2.0, 0.0], [-2.0, 0.0]]),
+    ] {
+        let points = intersections(&oval, &circle("round", [0.0; 2], radius)).unwrap();
+        for touch in touches {
+            assert!(
+                points.iter().any(|point| distance(*point, touch) < 1e-6),
+                "{radius}: {points:?}"
+            );
+        }
+        assert!(points
+            .iter()
+            .all(|point| touches.iter().any(|touch| distance(*point, *touch) < 1e-6)));
+    }
+}
+
+#[test]
+fn many_interior_segments_stay_inside_the_work_limit() {
+    let count = 480_usize;
+    let curves: Vec<_> = (0..count)
+        .map(|index| {
+            let x = f64::from(u32::try_from(index).unwrap());
+            edge(&format!("s{index}"), line([x, 0.0], [x + 0.5, 0.5]))
+        })
+        .collect();
+    let mut budget = Budget {
+        work: WORK_LIMIT,
+        output: 0,
+        bytes: 0,
+        exhausted: false,
+    };
+    assert!(interior_line_trees(&curves, |_| false, |_| true, 1e-9, &mut budget).unwrap());
+}

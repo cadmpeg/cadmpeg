@@ -34,7 +34,8 @@ fn design_with_body_map(
     appearances: &[Record],
 ) -> EditableDecodeResult {
     let result = decode(f3d_with_occurrence_appearances(map, own, appearances));
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the design");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the design");
     assert!(validation.is_ok(), "{validation:#?}");
     result
 }

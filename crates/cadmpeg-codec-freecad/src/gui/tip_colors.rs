@@ -233,14 +233,7 @@ pub(super) fn bind(
 }
 
 fn providers_by_object(graph: &Graph) -> HashMap<&str, Provider<'_>> {
-    let mut properties = HashMap::<&str, HashMap<&str, &GuiPropertyRecord>>::new();
-    for property in &graph.properties {
-        properties
-            .entry(property.owner.as_str())
-            .or_default()
-            .entry(property.name.as_str())
-            .or_insert(property);
-    }
+    let mut properties = graph.properties_by_name();
     graph
         .providers
         .iter()
