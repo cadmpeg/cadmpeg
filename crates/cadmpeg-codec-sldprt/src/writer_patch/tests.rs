@@ -750,10 +750,8 @@ fn native_partition_patch_refuses_changed_face_colours_and_pcurves() {
     let mut changed = decoded.ir().clone();
     changed.geometry.faces[0].color =
         Some(cadmpeg_ir::topology::Color::new(0.2, 0.3, 0.4, 1.0).unwrap());
-    let error = super::patch_partition(&changed, annotations, source, 0.001, &ctx).unwrap_err();
-    assert!(error
-        .to_string()
-        .contains("cannot write changed face colours"));
+    let patched = super::patch_partition(&changed, annotations, source, 0.001, &ctx).unwrap();
+    assert!(patched.is_none());
     changed = decoded.ir().clone();
     if let Some(pcurve) = changed.geometry.pcurves.first_mut() {
         pcurve.geometry = cadmpeg_ir::geometry::pcurve::PcurveGeometry::Line(
@@ -779,10 +777,8 @@ fn native_partition_patch_refuses_changed_face_colours_and_pcurves() {
                 metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::default(),
             });
     }
-    let error = super::patch_partition(&changed, annotations, source, 0.001, &ctx).unwrap_err();
-    assert!(error
-        .to_string()
-        .contains("cannot write changed pcurve geometry or metadata"));
+    let patched = super::patch_partition(&changed, annotations, source, 0.001, &ctx).unwrap();
+    assert!(patched.is_none());
 }
 
 #[test]
@@ -844,4 +840,23 @@ fn every_pass_of_a_write_patches_against_one_partition_decode() {
         Err(cadmpeg_core::CodecError::ResourceLimit(_))
     ));
     assert_eq!(passes(admitted, 3).unwrap(), [true; 3]);
+}
+
+#[test]
+fn a_changed_face_colour_keeps_the_stored_history() {
+    let mut bytes = sldprt_with_body(&untyped_triangle_body());
+    bytes.extend(crate::test_support::container::make_block(
+        0x42,
+        "swXmlContents/KeyWords",
+        br#"<Keywords><Extrusion Name="Boss" Type="BossExtrude" id="7"><Dimension Name="Depth">12mm</Dimension></Extrusion></Keywords>"#,
+    ));
+    let bytes = crate::test_support::container::native_envelope_fixture(&bytes);
+    let decoded = SldprtCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .unwrap();
+    let mut decoded = EditableDecodeResult::from(decoded);
+    decoded.ir_mut().geometry.faces[0].color =
+        Some(cadmpeg_ir::topology::Color::new(0.2, 0.3, 0.4, 1.0).unwrap());
+    let written = crate::test_support::write_patched(decoded.ir(), decoded.source_fidelity());
+    crate::test_support::design::feature(written.ir(), "Boss");
 }
