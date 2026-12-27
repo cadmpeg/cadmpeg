@@ -167,6 +167,7 @@ fn count_design_occurrences(
                     .chain(excluded)
                     .flat_map(|term| term.seeds.as_slice())
                     .for_each(&mut check),
+                Picks::Unread => {}
             }
             Ok(())
         }

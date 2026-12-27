@@ -1278,7 +1278,7 @@ fn split_part_datum_plane_preserves_dependency_with_inactive_path_control() {
         if name == "partstudios/studio/bodydetails/2.json" {
             state2 = buf.clone();
         } else if name == "partstudios/studio/bodydetails/index.json" {
-            buf = br#"[2,3]"#.to_vec();
+            buf = b"[2,3]".to_vec();
         } else if name.ends_with("/features.json") {
             let mut value: Value = cadmpeg_core::serde_erase::json::from_slice(&buf).unwrap();
             value["features"][2]["featureType"] = json!("split");

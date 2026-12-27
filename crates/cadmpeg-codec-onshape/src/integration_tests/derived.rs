@@ -1211,7 +1211,7 @@ fn derived_fallback_name_does_not_bind_second_body_to_sole_part() {
                 }]);
                 buf = json::to_vec(&val).unwrap();
             } else if name == bodydetails_index {
-                buf = br#"[0]"#.to_vec();
+                buf = b"[0]".to_vec();
             } else if name == ref_features {
                 let mut val: Value = json::from_slice(&buf).unwrap();
                 val["features"] = json!([]);
