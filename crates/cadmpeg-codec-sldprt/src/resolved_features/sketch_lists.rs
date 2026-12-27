@@ -13,6 +13,7 @@
 //! point record or a curve record"). A curve record of curve type `2` states a
 //! spline by its knot vector and control points.
 
+use super::curve_cells::{is_identity, locus_at, marker_locus, shorter_head_locus, Locus};
 use super::lane_cache::LaneScanCache;
 use super::profiles::DEGENERATE_LINE_PLACEHOLDER;
 use super::SKETCH_ANGLE_TOLERANCE;
@@ -29,6 +30,7 @@ use crate::loss::SldprtLossCode;
 use crate::records::{FeatureInputLane, SketchInputEntity};
 use crate::stored::NATIVE_TO_IR;
 use cadmpeg_core::decode::View;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::eval::{nurbs_contains_point, SpanBasis};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
@@ -62,9 +64,9 @@ const SELECTOR: usize = head::SELECTOR;
 /// The selector bit of a helper record. What the indices of a curve record
 /// with this bit set select is open item EV-27.
 const SELECTOR_OPEN_BIT: u16 = 1;
-/// The selector bits a helper line, arc or circle record can set: bit 0,
-/// bit 2 and the construction bit 3 (`1`, `5`, `13`).
-const HELPER_CURVE_SELECTOR_BITS: u16 = 0b1101;
+/// The selector bit of a record that the sketch made. With bit 0 it is the
+/// record of a deleted entity, whatever other bits the selector sets.
+const SELECTOR_MADE_BIT: u16 = 4;
 const SELECTOR_CONSTRUCTION_BIT: u16 = 8;
 const STATE: usize = head::STATE;
 const STATE_OUTSIDE_PROFILE: u16 = 0;
@@ -72,8 +74,6 @@ const ROSTER_SELECTORS: [u16; 2] = [4, 12];
 /// The head words a curve record of a sketch's profile can hold in place of
 /// the schema version, which no reader reads (open item EV-16).
 const UNREAD_HEAD_WORDS: [u16; 3] = [0x0018, 0x0019, 0x001b];
-const OBJECT_INDEX_LOCUS: [u8; 4] = [0x05, 0x00, 0x01, 0x00];
-const PROFILE_LOCUS: [u8; 4] = [0x04, 0x00, 0x02, 0x00];
 /// Where a curve record's f64 `-1` stands after its fields start.
 const MINUS_ONE: usize = arc::MINUS_ONE - arc::START;
 const SENSE: usize = arc::SENSE - arc::START;
@@ -114,8 +114,8 @@ const F64_MINUS_THOUSAND: [u8; 8] = [0, 0, 0, 0, 0, 0x40, 0x8f, 0xc0];
 /// Where a spline's u32 knot count stands after its second f64 `-1000`.
 const SPLINE_KNOT_COUNT: usize = 62;
 /// The u32 after the eight zero bytes that follow a spline's second f64
-/// `-1000`: `13` where the spline has tangency controls.
-const KNOT_WORDS: [u32; 2] = [9, 13];
+/// `-1000`: `13` where the spline has tangency controls. Bit 1 of `15` is open item DI-5389.
+const KNOT_WORDS: [u32; 3] = [9, 13, 15];
 const CONTROL_POINT_LEN: usize = 24;
 
 /// The head form of a sketch record (`docs/formats/sldprt.md`, "Sketch
@@ -172,9 +172,7 @@ impl RecordHead {
                 != head48::ATTRIBUTE_WORD_VALUE
             || at(head48::KIND, 4)? == F32_MINUS_ONE
             || u16_at(head48::ZERO_WORD)? != head48::ZERO_WORD_VALUE
-            || ![PROFILE_LOCUS, OBJECT_INDEX_LOCUS]
-                .iter()
-                .any(|locus| at(head48::LOCUS, 4) == Some(&locus[..]))
+            || shorter_head_locus(payload, offset).is_none()
         {
             return None;
         }
@@ -452,7 +450,7 @@ impl SketchRecordLists {
         let locus = offset.checked_add(RecordHead::at(payload, offset).locus)?;
         let object_indices = form.is_some()
             && points.contains(&None)
-            && payload.get(locus..locus.checked_add(4)?)? == OBJECT_INDEX_LOCUS;
+            && locus_at(payload, locus) == Some(Locus::Geometry);
         (ends[0] != ends[1] && !object_indices).then_some(points)
     }
 
@@ -627,6 +625,22 @@ fn sketch_at(payload: &[u8], heads: &[usize], first: usize) -> Option<SketchReco
     })
 }
 
+/// The line records of the sketch that holds the record at `offset`, in the order in which a line
+/// handle counts them. The first run of its curves holds the lines, projected ones among them, and
+/// the u32 before the flag and the identifiers of its first record counts them.
+pub(crate) fn line_records(payload: &[u8], offset: usize) -> Option<Vec<usize>> {
+    let lists = SketchRecordLists::new(payload);
+    let list = lists.lists.get(lists.list_of(offset)?)?;
+    let first = *list.curves.first()?;
+    let count = View::u32_le_at(payload, first.checked_sub(SKETCH_HEADER_LEN)?)?;
+    let lines = list.curves.get(..usize::try_from(count).ok()?)?;
+    let line = |&record: &usize| {
+        external_record(payload, record)
+            || matches!(framed_curve(payload, record), Some((_, FramedCurve::Line)))
+    };
+    lines.iter().all(line).then(|| lines.to_vec())
+}
+
 /// The record count *N* that the 14-byte header before the record at `head`
 /// states, where the header is a sketch's: *N* from 1 to the cap, a u16 flag
 /// `0` or `1`, and u16 `0` at +8.
@@ -682,7 +696,7 @@ fn unread_head_record(payload: &[u8], offset: usize) -> Option<u16> {
         .filter(|word| UNREAD_HEAD_WORDS.contains(word))?;
     (at(head::ATTRIBUTE_MINUS_ONE, 4) == Some(&F32_MINUS_ONE[..])
         && at(head::MINUS_ONE, 4) == Some(&F32_MINUS_ONE[..])
-        && matches!(at(head::LOCUS, 4), Some(locus) if locus == PROFILE_LOCUS || locus == OBJECT_INDEX_LOCUS)
+        && marker_locus(payload, offset).is_some()
         && at(arc::MINUS_ONE, 8) == Some(&F64_MINUS_ONE[..]))
     .then_some(word)
 }
@@ -861,8 +875,8 @@ fn framed_curve(payload: &[u8], offset: usize) -> Option<(usize, FramedCurve)> {
     }
 }
 
-/// The two endpoint indices of the line record at `offset` whose selector is
-/// `1`, `5` or `13` and whose u32 at +17 is `0`, the value of a point. A shorter head has another
+/// The two endpoint indices of the line record at `offset` whose selector
+/// is that of a helper ([`helper_curve_selector`]) and whose u32 at +17 is `0`, the value of a point. A shorter head has another
 /// value there.
 fn helper_line(payload: &[u8], offset: usize) -> Option<[usize; 2]> {
     if RecordHead::at(payload, offset).form != HeadForm::Head64 {
@@ -870,8 +884,7 @@ fn helper_line(payload: &[u8], offset: usize) -> Option<[usize; 2]> {
     }
     let fields = curve_fields(payload, offset)?;
     let selector = record_selector(payload, offset)?;
-    let helper = selector & !HELPER_CURVE_SELECTOR_BITS == 0;
-    let open = helper && selector & SELECTOR_OPEN_BIT != 0;
+    let open = helper_curve_selector(selector);
     let line = sense_word(payload, offset, fields)? & LINE_TYPE_MASK == 0;
     let valueless =
         View::u32_le_at(payload, offset.checked_add(kind_offset(payload, offset))?)? == 0;
@@ -1055,7 +1068,7 @@ pub(super) fn identifier_trailer_line(payload: &[u8], offset: usize) -> bool {
         && matches!(curve_form(payload, offset), Some(CurveForm::Line { .. }))
         && match (word(line::TRAILER), word(line::RECORD_ID)) {
             (Some(1), Some(_)) => true,
-            (Some(0), Some(identity)) => identity != 0 && identity != u32::MAX,
+            (Some(0), Some(identity)) => is_identity(identity),
             _ => false,
         }
 }
@@ -1098,10 +1111,8 @@ pub(crate) fn helper_record(
     let open = selector & SELECTOR_OPEN_BIT != 0;
     if curve_fields(payload, offset).is_some() {
         let listed = shorter_head_record(payload, offset) || lists.record(offset).is_some();
-        let open_helper = open
-            && selector & !HELPER_CURVE_SELECTOR_BITS == 0
-            && line_or_arc_record(payload, offset)
-            && listed;
+        let open_helper =
+            helper_curve_selector(selector) && line_or_arc_record(payload, offset) && listed;
         let construction_helper =
             selector == SELECTOR_CONSTRUCTION_BIT && line_or_arc_record(payload, offset);
         return (open_helper || construction_helper).then_some(Helper::Stated);
@@ -1119,6 +1130,13 @@ pub(crate) fn helper_record(
         0 if selector == 0 => Some(Helper::SelectorZero),
         _ => None,
     }
+}
+
+/// Whether a line, arc or circle record of `selector` is a helper by bit 0: the
+/// record of a deleted entity, or a record of selector `1` or `9`.
+fn helper_curve_selector(selector: u16) -> bool {
+    let bits = SELECTOR_OPEN_BIT | SELECTOR_MADE_BIT;
+    selector & bits == bits || selector & !SELECTOR_CONSTRUCTION_BIT == SELECTOR_OPEN_BIT
 }
 
 /// Whether the curve record at `offset` is a line or an arc or a full circle:
@@ -1333,7 +1351,7 @@ fn read_spatial_spline(payload: &[u8], fields: usize) -> Result<SplineRecord<3>,
     }
     let word = View::u32_le_at(payload, add(at, 8)?).ok_or(TRUNCATED)?;
     if bytes(at, 8)? != [0; 8] || !KNOT_WORDS.contains(&word) {
-        return Err("no eight zero bytes and u32 9 or 13 follow the two f64 -1000");
+        return Err("no eight zero bytes and u32 9, 13 or 15 follow the two f64 -1000");
     }
     at = add(at, SPLINE_KNOT_COUNT)?;
     let knot_count = u32_at(at)?;
@@ -1436,14 +1454,10 @@ pub(crate) fn report_unread_records<'map>(
             .into_iter()
             .collect::<Vec<_>>()
             .join(", ");
-        let offsets = heads
-            .iter()
-            .map(|&(offset, _)| offset.to_string())
-            .collect::<Vec<_>>()
-            .join(", ");
+        let offsets = NamedCount::of(heads.iter().map(|(offset, _)| offset));
         losses.push(SldprtLossCode::SketchRecordHeadUnread.note(format!(
             "{} sketch curve records of lane {} head {words}; the curves they state join no sketch curve, at {offsets}",
-            heads.len(),
+            offsets.count(),
             lane.id
         )));
     }

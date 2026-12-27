@@ -191,12 +191,17 @@ fn each_stored_draft_curve_and_point_is_a_native_feature() {
 fn an_object_that_another_layer_states_is_no_draft_feature() {
     let text = ("draftobjects.shapestring", "ShapeString");
     let resource = r#"<Property name="PathResource" type="App::PropertyString"><String value="Model"/></Property>"#;
-    let cases: [(&str, (&str, &str), &[&str]); 4] = [
+    let cases: [(&str, (&str, &str), &[&str]); 5] = [
         ("Part::Part2DObjectPython", text, &[SHAPE, resource]),
         ("Part::Part2DObjectPython", text, &[]),
         (
             "Part::FeaturePython",
             ("draftobjects.array", "Array"),
+            &[SHAPE],
+        ),
+        (
+            "Part::FeaturePython",
+            ("draftobjects.patharray", "PathArray"),
             &[SHAPE],
         ),
         ("Part::FeaturePython", ("another.module", "Text"), &[SHAPE]),

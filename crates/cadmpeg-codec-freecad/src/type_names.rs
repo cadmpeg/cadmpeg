@@ -39,33 +39,6 @@ pub(crate) fn is_primitive(kind: &str) -> bool {
     )
 }
 
-pub(crate) fn is_link_property_type(type_name: &str) -> bool {
-    matches!(
-        type_name,
-        "App::PropertyLink"
-            | "App::PropertyLinkChild"
-            | "App::PropertyLinkGlobal"
-            | "App::PropertyLinkHidden"
-            | "App::PropertyLinkList"
-            | "App::PropertyLinkListChild"
-            | "App::PropertyLinkListGlobal"
-            | "App::PropertyLinkListHidden"
-            | "App::PropertyLinkSub"
-            | "App::PropertyLinkSubChild"
-            | "App::PropertyLinkSubGlobal"
-            | "App::PropertyLinkSubHidden"
-            | "App::PropertyLinkSubList"
-            | "App::PropertyLinkSubListChild"
-            | "App::PropertyLinkSubListGlobal"
-            | "App::PropertyLinkSubListHidden"
-            | "App::PropertyXLink"
-            | "App::PropertyXLinkList"
-            | "App::PropertyXLinkSub"
-            | "App::PropertyXLinkSubHidden"
-            | "App::PropertyXLinkSubList"
-    )
-}
-
 pub(crate) fn is_datum_object(kind: &str) -> bool {
     is_datum(kind)
 }

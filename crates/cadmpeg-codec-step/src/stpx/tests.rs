@@ -3,6 +3,7 @@
 
 use std::io::{Cursor, Write};
 
+use cadmpeg_check::validate::validate_neutral;
 use cadmpeg_core::decode::InspectOptions;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
@@ -10,7 +11,6 @@ use cadmpeg_ir::codec::{Codec, Confidence, DecodeOptions};
 use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinitionKind, Storage};
-use cadmpeg_ir::validate::validate_neutral;
 use cadmpeg_ir::DecodeFailure;
 
 use crate::codec::StepCodec;

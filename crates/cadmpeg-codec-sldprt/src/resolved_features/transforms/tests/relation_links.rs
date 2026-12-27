@@ -112,7 +112,8 @@ fn ambiguous_driving_point_distance_does_not_assign_solver_points() {
     assert!(inferred_point_coordinates_by_index(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &lane,
-        "feature-native"
+        "feature-native",
+        &mut Vec::new(),
     )
     .unwrap()
     .is_empty());

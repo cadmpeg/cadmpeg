@@ -23,11 +23,11 @@ use crate::design::decode::scopes::extrude::{
 use crate::layout::{
     assembly_operand_path_wrapper as path_wrapper, surface_ruled_controls as ruled_controls,
 };
-use crate::validate::type_table;
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
+use cadmpeg_f3d_native::records::entity_header::type_table;
 use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
 use cadmpeg_f3d_native::records::feature::scope::{
     DesignJointOriginTransform, DesignParameterScope,
@@ -36,31 +36,69 @@ use cadmpeg_f3d_native::records::feature::work_geometry::joint_origin::DirectJoi
 use cadmpeg_f3d_native::records::topology::construction::{
     DesignConstructionOperandGroup, DesignGroupEntity,
 };
-use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::topology::extrude_selection::{
+    DesignExtrudeFaceRole, DesignOperandRole,
+};
 use cadmpeg_f3d_native::{ids, records};
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
 use std::collections::HashSet;
 
+/// Whether each of `rows` names one of `groups` that no earlier row names and
+/// that `holds` with the row.
+fn hold_one_group_each<'a, Row>(
+    rows: &[Row],
+    groups: &(impl Iterator<Item = &'a DesignConstructionOperandGroup> + Clone),
+    group_of: fn(&Row) -> u32,
+    holds: impl Fn(&DesignConstructionOperandGroup, &Row) -> bool,
+) -> bool {
+    let mut held = HashSet::new();
+    rows.iter().all(|row| {
+        let index = group_of(row);
+        let mut named = groups.clone().filter(|group| group.record_index == index);
+        let (Some(group), None) = (named.next(), named.next()) else {
+            return false;
+        };
+        held.insert(index) && group.frame.auxiliary_records.len() == 2 && holds(group, row)
+    })
+}
+
+fn is_sole_member(group: &DesignConstructionOperandGroup, record_index: u32) -> bool {
+    matches!(group.members(), [member] if member.value == record_index)
+}
+
 pub(super) fn extrude_limit_faces_hold<'a>(
     scope: &DesignParameterScope,
     groups: &(impl Iterator<Item = &'a DesignConstructionOperandGroup> + Clone),
 ) -> bool {
-    let mut held = HashSet::new();
-    scope.extrude_limit_faces().iter().all(|limit| {
-        let mut named = groups
-            .clone()
-            .filter(|group| group.record_index == limit.group_record_index);
-        let (Some(group), None) = (named.next(), named.next()) else {
-            return false;
-        };
-        held.insert(limit.group_record_index)
-            && group.extrude_face_role().is_some()
-            && matches!(group.members(), [member] if member.value == limit.record_index)
-            && group.frame.auxiliary_records.len() == 2
-            && !limit.own.is_same_occurrence(&limit.target)
-            && limit.face.entity == DesignGroupEntity::Face
-    })
+    hold_one_group_each(
+        scope.extrude_limit_faces(),
+        groups,
+        |limit| limit.group_record_index,
+        |group, limit| {
+            group.extrude_face_role().is_some()
+                && is_sole_member(group, limit.record_index)
+                && !limit.own.is_same_occurrence(&limit.target)
+                && limit.face.entity == DesignGroupEntity::Face
+        },
+    )
+}
+
+pub(super) fn extrude_limit_vertices_hold<'a>(
+    scope: &DesignParameterScope,
+    groups: &(impl Iterator<Item = &'a DesignConstructionOperandGroup> + Clone),
+) -> bool {
+    hold_one_group_each(
+        scope.extrude_limit_vertices(),
+        groups,
+        |limit| limit.group_record_index,
+        |group, limit| {
+            group.extrude_face_role() == Some(DesignExtrudeFaceRole::Termination)
+                && is_sole_member(group, limit.record_index)
+                && !limit.own.is_same_occurrence(&limit.target)
+                && limit.slot >= 0
+        },
+    )
 }
 
 pub(super) fn extrude_profile_places_hold<'a>(
@@ -118,19 +156,12 @@ fn places_hold<'a>(
     groups: &(impl Iterator<Item = &'a DesignConstructionOperandGroup> + Clone),
     selects: fn(&DesignConstructionOperandGroup) -> bool,
 ) -> bool {
-    let mut held = HashSet::new();
-    stored.iter().all(|places| {
-        let mut named = groups
-            .clone()
-            .filter(|group| group.record_index == places.group_record_index);
-        let (Some(group), None) = (named.next(), named.next()) else {
-            return false;
-        };
-        held.insert(places.group_record_index)
-            && selects(group)
-            && group.frame.auxiliary_records.len() == 2
-            && places.own.keys != places.source.keys
-    })
+    hold_one_group_each(
+        stored,
+        groups,
+        |places| places.group_record_index,
+        |group, places| selects(group) && places.own.keys != places.source.keys,
+    )
 }
 
 pub(super) fn ruled_surface_operation_valid(
@@ -336,7 +367,7 @@ pub(super) fn validate_parameter_scopes(
                             && stream_types.get(u64::from(record_index)).is_some_and(|(guid, version)| {
                                 guid.eq_ignore_ascii_case(records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID) && version == frame.version
                             })
-                            && type_table(native, native_stream).iter().flat_map(|row| row.entities.values()).filter(|id| **id == u64::from(record_index)).count() == 1
+                            && type_table(&native.design_types, native_stream).iter().flat_map(|row| row.entities.values()).filter(|id| **id == u64::from(record_index)).count() == 1
                             && native.design_record_headers.iter().filter(|header| design_stream(&header.id) == native_stream && header.byte_offset > frame.primary_offset).map(|header| header.byte_offset).min().is_none_or(|next| frame.end_offset <= next)
                     })
                 })
@@ -1815,6 +1846,7 @@ pub(super) fn validate_parameter_scopes(
                     .is_some_and(|prologue| extrude_target_words_admitted(words, prologue))
             })
             && extrude_limit_faces_hold(scope, &scope_groups)
+            && extrude_limit_vertices_hold(scope, &scope_groups)
             && scope.extrude_opposed_normal().is_none_or(|opposed| {
                 scope
                     .extrude_prologue()

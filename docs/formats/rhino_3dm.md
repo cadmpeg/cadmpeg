@@ -2517,8 +2517,8 @@ tolerances and of the distances from the position to those endpoints. An edge
 tolerance is the largest model-space tolerance of the trims on the edge.
 
 A boundary of type `-1` gives a loop without a role in CADIR. A permutation of
-another length than its trims pairs none of them; CADIR reports it and keeps
-each trim on its own edge.
+another length than its trims, also an empty one, pairs none of them; CADIR
+reports it and keeps each trim on its own edge.
 
 A face that does not read is given up alone, with a loss. Its mated trims keep
 their places in the shell permutation, and an edge curve that one of them stores
@@ -3036,9 +3036,9 @@ The decoder states the two apart. The `visible` flag of a body, a mesh, or the
 binding of a free carrier is the object's flag, and is false where an instance
 reference that the object is decoded through is hidden by its own flag or its
 layer. The layer's flag is the `visible` flag of the presentation layer that
-lists the item. Objects that share a UUID and differ in their display are on no
-presentation layer, and the `visible` flag of an object with a shared UUID is
-also false where its own layer is hidden.
+lists the item. Each object is on its own layer, also where it shares its UUID
+with another object. The `visible` flag of an object with a shared UUID is also
+false where its own layer is hidden.
 Each color, material, linetype, plot color, and plot weight uses the object
 value only when its selector selects the object; otherwise it uses the layer or
 document value.
@@ -4424,11 +4424,18 @@ written as that class in V4: a capped or multi-profile value is translated to
 
 Source validity requires a positive profile count and a profile object, a
 finite nonzero path, `0 <= trim[0] < trim[1] <= 1`, a unit `up` perpendicular
-to the path, and unit present miter normals whose local-Z component is greater
+to the path (both within the square root of the double-precision epsilon,
+`1.490116119385e-8`), and unit present miter normals whose local-Z component is greater
 than `1/64`. A nil profile wrapper is readable, but it yields profile count
 zero and is source-invalid. CADIR retains that bounded source record instead
 of admitting typed extrusion geometry. A typed extrusion also requires the
 profile to have an exact NURBS representation and to lie in the profile plane.
+
+The path domain and `transposed` state the parameters of the side surface and do
+not change its shape. CADIR states each side surface with the profile along U
+and the path along V over `[0, 1]`, the parameters of its extrusion
+construction. With unequal miters the end profile is not a translation of the
+start profile, and CADIR states the side surface as a ruled NURBS surface alone.
 
 Miter vectors are serialized even when their presence flags are false. Minor
 1 appends `i32 profile count`. Minor 2 appends bottom and top cap booleans.
@@ -4452,16 +4459,18 @@ analysis mesh object
 null object
 ```
 
-The first two objects are null or `ON_Mesh`; a non-null wrong class rejects the
-optional cache. The third object is consumed and discarded. A null object
+The first two objects are null or `ON_Mesh`; a non-null wrong class empties the
+slot. The third object is consumed and discarded. A null object
 wrapper is an `OPENNURBS_CLASS` long chunk containing only a class-UUID child
 whose UUID is nil; it has no class-data or class-end child. A non-null nested
 mesh carries the section 7.2.3 userdata item, and its accepted double vertices
 are transferred to the mesh tessellation before document-unit scaling. The
 cache reader consumes these three slots and skips any remaining bytes through
 the bounded userdata payload end. The cache is display data and does not alter
-analytic extrusion geometry. A malformed cache is discarded while the
-extrusion remains admissible.
+analytic extrusion geometry. A slot that does not hold a readable mesh is
+empty and charges `brep.mesh-cache-degraded`; the other slots stand. A cache
+whose framing does not read is discarded. The extrusion remains admissible in
+both cases.
 If an admitted nested mesh has a recognized userdata item whose payload is
 rejected, the failure is local to that item: the mesh slot remains a typed
 tessellation, no n-gon grouping is admitted, and the cache remains admitted.
@@ -4484,6 +4493,11 @@ For minor below 1, profile count defaults to one when a profile exists and
 zero otherwise. For minor below 2, closed outer profiles default both caps to
 true; otherwise both defaults are false. The mesh cache is display data and is
 not analytic extrusion geometry.
+
+CADIR states a capped extrusion as one body with one shell: a lateral face for
+each profile and a plane face for each cap. Two caps make the body a solid, one
+cap makes it a sheet. A lateral face has its seam where the profile starts. An
+extrusion without caps gives its lateral surfaces and no body.
 
 A multiple-profile extrusion stores a polycurve whose segment count is the
 profile count. Profile segments are closed and contain one outer segment
@@ -6963,7 +6977,11 @@ f64 angle tolerance in radians
 
 Length-unit codes are 0 none, 1 microns, 2 millimeters, 3 centimeters,
 4 meters, 5 kilometers, 6 microinches, 7 mils, 8 inches, 9 feet, and 10
-miles. The version-1 reader also accepts these legacy presentation records:
+miles. CADIR reads the lengths as millimetres and charges
+`geometry.length-unit-assumed` where the code is 0 or unknown, or where the
+record is absent or does not read.
+
+The version-1 reader also accepts these legacy presentation records:
 
 ```text
 long TCODE_NAMED_CPLANE
@@ -8017,7 +8035,9 @@ stubs of the other part kinds have no links.
 An instance expansion that a member stops is rejected as a whole, and the
 reference stays as its product occurrence. A definition member that does not
 decode is given up once as an `object-record` part when no expansion that the
-document keeps decodes it. A member that the instance entity bound refuses
+document keeps decodes it. An annotation, a dimension, or a detail that is a
+definition member is in no expansion: the expansion holds the other members,
+and the member charges `reference.annotation-not-placed` once. A member that the instance entity bound refuses
 stays as its object record.
 
 The cause of the give-up selects the charge of the part:

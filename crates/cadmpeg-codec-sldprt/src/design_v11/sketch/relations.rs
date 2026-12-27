@@ -20,7 +20,7 @@ use cadmpeg_ir::design::stated_relation::{
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::scalar::Angle;
 
-use super::Context;
+use super::{Context, Sketches};
 use crate::design_read::parameters::Parameter;
 use crate::design_read::relations::{
     SketchConstraint, SketchConstraintDefinitionInput as Kind, SketchNativeOperand,
@@ -36,7 +36,25 @@ pub(super) struct Minted {
 }
 
 impl Minted {
-    pub(super) fn push(&mut self, parameter: DesignParameter) {
+    /// Enters `binding` of a dimension that is `driving` in the tables of the
+    /// sketches.
+    pub(super) fn bind(
+        &mut self,
+        (parameter, quantity, made): Binding,
+        driving: Option<bool>,
+        context: &Context<'_>,
+        out: &mut Sketches,
+    ) {
+        if driving == Some(false) && context.entries.contains(&parameter) {
+            out.references.insert(parameter.clone());
+        }
+        out.bound.insert(parameter, quantity);
+        if let Some(made) = made {
+            self.push(made);
+        }
+    }
+
+    fn push(&mut self, parameter: DesignParameter) {
         self.ids.insert(parameter.id.clone());
         self.names.extend(parameter.name.clone());
         self.parameters.push(parameter);
@@ -132,7 +150,14 @@ impl Relations<'_> {
         let Some(quantity) = quantity else {
             return (None, None, true);
         };
-        let Some(binding) = self.binding(parameter, quantity, constraint.driving, minted) else {
+        let binding = binding(
+            self.context,
+            self.owner,
+            (parameter, quantity),
+            constraint.driving,
+            minted,
+        );
+        let Some(binding) = binding else {
             let value = source
                 .and_then(|source| source.stored(quantity))
                 .and_then(|value| ScalarDimension::literal(value, quantity));
@@ -142,49 +167,44 @@ impl Relations<'_> {
         (value, Some(binding), false)
     }
 
-    fn binding(
-        &self,
-        parameter: &ParameterId,
-        quantity: Quantity,
-        driving: Option<bool>,
-        minted: &Minted,
-    ) -> Option<Binding> {
-        if self.context.entries.contains(parameter) || minted.ids.contains(parameter) {
-            return Some((parameter.clone(), quantity, None));
-        }
-        if driving != Some(false) {
-            return None;
-        }
-        let source = self.context.records.parameter(parameter);
-        let name = source
-            .and_then(|source| NonBlankString::new(source.name.clone()))
-            .filter(|name| {
-                self.context
-                    .entries
-                    .owned(self.owner, name.as_str())
-                    .is_none()
-                    && !minted.names.contains(name)
-            });
-        Some((
-            parameter.clone(),
-            quantity,
-            Some(crate::design_v11::driven::parameter(
-                parameter,
-                source,
-                quantity,
-                self.context.scope,
-                self.owner,
-                name,
-            )),
-        ))
-    }
-
     fn record(&self, operand: &StoredOperand<'_>) -> Option<SketchEntityId> {
         if operand.kind.as_str().ends_with(":unresolved") {
             return None;
         }
         self.records.get(operand.record?).map(|id| (*id).clone())
     }
+}
+
+/// The parameter of the dimension `parameter` of a sketch that `owner` owns:
+/// the one of the design, or a driven one that a reference dimension mints.
+pub(super) fn binding(
+    context: &Context<'_>,
+    owner: &FeatureId,
+    (parameter, quantity): (&ParameterId, Quantity),
+    driving: Option<bool>,
+    minted: &Minted,
+) -> Option<Binding> {
+    if context.entries.contains(parameter) || minted.ids.contains(parameter) {
+        return Some((parameter.clone(), quantity, None));
+    }
+    if driving != Some(false) {
+        return None;
+    }
+    let source = context.records.parameter(parameter);
+    let name = source
+        .and_then(|source| NonBlankString::new(source.name.clone()))
+        .filter(|name| {
+            context.entries.owned(owner, name.as_str()).is_none() && !minted.names.contains(name)
+        });
+    let made = crate::design_v11::driven::parameter(
+        parameter,
+        source,
+        quantity,
+        context.scope,
+        owner,
+        name,
+    );
+    Some((parameter.clone(), quantity, Some(made)))
 }
 
 /// The native relation families of a dimension whose quantity their class
