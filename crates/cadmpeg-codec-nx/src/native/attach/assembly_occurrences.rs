@@ -214,7 +214,7 @@ pub(super) fn attach(
             .collect::<Vec<_>>()
             .join(", ");
         losses.push(NxLossCode::AssemblyPlacementFrameUnresolved.note(format!(
-            "Refused {} NX assembly placement frame(s) with a mirrored or non-rigid matrix at offset(s): {offsets}.",
+            "Refused {} NX assembly placement frame(s) with a mirrored, non-rigid, or non-positive weight matrix at offset(s): {offsets}.",
             refused.len()
         )));
     }
@@ -357,13 +357,8 @@ pub(super) fn attach(
             }
         };
         let id = occurrence_id(&scope, &format!("placement-{}", placement.source_offset))?;
-        let transform = placement.transform().and_then(|t| {
-            if length_scale == 1.0 {
-                Some(t)
-            } else {
-                t.scaled_translation(cadmpeg_ir::scalar::PositiveReal::new(length_scale)?)
-            }
-        });
+        let transform =
+            scale_placement_transform(&placement.id, placement.transform(), length_scale, losses);
         let mut occurrence = Occurrence::new(id.clone(), definition, transform);
         occurrence.name = name;
         occurrence.native_ref = native_record_id(placement.id.clone());
@@ -423,9 +418,32 @@ pub(super) fn attach(
     Ok(())
 }
 
+fn scale_placement_transform(
+    placement_id: &str,
+    transform: Option<Transform>,
+    length_scale: f64,
+    losses: &mut Vec<LossNote>,
+) -> Option<Transform> {
+    let transform = transform?;
+    if length_scale == 1.0 {
+        return Some(transform);
+    }
+    let scaled = cadmpeg_ir::scalar::PositiveReal::new(length_scale)
+        .and_then(|scale| transform.scaled_translation(scale));
+    if scaled.is_none() {
+        losses.push(NxLossCode::AssemblyPlacementFrameUnresolved.note(format!(
+            "Dropped transform of NX placement {placement_id}: scaling translation by {length_scale} overflowed finite coordinates."
+        )));
+    }
+    scaled
+}
+
 #[cfg(test)]
 mod tests {
-    use super::ExternalFilenames;
+    use cadmpeg_ir::transform::Transform;
+
+    use super::{scale_placement_transform, ExternalFilenames};
+    use crate::report::NxLossCode;
 
     #[test]
     fn repeated_directories_resolve_by_one_exact_basename() {
@@ -443,5 +461,24 @@ mod tests {
             None
         );
         assert_eq!(ExternalFilenames::new(["widget.step"]).of("Widget"), None);
+    }
+
+    #[test]
+    fn scaled_translation_overflow_records_a_loss() {
+        let huge = Transform::affine([
+            [1.0, 0.0, 0.0, f64::MAX / 2.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+        ])
+        .unwrap();
+        let mut losses = Vec::new();
+        assert_eq!(
+            scale_placement_transform("nx:assembly:placement#42", Some(huge), 25.4, &mut losses),
+            None
+        );
+        assert!(losses.iter().any(|loss| {
+            loss.code == NxLossCode::AssemblyPlacementFrameUnresolved.kind()
+                && loss.message.contains("nx:assembly:placement#42")
+        }));
     }
 }

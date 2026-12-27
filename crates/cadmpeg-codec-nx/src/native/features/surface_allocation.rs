@@ -88,7 +88,7 @@ impl<'de> Deserialize<'de> for FeatureSurfaceConstructionPayload {
                 let Some(index) = u32::try_from(i).ok().and_then(|i| first.checked_add(i)) else {
                     return true;
                 };
-                b.id != format!("{store}:block#{index}")
+                b.id != crate::container::OffsetBlockId::mint_in_store(store, index)
             })
         {
             return Err(serde::de::Error::custom(

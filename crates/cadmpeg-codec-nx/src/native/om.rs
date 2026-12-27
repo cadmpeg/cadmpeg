@@ -4874,56 +4874,64 @@ fn evaluate_expression_graphs(expressions: &mut [ParameterFormula]) {
         *bound.get(&((scope.source_table.as_str(), &scope.unit), name))?
     };
     let own = |index: usize| bind(index, expressions[index].name.as_str()) == Some(index);
+    enum ParsedFormula<'a> {
+        Tree(cadmpeg_ir::design::expr::Node<&'a str>),
+        Tokens(Vec<(usize, crate::formula::Token<'a>)>),
+    }
     let mut values = Vec::with_capacity(expressions.len());
     let mut formulas = Vec::with_capacity(expressions.len());
     for (index, expression) in expressions.iter().enumerate() {
         let value = expression.value.filter(|_| own(index));
         let formula = (value.is_none() && own(index))
             .then(|| {
-                let parsed = crate::formula::arithmetic(&expression.expression);
-                let refs: Vec<String> = if let Some(tree) = &parsed {
-                    tree.references()
-                        .into_iter()
-                        .map(|n| (**n).to_owned())
-                        .collect()
-                } else {
-                    crate::formula::references(&expression.expression)
-                        .unwrap_or_default()
-                        .into_iter()
-                        .map(str::to_owned)
-                        .collect()
+                let toks = crate::formula::tokens(&expression.expression)?;
+                let parsed = match crate::formula::arithmetic_from_tokens(&toks) {
+                    Ok(Some(tree)) => ParsedFormula::Tree(tree),
+                    Ok(None) => ParsedFormula::Tokens(toks),
+                    Err(()) => return None,
                 };
-                if !refs
-                    .iter()
-                    .all(|name| ParameterName::<_, u32>::parse(name.as_str()).is_some())
-                {
-                    return None;
-                }
-                if parsed.is_none() && crate::formula::tokens(&expression.expression).is_none() {
-                    return None;
-                }
-                Some((parsed, refs))
+                let valid_refs = match &parsed {
+                    ParsedFormula::Tree(tree) => tree
+                        .references()
+                        .into_iter()
+                        .all(|name| ParameterName::<_, u32>::parse(*name).is_some()),
+                    ParsedFormula::Tokens(toks) => toks.iter().all(|(_, token)| match token {
+                        crate::formula::Token::Name(name) => {
+                            ParameterName::<_, u32>::parse(*name).is_some()
+                        }
+                        _ => true,
+                    }),
+                };
+                valid_refs.then_some(parsed)
             })
             .flatten();
         values.push(value);
         formulas.push(formula);
     }
-    let needs = |index: usize| {
-        formulas[index]
-            .iter()
-            .flat_map(|(_, refs)| refs.iter())
+    let needs = |index: usize| match &formulas[index] {
+        Some(ParsedFormula::Tree(tree)) => tree
+            .references()
+            .into_iter()
             .filter_map(|name| bind(index, name))
-            .collect::<Vec<_>>()
+            .collect::<Vec<_>>(),
+        Some(ParsedFormula::Tokens(toks)) => toks
+            .iter()
+            .filter_map(|(_, token)| match token {
+                crate::formula::Token::Name(name) => bind(index, name),
+                _ => None,
+            })
+            .collect::<Vec<_>>(),
+        None => Vec::new(),
     };
     for index in dependency_order(expressions.len(), needs, |index| index) {
-        if let Some((parsed, _)) = &formulas[index] {
+        if let Some(parsed) = &formulas[index] {
             let value = match parsed {
-                Some(formula) => {
+                ParsedFormula::Tree(formula) => {
                     crate::formula::evaluate(formula, |name| values[bind(index, name)?])
                 }
-                None => crate::formula::evaluate_tokens(&expressions[index].expression, |name| {
-                    values[bind(index, name)?]
-                }),
+                ParsedFormula::Tokens(toks) => {
+                    crate::formula::evaluate_folded(toks, |name| values[bind(index, name)?])
+                }
             };
             values[index] = value;
         }

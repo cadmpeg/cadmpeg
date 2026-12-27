@@ -123,6 +123,22 @@ fn om_numeric_expression_evaluates_deep_operator_nesting_past_document_depth() {
         evaluate_constant_expression_for_test(&formula).map(cadmpeg_ir::scalar::FiniteReal::get),
         Some(0.0)
     );
+
+    // Deep formula gives the exact same IEEE-754 bits as the flat expression via expr_eval.
+    for flat in ["2^0.5", "-2^2", "2^-3^2", "2^3^2", "(-2)^2", "3*4-5/2"] {
+        let deep = format!("{}({flat}){}", "0+(".repeat(DEPTH), ")".repeat(DEPTH));
+        let deep_bits = evaluate_constant_expression_for_test(&deep).map(|v| v.get().to_bits());
+        let flat_bits = evaluate_constant_expression_for_test(flat).map(|v| v.get().to_bits());
+        assert_eq!(deep_bits, flat_bits, "mismatch for {flat}");
+        assert!(flat_bits.is_some(), "expected value for {flat}");
+    }
+
+    // Domain refusals stay refused both flat and deep.
+    for invalid in ["1/0", "(-2)^0.5"] {
+        assert_eq!(evaluate_constant_expression_for_test(invalid), None);
+        let deep = format!("{}({invalid}){}", "0+(".repeat(DEPTH), ")".repeat(DEPTH));
+        assert_eq!(evaluate_constant_expression_for_test(&deep), None);
+    }
 }
 
 #[test]

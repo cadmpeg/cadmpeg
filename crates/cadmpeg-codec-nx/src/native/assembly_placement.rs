@@ -215,8 +215,8 @@ fn parse_frame_outcome(mut view: View<'_>) -> Option<FrameOutcome<'_>> {
             return None;
         }
     }
-    let weight = matrix_atom(&mut view).filter(|weight| *weight > 0.0)?;
-    let valid_transform = rigid_transform(&matrix, weight).is_some();
+    let weight = matrix_atom(&mut view)?;
+    let valid_transform = weight > 0.0 && rigid_transform(&matrix, weight).is_some();
     trailer_index(&mut view)?;
     let part_reference = object_index(&mut view)?;
     trailer_index(&mut view)?;

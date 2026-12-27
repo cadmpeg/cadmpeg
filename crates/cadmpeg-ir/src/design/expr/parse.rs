@@ -504,15 +504,7 @@ enum Next<N> {
     Read(Rule),
 }
 
-/// Parses canonical text against its side lists. `$i` is `refs[i]` and `@i`
-/// is `measures[i]`.
-///
-/// # Errors
-///
-/// Returns [`ExprError::Malformed`] for text outside the grammar of
-/// canonical text, and for text whose tree is deeper than the 64 levels of
-/// an expression (§2.5).
-pub fn parse<R: Clone>(text: &str, refs: &[R], measures: &[Measure]) -> Result<Node<R>, ExprError> {
+fn parse_raw<R: Clone>(text: &str, refs: &[R], measures: &[Measure]) -> Result<Node<R>, ExprError> {
     let mut parser = Parser {
         toks: tokens(text)?,
         i: 0,
@@ -523,6 +515,28 @@ pub fn parse<R: Clone>(text: &str, refs: &[R], measures: &[Measure]) -> Result<N
     if parser.i != parser.toks.len() {
         return malformed(format!("trailing tokens {:?}", parser.toks.get(parser.i..)));
     }
+    Ok(node)
+}
+
+pub(super) fn parse_bounded<R: Clone>(
+    text: &str,
+    refs: &[R],
+    measures: &[Measure],
+) -> Result<Option<Node<R>>, ExprError> {
+    let node = parse_raw(text, refs, measures)?;
+    Ok((node.depth() <= MAX_EXPRESSION_DEPTH).then_some(node))
+}
+
+/// Parses canonical text against its side lists. `$i` is `refs[i]` and `@i`
+/// is `measures[i]`.
+///
+/// # Errors
+///
+/// Returns [`ExprError::Malformed`] for text outside the grammar of
+/// canonical text, and for text whose tree is deeper than the 64 levels of
+/// an expression (§2.5).
+pub fn parse<R: Clone>(text: &str, refs: &[R], measures: &[Measure]) -> Result<Node<R>, ExprError> {
+    let node = parse_raw(text, refs, measures)?;
     let depth = node.depth();
     if depth > MAX_EXPRESSION_DEPTH {
         crate::bounds::note_expression_refused();

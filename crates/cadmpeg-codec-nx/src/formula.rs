@@ -3,11 +3,11 @@
 //! of its arithmetic in the declared unit of its expression.
 
 use cadmpeg_core::text::number_length;
-use cadmpeg_ir::design::expr::{CanonicalText, Node};
+use cadmpeg_ir::design::expr::{AddOp, BinaryOp, CanonicalText, MulOp, Node, UnaryOp};
 use cadmpeg_ir::design::expr_eval;
 use cadmpeg_ir::design::expr_eval::Value;
-use cadmpeg_ir::design::units::Quantity;
-use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::design::units::{Quantity, Unit};
+use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Token<'a> {
@@ -49,16 +49,23 @@ pub(crate) fn tokens(text: &str) -> Option<Vec<(usize, Token<'_>)>> {
     Some(out)
 }
 
-pub(crate) fn arithmetic(text: &str) -> Option<Node<&str>> {
+/// Builds a neutral tree from tokenized arithmetic, returning `Ok(None)` only
+/// when the expression is syntactically valid but deeper than the document
+/// bound (64 levels), and `Err(())` for invalid syntax.
+pub(crate) fn arithmetic_from_tokens<'a>(
+    toks: &[(usize, Token<'a>)],
+) -> Result<Option<Node<&'a str>>, ()> {
     let mut canonical = CanonicalText::default();
-    for (_, token) in tokens(text)? {
-        match token {
+    for (_, token) in toks {
+        match *token {
             Token::Mark(mark) => canonical.mark(mark),
-            Token::Number(digits) => canonical.number(digits.parse().ok()?, None).ok()?,
+            Token::Number(digits) => canonical
+                .number(digits.parse().map_err(|_| ())?, None)
+                .map_err(|_| ())?,
             Token::Name(name) => canonical.reference(name),
         }
     }
-    canonical.tree().ok()
+    canonical.bounded_tree().map_err(|_| ())
 }
 
 pub(crate) fn evaluate(
@@ -77,143 +84,175 @@ pub(crate) fn evaluate(
     }
 }
 
-pub(crate) fn references(text: &str) -> Option<Vec<&str>> {
-    Some(
-        tokens(text)?
-            .into_iter()
-            .filter_map(|(_, token)| match token {
-                Token::Name(name) => Some(name),
-                _ => None,
-            })
-            .collect(),
-    )
+fn value_node(value: FiniteReal) -> Option<Node<&'static str>> {
+    let raw = value.get();
+    let mag = Node::Number {
+        value: NonNegativeReal::new(raw.abs())?,
+        unit: Unit(Vec::new()),
+    };
+    Some(if raw.is_sign_negative() {
+        Node::Unary {
+            op: UnaryOp::Negate,
+            operand: Box::new(mag),
+        }
+    } else {
+        mag
+    })
 }
 
-/// Evaluates an arithmetic formula directly on a heap stack so expressions
-/// deeper than the neutral document tree bound (64 levels) still evaluate.
-pub(crate) fn evaluate_tokens(
-    text: &str,
-    value_of: impl Fn(&str) -> Option<FiniteReal>,
-) -> Option<FiniteReal> {
-    #[derive(Clone, Copy)]
-    enum Op {
-        Open,
-        Add,
-        Sub,
-        Mul,
-        Div,
-        Pow,
-        Neg,
-        Pos,
-    }
-    impl Op {
-        fn prec(self) -> u8 {
-            match self {
-                Op::Open => 0,
-                Op::Add | Op::Sub => 1,
-                Op::Mul | Op::Div => 2,
-                Op::Neg | Op::Pos => 3,
-                Op::Pow => 4,
-            }
-        }
-    }
-    let apply = |op: Op, v: &mut Vec<f64>| -> Option<()> {
-        let out = match op {
-            Op::Open => return None,
-            Op::Neg => -v.pop()?,
-            Op::Pos => v.pop()?,
-            Op::Add => {
-                let r = v.pop()?;
-                v.pop()? + r
-            }
-            Op::Sub => {
-                let r = v.pop()?;
-                v.pop()? - r
-            }
-            Op::Mul => {
-                let r = v.pop()?;
-                v.pop()? * r
-            }
-            Op::Div => {
-                let r = v.pop()?;
-                (r != 0.0).then_some(())?;
-                v.pop()? / r
-            }
-            Op::Pow => {
-                let r = v.pop()?;
-                v.pop()?.powf(r)
-            }
-        };
-        out.is_finite().then_some(())?;
-        v.push(out);
-        Some(())
+fn eval_neg(value: FiniteReal) -> Option<FiniteReal> {
+    let node = Node::Unary {
+        op: UnaryOp::Negate,
+        operand: Box::new(value_node(value)?),
     };
-    let (mut values, mut ops, mut expect_operand) = (Vec::new(), Vec::new(), true);
-    for (_, token) in tokens(text)? {
-        match token {
-            Token::Number(digits) if expect_operand => {
-                let n: f64 = digits.parse().ok()?;
-                n.is_finite().then_some(())?;
-                values.push(n);
+    evaluate(&node, |_| None)
+}
+
+fn eval_pair(op: char, left: FiniteReal, right: FiniteReal) -> Option<FiniteReal> {
+    let (l, r) = (value_node(left)?, value_node(right)?);
+    let node = match op {
+        '+' => Node::Sum {
+            first: Box::new(l),
+            rest: vec![(AddOp::Add, r)],
+        },
+        '-' => Node::Sum {
+            first: Box::new(l),
+            rest: vec![(AddOp::Subtract, r)],
+        },
+        '*' => Node::Product {
+            first: Box::new(l),
+            rest: vec![(MulOp::Multiply, r)],
+        },
+        '/' => Node::Product {
+            first: Box::new(l),
+            rest: vec![(MulOp::Divide, r)],
+        },
+        '^' => Node::Binary {
+            op: BinaryOp::Power,
+            left: Box::new(l),
+            right: Box::new(r),
+        },
+        _ => return None,
+    };
+    evaluate(&node, |_| None)
+}
+
+enum Folded {
+    Value(FiniteReal),
+    Mark(char),
+}
+
+/// Folds a paren-free slice into one value, routing every operator through
+/// `cadmpeg_ir::design::expr_eval::evaluate`.
+fn eval_flat(items: &[Folded]) -> Option<FiniteReal> {
+    let mut terms: Vec<(bool, FiniteReal)> = Vec::new();
+    let mut ops: Vec<char> = Vec::new();
+    let mut neg = false;
+    let mut expect_operand = true;
+    for item in items {
+        match *item {
+            Folded::Value(v) if expect_operand => {
+                terms.push((neg, v));
+                neg = false;
                 expect_operand = false;
             }
-            Token::Name(name) if expect_operand => {
-                values.push(value_of(name)?.get());
-                expect_operand = false;
-            }
-            Token::Mark('(') if expect_operand => ops.push(Op::Open),
-            Token::Mark('+') if expect_operand => ops.push(Op::Pos),
-            Token::Mark('-') if expect_operand => ops.push(Op::Neg),
-            Token::Mark(')') if !expect_operand => {
-                let mut matched = false;
-                while let Some(op) = ops.pop() {
-                    if matches!(op, Op::Open) {
-                        matched = true;
-                        break;
-                    }
-                    apply(op, &mut values)?;
-                }
-                matched.then_some(())?;
-            }
-            Token::Mark(mark @ ('+' | '-' | '*' | '/' | '^')) if !expect_operand => {
-                let next = match mark {
-                    '+' => Op::Add,
-                    '-' => Op::Sub,
-                    '*' => Op::Mul,
-                    '/' => Op::Div,
-                    _ => Op::Pow,
-                };
-                while let Some(&top) = ops.last() {
-                    let pop = !matches!(top, Op::Open)
-                        && if matches!(next, Op::Pow) {
-                            top.prec() > next.prec()
-                        } else {
-                            top.prec() >= next.prec()
-                        };
-                    if !pop {
-                        break;
-                    }
-                    ops.pop();
-                    apply(top, &mut values)?;
-                }
-                ops.push(next);
+            Folded::Mark('+') if expect_operand => {}
+            Folded::Mark('-') if expect_operand => neg = !neg,
+            Folded::Mark(mark @ ('+' | '-' | '*' | '/' | '^')) if !expect_operand => {
+                ops.push(mark);
                 expect_operand = true;
             }
             _ => return None,
         }
     }
-    (!expect_operand).then_some(())?;
-    while let Some(op) = ops.pop() {
-        apply(op, &mut values)?;
+    if expect_operand {
+        return None;
     }
-    match values.as_slice() {
-        [v] => FiniteReal::new(*v),
-        _ => None,
+
+    // Fold right-associative `^` right-to-left: a unary `-` before the base
+    // applies outside `^` (`-2^2 = -4`), while a unary `-` after `^` binds to
+    // the exponent (`2^-3^2 = 2^(-(3^2))`).
+    let (mut cur_neg, mut cur_val) = terms.pop()?;
+    let mut rest_terms = Vec::with_capacity(terms.len() + 1);
+    let mut rest_ops = Vec::with_capacity(ops.len());
+    while let (Some(op), Some((l_neg, l_val))) = (ops.pop(), terms.pop()) {
+        if op == '^' {
+            let exp = if cur_neg { eval_neg(cur_val)? } else { cur_val };
+            cur_val = eval_pair('^', l_val, exp)?;
+            cur_neg = l_neg;
+        } else {
+            rest_terms.push((cur_neg, cur_val));
+            rest_ops.push(op);
+            cur_neg = l_neg;
+            cur_val = l_val;
+        }
+    }
+    rest_terms.push((cur_neg, cur_val));
+
+    let signed = |(neg, val)| if neg { eval_neg(val) } else { Some(val) };
+    let mut total: Option<FiniteReal> = None;
+    let mut add_op = '+';
+    let mut term = signed(rest_terms.pop()?)?;
+    while let (Some(op), Some(next)) = (rest_ops.pop(), rest_terms.pop()) {
+        let rhs = signed(next)?;
+        match op {
+            '*' | '/' => term = eval_pair(op, term, rhs)?,
+            '+' | '-' => {
+                total = Some(match total {
+                    Some(acc) => eval_pair(add_op, acc, term)?,
+                    None => term,
+                });
+                add_op = op;
+                term = rhs;
+            }
+            _ => return None,
+        }
+    }
+    match total {
+        Some(acc) => eval_pair(add_op, acc, term),
+        None => Some(term),
     }
 }
 
+/// Evaluates an arithmetic formula that exceeded the document tree depth limit
+/// (64 levels) by folding each closed parenthesized group and flat slice with
+/// `cadmpeg_ir::design::expr_eval::evaluate`.
+pub(crate) fn evaluate_folded(
+    toks: &[(usize, Token<'_>)],
+    value_of: impl Fn(&str) -> Option<FiniteReal>,
+) -> Option<FiniteReal> {
+    let mut stack: Vec<Vec<Folded>> = vec![Vec::new()];
+    for (_, token) in toks {
+        match *token {
+            Token::Mark('(') => stack.push(Vec::new()),
+            Token::Mark(')') => {
+                let frame = stack.pop()?;
+                if stack.is_empty() {
+                    return None;
+                }
+                let value = eval_flat(&frame)?;
+                stack.last_mut()?.push(Folded::Value(value));
+            }
+            Token::Number(digits) => {
+                let value = FiniteReal::new(digits.parse().ok()?)?;
+                stack.last_mut()?.push(Folded::Value(value));
+            }
+            Token::Name(name) => {
+                stack.last_mut()?.push(Folded::Value(value_of(name)?));
+            }
+            Token::Mark(mark) => stack.last_mut()?.push(Folded::Mark(mark)),
+        }
+    }
+    if stack.len() != 1 {
+        return None;
+    }
+    eval_flat(&stack[0])
+}
+
 pub(crate) fn constant(text: &str) -> Option<FiniteReal> {
-    arithmetic(text)
-        .and_then(|tree| evaluate(&tree, |_| None))
-        .or_else(|| evaluate_tokens(text, |_| None))
+    let toks = tokens(text)?;
+    match arithmetic_from_tokens(&toks).ok()? {
+        Some(tree) => evaluate(&tree, |_| None),
+        None => evaluate_folded(&toks, |_| None),
+    }
 }

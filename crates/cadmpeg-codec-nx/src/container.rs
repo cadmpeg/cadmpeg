@@ -528,7 +528,7 @@ impl<'a> Container<'a> {
                         .and_then(crate::container::DirEntry::file_span)
                         .map_or(0, |(offset, _)| offset);
                     blocks.insert(
-                        offset_block_key(section_ordinal, 0),
+                        OffsetBlockId::mint(section_ordinal, 0),
                         (
                             control.bytes,
                             entry_offset + cadmpeg_core::decode::u64_from_index(control.offset),
@@ -536,7 +536,7 @@ impl<'a> Container<'a> {
                     );
                     for (ordinal, block) in (1..).zip(records) {
                         blocks.insert(
-                            offset_block_key(section_ordinal, ordinal),
+                            OffsetBlockId::mint(section_ordinal, ordinal),
                             (
                                 block.bytes,
                                 entry_offset + cadmpeg_core::decode::u64_from_index(block.offset),
@@ -1097,6 +1097,10 @@ impl OffsetBlockId {
         format!("nx:om-data-blocks-{section}:block#{block}")
     }
 
+    pub(crate) fn mint_in_store(store: &str, block: u32) -> String {
+        format!("{store}:block#{block}")
+    }
+
     pub(crate) fn split(id: &str) -> Option<(&str, &str)> {
         id.rsplit_once(":block#")
     }
@@ -1128,10 +1132,6 @@ impl OffsetBlockId {
         ids.all(|id| Self::store(id) == Some(first))
             .then_some(first)
     }
-}
-
-fn offset_block_key(section: usize, block: usize) -> String {
-    OffsetBlockId::mint(section, block)
 }
 
 fn parse_framed_section_cache<'bytes>(

@@ -943,7 +943,9 @@ pub(in crate::native) fn feature_operation_body_operands(
             continue;
         }
         let operand_data_block = member_store
-            .map(|store| format!("{store}:block#{}", member.member.atom.value()))
+            .map(|store| {
+                crate::container::OffsetBlockId::mint_in_store(store, member.member.atom.value())
+            })
             .filter(|id| block_ids.contains(id.as_str()));
         if member_store.is_some() && operand_data_block.is_none() {
             continue;

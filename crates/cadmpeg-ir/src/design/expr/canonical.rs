@@ -70,6 +70,18 @@ impl<R: Clone> CanonicalText<R> {
     pub fn tree(&self) -> Result<Node<R>, ExprError> {
         parse(&self.text, &self.references, &[])
     }
+
+    /// Like [`Self::tree`], except that a valid expression deeper than the
+    /// document bound returns `Ok(None)` without recording a refused document
+    /// expression.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ExprError::Malformed`] where the tokens are not one
+    /// expression.
+    pub fn bounded_tree(&self) -> Result<Option<Node<R>>, ExprError> {
+        super::parse::parse_bounded(&self.text, &self.references, &[])
+    }
 }
 
 #[cfg(test)]

@@ -218,12 +218,12 @@ fn initial_unproduced(
     let streams = bindings
         .iter()
         .filter(|binding| !written.contains(&binding.id))
-        .map(|binding| binding.stream_ordinal.to_string())
+        .map(|binding| cadmpeg_core::decode::index_from_u32(binding.stream_ordinal))
         .collect::<BTreeSet<_>>();
     let written_streams = bindings
         .iter()
         .filter(|binding| written.contains(&binding.id))
-        .map(|binding| binding.stream_ordinal.to_string())
+        .map(|binding| cadmpeg_core::decode::index_from_u32(binding.stream_ordinal))
         .collect::<BTreeSet<_>>();
     let used = history
         .operations
@@ -244,7 +244,6 @@ fn initial_unproduced(
         .iter()
         .filter(|body| {
             crate::parasolid::body_stream_index(&body.id).is_some_and(|stream| {
-                let stream = stream.to_string();
                 streams.contains(&stream) && !written_streams.contains(&stream)
             }) && !used.contains(&body.id)
         })

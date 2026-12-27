@@ -271,6 +271,20 @@ fn mirrored_placement_frame_without_roster_records_a_loss() {
     );
 }
 
+#[test]
+fn non_positive_weight_placement_frame_records_a_loss() {
+    let part = referenced_placement(2, [2.0, 0.0, 0.0], &[0]);
+    let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", part)]);
+    let result = decode(file);
+
+    assert!(component_occurrences(&result).is_empty());
+    assert!(
+        has_loss(&result, NxLossCode::AssemblyPlacementFrameUnresolved),
+        "expected AssemblyPlacementFrameUnresolved, got {:?}",
+        result.report().losses
+    );
+}
+
 fn referenced_placement(reference: u8, translation: [f64; 3], weight: &[u8]) -> Vec<u8> {
     identified_placement(reference, translation, weight, "host.GenuineInt.1.0.2.3")
 }
