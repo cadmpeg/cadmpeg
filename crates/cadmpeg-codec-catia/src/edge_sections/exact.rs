@@ -19,7 +19,8 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::topology::IncreasingParameterInterval;
 use cadmpeg_ir::units::UnitVector3;
 
-use super::fit::{SectionPoint, Sides};
+use super::fit::{SectionPoint, Sides, CONTACT_SINE};
+use cadmpeg_ir::eval::normal_pair::NormalPair;
 
 const EXACT_MM: f64 = 1.0e-5;
 const CONTACT_MM: f64 = 1.0e-2;
@@ -59,7 +60,7 @@ pub(super) fn section(
     ];
     for candidate in candidates {
         if let Some((curve, range)) = candidate() {
-            let found = measured(sides, curve, range, ends, EXACT_MM)?;
+            let found = measured(sides, curve, range, ends, EXACT_MM, None)?;
             if found.is_some() {
                 return Ok(found);
             }
@@ -72,7 +73,7 @@ pub(super) fn section(
             } else {
                 EXACT_MM
             };
-            let found = measured(sides, curve, range, ends, limit)?;
+            let found = measured(sides, curve, range, ends, limit, None)?;
             if found.is_some() {
                 return Ok(found);
             }
@@ -88,7 +89,7 @@ pub(super) fn straight(
 ) -> Result<Option<Section>, ResourceLimit> {
     let points = track.iter().map(|at| at.point).collect::<Vec<_>>();
     match line(&points) {
-        Some((curve, range)) => measured(sides, curve, range, ends, EXACT_MM),
+        Some((curve, range)) => measured(sides, curve, range, ends, EXACT_MM, None),
         None => Ok(None),
     }
 }
@@ -97,8 +98,56 @@ pub(super) fn border(
     sides: &Sides<'_, '_, '_, '_>,
     ends: [Point3; 2],
 ) -> Result<Option<Section>, CodecError> {
+    matching_border(sides, ends, None)
+}
+
+pub(super) fn displayed_border(
+    sides: &Sides<'_, '_, '_, '_>,
+    ends: [Point3; 2],
+    points: &[Point3],
+) -> Result<Option<Section>, CodecError> {
+    matching_border(sides, ends, Some(points))
+}
+
+#[derive(Clone, Copy)]
+struct BorderSide {
+    side: usize,
+    axis: SurfaceParameterAxis,
+    fixed: f64,
+    reversed: bool,
+}
+
+impl BorderSide {
+    fn uv(self, parameter: f64) -> Point2 {
+        let along = if self.reversed { -parameter } else { parameter };
+        match self.axis {
+            SurfaceParameterAxis::U => Point2::new(self.fixed, along),
+            SurfaceParameterAxis::V => Point2::new(along, self.fixed),
+        }
+    }
+}
+
+fn side_foot(
+    sides: &Sides<'_, '_, '_, '_>,
+    side: usize,
+    point: Point3,
+    parameter: f64,
+    near: Option<crate::support::Foot>,
+    owner: Option<BorderSide>,
+) -> Result<Option<crate::support::Foot>, ResourceLimit> {
+    if let Some(owner) = owner.filter(|owner| owner.side == side) {
+        return sides.supports[side].foot_at(sides.ctx, owner.uv(parameter));
+    }
+    sides.supports[side].foot(sides.ctx, point, near)
+}
+
+fn matching_border(
+    sides: &Sides<'_, '_, '_, '_>,
+    ends: [Point3; 2],
+    trace: Option<&[Point3]>,
+) -> Result<Option<Section>, CodecError> {
     let mut nearest = None::<Section>;
-    for support in &sides.supports {
+    for (owner_side, support) in sides.supports.iter().enumerate() {
         let Some(SolvedSurfaceGeometry::Nurbs(surface)) = support.solved() else {
             continue;
         };
@@ -132,15 +181,34 @@ pub(super) fn border(
                 let Some([from, to]) = passes(sides.ctx, &curve, ends)? else {
                     continue;
                 };
-                let range = if from < to {
-                    [from, to]
-                } else {
+                let reversed = from >= to;
+                let range = if reversed {
                     curve.reverse_parameterization();
                     [-from, -to]
+                } else {
+                    [from, to]
+                };
+                if let Some(points) = trace {
+                    if !follows_trace(sides.ctx, &curve, range, points)? {
+                        continue;
+                    }
+                }
+                let owner = BorderSide {
+                    side: owner_side,
+                    axis,
+                    fixed,
+                    reversed,
                 };
                 let curve = SolvedCurveGeometry::Nurbs(curve);
-                let limit = nearest.as_ref().map_or(CONTACT_MM, |found| found.distance);
-                if let Some(found) = measured(sides, curve, range, ends, limit)? {
+                let ic = match trace {
+                    None => true,
+                    Some(_) => interior_contact(sides, &curve, range, owner)?,
+                };
+                let bound = if ic { CONTACT_MM } else { EXACT_MM };
+                let limit = nearest
+                    .as_ref()
+                    .map_or(bound, |found| found.distance.min(bound));
+                if let Some(found) = measured(sides, curve, range, ends, limit, Some(owner))? {
                     if nearest
                         .as_ref()
                         .is_none_or(|nearest| found.distance < nearest.distance)
@@ -152,6 +220,69 @@ pub(super) fn border(
         }
     }
     Ok(nearest)
+}
+
+fn follows_trace(
+    ctx: &DecodeContext<'_>,
+    curve: &NurbsCurve,
+    range: [f64; 2],
+    points: &[Point3],
+) -> Result<bool, CodecError> {
+    let [_, interior @ .., _] = points else {
+        return Ok(true);
+    };
+    let [low, high] = range;
+    let mut previous = low;
+    for &point in interior {
+        let Some(found) = nurbs_curve_parameter_near_point(ctx, curve, point, PASSED_MM, previous)?
+        else {
+            return Ok(false);
+        };
+        let param = found.get();
+        if param < previous - EXACT_MM || param > high + EXACT_MM {
+            return Ok(false);
+        }
+        previous = param.max(previous);
+    }
+    Ok(true)
+}
+
+fn interior_contact(
+    sides: &Sides<'_, '_, '_, '_>,
+    curve: &SolvedCurveGeometry,
+    range: [f64; 2],
+    owner: BorderSide,
+) -> Result<bool, ResourceLimit> {
+    if sides.supports.len() != 2 {
+        return Ok(false);
+    }
+    let mut near = [None, None];
+    for step in 0..MEASURES {
+        let fraction = f64_from_index(2 * step + 1)
+            .zip(f64_from_index(2 * MEASURES))
+            .map_or(0.5, |(step, steps)| step / steps);
+        let parameter = range[0] + (range[1] - range[0]) * fraction;
+        let Some(point) = finite_or_refusal(cadmpeg_ir::eval::decode::curve_point_solved(
+            sides.ctx, curve, parameter,
+        ))?
+        .map(cadmpeg_ir::units::FinitePoint3::get) else {
+            return Ok(false);
+        };
+        let Some(first) = side_foot(sides, 0, point, parameter, near[0], Some(owner))? else {
+            return Ok(false);
+        };
+        let Some(second) = side_foot(sides, 1, point, parameter, near[1], Some(owner))? else {
+            return Ok(false);
+        };
+        near = [Some(first), Some(second)];
+        let tangent = NormalPair::new([first.normal, second.normal])
+            .least_step([0.0, 0.0], CONTACT_SINE * CONTACT_SINE)
+            .is_none();
+        if !tangent {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 fn passes(
@@ -172,10 +303,11 @@ fn passes(
                 }
             }
         }
-        let Some(found) = found else {
+        if let Some(found) = found {
+            *parameter = found.get();
+        } else {
             return Ok(None);
-        };
-        *parameter = found.get();
+        }
     }
     Ok((parameters[0] != parameters[1]).then_some(parameters))
 }
@@ -186,35 +318,42 @@ fn measured(
     range: [f64; 2],
     ends: [Point3; 2],
     limit: f64,
+    owner: Option<BorderSide>,
 ) -> Result<Option<Section>, ResourceLimit> {
-    let at = |fraction: f64| -> Result<Option<Point3>, ResourceLimit> {
-        let parameter = range[0] + (range[1] - range[0]) * fraction;
+    let point_at = |parameter: f64| -> Result<Option<(f64, Point3)>, ResourceLimit> {
         Ok(
             finite_or_refusal(cadmpeg_ir::eval::decode::curve_point_solved(
                 sides.ctx, &curve, parameter,
             ))?
-            .map(cadmpeg_ir::units::FinitePoint3::get),
+            .map(|point| (parameter, point.get())),
         )
     };
     let mut distance = 0.0_f64;
-    let mut near = Vec::new();
+    let mut near = vec![None; sides.supports.len()];
     for step in 0..MEASURES {
         let fraction = f64_from_index(2 * step + 1)
             .zip(f64_from_index(2 * MEASURES))
             .map_or(0.5, |(step, steps)| step / steps);
-        let Some(point) = at(fraction)? else {
+        let parameter = range[0] + (range[1] - range[0]) * fraction;
+        let Some((parameter, point)) = point_at(parameter)? else {
             return Ok(None);
         };
-        let Some(miss) = sides.distance(point, &mut near)? else {
-            return Ok(None);
-        };
+        let mut miss = 0.0_f64;
+        for (side, near_slot) in near.iter_mut().enumerate() {
+            let Some(foot) = side_foot(sides, side, point, parameter, *near_slot, owner)? else {
+                return Ok(None);
+            };
+            let d = foot.point.distance(point);
+            miss = miss.max(d);
+            *near_slot = Some(foot);
+        }
         distance = distance.max(miss);
         if distance > limit {
             return Ok(None);
         }
     }
-    for (fraction, end) in [0.0, 1.0].into_iter().zip(ends) {
-        let Some(point) = at(fraction)? else {
+    for (parameter, end) in range.into_iter().zip(ends) {
+        let Some((_, point)) = point_at(parameter)? else {
             return Ok(None);
         };
         distance = distance.max(point.distance(end));

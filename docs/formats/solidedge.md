@@ -1216,13 +1216,28 @@ of a sketch curve:
   111 bytes before the end of the coordinate-system object) projects onto
   `(0, 0)` of the sketch frame.
 - A proxy carrying the five-byte tag `0xC8 0x04 0x93 0x48 0x00` at offset 16
-  with selector `0x20` and equal source object identifiers at offsets 368 and
-  396 naming a `ReferencePlaneObject` perpendicular to the sketch plane whose
-  stored origin projects onto `(0, 0)` of the sketch frame.
+  (or offset 20 when bit `0x80000000` is set in the offset-8 flags word) with
+  selector `0x20` and equal source object identifiers either at offsets 368
+  and 396 (non-extended header) or in duplicated `0x10 0x80000000` typed
+  slots at 176 and 148 bytes before the end of the proxy, naming a
+  `ReferencePlaneObject` perpendicular to the sketch plane whose stored origin
+  projects onto `(0, 0)` of the sketch frame.
+- A proxy carrying the five-byte tag `0xC8 0x02 0x93 0x43 0x02` at offset 16
+  (or offset 20 when bit `0x80000000` is set in the offset-8 flags word) with
+  selector `0x1` and equal source object identifiers in duplicated
+  `0x10 0x80000000` typed slots at 176 and 148 bytes before the end of the
+  proxy matching the `u32` immediately after the five-byte tag, naming a
+  `CLSID_JMCoordinateSystem`. When the coordinate-system origin projects onto
+  `(0, 0)` of the sketch frame, the proxy projects as
+  `Operand::Frame(PrincipalEntity::Origin)`. When the coordinate system is
+  unlisted and lies at the world origin `(0, 0, 0)`, it projects as
+  `Operand::Model` selecting `PickTarget::Principal` with
+  `PrincipalEntity::Origin`, verified against the projected origin coordinates
+  in the sketch frame.
 
 When the other operand's keypoint satisfies the coincidence or alignment
-relation against `(0, 0)` in sketch coordinates, the proxy projects as
-`Operand::Frame(PrincipalEntity::Origin)`.
+relation against the projected origin in sketch coordinates, the proxy
+projects as that operand.
 
 A `CLSID_JIntersect2d` object has 38 bytes and places a keypoint at the
 intersection of two curves:
@@ -2875,14 +2890,15 @@ when the stored normal opposes the neutral principal normal). A `JAsmRefPlane`
 whose plane geometry does not match this layout charges
 `assembly.ref-plane-pick-assumed`.
 
-For an active planar relation without free-offset flag bit `0x4` where at least
-one operand is a placed occurrence and any zero-reference operand carries a
-readable `JAsmRefPlane`, the transformed planes are parallel with normal sense
-matching flag bit `0x2`, and their signed distance `(p2 - p1) · n1` along the
-first plane's normal equals the stored offset; the decoder emits a `Coincident`
-joint with `Alignment::Opposed` or `Alignment::Aligned` and `offset` set when
-the offset is non-zero. Planar relations with flag bit `0x4` (free offset)
-remain native records only. For an active 56-byte or 64-byte axial relation
+For an active planar relation where at least one operand is a placed
+occurrence and any zero-reference operand carries a readable `JAsmRefPlane`,
+and the transformed planes are parallel with normal sense matching flag bit
+`0x2`: when free-offset flag bit `0x4` is set, the decoder emits a `Parallel`
+joint with `Alignment::Opposed` or `Alignment::Aligned`; when bit `0x4` is
+clear and their signed distance `(p2 - p1) · n1` along the first plane's
+normal equals the stored offset, the decoder emits a `Coincident` joint with
+`Alignment::Opposed` or `Alignment::Aligned` and `offset` set when the offset
+is non-zero. For an active 56-byte or 64-byte axial relation
 between two placed occurrences, the transformed axes are parallel: a zero
 offset with collinear axes emits a `Concentric` joint without an alignment
 sense, and a positive parallel-axis offset matching the perpendicular distance
