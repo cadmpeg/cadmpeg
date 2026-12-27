@@ -2,7 +2,7 @@
 //! Errors returned by codec parsing and resource enforcement.
 
 use crate::decode::{ResourceLimit, SourceLocation};
-use crate::dialect::DialectLayers;
+use crate::dialect::{DialectLayers, DuplicateDialectLayer};
 use crate::target::TargetRefusal;
 
 /// Errors a codec can raise.
@@ -110,5 +110,11 @@ impl From<TargetRefusal> for CodecError {
 impl From<crate::text::NamedEntryError> for CodecError {
     fn from(refused: crate::text::NamedEntryError) -> Self {
         Self::malformed(refused)
+    }
+}
+
+impl From<DuplicateDialectLayer> for CodecError {
+    fn from(DuplicateDialectLayer(layer): DuplicateDialectLayer) -> Self {
+        Self::malformed(format_args!("duplicate dialect layer key: {layer:?}"))
     }
 }

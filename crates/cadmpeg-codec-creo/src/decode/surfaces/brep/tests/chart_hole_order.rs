@@ -19,11 +19,9 @@ fn half_edge(curve_id: u32) -> crate::topology::HalfEdgeId {
 
 fn line_curve(id: u32, start: [f64; 2], end: [f64; 2]) -> Curve {
     let length = (end[0] - start[0]).hypot(end[1] - start[1]);
-    Curve {
-        id: CurveId::mint(format!("creo:visibgeom:curve#{id}")).expect("id"),
-        parameter_range: None,
-        source_object: None,
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+    Curve::new(
+        CurveId::mint(format!("creo:visibgeom:curve#{id}")).expect("id"),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
             cadmpeg_ir::geometry::analytic::LineCurve::try_new(
                 Point3::new(start[0], start[1], 0.0),
                 Vector3::new(
@@ -34,7 +32,7 @@ fn line_curve(id: u32, start: [f64; 2], end: [f64; 2]) -> Curve {
             )
             .expect("line"),
         )),
-    }
+    )
 }
 
 fn half_circle_curve(id: u32, center: [f64; 2], radius: f64, reference: f64) -> Curve {

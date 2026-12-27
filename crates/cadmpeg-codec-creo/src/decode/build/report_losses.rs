@@ -1113,12 +1113,10 @@ mod tests {
             ],
         );
         let mut geometry = cadmpeg_ir::document::Topology::default();
-        geometry.curves.push(Curve {
-            id: retained,
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
-            parameter_range: None,
-            source_object: None,
-        });
+        geometry.curves.push(Curve::new(
+            retained,
+            CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
+        ));
         let mut losses = Vec::new();
         push_brep_transfer_note(&mut losses, &diagnostics, &geometry, 0)
             .expect("the withheld face id composes");

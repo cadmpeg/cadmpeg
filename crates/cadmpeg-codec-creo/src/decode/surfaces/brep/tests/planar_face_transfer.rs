@@ -146,10 +146,11 @@ impl PlanarFace {
                     parameter_range: edge
                         .range
                         .map(|range| IncreasingParameterInterval::new(range).expect("range")),
-                    id: CurveId::mint(format!("creo:{namespace}:curve#{}", edge.curve))
-                        .expect("identity grammar"),
-                    geometry: CurveGeometry::Solved(edge.geometry.clone()),
-                    source_object: None,
+                    ..Curve::new(
+                        CurveId::mint(format!("creo:{namespace}:curve#{}", edge.curve))
+                            .expect("identity grammar"),
+                        CurveGeometry::Solved(edge.geometry.clone()),
+                    )
                 });
             }
             vertex += count;
@@ -270,10 +271,11 @@ fn hidden_bounded_arcs_must_prove_the_same_circle_as_visible_ones() {
                 parameter_range: edge
                     .range
                     .map(|range| IncreasingParameterInterval::new(range).expect("range")),
-                id: CurveId::mint(format!("creo:{namespace}:curve#{}", edge.curve))
-                    .expect("identity grammar"),
-                geometry: CurveGeometry::Solved(edge.geometry),
-                source_object: None,
+                ..Curve::new(
+                    CurveId::mint(format!("creo:{namespace}:curve#{}", edge.curve))
+                        .expect("identity grammar"),
+                    CurveGeometry::Solved(edge.geometry),
+                )
             })
             .collect();
         assert!(
