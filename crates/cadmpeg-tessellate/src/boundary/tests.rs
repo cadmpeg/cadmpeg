@@ -107,7 +107,7 @@ fn a_closing_gap_near_a_whole_period_at_one_vertex_is_a_wrap() {
 
 #[track_caller]
 fn bisect_unit(
-    curve: &dyn Fn(f64) -> Result<Point3, crate::face::Refusal>,
+    curve: &dyn Fn(f64) -> Result<Point3, crate::refusal::Refusal>,
 ) -> (Vec<f64>, Vec<Point3>) {
     let ir = cadmpeg_ir::CadIr::empty();
     let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
@@ -174,7 +174,7 @@ fn the_nearest_parameter_stays_in_its_domain() {
 
 #[test]
 fn a_curve_piece_of_no_length_takes_no_turn_samples() {
-    let noisy = |t: f64| -> Result<Point3, crate::face::Refusal> {
+    let noisy = |t: f64| -> Result<Point3, crate::refusal::Refusal> {
         let noise = 1e-14;
         Ok(Point3::new(
             60.0 + noise * (1000.0 * t).sin(),
@@ -188,7 +188,7 @@ fn a_curve_piece_of_no_length_takes_no_turn_samples() {
 
 #[test]
 fn a_curve_that_never_settles_stops_at_the_sample_cap() {
-    let scattered = |t: f64| -> Result<Point3, crate::face::Refusal> {
+    let scattered = |t: f64| -> Result<Point3, crate::refusal::Refusal> {
         Ok(Point3::new(
             1000.0 * (1.0e9 * t).sin(),
             1000.0 * (7.0e8 * t).cos(),

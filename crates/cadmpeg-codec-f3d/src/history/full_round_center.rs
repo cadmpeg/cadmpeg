@@ -9,6 +9,7 @@ use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::HashSet;
+use std::hash::BuildHasher;
 
 /// Distance in millimetres within which a face holds a point, beside the
 /// rounding of the stored point.
@@ -73,10 +74,10 @@ fn tolerance_at(point: Point3) -> f64 {
 /// `point`. The point is as old as the pick, and an earlier step can have moved
 /// the ends of the face since. Where the bounds of no face on such a carrier
 /// hold the point, it is the one face of `deleted` whose carrier does.
-fn deleted_face_at(
+fn deleted_face_at<S: BuildHasher>(
     topology: &AsmHistoricalTopology,
     bounds: &AsmHistoricalEnvelopeCache,
-    deleted: &HashSet<i64>,
+    deleted: &HashSet<i64, S>,
     point: Point3,
 ) -> Option<i64> {
     let carriers = carriers_at(topology, point);

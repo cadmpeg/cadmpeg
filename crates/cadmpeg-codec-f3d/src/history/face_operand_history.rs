@@ -22,6 +22,7 @@ use super::projection_was_finalized;
 use super::recipe_index::{RecipeTopologyCache, ReferenceJoin};
 use super::topology_cache::TopologyQueryCache;
 use cadmpeg_core::parallelism::Schedule;
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::states::StateLookup;
 use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
@@ -196,7 +197,7 @@ fn select_recipe_face(
 
 fn select_removed_face(
     operand: &mut cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
-    deleted: Option<&std::collections::HashSet<i64>>,
+    deleted: Option<&FastSet<i64>>,
     withdrawals: &mut super::fallback_face::Withdrawals,
 ) {
     let removed = |slot: &i64| deleted.is_none_or(|deleted| deleted.contains(slot));
@@ -249,7 +250,7 @@ fn select_removed_face(
 
 fn keep_deleted_face(
     operand: &mut cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
-    deleted: Option<&std::collections::HashSet<i64>>,
+    deleted: Option<&FastSet<i64>>,
     withdrawals: &mut super::fallback_face::Withdrawals,
 ) {
     if operand.resolved_face_slots.is_empty() {
@@ -294,13 +295,13 @@ fn record_unselected_member(
     operand: &cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
     named: Option<i64>,
     topology: &AsmHistoricalTopology,
-    changed_faces: &std::collections::HashSet<i64>,
-    deleted: &std::collections::HashSet<i64>,
+    changed_faces: &FastSet<i64>,
+    deleted: &FastSet<i64>,
     withdrawals: &mut super::fallback_face::Withdrawals,
 ) {
     let grouped = grouped_reference_face_candidate(operand, topology, changed_faces)
         .or_else(|| {
-            let faces = topology.faces.iter().copied().collect();
+            let faces: FastSet<i64> = topology.faces.iter().copied().collect();
             grouped_reference_face_candidate(operand, topology, &faces)
         })
         .and_then(|face| stable_ref(face.as_str()));
@@ -411,7 +412,7 @@ pub(crate) fn is_partly_named(
 
 fn keep_deleted_candidates(
     operand: &mut cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
-    deleted: Option<&std::collections::HashSet<i64>>,
+    deleted: Option<&FastSet<i64>>,
     withdrawals: &mut super::fallback_face::Withdrawals,
 ) {
     let named = fully_named_faces(operand).unwrap_or_default();
@@ -452,7 +453,7 @@ fn keep_changed_candidates(
     operand: &mut cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
     transition: &FaceOperandTransition<'_>,
     operand_groups: &[cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup],
-    changed_faces: &std::collections::HashSet<i64>,
+    changed_faces: &FastSet<i64>,
     withdrawals: &mut super::fallback_face::Withdrawals,
 ) {
     let named = fully_named_faces(operand).filter(|named| !named.is_empty());
@@ -732,8 +733,8 @@ fn feature_side_face<'a>(
     recipe_topologies: &mut RecipeTopologyCache<'a>,
     recipe_index: &super::face_recipe::FaceRecipeIndex,
 ) -> Result<Result<Option<i64>, cadmpeg_core::decode::BudgetExhausted>, cadmpeg_core::CodecError> {
-    let mut lanes = |join| -> Result<HashMap<i64, Vec<i64>>, cadmpeg_core::CodecError> {
-        let mut tagged = HashMap::new();
+    let mut lanes = |join| -> Result<FastMap<i64, Vec<i64>>, cadmpeg_core::CodecError> {
+        let mut tagged = FastMap::default();
         for reference in &operand.recipe_references {
             if reference.design_reference < 0 || tagged.contains_key(&reference.design_reference) {
                 continue;
@@ -754,7 +755,7 @@ fn feature_side_face<'a>(
         }
         Ok(tagged)
     };
-    let resolve = |tagged: &HashMap<i64, Vec<i64>>| {
+    let resolve = |tagged: &FastMap<i64, Vec<i64>>| {
         recipe_index.resolve_feature_side_lanes(operand, &|reference| {
             tagged.get(&reference).cloned().unwrap_or_default()
         })

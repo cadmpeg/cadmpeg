@@ -22,6 +22,7 @@ use crate::design::face_resolve::{
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::history_records::chain::interval::StateInterval;
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::states::{histories_of_scope, unique_history_state_pair};
 use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistory};
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
@@ -131,12 +132,12 @@ fn name_faces(
     members: &[usize],
     input: &mut Inputs<'_>,
     topology: &AsmHistoricalTopology,
-    deleted: &HashSet<i64>,
+    deleted: &FastSet<i64>,
     losses: &mut Vec<LossNote>,
 ) -> bool {
     let mut faces = Vec::<i64>::new();
     let mut named = Vec::new();
-    let mut held = HashMap::<i64, usize>::new();
+    let mut held = FastMap::<i64, usize>::default();
     let mut recipes = None;
     let mut queries = TopologyQueryCache::default();
     for member in members {
@@ -256,7 +257,7 @@ fn take_shared_faces(
 }
 
 fn member_faces(members: &[usize], operands: &[DesignFaceOperand]) -> Option<Vec<i64>> {
-    let mut seen = HashSet::new();
+    let mut seen = FastSet::default();
     members
         .iter()
         .map(|index| {
