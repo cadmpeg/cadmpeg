@@ -251,7 +251,7 @@ fn rolling_ball_caches_before_general_completion_without_charging() {
 }
 
 #[test]
-fn extrusion_over_circle_directrix_receives_exact_nurbs_cache() {
+fn extrusion_over_circle_directrix_is_not_cached_with_reparameterized_nurbs() {
     use cadmpeg_ir::geometry::analytic::CircleCurve;
     use cadmpeg_ir::scalar::PositiveLength;
     use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
@@ -277,9 +277,33 @@ fn extrusion_over_circle_directrix_receives_exact_nurbs_cache() {
         directrix, None, direction, None, None,
     ));
     ir.geometry.surfaces[0].geometry = stated(&mut ir, definition);
-    assert!(complete(&mut ir).is_empty());
-    let fitted = cache(&ir, 0);
-    assert!(fitted.cache_fit_tolerance().is_none());
-    assert!(fitted.u_periodic());
-    assert!(point(fitted, 0.0, 0.0).distance(Point3::new(0.0, 5.0, 0.0)) <= 1.0e-9);
+    let losses = complete(&mut ir);
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        CatiaLossCode::GeometrySurfaceCacheNotTransferred.kind()
+    );
+    assert!(matches!(
+        &ir.geometry.surfaces[0].geometry,
+        SurfaceGeometry::Procedural { cache: None, .. }
+    ));
+    let rational = SolvedCurveGeometry::Circle(circle)
+        .to_nurbs([0.0, std::f64::consts::TAU], 4)
+        .expect("rational circle");
+    let u = 0.127 * std::f64::consts::FRAC_PI_2;
+    let exact = cadmpeg_ir::eval::decode::curve_point(
+        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+        &CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)),
+        u,
+    )
+    .expect("circle point")
+    .get();
+    let nurbs = cadmpeg_ir::eval::decode::curve_point(
+        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+        &CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(rational)),
+        u,
+    )
+    .expect("nurbs point")
+    .get();
+    assert!(exact.distance(nurbs) > 1.0e-2);
 }

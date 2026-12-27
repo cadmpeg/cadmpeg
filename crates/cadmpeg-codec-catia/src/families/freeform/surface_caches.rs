@@ -16,7 +16,7 @@ use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::jet_section::rolling_ball_jet_section;
 use cadmpeg_ir::eval::{finite_or_refusal, ModelSurfaceEvaluator};
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
-use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
+use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
@@ -391,28 +391,9 @@ fn caches(
                 let Some(points) = points.get(&surface.id) else {
                     continue;
                 };
-                let directrix_owned;
-                let directrix = match curve(extrusion.directrix()) {
-                    Some(SolvedCurveGeometry::Nurbs(directrix)) => directrix,
-                    Some(
-                        conic @ (SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_)),
-                    ) => {
-                        let Ok(open) = conic.to_nurbs([0.0, std::f64::consts::TAU], 4) else {
-                            continue;
-                        };
-                        let Ok(closed) = NurbsCurve::from_checked_lanes(
-                            open.degree(),
-                            open.knots().clone(),
-                            open.control_points().clone(),
-                            open.weights(),
-                            true,
-                        ) else {
-                            continue;
-                        };
-                        directrix_owned = closed;
-                        &directrix_owned
-                    }
-                    _ => continue,
+                let Some(SolvedCurveGeometry::Nurbs(directrix)) = curve(extrusion.directrix())
+                else {
+                    continue;
                 };
                 let cache = UnitVector3::new(extrusion.direction().get()).and_then(|direction| {
                     let window = widened(directrix.sweep_window(direction, points)?)?;
