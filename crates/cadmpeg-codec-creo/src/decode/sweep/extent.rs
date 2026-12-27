@@ -3,7 +3,9 @@
 
 use super::super::holes::placement::ExtrusionSpan;
 use super::super::holes::sweep::{extrusion_extent_and_direction, extrusion_span};
-use super::super::uniqueness::unique_feature_definition_for_transform;
+use super::super::uniqueness::{
+    unique_feature_definition_for_transform, unique_section_transforms,
+};
 use super::planes::{
     feature_plane_equations, generated_arc_cylinder_extent, generated_cap_plane_extent,
     start_cap_point,
@@ -1145,7 +1147,7 @@ pub(in super::super) fn report_extent_conflicts(
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    for transform in &scan.features.section_transforms {
+    for transform in unique_section_transforms(&scan.features.section_transforms) {
         let Some(definition) =
             unique_feature_definition_for_transform(&scan.features.definitions, transform)
         else {
