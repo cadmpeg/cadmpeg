@@ -99,7 +99,7 @@ fn a_declared_face_path_of_more_than_64_cells_is_read() {
     enrich_history_extrusion_terminations(
         &mut histories,
         std::slice::from_ref(&lane),
-        &crate::resolved_features::extrusion_start::WalkedStartTags::default(),
+        &crate::design_read::WalkedStartTags::default(),
     )
     .unwrap();
     assert_eq!(
@@ -183,7 +183,7 @@ fn extrusion_delimiters_end_every_successor_through_all() {
     enrich_history_extrusion_terminations(
         &mut histories,
         &[lane],
-        &crate::resolved_features::extrusion_start::WalkedStartTags::default(),
+        &crate::design_read::WalkedStartTags::default(),
     )
     .unwrap();
     for feature in &histories[0].features {

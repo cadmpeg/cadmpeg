@@ -22,8 +22,9 @@ use cadmpeg_ir::geometry::nurbs::sides::side_gap;
 use cadmpeg_ir::geometry::nurbs::{NurbsSurface, SurfaceParameterAxis};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::SurfaceId;
-use cadmpeg_ir::index::{FastBuildHasher, ModelIndex, StandardIndex};
+use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::period::nearest_lift;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
@@ -78,11 +79,11 @@ pub(crate) struct Carrier<'t, 'ir> {
 
 fn foot_jet(partials: SurfacePartials) -> Option<FootJet<2>> {
     Some(FootJet {
-        point: FinitePoint3::new(partials.point)?,
         partials: Some([
             FiniteVector3::new(partials.du)?,
             FiniteVector3::new(partials.dv)?,
         ]),
+        ..FootJet::new(FinitePoint3::new(partials.point)?)
     })
 }
 

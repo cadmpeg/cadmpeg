@@ -104,6 +104,9 @@ struct Emitted {
     ends: BTreeMap<u32, (Option<[Point3; 2]>, f64)>,
     fit_tolerances: BTreeMap<CurveId, f64>,
     departures: BTreeMap<CurveId, f64>,
+    /// The refined charts of the edge curves that have a support without a
+    /// solved carrier, keyed by curve node.
+    model_charts: BTreeMap<u32, crate::trace::Traced>,
     constructions: Vec<ChartConstruction>,
 }
 
@@ -132,12 +135,7 @@ impl Emitted {
 
     fn push_curve(&mut self, ir: &mut CadIr, id: CurveId, geometry: CurveGeometry) {
         self.curves.insert(id.clone(), ir.geometry.curves.len());
-        ir.geometry.curves.push(Curve {
-            id,
-            geometry,
-            parameter_range: None,
-            source_object: None,
-        });
+        ir.geometry.curves.push(Curve::new(id, geometry));
     }
 
     fn curve<'ir>(&self, ir: &'ir CadIr, id: &CurveId) -> Option<&'ir Curve> {
@@ -805,13 +803,9 @@ pub(crate) fn project(
             )));
         }
         ir.geometry.bodies.push(Body {
-            id: current_body_id,
-            kind: body_kind.unwrap_or(BodyKind::General),
-            transform: None,
             name,
-            color: None,
             visible: entry.map(|entry| entry.displayed),
-            unstated: None,
+            ..Body::new(current_body_id, body_kind.unwrap_or(BodyKind::General))
         });
         let mut candidates = Vec::new();
         for region in body_regions.remove(&body.index()).unwrap_or_default() {
@@ -1192,11 +1186,10 @@ pub(crate) fn project(
                     "a face names a surface node that does not resolve; its carrier is unknown",
                 ),
             );
-            ir.geometry.surfaces.push(Surface {
-                id: resolved_surface(nodes, stream, surface),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-                source_object: None,
-            });
+            ir.geometry.surfaces.push(Surface::new(
+                resolved_surface(nodes, stream, surface),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+            ));
             continue;
         };
         if matches!(
@@ -1253,22 +1246,20 @@ pub(crate) fn project(
             )));
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None })
         });
-        ir.geometry.surfaces.push(Surface {
-            id: resolved_surface(nodes, stream, surface),
+        ir.geometry.surfaces.push(Surface::new(
+            resolved_surface(nodes, stream, surface),
             geometry,
-            source_object: None,
-        });
+        ));
     }
     for face in &surfaceless {
         losses.push(
             SolidEdgeLossCode::SurfaceUnresolved
                 .note("a face names no surface; its carrier is unknown"),
         );
-        ir.geometry.surfaces.push(Surface {
-            id: surface_id(stream, *face),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-            source_object: None,
-        });
+        ir.geometry.surfaces.push(Surface::new(
+            surface_id(stream, *face),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+        ));
     }
     for vertex in vertices {
         let Some(position) = vertex_point(nodes, vertex) else {
@@ -1286,9 +1277,8 @@ pub(crate) fn project(
                 .push(Point::new(point_id(stream, point), position, None));
         }
         ir.geometry.vertices.push(Vertex {
-            id: vertex_id(stream, vertex),
-            point: point_id(stream, point),
             tolerance: tolerance(node, losses),
+            ..Vertex::new(vertex_id(stream, vertex), point_id(stream, point))
         });
     }
     let mut dropped_edges = BTreeSet::new();
@@ -1300,6 +1290,8 @@ pub(crate) fn project(
         &edges,
         &edge_reads,
     )?;
+    emitted.model_charts =
+        refine_model_charts(ctx, &ir, CarrierSource { nodes, stream }, &emitted)?;
     for edge in edges {
         let (Some(node), Some(Ok(read))) = (nodes.get(&edge).copied(), edge_reads.get(&edge))
         else {
@@ -1406,10 +1398,9 @@ pub(crate) fn project(
             .curve()
             .and_then(|curve| emitted.departures.get(curve).copied());
         ir.geometry.edges.push(Edge {
-            id: edge_id(stream, edge),
-            carrier,
             ends,
             tolerance: widened(stated, departure, document_linear),
+            ..Edge::new(edge_id(stream, edge), carrier)
         });
     }
     let mut admission = cadmpeg_ir::document::procedural::ProceduralAdmission::new(&ir.geometry);
@@ -1542,14 +1533,8 @@ pub(crate) fn project(
             )));
         }
         ir.geometry.faces.push(Face {
-            id,
-            shell: shell_id(stream, face.shell),
-            surface,
-            sense: face_sense,
-            loops,
-            name: None,
-            color: None,
             tolerance: tolerance(face_node, losses),
+            ..Face::new(id, shell_id(stream, face.shell), surface, face_sense, loops)
         });
     }
     drop_unused_surfaces(
@@ -1649,15 +1634,13 @@ pub(crate) fn project(
             }
             walker = nodes.get(&other).and_then(|node| ptr(*node, "other"));
         }
-        ir.geometry.coedges.push(Coedge {
-            id: coedge_id(stream, *fin),
-            owner_loop: loop_id(stream, *loop_index),
-            edge: edge_id(stream, *edge),
-            radial_next: coedge_id(stream, radial),
-            sense: use_sense,
-            pcurves: Vec::new(),
-            use_curve: None,
-        });
+        ir.geometry.coedges.push(Coedge::new(
+            coedge_id(stream, *fin),
+            loop_id(stream, *loop_index),
+            edge_id(stream, *edge),
+            coedge_id(stream, radial),
+            use_sense,
+        ));
     }
     if stated_kinds.contains(&None) {
         classify_body_kinds(&mut ir);
@@ -1796,10 +1779,11 @@ fn emit_chart(
         Err(crate::chart::ChartError::Refusal(error)) => return Err(error),
     };
     let document_linear = ir.tolerances.linear.get();
-    let departure = crate::trace::conform(ctx, nodes, &mut chart, ends, document_linear)?;
+    let on_model = emitted.model_charts.remove(&curve_index);
+    let departure = crate::trace::conform(ctx, nodes, &mut chart, ends, document_linear, on_model)?;
     let sides = chart.supports.map(|support| IntcurveSupportSide {
         surface: Some(resolved_surface(nodes, stream, support)),
-        pcurve: None,
+        ..IntcurveSupportSide::new()
     });
     let Ok(context) = IntcurveSupportContext::without_discontinuities(sides, chart.range) else {
         return Ok(Err("intersection support context is invalid"));
@@ -1882,11 +1866,10 @@ fn swept_surface(
     let owner = resolved_surface(nodes, stream, index);
     let push_unknown = |ir: &mut CadIr, losses: &mut Vec<LossNote>, note: LossNote| {
         losses.push(note);
-        ir.geometry.surfaces.push(Surface {
-            id: owner.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-            source_object: None,
-        });
+        ir.geometry.surfaces.push(Surface::new(
+            owner.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+        ));
     };
 
     let stated_scale = match (node.is_null("scale"), node.real("scale")) {
@@ -2129,6 +2112,69 @@ fn sample_edges(
     Ok(samples)
 }
 
+/// The refined charts of the edge curves that have a support without a solved
+/// carrier, keyed by curve node. One model index serves the whole pass.
+fn refine_model_charts(
+    ctx: &DecodeContext<'_>,
+    ir: &CadIr,
+    source: CarrierSource<'_, '_>,
+    emitted: &Emitted,
+) -> Result<BTreeMap<u32, crate::trace::Traced>, CodecError> {
+    let CarrierSource { nodes, stream } = source;
+    let model = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+    let work = cadmpeg_core::decode::WorkBudget::new(crate::trace::MAX_MODEL_CHART_WORK);
+    let mut charts = BTreeMap::new();
+    for (&curve_index, &(ends, _)) in &emitted.ends {
+        let Some(curve) = nodes.get(&curve_index).copied() else {
+            continue;
+        };
+        let construction = geometry::trim_basis(nodes, curve);
+        if construction.kind() != kind::INTERSECTION
+            || emitted.curves.contains_key(&curve_id(stream, curve_index))
+            || !construction
+                .pointer_array::<2>("surface")
+                .is_some_and(|pair| pair.iter().any(|index| lacks_solved_carrier(nodes, *index)))
+        {
+            continue;
+        }
+        let chart = match crate::chart::project(ctx, nodes, construction) {
+            Ok(chart) => chart,
+            Err(crate::chart::ChartError::Data(_)) => continue,
+            Err(crate::chart::ChartError::Refusal(error)) => return Err(error),
+        };
+        let supports = chart
+            .supports
+            .map(|support| resolved_surface(nodes, stream, support));
+        if let Some(traced) = crate::trace::refine_on_model(
+            ctx,
+            &model,
+            &supports,
+            &chart,
+            ends,
+            ir.tolerances.linear.get(),
+            &work,
+        )? {
+            charts.insert(curve_index, traced);
+        }
+    }
+    Ok(charts)
+}
+
+/// Whether the surface node is of a kind that the reader states as a
+/// construction.
+fn lacks_solved_carrier(nodes: &Nodes<'_>, index: u32) -> bool {
+    nodes.get(&index).is_some_and(|node| {
+        matches!(
+            node.kind(),
+            kind::BLEND_SURF
+                | kind::BLEND_BOUND
+                | kind::OFFSET_SURF
+                | kind::SWEPT_SURF
+                | kind::SPUN_SURF
+        )
+    })
+}
+
 fn ring_vertex(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -2162,11 +2208,9 @@ fn ring_vertex(
     ir.geometry
         .points
         .push(Point::new(point.clone(), position, None));
-    ir.geometry.vertices.push(Vertex {
-        id: vertex.clone(),
-        point,
-        tolerance: None,
-    });
+    ir.geometry
+        .vertices
+        .push(Vertex::new(vertex.clone(), point));
     Ok(Some(EdgeEnds::new(vertex.clone(), vertex)))
 }
 
@@ -2419,9 +2463,8 @@ fn attach_fin_pcurves(
         uses.insert(
             coedge_id(stream, *fin),
             PcurveUse {
-                pcurve: id,
-                isoparametric: None,
                 parameter_range,
+                ..PcurveUse::new(id)
             },
         );
     }
@@ -2547,23 +2590,18 @@ mod tests {
                 None,
             ));
             ir.geometry.vertices.push(Vertex {
-                id: vertex_id(0, id),
-                point: point_id(0, id),
                 tolerance: tolerance.and_then(PositiveLength::new),
+                ..Vertex::new(vertex_id(0, id), point_id(0, id))
             });
         }
-        ir.geometry.curves.push(Curve {
-            id: curve_id(0, 1),
-            geometry,
-            parameter_range: None,
-            source_object: None,
-        });
+        ir.geometry
+            .curves
+            .push(Curve::new(curve_id(0, 1), geometry));
         let last = u32::try_from(vertices.len()).expect("few vertices");
         ir.geometry.edges.push(Edge {
-            id: edge_id(0, 1),
-            carrier: EdgeCarrier::Curve(curve_id(0, 1)),
             ends: Some(EdgeEnds::new(vertex_id(0, 1), vertex_id(0, last))),
             tolerance: tolerance.and_then(PositiveLength::new),
+            ..Edge::new(edge_id(0, 1), EdgeCarrier::Curve(curve_id(0, 1)))
         });
         ir
     }

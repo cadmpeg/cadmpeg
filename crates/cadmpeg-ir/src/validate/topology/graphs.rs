@@ -3,19 +3,21 @@
 
 use std::collections::{HashMap, HashSet};
 
-use cadmpeg_core::decode::index_from_u32;
+use cadmpeg_core::decode::{index_from_u32, insert_unique};
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 
 use crate::document::CadIr;
 use crate::geometry::SurfaceGeometry;
+use crate::identity_hash::FastBuildHasher;
 use crate::ids::BodyId;
 use crate::index::identities::BorrowedIdentities;
-use crate::index::{FastBuildHasher, ModelIndex, StandardIndex};
+use crate::index::{ModelIndex, StandardIndex};
 use crate::report::{
     check::{Check, Finding},
     Severity,
 };
+use crate::topology::shell_components::{connected_faces, Join};
 use crate::topology::RegionUnstated;
 use crate::validate::{record_finding, record_related_finding};
 
@@ -317,14 +319,14 @@ pub(in crate::validate) fn check_wire_topology(
             loop_vertices.insert(vertex.as_str());
         }
     }
-    let mut wire_owners: FastMap<&str, u32> = FastMap::default();
-    let mut free_owners: FastMap<&str, u32> = FastMap::default();
+    let mut wire_owners: FastMap<&str, Option<()>> = FastMap::default();
+    let mut free_owners: FastMap<&str, Option<()>> = FastMap::default();
     for shell in &ir.geometry.shells {
         for edge in shell.wire_edges() {
-            *wire_owners.entry(edge.as_str()).or_insert(0) += 1;
+            insert_unique(&mut wire_owners, edge.as_str(), ());
         }
         for vertex in shell.free_vertices() {
-            *free_owners.entry(vertex.as_str()).or_insert(0) += 1;
+            insert_unique(&mut free_owners, vertex.as_str(), ());
         }
     }
     let emit_shells = |start: usize, end: usize, out: &mut Vec<Finding>| {
@@ -373,7 +375,7 @@ pub(in crate::validate) fn check_wire_topology(
     let emit_edges = |start: usize, end: usize, out: &mut Vec<Finding>| {
         for edge in &ir.geometry.edges[start..end] {
             if !coedge_edges.contains(edge.id.as_str())
-                && wire_owners.get(edge.id.as_str()).copied().unwrap_or(0) != 1
+                && wire_owners.get(edge.id.as_str()) != Some(&Some(()))
             {
                 record_finding(
                     out,
@@ -401,11 +403,11 @@ pub(in crate::validate) fn check_wire_topology(
     }
     let emit_vertices = |start: usize, end: usize, out: &mut Vec<Finding>| {
         for vertex in &ir.geometry.vertices[start..end] {
-            let owner_count = free_owners.get(vertex.id.as_str()).copied().unwrap_or(0);
-            if owner_count > 1
+            let owner = free_owners.get(vertex.id.as_str());
+            if owner == Some(&None)
                 || (!edge_vertices.contains(vertex.id.as_str())
                     && !loop_vertices.contains(vertex.id.as_str())
-                    && owner_count != 1)
+                    && owner.is_none())
             {
                 record_finding(
                     out,
@@ -893,272 +895,46 @@ pub(in crate::validate) fn check_closed_edges(ir: &CadIr, findings: &mut Vec<Fin
     }
 }
 
-fn component_root(parents: &mut [u32], mut node: u32) -> u32 {
-    let mut idx = index_from_u32(node);
-    while parents[idx] != node {
-        let p_idx = index_from_u32(parents[idx]);
-        let grand = parents[p_idx];
-        parents[idx] = grand;
-        node = grand;
-        idx = index_from_u32(node);
-    }
-    node
-}
-
-const VERTEX_TAG: u64 = 1_u64 << 63;
-
 pub(in crate::validate) fn check_shell_connectivity(
     index: &ModelIndex<'_>,
     findings: &mut Vec<Finding>,
-    workers: Option<usize>,
 ) {
-    let ir = index.ir();
-    let faces = &ir.geometry.faces;
-    let face_count = faces.len();
-    if face_count == 0 {
-        return;
-    }
-    let mut face_idx_by_id: FastMap<&str, u32> =
-        HashMap::with_capacity_and_hasher(face_count, FastBuildHasher::default());
-    for (i, face) in faces.iter().enumerate() {
-        if let Ok(i_u32) = u32::try_from(i) {
-            face_idx_by_id.insert(face.id.as_str(), i_u32);
-        }
-    }
-    let mut edge_ids: FastMap<&str, u32> =
-        HashMap::with_capacity_and_hasher(ir.geometry.edges.len(), FastBuildHasher::default());
-    let mut next_edge_id = 0_u32;
-    let mut vertex_ids: FastMap<&str, u32> =
-        HashMap::with_capacity_and_hasher(ir.geometry.vertices.len(), FastBuildHasher::default());
-    let mut next_vertex_id = 0_u32;
-    let mut pairs: Vec<(u32, u64)> =
-        Vec::with_capacity(ir.geometry.coedges.len() * 3 + ir.geometry.loops.len());
-    for coedge in &ir.geometry.coedges {
-        let Some(face_str) = index
-            .loops(coedge.owner_loop.as_str(), StandardIndex)
-            .map(|loop_| loop_.face.as_str())
-        else {
-            continue;
-        };
-        let Some(&f_idx) = face_idx_by_id.get(face_str) else {
-            continue;
-        };
-        let e_id = *edge_ids.entry(coedge.edge.as_str()).or_insert_with(|| {
-            let id = next_edge_id;
-            next_edge_id += 1;
-            id
-        });
-        pairs.push((f_idx, u64::from(e_id)));
-        if let Some(edge) = index.edges(coedge.edge.as_str(), StandardIndex) {
-            for vertex in edge.vertices() {
-                let v_id = *vertex_ids.entry(vertex.as_str()).or_insert_with(|| {
-                    let id = next_vertex_id;
-                    next_vertex_id += 1;
-                    id
-                });
-                pairs.push((f_idx, VERTEX_TAG | u64::from(v_id)));
-            }
-        }
-    }
-    for loop_ in &ir.geometry.loops {
-        let Some(face_str) = index
-            .loops(loop_.id.as_str(), StandardIndex)
-            .map(|l| l.face.as_str())
-        else {
-            continue;
-        };
-        let Some(&f_idx) = face_idx_by_id.get(face_str) else {
-            continue;
-        };
-        match &loop_.boundary {
-            crate::topology::LoopBoundary::Vertex { vertex, .. } => {
-                let v_id = *vertex_ids.entry(vertex.as_str()).or_insert_with(|| {
-                    let id = next_vertex_id;
-                    next_vertex_id += 1;
-                    id
-                });
-                pairs.push((f_idx, VERTEX_TAG | u64::from(v_id)));
-            }
-            crate::topology::LoopBoundary::Ring(ring) => {
-                for use_ in ring.vertex_uses() {
-                    let v_id = *vertex_ids.entry(use_.vertex.as_str()).or_insert_with(|| {
-                        let id = next_vertex_id;
-                        next_vertex_id += 1;
-                        id
-                    });
-                    pairs.push((f_idx, VERTEX_TAG | u64::from(v_id)));
-                }
-            }
-        }
-    }
-    let mut offsets: Vec<u32> = std::iter::repeat_n(0_u32, face_count + 1).collect();
-    for &(f_idx, _) in &pairs {
-        offsets[index_from_u32(f_idx) + 1] += 1;
-    }
-    let mut running = 0_u32;
-    for slot in &mut offsets[1..] {
-        running += *slot;
-        *slot = running;
-    }
-    let mut csr = vec![0_u64; pairs.len()];
-    let mut cursor = offsets[..face_count].to_vec();
-    for (f_idx, inc) in pairs {
-        let f_pos = index_from_u32(f_idx);
-        let dst = index_from_u32(cursor[f_pos]);
-        csr[dst] = inc;
-        cursor[f_pos] += 1;
-    }
+    let geometry = &index.ir().geometry;
+    let groups = connected_faces(
+        &geometry.faces,
+        &geometry.loops,
+        &geometry.coedges,
+        &geometry.edges,
+        Join::EdgeOrVertex,
+    );
+    let groups: FastMap<&str, usize> = geometry
+        .faces
+        .iter()
+        .map(|face| face.id.as_str())
+        .zip(groups)
+        .collect();
     let child_lists = index.child_lists();
-    let shells = &ir.geometry.shells;
-    let workers = workers.unwrap_or_else(cadmpeg_core::parallelism);
-    let dense_edge_len = index_from_u32(next_edge_id);
-    let dense_vert_len = index_from_u32(next_vertex_id);
-    let run_range = |start: usize, end: usize, out: &mut Vec<Finding>| {
-        let mut owned: Vec<u32> = Vec::new();
-        let mut owned_set: FastSet<u32> = FastSet::default();
-        let mut parents: Vec<u32> = Vec::new();
-        let mut first_map: FastMap<u64, u32> = FastMap::default();
-        let mut first_edge: Vec<(u32, u32)> = Vec::new();
-        let mut first_vert: Vec<(u32, u32)> = Vec::new();
-        let mut epoch = 0_u32;
-        for shell in &shells[start..end] {
-            let Some(shell_faces) = child_lists.complete_shell_faces(&shell.id) else {
-                continue;
-            };
-            if shell_faces.len() < 2
-                || shell_faces.iter().any(|face| {
-                    face.loops
-                        .boundary()
-                        .is_none_or(crate::topology::FaceBoundary::is_empty)
-                })
-            {
-                continue;
-            }
-            owned.clear();
-            let use_set = shell_faces.len() > 8;
-            if use_set {
-                owned_set.clear();
-            }
-            for face in shell_faces {
-                let Some(&f_idx) = face_idx_by_id.get(face.id.as_str()) else {
-                    continue;
-                };
-                if use_set {
-                    if owned_set.insert(f_idx) {
-                        owned.push(f_idx);
-                    }
-                } else if !owned.contains(&f_idx) {
-                    owned.push(f_idx);
-                }
-            }
-            let num_owned = owned.len();
-            if num_owned <= 1 {
-                continue;
-            }
-            let Ok(num_owned_u32) = u32::try_from(num_owned) else {
-                continue;
-            };
-            parents.clear();
-            parents.extend(0..num_owned_u32);
-            let mut components = num_owned;
-            let use_dense = num_owned >= 128 && dense_edge_len + dense_vert_len <= 1_000_000;
-            if use_dense {
-                if first_edge.is_empty() {
-                    first_edge.resize(dense_edge_len, (0, 0));
-                    first_vert.resize(dense_vert_len, (0, 0));
-                }
-                if epoch == u32::MAX {
-                    first_edge.fill((0, 0));
-                    first_vert.fill((0, 0));
-                    epoch = 1;
-                } else {
-                    epoch += 1;
-                }
-                for (local_i, &f_idx) in owned.iter().enumerate() {
-                    let Ok(local_u32) = u32::try_from(local_i) else {
-                        break;
-                    };
-                    let f_pos = index_from_u32(f_idx);
-                    let r_start = index_from_u32(offsets[f_pos]);
-                    let r_end = index_from_u32(offsets[f_pos + 1]);
-                    for &inc in &csr[r_start..r_end] {
-                        let first = if (inc & VERTEX_TAG) != 0 {
-                            let Ok(raw_id) = u32::try_from(inc & !VERTEX_TAG) else {
-                                continue;
-                            };
-                            let id = index_from_u32(raw_id);
-                            let entry = &mut first_vert[id];
-                            if entry.0 == epoch {
-                                entry.1
-                            } else {
-                                *entry = (epoch, local_u32);
-                                local_u32
-                            }
-                        } else {
-                            let Ok(raw_id) = u32::try_from(inc) else {
-                                continue;
-                            };
-                            let id = index_from_u32(raw_id);
-                            let entry = &mut first_edge[id];
-                            if entry.0 == epoch {
-                                entry.1
-                            } else {
-                                *entry = (epoch, local_u32);
-                                local_u32
-                            }
-                        };
-                        let r1 = component_root(&mut parents, first);
-                        let r2 = component_root(&mut parents, local_u32);
-                        if r1 != r2 {
-                            parents[index_from_u32(r2)] = r1;
-                            components -= 1;
-                        }
-                    }
-                }
-            } else {
-                first_map.clear();
-                for (local_i, &f_idx) in owned.iter().enumerate() {
-                    let Ok(local_u32) = u32::try_from(local_i) else {
-                        break;
-                    };
-                    let f_pos = index_from_u32(f_idx);
-                    let r_start = index_from_u32(offsets[f_pos]);
-                    let r_end = index_from_u32(offsets[f_pos + 1]);
-                    for &inc in &csr[r_start..r_end] {
-                        let first = *first_map.entry(inc).or_insert(local_u32);
-                        let r1 = component_root(&mut parents, first);
-                        let r2 = component_root(&mut parents, local_u32);
-                        if r1 != r2 {
-                            parents[index_from_u32(r2)] = r1;
-                            components -= 1;
-                        }
-                    }
-                }
-            }
-            if components > 1 {
-                record_finding(
-                    out,
-                    Check::ShellTopology,
-                    Severity::Error,
-                    Some(shell.id.as_str()),
-                    crate::rule!(
-                        "topology.shell-faces-disconnected-through-shared-edges",
-                        "shell faces are disconnected through shared edges or vertices"
-                    ),
-                );
-            }
+    for shell in &geometry.shells {
+        let Some(faces) = child_lists.complete_shell_faces(&shell.id) else {
+            continue;
+        };
+        let bounded = faces
+            .iter()
+            .all(|face| face.loops.boundary().is_some_and(|loops| !loops.is_empty()));
+        let mut groups = faces.iter().map(|face| groups[face.id.as_str()]);
+        let first = groups.next();
+        if bounded && groups.any(|group| Some(group) != first) {
+            record_finding(
+                findings,
+                Check::ShellTopology,
+                Severity::Error,
+                Some(shell.id.as_str()),
+                crate::rule!(
+                    "topology.shell-faces-disconnected-through-shared-edges",
+                    "shell faces are disconnected through shared edges or vertices"
+                ),
+            );
         }
-    };
-    if shells.len() >= 128 && workers > 1 {
-        for mut chunk in run_indexed_chunks(shells.len(), 64, workers, |s, e| {
-            let mut local = Vec::new();
-            run_range(s, e, &mut local);
-            local
-        }) {
-            findings.append(&mut chunk);
-        }
-    } else {
-        run_range(0, shells.len(), findings);
     }
 }
 
@@ -1190,26 +966,13 @@ pub(in crate::validate) fn check_solid_edge_uses(
         .iter()
         .filter(|body| body.kind == BodyKind::Solid)
     {
-        let Some(regions) = child_lists.complete_body_regions(&body.id) else {
+        let Some(shells) = child_lists.complete_body_shells(&body.id) else {
             continue;
         };
         faces.clear();
-        let complete = regions.iter().all(|region| {
-            child_lists.complete_shells(region).is_some_and(|shells| {
-                shells.iter().all(|shell| {
-                    child_lists
-                        .complete_shell_faces(shell)
-                        .is_some_and(|shell_faces| {
-                            shell_faces.iter().all(|face| {
-                                faces.insert(face.id.as_str());
-                                !face.loops.is_partial()
-                            })
-                        })
-                })
-            })
-        });
-        if !complete {
-            continue;
+        for shell in shells.into_iter().flatten() {
+            let held = child_lists.stated_shell_faces(shell).iter();
+            faces.extend(held.map(|face| face.id.as_str()));
         }
         let body_idx = bodies.len();
         for &face in &faces {
@@ -1220,7 +983,7 @@ pub(in crate::validate) fn check_solid_edge_uses(
     if bodies.is_empty() {
         return;
     }
-    let mut uses: Vec<FastMap<&str, usize>> =
+    let mut uses: Vec<FastMap<&str, Option<()>>> =
         (0..bodies.len()).map(|_| FastMap::default()).collect();
     for coedge in &geometry.coedges {
         let Some(owners) = index
@@ -1230,15 +993,15 @@ pub(in crate::validate) fn check_solid_edge_uses(
             continue;
         };
         for &owner in owners {
-            *uses[owner].entry(coedge.edge.as_str()).or_insert(0) += 1;
+            insert_unique(&mut uses[owner], coedge.edge.as_str(), ());
         }
     }
     let emit_body = |body: &crate::topology::Body,
-                     body_uses: &FastMap<&str, usize>,
+                     body_uses: &FastMap<&str, Option<()>>,
                      out: &mut Vec<Finding>| {
         let mut single_edges: Vec<&str> = body_uses
             .iter()
-            .filter_map(|(&edge, &count)| (count == 1).then_some(edge))
+            .filter_map(|(&edge, once)| once.map(|()| edge))
             .collect();
         single_edges.sort_unstable();
         for edge in single_edges {

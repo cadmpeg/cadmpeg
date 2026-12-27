@@ -22,6 +22,8 @@ use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::Point2;
 
+mod carrier_symmetry;
+
 fn weighted_segment(poles: [Point2; 2]) -> SketchGeometry {
     SketchGeometry::Curve(PlanarCurve::Nurbs(
         PcurveNurbs::from_lanes(
@@ -92,6 +94,25 @@ fn rectangular_pattern_instances_require_exact_translated_geometry() {
         Point2::new(10.0, -3.0),
         0.0,
     ));
+}
+
+#[test]
+fn a_translated_arc_matches_at_angles_a_whole_turn_apart() {
+    let arc = |u: f64, turn: f64| {
+        SketchGeometry::arc(
+            Point2::new(u, 0.0),
+            cadmpeg_ir::scalar::Length::new(2.0).unwrap(),
+            cadmpeg_ir::scalar::Angle::new(turn).unwrap(),
+            cadmpeg_ir::scalar::Angle::new(turn + 1.0).unwrap(),
+        )
+        .unwrap()
+    };
+    let matches = |result: &SketchGeometry| {
+        translated_sketch_geometry_matches(&arc(0.0, 0.0), result, Point2::new(10.0, 0.0), 0.0)
+    };
+    assert!(matches(&arc(10.0, std::f64::consts::TAU)));
+    assert!(matches(&arc(10.0, -std::f64::consts::TAU)));
+    assert!(!matches(&arc(10.0, std::f64::consts::PI)));
 }
 
 fn point_entity(id: &str, u: f64) -> crate::design::sketches::SketchEntity {

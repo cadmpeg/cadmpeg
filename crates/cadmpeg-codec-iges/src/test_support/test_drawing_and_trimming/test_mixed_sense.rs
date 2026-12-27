@@ -137,13 +137,14 @@ pub(crate) fn composite_edge_outer_loop_model() -> CadIr {
             transition: CompositeCurveTransition::Continuous,
         }];
         ir.geometry.curves.push(Curve {
-            id: composite,
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Composite {
-                segments: segments.try_into().expect("one segment"),
-                self_intersect: None,
-            }),
             parameter_range: range.and_then(IncreasingParameterInterval::new),
-            source_object: None,
+            ..Curve::new(
+                composite,
+                CurveGeometry::Solved(SolvedCurveGeometry::Composite {
+                    segments: segments.try_into().expect("one segment"),
+                    self_intersect: None,
+                }),
+            )
         });
     }
     ir.geometry

@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Pattern seeds, runs, and omissions.
 
-use std::collections::BTreeMap;
-
 use crate::feature::maps::BodyOperand;
 use crate::feature::operation::{MirrorPlane, PatternLaw, Seed};
 use cadmpeg_ir::design::construction::{Construction, ConstructionInput, PlaneValue};
@@ -18,25 +16,21 @@ use cadmpeg_ir::design::ops::{
 };
 use cadmpeg_ir::design::selection::Picked;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::units::reference::ReferenceRule;
 
 use super::super::{selections, swept, Projected};
 
 fn mirror(plane: &MirrorPlane) -> Projected<PatternLayout> {
     let record = selections::named(&plane.record, None)?;
-    Ok(PatternLayout::Mirror(MirrorLayout {
-        plane: Construction::new(
-            vec![ConstructionInput::coincident(selections::selection(vec![
-                record,
-            ])?)],
-            Some(PlaneValue {
-                origin: plane.origin,
-                normal: plane.normal,
-                x_axis: ReferenceRule::INVENTOR_MIRROR.direction(plane.normal),
-            }),
-        ),
-        stitch_tolerance: None,
-    }))
+    Ok(PatternLayout::Mirror(MirrorLayout::new(Construction::new(
+        vec![ConstructionInput::coincident(selections::selection(vec![
+            record,
+        ])?)],
+        Some(PlaneValue {
+            origin: plane.origin,
+            normal: plane.normal,
+            x_axis: plane.normal.derived_reference(),
+        }),
+    ))))
 }
 
 fn count_dimension(count: u32, parameter: Option<&ParameterId>) -> Dimension<u32> {
@@ -127,18 +121,6 @@ pub(in crate::design_v11::operations) fn from_record(
                 });
             }
             PatternLayout::Linear(LinearLayout {
-                first: LinearRun {
-                    direction: swept::direction(
-                        direction.ok_or("the pattern direction is absent")?,
-                    )?,
-                    run: run(
-                        *spacing,
-                        *count,
-                        count_parameter.as_ref(),
-                        *symmetric,
-                        *whole_length,
-                    )?,
-                },
                 second: second
                     .as_ref()
                     .map(|value| -> Projected<_> {
@@ -155,6 +137,18 @@ pub(in crate::design_v11::operations) fn from_record(
                     })
                     .transpose()?,
                 seed_only: second.as_ref().map(|_| Dimension::Literal(false)),
+                ..LinearLayout::new(LinearRun {
+                    direction: swept::direction(
+                        direction.ok_or("the pattern direction is absent")?,
+                    )?,
+                    run: run(
+                        *spacing,
+                        *count,
+                        count_parameter.as_ref(),
+                        *symmetric,
+                        *whole_length,
+                    )?,
+                })
             })
         }
         PatternLaw::Circular {
@@ -185,36 +179,30 @@ pub(in crate::design_v11::operations) fn from_record(
                     span: Some(Dimension::Literal(*angle)),
                 }
             };
-            PatternLayout::Circular(CircularLayout {
-                axis: swept::axis(*origin, *direction)?,
-                angular: PatternRun::new(spacing, Some(RunSides::One)),
-                radial: None,
-                orientation: None,
-            })
+            PatternLayout::Circular(CircularLayout::new(
+                swept::axis(*origin, *direction)?,
+                PatternRun::new(spacing, Some(RunSides::One)),
+            ))
         }
         PatternLaw::Mirror(plane) => mirror(plane)?,
     };
-    Ok(new::Pattern {
+    Ok(new::Pattern::new(
         seeds,
         layout,
-        instances: new::PatternInstances::Implicit(overrides),
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
-    })
+        new::PatternInstances::Implicit(overrides),
+    ))
 }
 
 pub(in crate::design_v11::operations) fn mirrored_bodies(
     source: &BodyOperand,
     plane: &MirrorPlane,
 ) -> Projected<new::Pattern> {
-    Ok(new::Pattern {
-        seeds: new::PatternSeeds::Bodies {
+    Ok(new::Pattern::new(
+        new::PatternSeeds::Bodies {
             bodies: selections::set(selections::state_body(Some(source))?)?,
             join: None,
         },
-        layout: mirror(plane)?,
-        instances: new::PatternInstances::Implicit(Vec::new()),
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
-    })
+        mirror(plane)?,
+        new::PatternInstances::Implicit(Vec::new()),
+    ))
 }

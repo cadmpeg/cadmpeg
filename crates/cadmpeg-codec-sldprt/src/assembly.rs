@@ -17,6 +17,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, DecodeDepth, Product};
+use cadmpeg_core::error::readable;
 use cadmpeg_core::text::decimal_number;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Decoded;
@@ -24,9 +25,9 @@ use cadmpeg_ir::design::container::{Container, Folder, OrderedKind};
 use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::refs::Member;
-use cadmpeg_ir::ids::{BodyId, IdentityKey, OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::ids::{IdentityKey, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::native::NativeToken;
-use cadmpeg_ir::products::{Occurrence, ProductDefinition};
+use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::unknown::part::{Cause, GivenUpPart};
@@ -36,9 +37,12 @@ use cadmpeg_core::bytes::contains;
 
 use crate::container::{
     active_configuration_index, is_embedded_document, section_payload, unwrapped_name,
-    virtual_component_key, walk_version, xml_text, ContainerScan,
+    virtual_component_key, xml_text, ContainerScan,
 };
+use crate::dialect::walk_version;
 use crate::loss::{named, SldprtLossCode};
+use crate::sole::{sole, unanimous};
+use crate::stored::NATIVE_TO_IR;
 
 use self::native::{
     NativeAssembly, NativeDefinition, NativePlacement, NativePrototype, TreeSection,
@@ -58,7 +62,6 @@ const MATE_CLASS_TOKEN: &[u8] = b"moMate";
 const KEYWORDS_SECTION: &str = "swXmlContents/KeyWords";
 const CONFIG_PREFIX: &str = "Contents/Config-";
 const RESOLVED_FEATURES_SUFFIX: &str = "-ResolvedFeatures";
-const METRES_TO_MILLIMETRES: f64 = 1000.0;
 const EPS_HOMOGENEOUS_COLUMN: f64 = 1e-9;
 const EPS_PLACEMENT_SIMILARITY: f64 = 1e-6;
 
@@ -127,11 +130,6 @@ impl AssemblyProjection {
                 )),
             );
         }
-        let root = self
-            .definitions
-            .iter()
-            .find(|definition| definition.is_root())
-            .map(|definition| definition.id.clone());
         decoded
             .ir
             .model
@@ -169,19 +167,25 @@ impl AssemblyProjection {
                 .own_mut(token)
                 .set_arena(ctx, mates::ARENA, &self.mates)?;
         }
-        if let Some(root) = root {
+        let root = decoded.ir.state_root_definition(
+            ctx,
+            root_definition_id(),
+            ExternalDocument::default(),
+        )?;
+        if let Some(root) = root.map(|root| root.id.clone()) {
             state_mirrors(ctx, &mut decoded.ir, &root, self.mirrors)?;
         }
         if ctx.depth() != DecodeDepth::Geometry && !self.joints.is_empty() {
             state_joints(decoded, std::mem::take(&mut self.joints))?;
         }
         decoded.body.losses.extend(self.losses);
-        decoded.body.losses.extend(GivenUpPart::commit_all(
+        GivenUpPart::commit_all(
             self.given_up,
             ctx,
             &mut decoded.ir,
             &mut decoded.source_fidelity,
-        )?);
+            &mut decoded.body.losses,
+        )?;
         decoded.ir.finalize();
         Ok(())
     }
@@ -270,27 +274,8 @@ fn state_mirrors(
         .into_iter()
         .map(|mirror| mirror.feature)
         .collect::<Vec<_>>();
-    let unproduced = scope_bodies(ir, root);
     ir.add_scope_group(root, container, features);
-    ir.scope_entry(root).unproduced = unproduced;
     Ok(())
-}
-
-fn scope_bodies(ir: &CadIr, root: &ProductDefinitionId) -> BTreeSet<BodyId> {
-    let spanned = ir.spanned_definitions(root);
-    let outside = ir
-        .model
-        .product_definitions
-        .iter()
-        .filter(|definition| !spanned.contains(definition.id.as_str()))
-        .flat_map(|definition| &definition.bodies)
-        .collect::<BTreeSet<_>>();
-    ir.geometry
-        .bodies
-        .iter()
-        .filter(|body| !outside.contains(&body.id))
-        .map(|body| body.id.clone())
-        .collect()
 }
 
 fn listed_mirrors(
@@ -300,10 +285,9 @@ fn listed_mirrors(
     let Some(text) = keywords.and_then(xml_text) else {
         return Ok(Vec::new());
     };
-    let document = match ctx.parse_xml(&text, "parse SolidWorks mirror feature list") {
-        Ok(document) => document,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => return Ok(Vec::new()),
+    let Some(document) = readable(ctx.parse_xml(&text, "parse SolidWorks mirror feature list"))?
+    else {
+        return Ok(Vec::new());
     };
     let mut mirrors = BTreeMap::new();
     for node in document.root_element().descendants() {
@@ -339,14 +323,12 @@ fn keep_payload<'a>(payloads: &mut NamedPayloads<'a>, name: &str, payload: &'a [
 
 fn mirror_streams<'a>(payloads: &NamedPayloads<'a>, index: Option<usize>) -> mirror::Streams<'a> {
     let index = index.or_else(|| {
-        let mut stored = payloads.keys().filter_map(|name| {
+        sole(payloads.keys().filter_map(|name| {
             name.strip_prefix(CONFIG_PREFIX)?
                 .strip_suffix(RESOLVED_FEATURES_SUFFIX)?
                 .parse::<usize>()
                 .ok()
-        });
-        let first = stored.next()?;
-        stored.next().is_none().then_some(first)
+        }))
     });
     let Some(index) = index else {
         return mirror::Streams::default();
@@ -554,9 +536,7 @@ pub(crate) fn read(
 }
 
 fn sole_index(sections: &[(u32, &[u8])]) -> Option<u32> {
-    let mut indices = sections.iter().map(|(index, _)| *index);
-    let first = indices.next()?;
-    indices.all(|index| index == first).then_some(first)
+    unanimous(sections.iter().map(|(index, _)| *index))
 }
 
 fn project_joints(
@@ -664,21 +644,15 @@ fn state_joints(decoded: &mut Decoded, joints: Vec<Feature>) -> Result<(), Codec
             .iter()
             .map(|feature| Member::Feature(feature.id.clone()))
             .collect(),
-        folders: vec![Folder {
-            name: None,
-            first: 0,
-            last,
-        }],
+        folders: vec![Folder::new(0, last)],
         rollback: None,
         placement: None,
     };
     let ir = &mut decoded.ir;
     ir.design.containers.push(container);
     ir.design.features.extend(joints);
-    let unproduced = scope_bodies(ir, &root);
     let scope = ir.scope_entry(&root);
     scope.roots.push(id);
-    scope.unproduced = unproduced;
     scope.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
     Ok(())
 }
@@ -1547,9 +1521,16 @@ pub(crate) fn placement(text: &str) -> Option<Transform> {
         for (j, cell) in row.iter_mut().take(3).enumerate() {
             *cell = values[j * 4 + i];
         }
-        row[3] = values[12 + i] * METRES_TO_MILLIMETRES;
+        row[3] = values[12 + i] * NATIVE_TO_IR;
     }
     Transform::affine(rows)?.component_placement(EPS_PLACEMENT_SIMILARITY)
+}
+
+pub(crate) fn root_definition_id() -> ProductDefinitionId {
+    ProductDefinitionId::compose(
+        &cadmpeg_ir::identity_namespace!("sldprt", "model", "product-definition"),
+        cadmpeg_ir::identity_key!("root"),
+    )
 }
 
 #[cfg(test)]

@@ -217,15 +217,7 @@ fn state_reads_keep_peers_and_prior_features_but_exclude_the_reader() {
 #[test]
 fn a_state_read_and_an_explicit_pick_of_the_same_feature_have_distinct_edges() {
     let mut document = timeline();
-    let pick = Picked {
-        target: PickTarget::Feature(feature(2)),
-        context: None,
-        native: None,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
-    };
+    let pick = Picked::new(PickTarget::Feature(feature(2)));
     let selection = NativeOption::OrderedSelection(Selection {
         at: Anchor::Pinned(after(2)),
         picks: Picks::Named(Members::new(vec![pick]).unwrap()),
@@ -417,15 +409,7 @@ fn sketch_records_and_sheet_cells_contribute_reads_to_their_owners() {
         PickTarget::Sketch(id("sketch", 1)),
         PickTarget::SketchEntity(id("sketch-entity", 1)),
     ] {
-        let pick = Picked {
-            target,
-            context: None,
-            native: None,
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
-        };
+        let pick = Picked::new(target);
         document.design.features[2] = operation(
             3,
             FeatureOperation::Native {
@@ -834,5 +818,20 @@ fn reference_state_and_delta_cycles_terminate() {
             current_states: vec![(definition(), after(3))],
             ..expected
         }
+    );
+}
+
+#[test]
+fn the_first_of_two_evaluations_of_one_id_states_what_it_reads() {
+    let mut document = timeline();
+    document.design.evaluations = vec![
+        delta(1, Evaluated::State(after(2)), StateBase::Empty),
+        delta(1, Evaluated::Tool(feature(3)), StateBase::Empty),
+    ];
+    let index = document.design_dependencies().unwrap();
+    assert!(index.dependents([f(3)]).evaluations.is_empty());
+    assert_eq!(
+        index.dependents([f(2)]).evaluations,
+        BTreeSet::from([id("evaluation", 1)])
     );
 }

@@ -12,7 +12,7 @@ mod source;
 mod stock;
 mod tool;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::num::NonZeroU32;
 
 use cadmpeg_core::text::NonBlankString;
@@ -72,7 +72,7 @@ pub(crate) fn project(
         return Ok(HashSet::new());
     }
     let mut parameters = Parameters::new(Graph::new(ir, objects, properties, entries), ir);
-    let scope = crate::product::document_definition_id()?;
+    let scope = crate::native::document_definition_id()?;
     let scoped = ir.design.scopes.iter().any(|item| item.definition == scope);
     let mut bits = BTreeMap::new();
     let mut controllers = Vec::new();
@@ -432,34 +432,31 @@ impl<'a> Job<'a> {
         fields.rest();
         unstated |= fields.unstated;
         ir.process.setups.push(Setup {
-            id: self.setup.clone(),
-            scope: scope.clone(),
             name: Some(name.clone()),
             job,
             axes,
             steps: listed,
             workpieces: workpieces.setups,
-            fixtures: None,
             stock: stock.map(chosen),
-            wcs: Wcs {
-                orientation: Some(chosen(WcsOrientation::Model)),
-                origin: Some(chosen(WcsOrigin::ModelOrigin)),
-                placement: None,
-            },
             work_offsets,
-            machine: None,
             unstated: unstated.then_some(Unstated::Members),
             native_ref: native_record_id(self.object.id().clone()),
+            ..Setup::new(
+                self.setup.clone(),
+                scope.clone(),
+                Wcs {
+                    orientation: Some(chosen(WcsOrientation::Model)),
+                    origin: Some(chosen(WcsOrigin::ModelOrigin)),
+                    ..Wcs::new()
+                },
+            )
         });
         ir.process.programs.push(Program {
-            id: self.program,
             name: Some(name),
             steps: vec![ProgramStep::Setup(self.setup)],
             post,
-            machine: None,
-            output,
-            unstated: None,
             native_ref: native_record_id(self.object.id().clone()),
+            ..Program::new(self.program, output)
         });
         Ok(())
     }
@@ -481,6 +478,7 @@ fn job_type(fields: &mut Fields<'_, '_>) -> (Option<Choice<JobKind>>, Option<Axi
     let kind = (kind.is_some() || !parameters.is_empty()).then_some(Choice {
         value: kind,
         parameters,
+        ..Choice::new()
     });
     (kind, axes)
 }
@@ -569,9 +567,9 @@ fn function(fields: &mut Fields<'_, '_>) -> Option<FunctionStep> {
     fields.held(&["Label"]);
     fields.rest();
     Some(FunctionStep {
-        function: function?,
         suppressed,
         native_ref: native_record_id(fields.object.id().clone()),
+        ..FunctionStep::new(function?)
     })
 }
 
@@ -590,7 +588,7 @@ fn give(parameters: &mut Parameters<'_>, object: &ObjectRecord, detail: &str) {
 fn chosen<T>(value: T) -> Choice<T> {
     Choice {
         value: Some(value),
-        parameters: BTreeSet::new(),
+        ..Choice::new()
     }
 }
 
@@ -623,61 +621,16 @@ fn split_output(path: &str) -> ProgramOutput {
         filename: NonBlankString::new(filename),
         folder,
         extension: extension.and_then(NonBlankString::new),
-        unit: None,
+        ..ProgramOutput::new()
     }
 }
 
 fn blank_output() -> ProgramOutput {
-    ProgramOutput {
-        filename: None,
-        folder: None,
-        extension: None,
-        unit: None,
-    }
+    ProgramOutput::new()
 }
 
 fn blank_technology() -> Technology {
-    Technology {
-        feeds: BTreeMap::new(),
-        spindle: None,
-        spindle_direction: None,
-        coolant: None,
-        stepover: None,
-        stepdown: None,
-        stock_to_leave_radial: None,
-        stock_to_leave_axial: None,
-        tolerance: None,
-        cut_mode: None,
-        stepdown_rule: None,
-        stepover_rule: None,
-        multiple_depths: None,
-        finishing_stepdown: None,
-        finishing_stepover: None,
-        compensation: None,
-        repeat_final_pass: None,
-        closed_pass_overlap: None,
-        corners: None,
-        roughing_passes: None,
-        finishing_passes: None,
-        pass_transition: None,
-        reduce_feed: None,
-        pass_angle: None,
-        roughing_pass_count: None,
-        tabs: None,
-        chamfer: None,
-        jet_cut: None,
-        rest: None,
-        helix_rise: None,
-        thread_hand: None,
-        thread_depth: None,
-        thread_infeed_angle: None,
-        angular_stepover: None,
-        axial_offset: None,
-        intermediate_stepdown: None,
-        stepdown_count: None,
-        bottom_up: None,
-        turning_side: None,
-    }
+    Technology::new()
 }
 
 #[cfg(test)]

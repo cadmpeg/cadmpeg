@@ -41,11 +41,7 @@ pub(super) fn project(
     else {
         return Ok(());
     };
-    let raw = unique_index(
-        parameters
-            .iter()
-            .map(|parameter| (parameter.id(), parameter)),
-    );
+    let raw = crate::record_identity::records_by_id(parameters);
     let kinds = admitted
         .iter()
         .map(|parameter| (parameter.id.clone(), kind_of(parameter.dimension)))
@@ -96,22 +92,14 @@ pub(super) fn project(
             ),
         };
         ir.design.parameters.push(DesignParameter {
-            id: parameter.id.clone(),
-            scope: part.id.clone(),
             owner: parameter.owner.clone().map(ParameterOwner::Feature),
             position: places.get(&parameter.id).copied(),
             name: NonBlankString::new(parameter.name.clone()),
             kind: Some(kind),
             unit,
-            definition,
             value,
-            display: None,
-            tolerance: None,
-            decimals: None,
-            comment: None,
-            native_options: BTreeMap::default(),
-            source_settings: BTreeMap::default(),
             native_ref: native_record_id(parameter.native_ref.clone()),
+            ..DesignParameter::new(parameter.id.clone(), part.id.clone(), definition)
         });
     }
     ir.design.parameters.sort_by(|a, b| a.id.cmp(&b.id));
@@ -228,10 +216,7 @@ fn expression(
         .iter()
         .filter(|(_, id)| kinds.contains_key(id))
         .map(|(range, id)| {
-            let reference = ParameterRef {
-                target: RefTarget::Parameter(id.clone()),
-                through: None,
-            };
+            let reference = ParameterRef::new(RefTarget::Parameter(id.clone()));
             (range.clone(), reference)
         });
     Expression::source(ExpressionDialect::Inventor, &formula.text, placed, [])

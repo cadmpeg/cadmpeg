@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use super::super::super::fixture::{self, assert_finding, design_findings, id};
-use super::{entity, extrude, feature, linear, named, pattern_of, pick, profile_sketch, with};
+use super::{entity, extrude, feature, linear, named, pattern_of, profile_sketch, with};
 use crate::design::construction::Construction;
 use crate::design::container::Container;
 use crate::design::feature::{FeatureOperation, OperationFamily};
@@ -13,7 +13,7 @@ use crate::design::names::{InstanceIndex, NameKind};
 use crate::design::ops::body::{PatternInstances, TemplateInput, TemplateInstance};
 use crate::design::ops::sketch::{Sketch, SketchPlane};
 use crate::design::refs::Member;
-use crate::design::selection::PickTarget;
+use crate::design::selection::{PickTarget, Picked};
 
 #[test]
 fn pattern_members_belong_to_its_container_and_to_one_generator() {
@@ -79,7 +79,7 @@ fn a_template_input_pick_names_an_input_of_its_instance() {
     let mut ir = with(FeatureOperation::TemplateInstance(Box::new(instance)));
     let input = |input| {
         let mut picking = extrude();
-        picking.profile = named(vec![pick(PickTarget::TemplateInput {
+        picking.profile = named(vec![Picked::new(PickTarget::TemplateInput {
             instance: feature("extrude"),
             input,
         })]);
@@ -97,7 +97,7 @@ fn a_template_input_pick_names_an_input_of_its_instance() {
             inputs: vec![crate::design::construction::ConstructionInput {
                 role: None,
                 reference: Some(crate::design::construction::InputReference::Picks(named(
-                    vec![pick(PickTarget::TemplateInput {
+                    vec![Picked::new(PickTarget::TemplateInput {
                         instance: feature("extrude"),
                         input,
                     })],

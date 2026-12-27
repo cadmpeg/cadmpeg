@@ -1,36 +1,59 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Bind a dimension to a parameter when the whole expression is that parameter.
-//!
-//! A compound expression stays a literal: a dimension holds one parameter, not
-//! an expression tree. A count parameter is an integer only when a count
-//! dimension binds it and no real dimension does.
+//! Bind a dimension to the parameter that its expression names. A dimension
+//! holds one parameter, so a compound expression over the parameters is a
+//! parameter that the feature owns. A count parameter is an integer only when
+//! a count dimension binds it and no real dimension does.
 
+use std::cell::Cell;
 use std::collections::BTreeSet;
 
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::ids::ParameterId;
+use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Selection};
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 use serde_json::Value;
 
-use super::expr::{Kind, Scope};
+use super::expr::{expression_text, Formula, Kind, Scope};
 use super::make;
+use super::RUN_FIELDS;
 
 const BIND_TOLERANCE: f64 = 1.0e-9;
 
-struct Bare {
+/// The parameter that an expression states, with the sign and the value of the
+/// expression.
+struct Link {
+    source: Source,
     negated: bool,
-    name: String,
-    id: ParameterId,
     value: f64,
-    kind: Kind,
 }
 
-fn bare(scope: &Scope, value: &Value) -> Option<Bare> {
-    let mut name = value.as_str()?.trim();
+enum Source {
+    Named { name: String, kind: Kind },
+    Compound(Formula),
+}
+
+impl Link {
+    fn dimension<T>(self, scope: &Scope) -> Dimension<T> {
+        let id = match self.source {
+            Source::Named { name, .. } => make::parameter_id(&name),
+            Source::Compound(formula) => scope.mint(formula),
+        };
+        if self.negated {
+            Dimension::Negated(id)
+        } else {
+            Dimension::Parameter(id)
+        }
+    }
+}
+
+/// The parameter that `value` names, with or without signs and parentheses.
+fn bare(scope: &Scope, value: &Value) -> Option<Link> {
+    let mut name = expression_text(value.as_str()?).trim();
     let mut negated = false;
     loop {
         if let Some(rest) = name.strip_prefix('-') {
             negated = !negated;
+            name = rest.trim_start();
+        } else if let Some(rest) = name.strip_prefix('+') {
             name = rest.trim_start();
         } else if let Some(inner) = name
             .strip_prefix('(')
@@ -50,12 +73,33 @@ fn bare(scope: &Scope, value: &Value) -> Option<Bare> {
         return None;
     }
     let (value, kind) = scope.parameter_value(name)?;
-    Some(Bare {
+    Some(Link {
         negated,
-        name: name.to_owned(),
-        id: make::parameter_id(name),
-        value,
-        kind,
+        source: Source::Named {
+            name: name.to_owned(),
+            kind,
+        },
+        value: if negated { -value } else { value },
+    })
+}
+
+/// The parameter that states `expr`, a value of `kind`: the one that it names,
+/// or one that holds the compound expression. `None` where it reads no
+/// parameter.
+fn link(scope: &Scope, expr: &Value, kind: Kind) -> Option<Link> {
+    if let Some(bare) = bare(scope, expr) {
+        return matches!(bare.source, Source::Named { kind: found, .. } if found == kind)
+            .then_some(bare);
+    }
+    let text = expr.as_str()?;
+    if scope.references(text).is_empty() {
+        return None;
+    }
+    let formula = scope.formula(text, kind)?;
+    Some(Link {
+        negated: false,
+        value: formula.value,
+        source: Source::Compound(formula),
     })
 }
 
@@ -70,18 +114,28 @@ pub(super) fn whole_count(value: f64) -> Option<i64> {
     format!("{rounded:.0}").parse().ok()
 }
 
-pub(super) fn length_link<T>(scope: &Scope, expr: &Value, stored: f64) -> Option<Dimension<T>> {
-    let bare = bare(scope, expr)?;
-    if bare.negated || bare.kind != Kind::Length || (bare.value - stored).abs() > BIND_TOLERANCE {
-        return None;
+/// The link of a dimension that holds `stored`, which is the value of `expr` or
+/// its opposite.
+pub(super) fn magnitude_link<T>(
+    scope: &Scope,
+    expr: &Value,
+    kind: Kind,
+    stored: f64,
+) -> Option<Dimension<T>> {
+    let mut link = link(scope, expr, kind)?;
+    let holds = |value: f64| (value - stored).abs() <= BIND_TOLERANCE;
+    if !holds(link.value) {
+        if !holds(-link.value) {
+            return None;
+        }
+        link.negated = !link.negated;
     }
-    Some(Dimension::Parameter(bare.id))
+    Some(link.dimension(scope))
 }
 
 pub(super) fn positive_length(scope: &Scope, expr: &Value) -> Option<Dimension<PositiveLength>> {
-    let stored = scope.eval_json(expr, Kind::Length)?;
-    let literal = make::positive(stored)?;
-    Some(length_link(scope, expr, stored).unwrap_or(literal))
+    let literal = make::positive(scope.eval_json(expr, Kind::Length)?)?;
+    Some(signed_link(scope, expr, Kind::Length).unwrap_or(literal))
 }
 
 pub(super) fn signed_length(scope: &Scope, expr: &Value) -> Option<Dimension<Length>> {
@@ -95,32 +149,7 @@ pub(super) fn signed_angle(scope: &Scope, expr: &Value) -> Option<Dimension<Angl
 }
 
 pub(super) fn signed_link<T>(scope: &Scope, expr: &Value, kind: Kind) -> Option<Dimension<T>> {
-    let bare = bare(scope, expr)?;
-    if bare.kind != kind {
-        return None;
-    }
-    let evaluated = scope.eval_json(expr, kind)?;
-    let target = if bare.negated {
-        -bare.value
-    } else {
-        bare.value
-    };
-    if (target - evaluated).abs() > BIND_TOLERANCE {
-        return None;
-    }
-    Some(if bare.negated {
-        Dimension::Negated(bare.id)
-    } else {
-        Dimension::Parameter(bare.id)
-    })
-}
-
-pub(super) fn angle_link<T>(scope: &Scope, expr: &Value) -> Option<Dimension<T>> {
-    let bare = bare(scope, expr)?;
-    if bare.negated || bare.kind != Kind::Angle || bare.value < 0.0 {
-        return None;
-    }
-    Some(Dimension::Parameter(bare.id))
+    Some(link(scope, expr, kind)?.dimension(scope))
 }
 
 pub(super) fn count_dimension(
@@ -133,15 +162,20 @@ pub(super) fn count_dimension(
         return None;
     }
     let count = format!("{number:.0}").parse::<u32>().ok()?;
-    if let Some(bare) = bare(scope, value) {
-        if !bare.negated
-            && integers.contains(&bare.name)
-            && (bare.value - f64::from(count)).abs() <= BIND_TOLERANCE
-        {
-            return Some(Dimension::Parameter(bare.id));
+    let link = link(scope, value, Kind::Unitless)
+        .filter(|link| !link.negated && (link.value - number).abs() <= BIND_TOLERANCE);
+    Some(match link {
+        Some(link) if matches!(&link.source, Source::Named { name, .. } if !integers.contains(name)) => {
+            Dimension::Literal(count)
         }
-    }
-    Some(Dimension::Literal(count))
+        Some(mut link) => {
+            if let Source::Compound(formula) = &mut link.source {
+                formula.count = true;
+            }
+            link.dimension(scope)
+        }
+        None => Dimension::Literal(count),
+    })
 }
 
 pub(super) fn integer_names(scope: &Scope, features: &[Value]) -> BTreeSet<String> {
@@ -151,7 +185,7 @@ pub(super) fn integer_names(scope: &Scope, features: &[Value]) -> BTreeSet<Strin
         match feature.get("type").and_then(Value::as_str) {
             Some("pattern") => {
                 if let Some(pattern) = feature.get("pattern") {
-                    for key in ["count", "count1", "count2"] {
+                    for key in RUN_FIELDS.iter().map(|run| run.count).chain(["count"]) {
                         if let Some(name) = count_name(scope, pattern.get(key)) {
                             counts.insert(name);
                         }
@@ -183,16 +217,24 @@ pub(super) fn integer_names(scope: &Scope, features: &[Value]) -> BTreeSet<Strin
 }
 
 fn count_name(scope: &Scope, value: Option<&Value>) -> Option<String> {
-    let bare = bare(scope, value?)?;
-    if bare.negated || bare.kind != Kind::Unitless || whole_count(bare.value).is_none() {
-        return None;
-    }
-    Some(bare.name)
+    let value = value?;
+    let name = unitless_name(scope, Some(value))?;
+    whole_count(bare(scope, value)?.value).map(|_| name)
 }
 
 fn unitless_name(scope: &Scope, value: Option<&Value>) -> Option<String> {
-    let bare = bare(scope, value?)?;
-    (bare.kind == Kind::Unitless && !bare.negated).then_some(bare.name)
+    match bare(scope, value?)? {
+        Link {
+            negated: false,
+            source:
+                Source::Named {
+                    name,
+                    kind: Kind::Unitless,
+                },
+            ..
+        } => Some(name),
+        _ => None,
+    }
 }
 
 /// The feature that makes each named body, as far as the timeline was read.
@@ -208,17 +250,40 @@ pub(super) struct BodyNames {
     counter: crate::body_counter::BodyCounter<u64>,
     /// The names of split bodies. Each stands for one piece after the split.
     split: BTreeSet<String>,
+    /// The count of the selections that are only native text.
+    unread: Cell<usize>,
 }
 
 impl BodyNames {
+    /// The selection of the bodies `names` lists, each as the result of the
+    /// feature that makes it. It keeps the names as native text where one does
+    /// not say one feature with one body.
+    pub(super) fn selection<O: MemberOrder>(&self, names: &[Value]) -> Option<Selection<O>> {
+        let targets = names.iter().map(|name| {
+            let id = self.maker(name.as_str()?)?;
+            Some(PickTarget::FeatureResult(make::feature_id(&id.to_string())))
+        });
+        let named = targets.collect::<Option<_>>().and_then(make::named);
+        named.or_else(|| {
+            self.unread.set(self.unread.get() + 1);
+            make::unread(Value::from(names).to_string())
+        })
+    }
+
+    /// The count of the unread selections since the last call.
+    pub(super) fn take_unread(&self) -> usize {
+        self.unread.take()
+    }
+
     /// The feature whose whole result is the body `name`.
     pub(super) fn maker(&self, name: &str) -> Option<u64> {
         let id = *self.counter.sole_maker(name)?;
         (!self.split.contains(name)).then_some(id)
     }
 
-    /// Takes the feature `record`, the next one of the timeline.
-    pub(super) fn read(&mut self, record: &Value) {
+    /// Takes the feature `record` with the id `id`, the next one of the
+    /// timeline.
+    pub(super) fn read(&mut self, id: Option<u64>, record: &Value) {
         const MAKERS: &[&str] = &[
             "extrude", "revolve", "box", "cylinder", "cone", "sphere", "torus", "sweep", "loft",
             "coil", "import",
@@ -265,7 +330,6 @@ impl BodyNames {
         {
             return;
         }
-        let id = record.get("id").and_then(Value::as_u64);
         let names = explicit_body_names(record);
         self.counter.step_maker(id, names, import);
     }
@@ -324,7 +388,7 @@ mod tests {
     fn body_names(features: &[Value]) -> BodyNames {
         let mut names = BodyNames::default();
         for record in features {
-            names.read(record);
+            names.read(record["id"].as_u64(), record);
         }
         names
     }
@@ -478,10 +542,15 @@ mod tests {
     }
 
     #[test]
-    fn a_negative_length_parameter_stays_literal() {
+    fn a_negative_length_parameter_is_the_negated_link_of_its_magnitude() {
         let params = json!([{"name": "depth", "expr": "-4 mm", "unit": "mm"}]);
         let scope = scope(&params);
-        assert!(length_link::<Length>(&scope, &json!("depth"), 4.0).is_none());
+        let depth = json!("depth");
+        assert!(matches!(
+            magnitude_link::<Length>(&scope, &depth, Kind::Length, 4.0).unwrap(),
+            Dimension::Negated(_)
+        ));
+        assert!(magnitude_link::<Length>(&scope, &depth, Kind::Length, 5.0).is_none());
         assert!(matches!(
             signed_length(&scope, &json!("-depth")).unwrap(),
             Dimension::Negated(_)
@@ -499,8 +568,16 @@ mod tests {
         for text in ["depth", "(depth)", "-(-depth)"] {
             assert!(matches!(link(text), Dimension::Parameter(_)), "{text}");
         }
-        for text in ["-(depth) - (depth)", "2 depth"] {
-            assert!(matches!(link(text), Dimension::Literal(_)), "{text}");
+        assert!(scope.take_formulas().is_empty());
+        for (text, value) in [("-(depth) - (depth)", -8.0), ("2 depth", 8.0)] {
+            assert!(matches!(link(text), Dimension::Parameter(_)), "{text}");
+            let formulas: Vec<_> = scope.take_formulas().into_values().collect();
+            assert_eq!(formulas.len(), 1, "{text}");
+            assert_eq!(
+                (formulas[0].text.as_str(), formulas[0].value),
+                (text, value)
+            );
         }
+        assert!(matches!(link("2 * 4 mm"), Dimension::Literal(_)));
     }
 }

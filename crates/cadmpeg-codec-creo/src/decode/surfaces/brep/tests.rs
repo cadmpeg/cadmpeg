@@ -35,6 +35,8 @@ mod planar_face_transfer;
 mod polar_paths;
 mod semicircle;
 mod split_shells;
+mod stated_paths;
+mod stated_regions;
 
 fn wire_shell(faces: &[u32], wire_curves: &[u32]) -> NeutralShellSpec {
     NeutralShellSpec {
@@ -86,7 +88,7 @@ fn native_parameter_loop_polygon_service(
                 incidence,
                 vertices: solved_vertices,
                 native_pcurves,
-                two_chart_pcurves: &[],
+                chart_paths: &crate::curve::ChartPaths::default(),
                 curves: curve_evidence,
             },
         )
@@ -114,7 +116,7 @@ fn ordered_native_parameter_face_loops_service<'a>(
                 incidence,
                 vertices: solved_vertices,
                 native_pcurves,
-                two_chart_pcurves: &[],
+                chart_paths: &crate::curve::ChartPaths::default(),
                 curves: curve_evidence,
             },
         )
@@ -436,17 +438,15 @@ fn side_zero_bindings(
 }
 
 fn z_circle_curve(id: u32, radius: f64) -> Curve {
-    Curve {
-        parameter_range: None,
-        id: CurveId::mint(format!("creo:visibgeom:curve#{id}")).expect("identity grammar"),
-        geometry: CurveGeometry::Solved(crate::test_support::circle_geometry(
+    Curve::new(
+        CurveId::mint(format!("creo:visibgeom:curve#{id}")).expect("identity grammar"),
+        CurveGeometry::Solved(crate::test_support::circle_geometry(
             [0.0; 3],
             [0.0, 0.0, 1.0],
             [1.0, 0.0, 0.0],
             radius,
         )),
-        source_object: None,
-    }
+    )
 }
 
 struct CylinderBoundaries {
@@ -509,55 +509,58 @@ fn cylinder_boundaries(
 
 #[test]
 fn native_parameter_loops_order_non_planar_cylindrical_face() {
-    let outer = side_zero_loop(10..14);
-    let inner = side_zero_loop(20..24);
-    let outer_polygon = [[0.0, 0.0], [1.0, 0.0], [1.0, 4.0], [0.0, 4.0]];
-    let inner_polygon = [[0.25, 1.0], [0.75, 1.0], [0.75, 3.0], [0.25, 3.0]];
-    let CylinderBoundaries {
-        surface,
-        bindings,
-        solved_vertices,
-        native_pcurves,
-    } = cylinder_boundaries([&outer, &inner], [outer_polygon, inner_polygon]);
-    let incidence = bindings
-        .iter()
-        .map(|binding| (binding.half_edge, binding))
-        .collect::<BTreeMap<_, _>>();
+    for turns in [0.0, 1.0] {
+        let outer = side_zero_loop(10..14);
+        let inner = side_zero_loop(20..24);
+        let outer_polygon = [[0.0, 0.0], [1.0, 0.0], [1.0, 4.0], [0.0, 4.0]]
+            .map(|[u, v]| [u + turns * std::f64::consts::TAU, v]);
+        let inner_polygon = [[0.25, 1.0], [0.75, 1.0], [0.75, 3.0], [0.25, 3.0]];
+        let CylinderBoundaries {
+            surface,
+            bindings,
+            solved_vertices,
+            native_pcurves,
+        } = cylinder_boundaries([&outer, &inner], [outer_polygon, inner_polygon]);
+        let incidence = bindings
+            .iter()
+            .map(|binding| (binding.half_edge, binding))
+            .collect::<BTreeMap<_, _>>();
 
-    let curve_positions = crate::uniqueness::NumberedIdentityPositions::new(
-        std::iter::empty::<&str>(),
-        "creo:visibgeom:curve#",
-    );
-    let source_carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
-    let curve_evidence = NativeCurveEvidence {
-        model_curves: &[],
-        curve_positions: &curve_positions,
-        source_carriers: &source_carriers,
-    };
-    assert_eq!(
-        native_parameter_loop_polygon_service(
-            &outer,
+        let curve_positions = crate::uniqueness::NumberedIdentityPositions::new(
+            std::iter::empty::<&str>(),
+            "creo:visibgeom:curve#",
+        );
+        let source_carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+        let curve_evidence = NativeCurveEvidence {
+            model_curves: &[],
+            curve_positions: &curve_positions,
+            source_carriers: &source_carriers,
+        };
+        assert_eq!(
+            native_parameter_loop_polygon_service(
+                &outer,
+                5,
+                &surface,
+                &incidence,
+                &solved_vertices,
+                &native_pcurves,
+                curve_evidence,
+            ),
+            Some(outer_polygon.into_iter().collect())
+        );
+        let ordered = ordered_native_parameter_face_loops_service(
+            &[&inner, &outer],
             5,
             &surface,
             &incidence,
             &solved_vertices,
             &native_pcurves,
             curve_evidence,
-        ),
-        Some(outer_polygon.into_iter().collect())
-    );
-    let ordered = ordered_native_parameter_face_loops_service(
-        &[&inner, &outer],
-        5,
-        &surface,
-        &incidence,
-        &solved_vertices,
-        &native_pcurves,
-        curve_evidence,
-    )
-    .expect("one parameter-space outer loop");
-    assert_eq!(ordered[0].half_edges()[0].curve_id, 10);
-    assert_eq!(ordered[1].half_edges()[0].curve_id, 20);
+        )
+        .expect("one parameter-space outer loop");
+        assert_eq!(ordered[0].half_edges()[0].curve_id, 10);
+        assert_eq!(ordered[1].half_edges()[0].curve_id, 20);
+    }
 }
 
 #[test]
@@ -661,6 +664,17 @@ fn native_brep_rejects_ambiguous_model_carriers() {
             origin: [0.0, 0.0, 0.0],
             normal: cadmpeg_ir::units::UnitVector3::Z_AXIS,
             u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+            offset: 0,
+        });
+    scan.planes
+        .local_systems
+        .push(crate::surface::PlaneLocalSystem {
+            surface_id: 5,
+            body: Vec::new(),
+            slots: [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0].map(Some),
+            layout: Some(crate::scalar::PlaneSupportFrameLayout::CompactRotation),
+            classification: crate::surface::LocalSystemClassification::Simple,
+            row_offset: 0,
             offset: 0,
         });
     let points = [
@@ -783,18 +797,16 @@ fn native_brep_rejects_ambiguous_model_carriers() {
             Vector3::new(-1.0, -1.0, 0.0),
         ),
     ] {
-        let curve = Curve {
-            parameter_range: None,
-            id: CurveId::mint(format!("creo:visibgeom:curve#{id}")).expect("identity grammar"),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+        let curve = Curve::new(
+            CurveId::mint(format!("creo:visibgeom:curve#{id}")).expect("identity grammar"),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(
                 cadmpeg_ir::geometry::analytic::LineCurve::try_new(
                     origin,
                     direction.unit().expect("valid LineCurve fixture"),
                 )
                 .expect("valid LineCurve fixture"),
             )),
-            source_object: None,
-        };
+        );
         ir.geometry.curves.extend([curve.clone(), curve]);
     }
 
@@ -944,11 +956,9 @@ fn compact_rotation_cylinder_caps_order_disjoint_circular_holes() {
         for (index, start) in outer_points.iter().enumerate() {
             let end = outer_points[(index + 1) % outer_points.len()];
             let length = (end[0] - start[0]).hypot(end[1] - start[1]);
-            curves.push(Curve {
-                id: CurveId::mint(format!("creo:visibgeom:curve#{}", index + 1)).expect("id"),
-                parameter_range: None,
-                source_object: None,
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+            curves.push(Curve::new(
+                CurveId::mint(format!("creo:visibgeom:curve#{}", index + 1)).expect("id"),
+                CurveGeometry::Solved(SolvedCurveGeometry::Line(
                     cadmpeg_ir::geometry::analytic::LineCurve::try_new(
                         Point3::new(start[0], start[1], 0.0),
                         Vector3::new(
@@ -959,14 +969,12 @@ fn compact_rotation_cylinder_caps_order_disjoint_circular_holes() {
                     )
                     .expect("line"),
                 )),
-            });
+            ));
         }
         for (id, center) in [(5, -2.0), (6, -2.0), (7, second_center), (8, second_center)] {
-            curves.push(Curve {
-                id: CurveId::mint(format!("creo:visibgeom:curve#{id}")).expect("id"),
-                parameter_range: None,
-                source_object: None,
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+            curves.push(Curve::new(
+                CurveId::mint(format!("creo:visibgeom:curve#{id}")).expect("id"),
+                CurveGeometry::Solved(SolvedCurveGeometry::Circle(
                     cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
                         Point3::new(center, 0.0, 0.0),
                         Vector3::new(0.0, 0.0, 1.0),
@@ -975,7 +983,7 @@ fn compact_rotation_cylinder_caps_order_disjoint_circular_holes() {
                     )
                     .expect("circle"),
                 )),
-            });
+            ));
         }
         let polygons = [
             vec![[second_center - 1.0, 0.0], [second_center + 1.0, 0.0]],
@@ -1085,11 +1093,9 @@ fn bounded_circle_arcs_prove_disjoint_cap_holes() {
         for (index, start) in outer_points.iter().enumerate() {
             let end = outer_points[(index + 1) % outer_points.len()];
             let length = (end[0] - start[0]).hypot(end[1] - start[1]);
-            curves.push(Curve {
-                id: CurveId::mint(format!("creo:visibgeom:curve#{}", index + 1)).expect("id"),
-                parameter_range: None,
-                source_object: None,
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+            curves.push(Curve::new(
+                CurveId::mint(format!("creo:visibgeom:curve#{}", index + 1)).expect("id"),
+                CurveGeometry::Solved(SolvedCurveGeometry::Line(
                     cadmpeg_ir::geometry::analytic::LineCurve::try_new(
                         Point3::new(start[0], start[1], 0.0),
                         Vector3::new(
@@ -1100,11 +1106,10 @@ fn bounded_circle_arcs_prove_disjoint_cap_holes() {
                     )
                     .expect("line"),
                 )),
-            });
+            ));
         }
         for (id, center) in [(5, -2.0), (6, -2.0), (7, second_center), (8, second_center)] {
             curves.push(Curve {
-                id: CurveId::mint(format!("creo:visibgeom:curve#{id}")).expect("id"),
                 parameter_range: Some(
                     cadmpeg_ir::topology::IncreasingParameterInterval::new([
                         0.0,
@@ -1116,28 +1121,30 @@ fn bounded_circle_arcs_prove_disjoint_cap_holes() {
                     ])
                     .expect("increasing arc"),
                 ),
-                source_object: None,
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                    cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-                        Point3::new(center, 0.0, 0.0),
-                        Vector3::new(0.0, 0.0, 1.0),
-                        if shifted {
-                            Vector3::new(0.0, if id % 2 == 0 { -1.0 } else { 1.0 }, 0.0)
-                        } else {
-                            Vector3::new(
-                                if id % 2 == 0 && complementary {
-                                    -1.0
-                                } else {
-                                    1.0
-                                },
-                                0.0,
-                                0.0,
-                            )
-                        },
-                        1.0,
-                    )
-                    .expect("circle"),
-                )),
+                ..Curve::new(
+                    CurveId::mint(format!("creo:visibgeom:curve#{id}")).expect("id"),
+                    CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+                        cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+                            Point3::new(center, 0.0, 0.0),
+                            Vector3::new(0.0, 0.0, 1.0),
+                            if shifted {
+                                Vector3::new(0.0, if id % 2 == 0 { -1.0 } else { 1.0 }, 0.0)
+                            } else {
+                                Vector3::new(
+                                    if id % 2 == 0 && complementary {
+                                        -1.0
+                                    } else {
+                                        1.0
+                                    },
+                                    0.0,
+                                    0.0,
+                                )
+                            },
+                            1.0,
+                        )
+                        .expect("circle"),
+                    )),
+                )
             });
         }
         let polygons = [
@@ -1194,7 +1201,7 @@ fn bounded_circle_arcs_prove_disjoint_cap_holes() {
                         incidence: &incidence,
                         vertices: &points,
                         native_pcurves: &BTreeMap::new(),
-                        two_chart_pcurves: &[],
+                        chart_paths: &crate::curve::ChartPaths::default(),
                         curves: evidence
                     }
                 ),
@@ -1209,7 +1216,7 @@ fn bounded_circle_arcs_prove_disjoint_cap_holes() {
                     incidence: &incidence,
                     vertices: &points,
                     native_pcurves: &BTreeMap::new(),
-                    two_chart_pcurves: &[],
+                    chart_paths: &crate::curve::ChartPaths::default(),
                     curves: evidence
                 }
             )
@@ -1224,7 +1231,7 @@ fn bounded_circle_arcs_prove_disjoint_cap_holes() {
                     incidence: &incidence,
                     vertices: &points,
                     native_pcurves: &native,
-                    two_chart_pcurves: &[],
+                    chart_paths: &crate::curve::ChartPaths::default(),
                     curves: evidence
                 }
             )
@@ -1482,10 +1489,11 @@ fn assert_sampled_curve_transfer_withdraws_losses(
         },
     )
     .collect();
-    let surface = |id: u32, geometry: SolvedSurfaceGeometry| Surface {
-        id: SurfaceId::mint(format!("creo:visibgeom:surface#{id}")).expect("identity grammar"),
-        geometry: SurfaceGeometry::Solved(geometry),
-        source_object: None,
+    let surface = |id: u32, geometry: SolvedSurfaceGeometry| {
+        Surface::new(
+            SurfaceId::mint(format!("creo:visibgeom:surface#{id}")).expect("identity grammar"),
+            SurfaceGeometry::Solved(geometry),
+        )
     };
     let mut ir = CadIr::empty();
     for (id, (_, geometry)) in [10, 11].into_iter().zip(surfaces) {
@@ -1647,7 +1655,7 @@ fn chart_polygon_hole_loops_admit_a_circle_outer_boundary() {
                 incidence: &incidence,
                 vertices: &solved_vertices,
                 native_pcurves: &native_pcurves,
-                two_chart_pcurves: &[],
+                chart_paths: &crate::curve::ChartPaths::default(),
                 curves: NativeCurveEvidence {
                     model_curves: &model_curves,
                     curve_positions: &curve_positions,
@@ -1661,6 +1669,35 @@ fn chart_polygon_hole_loops_admit_a_circle_outer_boundary() {
     assert_eq!(ordered.len(), 2);
     assert_eq!(ordered[0].half_edges().len(), 2);
     assert_eq!(ordered[1].half_edges().len(), 4);
+}
+
+#[test]
+fn planar_native_endpoints_define_a_chord_without_a_native_chart() {
+    let mut scan = crate::test_support::empty_container_scan();
+    scan.curves.pcurves.push(crate::curve::PcurveEndpoints {
+        curve_id: 7,
+        faces: [std::num::NonZeroU32::new(10), None],
+        face_0_endpoints: [[0.0, 0.0], [1.0, 1.0]],
+        face_1_endpoints: [[0.0; 2]; 2],
+        offset: 0,
+    });
+    let planes = BTreeMap::from([(
+        10,
+        crate::plane::PlaneEquation {
+            origin: [0.0, 0.0, 2.0],
+            normal: [0.0, 0.0, 1.0],
+        },
+    )]);
+    let ends = [[3.0, 4.0, 2.0], [5.0, 7.0, 2.0]];
+    let chord =
+        super::planar_endpoint_chord(&scan, 7, [10, 0], &planes, ends).expect("planar chord");
+    assert!(crate::decode::surfaces::intersection_resolve::curve_contains_points(&chord, ends));
+    assert!(
+        super::planar_endpoint_chord(&scan, 7, [10, 0], &planes, [[3.0, 4.0, 3.0], ends[1]])
+            .is_none()
+    );
+    assert!(super::planar_endpoint_chord(&scan, 7, [10, 0], &planes, [ends[0]; 2]).is_none());
+    assert!(super::planar_endpoint_chord(&scan, 7, [11, 0], &planes, ends).is_none());
 }
 
 #[test]

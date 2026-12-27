@@ -304,7 +304,7 @@ pub(crate) fn solve_shared_chart_batch<'a, T: Sync>(
         let mut committed = 0usize;
         let mut inserted_keys: std::collections::HashSet<
             CompactInputKey,
-            cadmpeg_ir::index::FastBuildHasher,
+            cadmpeg_ir::identity_hash::FastBuildHasher,
         > = std::collections::HashSet::default();
         for fork in forks {
             let work_used = fork.value.work_used;
@@ -1168,8 +1168,8 @@ impl<'a, 'm> SupportTangents<'a, 'm> {
 fn extended_jet(jet: &FootJet<2>, past: f64) -> Option<FootJet<2>> {
     let along = jet.partials?[0].get();
     Some(FootJet {
-        point: FinitePoint3::new(jet.point.get().translated(along, past))?,
         partials: jet.partials,
+        ..FootJet::new(FinitePoint3::new(jet.point.get().translated(along, past))?)
     })
 }
 

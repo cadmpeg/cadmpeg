@@ -144,19 +144,22 @@ impl RevolvedSheet {
             }
             ring.push(id(CoedgeId::mint, "coedge", key));
             ir.geometry.coedges.push(Coedge {
-                id: id(CoedgeId::mint, "coedge", key),
-                owner_loop: id(LoopId::mint, "loop", "side"),
-                edge: id(EdgeId::mint, "edge", key),
-                radial_next: id(CoedgeId::mint, "coedge", key),
-                sense,
                 pcurves: vec![use_],
-                use_curve: None,
+                ..Coedge::new(
+                    id(CoedgeId::mint, "coedge", key),
+                    id(LoopId::mint, "loop", "side"),
+                    id(EdgeId::mint, "edge", key),
+                    id(CoedgeId::mint, "coedge", key),
+                    sense,
+                )
             });
         }
         let pole = has_pole.then(|| AnchoredVertexUse {
-            vertex: id(VertexId::mint, "vertex", tops[0]),
-            after: id(CoedgeId::mint, "coedge", "near"),
             pcurves: vec![line_use("top", ANGLES)],
+            ..AnchoredVertexUse::new(
+                id(VertexId::mint, "vertex", tops[0]),
+                id(CoedgeId::mint, "coedge", "near"),
+            )
         });
         let boundary = LoopRing::new(ring, pole.into_iter().collect()).expect("a ring");
         push_side_face(&mut ir, boundary);
@@ -180,12 +183,10 @@ impl RevolvedSheet {
         let origin = Point3::new(0.0, 0.0, 0.0);
         let solved =
             NurbsSurface::revolved(&profile, origin, axis, turn, false).expect("a half turn");
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: id(CurveId::mint, "curve", "profile"),
-            geometry: CurveGeometry::Solved(self.ruling(0.0)),
-            source_object: None,
-        });
+        ir.geometry.curves.push(Curve::new(
+            id(CurveId::mint, "curve", "profile"),
+            CurveGeometry::Solved(self.ruling(0.0)),
+        ));
         let construction = id(ProceduralSurfaceId::mint, "construction", "side");
         ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
             construction.clone(),
@@ -206,14 +207,13 @@ impl RevolvedSheet {
                     .expect("finite bounds"),
             ),
         ));
-        ir.geometry.surfaces.push(Surface {
-            id: id(SurfaceId::mint, "surface", "side"),
-            geometry: SurfaceGeometry::Procedural {
+        ir.geometry.surfaces.push(Surface::new(
+            id(SurfaceId::mint, "surface", "side"),
+            SurfaceGeometry::Procedural {
                 construction,
                 cache: Some(SolvedSurfaceGeometry::Nurbs(solved)),
             },
-            source_object: None,
-        });
+        ));
     }
 
     /// The largest distance of the parameter-space curves of `ir`, which states
@@ -301,9 +301,8 @@ fn circle(height: f64, radius: f64) -> SolvedCurveGeometry {
 
 fn line_use(key: &str, range: [f64; 2]) -> PcurveUse {
     PcurveUse {
-        pcurve: id(PcurveId::mint, "pcurve", key),
-        isoparametric: None,
         parameter_range: Some(DirectedParameterRange::new(range).expect("a range")),
+        ..PcurveUse::new(id(PcurveId::mint, "pcurve", key))
     }
 }
 
@@ -327,16 +326,13 @@ fn push_side_face(ir: &mut CadIr, ring: LoopRing) {
         face: id(FaceId::mint, "face", "side"),
         boundary: LoopBoundary::Ring(ring),
     });
-    ir.geometry.faces.push(Face {
-        id: id(FaceId::mint, "face", "side"),
-        shell: id(ShellId::mint, "shell", "side"),
-        surface: id(SurfaceId::mint, "surface", "side"),
-        sense: Sense::Forward,
-        loops: FaceLoops::classified(id(LoopId::mint, "loop", "side"), Vec::new()),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+    ir.geometry.faces.push(Face::new(
+        id(FaceId::mint, "face", "side"),
+        id(ShellId::mint, "shell", "side"),
+        id(SurfaceId::mint, "surface", "side"),
+        Sense::Forward,
+        FaceLoops::classified(id(LoopId::mint, "loop", "side"), Vec::new()),
+    ));
     ir.geometry.shells.push(Shell::new(
         id(ShellId::mint, "shell", "side"),
         id(RegionId::mint, "region", "side"),
@@ -346,13 +342,7 @@ fn push_side_face(ir: &mut CadIr, ring: LoopRing) {
         id(BodyId::mint, "body", "side"),
         vec![id(ShellId::mint, "shell", "side")],
     ));
-    ir.geometry.bodies.push(Body {
-        id: id(BodyId::mint, "body", "side"),
-        kind: BodyKind::Sheet,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
+    ir.geometry
+        .bodies
+        .push(Body::new(id(BodyId::mint, "body", "side"), BodyKind::Sheet));
 }

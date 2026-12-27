@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::tree::XmlDocument;
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 
 use cadmpeg_ir::codec::write::evaluation_stale;
@@ -144,11 +145,10 @@ pub(super) fn mark(
     let Some(text) = crate::container::xml_text(payload) else {
         return Ok(None);
     };
-    match ctx.parse_xml(&text, "SLDPRT stale configuration mark") {
-        Ok(document) => Ok(marked(&document, &text, payload, names)),
-        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-        Err(_) => Ok(None),
-    }
+    Ok(
+        readable(ctx.parse_xml(&text, "SLDPRT stale configuration mark"))?
+            .and_then(|document| marked(&document, &text, payload, names)),
+    )
 }
 
 fn marked(

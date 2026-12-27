@@ -23,7 +23,7 @@ use std::hash::{BuildHasher, Hasher};
 use cadmpeg_core::decode::{id_from_index, index_from_u32};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
-use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 
 const NONE_POS: u32 = u32::MAX;
 // resource-cap: MAX_NODE_INDEX = N
@@ -266,46 +266,52 @@ impl StringInterner {
         usize::try_from(hash & u64::from(u32::MAX)).unwrap_or(0) & mask
     }
 
+    #[cfg(test)]
     #[inline]
     fn push_anonymous(&mut self) {
         self.spans.push(NameSpan::default());
     }
 
     #[inline]
-    fn name_bytes(&self, node_raw: u32) -> &[u8] {
+    fn eq_name_bytes(&self, node_raw: u32, bytes: &[u8]) -> bool {
         let span = self.spans[index_from_u32(node_raw)];
+        if usize::from(span.len) != bytes.len() {
+            return false;
+        }
         let start = index_from_u32(span.start);
-        let end = start + usize::from(span.len);
-        &self.buf[start..end]
+        &self.buf[start..start + bytes.len()] == bytes
     }
 
-    fn get(&self, id: &str) -> Option<NodeId> {
+    fn get_or_insert_with(
+        &mut self,
+        id: &str,
+        alloc_node: impl FnOnce() -> Result<NodeId, CodecError>,
+    ) -> Result<NodeId, CodecError> {
         let bytes = id.as_bytes();
         if let Some(ov) = self.overflow.as_deref() {
             if let Some(&node) = ov.get(id) {
-                return Some(node);
+                return Ok(node);
             }
-        }
-        if self.buckets.is_empty() {
-            return None;
         }
         let hash = Self::hash_bytes(bytes);
-        let mask = self.buckets.len() - 1;
-        let mut idx = Self::bucket_index(hash, mask);
-        loop {
-            let b = self.buckets[idx];
-            if b.node == 0 {
-                return None;
+        let empty_slot = if self.buckets.is_empty() {
+            None
+        } else {
+            let mask = self.buckets.len() - 1;
+            let mut idx = Self::bucket_index(hash, mask);
+            loop {
+                let b = self.buckets[idx];
+                if b.node == 0 {
+                    break Some(idx);
+                }
+                if b.hash == hash && self.eq_name_bytes(b.node, bytes) {
+                    return Ok(NodeId(b.node));
+                }
+                idx = (idx + 1) & mask;
             }
-            if b.hash == hash && self.name_bytes(b.node) == bytes {
-                return Some(NodeId(b.node));
-            }
-            idx = (idx + 1) & mask;
-        }
-    }
+        };
 
-    fn insert(&mut self, id: &str, node: NodeId) {
-        let bytes = id.as_bytes();
+        let node = alloc_node()?;
         let node_idx = node.index();
         if node_idx >= self.spans.len() {
             self.spans.resize(node_idx + 1, NameSpan::default());
@@ -321,32 +327,34 @@ impl StringInterner {
             self.overflow
                 .get_or_insert_with(|| Box::new(FastMap::default()))
                 .insert(id.into(), node);
-            return;
-        }
-        if self.buckets.is_empty() || (self.len + 1) * 10 >= self.buckets.len() * 7 {
-            let next_cap = if self.buckets.is_empty() {
-                64
-            } else {
-                self.buckets.len() * 2
-            };
-            self.rehash(next_cap);
+            return Ok(node);
         }
         let start = u32::try_from(self.buf.len()).unwrap_or(0);
         let len = u16::try_from(bytes.len()).unwrap_or(0);
         self.buf.extend_from_slice(bytes);
         self.spans[node_idx] = NameSpan { start, len };
 
-        let hash = Self::hash_bytes(bytes);
-        let mask = self.buckets.len() - 1;
-        let mut idx = Self::bucket_index(hash, mask);
-        loop {
-            if self.buckets[idx].node == 0 {
+        match empty_slot {
+            Some(idx) if (self.len + 1) * 10 < self.buckets.len() * 7 => {
                 self.buckets[idx] = InternBucket { hash, node: node.0 };
-                self.len += 1;
-                return;
             }
-            idx = (idx + 1) & mask;
+            _ => {
+                let next_cap = if self.buckets.is_empty() {
+                    64
+                } else {
+                    self.buckets.len() * 2
+                };
+                self.rehash(next_cap);
+                let mask = self.buckets.len() - 1;
+                let mut idx = Self::bucket_index(hash, mask);
+                while self.buckets[idx].node != 0 {
+                    idx = (idx + 1) & mask;
+                }
+                self.buckets[idx] = InternBucket { hash, node: node.0 };
+            }
         }
+        self.len += 1;
+        Ok(node)
     }
 
     fn rehash(&mut self, new_cap: usize) {
@@ -456,6 +464,7 @@ impl WitnessReachGraph {
     }
 
     /// Allocates an anonymous node and returns its [`NodeId`].
+    #[cfg(test)]
     pub(crate) fn add_node(&mut self) -> Result<NodeId, CodecError> {
         let idx = self.state.len();
         let raw = id_from_index(idx)
@@ -476,12 +485,29 @@ impl WitnessReachGraph {
     /// Interns a string identity into a [`NodeId`].
     #[inline]
     pub(crate) fn intern(&mut self, id: &str) -> Result<NodeId, CodecError> {
-        if let Some(node) = self.names.get(id) {
-            return Ok(node);
-        }
-        let node = self.add_node()?;
-        self.names.insert(id, node);
-        Ok(node)
+        let out_edges = &mut self.out_edges;
+        let in_edges = &mut self.in_edges;
+        let state = &mut self.state;
+        let witness_parent = &mut self.witness_parent;
+        let witness_edge = &mut self.witness_edge;
+        let witness_children = &mut self.witness_children;
+        let witness_child_pos = &mut self.witness_child_pos;
+        self.names.get_or_insert_with(id, || {
+            let idx = state.len();
+            let raw = id_from_index(idx)
+                .filter(|&n| n < MAX_NODE_INDEX)
+                .ok_or_else(|| {
+                    CodecError::malformed("an F3D retention graph holds too many nodes")
+                })?;
+            out_edges.push(SmallU32Vec::new(EdgeId(0)));
+            in_edges.push(SmallU32Vec::new(EdgeId(0)));
+            state.push(ReachState::Unreachable);
+            witness_parent.push(None);
+            witness_edge.push(None);
+            witness_children.push(SmallU32Vec::new(NodeId::SUPER_ROOT));
+            witness_child_pos.push(NONE_POS);
+            Ok(NodeId(raw))
+        })
     }
 
     /// Whether `node` is currently reachable from the active seed set.

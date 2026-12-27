@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::units::{FinitePoint2, FinitePoint3};
 
 use super::project::InverseResolution;

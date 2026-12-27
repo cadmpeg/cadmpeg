@@ -754,3 +754,102 @@ fn an_object_record_with_a_null_class_wrapper_is_an_empty_object() {
     let object = parsed.framed().expect("framed null object");
     assert!(object.class_data_range.is_empty());
 }
+
+#[test]
+fn material_color_source_resolves_unique_material_and_reports_ambiguous_or_missing() {
+    let layer = settings::LayerRecord {
+        source: crate::settings::SourceRange { range: 0..10 },
+        index: 3,
+        iges_level: None,
+        render_material_index: 10,
+        color: [1, 2, 3, 255],
+        name: "Layer 3".to_string(),
+        description: None,
+        visible: true,
+        locked: false,
+        id: None,
+        hierarchy: None,
+        linetype_index: None,
+        plot: None,
+        display_material_id: None,
+        no_clipping_planes: None,
+        visible_in_new_details: None,
+        rendering: None,
+        extension_items: Vec::new(),
+        embedded_linetype: None,
+        embedded_section_style: None,
+        per_viewport_settings: Vec::new(),
+    };
+    let mut metadata = settings::DocumentMetadata::default();
+    metadata.layers.push(layer);
+
+    let mut materials = std::collections::HashMap::new();
+    materials.insert(10, Some([200, 100, 50, 255]));
+    materials.insert(20, Some([10, 20, 30, 255]));
+    materials.insert(30, None); // ambiguous duplicate material index
+
+    let base_attrs = parse_attributes(
+        &fixed_attributes(1, 0, None),
+        0..fixed_attributes(1, 0, None).len(),
+        0..fixed_attributes(1, 0, None).len(),
+        ArchiveVersion::V4,
+        None,
+        &mut Diagnostics::new(),
+    )
+    .expect("attributes");
+
+    // 1. material_from_layer (0) -> layer.render_material_index (10)
+    let mut from_layer = base_attrs.clone();
+    from_layer.layer_index = 3;
+    from_layer.color_source = crate::objects::ColorSource::Material;
+    from_layer.material_source = 0;
+    from_layer.material_index = 20;
+
+    // 2. material_from_object (1) -> object.material_index (20)
+    let mut from_object = from_layer.clone();
+    from_object.material_source = 1;
+
+    // 3. material_from_parent (3) on standalone object -> falls back to layer (10)
+    let mut from_parent_standalone = from_layer.clone();
+    from_parent_standalone.material_source = 3;
+
+    // 4. material_from_parent (3) on definition member -> unresolved outside placement
+    let mut from_parent_idef = from_parent_standalone.clone();
+    from_parent_idef.object_mode = 0xf3;
+
+    // 5. ambiguous duplicate material index (30) -> unresolved + duplicate loss
+    let mut ambiguous = from_object.clone();
+    ambiguous.material_index = 30;
+
+    // 6. missing material index (99) -> unresolved warning
+    let mut missing = from_object.clone();
+    missing.material_index = 99;
+
+    let objects = vec![
+        ObjectRecord::Framed(Box::new(descriptor(from_layer, 10))),
+        ObjectRecord::Framed(Box::new(descriptor(from_object, 20))),
+        ObjectRecord::Framed(Box::new(descriptor(from_parent_standalone, 30))),
+        ObjectRecord::Framed(Box::new(descriptor(from_parent_idef, 40))),
+        ObjectRecord::Framed(Box::new(descriptor(ambiguous, 50))),
+        ObjectRecord::Framed(Box::new(descriptor(missing, 60))),
+    ];
+    let mut warnings = Diagnostics::new();
+    let resolved = crate::objects::resolve_identities_with_materials(
+        objects,
+        &metadata,
+        &materials,
+        &mut warnings,
+    )
+    .expect("resolve identities with materials");
+    let color_of = |i: usize| resolved[i].identity().expect("framed").effective_color;
+    assert_eq!(color_of(0), Some([200, 100, 50, 255]));
+    assert_eq!(color_of(1), Some([10, 20, 30, 255]));
+    assert_eq!(color_of(2), Some([200, 100, 50, 255]));
+    assert_eq!(color_of(3), None);
+    assert_eq!(color_of(4), None);
+    assert_eq!(color_of(5), None);
+    assert!(warnings.iter().any(|warning| {
+        warning.code == Some(crate::loss::RhinoLossCode::DuplicateRecordResolved)
+            && warning.contains("ambiguous material index")
+    }));
+}

@@ -33,18 +33,14 @@ fn rational_edge_bound(
         false,
     )
     .unwrap();
-    let curve = Curve {
-        id: CurveId::mint("test:brep:curve#2").unwrap(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
-        parameter_range: None,
-        source_object: None,
-    };
-    let edge = Edge {
-        id: EdgeId::mint("test:brep:edge#1").unwrap(),
-        carrier: EdgeCarrier::new(Some(curve.id.clone()), range).unwrap(),
-        ends: None,
-        tolerance: None,
-    };
+    let curve = Curve::new(
+        CurveId::mint("test:brep:curve#2").unwrap(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
+    );
+    let edge = Edge::new(
+        EdgeId::mint("test:brep:edge#1").unwrap(),
+        EdgeCarrier::new(Some(curve.id.clone()), range).unwrap(),
+    );
     let curves = super::FastMap::from_iter([(&curve.id, Some(&curve))]);
     super::edge_envelope(&edge, &curves, &mut super::FastMap::default(), None)
 }

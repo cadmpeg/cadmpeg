@@ -7,20 +7,7 @@ use std::collections::BTreeMap;
 use crate::archive::external_entries;
 
 fn component(text: &str) -> Option<String> {
-    let mut bytes = Vec::new();
-    let mut source = text.bytes();
-    while let Some(byte) = source.next() {
-        bytes.push(match byte {
-            b'+' => b' ',
-            b'%' => {
-                let high = char::from(source.next()?).to_digit(16)?;
-                let low = char::from(source.next()?).to_digit(16)?;
-                u8::try_from(high * 16 + low).ok()?
-            }
-            other => other,
-        });
-    }
-    String::from_utf8(bytes).ok()
+    cadmpeg_core::text::percent_decoded(&text.replace('+', " "))
 }
 
 fn configuration(row: &Value) -> Option<BTreeMap<String, String>> {

@@ -23,6 +23,7 @@ use crate::layout::{
 use crate::records::{FeatureHistory, FeatureInputLane};
 use crate::resolved_features::hops;
 use crate::resolved_features::scalars::FeatureObjects;
+use crate::sole::sole;
 
 /// The most own words an identity class writes (`sldprt.md` §2.3).
 const IDENTITY_OWN_WORDS: usize = 3;
@@ -324,8 +325,7 @@ fn appearance_face(
             })
             .unwrap_or_default(),
     };
-    let mut named = named.into_iter();
-    let (Some(face), None) = (named.next(), named.next()) else {
+    let Some(face) = sole(named) else {
         return FaceScope::Unresolved(identity, "the identity object names no single current face");
     };
     match inputs
@@ -378,24 +378,18 @@ struct FeatureFaces {
 }
 
 fn feature_faces(inputs: &Inputs<'_>, source: u32, timestamp: u32) -> Option<FeatureFaces> {
-    let candidates: Vec<_> = inputs
+    let candidates = inputs
         .histories
         .iter()
         .flat_map(|history| &history.features)
-        .filter(|feature| feature.source_value() == Some(source))
-        .collect();
-    let [feature] = candidates.as_slice() else {
-        return None;
-    };
-    let mut nodes = inputs
+        .filter(|feature| feature.source_value() == Some(source));
+    let feature = sole(candidates)?;
+    let nodes = inputs
         .read
         .nodes
         .iter()
         .filter(|node| node.native_ref == feature.id);
-    nodes.next()?;
-    if nodes.next().is_some() {
-        return None;
-    }
+    sole(nodes)?;
     let mut objects = Vec::new();
     for lane in inputs.lanes {
         if let Some(span) = FeatureObjects::new(inputs.histories, lane).span(feature) {

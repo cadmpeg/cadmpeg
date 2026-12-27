@@ -9,11 +9,12 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::{CodecError, ContainerEntry};
 use cadmpeg_ir::ContainerSummary;
 
-use crate::container::{notes, ContainerScan, Extent, FinjplKind, LENGTH_PREFIXED_ASCII_HEADER};
+use crate::container::{Extent, FinjplKind, LENGTH_PREFIXED_ASCII_HEADER};
+use crate::families::scan::{notes, FamilyScan};
 
 pub(crate) fn summarize(
     ctx: &DecodeContext<'_>,
-    scan: &ContainerScan,
+    scan: &FamilyScan,
 ) -> Result<ContainerSummary, CodecError> {
     struct ExtentWords<'a>(&'a [Extent]);
     impl std::fmt::Display for ExtentWords<'_> {
@@ -147,7 +148,7 @@ pub(crate) fn summarize(
 
     let notes = notes(scan);
 
-    let matched = crate::dialect::classify(scan)?;
+    let matched = crate::dialect::classify(scan, scan.variant)?;
     let mut losses = Vec::new();
     let outer_decl = scan
         .outer

@@ -3,8 +3,10 @@
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
 use cadmpeg_f3d_native::bytes::typed_local_reference;
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 
-use super::shared_frames::rigid_transform_at;
+use super::derived_instance::settled_steps;
+use super::shared_frames::{marked_record_reference, rigid_transform_at};
 use crate::metastream::next_indexed_record_offset;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
@@ -38,6 +40,7 @@ use cadmpeg_f3d_native::records::feature::patterns;
 use cadmpeg_f3d_native::records::feature::patterns::DesignRectangularPatternInstances;
 use cadmpeg_f3d_native::records::feature::scope;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::loss::F3dLossCode;
@@ -314,43 +317,34 @@ fn component_insert_construction_as(
                         carrier_form = InsertCarrierForm::LegacyTypedPlacement;
                     }
                     (
-                    cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
-                    None,
-                    exact_identity_insert_scope(
-                        bytes,
-                        start,
-                        relation_record_index,
-                        matches!(frame_length, 275 | 276),
-                    )?,
-                )
+                        SketchPlacementMatrix::IDENTITY,
+                        None,
+                        exact_identity_insert_scope(
+                            bytes,
+                            start,
+                            relation_record_index,
+                            matches!(frame_length, 275 | 276),
+                        )?,
+                    )
                 }
-                (261, "263") if scope.class_tag.as_str() == "296" => (
-                    cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
-                    None,
-                    exact_component_insert_identity_scope(bytes, start, relation_record_index)?,
-                ),
-                (261, "261") if scope.class_tag.as_str() == "410" => (
-                    cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
-                    None,
-                    exact_component_insert_identity_scope(bytes, start, relation_record_index)?,
-                ),
-                (261, "258") if scope.class_tag.as_str() == "426" => (
-                    cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
-                    None,
-                    exact_component_insert_identity_scope(bytes, start, relation_record_index)?,
-                ),
-                (261, "266") if scope.class_tag.as_str() == "434" => (
-                    cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
-                    None,
-                    exact_component_insert_identity_scope(bytes, start, relation_record_index)?,
-                ),
-                (261, "264") if scope.class_tag.as_str() == "414" => (
-                    cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
-                    None,
-                    exact_component_insert_identity_scope(bytes, start, relation_record_index)?,
-                ),
+                (261, paired)
+                    if matches!(
+                        (scope.class_tag.as_str(), paired),
+                        ("296", "263")
+                            | ("410", "261")
+                            | ("426", "258")
+                            | ("434", "266")
+                            | ("414", "264")
+                    ) =>
+                {
+                    (
+                        SketchPlacementMatrix::IDENTITY,
+                        None,
+                        exact_component_insert_identity_scope(bytes, start, relation_record_index)?,
+                    )
+                }
                 (257 | 267, "264") if scope.class_tag.as_str() == "414" => (
-                    cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
+                    SketchPlacementMatrix::IDENTITY,
                     None,
                     exact_component_insert_identity_scope_shifted(
                         bytes,
@@ -362,10 +356,27 @@ fn component_insert_construction_as(
                     exact_component_insert_scope_414_264_389(bytes, start, relation_record_index)?
                 }
                 (257, "262") if scope.class_tag.as_str() == "283" => {
-                    exact_component_insert_scope_283_262_257(bytes, scope, relation_record_index)?
+                    let identity = exact_component_insert_identity_scope_shifted(
+                        bytes,
+                        start,
+                        relation_record_index,
+                    )?;
+                    component_insert_scope_283_262_tail(
+                        bytes,
+                        scope,
+                        start + component_scope_283_257::REFERENCE_COUNT,
+                        relation_record_index,
+                    )?;
+                    (SketchPlacementMatrix::IDENTITY, None, identity)
                 }
                 (385, "262") if scope.class_tag.as_str() == "283" => {
-                    exact_component_insert_scope_283_262_385(bytes, scope, relation_record_index)?
+                    component_insert_scope_283_262_tail(
+                        bytes,
+                        scope,
+                        start + component_scope_283_385::REFERENCE_COUNT,
+                        relation_record_index,
+                    )?;
+                    exact_legacy_matrix_insert_prefix(bytes, start, relation_record_index)?
                 }
                 (261, _)
                     if assembly_features::legacy_identity_insert_class(
@@ -374,10 +385,10 @@ fn component_insert_construction_as(
                 {
                     carrier_form = InsertCarrierForm::LegacyTypedPlacement;
                     (
-                    cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
-                    None,
-                    exact_identity_insert_scope(bytes, start, relation_record_index, false)?,
-                )
+                        SketchPlacementMatrix::IDENTITY,
+                        None,
+                        exact_identity_insert_scope(bytes, start, relation_record_index, false)?,
+                    )
                 }
                 (assembly_features::TYPED_COMPONENT_INSERT_FRAME_LENGTH, _) => {
                     carrier_form = InsertCarrierForm::TypedRepeatedTarget;
@@ -385,13 +396,16 @@ fn component_insert_construction_as(
                 }
                 _ => return None,
             };
+        let stores_at = |at: usize| {
+            rigid_transform_at(bytes, at).is_some_and(|stored| stored.agrees_with(transform))
+        };
         let relation_at = records.first_at_or_after(0, relation_record_index)?;
         let mut occurrence_key = None;
         let (carrier_record_index, placements) = if carrier_form
             == InsertCarrierForm::TypedRepeatedTarget
         {
             let carrier_record_index =
-                typed_component_insert_relation(bytes, relation_at, start, scope.record_index)?;
+                insert_relation(bytes, relation_at, scope, typed_relation::LEN)?.0;
             let carrier_at =
                 unique_indexed_record_before(records, carrier_record_index, relation_at)?;
             let (role, role_offset, carrier_placement) =
@@ -409,7 +423,10 @@ fn component_insert_construction_as(
                 return None;
             }
             let carrier_transform_offset = carrier_placement
-                .filter(|(_, matrix)| *matrix == <[[f64; 4]; 4]>::from(transform))
+                .filter(|(_, matrix)| {
+                    SketchPlacementMatrix::try_from(*matrix)
+                        .is_ok_and(|stored| stored.agrees_with(transform))
+                })
                 .map(|(offset, _)| offset);
             (
                 carrier_record_index,
@@ -417,7 +434,7 @@ fn component_insert_construction_as(
             )
         } else if matches!(frame_length, 272 | 276 | 400 | 404) {
             let carrier_record_index =
-                standard_relation_carrier(bytes, relation_at, scope, frame_length)?;
+                insert_relation(bytes, relation_at, scope, relation_length(frame_length))?.0;
             let mut placements = Vec::new();
             if frame_length != 404 {
                 let carrier_at =
@@ -445,7 +462,11 @@ fn component_insert_construction_as(
                         Some(at) => Some(rigid_transform_at(bytes, at)?),
                         None => None,
                     };
-                    if carrier_transform == transform_at.map(|_| transform) {
+                    let same_placement = match (carrier_transform, transform_at) {
+                        (Some(stored), Some(_)) => stored.agrees_with(transform),
+                        (stored, at) => stored.is_none() && at.is_none(),
+                    };
+                    if same_placement {
                         placements.push((
                             carrier.role,
                             carrier.role_offset,
@@ -453,14 +474,10 @@ fn component_insert_construction_as(
                         ));
                     } else if frame_length == 400
                         && carrier_transform.is_some()
-                        && transform_at.is_some_and(|at| {
-                            bytes.get(at..at + 128).is_some_and(|insertion| {
-                                carrier.transform_offset.is_some_and(|tail| {
-                                    bytes.get(carrier_at..tail).is_some_and(|leading| {
-                                        leading.windows(128).any(|window| window == insertion)
-                                    })
-                                })
-                            })
+                        && transform_at.is_some()
+                        && carrier.transform_offset.is_some_and(|tail| {
+                            tail.checked_sub(128)
+                                .is_some_and(|last| (carrier_at..=last).any(&stores_at))
                         })
                     {
                         placements.push((carrier.role, carrier.role_offset, None));
@@ -481,12 +498,7 @@ fn component_insert_construction_as(
                                 carrier_record_index,
                             )
                         })
-                        .filter(|carrier| {
-                            carrier
-                                .transform_offset
-                                .and_then(|at| rigid_transform_at(bytes, at))
-                                == Some(transform)
-                        });
+                        .filter(|carrier| carrier.transform_offset.is_some_and(stores_at));
                 if let Some(carrier) = carrier {
                     placements.push((carrier.role, carrier.role_offset, carrier.transform_offset));
                     occurrence_key = Some(carrier.occurrence_key);
@@ -508,7 +520,7 @@ fn component_insert_construction_as(
                             continue;
                         }
                         for transform_at in carrier_at + 11..at {
-                            if rigid_transform_at(bytes, transform_at) == Some(transform) {
+                            if stores_at(transform_at) {
                                 let role = lp_utf16_bounded(bytes, at, 36..=36)?.0;
                                 placements.push((role, at + 4, Some(transform_at)));
                                 if placements.len() > 1 {
@@ -529,9 +541,8 @@ fn component_insert_construction_as(
                     bytes,
                     records,
                     relation_at,
-                    start,
+                    scope,
                     relation_record_index,
-                    scope.record_index,
                 )?;
             let role = role.to_string();
             (
@@ -540,7 +551,7 @@ fn component_insert_construction_as(
             )
         } else {
             let carrier_record_index =
-                standard_relation_carrier(bytes, relation_at, scope, frame_length)?;
+                insert_relation(bytes, relation_at, scope, relation_length(frame_length))?.0;
             let carrier_at =
                 unique_indexed_record_before(records, carrier_record_index, relation_at)?;
             if !matches!(frame_length, 271 | 275)
@@ -564,53 +575,30 @@ fn component_insert_construction_as(
                         carrier_at,
                         relation_at,
                         carrier_record_index,
-                        transform.into(),
+                        transform,
                     )?;
                 (
                     carrier_record_index,
                     vec![(role, role_offset, carrier_transform_offset)],
                 )
-            } else if scope.class_tag.as_str() == "296" && scope.paired_class_tag.as_str() == "263"
+            } else if let Some(carrier_class) =
+                match (scope.class_tag.as_str(), scope.paired_class_tag.as_str()) {
+                    ("296", "263") => Some("382"),
+                    ("410", "261") => Some("380"),
+                    ("434", "266") => Some("341"),
+                    _ => None,
+                }
             {
                 let (role, role_offset) = crate::xref::grouped_component_insert_identity(
                     bytes,
                     carrier_at,
                     relation_at,
                     carrier_record_index,
-                    "382",
+                    carrier_class,
                 )?;
-                let role = role.to_string();
                 (
                     carrier_record_index,
-                    [(role, role_offset, None)].into_iter().collect::<Vec<_>>(),
-                )
-            } else if scope.class_tag.as_str() == "410" && scope.paired_class_tag.as_str() == "261"
-            {
-                let (role, role_offset) = crate::xref::grouped_component_insert_identity(
-                    bytes,
-                    carrier_at,
-                    relation_at,
-                    carrier_record_index,
-                    "380",
-                )?;
-                let role = role.to_string();
-                (
-                    carrier_record_index,
-                    [(role, role_offset, None)].into_iter().collect::<Vec<_>>(),
-                )
-            } else if scope.class_tag.as_str() == "434" && scope.paired_class_tag.as_str() == "266"
-            {
-                let (role, role_offset) = crate::xref::grouped_component_insert_identity(
-                    bytes,
-                    carrier_at,
-                    relation_at,
-                    carrier_record_index,
-                    "341",
-                )?;
-                let role = role.to_string();
-                (
-                    carrier_record_index,
-                    [(role, role_offset, None)].into_iter().collect::<Vec<_>>(),
+                    vec![(role.to_string(), role_offset, None)],
                 )
             } else if scope.class_tag.as_str() == "414" && scope.paired_class_tag.as_str() == "264"
             {
@@ -620,7 +608,7 @@ fn component_insert_construction_as(
                         carrier_at,
                         relation_at,
                         carrier_record_index,
-                        transform.into(),
+                        transform,
                     ) {
                         Ok(Some(value)) => value,
                         Ok(None) => return None,
@@ -642,7 +630,7 @@ fn component_insert_construction_as(
                         continue;
                     }
                     let transform_at = after_role.checked_add(2)?;
-                    if rigid_transform_at(bytes, transform_at) == Some(transform) {
+                    if stores_at(transform_at) {
                         let role = lp_utf16_bounded(bytes, at, 36..=38)?.0;
 
                         placements.push((role, at + 4, Some(transform_at)));
@@ -712,11 +700,7 @@ fn exact_typed_insert_scope(
     start: usize,
     relation_record_index: u32,
     prologue_variants: bool,
-) -> Option<(
-    cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix,
-    Option<usize>,
-    u64,
-)> {
+) -> Option<(SketchPlacementMatrix, Option<usize>, u64)> {
     let head = bytes.get(
         start + typed_insert::ZERO_PREFIX
             ..start + typed_insert::OCCURRENCE_IDENTITY + assembly_features::MARKED_HEAD_SHIFT,
@@ -759,7 +743,7 @@ fn exact_typed_insert_scope(
     }
     let transform = match transform_at {
         Some(transform_at) => rigid_transform_at(bytes, transform_at)?,
-        None => cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
+        None => SketchPlacementMatrix::IDENTITY,
     };
     Some((
         transform,
@@ -768,90 +752,29 @@ fn exact_typed_insert_scope(
     ))
 }
 
-/// The carrier record index of the typed 177-byte Component Insert relation
-/// whose third reference names `scope_record_index` with the Component Insert
-/// family type.
-fn typed_component_insert_relation(
-    bytes: &[u8],
-    relation_at: usize,
-    scope_at: usize,
-    scope_record_index: u32,
-) -> Option<u32> {
-    if relation_at >= scope_at
-        || next_indexed_record_offset(bytes, relation_at + 1)? != relation_at + typed_relation::LEN
-        || bytes.get(
-            relation_at + typed_relation::ZERO_PREFIX
-                ..relation_at + typed_relation::CARRIER_REFERENCE,
-        )? != [0; 10]
-        || bytes.get(
-            relation_at + typed_relation::ZERO_AFTER_CARRIER
-                ..relation_at + typed_relation::COMPANION_REFERENCE,
-        )? != [0; 2]
-        || bytes.get(relation_at + typed_relation::ZERO_AFTER_COMPANION)
-            != Some(&typed_relation::ZERO_AFTER_COMPANION_VALUE)
-    {
-        return None;
-    }
-    typed_local_reference(bytes, relation_at + typed_relation::COMPANION_REFERENCE)?;
-    let (scope_target, scope_type) =
-        typed_local_reference(bytes, relation_at + typed_relation::SCOPE_REFERENCE)?;
-    if scope_target != scope_record_index
-        || super::parameter_scope::family::from_type_guid(scope_type)
-            != Some(scope::DesignFeatureKind::ComponentInsert)
-    {
-        return None;
-    }
-    let (carrier, carrier_type) =
-        typed_local_reference(bytes, relation_at + typed_relation::CARRIER_REFERENCE)?;
-    carrier_type
-        .eq_ignore_ascii_case(assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID)
-        .then_some(carrier)
-}
-
 fn exact_component_insert_class_426_relation<'a>(
     bytes: &'a [u8],
     records: &IndexedRecordOffsets,
     relation_at: usize,
-    scope_at: usize,
+    scope: &DesignParameterScope,
     relation_record_index: u32,
-    scope_record_index: u32,
 ) -> Option<(u32, cadmpeg_f3d_native::bytes::utf16::Utf16View<'a>, usize)> {
+    let scope_at = usize::try_from(scope.byte_offset()).ok()?;
     let relation_end = relation_at + component_insert_relation_345::LEN;
     let (relation_class, relation_after_tag) =
         lp_ascii_filtered_view(bytes, relation_at, 3..=3, u8::is_ascii_digit)?;
     if relation_class != "345"
         || relation_after_tag != relation_at + 7
         || View::u32_le_at(bytes, relation_after_tag)? != relation_record_index
-        || relation_at >= scope_at
-        || next_indexed_record_offset(bytes, relation_at + 1)? != relation_end
-        || bytes.get(
-            relation_at + component_insert_relation_345::INDEXED_HEADER + 11
-                ..relation_at + component_insert_relation_345::FIRST_MARKER,
-        )? != [0; 10]
-        || bytes.get(relation_at + component_insert_relation_345::FIRST_MARKER)
-            != Some(&component_insert_relation_345::FIRST_MARKER_VALUE)
-        || bytes.get(
-            relation_at + component_insert_relation_345::FIRST_CARRIER_RECORD_INDEX + 4
-                ..relation_at + component_insert_relation_345::SECOND_MARKER,
-        )? != [0; 8]
-        || bytes.get(relation_at + component_insert_relation_345::SECOND_MARKER)
-            != Some(&component_insert_relation_345::SECOND_MARKER_VALUE)
-        || bytes.get(
-            relation_at + component_insert_relation_345::SECOND_CHILD_RECORD_INDEX + 4
-                ..relation_at + component_insert_relation_345::SCOPE_MARKER,
-        )? != [0; 7]
-        || bytes.get(relation_at + component_insert_relation_345::SCOPE_MARKER)
-            != Some(&component_insert_relation_345::SCOPE_MARKER_VALUE)
-        || View::u32_le_at(
-            bytes,
-            relation_at + component_insert_relation_345::SCOPE_RECORD_INDEX,
-        )? != scope_record_index
-        || bytes.get(
-            relation_at + component_insert_relation_345::SCOPE_RECORD_INDEX + 4..relation_end,
-        )? != [0; 6]
     {
         return None;
     }
+    let (carrier_record_index, child_record_index) = insert_relation(
+        bytes,
+        relation_at,
+        scope,
+        component_insert_relation_345::LEN,
+    )?;
 
     let paired_at = relation_end;
     let (paired_class, paired_after_tag) =
@@ -863,14 +786,6 @@ fn exact_component_insert_class_426_relation<'a>(
         return None;
     }
 
-    let carrier_record_index = View::u32_le_at(
-        bytes,
-        relation_at + component_insert_relation_345::FIRST_CARRIER_RECORD_INDEX,
-    )?;
-    let child_record_index = View::u32_le_at(
-        bytes,
-        relation_at + component_insert_relation_345::SECOND_CHILD_RECORD_INDEX,
-    )?;
     let child_at = records.first_at_or_after(paired_at + 11, child_record_index)?;
     let child_end = child_at + component_insert_relation_child_393::LEN;
     let (child_class, child_after_tag) =
@@ -993,82 +908,31 @@ fn direct_utf16_role_until_tail(
     Some((role, end))
 }
 
-fn exact_component_insert_scope_283_262_257(
+/// Check the reference table at `reference_count_at` and the absent previous
+/// history state of a class-283 / class-262 scope.
+fn component_insert_scope_283_262_tail(
     bytes: &[u8],
     scope: &DesignParameterScope,
+    reference_count_at: usize,
     relation_record_index: u32,
-) -> Option<(
-    cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix,
-    Option<usize>,
-    u64,
-)> {
-    let start = usize::try_from(scope.byte_offset()).ok()?;
-    let previous_history_at =
-        usize::try_from(scope.feature_ordinal_offset().checked_add(u64_from_index(
-            component_scope_283_257::PREVIOUS_HISTORY_STATE_ID
-                - component_scope_283_257::FEATURE_ORDINAL,
-        ))?)
-        .ok()?;
-    let identity =
-        exact_component_insert_identity_scope_shifted(bytes, start, relation_record_index)?;
-    if View::u32_le_at(bytes, start + component_scope_283_257::REFERENCE_COUNT)? != 1
-        || bytes.get(start + component_scope_283_257::REFERENCE_MARKER) != Some(&1)
-        || View::u32_le_at(
-            bytes,
-            start + component_scope_283_257::REFERENCE_RECORD_INDEX,
-        )? != relation_record_index
-        || bytes.get(start + 134..start + 140)? != [0; 6]
-        || View::u32_le_at(bytes, previous_history_at)? != u32::MAX
-    {
-        return None;
-    }
-    Some((
-        cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
-        None,
-        identity,
-    ))
-}
+) -> Option<()> {
+    use component_scope_283_257 as layout;
 
-fn exact_component_insert_scope_283_262_385(
-    bytes: &[u8],
-    scope: &DesignParameterScope,
-    relation_record_index: u32,
-) -> Option<(
-    cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix,
-    Option<usize>,
-    u64,
-)> {
-    let start = usize::try_from(scope.byte_offset()).ok()?;
-    let previous_history_at =
-        usize::try_from(scope.feature_ordinal_offset().checked_add(u64_from_index(
-            component_scope_283_385::PREVIOUS_HISTORY_STATE_ID
-                - component_scope_283_385::FEATURE_ORDINAL,
-        ))?)
-        .ok()?;
-    let placement = exact_legacy_matrix_insert_prefix(bytes, start, relation_record_index)?;
-    if View::u32_le_at(bytes, start + component_scope_283_385::REFERENCE_COUNT)? != 1
-        || bytes.get(start + component_scope_283_385::REFERENCE_MARKER) != Some(&1)
-        || View::u32_le_at(
-            bytes,
-            start + component_scope_283_385::REFERENCE_RECORD_INDEX,
-        )? != relation_record_index
-        || bytes.get(start + 262..start + 268)? != [0; 6]
-        || View::u32_le_at(bytes, previous_history_at)? != u32::MAX
-    {
-        return None;
-    }
-    Some(placement)
+    let marker_at = reference_count_at + (layout::REFERENCE_MARKER - layout::REFERENCE_COUNT);
+    let previous_history_at = usize::try_from(scope.feature_ordinal_offset())
+        .ok()?
+        .checked_add(layout::PREVIOUS_HISTORY_STATE_ID - layout::FEATURE_ORDINAL)?;
+    (View::u32_le_at(bytes, reference_count_at)? == 1
+        && marked_record_reference(bytes, marker_at)? == relation_record_index
+        && View::u32_le_at(bytes, previous_history_at)? == u32::MAX)
+        .then_some(())
 }
 
 fn exact_legacy_matrix_insert_prefix(
     bytes: &[u8],
     start: usize,
     relation_record_index: u32,
-) -> Option<(
-    cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix,
-    Option<usize>,
-    u64,
-)> {
+) -> Option<(SketchPlacementMatrix, Option<usize>, u64)> {
     if bytes.get(start + 11..start + 21)? != [0; 10]
         || bytes.get(start + 29..start + 33)? != [0; 4]
         || bytes.get(
@@ -1179,46 +1043,49 @@ pub(super) fn unresolved_component_insert_carrier(
 ) -> Option<u32> {
     let relation_record_index = *scope.reference_members().values().next()?;
     let relation_at = records.first_at_or_after(0, relation_record_index)?;
-    standard_relation_carrier(
-        bytes,
-        relation_at,
-        scope,
-        scope.canonical_name_frame_length()?,
-    )
+    let length = relation_length(scope.canonical_name_frame_length()?);
+    Some(insert_relation(bytes, relation_at, scope, length)?.0)
 }
 
-/// The carrier that a standard `Component Insert` relation names by its first
-/// marked reference. The relation precedes the scope and names it by its last
-/// marked reference. The 272-, 276-, 400- and 404-byte frames have the 58-byte
-/// relation; every other frame has the 57-byte relation.
-fn standard_relation_carrier(
+/// The bytes of the relation that a `Component Insert` frame of `frame_length`
+/// bytes with plain references has.
+fn relation_length(frame_length: u64) -> usize {
+    match frame_length {
+        272 | 276 | 400 | 404 => crate::layout::derived_instance_relation_58::LEN,
+        _ => component_insert_relation_345::LEN,
+    }
+}
+
+/// The carrier and the companion that the relation of a `Component Insert`
+/// names. The relation has `length` bytes, precedes the scope and names it.
+fn insert_relation(
     bytes: &[u8],
     relation_at: usize,
     scope: &DesignParameterScope,
-    frame_length: u64,
-) -> Option<u32> {
-    let start = usize::try_from(scope.byte_offset()).ok()?;
-    let wide = matches!(frame_length, 272 | 276 | 400 | 404);
-    let (length, middle, scope_marker) = if wide { (58, 35, 47) } else { (57, 34, 46) };
-    let middle_prefix: &[u8] = if wide {
-        &[0, 0, 0, 0, 0, 0, 1, 0, 0]
-    } else {
-        &[0; 8]
-    };
-    if relation_at >= start
-        || next_indexed_record_offset(bytes, relation_at + 1)? != relation_at + length
-        || bytes.get(relation_at + 11..relation_at + 21)? != [0; 10]
-        || bytes.get(relation_at + 21) != Some(&1)
-        || bytes.get(relation_at + 26..relation_at + middle)? != middle_prefix
-        || bytes.get(relation_at + middle) != Some(&1)
-        || bytes.get(relation_at + middle + 5..relation_at + scope_marker)? != [0; 7]
-        || bytes.get(relation_at + scope_marker) != Some(&1)
-        || View::u32_le_at(bytes, relation_at + scope_marker + 1)? != scope.record_index
-        || bytes.get(relation_at + scope_marker + 5..relation_at + length)? != [0; 6]
+    length: usize,
+) -> Option<(u32, u32)> {
+    let end = next_indexed_record_offset(bytes, relation_at + 1)?;
+    if u64_from_index(relation_at) >= scope.byte_offset() || end != relation_at + length {
+        return None;
+    }
+    let step = settled_steps(bytes.get(relation_at..end)?).next()?;
+    let (scope_target, scope_type) = step.scope;
+    let (carrier, carrier_type) = step.carrier;
+    if scope_target != u64::from(scope.record_index)
+        || scope_type.is_some_and(|guid| {
+            super::parameter_scope::family::from_type_guid(guid)
+                != Some(scope::DesignFeatureKind::ComponentInsert)
+        })
+        || carrier_type.is_some_and(|guid| {
+            !guid.eq_ignore_ascii_case(assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID)
+        })
     {
         return None;
     }
-    View::u32_le_at(bytes, relation_at + 22)
+    Some((
+        u32::try_from(carrier).ok()?,
+        u32::try_from(step.middle.0).ok()?,
+    ))
 }
 
 fn exact_matrix_insert_scope(
@@ -1226,11 +1093,7 @@ fn exact_matrix_insert_scope(
     start: usize,
     relation_record_index: u32,
     shifted: bool,
-) -> Option<(
-    cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix,
-    usize,
-    u64,
-)> {
+) -> Option<(SketchPlacementMatrix, usize, u64)> {
     let delta = if shifted { 4 } else { 0 };
     let prefix: &[u8] = if shifted {
         &[0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]
@@ -1387,11 +1250,7 @@ fn exact_component_insert_scope_414_264_389(
     bytes: &[u8],
     start: usize,
     relation_record_index: u32,
-) -> Option<(
-    cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix,
-    Option<usize>,
-    u64,
-)> {
+) -> Option<(SketchPlacementMatrix, Option<usize>, u64)> {
     if bytes.get(start + 11..start + 20)? != [0; 9]
         || bytes.get(start + 20..start + 25)? != [1, 0, 0, 0, 0]
         || bytes.get(start + 33..start + 37)? != [0; 4]
@@ -1428,7 +1287,7 @@ fn legacy_component_insert_placements(
     carrier_at: usize,
     relation_at: usize,
     carrier_record_index: u32,
-    transform: cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix,
+    transform: SketchPlacementMatrix,
 ) -> Vec<(String, usize, Option<usize>)> {
     let Some((class_tag, after_tag)) =
         lp_ascii_filtered_view(bytes, carrier_at, 3..=3, u8::is_ascii_digit)
@@ -1479,7 +1338,8 @@ fn legacy_component_insert_placements(
         else {
             continue;
         };
-        if rigid_transform_at(bytes, carrier_transform_at) == Some(transform)
+        if rigid_transform_at(bytes, carrier_transform_at)
+            .is_some_and(|stored| stored.agrees_with(transform))
             && repeated_identity == asset_identity
             && bytes.get(after_transform..after_transform + 4) == Some(&[0; 4])
             && bytes.get(after_repeated_identity..relation_at)
@@ -1539,29 +1399,31 @@ pub(super) fn exact_copy_paste_component_operation(
             return None;
         }
         let copied_occurrence_record_index = View::u32_le_at(bytes, relation_at + 22)?;
-        let mut copied_candidates = occurrences.iter().filter(|occurrence| {
+        let copied = sole(occurrences.iter().filter(|occurrence| {
             native_stream(&occurrence.id) == Some(stream)
                 && occurrence.record_index == copied_occurrence_record_index
                 && occurrence.byte_offset() < u64_from_index(relation_at)
-                && occurrence.transform().map(|frame| frame.value) == Some(copied_transform)
-        });
-        let copied = copied_candidates.next()?;
-        if copied_candidates.next().is_some() {
-            return None;
-        }
-        let mut source_candidates = occurrences.iter().filter(|occurrence| {
-            native_stream(&occurrence.id) == Some(stream)
-                && occurrence.byte_offset() < copied.byte_offset()
-                && occurrence
-                    .component_guid
-                    .as_str()
-                    .eq_ignore_ascii_case(copied.component_guid.as_str())
-                && occurrence.transform().is_none()
-        });
-        let source = source_candidates.next()?;
-        if source_candidates.next().is_some() {
-            return None;
-        }
+                && occurrence.transform().is_some()
+                && occurrence.stands_at(copied_transform)
+        }))?;
+        let older = || {
+            occurrences.iter().filter(|occurrence| {
+                native_stream(&occurrence.id) == Some(stream)
+                    && occurrence.byte_offset() < copied.byte_offset()
+                    && occurrence
+                        .component_guid
+                        .as_str()
+                        .eq_ignore_ascii_case(copied.component_guid.as_str())
+            })
+        };
+        let mut at_source = older()
+            .filter(|occurrence| occurrence.stands_at(source_transform))
+            .peekable();
+        let source = if at_source.peek().is_some() {
+            sole(at_source)
+        } else {
+            sole(older().filter(|occurrence| occurrence.transform().is_none()))
+        }?;
         Some(Ok(DesignCopyPasteComponentOperation {
             relation_record_index,
             source_occurrence_record_index: source.record_index,
@@ -1618,7 +1480,7 @@ pub(super) fn bind_component_pattern_occurrences(
     let Some(component_guid) = component_guid else {
         return Ok(());
     };
-    let mut seed_candidates = occurrences.iter().filter(|occurrence| {
+    let Some(seed) = sole(occurrences.iter().filter(|occurrence| {
         native_stream(&occurrence.id) == Some(stream)
             && occurrence.byte_offset() < byte_offset
             && occurrence
@@ -1629,13 +1491,9 @@ pub(super) fn bind_component_pattern_occurrences(
                 occurrence.placement(),
                 assembly_features::DesignComponentOccurrencePlacement::Base
             )
-    });
-    let Some(seed) = seed_candidates.next() else {
+    })) else {
         return Ok(());
     };
-    if seed_candidates.next().is_some() {
-        return Ok(());
-    }
     let Some(seed_frame) = instances.frames().next().copied() else {
         return Ok(());
     };
@@ -1676,17 +1534,11 @@ fn unique_pattern_occurrence<'a>(
     ordinal: u32,
     occurrences: &'a [DesignComponentOccurrence],
 ) -> Option<&'a DesignComponentOccurrence> {
-    let mut candidates = occurrences.iter().filter(|occurrence| {
+    sole(occurrences.iter().filter(|occurrence| {
         native_stream(&occurrence.id) == Some(stream)
             && occurrence.transform().map(|frame| frame.offset) == Some(frame.transform.offset)
             && occurrence.occurrence_ordinal() == ordinal
-    });
-    let candidate = candidates.next();
-    if candidates.next().is_some() {
-        None
-    } else {
-        candidate
-    }
+    }))
 }
 
 fn unique_indexed_record_before(

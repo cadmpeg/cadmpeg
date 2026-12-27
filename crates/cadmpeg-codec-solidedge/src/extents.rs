@@ -227,12 +227,12 @@ pub(crate) fn output(cut: bool) -> SolidOutput {
         body: Some(BodyForm::Solid),
         boolean: Some(Boolean::Apply {
             op: if cut { BooleanOp::Cut } else { BooleanOp::Join },
-            targets: Some(Targets::Selected(Selection {
-                at: Anchor::Input,
-                picks: Picks::Unread,
-                native: None,
-            })),
+            targets: Some(Targets::Selected(Selection::new(
+                Anchor::Input,
+                Picks::Unread,
+            ))),
         }),
+        ..SolidOutput::new()
     }
 }
 
@@ -315,24 +315,15 @@ fn key_point_limit(
         .and_then(|p| FinitePoint3::new(Point3::new(p.x, p.y, p.z)))
         .ok_or("the limiting vertex has no finite point of the vertex class")?;
     let pick = Picked {
-        target: PickTarget::Native { within: None },
-        context: None,
         native: Some(cadmpeg_ir::design::names::NativeName {
             codec: cadmpeg_ir::codec_id!("solidedge"),
             value: cadmpeg_ir::design::names::NativeNameValue::Integers(vec![i64::from(proxy_id)]),
         }),
-        domain: None,
         witness: Some(Witness {
             point: Some(point),
-            direction: None,
-            endpoints: None,
-            frame: None,
-            curves: Vec::new(),
-            surface: None,
-            body: None,
+            ..Witness::new()
         }),
-        resolved: None,
-        resolution: None,
+        ..Picked::new(PickTarget::Native { within: None })
     };
     Ok(Limit::ToPoint(Construction::<kinds::Point> {
         inputs: vec![ConstructionInput {
@@ -340,16 +331,14 @@ fn key_point_limit(
                 subject: Subject::Whole,
                 relation: Relation::Coincident,
             }),
-            reference: Some(InputReference::Picks(Selection {
-                at: Anchor::Input,
-                picks: Picks::Named(
+            reference: Some(InputReference::Picks(Selection::new(
+                Anchor::Input,
+                Picks::Named(
                     Members::new(vec![pick])
                         .map_err(|_| "the limiting vertex selection is invalid")?,
                 ),
-                native: None,
-            })),
-            value: None,
-            reversed: None,
+            ))),
+            ..ConstructionInput::new()
         }],
         resolved: Some(point),
         ..Construction::default()
@@ -413,16 +402,13 @@ fn end_pick(
         (value, witness, None, note)
     };
     let pick = Picked {
-        target: PickTarget::Native { within: None },
-        context: None,
         native: Some(cadmpeg_ir::design::names::NativeName {
             codec: cadmpeg_ir::codec_id!("solidedge"),
             value: native,
         }),
-        domain: None,
         witness,
         resolved,
-        resolution: None,
+        ..Picked::new(PickTarget::Native { within: None })
     };
     (pick, note)
 }
@@ -510,14 +496,13 @@ fn between_planes(
         let (pick, note) = end_pick(object, &face, run.keys);
         (
             Limit::ToGeometry {
-                target: Selection {
-                    at: Anchor::Input,
-                    picks: Picks::Named(
+                target: Selection::new(
+                    Anchor::Input,
+                    Picks::Named(
                         Members::new(vec![pick])
                             .map_err(|_| "the end face selection is invalid")?,
                     ),
-                    native: None,
-                },
+                ),
                 offset: None,
                 extend: None,
                 far: None,
@@ -713,20 +698,12 @@ pub(crate) fn extrusion(
     output: SolidOutput,
 ) -> FeatureOperation {
     FeatureOperation::Extrude(Box::new(Extrude {
-        profile,
-        loops: None,
         direction: Some(ExtrudeDirection::ProfileNormal {
             reversed: Some(Dimension::Literal(against)),
         }),
         origin: Some(ExtrudeOrigin::ProfilePlane),
         span: Some(span),
-        draft: None,
-        fit: None,
-        outside: None,
-        sheet_cut: None,
-        output,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
+        ..Extrude::new(profile, output)
     }))
 }
 
@@ -867,17 +844,12 @@ fn revolve(
         );
     }
     let operation = FeatureOperation::Revolve(Box::new(Revolve {
-        profile: selection,
-        loops: None,
         axis: Some(Construction::<kinds::Axis> {
             resolved: Some(axis),
             ..Construction::default()
         }),
         span: Some(span),
-        fit: None,
-        output: output(run.cut),
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
+        ..Revolve::new(selection, output(run.cut))
     }));
     if is(kind, KIND_FULL_TURN) && !is(angle, std::f64::consts::TAU) {
         losses.push(SolidEdgeLossCode::FeatureRevolveAngleAssumed.note(format!(

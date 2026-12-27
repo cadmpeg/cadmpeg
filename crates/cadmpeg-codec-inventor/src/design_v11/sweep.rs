@@ -70,30 +70,23 @@ pub(super) fn project(
                     return Ok(None);
                 };
                 rail_read = read;
-                guides.push(SweepGuide { path, extent: None });
+                guides.push(SweepGuide::new(path));
             }
             let operation = FeatureOperation::Sweep(Box::new(Sweep {
-                section: SweepSection::Profile(profile),
-                path,
-                controls: SweepControls {
-                    orientation: None,
-                    twist: None,
-                    scaling: None,
-                },
                 guides,
-                extent: None,
-                placement: None,
-                limits: SpineLimits {
-                    start: None,
-                    end: None,
-                },
-                transition: None,
-                output: SolidOutput {
-                    body: Some(BodyForm::Solid),
-                    boolean: Some(partial.boolean),
-                },
                 native_options: options,
                 source_settings: settings,
+                ..Sweep::new(
+                    SweepSection::Profile(profile),
+                    path,
+                    SweepControls::new(),
+                    SpineLimits::new(),
+                    SolidOutput {
+                        body: Some(BodyForm::Solid),
+                        boolean: Some(partial.boolean),
+                        ..SolidOutput::new()
+                    },
+                )
             }));
             let unread = [profile_resolved, path_resolved]
                 .iter()
@@ -175,7 +168,8 @@ pub(super) fn sweep_operands<'a>(
         operands.record(reference).filter(|record| {
             matches!(
                 record.kind,
-                PmDcFeaturePropertyKind::ProfileSelection { value: 0, .. }
+                PmDcFeaturePropertyKind::ProfileSelection { entity_link, value: 0 }
+                    if entity_link.index() != 0
             )
         })
     };

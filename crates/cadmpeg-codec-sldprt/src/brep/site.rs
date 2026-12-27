@@ -3,6 +3,9 @@
 //! facts bound to its faces and bodies, and the site qualification that
 //! merges alternate configuration sites into one document.
 
+use crate::loss::SldprtLossCode;
+use crate::sole::unanimous;
+use cadmpeg_ir::ids::UnknownId;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, PoisonError};
 
@@ -196,11 +199,7 @@ pub(crate) fn unique_face_colors(
     }
     let mut out = Vec::new();
     for candidates in by_color.into_values() {
-        let first = &candidates[0];
-        if candidates
-            .iter()
-            .all(|candidate| candidate.color == first.color)
-        {
+        if unanimous(candidates.iter().map(|candidate| candidate.color)).is_some() {
             out.extend(candidates);
         } else {
             unresolved += candidates.len();
@@ -513,6 +512,87 @@ impl Brep {
             })?;
         }
         Ok(())
+    }
+}
+
+pub(crate) fn bind_opaque_geometry(brep: &mut Brep, source: &UnknownId) {
+    for surface in &mut brep.surfaces {
+        if let Some(record @ None) = crate::brep::site::surface_opaque_record(&mut surface.geometry)
+        {
+            *record = Some(source.clone());
+        }
+    }
+    for curve in &mut brep.curves {
+        if let Some(record @ None) = crate::brep::site::curve_opaque_record(&mut curve.geometry) {
+            *record = Some(source.clone());
+        }
+    }
+    for procedural in &mut brep.procedural_curves {
+        procedural.edit_definition(|definition| {
+            if let cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Unknown {
+                record: record @ None,
+                ..
+            } = definition
+            {
+                *record = Some(source.clone());
+            }
+        });
+    }
+    for procedural in &mut brep.procedural_surfaces {
+        procedural.edit_definition(|definition| {
+            if let cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Unknown {
+                record: record @ None,
+                ..
+            } = definition
+            {
+                *record = Some(source.clone());
+            }
+        });
+    }
+    brep.given_up = std::mem::take(&mut brep.given_up)
+        .into_iter()
+        .map(|part| part.contained_in(source.clone().into()))
+        .collect();
+}
+
+pub(crate) fn append_topology_record_losses(
+    stats: &crate::brep::site::Stats,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
+    if stats.unresolved_topology_vertices > 0 {
+        losses.push(SldprtLossCode::TopologyVertexRecordUnresolved.note(format!(
+            "{} referenced VERTEX record(s) lack a uniquely framed record with a verified owner class and IR-supported tolerance.",
+            stats.unresolved_topology_vertices,
+        )));
+    }
+    for (count, code, family) in [
+        (
+            stats.unresolved_topology_points,
+            SldprtLossCode::GeometryPointRecordAmbiguous,
+            "POINT",
+        ),
+        (
+            stats.unresolved_topology_loops,
+            SldprtLossCode::TopologyLoopRecordAmbiguous,
+            "LOOP",
+        ),
+        (
+            stats.unresolved_topology_fins,
+            SldprtLossCode::TopologyFinRecordAmbiguous,
+            "FIN",
+        ),
+    ] {
+        if count > 0 {
+            losses.push(code.note(format!(
+                "{count} referenced {family} record(s) were withheld because complete records conflict and no current occurrence is selected."
+            )));
+        }
+    }
+    if stats.withheld_fin_partners > 0 {
+        losses.push(SldprtLossCode::TopologyFinPartnerUnresolved.note(format!(
+            "{} edge(s) with no edge record were withheld because an unwalked boundary-dummy canonical FIN lacks reciprocal partner corroboration of both ring-order endpoints or a mutual twin FIN contradicts the ring-order endpoint; no dummy enters a public face loop.",
+            stats.withheld_fin_partners,
+        )));
     }
 }
 

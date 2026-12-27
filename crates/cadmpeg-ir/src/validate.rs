@@ -708,7 +708,7 @@ fn check_topology_rules(
             check_closed_edges(ir, findings);
         }),
         Pass::plain(&["topology"], move |findings| {
-            check_shell_connectivity(index, findings, item_workers);
+            check_shell_connectivity(index, findings);
         })
         .first(),
         Pass::plain(&["topology"], move |findings| {

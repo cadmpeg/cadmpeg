@@ -17,15 +17,15 @@ use cadmpeg_ir::design::ops::shared::{
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
-    CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
-    SurfaceGeometry,
+    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::topology::{EdgeCarrier, Face};
+use cadmpeg_ir::topology::EdgeCarrier;
 
+use crate::brep::topology_transfer::TopologyOccurrence;
 use crate::loss::FreecadLossCode;
 use crate::native::{LinkTarget, ObjectRecord, PropertyRecord};
-use crate::topology_transfer::TopologyOccurrence;
 
 const DEPTH: usize = 16;
 
@@ -271,10 +271,8 @@ pub(super) fn restatement(
                 motion: JointMotion::Planar { axis: FrameAxis::Z },
                 axes: None,
                 offset: JointOffset {
-                    x: None,
-                    y: None,
                     z: Some(length(distance, true)?),
-                    angle: None,
+                    ..JointOffset::new()
                 },
                 limits: Vec::new(),
                 drives: Vec::new(),
@@ -396,11 +394,7 @@ pub(super) struct Shapes<'a> {
     linked: HashMap<&'a str, &'a LinkTarget>,
     shape_properties: HashMap<&'a str, &'a str>,
     topology: HashMap<(&'a str, &'a str, usize), Option<&'a str>>,
-    faces: HashMap<&'a str, &'a Face>,
-    edges: HashMap<&'a str, &'a EdgeCarrier>,
-    surfaces: HashMap<&'a str, &'a Surface>,
-    procedural: HashMap<&'a str, &'a ProceduralSurface>,
-    curves: HashMap<&'a str, &'a CurveGeometry>,
+    records: TopologyRecords<'a>,
 }
 
 impl<'a> Shapes<'a> {
@@ -427,7 +421,6 @@ impl<'a> Shapes<'a> {
                 _ => {}
             }
         }
-        let geometry = &ir.geometry;
         Self {
             objects: objects
                 .iter()
@@ -450,31 +443,7 @@ impl<'a> Shapes<'a> {
             linked,
             shape_properties,
             topology: crate::design::resolve::index_occurrences(topology),
-            faces: geometry
-                .faces
-                .iter()
-                .map(|face| (face.id.as_str(), face))
-                .collect(),
-            edges: geometry
-                .edges
-                .iter()
-                .map(|edge| (edge.id.as_str(), &edge.carrier))
-                .collect(),
-            surfaces: geometry
-                .surfaces
-                .iter()
-                .map(|surface| (surface.id.as_str(), surface))
-                .collect(),
-            procedural: geometry
-                .procedural_surfaces
-                .iter()
-                .map(|surface| (surface.id.as_str(), surface))
-                .collect(),
-            curves: geometry
-                .curves
-                .iter()
-                .map(|curve| (curve.id.as_str(), &curve.geometry))
-                .collect(),
+            records: TopologyRecords::new(&ir.geometry),
         }
     }
 
@@ -627,18 +596,21 @@ impl<'a> Shapes<'a> {
             .ok_or(Unresolved)?;
         match kind {
             "Face" => {
-                let face = self.faces.get(id).ok_or(Unresolved)?;
+                let face = self.records.faces(id).ok_or(Unresolved)?;
                 let (surface, radius) = self.surface(face.surface.as_str(), 0)?;
                 Ok(Element::Face { surface, radius })
             }
             "Edge" => {
                 let (EdgeCarrier::Curve(curve) | EdgeCarrier::Bounded(curve, _)) =
-                    self.edges.get(id).ok_or(Unresolved)?
+                    &self.records.edges(id).ok_or(Unresolved)?.carrier
                 else {
                     return Err(Unresolved);
                 };
-                let CurveGeometry::Solved(geometry) =
-                    self.curves.get(curve.as_str()).ok_or(Unresolved)?
+                let CurveGeometry::Solved(geometry) = &self
+                    .records
+                    .curves(curve.as_str())
+                    .ok_or(Unresolved)?
+                    .geometry
                 else {
                     return Err(Unresolved);
                 };
@@ -653,12 +625,12 @@ impl<'a> Shapes<'a> {
         if depth >= DEPTH {
             return Err(Unresolved);
         }
-        match &self.surfaces.get(id).ok_or(Unresolved)?.geometry {
+        match &self.records.surfaces(id).ok_or(Unresolved)?.geometry {
             SurfaceGeometry::Solved(geometry) => surface_type(geometry, 0),
             SurfaceGeometry::Procedural { construction, .. } => {
                 match self
-                    .procedural
-                    .get(construction.as_str())
+                    .records
+                    .procedural_surfaces(construction.as_str())
                     .ok_or(Unresolved)?
                     .definition()
                 {

@@ -15,8 +15,9 @@ use cadmpeg_ir::design::selection::{
     Anchor, Members, PickTarget, Picked, Picks, PrincipalEntity, Selection,
 };
 
-use crate::classification::{classify, FeatureClass};
+use crate::classification::FeatureClass;
 use crate::history::classify::PrincipalPlanes;
+use crate::records::classify;
 use crate::records::Feature;
 
 use super::ops::source::SourceForm;
@@ -33,12 +34,9 @@ pub(super) fn operation(
     principal_planes: &PrincipalPlanes<'_>,
 ) -> FeatureOperation {
     if super::sheet_native::is_flat_record(feature, history) {
-        return FeatureOperation::SheetMetal(Box::new(SheetMetal {
-            kind: SheetMetalKind::FlatPattern { fixed: None },
-            allowance: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        }));
+        return FeatureOperation::SheetMetal(Box::new(SheetMetal::new(
+            SheetMetalKind::FlatPattern { fixed: None },
+        )));
     }
     match feature.input_class.as_deref() {
         Some(BASE_BODY_CLASS) => return native(feature),
@@ -61,12 +59,9 @@ pub(super) fn operation(
 /// The datum of the Origin feature (§6.2): one point coincident with the
 /// definition's principal origin.
 pub(super) fn origin() -> FeatureOperation {
-    FeatureOperation::Datum(Box::new(Datum {
-        element: DatumElement::Points(vec![principal(PrincipalEntity::Origin)]),
-        link: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    }))
+    FeatureOperation::Datum(Box::new(Datum::new(DatumElement::Points(vec![principal(
+        PrincipalEntity::Origin,
+    )]))))
 }
 
 /// The principal entity a built-in reference plane lists (§6.2): Front is
@@ -83,39 +78,26 @@ pub(super) fn principal_entity(plane: PrincipalPlane) -> PrincipalEntity {
 /// The datum of a built-in reference plane (§6.2): one plane coincident
 /// with the definition's principal plane.
 fn principal_plane(plane: PrincipalPlane) -> FeatureOperation {
-    FeatureOperation::Datum(Box::new(Datum {
-        element: DatumElement::Plane(principal(principal_entity(plane))),
-        link: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    }))
+    FeatureOperation::Datum(Box::new(Datum::new(DatumElement::Plane(principal(
+        principal_entity(plane),
+    )))))
 }
 
 pub(super) fn principal<K: ConstructionKind>(entity: PrincipalEntity) -> Construction<K> {
-    let pick = Picked {
-        target: PickTarget::Principal {
-            entity,
-            container: None,
-        },
-        context: None,
-        native: None,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
-    };
+    let pick = Picked::new(PickTarget::Principal {
+        entity,
+        container: None,
+    });
     let input = ConstructionInput {
         role: Some(InputRole {
             subject: Subject::Whole,
             relation: Relation::Coincident,
         }),
-        reference: Some(InputReference::Picks(Selection {
-            at: Anchor::Input,
-            picks: Members::new(vec![pick]).map_or(Picks::Unread, Picks::Named),
-            native: None,
-        })),
-        value: None,
-        reversed: None,
+        reference: Some(InputReference::Picks(Selection::new(
+            Anchor::Input,
+            Members::new(vec![pick]).map_or(Picks::Unread, Picks::Named),
+        ))),
+        ..ConstructionInput::new()
     };
     Construction {
         inputs: vec![input],

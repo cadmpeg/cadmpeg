@@ -16,7 +16,7 @@ use super::super::{Arena, Located};
 use super::graph::Marks;
 use super::{Applied, State};
 use crate::document::Topology;
-use crate::index::FastBuildHasher;
+use crate::identity_hash::FastBuildHasher;
 
 const fn is_geometry(arena: Arena) -> bool {
     matches!(

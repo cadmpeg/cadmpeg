@@ -37,6 +37,7 @@ fn finite_axis_is_nonzero(axis: FinitePoint2) -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct WeightedPole2<P = Point2> {
     /// Pole position in parameter space.
     pub point: P,
@@ -56,6 +57,7 @@ pub struct WeightedPole2<P = Point2> {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum PcurveNurbsPoles<P = Point2> {
     /// A polynomial pcurve: its poles carry no weight.
     Polynomial {
@@ -273,6 +275,7 @@ impl PoleValue<FiniteReal> for FiniteReal {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "LinePcurveWire")]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct LinePcurve {
     origin: FinitePoint2,
     direction: NonzeroPoint2,
@@ -336,6 +339,7 @@ impl TryFrom<LinePcurveWire> for LinePcurve {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "PolarHarmonicPcurveWire")]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct PolarHarmonicPcurve {
     radial_center: FinitePoint2,
     radial_cos: FinitePoint2,
@@ -455,6 +459,7 @@ impl TryFrom<PolarHarmonicPcurveWire> for PolarHarmonicPcurve {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "SphericalGreatCirclePcurveWire")]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct SphericalGreatCirclePcurve {
     azimuth_origin: FiniteReal,
     azimuth_rate: FiniteReal,
@@ -561,6 +566,7 @@ impl TryFrom<SphericalGreatCirclePcurveWire> for SphericalGreatCirclePcurve {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "CirclePcurveWire")]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct CirclePcurve {
     center: FinitePoint2,
     x_axis: FinitePoint2,
@@ -685,6 +691,7 @@ impl TryFrom<CirclePcurveWire> for CirclePcurve {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "EllipsePcurveWire")]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct EllipsePcurve {
     center: FinitePoint2,
     x_axis: FinitePoint2,
@@ -833,6 +840,7 @@ impl TryFrom<EllipsePcurveWire> for EllipsePcurve {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "HarmonicPcurveWire")]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct HarmonicPcurve {
     center: FinitePoint2,
     cosine: FinitePoint2,
@@ -907,6 +915,7 @@ impl TryFrom<HarmonicPcurveWire> for HarmonicPcurve {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "ParabolaPcurveWire")]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct ParabolaPcurve {
     vertex: FinitePoint2,
     x_axis: FinitePoint2,
@@ -1037,6 +1046,7 @@ impl TryFrom<ParabolaPcurveWire> for ParabolaPcurve {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "HyperbolaPcurveWire")]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct HyperbolaPcurve {
     center: FinitePoint2,
     x_axis: FinitePoint2,
@@ -1185,6 +1195,7 @@ impl TryFrom<HyperbolaPcurveWire> for HyperbolaPcurve {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "HyperbolicPcurveWire")]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct HyperbolicPcurve {
     center: FinitePoint2,
     cosine: FinitePoint2,
@@ -1262,6 +1273,7 @@ impl TryFrom<HyperbolicPcurveWire> for HyperbolicPcurve {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "TrimmedPcurveWire")]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct TrimmedPcurve {
     #[cfg_attr(feature = "schema", schemars(with = "[f64; 2]"))]
     parameter_range: ParameterInterval,
@@ -1345,6 +1357,7 @@ impl TryFrom<TrimmedPcurveWire> for TrimmedPcurve {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "OffsetPcurveWire")]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct OffsetPcurve {
     distance: FiniteReal,
     basis: Box<PcurveGeometry>,
@@ -1414,6 +1427,9 @@ impl TryFrom<OffsetPcurveWire> for OffsetPcurve {
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum PcurveGeometry {
     /// A straight line in parameter space.
     Line(LinePcurve),
@@ -1459,6 +1475,7 @@ pub enum PcurveGeometry {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct PolarNurbsPole<P = Point2, S = f64> {
     /// Euclidean radial-plane pole.
     pub radial: P,
@@ -1467,7 +1484,7 @@ pub struct PolarNurbsPole<P = Point2, S = f64> {
 }
 
 /// Checked polar parameter-space NURBS payload.
-#[derive(Debug, Clone, PartialEq, cadmpeg_derive::StructuralOrd)]
+#[derive(Debug, Clone, PartialEq, cadmpeg_derive::StructuralOrd, cadmpeg_derive::OneZero)]
 pub struct PolarPcurveNurbs {
     degree: u32,
     knots: KnotVector,
@@ -1479,6 +1496,7 @@ pub struct PolarPcurveNurbs {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct WeightedPolarNurbsPole<P = Point2, S = f64> {
     /// Euclidean radial-plane pole.
     pub radial: P,
@@ -1500,6 +1518,7 @@ pub struct WeightedPolarNurbsPole<P = Point2, S = f64> {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum PolarNurbsPoles<P = Point2, S = f64> {
     /// A polynomial polar curve: its poles carry no weight.
     Polynomial {
@@ -1829,7 +1848,8 @@ impl<'de> Deserialize<'de> for PolarPcurveNurbs {
 }
 
 /// Checked two-dimensional NURBS payload for pcurves and sketch curves.
-#[derive(Clone, cadmpeg_derive::StructuralOrd)]
+#[derive(Clone, cadmpeg_derive::StructuralOrd, cadmpeg_derive::Identities)]
+#[identities(none)]
 pub struct PcurveNurbs {
     inner: Arc<PcurveNurbsInner>,
 }
@@ -2231,6 +2251,7 @@ fn nesting_depth_over(basis: &PcurveGeometry) -> Option<usize> {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "PlacedPcurveWire")]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct PlacedPcurve {
     basis: Box<PcurveGeometry>,
     transform: Transform2,
@@ -2512,6 +2533,7 @@ impl PcurveGeometry {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct Pcurve {
     /// Arena id.
     pub id: PcurveId,
@@ -2520,6 +2542,8 @@ pub struct Pcurve {
     /// Source parameterization metadata.
     pub metadata: PcurveMetadata,
 }
+
+entity_schema!(Pcurve, Pcurve);
 
 impl Pcurve {
     /// Native wrapper reversal, when the source stores one.
@@ -2581,6 +2605,7 @@ impl Pcurve {
 )]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[derive(cadmpeg_derive::Identities)]
 pub enum PcurveMetadata {
     /// An ASM inline `exp_par_cur` record and its complete native tail.
     AsmInline {
@@ -2710,6 +2735,7 @@ fn admit_pcurve_fit_tolerance(value: f64) -> Result<FitTolerance, &'static str> 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[serde(try_from = "PcurveInlineFormWire")]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[derive(cadmpeg_derive::Identities)]
 pub struct PcurveInlineForm {
     /// Parameterization wrapper reversal.
     pub wrapper_reversed: bool,
@@ -2801,6 +2827,7 @@ impl PcurveInlineForm {
 )]
 #[serde(try_from = "PcurveGeneralFormWire")]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[derive(cadmpeg_derive::Identities)]
 pub struct PcurveGeneralForm {
     /// The surface in whose parameter space the pcurve lies, where the source
     /// states it.
@@ -2927,5 +2954,3 @@ cadmpeg_core::named_optional_field!(
 
 #[cfg(test)]
 mod tests;
-
-mod identity_rewrite;

@@ -79,16 +79,16 @@ fn output_losses_keyed(
             delta.records.bodies.push(body.clone());
         }
         ir.design.evaluations.push(Evaluation {
-            id,
-            scope: ir.model.product_definitions[0].id.clone(),
-            configuration: None,
-            of: Evaluated::State(Position::After(Member::Feature(feature.clone()))),
-            status: EvaluationStatus::Current,
             content: Some(StateContent {
                 base: state_base,
                 delta,
             }),
-            native_ref: None,
+            ..Evaluation::new(
+                id,
+                ir.model.product_definitions[0].id.clone(),
+                Evaluated::State(Position::After(Member::Feature(feature.clone()))),
+                EvaluationStatus::Current,
+            )
         });
     }
     let mut held = role
@@ -171,7 +171,10 @@ fn output_losses_keyed(
         .collect::<Vec<_>>();
     let mut losses = Vec::new();
     charge(
-        cadmpeg_ir::codec::Codec::native_token(&crate::InventorCodec),
+        (
+            &cadmpeg_core::decode::ResourceLimits::default(),
+            cadmpeg_ir::codec::Codec::native_token(&crate::InventorCodec),
+        ),
         &ir,
         reads,
         (&[result], &HashMap::from([(wrapper.to_owned(), body.id)])),
@@ -276,7 +279,10 @@ fn kernel_entity_link_result_members_satisfy_native_record_check() {
     };
     let mut losses = Vec::new();
     charge(
-        cadmpeg_ir::codec::Codec::native_token(&crate::InventorCodec),
+        (
+            &cadmpeg_core::decode::ResourceLimits::default(),
+            cadmpeg_ir::codec::Codec::native_token(&crate::InventorCodec),
+        ),
         &ir,
         reads,
         (&[result], &HashMap::new()),
@@ -300,7 +306,10 @@ fn kernel_entity_link_result_members_satisfy_native_record_check() {
         native_ref: prop_id.to_owned(),
     };
     charge(
-        cadmpeg_ir::codec::Codec::native_token(&crate::InventorCodec),
+        (
+            &cadmpeg_core::decode::ResourceLimits::default(),
+            cadmpeg_ir::codec::Codec::native_token(&crate::InventorCodec),
+        ),
         &ir,
         reads,
         (&[missing_result], &HashMap::new()),

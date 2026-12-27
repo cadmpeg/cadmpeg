@@ -7,7 +7,9 @@ use super::shared_frames::{extrude_operation_at, MARKED_REFERENCE_LEN};
 use crate::layout::current_extrude_operation_fields as operation_fields;
 use cadmpeg_f3d_native::bytes::{f64s_at, local_reference_target, TYPED_LOCAL_REFERENCE_LEN};
 use cadmpeg_f3d_native::records::feature::extrude::{
-    DesignExtrudeExtent, DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeStart,
+    DesignExtrudeDistanceTail, DesignExtrudeExtent, DesignExtrudeOpaqueDistanceWord,
+    DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudePrologueReference,
+    DesignExtrudeStart, DesignExtrudeTargetOrdinal,
 };
 
 pub(super) const PROFILE_NORMAL_UNIT_EPS: f64 = 1.0e-12;
@@ -40,12 +42,6 @@ pub(super) fn u32_pair_at(bytes: &[u8], [first, second]: [usize; 2]) -> Option<[
         View::u32_le_at(bytes, first)?,
         View::u32_le_at(bytes, second)?,
     ])
-}
-
-pub(super) fn zeros_in(bytes: &[u8], range: std::ops::Range<usize>) -> bool {
-    bytes
-        .get(range)
-        .is_some_and(|run| run.iter().all(|byte| *byte == 0))
 }
 
 pub(super) fn nullable_slots(
@@ -86,7 +82,7 @@ pub(super) fn member_slots_end(bytes: &[u8], at: usize, members: &[u32]) -> Opti
     all_members(&slots, members).then_some(end)
 }
 
-fn all_members(slots: &[Option<u32>], members: &[u32]) -> bool {
+pub(super) fn all_members(slots: &[Option<u32>], members: &[u32]) -> bool {
     slots
         .iter()
         .flatten()
@@ -102,6 +98,39 @@ pub(super) struct Fields {
     pub(super) direction_reversed: bool,
     pub(super) solid_operation: bool,
     pub(super) start: DesignExtrudeStart,
+}
+
+/// What the current reference-aware prologue stores beside the common fields.
+#[derive(Clone, Copy, Default)]
+pub(super) struct CurrentParts {
+    pub(super) reference: Option<DesignExtrudePrologueReference>,
+    pub(super) first_side_target_ordinal: Option<DesignExtrudeTargetOrdinal>,
+    pub(super) distance_tail: Option<DesignExtrudeDistanceTail>,
+    pub(super) opaque_distance_word: Option<DesignExtrudeOpaqueDistanceWord>,
+}
+
+/// A prologue variant from the common fields and the fields of its own.
+macro_rules! prologue {
+    ($variant:ident, $fields:expr, $offsets:expr, $codes:expr, { $($own:ident: $value:expr,)* }) => {
+        DesignExtrudePrologue::$variant {
+            $($own: $value,)*
+            operation: $fields.operation,
+            operation_offset: $fields.offset(operation_fields::OPERATION),
+            direction_face_extend_values: $fields.direction_face_extend_values,
+            side_extent_discriminators: $codes,
+            side_extent_discriminator_offsets: $offsets.map(u64_from_index),
+            direction_face_extend_offsets: [
+                $fields.offset(operation_fields::DIRECTION),
+                $fields.offset(operation_fields::FACE_EXTEND),
+            ],
+            direction_reversed: $fields.direction_reversed,
+            direction_reversed_offset: $fields.offset(operation_fields::DIRECTION_REVERSED),
+            solid_operation: $fields.solid_operation,
+            solid_operation_offset: $fields.offset(operation_fields::GEOMETRY_KIND),
+            start: $fields.start,
+            start_offset: $fields.offset(operation_fields::START_SUPPORT),
+        }
+    };
 }
 
 impl Fields {
@@ -141,88 +170,50 @@ impl Fields {
         u64_from_index(self.operation_offset + field)
     }
 
-    fn direction_face_extend_offsets(self) -> [u64; 2] {
-        [
-            self.offset(operation_fields::DIRECTION),
-            self.offset(operation_fields::FACE_EXTEND),
-        ]
-    }
-
     pub(super) fn legacy_shifted(
         self,
-        side_extent_discriminator_offsets: [usize; 2],
-        side_extent_discriminators: [u32; 2],
+        offsets: [usize; 2],
+        codes: [u32; 2],
         extent: DesignExtrudeExtent,
     ) -> DesignExtrudePrologue {
-        DesignExtrudePrologue::LegacyShifted {
+        prologue!(LegacyShifted, self, offsets, codes, {
             operation_prefix_marker_offset: self.prefix_marker_offset.map(u64_from_index),
-            operation: self.operation,
-            operation_offset: self.offset(operation_fields::OPERATION),
-            direction_face_extend_values: self.direction_face_extend_values,
-            side_extent_discriminators,
-            side_extent_discriminator_offsets: side_extent_discriminator_offsets
-                .map(u64_from_index),
             extent: Some(extent),
             distance_tail: None,
-            direction_face_extend_offsets: self.direction_face_extend_offsets(),
-            direction_reversed: self.direction_reversed,
-            direction_reversed_offset: self.offset(operation_fields::DIRECTION_REVERSED),
-            solid_operation: self.solid_operation,
-            solid_operation_offset: self.offset(operation_fields::GEOMETRY_KIND),
-            start: self.start,
-            start_offset: self.offset(operation_fields::START_SUPPORT),
-        }
+        })
     }
 
     pub(super) fn shifted_reference_aware(
         self,
-        side_extent_discriminator_offsets: [usize; 2],
-        side_extent_discriminators: [u32; 2],
+        offsets: [usize; 2],
+        codes: [u32; 2],
         extent: DesignExtrudeExtent,
     ) -> DesignExtrudePrologue {
-        DesignExtrudePrologue::ShiftedReferenceAware {
-            operation: self.operation,
-            operation_offset: self.offset(operation_fields::OPERATION),
-            direction_face_extend_values: self.direction_face_extend_values,
-            side_extent_discriminators,
-            side_extent_discriminator_offsets: side_extent_discriminator_offsets
-                .map(u64_from_index),
-            extent,
-            direction_face_extend_offsets: self.direction_face_extend_offsets(),
-            direction_reversed: self.direction_reversed,
-            direction_reversed_offset: self.offset(operation_fields::DIRECTION_REVERSED),
-            solid_operation: self.solid_operation,
-            solid_operation_offset: self.offset(operation_fields::GEOMETRY_KIND),
-            start: self.start,
-            start_offset: self.offset(operation_fields::START_SUPPORT),
-        }
+        prologue!(ShiftedReferenceAware, self, offsets, codes, { extent: extent, })
     }
 
     pub(super) fn reference_aware(
         self,
-        side_extent_discriminator_offsets: [usize; 2],
-        side_extent_discriminators: [u32; 2],
+        offsets: [usize; 2],
+        codes: [u32; 2],
         extent: DesignExtrudeExtent,
     ) -> DesignExtrudePrologue {
-        DesignExtrudePrologue::ReferenceAware {
-            reference: None,
-            operation: self.operation,
-            operation_offset: self.offset(operation_fields::OPERATION),
-            direction_face_extend_values: self.direction_face_extend_values,
-            side_extent_discriminators,
-            side_extent_discriminator_offsets: side_extent_discriminator_offsets
-                .map(u64_from_index),
-            first_side_target_ordinal: None,
-            distance_tail: None,
-            opaque_distance_word: None,
-            extent,
-            direction_face_extend_offsets: self.direction_face_extend_offsets(),
-            direction_reversed: self.direction_reversed,
-            direction_reversed_offset: self.offset(operation_fields::DIRECTION_REVERSED),
-            solid_operation: self.solid_operation,
-            solid_operation_offset: self.offset(operation_fields::GEOMETRY_KIND),
-            start: self.start,
-            start_offset: self.offset(operation_fields::START_SUPPORT),
-        }
+        self.current(offsets, codes, extent, CurrentParts::default())
+    }
+
+    pub(super) fn current(
+        self,
+        offsets: [usize; 2],
+        codes: [u32; 2],
+        extent: DesignExtrudeExtent,
+        parts: CurrentParts,
+    ) -> DesignExtrudePrologue {
+        prologue!(ReferenceAware, self, offsets, codes, {
+            reference: parts.reference,
+            first_side_target_ordinal: parts.first_side_target_ordinal,
+            distance_tail: parts.distance_tail,
+            opaque_distance_word: parts.opaque_distance_word,
+            extent: extent,
+        })
     }
 }

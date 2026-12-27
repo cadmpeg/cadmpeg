@@ -7,10 +7,10 @@
 //! is linear between those rows within its fit tolerance, and each row ends on
 //! the section that the record states for it.
 
-use crate::nurbs::core::surface_block;
+use crate::nurbs::proc_curve::{take_bounded_base_curve, BaseCurve};
 use crate::nurbs::toks::Cur;
 use crate::sab::Token;
-use crate::units::{millimetres, LEN_TO_MM};
+use crate::units::LEN_TO_MM;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3, NurbsSurface};
 use cadmpeg_ir::math::Point3;
 
@@ -30,31 +30,20 @@ struct Section {
 
 pub(super) fn ruled_two_section_skin(scope: &[Token]) -> Option<RuledSkin> {
     let mut cur = Cur::at(scope, 2);
-    let legacy = if matches!(cur.peek(), Some(Token::Ident(word)) if word == "FALSE") {
-        if [cur.take_ident()?, cur.take_ident()?, cur.take_ident()?] != ["FALSE", "ISO", "SKIN"]
-            || cur.take_long()? != 2
-        {
-            return None;
-        }
-        true
+    let ruled = if cur.take_word("FALSE") {
+        cur.take_word("ISO") && cur.take_word("SKIN")
     } else {
         cur.take_long()?;
-        if [cur.take_bool()?, cur.take_bool()?, cur.take_bool()?] != [false, true, false]
-            || cur.take_long()? != 2
-        {
-            return None;
-        }
-        false
+        [cur.take_bool()?, cur.take_bool()?, cur.take_bool()?] == [false, true, false]
     };
-    let sections = [
-        section(&mut cur, 0.0, legacy)?,
-        section(&mut cur, 1.0, legacy)?,
-    ];
+    if !ruled || cur.take_long()? != 2 {
+        return None;
+    }
+    let sections = [section(&mut cur, 0.0)?, section(&mut cur, 1.0)?];
     if cur.take_long()? != 0 || cur.take_enum()? != 0 {
         return None;
     }
-    let (surface, end) = surface_block(scope, cur.pos())?;
-    cur.set_pos(end);
+    let surface = cur.take_surface_block()?;
     let fit_tolerance = cur.take_f64()? * LEN_TO_MM;
     for _ in 0..6 {
         if !cur.take_float_array()?.is_empty() {
@@ -95,71 +84,37 @@ pub(super) fn ruled_two_section_skin(scope: &[Token]) -> Option<RuledSkin> {
     })
 }
 
-fn section(cur: &mut Cur<'_>, parameter: f64, legacy: bool) -> Option<Section> {
+fn section(cur: &mut Cur<'_>, parameter: f64) -> Option<Section> {
     for expected in [-1.0, -1.0, -1.0, -1.0, parameter] {
         if cur.take_f64()? != expected {
             return None;
         }
     }
-    let kind = cur.take_ident()?;
-    let origin = millimetres(cur.take_position()?);
-    let section = match kind {
-        "straight" => {
-            let direction = millimetres(cur.take_vector3()?);
-            if !legacy && cur.take_f64()? != 1.0 {
-                return None;
-            }
-            let [low, high] = bounds(cur)?;
-            let at = |t: f64| {
-                Point3::new(
-                    origin.x + direction.x * t,
-                    origin.y + direction.y * t,
-                    origin.z + direction.z * t,
-                )
-            };
-            Section {
-                start: at(low),
-                end: at(high),
-                line: true,
-            }
-        }
-        "ellipse" => {
-            let n = cur.take_vector3()?;
-            let major = millimetres(cur.take_vector3()?);
-            if cur.take_f64()? != 1.0 {
-                return None;
-            }
-            let [low, high] = bounds(cur)?;
-            let minor = Point3::new(
-                n[1] * major.z - n[2] * major.y,
-                n[2] * major.x - n[0] * major.z,
-                n[0] * major.y - n[1] * major.x,
-            );
-            let at = |t: f64| {
-                let (sin, cos) = t.sin_cos();
-                Point3::new(
-                    origin.x + major.x * cos + minor.x * sin,
-                    origin.y + major.y * cos + minor.y * sin,
-                    origin.z + major.z * cos + minor.z * sin,
-                )
-            };
-            Section {
-                start: at(low),
-                end: at(high),
-                line: false,
-            }
-        }
+    let (curve, bounds) = take_bounded_base_curve(cur)?;
+    let [Some(low), Some(high)] = bounds else {
+        return None;
+    };
+    let (curve, line) = match curve {
+        BaseCurve::Line(line) => (line.over([low, high])?, true),
+        BaseCurve::Conic(conic) => (conic.nurbs(bounds)?, false),
         _ => return None,
+    };
+    let poles = curve.control_points();
+    let section = Section {
+        start: poles.first()?.get(),
+        end: poles.last()?.get(),
+        line,
     };
     let zero = cur.take_vector3()?;
     if zero != [0.0; 3]
         || cur.take_ident()? != "null_surface"
         || cur.take_f64()? != 0.0
         || cur.take_str()? != "null_law"
-        || (!legacy && cur.take_ident()? != "null_pcurve")
     {
         return None;
     }
+    // A record without a revision integer ends the section at the law.
+    cur.take_word("null_pcurve");
     Some(section)
 }
 
@@ -194,17 +149,6 @@ fn boundary_rows(surface: &NurbsSurface, tolerance: f64) -> Option<[Vec<Point3>;
         rows[1].push(last);
     }
     Some(rows)
-}
-
-fn bounds(cur: &mut Cur<'_>) -> Option<[f64; 2]> {
-    let mut values = [0.0; 2];
-    for value in &mut values {
-        if !cur.take_bool()? {
-            return None;
-        }
-        *value = cur.take_f64()?;
-    }
-    Some(values)
 }
 
 fn distance(left: Point3, right: Point3) -> f64 {

@@ -35,7 +35,7 @@ fn type402_view_visibility_entity_count_requirement_follows_dialect() {
         &directory,
         GlobalTable::V4_0,
     );
-    assert!(v4_analysis.groups().is_none());
+    assert!(v4_analysis.pointer_groups().is_none());
 
     for global_table in [GlobalTable::V5_0, GlobalTable::V5Later] {
         assert_eq!(
@@ -49,7 +49,7 @@ fn type402_view_visibility_entity_count_requirement_follows_dialect() {
             global_table,
         );
         let groups = analysis
-            .groups()
+            .pointer_groups()
             .expect("optional Type 402 visible-entity list");
         assert_eq!(groups.token_start, 4, "global_table={global_table:?}");
         assert_eq!(
@@ -81,7 +81,7 @@ fn type402_view_visibility_entity_count_requirement_follows_dialect() {
         GlobalTable::V4_0,
     );
     let groups = analysis
-        .groups()
+        .pointer_groups()
         .expect("explicit V4 Type 402 entity count");
     assert_eq!(groups.token_start, 4);
     assert_eq!(groups.associations().copied().collect::<Vec<_>>(), vec![1]);

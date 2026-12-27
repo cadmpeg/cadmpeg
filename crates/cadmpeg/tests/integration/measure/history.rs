@@ -225,11 +225,8 @@ fn scope_of(
         active_arrangements: BTreeSet::new(),
         occurrences: BTreeMap::new(),
         current: vec![CurrentState {
-            at: after(feature_key),
             bodies,
-            poses: BTreeMap::new(),
-            status,
-            native_ref: None,
+            ..CurrentState::new(after(feature_key), status)
         }],
         unproduced: BTreeSet::new(),
         unstated: None,
@@ -259,13 +256,14 @@ fn evaluation(
     status: EvaluationStatus,
 ) -> Evaluation {
     Evaluation {
-        id: id("evaluation", key),
-        scope: scope.clone(),
         configuration,
-        of: Evaluated::State(after(feature_key)),
-        status,
         content,
-        native_ref: None,
+        ..Evaluation::new(
+            id("evaluation", key),
+            scope.clone(),
+            Evaluated::State(after(feature_key)),
+            status,
+        )
     }
 }
 
@@ -662,10 +660,7 @@ fn assert_chain(body: &Value, chain: &[&str]) {
 }
 
 fn occurrence_path(occurrence: &OccurrenceId) -> OccurrencePath {
-    OccurrencePath(vec![PathStep {
-        occurrence: StepRef::Occurrence(occurrence.clone()),
-        configuration: None,
-    }])
+    OccurrencePath(vec![PathStep::new(StepRef::Occurrence(occurrence.clone()))])
 }
 
 fn own(ir: &mut CadIr, owner: &ProductDefinitionId, occurrence: Occurrence) {
@@ -1256,7 +1251,7 @@ fn a_configuration_suppressing_the_tail_feature_measures_its_terminal_evaluation
         id("feature", "f2"),
         FeatureStateOverride {
             suppressed: Some(true),
-            definition: None,
+            ..FeatureStateOverride::new()
         },
     );
     let mut short = configuration("short", &scope, "Short");

@@ -46,11 +46,9 @@ fn inactive_body_pruning_keeps_the_vertex_of_a_kept_vertex_loop() {
             .expect("position"),
         None,
     ));
-    ir.geometry.vertices.push(Vertex {
-        id: other_vertex.clone(),
-        point,
-        tolerance: None,
-    });
+    ir.geometry
+        .vertices
+        .push(Vertex::new(other_vertex.clone(), point));
     ir.geometry.shells.push(Shell::with_free_vertex(
         shell.clone(),
         region.clone(),
@@ -59,15 +57,7 @@ fn inactive_body_pruning_keeps_the_vertex_of_a_kept_vertex_loop() {
     ir.geometry
         .regions
         .push(Region::new(region, body.clone(), vec![shell]));
-    ir.geometry.bodies.push(Body {
-        id: body,
-        kind: BodyKind::General,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
+    ir.geometry.bodies.push(Body::new(body, BodyKind::General));
 
     prune_inactive_topology(&mut ir, &std::collections::BTreeSet::from([kept]));
     let kept_vertex = ir
@@ -147,15 +137,10 @@ fn a_body_that_terminal_lineage_prunes_does_not_set_the_part_tolerance() {
     let body = |stream: u32| BodyId::mint(format!("nx:s{stream}:body#2")).expect("identity");
     let mut ir = cadmpeg_ir::CadIr::empty();
     for stream in [1, 2] {
-        ir.geometry.bodies.push(cadmpeg_ir::topology::Body {
-            id: body(stream),
-            kind: cadmpeg_ir::topology::BodyKind::Solid,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
-        });
+        ir.geometry.bodies.push(cadmpeg_ir::topology::Body::new(
+            body(stream),
+            cadmpeg_ir::topology::BodyKind::Solid,
+        ));
     }
     let bindings = [1, 2].map(|stream| SegmentBodyBinding {
         id: format!("binding#{stream}"),
@@ -239,41 +224,34 @@ fn inactive_body_pruning_drops_pruned_pcurves_subds_and_closes_radial_rings() {
             form: PcurveGeneralForm::new(None, None, None),
         },
     });
-    ir.geometry.subds.push(SubdSurface {
-        id: pruned_subd.clone(),
-        scheme: SubdScheme::CatmullClark,
-        cage: SubdCage::default(),
-        source_object: None,
-    });
+    ir.geometry.subds.push(SubdSurface::new(
+        pruned_subd.clone(),
+        SubdScheme::CatmullClark,
+        SubdCage::default(),
+    ));
     ir.geometry.coedges[0].radial_next = pruned_coedge.clone();
     ir.geometry.coedges.push(Coedge {
-        id: pruned_coedge.clone(),
-        edge: shared_edge,
-        sense: Sense::Forward,
-        owner_loop: pruned_loop.clone(),
-        radial_next: orig_radial_next.clone(),
-        pcurves: vec![PcurveUse {
-            pcurve: pruned_pcurve.clone(),
-            isoparametric: None,
-            parameter_range: None,
-        }],
-        use_curve: None,
+        pcurves: vec![PcurveUse::new(pruned_pcurve.clone())],
+        ..Coedge::new(
+            pruned_coedge.clone(),
+            pruned_loop.clone(),
+            shared_edge,
+            orig_radial_next.clone(),
+            Sense::Forward,
+        )
     });
     ir.geometry.loops.push(Loop {
         id: pruned_loop.clone(),
         face: pruned_face.clone(),
         boundary: LoopBoundary::Ring(LoopRing::single(pruned_coedge.clone())),
     });
-    let mut face = Face {
-        id: pruned_face.clone(),
-        shell: pruned_shell.clone(),
-        surface: surface_id,
-        sense: Sense::Forward,
-        loops: FaceLoops::unspecified(vec![pruned_loop]),
-        name: None,
-        color: None,
-        tolerance: None,
-    };
+    let mut face = Face::new(
+        pruned_face.clone(),
+        pruned_shell.clone(),
+        surface_id,
+        Sense::Forward,
+        FaceLoops::unspecified(vec![pruned_loop]),
+    );
     let _ = &mut face;
     ir.geometry.faces.push(face);
     let mut shell = Shell::new(pruned_shell.clone(), pruned_region.clone());
@@ -286,15 +264,9 @@ fn inactive_body_pruning_drops_pruned_pcurves_subds_and_closes_radial_rings() {
         pruned_body.clone(),
         vec![pruned_shell],
     ));
-    ir.geometry.bodies.push(Body {
-        id: pruned_body,
-        kind: BodyKind::General,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
+    ir.geometry
+        .bodies
+        .push(Body::new(pruned_body, BodyKind::General));
 
     prune_inactive_topology(&mut ir, &BTreeSet::from([kept]));
     assert!(ir.geometry.pcurves.iter().all(|p| p.id != pruned_pcurve));

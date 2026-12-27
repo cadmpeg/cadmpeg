@@ -27,6 +27,7 @@ use crate::layout::{
 };
 use crate::loss::SldprtLossCode;
 use crate::records::{FeatureInputLane, SketchInputEntity};
+use crate::stored::NATIVE_TO_IR;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::eval::{nurbs_contains_point, SpanBasis};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
@@ -41,7 +42,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::f64::consts::TAU;
 
 const EPS_ARC_RADIUS_M: f64 = 1.0e-9;
-const MM_PER_M: f64 = 1000.0;
 const EPS_PLANE_OFFSET_M: f64 = 1.0e-9;
 
 /// The f32 `-1` at +13 and +31 of every record head.
@@ -62,9 +62,9 @@ const SELECTOR: usize = head::SELECTOR;
 /// The selector bit of a helper record. What the indices of a curve record
 /// with this bit set select is open item EV-27.
 const SELECTOR_OPEN_BIT: u16 = 1;
-/// The selector bits a helper line, arc or circle record can set: bit 0,
-/// bit 2 and the construction bit 3 (`1`, `5`, `13`).
-const HELPER_CURVE_SELECTOR_BITS: u16 = 0b1101;
+/// The selector bit of a record that the sketch made. With bit 0 it is the
+/// record of a deleted entity, whatever other bits the selector sets.
+const SELECTOR_MADE_BIT: u16 = 4;
 const SELECTOR_CONSTRUCTION_BIT: u16 = 8;
 const STATE: usize = head::STATE;
 const STATE_OUTSIDE_PROFILE: u16 = 0;
@@ -454,6 +454,14 @@ impl SketchRecordLists {
             && points.contains(&None)
             && payload.get(locus..locus.checked_add(4)?)? == OBJECT_INDEX_LOCUS;
         (ends[0] != ends[1] && !object_indices).then_some(points)
+    }
+
+    /// Whether the record at `offset` states a full circle by the positions of
+    /// its points in its sketch.
+    pub(super) fn states_circle(&self, payload: &[u8], offset: usize) -> bool {
+        matches!(self.record(offset), Some(ListedRecord::Curve { .. }))
+            && matches!(curve_form(payload, offset),
+                Some(CurveForm::Arc { start, end, .. }) if start == end)
     }
 
     pub(super) fn listed_curve_kind(&self, payload: &[u8], offset: usize) -> Option<FramedCurve> {
@@ -853,8 +861,8 @@ fn framed_curve(payload: &[u8], offset: usize) -> Option<(usize, FramedCurve)> {
     }
 }
 
-/// The two endpoint indices of the line record at `offset` whose selector is
-/// `1`, `5` or `13` and whose u32 at +17 is `0`, the value of a point. A shorter head has another
+/// The two endpoint indices of the line record at `offset` whose selector
+/// is that of a helper ([`helper_curve_selector`]) and whose u32 at +17 is `0`, the value of a point. A shorter head has another
 /// value there.
 fn helper_line(payload: &[u8], offset: usize) -> Option<[usize; 2]> {
     if RecordHead::at(payload, offset).form != HeadForm::Head64 {
@@ -862,8 +870,7 @@ fn helper_line(payload: &[u8], offset: usize) -> Option<[usize; 2]> {
     }
     let fields = curve_fields(payload, offset)?;
     let selector = record_selector(payload, offset)?;
-    let helper = selector & !HELPER_CURVE_SELECTOR_BITS == 0;
-    let open = helper && selector & SELECTOR_OPEN_BIT != 0;
+    let open = helper_curve_selector(selector);
     let line = sense_word(payload, offset, fields)? & LINE_TYPE_MASK == 0;
     let valueless =
         View::u32_le_at(payload, offset.checked_add(kind_offset(payload, offset))?)? == 0;
@@ -1090,10 +1097,8 @@ pub(crate) fn helper_record(
     let open = selector & SELECTOR_OPEN_BIT != 0;
     if curve_fields(payload, offset).is_some() {
         let listed = shorter_head_record(payload, offset) || lists.record(offset).is_some();
-        let open_helper = open
-            && selector & !HELPER_CURVE_SELECTOR_BITS == 0
-            && line_or_arc_record(payload, offset)
-            && listed;
+        let open_helper =
+            helper_curve_selector(selector) && line_or_arc_record(payload, offset) && listed;
         let construction_helper =
             selector == SELECTOR_CONSTRUCTION_BIT && line_or_arc_record(payload, offset);
         return (open_helper || construction_helper).then_some(Helper::Stated);
@@ -1111,6 +1116,13 @@ pub(crate) fn helper_record(
         0 if selector == 0 => Some(Helper::SelectorZero),
         _ => None,
     }
+}
+
+/// Whether a line, arc or circle record of `selector` is a helper by bit 0: the
+/// record of a deleted entity, or a record of selector `1` or `9`.
+fn helper_curve_selector(selector: u16) -> bool {
+    let bits = SELECTOR_OPEN_BIT | SELECTOR_MADE_BIT;
+    selector & bits == bits || selector & !SELECTOR_CONSTRUCTION_BIT == SELECTOR_OPEN_BIT
 }
 
 /// Whether the curve record at `offset` is a line or an arc or a full circle:
@@ -1757,7 +1769,7 @@ pub(super) fn spatial_spline(
         let spline = read_spatial_spline(payload, fields)?;
         let ends = fit_point_records(payload, offset, sketch, &spline, place)?;
         let points = spline.poles.iter().map(|pole| {
-            let [x, y, z] = pole.map(|value| value * MM_PER_M);
+            let [x, y, z] = pole.map(|value| value * NATIVE_TO_IR);
             Point3::new(x, y, z)
         });
         let points = points.collect();
@@ -1841,7 +1853,7 @@ fn fit_point_records<const N: usize>(
     Ok([start_at, end_at])
 }
 
-const EPS_SPLINE_END_M: f64 = LINEAR_RESOLUTION_MM / 1000.0;
+const EPS_SPLINE_END_M: f64 = LINEAR_RESOLUTION_MM / NATIVE_TO_IR;
 
 /// The most fit points times poles times order that one spline record compares.
 // resource-cap: MAX_FIT_POINT_WORK = 4

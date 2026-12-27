@@ -14,7 +14,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use crate::design::feature::{BooleanField, FeatureOperation};
 use crate::design::options::{BodyForm, Boolean, BooleanOp};
 use crate::design::selection::Anchor;
-use crate::index::FastBuildHasher;
+use crate::identity_hash::FastBuildHasher;
 use crate::report::check::Finding;
 use crate::topology::{Body, BodyKind};
 

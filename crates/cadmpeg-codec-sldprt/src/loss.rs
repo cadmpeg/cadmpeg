@@ -103,6 +103,10 @@ pub(crate) enum SldprtLossCode {
     /// that holds a nonzero subnormal value gives no relation point.
     SketchPointCoordinatesSubnormal,
     SketchRelationPointPlaceUnsettled,
+    /// A curve marker that a relation names gives no line: its record names no
+    /// two end points, or neither the fitted transforms of the sketch nor its
+    /// frame place them.
+    SketchRelationLineUnplaced,
     /// A profile sketch lies on a plane the decoder assumes (open item
     /// DI-73): the plane that the preceding object's or the lane's plane
     /// reference names where neither its own object nor the plane object that
@@ -236,6 +240,7 @@ pub(crate) enum SldprtLossCode {
     FeatureExtrudeReversalAssumed,
     FeatureExtrudeCutAssumed,
     FeatureOffsetPlaneSideAssumed,
+    FeatureStreamReadingAssumed,
     FeaturePlaneDataMatrixFormAssumed,
     FeatureOffsetPlaneFrameConflict,
     FeatureOffsetPlaneDistanceDisplayed,
@@ -535,6 +540,8 @@ pub(crate) enum SldprtLossCode {
     DesignSketchLocusUnplaced,
     DesignSketchLocusAmbiguous,
     DesignSketchRelationSinglePoint,
+    /// A relation-table row of row flag `1`, which the design leaves out.
+    DesignSketchRelationNotApplied,
     DesignSketchHelperLeftOut,
     DesignSketchHelperPointStated,
     DesignSketchHelperCurveStated,
@@ -575,6 +582,14 @@ pub(crate) enum SldprtLossCode {
     DesignDatumPlaneAxisAngled,
     DesignDatumSupportAssumed,
     DesignBlendEdgeGeometryUnavailable,
+    /// 2D drawing views, projections, geometry, dimensions, annotations, and
+    /// tables in a `.slddrw` document are not transferred.
+    DrawingViewsNotTransferred,
+    /// Part or assembly documents referenced by a `.slddrw` drawing are
+    /// external and not decoded.
+    DrawingModelsExternal,
+    /// A `.slddrw` drawing sheet states no readable width and height.
+    DrawingSheetSizeUnread,
 }
 }
 
@@ -664,6 +679,7 @@ impl SldprtLossCode {
             Self::SketchTextDropped => "sketch.text-dropped",
             Self::SketchPointCoordinatesSubnormal => "sketch.point-coordinates-subnormal",
             Self::SketchRelationPointPlaceUnsettled => "sketch.relation-point-place-unsettled",
+            Self::SketchRelationLineUnplaced => "sketch.relation-line-unplaced",
             Self::SketchPlaneBindingAssumed => "sketch.plane-binding-assumed",
             Self::SketchReuseContoursAssumed => "sketch.reuse-contours-assumed",
             Self::SketchPointRecordIndexBasisAssumed => "sketch.point-record-index-basis-assumed",
@@ -751,6 +767,7 @@ impl SldprtLossCode {
             Self::FeatureExtrudeReversalAssumed => "feature.extrude-reversal-assumed",
             Self::FeatureExtrudeCutAssumed => "feature.extrude-cut-assumed",
             Self::FeatureOffsetPlaneSideAssumed => "feature.offset-plane-side-assumed",
+            Self::FeatureStreamReadingAssumed => "feature.stream-reading-assumed",
             Self::FeaturePlaneDataMatrixFormAssumed => "feature.plane-data-matrix-form-assumed",
             Self::FeatureOffsetPlaneFrameConflict => "feature.offset-plane-frame-conflict",
             Self::FeatureOffsetPlaneDistanceDisplayed => "feature.offset-plane-distance-displayed",
@@ -1032,6 +1049,7 @@ impl SldprtLossCode {
             Self::DesignSketchLocusUnplaced => "design.sketch-locus-unplaced",
             Self::DesignSketchLocusAmbiguous => "design.sketch-locus-ambiguous",
             Self::DesignSketchRelationSinglePoint => "design.sketch-relation-single-point",
+            Self::DesignSketchRelationNotApplied => "design.sketch-relation-not-applied",
             Self::DesignSketchHelperLeftOut => "design.sketch-helper-left-out",
             Self::DesignSketchHelperPointStated => "design.sketch-helper-point-stated",
             Self::DesignSketchHelperCurveStated => "design.sketch-helper-curve-stated",
@@ -1044,6 +1062,9 @@ impl SldprtLossCode {
             Self::DesignSketchTextOffPlane => "design.sketch-text-off-plane",
             Self::DesignSketchTextStyleUnread => "design.sketch-text-style-unread",
             Self::DesignSketchDimensionUnbound => "design.sketch-dimension-unbound",
+            Self::DrawingViewsNotTransferred => "drawing.views-not-transferred",
+            Self::DrawingModelsExternal => "drawing.models-external",
+            Self::DrawingSheetSizeUnread => "drawing.sheet-size-unread",
         }
     }
 
@@ -1160,6 +1181,7 @@ impl SldprtLossCode {
             | Self::SketchTextDropped
             | Self::SketchPointCoordinatesSubnormal
             | Self::SketchRelationPointPlaceUnsettled
+            | Self::SketchRelationLineUnplaced
             | Self::SketchArcRecordOffChord
             | Self::SketchPlaneBindingAssumed
             | Self::SketchReuseContoursAssumed
@@ -1248,6 +1270,7 @@ impl SldprtLossCode {
             | Self::FeatureExtrudeReversalAssumed
             | Self::FeatureExtrudeCutAssumed
             | Self::FeatureOffsetPlaneSideAssumed
+            | Self::FeatureStreamReadingAssumed
             | Self::FeaturePlaneDataMatrixFormAssumed
             | Self::FeatureOffsetPlaneFrameConflict
             | Self::FeatureOffsetPlaneDistanceDisplayed
@@ -1419,6 +1442,7 @@ impl SldprtLossCode {
             | Self::DesignSketchLocusUnplaced
             | Self::DesignSketchLocusAmbiguous
             | Self::DesignSketchRelationSinglePoint
+            | Self::DesignSketchRelationNotApplied
             | Self::DesignSketchHelperLeftOut
             | Self::DesignSketchHelperPointStated
             | Self::DesignSketchHelperCurveStated
@@ -1441,10 +1465,13 @@ impl SldprtLossCode {
             | Self::DesignDatumPlaneAxisAngled
             | Self::DesignDatumSupportAssumed
             | Self::DesignBlendEdgeGeometryUnavailable
+            | Self::DrawingViewsNotTransferred
+            | Self::DrawingSheetSizeUnread
             | Self::AssemblyFlexiblePlacementsNotTransferred => Severity::Warning,
             Self::AssemblyStructureNotTransferred => Severity::Blocking,
             Self::AssemblyPlacementUnresolved => Severity::Error,
             Self::AssemblyComponentsExternal
+            | Self::DrawingModelsExternal
             | Self::AssemblyConfigurationsNotTransferred
             | Self::AssemblyDocumentLinkNative
             | Self::DesignFlatPatternFolderSplit
@@ -1550,6 +1577,7 @@ impl SldprtLossCode {
             | Self::MetadataDefaultValueUnsupported => LossTaxonomy::AttributesNotTransferred,
             Self::MetadataMassPropertiesNotCompared => LossTaxonomy::AttributesNotTransferred,
             Self::AssemblyComponentsExternal
+            | Self::DrawingModelsExternal
             | Self::AssemblyVirtualComponentsNotTransferred
             | Self::AssemblyEmbeddedDocumentsNotTransferred
             | Self::AssemblyDocumentLinkNative
@@ -1670,6 +1698,7 @@ impl SldprtLossCode {
             | Self::DesignSketchLocusUnplaced
             | Self::DesignSketchLocusAmbiguous
             | Self::DesignSketchRelationSinglePoint
+            | Self::DesignSketchRelationNotApplied
             | Self::DesignSketchHelperLeftOut
             | Self::DesignSketchHelperPointStated
             | Self::DesignSketchHelperCurveStated
@@ -1769,6 +1798,9 @@ impl SldprtLossCode {
             | Self::HistoryApplicationNestingCut
             | Self::HistoryXmlNormalised
             | Self::HistorySummaryIgnored => LossTaxonomy::MetadataNotTransferred,
+            Self::DrawingViewsNotTransferred | Self::DrawingSheetSizeUnread => {
+                LossTaxonomy::DecodeDiagnostic
+            }
             Self::ConfigActiveIdentityUnresolved
             | Self::ConfigActivePartitionMismatch
             | Self::ConfigActivePartitionUnread
@@ -1806,6 +1838,7 @@ impl SldprtLossCode {
             | Self::SketchTextDropped
             | Self::SketchPointCoordinatesSubnormal
             | Self::SketchRelationPointPlaceUnsettled
+            | Self::SketchRelationLineUnplaced
             | Self::SketchArcRecordOffChord
             | Self::SketchPlaneBindingAssumed
             | Self::SketchReuseContoursAssumed
@@ -1895,6 +1928,7 @@ impl SldprtLossCode {
             | Self::FeatureExtrudeReversalAssumed
             | Self::FeatureExtrudeCutAssumed
             | Self::FeatureOffsetPlaneSideAssumed
+            | Self::FeatureStreamReadingAssumed
             | Self::FeaturePlaneDataMatrixFormAssumed
             | Self::FeatureOffsetPlaneFrameConflict
             | Self::FeatureOffsetPlaneDistanceDisplayed
@@ -2033,6 +2067,7 @@ mod tests {
                 "sketch.text-dropped",
                 "sketch.point-coordinates-subnormal",
                 "sketch.relation-point-place-unsettled",
+                "sketch.relation-line-unplaced",
                 "sketch.plane-binding-assumed",
                 "sketch.reuse-contours-assumed",
                 "sketch.point-record-index-basis-assumed",
@@ -2122,6 +2157,7 @@ mod tests {
                 "feature.extrude-reversal-assumed",
                 "feature.extrude-cut-assumed",
                 "feature.offset-plane-side-assumed",
+                "feature.stream-reading-assumed",
                 "feature.plane-data-matrix-form-assumed",
                 "feature.offset-plane-frame-conflict",
                 "feature.offset-plane-distance-displayed",
@@ -2353,6 +2389,7 @@ mod tests {
                 "design.sketch-locus-unplaced",
                 "design.sketch-locus-ambiguous",
                 "design.sketch-relation-single-point",
+                "design.sketch-relation-not-applied",
                 "design.sketch-helper-left-out",
                 "design.sketch-helper-point-stated",
                 "design.sketch-helper-curve-stated",
@@ -2377,6 +2414,9 @@ mod tests {
                 "design.datum-plane-axis-angled",
                 "design.datum-support-assumed",
                 "design.blend-edge-geometry-unavailable",
+                "drawing.views-not-transferred",
+                "drawing.models-external",
+                "drawing.sheet-size-unread",
             ]
         );
     }

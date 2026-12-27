@@ -106,11 +106,11 @@ pub(crate) fn project(
             produced.sort();
             produced.dedup();
             current.push(CurrentState {
-                at: Position::After(Member::Feature(id.clone())),
                 bodies: produced,
-                poses: BTreeMap::default(),
-                status: EvaluationStatus::Current,
-                native_ref: None,
+                ..CurrentState::new(
+                    Position::After(Member::Feature(id.clone())),
+                    EvaluationStatus::Current,
+                )
             });
             members.insert(Member::Feature(id.clone()));
             let mut values = Values {
@@ -349,11 +349,10 @@ impl History<'_> {
                 self.pick(object)
             })
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(NativeOption::Selection(Selection {
+        Ok(NativeOption::Selection(Selection::new(
             at,
-            picks: Picks::Named(Members::new(picks).map_err(CodecError::malformed)?),
-            native: None,
-        }))
+            Picks::Named(Members::new(picks).map_err(CodecError::malformed)?),
+        )))
     }
 }
 
@@ -587,7 +586,7 @@ impl Values<'_, '_, '_, '_> {
                 self.unread.unformed += 1;
                 Ok(())
             }
-            Err(GeometryError::Codec(error)) => Err(error),
+            Err(GeometryError::Codec(error @ CodecError::ResourceLimit(_))) => Err(error),
             Err(_) => {
                 self.unread.failed += 1;
                 Ok(())
@@ -605,8 +604,9 @@ impl Values<'_, '_, '_, '_> {
         let data = self.source.expand.data();
         let range = value.class_data_range.clone();
         let archive = self.source.archive;
-        if value.class_id == crate::curve_on_surface::CLASS {
-            let value = crate::curve_on_surface::decode(ctx, data, range, scale, archive, 0)?;
+        if value.class_id == crate::curves::curve_on_surface::CLASS {
+            let value =
+                crate::curves::curve_on_surface::decode(ctx, data, range, scale, archive, 0)?;
             let options = &mut self.options;
             options
                 .text(&format!("{prefix}.form"), "curve_on_surface")
@@ -655,7 +655,7 @@ impl Values<'_, '_, '_, '_> {
             DecodedGeometry::Curve { curve } => options
                 .curve(prefix, &curve, Space::Model)
                 .map(|()| Stated::Whole),
-            DecodedGeometry::Surface { surface } => options
+            DecodedGeometry::Surface { surface, .. } => options
                 .surface(prefix, &surface, scale)
                 .map(|()| surface_stated(value.class_id, &surface)),
         }
@@ -737,19 +737,9 @@ fn native_feature(
 ) -> Feature {
     Feature {
         unstated,
-        id,
         name,
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation,
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
         native_ref: cadmpeg_ir::native::native_record_id(native_ref),
+        ..Feature::new(id, FeatureDefinition::new(operation))
     }
 }
 
