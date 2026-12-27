@@ -291,61 +291,9 @@
             "operation": {
               "kind": "place",
               "value": {
-                "base": "parent",
                 "constraints": [],
                 "native_options": {},
                 "occurrence": "fcstd:model:occurrence#OverridesLists:instance",
-                "placement": {
-                  "after": [
-                    {
-                      "kind": "fixed",
-                      "value": [
-                        [
-                          1.0,
-                          0.0,
-                          0.0,
-                          0.0
-                        ],
-                        [
-                          0.0,
-                          1.0,
-                          0.0,
-                          20.0
-                        ],
-                        [
-                          0.0,
-                          0.0,
-                          1.0,
-                          0.0
-                        ]
-                      ]
-                    }
-                  ],
-                  "inputs": [],
-                  "resolved": {
-                    "origin": {
-                      "x": 0.0,
-                      "y": 20.0,
-                      "z": 0.0
-                    },
-                    "x_axis": {
-                      "x": 1.0,
-                      "y": 0.0,
-                      "z": 0.0
-                    },
-                    "y_axis": {
-                      "x": 0.0,
-                      "y": 1.0,
-                      "z": 0.0
-                    },
-                    "z_axis": {
-                      "x": 0.0,
-                      "y": 0.0,
-                      "z": 1.0
-                    }
-                  },
-                  "resolved_in": {}
-                },
                 "source_settings": {}
               }
             }
@@ -359,61 +307,9 @@
             "operation": {
               "kind": "place",
               "value": {
-                "base": "parent",
                 "constraints": [],
                 "native_options": {},
                 "occurrence": "fcstd:model:occurrence#OverridesObjects:instance",
-                "placement": {
-                  "after": [
-                    {
-                      "kind": "fixed",
-                      "value": [
-                        [
-                          1.0,
-                          0.0,
-                          0.0,
-                          0.0
-                        ],
-                        [
-                          0.0,
-                          1.0,
-                          0.0,
-                          20.0
-                        ],
-                        [
-                          0.0,
-                          0.0,
-                          1.0,
-                          0.0
-                        ]
-                      ]
-                    }
-                  ],
-                  "inputs": [],
-                  "resolved": {
-                    "origin": {
-                      "x": 0.0,
-                      "y": 20.0,
-                      "z": 0.0
-                    },
-                    "x_axis": {
-                      "x": 1.0,
-                      "y": 0.0,
-                      "z": 0.0
-                    },
-                    "y_axis": {
-                      "x": 0.0,
-                      "y": 1.0,
-                      "z": 0.0
-                    },
-                    "z_axis": {
-                      "x": 0.0,
-                      "y": 0.0,
-                      "z": 1.0
-                    }
-                  },
-                  "resolved_in": {}
-                },
                 "source_settings": {}
               }
             }
@@ -14014,7 +13910,31 @@
             "namespace": "fcstd"
           }
         },
+        "message": "link fcstd:native:object#OverridesLists composes its Placement after the scale or the content placement of the link it targets; its Place states no placement, and its Placement and LinkTransform stay in its native record",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "feature.link-placement-unresolved",
+            "kind": "feature_history_retained",
+            "namespace": "fcstd"
+          }
+        },
         "message": "link fcstd:native:object#ThirdLists composes its Placement after the linked object's own placement, which the scope holds no occurrence of; its Place states no placement, and its Placement and LinkTransform stay in its native record",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "feature.link-placement-unresolved",
+            "kind": "feature_history_retained",
+            "namespace": "fcstd"
+          }
+        },
+        "message": "link fcstd:native:object#OverridesObjects composes its Placement after the scale or the content placement of the link it targets; its Place states no placement, and its Placement and LinkTransform stay in its native record",
         "severity": "warning"
       },
       {
