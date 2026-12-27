@@ -170,7 +170,11 @@ impl PointDirectionCarrier<'_> {
 /// The start of the one frame of `record`. The paired header that closes a
 /// frame has another class tag than its primary header, so a second header with
 /// the same tag starts a second frame.
-fn sole_start(bytes: &[u8], records: &IndexedRecordOffsets, record: u32) -> Option<usize> {
+pub(super) fn sole_start(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    record: u32,
+) -> Option<usize> {
     let tag = |at: usize| bytes.get(at.checked_add(4)?..at.checked_add(7)?);
     match records.offsets(record) {
         [start] => Some(*start),

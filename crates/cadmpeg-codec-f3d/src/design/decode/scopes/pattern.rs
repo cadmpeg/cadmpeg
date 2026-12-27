@@ -4,6 +4,7 @@
 use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_u32};
 use cadmpeg_core::decode::u64_from_index;
 
+use super::point_direction::sole_start;
 use super::shared_frames::exact_fixed_scalar;
 use super::shared_frames::marked_record_reference;
 use super::shared_frames::rigid_transform_at;
@@ -322,7 +323,7 @@ fn selection_identity(
     {
         return None;
     }
-    let start = *records.offsets(record).first()?;
+    let start = sole_start(bytes, records, record)?;
     let (class_tag, _) = lp_ascii_filtered_view(bytes, start, 3..=3, u8::is_ascii_digit)?;
     let frame = parse_entity_selection_frame(bytes, record, u64::try_from(start).ok()?, class_tag)?;
     frame.secondary.is_none().then_some(Located {
@@ -1499,7 +1500,7 @@ fn exact_axis_entity(
     records: &IndexedRecordOffsets,
     record: u32,
 ) -> Option<patterns::DesignPatternAxisEntity> {
-    let start = *records.offsets(record).first()?;
+    let start = sole_start(bytes, records, record)?;
     let (class_tag, _) = lp_ascii_filtered_view(bytes, start, 3..=3, u8::is_ascii_digit)?;
     let at = u64::try_from(start).ok()?;
     let frame = parse_entity_selection_frame(bytes, record, at, class_tag).or_else(|| {
