@@ -1595,6 +1595,8 @@ fn vertical_edge_touching_a_separate_circle_does_not_select_it() {
     assert_eq!(walk_selection(&sketch, &[circle], &history, 1, 0), None);
 }
 
+type RectSide<'a> = (i64, &'a [(f64, f64, f64)]);
+
 #[test]
 fn transition_inserted_circle_exterior_holds_rectangular_hole() {
     let name = "f3d:model:sketch#circle_around_rect";
@@ -1633,7 +1635,6 @@ fn transition_inserted_circle_exterior_holds_rectangular_hole() {
             ],
         ],
     );
-    type RectSide<'a> = (i64, &'a [(f64, f64, f64)]);
     let rect_sides: [RectSide<'_>; 4] = [
         (
             1000,
