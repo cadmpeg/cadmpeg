@@ -84,8 +84,9 @@ pub(super) fn exact_assembly_operand_frames(
             // The limit-owner run: the 850-byte scope names its two limit owners,
             // owner-local ordinals 4 and 5, and the other forms store count 0.
             let limit_owners = generation.limit_owner_count();
+            let run = start + 526;
             let (stored, _) =
-                located_references_at(bytes, start + 526 + limit_run::LIMIT_OWNER_COUNT, false)?;
+                located_references_at(bytes, run + limit_run::LIMIT_OWNER_COUNT, false)?;
             if stored.len() != limit_owners
                 || !scope
                     .reference_members()
