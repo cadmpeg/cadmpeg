@@ -3,6 +3,7 @@
 
 use std::io::Cursor;
 
+use cadmpeg_check::edit::Editor;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{self, Expression, Neutral};
@@ -51,7 +52,7 @@ fn set(ir: &mut CadIr, name: &str, text: &str, reads: Option<&str>) {
         .into_iter()
         .collect::<Vec<_>>();
     let tree = expr::parse(text, &reads, &[]).expect("expression");
-    ir.edit(&Strictness::default())
+    Editor::new(ir, &Strictness::default())
         .expect("the document validates")
         .set_parameter_expression(&id, Expression::Neutral(Neutral(tree)))
         .expect("the edit applies");
