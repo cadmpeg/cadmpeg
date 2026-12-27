@@ -215,6 +215,12 @@ impl CompletionLedger {
             .contains(&(procedural.clone(), side))
     }
 
+    fn forget_chart_completed(&self, procedural: &ProceduralCurveId, side: usize) {
+        self.chart_completed
+            .borrow_mut()
+            .remove(&(procedural.clone(), side));
+    }
+
     pub(super) fn note_transferred(&self, procedural: &ProceduralCurveId, side: usize) {
         self.transferred
             .borrow_mut()
@@ -1122,7 +1128,10 @@ pub(crate) fn complete_support_uv_with_budget_and_endpoint_witnesses(
     let mut lane_geometry_exhausted = false;
     let mut first_wave = true;
     let mut deferred = false;
-    let loose_lanes = set_aside_loose_lanes(ir, pending, geometry_budget, workers)?;
+    let stored_lanes = loose_lanes(ir, pending, geometry_budget, workers)?;
+    edit_support_lanes(ir, stored_lanes.iter().cloned(), |context, side, _| {
+        context.set_unmapped_pcurve(side, None);
+    });
     loop {
         let before = pending_support_lanes_requiring_completion(ir, pending);
         if before == 0 || support_uv_budget_exhausted(support_budget) {
@@ -1172,21 +1181,37 @@ pub(crate) fn complete_support_uv_with_budget_and_endpoint_witnesses(
         }
         first_wave = false;
     }
-    edit_support_lanes(ir, loose_lanes, |context, side, lane| {
-        if context.sides()[side].pcurve.is_none() {
-            context.set_unmapped_pcurve(side, Some(lane));
+    if !stored_lanes.is_empty() {
+        let still_loose: BTreeSet<(ProceduralCurveId, usize)> =
+            loose_lanes(ir, pending, geometry_budget, workers)?
+                .into_iter()
+                .map(|(procedural_id, side, _)| (procedural_id, side))
+                .chain(
+                    pending_sides_requiring_completion(ir, pending)
+                        .into_iter()
+                        .map(|(lane, _)| lane),
+                )
+                .collect();
+        let mut restored = stored_lanes;
+        restored.retain(|(procedural_id, side, _)| {
+            still_loose.contains(&(procedural_id.clone(), *side))
+        });
+        for (procedural_id, side, _) in &restored {
+            raises.forget_chart_completed(procedural_id, *side);
         }
-    });
+        edit_support_lanes(ir, restored, |context, side, lane| {
+            context.set_unmapped_pcurve(side, Some(lane));
+        });
+    }
     Ok(lane_geometry_exhausted)
 }
 
 type StatedLane = (ProceduralCurveId, usize, PcurveGeometry);
 
-/// Take from `ir` every stated lane that reproduces its chart only within the
-/// tolerance that the blend spine below its surface adds, and return these
-/// lanes. Their sides are then open to a solve at the chordal error.
-fn set_aside_loose_lanes(
-    ir: &mut CadIr,
+/// The lanes of `ir` that reproduce their chart only within the tolerance that
+/// the blend spine below their surface adds.
+fn loose_lanes(
+    ir: &CadIr,
     pending: &[PendingExt11SupportUv],
     geometry_budget: &GeometryWorkBudget<'_>,
     workers: usize,
@@ -1206,7 +1231,7 @@ fn set_aside_loose_lanes(
         let fit_tolerance = fit_tolerance.max(LINEAR_RESOLUTION_MM);
         let Some(ProceduralCurveDefinition::Intersection { context, .. }) = index
             .procedural_curves(procedural_id.as_str(), cadmpeg_ir::index::StandardIndex)
-            .map(|procedural| procedural.definition())
+            .map(cadmpeg_ir::geometry::ProceduralCurve::definition)
         else {
             continue;
         };
@@ -1258,18 +1283,12 @@ fn set_aside_loose_lanes(
             Ok(!on_chart && !budget.exhausted())
         },
     )?;
-    let lanes: Vec<StatedLane> = tasks
+    Ok(tasks
         .iter()
         .zip(loose)
         .filter(|(_, loose)| *loose)
         .map(|(task, _)| (task.procedural_id.clone(), task.side, task.pcurve.clone()))
-        .collect();
-    drop(tasks);
-    drop(index);
-    edit_support_lanes(ir, lanes.iter().cloned(), |context, side, _| {
-        context.set_unmapped_pcurve(side, None);
-    });
-    Ok(lanes)
+        .collect())
 }
 
 fn edit_support_lanes(
@@ -3265,7 +3284,7 @@ fn attempt_support_uv_lane(
     let uv = if let Some(lane) = stored_lane(*fit_tolerance)? {
         Ok(lane)
     } else {
-        match solve_lane(&solve_tolerances)? {
+        let solved = match solve_lane(&solve_tolerances)? {
             Ok(lane)
                 if solve_tolerances.len() > 1
                     && below_last_tolerance.get()
@@ -3284,11 +3303,27 @@ fn attempt_support_uv_lane(
                     Err(_) => Ok(lane),
                 }
             }
-            Ok(lane) => Ok(lane),
-            Err(stop) if solve_tolerances.len() > 1 => {
-                stored_lane(effective_fit_tolerance)?.ok_or(stop)
+            lane => lane,
+        };
+        let stored = if solve_tolerances.len() > 1 {
+            stored_lane(effective_fit_tolerance)?
+        } else {
+            None
+        };
+        match (solved, stored) {
+            (Ok(lane), Some(stored)) => {
+                let on_chart = lane_lies_on_chart(
+                    model_index,
+                    (surface_id, &surface.geometry),
+                    points,
+                    lane.uv.iter().copied().map(Some),
+                    *fit_tolerance,
+                    geometry_budget,
+                )?;
+                Ok(if on_chart { lane } else { stored })
             }
-            Err(stop) => Err(stop),
+            (Err(_), Some(stored)) => Ok(stored),
+            (solved, None) => solved,
         }
     };
     let solution = match uv {

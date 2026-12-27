@@ -413,15 +413,35 @@ pub(super) fn parameter_curve(
             _ => f64::INFINITY,
         })
     };
-    let mut nodes = Vec::<TraceNode>::with_capacity(parameters.len());
-    let mut near = None;
-    for &t in parameters {
-        let Some((node, foot, _)) = station(t, near, nodes.last().map(|node| node.uv))? else {
-            return Ok(None);
-        };
-        near = Some(foot);
-        nodes.push(node);
-    }
+    let (before, after) = parameters.split_at(parameters.len() / 2);
+    let Some((&first, after)) = after.split_first() else {
+        return Ok(None);
+    };
+    let Some((middle, foot, _)) = station(first, None, None)? else {
+        return Ok(None);
+    };
+    // Where a carrier shrinks to a point, only the neighbor selects the
+    // parameters, and such a point is an end of the edge.
+    let walk = |parameters: &mut dyn Iterator<Item = &f64>| {
+        let mut nodes = Vec::new();
+        let (mut near, mut beside) = (foot, middle.uv);
+        for &t in parameters {
+            let Some((node, foot, _)) = station(t, Some(near), Some(beside))? else {
+                return Ok::<_, ResourceLimit>(None);
+            };
+            (near, beside) = (foot, node.uv);
+            nodes.push(node);
+        }
+        Ok(Some(nodes))
+    };
+    let (Some(mut nodes), Some(after)) =
+        (walk(&mut before.iter().rev())?, walk(&mut after.iter())?)
+    else {
+        return Ok(None);
+    };
+    nodes.reverse();
+    nodes.push(middle);
+    nodes.extend(after);
     let limits = TraceLimits {
         gap: FIT_TARGET_MM,
         depth: SPLIT_DEPTH,

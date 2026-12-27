@@ -792,6 +792,27 @@ fn an_open_side_solves_before_it_takes_a_stored_lane_that_misses_the_chart() {
 }
 
 #[test]
+fn a_stored_lane_stays_when_the_solved_lane_misses_the_chart_too() {
+    crate::test_support::with_decode_context(|ctx| {
+        let mut rail = LooseStoredRail::new(ctx);
+        let mut points = rail.pending.1.points();
+        let parameters = rail.pending.1.parameters();
+        let off = 0.02;
+        for point in &mut points {
+            point.x += off;
+            point.y += off;
+            point.z += off;
+        }
+        rail.pending.1 =
+            super::ChartSamples::from_test_values(points, parameters).expect("chart samples");
+        let stated = rail.departure(&rail.stored);
+        assert!(stated < crate::test_support::intersection::OFFSET_SPINE_FIT_TOLERANCE);
+        let lane = rail.completed_lane(1 << 16);
+        assert_eq!(lane, rail.stored);
+    });
+}
+
+#[test]
 fn a_stored_lane_that_misses_the_chart_stays_when_no_lane_solves() {
     crate::test_support::with_decode_context(|ctx| {
         let mut rail = LooseStoredRail::new(ctx);
