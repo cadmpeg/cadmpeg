@@ -32,10 +32,14 @@ use cadmpeg_ir::unknown::NativeUnknownRecord;
 use cadmpeg_ir::{Exactness, SourceObjectAssociation};
 
 mod carrier_copy;
+mod display;
+mod extrusion_body;
 mod given_up;
 mod hidden_layers;
 mod local_limits;
 mod polycurve_continuity;
+mod procedural_surfaces;
+mod rational_ranges;
 
 fn line_nurbs(start: f64, end: f64, rational: bool) -> NurbsCurve {
     NurbsCurve::from_lanes(
@@ -134,6 +138,18 @@ fn point_commit_propagates_entity_limit() {
         cadmpeg_core::CodecError::ResourceLimit(ref limit)
             if limit.operation == "rhino_instance_entities"
     ));
+}
+
+#[test]
+fn each_retained_object_record_counts_toward_the_entity_limit() {
+    let records = [0_u8; 3].map(|_| object_record(ArchiveVersion::V5, 1, [0; 16]));
+    let scan = scan_with_objects(&records);
+    for (limit, fits) in [(2, false), (3, true)] {
+        with_entity_limit(&scan, limit, |expand| {
+            let context = DecodeContext::new(RhinoCodec.native_token(), &scan, expand);
+            assert_eq!(context.is_ok(), fits, "{limit}");
+        });
+    }
 }
 
 #[test]

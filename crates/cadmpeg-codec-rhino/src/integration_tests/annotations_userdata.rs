@@ -6,6 +6,7 @@ use cadmpeg_test_support::EditableDecodeResult;
 use super::fixtures::plane;
 use super::{assert_valid, decode_object};
 use crate::chunks::ArchiveVersion;
+use crate::loss::RhinoLossCode;
 use crate::test_support::test_dump::utf16_bytes;
 use crate::wire::Uuid;
 
@@ -121,4 +122,41 @@ fn current_v5_text_extra_reaches_annotation_native_fields() {
     );
     assert_eq!(extra["border_offset_factor"], cadmpeg_core::json!(0.375));
     assert_valid(&result);
+}
+
+#[test]
+fn a_second_v5_text_extra_is_reported_and_the_first_is_used() {
+    let archive = ArchiveVersion::V5;
+    let first = versioned_text_extra_payload(archive, 1, true);
+    let mut second = first.clone();
+    let mask = second
+        .windows(4)
+        .position(|bytes| bytes == [0x11, 0x22, 0x33, 0x44])
+        .expect("mask color");
+    second[mask] = 0x55;
+    let end = second.len() - 4;
+    let checksum = crc32fast::hash(&second[12..end]);
+    second[end..].copy_from_slice(&checksum.to_le_bytes());
+    let userdata = [first, second]
+        .map(|payload| text_userdata(archive, &payload))
+        .concat();
+    let record = text_record(archive, &userdata);
+    let result = decode_object(202_608_010, &record);
+
+    let extra = assert_text_and_retention(&result, &record)
+        .field("v5_text_extra")
+        .expect("first V5 text extra");
+    assert_eq!(
+        extra["mask_color"],
+        cadmpeg_core::json!(cadmpeg_ir::native::bytes::NativeBytes::from([
+            17, 34, 51, 68
+        ]))
+    );
+    let duplicates = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == RhinoLossCode::DuplicateRecordResolved.kind())
+        .count();
+    assert_eq!(duplicates, 1);
 }

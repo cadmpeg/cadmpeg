@@ -4581,6 +4581,73 @@ mod tests {
     }
 
     #[test]
+    fn v1_seam_trims_without_a_pairing_are_reported() {
+        let corners = [
+            [0.0_f64, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+        ];
+        let result = sealed_v1(
+            &legacy_face_archive_with(&corners, &[3, 3, 3, 3], &[]),
+            "a V1 face whose seam trims have no pairing",
+        );
+        assert!(result.report().losses.iter().any(|loss| {
+            loss.code == RhinoLossCode::ObjectDecodeDiagnostic.kind()
+                && loss.message.contains("pairs 0 Seam trims and stores 4")
+        }));
+    }
+
+    #[test]
+    fn v1_closed_free_curve_is_an_edge_without_vertices() {
+        let mut data = archive(&[]);
+        data.extend(legacy_curve_of(&[rational_spline(
+            1,
+            &[0.0, 0.0, 1.0, 1.0],
+            &[
+                ([0.0, 0.0, 0.0], 1.0),
+                ([2.0, 0.0, 0.0], 1.0),
+                ([0.0, 0.0, 0.0], 1.0),
+            ],
+        )]));
+        let result = sealed_v1(&data, "a closed V1 curve");
+        let geometry = &result.ir().geometry;
+        assert_eq!(geometry.edges.len(), 1);
+        assert!(geometry.edges[0].ends.is_none());
+        assert!(geometry.vertices.is_empty());
+    }
+
+    #[test]
+    fn v1_unknown_units_keep_the_geometry_and_charge_the_assumption() {
+        for (version, unit) in [(1_i32, 255_i32), (1, 26), (2, 4)] {
+            let mut units = version.to_le_bytes().to_vec();
+            units.extend(unit.to_le_bytes());
+            for tolerance in [0.01_f64, 0.02, 0.03] {
+                units.extend(tolerance.to_le_bytes());
+            }
+            let points = archive(&[[1.0, 2.0, 3.0]]);
+            let body = archive(&[]).len();
+            let data = [
+                &points[..body],
+                &chunk(TCODE_UNIT_AND_TOLERANCES, &units),
+                &points[body..],
+            ]
+            .concat();
+            let result = sealed_v1(&data, "a V1 file with unknown units");
+            assert_eq!(result.ir().geometry.points.len(), 1, "{version} {unit}");
+            assert!(
+                result
+                    .report()
+                    .losses
+                    .iter()
+                    .any(|loss| loss.code == RhinoLossCode::GeometryLengthUnitAssumed.kind()),
+                "{version} {unit}: {:?}",
+                result.report().losses
+            );
+        }
+    }
+
+    #[test]
     fn v1_seam_glue_keeps_two_explicit_edge_curves_separate() {
         let corners = [
             [0.0_f64, 0.0, 0.0],

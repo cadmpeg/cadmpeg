@@ -1673,4 +1673,57 @@ pub(crate) mod tests {
         assert!((point.z + 1.0).abs() <= 8.0 * f64::EPSILON);
         assert!(Vector3::from(normal).dot(point).abs() <= 8.0 * f64::EPSILON);
     }
+
+    #[test]
+    fn an_up_vector_within_the_unit_tolerance_of_open_nurbs_is_accepted() {
+        for up in [[0.0, 1.0 + 1.0e-9, 0.0], [0.0, 1.0, 1.0e-9]] {
+            let bytes = capped_payload_with_up(up);
+            decode_v5_whole(&bytes, &mut crate::mesh::MeshBudget::new())
+                .unwrap_or_else(|error| panic!("{up:?}: {error}"));
+        }
+    }
+
+    #[test]
+    fn a_damaged_slot_of_a_mesh_cache_leaves_the_other_slot() {
+        let mut damaged = one_mesh_wrapper();
+        let version = damaged
+            .windows(5)
+            .position(|bytes| bytes == [0x30, 1, 0, 0, 0])
+            .expect("mesh version");
+        damaged[version] = 0x70;
+        let good = one_mesh_wrapper();
+        let item = |wrapper: &[u8]| {
+            let mut item = Vec::new();
+            push_i32(&mut item, 1);
+            push_i32(&mut item, 0);
+            item.extend([7; uuid_wire::LEN]);
+            let start = item.len();
+            item.extend(wrapper);
+            let wrapped = start..item.len();
+            crc_chunk_excluding(CHUNKS, ANONYMOUS, &item, std::slice::from_ref(&wrapped))
+        };
+        let mut cache = Vec::new();
+        push_i32(&mut cache, 1);
+        push_i32(&mut cache, 0);
+        let mut items = Vec::new();
+        for wrapper in [&damaged, &good] {
+            cache.push(1);
+            let start = cache.len();
+            cache.extend(item(wrapper));
+            items.push(start..cache.len());
+        }
+        cache.push(0);
+        let cache = crc_chunk_excluding(CHUNKS, ANONYMOUS, &cache, &items);
+        let current = payload(3, [false, false], Some(cache));
+        let decoded = decode_v5_whole(&current, &mut crate::mesh::MeshBudget::new())
+            .expect("the extrusion survives a damaged mesh slot");
+        assert_eq!(decoded.meshes.len(), 1);
+        assert!(decoded.warnings.iter().any(|warning| {
+            warning.code == Some(crate::loss::RhinoLossCode::BrepMeshCacheDegraded)
+        }));
+
+        let slots = [damaged, good, null_object_wrapper()].concat();
+        let meshes = read_cache_userdata(&slots).expect("the V5 cache survives a damaged slot");
+        assert_eq!(meshes.len(), 1);
+    }
 }
