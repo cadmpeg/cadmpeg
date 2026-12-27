@@ -72,7 +72,7 @@ pub(crate) fn placeholder_data_blocks(
 #[track_caller]
 pub(crate) fn assert_valid_ir(ir: &cadmpeg_ir::CadIr) {
     let validation =
-        cadmpeg_ir::validate::validate_neutral(ir).expect("validate the neutral model");
+        cadmpeg_check::validate::validate_neutral(ir).expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 }
 

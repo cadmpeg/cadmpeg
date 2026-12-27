@@ -1184,14 +1184,11 @@ fn resolve_identity(
             None
         }
     };
-    let key = if !object_id.is_nil() && seen_ids.insert(object_id) {
-        format!("{object_id}")
-    } else {
-        if !object_id.is_nil() {
-            warnings.push(format_args!("duplicate object UUID {object_id}"));
-        }
-        format!("record-{source_order:06}-offset-{}", descriptor.range.start)
-    };
+    if !object_id.is_nil() && seen_ids.contains(&object_id) {
+        warnings.push(format_args!("duplicate object UUID {object_id}"));
+    }
+    let place = format_args!("record-{source_order:06}-offset-{}", descriptor.range.start);
+    let key = crate::wire::record_key(seen_ids, object_id, place);
     let layer = layer
         .map(|value| {
             Ok::<LayerRef, cadmpeg_core::CodecError>(LayerRef {

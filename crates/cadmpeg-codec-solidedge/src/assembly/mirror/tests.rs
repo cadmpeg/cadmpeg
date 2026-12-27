@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::unwrap_used)]
 
+use cadmpeg_check::validate::validate_neutral;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::assembly::{MirrorOrientation, MirrorPivot, MirrorReversal};
 use cadmpeg_ir::report::Severity;
-use cadmpeg_ir::validate::validate_neutral;
 
 use super::{Cluster, Placements, TypeTable};
 use crate::psm::SpaceMap;

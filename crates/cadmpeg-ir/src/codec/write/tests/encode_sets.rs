@@ -11,7 +11,7 @@ use crate::codec::FormatId;
 use crate::design::feature::OperationFamily;
 use crate::examples::unit_cube;
 use crate::report::strictness::code_name;
-use crate::validate::design::fixture::{id, unresolved};
+use crate::test_support::design::{id, unresolved};
 use crate::CadIr;
 use cadmpeg_core::serde_erase::json;
 
@@ -49,7 +49,7 @@ fn the_destination_names_the_root_output_of_an_encode_that_names_none() {
         plan.outputs(),
         [PlannedOutput {
             definition: Some(root),
-            name: None,
+            ..PlannedOutput::new()
         }]
     );
 }
@@ -99,15 +99,10 @@ fn definition_id(key: &str) -> crate::ids::ProductDefinitionId {
 }
 
 fn bare_body(key: &str) -> crate::topology::Body {
-    crate::topology::Body {
-        id: crate::ids::BodyId::try_from(format!("test:model:body#{key}")).unwrap(),
-        kind: crate::topology::BodyKind::Solid,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    }
+    crate::topology::Body::new(
+        crate::ids::BodyId::try_from(format!("test:model:body#{key}")).unwrap(),
+        crate::topology::BodyKind::Solid,
+    )
 }
 
 fn two_file_document() -> CadIr {
@@ -163,10 +158,12 @@ fn a_per_file_encode_writes_one_output_per_file_definition() {
             PlannedOutput {
                 definition: Some(definition_id("root")),
                 name: Some(output_name("assembly.out")),
+                ..PlannedOutput::new()
             },
             PlannedOutput {
                 definition: Some(definition_id("part")),
                 name: Some(output_name("part.out")),
+                ..PlannedOutput::new()
             },
         ]
     );
@@ -430,6 +427,7 @@ fn an_output_that_cannot_be_written_leaves_the_others_written() {
         [PlannedOutput {
             definition: Some(definition_id("root")),
             name: Some(output_name("assembly.out")),
+            ..PlannedOutput::new()
         }]
     );
     let unwritten = plan
@@ -749,13 +747,6 @@ fn document_with_state() -> CadIr {
     let mut ir = two_file_document_with_records();
     let face = ir.geometry.faces[0].clone();
     ir.design.evaluations.push(Evaluation {
-        id: crate::design::ids::EvaluationId::mint(STATE).unwrap(),
-        scope: definition_id("root"),
-        configuration: None,
-        of: Evaluated::State(Position::Start(
-            crate::design::ids::ContainerId::mint("test:design:container#root").unwrap(),
-        )),
-        status: EvaluationStatus::Current,
         content: Some(StateContent {
             base: StateBase::Empty,
             delta: StateDelta {
@@ -766,7 +757,14 @@ fn document_with_state() -> CadIr {
                 ..StateDelta::default()
             },
         }),
-        native_ref: None,
+        ..Evaluation::new(
+            crate::design::ids::EvaluationId::mint(STATE).unwrap(),
+            definition_id("root"),
+            Evaluated::State(Position::Start(
+                crate::design::ids::ContainerId::mint("test:design:container#root").unwrap(),
+            )),
+            EvaluationStatus::Current,
+        )
     });
     ir
 }
@@ -1200,7 +1198,7 @@ fn a_member_whose_factory_is_in_no_output_is_held_whole() {
     ));
     ir.model.product_definitions[1].generated_from = Some(GeneratedFrom {
         definition: Some(definition_id("factory")),
-        configuration: None,
+        ..GeneratedFrom::new()
     });
     let names = two_names();
     let report = per_file_encoder()

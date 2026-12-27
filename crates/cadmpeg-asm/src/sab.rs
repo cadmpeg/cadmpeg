@@ -1861,6 +1861,17 @@ impl<'b> RecordScanner<'b> {
         start: usize,
         sink: &mut S,
     ) -> Result<RecordScan, StreamFailure> {
+        match self.ref_width {
+            RefWidth::Four => self.scan_width::<false, S>(start, sink),
+            RefWidth::Eight => self.scan_width::<true, S>(start, sink),
+        }
+    }
+
+    fn scan_width<const WIDE: bool, S: RecordSink<'b>>(
+        &mut self,
+        start: usize,
+        sink: &mut S,
+    ) -> Result<RecordScan, StreamFailure> {
         let bytes = self.bytes;
         self.parts.clear();
         self.embedded.clear();
@@ -1877,7 +1888,7 @@ impl<'b> RecordScanner<'b> {
                 break;
             }
             let token_offset = pos;
-            let (lexed, next) = lex(bytes, pos, self.ref_width)?;
+            let (lexed, next) = lex_fast::<WIDE>(bytes, pos)?;
             pos = next;
             let token = match lexed {
                 Lexed::Terminator if depth == 0 => break,

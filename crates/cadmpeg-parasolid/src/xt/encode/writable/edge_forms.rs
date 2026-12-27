@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The form that XT gives an edge that is one point.
+//! The forms that XT gives an edge.
 //!
 //! `parasolid.md` §5.1: a pole of a surface is a VERTEX of the LOOP and no
-//! EDGE.
+//! EDGE. An EDGE without a tolerance states its curve itself, and only the FINs
+//! of an EDGE with a tolerance state curves on their surfaces.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -10,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::{CoedgeId, CurveId, EdgeId, PcurveId, VertexId};
-use cadmpeg_ir::topology::{AnchoredVertexUse, Edge, LoopBoundary, LoopRing};
+use cadmpeg_ir::topology::{AnchoredVertexUse, Edge, EdgeCarrier, LoopBoundary, LoopRing};
 
 use crate::xt::encode::construction::{CarrierId, NamedCarriers};
 
@@ -170,6 +171,31 @@ fn drop_unused_curves(ir: &mut CadIr, mut candidates: BTreeSet<CurveId>) {
     ir.geometry
         .curves
         .retain(|curve| !candidates.contains(&curve.id));
+}
+
+/// The coedges with a parameter-space curve on an edge that states a 3D curve
+/// and no tolerance.
+#[must_use]
+pub fn exact_edge_pcurve_uses(ir: &CadIr) -> BTreeSet<&CoedgeId> {
+    let exact: BTreeSet<&EdgeId> = ir
+        .geometry
+        .edges
+        .iter()
+        .filter(|edge| {
+            edge.tolerance.is_none()
+                && matches!(
+                    edge.carrier,
+                    EdgeCarrier::Curve(_) | EdgeCarrier::Bounded(_, _)
+                )
+        })
+        .map(|edge| &edge.id)
+        .collect();
+    ir.geometry
+        .coedges
+        .iter()
+        .filter(|coedge| !coedge.pcurves.is_empty() && exact.contains(&coedge.edge))
+        .map(|coedge| &coedge.id)
+        .collect()
 }
 
 /// Removes the pcurves among `candidates` that nothing uses.

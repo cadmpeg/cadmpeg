@@ -139,6 +139,8 @@ pub(crate) enum CatiaLossCode {
     TopologySheetPatchSearchBounded,
     TopologyB5FacesWithheld,
     TopologyB5PopulationBounded,
+    TopologyB5GraphAmbiguous,
+    GeometryB5ConeOffsetNotTransferred,
     TopologyB5HiddenBodyAssumed,
     TopologyB5VertexGapAssumed,
     TopologyZeroEntitySupportsRetained,
@@ -243,6 +245,8 @@ pub(crate) enum CatiaLossCode {
     /// That remainder stores one trailing marker whose value is 1, in place of
     /// the two tail scalars of the 64-byte remainder. The circle is transferred.
     GeometryE5ShortCircleRemainder,
+    /// A decoded surface that no face and no curve of the result uses.
+    GeometryE5SurfaceUnused,
     /// A class-`0x09` loop omits its surface reference.
     ///
     /// The face surface reference supplies the loop surface. The sign trailer
@@ -601,6 +605,8 @@ impl CatiaLossCode {
             Self::TopologySheetPatchSearchBounded => "topology.sheet-patch-search-bounded",
             Self::TopologyB5FacesWithheld => "topology.b5-faces-withheld",
             Self::TopologyB5PopulationBounded => "topology.b5-population-bounded",
+            Self::TopologyB5GraphAmbiguous => "topology.b5-graph-ambiguous",
+            Self::GeometryB5ConeOffsetNotTransferred => "geometry.b5-cone-offset-not-transferred",
             Self::TopologyB5HiddenBodyAssumed => "topology.b5-hidden-body-assumed",
             Self::TopologyB5VertexGapAssumed => "topology.b5-vertex-gap-assumed",
             Self::TopologyZeroEntitySupportsRetained => "topology.zero-entity-supports-retained",
@@ -699,6 +705,7 @@ impl CatiaLossCode {
                 "attributes.pmi-composite-link-untransferred"
             }
             Self::AttributesVisualizationUnbound => "attributes.visualization-unbound",
+            Self::GeometryE5SurfaceUnused => "geometry.e5-surface-unused",
             Self::GeometryE5ShortCircleRemainder => "geometry.e5-short-circle-remainder",
             Self::TopologyE5LoopSurfaceOmitted => "topology.e5-loop-surface-omitted",
             Self::TopologyE5ResultUnread => "topology.e5-result-unread",
@@ -843,6 +850,7 @@ impl CatiaLossCode {
             | Self::GeometryPlaneBoundsNotTransferred
             | Self::GeometryUnresolvedCarriers
             | Self::GeometryE5FaceCarrierUnread
+            | Self::GeometryE5SurfaceUnused
             | Self::GeometryBrepNotTransferred
             | Self::GeometryDisplayMeshFacesUnmapped
             | Self::GeometryDisplayMeshTableUnreadable
@@ -855,6 +863,7 @@ impl CatiaLossCode {
             | Self::GeometryPcurveRechartNonFinite
             | Self::GeometryPcurveCirclePlaneMismatch
             | Self::GeometryPcurveSourceUseUntransferred
+            | Self::GeometryB5ConeOffsetNotTransferred
             | Self::GeometryFaceLocalFreeformNotTransferred
             | Self::GeometryRevolutionProfileUnbound
             | Self::GeometryOffsetSupportUnbound
@@ -882,6 +891,7 @@ impl CatiaLossCode {
             | Self::TopologySheetPatchSearchBounded
             | Self::TopologyB5FacesWithheld
             | Self::TopologyB5PopulationBounded
+            | Self::TopologyB5GraphAmbiguous
             | Self::TopologyB5HiddenBodyAssumed
             | Self::TopologyB5VertexGapAssumed
             | Self::TopologyZeroEntityCandidatesBounded
@@ -1116,6 +1126,8 @@ mod tests {
                 "topology.sheet-patch-search-bounded",
                 "topology.b5-faces-withheld",
                 "topology.b5-population-bounded",
+                "topology.b5-graph-ambiguous",
+                "geometry.b5-cone-offset-not-transferred",
                 "topology.b5-hidden-body-assumed",
                 "topology.b5-vertex-gap-assumed",
                 "topology.zero-entity-supports-retained",
@@ -1209,6 +1221,7 @@ mod tests {
                 "attributes.pmi-composite-link-untransferred",
                 "attributes.visualization-unbound",
                 "geometry.e5-short-circle-remainder",
+                "geometry.e5-surface-unused",
                 "topology.e5-loop-surface-omitted",
                 "topology.e5-result-unread",
                 "topology.e5-unstored-body",

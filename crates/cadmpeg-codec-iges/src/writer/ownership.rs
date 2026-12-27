@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Preserve source dependency for carriers without standalone topology.
 
-use super::EntityStatus;
+use super::{source_sequence, EntityStatus};
 use cadmpeg_ir::geometry::Surface;
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::native::NativeToken;
@@ -58,10 +58,7 @@ impl<'ir> SourceOwnership<'ir> {
     }
 
     pub(super) fn status(&self, source: Option<&SourceObjectAssociation>) -> EntityStatus {
-        let status = source
-            .filter(|source| source.format == cadmpeg_ir::codec_id!("iges"))
-            .and_then(|source| source.object_id.as_str().strip_prefix('D'))
-            .and_then(|sequence| sequence.parse::<u32>().ok())
+        let status = source_sequence(source)
             .and_then(|sequence| self.statuses.get(&sequence))
             .copied()
             .unwrap_or(EntityStatus::Independent);

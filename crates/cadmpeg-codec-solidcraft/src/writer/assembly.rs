@@ -18,7 +18,7 @@ use cadmpeg_ir::display::{DisplayIndex, Look};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::index::records::TopologyRecords;
-use cadmpeg_ir::products::{NestedOverride, Presence, ProductDefinition};
+use cadmpeg_ir::products::{NestedOverride, Presence, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::string_values::string_values;
@@ -311,6 +311,24 @@ impl AssemblyPlan {
             omitted_occurrences,
             omitted_components,
         })
+    }
+
+    /// Whether the design is one part: each definition but the root is an
+    /// external document that no occurrence places and that holds no body and
+    /// no feature.
+    pub(super) fn is_part(&self, ir: &CadIr) -> bool {
+        let is_root = |id| self.components.get(id) == Some(&0);
+        ir.model.occurrences.is_empty()
+            && ir.model.product_definitions.iter().all(|product| {
+                is_root(&product.id)
+                    || (matches!(product.storage, Storage::External(_))
+                        && product.bodies.is_empty())
+            })
+            && ir
+                .design
+                .features
+                .iter()
+                .all(|feature| feature.component.as_ref().is_none_or(is_root))
     }
 
     pub(super) fn has_omissions(&self) -> bool {
@@ -694,7 +712,7 @@ fn named_face(
 mod tests {
     use super::*;
     use cadmpeg_ir::design::ops::shared::JointKind;
-    use cadmpeg_ir::products::Occurrence;
+    use cadmpeg_ir::products::{ExternalDocument, Occurrence};
 
     fn assembly_ir() -> CadIr {
         displaced_ir(false, [0.0, 0.0], 0.0, 0.0)
@@ -811,6 +829,61 @@ mod tests {
         let plan = AssemblyPlan::build(&ir).unwrap();
         assert_eq!(plan.components[&root], 0);
         assert_ne!(plan.components[&component], 0);
+    }
+
+    /// Only external documents that no occurrence places and that hold no body
+    /// leave a part one part.
+    #[test]
+    fn a_placed_or_an_embedded_definition_makes_a_part_an_assembly() {
+        let is_part = |ir: &CadIr| AssemblyPlan::build(ir).unwrap().is_part(ir);
+        let definition = |storage| {
+            ProductDefinition::new("test:model:definition#other".try_into().unwrap(), storage)
+        };
+        let assembly = assembly_ir();
+        assert!(!is_part(&assembly));
+        let mut part = assembly.clone();
+        part.model.occurrences.clear();
+        part.model
+            .product_definitions
+            .retain(ProductDefinition::is_root);
+        part.model.product_definitions[0].occurrences.clear();
+        assert!(is_part(&part));
+        let mut embedded = part.clone();
+        let mut external = part;
+        embedded
+            .model
+            .product_definitions
+            .push(definition(Storage::Embedded));
+        assert!(!is_part(&embedded));
+        let source = definition(Storage::External(ExternalDocument::default()));
+        let placed = Occurrence::new(
+            "test:model:occurrence#other".try_into().unwrap(),
+            source.id.clone(),
+            Some(cadmpeg_ir::transform::Transform::default()),
+        );
+        external.model.product_definitions.push(source);
+        assert!(is_part(&external));
+        let mut with_body = external.clone();
+        let source = with_body.model.product_definitions.last_mut().unwrap();
+        source
+            .bodies
+            .push("test:model:body#other".try_into().unwrap());
+        assert!(!is_part(&with_body));
+        let mut with_feature = external.clone();
+        let mut features = cadmpeg_test_support::design::cube_with_extrusion()
+            .design
+            .features;
+        assert!(features.iter().all(|feature| feature.component.is_none()));
+        with_feature.design.features.clone_from(&features);
+        assert!(is_part(&with_feature));
+        features[0].component = Some("test:model:definition#other".try_into().unwrap());
+        with_feature.design.features = features;
+        assert!(!is_part(&with_feature));
+        external.model.product_definitions[0]
+            .occurrences
+            .push(placed.id.clone());
+        external.model.occurrences.push(placed);
+        assert!(!is_part(&external));
     }
 
     #[test]

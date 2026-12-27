@@ -736,9 +736,6 @@ pub(crate) fn install(
                             });
                             continue;
                         }
-                        Err(FramingError::Resource(limit)) => {
-                            return Err(CodecError::ResourceLimit(limit))
-                        }
                         Err(error) => Err(error),
                     }
                 } else {
@@ -752,10 +749,7 @@ pub(crate) fn install(
                 continue;
             };
             if let Err(error) = result {
-                if let FramingError::Resource(limit) = &error {
-                    return Err(CodecError::ResourceLimit(*limit));
-                }
-
+                let error = error.unless_limit()?;
                 opaque_records.push(OpaqueRecord {
                     table_typecode: table.typecode,
                     record: record.clone(),

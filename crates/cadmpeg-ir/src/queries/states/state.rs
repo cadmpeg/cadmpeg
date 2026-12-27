@@ -27,7 +27,7 @@ pub(super) mod graph;
 #[cfg(not(test))]
 mod graph;
 
-pub(crate) use graph::RefGraph;
+pub use graph::RefGraph;
 use graph::Slots;
 
 #[derive(Default)]
@@ -112,13 +112,13 @@ enum Entry<'a> {
 /// record and that of the inserted one.
 pub(crate) type Clash<'c> = dyn FnMut(&str, Arena, Arena) + 'c;
 
-pub(crate) struct Applied {
+pub struct Applied {
     base: Vec<(u32, Option<u32>)>,
     seeds: Vec<u32>,
 }
 
 impl Applied {
-    pub(crate) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.base.is_empty()
     }
 
@@ -131,25 +131,25 @@ impl Applied {
 }
 
 #[derive(Clone)]
-pub(crate) struct State<'a> {
+pub struct State<'a> {
     graph: &'a RefGraph<'a>,
     held: Slots,
     count: usize,
     vertices: usize,
-    pub(crate) names: BTreeMap<&'a EntityRef, &'a NameEntry>,
+    pub names: BTreeMap<&'a EntityRef, &'a NameEntry>,
     names_by_id: HashMap<&'a str, Vec<&'a EntityRef>, FastBuildHasher>,
-    pub(crate) owners: BTreeMap<&'a BodyId, &'a ProductDefinitionId>,
-    pub(crate) members: BTreeMap<&'a str, &'a ProductDefinitionId>,
-    pub(crate) instance_bodies: BTreeMap<&'a OccurrencePath, &'a [BodyId]>,
-    pub(crate) poses: BTreeMap<&'a OccurrencePath, &'a Transform>,
-    pub(crate) open: BTreeMap<&'a str, String>,
-    pub(crate) unheld: BTreeSet<&'a EntityRef>,
+    pub owners: BTreeMap<&'a BodyId, &'a ProductDefinitionId>,
+    pub members: BTreeMap<&'a str, &'a ProductDefinitionId>,
+    pub instance_bodies: BTreeMap<&'a OccurrencePath, &'a [BodyId]>,
+    pub poses: BTreeMap<&'a OccurrencePath, &'a Transform>,
+    pub open: BTreeMap<&'a str, String>,
+    pub unheld: BTreeSet<&'a EntityRef>,
     undo: Vec<Change<'a>>,
     scratch: StateScratch,
 }
 
 impl<'a> State<'a> {
-    pub(crate) fn empty(graph: &'a RefGraph<'a>) -> Self {
+    pub fn empty(graph: &'a RefGraph<'a>) -> Self {
         Self {
             graph,
             held: Slots::default(),
@@ -205,11 +205,11 @@ impl<'a> State<'a> {
         state
     }
 
-    pub(super) const fn is_empty(&self) -> bool {
+    pub const fn is_empty(&self) -> bool {
         self.count == 0
     }
 
-    pub(crate) const fn len(&self) -> usize {
+    pub const fn len(&self) -> usize {
         self.count
     }
 
@@ -222,7 +222,7 @@ impl<'a> State<'a> {
         Some(self.graph.located(slot))
     }
 
-    pub(crate) fn holds(&self, arena: Arena, id: &str) -> bool {
+    pub fn holds(&self, arena: Arena, id: &str) -> bool {
         self.get(id).is_some_and(|located| located.arena == arena)
     }
 
@@ -247,11 +247,11 @@ impl<'a> State<'a> {
             .map(|&target| graph.name(target).to_owned())
     }
 
-    pub(crate) fn mark(&self) -> usize {
+    pub fn mark(&self) -> usize {
         self.undo.len()
     }
 
-    pub(crate) fn apply(
+    pub fn apply(
         &mut self,
         checks: bool,
         delta: &'a StateDelta,
@@ -391,7 +391,7 @@ impl<'a> State<'a> {
         }
     }
 
-    pub(crate) fn undo(&mut self, mark: usize) {
+    pub fn undo(&mut self, mark: usize) {
         while self.undo.len() > mark {
             let Some(change) = self.undo.pop() else {
                 break;
@@ -514,7 +514,7 @@ impl<'a> State<'a> {
         out
     }
 
-    pub(crate) fn region_records(&mut self, applied: &Applied) -> RegionRecords<'a> {
+    pub fn region_records(&mut self, applied: &Applied) -> RegionRecords<'a> {
         let graph = self.graph;
         let region = self.region(applied);
         let base = region
@@ -530,7 +530,7 @@ impl<'a> State<'a> {
         RegionRecords { base, state }
     }
 
-    pub(crate) fn whole_topologies(&self, applied: &Applied) -> (Topology, Topology) {
+    pub fn whole_topologies(&self, applied: &Applied) -> (Topology, Topology) {
         let graph = self.graph;
         let mut base = self.held.clone();
         for &(id, slot) in &applied.base {
@@ -542,7 +542,7 @@ impl<'a> State<'a> {
         )
     }
 
-    pub(crate) fn topology(&self) -> Topology {
+    pub fn topology(&self) -> Topology {
         topology(self.records())
     }
 
@@ -551,22 +551,22 @@ impl<'a> State<'a> {
     }
 }
 
-pub(crate) struct RegionRecords<'a> {
+pub struct RegionRecords<'a> {
     base: Vec<Located<'a>>,
     state: Vec<Located<'a>>,
 }
 
 impl RegionRecords<'_> {
-    pub(crate) fn state_topology(&self) -> Topology {
+    pub fn state_topology(&self) -> Topology {
         topology_slice(&self.state)
     }
 
-    pub(crate) fn base_topology(&self) -> Topology {
+    pub fn base_topology(&self) -> Topology {
         topology_slice(&self.base)
     }
 
-    #[cfg(test)]
-    pub(crate) fn topologies(self) -> (Topology, Topology) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn topologies(self) -> (Topology, Topology) {
         (self.base_topology(), self.state_topology())
     }
 }

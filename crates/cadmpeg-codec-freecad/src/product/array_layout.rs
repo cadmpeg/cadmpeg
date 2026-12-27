@@ -7,13 +7,14 @@ use cadmpeg_ir::units::{FiniteVector3, UnitVector3};
 
 use super::copies::{vector, Refusal};
 use super::single_value;
+use crate::enumeration::Enumeration;
 use crate::native::frame::FiniteFrame;
 use crate::native::{ProductNodeRecord, PropertyRecord};
 
 const EPS_FULL_TURN_DEGREES: f64 = 1.0e-9;
 
-const ORTHO: &str = "0";
-const POLAR: &str = "1";
+const ORTHO: &str = "ortho";
+const POLAR: &str = "polar";
 
 pub(crate) struct CopyPattern {
     pub(crate) object: String,
@@ -50,12 +51,7 @@ pub(super) fn read(
         return Err("its copies are scaled".into());
     }
     let kind = property(owned, "ArrayType").ok_or("it stores no ArrayType")?;
-    let kind = kind
-        .values()
-        .first()
-        .filter(|value| kind.type_name == "App::PropertyEnumeration" && value.tag == "Integer")
-        .and_then(|value| value.attributes.get("value"))
-        .map(String::as_str);
+    let kind = Enumeration::of(kind).and_then(|kind| kind.entry(&[ORTHO, POLAR]));
     let layout = match kind {
         Some(ORTHO) => ortho(owned)?,
         Some(POLAR) => polar(owned)?,

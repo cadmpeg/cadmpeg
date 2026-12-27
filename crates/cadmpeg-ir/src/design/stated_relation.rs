@@ -283,14 +283,9 @@ where
             return Vec::new();
         };
         let constraint = |id, relation, native_options| SketchConstraint {
-            id,
-            sketch: sketch.clone(),
-            relation,
-            name: None,
-            active: None,
             native_options,
-            source_settings: NativeOptions::new(),
             native_ref: native_ref.cloned(),
+            ..SketchConstraint::new(id, sketch.clone(), relation)
         };
         let further = further.into_iter().map(|(tail, relation)| {
             let id =
@@ -515,7 +510,9 @@ where
                 }
             }
             Self::Angle(pair) => SketchRelation::Angle {
-                between: AngleOperands::Between(operands(*pair, places)?),
+                between: AngleOperands::Between(classed(*pair, places, |class| {
+                    class == EntityClass::Line
+                })?),
                 sector: None,
                 value: angle(value)?,
             },
@@ -815,11 +812,10 @@ impl StoredOperand<'_> {
             native: Some(NativeName { codec, value }),
             ..Picked::new(PickTarget::Native { within: None })
         };
-        Operand::Model(Box::new(Selection {
-            at: at.clone(),
-            picks: Members::new(vec![pick]).map_or(Picks::Unread, Picks::Named),
-            native: None,
-        }))
+        Operand::Model(Box::new(Selection::new(
+            at.clone(),
+            Members::new(vec![pick]).map_or(Picks::Unread, Picks::Named),
+        )))
     }
 
     /// What the record stores of `operands` beside the records that they

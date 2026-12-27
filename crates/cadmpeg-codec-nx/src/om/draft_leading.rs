@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Draft leading index frames with token positions derived from their encodings.
 
-use super::compact::{
-    CompactIndexTarget, CountedIndexMembers, LocatedCompactIndex, PositionedIndex,
-};
+use super::compact::{CompactIndexTarget, CountedIndexMembers, PositionedIndex};
+use super::core_reader::Reader;
 use super::operation_record::OperationPayload;
 use std::ops::Add;
 
@@ -97,32 +96,24 @@ pub(crate) fn scan(record: OperationPayload<'_>) -> Option<DraftLeadingLane> {
         0x67, 0x00, 0x00, 0x01, 0x00, 0x2f, 0xa4, 0x7a, 0xe1, 0x47, 0xae, 0x14, 0x7b, 0x03, 0xff,
         0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
     ];
-    if record.name() != "DRAFT" || record.payload().get(..PREFIX.len()) != Some(&PREFIX) {
+    if record.name() != "DRAFT" {
         return None;
     }
-    let mut at = PREFIX.len();
-    if record.payload().get(at) != Some(&0x01) {
-        return None;
-    }
-    let &declared_count = record.payload().get(at + 1)?;
+    let mut r = Reader {
+        bytes: record.payload(),
+        at: 0,
+    };
+    r.fixed(&PREFIX)?;
+    r.fixed(&[0x01])?;
+    let declared_count = r.byte()?;
     if declared_count < 2 {
         return None;
     }
-    at += 2;
-    let mut scan_at = at;
+    let mut indices = Vec::with_capacity(usize::from(declared_count - 1));
     for _ in 1..declared_count {
-        let token = LocatedCompactIndex::read(record.payload(), scan_at)?;
-        scan_at += token.atom.raw().len();
+        indices.push(r.compact()?.into());
     }
-    if record.payload().get(scan_at..scan_at + 2) != Some(&[0x01, 0x02]) {
-        return None;
-    }
-    let mut indices = Vec::new();
-    for _ in 1..declared_count {
-        let token = LocatedCompactIndex::read(record.payload(), at)?;
-        at += token.atom.raw().len();
-        indices.push(token.atom.into());
-    }
+    r.fixed(&[0x01, 0x02])?;
 
     CountedIndexMembers::new(indices)
         .ok()
