@@ -10,6 +10,7 @@ use cadmpeg_ir::design::ops::swept::{
 };
 use cadmpeg_ir::design::options::{BodyForm, Hand, ProfileRef, SolidOutput};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, PositiveLength, PositiveReal};
 use cadmpeg_ir::units::reference::ReferenceRule;
@@ -236,7 +237,9 @@ pub(super) fn coil(
     let axis = Vector3::from(frame.z_axis);
     let unturned = Vector3::from(ReferenceRule::SOLIDCRAFT_COIL.direction(frame.z_axis));
     let x_axis = Vector3::from(frame.x_axis);
-    let turned = axis.dot(unturned.cross(x_axis)).atan2(unturned.dot(x_axis));
+    let turned = axis
+        .dot(unturned.cross(x_axis))
+        .portable_atan2(unturned.dot(x_axis));
     let start = match angle {
         Some(angle) => Some(dimension(
             Some(angle),
