@@ -128,9 +128,7 @@ pub(crate) fn scalar_value(
 ) -> Result<f64, String> {
     let (found, class) = named(cluster, types, id, what)?;
     match (class, kind) {
-        (class, Double | Measure)
-            if DOUBLE_CLASSES.contains(&class) || class == "JDoubleValue" =>
-        {
+        (class, Double | Measure) if DOUBLE_CLASSES.contains(&class) || class == "JDoubleValue" => {
             real_at(
                 &found,
                 if class == DOUBLE_CLASS {
