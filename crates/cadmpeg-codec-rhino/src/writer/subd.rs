@@ -10,8 +10,9 @@ use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::scalar::{FiniteBinary32, FiniteReal};
+use cadmpeg_ir::scalar::{FiniteBinary32, NonNegativeReal};
 use cadmpeg_ir::subd::{SubdCage, SubdEdgeTag, SubdScheme, SubdSymmetryKind, SubdVertexTag};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FinitePoint3;
@@ -209,7 +210,7 @@ pub(super) enum Unheld {
     SymmetryCorrespondences,
     SecondaryGrips,
     KnotIntervals,
-    EndSharpness,
+    Sharpness,
 }
 
 impl Unheld {
@@ -229,9 +230,9 @@ impl Unheld {
             Self::KnotIntervals => {
                 "writes these cages without their edge knot intervals and user knots"
             }
-            Self::EndSharpness => {
-                "writes the start sharpness of each edge of these cages at both of its ends; \
-                 archive versions before 80 hold one sharpness per edge"
+            Self::Sharpness => {
+                "writes these cages without their edge sharpness, which archive versions before 80 \
+                 do not hold"
             }
         }
     }
@@ -303,12 +304,11 @@ pub(super) fn unheld(
                     .any(|edge| edge.knot_interval().is_some() || edge.user_knot.is_some()),
         ),
         (
-            Unheld::EndSharpness,
+            Unheld::Sharpness,
             version.value() < 80
-                && edges.iter().any(|edge| {
-                    let [start, end] = edge.sharpness();
-                    start != end
-                }),
+                && edges
+                    .iter()
+                    .any(|edge| edge.sharpness() != [NonNegativeReal::ZERO; 2]),
         ),
     ]
     .into_iter()
@@ -499,12 +499,18 @@ pub(super) fn payload(
         });
         let face_total = count_u16(edge_faces[index].len())?;
         level.extend(face_total.to_le_bytes());
-        for value in edge.sector_coefficients().unwrap_or([FiniteReal::ZERO; 2]) {
-            level.extend(value.get().to_le_bytes());
+        for (end, vertex) in edge.vertices().into_iter().enumerate() {
+            let value = match edge.sector_coefficients() {
+                Some(values) => values[end].get(),
+                None => sector_coefficient(cage, &edge_faces, index, vertex)?,
+            };
+            level.extend(value.to_le_bytes());
         }
-        let [start, end] = edge
-            .sharpness()
-            .map(cadmpeg_ir::scalar::NonNegativeReal::get);
+        let [start, end] = if archive < 80 {
+            [0.0; 2]
+        } else {
+            edge.sharpness().map(NonNegativeReal::get)
+        };
         level.extend(start.to_le_bytes());
         level.extend(2_u16.to_le_bytes());
         for vertex in edge.vertices() {
@@ -568,6 +574,72 @@ pub(super) fn payload(
         body,
         direct: vec![1],
     })
+}
+
+/// The sector coefficient of the edge `edge` at its end `vertex` (§5.6), for a
+/// cage that states none.
+fn sector_coefficient(
+    cage: &SubdCage,
+    edge_faces: &[Vec<(usize, bool)>],
+    edge: usize,
+    vertex: u32,
+) -> Result<f64, CodecError> {
+    const CORNER_STEP: f64 = std::f64::consts::PI / 36.0;
+    const HALF_COSINE_SPREAD: f64 = 1.0e-6;
+    let edges = cage.edges();
+    let tag = cage.vertices()[position(vertex)?].tag;
+    if edges[edge].tag == SubdEdgeTag::Crease || tag == SubdVertexTag::Smooth {
+        return Ok(0.0);
+    }
+    // The faces of the sector stand between two crease edges, on both sides of `edge`.
+    let mut faces = HashSet::new();
+    let mut bounds = [edge; 2];
+    for (bound, &(first, _)) in bounds.iter_mut().zip(&edge_faces[edge]) {
+        let mut next_face = Some(first);
+        while let Some(face) = next_face.filter(|face| faces.insert(*face)) {
+            for edge_use in cage.faces()[face].edge_uses() {
+                let next = position(edge_use.edge)?;
+                if next != *bound && edges[next].vertices().contains(&vertex) {
+                    *bound = next;
+                    break;
+                }
+            }
+            next_face = edge_faces[*bound]
+                .iter()
+                .map(|(beyond, _)| *beyond)
+                .find(|beyond| *beyond != face && edges[*bound].tag != SubdEdgeTag::Crease);
+        }
+    }
+    if faces.is_empty() {
+        return Ok(0.0);
+    }
+    let angle = match tag {
+        SubdVertexTag::Dart => std::f64::consts::TAU,
+        // One crease alone bounds the sector on both sides.
+        SubdVertexTag::Corner if bounds[0] == bounds[1] => std::f64::consts::PI,
+        SubdVertexTag::Corner => {
+            let [first, second] = bounds.map(|bound| {
+                let ends = edges[bound].vertices();
+                let far = ends[usize::from(ends[0] == vertex)];
+                let at = |index: u32| -> Result<_, CodecError> {
+                    Ok(cage.vertices()[position(index)?].point().get())
+                };
+                Ok::<_, CodecError>(at(far)?.vector_from(at(vertex)?))
+            });
+            let (first, second) = (first?, second?);
+            let angle = first.cross(second).norm().portable_atan2(first.dot(second));
+            (angle / CORNER_STEP).round().clamp(1.0, 36.0) * CORNER_STEP
+        }
+        SubdVertexTag::Smooth | SubdVertexTag::Crease => std::f64::consts::PI,
+    };
+    let cosine = (angle / f64::from(count_u32(faces.len())?)).portable_cos();
+    let halves = (2.0 * cosine).round() / 2.0;
+    let cosine = if (cosine - halves).abs() <= HALF_COSINE_SPREAD {
+        halves
+    } else {
+        cosine
+    };
+    Ok((0.5 + cosine / 3.0).clamp(1.0 / 6.0, 5.0 / 6.0))
 }
 
 fn identity_mapping_tag() -> Result<Vec<u8>, CodecError> {

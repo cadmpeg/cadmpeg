@@ -98,20 +98,12 @@ pub(in crate::reader) fn attach(
             let item = &csg.items[&member];
             let feature = feature_id(member);
             ir.design.features.push(Feature {
-                unstated: None,
-                id: feature.clone(),
                 name: item.name.clone(),
-                suppressed: None,
-                definition: FeatureDefinition {
-                    operation: operation(item, csg),
-                    assembly: None,
-                    refine: None,
-                    fuzzy_tolerance: None,
-                },
                 placement: swept_placement(item),
-                component: None,
-                driven_by: None,
-                native_ref: None,
+                ..Feature::new(
+                    feature.clone(),
+                    FeatureDefinition::new(operation(item, csg)),
+                )
             });
             container_members.insert(Member::Feature(feature.clone()));
             if let Some(body) = csg.bodies.get(&member) {
@@ -138,28 +130,16 @@ pub(in crate::reader) fn attach(
                 kind!("feature"),
                 crate::ids::key_word!("stored").dash(definition_step),
             ));
-            ir.design.features.push(Feature {
-                unstated: None,
-                id: stored.clone(),
-                name: None,
-                suppressed: None,
-                definition: FeatureDefinition {
-                    operation: FeatureOperation::Stored {
-                        bodies: Some(others.clone()),
-                        tessellations: Vec::new(),
-                        origin: StoredOrigin::Base {},
-                        native_options: NativeOptions::new(),
-                        source_settings: NativeOptions::new(),
-                    },
-                    assembly: None,
-                    refine: None,
-                    fuzzy_tolerance: None,
-                },
-                placement: None,
-                component: None,
-                driven_by: None,
-                native_ref: None,
-            });
+            ir.design.features.push(Feature::new(
+                stored.clone(),
+                FeatureDefinition::new(FeatureOperation::Stored {
+                    bodies: Some(others.clone()),
+                    tessellations: Vec::new(),
+                    origin: StoredOrigin::Base {},
+                    native_options: NativeOptions::new(),
+                    source_settings: NativeOptions::new(),
+                }),
+            ));
             container_members.insert(Member::Feature(stored.clone()));
             current.push(state(Member::Feature(stored), others));
         }
@@ -193,11 +173,8 @@ fn feature_id(item: u64) -> FeatureId {
 
 fn state(at: Member, bodies: Vec<cadmpeg_ir::ids::BodyId>) -> CurrentState {
     CurrentState {
-        at: Position::After(at),
         bodies,
-        poses: BTreeMap::new(),
-        status: EvaluationStatus::Current,
-        native_ref: None,
+        ..CurrentState::new(Position::After(at), EvaluationStatus::Current)
     }
 }
 
@@ -209,6 +186,7 @@ fn new_solid() -> SolidOutput {
     SolidOutput {
         body: Some(BodyForm::Solid),
         boolean: Some(Boolean::NewBody),
+        ..SolidOutput::new()
     }
 }
 
@@ -230,11 +208,8 @@ fn typed_operation(item: &Item, csg: &CsgData) -> Option<FeatureOperation> {
     let positive = |value: f64| PositiveLength::new(value);
     let primitive = |shape: PrimitiveShape, placement: Construction<kinds::Frame>| {
         FeatureOperation::Primitive(Box::new(Primitive {
-            shape,
             placement: stated(placement),
-            output: new_solid(),
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
+            ..Primitive::new(shape, new_solid())
         }))
     };
     let placed = match &item.shape {
@@ -348,57 +323,37 @@ fn typed_operation(item: &Item, csg: &CsgData) -> Option<FeatureOperation> {
             depth,
             ..
         } => FeatureOperation::Extrude(Box::new(Extrude {
-            profile: profile_pick(*area),
-            loops: None,
             direction: Some(ExtrudeDirection::Along {
                 direction: Box::new(fixed_direction(*direction)?),
                 lengths_along_normal: Some(Dimension::Literal(false)),
             }),
             origin: Some(ExtrudeOrigin::ProfilePlane),
             span: Some(Span::one_side(Limit::Amount(literal(Length::new(*depth))?))),
-            draft: None,
-            fit: None,
-            outside: None,
-            sheet_cut: None,
-            output: new_solid(),
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
+            ..Extrude::new(profile_pick(*area), new_solid())
         })),
         Shape::Revolved {
             area, axis, angle, ..
         } => FeatureOperation::Revolve(Box::new(Revolve {
-            profile: profile_pick(*area),
-            loops: None,
             axis: Some(fixed_axis(axis)?),
             span: Some(Span::one_side(Limit::Amount(literal(Angle::new(*angle))?))),
-            fit: None,
-            output: new_solid(),
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
+            ..Revolve::new(profile_pick(*area), new_solid())
         })),
         Shape::Boolean { operator, operands } => FeatureOperation::Combine(Box::new(Combine {
             target: Some(operand_pick(operands[0], csg)),
-            tools: operand_pick(operands[1], csg),
             op: Some(match operator {
                 Operator::Union => BooleanOp::Join,
                 Operator::Intersection => BooleanOp::Intersect,
                 Operator::Difference => BooleanOp::Cut,
             }),
             tools_after: Some(ToolDisposition::Consumed),
-            new_component: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
+            ..Combine::new(operand_pick(operands[1], csg))
         })),
     })
 }
 
 fn single<O: MemberOrder>(at: Anchor, pick: Picked) -> Selection<O> {
     let picks = Members::new(vec![pick]).map_or(Picks::Unread, Picks::Named);
-    Selection {
-        at,
-        picks,
-        native: None,
-    }
+    Selection::new(at, picks)
 }
 
 fn step_name(id: u64) -> NativeName {

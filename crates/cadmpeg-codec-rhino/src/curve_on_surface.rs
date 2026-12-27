@@ -99,7 +99,7 @@ pub(crate) fn decode(
             "curve-on-surface support is not a surface",
         ));
     }
-    let surface = crate::surfaces::decode(
+    let (surface, mut surface_warnings) = crate::surfaces::decode(
         ctx,
         data,
         support.class_uuid,
@@ -108,6 +108,7 @@ pub(crate) fn decode(
         archive,
         depth,
     )?;
+    warnings.append(&mut surface_warnings);
     reader.skip_remaining()?;
     Ok(CurveOnSurface {
         source_range: range,

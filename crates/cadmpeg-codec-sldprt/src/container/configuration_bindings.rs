@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Redundant native configuration identities across Features and Keywords.
 
+use crate::sole::sole;
 use cadmpeg_core::decode::{insert_unique, insert_unique_with};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -212,15 +213,12 @@ impl ConfigurationBindings {
         if !self.has_manifest_rows() {
             return super::ManifestActiveConfiguration::Absent;
         }
-        let mut rows = self
-            .rows()
-            .filter(|(_, r)| r.most_recent.as_deref() == Some("YES"));
-        let Some((document, row)) = rows.next() else {
+        let Some((document, row)) = sole(
+            self.rows()
+                .filter(|(_, r)| r.most_recent.as_deref() == Some("YES")),
+        ) else {
             return super::ManifestActiveConfiguration::Ambiguous;
         };
-        if rows.next().is_some() {
-            return super::ManifestActiveConfiguration::Ambiguous;
-        }
         let Some(index) = decimal(row.index.as_deref()) else {
             return super::ManifestActiveConfiguration::Ambiguous;
         };
@@ -242,15 +240,14 @@ impl ConfigurationBindings {
             if reference.is_empty() {
                 return super::ManifestActiveConfiguration::Ambiguous;
             }
-            let mut models = document
+            let models = document
                 .models
                 .iter()
                 .filter(|model| model.id.as_deref() == Some(reference));
-            let Some(model) = models.next() else {
+            let Some(model) = sole(models) else {
                 return super::ManifestActiveConfiguration::Ambiguous;
             };
-            if models.next().is_some()
-                || model.name.as_deref().is_some_and(|value| value != name)
+            if model.name.as_deref().is_some_and(|value| value != name)
                 || model
                     .index
                     .as_deref()

@@ -14,21 +14,17 @@ fn whole_patch_sheet() -> CadIr {
     use cadmpeg_ir::topology::{Body, BodyKind, Face, FaceLoops, Region, Sense, Shell};
     let id = |kind: &str| format!("test:model:{kind}#sheet");
     let mut ir = CadIr::empty();
-    ir.geometry.surfaces.push(Surface {
-        id: SurfaceId::mint(id("surface")).unwrap(),
-        geometry: SurfaceGeometry::Solved(crate::test_support::curve_bounded::unit_square_patch()),
-        source_object: None,
-    });
-    ir.geometry.faces.push(Face {
-        id: FaceId::mint(id("face")).unwrap(),
-        shell: ShellId::mint(id("shell")).unwrap(),
-        surface: SurfaceId::mint(id("surface")).unwrap(),
-        sense: Sense::Forward,
-        loops: FaceLoops::unspecified(Vec::new()),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+    ir.geometry.surfaces.push(Surface::new(
+        SurfaceId::mint(id("surface")).unwrap(),
+        SurfaceGeometry::Solved(crate::test_support::curve_bounded::unit_square_patch()),
+    ));
+    ir.geometry.faces.push(Face::new(
+        FaceId::mint(id("face")).unwrap(),
+        ShellId::mint(id("shell")).unwrap(),
+        SurfaceId::mint(id("surface")).unwrap(),
+        Sense::Forward,
+        FaceLoops::unspecified(Vec::new()),
+    ));
     ir.geometry.shells.push(Shell::new(
         ShellId::mint(id("shell")).unwrap(),
         RegionId::mint(id("region")).unwrap(),
@@ -38,15 +34,10 @@ fn whole_patch_sheet() -> CadIr {
         BodyId::mint(id("body")).unwrap(),
         vec![ShellId::mint(id("shell")).unwrap()],
     ));
-    ir.geometry.bodies.push(Body {
-        id: BodyId::mint(id("body")).unwrap(),
-        kind: BodyKind::Sheet,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
+    ir.geometry.bodies.push(Body::new(
+        BodyId::mint(id("body")).unwrap(),
+        BodyKind::Sheet,
+    ));
     ir.finalize();
     ir
 }
@@ -496,9 +487,8 @@ fn a_named_or_pcurve_bearing_curve_bounded_face_keeps_the_sheet_a_shell() {
         panic!("one coedge: {:#?}", with_pcurve.geometry.coedges);
     };
     coedge.pcurves.push(PcurveUse {
-        pcurve,
-        isoparametric: None,
         parameter_range: Some(DirectedParameterRange::new([0.0, 1.0]).unwrap()),
+        ..PcurveUse::new(pcurve)
     });
     let text = export(&with_pcurve);
     assert_eq!(text.matches("= GEOMETRIC_SET(").count(), 0, "{text}");
@@ -542,11 +532,7 @@ fn disc_split_into_two_edges() -> CadIr {
         FinitePoint3::new(Point3::new(-5.0, 0.0, 0.0)).unwrap(),
         None,
     ));
-    geometry.vertices.push(Vertex {
-        id: middle.clone(),
-        point,
-        tolerance: None,
-    });
+    geometry.vertices.push(Vertex::new(middle.clone(), point));
     let half = std::f64::consts::PI;
     geometry.edges[edge_index].carrier =
         EdgeCarrier::new(Some(circle.clone()), Some([0.0, half])).unwrap();
@@ -717,10 +703,9 @@ fn implicit_outer_composite_sheet(support: cadmpeg_ir::geometry::SolvedSurfaceGe
         boundary_pcurves.clear();
         std::mem::replace(boundaries, vec![composite.clone()])
     });
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: composite,
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Composite {
+    ir.geometry.curves.push(Curve::new(
+        composite,
+        CurveGeometry::Solved(SolvedCurveGeometry::Composite {
             segments: CompositeCurveSegments::try_from(
                 segments
                     .into_iter()
@@ -734,8 +719,7 @@ fn implicit_outer_composite_sheet(support: cadmpeg_ir::geometry::SolvedSurfaceGe
             .unwrap(),
             self_intersect: None,
         }),
-        source_object: None,
-    });
+    ));
     for coedge in &mut ir.geometry.coedges {
         coedge.pcurves.clear();
     }
