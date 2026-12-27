@@ -815,6 +815,8 @@ See [`formats/onshape.md`](formats/onshape.md) and [`formats/onshape-open-items.
 | `xt:topology.edge-interval-reanchored` | Edge trim limits miss vertices; interval reanchored to the vertex range on the curve. |
 | `xt:topology.edge-interval-off-chart` | Intersection-chart edge trim limits use closest chart points to off-chart vertices on both supports, with edge tolerance covering vertex distance. |
 | `xt:topology.edge-interval-dropped` | Edge trim limits fail to bind under any reading; curve retained without a parameter range. |
+| `xt:topology.ring-edge-start-conflict` | Vertexless edge has a trim whose two points are not the one point where its curve closes. |
+| `xt:topology.pcurve-interval-dropped` | FIN trim interval has no length, or lies outside a pcurve that does not continue as a line; coedge keeps the pcurve without the interval. |
 | `xt:topology.not-transferred` | Stream lacks a readable transmit header. |
 | `xt:topology.faces-not-emitted` | Stream holds `FACE` records and emits no face; the loss gives their count and the reason. |
 | `xt:kernel.schema-fields-assumed` | Stream schema lacks field lists and frames with a nearby schema's field lists. |
@@ -851,7 +853,7 @@ See [`formats/onshape.md`](formats/onshape.md) and [`formats/onshape-open-items.
 | `xt:writer.edge-interval-dropped` | Edge interval dropped by the solved cache of a reduced non-blend-intersection carrier. |
 | `xt:writer.edge-interval-from-vertices` | Degree-1 B-curve edge without interval reads back bounded by control-polyline points nearest vertices. |
 | `xt:writer.blend-radius-sign-restated` | Blend radius sign restated to match first support's offset side. |
-| `xt:writer.degenerate-curve-omitted` | Edge on a degenerate curve written without a curve. |
+| `xt:writer.degenerate-curve-omitted` | Edge on a degenerate curve written without a curve, or as its vertex where it starts and ends at one. |
 | `xt:writer.polyline-parameter-assumed` | Unparameterized polyline assigned parameter `i` at position `i`. |
 | `xt:writer.sweep-vector-restated` | Non-unit sweep vector normalized to `D/L` with `L * v` parameter scaling. |
 | `xt:writer.offset-extension-restated` | B-spline offset written as `OFFSET_SURF` continuing linearly outside knot rectangle. |

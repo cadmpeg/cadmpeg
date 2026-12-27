@@ -232,6 +232,24 @@ pub(crate) mod sketch_derivation_prefix {
     pub(crate) const PROJECTION_FLAG: usize = 21;
 }
 
+/// Byte offsets for the `sketch_derivation_prefix_v3` record.
+///
+/// Spec §Records of a Sketch item. Record length 24 B.
+///
+/// ```text
+/// Offsets are relative to the record's primary indexed header. The result map reference follows the projection flag.
+/// ```
+pub(crate) mod sketch_derivation_prefix_v3 {
+    /// Record length in bytes. Spec §Records of a Sketch item.
+    pub(crate) const LEN: usize = 24;
+    /// Offset of `zero_run` (`bytes[10]`). Spec §Records of a Sketch item.
+    pub(crate) const ZERO_RUN: usize = 11;
+    /// Offset of `zero_pair` (`bytes[2]`). Spec §Records of a Sketch item.
+    pub(crate) const ZERO_PAIR: usize = 21;
+    /// Offset of `projection_flag` (`u8`). Spec §Records of a Sketch item.
+    pub(crate) const PROJECTION_FLAG: usize = 23;
+}
+
 /// Byte offsets for the `sketch_derivation_prefix_v4` record.
 ///
 /// Spec §Records of a Sketch item. Record length 25 B.

@@ -2495,9 +2495,12 @@ fn decode_stateful_scalar_frame_prefix<const N: usize>(
     let mut previous = None;
     while cursor < body.len() && count < frame.values.len() {
         let start = cursor;
-        let (value, repeat, next) = match pcurve_chart_coordinate(body, cursor)
-            .filter(|_| matches!(kind, StatefulScalarKind::Pcurve))
-        {
+        let (value, repeat, next) = match pcurve_chart_coordinate(body, cursor).filter(|_| {
+            matches!(
+                kind,
+                StatefulScalarKind::Pcurve | StatefulScalarKind::RevolutionEndpoint
+            )
+        }) {
             Some((value, end)) => (value, 1, end),
             None => decode_stateful_scalar_run(body, cursor, previous, cache, kind)?,
         };

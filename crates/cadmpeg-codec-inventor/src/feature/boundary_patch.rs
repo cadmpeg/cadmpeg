@@ -55,11 +55,9 @@ pub(crate) fn native_losses(
     nodes: super::node::Nodes<'_>,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
     let count = nodes.native().filter(|(_, family)| *family == KIND).count();
-    (count != 0).then(|| {
-        crate::loss::InventorLossCode::FeatureBoundaryPatchOperandsNative.note(format!(
+    crate::loss::InventorLossCode::FeatureBoundaryPatchOperandsNative.counted(count, |count| format!(
             "Retained {count} Boundary Patch feature(s) natively: their boundary is not a profile selection of one sketch, and its loop and segment records are not read."
         ))
-    })
 }
 
 #[cfg(test)]

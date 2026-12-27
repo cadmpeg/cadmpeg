@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The materials of `ShapeAppearance` on bodies and faces.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{Appearance, AppearanceTarget};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::AppearanceId;
+use cadmpeg_ir::ids::{AppearanceId, Identity, OccurrenceId};
+use cadmpeg_ir::products::ProductDefinitionKind;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::color::decode_color;
@@ -17,7 +18,7 @@ use super::plan::{
 };
 use super::shape_index::{bodies_under, displayed_shape_payload, GuiLookups};
 use super::subelements::{Spread, Subelement, Subelements};
-use super::{material, property_record_provenance, push_gui_appearance_loss, Graph};
+use super::{material, property_record_provenance, push_gui_appearance_loss, Graph, GuiSources};
 use crate::loss::FreecadLossCode;
 
 pub(super) fn transfer_shape_appearances(
@@ -25,9 +26,11 @@ pub(super) fn transfer_shape_appearances(
     plan: &mut AppearancePlan,
     graph: &Graph,
     material_lists: &HashMap<String, Vec<GuiMaterial>>,
+    sources: &GuiSources<'_, '_>,
     lookups: &GuiLookups<'_, '_>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
+    let array_occurrences = array_copy_occurrences(ir, sources);
     let mut shape_appearances = HashMap::new();
     for property in &graph.properties {
         if property.name == "ShapeAppearance" && property.type_name == "App::PropertyMaterialList" {
@@ -70,11 +73,18 @@ pub(super) fn transfer_shape_appearances(
             ),
             None => Vec::new(),
         };
+        let occurrences = if body_ids.is_empty() {
+            array_occurrences.get(object_id).copied().unwrap_or(&[])
+        } else {
+            &[]
+        };
+        let has_target = !body_ids.is_empty() || !occurrences.is_empty();
         let faces = Subelements::of(object_id, Subelement::Face, lookups)?;
         let spread = match faces.spread(materials.len()) {
-            Spread::Mismatch { mapped }
-                if mapped > 0 && is_uniform(materials) && !body_ids.is_empty() =>
-            {
+            Spread::Mismatch { mapped } if mapped > 0 && is_uniform(materials) && has_target => {
+                Spread::Whole
+            }
+            Spread::NoShape | Spread::Each if !occurrences.is_empty() && is_uniform(materials) => {
                 Spread::Whole
             }
             other => other,
@@ -112,18 +122,29 @@ pub(super) fn transfer_shape_appearances(
                 material,
             )?);
             if spread == Spread::Whole {
-                for (body_index, body) in body_ids.iter().enumerate() {
-                    push_body_update(
-                        plan,
-                        body,
-                        Assignment::Keep,
-                        decode_color(material.diffuse, Some(material.transparency.get())).map(Some),
-                    )?;
-                    let id = binding_id(format_args!(
-                        "fcstd:appearance:binding#shape-material:{provider_key}:{body_index}"
-                    ))?;
-                    let target = AppearanceTarget::Body(body.clone());
-                    plan.bind(id, target, &appearance_id, object_id);
+                if body_ids.is_empty() {
+                    for (occ_index, occurrence) in occurrences.iter().enumerate() {
+                        let id = binding_id(format_args!(
+                            "fcstd:appearance:binding#shape-material:{provider_key}:occ:{occ_index}"
+                        ))?;
+                        let target = AppearanceTarget::Occurrence(occurrence.clone());
+                        plan.bind_outer(id, target, &appearance_id, object_id);
+                    }
+                } else {
+                    for (body_index, body) in body_ids.iter().enumerate() {
+                        push_body_update(
+                            plan,
+                            body,
+                            Assignment::Keep,
+                            decode_color(material.diffuse, Some(material.transparency.get()))
+                                .map(Some),
+                        )?;
+                        let id = binding_id(format_args!(
+                            "fcstd:appearance:binding#shape-material:{provider_key}:{body_index}"
+                        ))?;
+                        let target = AppearanceTarget::Body(body.clone());
+                        plan.bind(id, target, &appearance_id, object_id);
+                    }
                 }
             } else {
                 faces.bind(
@@ -144,6 +165,49 @@ pub(super) fn transfer_shape_appearances(
     }
     retired.apply(plan);
     Ok(())
+}
+
+fn array_copy_occurrences<'a>(
+    ir: &'a CadIr,
+    sources: &GuiSources<'_, '_>,
+) -> HashMap<&'a str, &'a [OccurrenceId]> {
+    let mut by_owner = HashMap::<&str, Vec<&crate::native::PropertyRecord>>::new();
+    for property in sources.properties {
+        by_owner
+            .entry(property.owner.as_str())
+            .or_default()
+            .push(property);
+    }
+    let arrays = sources
+        .objects
+        .iter()
+        .filter(|object| {
+            let owned = by_owner
+                .get(object.id().as_str())
+                .map_or(&[][..], Vec::as_slice);
+            crate::product::copies::is_draft_array(object, owned)
+        })
+        .map(|object| object.id().as_str())
+        .collect::<HashSet<_>>();
+    if arrays.is_empty() {
+        return HashMap::new();
+    }
+    let mut out = HashMap::new();
+    for definition in &ir.model.product_definitions {
+        if definition.kind != Some(ProductDefinitionKind::LinkGroup)
+            || !definition.bodies.is_empty()
+            || definition.occurrences.is_empty()
+        {
+            continue;
+        }
+        let Some(native_ref) = definition.native_ref.as_ref().map(Identity::as_str) else {
+            continue;
+        };
+        if arrays.contains(native_ref) {
+            out.insert(native_ref, definition.occurrences.as_slice());
+        }
+    }
+    out
 }
 
 fn is_uniform(materials: &[GuiMaterial]) -> bool {

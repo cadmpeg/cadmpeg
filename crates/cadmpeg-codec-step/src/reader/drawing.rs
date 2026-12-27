@@ -15,7 +15,7 @@ use cadmpeg_ir::drawings::{
     Drawing, DrawingDefinition, DrawingId, DrawingSet, EdgeClass, Placed, SetSheet, Sheet,
     SheetSize, View, ViewDerivation,
 };
-use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::pmi::PmiTarget;
@@ -37,6 +37,9 @@ use super::reference::references;
 use super::{decode_text, named_parameter, representation, RecordExt, StageOutcome, ValueExt};
 
 pub(super) mod curves;
+mod saved;
+
+pub(super) use saved::is_saved_view;
 
 struct Area<'a> {
     name: &'a Value,
@@ -89,6 +92,16 @@ pub(super) struct Outcome {
     pub(super) strokes: BTreeMap<u64, (DrawingId, u32)>,
 }
 
+/// What the items of a drawing or of a saved view were read as.
+pub(super) struct Items<'a> {
+    /// The occurrences of presentations placed on a sheet or a 2D view.
+    pub(super) annotations: &'a BTreeSet<u64>,
+    /// The callout that states each occurrence with no presentation of its
+    /// own.
+    pub(super) folded: &'a BTreeMap<u64, u64>,
+    pub(super) bodies: &'a BTreeMap<u64, Vec<BodyId>>,
+}
+
 struct Related {
     id: u64,
     view: u64,
@@ -100,7 +113,7 @@ struct Reader<'a> {
     geometry: &'a GeometryData,
     products: &'a BTreeMap<u64, ProductDefinitionId>,
     ctx: &'a DecodeContext<'a>,
-    annotations: &'a BTreeSet<u64>,
+    items: &'a Items<'a>,
     claims: HashSet<u64>,
     outcome: Outcome,
     losses: Vec<LossNote>,
@@ -109,13 +122,15 @@ struct Reader<'a> {
     sizes: BTreeMap<u64, Vec<(u64, Option<u64>)>>,
     origins: BTreeSet<(u64, u64)>,
     related: BTreeMap<u64, Vec<Related>>,
+    /// The number of saved views read.
+    saved: usize,
 }
 
 pub(super) fn decode(
     exchange: &Exchange,
     geometry: &GeometryData,
     products: &BTreeMap<u64, ProductDefinitionId>,
-    annotations: &BTreeSet<u64>,
+    items: &Items<'_>,
     ir: &mut CadIr,
     ctx: &DecodeContext<'_>,
 ) -> Result<StageOutcome<Outcome>, CodecError> {
@@ -124,7 +139,7 @@ pub(super) fn decode(
         geometry,
         products,
         ctx,
-        annotations,
+        items,
         claims: HashSet::new(),
         outcome: Outcome::default(),
         losses: Vec::new(),
@@ -133,14 +148,18 @@ pub(super) fn decode(
         sizes: BTreeMap::new(),
         origins: BTreeSet::new(),
         related: BTreeMap::new(),
+        saved: 0,
     };
     let has_areas = exchange
         .entities_any(&["DRAWING_SHEET_REVISION", "PRESENTATION_VIEW"])
         .next()
         .is_some();
-    if has_areas {
+    let has_saved = exchange.entities_any(&saved::TYPES).next().is_some();
+    if has_areas || has_saved {
         reader.shapes = reader.shape_representations();
         reader.hidden = reader.hidden_areas()?;
+    }
+    if has_areas {
         reader.sizes = reader.sheet_sizes();
         reader.origins = reader.mapping_origins();
         reader.related = reader.related_views();
@@ -161,6 +180,10 @@ pub(super) fn decode(
     for (offset, set) in reader.sets() {
         drawings.push((offset, set));
     }
+    if has_saved {
+        drawings.extend(reader.saved_views(ir)?);
+    }
+    reader.check_view_count();
     drawings.sort_by_key(|(offset, _)| *offset);
     ir.model
         .drawings
@@ -332,18 +355,22 @@ impl<'a> Reader<'a> {
         definition: DrawingDefinition,
         unstated: &[String],
     ) -> Drawing {
+        self.charge_unstated(id, entity, unstated);
+        Drawing {
+            name: self.name(id, area.name),
+            visible: self.hidden.contains(&id).then_some(false),
+            unstated: (!unstated.is_empty()).then_some(Unstated::Members),
+            ..Drawing::new(drawing_id(id, entity), definition)
+        }
+    }
+
+    fn charge_unstated(&mut self, id: u64, entity: &str, unstated: &[String]) {
         if !unstated.is_empty() {
             self.losses
                 .push(StepLossCode::DrawingFactUnstated.note(format!(
                     "STEP drawing #{id} {entity} does not state {}",
                     unstated.join(", ")
                 )));
-        }
-        Drawing {
-            name: self.name(id, area.name),
-            visible: self.hidden.contains(&id).then_some(false),
-            unstated: (!unstated.is_empty()).then_some(Unstated::Members),
-            ..Drawing::new(drawing_id(id, entity), definition)
         }
     }
 
@@ -366,7 +393,7 @@ impl<'a> Reader<'a> {
         let mut cameras = Vec::new();
         let mut strokes = Vec::new();
         for item in items.iter().filter_map(ValueExt::reference) {
-            if self.annotations.contains(&item) {
+            if self.items.annotations.contains(&item) {
                 continue;
             }
             let Some(record) = self.record(item) else {
@@ -463,7 +490,23 @@ impl<'a> Reader<'a> {
             .window
             .and_then(|window| self.box_centre(window, model_unit))
             .zip(self.box_centre(camera.image, unit));
-        self.frame(&projection, model_unit, centres, view, unstated);
+        let scale = view.scale;
+        self.project(&projection, model_unit, scale, centres, view, unstated);
+        Ok(())
+    }
+
+    /// States on `view` what a camera states. `scale` is the scale of the
+    /// image that `centres` pairs with the view window.
+    fn project(
+        &self,
+        projection: &Projection,
+        unit: PositiveReal,
+        scale: Option<PositiveReal>,
+        centres: Option<([f64; 2], [f64; 2])>,
+        view: &mut View,
+        unstated: &mut Vec<String>,
+    ) {
+        self.frame(projection, unit, scale, centres, view, unstated);
         if projection.removes_hidden {
             view.edge_classes = [
                 EdgeClass::HiddenHard,
@@ -475,17 +518,19 @@ impl<'a> Reader<'a> {
             .map(|class| (class, false))
             .collect();
         }
-        match projection.clipping.as_slice() {
-            [] => {}
-            clipping => view.derivation = Some(self.section(clipping, unstated)),
+        if let Some(clipping) = &projection.clipping {
+            if clipping.is_empty() {
+                unstated.push(format!("clipping of camera #{}", projection.model));
+            }
+            view.derivation = Some(self.section(clipping, unstated));
         }
-        Ok(())
     }
 
     fn frame(
         &self,
         projection: &Projection,
         unit: PositiveReal,
+        scale: Option<PositiveReal>,
         centres: Option<([f64; 2], [f64; 2])>,
         view: &mut View,
         unstated: &mut Vec<String>,
@@ -521,17 +566,19 @@ impl<'a> Reader<'a> {
             return;
         };
         view.x_direction = turned(x);
-        let stated = view.scale.filter(|_| !projection.origin_assumed);
-        view.origin = stated.and_then(|scale| {
+        if let Some(scale) = scale.filter(|_| !projection.origin_assumed) {
             let (y, at) = (z.cross(x), at.get());
             let across = window[0] - side * image[0] / scale.get();
             let up = window[1] - image[1] / scale.get();
-            FinitePoint3::new(Point3::new(
+            view.origin = FinitePoint3::new(Point3::new(
                 at.x + across * x.x + up * y.x + plane * z.x,
                 at.y + across * x.y + up * y.y + plane * z.y,
                 at.z + across * x.z + up * y.z + plane * z.z,
-            ))
-        });
+            ));
+            if view.origin.is_none() {
+                unstated.push(format!("origin of camera #{}", projection.model));
+            }
+        }
         let near = |left: [f64; 2], right: [f64; 2]| {
             let offset = (left[0] - right[0]).portable_hypot(left[1] - right[1]);
             offset <= RELATIVE_TOLERANCE * from_plane.abs()
@@ -539,6 +586,9 @@ impl<'a> Reader<'a> {
         let centred = near([eye.x, eye.y], window);
         if projection.central && centred && near(image, [0.0; 2]) {
             view.perspective = PositiveLength::new(from_plane.abs());
+            if view.perspective.is_none() {
+                unstated.push(format!("eye distance of camera #{}", projection.model));
+            }
         } else if projection.central || !centred {
             unstated.push(format!("projection point of camera #{}", projection.model));
         }
@@ -611,7 +661,7 @@ impl<'a> Reader<'a> {
         let boxes = self.sizes.get(&id).into_iter().flatten();
         let boxes = boxes.filter_map(|(_, size)| *size).collect::<BTreeSet<_>>();
         for item in items.iter().filter_map(ValueExt::reference) {
-            if self.annotations.contains(&item) || size.is_some() && boxes.contains(&item) {
+            if self.items.annotations.contains(&item) || size.is_some() && boxes.contains(&item) {
                 continue;
             }
             if let Some(view) = self.view_id(item) {
@@ -890,6 +940,8 @@ fn drawing_id(id: u64, entity: &str) -> DrawingId {
         "DRAWING_DEFINITION" => kind!("drawing_definition"),
         "DRAWING_REVISION" => kind!("drawing_revision"),
         "DRAWING_SHEET_REVISION" => kind!("drawing_sheet_revision"),
+        "DRAUGHTING_MODEL" => kind!("draughting_model"),
+        "MODEL_GEOMETRIC_VIEW" | "DEFAULT_MODEL_GEOMETRIC_VIEW" => kind!("model_geometric_view"),
         _ => kind!("presentation_view"),
     };
     DrawingId::from(ids::drawing(kind, id))
@@ -926,7 +978,9 @@ struct Projection {
     eye: Option<u64>,
     plane: Option<f64>,
     removes_hidden: bool,
-    clipping: Vec<u64>,
+    /// The records that clip the view, or empty where they are not read.
+    /// Absent for a camera that states no clipping.
+    clipping: Option<Vec<u64>>,
 }
 
 impl Camera {
@@ -958,6 +1012,27 @@ impl Camera {
                 projection: None,
             });
         }
+        let (projection, window) = Projection::read(exchange, model)?;
+        Some(Self {
+            representation,
+            window,
+            image,
+            projection: Some(projection),
+        })
+    }
+
+    fn scale(&self) -> Option<f64> {
+        const RELATIVE_TOLERANCE: f64 = 1.0e-6;
+        let window = self.window?;
+        let across = self.image.width / window.width;
+        let up = self.image.height / window.height;
+        ((across - up).abs() <= RELATIVE_TOLERANCE * across.abs()).then_some(across)
+    }
+}
+
+impl Projection {
+    /// The projection of the `CAMERA_MODEL_D3` `model`, and its view window.
+    fn read(exchange: &Exchange, model: u64) -> Option<(Self, Option<PlanarBox>)> {
         let model_record = exchange.records().get(model)?;
         let simple = model_record.simple_name();
         let own = |entity: &str, index: usize| match simple {
@@ -965,7 +1040,9 @@ impl Camera {
             None => named_parameter(model_record, entity, index - 3),
         };
         let removal = own("CAMERA_MODEL_D3_WITH_HLHSR", 3);
-        let clipping = own("CAMERA_MODEL_D3_MULTI_CLIPPING", 3);
+        let clipping = model_record
+            .partial("CAMERA_MODEL_D3_MULTI_CLIPPING")
+            .map(|_| own("CAMERA_MODEL_D3_MULTI_CLIPPING", 3));
         let (system, volume) = match simple {
             Some(
                 "CAMERA_MODEL_D3" | "CAMERA_MODEL_D3_WITH_HLHSR" | "CAMERA_MODEL_D3_MULTI_CLIPPING",
@@ -981,11 +1058,9 @@ impl Camera {
             return None;
         }
         let volume = volume.parameters();
-        Some(Self {
-            representation,
-            window: window(volume.get(8)?.reference()?),
-            image,
-            projection: Some(Projection {
+        let window = PlanarBox::read(exchange, volume.get(8)?.reference()?);
+        Some((
+            Self {
                 model,
                 origin_assumed: matches!(
                     match simple {
@@ -999,22 +1074,14 @@ impl Camera {
                 eye: volume.get(1)?.reference(),
                 plane: volume.get(2)?.typed_number(),
                 removes_hidden: removal.and_then(ValueExt::logical) == Some(true),
-                clipping: clipping
-                    .and_then(ValueExt::list)
-                    .unwrap_or_default()
-                    .iter()
-                    .filter_map(ValueExt::reference)
-                    .collect(),
-            }),
-        })
-    }
-
-    fn scale(&self) -> Option<f64> {
-        const RELATIVE_TOLERANCE: f64 = 1.0e-6;
-        let window = self.window?;
-        let across = self.image.width / window.width;
-        let up = self.image.height / window.height;
-        ((across - up).abs() <= RELATIVE_TOLERANCE * across.abs()).then_some(across)
+                clipping: clipping.map(|clipping| {
+                    let elements = clipping.and_then(ValueExt::list).unwrap_or_default();
+                    let elements = elements.iter().map(ValueExt::reference);
+                    elements.collect::<Option<Vec<_>>>().unwrap_or_default()
+                }),
+            },
+            window,
+        ))
     }
 }
 

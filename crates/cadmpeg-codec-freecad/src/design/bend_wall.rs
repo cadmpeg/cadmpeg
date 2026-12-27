@@ -675,18 +675,17 @@ impl<'a> StoredShapes<'a> {
                 }
             }
         }
-        let loops = topology
-            .loops
-            .iter()
-            .map(|face_loop| (face_loop.id.as_str(), face_loop.face.as_str()))
-            .collect::<HashMap<_, _>>();
+        let topology_records = TopologyRecords::new(topology);
         let mut face_edges = HashMap::<_, Vec<_>>::new();
         let mut edge_faces = HashMap::<_, Vec<_>>::new();
         for coedge in &topology.coedges {
-            if let Some(face) = loops.get(coedge.owner_loop.as_str()) {
+            if let Some(face) = topology_records
+                .loops(coedge.owner_loop.as_str())
+                .map(|face_loop| face_loop.face.as_str())
+            {
                 let edge = coedge.edge.as_str();
-                face_edges.entry(*face).or_default().push(edge);
-                edge_faces.entry(edge).or_default().push(*face);
+                face_edges.entry(face).or_default().push(edge);
+                edge_faces.entry(edge).or_default().push(face);
             }
         }
         Self {
