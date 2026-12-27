@@ -453,3 +453,13 @@ fn an_axis_that_names_a_repeated_plane_id_has_no_line() {
     );
     assert_eq!(line(Some(plane_record("again", 30, 3, None))), None);
 }
+
+#[test]
+fn one_plane_stored_far_from_the_origin_may_differ_in_its_last_digits() {
+    let apart = |at: f64| {
+        let stored = [at, at + 1.0e-6].map(|z| frame([0.0, 0.0, z], Z, X));
+        super::same_plane(stored[0], stored[1])
+    };
+    assert!(apart(10_000.0));
+    assert!(!apart(0.0));
+}

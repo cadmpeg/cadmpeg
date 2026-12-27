@@ -530,6 +530,7 @@ pub fn counterclockwise_sweep(start: f64, end: f64) -> f64 {
 /// than a correction. A projection outside the interval is not an error: it
 /// states that the point projects beyond an end, and the nearest point of the
 /// line is then that end.
+#[inline]
 pub fn point_chord_distance(point: Point2, (start, end): (Point2, Point2)) -> f64 {
     const SAFE_BOUND: f64 = 1.0e100;
     const SAFE_MIN_LEN_SQ: f64 = 1.0e-100;
@@ -556,6 +557,12 @@ pub fn point_chord_distance(point: Point2, (start, end): (Point2, Point2)) -> f6
             }
         }
     }
+    point_chord_distance_slow(point, start, end)
+}
+
+#[cold]
+#[inline(never)]
+fn point_chord_distance_slow(point: Point2, start: Point2, end: Point2) -> f64 {
     let Some(parameter) = line_projection_parameter(start, end, point) else {
         return gap(point, start).min(gap(point, end));
     };

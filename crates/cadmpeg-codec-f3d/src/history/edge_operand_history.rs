@@ -31,7 +31,7 @@ use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistoricalTopology, 
 use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::topology::historical_context::DesignEdgeRecipeReferenceContext;
 use cadmpeg_ir::units::UnitVector3;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 
 pub(crate) fn bind_edge_operand_history_candidates(
     operands: &mut [cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand],
@@ -526,7 +526,7 @@ pub(super) struct EdgeOperandTransition<'s, 'a> {
 }
 
 struct TransitionEdgeSets {
-    changed_faces: HashSet<i64>,
+    changed_faces: FastSet<i64>,
     inserted_faces: Vec<i64>,
     deleted_edges: Vec<i64>,
     transition_deleted: Vec<i64>,
@@ -1338,7 +1338,7 @@ pub(super) fn historical_edge_axis<'a>(
     {
         return Some((axis.origin, axis.direction));
     }
-    let mut support_surfaces = HashSet::new();
+    let mut support_surfaces = FastSet::default();
     for carrier in contexts
         .get(topology, EdgeContextIndex::new)
         .context(edge)
@@ -1654,7 +1654,7 @@ pub(super) fn unique_open_boundary_recipe_edge(
     if !first.candidate_faces.is_empty() || rest.is_empty() {
         return None;
     }
-    let mut corroborated_faces = HashSet::new();
+    let mut corroborated_faces = FastSet::default();
     for reference in rest {
         for face in super::face_resolution::effective_faces(reference) {
             if let Some(slot) = stable_ref(face.as_str()) {
@@ -1741,7 +1741,7 @@ pub(super) fn surface_patch_edge_operand_slot<'a>(
         || face_reference
             .candidate_faces
             .iter()
-            .collect::<HashSet<_>>()
+            .collect::<FastSet<_>>()
             .len()
             != face_reference.candidate_faces.len()
     {
@@ -1764,7 +1764,7 @@ pub(super) fn surface_patch_edge_operand_slot<'a>(
 }
 
 pub(super) fn common_surface_patch_reference(left: &[u32], right: &[u32]) -> Option<u32> {
-    let mut common = left.iter().copied().collect::<HashSet<_>>();
+    let mut common = left.iter().copied().collect::<FastSet<_>>();
     common.retain(|reference| right.contains(reference));
     (common.len() == 1)
         .then(|| common.into_iter().next())
