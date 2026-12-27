@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_core::CodecError;
 
-use crate::index::FastBuildHasher;
+use crate::identity_hash::FastBuildHasher;
 
 mod cache;
 pub(crate) mod native_fields;

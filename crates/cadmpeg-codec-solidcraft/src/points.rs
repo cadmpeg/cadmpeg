@@ -23,10 +23,10 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FinitePoint3;
 use serde_json::Value;
 
-use crate::decode::SectionOutcome;
 use crate::history::make;
 use crate::loss::SolidcraftLossCode;
 use crate::package::Package;
+use crate::section::SectionOutcome;
 
 const MAGIC: &[u8; 8] = b"SCPNTS01";
 // resource-cap: MAX_POINTS = 2
@@ -224,15 +224,13 @@ pub(crate) fn clouds<'a>(
             Vec::new()
         });
         ir.model.point_clouds.push(PointCloud {
-            id: PointCloudId::compose(&namespace, IdentityKey::encode_segment(&key)),
-            definition: root.clone(),
             name: NonBlankString::new(name),
-            color: None,
-            visible: None,
             positions,
-            normals: Vec::new(),
             colors,
-            channels: Vec::new(),
+            ..PointCloud::new(
+                PointCloudId::compose(&namespace, IdentityKey::encode_segment(&key)),
+                root.clone(),
+            )
         });
         outcome.read_blob(record, "points_blob");
     }

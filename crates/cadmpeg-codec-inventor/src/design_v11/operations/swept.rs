@@ -98,12 +98,10 @@ pub(super) fn plane(
 fn source_mode(
     method: cadmpeg_core::text::NonBlankString,
 ) -> cadmpeg_ir::design::construction::SourceMode {
-    cadmpeg_ir::design::construction::SourceMode {
-        codec: cadmpeg_ir::codec_id!("inventor"),
-        method: cadmpeg_ir::design::names::NativeNameValue::Text(method),
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
-    }
+    cadmpeg_ir::design::construction::SourceMode::new(
+        cadmpeg_ir::codec_id!("inventor"),
+        cadmpeg_ir::design::names::NativeNameValue::Text(method),
+    )
 }
 
 pub(in crate::design_v11) fn boolean(op: BodyBoolean) -> Boolean {
@@ -131,6 +129,7 @@ pub(super) fn output(op: BodyBoolean, solid: Option<bool>) -> SolidOutput {
             }
         }),
         boolean: Some(boolean(op)),
+        ..SolidOutput::new()
     }
 }
 

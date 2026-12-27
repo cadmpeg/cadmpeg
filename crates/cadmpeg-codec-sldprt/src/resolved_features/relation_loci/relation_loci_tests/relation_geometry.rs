@@ -1,6 +1,6 @@
 //! Evaluated-geometry matching and locus-fallback tests.
 
-use super::super::resolved_marker_locus;
+use super::super::MarkerLoci;
 use crate::design_read::relations::SketchConstraintDefinitionInput;
 use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 use crate::records::{SketchInputKind, SketchRelationKind};
@@ -133,5 +133,29 @@ fn point_handle_does_not_inherit_a_constraint_sibling_locus() {
         )],
     )]);
 
-    assert_eq!(resolved_marker_locus(point.id(), &markers, &loci,), None);
+    assert_eq!(MarkerLoci::new(loci, &markers).point(point.id()), None);
+}
+
+#[test]
+fn a_marker_whose_links_reach_two_loci_through_another_marker_has_none() {
+    let line = |name: &str| {
+        let id = SketchEntityId::mint(format!("synthetic:test:id#{name}")).unwrap();
+        vec![SketchLocus::Start(id)]
+    };
+    let mut start = marker("start", None);
+    start.links = marker_links(0, &[(0, "sole"), (1, "fork")]);
+    let mut fork = marker("fork", None);
+    fork.links = marker_links(0, &[(2, "left"), (3, "right")]);
+    let ends = ["sole", "left", "right"].map(|name| marker(name, None));
+    let markers = [&start, &fork]
+        .into_iter()
+        .chain(&ends)
+        .map(|marker| (marker.id(), marker))
+        .collect();
+    let own = ["sole", "left", "right"].map(|name| (name.to_owned(), line(name)));
+    let loci = MarkerLoci::new(HashMap::from(own), &markers);
+
+    assert_eq!(loci.point("fork"), None);
+    assert_eq!(loci.point("start"), None);
+    assert_eq!(loci.point("sole"), line("sole").pop());
 }

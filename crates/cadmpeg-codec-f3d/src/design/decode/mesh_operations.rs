@@ -3,6 +3,7 @@
 use super::mesh;
 use super::meta::CachedDesignPrimaryFrame;
 use crate::container::ContainerScan;
+use crate::design::decode::scopes::shared_frames::zeros_in;
 use crate::layout::indexed_design_record_header as header;
 use crate::layout::mesh_operation_group_prefix as group;
 use crate::layout::mesh_operation_scope_prefix as prefix;
@@ -18,7 +19,7 @@ use cadmpeg_f3d_native::records::feature::mesh_tessellation::{
     DesignMeshTessellation, DesignMeshTessellationOperand,
 };
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 pub(crate) fn scope_bytes<'a>(
     scan: &ContainerScan<'a>,
@@ -312,6 +313,7 @@ pub(crate) fn read(
                 continue;
             };
             let mut deviations = parsed.deviations;
+            let mut unread = BTreeSet::from_iter(parsed.tail_error.map(|field| field.0));
             let mut operands = ctx.alloc_filled(
                 parsed.operands.len(),
                 None,
@@ -326,12 +328,27 @@ pub(crate) fn read(
                     group: None,
                     body: None,
                 };
-                if let Ok(read) = records.tessellate_operand(record_index) {
-                    held.group = Some(read.group);
-                    held.body = Some(read.body);
-                    deviations.extend(read.deviations);
+                match records.tessellate_operand(record_index) {
+                    Ok(read) => {
+                        held.group = Some(read.group);
+                        held.body = Some(read.body);
+                        deviations.extend(read.deviations);
+                    }
+                    Err(field) => {
+                        unread.insert(field.0);
+                    }
                 }
                 operands[ordinal] = Some(held);
+            }
+            unread.extend(deviations.iter().map(|(field, _)| *field));
+            if !unread.is_empty() {
+                out.losses.push(
+                    crate::loss::F3dLossCode::FeatureNativeValueOmitted.note(format!(
+                        "scope {}: these tessellation fields do not have the specified form: {}.",
+                        scope.id,
+                        Vec::from_iter(unread).join(", ")
+                    )),
+                );
             }
             out.tessellations.push((
                 scope.id.clone(),
@@ -800,10 +817,7 @@ pub(crate) fn read_scope(
     kind: MeshOperationKind,
     scope: &[u8],
 ) -> Result<MeshOperationScope, MeshOperationFraming> {
-    if scope
-        .get(prefix::ZERO_RUN_9..prefix::FLAG)
-        .is_none_or(|run| run.iter().any(|byte| *byte != 0))
-    {
+    if !zeros_in(scope, prefix::ZERO_RUN_9..prefix::FLAG) {
         return Err(MeshOperationFraming("scope zero run"));
     }
     let mut cursor = Cursor {
@@ -992,11 +1006,8 @@ impl<'a> MeshOperationRecords<'a> {
         let place = *self.frame_of_entity.get(&entity).ok_or(error)?;
         let frame = self.frames.get(place).ok_or(error)?;
         let kind = self.meta.types.get(frame.type_ordinal).ok_or(error)?;
-        if !kind.type_guid.as_str().eq_ignore_ascii_case(guid)
-            || !kind
-                .base_type_guid
-                .value()
-                .is_some_and(|value| value.as_str().eq_ignore_ascii_case(base))
+        if !kind.is_type(guid)
+            || !kind.has_base(base)
             || version.is_some_and(|version| kind.version != version)
             || kind.module != module
             || self.registrations.get(&entity).copied().flatten() != Some(frame.type_ordinal)
@@ -1048,10 +1059,7 @@ impl<'a> MeshOperationRecords<'a> {
         source: SourceRecord,
     ) -> Result<&'a [u8], MeshOperationFraming> {
         let record = self.source_record(record_index, field, source)?.window();
-        if record
-            .get(member::ZERO_RUN_10..member::BODY_REFERENCE)
-            .is_none_or(|run| run.iter().any(|byte| *byte != 0))
-        {
+        if !zeros_in(record, member::ZERO_RUN_10..member::BODY_REFERENCE) {
             return Err(MeshOperationFraming(field));
         }
         Ok(record)

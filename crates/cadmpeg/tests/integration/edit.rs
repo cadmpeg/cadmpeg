@@ -98,30 +98,18 @@ fn parametric_cube() -> CadIr {
         rollback: Some(Rollback::End),
         placement: None,
     });
-    document.design.features.push(Feature {
-        id: feature,
-        name: None,
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation: FeatureOperation::Native {
-                kind: cadmpeg_ir::codec_name!("test:width"),
-                marker: None,
-                native_options: NativeOptions::from([(
-                    cadmpeg_ir::codec_name!("test:length"),
-                    NativeOption::Length(Dimension::Parameter(width.clone())),
-                )]),
-                source_settings: NativeOptions::new(),
-            },
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        unstated: None,
-        native_ref: None,
-    });
+    document.design.features.push(Feature::new(
+        feature,
+        FeatureDefinition::new(FeatureOperation::Native {
+            kind: cadmpeg_ir::codec_name!("test:width"),
+            marker: None,
+            native_options: NativeOptions::from([(
+                cadmpeg_ir::codec_name!("test:length"),
+                NativeOption::Length(Dimension::Parameter(width.clone())),
+            )]),
+            source_settings: NativeOptions::new(),
+        }),
+    ));
     document.design.parameters.push(parameter(
         width.clone(),
         &scope,
@@ -135,10 +123,7 @@ fn parametric_cube() -> CadIr {
         "d",
         ParameterDefinition::Expression(expression(
             "$0 + 35[mm]",
-            &[ParameterRef {
-                target: RefTarget::Parameter(width),
-                through: None,
-            }],
+            &[ParameterRef::new(RefTarget::Parameter(width))],
         )),
         55.0,
     ));
@@ -160,11 +145,8 @@ fn parametric_cube() -> CadIr {
         active_arrangements: BTreeSet::new(),
         occurrences: BTreeMap::new(),
         current: vec![CurrentState {
-            at: position.clone(),
             bodies: vec![body],
-            poses: BTreeMap::new(),
-            status: EvaluationStatus::Current,
-            native_ref: None,
+            ..CurrentState::new(position.clone(), EvaluationStatus::Current)
         }],
         unproduced: BTreeSet::new(),
         unstated: None,
@@ -174,16 +156,17 @@ fn parametric_cube() -> CadIr {
         ..StateDelta::default()
     };
     document.design.evaluations.push(Evaluation {
-        id: evaluation,
-        scope,
         configuration: Some(cfg_current),
-        of: Evaluated::State(position),
-        status: EvaluationStatus::Current,
         content: Some(StateContent {
             base: StateBase::Empty,
             delta,
         }),
-        native_ref: None,
+        ..Evaluation::new(
+            evaluation,
+            scope,
+            Evaluated::State(position),
+            EvaluationStatus::Current,
+        )
     });
     document.finalize();
     document
@@ -574,8 +557,8 @@ fn parameter_override_cube() -> CadIr {
     configuration.overrides.parameters.insert(
         width,
         ParameterOverride {
-            expression: None,
             value: Some(ParameterValue::Number(real(99.0))),
+            ..ParameterOverride::new()
         },
     );
     document.finalize();
@@ -819,7 +802,7 @@ fn config_from_none_reports_newly_suppressed_features_in_affected_features() {
             feature,
             FeatureStateOverride {
                 suppressed: Some(true),
-                definition: None,
+                ..FeatureStateOverride::new()
             },
         );
     document.finalize();

@@ -100,9 +100,10 @@ impl EModel<'_> {
     }
 }
 
-pub(crate) fn has_comment(bytes: &[u8]) -> bool {
-    let mut cursor = View::over_retained(bytes);
-    read_comment(&mut cursor).is_ok()
+/// The version that the comment line of an `eModel` member declares, also
+/// where the wrapper records after it do not read.
+pub(crate) fn declared_version(mut member: View<'_>) -> Option<StreamVersion> {
+    read_comment(&mut member).ok()
 }
 
 fn read_comment(member: &mut View<'_>) -> Result<StreamVersion, CodecError> {

@@ -415,15 +415,8 @@ pub(in crate::entities) fn entry_levels(
     match entry.level {
         Some(level) if level >= 0 => vec![level],
         Some(level) => {
-            let Some(property) = u32::try_from(level.unsigned_abs())
-                .ok()
-                .filter(|sequence| {
-                    decoded.contains(sequence)
-                        && entries.get(sequence).is_some_and(|property| {
-                            property.entity_type == 406 && property.form == 1
-                        })
-                })
-                .and_then(|sequence| records.get(&sequence))
+            let Some(property) = super::definition_levels(level, entries, decoded)
+                .and_then(|property| records.get(&property.sequence))
             else {
                 return Vec::new();
             };

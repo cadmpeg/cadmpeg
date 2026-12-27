@@ -84,9 +84,15 @@ fn scope_bytes<'a>(bytes: &'a [u8], scope: &DesignParameterScope) -> Option<&'a 
     bytes.get(start..end)
 }
 
-fn record<'a>(bytes: &'a [u8], records: &IndexedRecordOffsets, index: u32) -> Option<&'a [u8]> {
+/// The record `index` and its byte offset in the stream.
+fn record<'a>(
+    bytes: &'a [u8],
+    records: &IndexedRecordOffsets,
+    index: u32,
+) -> Option<(usize, &'a [u8])> {
     let start = *records.offsets(index).first()?;
-    bytes.get(..records.next_offset(start + 1).unwrap_or(bytes.len()))
+    let end = records.next_offset(start + 1).unwrap_or(bytes.len());
+    Some((start, bytes.get(start..end)?))
 }
 
 fn constraint_set(scope: &[u8]) -> Option<u32> {
@@ -107,7 +113,7 @@ fn constraint_set(scope: &[u8]) -> Option<u32> {
 
 /// The nonempty name that ends `record`: LP-UTF16 text, a zero byte, and the
 /// reference to the joint list of the component, or a null reference.
-fn last_name(record: &[u8]) -> Option<Located<String>> {
+fn last_name((start, record): (usize, &[u8])) -> Option<Located<String>> {
     let at = |len: usize| record.len().checked_sub(len);
     let list = at(TYPED_LOCAL_REFERENCE_LEN)
         .filter(|at| local_reference_target(record, *at, true).is_some())
@@ -130,6 +136,6 @@ fn last_name(record: &[u8]) -> Option<Located<String>> {
     let (name, _) = lp_utf16_bounded(record, count_at, units..=units)?;
     (!name.trim().is_empty() && !name.chars().any(char::is_control)).then_some(Located {
         value: name,
-        offset: u64_from_index(count_at + size_of::<u32>()),
+        offset: u64_from_index(start + count_at + size_of::<u32>()),
     })
 }

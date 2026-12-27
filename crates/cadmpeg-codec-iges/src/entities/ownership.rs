@@ -5,7 +5,7 @@ use crate::{
     directory::{DirectoryEntry, SeqIndex},
     parameter::ParameterRecord,
 };
-use cadmpeg_ir::{index::FastBuildHasher, CadIr, SourceGeometryRole};
+use cadmpeg_ir::{identity_hash::FastBuildHasher, CadIr, SourceGeometryRole};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 pub(crate) fn mark_supports(
@@ -25,11 +25,7 @@ pub(crate) fn mark_supports(
             continue;
         };
         visit_support_fields(owner, record, &mut |index, _| {
-            if let Some(target) = record
-                .integer(index)
-                .and_then(|value| u32::try_from(value).ok())
-                .filter(|value| *value > 0 && value % 2 == 1)
-            {
+            if let Some(target) = super::pointer(record, index) {
                 supports.insert(target);
             }
         });

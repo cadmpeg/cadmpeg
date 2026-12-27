@@ -49,12 +49,7 @@ impl Parts {
     /// `None` for an entity of no such type and form.
     pub(super) fn of(entry: &DirectoryEntry, record: &ParameterRecord) -> Option<Self> {
         super::classify(entry.entity_type, entry.form)?;
-        let one = |index: usize| {
-            record
-                .integer(index)
-                .and_then(|value| u32::try_from(value).ok())
-                .filter(|sequence| *sequence != 0)
-        };
+        let one = |index: usize| super::super::pointer(record, index);
         let some = |indexes: &[usize]| {
             indexes
                 .iter()
@@ -361,12 +356,7 @@ pub(super) fn measured_geometry(source: &Source<'_>) -> BTreeMap<u32, Measured> 
         let Some(record) = source.records.get(&entry.sequence) else {
             continue;
         };
-        let pointer = |index: usize| {
-            record
-                .integer(index)
-                .and_then(|value| u32::try_from(value).ok())
-                .filter(|sequence| *sequence != 0)
-        };
+        let pointer = |index: usize| super::super::pointer(record, index);
         let (Some(dimension), Some(count)) = (pointer(3), record.count(2)) else {
             continue;
         };

@@ -12,7 +12,7 @@ use super::super::presentation::LineColors;
 use super::super::properties::{property_value, PropertyValue};
 use super::callouts::{self, Callout, Parts};
 use super::frame::{Frame, Space};
-use crate::directory::DirectoryEntry;
+use crate::directory::{negated_sequence, DirectoryEntry};
 use crate::global::ProjectedGlobal;
 use crate::ids::Stem;
 use crate::loss::IgesLossCode;
@@ -298,9 +298,7 @@ pub(super) struct Source<'a> {
 impl Source<'_> {
     /// The decoded Type 310 font that the negative font code `code` names.
     fn text_font(&self, code: i64) -> Option<u32> {
-        code.checked_neg()
-            .and_then(|sequence| u32::try_from(sequence).ok())
-            .filter(|sequence| self.earlier.contains(sequence))
+        negated_sequence(code).filter(|sequence| self.earlier.contains(sequence))
     }
 
     /// The positive font code in which the chain of decoded Type 310 fonts
@@ -313,10 +311,7 @@ impl Source<'_> {
             match self.records.get(&current).and_then(|font| font.integer(3)) {
                 Some(code) if code > 0 => return (Some(code), first_hop),
                 Some(pointer) if pointer < 0 => {
-                    let Some(next) = pointer
-                        .checked_neg()
-                        .and_then(|sequence| u32::try_from(sequence).ok())
-                    else {
+                    let Some(next) = negated_sequence(pointer) else {
                         break;
                     };
                     first_hop.get_or_insert(next);

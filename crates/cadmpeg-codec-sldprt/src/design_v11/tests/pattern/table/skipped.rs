@@ -202,7 +202,7 @@ fn a_table_pattern_inherits_and_overrides_skipped_instances_across_configuration
 
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let stated = crate::design_read::DesignRead {
-        nodes: crate::design_read::nodes::read(&native.feature_histories, &datums, &lanes).unwrap(),
+        nodes: crate::node_read::read(&native.feature_histories, &datums, &lanes).unwrap(),
         parameters: crate::history::parameters::project_parameters(&ctx, &native.feature_histories)
             .unwrap(),
         ..Default::default()

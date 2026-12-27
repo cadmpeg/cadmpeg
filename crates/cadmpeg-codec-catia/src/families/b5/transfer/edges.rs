@@ -115,10 +115,7 @@ pub(super) fn b5_edge_support_definition(
             [0.0, 1.0]
         }
     });
-    let mut sides = std::array::from_fn(|_| IntcurveSupportSide {
-        surface: None,
-        pcurve: None,
-    });
+    let mut sides = std::array::from_fn(|_| IntcurveSupportSide::new());
     for (side, (surface, pcurve, support_range)) in sides.iter_mut().zip(supports) {
         let surface_id = surface_ids.get(surface)?;
         side.surface = Some(surface_id.clone());
@@ -412,10 +409,8 @@ pub(super) fn emit_edges(
         let model_curve_id = curve_id.clone();
         admission.charge()?;
         ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: model_curve_id,
-            geometry,
             source_object: Some(cgm_source("edge", edge_id)?),
+            ..Curve::new(model_curve_id, geometry)
         });
         let procedural = if let Some(helix) = helix {
             Some((
@@ -478,11 +473,12 @@ pub(super) fn emit_edges(
         )?;
         admission.charge()?;
         ir.geometry.edges.push(Edge {
-            id,
-            carrier: cadmpeg_ir::topology::EdgeCarrier::new(Some(curve_id), edge_range)
-                .map_err(cadmpeg_core::CodecError::malformed)?,
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(start, end)),
-            tolerance: None,
+            ..Edge::new(
+                id,
+                cadmpeg_ir::topology::EdgeCarrier::new(Some(curve_id), edge_range)
+                    .map_err(cadmpeg_core::CodecError::malformed)?,
+            )
         });
     }
     Ok(edge_id_map)

@@ -7,6 +7,7 @@ use crate::container::ContainerScan;
 use crate::layout::{
     inline_mesh_record as record, inline_mesh_scope as scope, inline_mesh_topology as topology,
 };
+use crate::loss::named_records::NamedRecords;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{bounded_len, u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -32,6 +33,7 @@ pub(crate) struct InlineMeshGeometry {
 pub(crate) fn decode_inline_meshes(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
+    unread: &mut NamedRecords,
 ) -> Result<Vec<(DesignInlineMesh, InlineMeshGeometry)>, CodecError> {
     let mut out = Vec::new();
     for entry in scan
@@ -43,11 +45,13 @@ pub(crate) fn decode_inline_meshes(
             continue;
         };
         let bytes = scan.entry_bytes(&entry.name)?;
+        let named = |entity: u64| format!("record {entity} of {}", entry.name);
         let mut stored = std::collections::HashMap::new();
         for frame in
             scan_typed_primary_frames(scan, &entry.name, &meta, MESH_SCOPE_TYPE_GUID, "mesh scope")?
         {
             if frame.design_type.version != MESH_SCOPE_TYPE_VERSION {
+                unread.push(&named(frame.entity_id));
                 continue;
             }
             if let Some(mesh) = bytes
@@ -57,9 +61,6 @@ pub(crate) fn decode_inline_meshes(
                 stored.insert(frame.entity_id, mesh);
             }
         }
-        if stored.is_empty() {
-            continue;
-        }
         for frame in scan_typed_primary_frames(
             scan,
             &entry.name,
@@ -68,6 +69,7 @@ pub(crate) fn decode_inline_meshes(
             "inline mesh",
         )? {
             if frame.design_type.version != MESH_RECORD_TYPE_VERSION {
+                unread.push(&named(frame.entity_id));
                 continue;
             }
             let (Some(window), Ok(record_index)) = (

@@ -12,11 +12,13 @@ fn decoded_unknown_limit_error(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         "nx",
         &[cadmpeg_ir::NativeUnknownRecord {
-            id: mint::<cadmpeg_ir::ids::UnknownId>("test:model:entity#prior"),
             links: vec![
                 cadmpeg_ir::ids::Identity::new("test:model:entity#target".to_string())
                     .expect("identity grammar"),
             ],
+            ..cadmpeg_ir::NativeUnknownRecord::new(mint::<cadmpeg_ir::ids::UnknownId>(
+                "test:model:entity#prior",
+            ))
         }],
     )
     .expect("prior unknown record");

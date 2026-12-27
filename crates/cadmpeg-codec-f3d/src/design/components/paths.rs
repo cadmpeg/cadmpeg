@@ -18,9 +18,11 @@ pub(crate) fn occurrence_chain(
     path: &DesignComponentPath,
     components: &StreamComponents,
 ) -> Option<Vec<u64>> {
-    let mut chain = super::closing_references(path)?;
+    let closing = crate::xref::component_path_closing_chain(&path.frame_bytes)?;
+    let mut chain = closing.local_records()?;
     if chain.is_empty() {
-        chain = super::closing_numbers(path)?
+        chain = closing
+            .numbers
             .iter()
             .map(|number| components.occurrence_numbers.get(number).copied())
             .collect::<Option<_>>()?;
@@ -109,7 +111,7 @@ pub(crate) fn chain_findings<'a>(
             continue;
         };
         let key = (stream, path.carrier_record_index);
-        let numbered = closes_with_numbers(path);
+        let closing = crate::xref::component_path_closing_chain(&path.frame_bytes);
         let sits = components
             .get(stream)
             .and_then(|components| chain_sits(path, stream, components, &carriers));
@@ -123,6 +125,7 @@ pub(crate) fn chain_findings<'a>(
                 findings.kept.insert(key);
             }
             Some(ChainSits { containers, .. }) => {
+                let numbered = closing.is_some_and(|closing| !closing.numbers.is_empty());
                 let supersession = if numbered && containers {
                     Supersession::OccurrenceMoved
                 } else {
@@ -130,7 +133,7 @@ pub(crate) fn chain_findings<'a>(
                 };
                 findings.superseded.insert(key, supersession);
             }
-            None if states_chain(path) => {
+            None if closing.is_some_and(|closing| !closing.is_empty()) => {
                 findings.unresolved_chains.insert(key);
             }
             None => {}
@@ -145,18 +148,6 @@ pub(crate) fn superseded_paths<'a>(
     components: &BTreeMap<String, StreamComponents>,
 ) -> BTreeMap<(&'a str, u64), Supersession> {
     chain_findings(paths, occurrences, components).superseded
-}
-
-fn states_chain(path: &DesignComponentPath) -> bool {
-    super::closing_run(path)
-        .and_then(|mut run| run.u32_le())
-        .is_some_and(|references| references != 0)
-        || closes_with_numbers(path)
-}
-
-fn closes_with_numbers(path: &DesignComponentPath) -> bool {
-    super::closing_references(path).is_some_and(|references| references.is_empty())
-        && super::closing_numbers(path).is_some_and(|numbers| !numbers.is_empty())
 }
 
 struct ChainSits {

@@ -1088,6 +1088,33 @@ point $-1 0 0 0#\npoint $-1 5 0 0#\nEnd-of-ACIS-data\n";
 }
 
 #[test]
+fn a_stream_that_is_kept_for_several_reasons_is_kept_once() {
+    let wire = "105 0 1 0\n\
+body $-1 $-1 $1 $-1#\n\
+wire $-1 $-1 $2 $0 $-1 0#\n\
+coedge $-1 $2 $2 $-1 $3 0 $1 $-1#\n\
+edge $-1 $4 $5 $2 $6 0#\n\
+vertex $-1 $3 $7#\nvertex $-1 $3 $8#\n\
+straight-curve $-1 0 0 0 1 0 0#\n\
+point $-1 0 0 0#\npoint $-1 5 0 0#\nEnd-of-ACIS-data\n";
+    let source = wire.repeat(2);
+    let result = cadmpeg_test_support::EditableDecodeResult::from(decode_bytes(source.as_bytes()));
+    for code in [
+        SatLossCode::SourceConcatenatedStreamsRecovered,
+        SatLossCode::TopologyWireOwnerUnprojected,
+    ] {
+        let losses = &result.report().losses;
+        assert!(losses.iter().any(|loss| loss.code == code.kind()));
+    }
+    let fidelity = result.source_fidelity();
+    let kept = fidelity.retained_record("sat:source:body-wire#0").unwrap();
+    assert_eq!(kept.data(), Some(source.as_bytes()));
+    assert!(fidelity
+        .retained_record("sat:source:concatenated-streams#0")
+        .is_none());
+}
+
+#[test]
 fn invalid_edge_tolerance_has_a_loss_and_retains_its_source_record() {
     for tolerance in [0, -1] {
         let record = format!(
@@ -1125,6 +1152,10 @@ fn constructions_with_native_fields_have_sat_loss_codes() {
         .stats
         .other_record_kinds
         .insert("procedural-surface-fields-unprojected".into(), 2);
+    graph
+        .stats
+        .other_record_kinds
+        .insert("procedural-surface-support-pcurve-dropped".into(), 3);
     for curve in unbound_support(false, true).geometry.procedural_curves {
         let owner = cadmpeg_ir::ids::CurveId::try_from("sat:brep:curve#7").unwrap();
         graph.curves.push(cadmpeg_ir::geometry::Curve {
@@ -1143,6 +1174,7 @@ fn constructions_with_native_fields_have_sat_loss_codes() {
             SatLossCode::GeometryProceduralSurfaceFieldsUnprojected,
             "2 ",
         ),
+        (SatLossCode::GeometrySupportChartUnresolved, "3 "),
         (
             SatLossCode::GeometrySupportChartUnresolved,
             "Curve test:model:construction#0 support side 0 ",

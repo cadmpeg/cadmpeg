@@ -663,9 +663,8 @@ fn attach_cache(
     if level.all_have_uv && !level.uvs.is_empty() {
         if let Some(uv_name) = NonBlankString::new("uv") {
             let coords = TextureCoordinates {
-                name: uv_name,
-                addressing: TextureCoordinateAddressing::Vertex,
                 values: level.uvs,
+                ..TextureCoordinates::new(uv_name, TextureCoordinateAddressing::Vertex)
             };
             tess = match tess.with_texture_coordinates(vec![coords]) {
                 Ok(with_uv) => with_uv,
@@ -808,9 +807,7 @@ fn build_appearance(
 ) -> (Option<Appearance>, Vec<String>) {
     let mut unread = Vec::new();
     let transparency = style.transparency();
-    let base_color = style
-        .diffuse()
-        .and_then(|[r, g, b]| Color::new(r, g, b, 1.0 - transparency.unwrap_or(0.0)));
+    let base_color = style.diffuse();
     if base_color.is_none() {
         unread.push("diffuse colour".to_owned());
     }
