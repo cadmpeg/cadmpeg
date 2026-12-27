@@ -196,7 +196,7 @@ impl DatabaseHeader {
             "RSe database schema {} was read with the schema {} grammar, which did not frame it: \
              {detail}",
             schema.value(),
-            RseSchema::SCHEMA_31.value()
+            schema.grammar().value()
         )
     }
 }
@@ -378,29 +378,27 @@ fn registry_body(
         let mut objects = Vec::new();
         let mut node_count = None;
         for _ in 0..object_count {
+            let revision_id = cursor.array("object revision id")?;
+            let state = cursor.array("object state")?;
+            let segment_id = cursor.array("object segment id")?;
+            let value = cursor.u32("object value")?;
+            let offset = cursor.position();
             let object = SegmentObject {
-                revision_id: cursor.array("object revision id")?,
-                state: cursor.array("object state")?,
-                segment_id: cursor.array("object segment id")?,
-                value: cursor.u32("object value")?,
+                revision_id,
+                state,
+                segment_id,
+                value,
                 node_count: cursor.u32("object node count")?,
             };
-            node_count = Some(object.node_count);
+            node_count = Some((object.node_count, offset));
             objects.push(object);
         }
         let node_count = match node_count {
-            None | Some(0) => 0,
-            Some(count) => count
-                .checked_sub(1)
-                .ok_or_else(|| CodecError::Malformed("RSe segment node count is invalid".into()))?,
+            None | Some((0, _)) => 0,
+            Some((count, offset)) => {
+                cursor.bounded("segment node count", count - 1, offset, 1_000_000)?
+            }
         };
-        let node_count = usize::try_from(node_count)
-            .map_err(|_| CodecError::Malformed("RSe segment node count is too large".into()))?;
-        if node_count > 1_000_000 {
-            return Err(CodecError::Malformed(
-                "RSe segment node count exceeds 1000000".into(),
-            ));
-        }
         let mut nodes = Vec::new();
         for _ in 0..node_count {
             nodes.push(SegmentNode {

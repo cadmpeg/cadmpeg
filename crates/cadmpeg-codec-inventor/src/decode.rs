@@ -35,7 +35,7 @@ use cadmpeg_ir::{AnnotationBuilder, SourceFidelity, UnknownRecord};
 
 use crate::container::InventorContainer;
 use crate::database::{RevisionPayload, VersionTuple};
-use crate::dialect::{dialect_loss, kernel_dialect_loss, DialectRecovery};
+use crate::dialect::classify_container;
 use crate::external_reference::UfrxState;
 use crate::feature::history_states::{History, Read};
 use crate::feature::node::Nodes;
@@ -63,7 +63,7 @@ use crate::native::{
 };
 use crate::property_set::{Property, PropertySection, PropertySetState, PropertyValue};
 use crate::protein::ProteinState;
-use crate::record_issue::{RecordIssue, RecordIssueFamily};
+use crate::record_issue::{admit_or_issue, RecordIssue, RecordIssueFamily};
 use crate::rse::{DatabaseState, DocumentKind, ParsedState};
 
 pub(crate) fn decode(
@@ -80,9 +80,8 @@ fn decode_container<'a>(
     root: View<'a>,
     container: &InventorContainer<'a>,
 ) -> Result<Decoded, CodecError> {
-    let recovery = DialectRecovery::of(container);
-    let matched = recovery.classify();
-    let dialects = crate::dialect::layers(&matched, &container.rse.active_carrier)?;
+    let classified = classify_container(container)?;
+    let dialects = classified.layers;
     let mut assembly_inventory = crate::assembly::inventory(ctx, &container.rse)?;
     let crate::assembly::constraints::ConstraintInventory {
         constraints: constraint_nodes,
@@ -132,7 +131,10 @@ fn decode_container<'a>(
     let mut malformed_property_set_count = 0;
     let mut assumed_property_code_pages = 0;
     let mut length_unit_code: Option<i64> = None;
+    let mut length_unit_conflict = false;
     let mut angle_unit_code: Option<i64> = None;
+    let mut angle_unit_conflict = false;
+    let mut dropped_previews = 0usize;
     for descriptor in &container.property_sets {
         match &descriptor.state {
             PropertySetState::Unread => {
@@ -186,8 +188,16 @@ fn decode_container<'a>(
                                 _ => None,
                             };
                             match (property.id, code) {
-                                (8, Some(code)) => length_unit_code = Some(code),
-                                (9, Some(code)) => angle_unit_code = Some(code),
+                                (8, Some(code)) => observe_unit_code(
+                                    &mut length_unit_code,
+                                    &mut length_unit_conflict,
+                                    code,
+                                ),
+                                (9, Some(code)) => observe_unit_code(
+                                    &mut angle_unit_code,
+                                    &mut angle_unit_conflict,
+                                    code,
+                                ),
                                 _ => {}
                             }
                         }
@@ -263,6 +273,8 @@ fn decode_container<'a>(
                                     bytes,
                                     media_type,
                                 )?);
+                            } else {
+                                dropped_previews += 1;
                             }
                         }
                         properties.push(PropertyRecord {
@@ -987,6 +999,7 @@ fn decode_container<'a>(
         history_nodes.extend(crate::assembly::work_geometry::nodes(
             ctx,
             &assembly_design,
+            &mut body.losses,
         )?);
     }
     let mut stored_body_losses = Vec::new();
@@ -1256,19 +1269,7 @@ fn decode_container<'a>(
             .loss(),
         );
     }
-    losses.extend(dialect_loss(&matched, &recovery));
-    if let Some(kernel) = ir
-        .source
-        .as_ref()
-        .and_then(SourceMeta::dialects)
-        .and_then(|layers| {
-            layers
-                .iter()
-                .find(|matched| matched.format() == cadmpeg_asm::dialect::registry_ids::FORMAT)
-        })
-    {
-        losses.extend(kernel_dialect_loss(kernel));
-    }
+    losses.extend(classified.losses);
     let mut changed_solid_stats = None;
     if document_kind == DocumentKind::Assembly
         && !ctx.container_only()
@@ -1796,6 +1797,18 @@ fn decode_container<'a>(
                 "The control characters in the document {name} are left out of its source attribute."
             ))
         }));
+        if length_unit_conflict || angle_unit_conflict {
+            losses.push(
+                InventorLossCode::ParameterDisplayUnitConflict.note(
+                    "Conflicting _Private Model Information display unit codes were withheld.",
+                ),
+            );
+        }
+        if dropped_previews != 0 {
+            losses.push(InventorLossCode::MetadataPropertyUnmapped.note(format!(
+                "Retained {dropped_previews} preview property value(s) with an unrecognized image encoding."
+            )));
+        }
         if metadata.unmapped != 0 {
             losses.push(InventorLossCode::MetadataPropertyUnmapped.note(format!(
                 "Retained {} property value(s) without neutral metadata mapping.",
@@ -1817,18 +1830,11 @@ fn decode_container<'a>(
                         .loss(),
                     );
                 }
-                if ir.model.appearances.is_empty() {
-                    if !protein_members_unread {
-                        losses
-                            .push(InventorLossCode::ProteinAppearanceAbsent.note(
-                                "The Protein package contains no decoded appearance assets.",
-                            ));
-                    }
-                } else if presentation_projection.unresolved_defaults != 0 {
-                    losses.push(InventorLossCode::AppearanceDefaultUnresolved.note(format!(
-                        "Could not resolve {} PmApp document-default appearance assignment(s).",
-                        presentation_projection.unresolved_defaults
-                    )));
+                if ir.model.appearances.is_empty() && !protein_members_unread {
+                    losses.push(
+                        InventorLossCode::ProteinAppearanceAbsent
+                            .note("The Protein package contains no decoded appearance assets."),
+                    );
                 }
                 if !material_catalog.ambiguous_textures.is_empty() {
                     losses.push(InventorLossCode::ProteinGuidAmbiguous.note(format!(
@@ -1856,6 +1862,12 @@ fn decode_container<'a>(
                 }
             }
             ProteinState::Absent | ProteinState::Empty { .. } | ProteinState::Malformed { .. } => {}
+        }
+        if presentation_projection.unresolved_defaults != 0 {
+            losses.push(InventorLossCode::AppearanceDefaultUnresolved.note(format!(
+                "Could not resolve {} PmApp document-default appearance assignment(s).",
+                presentation_projection.unresolved_defaults
+            )));
         }
         if presentation_projection.additional_style_bindings != 0 {
             losses.push(InventorLossCode::AppearanceAdditionalStyleNative.note(format!(
@@ -2451,20 +2463,23 @@ fn decode_container<'a>(
         }
     }
     if document_kind != DocumentKind::Part && ctx.depth() >= DecodeDepth::Design {
-        if let Some(projected) = &projected {
-            crate::design_v11::omissions::charge_unprojected(
-                &ir,
-                crate::design_v11::Reads {
-                    parameters: &projected.parameters,
-                    sketches: &projected.sketches.reads,
-                    nodes: Nodes {
-                        nodes: &history_nodes,
-                        operations: &projected_operations,
-                    },
+        let reads = match &projected {
+            Some(projected) => crate::design_v11::Reads {
+                parameters: &projected.parameters,
+                sketches: &projected.sketches.reads,
+                nodes: Nodes {
+                    nodes: &history_nodes,
+                    operations: &projected_operations,
                 },
-                &mut body.losses,
-            );
-        }
+            },
+            None => crate::design_v11::Reads::EMPTY,
+        };
+        crate::design_v11::omissions::charge_unprojected(
+            &ir,
+            reads,
+            &spatial_inventory.records,
+            &mut body.losses,
+        );
     }
     body.coverage.record(
         crate::coverage::DESIGN_UNPRODUCED_BODIES,
@@ -3534,25 +3549,38 @@ fn apply_kernel_header(
     );
 }
 
+fn observe_unit_code(slot: &mut Option<i64>, conflict: &mut bool, code: i64) {
+    if *conflict {
+        return;
+    }
+    match *slot {
+        Some(existing) if existing != code => {
+            *slot = None;
+            *conflict = true;
+        }
+        Some(_) => {}
+        None => *slot = Some(code),
+    }
+}
+
 fn admit_ufrx_record<T>(
     ctx: &DecodeContext<'_>,
     admitted: Result<T, String>,
     (scope, record): (&str, Option<&str>),
     rejected: &mut Rejections,
 ) -> Result<Option<T>, CodecError> {
-    match admitted {
-        Ok(record) => {
-            admit_native_items(ctx, 1)?;
-            Ok(Some(record))
-        }
-        Err(detail) => {
+    admit_or_issue(
+        ctx,
+        admitted,
+        "admit Inventor native record",
+        |detail| {
             if let Some(record) = record {
                 rejected.records.push((record.to_owned(), detail.clone()));
             }
-            rejected.issues.push(structural_issue(ctx, scope, &detail)?);
-            Ok(None)
-        }
-    }
+            structural_issue(ctx, scope, &detail)
+        },
+        &mut rejected.issues,
+    )
 }
 
 #[derive(Default)]
@@ -3596,23 +3624,22 @@ fn admit_assembly_placement(
 ) -> Result<Option<AssemblyPlacementRecord>, CodecError> {
     let segment_token = wire.segment_token.clone();
     let record_ordinal = wire.record_ordinal;
-    match AssemblyPlacementRecord::try_from(wire) {
-        Ok(record) => {
-            ctx.charge_entities(1, "admit Inventor native assembly placement")?;
-            Ok(Some(record))
-        }
-        Err(detail) => {
+    admit_or_issue(
+        ctx,
+        AssemblyPlacementRecord::try_from(wire),
+        "admit Inventor native assembly placement",
+        |detail| {
             ctx.charge_entities(1, "admit Inventor placement conversion issue")?;
-            issues.push(RecordIssue {
+            Ok(RecordIssue {
                 family: RecordIssueFamily::Assembly,
                 segment_token: cadmpeg_ir::ids::IdentityKey::try_new(segment_token)
                     .map_err(CodecError::malformed)?,
                 record_ordinal,
                 detail,
-            });
-            Ok(None)
-        }
-    }
+            })
+        },
+        issues,
+    )
 }
 
 fn structural_issue(

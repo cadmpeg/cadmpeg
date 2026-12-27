@@ -335,9 +335,9 @@ pub(crate) fn operands<'a>(
             .ok_or(NativeReason::Axis)?;
     let mut axis = Axis {
         origin: FinitePoint3::new(Point3::new(
-            origin[0] * 10.0,
-            origin[1] * 10.0,
-            origin[2] * 10.0,
+            origin[0] * crate::units::MM_PER_CM,
+            origin[1] * crate::units::MM_PER_CM,
+            origin[2] * crate::units::MM_PER_CM,
         ))
         .ok_or(NativeReason::Axis)?,
         direction: NonzeroVector3::from(direction_vector),

@@ -24,9 +24,7 @@ use crate::pmdc::{
     type_id_string, u32_list, PmDcContentHeader, PmDcReferenceList, PmDcU32List,
 };
 use crate::reader::Cursor;
-use crate::record_identity::{
-    history_feature_id, push_identity, push_record, Located, RecordPayload,
-};
+use crate::record_identity::{history_feature_id, Located, RecordPayload, RecordSink};
 use crate::record_issue::{RecordIssue, RecordIssueFamily};
 use crate::rse::{RseInventory, SegmentKind};
 use crate::sketch::read::{ReadEntity, ReadSketch};
@@ -672,60 +670,37 @@ pub(crate) fn inventory(
             if segment.kind == SegmentKind::PmBRep && record.type_id != KERNEL_ENTITY_LINK_TYPE {
                 continue;
             }
+            let sink = RecordSink::new(
+                ctx,
+                segment.pair.token.key(),
+                record.type_id,
+                record.ordinal,
+            );
             let parsed = match record.type_id {
                 sheet_metal::style::TYPE if sheet_metal::style::prefix_len(version).is_none() => {
                     inventory.unread_style_versions.insert(version);
                     Ok(())
                 }
-                sheet_metal::style::TYPE => sheet_metal::style::parse(ctx, record.payload, version)
-                    .and_then(|style| {
-                        push_record(
-                            ctx,
-                            &mut inventory.sheet_metal_styles,
-                            style,
-                            record.type_id,
-                            segment.pair.token.key(),
-                            record.ordinal,
-                            "admit Inventor sheet-metal style",
-                        )
-                    }),
-                sheet_metal::flange::TYPE | sheet_metal::flange::CONTOUR_TYPE => {
-                    sheet_metal::flange::parse(record.payload, version).and_then(|flange| {
-                        push_record(
-                            ctx,
-                            &mut inventory.sheet_metal_flanges,
-                            flange,
-                            record.type_id,
-                            segment.pair.token.key(),
-                            record.ordinal,
-                            "admit Inventor sheet-metal flange",
-                        )
-                    })
-                }
-                revolve::DIMENSION_TYPE => {
-                    revolve::parse_dimension(ctx, record.payload).and_then(|dimension| {
-                        push_record(
-                            ctx,
-                            &mut inventory.dimensions,
-                            dimension,
-                            record.type_id,
-                            segment.pair.token.key(),
-                            record.ordinal,
-                            "admit Inventor feature dimension",
-                        )
-                    })
-                }
-                FEATURE_TYPE => parse_feature(record.payload, version).and_then(|feature| {
-                    push_record(
-                        ctx,
-                        &mut inventory.features,
-                        feature,
-                        record.type_id,
-                        segment.pair.token.key(),
-                        record.ordinal,
-                        "admit Inventor PmDc feature record",
-                    )
-                }),
+                sheet_metal::style::TYPE => sink.admit(
+                    &mut inventory.sheet_metal_styles,
+                    sheet_metal::style::parse(ctx, record.payload, version),
+                    "admit Inventor sheet-metal style",
+                ),
+                sheet_metal::flange::TYPE | sheet_metal::flange::CONTOUR_TYPE => sink.admit(
+                    &mut inventory.sheet_metal_flanges,
+                    sheet_metal::flange::parse(record.payload, version),
+                    "admit Inventor sheet-metal flange",
+                ),
+                revolve::DIMENSION_TYPE => sink.admit(
+                    &mut inventory.dimensions,
+                    revolve::parse_dimension(ctx, record.payload),
+                    "admit Inventor feature dimension",
+                ),
+                FEATURE_TYPE => sink.admit(
+                    &mut inventory.features,
+                    parse_feature(record.payload, version),
+                    "admit Inventor PmDc feature record",
+                ),
                 RECTANGULAR_PATTERN_FEATURE_TYPE
                 | MIRROR_FEATURE_TYPE
                 | CIRCULAR_PATTERN_FEATURE_TYPE => {
@@ -736,40 +711,22 @@ pub(crate) fn inventory(
                     } else {
                         PmDcPatternFamily::Mirror
                     };
-                    parse_pattern_feature(record.payload, version, family).and_then(|feature| {
-                        push_record(
-                            ctx,
-                            &mut inventory.pattern_features,
-                            feature,
-                            record.type_id,
-                            segment.pair.token.key(),
-                            record.ordinal,
-                            "admit Inventor PmDc pattern feature record",
-                        )
-                    })
+                    sink.admit(
+                        &mut inventory.pattern_features,
+                        parse_pattern_feature(record.payload, version, family),
+                        "admit Inventor PmDc pattern feature record",
+                    )
                 }
-                END_OF_FEATURES_TYPE => {
-                    parse_terminator(record.payload, version).and_then(|terminator| {
-                        push_record(
-                            ctx,
-                            &mut inventory.terminators,
-                            terminator,
-                            record.type_id,
-                            segment.pair.token.key(),
-                            record.ordinal,
-                            "admit Inventor PmDc feature terminator record",
-                        )
-                    })
-                }
+                END_OF_FEATURES_TYPE => sink.admit(
+                    &mut inventory.terminators,
+                    parse_terminator(record.payload, version),
+                    "admit Inventor PmDc feature terminator record",
+                ),
                 thread::TYPE if thread::definition_version_supported(version) => {
                     match thread::parse(ctx, record.payload, version) {
-                        Ok(definition) => push_record(
-                            ctx,
+                        Ok(definition) => sink.push(
                             &mut inventory.thread_definitions,
                             definition,
-                            record.type_id,
-                            segment.pair.token.key(),
-                            record.ordinal,
                             "admit Inventor thread definition",
                         ),
                         Err(error) if matches!(error, CodecError::ResourceLimit(_)) => Err(error),
@@ -780,77 +737,39 @@ pub(crate) fn inventory(
                         }
                     }
                 }
-                FEATURE_LABEL_TYPE => parse_label(ctx, record.payload, version).and_then(|label| {
-                    push_record(
-                        ctx,
-                        &mut inventory.labels,
-                        label,
-                        record.type_id,
-                        segment.pair.token.key(),
-                        record.ordinal,
-                        "admit Inventor PmDc feature label record",
-                    )
-                }),
-                ENTITY_STYLE_LINK_TYPE => parse_entity_style_link(record.payload, version)
-                    .and_then(|link| {
-                        push_record(
-                            ctx,
-                            &mut inventory.entity_style_links,
-                            link,
-                            record.type_id,
-                            segment.pair.token.key(),
-                            record.ordinal,
-                            "admit Inventor PmDc entity style link record",
-                        )
-                    }),
-                KERNEL_ENTITY_LINK_TYPE => parse_kernel_entity_link(record.payload, version)
-                    .and_then(|link| {
-                        push_record(
-                            ctx,
-                            &mut inventory.kernel_entity_links,
-                            link,
-                            record.type_id,
-                            segment.pair.token.key(),
-                            record.ordinal,
-                            "admit Inventor PmDc kernel entity link record",
-                        )
-                    }),
-                WORK_PLANE_TYPE => parse_work_plane(record.payload, version).and_then(|plane| {
-                    push_record(
-                        ctx,
-                        &mut inventory.work_planes,
-                        plane,
-                        record.type_id,
-                        segment.pair.token.key(),
-                        record.ordinal,
-                        "admit Inventor PmDc work plane record",
-                    )
-                }),
-                ORIGIN_FOLDER_TYPE => push_identity(
-                    ctx,
+                FEATURE_LABEL_TYPE => sink.admit(
+                    &mut inventory.labels,
+                    parse_label(ctx, record.payload, version),
+                    "admit Inventor PmDc feature label record",
+                ),
+                ENTITY_STYLE_LINK_TYPE => sink.admit(
+                    &mut inventory.entity_style_links,
+                    parse_entity_style_link(record.payload, version),
+                    "admit Inventor PmDc entity style link record",
+                ),
+                KERNEL_ENTITY_LINK_TYPE => sink.admit(
+                    &mut inventory.kernel_entity_links,
+                    parse_kernel_entity_link(record.payload, version),
+                    "admit Inventor PmDc kernel entity link record",
+                ),
+                WORK_PLANE_TYPE => sink.admit(
+                    &mut inventory.work_planes,
+                    parse_work_plane(record.payload, version),
+                    "admit Inventor PmDc work plane record",
+                ),
+                ORIGIN_FOLDER_TYPE => sink.identity(
                     &mut inventory.origin_folders,
-                    record.type_id,
-                    segment.pair.token.key(),
-                    record.ordinal,
                     "admit Inventor PmDc origin folder record",
                 ),
-                USER_COORDINATE_SYSTEM_TYPE => push_identity(
-                    ctx,
+                USER_COORDINATE_SYSTEM_TYPE => sink.identity(
                     &mut inventory.user_coordinate_systems,
-                    record.type_id,
-                    segment.pair.token.key(),
-                    record.ordinal,
                     "admit Inventor PmDc user coordinate system record",
                 ),
                 SURFACE_TYPE => parse_surface(record.payload, version).and_then(|surface| {
                     surface.map_or(Ok(()), |surface| {
-                        push_record(
-                            ctx,
+                        sink.push(
                             &mut inventory.properties,
                             surface,
-                            record.type_id,
-                            segment.pair.token.key(),
-                            record.ordinal,
                             "admit Inventor PmDc surface record",
                         )
                     })
@@ -860,17 +779,11 @@ pub(crate) fn inventory(
                     .map_or_else(
                         || Ok(()),
                         |parser| {
-                            parser(ctx, record.payload, version).and_then(|property| {
-                                push_record(
-                                    ctx,
-                                    &mut inventory.properties,
-                                    property,
-                                    record.type_id,
-                                    segment.pair.token.key(),
-                                    record.ordinal,
-                                    "admit Inventor PmDc feature property record",
-                                )
-                            })
+                            sink.admit(
+                                &mut inventory.properties,
+                                parser(ctx, record.payload, version),
+                                "admit Inventor PmDc feature property record",
+                            )
                         },
                     ),
             };
@@ -4371,9 +4284,9 @@ fn extent_target_point(
     Some(ExtentPoint {
         native: record.id(),
         origin: Point3::new(
-            origin[0].get() * 10.0,
-            origin[1].get() * 10.0,
-            origin[2].get() * 10.0,
+            origin[0].get() * crate::units::MM_PER_CM,
+            origin[1].get() * crate::units::MM_PER_CM,
+            origin[2].get() * crate::units::MM_PER_CM,
         ),
     })
 }
@@ -4540,9 +4453,9 @@ fn target_plane(
     let u_axis = vector(u_axis);
     let plane = operation::PlaneFrame::new(
         Point3::new(
-            origin[0].get() * 10.0,
-            origin[1].get() * 10.0,
-            origin[2].get() * 10.0,
+            origin[0].get() * crate::units::MM_PER_CM,
+            origin[1].get() * crate::units::MM_PER_CM,
+            origin[2].get() * crate::units::MM_PER_CM,
         ),
         u_axis.cross(vector(v_axis)),
         u_axis,

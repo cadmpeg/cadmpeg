@@ -24,10 +24,11 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::FiniteReal;
 
 use crate::compact_matrix::CompactMatrix;
+use crate::native::AssemblyConstraintGeometryRecord as GeometryCopy;
 use crate::reader::Cursor;
 use crate::record_issue::{RecordIssue, RecordIssueFamily};
 use crate::records::RseRecordTable;
-use crate::rse::{DatabaseState, RecordReferenceTargets, RseInventory, SegmentKind};
+use crate::rse::{DatabaseState, RseInventory, SegmentKind};
 
 pub(crate) const CONSTRAINT_NODE_TYPE: [u8; 16] = [
     0x47, 0xf0, 0x86, 0x4e, 0xd1, 0x11, 0xc3, 0x6c, 0x00, 0x08, 0x5c, 0xbb, 0x0f, 0xed, 0xdc, 0x09,
@@ -219,44 +220,6 @@ pub(crate) struct ConstraintSide<'a> {
     pub(crate) suffix: View<'a>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) enum GeometryCopy {
-    Plane {
-        origin: [f64; 3],
-        u: [f64; 3],
-        v: [f64; 3],
-    },
-    Line {
-        point: [f64; 3],
-        direction: [f64; 3],
-    },
-    Direction {
-        direction: [f64; 3],
-    },
-    Point {
-        point: [f64; 3],
-    },
-    Circle {
-        centre: [f64; 3],
-        normal: [f64; 3],
-        major: [f64; 3],
-        radius: f64,
-    },
-    Cylinder {
-        radius: f64,
-        point: [f64; 3],
-        axis: [f64; 3],
-    },
-    /// A right-handed frame: origin and the x, y, and z axes.
-    Frame {
-        origin: [f64; 3],
-        x_axis: [f64; 3],
-        y_axis: [f64; 3],
-        z_axis: [f64; 3],
-    },
-    Unread,
-}
-
 #[derive(Debug, Clone)]
 pub(crate) struct ParameterHolder {
     pub(crate) role: u16,
@@ -329,40 +292,7 @@ struct PartialNode<'a> {
     suffix: View<'a>,
 }
 
-#[derive(Debug, Clone, Copy)]
-struct RecordRef<'a> {
-    ordinal: u32,
-    type_id: [u8; 16],
-    payload: View<'a>,
-}
-
-struct Segment<'a> {
-    token: String,
-    targets: RecordReferenceTargets,
-    by_ordinal: HashMap<u32, RecordRef<'a>>,
-}
-
-impl<'a> Segment<'a> {
-    fn new(token: &str, version: Option<u8>, records: Vec<RecordRef<'a>>) -> Self {
-        let mut targets = RecordReferenceTargets::default();
-        if let Some(version) = version {
-            targets.add_segment(token, version, records.iter().map(|record| record.ordinal));
-        }
-        let by_ordinal = records
-            .into_iter()
-            .map(|record| (record.ordinal, record))
-            .collect();
-        Self {
-            token: token.to_owned(),
-            targets,
-            by_ordinal,
-        }
-    }
-
-    fn resolve(&self, reference: u32) -> Option<u32> {
-        self.targets.resolve(&self.token, reference)
-    }
-}
+use super::{SegmentIndex as Segment, SegmentRecord as RecordRef};
 
 fn read_segment<'a>(
     ctx: &DecodeContext<'a>,
@@ -373,19 +303,7 @@ fn read_segment<'a>(
     epoch: Epoch,
     inventory: &mut ConstraintInventory<'a>,
 ) -> Result<(), CodecError> {
-    let segment = Segment::new(
-        token,
-        version,
-        table
-            .records
-            .iter()
-            .map(|record| RecordRef {
-                ordinal: record.ordinal,
-                type_id: record.type_id,
-                payload: record.payload,
-            })
-            .collect(),
-    );
+    let segment = Segment::new(token, version, table);
     let mut partials = Vec::new();
     for record in &table.records {
         let frame = RecordRef {
@@ -1169,7 +1087,7 @@ mod tests {
                 )
             })
             .collect();
-        let mut targets = RecordReferenceTargets::default();
+        let mut targets = crate::rse::RecordReferenceTargets::default();
         let count = u32::try_from(records.len()).expect("record count fits u32");
         targets.count_segment("t", (0..count).collect::<Vec<_>>());
         let segment = Segment {

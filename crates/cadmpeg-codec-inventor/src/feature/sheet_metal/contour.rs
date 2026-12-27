@@ -29,7 +29,7 @@ use crate::pmdc::PmDcReference;
 
 pub(in crate::feature) mod attachment;
 
-const INTERNAL_CM_TO_MM: f64 = 10.0;
+use crate::units::MM_PER_CM;
 
 const RESERVED_SLOTS: [usize; 3] = [5, 6, 14];
 const CORNER_SHARED: [(usize, usize); 4] = [(9, 0), (12, 3), (0, 4), (15, 6)];
@@ -147,7 +147,7 @@ pub(crate) struct ContourOperands {
 pub(crate) fn travel_length(value: &crate::design::ParameterValue) -> Option<Length> {
     match value {
         crate::design::ParameterValue::Length(length) => Some(*length),
-        crate::design::ParameterValue::Real(value) => Length::new(value.get() * INTERNAL_CM_TO_MM),
+        crate::design::ParameterValue::Real(value) => Length::new(value.get() * MM_PER_CM),
         crate::design::ParameterValue::Angle(_) => None,
     }
 }

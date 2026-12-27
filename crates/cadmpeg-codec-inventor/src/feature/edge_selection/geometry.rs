@@ -21,12 +21,7 @@ use cadmpeg_ir::units::UnitVector3;
 
 use super::{is_edge, EdgeName, Selector};
 
-const CM_TO_MM: f64 = 10.0;
-const EPS_EDGE_REVISION_POINT_MM: f64 = 1.0e-5;
-const EPS_ELLIPSE_FRAME: f64 = 1.0e-6;
-const EPS_ELLIPSE_RANGE: f64 = 1.0e-9;
-
-const EPS_SAME_TANGENT: f64 = 1.0e-6;
+use crate::units::{EPS_COARSE, EPS_EXACT, EPS_POINT_MM, MM_PER_CM};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct EdgeGeometry {
@@ -38,16 +33,15 @@ pub(crate) struct EdgeGeometry {
 
 impl EdgeGeometry {
     pub(super) fn same_as(&self, other: &Self) -> bool {
-        let near = |a: FinitePoint3, b: FinitePoint3| {
-            a.as_raw().distance(*b.as_raw()) <= EPS_EDGE_REVISION_POINT_MM
-        };
+        let near =
+            |a: FinitePoint3, b: FinitePoint3| a.as_raw().distance(*b.as_raw()) <= EPS_POINT_MM;
         let (a, b) = (self.tangent.as_raw(), other.tangent.as_raw());
         near(self.start, other.start)
             && near(self.end, other.end)
             && near(self.interior, other.interior)
-            && (a.x - b.x).abs() <= EPS_SAME_TANGENT
-            && (a.y - b.y).abs() <= EPS_SAME_TANGENT
-            && (a.z - b.z).abs() <= EPS_SAME_TANGENT
+            && (a.x - b.x).abs() <= EPS_COARSE
+            && (a.y - b.y).abs() <= EPS_COARSE
+            && (a.z - b.z).abs() <= EPS_COARSE
     }
 }
 
@@ -58,7 +52,7 @@ fn position(record: &Record) -> Option<FinitePoint3> {
     let Token::Position([x, y, z]) = record.chunk(3)? else {
         return None;
     };
-    FinitePoint3::new(Point3::new(x * CM_TO_MM, y * CM_TO_MM, z * CM_TO_MM))
+    FinitePoint3::new(Point3::new(x * MM_PER_CM, y * MM_PER_CM, z * MM_PER_CM))
 }
 
 fn endpoints(
@@ -87,11 +81,9 @@ fn vertex_tolerance(edge: &Record, records: &HashMap<i64, &Record>, slot: usize)
         let Token::Double(tolerance) = vertex.chunk(8)? else {
             return None;
         };
-        (tolerance.is_finite() && *tolerance > 0.0).then_some(tolerance * CM_TO_MM)
+        (tolerance.is_finite() && *tolerance > 0.0).then_some(tolerance * MM_PER_CM)
     })();
-    stored.map_or(EPS_EDGE_REVISION_POINT_MM, |tolerance| {
-        tolerance.max(EPS_EDGE_REVISION_POINT_MM)
-    })
+    stored.map_or(EPS_POINT_MM, |tolerance| tolerance.max(EPS_POINT_MM))
 }
 
 pub(super) fn revision(
@@ -153,7 +145,7 @@ fn spline(
     let near = |a: FinitePoint3, b: FinitePoint3, tolerance: f64| {
         a.as_raw().distance(*b.as_raw()) <= tolerance
     };
-    if near(start, end, EPS_EDGE_REVISION_POINT_MM) || carrier.head() != "intcurve" {
+    if near(start, end, EPS_POINT_MM) || carrier.head() != "intcurve" {
         return Ok(None);
     }
     let decoded = match procedural_curve_resolving_refs(ctx, &carrier.tokens, subtypes) {
@@ -255,8 +247,8 @@ fn ellipse(edge: &Record, records: &HashMap<i64, &Record>) -> Option<EdgeGeometr
     if !ratio.is_finite()
         || *ratio == 0.0
         || !(major_length.is_finite() && major_length > 0.0)
-        || (normal.norm() - 1.0).abs() > EPS_ELLIPSE_FRAME
-        || (normal.dot(major) / major_length).abs() > EPS_ELLIPSE_FRAME
+        || (normal.norm() - 1.0).abs() > EPS_COARSE
+        || (normal.dot(major) / major_length).abs() > EPS_COARSE
     {
         return None;
     }
@@ -272,7 +264,7 @@ fn ellipse(edge: &Record, records: &HashMap<i64, &Record>) -> Option<EdgeGeometr
     let span = last - first;
     if !(first.is_finite() && last.is_finite())
         || span <= 0.0
-        || span > std::f64::consts::TAU + EPS_ELLIPSE_FRAME
+        || span > std::f64::consts::TAU + EPS_COARSE
     {
         return None;
     }
@@ -281,8 +273,8 @@ fn ellipse(edge: &Record, records: &HashMap<i64, &Record>) -> Option<EdgeGeometr
     } else {
         (*first, *last)
     };
-    if low.is_some_and(|low| u_low < low - EPS_ELLIPSE_RANGE)
-        || high.is_some_and(|high| u_high > high + EPS_ELLIPSE_RANGE)
+    if low.is_some_and(|low| u_low < low - EPS_EXACT)
+        || high.is_some_and(|high| u_high > high + EPS_EXACT)
     {
         return None;
     }
@@ -290,9 +282,9 @@ fn ellipse(edge: &Record, records: &HashMap<i64, &Record>) -> Option<EdgeGeometr
         let u = sign * t;
         let offset = major.scale(u.cos()) + minor.scale(u.sin());
         FinitePoint3::new(Point3::new(
-            (center.x + offset.x) * CM_TO_MM,
-            (center.y + offset.y) * CM_TO_MM,
-            (center.z + offset.z) * CM_TO_MM,
+            (center.x + offset.x) * MM_PER_CM,
+            (center.y + offset.y) * MM_PER_CM,
+            (center.z + offset.z) * MM_PER_CM,
         ))
     };
     let near = |a: FinitePoint3, b: FinitePoint3, tolerance: f64| {
@@ -340,9 +332,9 @@ pub(super) fn line(edge: &Record, records: &HashMap<i64, &Record>) -> Option<Edg
     }
     let at = |t: f64| {
         FinitePoint3::new(Point3::new(
-            (x + sign * t * dx) * CM_TO_MM,
-            (y + sign * t * dy) * CM_TO_MM,
-            (z + sign * t * dz) * CM_TO_MM,
+            (x + sign * t * dx) * MM_PER_CM,
+            (y + sign * t * dy) * MM_PER_CM,
+            (z + sign * t * dz) * MM_PER_CM,
         ))
     };
     let near = |a: FinitePoint3, b: FinitePoint3, tolerance: f64| {

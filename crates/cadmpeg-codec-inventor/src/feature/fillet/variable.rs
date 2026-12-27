@@ -179,9 +179,9 @@ pub(in crate::feature) fn read(
                 return Err(NativeReason::StationPoint);
             };
             let point = cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
-                origin[0].get() * 10.0,
-                origin[1].get() * 10.0,
-                origin[2].get() * 10.0,
+                origin[0].get() * crate::units::MM_PER_CM,
+                origin[1].get() * crate::units::MM_PER_CM,
+                origin[2].get() * crate::units::MM_PER_CM,
             ))
             .ok_or(NativeReason::StationPoint)?;
             let value = length_reference(

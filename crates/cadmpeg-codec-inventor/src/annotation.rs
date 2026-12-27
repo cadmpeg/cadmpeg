@@ -49,8 +49,8 @@ use names::{
     EDGE_NAME, EDGE_SKETCH_NAME, EDGE_SKETCH_NAME_ALT,
 };
 use records::{
-    axis_selector, datum_feature, datum_frame, edge_selector, face_selector, frame_owner,
-    frame_row, geometry_link, leader_box, leader_owner, leader_text, naming_table, owner, relation,
+    datum_feature, datum_frame, face_selector, frame_owner, frame_row, geometry_link,
+    item_selector, leader_box, leader_owner, leader_text, naming_table, owner, relation,
     relation_intent_offset, tolerance_feature, tolerance_owner, value, Measure, RecessKind, Record,
     RowDatums, Segment, Selected, Selector, Shown, ThreadNote, ToleranceFeature, Value,
     AXIS_SELECTOR, DATUM_FEATURE, DATUM_FRAME, DATUM_OWNER, EDGE_ITEM, EDGE_SELECTOR,
@@ -59,7 +59,7 @@ use records::{
     TEXT_TYPE, TOLERANCE_DEVIATION, TOLERANCE_FEATURE, TOLERANCE_SYMMETRIC, WORK_AXIS,
 };
 
-const MILLIMETRES_PER_CENTIMETRE: f64 = 10.0;
+use crate::units::MM_PER_CM as MILLIMETRES_PER_CENTIMETRE;
 const EDGE_SELECTOR_TAIL_LEN: usize = 13;
 const AXIS_SELECTOR_TAIL_LEN: usize = 12;
 /// The basic minor diameter of an ISO metric internal thread is its major
@@ -219,7 +219,14 @@ impl Joins {
                     }
                 }
             }
-            EDGE_SELECTOR => match edge_selector(segment, payload) {
+            EDGE_SELECTOR => match item_selector(
+                segment,
+                payload,
+                Selected::Edge,
+                &[EDGE_ITEM, WORK_AXIS],
+                true,
+                "edge selector",
+            ) {
                 Ok(selector) => self
                     .selectors
                     .entry(selector.item)
@@ -235,7 +242,14 @@ impl Joins {
                     }
                 }
             },
-            AXIS_SELECTOR => match axis_selector(segment, payload) {
+            AXIS_SELECTOR => match item_selector(
+                segment,
+                payload,
+                Selected::AxisFace,
+                &[WORK_AXIS],
+                false,
+                "axis selector",
+            ) {
                 Ok(selector) => self
                     .selectors
                     .entry(selector.item)
@@ -818,11 +832,9 @@ fn row_id(segment: &Segment<'_>, key: &str) -> Result<PmiId, CodecError> {
 fn targets(scope: &Scope<'_, '_, '_>, intents: &[u32], outcome: &mut Outcome) -> Vec<PmiTarget> {
     let mut targets = Vec::new();
     for intent in intents {
-        if scope.joins.failed_intents.contains(intent) {
-            outcome.unresolved_targets += 1;
-        }
+        let failed = scope.joins.failed_intents.contains(intent);
         let resolved = intent_targets(scope, *intent);
-        if resolved.is_empty() {
+        if failed || resolved.is_empty() {
             outcome.unresolved_targets += 1;
         }
         for target in resolved {

@@ -212,28 +212,19 @@ pub(crate) fn admit(
         };
         let token = segment.pair.token.key();
         for record in &table.records {
+            let sink =
+                crate::record_identity::RecordSink::new(ctx, token, record.type_id, record.ordinal);
             let parsed = match record.type_id {
-                RULE_TYPE if version_supported(version) => parse_rule(ctx, record.payload, version)
-                    .and_then(|rule| {
-                        crate::record_identity::push_record(
-                            ctx,
-                            rules,
-                            rule,
-                            record.type_id,
-                            token,
-                            record.ordinal,
-                            "admit Inventor unfold rule",
-                        )
-                    }),
+                RULE_TYPE if version_supported(version) => sink.admit(
+                    rules,
+                    parse_rule(ctx, record.payload, version),
+                    "admit Inventor unfold rule",
+                ),
                 SELECTION_TYPE => parse_selection(ctx, record.payload).and_then(|selection| {
                     selection.map_or(Ok(()), |selection| {
-                        crate::record_identity::push_record(
-                            ctx,
+                        sink.push(
                             selections,
                             selection,
-                            record.type_id,
-                            token,
-                            record.ordinal,
                             "admit Inventor unfold-rule selection",
                         )
                     })

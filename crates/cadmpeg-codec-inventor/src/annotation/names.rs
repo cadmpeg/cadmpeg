@@ -212,8 +212,7 @@ pub(super) struct Axis {
     pub(super) span: Vector3,
 }
 
-const EPS_COAXIAL_OFFSET_MM: f64 = 1e-6;
-const EPS_COAXIAL_SINE: f64 = 1e-9;
+use crate::units::{EPS_COARSE, EPS_EXACT};
 
 #[derive(Default)]
 pub(super) struct BodyNames<'m> {
@@ -340,13 +339,13 @@ impl<'m> BodyNames<'m> {
         let length = axis.span.norm();
         self.cylinders.get(face).is_some_and(|cylinder| {
             length > 0.0
-                && axis.span.cross(cylinder.span).norm() <= EPS_COAXIAL_SINE * length
+                && axis.span.cross(cylinder.span).norm() <= EPS_EXACT * length
                 && axis
                     .origin
                     .vector_from(cylinder.origin)
                     .cross(cylinder.span)
                     .norm()
-                    <= EPS_COAXIAL_OFFSET_MM
+                    <= EPS_COARSE
         })
     }
 }
@@ -409,24 +408,32 @@ pub(super) fn generated_name(
     })
 }
 
-pub(super) fn edge_name(payload: View<'_>) -> Result<Option<[u32; 2]>, CodecError> {
+fn edge_name_prefix<'a>(
+    payload: View<'a>,
+    label: &str,
+) -> Result<(Cursor<'a>, Vec<(i64, i64)>), CodecError> {
     let mut cursor = Cursor::new(payload);
     name_prefix(&mut cursor, EDGE_FORM)?;
     cursor.u32_array::<4>("edge-name leading pairs")?;
     cursor.u8("edge-name flag")?;
-    pair_list(&mut cursor)?;
+    let makers = pair_list(&mut cursor)?;
     let near = usize::try_from(cursor.u32("edge-name near count")?)
-        .map_err(|_| CodecError::malformed("Inventor edge-name near count is too large"))?;
+        .map_err(|_| CodecError::malformed(format!("Inventor {label} near count is too large")))?;
     if near > cursor.remaining() / 9 {
-        return Err(CodecError::malformed(
-            "Inventor edge-name near count exceeds the record",
-        ));
+        return Err(CodecError::malformed(format!(
+            "Inventor {label} near count exceeds the record"
+        )));
     }
     for _ in 0..near {
         cursor.reference("edge-name near context")?;
         cursor.u32("edge-name near key")?;
         cursor.u8("edge-name near role")?;
     }
+    Ok((cursor, makers))
+}
+
+pub(super) fn edge_name(payload: View<'_>) -> Result<Option<[u32; 2]>, CodecError> {
+    let (mut cursor, _) = edge_name_prefix(payload, "edge-name")?;
     if cursor.u32("edge-name face count")? != 2 {
         return Ok(None);
     }
@@ -461,23 +468,7 @@ impl EdgeSketchName {
 }
 
 pub(super) fn edge_sketch_name(payload: View<'_>) -> Result<EdgeSketchName, CodecError> {
-    let mut cursor = Cursor::new(payload);
-    name_prefix(&mut cursor, EDGE_FORM)?;
-    cursor.u32_array::<4>("edge-sketch-name leading pairs")?;
-    cursor.u8("edge-sketch-name flag")?;
-    let makers = pair_list(&mut cursor)?;
-    let near = usize::try_from(cursor.u32("edge-sketch-name near count")?)
-        .map_err(|_| CodecError::malformed("Inventor edge-sketch-name near count is too large"))?;
-    if near > cursor.remaining() / 9 {
-        return Err(CodecError::malformed(
-            "Inventor edge-sketch-name near count exceeds the record",
-        ));
-    }
-    for _ in 0..near {
-        cursor.reference("edge-sketch-name near context")?;
-        cursor.u32("edge-sketch-name near key")?;
-        cursor.u8("edge-sketch-name near role")?;
-    }
+    let (mut cursor, makers) = edge_name_prefix(payload, "edge-sketch-name")?;
     pair_list(&mut cursor)?;
     cursor.reference("edge-sketch-name context")?;
     cursor.u32("edge-sketch-name word")?;

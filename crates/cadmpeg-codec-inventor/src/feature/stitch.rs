@@ -32,7 +32,7 @@ pub(crate) const CONTROL_SLOTS: [usize; 2] = [3, 5];
 const TOLERANCE_SLOT: usize = 4;
 
 pub(crate) fn millimetres(parameter: &crate::design::PmDcParameter) -> Option<Length> {
-    Length::new(parameter.model_value.get() * 10.0)
+    Length::new(parameter.model_value.get() * crate::units::MM_PER_CM)
 }
 
 pub(crate) fn operation<'a>(

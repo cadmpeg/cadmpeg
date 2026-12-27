@@ -26,7 +26,7 @@ pub(crate) const SUPPRESSION_SLOT: usize = 1;
 
 const HEAD_SLOTS: usize = 6;
 
-const CENTIMETRE_TO_MILLIMETRE: f64 = 10.0;
+use crate::units::MM_PER_CM;
 
 fn tail(source: &PmDcPatternFeature) -> &[PmDcReference] {
     source.property_slots.get(HEAD_SLOTS..).unwrap_or_default()
@@ -118,9 +118,9 @@ fn axis_line(
     span: &[cadmpeg_ir::scalar::FiniteReal; 3],
 ) -> Option<(FinitePoint3, NonzeroVector3)> {
     let point = FinitePoint3::new(Point3::new(
-        origin[0].get() * CENTIMETRE_TO_MILLIMETRE,
-        origin[1].get() * CENTIMETRE_TO_MILLIMETRE,
-        origin[2].get() * CENTIMETRE_TO_MILLIMETRE,
+        origin[0].get() * MM_PER_CM,
+        origin[1].get() * MM_PER_CM,
+        origin[2].get() * MM_PER_CM,
     ))?;
     let direction =
         UnitVector3::normalized(Vector3::new(span[0].get(), span[1].get(), span[2].get()))?;

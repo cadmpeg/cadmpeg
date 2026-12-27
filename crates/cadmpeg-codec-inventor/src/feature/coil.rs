@@ -348,9 +348,9 @@ fn axis_frame(
     let sign = if reversed { -1.0 } else { 1.0 };
     let z = UnitVector3::normalized(Vector3::new(span[0] * sign, span[1] * sign, span[2] * sign))?;
     let origin = FinitePoint3::new(Point3::new(
-        origin[0] * 10.0,
-        origin[1] * 10.0,
-        origin[2] * 10.0,
+        origin[0] * crate::units::MM_PER_CM,
+        origin[1] * crate::units::MM_PER_CM,
+        origin[2] * crate::units::MM_PER_CM,
     ))?;
     let x = ReferenceRule::INVENTOR_COIL.direction(z);
     Some(Construction {

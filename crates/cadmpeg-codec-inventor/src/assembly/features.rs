@@ -25,7 +25,8 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use serde::{Deserialize, Serialize};
 
-use crate::assembly::changed_solids::{participant_body, SegmentRecords, PARTICIPANT_BODY_TYPE};
+use crate::assembly::changed_solids::{participant_body, PARTICIPANT_BODY_TYPE};
+use crate::assembly::SegmentIndex;
 use crate::pmdc::{PmDcReference, PmDcReferenceList};
 use crate::reader::Cursor;
 use crate::record_identity::{RecordIdentity, RecordPayload};
@@ -159,7 +160,7 @@ pub(crate) fn joins(
             continue;
         };
         let token = segment.pair.token.as_str();
-        let records = SegmentRecords::new(token, version, table);
+        let records = SegmentIndex::new(token, Some(version), table);
         let mut paths: HashMap<u32, Vec<Vec<u32>>> = HashMap::new();
         for record in &table.records {
             if record.type_id != PARTICIPANT_BODY_TYPE {
@@ -198,7 +199,7 @@ pub(crate) fn joins(
                             .resolve(reference.index())
                             .and_then(|ordinal| records.by_ordinal.get(&ordinal))
                         {
-                            Some((_, type_id)) => types.push(*type_id),
+                            Some(record) => types.push(record.type_id),
                             None => {
                                 unresolved = true;
                                 break;
@@ -229,7 +230,7 @@ pub(crate) fn joins(
                 result.rejected.push((identity, Rejection::Holder));
                 continue;
             };
-            let holder_type = records.by_ordinal.get(&holder).map(|(_, type_id)| *type_id);
+            let holder_type = records.by_ordinal.get(&holder).map(|record| record.type_id);
             if holder_type != Some(HOLDER_NODE_TYPE) {
                 result.rejected.push((identity, Rejection::Holder));
                 continue;
@@ -267,7 +268,7 @@ pub(crate) fn joins(
                 let participant_type = records
                     .by_ordinal
                     .get(&ordinal)
-                    .map(|(_, type_id)| *type_id);
+                    .map(|record| record.type_id);
                 if participant_type != Some(PARTICIPANT_RECORD_TYPE) {
                     rejected = true;
                     break;

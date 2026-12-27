@@ -92,7 +92,7 @@ impl<T> Located<T> {
     }
 }
 
-pub(crate) fn push_record<T>(
+fn push_record<T>(
     ctx: &DecodeContext<'_>,
     records: &mut Vec<Located<T>>,
     value: T,
@@ -112,7 +112,7 @@ pub(crate) fn push_record<T>(
     Ok(())
 }
 
-pub(crate) fn push_identity(
+fn push_identity(
     ctx: &DecodeContext<'_>,
     records: &mut Vec<RecordIdentity>,
     type_id: [u8; 16],
@@ -127,6 +127,71 @@ pub(crate) fn push_identity(
         type_id: RecordTypeId::from_bytes(type_id),
     });
     Ok(())
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct RecordSink<'a> {
+    ctx: &'a DecodeContext<'a>,
+    token: &'a IdentityKey,
+    type_id: [u8; 16],
+    ordinal: u32,
+}
+
+impl<'a> RecordSink<'a> {
+    pub(crate) fn new(
+        ctx: &'a DecodeContext<'a>,
+        token: &'a IdentityKey,
+        type_id: [u8; 16],
+        ordinal: u32,
+    ) -> Self {
+        Self {
+            ctx,
+            token,
+            type_id,
+            ordinal,
+        }
+    }
+
+    pub(crate) fn push<T>(
+        self,
+        records: &mut Vec<Located<T>>,
+        value: T,
+        operation: &'static str,
+    ) -> Result<(), CodecError> {
+        push_record(
+            self.ctx,
+            records,
+            value,
+            self.type_id,
+            self.token,
+            self.ordinal,
+            operation,
+        )
+    }
+
+    pub(crate) fn admit<T>(
+        self,
+        records: &mut Vec<Located<T>>,
+        parsed: Result<T, CodecError>,
+        operation: &'static str,
+    ) -> Result<(), CodecError> {
+        parsed.and_then(|value| self.push(records, value, operation))
+    }
+
+    pub(crate) fn identity(
+        self,
+        records: &mut Vec<RecordIdentity>,
+        operation: &'static str,
+    ) -> Result<(), CodecError> {
+        push_identity(
+            self.ctx,
+            records,
+            self.type_id,
+            self.token,
+            self.ordinal,
+            operation,
+        )
+    }
 }
 
 impl<T: RecordPayload> Located<T> {

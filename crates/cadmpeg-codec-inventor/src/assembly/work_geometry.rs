@@ -17,6 +17,7 @@ use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 
 use crate::assembly::AssemblyDesignRecords;
@@ -24,10 +25,11 @@ use crate::feature::history::WorkGeometryHolder;
 use crate::feature::node::{Node, NodeKind};
 use crate::feature::{PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcWorkPlane};
 use crate::label::PmDcFeatureLabel;
+use crate::loss::InventorLossCode;
 use crate::record_identity::history_feature_id;
 use crate::record_identity::RecordIdentity;
 
-const ORIGIN_EPSILON: f64 = 1e-9;
+use crate::units::EPS_EXACT;
 
 enum Listed<'a> {
     Plane(&'a PmDcWorkPlane, bool),
@@ -53,6 +55,7 @@ impl<'a> Listed<'a> {
 pub(crate) fn nodes(
     ctx: &DecodeContext<'_>,
     records: &AssemblyDesignRecords,
+    losses: &mut Vec<LossNote>,
 ) -> Result<Vec<Node>, CodecError> {
     let labels: HashMap<(&str, u32), &PmDcFeatureLabel> =
         cadmpeg_core::decode::unique_entries(records.labels.iter().filter_map(|label| {
@@ -101,6 +104,15 @@ pub(crate) fn nodes(
             .or_default()
             .push(root.record_ordinal);
     }
+    let mut datum_counts: HashMap<&str, usize> = HashMap::new();
+    for token in planes
+        .keys()
+        .chain(axes.keys())
+        .chain(points.keys())
+        .map(|(token, _)| *token)
+    {
+        *datum_counts.entry(token).or_default() += 1;
+    }
     let mut nodes = Vec::new();
     let mut ordinal = 0_u64;
     let mut walked: HashSet<&str> = HashSet::new();
@@ -113,17 +125,32 @@ pub(crate) fn nodes(
             continue;
         };
         if ordinals.len() != 1 {
+            if let Some(count) = datum_counts.get(token).copied().filter(|&n| n != 0) {
+                losses.push(InventorLossCode::DesignRecordsNotStated.note(format!(
+                    "{count} assembly work-geometry record(s) in segment {token} remain native because the segment has {} browser roots.",
+                    ordinals.len()
+                )));
+            }
             continue;
         }
         let Some(root_label) = labels.get(&(token, ordinals[0])) else {
+            if let Some(count) = datum_counts.get(token).copied().filter(|&n| n != 0) {
+                losses.push(InventorLossCode::DesignRecordsNotStated.note(format!(
+                    "{count} assembly work-geometry record(s) in segment {token} remain native because the browser root has no unique feature label."
+                )));
+            }
             continue;
         };
         let mut listed: Vec<Listed<'_>> = Vec::new();
+        let mut seen: HashSet<u32> = HashSet::new();
         let mut below_end = false;
         for reference in root_label.participants.references() {
             let Some(record_ordinal) = reference.record_ordinal() else {
                 continue;
             };
+            if !seen.insert(record_ordinal) {
+                continue;
+            }
             let key = (token, record_ordinal);
             if end_markers.contains(&key) {
                 below_end = true;
@@ -209,10 +236,9 @@ fn origin_item(item: &Listed<'_>, position: usize) -> bool {
                 u[2] * v[0] - u[0] * v[2],
                 u[0] * v[1] - u[1] * v[0],
             ];
-            origin.iter().all(|value| value.abs() <= ORIGIN_EPSILON)
+            origin.iter().all(|value| value.abs() <= EPS_EXACT)
                 && (0..3).all(|axis| {
-                    (normal[axis] - if axis == position { 1.0 } else { 0.0 }).abs()
-                        <= ORIGIN_EPSILON
+                    (normal[axis] - if axis == position { 1.0 } else { 0.0 }).abs() <= EPS_EXACT
                 })
         }
         (Listed::Axis(record, _), 3..=5) => {
@@ -221,19 +247,16 @@ fn origin_item(item: &Listed<'_>, position: usize) -> bool {
             };
             let direction = position - 3;
             (0..3).all(|axis| {
-                (origin[axis].get() - if axis == direction { -1.0 } else { 0.0 }).abs()
-                    <= ORIGIN_EPSILON
+                (origin[axis].get() - if axis == direction { -1.0 } else { 0.0 }).abs() <= EPS_EXACT
                     && (span[axis].get() - if axis == direction { 2.0 } else { 0.0 }).abs()
-                        <= ORIGIN_EPSILON
+                        <= EPS_EXACT
             })
         }
         (Listed::Point(record, _), 6) => {
             let PmDcFeaturePropertyKind::WorkPoint { origin, .. } = &record.kind else {
                 return false;
             };
-            origin
-                .iter()
-                .all(|value| value.get().abs() <= ORIGIN_EPSILON)
+            origin.iter().all(|value| value.get().abs() <= EPS_EXACT)
         }
         _ => false,
     }
@@ -371,7 +394,7 @@ mod tests {
         let policy = DecodePolicy::service();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
         let design = inventory();
-        let nodes = nodes(&ctx, &design).expect("datum nodes");
+        let nodes = nodes(&ctx, &design, &mut Vec::new()).expect("datum nodes");
         assert_eq!(nodes.len(), 9);
         for (index, node) in nodes.iter().enumerate() {
             let ordinal = u64::try_from(index).expect("test index fits u64");
@@ -403,7 +426,7 @@ mod tests {
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
         let mut design = inventory();
         design.labels[0] = test_label(0, 2, class_id(), &[2, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
-        let nodes = nodes(&ctx, &design).expect("datum nodes");
+        let nodes = nodes(&ctx, &design, &mut Vec::new()).expect("datum nodes");
         let unique_ids: HashSet<_> = nodes.iter().map(|node| &node.id).collect();
         assert_eq!(unique_ids.len(), nodes.len(), "duplicate FeatureId emitted");
         assert_eq!(nodes.len(), 9);

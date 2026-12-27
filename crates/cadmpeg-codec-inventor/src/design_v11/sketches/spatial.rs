@@ -34,7 +34,7 @@ use crate::sketch::spatial::{
     LocatedEllipseArc, LocatedRoute, LocatedSpline, Record,
 };
 
-const CM_TO_MM: f64 = 10.0;
+use crate::units::MM_PER_CM;
 
 enum CurveShape {
     Point(Point3),
@@ -584,9 +584,9 @@ fn emit_point(
         return Ok(());
     };
     let point = Point3::new(
-        origin[0].get() * CM_TO_MM,
-        origin[1].get() * CM_TO_MM,
-        origin[2].get() * CM_TO_MM,
+        origin[0].get() * MM_PER_CM,
+        origin[1].get() * MM_PER_CM,
+        origin[2].get() * MM_PER_CM,
     );
     let (Some(point), Some(entity_id)) = (
         FinitePoint3::new(point),
@@ -624,12 +624,12 @@ fn emit_line(
         return Ok(());
     };
     let origin = Point3::new(
-        origin[0].get() * CM_TO_MM,
-        origin[1].get() * CM_TO_MM,
-        origin[2].get() * CM_TO_MM,
+        origin[0].get() * MM_PER_CM,
+        origin[1].get() * MM_PER_CM,
+        origin[2].get() * MM_PER_CM,
     );
     let span = Vector3::new(span[0].get(), span[1].get(), span[2].get());
-    let length = span.norm() * CM_TO_MM;
+    let length = span.norm() * MM_PER_CM;
     let direction = FiniteVector3::new(span).and_then(UnitVector3::normalized_nonzero);
     let (Some(origin), Some(direction), Some(range), Some(entity_id)) = (
         FinitePoint3::new(origin),
@@ -667,9 +667,9 @@ fn emit_arc(
     counts: &mut NativeCounts,
 ) -> Result<(), CodecError> {
     let center = Point3::new(
-        arc.center[0].get() * CM_TO_MM,
-        arc.center[1].get() * CM_TO_MM,
-        arc.center[2].get() * CM_TO_MM,
+        arc.center[0].get() * MM_PER_CM,
+        arc.center[1].get() * MM_PER_CM,
+        arc.center[2].get() * MM_PER_CM,
     );
     let normal = Vector3::new(
         arc.normal[0].get(),
@@ -681,7 +681,7 @@ fn emit_arc(
         arc.direction[1].get(),
         arc.direction[2].get(),
     );
-    let radius = arc.radius.get() * CM_TO_MM;
+    let radius = arc.radius.get() * MM_PER_CM;
     let carrier = CircleCurve::try_new(center, normal, direction, radius);
     let range = IncreasingParameterInterval::new([arc.start.get(), arc.end.get()]);
     let (Ok(carrier), Some(range), Some(entity_id)) =
@@ -729,9 +729,9 @@ fn work_point_position(members: &MemberIndex<'_>, token: &str, ordinal: u32) -> 
         return None;
     };
     Some(Point3::new(
-        origin[0].get() * CM_TO_MM,
-        origin[1].get() * CM_TO_MM,
-        origin[2].get() * CM_TO_MM,
+        origin[0].get() * MM_PER_CM,
+        origin[1].get() * MM_PER_CM,
+        origin[2].get() * MM_PER_CM,
     ))
 }
 
@@ -787,9 +787,9 @@ fn emit_spline(
     let pole = |index: usize| {
         let pole = curve.poles[index];
         Point3::new(
-            pole[0].get() * CM_TO_MM,
-            pole[1].get() * CM_TO_MM,
-            pole[2].get() * CM_TO_MM,
+            pole[0].get() * MM_PER_CM,
+            pole[1].get() * MM_PER_CM,
+            pole[2].get() * MM_PER_CM,
         )
     };
     let first_pole = pole(0);
@@ -810,9 +810,9 @@ fn emit_spline(
         .iter()
         .map(|pole| {
             FinitePoint3::new(Point3::new(
-                pole[0].get() * CM_TO_MM,
-                pole[1].get() * CM_TO_MM,
-                pole[2].get() * CM_TO_MM,
+                pole[0].get() * MM_PER_CM,
+                pole[1].get() * MM_PER_CM,
+                pole[2].get() * MM_PER_CM,
             ))
         })
         .collect::<Option<Vec<_>>>()
@@ -877,14 +877,14 @@ fn emit_route(
         return Ok(());
     };
     let origin = Point3::new(
-        route.origin[0].get() * CM_TO_MM,
-        route.origin[1].get() * CM_TO_MM,
-        route.origin[2].get() * CM_TO_MM,
+        route.origin[0].get() * MM_PER_CM,
+        route.origin[1].get() * MM_PER_CM,
+        route.origin[2].get() * MM_PER_CM,
     );
     let span = Vector3::new(
-        route.span[0].get() * CM_TO_MM,
-        route.span[1].get() * CM_TO_MM,
-        route.span[2].get() * CM_TO_MM,
+        route.span[0].get() * MM_PER_CM,
+        route.span[1].get() * MM_PER_CM,
+        route.span[2].get() * MM_PER_CM,
     );
     let stored_end = Point3::new(origin.x + span.x, origin.y + span.y, origin.z + span.z);
     let stored_middle = Point3::new(
@@ -950,9 +950,9 @@ fn emit_ellipse_arc(
         return Ok(());
     };
     let center = Point3::new(
-        arc.center[0].get() * CM_TO_MM,
-        arc.center[1].get() * CM_TO_MM,
-        arc.center[2].get() * CM_TO_MM,
+        arc.center[0].get() * MM_PER_CM,
+        arc.center[1].get() * MM_PER_CM,
+        arc.center[2].get() * MM_PER_CM,
     );
     let major_direction = Vector3::new(
         arc.major_direction[0].get(),
@@ -964,8 +964,8 @@ fn emit_ellipse_arc(
         arc.minor_direction[1].get(),
         arc.minor_direction[2].get(),
     );
-    let major_radius = arc.major_radius.get() * CM_TO_MM;
-    let minor_radius = arc.minor_radius.get() * CM_TO_MM;
+    let major_radius = arc.major_radius.get() * MM_PER_CM;
+    let minor_radius = arc.minor_radius.get() * MM_PER_CM;
     let start = arc.start.get();
     let end = arc.end.get();
     let at = |angle: f64| {

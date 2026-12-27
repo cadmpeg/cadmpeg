@@ -334,21 +334,33 @@ pub(crate) fn model_feature_id(root: &PmDcModelRoot) -> Result<FeatureId, CodecE
     ))
 }
 
+pub(crate) fn document_root_counts<'a>(
+    roots: &'a [PmDcModelRoot],
+    segments: &[BrepSegmentName],
+) -> HashMap<&'a str, usize> {
+    let mut counts = HashMap::<&'a str, usize>::new();
+    for root in roots {
+        if root_role(root, segments) == Some(BrepSegmentRole::Document) {
+            *counts
+                .entry(root.identity.segment_token.as_str())
+                .or_default() += 1;
+        }
+    }
+    counts
+}
+
 pub(crate) fn resolve_scopes(
     roots: &[PmDcModelRoot],
     tables: &[PmDcParameterTable],
     segments: &[BrepSegmentName],
 ) -> Result<ParameterScopes, CodecError> {
+    let document_roots = document_root_counts(roots, segments);
     let mut by_root = HashMap::new();
-    let mut document_roots = HashMap::<&str, usize>::new();
     for root in roots {
         let Some(role) = root_role(root, segments) else {
             continue;
         };
         let token = root.identity.segment_token.as_str();
-        if role == BrepSegmentRole::Document {
-            *document_roots.entry(token).or_default() += 1;
-        }
         by_root.insert((token, root.identity.record_ordinal), (role, root));
     }
     let tables_by_key: HashMap<(&str, u32), &PmDcParameterTable> = tables

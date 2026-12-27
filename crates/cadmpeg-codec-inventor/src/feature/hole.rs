@@ -154,8 +154,9 @@ pub(super) fn centers(
     positions
         .into_iter()
         .map(|[u, v]| {
-            let coordinate =
-                |row: usize| (rows[row][0] * u + rows[row][1] * v + rows[row][3]) * 10.0;
+            let coordinate = |row: usize| {
+                (rows[row][0] * u + rows[row][1] * v + rows[row][3]) * crate::units::MM_PER_CM
+            };
             FinitePoint3::new(Point3::new(coordinate(0), coordinate(1), coordinate(2)))
         })
         .collect()

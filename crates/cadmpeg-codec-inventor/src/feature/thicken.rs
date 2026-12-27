@@ -194,7 +194,7 @@ pub(crate) fn operation<'a>(
     let ParameterValue::Length(thickness) = value else {
         return Err(NativeReason::Slot(6));
     };
-    if Length::new(raw_thickness.model_value.get() * 10.0) != Some(*thickness) {
+    if Length::new(raw_thickness.model_value.get() * crate::units::MM_PER_CM) != Some(*thickness) {
         return Err(NativeReason::Slot(6));
     }
     let (raw_control, control) = parameter_at(12).ok_or(NativeReason::Slot(12))?;
@@ -285,7 +285,7 @@ fn offset_distance<'a>(
     {
         return Err(NativeReason::Slot(0));
     }
-    if Length::new(cached * 10.0) != Some(distance.into()) {
+    if Length::new(cached * crate::units::MM_PER_CM) != Some(distance.into()) {
         return Err(NativeReason::Slot(9));
     }
     let results = members(

@@ -14,7 +14,7 @@ use super::node::{Node, NodeKind};
 use super::{PmDcFeatureProperty, PmDcFeaturePropertyKind};
 use crate::label::PmDcFeatureLabel;
 
-const CENTIMETRE_TO_MILLIMETRE: f64 = 10.0;
+use crate::units::MM_PER_CM;
 
 pub(crate) const AXIS_NATIVE_KIND: &str = "WorkAxis";
 pub(crate) const POINT_NATIVE_KIND: &str = "WorkPoint";
@@ -22,9 +22,9 @@ pub(crate) const FRAME_NATIVE_KIND: &str = "UserCoordinateSystem";
 
 fn position(origin: &[FiniteReal; 3]) -> Option<FinitePoint3> {
     FinitePoint3::new(Point3::new(
-        origin[0].get() * CENTIMETRE_TO_MILLIMETRE,
-        origin[1].get() * CENTIMETRE_TO_MILLIMETRE,
-        origin[2].get() * CENTIMETRE_TO_MILLIMETRE,
+        origin[0].get() * MM_PER_CM,
+        origin[1].get() * MM_PER_CM,
+        origin[2].get() * MM_PER_CM,
     ))
 }
 

@@ -23,7 +23,7 @@ use crate::{
         PmDcReference, PmDcReferenceList,
     },
     reader::Cursor,
-    record_identity::{push_record, Located, RecordPayload, RecordTypeId},
+    record_identity::{Located, RecordPayload, RecordSink, RecordTypeId},
     record_issue::{RecordIssue, RecordIssueFamily},
     rse::{RseInventory, SegmentKind},
 };
@@ -337,17 +337,13 @@ pub(crate) fn inventory(
             .collect::<HashMap<_, _>>();
         let mut admitted = HashSet::new();
         for record in table.records.iter().filter(|record| record.type_id == TYPE) {
-            match parse(record.payload, version) {
-                Ok(payload) => {
-                    push_record(
-                        ctx,
-                        &mut inventory.records,
-                        payload,
-                        TYPE,
-                        token,
-                        record.ordinal,
-                        "admit Inventor spatial sketch record",
-                    )?;
+            let sink = RecordSink::new(ctx, token, TYPE, record.ordinal);
+            match sink.admit(
+                &mut inventory.records,
+                parse(record.payload, version),
+                "admit Inventor spatial sketch record",
+            ) {
+                Ok(()) => {
                     admitted.insert(record.ordinal);
                 }
                 Err(error) => {
@@ -383,66 +379,33 @@ pub(crate) fn inventory(
                 if member.type_id == POINT_TYPE || member.type_id == LINE_TYPE {
                     continue;
                 }
+                let sink = RecordSink::new(ctx, token, member.type_id, ordinal);
                 let result = match member.type_id {
-                    ARC_TYPE => parse_arc(member.payload, version).and_then(|payload| {
-                        push_record(
-                            ctx,
-                            &mut inventory.arcs,
-                            payload,
-                            ARC_TYPE,
-                            token,
-                            ordinal,
-                            "admit Inventor spatial sketch arc",
-                        )
-                    }),
-                    SPLINE_TYPE => parse_spline(ctx, member.payload, version).and_then(|payload| {
-                        push_record(
-                            ctx,
-                            &mut inventory.splines,
-                            payload,
-                            SPLINE_TYPE,
-                            token,
-                            ordinal,
-                            "admit Inventor spatial sketch spline",
-                        )
-                    }),
-                    ROUTE_TYPE => parse_route(member.payload, version).and_then(|payload| {
-                        push_record(
-                            ctx,
-                            &mut inventory.routes,
-                            payload,
-                            ROUTE_TYPE,
-                            token,
-                            ordinal,
-                            "admit Inventor spatial sketch route line",
-                        )
-                    }),
-                    ELLIPSE_ARC_TYPE => {
-                        parse_ellipse_arc(member.payload, version).and_then(|payload| {
-                            push_record(
-                                ctx,
-                                &mut inventory.ellipse_arcs,
-                                payload,
-                                ELLIPSE_ARC_TYPE,
-                                token,
-                                ordinal,
-                                "admit Inventor spatial sketch ellipse arc",
-                            )
-                        })
-                    }
-                    COPIED_CURVE_TYPE => {
-                        parse_copied_curve(member.payload, version).and_then(|payload| {
-                            push_record(
-                                ctx,
-                                &mut inventory.copied_curves,
-                                payload,
-                                COPIED_CURVE_TYPE,
-                                token,
-                                ordinal,
-                                "admit Inventor spatial sketch copied curve",
-                            )
-                        })
-                    }
+                    ARC_TYPE => sink.admit(
+                        &mut inventory.arcs,
+                        parse_arc(member.payload, version),
+                        "admit Inventor spatial sketch arc",
+                    ),
+                    SPLINE_TYPE => sink.admit(
+                        &mut inventory.splines,
+                        parse_spline(ctx, member.payload, version),
+                        "admit Inventor spatial sketch spline",
+                    ),
+                    ROUTE_TYPE => sink.admit(
+                        &mut inventory.routes,
+                        parse_route(member.payload, version),
+                        "admit Inventor spatial sketch route line",
+                    ),
+                    ELLIPSE_ARC_TYPE => sink.admit(
+                        &mut inventory.ellipse_arcs,
+                        parse_ellipse_arc(member.payload, version),
+                        "admit Inventor spatial sketch ellipse arc",
+                    ),
+                    COPIED_CURVE_TYPE => sink.admit(
+                        &mut inventory.copied_curves,
+                        parse_copied_curve(member.payload, version),
+                        "admit Inventor spatial sketch copied curve",
+                    ),
                     POINT_ON_CURVE_TYPE | FIXED_TYPE | CENTER_POINT_TYPE => {
                         let kind = if member.type_id == POINT_ON_CURVE_TYPE {
                             ConstraintKind::PointOnCurve
@@ -451,17 +414,11 @@ pub(crate) fn inventory(
                         } else {
                             ConstraintKind::CenterPoint
                         };
-                        parse_constraint(member.payload, version, kind).and_then(|payload| {
-                            push_record(
-                                ctx,
-                                &mut inventory.constraints,
-                                payload,
-                                member.type_id,
-                                token,
-                                ordinal,
-                                "admit Inventor spatial sketch constraint",
-                            )
-                        })
+                        sink.admit(
+                            &mut inventory.constraints,
+                            parse_constraint(member.payload, version, kind),
+                            "admit Inventor spatial sketch constraint",
+                        )
                     }
                     _ => {
                         *inventory

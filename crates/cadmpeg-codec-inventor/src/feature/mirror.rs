@@ -18,7 +18,7 @@ use super::{
 };
 use crate::label::{ClassId, PmDcFeatureLabel};
 use crate::pmdc::PmDcReference;
-use crate::record_identity::history_feature_id;
+use crate::record_identity::{history_feature_id, RecordSink};
 use crate::sketch::PmDcTransform;
 
 pub(crate) mod body_result;
@@ -440,9 +440,9 @@ impl<'a> MirrorIndex<'a> {
         let normal = cadmpeg_ir::units::UnitVector3::normalized(u.cross(v))?;
         let origin = plane.origin.map(cadmpeg_ir::scalar::FiniteReal::get);
         let origin = FinitePoint3::new(Point3::new(
-            origin[0] * 10.0,
-            origin[1] * 10.0,
-            origin[2] * 10.0,
+            origin[0] * crate::units::MM_PER_CM,
+            origin[1] * crate::units::MM_PER_CM,
+            origin[2] * crate::units::MM_PER_CM,
         ))?;
         let mirror_plane = MirrorPlane {
             origin,
@@ -792,13 +792,15 @@ pub(super) fn admit_operands(
                 super::sheet_metal::flange::FACE_TYPE if participants.contains(&key) => {
                     super::sheet_metal::flange::parse(record.payload, version)
                         .and_then(|face| {
-                            super::push_record(
+                            RecordSink::new(
                                 ctx,
+                                segment.pair.token.key(),
+                                record.type_id,
+                                record.ordinal,
+                            )
+                            .push(
                                 &mut inventory.sheet_metal_faces,
                                 face,
-                                record.type_id,
-                                segment.pair.token.key(),
-                                record.ordinal,
                                 "admit Inventor mirror seed face",
                             )
                         })
@@ -821,13 +823,15 @@ pub(super) fn admit_operands(
                 _ => continue,
             };
             match parsed {
-                Ok(Some(property)) => super::push_record(
+                Ok(Some(property)) => RecordSink::new(
                     ctx,
+                    segment.pair.token.key(),
+                    record.type_id,
+                    record.ordinal,
+                )
+                .push(
                     &mut inventory.properties,
                     property,
-                    record.type_id,
-                    segment.pair.token.key(),
-                    record.ordinal,
                     "admit Inventor mirror operand",
                 )?,
                 Ok(None) => {}

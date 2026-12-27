@@ -243,7 +243,9 @@ pub(super) fn state_instances(
 
 fn transform_mm(placement: &[[FiniteReal; 3]; 3]) -> Option<Transform2> {
     let [first, second, _] = placement.map(|row| row.map(FiniteReal::get));
-    Transform2::affine([first, second].map(|[u, v, offset]| [u, v, offset * 10.0]))
+    Transform2::affine(
+        [first, second].map(|[u, v, offset]| [u, v, offset * crate::units::MM_PER_CM]),
+    )
 }
 
 /// Gives each block its name and its folder. A block that not exactly one
