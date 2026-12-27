@@ -446,11 +446,10 @@ fn limit_curve_binding_retains_correlated_edge_candidates() {
     );
     let surface_id =
         SurfaceId::mint("catia:test:surface#surface".to_string()).expect("identity grammar");
-    ir.geometry.surfaces.push(Surface {
-        id: surface_id.clone(),
-        geometry: test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
-        source_object: None,
-    });
+    ir.geometry.surfaces.push(Surface::new(
+        surface_id.clone(),
+        test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
+    ));
     let support = StandardCurveSupport {
         pos: 10,
         tag: 20,
@@ -550,11 +549,10 @@ fn limit_curve_point_search_bound_skips_the_curve_with_a_loss() {
     );
     let surface_id =
         SurfaceId::mint("catia:test:surface#surface".to_string()).expect("identity grammar");
-    ir.geometry.surfaces.push(Surface {
-        id: surface_id.clone(),
-        geometry: test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
-        source_object: None,
-    });
+    ir.geometry.surfaces.push(Surface::new(
+        surface_id.clone(),
+        test_geometry::xy_plane(Point3::new(0.0, 0.0, 0.0)),
+    ));
     let support = StandardCurveSupport {
         pos: 10,
         tag: 20,
@@ -646,16 +644,15 @@ fn witnessed_cylinder_circle_edge_uses_complementary_angular_range() {
     let mut ir = CadIr::empty();
     let surface_id =
         SurfaceId::mint("catia:test:surface#cylinder".to_string()).expect("identity grammar");
-    ir.geometry.surfaces.push(Surface {
-        id: surface_id.clone(),
-        geometry: cylinder_surface(
+    ir.geometry.surfaces.push(Surface::new(
+        surface_id.clone(),
+        cylinder_surface(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
             2.0,
         ),
-        source_object: None,
-    });
+    ));
     let bindings = [(surface_id.clone(), true, 0), (surface_id.clone(), true, 0)];
     let indices = [(surface_id, 0)].into_iter().collect();
     let support = StandardCurveSupport {

@@ -4803,15 +4803,13 @@ pub(crate) fn attach_tolerant_edge_intersections_with_budget(
             .derived(&procedural_id, "definition")
             .map_err(cadmpeg_core::CodecError::from)?;
 
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: curve_id.clone(),
-            geometry: CurveGeometry::Procedural {
+        ir.geometry.curves.push(Curve::new(
+            curve_id.clone(),
+            CurveGeometry::Procedural {
                 construction: procedural_id.clone(),
                 cache: None,
             },
-            source_object: None,
-        });
+        ));
 
         let _attached = procedural_admission.add_curve(&mut ir.geometry, &curve_id, procedural)?;
     }
@@ -5311,9 +5309,8 @@ pub(crate) fn attach_deferred_fin_pcurves_with_budget_and_workers_and_solves(
             .map_err(cadmpeg_core::CodecError::malformed)?;
         if let Some(uses) = coedges.get_mut(&candidate.coedge).and_then(Vec::pop) {
             uses.push(cadmpeg_ir::topology::PcurveUse {
-                pcurve: candidate.pcurve.clone(),
-                isoparametric: None,
                 parameter_range,
+                ..cadmpeg_ir::topology::PcurveUse::new(candidate.pcurve.clone())
             });
         }
     }

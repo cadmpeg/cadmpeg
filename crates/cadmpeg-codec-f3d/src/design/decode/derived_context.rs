@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
+use cadmpeg_core::error::readable;
 use cadmpeg_core::text::is_guid_hyphenated;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
@@ -501,9 +502,6 @@ pub(crate) fn decode(
         .iter()
         .filter(|entry| scan.is_design_stream(entry, ContainerRole::Metastream))
     {
-        let Some(prefix) = entry.name.strip_suffix("MetaStream.dat") else {
-            continue;
-        };
         let meta = scan.parsed_metastream(&entry.name)?;
         let base = base_form(&meta.types);
         let rows = meta
@@ -515,18 +513,12 @@ pub(crate) fn decode(
         if rows.is_empty() {
             continue;
         }
-        let Some(bulk_entry) = scan
-            .entries
-            .iter()
-            .find(|candidate| candidate.name.strip_prefix(prefix) == Some("BulkStream.dat"))
-        else {
+        let Some(bulk_entry) = scan.paired_bulk(&entry.name) else {
             continue;
         };
         let bytes = scan.entry_bytes(&bulk_entry.name)?;
-        let records = match RecordIndex::new(bytes, &meta) {
-            Ok(records) => records,
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-            Err(_) => continue,
+        let Some(records) = readable(RecordIndex::new(bytes, &meta))? else {
+            continue;
         };
         for (ordinal, row, layout) in rows {
             for entity in row.entities.values().copied().collect::<BTreeSet<_>>() {

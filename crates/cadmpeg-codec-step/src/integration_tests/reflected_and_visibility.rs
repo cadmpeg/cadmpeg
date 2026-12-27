@@ -338,19 +338,20 @@ fn writer_preserves_hidden_occurrence_visibility_in_instance_split_definition() 
             "test:model:occurrence#component",
         ]
         .into_iter()
-        .map(|id| cadmpeg_ir::design::selection::PathStep {
-            occurrence: cadmpeg_ir::design::selection::StepRef::Occurrence(
-                OccurrenceId::mint(id).expect("identity grammar"),
-            ),
-            configuration: None,
+        .map(|id| {
+            cadmpeg_ir::design::selection::PathStep::new(
+                cadmpeg_ir::design::selection::StepRef::Occurrence(
+                    OccurrenceId::mint(id).expect("identity grammar"),
+                ),
+            )
         })
         .collect(),
     );
     model
         .instance_bodies
         .push(cadmpeg_ir::products::InstanceBodies {
-            occurrence: occurrence_path,
             bodies: vec![body],
+            ..cadmpeg_ir::products::InstanceBodies::new(occurrence_path)
         });
     let mut subassembly = ProductDefinition::new(
         ProductDefinitionId::mint("test:model:product-definition#subassembly")

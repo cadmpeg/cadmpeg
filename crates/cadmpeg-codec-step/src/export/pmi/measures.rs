@@ -76,11 +76,7 @@ impl Builder<'_> {
             ),
             PmiQuantity::Ratio => ("MEASURE_WITH_UNIT", "RATIO_MEASURE", self.emit_ratio_unit()),
             PmiQuantity::Area => {
-                let length = self.emit_length_unit();
-                let element = self
-                    .emitter
-                    .emit("DERIVED_UNIT_ELEMENT", &format!("{length},2."));
-                let unit = self.emitter.emit("DERIVED_UNIT", &format!("({element})"));
+                let unit = self.emit_power_unit(2);
                 ("MEASURE_WITH_UNIT", "AREA_MEASURE", unit)
             }
         }

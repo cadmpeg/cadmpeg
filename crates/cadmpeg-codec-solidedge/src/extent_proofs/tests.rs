@@ -2,19 +2,28 @@
 //! Extents of synthetic documents against bodies that the tests state.
 #![allow(clippy::unwrap_used)]
 
-use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::construction::{kinds, Construction, PlaneValue};
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::names::NameEntry;
+use cadmpeg_ir::design::names::{NameEntry, TopoName};
+use cadmpeg_ir::design::ops::dressup::{Draft, DraftAngle, DraftSet};
 use cadmpeg_ir::design::refs::EntityRef;
+use cadmpeg_ir::design::selection::{
+    Anchor, Members, PickTarget, Picked, Picks, SetSelection, Witness,
+};
 use cadmpeg_ir::geometry::analytic::{CircleCurve, ConeSurface, CylinderSurface, PlaneSurface};
 use cadmpeg_ir::geometry::{
-    Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+    Curve, CurveGeometry, InlineSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
+    SurfaceGeometry,
 };
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::SlopeAngle;
 use cadmpeg_ir::topology::{
     Coedge, Edge, EdgeCarrier, Face, FaceLoops, Loop, LoopBoundary, LoopRing, Sense,
 };
+use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::CadIr;
 
 use super::charge_unproved;
@@ -308,5 +317,196 @@ fn walls_that_do_not_run_to_one_next_face_leave_the_extent_assumed() {
             build(&mut model, at);
         }
         assert_eq!(model.charged(), ["feature.hole-extent-assumed"]);
+    }
+}
+
+/// A cutout along `+X` whose start and end planes sit at `x = -40` and
+/// `x = +40` with normal `+X`.
+fn side_cutout() -> Model {
+    const YZ: ProfileFrame = ProfileFrame {
+        origin: [0.0; 3],
+        normal: [1.0, 0.0, 0.0],
+        x_axis: [0.0, 1.0, 0.0],
+    };
+    Model::new(
+        limit_plane_document(
+            "JMCutoutFunction",
+            &YZ,
+            &square(),
+            [
+                ([-0.04, 0.0, 0.0], [1.0, 0.0, 0.0]),
+                ([0.04, 0.0, 0.0], [1.0, 0.0, 0.0]),
+            ],
+        ),
+        |operation| matches!(operation, FeatureOperation::Extrude(_)),
+    )
+}
+
+fn add_draft_face(
+    model: &mut Model,
+    draft_id: &FeatureId,
+    origin: Point3,
+    normal: Vector3,
+    share_with_cutout: bool,
+) -> FaceId {
+    let index = model.index();
+    let u_axis = if normal.y.abs() < 0.9 {
+        Vector3::new(0.0, 1.0, 0.0)
+    } else {
+        Vector3::new(1.0, 0.0, 0.0)
+    };
+    let plane = PlaneSurface::try_new(origin, normal, u_axis).unwrap();
+    model.ir.geometry.surfaces.push(Surface::new(
+        brep::surface_id(0, index),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)),
+    ));
+    let id = brep::face_id(0, index);
+    model.ir.geometry.faces.push(Face::new(
+        id.clone(),
+        brep::shell_id(0, 3),
+        brep::surface_id(0, index),
+        Sense::Forward,
+        FaceLoops::unspecified(Vec::new()),
+    ));
+    let name = if share_with_cutout {
+        TopoName::Modified {
+            feature: draft_id.clone(),
+            from: Box::new(face_topo_name(model.feature.clone(), false)),
+        }
+    } else {
+        face_topo_name(draft_id.clone(), false)
+    };
+    let mut names = std::mem::take(&mut model.ir.design.names).into_entries();
+    names.insert(
+        EntityRef::Face(id.clone()),
+        NameEntry {
+            name: Some(name),
+            ..NameEntry::new()
+        },
+    );
+    model.ir.design.names = names.into();
+    id
+}
+
+fn draft_feature(
+    id: FeatureId,
+    angle_rad: f64,
+    neutral_normal: Vector3,
+    witness_origins: &[f64],
+) -> Feature {
+    let picks = witness_origins
+        .iter()
+        .map(|&x| Picked {
+            witness: Some(Witness {
+                surface: Some(InlineSurface::Plane(
+                    PlaneSurface::try_new(Point3::new(x, 0.0, 0.0), X, Vector3::new(0.0, 1.0, 0.0))
+                        .unwrap(),
+                )),
+                ..Witness::new()
+            }),
+            ..Picked::new(PickTarget::Native { within: None })
+        })
+        .collect::<Vec<_>>();
+    let draft = Draft {
+        sets: vec![DraftSet {
+            faces: Some(SetSelection::new(
+                Anchor::Input,
+                Picks::Named(Members::new(picks).unwrap()),
+            )),
+            angle: Some(DraftAngle::One(Dimension::Literal(
+                SlopeAngle::new(angle_rad).unwrap(),
+            ))),
+            ..DraftSet::new()
+        }],
+        neutral: Some(Construction::<kinds::Plane> {
+            resolved: Some(PlaneValue {
+                origin: FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+                normal: UnitVector3::normalized(neutral_normal).unwrap(),
+                x_axis: UnitVector3::normalized(X).unwrap(),
+            }),
+            ..Construction::default()
+        }),
+        ..Draft::new()
+    };
+    Feature::new(
+        id,
+        FeatureDefinition::new(FeatureOperation::Draft(Box::new(draft))),
+    )
+}
+
+#[test]
+fn drafted_faces_confirm_limit_planes_via_witness_and_hinge() {
+    let angle = 3.0_f64.to_radians();
+    let draft_id = crate::feature_list::feature_id(900);
+    let mut model = side_cutout();
+    model
+        .ir
+        .design
+        .features
+        .push(draft_feature(draft_id.clone(), angle, UP, &[-40.0, 40.0]));
+    let left_n = Vector3::new(-angle.cos(), 0.0, angle.sin());
+    let right_n = Vector3::new(angle.cos(), 0.0, angle.sin());
+    add_draft_face(
+        &mut model,
+        &draft_id,
+        Point3::new(-40.0, 0.0, 0.0),
+        left_n,
+        true,
+    );
+    assert_eq!(model.charged(), ["feature.limit-planes-assumed"]);
+    add_draft_face(
+        &mut model,
+        &draft_id,
+        Point3::new(40.0, 0.0, 0.0),
+        right_n,
+        true,
+    );
+    assert!(model.charged().is_empty());
+}
+
+#[test]
+fn mismatched_draft_does_not_confirm_limit_plane() {
+    let angle = 3.0_f64.to_radians();
+    let wrong_angle = 5.0_f64.to_radians();
+    let draft_id = crate::feature_list::feature_id(901);
+
+    for (witness_xs, neutral_n, face_x, face_angle, share, insert_before) in [
+        // Wrong witness position.
+        (&[-40.0, 42.0][..], UP, 40.0, angle, true, false),
+        // Wrong resulting angle.
+        (&[-40.0, 40.0][..], UP, 40.0, wrong_angle, true, false),
+        // Resulting face misses hinge line.
+        (&[-40.0, 40.0][..], UP, 40.5, angle, true, false),
+        // Unshared provenance.
+        (&[-40.0, 40.0][..], UP, 40.0, angle, false, false),
+        // Neutral plane parallel to limit plane (no hinge).
+        (&[-40.0, 40.0][..], X, 40.0, angle, true, false),
+        // Draft ordered before the extrude.
+        (&[-40.0, 40.0][..], UP, 40.0, angle, true, true),
+    ] {
+        let mut model = side_cutout();
+        let feat = draft_feature(draft_id.clone(), angle, neutral_n, witness_xs);
+        if insert_before {
+            model.ir.design.features.insert(0, feat);
+        } else {
+            model.ir.design.features.push(feat);
+        }
+        let left_n = Vector3::new(-angle.cos(), 0.0, angle.sin());
+        let right_n = Vector3::new(face_angle.cos(), 0.0, face_angle.sin());
+        add_draft_face(
+            &mut model,
+            &draft_id,
+            Point3::new(-40.0, 0.0, 0.0),
+            left_n,
+            true,
+        );
+        add_draft_face(
+            &mut model,
+            &draft_id,
+            Point3::new(face_x, 0.0, 0.0),
+            right_n,
+            share,
+        );
+        assert_eq!(model.charged(), ["feature.limit-planes-assumed"]);
     }
 }

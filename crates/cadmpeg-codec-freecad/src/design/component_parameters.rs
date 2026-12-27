@@ -14,7 +14,8 @@ use super::cell_content::formula::{self, Reference};
 use super::cell_content::{self, CellContent};
 use super::names::Names;
 use super::stored::{StoredParameter, StoredValue};
-use super::{design_identity_text, feature_id, is_feature_object, property};
+use super::{design_identity_text, feature_id, is_feature_object};
+use crate::native::property;
 use crate::native::{ObjectRecord, PropertyBody, PropertyRecord};
 
 struct Component<'a> {

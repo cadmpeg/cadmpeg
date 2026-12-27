@@ -2680,8 +2680,14 @@ pub(super) fn validate_procedural_curve_edits(
         |curve| (curve.id.as_str(), curve),
         "F3D procedural-curve regeneration requires the unchanged construction-id set",
     )? {
-        let before_definition = definition_without_legacy_cache(before.definition());
+        let mut before_definition = definition_without_legacy_cache(before.definition());
         let after_definition = definition_without_legacy_cache(after.definition());
+        if let (true, Some(tolerance)) = (
+            before_definition.owns_revision_cache(),
+            after_definition.cache_fit_tolerance(),
+        ) {
+            before_definition.set_cache_fit_tolerance(Some(tolerance))?;
+        }
         let definition = match (&before_definition, &after_definition) {
             (
                 cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Helix(_),
@@ -2969,20 +2975,17 @@ mod tests {
     use cadmpeg_ir::math::{Point3, Vector3};
 
     fn curve(id: &str, geometry: SolvedCurveGeometry) -> Vec<Curve> {
-        vec![Curve {
-            parameter_range: None,
-            id: CurveId::mint(id).expect("identity grammar"),
-            geometry: CurveGeometry::Solved(geometry),
-            source_object: None,
-        }]
+        vec![Curve::new(
+            CurveId::mint(id).expect("identity grammar"),
+            CurveGeometry::Solved(geometry),
+        )]
     }
 
     fn surface(id: &str, geometry: SolvedSurfaceGeometry) -> Vec<Surface> {
-        vec![Surface {
-            id: SurfaceId::mint(id).expect("identity grammar"),
-            geometry: SurfaceGeometry::Solved(geometry),
-            source_object: None,
-        }]
+        vec![Surface::new(
+            SurfaceId::mint(id).expect("identity grammar"),
+            SurfaceGeometry::Solved(geometry),
+        )]
     }
 
     fn cone_surface(radius: f64, half_angle: f64) -> Vec<Surface> {
@@ -3033,12 +3036,10 @@ mod tests {
     #[test]
     fn an_edit_outside_the_geometry_of_a_carrier_is_refused() {
         let source = || {
-            Some(cadmpeg_ir::SourceObjectAssociation {
-                format: cadmpeg_ir::codec_id!("f3d"),
-                geometry_role: None,
-                object_id: cadmpeg_core::text::NonBlankString::new("edited").expect("nonblank"),
-                instance_path: Vec::new(),
-            })
+            Some(cadmpeg_ir::SourceObjectAssociation::new(
+                cadmpeg_ir::codec_id!("f3d"),
+                cadmpeg_core::text::NonBlankString::new("edited").expect("nonblank"),
+            ))
         };
         let line = curve(
             "f3d:brep:entity#7",

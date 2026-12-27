@@ -144,7 +144,7 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Question.** What do the tessellation records with tags `0x0100000b`, `0x0100000c`, `0x0a`, `0x01000017`, `0x01000018`, `0x26`, `0x01000021`, and `0x01000027` mean, and which records open a scope that a terminator closes?
 
-**Known.** `creo_view_pvz.md` §6.5 gives the payload lengths of the first five tags. In a stream of shaded patches, tags `0x0100000b`, `0x0100000c`, `0x01000017`, and `0x01000018` each open a scope closed by one terminator, and the second `u32` of tag `0x01000018` can equal the zero-based patch ordinal. The payload length of tags `0x26`, `0x01000021`, and `0x01000027` is variable, and their content is not known. §6.1 gives the line groups of a surface tessellation stream.
+**Known.** `creo_view_pvz.md` §6.5 gives the payload lengths of the first five tags, including the 10-byte `0x01000017` layout (`u32`, `f32`, two bytes). In a stream of shaded patches, scopes nest in order `0x01000002`, `0x0100000b`, `0x0100000c`, `0x0100000d`, `0x01000016`, `0x01000017`, and `0x01000018`, each closed by one terminator; the second `u32` of tag `0x01000018` can equal the zero-based patch ordinal. The payload length of tags `0x26`, `0x01000021`, and `0x01000027` is variable, and their content is not known. §6.1 gives the line groups of a surface tessellation stream.
 
 **Need.** We must know the scope structure to validate a tessellation stream.
 

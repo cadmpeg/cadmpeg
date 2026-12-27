@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Half-edge pairing.
 
-use super::geom::{corner, dot, norm, sub, to_u32, to_usize, Slot, NONE};
+use super::geom::{corner, to_u32, to_usize, Slot, NONE};
 use super::mesh::Mesh;
 use super::{MeshBrepError, MIN_WEDGE_ANGLE_RAD};
+use cadmpeg_ir::math::array::{dot, norm, sub};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::units::UnitVector3;
 

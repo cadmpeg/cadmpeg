@@ -5,6 +5,7 @@ use super::super::{objects, part_with_history, timeline_feature, typed_timeline_
 use crate::axis_tail::AxisTail;
 use crate::carchive::reader::{WalkedEntity, WalkedFill, WalkedLine};
 use crate::resolved_features::profiles::ExactProfiles;
+use crate::test_support::carchive::walk_of;
 use cadmpeg_ir::design::feature::FeatureOperation as Operation;
 use cadmpeg_ir::design::ops::body::{Pattern, PatternSeeds};
 use cadmpeg_ir::design::ops::shared::PatternLayout;
@@ -45,7 +46,7 @@ fn filled_along(
         points: vec![[0.0, 0.1, 0.2], [0.0, 0.1, 0.3]],
     };
     let mut exact = ExactProfiles::default();
-    exact.insert_fills(&lane.id, vec![fill]);
+    walk_of(&mut exact, &lane.id).fills = vec![fill];
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
     objects.witnessed.exact_profiles = &exact;
     let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);

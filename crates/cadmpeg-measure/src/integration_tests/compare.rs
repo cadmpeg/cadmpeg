@@ -373,14 +373,10 @@ fn a_nested_override_places_its_instance() {
         ir.model.occurrences[0].prototype = assembly_id;
         if let Some(x) = override_x {
             ir.model.occurrences[0].overrides.push(NestedOverride {
-                path: OccurrencePath(vec![PathStep {
-                    occurrence: StepRef::Occurrence(inner),
-                    configuration: None,
-                }]),
                 transform: Some(shifted(x, 0.0)),
-                suppressed: None,
-                visible: None,
-                representation: None,
+                ..NestedOverride::new(OccurrencePath(vec![PathStep::new(StepRef::Occurrence(
+                    inner,
+                ))]))
             });
         }
         ir.model.product_definitions.push(assembly);

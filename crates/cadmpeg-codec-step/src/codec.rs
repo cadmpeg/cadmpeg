@@ -31,6 +31,179 @@ pub struct StepCodec {
     pub options: StepWriteOptions,
 }
 
+impl StepCodec {
+    /// Lists the root exchange(s) declared by a STEP source without decoding
+    /// geometry, respecting the bounded archive limits in `options.limits`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`CodecError`] when the archive structure is malformed or
+    /// exceeds the configured resource limits.
+    pub fn list_archive_roots(
+        &self,
+        reader: &mut dyn cadmpeg_core::ReadSeek,
+        options: &cadmpeg_core::decode::InspectOptions,
+    ) -> Result<archive::ArchiveRoots, CodecError> {
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let policy = cadmpeg_core::decode::DecodePolicy {
+            limits: options.limits,
+        };
+        let (ctx, root) = cadmpeg_core::decode::DecodeContext::read_root(
+            reader,
+            &arena,
+            &policy,
+            cadmpeg_core::decode::DecodeDepth::Design,
+        )?;
+        let result = archive::list_roots(&ctx, root);
+        ctx.finish_session()?;
+        result
+    }
+
+    /// Inspects the declared archive root member `root_name` of a STEP ZIP
+    /// archive.
+    ///
+    /// Relative `REFERENCE` and `ANCHOR` paths resolve from `root_name`'s
+    /// directory. Other declared roots are reported as
+    /// `step/container.root-excluded`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`CodecError`] when the source is not a STEP ZIP archive,
+    /// `root_name` is unsafe, undeclared, missing, repeated in `stpa.ini`, uses
+    /// an unsupported encoding, or exceeds resource limits.
+    pub fn inspect_root(
+        &self,
+        reader: &mut dyn cadmpeg_core::ReadSeek,
+        root_name: &str,
+        options: &cadmpeg_core::decode::InspectOptions,
+    ) -> Result<ContainerSummary, CodecError> {
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let policy = cadmpeg_core::decode::DecodePolicy {
+            limits: options.limits,
+        };
+        let (ctx, root) = cadmpeg_core::decode::DecodeContext::read_root(
+            reader,
+            &arena,
+            &policy,
+            cadmpeg_core::decode::DecodeDepth::Design,
+        )?;
+        let result = self.inspect_in(&ctx, root, Some(root_name));
+        ctx.finish_session()?;
+        result
+    }
+
+    /// Decodes the declared archive root member `root_name` of a STEP ZIP
+    /// archive.
+    ///
+    /// Relative `REFERENCE` and `ANCHOR` paths resolve from `root_name`'s
+    /// directory. Other declared roots stay out of the selected product tree
+    /// and are recorded explicitly as `step/container.root-excluded`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`cadmpeg_ir::codec::DecodeFailure`] when the source is not a
+    /// STEP ZIP archive, `root_name` is unsafe, undeclared, missing, repeated
+    /// in `stpa.ini`, uses an unsupported encoding, exceeds resource limits, or
+    /// is rejected by `options.strictness`.
+    pub fn decode_root(
+        &self,
+        reader: &mut dyn cadmpeg_core::ReadSeek,
+        root_name: &str,
+        options: &cadmpeg_ir::DecodeOptions,
+    ) -> Result<cadmpeg_ir::codec::DecodeResult, cadmpeg_ir::codec::DecodeFailure> {
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let (ctx, root) = cadmpeg_core::decode::DecodeContext::read_root(
+            reader,
+            &arena,
+            &options.policy,
+            options.demand,
+        )?;
+        let result = self.decode_root_in(&ctx, root, root_name, &options.strictness);
+        ctx.finish_session()?;
+        result
+    }
+
+    fn inspect_in(
+        &self,
+        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        root: cadmpeg_core::decode::View<'_>,
+        selected_root: Option<&str>,
+    ) -> Result<ContainerSummary, CodecError> {
+        let archive::OpenedExchange { text, package } =
+            match archive::open_selected(ctx, root, selected_root)? {
+                archive::OpenedSource::Part21(opened) => opened,
+                archive::OpenedSource::Stpx(opened) => {
+                    return crate::stpx::inspect(ctx, root, &opened);
+                }
+            };
+        let (mut exchange, diagnostics) = parse::parse(text.window(), ctx)?;
+        let references = match &package {
+            Package::Zip(zip) => archive::root_references(zip, &exchange),
+            Package::Bare | Package::Gzip => archive::RootReferences::default(),
+        };
+        let inspected = inspect_parsed_exchange(
+            text.window(),
+            ctx,
+            cadmpeg_ir::codec::Codec::native_token(self),
+            &mut exchange,
+            &diagnostics,
+        )?;
+        let kind = match package {
+            Package::Bare => cadmpeg_ir::ContainerKind::Iso10303ClearText,
+            Package::Gzip => cadmpeg_ir::ContainerKind::Iso10303Gzip,
+            Package::Zip(zip) => return Ok(summarize_zip(&zip, inspected, references)),
+        };
+        Ok(ContainerSummary::classified(
+            DialectLayers::of(inspected.matched),
+            kind,
+            inspected.entries,
+            inspected.losses,
+            inspected.notes,
+        ))
+    }
+
+    fn decode_in(
+        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        token: NativeToken,
+        root: cadmpeg_core::decode::View<'_>,
+        selected_root: Option<&str>,
+    ) -> Result<Decoded, CodecError> {
+        let mut decoded = match archive::open_selected(ctx, root, selected_root)? {
+            archive::OpenedSource::Part21(opened) => decode_packaged(ctx, token, root, opened)?,
+            archive::OpenedSource::Stpx(opened) => crate::stpx::decode(ctx, token, root, &opened)?,
+        };
+        decoded.ir.state_root_definition(
+            ctx,
+            reader::product::document_definition_id(),
+            cadmpeg_ir::products::ExternalDocument::default(),
+        )?;
+        Ok(decoded)
+    }
+
+    fn decode_root_in(
+        &self,
+        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        root: cadmpeg_core::decode::View<'_>,
+        root_name: &str,
+        strictness: &cadmpeg_ir::report::strictness::Strictness,
+    ) -> Result<cadmpeg_ir::codec::DecodeResult, cadmpeg_ir::codec::DecodeFailure> {
+        let token = cadmpeg_ir::codec::Codec::native_token(self);
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let mut decoded = ctx.with_arena(&arena, |ctx| {
+            Self::decode_in(ctx, token, root, Some(root_name))
+        })?;
+        drop(arena);
+        CodecBackend::record_codec_digests(self, ctx, token, &mut decoded)?;
+        cadmpeg_ir::codec::DecodeResult::from_decoded_with(
+            ctx,
+            decoded,
+            <Self as CodecBackend>::FORMAT,
+            strictness,
+            cadmpeg_ir::codec::ContentDigest::Record,
+        )
+    }
+}
+
 impl CodecBackend for StepCodec {
     const FORMAT: FormatId = cadmpeg_ir::format_id!(crate::dialect::registry_ids::FORMAT);
 
@@ -44,7 +217,11 @@ impl CodecBackend for StepCodec {
         if starts_with_step_magic(prefix) {
             return Ok(Confidence::High);
         }
-        if starts_with_step_magic(&compression::gzip_start(prefix)) {
+        let gzip_head = compression::gzip_start(prefix);
+        if starts_with_step_magic(&gzip_head)
+            || is_ap242_bo_model_xml(&gzip_head)
+            || is_ap242_domain_model_xml(&gzip_head)
+        {
             return Ok(Confidence::Medium);
         }
         if is_part26_hdf5(prefix) {
@@ -76,31 +253,7 @@ impl CodecBackend for StepCodec {
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         root: cadmpeg_core::decode::View<'_>,
     ) -> Result<ContainerSummary, CodecError> {
-        let archive::OpenedExchange { text, package } = archive::open(ctx, root)?;
-        let (mut exchange, diagnostics) = parse::parse(text.window(), ctx)?;
-        let references = match &package {
-            Package::Zip(zip) => archive::root_references(zip, &exchange),
-            Package::Bare | Package::Gzip => archive::RootReferences::default(),
-        };
-        let inspected = inspect_parsed_exchange(
-            text.window(),
-            ctx,
-            cadmpeg_ir::codec::Codec::native_token(self),
-            &mut exchange,
-            &diagnostics,
-        )?;
-        let kind = match package {
-            Package::Bare => cadmpeg_ir::ContainerKind::Iso10303ClearText,
-            Package::Gzip => cadmpeg_ir::ContainerKind::Iso10303Gzip,
-            Package::Zip(zip) => return Ok(summarize_zip(&zip, inspected, references)),
-        };
-        Ok(ContainerSummary::classified(
-            DialectLayers::of(inspected.matched),
-            kind,
-            inspected.entries,
-            inspected.losses,
-            inspected.notes,
-        ))
+        self.inspect_in(ctx, root, None)
     }
 
     fn classify_impl(
@@ -108,11 +261,17 @@ impl CodecBackend for StepCodec {
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         root: cadmpeg_core::decode::View<'_>,
     ) -> Result<Option<DialectLayers>, CodecError> {
-        let opened = archive::open(ctx, root)?;
-        let exchange = parse::parse_header(opened.text.window(), ctx)?;
-        Ok(Some(DialectLayers::of(
-            crate::dialect::StepDialect::classify(&exchange),
-        )))
+        match archive::open_any(ctx, root)? {
+            archive::OpenedSource::Part21(opened) => {
+                let exchange = parse::parse_header(opened.text.window(), ctx)?;
+                Ok(Some(DialectLayers::of(
+                    crate::dialect::StepDialect::classify(&exchange),
+                )))
+            }
+            archive::OpenedSource::Stpx(opened) => Ok(Some(DialectLayers::of(
+                crate::stpx::classify_stpx(opened.text.window()),
+            ))),
+        }
     }
 
     fn decode_impl(
@@ -121,13 +280,7 @@ impl CodecBackend for StepCodec {
         token: NativeToken,
         root: cadmpeg_core::decode::View<'_>,
     ) -> Result<Decoded, CodecError> {
-        let mut decoded = decode_packaged(ctx, token, root)?;
-        decoded.ir.state_root_definition(
-            ctx,
-            reader::product::document_definition_id(),
-            cadmpeg_ir::products::ExternalDocument::default(),
-        )?;
-        Ok(decoded)
+        Self::decode_in(ctx, token, root, None)
     }
 }
 
@@ -135,8 +288,9 @@ fn decode_packaged(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     token: NativeToken,
     root: cadmpeg_core::decode::View<'_>,
+    opened: archive::OpenedExchange<'_>,
 ) -> Result<Decoded, CodecError> {
-    let archive::OpenedExchange { text, package } = archive::open(ctx, root)?;
+    let archive::OpenedExchange { text, package } = opened;
     let (exchange, diagnostics) = parse::parse(text.window(), ctx)?;
     let references = match &package {
         Package::Zip(zip) => archive::root_references(zip, &exchange),
@@ -169,6 +323,10 @@ fn decode_packaged(
             .body
             .losses
             .extend(archive::recovery::losses(&zip.archive));
+        decoded
+            .body
+            .losses
+            .extend(archive::excluded_root_losses(zip));
         decoded.body.losses.extend(references.losses);
         archive::recovery::retain(ctx, &zip.archive, root, &mut decoded)?;
     }
@@ -381,6 +539,7 @@ fn summarize_zip(
     notes.append(&mut inspected.notes);
     let mut losses = inspected.losses;
     losses.extend(archive::recovery::losses(&zip.archive));
+    losses.extend(archive::excluded_root_losses(zip));
     losses.extend(references.losses);
     notes.extend(references.notes);
     ContainerSummary::classified(

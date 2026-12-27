@@ -167,12 +167,7 @@ fn ir_unit_system(unit: &str) -> Option<cadmpeg_ir::design::units::UnitSystem> {
         "foot" => UnitSymbol::Ft,
         _ => return None,
     };
-    Some(UnitSystem {
-        length,
-        angle: None,
-        mass: None,
-        time: None,
-    })
+    Some(UnitSystem::new(length))
 }
 
 #[cfg(test)]

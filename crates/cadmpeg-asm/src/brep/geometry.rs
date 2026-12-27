@@ -1123,14 +1123,12 @@ pub(super) fn attach_point_edge_carriers_dense(
         };
         let curve = brep_id!(format, CurveId, "point-edge-curve", index);
         edge.carrier = EdgeCarrier::Curve(curve.clone());
-        curves.push(Curve {
-            id: curve,
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(DegenerateCurve::new(
+        curves.push(Curve::new(
+            curve,
+            CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(DegenerateCurve::new(
                 *position,
             ))),
-            parameter_range: None,
-            source_object: None,
-        });
+        ));
     }
     out.curves.extend(curves);
 }
@@ -1363,21 +1361,20 @@ mod tests {
         )
         .unwrap();
         let edge = Edge {
-            id: EdgeId::mint("sat:audit:edge#domain").unwrap(),
-            carrier: EdgeCarrier::new(Some(id.clone()), Some([-1e-10, 5e-13])).unwrap(),
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                 VertexId::mint("sat:audit:vertex#a").unwrap(),
                 VertexId::mint("sat:audit:vertex#b").unwrap(),
             )),
-            tolerance: None,
+            ..Edge::new(
+                EdgeId::mint("sat:audit:edge#domain").unwrap(),
+                EdgeCarrier::new(Some(id.clone()), Some([-1e-10, 5e-13])).unwrap(),
+            )
         };
         let mut out = super::AsmBrep {
-            curves: vec![Curve {
-                parameter_range: None,
+            curves: vec![Curve::new(
                 id,
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
-                source_object: None,
-            }],
+                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+            )],
             edges: vec![edge],
             ..Default::default()
         };

@@ -43,11 +43,9 @@ pub(crate) fn attach_cylinder_on_spline_edge(ir: &mut CadIr, tag: &str) {
     .unwrap();
     let mut add_surface = |name: &str, geometry: SolvedSurfaceGeometry| {
         let id = SurfaceId::mint(name).unwrap();
-        ir.geometry.surfaces.push(Surface {
-            id: id.clone(),
-            geometry: SurfaceGeometry::Solved(geometry),
-            source_object: None,
-        });
+        ir.geometry
+            .surfaces
+            .push(Surface::new(id.clone(), SurfaceGeometry::Solved(geometry)));
         id
     };
     let cyl_id = add_surface(
@@ -73,7 +71,7 @@ pub(crate) fn attach_cylinder_on_spline_edge(ir: &mut CadIr, tag: &str) {
     let proc_id = ProceduralCurveId::mint(format!("test:model:procedural-curve#{tag}")).unwrap();
     let side = |surface| IntcurveSupportSide {
         surface: Some(surface),
-        pcurve: None,
+        ..IntcurveSupportSide::new()
     };
     let context = IntcurveSupportContext::try_new(
         [side(cyl_id), side(spline_id)],
@@ -89,15 +87,13 @@ pub(crate) fn attach_cylinder_on_spline_edge(ir: &mut CadIr, tag: &str) {
             cache: None,
         },
     ));
-    ir.geometry.curves.push(Curve {
-        id: curve_id.clone(),
-        geometry: CurveGeometry::Procedural {
+    ir.geometry.curves.push(Curve::new(
+        curve_id.clone(),
+        CurveGeometry::Procedural {
             construction: proc_id,
             cache: Some(SolvedCurveGeometry::Nurbs(chart)),
         },
-        parameter_range: None,
-        source_object: None,
-    });
+    ));
     let edge = &mut ir.geometry.edges[0];
     edge.set_curve(Some(curve_id)).unwrap();
     edge.set_param_range(Some(

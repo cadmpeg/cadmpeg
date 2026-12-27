@@ -8,6 +8,7 @@ use cadmpeg_ir::pmi::{PmiAnnotation, PmiTarget};
 use cadmpeg_ir::references::InstanceTarget;
 
 use super::{Writer, DATUM_FEATURE, SHAPE_ASPECT};
+use crate::export::representations::Uses;
 use crate::export::Builder;
 use crate::writer::{refs, string, Ref};
 
@@ -51,13 +52,6 @@ pub(super) struct Side {
 }
 
 impl Side {
-    pub(super) fn items(&self) -> Option<Vec<Ref>> {
-        self.parts.iter().find_map(|part| match part {
-            Part::Items(items) => Some(items.clone()),
-            Part::Component { .. } | Part::Named(_) => None,
-        })
-    }
-
     pub(super) fn named(&self) -> bool {
         self.parts.iter().any(|part| matches!(part, Part::Named(_)))
     }
@@ -481,15 +475,14 @@ impl<'a> Writer<'_, 'a> {
     pub(super) fn usages(&mut self) {
         let usages = std::mem::take(&mut self.aspects.usages);
         let mut representations = BTreeMap::<(usize, u64), (Vec<Ref>, Vec<(Ref, Vec<Ref>)>)>::new();
-        let mut uses = HashMap::<Vec<Ref>, usize>::new();
+        let mut uses = Uses::default();
         for (shape, aspect, items) in usages {
             let mut key = items.clone();
             key.sort_by_key(|item| item.0);
-            let index = uses.entry(key).or_default();
-            let (held, rows) = representations.entry((*index, shape.0)).or_default();
+            let index = uses.further([key]);
+            let (held, rows) = representations.entry((index, shape.0)).or_default();
             held.extend(&items);
             rows.push((aspect, items));
-            *index += 1;
         }
         for (items, rows) in representations.into_values() {
             let mut distinct = HashSet::new();
@@ -503,19 +496,7 @@ impl<'a> Writer<'_, 'a> {
                 ),
             );
             for (aspect, items) in rows {
-                match items[..] {
-                    [item] => self.b.emitter.emit(
-                        "GEOMETRIC_ITEM_SPECIFIC_USAGE",
-                        &format!("'','',{aspect},{representation},{item}"),
-                    ),
-                    _ => self.b.emitter.emit(
-                        "ITEM_IDENTIFIED_REPRESENTATION_USAGE",
-                        &format!(
-                            "'','',{aspect},{representation},SET_REPRESENTATION_ITEM({})",
-                            refs(&items)
-                        ),
-                    ),
-                };
+                self.b.emit_item_usage(aspect, representation, &items);
             }
         }
     }

@@ -94,11 +94,8 @@ pub(super) fn state(
     } = layout;
     stating.note(&dropped, losses);
     let operation = FeatureOperation::Pattern(Box::new(Pattern {
-        seeds,
-        layout: stated,
-        instances: PatternInstances::Implicit(Vec::new()),
         native_options,
-        source_settings: BTreeMap::new(),
+        ..Pattern::new(seeds, stated, PatternInstances::Implicit(Vec::new()))
     }));
     Some((operation, unstated))
 }
@@ -130,11 +127,10 @@ fn features(
         return None;
     };
     let selection = |picks| -> Option<OrderedSelection> {
-        Some(Selection {
-            at: at.clone(),
-            picks: Picks::Named(Members::new(picks).ok()?),
-            native: None,
-        })
+        Some(Selection::new(
+            at.clone(),
+            Picks::Named(Members::new(picks).ok()?),
+        ))
     };
     Some((selection(picks)?, selection(vec![first])?))
 }
@@ -172,17 +168,16 @@ impl Layout<'_> {
                 CompositeStage::Linear(self.linear(first, Some(second))?)
             }
             ReadStage::Polar(read) => CompositeStage::Circular(self.polar(read)?),
-            ReadStage::Mirror { reference, plane } => CompositeStage::Mirror(MirrorLayout {
-                plane: self.stating.mirror_plane(
+            ReadStage::Mirror { reference, plane } => {
+                CompositeStage::Mirror(MirrorLayout::new(self.stating.mirror_plane(
                     self.selection(Some(reference)),
                     plane.map(|(origin, normal)| super::plane(origin, normal)),
-                ),
-                stitch_tolerance: None,
-            }),
+                )))
+            }
             ReadStage::Scale { factor, count } => CompositeStage::Scale(ScaleLayout {
                 factor: Some(self.dimension("Factor", *factor, factor.get())),
                 count: Some(self.dimension("Occurrences", *count, f64::from(*count))),
-                center: Locus::Point(Box::new(self.scale_center())),
+                ..ScaleLayout::new(Locus::Point(Box::new(self.scale_center())))
             }),
         })
     }
@@ -203,7 +198,7 @@ impl Layout<'_> {
             }),
             reference: Some(reference),
             value,
-            reversed: None,
+            ..ConstructionInput::new()
         };
         let base = match &self.center {
             Center::Centroid(first) => {
@@ -244,12 +239,12 @@ impl Layout<'_> {
 
     fn linear(&mut self, first: &ReadLinear, second: Option<&ReadLinear>) -> Option<LinearLayout> {
         Some(LinearLayout {
-            first: self.linear_run(first, "")?,
             second: match second {
                 Some(second) => Some(self.linear_run(second, "2")?),
                 None => None,
             },
             seed_only: second.map(|_| Dimension::Literal(false)),
+            ..LinearLayout::new(self.linear_run(first, "")?)
         })
     }
 
@@ -303,10 +298,8 @@ impl Layout<'_> {
             axis.after = self.unreversed("");
         }
         Some(CircularLayout {
-            axis,
-            angular: PatternRun::new(spacing, Some(RunSides::One)),
-            radial: None,
             orientation: Some(InstanceOrientation::Follow),
+            ..CircularLayout::new(axis, PatternRun::new(spacing, Some(RunSides::One)))
         })
     }
 
@@ -447,10 +440,8 @@ impl Layout<'_> {
 
     fn input(&self, selection: Option<&ReadSelection>) -> ConstructionInput {
         ConstructionInput {
-            role: None,
             reference: Some(InputReference::Picks(self.selection(selection))),
-            value: None,
-            reversed: None,
+            ..ConstructionInput::new()
         }
     }
 }

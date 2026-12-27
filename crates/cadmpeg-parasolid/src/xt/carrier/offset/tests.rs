@@ -26,9 +26,9 @@ fn coarse_surface_search_samples_a_wide_finite_nurbs_domain() {
         let mut ir = CadIr::empty();
         let surface = SurfaceId::mint("test:model:entity#nx:test:wide-coarse-surface")
             .expect("identity grammar");
-        ir.geometry.surfaces.push(Surface {
-            id: surface.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+        ir.geometry.surfaces.push(Surface::new(
+            surface.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
                 NurbsSurface::from_lanes(
                     NurbsSurfaceAxis::new(1, vec![-f64::MAX, -f64::MAX, f64::MAX, f64::MAX], false),
                     NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
@@ -43,8 +43,7 @@ fn coarse_surface_search_samples_a_wide_finite_nurbs_domain() {
                 )
                 .expect("finite wide surface"),
             )),
-            source_object: None,
-        });
+        ));
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
         let geometry_budget =
             GeometryWorkBudget::from_context(geometry_ctx, MAX_ADAPTIVE_GEOMETRY_WORK);
@@ -95,41 +94,43 @@ fn offset_inverse_continues_past_a_linear_support_boundary() {
         )
         .expect("identity grammar");
         let mut ir = CadIr::empty();
-        ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
-            id: support.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
-                NurbsSurface::from_lanes(
-                    cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
-                        1,
-                        vec![0.0, 0.0, 1.0, 1.0],
+        ir.geometry
+            .surfaces
+            .push(cadmpeg_ir::geometry::Surface::new(
+                support.clone(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+                    NurbsSurface::from_lanes(
+                        cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
+                            1,
+                            vec![0.0, 0.0, 1.0, 1.0],
+                            false,
+                        ),
+                        cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
+                            1,
+                            vec![0.0, 0.0, 1.0, 1.0],
+                            false,
+                        ),
+                        cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(
+                            vec![
+                                vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
+                                vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
+                            ],
+                            None,
+                        ),
                         false,
-                    ),
-                    cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
-                        1,
-                        vec![0.0, 0.0, 1.0, 1.0],
-                        false,
-                    ),
-                    cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(
-                        vec![
-                            vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
-                            vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
-                        ],
-                        None,
-                    ),
-                    false,
-                )
-                .expect("valid linear support"),
-            )),
-            source_object: None,
-        });
-        ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
-            id: offset.clone(),
-            geometry: SurfaceGeometry::Procedural {
-                construction: construction.clone(),
-                cache: None,
-            },
-            source_object: None,
-        });
+                    )
+                    .expect("valid linear support"),
+                )),
+            ));
+        ir.geometry
+            .surfaces
+            .push(cadmpeg_ir::geometry::Surface::new(
+                offset.clone(),
+                SurfaceGeometry::Procedural {
+                    construction: construction.clone(),
+                    cache: None,
+                },
+            ));
         ir.geometry
             .procedural_surfaces
             .push(cadmpeg_ir::geometry::ProceduralSurface::new(
@@ -363,19 +364,14 @@ fn offset_cylinder_model(
     };
     let mut ir = CadIr::empty();
     ir.geometry.surfaces.extend([
-        cadmpeg_ir::geometry::Surface {
-            id: support.clone(),
-            geometry: SurfaceGeometry::Solved(geometry),
-            source_object: None,
-        },
-        cadmpeg_ir::geometry::Surface {
-            id: offset.clone(),
-            geometry: SurfaceGeometry::Procedural {
+        cadmpeg_ir::geometry::Surface::new(support.clone(), SurfaceGeometry::Solved(geometry)),
+        cadmpeg_ir::geometry::Surface::new(
+            offset.clone(),
+            SurfaceGeometry::Procedural {
                 construction: construction.clone(),
                 cache: None,
             },
-            source_object: None,
-        },
+        ),
     ]);
     ir.geometry
         .procedural_surfaces
@@ -445,12 +441,9 @@ fn axis_revolution_on(
         cadmpeg_ir::ids::ProceduralSurfaceId::mint("test:model:spin#0").expect("identity");
     let surface_id = SurfaceId::mint("test:model:surface#spin").expect("identity");
     let mut ir = CadIr::empty();
-    ir.geometry.curves.push(cadmpeg_ir::geometry::Curve {
-        id: directrix.clone(),
-        geometry: profile,
-        parameter_range: None,
-        source_object: None,
-    });
+    ir.geometry
+        .curves
+        .push(cadmpeg_ir::geometry::Curve::new(directrix.clone(), profile));
     ir.geometry
         .procedural_surfaces
         .push(cadmpeg_ir::geometry::ProceduralSurface::new(
@@ -469,11 +462,12 @@ fn axis_revolution_on(
         construction,
         cache: None,
     };
-    ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
-        id: surface_id.clone(),
-        geometry: surface.clone(),
-        source_object: None,
-    });
+    ir.geometry
+        .surfaces
+        .push(cadmpeg_ir::geometry::Surface::new(
+            surface_id.clone(),
+            surface.clone(),
+        ));
     (ir, surface, surface_id)
 }
 
@@ -500,11 +494,12 @@ fn push_offset(ir: &mut CadIr, support: SurfaceId, distance: f64) -> (SurfaceGeo
         construction,
         cache: None,
     };
-    ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
-        id: surface_id.clone(),
-        geometry: surface.clone(),
-        source_object: None,
-    });
+    ir.geometry
+        .surfaces
+        .push(cadmpeg_ir::geometry::Surface::new(
+            surface_id.clone(),
+            surface.clone(),
+        ));
     (surface, surface_id)
 }
 
@@ -548,11 +543,9 @@ fn an_offset_distance_follows_the_sense_oriented_serialized_normal() {
         .expect("a plane"),
     ));
     let plane_id = SurfaceId::mint("test:model:surface#plane").expect("identity");
-    ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
-        id: plane_id.clone(),
-        geometry: plane,
-        source_object: None,
-    });
+    ir.geometry
+        .surfaces
+        .push(cadmpeg_ir::geometry::Surface::new(plane_id.clone(), plane));
     let (_, plane_offset) = push_offset(&mut ir, plane_id.clone(), 1.0);
     assert_eq!(super::offset_distance_factor(&ir, &plane_id, false), 1.0);
     assert_eq!(super::offset_distance_factor(&ir, &plane_id, true), -1.0);
@@ -697,11 +690,12 @@ fn a_derived_lane_on_a_periodic_b_surface_continues_across_its_knot_domain_end()
     let nurbs = periodic_prism(vec![0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 4.0]);
     let surface = SurfaceId::mint("test:model:surface#periodic-nurbs").expect("identity");
     let mut ir = CadIr::empty();
-    ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
-        id: surface.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)),
-        source_object: None,
-    });
+    ir.geometry
+        .surfaces
+        .push(cadmpeg_ir::geometry::Surface::new(
+            surface.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)),
+        ));
     let lane = continued_lane(
         &ir,
         &surface,
@@ -728,9 +722,9 @@ fn a_derived_lane_on_an_analytic_support_unwraps_its_angles() {
     let cylinder = SurfaceId::mint("test:model:surface#cylinder").expect("identity");
     let mut ir = CadIr::empty();
     ir.geometry.surfaces.extend([
-        cadmpeg_ir::geometry::Surface {
-            id: torus.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
+        cadmpeg_ir::geometry::Surface::new(
+            torus.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
                 cadmpeg_ir::geometry::analytic::TorusSurface::try_new(
                     Point3::new(0., 0., 0.),
                     Vector3::new(0., 0., 1.),
@@ -740,11 +734,10 @@ fn a_derived_lane_on_an_analytic_support_unwraps_its_angles() {
                 )
                 .expect("a torus"),
             )),
-            source_object: None,
-        },
-        cadmpeg_ir::geometry::Surface {
-            id: cylinder.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+        ),
+        cadmpeg_ir::geometry::Surface::new(
+            cylinder.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
                 cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
                     Point3::new(0., 0., 0.),
                     Vector3::new(0., 0., 1.),
@@ -753,8 +746,7 @@ fn a_derived_lane_on_an_analytic_support_unwraps_its_angles() {
                 )
                 .expect("a cylinder"),
             )),
-            source_object: None,
-        },
+        ),
     ]);
     let lane = continued_lane(
         &ir,

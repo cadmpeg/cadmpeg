@@ -13,6 +13,7 @@ use super::{
     family, ChildOccurrence, Definition, DefinitionRole, PaletteEntry, Placement, Residue,
 };
 use crate::layout::token;
+use crate::loss::PvzLossCode;
 
 /// Type of a descriptor-`0x92` definition that roots illustrations.
 const DEFINITION_ILLUSTRATION_ROOT: u16 = 0x01;
@@ -150,7 +151,9 @@ fn read_definition(
         )));
     }
     if typed.is_some() {
-        residue.definition_attributes += 1;
+        residue
+            .tally
+            .add(PvzLossCode::StructureDefinitionAttributes, 1);
     }
     let role = if typed == Some(DEFINITION_ILLUSTRATION_ROOT) {
         DefinitionRole::IllustrationRoot
@@ -201,7 +204,9 @@ fn read_geometry(
         for _ in 0..BOUNDS_VALUES {
             payload.req_f32_le()?;
         }
-        residue.bounds += 1;
+        residue
+            .tally
+            .add(PvzLossCode::StructureBoundsNotTransferred, 1);
     } else if !element.is(family::GEOMETRY, token::DESC_U8_LENGTH, None) {
         return Err(CodecError::malformed(format_args!(
             "geometry element for {member:?} has descriptor {:#04x}",
@@ -249,14 +254,18 @@ fn read_occurrence(
             basis: Some(f64s(&mut payload)?),
         },
         _ => {
-            residue.occurrences_undecoded += 1;
+            residue
+                .tally
+                .add(PvzLossCode::StructureOccurrenceUndecoded, 1);
             return Ok(None);
         }
     };
     let feature_id = pool.atom(&mut payload)?;
     if extended {
         if kind & PLACEMENT_FLAGS != 0 || !payload.is_empty() {
-            residue.occurrence_attributes += 1;
+            residue
+                .tally
+                .add(PvzLossCode::StructureOccurrenceAttributes, 1);
         }
     } else {
         if !payload.is_empty() {
@@ -266,7 +275,9 @@ fn read_occurrence(
             )));
         }
         if kind & PLACEMENT_FLAGS != 0 {
-            residue.occurrence_attributes += 1;
+            residue
+                .tally
+                .add(PvzLossCode::StructureOccurrenceAttributes, 1);
         }
     }
     for child in element.children() {

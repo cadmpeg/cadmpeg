@@ -95,6 +95,12 @@ pub enum AsmLoss<'a> {
         /// The number of constructions.
         surfaces: usize,
     },
+    /// Surface constructions state a support pcurve that the decoded support
+    /// surface has no chart for.
+    SupportPcurveDropped {
+        /// The number of constructions.
+        surfaces: usize,
+    },
     /// Edges rest on curve records without a decoded carrier.
     CurveUndecoded {
         /// The curve references, by native record name.
@@ -233,6 +239,10 @@ impl fmt::Display for AsmLoss<'_> {
                 formatter,
                 "{surfaces} blend construction(s) decode without their native fields: the revision-0 integer and double, calibrated enum, side support kinds, locations and bounds, subtype bounds, fit tolerances, discontinuity arrays, and trailing curve slot and Booleans"
             ),
+            Self::SupportPcurveDropped { surfaces } => write!(
+                formatter,
+                "{surfaces} surface construction(s) state a parameter curve on a support whose decoded surface has another parameter; the parameter curve is omitted and the support is kept"
+            ),
             Self::CurveUndecoded { kinds, edges } => {
                 write!(
                     formatter,
@@ -353,6 +363,7 @@ fn losses<'a>(
     } = stats;
     let mut cached_surfaces = 0;
     let mut unprojected_surfaces = 0;
+    let mut dropped_support_pcurves = 0;
     let mut invalid_use_curves = 0;
     let mut unsettled_extensions = 0;
     let mut unread_extension_tails = 0;
@@ -361,6 +372,7 @@ fn losses<'a>(
         match kind.as_str() {
             stats::CACHED_SURFACE_UNTYPED => cached_surfaces = count,
             stats::SURFACE_FIELDS_UNPROJECTED => unprojected_surfaces = count,
+            stats::SUPPORT_PCURVE_DROPPED => dropped_support_pcurves = count,
             stats::INVALID_USE_CURVE_INTERVAL => invalid_use_curves = count,
             stats::TCOEDGE_EXTENSION_UNSETTLED => unsettled_extensions = count,
             stats::TCOEDGE_EXTENSION_TAIL_UNREAD => unread_extension_tails = count,
@@ -402,6 +414,11 @@ fn losses<'a>(
     if unprojected_surfaces > 0 {
         losses.push(AsmLoss::SurfaceFieldsUnprojected {
             surfaces: unprojected_surfaces,
+        });
+    }
+    if dropped_support_pcurves > 0 {
+        losses.push(AsmLoss::SupportPcurveDropped {
+            surfaces: dropped_support_pcurves,
         });
     }
     if !procedural_curve_kinds.is_empty() {

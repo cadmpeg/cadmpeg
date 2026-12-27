@@ -115,22 +115,12 @@ fn a_file_stored_member_without_a_scope_is_spanned_by_no_scope() {
 }
 
 fn sketch_feature(id: &str) -> cadmpeg_ir::design::feature::Feature {
-    cadmpeg_ir::design::feature::Feature {
-        id: FeatureId::mint(id).unwrap(),
-        name: None,
-        suppressed: None,
-        definition: cadmpeg_ir::design::feature::FeatureDefinition {
-            operation: FeatureOperation::unresolved(OperationFamily::Sketch),
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        native_ref: None,
-        unstated: None,
-    }
+    cadmpeg_ir::design::feature::Feature::new(
+        FeatureId::mint(id).unwrap(),
+        cadmpeg_ir::design::feature::FeatureDefinition::new(FeatureOperation::unresolved(
+            OperationFamily::Sketch,
+        )),
+    )
 }
 
 fn held_scopes(
@@ -163,12 +153,9 @@ fn a_timeline_folder_holds_its_items_after_members_enter_and_leave() {
 
     let feature = |name: &str| sketch_feature(&format!("f3d:model:feature#{name}"));
     let mut joint = feature("joint");
-    joint.definition.operation =
-        FeatureOperation::RigidGroup(Box::new(cadmpeg_ir::design::ops::assembly::RigidGroup {
-            members: BTreeSet::new(),
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-        }));
+    joint.definition.operation = FeatureOperation::RigidGroup(Box::new(
+        cadmpeg_ir::design::ops::assembly::RigidGroup::new(),
+    ));
     let features = vec![feature("a"), feature("b"), joint, feature("c")];
     let member = |name: &str| Member::Feature(feature(name).id);
     let mut projected = super::super::timeline::Projected {
@@ -179,8 +166,7 @@ fn a_timeline_folder_holds_its_items_after_members_enter_and_leave() {
             members: ["a", "b", "joint", "c"].map(member).to_vec(),
             folders: vec![Folder {
                 name: Some("group".to_owned()),
-                first: 1,
-                last: 2,
+                ..Folder::new(1, 2)
             }],
             rollback: Some(Rollback::End),
             placement: None,

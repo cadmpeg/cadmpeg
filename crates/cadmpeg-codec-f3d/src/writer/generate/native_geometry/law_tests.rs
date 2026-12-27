@@ -187,10 +187,7 @@ fn recursive_expressions(ir: &CadIr) -> Vec<LawExpression> {
             flags: [false; 3],
         },
         LawExpression::Edge {
-            curve: LoftPathCurve {
-                id: payload.profile().clone(),
-                endpoints: None,
-            },
+            curve: LoftPathCurve::new(payload.profile().clone()),
             parameters: [0.0, 1.0],
         },
         LawExpression::Spline {

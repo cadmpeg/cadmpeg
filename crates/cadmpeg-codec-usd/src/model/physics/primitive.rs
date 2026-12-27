@@ -101,14 +101,16 @@ impl crate::model::Builder<'_, '_, '_, '_> {
         let id = crate::ids::collider(&prim.path);
         self.colliders.insert(id.clone());
         self.ir.model.colliders.push(Collider {
-            id: id.clone(),
-            target: PhysicsTarget::Definition {
-                definition: crate::ids::definition(owner),
-            }
-            .into(),
-            shape,
-            enabled: data.enabled,
             material,
+            ..Collider::new(
+                id.clone(),
+                PhysicsTarget::Definition {
+                    definition: crate::ids::definition(owner),
+                }
+                .into(),
+                shape,
+                data.enabled,
+            )
         });
         self.admit("usd_collider")?;
         self.physx(

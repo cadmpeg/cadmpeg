@@ -275,11 +275,13 @@ fn compact_jets_and_b21_lift_using_scaled_analytic_support_charts() {
     let journal = AllocationJournal::with_sources(&stream, &[], &records);
     let mut ir = CadIr::empty();
     ir.geometry.surfaces.push(Surface {
-        id: SurfaceId::mint("catia:test:cyl-ext#0").expect("id"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
         source_object: Some(
             crate::assemble::cgm_source_key("carrier", format_args!("{:06x}", 9)).expect("key"),
         ),
+        ..Surface::new(
+            SurfaceId::mint("catia:test:cyl-ext#0").expect("id"),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+        )
     });
     let mut annotations = AnnotationBuilder::new();
     let mut refusal = crate::nurbs::LaneRefusals::new();

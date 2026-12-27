@@ -2,9 +2,7 @@
 
 use super::parameter_records;
 use crate::scalar;
-use crate::surface::decode_positional_cone_frame;
 use crate::surface::inline_close;
-use crate::surface::SurfaceParameterRecord;
 
 #[test]
 fn inline_close_refuses_nonfinite_values() {
@@ -15,71 +13,48 @@ fn inline_close_refuses_nonfinite_values() {
     }
 }
 
-fn push_inline_test_negative_coordinate(bytes: &mut Vec<u8>, value: f64) {
-    let raw = value.to_be_bytes();
-    assert_eq!(raw[0], 0xc0, "test coordinate must be negative");
-    bytes.push(0x2d);
-    bytes.extend_from_slice(&raw[1..]);
-}
-
-fn complete_support_apex_cone_operand(
-    apex: f64,
-    reference_payload: [u8; 7],
-    angle: f64,
-) -> Vec<u8> {
+#[test]
+fn a_cone_origin_with_an_unresolved_image_defines_no_apex() {
+    // Three directions, `origin[0]` = -4, a reference image for `origin[1]`, a
+    // three-byte `origin[2]`, and the half-angle 1.
     let mut body = vec![0x18, 0xe4, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0xe4];
-    push_inline_test_negative_coordinate(&mut body, apex);
-    body.push(0x19);
-    body.extend_from_slice(&reference_payload);
+    body.extend_from_slice(&[0x2d, 0x10, 0, 0, 0, 0, 0, 0]);
+    body.extend_from_slice(&[0x19, 0, 0, 0, 0, 0, 0, 0]);
     body.extend_from_slice(&[0x20, 0, 0]);
-    let raw = angle.to_be_bytes();
-    let prefix = match raw[..2] {
-        [0x3f, 0xe9] => 0x74,
-        [0x3f, 0xf0] => 0x7b,
-        _ => panic!("unsupported test cone angle"),
-    };
-    body.push(prefix);
-    body.extend_from_slice(&raw[2..]);
-    body
-}
+    body.extend_from_slice(&[0x7b, 0, 0, 0, 0, 0, 0]);
 
-fn support_apex_cone_record(body: &[u8]) -> SurfaceParameterRecord {
     let mut payload = vec![7, 0x25, 4, 0x01, 0, 0];
-    payload.extend_from_slice(body);
+    payload.extend_from_slice(&body);
     payload.extend_from_slice(&[0xe3, 0x98]);
-    let records = parameter_records(&payload);
-    assert_eq!(records.len(), 1);
-    records.into_iter().next().unwrap()
+    let [record] = parameter_records(&payload).try_into().unwrap();
+    assert_eq!(record.positional_cone_frame(), None);
 }
 
 #[test]
-fn cone_operand_agreement_requires_one_order_independent_component_range() {
-    let operands = [-4.0, -4.0 - 0.75e-12, -4.0 - 1.5e-12]
-        .map(|apex| complete_support_apex_cone_operand(apex, [0; 7], 1.0));
-    for order in [
-        [0, 1, 2],
-        [0, 2, 1],
-        [1, 0, 2],
-        [1, 2, 0],
-        [2, 0, 1],
-        [2, 1, 0],
-    ] {
-        let mut body = Vec::new();
-        for (index, operand) in order.into_iter().enumerate() {
-            if index != 0 {
-                body.push(0xe3);
-            }
-            body.extend_from_slice(&operands[operand]);
-        }
-        assert!(decode_positional_cone_frame(&body, &scalar::ScalarCache::default()).is_none());
-        assert!(support_apex_cone_record(&body)
-            .positional_cone_frame()
-            .is_none());
-    }
+fn a_cone_row_takes_its_axis_and_apex_from_the_stored_local_system() {
+    const EPS_CONE: f64 = 1.0e-9;
+    // The axial interval 0.51..1.0 and the x corners -36.5 and -36.01 place the
+    // apex at -37.01, with the axis toward positive x.
+    let row = [
+        7, 0x25, 4, 0x01, 0, 0, 0xc5, 0xfb, 0x7e, 0x18, 0xd1, 0xd4, 0x70, 0x6b, 0x51, 0xeb, 0x85,
+        0x1e, 0xb8, 0x46, 0x7d, 0xfb, 0x7e, 0x18, 0xd1, 0xd4, 0x70, 0x7b, 0x00, 0x44, 0xcc, 0x63,
+        0x11, 0xe4, 0x48, 0x42, 0x40, 0xc0, 0xaa, 0xaf, 0x7d, 0xe8, 0x2d, 0xb1, 0xc3, 0x00, 0x44,
+        0xcc, 0x63, 0x11, 0xdc, 0x46, 0x42, 0x01, 0x45, 0x87, 0xb1, 0x62, 0x52, 0x78, 0xaa, 0xaf,
+        0x7d, 0xe8, 0x2d, 0xbb, 0x41, 0xc8, 0x7a, 0xe1, 0x47, 0xae, 0x14, 0x80, 0xe3, 0x18, 0xe4,
+        0x0f, 0x18, 0x0f, 0x18, 0x10, 0x18, 0xe4, 0x46, 0x42, 0x81, 0x47, 0xae, 0x14, 0x7a, 0xe1,
+        0x19, 0xc2, 0x91, 0x1d, 0x21, 0x8f, 0x20, 0xd2, 0x34, 0xe9, 0x00, 0x74, 0x21, 0xfb, 0x54,
+        0x44, 0x2d, 0x05, 0xe3, 0x98,
+    ];
+    let [record] = parameter_records(&row).try_into().unwrap();
+    let cone = record.positional_cone_frame().expect("complete cone");
+    let [x, y, z] = cone.frame().origin();
+    assert!((x + 37.01).abs() < EPS_CONE && y.abs() < EPS_CONE && z.abs() < EPS_CONE);
+    assert_eq!(cone.frame().axis(), [1.0, 0.0, 0.0]);
+    assert_eq!(cone.frame().ref_direction(), [0.0, 0.0, -1.0]);
 }
 
 #[test]
-fn owned_radius_consensus_withholds_conflicting_pair_offsets_and_saturation() {
+fn owned_radius_consensus_withholds_conflicting_pairs_and_offsets() {
     use crate::surface::InlineType26MinorRadius;
     let mut coherent = InlineType26MinorRadius::Absent;
     coherent.observe(0.5, 0.25, 20, 22);
@@ -93,17 +68,6 @@ fn owned_radius_consensus_withholds_conflicting_pair_offsets_and_saturation() {
     ] {
         let mut evidence = coherent;
         evidence.observe(major, minor, start, end);
-        evidence.observe(0.5, 0.25, 20, 22);
-        assert_eq!(evidence, InlineType26MinorRadius::Withheld);
-    }
-    for capacity in [
-        scalar::MAX_INLINE_EXPLICIT_FRAME_CANDIDATES,
-        scalar::MAX_INLINE_ORIGIN_CANDIDATES,
-    ] {
-        let mut evidence = coherent;
-        evidence.saturate(capacity - 1, capacity);
-        assert_eq!(evidence, coherent);
-        evidence.saturate(capacity, capacity);
         evidence.observe(0.5, 0.25, 20, 22);
         assert_eq!(evidence, InlineType26MinorRadius::Withheld);
     }
@@ -129,9 +93,10 @@ fn positional_cylinder_prefers_column_major_orthonormal_frame_over_row_major_fal
     let parsed = crate::decode::with_service_context(|ctx| {
         crate::surface::legacy_inline_surface_body(
             ctx,
-            crate::surface::SurfaceKind::Cylinder,
+            &crate::test_support::surface_row(7, crate::surface::SurfaceKind::Cylinder, 4, 0),
             &body,
             &scalar::ScalarCache::default(),
+            &mut Vec::new(),
         )
     })
     .expect("bounded parse")
@@ -142,4 +107,70 @@ fn positional_cylinder_prefers_column_major_orthonormal_frame_over_row_major_fal
     assert_eq!(frame.frame.axis(), [1.0, 0.0, 0.0]);
     assert_eq!(frame.frame.ref_direction(), [0.0, 1.0, 0.0]);
     assert!((frame.radius.get() - 1.0).abs() <= 1.0e-12);
+}
+
+/// The carrier of a cylinder row with one identity frame for each radius.
+fn cylinder_from_readings(
+    row_id: u32,
+    radii: &[f64],
+    capped: bool,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Option<crate::surface::InlineSurfaceCarrier> {
+    use crate::surface::{InlineReading, InlineReadings, SurfaceKind};
+    let identity = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
+    let readings = InlineReadings {
+        readings: radii
+            .iter()
+            .map(|radius| InlineReading {
+                frame: scalar::InlineLocalSystemFrame {
+                    values: cadmpeg_ir::units::FiniteVector::new(identity).expect("finite"),
+                    cursor: 12,
+                },
+                suffix: [*radius, 0.0],
+                end: 15,
+            })
+            .collect(),
+        withheld_cone_end: None,
+        capped,
+    };
+    let row = crate::test_support::surface_row(row_id, SurfaceKind::Cylinder, 4, 20);
+    let found = readings
+        .interpret(&row, 0, losses, |reading| {
+            let directions =
+                crate::surface::inline_suffix_frame_directions(reading.frame.values.get())?;
+            Some(crate::surface::inline_surface_suffix_carrier(
+                SurfaceKind::Cylinder,
+                reading,
+                directions,
+            ))
+        })
+        .expect("geometric readings");
+    found.layout(0, 15, found.agreed_carrier()).carrier
+}
+
+#[test]
+fn a_reading_outside_the_radius_domain_does_not_contradict_a_carrier() {
+    let mut losses = Vec::new();
+    assert!(cylinder_from_readings(7, &[2.0, -2.0], false, &mut losses).is_some());
+    assert!(cylinder_from_readings(7, &[2.0, 3.0], false, &mut losses).is_none());
+    assert!(losses.is_empty());
+}
+
+#[test]
+fn a_capped_search_withholds_its_carrier_with_one_loss_for_each_row() {
+    let mut losses = Vec::new();
+    for row_id in [7, 7, 9] {
+        assert!(cylinder_from_readings(row_id, &[2.0], true, &mut losses).is_none());
+    }
+    assert_eq!(losses.len(), 2);
+    for (loss, row) in losses
+        .iter()
+        .zip(["Surface 7 at byte 20 ", "Surface 9 at byte 20 "])
+    {
+        assert_eq!(
+            loss.code,
+            crate::loss::CreoLossCode::InlineFrameReadingsCapped.kind()
+        );
+        assert!(loss.message.starts_with(row), "{}", loss.message);
+    }
 }

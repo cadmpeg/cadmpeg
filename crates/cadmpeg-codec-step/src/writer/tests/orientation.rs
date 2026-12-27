@@ -132,11 +132,10 @@ fn a_bspline_face_with_a_reversed_normal_keeps_its_outward_side() {
             };
         }
     }
-    model.surfaces.push(Surface {
-        id: support.clone(),
-        geometry: SurfaceGeometry::Solved(patch),
-        source_object: None,
-    });
+    model.surfaces.push(Surface::new(
+        support.clone(),
+        SurfaceGeometry::Solved(patch),
+    ));
     let part = SubsetSurfaceConstruction::try_new(
         support,
         [[0.0, 1.0], [0.0, 1.0]],

@@ -1,17 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The configurations of a part.
 
+use cadmpeg_ir::design::ids::ParameterId;
 use std::collections::BTreeMap;
+use std::collections::HashMap;
+use std::collections::HashSet;
 
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::ConfigurationId;
 use cadmpeg_ir::document::SourceMeta;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::members::DistinctMembers;
-
-use crate::history::project::neutral_configuration_id;
-use crate::records::FeatureHistory;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Configuration {
@@ -32,32 +31,16 @@ impl Configuration {
     }
 
     pub(crate) fn needs_update(&self, source: Option<&SourceMeta>) -> bool {
-        crate::decode::configuration_source_needs_update(source, self.slot(), self.source_index)
+        crate::design_read::configurations::configuration_source_needs_update(
+            source,
+            self.slot(),
+            self.source_index,
+        )
     }
 
     pub(crate) fn selector(&self) -> (Option<&str>, Option<u32>) {
         (self.name.as_deref(), self.source_index)
     }
-}
-
-pub(crate) fn read(histories: &[FeatureHistory]) -> Result<Vec<Configuration>, CodecError> {
-    histories
-        .iter()
-        .flat_map(|history| &history.configurations)
-        .map(|record| {
-            Ok(Configuration {
-                id: neutral_configuration_id(&record.id)?,
-                ordinal: record.ordinal,
-                active: false,
-                source_index: record.partition_index(),
-                name: Some(record.name.clone()),
-                material: record.material.clone(),
-                properties: record.properties.clone(),
-                bodies: None,
-                native_ref: Some(record.id.clone()),
-            })
-        })
-        .collect()
 }
 
 pub(crate) fn of_record<'a>(
@@ -68,3 +51,23 @@ pub(crate) fn of_record<'a>(
         .iter()
         .find(|configuration| configuration.native_ref.as_deref() == Some(record))
 }
+
+pub(crate) fn configuration_source_needs_update(
+    source: Option<&cadmpeg_ir::document::SourceMeta>,
+    (id, ordinal): (Option<&str>, u32),
+    source_index: Option<u32>,
+) -> bool {
+    let slot = id
+        .and_then(|value| value.parse::<u32>().ok())
+        .or(source_index)
+        .unwrap_or(ordinal);
+    source
+        .and_then(|source| {
+            source
+                .attributes
+                .get(format!("sw_configuration_{slot}_needs_update").as_str())
+        })
+        .is_some_and(|value| value.eq_ignore_ascii_case("yes"))
+}
+
+pub(crate) type ConfigurationSamples = HashMap<ConfigurationId, HashSet<ParameterId>>;
