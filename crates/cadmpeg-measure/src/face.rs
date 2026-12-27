@@ -1232,7 +1232,7 @@ impl<'ir> FaceInput<'_, 'ir> {
         basis: BoxBasis,
     ) -> (Quantity<BoxValue>, Option<Aabb>) {
         let id = face.id.as_str();
-        let (aabb, numeric_error) = match self.boundary_aabb(coedges, boundary) {
+        let (aabb, numeric_error) = match self.boundary_aabb(face, coedges, boundary) {
             Ok(found) => found,
             Err(missing) => return (missing.quantity(), None),
         };

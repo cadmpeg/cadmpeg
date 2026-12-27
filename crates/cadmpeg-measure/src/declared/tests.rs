@@ -109,7 +109,7 @@ fn a_definition_with_a_missing_body_reports_target_unresolved() {
     def.bodies.push(existing.id.clone());
     def.bodies.push(missing);
 
-    let bodies_by_id = [(existing.id.as_str(), existing)].into_iter().collect();
+    let records = cadmpeg_ir::index::records::TopologyRecords::new(&ir.geometry);
     let definitions_by_id = [(def_id.as_str(), &def)].into_iter().collect();
     let measure = DeclaredMeasure::new(
         DeclaredMeasureId::mint("test:model:declared_measure#m1").unwrap(),
@@ -120,7 +120,7 @@ fn a_definition_with_a_missing_body_reports_target_unresolved() {
             value: FiniteReal::new(1.0).unwrap(),
         },
     );
-    let err = super::member_bodies(&bodies_by_id, &definitions_by_id, &measure)
+    let err = super::member_bodies(&records, &definitions_by_id, &measure)
         .expect_err("missing body must be unresolved");
     assert_eq!(err.code, "declared.target-unresolved");
 }
