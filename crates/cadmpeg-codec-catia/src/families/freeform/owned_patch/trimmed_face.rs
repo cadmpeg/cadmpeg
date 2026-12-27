@@ -198,34 +198,29 @@ where
             (Family::B, 0x30) => {
                 let bridge = OffsetRecord::read(0x30, bytes)?;
                 let scalars = bridge.scalars?;
-                self.offset_result(ir, support, &bridge, carriers, refusal, visiting)
-                    .or_else(|| {
-                        let base = (self.resolve)(support, bridge.support)?;
-                        let base = self.carrier_inner(ir, base, carriers, refusal, visiting)?;
-                        let offset = base.offset(scalars.distance.get(), scalars.bounds());
-                        if offset.is_none() {
-                            refusal.push_offset_supports_unbound(&[record.byte_offset()]);
-                        }
-                        offset
-                    })
+                let mut attempt = LaneRefusals::new();
+                let result =
+                    self.offset_result(ir, support, &bridge, carriers, &mut attempt, visiting);
+                if result.is_some() {
+                    refusal.repeat(&attempt);
+                    return result;
+                }
+                let base = (self.resolve)(support, bridge.support)
+                    .and_then(|base| self.carrier_inner(ir, base, carriers, refusal, visiting));
+                let Some(base) = base else {
+                    refusal.repeat(&attempt);
+                    return None;
+                };
+                let offset = base.offset(scalars.distance.get(), scalars.bounds());
+                if offset.is_none() {
+                    refusal.repeat(&attempt);
+                    refusal.push_offset_supports_unbound(&[record.byte_offset()]);
+                } else if self.names_result_of_another_class(support, &bridge) {
+                    refusal.push_offset_result_class_disagrees(record.byte_offset());
+                }
+                offset
             }
-            (Family::B, 0x27) => Some(Carrier::Plane(SpatialPlane::from_record(
-                self.bytes, record,
-            )?)),
-            (Family::B, 0x28) => Some(Carrier::Cylinder(SpatialCylinder::read(bytes)?)),
-            (Family::B, 0x29) => {
-                let (cone, reversed) =
-                    b2_cone_charts(self.bytes, std::slice::from_ref(record)).next()?;
-                Some(Carrier::Cone(cone, reversed))
-            }
-            (Family::B, 0x2a) => Some(Carrier::Sphere(
-                b2_spheres_from_records(self.bytes, std::slice::from_ref(record)).next()?,
-            )),
-            (Family::B, 0x2b) => {
-                let (torus, reversed) =
-                    owned_torus_charts(self.bytes, std::slice::from_ref(record)).next()?;
-                Some(Carrier::Torus(torus, reversed))
-            }
+            (Family::B, 0x27..=0x2b) => self.stored_analytic(record),
             (Family::B, 0x2c) => {
                 let ext = extrusion::DirectExtrusion::read(bytes)?;
                 let directrix_idx = (self.resolve)(support, ext.directrix)?;
@@ -402,28 +397,35 @@ where
                 if carrier.family() != Family::B || carrier.class() != class {
                     return None;
                 }
-                if class == 0x2b {
-                    let (torus, reversed) =
-                        owned_torus_charts(self.bytes, std::slice::from_ref(carrier)).next()?;
-                    return super::near(torus.minor_radius.get(), radius)
-                        .then_some(Carrier::Torus(torus, reversed));
-                }
-                if class == 0x2a {
-                    let sphere = b2_spheres_from_records(self.bytes, std::slice::from_ref(carrier))
-                        .next()?;
-                    let expected = sphere.construction_radius.get();
-                    return ((expected - radius).abs()
-                        <= SPHERE_BRIDGE_RADIUS_RELATIVE_TOLERANCE
-                            * expected.abs().max(radius.abs()))
-                    .then_some(Carrier::Sphere(sphere));
-                }
-                let cylinder = SpatialCylinder::read(payload(self.bytes, carrier)?)?;
-                cylinder
-                    .matches_radius(radius)
-                    .then_some(Carrier::Cylinder(cylinder))
+                self.stored_analytic(carrier)
+                    .filter(|carrier| match carrier {
+                        Carrier::Torus(torus, _) => super::near(torus.minor_radius.get(), radius),
+                        Carrier::Sphere(sphere) => {
+                            let expected = sphere.construction_radius.get();
+                            (expected - radius).abs()
+                                <= SPHERE_BRIDGE_RADIUS_RELATIVE_TOLERANCE
+                                    * expected.abs().max(radius.abs())
+                        }
+                        Carrier::Cylinder(cylinder) => cylinder.matches_radius(radius),
+                        _ => false,
+                    })
             }
             _ => None,
         }
+    }
+
+    /// Whether the result reference of a class-`30` record names a record of
+    /// another class than the one that the record states.
+    fn names_result_of_another_class(&self, support: usize, bridge: &OffsetRecord) -> bool {
+        let stated = bridge.scalars.and_then(|scalars| scalars.result_class);
+        let named = bridge
+            .result
+            .and_then(|result| (self.resolve)(support, result))
+            .and_then(|index| self.records.get(index))
+            .map(|named| (named.family(), named.class()));
+        stated
+            .zip(named)
+            .is_some_and(|(stated, named)| stated != named)
     }
 
     /// The carrier that a class-`30` record states as its result.
@@ -448,23 +450,7 @@ where
             return None;
         }
         match class {
-            (Family::B, 0x27) => Some(Carrier::Plane(SpatialPlane::from_record(
-                self.bytes, target,
-            )?)),
-            (Family::B, 0x28) => Some(Carrier::Cylinder(SpatialCylinder::read(bytes)?)),
-            (Family::B, 0x2a) => Some(Carrier::Sphere(
-                b2_spheres_from_records(self.bytes, std::slice::from_ref(target)).next()?,
-            )),
-            (Family::B, 0x2b) => {
-                let (torus, reversed) =
-                    owned_torus_charts(self.bytes, std::slice::from_ref(target)).next()?;
-                Some(Carrier::Torus(torus, reversed))
-            }
-            (Family::B, 0x29) => {
-                let (cone, reversed) =
-                    b2_cone_charts(self.bytes, std::slice::from_ref(target)).next()?;
-                Some(Carrier::Cone(cone, reversed))
-            }
+            (Family::B, 0x27..=0x2b) => self.stored_analytic(target),
             (Family::B, 0x2c) => {
                 let chart = Extrusion::read(bytes, bounds)?;
                 let mut state = CarrierState {
@@ -491,11 +477,7 @@ where
                     return None;
                 }
                 let surface = self.tensor_geometry(ir, base, carriers)?;
-                Some(if distance == 0.0 {
-                    Carrier::CachedTensor(surface)
-                } else {
-                    Carrier::OffsetTensor(surface, bounds, distance)
-                })
+                Carrier::Tensor(surface).offset(distance, bounds)
             }
             (Family::A, 0x32) => {
                 let basis = (self.resolve)(support, bridge.support)?;
@@ -1142,15 +1124,24 @@ where
         if (record.family(), record.class()) != (Family::B, class) {
             return None;
         }
-        match class {
-            0x27 => Some(Carrier::Plane(SpatialPlane::from_record(
-                self.bytes, record,
-            )?)),
-            0x29 => {
-                let (cone, reversed) =
-                    b2_cone_charts(self.bytes, std::slice::from_ref(record)).next()?;
-                Some(Carrier::Cone(cone, reversed))
-            }
+        self.stored_analytic(record)
+    }
+
+    /// The analytic surface that a class-`27` to class-`2b` record stores.
+    fn stored_analytic(&self, record: &ConsolidatedRecord) -> Option<Carrier<'_>> {
+        let one = std::slice::from_ref(record);
+        match record.class() {
+            0x27 => SpatialPlane::from_record(self.bytes, record).map(Carrier::Plane),
+            0x28 => SpatialCylinder::read(payload(self.bytes, record)?).map(Carrier::Cylinder),
+            0x29 => b2_cone_charts(self.bytes, one)
+                .next()
+                .map(|(cone, reversed)| Carrier::Cone(cone, reversed)),
+            0x2a => b2_spheres_from_records(self.bytes, one)
+                .next()
+                .map(Carrier::Sphere),
+            0x2b => owned_torus_charts(self.bytes, one)
+                .next()
+                .map(|(torus, reversed)| Carrier::Torus(torus, reversed)),
             _ => None,
         }
     }
@@ -2340,12 +2331,9 @@ pub(super) fn holes_are_contained(patch: &Patch) -> bool {
     if patch.inner_starts.is_empty() {
         return true;
     }
-    let starts = std::iter::once(0).chain(patch.inner_starts.iter().copied());
-    let ends = patch.inner_starts.iter().copied();
     let mut vertices = BTreeSet::new();
     let mut polygons = Vec::new();
-    for (start, end) in starts.zip(ends.chain([patch.sides.len()])) {
-        let ring = &patch.sides[start..end];
+    for ring in patch.rings() {
         let ids = ring.iter().flat_map(|side| side.vertices.map(|(id, _)| id));
         let ids = ids.collect::<BTreeSet<_>>();
         let Some(points) = polygon(ring).filter(|_| vertices.is_disjoint(&ids)) else {

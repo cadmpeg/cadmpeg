@@ -43,6 +43,7 @@ mod catalog;
 mod cavity_shells;
 mod checked;
 mod classes;
+mod closed_shell;
 mod compact_mesh;
 mod container;
 mod coverage;

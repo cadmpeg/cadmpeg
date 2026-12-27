@@ -2034,6 +2034,25 @@ impl B2Cone {
         )
     }
 
+    /// The cone at `distance` outside this one, on the same chart.
+    pub(in crate::families) fn offset(self, distance: f64) -> Option<Self> {
+        let moved = SolvedSurfaceGeometry::Cone(self.surface).analytic_offset(distance)?;
+        let SolvedSurfaceGeometry::Cone(surface) = moved else {
+            return None;
+        };
+        let shift = surface
+            .origin()
+            .get()
+            .vector_from(self.surface.origin().get());
+        let growth = surface.radius().get() - self.surface.radius().get();
+        Some(Self {
+            origin: FinitePoint3::new(self.origin.get().translated(shift, 1.0))?,
+            reference_radius: FiniteReal::new(self.reference_radius.get() + growth)?,
+            surface,
+            ..self
+        })
+    }
+
     pub(in crate::families) fn surface_from_apex(&self) -> Option<ConeSurface> {
         let height = self.reference_radius.get() * self.radial_angle.get().tan();
         let apex = self

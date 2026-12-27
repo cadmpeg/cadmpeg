@@ -88,3 +88,12 @@ fn assert_outward_lens(patches: Vec<Patch>) {
 fn an_inward_lens_is_turned_outward() {
     assert_outward_lens(vec![cap(1, HEIGHT, false), cap(2, -HEIGHT, true)]);
 }
+
+#[test]
+fn a_cavity_close_below_a_curved_face_lies_inside() {
+    let lens = vec![cap(1, HEIGHT, true), cap(2, -HEIGHT, false)];
+    let low = Point3::new(0.47, 0.97, 0.44);
+    let high = Point3::new(0.53, 1.03, 0.5);
+    let below = box_patches(low, high, 200, 20);
+    assert_eq!(shells_of_one_container([lens, below]), NESTED);
+}

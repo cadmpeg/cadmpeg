@@ -152,6 +152,19 @@ impl Carrier<'_> {
                 radius: PositiveLength::new(sphere.radius.get() + distance)?,
                 ..sphere
             })),
+            Self::Cone(cone, reversed) => {
+                let outward = if reversed { -distance } else { distance };
+                Some(Self::Cone(cone.offset(outward)?, reversed))
+            }
+            Self::Torus(torus, reversed) => {
+                let outward = if reversed { -distance } else { distance };
+                let minor_radius = PositiveLength::new(torus.minor_radius.get() + outward)?;
+                let torus = B2Torus {
+                    minor_radius,
+                    ..torus
+                };
+                Some(Self::Torus(torus, reversed))
+            }
             _ => None,
         }
     }

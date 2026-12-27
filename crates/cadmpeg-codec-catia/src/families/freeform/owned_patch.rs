@@ -105,6 +105,17 @@ struct Patch {
     inner_starts: Vec<usize>,
 }
 
+impl Patch {
+    /// The sides of the outer ring, then those of each hole.
+    fn rings(&self) -> impl Iterator<Item = &[Use]> {
+        let starts = std::iter::once(0).chain(self.inner_starts.iter().copied());
+        let ends = self.inner_starts.iter().copied();
+        starts
+            .zip(ends.chain([self.sides.len()]))
+            .map(|(start, end)| &self.sides[start..end])
+    }
+}
+
 #[derive(Clone, Copy)]
 struct InferredEdgeAccuracy {
     source: usize,

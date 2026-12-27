@@ -83,6 +83,74 @@ fn an_offset_without_a_readable_result_is_the_offset_of_its_support() {
     assert!(point.distance(expected) < 1e-12, "{point:?}");
 }
 
+fn turned_payload(class: u8, handed: f64) -> Vec<u8> {
+    use std::f64::consts::{PI, TAU};
+    let frame = [
+        1.0, 2.0, 3.0, 1.0, 0.0, 0.0, 0.0, handed, 0.0, 0.0, 0.0, 1.0,
+    ];
+    let shape: &[f64] = match class {
+        0x29 => &[0.6, 4.0, 0.0, 2.0, -1.0, 3.0, 4.0, 1.0, 0.0, 0.0, TAU],
+        _ => &[
+            5.0, 2.0, 0.0, TAU, 0.0, TAU, -PI, PI, -PI, PI, 5.0, 2.0, 0.0,
+        ],
+    };
+    numbers(&[&frame, shape].concat())
+}
+
+#[test]
+fn a_cone_or_torus_offset_lies_along_the_normal_of_the_stored_chart() {
+    for (class, handed) in [(0x29, 1.0), (0x29, -1.0), (0x2b, 1.0), (0x2b, -1.0)] {
+        let mut bytes = Vec::new();
+        let mut offset = vec![0x09, 0x03];
+        offset.extend(numbers(&[0.5]));
+        offset.push(0x05);
+        offset.extend(numbers(&[0.0, 2.0, 0.0, 3.0]));
+        frame(&mut bytes, 0x30, &offset);
+        frame(&mut bytes, class, &turned_payload(class, handed));
+        let point = |index, u, v| carrier_point(&bytes, index, [u, v]).expect("carrier point");
+
+        let [u, v, step] = [1.5, 0.75, 1.0e-5];
+        let along_u = point(1, u + step, v).vector_from(point(1, u - step, v));
+        let along_v = point(1, u, v + step).vector_from(point(1, u, v - step));
+        let normal = along_u.cross(along_v);
+        let expected = point(1, u, v).translated(normal, 0.5 / normal.norm());
+
+        let found = point(0, u, v);
+        assert!(
+            found.distance(expected) < 1.0e-8,
+            "{class:x} {handed}: {found:?}"
+        );
+    }
+}
+
+#[test]
+fn an_offset_whose_result_has_another_class_is_the_reported_offset_of_its_support() {
+    let mut bytes = Vec::new();
+    let mut offset = vec![0x07, 0x03];
+    offset.extend(numbers(&[0.5]));
+    offset.push(0x05);
+    offset.extend(numbers(&[0.0, 12.0, -3.0, 3.0]));
+    frame(&mut bytes, 0x30, &offset);
+    frame(&mut bytes, 0x28, &cylinder_payload());
+    frame(&mut bytes, 0x2b, &turned_payload(0x2b, 1.0));
+
+    let (point, codes) = with_carrier(&bytes, 0, &BTreeMap::new(), |carrier, refusal, _| {
+        let carrier = carrier.expect("the offset of the support");
+        let notes = refusal.take_notes().into_iter();
+        (
+            carrier.evaluate(carrier.point([2.0, 1.0])),
+            notes.map(|note| note.code).collect::<Vec<_>>(),
+        )
+    });
+
+    let expected = Point3::new(2.5 * 1.0_f64.cos(), 2.5 * 1.0_f64.sin(), 1.0);
+    assert!(point.expect("a point of the offset").distance(expected) < 1e-12);
+    assert_eq!(
+        codes,
+        [crate::loss::CatiaLossCode::GeometryOffsetResultClassDisagrees.kind()]
+    );
+}
+
 #[test]
 fn a_copy_of_a_base_that_is_not_a_spline_is_reported() {
     let mut bytes = Vec::new();

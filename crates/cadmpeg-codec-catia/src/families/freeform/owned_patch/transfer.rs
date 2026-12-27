@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Transfer bounded patches as sheet components with shared native edges.
 
+mod shell_nesting;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::eval::decode::{pcurve_uv, surface_point_solved};
-use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::{
@@ -17,7 +16,6 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::topology::shell_volume::{mean_chart_point, ShellVolume};
 use cadmpeg_ir::topology::wire_body::WireBodyIds;
 use cadmpeg_ir::topology::{
     radial_rings, Body, BodyKind, Coedge, Edge, EdgeCarrier, Face, FaceLoops, Loop, LoopBoundary,
@@ -32,6 +30,7 @@ use crate::assemble::{annotate, cgm_source};
 use crate::loss::CatiaLossCode;
 use crate::nurbs::LaneRefusals;
 
+use self::shell_nesting::{closed_shell_volume, ContainerShells};
 use super::curve_gauge::CurveGauge;
 use super::{
     curve_point, edge_alignment, interval_parameter, midpoint_of_ends, trimmed_face, Patch,
@@ -43,78 +42,14 @@ const EDGE_SAMPLES: u32 = 40;
 const MAX_SHARED_EDGE_SEED_GAP_MM: f64 = 0.005;
 // resource-cap: MAX_CORROBORATED_VERTEX_GAP_MM = N
 pub(super) const MAX_CORROBORATED_VERTEX_GAP_MM: f64 = 0.005;
-const VOLUME_EDGE_STEPS: u32 = 4;
-type ModelBox = [[f64; 3]; 2];
-/// The regions with a closed exterior shell that the lumps of one container
-/// have, each with the box of that shell.
-type Exteriors = BTreeMap<(usize, usize, usize), Vec<(RegionId, ModelBox)>>;
+/// The closed shells by source, body root and container.
+type ShellsByContainer<'p> = BTreeMap<(usize, usize, usize), ContainerShells<'p>>;
 type AdmittedEdges = BTreeMap<usize, (usize, usize, usize)>;
 
 #[derive(Clone, Copy)]
 struct ComponentOutcome {
     appended: bool,
     closed_solid: bool,
-}
-
-/// The signed volume and the box of a closed shell that encloses space.
-fn closed_shell_volume(patches: &[&Patch]) -> Result<Option<(f64, ModelBox)>, CodecError> {
-    let mut volume = ShellVolume::default();
-    let mut bounds = [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]];
-    for patch in patches {
-        let mut rings = Vec::new();
-        let mut start = 0;
-        let ends = patch.inner_starts.iter().copied();
-        for end in ends.chain([patch.sides.len()]) {
-            let mut ring = Vec::new();
-            for side in &patch.sides[start..end] {
-                let range = side.curve.full_knot_endpoints().endpoints();
-                for step in 0..VOLUME_EDGE_STEPS {
-                    let fraction = f64::from(step) / f64::from(VOLUME_EDGE_STEPS);
-                    let fraction = if side.forward {
-                        fraction
-                    } else {
-                        1.0 - fraction
-                    };
-                    let at = interval_parameter(range, fraction);
-                    let Some(point) = curve_point(&side.curve, at) else {
-                        return Ok(None);
-                    };
-                    ring.push(point);
-                }
-            }
-            start = end;
-            rings.push(ring);
-        }
-        let inside = inside_point(patch)?;
-        for point in rings.iter().flatten().chain(&inside) {
-            for (axis, value) in [point.x, point.y, point.z].into_iter().enumerate() {
-                bounds[0][axis] = bounds[0][axis].min(value);
-                bounds[1][axis] = bounds[1][axis].max(value);
-            }
-        }
-        if volume.add_face(&rings, inside).is_none() {
-            return Ok(None);
-        }
-    }
-    Ok(volume.signed().map(|volume| (volume, bounds)))
-}
-
-fn inside_point(patch: &Patch) -> Result<Option<Point3>, CodecError> {
-    let mut middles = Vec::new();
-    for side in &patch.sides {
-        let range = side.curve.full_knot_endpoints().endpoints();
-        let middle = interval_parameter(range, 0.5);
-        let uv = pcurve_uv(EvaluationAdmission::Standard, &side.pcurve, middle);
-        let Some(uv) = finite_or_refusal(uv)? else {
-            return Ok(None);
-        };
-        middles.push(uv.get());
-    }
-    let Some(uv) = mean_chart_point(&middles) else {
-        return Ok(None);
-    };
-    let point = surface_point_solved(EvaluationAdmission::Standard, &patch.surface, uv.u, uv.v);
-    Ok(finite_or_refusal(point)?.map(FinitePoint3::get))
 }
 
 #[derive(Clone, Copy, Default)]
@@ -244,7 +179,7 @@ pub(super) fn append_with_wires(
                 (*source, container, order, *body)
             })
     });
-    let mut exteriors = Exteriors::new();
+    let mut container_shells = ShellsByContainer::new();
     let mut count = 0;
     let mut closed_solids = 0;
     let mut inferred_senses = 0;
@@ -253,13 +188,14 @@ pub(super) fn append_with_wires(
     let mut max_discrepancy_mm = 0.0_f64;
     let (mut rolling_ball, mut offset, mut ruled, mut extrusion) = (0, 0, 0, 0);
     let (mut adjusted, mut max_shift_mm) = (0, 0.0_f64);
-    for ((source, body), mut patches) in ordered_bodies {
+    for ((source, body), patches) in &mut ordered_bodies {
+        let (source, body) = (*source, *body);
         let roots = body_roots
             .get(&(source, body))
             .cloned()
             .unwrap_or_else(|| BTreeSet::from([body]));
         let mut edge_spans = BTreeMap::<usize, f64>::new();
-        for patch in &patches {
+        for patch in patches.iter() {
             for side in &patch.sides {
                 let span = side.vertices[0].1.distance(side.vertices[1].1);
                 edge_spans
@@ -276,7 +212,7 @@ pub(super) fn append_with_wires(
         };
         patches.sort_by_key(|patch| (collapsed(patch), patch.priority));
         let mut reconciliations = BTreeMap::new();
-        let selected = compatible_patches(&mut patches, &mut reconciliations);
+        let selected = compatible_patches(patches, &mut reconciliations);
         for &index in &selected {
             let gap = patches[index].recovery.endpoint_vertex_shift;
             if gap > 0.0 {
@@ -284,6 +220,7 @@ pub(super) fn append_with_wires(
                 record.vertex_repair = Some(record.vertex_repair.unwrap_or(0.0).max(gap));
             }
         }
+        let patches = &*patches;
         let mut by_edge = BTreeMap::<_, Vec<_>>::new();
         for &index in &selected {
             for side in &patches[index].sides {
@@ -319,7 +256,7 @@ pub(super) fn append_with_wires(
                     },
                     &patches,
                     tags,
-                    &mut exteriors,
+                    &mut container_shells,
                     admission,
                 )?;
                 if outcome.appended {
@@ -913,13 +850,13 @@ struct ComponentPlacement {
     hidden: bool,
 }
 
-fn append_component(
+fn append_component<'p>(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
     placement: ComponentPlacement,
-    patches: &[&Patch],
+    patches: &[&'p Patch],
     tags: &BTreeMap<(usize, usize), u32>,
-    exteriors: &mut Exteriors,
+    container_shells: &mut ShellsByContainer<'p>,
     admission: &mut FamilyEntityAdmission<'_, '_>,
 ) -> Result<ComponentOutcome, CodecError> {
     let ComponentPlacement {
@@ -1035,33 +972,27 @@ fn append_component(
     })
     .map_err(CodecError::malformed)?;
     let mut cavity = false;
-    if let Some((_, bounds)) = volume {
-        let solids = container.map(|container| {
-            let solids = exteriors.entry((source, root, container));
-            solids.or_default()
+    if closed_solid {
+        let mut siblings = container.map(|container| {
+            let shells = container_shells.entry((source, root, container));
+            shells.or_default()
         });
-        let around = solids.as_ref().and_then(|solids| {
-            let meets = |other: &ModelBox| {
-                (0..3).all(|axis| {
-                    bounds[0][axis] <= other[1][axis] && other[0][axis] <= bounds[1][axis]
-                })
-            };
-            solids.iter().find(|(_, other)| meets(other))
-        });
-        if let Some((around, _)) = around {
-            region = around.clone();
+        let around = match &mut siblings {
+            Some(shells) => shells.region_around(patches)?,
+            None => None,
+        };
+        if let Some(around) = around {
+            region = around;
             cavity = true;
-        } else {
-            if region_exists(&region) {
-                region = id!(RegionId, "region", body);
-            }
-            if let Some(solids) = solids {
-                solids.push((region.clone(), bounds));
-            }
+        } else if region_exists(&region) {
+            region = id!(RegionId, "region", body);
+        }
+        if let Some(shells) = siblings {
+            shells.push(patches, region.clone(), cavity);
         }
     }
     let new_region = !region_exists(&region);
-    let flip_shell = volume.is_some_and(|(volume, _)| (volume > 0.0) == cavity);
+    let flip_shell = volume.is_some_and(|volume| (volume > 0.0) == cavity);
     if new_body {
         admit(
             cadmpeg_ir::annotations::AnnotationKey::from(&body_id),
@@ -1198,15 +1129,7 @@ fn append_component(
         });
         let outer = ring.clone();
         let mut inner_rings = Vec::new();
-        let mut start = 0;
-        let ends = patch
-            .inner_starts
-            .iter()
-            .copied()
-            .chain([patch.sides.len()]);
-        for (index, end) in ends.enumerate() {
-            let sides = &patch.sides[start..end];
-            start = end;
+        for (index, sides) in patch.rings().enumerate() {
             let ring = if index != 0 {
                 let id = id!(LoopId, "inner-loop", format_args!("{}:{index}", patch.face));
                 admit(

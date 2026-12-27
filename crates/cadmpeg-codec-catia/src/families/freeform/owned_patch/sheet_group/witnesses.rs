@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use cadmpeg_ir::math::Point3;
 
 use super::super::{edge_alignment, trimmed_face, Patch, Use, GAP_MM};
-use super::{
+use super::face_passes::{
     add_site, agreed, agreed_point, keep_agreeing_point, KnownVertices, Sites, ANCHOR_AGREEMENT_MM,
     DISPUTED_VERTEX_PENALTY,
 };

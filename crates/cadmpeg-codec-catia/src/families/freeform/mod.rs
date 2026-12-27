@@ -34,6 +34,7 @@ use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, ProceduralCurveId,
     ProceduralSurfaceId, RegionId, ShellId, SurfaceId, UnknownId, VertexId,
 };
+use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::topology::wire_body::WireBodyIds;
 use cadmpeg_ir::topology::{
@@ -1671,7 +1672,8 @@ fn attach_standalone_wires(
         )?;
     }
     let mut edge_ids = Vec::new();
-    let mut vertices = Vec::<(Point3, VertexId)>::new();
+    let mut vertices = PointGrid::<Point3, 3>::new(ir.tolerances.linear.get());
+    let mut vertex_ids = Vec::<VertexId>::new();
     for (index, carrier, pos, ends) in plans {
         let mut derive = |key: cadmpeg_ir::annotations::AnnotationKey| {
             annotate(
@@ -1684,11 +1686,8 @@ fn attach_standalone_wires(
             )
         };
         let mut vertex = |side: &str, position: FinitePoint3| {
-            if let Some((_, id)) = vertices
-                .iter()
-                .find(|(known, _)| position.distance(*known) <= ir.tolerances.linear.get())
-            {
-                return Ok(id.clone());
+            if let Some(known) = vertices.first_near(position.get()) {
+                return Ok(vertex_ids[known].clone());
             }
             let point = PointId::mint(format!("catia:freeform:wire-point#{index}:{side}"))
                 .map_err(cadmpeg_core::CodecError::malformed)?;
@@ -1706,7 +1705,8 @@ fn attach_standalone_wires(
                 point,
                 tolerance: None,
             });
-            vertices.push((position.get(), id.clone()));
+            vertices.push(position.get());
+            vertex_ids.push(id.clone());
             Ok::<_, cadmpeg_core::CodecError>(id)
         };
         let ends = match ends {

@@ -218,6 +218,108 @@ fn assert_valid_with_root(ir: &mut CadIr) {
     assert!(report.is_ok(), "{:?}", report.findings);
 }
 
+type FlatSide = (usize, [(usize, Point3); 2], bool);
+
+/// A plane face from its origin, normal and first chart axis, and its sides.
+fn flat_patch(
+    face: usize,
+    body_slot: usize,
+    [origin, normal, u_axis]: [[f64; 3]; 3],
+    sides: &[FlatSide],
+) -> Patch {
+    let origin = Point3::new(origin[0], origin[1], origin[2]);
+    let [normal, u_axis] = [normal, u_axis].map(|[x, y, z]| Vector3::new(x, y, z));
+    let plane = PlaneSurface::try_new(origin, normal, u_axis).expect("face plane");
+    let v_axis = normal.cross(u_axis);
+    let sides = sides.iter().map(|&(edge, vertices, forward)| {
+        let points = vertices.map(|(_, point)| point);
+        let uv = points.map(|point| {
+            let way = point.vector_from(origin);
+            [way.dot(u_axis), way.dot(v_axis)]
+        });
+        Use {
+            edge,
+            vertices,
+            curve: NurbsCurve::from_lanes(
+                1,
+                vec![0.0, 0.0, 1.0, 1.0],
+                points.to_vec(),
+                None,
+                false,
+            )
+            .expect("straight side"),
+            pcurve: line_pcurve([0.0, 1.0], uv).expect("straight chart side"),
+            forward,
+            inferred_accuracy: None,
+            lift_error_mm: 0.0,
+        }
+    });
+    Patch {
+        face,
+        body: (0, body_slot),
+        forward: true,
+        sense_inferred: false,
+        surface_fit: None,
+        surface: SolvedSurfaceGeometry::Plane(plane),
+        priority: 0,
+        sides: sides.collect(),
+        inner_starts: Vec::new(),
+        recovery: SheetBoundaryRecovery::default(),
+    }
+}
+
+/// The upright prism on a polygon that runs counterclockwise seen from above.
+fn prism(polygon: &[[f64; 2]], z: [f64; 2], base: usize, body_slot: usize) -> Vec<Patch> {
+    let count = polygon.len();
+    let corner = |level: usize, index: usize| {
+        let [x, y] = polygon[index % count];
+        let vertex = base + level * count + index % count;
+        (vertex, Point3::new(x, y, z[level]))
+    };
+    let along = |level: usize, index: usize, forward| {
+        let ends = [corner(level, index), corner(level, index + 1)];
+        (base + level * count + index, ends, forward)
+    };
+    let upright = |index: usize, forward| {
+        let ends = [corner(0, index), corner(1, index)];
+        (base + 2 * count + index % count, ends, forward)
+    };
+    let x_axis = [1.0, 0.0, 0.0];
+    let floor = (0..count).rev().map(|index| along(0, index, false));
+    let roof = (0..count).map(|index| along(1, index, true));
+    let mut patches = vec![
+        flat_patch(
+            base + count,
+            body_slot,
+            [[0.0, 0.0, z[0]], [0.0, 0.0, -1.0], x_axis],
+            &floor.collect::<Vec<_>>(),
+        ),
+        flat_patch(
+            base + count + 1,
+            body_slot,
+            [[0.0, 0.0, z[1]], [0.0, 0.0, 1.0], x_axis],
+            &roof.collect::<Vec<_>>(),
+        ),
+    ];
+    patches.extend((0..count).map(|index| {
+        let [(_, from), (_, to)] = [corner(0, index), corner(0, index + 1)];
+        let way = to.vector_from(from);
+        let [x, y] = [way.x / way.norm(), way.y / way.norm()];
+        flat_patch(
+            base + index,
+            body_slot,
+            [from.into(), [y, -x, 0.0], [x, y, 0.0]],
+            &[
+                along(0, index, true),
+                upright(index + 1, true),
+                along(1, index, false),
+                upright(index, false),
+            ],
+        )
+    }));
+    patches
+}
+
 fn box_patches(low: Point3, high: Point3, base: usize, body_slot: usize) -> Vec<Patch> {
     let corners = [
         Point3::new(low.x, low.y, low.z),
@@ -248,47 +350,17 @@ fn box_patches(low: Point3, high: Point3, base: usize, body_slot: usize) -> Vec<
                      normal: Vector3,
                      u_axis: Vector3,
                      loop_edges: [(usize, bool); 4]| {
-        let plane = PlaneSurface::try_new(origin, normal, u_axis).expect("box plane");
-        let v_axis = normal.cross(u_axis);
-        let sides = loop_edges
-            .into_iter()
-            .map(|(edge_idx, forward)| {
-                let (a, b) = edge_defs[edge_idx];
-                let pts = [corners[a], corners[b]];
-                let uv = pts.map(|p| {
-                    let d = p.vector_from(origin);
-                    [d.dot(u_axis), d.dot(v_axis)]
-                });
-                Use {
-                    edge: base + edge_idx,
-                    vertices: [(base + a, pts[0]), (base + b, pts[1])],
-                    curve: NurbsCurve::from_lanes(
-                        1,
-                        vec![0.0, 0.0, 1.0, 1.0],
-                        pts.to_vec(),
-                        None,
-                        false,
-                    )
-                    .expect("box edge curve"),
-                    pcurve: line_pcurve([0.0, 1.0], uv).expect("box edge pcurve"),
-                    forward,
-                    inferred_accuracy: None,
-                    lift_error_mm: 0.0,
-                }
-            })
-            .collect();
-        Patch {
-            face: base + face_id,
-            body: (0, body_slot),
-            forward: true,
-            sense_inferred: false,
-            surface_fit: None,
-            surface: SolvedSurfaceGeometry::Plane(plane),
-            priority: 0,
-            sides,
-            inner_starts: Vec::new(),
-            recovery: SheetBoundaryRecovery::default(),
-        }
+        let sides = loop_edges.map(|(edge, forward)| {
+            let (a, b) = edge_defs[edge];
+            let ends = [(base + a, corners[a]), (base + b, corners[b])];
+            (base + edge, ends, forward)
+        });
+        flat_patch(
+            base + face_id,
+            body_slot,
+            [origin.into(), normal.into(), u_axis.into()],
+            &sides,
+        )
     };
     vec![
         make_face(
@@ -564,18 +636,100 @@ fn contained(
     ir
 }
 
-#[test]
-fn a_second_closed_shell_outside_the_first_of_its_container_is_a_solid_of_its_own() {
-    let patches = [cube(0.0, 4.0, 100, 20), cube(10.0, 12.0, 200, 10)].concat();
-    let roots = BodyRoots::from([((0, 10), [1].into()), ((0, 20), [1].into())]);
-    let containers = BTreeMap::from([((0, 20), (100, 0)), ((0, 10), (100, 1))]);
-    let mut ir = contained(patches, &roots, &containers);
+/// The shells of one container in their stored order, as the region and the
+/// one sense of the faces of each.
+#[track_caller]
+fn shells_of_one_container<const N: usize>(shells: [Vec<Patch>; N]) -> [(usize, Sense); N] {
+    let first_faces = shells.each_ref().map(|patches| patches[0].face);
+    let bodies = shells.each_ref().map(|patches| patches[0].body);
+    let roots = bodies.map(|body| (body, [1].into())).into();
+    let containers = bodies.into_iter().enumerate();
+    let containers = containers.map(|(order, body)| (body, (100, order)));
+    let mut ir = contained(shells.concat(), &roots, &containers.collect());
     assert_eq!(ir.geometry.bodies.len(), 1);
     assert_eq!(ir.geometry.bodies[0].kind, BodyKind::Solid);
-    assert_eq!(ir.geometry.regions.len(), 2);
-    assert!(ir.geometry.faces.iter().all(|f| f.sense == Sense::Forward));
+    let found = first_faces.map(|first| {
+        let first = format!(":{first}");
+        let geometry = &ir.geometry;
+        let face = geometry
+            .faces
+            .iter()
+            .find(|face| face.id.as_str().ends_with(&first));
+        let shell = &face.expect("the first face of the shell").shell;
+        let region = geometry
+            .regions
+            .iter()
+            .position(|region| region.stated_shells().any(|stated| stated == shell));
+        let mut senses = geometry
+            .faces
+            .iter()
+            .filter(|face| face.shell == *shell)
+            .map(|face| face.sense);
+        let sense = senses.next().expect("a face of the shell");
+        assert!(senses.all(|other| other == sense));
+        (region.expect("the region of the shell"), sense)
+    });
     ir.finalize();
     assert_valid_with_root(&mut ir);
+    found
+}
+
+const APART: [(usize, Sense); 2] = [(0, Sense::Forward), (1, Sense::Forward)];
+const NESTED: [(usize, Sense); 2] = [(0, Sense::Forward), (0, Sense::Reversed)];
+
+#[test]
+fn a_closed_shell_that_is_not_inside_another_of_its_container_is_a_solid_of_its_own() {
+    let first = || cube(0.0, 4.0, 100, 20);
+    for [low, high] in [[10.0, 12.0], [4.0, 6.0], [2.0, 6.0]] {
+        let second = cube(low, high, 200, 10);
+        assert_eq!(shells_of_one_container([first(), second]), APART, "{low}");
+    }
+    let corners = [[1.0, 1.0, -2.0], [3.0, 3.0, 6.0]].map(|[x, y, z]| Point3::new(x, y, z));
+    let post = box_patches(corners[0], corners[1], 200, 10);
+    assert_eq!(shells_of_one_container([first(), post]), APART);
+}
+
+#[test]
+fn a_block_in_the_notch_of_a_solid_is_a_solid_of_its_own() {
+    let notched = || {
+        let corners = [
+            [0.0, 0.0],
+            [9.0, 0.0],
+            [9.0, 3.0],
+            [3.0, 3.0],
+            [3.0, 9.0],
+            [0.0, 9.0],
+        ];
+        prism(&corners, [0.0, 6.0], 100, 20)
+    };
+    let in_notch = box_patches(
+        Point3::new(5.0, 5.0, 2.0),
+        Point3::new(7.0, 7.0, 4.0),
+        200,
+        10,
+    );
+    assert_eq!(shells_of_one_container([notched(), in_notch]), APART);
+    let in_material = box_patches(
+        Point3::new(5.0, 1.0, 2.0),
+        Point3::new(7.0, 2.0, 4.0),
+        200,
+        10,
+    );
+    assert_eq!(shells_of_one_container([notched(), in_material]), NESTED);
+}
+
+#[test]
+fn a_closed_shell_in_a_cavity_is_a_solid_of_its_own() {
+    let shells = [
+        cube(0.0, 10.0, 100, 20),
+        cube(1.0, 9.0, 200, 10),
+        cube(4.0, 6.0, 300, 30),
+    ];
+    let [outer, cavity] = NESTED;
+    assert_eq!(
+        shells_of_one_container(shells),
+        [outer, cavity, (1, Sense::Forward)]
+    );
 }
 
 #[test]

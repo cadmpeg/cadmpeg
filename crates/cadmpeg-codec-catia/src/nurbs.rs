@@ -983,6 +983,15 @@ impl LaneRefusals {
         );
     }
 
+    pub(crate) fn push_offset_result_class_disagrees(&mut self, source_offset: usize) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::GeometryOffsetResultClassDisagrees.note(format!(
+                "The offset surface record at byte {source_offset} names a result record of \
+                 another class than it states. The surface is the offset of its support."
+            )),
+        );
+    }
+
     pub(crate) fn push_free_curve_limits(&mut self, source_offset: usize) {
         self.notes.push(
             crate::loss::CatiaLossCode::GeometryParameterRangeInvalid.note(format!(
