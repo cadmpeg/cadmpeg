@@ -149,14 +149,13 @@ fn owned_sheet_reports_actual_rolling_ball_rail_movement() {
             definition.as_ref().as_ref().clone(),
             None,
         ));
-    source.geometry.surfaces.push(Surface {
-        id: SurfaceId::mint("catia:test:surface#0").expect("fixture surface ID"),
-        geometry: SurfaceGeometry::Procedural {
+    source.geometry.surfaces.push(Surface::new(
+        SurfaceId::mint("catia:test:surface#0").expect("fixture surface ID"),
+        SurfaceGeometry::Procedural {
             construction,
             cache: None,
         },
-        source_object: None,
-    });
+    ));
 
     let corners = [[u[0], 0.0], [u[1], 0.0], [u[1], radius], [u[0], radius]];
     let boundary = Boundary {
@@ -218,6 +217,108 @@ fn assert_valid_with_root(ir: &mut CadIr) {
     assert!(report.is_ok(), "{:?}", report.findings);
 }
 
+type FlatSide = (usize, [(usize, Point3); 2], bool);
+
+/// A plane face from its origin, normal and first chart axis, and its sides.
+fn flat_patch(
+    face: usize,
+    body_slot: usize,
+    [origin, normal, u_axis]: [[f64; 3]; 3],
+    sides: &[FlatSide],
+) -> Patch {
+    let origin = Point3::new(origin[0], origin[1], origin[2]);
+    let [normal, u_axis] = [normal, u_axis].map(|[x, y, z]| Vector3::new(x, y, z));
+    let plane = PlaneSurface::try_new(origin, normal, u_axis).expect("face plane");
+    let v_axis = normal.cross(u_axis);
+    let sides = sides.iter().map(|&(edge, vertices, forward)| {
+        let points = vertices.map(|(_, point)| point);
+        let uv = points.map(|point| {
+            let way = point.vector_from(origin);
+            [way.dot(u_axis), way.dot(v_axis)]
+        });
+        Use {
+            edge,
+            vertices,
+            curve: NurbsCurve::from_lanes(
+                1,
+                vec![0.0, 0.0, 1.0, 1.0],
+                points.to_vec(),
+                None,
+                false,
+            )
+            .expect("straight side"),
+            pcurve: line_pcurve([0.0, 1.0], uv).expect("straight chart side"),
+            forward,
+            inferred_accuracy: None,
+            lift_error_mm: 0.0,
+        }
+    });
+    Patch {
+        face,
+        body: (0, body_slot),
+        forward: true,
+        sense_inferred: false,
+        surface_fit: None,
+        surface: SolvedSurfaceGeometry::Plane(plane),
+        priority: 0,
+        sides: sides.collect(),
+        inner_starts: Vec::new(),
+        recovery: SheetBoundaryRecovery::default(),
+    }
+}
+
+/// The upright prism on a polygon that runs counterclockwise seen from above.
+fn prism(polygon: &[[f64; 2]], z: [f64; 2], base: usize, body_slot: usize) -> Vec<Patch> {
+    let count = polygon.len();
+    let corner = |level: usize, index: usize| {
+        let [x, y] = polygon[index % count];
+        let vertex = base + level * count + index % count;
+        (vertex, Point3::new(x, y, z[level]))
+    };
+    let along = |level: usize, index: usize, forward| {
+        let ends = [corner(level, index), corner(level, index + 1)];
+        (base + level * count + index, ends, forward)
+    };
+    let upright = |index: usize, forward| {
+        let ends = [corner(0, index), corner(1, index)];
+        (base + 2 * count + index % count, ends, forward)
+    };
+    let x_axis = [1.0, 0.0, 0.0];
+    let floor = (0..count).rev().map(|index| along(0, index, false));
+    let roof = (0..count).map(|index| along(1, index, true));
+    let mut patches = vec![
+        flat_patch(
+            base + count,
+            body_slot,
+            [[0.0, 0.0, z[0]], [0.0, 0.0, -1.0], x_axis],
+            &floor.collect::<Vec<_>>(),
+        ),
+        flat_patch(
+            base + count + 1,
+            body_slot,
+            [[0.0, 0.0, z[1]], [0.0, 0.0, 1.0], x_axis],
+            &roof.collect::<Vec<_>>(),
+        ),
+    ];
+    patches.extend((0..count).map(|index| {
+        let [(_, from), (_, to)] = [corner(0, index), corner(0, index + 1)];
+        let way = to.vector_from(from);
+        let [x, y] = [way.x / way.norm(), way.y / way.norm()];
+        flat_patch(
+            base + index,
+            body_slot,
+            [from.into(), [y, -x, 0.0], [x, y, 0.0]],
+            &[
+                along(0, index, true),
+                upright(index + 1, true),
+                along(1, index, false),
+                upright(index, false),
+            ],
+        )
+    }));
+    patches
+}
+
 fn box_patches(low: Point3, high: Point3, base: usize, body_slot: usize) -> Vec<Patch> {
     let corners = [
         Point3::new(low.x, low.y, low.z),
@@ -248,47 +349,17 @@ fn box_patches(low: Point3, high: Point3, base: usize, body_slot: usize) -> Vec<
                      normal: Vector3,
                      u_axis: Vector3,
                      loop_edges: [(usize, bool); 4]| {
-        let plane = PlaneSurface::try_new(origin, normal, u_axis).expect("box plane");
-        let v_axis = normal.cross(u_axis);
-        let sides = loop_edges
-            .into_iter()
-            .map(|(edge_idx, forward)| {
-                let (a, b) = edge_defs[edge_idx];
-                let pts = [corners[a], corners[b]];
-                let uv = pts.map(|p| {
-                    let d = p.vector_from(origin);
-                    [d.dot(u_axis), d.dot(v_axis)]
-                });
-                Use {
-                    edge: base + edge_idx,
-                    vertices: [(base + a, pts[0]), (base + b, pts[1])],
-                    curve: NurbsCurve::from_lanes(
-                        1,
-                        vec![0.0, 0.0, 1.0, 1.0],
-                        pts.to_vec(),
-                        None,
-                        false,
-                    )
-                    .expect("box edge curve"),
-                    pcurve: line_pcurve([0.0, 1.0], uv).expect("box edge pcurve"),
-                    forward,
-                    inferred_accuracy: None,
-                    lift_error_mm: 0.0,
-                }
-            })
-            .collect();
-        Patch {
-            face: base + face_id,
-            body: (0, body_slot),
-            forward: true,
-            sense_inferred: false,
-            surface_fit: None,
-            surface: SolvedSurfaceGeometry::Plane(plane),
-            priority: 0,
-            sides,
-            inner_starts: Vec::new(),
-            recovery: SheetBoundaryRecovery::default(),
-        }
+        let sides = loop_edges.map(|(edge, forward)| {
+            let (a, b) = edge_defs[edge];
+            let ends = [(base + a, corners[a]), (base + b, corners[b])];
+            (base + edge, ends, forward)
+        });
+        flat_patch(
+            base + face_id,
+            body_slot,
+            [origin.into(), normal.into(), u_axis.into()],
+            &sides,
+        )
     };
     vec![
         make_face(
@@ -483,27 +554,226 @@ fn closed_manifold_shell_promotes_to_solid_with_exact_orientation() {
     assert_valid_with_root(&mut ir);
 }
 
+fn cube(lo: f64, hi: f64, base: usize, body_slot: usize) -> Vec<Patch> {
+    box_patches(
+        Point3::new(lo, lo, lo),
+        Point3::new(hi, hi, hi),
+        base,
+        body_slot,
+    )
+}
+
+fn inward(mut patches: Vec<Patch>) -> Vec<Patch> {
+    for patch in &mut patches {
+        patch.forward = false;
+        patch.sides.reverse();
+        for side in &mut patch.sides {
+            side.forward = !side.forward;
+        }
+    }
+    patches
+}
+
+#[test]
+fn a_body_with_a_closed_and_an_open_shell_is_a_general_body() {
+    let solid = cube(0.0, 1.0, 100, 10);
+    let mut open = cube(5.0, 6.0, 200, 20);
+    open.pop();
+    let roots = BodyRoots::from([((0, 10), [1].into()), ((0, 20), [1].into())]);
+    let [mut late, mut early] = [solid.clone(), open.clone()];
+    for patch in &mut late {
+        patch.body = (0, 20);
+    }
+    for patch in &mut early {
+        patch.body = (0, 10);
+    }
+    for (solid, open) in [(solid, open), (late, early)] {
+        let (mut ir, _) = appended([solid, open].concat(), &roots);
+        assert_eq!(ir.geometry.shells.len(), 2);
+        assert_eq!(ir.geometry.bodies.len(), 1);
+        assert_eq!(ir.geometry.bodies[0].kind, BodyKind::General);
+        ir.finalize();
+        assert_valid_with_root(&mut ir);
+    }
+}
+
+#[test]
+fn a_tiny_closed_shell_is_a_solid_that_runs_outward() {
+    let (solid, _) = appended(cube(0.0, 0.05, 100, 10), &BodyRoots::new());
+    let (turned, _) = appended(inward(cube(0.0, 0.05, 100, 10)), &BodyRoots::new());
+    assert_eq!(solid.geometry.bodies[0].kind, BodyKind::Solid);
+    assert_eq!(turned.geometry.bodies[0].kind, BodyKind::Solid);
+    assert_eq!(turned.geometry.faces, solid.geometry.faces);
+}
+
+fn contained(
+    patches: Vec<Patch>,
+    roots: &BodyRoots,
+    containers: &BTreeMap<(usize, usize), (usize, usize)>,
+) -> CadIr {
+    let mut ir = CadIr::empty();
+    crate::test_support::with_service_context(|ctx| {
+        append_with_wires(
+            &mut ir,
+            &mut AnnotationBuilder::new(),
+            TransferInput {
+                selected_face_count: patches.len(),
+                patches,
+                wires: Vec::new(),
+                body_roots: roots,
+                containers,
+                tags: &BTreeMap::new(),
+                selected_wire_count: 0,
+                unresolved_selected_groups: 0,
+                hidden_source: None,
+            },
+            &mut LaneRefusals::new(),
+            &mut FamilyEntityAdmission::new(ctx),
+        )
+    })
+    .expect("transfer the lumps");
+    ir
+}
+
+/// The shells of one container in their stored order, as the region and the
+/// one sense of the faces of each.
+#[track_caller]
+fn shells_of_one_container<const N: usize>(shells: &[Vec<Patch>; N]) -> [(usize, Sense); N] {
+    let first_faces = shells.each_ref().map(|patches| patches[0].face);
+    let bodies = shells.each_ref().map(|patches| patches[0].body);
+    let roots = bodies.map(|body| (body, [1].into())).into();
+    let containers = bodies.into_iter().enumerate();
+    let containers = containers.map(|(order, body)| (body, (100, order)));
+    let mut ir = contained(shells.concat(), &roots, &containers.collect());
+    assert_eq!(ir.geometry.bodies.len(), 1);
+    assert_eq!(ir.geometry.bodies[0].kind, BodyKind::Solid);
+    let found = first_faces.map(|first| {
+        let first = format!(":{first}");
+        let geometry = &ir.geometry;
+        let face = geometry
+            .faces
+            .iter()
+            .find(|face| face.id.as_str().ends_with(&first));
+        let shell = &face.expect("the first face of the shell").shell;
+        let region = geometry
+            .regions
+            .iter()
+            .position(|region| region.stated_shells().any(|stated| stated == shell));
+        let mut senses = geometry
+            .faces
+            .iter()
+            .filter(|face| face.shell == *shell)
+            .map(|face| face.sense);
+        let sense = senses.next().expect("a face of the shell");
+        assert!(senses.all(|other| other == sense));
+        (region.expect("the region of the shell"), sense)
+    });
+    for region in &ir.geometry.regions {
+        let first = region
+            .stated_shells()
+            .next()
+            .expect("a shell of the region");
+        let mut faces = ir.geometry.faces.iter();
+        let outward = faces.all(|face| face.shell != *first || face.sense == Sense::Forward);
+        assert!(outward, "the outer shell comes first");
+    }
+    ir.finalize();
+    assert_valid_with_root(&mut ir);
+    found
+}
+
+const APART: [(usize, Sense); 2] = [(0, Sense::Forward), (1, Sense::Forward)];
+const NESTED: [(usize, Sense); 2] = [(0, Sense::Forward), (0, Sense::Reversed)];
+
+#[test]
+fn a_closed_shell_that_is_not_inside_another_of_its_container_is_a_solid_of_its_own() {
+    let first = || cube(0.0, 4.0, 100, 20);
+    for [low, high] in [[10.0, 12.0], [4.0, 6.0], [2.0, 6.0]] {
+        let second = cube(low, high, 200, 10);
+        assert_eq!(shells_of_one_container(&[first(), second]), APART, "{low}");
+    }
+    let corners = [[1.0, 1.0, -2.0], [3.0, 3.0, 6.0]].map(|[x, y, z]| Point3::new(x, y, z));
+    let post = box_patches(corners[0], corners[1], 200, 10);
+    assert_eq!(shells_of_one_container(&[first(), post]), APART);
+}
+
+#[test]
+fn a_block_in_the_notch_of_a_solid_is_a_solid_of_its_own() {
+    let notched = || {
+        let corners = [
+            [0.0, 0.0],
+            [9.0, 0.0],
+            [9.0, 3.0],
+            [3.0, 3.0],
+            [3.0, 9.0],
+            [0.0, 9.0],
+        ];
+        prism(&corners, [0.0, 6.0], 100, 20)
+    };
+    let in_notch = box_patches(
+        Point3::new(5.0, 5.0, 2.0),
+        Point3::new(7.0, 7.0, 4.0),
+        200,
+        10,
+    );
+    assert_eq!(shells_of_one_container(&[notched(), in_notch]), APART);
+    let in_material = box_patches(
+        Point3::new(5.0, 1.0, 2.0),
+        Point3::new(7.0, 2.0, 4.0),
+        200,
+        10,
+    );
+    assert_eq!(shells_of_one_container(&[notched(), in_material]), NESTED);
+}
+
+#[test]
+fn a_closed_shell_in_a_cavity_is_a_solid_of_its_own() {
+    let shells = [
+        cube(0.0, 10.0, 100, 20),
+        cube(1.0, 9.0, 200, 10),
+        cube(4.0, 6.0, 300, 30),
+    ];
+    let [outer, cavity] = NESTED;
+    assert_eq!(
+        shells_of_one_container(&shells),
+        [outer, cavity, (1, Sense::Forward)]
+    );
+}
+
+#[test]
+fn a_cavity_is_found_in_whichever_order_the_shells_are_stored() {
+    let shells = || {
+        [
+            (cube(0.0, 10.0, 100, 20), (0, Sense::Forward)),
+            (cube(1.0, 9.0, 200, 10), (0, Sense::Reversed)),
+            (cube(4.0, 6.0, 300, 30), (1, Sense::Forward)),
+        ]
+    };
+    for order in [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ] {
+        let stored = order.map(|place| shells()[place].0.clone());
+        let expected = order.map(|place| shells()[place].1);
+        assert_eq!(shells_of_one_container(&stored), expected, "{order:?}");
+    }
+    let [outer, cavity] = NESTED;
+    let stored = [cube(1.0, 3.0, 200, 10), cube(0.0, 4.0, 100, 20)];
+    assert_eq!(shells_of_one_container(&stored), [cavity, outer]);
+}
+
+#[test]
+fn two_closed_shells_on_the_same_surface_are_solids_of_their_own() {
+    let stored = [cube(0.0, 4.0, 100, 20), cube(0.0, 4.0, 200, 10)];
+    assert_eq!(shells_of_one_container(&stored), APART);
+}
+
 #[test]
 fn class_60_cavity_shell_stays_inward_on_same_region_while_distinct_lump_mints_new_region() {
-    let cube = |lo: f64, hi: f64, base: usize, body_slot: usize| {
-        box_patches(
-            Point3::new(lo, lo, lo),
-            Point3::new(hi, hi, hi),
-            base,
-            body_slot,
-        )
-    };
-    let inward = |mut patches: Vec<Patch>| {
-        for patch in &mut patches {
-            patch.forward = false;
-            patch.sides.reverse();
-            for side in &mut patch.sides {
-                side.forward = !side.forward;
-            }
-        }
-        patches
-    };
-
     let mut patches = cube(0.0, 4.0, 100, 20);
     patches.extend(inward(cube(1.0, 3.0, 200, 10)));
     patches.extend(inward(cube(10.0, 12.0, 300, 30)));
@@ -518,29 +788,7 @@ fn class_60_cavity_shell_stays_inward_on_same_region_while_distinct_lump_mints_n
     containers.insert((0, 10), (100, 1));
     containers.insert((0, 30), (200, 0));
 
-    let mut ir = CadIr::empty();
-    let mut annotations = AnnotationBuilder::new();
-    let mut refusal = LaneRefusals::new();
-    crate::test_support::with_service_context(|ctx| {
-        append_with_wires(
-            &mut ir,
-            &mut annotations,
-            TransferInput {
-                patches,
-                wires: Vec::new(),
-                body_roots: &roots,
-                containers: &containers,
-                tags: &BTreeMap::new(),
-                selected_face_count: 18,
-                selected_wire_count: 0,
-                unresolved_selected_groups: 0,
-                hidden_source: None,
-            },
-            &mut refusal,
-            &mut FamilyEntityAdmission::new(ctx),
-        )
-    })
-    .expect("cavity and second lump transfer");
+    let mut ir = contained(patches, &roots, &containers);
 
     assert_eq!(ir.geometry.bodies.len(), 1);
     assert_eq!(ir.geometry.bodies[0].kind, BodyKind::Solid);

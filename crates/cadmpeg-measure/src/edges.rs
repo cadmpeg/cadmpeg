@@ -22,8 +22,8 @@ use cadmpeg_ir::topology::{Edge, EdgeCarrier};
 
 use crate::bbox::{curve_box, point_box, CurveBox};
 use crate::boundary::pcurve::{Span, UseFrame};
+use crate::cached_values::Placement;
 use crate::canonical::curve::{CurveChart, CurveShape};
-use crate::canonical::placement::Placement;
 use crate::canonical::{exactness, Carrier};
 use crate::context::{Eval, Work};
 use crate::failure::{settle, Measure, MeasureFailure, Missing, Outcome};

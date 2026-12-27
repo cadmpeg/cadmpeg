@@ -12,8 +12,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::sketch_lists::{curve_list_header, curve_side_tail, CurveSideTail, SketchRecordLists};
-use crate::carchive::word::CLASS_TAG_BIT;
 use crate::layout::profile_line_side_words as side_words;
+use crate::word::CLASS_TAG_BIT;
 use cadmpeg_core::decode::View;
 
 use crate::design_read::nodes::{Profile, Role};
@@ -765,7 +765,7 @@ impl SideGenerators {
                 by_offset.entry(offset).or_default().push(*entity);
             }
         }
-        let (Some(&list_index), true) = (list_indices.first(), list_indices.len() == 1) else {
+        let Some(&list_index) = sole(&list_indices) else {
             return false;
         };
         let raw_offsets = lists.curves_of(list_index);

@@ -3,8 +3,8 @@
 //! nesting.
 
 use super::{
-    nested_or_apart, profile_boundary, strict_nesting, CodecError, DecodeContext, ProfileBoundary,
-    ProfileEntities, ProfileGeometryWork,
+    nested_or_apart, profile_boundaries, provably_disjoint, strict_nesting, ProfileBoundary,
+    ProfileGeometryWork,
 };
 use crate::design::profiles::SketchProfileRegion;
 use cadmpeg_ir::math::planar::segment::PlanarSegment;
@@ -15,22 +15,14 @@ pub(in crate::design) fn atomic_loop_regions(
     regions: &[SketchProfileRegion],
     tolerance: f64,
     work: &ProfileGeometryWork,
-    ctx: &DecodeContext<'_>,
-) -> Result<Option<Vec<SketchProfileRegion>>, CodecError> {
+) -> Option<Vec<SketchProfileRegion>> {
     if !regions
         .iter()
         .any(|region| matches!(region, SketchProfileRegion::Loops { .. }))
     {
-        return Ok(None);
+        return None;
     }
-    let mut boundaries = Vec::new();
-    let sources = ProfileEntities::new(entities);
-    for profile in &sketch.profiles {
-        let Some(boundary) = profile_boundary(profile, &sources, tolerance, work, ctx)? else {
-            return Ok(None);
-        };
-        boundaries.push(boundary);
-    }
+    let boundaries = profile_boundaries(sketch, entities, tolerance, work)?;
     let nesting = strict_nesting(&boundaries);
     let mut divided = false;
     let mut atomic = Vec::new();
@@ -39,16 +31,12 @@ pub(in crate::design) fn atomic_loop_regions(
             push_distinct(&mut atomic, region.clone());
             continue;
         };
-        let Some(outer) = index(loops.outer(), boundaries.len()) else {
-            return Ok(None);
-        };
+        let outer = index(loops.outer(), boundaries.len())?;
         let mut holes = Vec::new();
         for hole in loops.holes() {
-            let Some(hole) = index(*hole, boundaries.len()) else {
-                return Ok(None);
-            };
+            let hole = index(*hole, boundaries.len())?;
             if !nesting.contains(outer, hole) {
-                return Ok(None);
+                return None;
             }
             holes.push(hole);
         }
@@ -80,48 +68,32 @@ pub(in crate::design) fn atomic_loop_regions(
                     .all(|right| clear(*left, *right))
             });
         if !decided {
-            return Ok(None);
+            return None;
         }
         for face in covered {
-            let Ok(face_index) = u32::try_from(face) else {
-                return Ok(None);
-            };
+            let face_index = u32::try_from(face).ok()?;
             let mut children = Vec::new();
             for child in nesting.inside(face) {
-                let Ok(child) = u32::try_from(*child) else {
-                    return Ok(None);
-                };
+                let child = u32::try_from(*child).ok()?;
                 children.push(child);
             }
-            let Ok(face_region) = SketchProfileRegion::loops(face_index, children) else {
-                return Ok(None);
-            };
+            let face_region = SketchProfileRegion::loops(face_index, children).ok()?;
             push_distinct(&mut atomic, face_region);
         }
         divided = true;
     }
-    Ok(divided.then_some(atomic))
+    divided.then_some(atomic)
 }
 
 /// Whether every two of `loops`, closed loops of lines and arcs on one plane,
 /// provably lie apart: they do not meet, and neither is inside the other. One
 /// arc alone is a full circle.
-pub(in crate::design) fn loops_lie_apart(loops: Vec<Vec<PlanarSegment>>) -> bool {
-    let boundaries = loops
+pub(in crate::design) fn loops_lie_apart(loops: Vec<Vec<PlanarSegment>>, tolerance: f64) -> bool {
+    loops
         .into_iter()
-        .map(|segments| match segments.as_slice() {
-            [PlanarSegment::Arc { center, radius, .. }] => ProfileBoundary::Circle {
-                center: *center,
-                radius: *radius,
-            },
-            _ => ProfileBoundary::CircularArcLoop(segments),
-        })
-        .collect::<Vec<_>>();
-    boundaries.iter().enumerate().all(|(index, left)| {
-        boundaries[index + 1..]
-            .iter()
-            .all(|right| left.is_provably_disjoint(right))
-    })
+        .map(|segments| ProfileBoundary::of_segments(segments, tolerance))
+        .collect::<Option<Vec<_>>>()
+        .is_some_and(|boundaries| provably_disjoint(&boundaries))
 }
 
 fn index(profile: u32, len: usize) -> Option<usize> {

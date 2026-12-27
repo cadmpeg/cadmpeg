@@ -34,10 +34,7 @@ fn operands() -> Vec<(String, Operand)> {
             ValueKind::Integer,
         ])
         .map(|(ordinal, kind)| {
-            let reference = ParameterRef {
-                target: RefTarget::Parameter(id(ordinal)),
-                through: None,
-            };
+            let reference = ParameterRef::new(RefTarget::Parameter(id(ordinal)));
             (format!("#{ordinal}_"), Operand::Parameter(reference, kind))
         })
         .collect::<Vec<_>>();

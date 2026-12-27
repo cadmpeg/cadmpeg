@@ -5,7 +5,9 @@
 //! only are zero.
 
 use super::archive::Archive;
-use super::block::{block_close, block_open, named, named_operation, Schema, Tail, TAIL};
+use super::block::{
+    block_close, block_open, body_head, mark_record, named, named_operation, Schema, Tail, TAIL,
+};
 use super::config::FIRST_BODY_ID;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -57,9 +59,10 @@ pub(super) fn extrusion(
     block_open(archive, 1);
     archive.reference(profile);
     block_close(archive, EXTRUSION_TAIL);
-    body_head(archive, atom);
+    body_head(archive, Some(&[atom]), &[FIRST_BODY_ID], [3, 0, 1]);
+    archive.u16(1);
     units(archive);
-    mark(archive);
+    mark_record(archive, MARK_X, None);
     end_spec(archive, extrusion.reversed);
     depth_display(archive, extrusion.depth, parameter_id);
     archive.bytes(&BLOCK76_HEAD);
@@ -72,22 +75,6 @@ pub(super) fn extrusion(
     archive.i32(-1);
     archive.null();
     archive.null();
-}
-
-fn body_head(archive: &mut Archive, atom: u32) {
-    archive.zeros(6);
-    archive.u16(1);
-    archive.u16(0);
-    archive.u16(1);
-    archive.reference(atom);
-    archive.u32(0);
-    archive.u16(0);
-    archive.u32(1);
-    archive.u32(FIRST_BODY_ID);
-    archive.u32(3);
-    archive.u32(0);
-    archive.u32(1);
-    archive.u16(1);
 }
 
 /// One per-body unit: u16 `1`, a `moPerBodyChooserData_c` with no face
@@ -109,20 +96,6 @@ fn units(archive: &mut Archive) {
     archive.u32(1);
     archive.u16(0);
     archive.u32s(&[0, 0, 1, 0, 1]);
-}
-
-fn mark(archive: &mut Archive) {
-    archive.object("moPMarkRecord_c");
-    archive.u32(MARK_X);
-    archive.u32(0);
-    archive.u32(0);
-    archive.zeros(8);
-    archive.u32s(&[0, 0, 0, 0]);
-    archive.u32(0);
-    archive.u32(0);
-    archive.u32(0);
-    archive.u32(0);
-    archive.zeros(14);
 }
 
 /// `moEndSpec_c` of a blind first direction: u16 `0`, direction count `1`,

@@ -8,10 +8,11 @@ use std::collections::BTreeMap;
 use cadmpeg_core::decode::{index_from_u32, u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 
-use super::tlv::{self, Record};
 use super::{MemberResidue, UnreadReference};
 use crate::layout::{appearance_values, token};
+use crate::loss::PvzLossCode;
 use crate::read::{at, f32x3};
+use crate::tlv::{self, Record};
 
 /// Tag of the texture reference that can stand between appearance values and
 /// their appearance reference (§5.3).
@@ -124,7 +125,7 @@ fn table_reference(
             return Ok(());
         }
     };
-    residue.appearance_tails += 1;
+    residue.tally.add(PvzLossCode::AttributeAppearanceTail, 1);
     table.entries.push(Some(base_index));
     let Some(values) = values else {
         return Ok(());

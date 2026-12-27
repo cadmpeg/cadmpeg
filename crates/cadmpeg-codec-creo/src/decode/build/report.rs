@@ -124,7 +124,7 @@ pub(in super::super) fn build_report(
          class-911 counterbore and bore patches, and compact simple-hole cylinders with \
          complete positional carriers, complementary split-outline cylinders \
          bound to an axis-normal plane, complete positional cylinder bodies, \
-         complete support-apex and planar-envelope positional cones, and complete \
+         complete local-system and planar-envelope positional cones, and complete \
          local-system positional tori transfer as carriers; \
          other parameter bodies remain structural records.",
         scan.framing.sections.len(),

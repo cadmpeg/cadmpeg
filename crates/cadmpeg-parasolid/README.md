@@ -14,13 +14,14 @@ cargo add cadmpeg-parasolid cadmpeg-core cadmpeg-ir
 
 | Module | Responsibility |
 | --- | --- |
-| `records` | Reads neutral-binary node sequences using base and embedded schema field definitions. |
-| `deltas` | Parses Parasolid Deltas stream headers, events, and trailers, and replays partition deltas. |
+| `stream` | Parses transmit-header grammar. |
+| `records` | Reads neutral-binary node sequences using base and embedded schema field definitions, and frames Deltas stream headers, events, and trailers. |
+| `deltas` | Projects Deltas events and replays partition deltas. |
 | `topology`, `geometry` | Classify topology node fields and decode geometry records. |
 | `pointer`, `xmt`, `precision`, `native` | Represent variable-width native node pointers, stream-local node identities, modeller tolerances, and native record structures. |
 | `xt` | Defines stream, record-boundary, fact, identity, host-contract, and projection-policy types. |
 | `xt::layout_profile` | Provides the Parasolid fixed-record layout profile generated from [`docs/layouts/parasolid.toml`][layout]. |
-| `xt::stream`, `xt::record` | Parse transmit-header grammar and fixed-record boundaries. |
+| `xt::record` | Parses fixed-record boundaries. |
 | `xt::file` | Parses standalone transmit-file preambles (banner lines, `PART` sections, declared `FORMAT`, and transmit-stream start). |
 | `xt::graph` | Maintains the per-stream parse cache over `XtStream`, including Deltas pairing and primary-parse facts. |
 | `xt::topology`, `xt::carrier` | Model node-graph topology and analytic, NURBS, intersection, blend, offset, support-UV, and completion carriers. |

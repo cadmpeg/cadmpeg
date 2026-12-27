@@ -30,6 +30,16 @@ class RecordLiterals(unittest.TestCase):
             "f(ir::Edge::new(a, b))",
         )
 
+    def test_a_value_is_cloned_before_it_is_moved(self) -> None:
+        self.assertEqual(
+            fixed("Edge { id: key.clone(), carrier: b, name: Some(n), uses: key }"),
+            "Edge { name: Some(n), uses: key.clone(), ..Edge::new(key, b) }",
+        )
+        self.assertEqual(
+            fixed("Edge { carrier: id.clone(), id, name: None, uses: vec![] }"),
+            "Edge::new(id.clone(), id)",
+        )
+
     def test_nested_literals_are_rewritten_from_the_inside(self) -> None:
         inner = "Edge { id: 1, carrier: 2, name: None, uses: Vec::new() }"
         self.assertEqual(
@@ -62,6 +72,7 @@ class RecordLiterals(unittest.TestCase):
             "matches!(held, None | Some(Edge { id: 1, carrier, name: None, uses }) if id)",
             "match e { K { a: Edge { id, carrier, name, uses } } => id }",
             "match e { K { a: Some(Edge { id, carrier, name, uses }), .. } if id => id }",
+            "uses.map(|Edge { id, carrier, name, uses }| id)",
             "Edge { id, ..edge }",
             "Edge { name: None, ..Edge::new(id, carrier) }",
             "struct Edge { id: A, carrier: B, name: C, uses: D }",

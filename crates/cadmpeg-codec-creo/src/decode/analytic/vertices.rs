@@ -1082,12 +1082,10 @@ mod tests {
             "creo:visibgeom:edge#5",
             "creo:visibgeom:curve#4294967295",
         ] {
-            ir.geometry.curves.push(Curve {
-                parameter_range: None,
-                id: CurveId::mint(id.to_owned()).expect("identity grammar"),
-                geometry: line.clone(),
-                source_object: None,
-            });
+            ir.geometry.curves.push(Curve::new(
+                CurveId::mint(id.to_owned()).expect("identity grammar"),
+                line.clone(),
+            ));
         }
         let index = VisibleModelCurves::new(&ir.geometry.curves);
         let position = |curve: &Curve| {

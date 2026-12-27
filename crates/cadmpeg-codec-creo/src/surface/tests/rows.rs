@@ -16,6 +16,52 @@ fn rejects_duplicate_surface_ids() {
 }
 
 #[test]
+fn a_header_inside_a_row_body_does_not_repeat_the_id_of_a_row() {
+    let mut payload = b"srf_array\0\xf8\x01".to_vec();
+    payload.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0]);
+    payload.extend_from_slice(&[0x0f, 7, 0x24, 5, 0x01, 0, 0, 0xe3]);
+    payload.extend_from_slice(b"crv_array\0\xf8\x00");
+
+    let ids_and_features: Vec<_> = rows(&payload)
+        .iter()
+        .map(|row| (row.id, row.feature_id))
+        .collect();
+    assert_eq!(ids_and_features, [(7, 4)]);
+}
+
+#[test]
+fn decode_reports_rows_that_share_one_surface_id() {
+    let mut payload = b"srf_array\0\xf8\x02".to_vec();
+    payload.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0, 0x0f, 0xe3]);
+    payload.extend_from_slice(&[7, 0x24, 5, 0x01, 0, 0, 0x0f, 0xe3]);
+    payload.extend_from_slice(b"crv_array\0\xf3\xf8\0");
+
+    let result = crate::test_support::decode_section("ND:0:VisibGeom:0", payload);
+    let repeated: Vec<_> = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == crate::loss::CreoLossCode::SurfaceRowRepeated.kind())
+        .collect();
+    assert_eq!(repeated.len(), 1);
+    assert!(repeated[0].message.contains("has 2 rows"));
+}
+
+#[test]
+fn decode_reports_a_refused_prototype_field_of_a_cross_section() {
+    let mut payload = b"Sld_Xsections\0srf_array\0\xf8\x01".to_vec();
+    payload.extend_from_slice(&[7, 0x24, 4, 0x01, 0, 0]);
+    payload.extend_from_slice(b"\xe0\x00srf_prim_ptr(cylinder)\0\xe0\x02local_sys\0\xf9\x04\x03");
+    payload.extend_from_slice(&[0x0f, 0x18, 0xe3]);
+    payload.extend_from_slice(b"crv_array\0\xf3\xf8\0");
+
+    let result = crate::test_support::decode_section("ND:0:Xsections:0", payload);
+    assert!(result.report().losses.iter().any(|loss| {
+        loss.code == crate::loss::CreoLossCode::SurfacePrototypeFieldRetained.kind()
+    }));
+}
+
+#[test]
 fn unique_surface_projection_excludes_every_collided_identity() {
     let row = |id, offset| surface_row(id, SurfaceKind::Plane, 4, offset);
     let rows = [row(7, 10), row(8, 20), row(7, 30)];

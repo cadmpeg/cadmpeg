@@ -119,17 +119,15 @@ fn bounded_analytic_carrier_uses_admitted_source_endpoint_witnesses() {
             .translated(axis.cross(reference), radius * interval[1].sin());
         let declared_end = evaluated_end.translated(Vector3::new(0.0, 0.0005, 0.0), 1.0);
         let mut ir = CadIr::empty();
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: curve_id.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+        ir.geometry.curves.push(Curve::new(
+            curve_id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Circle(
                 cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
                     center, axis, reference, radius,
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        });
+        ));
         ir.geometry.points.extend([
             Point::new(
                 start_id.clone(),
@@ -144,26 +142,19 @@ fn bounded_analytic_carrier_uses_admitted_source_endpoint_witnesses() {
             ),
         ]);
         ir.geometry.vertices.extend([
-            Vertex {
-                id: start_vertex.clone(),
-                point: start_id,
-                tolerance: None,
-            },
-            Vertex {
-                id: end_vertex.clone(),
-                point: end_id,
-                tolerance: None,
-            },
+            Vertex::new(start_vertex.clone(), start_id),
+            Vertex::new(end_vertex.clone(), end_id),
         ]);
         ir.geometry.edges.push(Edge {
-            id: EdgeId::mint("test:model:edge#edge").expect("identity grammar"),
-            carrier: cadmpeg_ir::topology::EdgeCarrier::new(Some(curve_id.clone()), Some(interval))
-                .unwrap(),
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                 start_vertex,
                 end_vertex,
             )),
-            tolerance: None,
+            ..Edge::new(
+                EdgeId::mint("test:model:edge#edge").expect("identity grammar"),
+                cadmpeg_ir::topology::EdgeCarrier::new(Some(curve_id.clone()), Some(interval))
+                    .unwrap(),
+            )
         });
 
         let (carrier, _) =

@@ -10,8 +10,8 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 use crate::loss::IgesLossCode;
 use crate::test_support::test_drawing_and_trimming::view_list_associativity_file;
 use crate::test_support::test_owned::{
-    owned_test_file, owned_test_file_with_global, owned_test_file_with_global_and_directory_fields,
-    OwnedTestEntity,
+    owned_spec, owned_test_file, owned_test_file_with_global,
+    owned_test_file_with_global_and_directory_fields, OwnedTestEntity,
 };
 use crate::test_support::test_solids_and_structure::test_drawing_views::{
     clipped_view_file, placed_perspective_view, placed_view, reflected_view_file, sheet_file,
@@ -393,6 +393,27 @@ fn decode_types_view_visibility_and_display_overrides() {
         3
     );
     assert_only_code(&result, IgesLossCode::ViewScaleUnitAssumed);
+}
+
+#[test]
+fn a_view_display_names_only_the_definition_forms_of_a_color_and_a_line_font() {
+    for (color_form, font_form, projected) in [(0, 2, true), (1, 2, false), (0, 3, false)] {
+        let result = decode(owned_spec(&format!(
+            "\
+VIEW@00000100 410,1,1,0,0,0,0,0,0,1,5,0;
+SEGMENTS/19@00000100 402,1,1,0.5,0,-7,-9,1;
+VISIBLE/4@00000100 402,1,0,1,0,9,-7,3;
+COLOR/{color_form}@00000200 314,0,0,0;
+FONT/{font_form}@00000200 304,2,1,1,1H1;",
+        )));
+        for tag in ["directory_entry:D3", "directory_entry:D5"] {
+            let refused = result.report().losses.iter().any(|loss| {
+                loss.code == IgesLossCode::EntityNotProjected.kind()
+                    && source_tag(loss) == Some(tag)
+            });
+            assert_eq!(refused, !projected, "{tag} {color_form} {font_form}");
+        }
+    }
 }
 
 #[test]
