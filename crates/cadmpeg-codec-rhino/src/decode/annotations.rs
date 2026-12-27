@@ -286,15 +286,13 @@ impl DecodeContext<'_> {
                 &mut dimension,
             );
             for error in extended.err().into_iter().flatten() {
-                kept::<()>(Err(error), |error| {
-                    self.report
-                        .typed_losses
-                        .push(RhinoLossCode::AnnotationUserdataDropped.note(format_args!(
-                            "an extension of the dimension at offset {} could not be transferred: {error}",
-                            object.range.start
-                        )));
-                    Ok(())
-                })?;
+                let error = error.unless_limit()?;
+                self.report
+                    .typed_losses
+                    .push(RhinoLossCode::AnnotationUserdataDropped.note(format_args!(
+                    "an extension of the dimension at offset {} could not be transferred: {error}",
+                    object.range.start
+                )));
             }
         }
         let detail = match self.resolve_object(dimension.detail_measured) {

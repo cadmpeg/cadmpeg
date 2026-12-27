@@ -40,9 +40,9 @@ use crate::brep::{
     RawTrimIso, RawTrimKind, ValidatedRawBrep,
 };
 use crate::chunks::{chunk_at, parse_header, ArchiveVersion, BoundedReader, FramingError};
-use crate::container::{give_up_retained, V1_RECORD_PART};
+use crate::container::{framing_error, give_up_retained, V1_RECORD_PART};
 use crate::curves::DecodedGeometry;
-use crate::decode::unplaced::{push_wire_body, wire_body_ids, Wire};
+use crate::decode::unplaced::{object_body_ids, push_wire_body, Wire};
 use crate::decode::ObjectDisplay;
 use crate::decoded_curve::DecodedCurve;
 use crate::layout::file_header;
@@ -2323,7 +2323,7 @@ fn push_wire_curve(
         curve: id,
         ends,
         key: &key,
-        ids: wire_body_ids(&body),
+        ids: object_body_ids(&body),
         association: None,
         display: ObjectDisplay::default(),
     };
@@ -2387,7 +2387,7 @@ pub(crate) fn decode_v1(
 ) -> Result<Decoded, CodecError> {
     let ctx = expand.ctx();
     let data = expand.data();
-    let header = parse_header(data).map_err(annotations::refusal)?;
+    let header = parse_header(data).map_err(framing_error)?;
     if header.archive_version != ArchiveVersion::V1 {
         return Err(CodecError::Malformed(
             "legacy decoder requires V1".to_string(),
@@ -2530,7 +2530,7 @@ pub(crate) fn decode_v1(
                 .vertices
                 .push(Vertex::new(vertex_id.clone(), point_id));
             ir.geometry
-                .push_wire_body(wire_body_ids(&key), Vec::new(), vec![vertex_id]);
+                .push_wire_body(object_body_ids(&key), Vec::new(), vec![vertex_id]);
             records.keep_typed(&chunk)?;
             decoded += 1;
         } else if matches!(

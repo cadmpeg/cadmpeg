@@ -2047,18 +2047,11 @@ impl<'a> DecodeContext<'a> {
         surface.source_object = Some(self.source_association(identity)?);
         let display = self.object_display(identity);
         let surface_key = cadmpeg_ir::annotations::AnnotationKey::from(&surface.id);
-        let body_id = cadmpeg_ir::ids::BodyId::compose(
-            &cadmpeg_ir::identity_namespace!("rhino", "object", "body"),
-            key.clone(),
-        );
-        let region_id = cadmpeg_ir::ids::RegionId::compose(
-            &cadmpeg_ir::identity_namespace!("rhino", "object", "region"),
-            key.clone(),
-        );
-        let shell_id = cadmpeg_ir::ids::ShellId::compose(
-            &cadmpeg_ir::identity_namespace!("rhino", "object", "shell"),
-            key,
-        );
+        let WireBodyIds {
+            body: body_id,
+            region: region_id,
+            shell: shell_id,
+        } = unplaced::object_body_ids(&key);
         let result = self.validate_candidate_fallible(|candidate, candidate_annotations| {
             for derived in [
                 cadmpeg_ir::annotations::AnnotationKey::from(&shell_id),
@@ -2614,24 +2607,8 @@ impl<'a> DecodeContext<'a> {
                 if !self.charge_entities(source_order, 5)? {
                     return Ok(false);
                 }
-                let body_id = {
-                    Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::BodyId::compose(
-                        &cadmpeg_ir::identity_namespace!("rhino", "object", "body"),
-                        key.clone(),
-                    ))
-                }?;
-                let region_id = {
-                    Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::RegionId::compose(
-                        &cadmpeg_ir::identity_namespace!("rhino", "object", "region"),
-                        key.clone(),
-                    ))
-                }?;
-                let shell_id = {
-                    Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::ShellId::compose(
-                        &cadmpeg_ir::identity_namespace!("rhino", "object", "shell"),
-                        key.clone(),
-                    ))
-                }?;
+                let ids = unplaced::object_body_ids(&key);
+                let body_id = ids.body.clone();
                 let point_id = {
                     Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::PointId::compose(
                         &cadmpeg_ir::identity_namespace!("rhino", "object", "point"),
@@ -2653,20 +2630,13 @@ impl<'a> DecodeContext<'a> {
                     .append_geometry_mut()?
                     .vertices
                     .push(Vertex::new(vertex_id.clone(), point_id.clone()));
-                let ids = WireBodyIds {
-                    body: body_id.clone(),
-                    region: region_id.clone(),
-                    shell: shell_id.clone(),
-                };
                 push_point_body(
                     self.session.append_geometry_mut()?,
-                    ids,
+                    ids.clone(),
                     vec![vertex_id.clone()],
                     display,
                 );
-                self.annotate_point_topology(
-                    &point_id, &vertex_id, &shell_id, &region_id, &body_id, scaled,
-                );
+                self.annotate_point_topology(&point_id, &vertex_id, &ids, scaled);
                 self.append_link(source_order, body_id.as_str())?;
             }
             crate::curves::DecodedGeometry::PointCloud(cloud) => {
@@ -2693,24 +2663,8 @@ impl<'a> DecodeContext<'a> {
                 if !self.charge_entities(source_order, entity_count)? {
                     return Ok(false);
                 }
-                let body_id = {
-                    Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::BodyId::compose(
-                        &cadmpeg_ir::identity_namespace!("rhino", "object", "body"),
-                        key.clone(),
-                    ))
-                }?;
-                let region_id = {
-                    Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::RegionId::compose(
-                        &cadmpeg_ir::identity_namespace!("rhino", "object", "region"),
-                        key.clone(),
-                    ))
-                }?;
-                let shell_id = {
-                    Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::ShellId::compose(
-                        &cadmpeg_ir::identity_namespace!("rhino", "object", "shell"),
-                        key.clone(),
-                    ))
-                }?;
+                let ids = unplaced::object_body_ids(&key);
+                let body_id = ids.body.clone();
 
                 let mut vertices = Vec::new();
 
@@ -2745,11 +2699,6 @@ impl<'a> DecodeContext<'a> {
                     );
                     return Ok(false);
                 }
-                let ids = WireBodyIds {
-                    body: body_id.clone(),
-                    region: region_id,
-                    shell: shell_id,
-                };
                 push_point_body(self.session.append_geometry_mut()?, ids, vertices, display);
                 let mut annotations =
                     AnnotationBuilder::resume(std::mem::take(&mut self.annotations));
@@ -2803,7 +2752,7 @@ impl<'a> DecodeContext<'a> {
                                 curve: id,
                                 ends,
                                 key: &key,
-                                ids: unplaced::wire_body_ids(&key),
+                                ids: unplaced::object_body_ids(&key),
                                 association: Some(&association),
                                 display,
                             },
@@ -3069,9 +3018,7 @@ impl<'a> DecodeContext<'a> {
         &mut self,
         point: &cadmpeg_ir::ids::PointId,
         vertex: &cadmpeg_ir::ids::VertexId,
-        shell: &cadmpeg_ir::ids::ShellId,
-        region: &cadmpeg_ir::ids::RegionId,
-        body: &cadmpeg_ir::ids::BodyId,
+        ids: &WireBodyIds,
         scaled: bool,
     ) {
         let point_exactness = if scaled {
@@ -3082,9 +3029,9 @@ impl<'a> DecodeContext<'a> {
         set_exactness(&mut self.annotations, point, point_exactness);
         for id in [
             cadmpeg_ir::annotations::AnnotationKey::from(vertex),
-            cadmpeg_ir::annotations::AnnotationKey::from(shell),
-            cadmpeg_ir::annotations::AnnotationKey::from(region),
-            cadmpeg_ir::annotations::AnnotationKey::from(body),
+            cadmpeg_ir::annotations::AnnotationKey::from(&ids.shell),
+            cadmpeg_ir::annotations::AnnotationKey::from(&ids.region),
+            cadmpeg_ir::annotations::AnnotationKey::from(&ids.body),
         ] {
             set_exactness(&mut self.annotations, id, Exactness::Derived);
         }
@@ -3580,18 +3527,11 @@ fn stage_extrusion_body<'b>(
     let staging = |error: &dyn std::fmt::Display| {
         CandidateError::Admission(format!("extrusion body staging: {error}"))
     };
-    let body_id = cadmpeg_ir::ids::BodyId::compose(
-        &cadmpeg_ir::identity_namespace!("rhino", "object", "body"),
-        key.clone(),
-    );
-    let region_id = cadmpeg_ir::ids::RegionId::compose(
-        &cadmpeg_ir::identity_namespace!("rhino", "object", "region"),
-        key.clone(),
-    );
-    let shell_id = cadmpeg_ir::ids::ShellId::compose(
-        &cadmpeg_ir::identity_namespace!("rhino", "object", "shell"),
-        key.clone(),
-    );
+    let WireBodyIds {
+        body: body_id,
+        region: region_id,
+        shell: shell_id,
+    } = unplaced::object_body_ids(key);
     let cap_key = |cap: usize| {
         key.clone()
             .then(cadmpeg_ir::identity_key!(".cap-"))
@@ -4387,12 +4327,7 @@ pub(crate) fn stage_brep(
     )?;
     staged.warnings.append(&mut pcurve_warnings);
     staged.draft.geometry_mut().pcurves = pcurves;
-    let body_id = {
-        Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::BodyId::compose(
-            &cadmpeg_ir::identity_namespace!("rhino", "object", "body"),
-            key.clone(),
-        ))
-    }?;
+    let body_id = unplaced::object_body_ids(&key).body;
     let mut vertex_ids = Vec::new();
 
     for (index, vertex) in raw.vertices.iter().enumerate() {

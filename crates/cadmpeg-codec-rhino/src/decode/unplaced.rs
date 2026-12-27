@@ -216,7 +216,8 @@ pub(crate) struct Wire<'a> {
     pub(crate) display: ObjectDisplay,
 }
 
-pub(crate) fn wire_body_ids(key: &IdentityKey) -> WireBodyIds {
+/// The identities of the body of the object `key`, with one region and one shell.
+pub(crate) fn object_body_ids(key: &IdentityKey) -> WireBodyIds {
     WireBodyIds {
         body: BodyId::compose(
             &cadmpeg_ir::identity_namespace!("rhino", "object", "body"),
@@ -259,6 +260,7 @@ pub(crate) fn push_wire_body(
             .geometry
             .curves
             .iter()
+            .rev()
             .find(|record| record.id == curve)
             .and_then(|record| match (&record.parameter_range, &record.geometry) {
                 (Some(range), _) => Some(range.endpoints()),
