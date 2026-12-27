@@ -27,7 +27,7 @@ pub(super) fn read(
     if !super::body_membership_carrier_is_valid(properties) {
         return None;
     }
-    let children = super::body_membership_property(properties)
+    let children = crate::native::body_membership_property(properties)
         .map(PropertyRecord::links)
         .unwrap_or_default()
         .iter()
@@ -48,7 +48,7 @@ enum Tip {
 }
 
 fn read_tip(properties: &[&PropertyRecord], feature_ids: &HashMap<&str, FeatureId>) -> Tip {
-    let Some(property) = super::property(properties, "Tip") else {
+    let Some(property) = crate::native::property(properties, "Tip") else {
         return Tip::Valid(None);
     };
     if property.type_name != "App::PropertyLink" {
@@ -109,7 +109,7 @@ pub(super) fn read_import(
     kind: &str,
     properties: &[&PropertyRecord],
 ) -> Result<Option<ReadImport>, CodecError> {
-    let property = required!(super::property(properties, "FileName"));
+    let property = required!(crate::native::property(properties, "FileName"));
     let path = required!(super::string_property_value(ctx, property)?);
     let format = match kind {
         "Part::ImportStep" => ReadImportFormat::Step,

@@ -7,10 +7,10 @@ pub(crate) mod frame;
 pub(crate) mod joint;
 pub(crate) mod object_identity;
 
-use crate::attachment::MapModeIndex;
 use cadmpeg_container::compression::inflate_exact_into;
 use cadmpeg_container::MemberPath;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FiniteVector;
 use frame::FiniteFrame;
@@ -65,6 +65,144 @@ pub(crate) fn payload_of(id: &str, is_payload: impl Fn(&str) -> bool) -> Option<
         }
         key = key.rsplit_once(':')?.0;
     }
+}
+
+/// An index in the attachment map-mode table.
+///
+/// The wire spelling is the decimal index as a JSON string, which is what
+/// `App::PropertyEnumeration` carries in the source document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(try_from = "String")]
+pub(crate) struct MapModeIndex(pub(crate) u8);
+
+impl MapModeIndex {
+    pub(crate) fn try_new(index: usize) -> Result<Self, String> {
+        if index >= MAP_MODE_NAMES.len() {
+            return Err(format!("map_mode index {index} is out of range"));
+        }
+        u8::try_from(index)
+            .map(Self)
+            .map_err(|_| format!("map_mode index {index} exceeds its storage range"))
+    }
+}
+
+impl TryFrom<&str> for MapModeIndex {
+    type Error = String;
+
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        let index = value
+            .parse::<usize>()
+            .map_err(|_| format!("map_mode {value:?} is not an index"))?;
+        Self::try_new(index)
+    }
+}
+
+impl TryFrom<String> for MapModeIndex {
+    type Error = String;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        Self::try_from(value.as_str())
+    }
+}
+
+impl std::fmt::Display for MapModeIndex {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(formatter)
+    }
+}
+
+impl serde::Serialize for MapModeIndex {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+pub(crate) fn property<'a>(
+    properties: &[&'a PropertyRecord],
+    name: &str,
+) -> Option<&'a PropertyRecord> {
+    properties
+        .iter()
+        .copied()
+        .find(|property| property.name == name)
+}
+
+pub(crate) fn body_membership_property<'a>(
+    properties: &[&'a PropertyRecord],
+) -> Option<&'a PropertyRecord> {
+    match (property(properties, "Group"), property(properties, "Model")) {
+        (Some(group), None) | (None, Some(group)) if group.type_name == "App::PropertyLinkList" => {
+            Some(group)
+        }
+        _ => None,
+    }
+}
+
+pub(crate) const MAP_MODE_NAMES: &[&str] = &[
+    "Deactivated",
+    "Translate",
+    "ObjectXY",
+    "ObjectXZ",
+    "ObjectYZ",
+    "FlatFace",
+    "TangentPlane",
+    "NormalToEdge",
+    "FrenetNB",
+    "FrenetTN",
+    "FrenetTB",
+    "Concentric",
+    "SectionOfRevolution",
+    "ThreePointsPlane",
+    "ThreePointsNormal",
+    "Folding",
+    "ObjectX",
+    "ObjectY",
+    "ObjectZ",
+    "AxisOfCurvature",
+    "Directrix1",
+    "Directrix2",
+    "Asymptote1",
+    "Asymptote2",
+    "Tangent",
+    "Normal",
+    "Binormal",
+    "TangentU",
+    "TangentV",
+    "TwoPointLine",
+    "IntersectionLine",
+    "ProximityLine",
+    "ObjectOrigin",
+    "Focus1",
+    "Focus2",
+    "OnEdge",
+    "CenterOfCurvature",
+    "CenterOfMass",
+    "IntersectionPoint",
+    "Vertex",
+    "ProximityPoint1",
+    "ProximityPoint2",
+    "AxisOfInertia1",
+    "AxisOfInertia2",
+    "AxisOfInertia3",
+    "InertialCS",
+    "FaceNormal",
+    "OZX",
+    "OZY",
+    "OXY",
+    "OXZ",
+    "OYZ",
+    "OYX",
+    "ParallelPlane",
+    "MidPoint",
+];
+
+pub(crate) fn document_definition_id() -> Result<ProductDefinitionId, CodecError> {
+    ProductDefinitionId::mint(crate::native::model_id(
+        "product_definition",
+        "document",
+        "root",
+    ))
+    .map_err(CodecError::malformed)
 }
 
 #[cfg(test)]

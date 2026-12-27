@@ -444,6 +444,79 @@ fn a_point_at_no_length_from_its_reference_point_lies_there() {
 }
 
 #[test]
+fn a_point_at_ratio_half_without_a_reference_lies_at_the_midpoint() {
+    let build = |kind: &'static str,
+                 ratio: f64,
+                 orientation: u8,
+                 on_curve_type: Option<u8>,
+                 with_ref: bool,
+                 bounded: bool| {
+        let mut records = two_points();
+        if bounded {
+            records.extend([
+                NamedEntity::new(46, "GSMLine").one("TypeObject", 47),
+                NamedEntity::new(47, "GSMLinePtPt")
+                    .one("FirstPoint", 40)
+                    .one("SecondPoint", 41)
+                    .one("Length1", 9)
+                    .one("Length2", 9),
+                scalar(9, "LENGTH", 0.0),
+            ]);
+        } else {
+            let (ratios, components) = coordinates(50, "Real", &[0.0, 0.0, 1.0]);
+            records.extend(components);
+            records.extend([
+                NamedEntity::new(46, "GSMLine").one("TypeObject", 47),
+                NamedEntity::new(47, "GSMLinePtDir")
+                    .one("RefPoint", 40)
+                    .one("Direction", 12)
+                    .list("Values", &[9, 9]),
+                NamedEntity::new(12, "GSMDirection")
+                    .one("RatioX", ratios[0])
+                    .one("RatioY", ratios[1])
+                    .one("RatioZ", ratios[2])
+                    .property("DirType", Property::Integer(1)),
+                scalar(9, "LENGTH", 0.0),
+            ]);
+        }
+        let mut def = NamedEntity::new(DEFINITION, "GSMPointOnCurve")
+            .one("Support", 46)
+            .list("Values", &[8])
+            .property("Orientation", Property::Integer(orientation));
+        if let Some(kind) = on_curve_type {
+            def = def.property("OnCurveType", Property::Integer(kind));
+        }
+        if with_ref {
+            def = def.one("RefPoint", 40);
+        }
+        records.extend([element("GSMPoint"), def, scalar(8, kind, ratio)]);
+        part(&[40, 41, 46, ELEMENT], records)
+    };
+
+    for (orientation, on_curve_type) in [(0, None), (1, None), (1, Some(0))] {
+        let result = build("Real", 0.5, orientation, on_curve_type, false, true);
+        let (stated, _) = plane(&result, ELEMENT);
+        assert_eq!(relations(&stated[0]), roles(&[("whole", "at_parameter")]));
+        near(vector(&stated[0]["resolved"]), [4.0, 0.0, 0.0]);
+        assert!(!assumed(&result) && !unplaced(&result));
+    }
+
+    for (kind, ratio, on_curve_type, with_ref) in [
+        ("Real", 0.5, Some(1), false),
+        ("Real", 0.5, Some(2), false),
+        ("LENGTH", 0.5, None, false),
+        ("Real", 0.25, None, false),
+        ("Real", 0.5, None, true),
+    ] {
+        let result = build(kind, ratio, 0, on_curve_type, with_ref, true);
+        assert!(assumed(&result) && unplaced(&result));
+    }
+
+    let unbounded = build("Real", 0.5, 0, None, false, false);
+    assert!(!assumed(&unbounded) && unplaced(&unbounded));
+}
+
+#[test]
 fn a_line_without_two_ends_is_unplaced() {
     for (end, bounded) in [(5.0, true), (0.0, false)] {
         let mut records = two_points();

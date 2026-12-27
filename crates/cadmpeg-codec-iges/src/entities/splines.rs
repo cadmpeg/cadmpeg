@@ -940,9 +940,11 @@ pub(super) fn project(
 
         ctx.charge_entities(1, "iges_geometry_splines")?;
         ir.geometry.surfaces.push(Surface {
-            id: crate::ids::surface(&crate::ids::Stem::directory(entry.sequence)),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)),
             source_object: Some(source_object(entry)?),
+            ..Surface::new(
+                crate::ids::surface(&crate::ids::Stem::directory(entry.sequence)),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)),
+            )
         });
         if placeholders_truncated {
             super::push_attributed_loss(&mut losses, entry, IgesLossCode::SplineClaimRecovered,

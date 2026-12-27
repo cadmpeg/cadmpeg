@@ -8,7 +8,6 @@ use crate::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use crate::identity_hash::FastBuildHasher;
 use crate::ids::Identity;
 use crate::presentation::{hidden_layers, PresentationItem};
-use crate::references::InstanceTarget;
 use crate::tessellation::Meshed;
 use crate::topology::Color;
 use crate::CadIr;
@@ -62,7 +61,7 @@ impl<'a> DisplayIndex<'a> {
     pub fn of(ir: &'a CadIr) -> Self {
         let mut bindings: ById<'a, Vec<&'a AppearanceBinding>> = HashMap::default();
         for binding in &ir.model.appearance_bindings {
-            if let Some(target) = outside_instances(&binding.target).and_then(target_record) {
+            if let Some(target) = binding.target.current().and_then(target_record) {
                 bindings.entry(target).or_default().push(binding);
             }
         }
@@ -79,7 +78,7 @@ impl<'a> DisplayIndex<'a> {
             .iter()
             .filter(|layer| hidden.contains(&layer.id))
             .flat_map(|layer| &layer.items)
-            .filter_map(|item| outside_instances(item).and_then(item_record))
+            .filter_map(|item| item.current().and_then(item_record))
             .collect();
         Self {
             records: records(ir),
@@ -99,7 +98,7 @@ impl<'a> DisplayIndex<'a> {
     /// record as a whole.
     #[must_use]
     pub fn first_on_target(&self, binding: &AppearanceBinding) -> Option<&'a AppearanceBinding> {
-        let target = outside_instances(&binding.target).and_then(target_record)?;
+        let target = binding.target.current().and_then(target_record)?;
         self.bindings(target).first().copied()
     }
 
@@ -145,7 +144,9 @@ impl<'a> DisplayIndex<'a> {
             .appearance(binding)
             .and_then(|appearance| appearance.base_color);
         base.is_some()
-            && outside_instances(&binding.target)
+            && binding
+                .target
+                .current()
                 .and_then(target_record)
                 .is_some_and(|target| self.color(target) == base)
     }
@@ -326,10 +327,6 @@ fn records<'a>(ir: &'a CadIr) -> ById<'a, Displayed<'a>> {
         });
     }
     records
-}
-
-fn outside_instances<T>(target: &InstanceTarget<T>) -> Option<&T> {
-    (target.path.is_none() && target.state.is_none()).then_some(&target.entity)
 }
 
 pub(crate) fn target_record(entity: &AppearanceTarget) -> Option<&Identity> {

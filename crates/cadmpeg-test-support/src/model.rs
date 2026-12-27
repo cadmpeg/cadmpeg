@@ -37,11 +37,10 @@ pub fn push_vertex(ir: &mut CadIr, key: &str, position: Point3) {
         FinitePoint3::new(position).expect("a finite position"),
         None,
     ));
-    ir.geometry.vertices.push(Vertex {
-        id: id(VertexId::mint, "vertex", key),
-        point: id(PointId::mint, "point", key),
-        tolerance: None,
-    });
+    ir.geometry.vertices.push(Vertex::new(
+        id(VertexId::mint, "vertex", key),
+        id(PointId::mint, "point", key),
+    ));
 }
 
 /// Appends the curve `key` and the edge `key` that bounds it to `range`, from
@@ -59,21 +58,20 @@ pub fn push_edge(
     range: impl Into<Option<[f64; 2]>>,
     ends: [&str; 2],
 ) {
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: id(CurveId::mint, "curve", key),
-        geometry: CurveGeometry::Solved(curve),
-        source_object: None,
-    });
+    ir.geometry.curves.push(Curve::new(
+        id(CurveId::mint, "curve", key),
+        CurveGeometry::Solved(curve),
+    ));
     ir.geometry.edges.push(Edge {
-        id: id(EdgeId::mint, "edge", key),
-        carrier: EdgeCarrier::new(Some(id(CurveId::mint, "curve", key)), range.into())
-            .expect("a bounded edge"),
         ends: Some(EdgeEnds::new(
             id(VertexId::mint, "vertex", ends[0]),
             id(VertexId::mint, "vertex", ends[1]),
         )),
-        tolerance: None,
+        ..Edge::new(
+            id(EdgeId::mint, "edge", key),
+            EdgeCarrier::new(Some(id(CurveId::mint, "curve", key)), range.into())
+                .expect("a bounded edge"),
+        )
     });
 }
 
