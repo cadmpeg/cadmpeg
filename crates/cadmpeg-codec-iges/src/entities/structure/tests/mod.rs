@@ -679,7 +679,7 @@ fn decode_projects_legacy_single_parent_plane_holes_in_v4_and_v5_profiles() {
                 || !loss.message.contains("IGES entity type 402 form 9")
         }));
         assert!(
-            cadmpeg_ir::validate_neutral(result.ir())
+            cadmpeg_check::validate::validate_neutral(result.ir())
                 .expect("validate the neutral model")
                 .is_ok(),
             "IGES {version} legacy hole topology is invalid"
@@ -759,7 +759,7 @@ fn legacy_face_with_a_lost_hole(
         "{}",
         charge.message
     );
-    assert!(cadmpeg_ir::validate_neutral(result.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .is_ok());
     (roles, charge.message.clone())

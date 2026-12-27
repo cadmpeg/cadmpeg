@@ -31,6 +31,11 @@ pub(crate) fn entity_brep_source(id: &str) -> Option<&str> {
         .map(|(source, _)| source)
 }
 
+/// The slot in its history that the id of an entity ends with.
+pub(crate) fn entity_slot(id: &str) -> Option<i64> {
+    id.rsplit_once(":entity#")?.1.parse().ok()
+}
+
 pub(crate) fn is_history_of_blob(id: &str, blob: &str) -> bool {
     historical_brep_source(id)
         .zip(brep_identity_namespace(blob))

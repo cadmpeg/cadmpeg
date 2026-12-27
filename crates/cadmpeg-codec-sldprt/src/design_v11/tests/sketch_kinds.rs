@@ -263,6 +263,7 @@ fn a_spatial_sketch_is_the_operation_of_its_timeline_feature() {
             .unwrap(),
         sketch: spatial.clone(),
         definition: kind.try_into().unwrap(),
+        driving: None,
         native_ref: None,
     };
     read.spatial_sketch_constraints = vec![
@@ -370,6 +371,143 @@ fn a_spatial_sketch_is_the_operation_of_its_timeline_feature() {
         panic!("a distance bound to D1: {:?}", constraint.relation);
     };
     assert_eq!(parameter, &length);
+}
+
+#[test]
+fn a_reference_dimension_of_a_spatial_sketch_binds_a_driven_parameter() {
+    use crate::classification::FeatureInputRelationFamily;
+    use crate::design_read::parameters::{Parameter, ParameterValue};
+    use crate::design_read::spatial_sketches::SpatialSketch;
+    use crate::records::{
+        FeatureInputOperand, FeatureInputOperandKind, FeatureInputRelationInstance,
+        FeatureInputScalar, FeatureInputScalarRole,
+    };
+    use cadmpeg_ir::design::ids::{ParameterId, SpatialSketchId};
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Block"><Feature Name="Front" id="2"/><Feature Name="Top" id="3"/><Feature Name="Right" id="4"/><Sketch Name="Origin" Type="OriginProfileFeature" id="106"/><Sketch Name="Sketch1" Type="3DSketch" id="8"><Dimension Name="D1">50</Dimension><Dimension Name="D2">30</Dimension><Dimension Name="D3">&lt;MOD-DIAM&gt;10</Dimension></Sketch><Extrusion Name="Boss" Type="BossExtrude" id="7"><Dimension Name="D1">10</Dimension></Extrusion></Keywords>"#,
+        &[("moRefPlane_c", "Front", 2), ("moRefPlane_c", "Top", 3), ("moRefPlane_c", "Right", 4), ("moOriginProfileFeature_c", "Origin", 106), ("mo3DProfileFeature_c", "Sketch1", 8), ("moExtrusion_c", "Boss", 7)],
+    );
+    let (mut ir, mut read) = super::state_zero::read_fixture_for(ir);
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let spatial = SpatialSketch {
+        id: mint::<SpatialSketchId>("sldprt:model:spatial-sketch#path"),
+        name: Some("Sketch1".into()),
+        configuration: None,
+        native_ref: None,
+    };
+    let node = read
+        .nodes
+        .iter_mut()
+        .find(|node| node.name.as_deref() == Some("Sketch1"))
+        .unwrap();
+    node.role = Role::SpatialSketch(Some(spatial.id.clone()));
+    let (owner, feature_ref) = (node.id.clone(), node.native_ref.clone());
+    let measured = Parameter {
+        id: mint::<ParameterId>("sldprt:model:parameter#reference"),
+        owner: None,
+        ordinal: 0,
+        name: "RD1".into(),
+        expression: String::new(),
+        display: None,
+        value: Some(ParameterValue::Length(
+            cadmpeg_ir::scalar::Length::new(7.0).unwrap(),
+        )),
+        dependencies: Vec::new(),
+        properties: std::collections::BTreeMap::new(),
+        pmi: None,
+        native_ref: Some("measured".into()),
+    };
+    let mut lanes = native.feature_input_lanes.clone();
+    let parent = lanes[0].id.clone();
+    lanes[0].scalars.push(FeatureInputScalar {
+        id: "measured".into(),
+        parent: parent.clone(),
+        feature_ref: Some(feature_ref.clone()),
+        ordinal: 900,
+        offset: 900,
+        object_id: None,
+        name: "name".into(),
+        value: cadmpeg_ir::scalar::FiniteReal::new(0.007),
+        role: FeatureInputScalarRole::Display,
+        operands: Vec::new(),
+        archive_class: None,
+        archive_object_id: None,
+    });
+    lanes[0]
+        .relation_instances
+        .push(FeatureInputRelationInstance {
+            id: "relation".into(),
+            parent,
+            ordinal: 900,
+            offset: 900,
+            family: FeatureInputRelationFamily::PointLineDistance,
+            class_ref: "class".into(),
+            feature_ref,
+            scalars: crate::records::relation_scalars::RelationScalars::from_refs(
+                vec!["measured".into()],
+                None,
+                Some("measured".into()),
+            )
+            .unwrap(),
+            operands: [0, 1]
+                .map(|index| FeatureInputOperand {
+                    offset: u64::from(index),
+                    reference_ref: format!("reference-{index}"),
+                    kind: FeatureInputOperandKind::E1,
+                    entity_index: index,
+                    entity_ref: None,
+                })
+                .to_vec(),
+        });
+    read.parameters.push(measured.clone());
+    crate::resolved_features::relation_geometry::project_spatial_relation_bindings(
+        &mut read.spatial_sketch_constraints,
+        &mut read.spatial_sketch_entities,
+        std::slice::from_ref(&spatial),
+        &read.nodes,
+        &read.parameters,
+        &lanes,
+    );
+    read.sketches.clear();
+    read.sketch_entities.clear();
+    read.sketch_constraints.clear();
+    read.spatial_sketches.push(spatial);
+    project_read(
+        &mut ir,
+        &read,
+        &native.feature_histories,
+        &native.feature_input_lanes,
+    );
+
+    let [constraint] = ir.design.spatial_sketch_constraints.as_slice() else {
+        panic!(
+            "one constraint: {:#?}",
+            ir.design.spatial_sketch_constraints
+        );
+    };
+    let SketchRelation::Native { values, .. } = &constraint.relation else {
+        panic!("a native relation: {constraint:#?}");
+    };
+    assert_eq!(
+        *values,
+        [ScalarDimension::Length(Dimension::Parameter(
+            measured.id.clone()
+        ))]
+    );
+    let held = ir
+        .design
+        .parameters
+        .iter()
+        .find(|held| held.id == measured.id)
+        .expect("the parameter of the reference dimension");
+    assert_eq!(held.definition, ParameterDefinition::Driven);
+    assert_eq!(
+        held.owner,
+        Some(cadmpeg_ir::design::parameter::ParameterOwner::Feature(
+            owner
+        ))
+    );
 }
 
 #[test]
@@ -736,6 +874,48 @@ fn a_native_relation_states_each_operand_of_its_record() {
         ))
     );
     assert_eq!(picked(unknown), Some(NativeNameValue::Integers(vec![2])));
+}
+
+#[test]
+fn a_relation_row_of_flag_one_is_no_relation_of_the_design() {
+    const ROW: &str = "sldprt:model:sketch-constraint#test:row";
+    use crate::design_read::relations::SketchConstraintDefinitionInput as Kind;
+    for (flag, stays) in [(0, true), (1, false)] {
+        let (mut ir, native, mut read) = sketch_and_extrude();
+        add_constraint(
+            &mut read,
+            ROW,
+            Kind::Native {
+                native_kind: cadmpeg_core::nonblank_literal!("sldprt:sketch-relation:9"),
+                native_flags: Some(flag),
+                native_properties: std::collections::BTreeMap::default(),
+                entities: vec![entity_id("a")],
+                parameter: None,
+                operands: Vec::new(),
+            },
+        );
+        let losses = project_read(
+            &mut ir,
+            &read,
+            &native.feature_histories,
+            &native.feature_input_lanes,
+        );
+        let charged = |code: SldprtLossCode| {
+            losses
+                .iter()
+                .any(|note| note.code == code.kind() && note.message.contains(ROW))
+        };
+        let mut relations = ir.design.sketch_constraints.iter();
+        assert_eq!(
+            [
+                relations.any(|relation| relation.id.as_str() == ROW),
+                charged(SldprtLossCode::DesignSketchRelationNative),
+                charged(SldprtLossCode::DesignSketchRelationNotApplied),
+            ],
+            [stays, stays, !stays],
+            "{losses:#?}"
+        );
+    }
 }
 
 #[test]

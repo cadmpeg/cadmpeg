@@ -46,13 +46,11 @@ pub(crate) struct LinkedFacePayload(
 fn deserialize_payload<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> Result<NativeBytes<Vec<u8>>, D::Error> {
-    let bytes = NativeBytes::<Vec<u8>>::deserialize(d)?;
-    read(&bytes).ok_or_else(|| {
-        serde::de::Error::custom(
-            "linked_face_payload: invalid named cache prefix in bounded payload",
-        )
-    })?;
-    Ok(bytes)
+    super::operation_core::deserialize_validated_bytes(d, |bytes| {
+        read(bytes)
+            .map(|_| ())
+            .ok_or("linked_face_payload: invalid named cache prefix in bounded payload")
+    })
 }
 impl LinkedFacePayload {
     pub(crate) fn as_bytes(&self) -> &[u8] {

@@ -8,6 +8,7 @@ use super::shared_frames::MARKED_REFERENCE_LEN;
 use crate::design::decode::body_consumers::REMOVE_BODY_TYPE_GUID;
 use crate::design::decode::text::{fixed_guid_end, unbraced_guid};
 use crate::metastream::IndexedRecordOffsets;
+use cadmpeg_f3d_native::bytes::empty_prologue_end;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
 use cadmpeg_f3d_native::bytes::property_block::PropertyBlock;
 use cadmpeg_f3d_native::bytes::take_reference;
@@ -34,6 +35,9 @@ use cadmpeg_f3d_native::records::feature::combine::DesignCombineExternalBodyIden
 use cadmpeg_f3d_native::records::feature::combine::DesignCombineForm;
 use cadmpeg_f3d_native::records::feature::combine::DesignCombineLegacyExternalBodyIdentity;
 use cadmpeg_f3d_native::records::feature::combine::DesignCombineOperation;
+use cadmpeg_f3d_native::records::feature::combine::{
+    DesignExternalDocument, DesignExternalSelectorHead,
+};
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText;
@@ -43,7 +47,6 @@ use std::collections::HashMap;
 use std::collections::HashSet;
 
 const COMBINE_CLAUSE_LEN: usize = 12;
-const EMPTY_PROPERTY_BLOCK_LEN: usize = 4;
 const OPERATION_ENTRY_MIN_LEN: usize = 9;
 
 const COMBINE_BASE_TYPE_GUID: &str = "2EDC2536-D95B-4469-8ACA-DC07124D9C43";
@@ -103,7 +106,9 @@ impl ListForm {
     ) -> Self {
         Self {
             middle: MiddleLists::of(scope, class_types),
-            guid_tail: GuidTail::of(operation_base_version(class_types)),
+            guid_tail: GuidTail::of(operation_base_version(
+                class_types.values().map(|row| &***row),
+            )),
         }
     }
 }
@@ -170,8 +175,13 @@ pub(super) fn exact_combine_operation(
                     )));
                 }
                 if let Some(reason) = &operand_list_refusal {
+                    let prologue = match operation.form {
+                        DesignCombineForm::Compact => "compact",
+                        DesignCombineForm::ExtendedReference => "extended-reference",
+                        DesignCombineForm::Standard | DesignCombineForm::OperandLists => "standard",
+                    };
                     losses.push(F3dLossCode::FeatureCombinePrologueAssumed.note(format!(
-                        "{}: the Combine frame matches the fixed operand-list fields and {reason}; it is read in the standard prologue",
+                        "{}: the Combine frame matches the fixed operand-list fields and {reason}; it is read in the {prologue} prologue",
                         scope.id
                     )));
                 }
@@ -255,14 +265,14 @@ fn combine_prologues(
         .ok()
         .and_then(|table_at| bytes.get(..table_at))
         .and_then(|prologue| operand_list_prologue(prologue, start));
-    let [first, second] = if compact && scope.combine_named_tail().is_none() {
-        [compact_prologue(bytes, start), lists]
+    let fixed = if compact && scope.combine_named_tail().is_none() {
+        compact_prologue(bytes, start)
     } else if extended_reference && scope.combine_named_tail().is_none() {
-        [extended_reference_prologue(bytes, start), lists]
+        extended_reference_prologue(bytes, start)
     } else {
-        [lists, standard_prologue(bytes, start)]
+        standard_prologue(bytes, start)
     };
-    first.into_iter().chain(second).collect()
+    lists.into_iter().chain(fixed).collect()
 }
 
 fn compact_prologue(bytes: &[u8], start: usize) -> Option<CombinePrologue> {
@@ -310,19 +320,9 @@ fn extended_reference_prologue(bytes: &[u8], start: usize) -> Option<CombineProl
 }
 
 fn operand_list_prologue(prologue: &[u8], start: usize) -> Option<CombinePrologue> {
-    let property_block = match prologue.get(start + combine_lists::PROPERTY_PRESENCE)? {
-        0 => 0,
-        1 if View::u32_le_at(prologue, start + combine_lists::OPERATION)? == 0 => {
-            EMPTY_PROPERTY_BLOCK_LEN
-        }
-        _ => return None,
-    };
-    if prologue.get(start + combine_lists::ZERO_RUN_9..start + combine_lists::PROPERTY_PRESENCE)?
-        != [0; 9]
-    {
-        return None;
-    }
-    let mut cursor = start.checked_add(combine_lists::COMPANION_COUNT + property_block)?;
+    let operation_offset = empty_prologue_end(prologue, start)?;
+    let mut cursor =
+        operation_offset.checked_add(combine_lists::COMPANION_COUNT - combine_lists::OPERATION)?;
     let companion_limit = prologue.len().checked_sub(cursor)? / MARKED_REFERENCE_LEN;
     let companions = take_marked_records(prologue, &mut cursor, companion_limit)?;
     let shift = cursor.checked_sub(start.checked_add(combine_lists::KEEP_TOOLS)?)?;
@@ -350,9 +350,7 @@ fn operand_list_prologue(prologue: &[u8], start: usize) -> Option<CombinePrologu
     }
     Some(CombinePrologue {
         form: DesignCombineForm::OperandLists,
-        operation_offset: start
-            .checked_add(combine_lists::OPERATION)?
-            .checked_add(property_block)?,
+        operation_offset,
         keep_tools_offset: field(combine_lists::KEEP_TOOLS)?,
         lists: Some(OperandLists {
             tool_count_offset: cursor,
@@ -942,22 +940,10 @@ fn take_marked_records(bytes: &[u8], cursor: &mut usize, limit: usize) -> Option
     Some(records)
 }
 
-pub(super) struct ExternalReferenceIdentity {
-    pub(super) target: u64,
-    pub(super) target_offset: u64,
-    pub(super) segment: u32,
-    pub(super) segment_offset: u64,
-    pub(super) asset_id: DesignRelaxedGuidText,
-    pub(super) asset_id_offset: u64,
-    pub(super) link_name: String,
-    pub(super) link_name_offset: u64,
-    pub(super) version: Option<combine::DesignExternalVersion>,
-}
-
 pub(super) fn take_external_reference_identity(
     bytes: &[u8],
     cursor: &mut usize,
-) -> Option<ExternalReferenceIdentity> {
+) -> Option<(Located<u64>, DesignExternalDocument)> {
     if bytes.get(*cursor) != Some(&1) {
         return None;
     }
@@ -1002,30 +988,28 @@ pub(super) fn take_external_reference_identity(
         _ => return None,
     };
     *cursor = end;
-    Some(ExternalReferenceIdentity {
-        target,
-        target_offset: u64::try_from(target_at).ok()?,
-        segment,
-        segment_offset: u64::try_from(segment_at).ok()?,
-        asset_id,
-        asset_id_offset: u64::try_from(asset_at.checked_add(4)?).ok()?,
-        link_name,
-        link_name_offset: u64::try_from(link_name_at.checked_add(4)?).ok()?,
-        version,
-    })
-}
-
-pub(super) struct ExternalSelectorHead {
-    pub(super) asset_id: Located<DesignRelaxedGuidText>,
-    pub(super) context_id: Located<DesignRelaxedGuidText>,
-    pub(super) occurrence: Located<u64>,
+    Some((
+        Located {
+            value: target,
+            offset: u64::try_from(target_at).ok()?,
+        },
+        DesignExternalDocument {
+            external_segment: segment,
+            external_segment_offset: u64::try_from(segment_at).ok()?,
+            external_asset_id: asset_id,
+            external_asset_id_offset: u64::try_from(asset_at.checked_add(4)?).ok()?,
+            external_link_name: link_name,
+            external_link_name_offset: u64::try_from(link_name_at.checked_add(4)?).ok()?,
+            external_version: version,
+        },
+    ))
 }
 
 pub(super) fn take_external_selector_head(
     bytes: &[u8],
     cursor: &mut usize,
     nested_record_index: u32,
-) -> Option<ExternalSelectorHead> {
+) -> Option<DesignExternalSelectorHead> {
     fn take_u32s<const N: usize>(bytes: &[u8], cursor: &mut usize) -> Option<[u32; N]> {
         let mut values = [0; N];
         for value in &mut values {
@@ -1065,13 +1049,13 @@ pub(super) fn take_external_selector_head(
     if occurrence == 0 || take_u32s(bytes, cursor)? != [1] {
         return None;
     }
-    Some(ExternalSelectorHead {
-        asset_id,
-        context_id,
-        occurrence: Located {
-            value: occurrence,
-            offset: u64::try_from(occurrence_at).ok()?,
-        },
+    Some(DesignExternalSelectorHead {
+        selector_asset_id: asset_id.value,
+        selector_asset_id_offset: asset_id.offset,
+        selector_context_id: context_id.value,
+        selector_context_id_offset: context_id.offset,
+        occurrence_reference: occurrence,
+        occurrence_reference_offset: u64::try_from(occurrence_at).ok()?,
     })
 }
 
@@ -1101,12 +1085,12 @@ pub(super) fn exact_combine_external_body_identity(
     {
         return Some(CombineExternalSelector::Legacy(
             DesignCombineLegacyExternalBodyIdentity {
-                selector_asset_id: head.asset_id.value,
-                selector_asset_id_offset: head.asset_id.offset,
-                selector_context_id: head.context_id.value,
-                selector_context_id_offset: head.context_id.offset,
-                occurrence_reference: head.occurrence.value,
-                occurrence_reference_offset: head.occurrence.offset,
+                selector_asset_id: head.selector_asset_id,
+                selector_asset_id_offset: head.selector_asset_id_offset,
+                selector_context_id: head.selector_context_id,
+                selector_context_id_offset: head.selector_context_id_offset,
+                occurrence_reference: head.occurrence_reference,
+                occurrence_reference_offset: head.occurrence_reference_offset,
                 browser_node_entity: browser_node.0,
                 browser_node_entity_offset: browser_node.1,
                 source_occurrence_identity: source_occurrence.0,
@@ -1116,7 +1100,7 @@ pub(super) fn exact_combine_external_body_identity(
             },
         ));
     }
-    let external = take_external_reference_identity(bytes, &mut cursor)?;
+    let (body, document) = take_external_reference_identity(bytes, &mut cursor)?;
     let tail_at = cursor;
     if View::u32_le_at(bytes, tail_at.checked_add(combine_tail::CONSTANT_NINE)?)? != 9
         || View::u16_le_at(bytes, tail_at.checked_add(combine_tail::CONSTANT_TWO)?)? != 2
@@ -1150,39 +1134,11 @@ pub(super) fn exact_combine_external_body_identity(
     if cursor != paired_at {
         return None;
     }
-    let (
-        external_property_key,
-        external_property_key_offset,
-        external_version_urn,
-        external_version_urn_offset,
-    ) = match external.version {
-        Some(version) => (
-            Some(version.property_key.value),
-            Some(version.property_key.offset),
-            Some(version.version_urn.value),
-            Some(version.version_urn.offset),
-        ),
-        None => (None, None, None, None),
-    };
     DesignCombineExternalBodyIdentity::try_from(DesignCombineExternalBodyIdentityWire {
-        selector_asset_id: head.asset_id.value,
-        selector_asset_id_offset: head.asset_id.offset,
-        selector_context_id: head.context_id.value,
-        selector_context_id_offset: head.context_id.offset,
-        occurrence_reference: head.occurrence.value,
-        occurrence_reference_offset: head.occurrence.offset,
-        external_body_reference: external.target,
-        external_body_reference_offset: external.target_offset,
-        external_segment: external.segment,
-        external_segment_offset: external.segment_offset,
-        external_asset_id: external.asset_id,
-        external_asset_id_offset: external.asset_id_offset,
-        external_link_name: external.link_name,
-        external_link_name_offset: external.link_name_offset,
-        external_property_key,
-        external_property_key_offset,
-        external_version_urn,
-        external_version_urn_offset,
+        selector: head,
+        external_body_reference: body.value,
+        external_body_reference_offset: body.offset,
+        document,
         tail_values: [first_tail_value, second_tail_value],
         tail_value_offsets: [
             u64::try_from(first_tail_value_at).ok()?,

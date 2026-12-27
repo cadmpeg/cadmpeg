@@ -232,12 +232,13 @@ pub(crate) fn decode_solids(
     }
     if !walker.given_up.is_empty() {
         let given_up = std::mem::take(&mut walker.given_up);
-        walker.losses.extend(GivenUpPart::commit_all(
+        GivenUpPart::commit_all(
             given_up,
             ctx,
             walker.ir,
             walker.source_fidelity,
-        )?);
+            walker.losses,
+        )?;
     }
 
     walker.push_summary_losses();

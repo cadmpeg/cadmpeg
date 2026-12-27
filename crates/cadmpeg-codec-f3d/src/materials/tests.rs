@@ -56,7 +56,7 @@ fn instance_of(records: &[(&str, &str, &[u8])]) -> Vec<u8> {
     for (schema, guid, values) in records {
         let mut logical = RECORD_MARKER.to_vec();
         for value in [schema, guid, "base", ""] {
-            super::push_lp(&mut logical, value).unwrap();
+            super::push_lp_text(&mut logical, value).unwrap();
         }
         logical.extend_from_slice(values);
         if instance.is_empty() {
@@ -502,7 +502,7 @@ fn connected_color(texture: &str) -> Vec<u8> {
     }
     values.extend_from_slice(&[1, 1]);
     values.extend_from_slice(&1_u32.to_le_bytes());
-    super::push_lp(&mut values, texture).unwrap();
+    super::push_lp_text(&mut values, texture).unwrap();
     values
 }
 
@@ -579,7 +579,7 @@ fn a_missing_and_a_contested_texture_are_charged() {
     let bitmap = |path: &str| {
         let mut values = vec![0];
         values.extend_from_slice(&1_u32.to_le_bytes());
-        super::push_lp(&mut values, path).unwrap();
+        super::push_lp_text(&mut values, path).unwrap();
         values
     };
     let protein = textured_protein(
@@ -1338,7 +1338,7 @@ fn decode_mixed_analytic_and_unknown_faces_sharing_an_edge() {
     assert_eq!(paired, 2);
 
     let report =
-        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(report.is_ok(), "findings: {:?}", report.findings);
     assert_eq!(result.ir().geometry.surfaces.len(), 2);
 }
@@ -1433,8 +1433,8 @@ fn body_visibility_maps_asm_keys_through_member_nodes() {
 fn a_protein_appearance_record_truncated_past_its_guid_is_refused() {
     let guid = "11111111-2222-3333-4444-555555555555";
     let mut logical = RECORD_MARKER.to_vec();
-    super::push_lp(&mut logical, "GenericSchema").unwrap();
-    super::push_lp(&mut logical, guid).unwrap();
+    super::push_lp_text(&mut logical, "GenericSchema").unwrap();
+    super::push_lp_text(&mut logical, guid).unwrap();
     logical.extend_from_slice(&u32::MAX.to_le_bytes());
     let instance = super::page_logical(&logical).unwrap();
 

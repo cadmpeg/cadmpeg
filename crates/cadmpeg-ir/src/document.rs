@@ -40,8 +40,10 @@ use crate::unknown::NativeUnknownRecord;
 use crate::up_axis::UpAxis;
 use cadmpeg_core::text::NonBlankString;
 
-pub(crate) mod census;
-pub(crate) mod design_records;
+#[doc(hidden)]
+pub mod census;
+#[doc(hidden)]
+pub mod design_records;
 mod design_references;
 mod legacy;
 mod one_zero;
@@ -77,6 +79,8 @@ impl<T: crate::document::records::RecordWeight> crate::document::records::Record
 /// an arena of a document as `ir.$home.$field`. The arenas of the `design`
 /// and `process` homes follow every other, so the canonical index of every
 /// other arena does not depend on them.
+#[doc(hidden)]
+#[macro_export]
 macro_rules! classified_arena_registry {
     ($macro:ident) => {
         $crate::document::classified_arena_registry! { @entries [$macro] }
@@ -99,7 +103,7 @@ macro_rules! classified_arena_registry {
             pcurves: Pcurve, model, geometry, "Pcurve arena.", [];
             procedural_surfaces: ProceduralSurface, model, geometry, "Procedural surface arena.", [], [cfg_attr(feature = "schema", schemars(with = "Vec<ProceduralSurface>"))];
             procedural_curves: ProceduralCurve, model, geometry, "Procedural curve arena.", [], [cfg_attr(feature = "schema", schemars(with = "Vec<ProceduralCurve>"))];
-            assets: crate::assets::Asset, model, model, "Embedded and externally referenced document resources.", [];
+            assets: $crate::assets::Asset, model, model, "Embedded and externally referenced document resources.", [];
             product_definitions: ProductDefinition, model, model, "Product definition arena.", [];
             occurrences: Occurrence, model, model, "Product occurrence arena.", [];
             drawings: Drawing, model, model, "Drawing set, sheet, template, view, group, and clip arena.", [];
@@ -107,55 +111,58 @@ macro_rules! classified_arena_registry {
             appearances: Appearance, model, model, "Appearance arena.", [];
             appearance_bindings: AppearanceBinding, model, model, "Appearance binding arena.", [];
             attributes: SourceAttribute, model, model, "Attribute arena.", [];
-            pmi: crate::pmi::PmiAnnotation, model, model, "Product-manufacturing information arena.", [];
-            presentation_layers: crate::presentation::PresentationLayer, model, model, "Presentation layer arena.", [];
-            physical_materials: crate::physics::PhysicalMaterial, model, model, "Physical material arena.", [];
-            mass_properties: crate::physics::MassProperties, model, model, "Mass property arena.", [];
-            rigid_bodies: crate::physics::RigidBody, model, model, "Rigid body arena.", [];
-            colliders: crate::physics::Collider, model, model, "Collider arena.", [];
-            articulations: crate::physics::Articulation, model, model, "Articulation arena.", [];
-            physics_scenes: crate::physics::PhysicsScene, model, model, "Physics scene arena.", [];
-            solver_settings: crate::physics::solver::SolverSettings, model, model, "Solver settings arena.", [];
-            declared_measures: crate::declared_measures::DeclaredMeasure, model, model, "Declared measure arena.", [];
-            point_clouds: crate::point_cloud::PointCloud, model, model, "Point cloud arena.", [];
-            scopes: crate::design::scope::DesignScope, design, design, "The design scopes, one per product definition that has a design.", [];
-            containers: crate::design::container::Container, design, design, "The ordered and unordered containers of the scopes' histories.", [];
-            features: crate::design::feature::Feature, design, design, "The features of the scopes' histories.", [];
-            sketches: crate::design::ops::sketch::Sketch, design, design, "The planar sketches.", [];
-            sketch_entities: crate::design::ops::sketch::SketchEntity<crate::design::ops::sketch::Planar>, design, design, "The entities of the planar sketches.", [];
-            sketch_constraints: crate::design::ops::sketch::SketchConstraint<crate::design::ops::sketch::Planar>, design, design, "The constraints of the planar sketches.", [];
-            spatial_sketches: crate::design::ops::sketch::SpatialSketch, design, design, "The spatial sketches.", [];
-            spatial_sketch_entities: crate::design::ops::sketch::SketchEntity<crate::design::ops::sketch::Spatial>, design, design, "The entities of the spatial sketches.", [];
-            spatial_sketch_constraints: crate::design::ops::sketch::SketchConstraint<crate::design::ops::sketch::Spatial>, design, design, "The constraints of the spatial sketches.", [];
-            parameters: crate::design::parameter::DesignParameter, design, design, "The design parameters.", [];
-            spreadsheets: crate::design::spreadsheet::Spreadsheet, design, design, "The sheets that own some of the design parameters.", [];
-            sheet_metal_rules: crate::design::ops::sheet_metal::SheetMetalRule, design, design, "The sheet-metal defaults that several features and bodies share.", [];
-            programs: crate::design::program::ParameterProgram, design, design, "The parameter programs.", [];
-            configurations: crate::design::configuration::DesignConfiguration, design, design, "The configurations of the scopes.", [];
-            arrangements: crate::design::configuration::Arrangement, design, design, "The arrangements of the scopes' occurrences.", [];
-            publications: crate::design::configuration::Publication, design, design, "The publications: named entry points into the scopes.", [];
-            evaluations: crate::design::evaluation::Evaluation, design, design, "The evaluations: the states of the scopes other than their current states, and aliases of current states.", [];
-            setups: crate::process::setup::Setup, process, process, "The setups: placements of workpieces on a machine.", [];
-            operations: crate::process::operation::Operation, process, process, "The operations and modifiers of the setups.", [];
-            features: crate::process::feature::MachiningFeature, process, process, "The machining features.", [];
-            groups: crate::process::groups::ProcessGroup, process, process, "The groups that operations share for values and geometry.", [];
-            tools: crate::process::tool::Tool, process, process, "The tools.", [];
-            presets: crate::process::tool::Preset, process, process, "The tool presets.", [];
-            machines: crate::process::tool::Machine, process, process, "The machines.", [];
-            programs: crate::process::setup::Program, process, process, "The NC programs.", [];
-            parameters: crate::process::groups::ProcessParameter, process, process, "The process parameters.", [];
-            toolpaths: crate::process::toolpath::Toolpath, process, process, "The toolpaths: the evaluations of the operations.", [];
-            states: crate::process::state::ProcessState, process, process, "The process states: stored workpiece geometry along the process.", [];
+            pmi: $crate::pmi::PmiAnnotation, model, model, "Product-manufacturing information arena.", [];
+            presentation_layers: $crate::presentation::PresentationLayer, model, model, "Presentation layer arena.", [];
+            physical_materials: $crate::physics::PhysicalMaterial, model, model, "Physical material arena.", [];
+            mass_properties: $crate::physics::MassProperties, model, model, "Mass property arena.", [];
+            rigid_bodies: $crate::physics::RigidBody, model, model, "Rigid body arena.", [];
+            colliders: $crate::physics::Collider, model, model, "Collider arena.", [];
+            articulations: $crate::physics::Articulation, model, model, "Articulation arena.", [];
+            physics_scenes: $crate::physics::PhysicsScene, model, model, "Physics scene arena.", [];
+            solver_settings: $crate::physics::solver::SolverSettings, model, model, "Solver settings arena.", [];
+            declared_measures: $crate::declared_measures::DeclaredMeasure, model, model, "Declared measure arena.", [];
+            point_clouds: $crate::point_cloud::PointCloud, model, model, "Point cloud arena.", [];
+            scopes: $crate::design::scope::DesignScope, design, design, "The design scopes, one per product definition that has a design.", [];
+            containers: $crate::design::container::Container, design, design, "The ordered and unordered containers of the scopes' histories.", [];
+            features: $crate::design::feature::Feature, design, design, "The features of the scopes' histories.", [];
+            sketches: $crate::design::ops::sketch::Sketch, design, design, "The planar sketches.", [];
+            sketch_entities: $crate::design::ops::sketch::SketchEntity<$crate::design::ops::sketch::Planar>, design, design, "The entities of the planar sketches.", [];
+            sketch_constraints: $crate::design::ops::sketch::SketchConstraint<$crate::design::ops::sketch::Planar>, design, design, "The constraints of the planar sketches.", [];
+            spatial_sketches: $crate::design::ops::sketch::SpatialSketch, design, design, "The spatial sketches.", [];
+            spatial_sketch_entities: $crate::design::ops::sketch::SketchEntity<$crate::design::ops::sketch::Spatial>, design, design, "The entities of the spatial sketches.", [];
+            spatial_sketch_constraints: $crate::design::ops::sketch::SketchConstraint<$crate::design::ops::sketch::Spatial>, design, design, "The constraints of the spatial sketches.", [];
+            parameters: $crate::design::parameter::DesignParameter, design, design, "The design parameters.", [];
+            spreadsheets: $crate::design::spreadsheet::Spreadsheet, design, design, "The sheets that own some of the design parameters.", [];
+            sheet_metal_rules: $crate::design::ops::sheet_metal::SheetMetalRule, design, design, "The sheet-metal defaults that several features and bodies share.", [];
+            programs: $crate::design::program::ParameterProgram, design, design, "The parameter programs.", [];
+            configurations: $crate::design::configuration::DesignConfiguration, design, design, "The configurations of the scopes.", [];
+            arrangements: $crate::design::configuration::Arrangement, design, design, "The arrangements of the scopes' occurrences.", [];
+            publications: $crate::design::configuration::Publication, design, design, "The publications: named entry points into the scopes.", [];
+            evaluations: $crate::design::evaluation::Evaluation, design, design, "The evaluations: the states of the scopes other than their current states, and aliases of current states.", [];
+            setups: $crate::process::setup::Setup, process, process, "The setups: placements of workpieces on a machine.", [];
+            operations: $crate::process::operation::Operation, process, process, "The operations and modifiers of the setups.", [];
+            features: $crate::process::feature::MachiningFeature, process, process, "The machining features.", [];
+            groups: $crate::process::groups::ProcessGroup, process, process, "The groups that operations share for values and geometry.", [];
+            tools: $crate::process::tool::Tool, process, process, "The tools.", [];
+            presets: $crate::process::tool::Preset, process, process, "The tool presets.", [];
+            machines: $crate::process::tool::Machine, process, process, "The machines.", [];
+            programs: $crate::process::setup::Program, process, process, "The NC programs.", [];
+            parameters: $crate::process::groups::ProcessParameter, process, process, "The process parameters.", [];
+            toolpaths: $crate::process::toolpath::Toolpath, process, process, "The toolpaths: the evaluations of the operations.", [];
+            states: $crate::process::state::ProcessState, process, process, "The process states: stored workpiece geometry along the process.", [];
         }
     };
 }
-pub(crate) use classified_arena_registry;
+#[doc(hidden)]
+pub use classified_arena_registry;
 
 /// Every neutral arena of the `geometry` and `model` homes with its home
 /// token, without its class token.
 ///
 /// The records of the `design` and `process` homes have no identity rewrite,
 /// so identity indexes, drafts, and validators read only these.
+#[doc(hidden)]
+#[macro_export]
 macro_rules! arena_registry {
     ($macro:ident) => {
         $crate::document::classified_arena_registry! {
@@ -163,10 +170,13 @@ macro_rules! arena_registry {
         }
     };
 }
-pub(crate) use arena_registry;
+#[doc(hidden)]
+pub use arena_registry;
 
 /// Every neutral arena of every home with its home token, without its class
 /// token.
+#[doc(hidden)]
+#[macro_export]
 macro_rules! every_arena_registry {
     ($macro:ident) => {
         $crate::document::classified_arena_registry! {
@@ -174,15 +184,21 @@ macro_rules! every_arena_registry {
         }
     };
 }
-pub(crate) use every_arena_registry;
+#[doc(hidden)]
+pub use every_arena_registry;
 
+#[doc(hidden)]
+#[macro_export]
 macro_rules! strip_arena_class {
     ($target:ident; $($field:ident: $ty:ty, $class:ident, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
         $target! { $($field: $ty, $home, $doc, [$($attribute),*] $(, [$($schema_attr),*])?;)* }
     };
 }
-pub(crate) use strip_arena_class;
+#[doc(hidden)]
+pub use strip_arena_class;
 
+#[doc(hidden)]
+#[macro_export]
 macro_rules! strip_v11_homes {
     (@keep $target:ident [$($kept:tt)*]) => {
         $target! { $($kept)* }
@@ -200,11 +216,14 @@ macro_rules! strip_v11_homes {
         $crate::document::strip_v11_homes! { @keep $target [] $($entries)* }
     };
 }
-pub(crate) use strip_v11_homes;
+#[doc(hidden)]
+pub use strip_v11_homes;
 
 /// A registered arena's name: its JSON key, qualified by its home in the
 /// `design` and `process` homes, where the key alone also names an arena of
 /// another home.
+#[doc(hidden)]
+#[macro_export]
 macro_rules! arena_label {
     ($field:ident, design) => {
         concat!("design.", stringify!($field))
@@ -216,7 +235,8 @@ macro_rules! arena_label {
         stringify!($field)
     };
 }
-pub(crate) use arena_label;
+#[doc(hidden)]
+pub use arena_label;
 
 /// A registered arena's [`ArenaName`].
 macro_rules! arena_name {
@@ -326,13 +346,43 @@ impl Serialize for SurfaceWire<'_> {
     where
         S: Serializer,
     {
-        let mut state = serializer.serialize_struct("Surface", 3)?;
-        state.serialize_field("id", &self.0.id)?;
-        match self.0.geometry.solved_cache() {
-            Some(cache) => state.serialize_field("geometry", &SolvedGeometryWire(cache))?,
-            None => state.serialize_field("geometry", &self.0.geometry)?,
+        CarrierWire {
+            name: "Surface",
+            len: 3,
+            id: &self.0.id,
+            geometry: &self.0.geometry,
+            solved_cache: self.0.geometry.solved_cache(),
+            parameter_range: None::<&()>,
+            source_object: self.0.source_object.as_ref(),
         }
-        if let Some(source_object) = &self.0.source_object {
+        .serialize(serializer)
+    }
+}
+
+struct CarrierWire<'a, Id, G, C, R, O> {
+    name: &'static str,
+    len: usize,
+    id: &'a Id,
+    geometry: &'a G,
+    solved_cache: Option<&'a C>,
+    parameter_range: Option<&'a R>,
+    source_object: Option<&'a O>,
+}
+
+impl<Id: Serialize, G: Serialize, C: Serialize, R: Serialize, O: Serialize> Serialize
+    for CarrierWire<'_, Id, G, C, R, O>
+{
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut state = serializer.serialize_struct(self.name, self.len)?;
+        state.serialize_field("id", self.id)?;
+        match self.solved_cache {
+            Some(cache) => state.serialize_field("geometry", &SolvedGeometryWire(cache))?,
+            None => state.serialize_field("geometry", self.geometry)?,
+        }
+        if let Some(range) = self.parameter_range {
+            state.serialize_field("parameter_range", range)?;
+        }
+        if let Some(source_object) = self.source_object {
             state.serialize_field("source_object", source_object)?;
         }
         state.end()
@@ -397,19 +447,16 @@ impl Serialize for CurveWire<'_> {
     where
         S: Serializer,
     {
-        let mut state = serializer.serialize_struct("Curve", 4)?;
-        state.serialize_field("id", &self.0.id)?;
-        match self.0.geometry.solved_cache() {
-            Some(cache) => state.serialize_field("geometry", &SolvedGeometryWire(cache))?,
-            None => state.serialize_field("geometry", &self.0.geometry)?,
+        CarrierWire {
+            name: "Curve",
+            len: 4,
+            id: &self.0.id,
+            geometry: &self.0.geometry,
+            solved_cache: self.0.geometry.solved_cache(),
+            parameter_range: self.0.parameter_range.as_ref(),
+            source_object: self.0.source_object.as_ref(),
         }
-        if let Some(range) = &self.0.parameter_range {
-            state.serialize_field("parameter_range", range)?;
-        }
-        if let Some(source_object) = &self.0.source_object {
-            state.serialize_field("source_object", source_object)?;
-        }
-        state.end()
+        .serialize(serializer)
     }
 }
 
@@ -621,60 +668,43 @@ macro_rules! declare_homes {
     };
 }
 
+fn state_delta_weight(delta: &crate::design::evaluation::StateDelta) -> usize {
+    let counts = [
+        delta.records.entity_count(),
+        delta.removed.len(),
+        delta.names.len(),
+        delta.owners.len(),
+        delta.members.len(),
+        delta.instance_bodies.len(),
+        delta.poses.len(),
+    ];
+    let mut total = 1usize;
+    for n in counts {
+        let Some(next) = total.checked_add(n) else {
+            return crate::document::records::INTRA_PARALLEL_WEIGHT;
+        };
+        total = next;
+    }
+    total
+}
+
 macro_rules! impl_record_weights {
-    (@one evaluations, $ty:ty) => {
+    (@heavy $ty:ty) => {
         impl crate::document::records::RecordWeight for $ty {
             const HEAVY: bool = true;
 
             fn weight(&self) -> usize {
-                self.content.as_ref().map_or(1, |c| {
-                    let counts = [
-                        c.delta.records.entity_count(),
-                        c.delta.removed.len(),
-                        c.delta.names.len(),
-                        c.delta.owners.len(),
-                        c.delta.members.len(),
-                        c.delta.instance_bodies.len(),
-                        c.delta.poses.len(),
-                    ];
-                    let mut total = 1usize;
-                    for n in counts {
-                        let Some(next) = total.checked_add(n) else {
-                            return crate::document::records::INTRA_PARALLEL_WEIGHT;
-                        };
-                        total = next;
-                    }
-                    total
-                })
+                self.content
+                    .as_ref()
+                    .map_or(1, |c| state_delta_weight(&c.delta))
             }
         }
     };
+    (@one evaluations, $ty:ty) => {
+        impl_record_weights!(@heavy $ty);
+    };
     (@one states, $ty:ty) => {
-        impl crate::document::records::RecordWeight for $ty {
-            const HEAVY: bool = true;
-
-            fn weight(&self) -> usize {
-                self.content.as_ref().map_or(1, |c| {
-                    let counts = [
-                        c.delta.records.entity_count(),
-                        c.delta.removed.len(),
-                        c.delta.names.len(),
-                        c.delta.owners.len(),
-                        c.delta.members.len(),
-                        c.delta.instance_bodies.len(),
-                        c.delta.poses.len(),
-                    ];
-                    let mut total = 1usize;
-                    for n in counts {
-                        let Some(next) = total.checked_add(n) else {
-                            return crate::document::records::INTRA_PARALLEL_WEIGHT;
-                        };
-                        total = next;
-                    }
-                    total
-                })
-            }
-        }
+        impl_record_weights!(@heavy $ty);
     };
     (@one $other:ident, $ty:ty) => {
         impl crate::document::records::RecordWeight for $ty {
@@ -683,6 +713,27 @@ macro_rules! impl_record_weights {
     };
     ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
         $(impl_record_weights!(@one $field, $ty);)*
+    };
+}
+
+macro_rules! declare_home_merge {
+    ($noun:literal) => {
+        #[doc = concat!("Appends every arena of `other` onto the matching arena of this ", $noun, ", each record as it is.")]
+        pub fn append(&mut self, mut other: Self) {
+            self.append_arenas(&mut other);
+        }
+
+        pub(crate) fn repro_select(&self, ids: &std::collections::BTreeSet<String>) -> Self {
+            self.repro_select_arenas(ids)
+        }
+
+        #[doc = concat!("Append every arena of `other` onto the matching arena of this ", $noun, ", passing each entity through `rewrite`.")]
+        #[doc(hidden)]
+        pub fn extend_rewritten<R: EntityRewrite>(
+            &mut self, mut other: Self, rewrite: &mut R,
+        ) -> Result<(), ModelRewriteError<R::Error>> {
+            self.extend_rewritten_arenas(&mut other, rewrite)
+        }
     };
 }
 
@@ -942,7 +993,7 @@ macro_rules! declare_topology {
                 let mut topology = Self {
                     $($field: model_read_value!(wire, $field),)*
                 };
-                let mut admission = procedural::ProceduralAdmission::new(&topology);
+                let mut admission = procedural::ProceduralIndex::new(&topology);
                 for wire in procedural_surfaces {
                     let (owner, procedural) = wire.into_parts();
                     let id = procedural.id.as_str().to_owned();
@@ -1023,7 +1074,8 @@ macro_rules! declare_topology {
                 ids
             }
 
-            pub(crate) fn visit_projected_records<'a>(
+            #[doc(hidden)]
+            pub fn visit_projected_records<'a>(
                 &'a self,
                 ctx: &cadmpeg_core::decode::DecodeContext<'_>,
                 mut wanted: impl FnMut(&str) -> bool,
@@ -1048,28 +1100,7 @@ macro_rules! declare_topology {
                 Ok(())
             }
 
-            /// Appends every arena of `other` onto the matching arena of this
-            /// topology, each record as it is.
-            pub fn append(&mut self, mut other: Self) {
-                self.append_arenas(&mut other);
-            }
-
-            pub(crate) fn repro_select(&self, ids: &std::collections::BTreeSet<String>) -> Self {
-                self.repro_select_arenas(ids)
-            }
-
-            /// Append every arena of `other` onto the matching arena of this
-            /// topology, passing each entity through `rewrite`.
-            ///
-            /// One entity is handed to `rewrite` at a time, which bounds a
-            /// rewriting caller's transient storage by the largest single
-            /// entity rather than by the whole topology.
-            #[doc(hidden)]
-            pub fn extend_rewritten<R: EntityRewrite>(
-                &mut self, mut other: Self, rewrite: &mut R,
-            ) -> Result<(), ModelRewriteError<R::Error>> {
-                self.extend_rewritten_arenas(&mut other, rewrite)
-            }
+            declare_home_merge!("topology");
         }
     };
 }
@@ -1097,29 +1128,41 @@ macro_rules! declare_model {
         declare_home_rewrite!(Model, $($field: $ty;)*);
 
         impl Model {
-            pub(crate) fn append(&mut self, mut other: Self) {
-                self.append_arenas(&mut other);
+            declare_home_merge!("model");
+
+            /// Snapshots the `Model` arenas a design projection can mutate.
+            /// Bulk arenas such as tessellations, point clouds, and embedded
+            /// assets are not cloned.
+            pub(crate) fn snapshot_for_projection(&self) -> ProjectionModelSnapshot {
+                ProjectionModelSnapshot {
+                    product_definitions: self.product_definitions.clone(),
+                    occurrences: self.occurrences.clone(),
+                    appearance_bindings: self.appearance_bindings.clone(),
+                    attributes: self.attributes.clone(),
+                    pmi: self.pmi.clone(),
+                }
             }
 
-            pub(crate) fn repro_select(&self, ids: &std::collections::BTreeSet<String>) -> Self {
-                self.repro_select_arenas(ids)
-            }
-            /// Append every arena of `other` onto the matching arena of this
-            /// model, passing each entity through `rewrite`.
-            ///
-            /// Derived from the same `arena_registry!` declaration as
-            /// [`finalize`](Self::finalize), so a new arena is merged without
-            /// editing any call site. One entity is handed to `rewrite` at a
-            /// time, which bounds a rewriting caller's transient storage by the
-            /// largest single entity rather than by the whole model.
-            #[doc(hidden)]
-            pub fn extend_rewritten<R: EntityRewrite>(
-                &mut self, mut other: Self, rewrite: &mut R,
-            ) -> Result<(), ModelRewriteError<R::Error>> {
-                self.extend_rewritten_arenas(&mut other, rewrite)
+            /// Restores the mutable arenas captured by
+            /// [`Self::snapshot_for_projection`].
+            pub(crate) fn restore_projection(&mut self, snapshot: ProjectionModelSnapshot) {
+                self.product_definitions = snapshot.product_definitions;
+                self.occurrences = snapshot.occurrences;
+                self.appearance_bindings = snapshot.appearance_bindings;
+                self.attributes = snapshot.attributes;
+                self.pmi = snapshot.pmi;
             }
         }
     };
+}
+
+/// Snapshot of the `Model` arenas a design projection can mutate.
+pub(crate) struct ProjectionModelSnapshot {
+    product_definitions: Vec<ProductDefinition>,
+    occurrences: Vec<Occurrence>,
+    appearance_bindings: Vec<AppearanceBinding>,
+    attributes: Vec<SourceAttribute>,
+    pmi: Vec<crate::pmi::PmiAnnotation>,
 }
 
 macro_rules! declare_design {
@@ -1187,7 +1230,8 @@ macro_rules! declare_design {
                 self.names.entries_mut().append(other.names.entries_mut());
             }
 
-            pub(crate) fn is_empty(&self) -> bool {
+            #[doc(hidden)]
+            pub fn is_empty(&self) -> bool {
                 $(self.$field.is_empty() &&)* self.names.entries().is_empty()
             }
 
@@ -1268,7 +1312,8 @@ macro_rules! declare_process {
                 self.append_arenas(&mut other);
             }
 
-            pub(crate) fn is_empty(&self) -> bool {
+            #[doc(hidden)]
+            pub fn is_empty(&self) -> bool {
                 $(self.$field.is_empty() &&)* true
             }
 
@@ -1289,7 +1334,7 @@ macro_rules! declare_process {
 macro_rules! declare_document_arenas {
     ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
         impl<'a> Arenas<'a> {
-            pub(crate) fn identity_at(
+            pub fn identity_at(
                 self,
                 kind: crate::schema::EntityKind,
                 index: usize,
@@ -1840,9 +1885,11 @@ macro_rules! count_arenas {
     };
 }
 
-pub(crate) const MODEL_ARENA_COUNT: usize = arena_registry!(count_arenas);
+#[doc(hidden)]
+pub const MODEL_ARENA_COUNT: usize = arena_registry!(count_arenas);
 
-pub(crate) fn arena_lengths(ir: &CadIr) -> [usize; MODEL_ARENA_COUNT] {
+#[doc(hidden)]
+pub fn arena_lengths(ir: &CadIr) -> [usize; MODEL_ARENA_COUNT] {
     macro_rules! lengths {
         ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {[$(ir.$home.$field.len()),*]};
     }
@@ -2390,15 +2437,7 @@ impl Topology {
         self.regions
             .push(Region::new(region, body.clone(), vec![shell]));
         let index = self.bodies.len();
-        self.bodies.push(Body {
-            id: body,
-            kind,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
-        });
+        self.bodies.push(Body::new(body, kind));
         &mut self.bodies[index]
     }
 
@@ -2449,31 +2488,21 @@ impl Topology {
         owner: &SurfaceId,
         procedural: ProceduralSurface,
     ) -> Result<(), ProceduralCarrierError> {
-        let index = procedural::owner_slot(
+        let index = add_procedural_slot(
             "surface",
             owner.as_str(),
             procedural.id.as_str(),
-            self.procedural_surfaces
-                .iter()
-                .any(|existing| existing.id.as_str() == procedural.id.as_str()),
-            || {
-                let mut owner_index = None;
-                for (index, carrier) in self.surfaces.iter().enumerate() {
-                    let is_owner = carrier.id.as_str() == owner.as_str();
-                    if owner_index.is_none() && is_owner {
-                        owner_index = Some(index);
-                    }
-                    if !is_owner
-                        && match carrier.geometry.procedural_construction() {
-                            Some(construction) => construction.as_str() == procedural.id.as_str(),
-                            None => false,
-                        }
-                    {
-                        return Err(carrier.id.as_str());
-                    }
-                }
-                Ok(owner_index)
+            &self.surfaces,
+            |c| {
+                (
+                    c.id.as_str(),
+                    c.geometry
+                        .procedural_construction()
+                        .map(ProceduralSurfaceId::as_str),
+                )
             },
+            &self.procedural_surfaces,
+            |p| p.id.as_str(),
         )?;
         self.attach_procedural_surface(index, procedural)
     }
@@ -2507,31 +2536,21 @@ impl Topology {
         owner: &CurveId,
         procedural: ProceduralCurve,
     ) -> Result<(), ProceduralCarrierError> {
-        let index = procedural::owner_slot(
+        let index = add_procedural_slot(
             "curve",
             owner.as_str(),
             procedural.id.as_str(),
-            self.procedural_curves
-                .iter()
-                .any(|existing| existing.id.as_str() == procedural.id.as_str()),
-            || {
-                let mut owner_index = None;
-                for (index, carrier) in self.curves.iter().enumerate() {
-                    let is_owner = carrier.id.as_str() == owner.as_str();
-                    if owner_index.is_none() && is_owner {
-                        owner_index = Some(index);
-                    }
-                    if !is_owner
-                        && match carrier.geometry.procedural_construction() {
-                            Some(construction) => construction.as_str() == procedural.id.as_str(),
-                            None => false,
-                        }
-                    {
-                        return Err(carrier.id.as_str());
-                    }
-                }
-                Ok(owner_index)
+            &self.curves,
+            |c| {
+                (
+                    c.id.as_str(),
+                    c.geometry
+                        .procedural_construction()
+                        .map(ProceduralCurveId::as_str),
+                )
             },
+            &self.procedural_curves,
+            |p| p.id.as_str(),
         )?;
         self.attach_procedural_curve(index, procedural)
     }
@@ -2558,6 +2577,39 @@ impl Topology {
         self.procedural_curves.push(procedural);
         Ok(())
     }
+}
+
+fn add_procedural_slot<'text, C, P>(
+    noun: &str,
+    owner: &str,
+    construction_id: &str,
+    carriers: &'text [C],
+    carrier_ids: impl Fn(&'text C) -> (&'text str, Option<&'text str>),
+    constructions: &[P],
+    existing_id: impl Fn(&P) -> &str,
+) -> Result<usize, ProceduralCarrierError> {
+    procedural::owner_slot(
+        noun,
+        owner,
+        construction_id,
+        constructions
+            .iter()
+            .any(|existing| existing_id(existing) == construction_id),
+        || {
+            let mut owner_index = None;
+            for (index, carrier) in carriers.iter().enumerate() {
+                let (id, attached) = carrier_ids(carrier);
+                let is_owner = id == owner;
+                if owner_index.is_none() && is_owner {
+                    owner_index = Some(index);
+                }
+                if !is_owner && attached == Some(construction_id) {
+                    return Err(id);
+                }
+            }
+            Ok(owner_index)
+        },
+    )
 }
 
 fn check_ir_version<E: serde::de::Error>(version: Option<&serde_json::Value>) -> Result<(), E> {
@@ -2602,11 +2654,12 @@ fn ir_version_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Arenas<'a> {
-    pub(crate) geometry: &'a Topology,
-    pub(crate) model: &'a Model,
-    pub(crate) design: &'a Design,
-    pub(crate) process: &'a Process,
+#[doc(hidden)]
+pub struct Arenas<'a> {
+    pub geometry: &'a Topology,
+    pub model: &'a Model,
+    pub design: &'a Design,
+    pub process: &'a Process,
 }
 
 /// A versioned CAD document.
@@ -3295,7 +3348,8 @@ impl CadIr {
         self.arenas().populated_arena(class)
     }
 
-    pub(crate) const fn arenas(&self) -> Arenas<'_> {
+    #[doc(hidden)]
+    pub const fn arenas(&self) -> Arenas<'_> {
         Arenas {
             geometry: &self.geometry,
             model: &self.model,

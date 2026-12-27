@@ -77,7 +77,7 @@ fn extrude(extent: &Value) -> Value {
 }
 
 fn valid(ir: &CadIr) {
-    let validation = cadmpeg_ir::validate::validate_neutral(ir).unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral(ir).unwrap();
     assert!(validation.is_ok(), "{:?}", validation.findings);
 }
 

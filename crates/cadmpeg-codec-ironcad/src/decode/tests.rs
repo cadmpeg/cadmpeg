@@ -721,3 +721,38 @@ fn acis_transfer_reports_unmapped_support_charts_and_all_asm_losses() {
         assert!(loss.message.starts_with(start), "{}", loss.message);
     }
 }
+
+#[test]
+fn a_result_of_an_unknown_kernel_is_charged_and_given_up() {
+    let result = b"another kernel";
+    let payload = node(&[
+        node(&[node(&[node(&[])]), record(ACIS, &plane_face_body())]),
+        record(0x8000_0009, result),
+    ]);
+    let (bodies, losses) = classified(&payload);
+    assert_eq!(count(&losses, IronCadLossCode::KernelUnrecognized), 1);
+    let (loss, retained) = given_up(&payload, bodies, losses);
+    assert_eq!(loss.code, record_undecoded_kind());
+    assert_eq!(retained, result);
+}
+
+#[test]
+fn each_unverified_acis_record_is_named_by_its_carrier() {
+    let mut body = plane_face_body();
+    body[15..19].copy_from_slice(&99_900_u32.to_le_bytes());
+    let payload = node(&[part(&body, &body), part(&body, &body)]);
+    let (_, losses) = classified(&payload);
+    let unverified = IronCadLossCode::KernelDialectUnverified.note("").code;
+    let messages: Vec<_> = losses
+        .iter()
+        .filter(|loss| loss.code == unverified)
+        .map(|loss| loss.message.as_str())
+        .collect();
+    assert_eq!(messages.len(), 4, "{messages:?}");
+    for (ordinal, message) in messages.iter().enumerate() {
+        assert!(
+            message.contains(&format!("Brep Data/record {ordinal} ")),
+            "{message}"
+        );
+    }
+}

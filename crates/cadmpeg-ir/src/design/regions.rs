@@ -1276,9 +1276,9 @@ impl Arrangement {
                     .zip(FinitePoint2::try_from(curve.point_at(high)).ok())
                     .map(|(start, end)| [start, end]);
                 BoundaryUse {
-                    entity: self.entities[step.curve].clone(),
                     fragment: step.fragment.map(|fragment| Fragment { ends, ..fragment }),
                     reversed: Some(step.to < step.from),
+                    ..BoundaryUse::new(self.entities[step.curve].clone())
                 }
             })
             .collect())
@@ -1302,6 +1302,7 @@ impl Arrangement {
                 .iter()
                 .map(|hole| self.ring(hole, true))
                 .collect::<Projected<_>>()?,
+            ..SketchRegion::new()
         })
     }
 }

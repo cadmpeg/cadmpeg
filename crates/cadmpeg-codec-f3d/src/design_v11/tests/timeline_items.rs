@@ -209,8 +209,8 @@ fn a_remove_of_an_occurrence_is_a_native_item_that_a_loss_names() {
     };
     assert!(matches!(
         &remove.definition.operation,
-        FeatureOperation::Native { kind, marker: None, .. }
-            if kind.as_str() == format!("f3d:{REMOVE}")
+        FeatureOperation::Native { kind, marker: None, native_options, .. }
+            if kind.as_str() == format!("f3d:{REMOVE}") && native_options.is_empty()
     ));
     let omitted = losses
         .iter()

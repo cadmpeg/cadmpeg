@@ -32,7 +32,7 @@ fn encode_and_decode(
     ir: &CadIr,
     version: RhinoArchiveVersion,
 ) -> (DecodeResult, Vec<cadmpeg_ir::report::loss::LossNote>) {
-    let validation = cadmpeg_ir::validate_neutral(ir).expect("validate source CADIR");
+    let validation = cadmpeg_check::validate::validate_neutral(ir).expect("validate source CADIR");
     assert!(validation.is_ok(), "{:?}", validation.findings);
 
     let plan = RhinoCodec
@@ -49,7 +49,7 @@ fn encode_and_decode(
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode written 3DM archive");
     let decoded_validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate decoded CADIR");
+        cadmpeg_check::validate::validate_neutral(decoded.ir()).expect("validate decoded CADIR");
     assert!(
         decoded_validation.is_ok(),
         "{:?}",
@@ -445,7 +445,7 @@ fn suppressed_external_and_cyclic_occurrences_report_omissions() {
         let decoded = RhinoCodec
             .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
             .expect("decode written 3DM");
-        let v = cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate decoded");
+        let v = cadmpeg_check::validate::validate_neutral(decoded.ir()).expect("validate decoded");
         assert!(v.is_ok(), "{:?}", v.findings);
         (decoded, losses)
     };

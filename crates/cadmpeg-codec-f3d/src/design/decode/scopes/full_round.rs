@@ -2,8 +2,7 @@
 //! Full-round sets named by the prefix of a `Fillet` scope.
 
 use super::fillet_set::fillet_scope_prefix;
-use super::shared_frames::zeros_in;
-use super::shared_frames::{marked_record_reference, MARKED_REFERENCE_LEN};
+use super::shared_frames::marked_record_reference;
 use crate::layout::fillet_set_full_round as set_frame;
 use crate::layout::full_round_face_list as face_list;
 use crate::layout::full_round_face_pick as face_pick;
@@ -13,6 +12,8 @@ use crate::layout::full_round_selection_tail as tail;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::View;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
+use cadmpeg_f3d_native::bytes::marked_references;
+use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::records::feature::fillet_set::DesignFilletSetListForm;
 use cadmpeg_f3d_native::records::feature::full_round::{
     DesignFullRound, DesignFullRoundFace, DesignFullRoundList, DesignFullRoundSelection,
@@ -114,17 +115,13 @@ fn selection(
     if asset_end != prefix::CONTEXT_LENGTH || context_end != prefix::SECOND_WORD {
         return None;
     }
-    let count = usize::try_from(View::u32_le_at(head, prefix::IDENTITY_COUNT)?).ok()?;
-    let identities = start.checked_add(prefix::LEN)?;
-    let tail_start = identities.checked_add(count.checked_mul(MARKED_REFERENCE_LEN)?)?;
+    let mut view = View::over_retained(bytes);
+    view.seek(start.checked_add(prefix::IDENTITY_COUNT)?)?;
+    let identity_record_indices = marked_references(&mut view)?;
+    let tail_start = view.position();
     if tail_start.checked_add(tail::LEN)? != *paired {
         return None;
     }
-    let identity_record_indices = bytes
-        .get(identities..tail_start)?
-        .chunks_exact(MARKED_REFERENCE_LEN)
-        .map(|reference| marked_record_reference(reference, 0))
-        .collect::<Option<Vec<_>>>()?;
     let end = bytes.get(tail_start..*paired)?;
     let tail_word = View::u32_le_at(end, tail::WORD)?;
     if View::u32_le_at(end, tail::FIRST_WORD)? != tail::FIRST_WORD_VALUE

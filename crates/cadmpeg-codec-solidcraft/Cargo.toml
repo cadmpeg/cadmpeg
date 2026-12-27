@@ -31,6 +31,7 @@ path = "src/bin/solidcraft_profile.rs"
 dist = false
 
 [dev-dependencies]
+cadmpeg-check.workspace = true
 cadmpeg-test-features.workspace = true
 cadmpeg-codec-step.workspace = true
 # Test-only raw ZIP fixture assembly.
