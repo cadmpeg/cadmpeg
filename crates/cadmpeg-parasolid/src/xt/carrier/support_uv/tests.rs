@@ -709,10 +709,6 @@ impl<'a> LooseStoredRail<'a> {
     }
 
     fn departure(&self, lane: &[Point2]) -> f64 {
-        self.departures(lane).into_iter().fold(0.0, f64::max)
-    }
-
-    fn departures(&self, lane: &[Point2]) -> Vec<f64> {
         let blend = SurfaceId::mint("test:model:blend-surf#1").expect("identity grammar");
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(&self.ir);
         let geometry = &index
@@ -732,7 +728,7 @@ impl<'a> LooseStoredRail<'a> {
                 .expect("a point of the blend");
                 Point3::distance(on_blend, *point)
             })
-            .collect()
+            .fold(0.0, f64::max)
     }
 
     fn completed_lane(&mut self, support_samples: usize) -> Vec<Point2> {
@@ -796,31 +792,23 @@ fn an_open_side_solves_before_it_takes_a_stored_lane_that_misses_the_chart() {
 }
 
 #[test]
-fn the_lane_nearer_to_the_chart_transfers_when_both_lanes_miss_it() {
+fn a_stored_lane_stays_when_the_solved_lane_misses_the_chart_too() {
     crate::test_support::with_decode_context(|ctx| {
         let mut rail = LooseStoredRail::new(ctx);
-        let parameters = rail.pending.1.parameters();
         let mut points = rail.pending.1.points();
+        let parameters = rail.pending.1.parameters();
+        let off = 0.02;
         for point in &mut points {
-            point.x += 0.02;
-            point.y += 0.02;
-            point.z += 0.02;
+            point.x += off;
+            point.y += off;
+            point.z += off;
         }
         rail.pending.1 =
             super::ChartSamples::from_test_values(points, parameters).expect("chart samples");
-        let stored = rail.departures(&rail.stored);
-        assert!(
-            stored.iter().copied().fold(0.0, f64::max)
-                < crate::test_support::intersection::OFFSET_SPINE_FIT_TOLERANCE
-        );
+        let stated = rail.departure(&rail.stored);
+        assert!(stated < crate::test_support::intersection::OFFSET_SPINE_FIT_TOLERANCE);
         let lane = rail.completed_lane(1 << 16);
-        let transferred = rail.departures(&lane);
-        assert!(transferred.iter().copied().fold(0.0, f64::max) > LooseStoredRail::CHORDAL_ERROR);
-        let squares = |row: &[f64]| row.iter().map(|miss| miss * miss).sum::<f64>();
-        assert!(
-            squares(&transferred) < squares(&stored),
-            "{transferred:?} {stored:?}"
-        );
+        assert_eq!(lane, rail.stored);
     });
 }
 
