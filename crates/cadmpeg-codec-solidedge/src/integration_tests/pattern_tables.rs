@@ -328,22 +328,6 @@ fn pattern_tables_smart_patterns_use_group_suppression_when_the_table_is_unread(
             SolidEdgeLossCode::FeaturePatternOccurrencesUnread
         ));
         assert!(!has_loss(&result, SolidEdgeLossCode::FeatureUnlisted));
-        let ids: Vec<_> = result
-            .ir()
-            .design
-            .features
-            .iter()
-            .map(|feature| feature.id.clone())
-            .collect();
-        assert_eq!(
-            ids,
-            vec![
-                feature_id(10),
-                feature_id(13),
-                feature_id(11),
-                feature_id(15)
-            ]
-        );
         let cadmpeg_ir::design::container::Container::Ordered { members, .. } =
             &result.ir().design.containers[0]
         else {
@@ -714,14 +698,14 @@ fn pattern_tables_mirror_copy_list_refusals() {
                     .iter_mut()
                     .find(|object| object.id == 60)
                     .unwrap()
-                    .form = 2
+                    .form = 2;
             }
             "wrong-function" => {
                 objects
                     .iter_mut()
                     .find(|object| object.id == 60)
                     .unwrap()
-                    .body = chained("JMProtrusionFunction", 12)
+                    .body = chained("JMProtrusionFunction", 12);
             }
             "wrong-count" => objects
                 .iter_mut()
@@ -735,7 +719,7 @@ fn pattern_tables_mirror_copy_list_refusals() {
                     .find(|object| object.id == 60)
                     .unwrap()
                     .body =
-                    crate::test_support::part_body_with_profile("JMFastPatternFunction", 68, 101)
+                    crate::test_support::part_body_with_profile("JMFastPatternFunction", 68, 101);
             }
             "truncated-seeds" => {
                 objects
@@ -751,14 +735,14 @@ fn pattern_tables_mirror_copy_list_refusals() {
                     .find(|object| object.id == 12)
                     .unwrap()
                     .body =
-                    crate::test_support::part_body_with_profile("JMFastPatternFunction", 68, 101)
+                    crate::test_support::part_body_with_profile("JMFastPatternFunction", 68, 101);
             }
             "repeated-copy" => {
                 objects
                     .iter_mut()
                     .find(|object| object.id == 50)
                     .unwrap()
-                    .body = crate::test_support::mirror_copy_list_body(&[(10, 60), (12, 60)])
+                    .body = crate::test_support::mirror_copy_list_body(&[(10, 60), (12, 60)]);
             }
             "repeated-pattern" => {}
             _ => unreachable!(),

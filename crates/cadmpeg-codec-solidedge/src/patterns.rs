@@ -939,11 +939,11 @@ fn mirror_layout(
 fn read_mirror(
     seeds: &Seeds<'_, '_>,
     group: &Object<'_>,
-    stored: Vec<u32>,
+    stored: &[u32],
     plane: u32,
     losses: &mut Vec<LossNote>,
 ) -> Result<FeatureOperation, String> {
-    let (stored, patterns) = mirrored::resolve(seeds, &stored);
+    let (stored, patterns) = mirrored::resolve(seeds, stored);
     let seeds_read = seeds.selection(group.id, stored)?;
     let plane = named_of_class(
         seeds.cluster,
@@ -968,7 +968,7 @@ fn read_copy_mirror(
 ) -> Result<FeatureOperation, String> {
     let (stored, plane_at) = mirror_seeds(group)?;
     let plane = word(group, plane_at, "mirror plane")?;
-    read_mirror(seeds, group, stored, plane, losses)
+    read_mirror(seeds, group, &stored, plane, losses)
 }
 
 struct CarrierPart<'a> {
@@ -1111,7 +1111,7 @@ fn read_fast_mirror(
     let stored = carrier_seeds(group, carrier, Some(FAST_MIRROR_SEED_LAYOUT))?;
     let plane = slot(&carrier.part, carrier.end, fast_mirror_slots::PLANE)
         .map_err(|reason| format!("plane slot at name end + 68: {reason}"))?;
-    read_mirror(seeds, group, stored, plane, losses)
+    read_mirror(seeds, group, &stored, plane, losses)
 }
 
 /// The copy-list identifier and `(seed, copy)` pairs of a
@@ -1440,9 +1440,8 @@ pub(crate) fn project(
             }
             Ok(None) => {
                 if let Some(mirror) = &own_mirror {
-                    let stored = mirror.seeds.clone();
                     (
-                        read_mirror(&seeds, &group, stored, mirror.plane, losses),
+                        read_mirror(&seeds, &group, &mirror.seeds, mirror.plane, losses),
                         "mirror",
                         false,
                     )
