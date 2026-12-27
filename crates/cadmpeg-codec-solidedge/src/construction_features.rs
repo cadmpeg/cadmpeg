@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Construction surface operations.
 
-use crate::extents::{
-    double_slot, extrusion, finite_span, is, measure_slot, named, slot, KIND_FINITE, MM_PER_M,
-    SIDE_AGAINST, SIDE_ALONG, SIDE_BOTH,
-};
-use crate::features::{construction_function, feature_id, Kind, Listed};
+use crate::extents::ScalarSlot::{Double, Measure};
+use crate::extents::{extrusion, finite_span, named, slot, FeatureSlots, KIND_FINITE};
+use crate::feature_list::{construction_function, feature_id, Kind, Listed};
+use crate::feature_list::{EXTRUDE_FUNCTION, INTERSECTION_FUNCTION};
 use crate::layout::{
     all_faces_proxy, construction_extrude_slots, construction_intersection_slots,
     construction_offset_slots,
@@ -14,6 +13,8 @@ use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{counted_name_end, PROXY_CLASS};
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::sketches::profiles_selection;
+use crate::slots::{is, SIDE_AGAINST, SIDE_ALONG, SIDE_BOTH};
+use crate::units::MM_PER_M;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -30,8 +31,6 @@ use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::topology::Unstated;
 use std::collections::BTreeMap;
 
-pub(crate) const EXTRUDE_FUNCTION: &str = "JMExtrudedSurfaceAssocFunc";
-pub(crate) const INTERSECTION_FUNCTION: &str = "JMIntersectionCurveAssocFunc";
 const ALL_FACES_NAME: &[u8] = b"JMGetAllFacesOfFeature\0";
 
 fn function_end(bytes: &[u8]) -> Option<usize> {
@@ -44,13 +43,10 @@ fn read_offset(
     object: &Object<'_>,
     end: usize,
 ) -> Result<(FeatureOperation, bool), String> {
-    let distance = measure_slot(
-        cluster,
-        types,
-        object,
-        end,
+    let distance = FeatureSlots::new(cluster, types, object, end).scalar(
         construction_offset_slots::DISTANCE,
         "surface offset distance",
+        Measure,
     )?;
     let distance = Some(Dimension::Literal(
         Length::new(distance * MM_PER_M).ok_or("the offset distance is out of range")?,
@@ -95,7 +91,8 @@ fn read_extrude(
     end: usize,
     ir: &CadIr,
 ) -> Result<FeatureOperation, String> {
-    let double = |after, what| double_slot(cluster, types, object, end, after, what);
+    let slots = FeatureSlots::new(cluster, types, object, end);
+    let double = |after, what| slots.scalar(after, what, Double);
     let kind = double(construction_extrude_slots::KIND, "extent kind")?;
     if !is(kind, KIND_FINITE) {
         return Err(format!("the extent kind {kind} of a surface is not 13"));

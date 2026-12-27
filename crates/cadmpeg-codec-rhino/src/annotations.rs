@@ -14,12 +14,15 @@ use cadmpeg_ir::unknown::part::{Cause, GivenUpPart};
 use serde::Serialize;
 
 use crate::chunks::{chunk_at, ArchiveVersion, BoundedReader, FramingError};
+use crate::class_wrapper::{ClassUserdata, UserdataDescriptor};
 use crate::container::Scan;
 use crate::loss::RhinoLossCode;
-use crate::objects::{ClassUserdata, ObjectDescriptor, UserdataDescriptor};
-use crate::settings::{utf16_retained, CoordinateLane, MillimeterScale, Plane, UnitBinding};
+use crate::objects::ObjectDescriptor;
+use crate::settings::{
+    scaled_coordinate, utf16_retained, CoordinateLane, MillimeterScale, Plane, UnitBinding,
+};
 use crate::views::layouts::{Layouts, Space};
-use crate::wire::{scaled_coordinate, uuid, Uuid};
+use crate::wire::{uuid, Uuid};
 
 const ANONYMOUS: u32 = 0x4000_8000;
 pub(crate) const TEXT: Uuid = Uuid::from_canonical([

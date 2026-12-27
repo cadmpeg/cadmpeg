@@ -431,7 +431,11 @@ impl Document {
             ));
         }
         read.tolerances = self.ir.tolerances;
-        read.sketch_components = self.sketch_components.clone();
+        read.sketch_components = self
+            .sketch_components
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
         read.member_owners = self
             .member_owner
             .iter()

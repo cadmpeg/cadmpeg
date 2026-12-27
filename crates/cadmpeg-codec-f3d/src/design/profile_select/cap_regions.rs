@@ -27,9 +27,11 @@
 
 pub(super) mod compact;
 pub(super) mod joined;
+pub(super) mod material;
 pub(super) mod new_body;
 pub(super) mod overlap;
 pub(super) mod placed;
+pub(super) mod section_face;
 pub(super) mod spatial;
 
 use std::collections::{HashMap, HashSet};
@@ -762,6 +764,45 @@ pub(super) fn after_state_selection(
     after_state_selection_with_fallback(sketch, resolution, state_id, offsets, required, false)
 }
 
+fn refined_samples<'a>(
+    sketch: &crate::design::sketches::Sketch,
+    resolution: super::ScopedExtrudeProfileResolution<'_>,
+    regions: &'a [AtomicSketchRegion],
+) -> Option<Vec<Sampled<'a>>> {
+    let tolerance = resolution.linear_tolerance;
+    let refined = resolution.profile_work.refined_region_samples(
+        sketch,
+        resolution.entities,
+        tolerance,
+        || {
+            let mut sampled = sample_regions(regions, tolerance, resolution.profile_work)?;
+            refine_carrier_samples_indexed(
+                &mut sampled,
+                resolution.entities,
+                Some(resolution.profile_work),
+                tolerance,
+            )?;
+            Some(
+                sampled
+                    .into_iter()
+                    .map(|entry| (entry.point, entry.nested))
+                    .collect(),
+            )
+        },
+    )?;
+    Some(
+        regions
+            .iter()
+            .zip(refined.iter())
+            .map(|(region, (point, nested))| Sampled {
+                region,
+                point: *point,
+                nested: nested.clone(),
+            })
+            .collect(),
+    )
+}
+
 struct CapEval {
     chosen: Option<Vec<usize>>,
     carrier_assumed: bool,
@@ -812,37 +853,9 @@ pub(super) fn after_state_selection_with_fallback(
     else {
         return Ok(None);
     };
-    let Some(refined) = resolution.profile_work.refined_region_samples(
-        sketch,
-        resolution.entities,
-        tolerance,
-        || {
-            let mut sampled = sample_regions(&regions, tolerance, resolution.profile_work)?;
-            refine_carrier_samples_indexed(
-                &mut sampled,
-                resolution.entities,
-                Some(resolution.profile_work),
-                tolerance,
-            )?;
-            Some(
-                sampled
-                    .into_iter()
-                    .map(|entry| (entry.point, entry.nested))
-                    .collect(),
-            )
-        },
-    ) else {
+    let Some(sampled) = refined_samples(sketch, resolution, &regions) else {
         return Ok(None);
     };
-    let sampled: Vec<Sampled<'_>> = regions
-        .iter()
-        .zip(refined.iter())
-        .map(|(region, (point, nested))| Sampled {
-            region,
-            point: *point,
-            nested: nested.clone(),
-        })
-        .collect();
     let mut sketch_bounds = Aabb2::EMPTY;
     let mut bounds_valid = !sampled.is_empty();
     for entry in &sampled {
@@ -2043,40 +2056,94 @@ fn sample_points(
     regions: &[AtomicSketchRegion],
     tolerance: f64,
 ) -> Option<Vec<(Point2, Vec<usize>)>> {
+    const SAFE_BOUND: f64 = 1.0e100;
+    const SAFE_MIN_LEN_SQ: f64 = 1.0e-100;
+    const FAST_DIST_SQ_SLACK: f64 = 1.0e-11;
     struct SegAabb {
         a: Point2,
         b: Point2,
+        dx: f64,
+        dy: f64,
+        len_sq: f64,
+        inv_len_sq: f64,
         min_u: f64,
         max_u: f64,
         min_v: f64,
         max_v: f64,
     }
+    impl SegAabb {
+        #[inline]
+        fn new(a: Point2, b: Point2) -> Self {
+            let dx = b.u - a.u;
+            let dy = b.v - a.v;
+            let len_sq = dx * dx + dy * dy;
+            let inv_len_sq =
+                if dx.abs() < SAFE_BOUND && dy.abs() < SAFE_BOUND && len_sq > SAFE_MIN_LEN_SQ {
+                    1.0 / len_sq
+                } else {
+                    0.0
+                };
+            Self {
+                a,
+                b,
+                dx,
+                dy,
+                len_sq,
+                inv_len_sq,
+                min_u: a.u.min(b.u),
+                max_u: a.u.max(b.u),
+                min_v: a.v.min(b.v),
+                max_v: a.v.max(b.v),
+            }
+        }
+    }
     #[inline]
     fn point_segment_distance_sq_fast(point: Point2, seg: &SegAabb) -> Option<f64> {
-        const SAFE_BOUND: f64 = 1.0e100;
-        const SAFE_MIN_LEN_SQ: f64 = 1.0e-100;
-        let dx = seg.b.u - seg.a.u;
-        let dy = seg.b.v - seg.a.v;
+        if seg.inv_len_sq == 0.0 {
+            return None;
+        }
         let px = point.u - seg.a.u;
         let py = point.v - seg.a.v;
-        if dx.abs() < SAFE_BOUND
-            && dy.abs() < SAFE_BOUND
-            && px.abs() < SAFE_BOUND
-            && py.abs() < SAFE_BOUND
-        {
-            let len_sq = dx * dx + dy * dy;
-            if len_sq > SAFE_MIN_LEN_SQ {
-                let t = ((px * dx + py * dy) / len_sq).clamp(0.0, 1.0);
-                let rx = px - t * dx;
-                let ry = py - t * dy;
-                let dist_sq = rx * rx + ry * ry;
-                if dist_sq == 0.0 || (dist_sq > SAFE_MIN_LEN_SQ && dist_sq.is_finite()) {
-                    return Some(dist_sq);
-                }
+        if px.abs() < SAFE_BOUND && py.abs() < SAFE_BOUND {
+            let t = ((px * seg.dx + py * seg.dy) * seg.inv_len_sq).clamp(0.0, 1.0);
+            let rx = px - t * seg.dx;
+            let ry = py - t * seg.dy;
+            let dist_sq = rx * rx + ry * ry;
+            if dist_sq == 0.0 || (dist_sq > SAFE_MIN_LEN_SQ && dist_sq.is_finite()) {
+                return Some(dist_sq);
             }
         }
         None
     }
+    struct IndexedRingSegs {
+        segs: Vec<SegAabb>,
+        by_min_v: Vec<usize>,
+        prefix_max_v: Vec<f64>,
+    }
+    let build_indexed_segs = |ring: &[Point2]| -> IndexedRingSegs {
+        let len = ring.len();
+        let segs: Vec<SegAabb> = (0..len)
+            .map(|segment| SegAabb::new(ring[segment], ring[(segment + 1) % len]))
+            .collect();
+        let (by_min_v, prefix_max_v) = if len > 32 {
+            let mut order: Vec<usize> = (0..len).collect();
+            order.sort_by(|&a, &b| segs[a].min_v.total_cmp(&segs[b].min_v));
+            let mut pmax = Vec::with_capacity(len);
+            let mut cur_max = f64::NEG_INFINITY;
+            for &idx in &order {
+                cur_max = cur_max.max(segs[idx].max_v);
+                pmax.push(cur_max);
+            }
+            (order, pmax)
+        } else {
+            (Vec::new(), Vec::new())
+        };
+        IndexedRingSegs {
+            segs,
+            by_min_v,
+            prefix_max_v,
+        }
+    };
     let areas: Vec<f64> = regions
         .iter()
         .map(|region| polygon_area(&region.polyline).abs())
@@ -2088,18 +2155,7 @@ fn sample_points(
     let build_segs = |ring: &[Point2]| -> Vec<SegAabb> {
         let len = ring.len();
         (0..len)
-            .map(|segment| {
-                let a = ring[segment];
-                let b = ring[(segment + 1) % len];
-                SegAabb {
-                    a,
-                    b,
-                    min_u: a.u.min(b.u),
-                    max_u: a.u.max(b.u),
-                    min_v: a.v.min(b.v),
-                    max_v: a.v.max(b.v),
-                }
-            })
+            .map(|segment| SegAabb::new(ring[segment], ring[(segment + 1) % len]))
             .collect()
     };
     let clearance_le = |point: Point2, segs: &[SegAabb]| {
@@ -2121,10 +2177,11 @@ fn sample_points(
             }
             if tol_sq_ok {
                 if let Some(dist_sq) = point_segment_distance_sq_fast(point, seg) {
-                    if dist_sq > tol_sq + slack {
+                    let seg_slack = slack + FAST_DIST_SQ_SLACK * seg.len_sq;
+                    if dist_sq > tol_sq + seg_slack {
                         continue;
                     }
-                    if dist_sq < tol_sq - slack {
+                    if dist_sq < tol_sq - seg_slack {
                         return true;
                     }
                 }
@@ -2155,11 +2212,12 @@ fn sample_points(
             }
             if tol_sq_ok {
                 if let Some(dist_sq) = point_segment_distance_sq_fast(point, seg) {
-                    if dist_sq > tol_sq + slack {
+                    let seg_slack = slack + FAST_DIST_SQ_SLACK * seg.len_sq;
+                    if dist_sq > tol_sq + seg_slack {
                         saw_finite = true;
                         continue;
                     }
-                    if dist_sq < tol_sq - slack {
+                    if dist_sq < tol_sq - seg_slack {
                         return false;
                     }
                 }
@@ -2230,72 +2288,102 @@ fn sample_points(
         let ring_boxes: Vec<Aabb2> = std::iter::once(outer_box)
             .chain(nested.iter().map(|inner| boxes[*inner]))
             .collect();
-        let ring_segs: Vec<Vec<SegAabb>> = rings
-            .iter()
-            .map(|ring| {
-                let len = ring.len();
-                (0..len)
-                    .map(|segment| {
-                        let a = ring[segment];
-                        let b = ring[(segment + 1) % len];
-                        SegAabb {
-                            a,
-                            b,
-                            min_u: a.u.min(b.u),
-                            max_u: a.u.max(b.u),
-                            min_v: a.v.min(b.v),
-                            max_v: a.v.max(b.v),
-                        }
-                    })
-                    .collect()
-            })
-            .collect();
+        let ring_segs: Vec<IndexedRingSegs> =
+            rings.iter().map(|ring| build_indexed_segs(ring)).collect();
         let mut best: Option<(Point2, f64)> = None;
         let mut nearest = 0;
         let consider_interior =
             |best: &mut Option<(Point2, f64)>, nearest: &mut usize, point: Point2| {
                 let floor = best.map(|(_, most)| most);
+                let floor_sq = floor.map(|most| most * most).filter(|sq| sq.is_finite());
                 let mut room = f64::INFINITY;
                 let mut room_sq = f64::INFINITY;
-                for (order, (segs, ring_box)) in ring_segs.iter().zip(&ring_boxes).enumerate() {
+                let check_seg = |seg: &SegAabb, room: &mut f64, room_sq: &mut f64| -> bool {
+                    if point.u + *room <= seg.min_u
+                        || point.u - *room >= seg.max_u
+                        || point.v + *room <= seg.min_v
+                        || point.v - *room >= seg.max_v
+                    {
+                        return false;
+                    }
+                    if let Some(dist_sq) = point_segment_distance_sq_fast(point, seg) {
+                        if let Some(fsq) = floor_sq {
+                            if dist_sq + FAST_DIST_SQ_SLACK * (fsq + seg.len_sq) < fsq {
+                                return true;
+                            }
+                        }
+                        if room_sq.is_finite()
+                            && dist_sq > *room_sq + FAST_DIST_SQ_SLACK * (*room_sq + seg.len_sq)
+                        {
+                            return false;
+                        }
+                    }
+                    let dist = point_chord_distance(point, (seg.a, seg.b));
+                    if dist < *room {
+                        *room = dist;
+                        *room_sq = dist * dist;
+                    }
+                    floor.is_some_and(|most| *room <= most)
+                };
+                for (order, (indexed, ring_box)) in ring_segs.iter().zip(&ring_boxes).enumerate() {
                     if order > 0 && ring_box.distance_to_point(point) >= room {
                         continue;
                     }
-                    let start = if order == 0 { *nearest } else { 0 };
+                    let segs = &indexed.segs;
                     let ring_len = segs.len();
-                    for step in 0..ring_len {
-                        let segment = (start + step) % ring_len;
-                        let seg = &segs[segment];
-                        if point.u + room <= seg.min_u
-                            || point.u - room >= seg.max_u
-                            || point.v + room <= seg.min_v
-                            || point.v - room >= seg.max_v
-                        {
-                            continue;
-                        }
-                        if room_sq.is_finite() {
-                            if let Some(dist_sq) = point_segment_distance_sq_fast(point, seg) {
-                                if dist_sq > room_sq * (1.0 + 8.0 * f64::EPSILON) {
-                                    continue;
+                    if ring_len == 0 {
+                        continue;
+                    }
+                    if indexed.by_min_v.is_empty() {
+                        let start = if order == 0 { *nearest } else { 0 };
+                        for step in 0..ring_len {
+                            let segment = (start + step) % ring_len;
+                            if check_seg(&segs[segment], &mut room, &mut room_sq) {
+                                if order == 0 {
+                                    *nearest = segment;
                                 }
+                                return;
                             }
                         }
-                        let dist = point_chord_distance(point, (seg.a, seg.b));
-                        if dist < room {
-                            room = dist;
-                            room_sq = dist * dist;
-                        }
-                        if floor.is_some_and(|most| room <= most) {
+                    } else {
+                        let hint = if order == 0 { *nearest % ring_len } else { 0 };
+                        if check_seg(&segs[hint], &mut room, &mut room_sq) {
                             if order == 0 {
-                                *nearest = segment;
+                                *nearest = hint;
                             }
                             return;
+                        }
+                        let start_idx = if room.is_finite() {
+                            let min_needed_max_v = point.v - room;
+                            indexed
+                                .prefix_max_v
+                                .partition_point(|&mv| mv <= min_needed_max_v)
+                        } else {
+                            0
+                        };
+                        for &segment in &indexed.by_min_v[start_idx..] {
+                            let seg = &segs[segment];
+                            if room.is_finite() && seg.min_v >= point.v + room {
+                                break;
+                            }
+                            if segment == hint {
+                                continue;
+                            }
+                            if check_seg(seg, &mut room, &mut room_sq) {
+                                if order == 0 {
+                                    *nearest = segment;
+                                }
+                                return;
+                            }
                         }
                     }
                 }
                 *best = Some((point, room));
             };
         let mut row_crossings = Vec::new();
+        let mut hole_crossings: Vec<Vec<f64>> = rings[1..].iter().map(|_| Vec::new()).collect();
+        let mut hole_cursors: Vec<usize> = rings[1..].iter().map(|_| 0).collect();
+        let mut hole_nonfinite: Vec<bool> = rings[1..].iter().map(|_| false).collect();
         for j in 1..SAMPLE_GRID {
             let row_v = low.v + (high.v - low.v) * f64::from(j) / f64::from(SAMPLE_GRID);
             row_crossings.clear();
@@ -2315,20 +2403,80 @@ fn sample_points(
                 continue;
             }
             row_crossings.sort_by(f64::total_cmp);
+            for (h, (hole_ring, hole_box)) in rings[1..].iter().zip(&ring_boxes[1..]).enumerate() {
+                let crossings = &mut hole_crossings[h];
+                crossings.clear();
+                hole_cursors[h] = 0;
+                hole_nonfinite[h] = false;
+                if row_v < hole_box.min_v || row_v > hole_box.max_v {
+                    continue;
+                }
+                if let Some(&last) = hole_ring.last() {
+                    let mut prev = last;
+                    for &curr in *hole_ring {
+                        if (prev.v > row_v) != (curr.v > row_v) {
+                            let crossing =
+                                prev.u + (row_v - prev.v) * (curr.u - prev.u) / (curr.v - prev.v);
+                            if !crossing.is_finite() {
+                                hole_nonfinite[h] = true;
+                            }
+                            crossings.push(crossing);
+                        }
+                        prev = curr;
+                    }
+                }
+                if crossings.len() > 1 {
+                    crossings.sort_by(f64::total_cmp);
+                }
+            }
+            let mut outer_cursor = 0_usize;
             for i in 1..SAMPLE_GRID {
                 let col_u = low.u + (high.u - low.u) * f64::from(i) / f64::from(SAMPLE_GRID);
-                let greater = row_crossings.len() - row_crossings.partition_point(|&u| u <= col_u);
+                while outer_cursor < row_crossings.len() && row_crossings[outer_cursor] <= col_u {
+                    outer_cursor += 1;
+                }
+                let greater = row_crossings.len() - outer_cursor;
                 if greater % 2 != 1 {
                     continue;
                 }
                 let point = Point2::new(col_u, row_v);
-                if rings[1..]
-                    .iter()
-                    .zip(&ring_boxes[1..])
-                    .any(|(ring, hole_box)| {
-                        hole_box.contains(point) && encloses(ring.iter().copied(), point)
-                    })
+                let mut in_hole = false;
+                for (h, (hole_ring, hole_box)) in
+                    rings[1..].iter().zip(&ring_boxes[1..]).enumerate()
                 {
+                    const HOLE_CROSSING_BORDER_EPS: f64 = 1.0e-9;
+                    if hole_nonfinite[h] {
+                        if encloses(hole_ring.iter().copied(), point) {
+                            in_hole = true;
+                            break;
+                        }
+                        continue;
+                    }
+                    let crossings = &hole_crossings[h];
+                    if crossings.is_empty() || col_u < hole_box.min_u || col_u > hole_box.max_u {
+                        continue;
+                    }
+                    let cursor = &mut hole_cursors[h];
+                    while *cursor < crossings.len() && crossings[*cursor] <= col_u {
+                        *cursor += 1;
+                    }
+                    let scale = 1.0 + col_u.abs() + (hole_box.max_u - hole_box.min_u).abs();
+                    let border_eps = HOLE_CROSSING_BORDER_EPS * scale;
+                    let near_crossing = !border_eps.is_finite()
+                        || (*cursor > 0 && (col_u - crossings[*cursor - 1]).abs() <= border_eps)
+                        || (*cursor < crossings.len()
+                            && (crossings[*cursor] - col_u).abs() <= border_eps);
+                    let inside_hole = if near_crossing {
+                        encloses(hole_ring.iter().copied(), point)
+                    } else {
+                        (crossings.len() - *cursor) % 2 == 1
+                    };
+                    if inside_hole {
+                        in_hole = true;
+                        break;
+                    }
+                }
+                if in_hole {
                     continue;
                 }
                 consider_interior(&mut best, &mut nearest, point);

@@ -37,7 +37,7 @@ use crate::document_properties::{DOCUMENT_SUMMARY_INFORMATION, SUMMARY_INFORMATI
 use crate::feature_objects::{FeatureObject, ObjectItems, RecordKey};
 use crate::history::{FeatureKernel, FeatureRecord, Held, PartShapes};
 use crate::image_data::IMAGE_DATA;
-use crate::legacy::{LegacyAccessTree, LegacyShapeContents, LegacyVersion};
+use crate::legacy::{AccessNode, LegacyAccessTree, LegacyShapeContents, LegacyVersion};
 use crate::loss::IronCadLossCode;
 use crate::parasolid::TransmitGeometry;
 use crate::placement::{PropertyValue, SceneRecord};
@@ -73,7 +73,7 @@ enum ContentsStream {
 }
 
 struct LegacyPlacement {
-    id: u32,
+    node: AccessNode,
     name: String,
     transform: Option<Transform>,
 }
@@ -528,13 +528,11 @@ fn part_shapes(scene: &Scene<'_>, spans: Option<&[ResultSpan]>) -> Vec<PartShape
     };
     let work = feature_objects::work(data);
     let shapes: Vec<Vec<FeatureObject>> = if let Some(placements) = &scene.legacy_placements {
-        let mut by_id: HashMap<u32, Vec<FeatureObject>> = HashMap::new();
-        for (id, shapes) in feature_objects::legacy_parts(&scene.shapes, data, &work) {
-            by_id.entry(id).or_insert(shapes);
-        }
         placements
             .iter()
-            .map(|placement| by_id.remove(&placement.id).unwrap_or_default())
+            .map(|placement| {
+                feature_objects::legacy_part(&scene.shapes, &placement.node, data, &work)
+            })
             .collect()
     } else {
         spans
@@ -915,7 +913,7 @@ fn decode_legacy<'a>(
             let placements: Vec<LegacyPlacement> = resolved
                 .iter()
                 .map(|part| LegacyPlacement {
-                    id: part.id,
+                    node: part.node.clone(),
                     name: part.name.clone(),
                     transform: part.transform,
                 })

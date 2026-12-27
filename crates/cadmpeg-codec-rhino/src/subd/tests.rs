@@ -10,8 +10,8 @@ use super::{
     SubdEnumDiagnostic, SubdError, ANONYMOUS, EMPTY_CONTENT_SHA1, SUBD_MESH_PROXY_USERDATA,
 };
 use crate::chunks::{ArchiveVersion, BoundedReader, FramingError};
+use crate::class_wrapper::ClassUserdata;
 use crate::loss::Diagnostics;
-use crate::objects::ClassUserdata;
 use crate::settings::MillimeterScale;
 use crate::test_support::test_dump::{
     minimal_document, object_record_with_payload, set_test_units, table,
@@ -484,7 +484,7 @@ fn proxy_userdata(
         copy_count: 1,
         transform_range,
         application_uuid: None,
-        save_context: Some(crate::objects::UserdataSaveContext {
+        save_context: Some(crate::class_wrapper::UserdataSaveContext {
             last_saved_as_goo: false,
             archive_version: 50,
             writer_version: 202_401_010,

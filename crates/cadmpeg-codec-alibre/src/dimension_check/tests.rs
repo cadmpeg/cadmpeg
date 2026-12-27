@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::placement_deviations;
-use crate::history::{Curve, DimensionAnnotation, Frame, Primitive, Sketch, Support, Vec2, Vec3};
+use crate::dimension_check::DimensionAnnotation;
+use crate::frame::{Frame, Vec2, Vec3};
+use crate::sketch::{Curve, Primitive, Sketch, Support};
 
 const PROFILE: Frame = Frame {
     origin: [0.0, 0.0, 5.0],

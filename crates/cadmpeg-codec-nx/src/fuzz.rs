@@ -43,9 +43,7 @@ pub fn om(data: &[u8]) -> Result<(), cadmpeg_core::CodecError> {
         crate::om_tokens::HOST_GLOBALS,
         crate::om_tokens::CLASS_NAME_PREFIX,
         crate::om_tokens::NUMBER_PREFIX,
-        std::str::from_utf8(data)
-            .ok()
-            .map(crate::om_tokens::unit_for),
+        std::str::from_utf8(data).ok().map(crate::om::unit_for),
     );
     let mut at = 0;
     while let Some(token) = crate::om::compact::NullableCompactIndex::read(data, at) {

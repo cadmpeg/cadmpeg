@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::decode::analytic::equations::{ConeEquation, PlaneEquation};
+use crate::decode::analytic::equations::ConeEquation;
 use crate::decode::feature_history::round::equal_distance_chamfer_setback;
+use crate::plane::PlaneEquation;
 
 #[test]
 fn equal_distance_chamfer_setback_uses_nearest_forward_parallel_support() {

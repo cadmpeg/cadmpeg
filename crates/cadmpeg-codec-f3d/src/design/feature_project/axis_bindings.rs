@@ -28,10 +28,11 @@ impl<'a> AxisBindings<'a> {
         let mut scope_records = FastMap::default();
         for scope in scopes {
             if let Some(stream) = native_stream(&scope.id) {
-                scope_records
-                    .entry((stream, scope.record_index))
-                    .and_modify(|entry| *entry = None)
-                    .or_insert(Some(scope));
+                cadmpeg_core::decode::insert_unique(
+                    &mut scope_records,
+                    (stream, scope.record_index),
+                    scope,
+                );
             }
         }
         let owner_keys = owners
@@ -47,10 +48,7 @@ impl<'a> AxisBindings<'a> {
             if let Some(stream) = native_stream(owner.id()) {
                 let key = (stream, owner.record_index());
                 if owner_keys.contains(&key) {
-                    unique
-                        .entry(key)
-                        .and_modify(|entry| *entry = None)
-                        .or_insert(Some(owner));
+                    cadmpeg_core::decode::insert_unique(&mut unique, key, owner);
                 }
             }
         }

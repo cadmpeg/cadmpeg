@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! High-level Inventor structural decode.
 
+pub(crate) mod design_records;
 mod presentation_native_projection;
 mod rse_native_projection;
 
@@ -93,7 +94,7 @@ fn decode_container<'a>(
     )?;
     assembly_inventory.issues.extend(constraint_issues);
     let mut presentation_inventory = crate::presentation::inventory(ctx, &container.rse)?;
-    let mut design_inventory = crate::design::inventory(ctx, &container.rse)?;
+    let (mut design_inventory, assembly_design) = design_records::inventory(ctx, &container.rse)?;
     let mut sketch_inventory = crate::sketch::inventory(ctx, &container.rse)?;
     let mut spatial_inventory = crate::sketch::spatial::inventory(ctx, &container.rse)?;
     sketch_inventory
@@ -108,7 +109,7 @@ fn decode_container<'a>(
         &mut feature_inventory.issues,
     ]
     .into_iter()
-    .map(|issues| crate::pmdc::class_offsets::take_derived_issues(&container.rse, issues))
+    .map(|issues| crate::rse::take_derived_issues(&container.rse, issues))
     .sum::<usize>();
     let mut ir = CadIr::empty();
     let delivered = if ctx.container_only() {
@@ -614,29 +615,17 @@ fn decode_container<'a>(
             .collect::<Result<Vec<_>, CodecError>>()?;
         namespace.set_arena(ctx, "am_dc_constraints", &records)?;
     }
-    if !design_inventory.assembly.feature_items.is_empty() {
-        namespace.set_arena(
-            ctx,
-            "am_dc_feature_items",
-            &design_inventory.assembly.feature_items,
-        )?;
+    if !assembly_design.feature_items.is_empty() {
+        namespace.set_arena(ctx, "am_dc_feature_items", &assembly_design.feature_items)?;
     }
-    if !design_inventory.assembly.work_planes.is_empty() {
-        namespace.set_arena(
-            ctx,
-            "am_dc_work_planes",
-            &design_inventory.assembly.work_planes,
-        )?;
+    if !assembly_design.work_planes.is_empty() {
+        namespace.set_arena(ctx, "am_dc_work_planes", &assembly_design.work_planes)?;
     }
-    if !design_inventory.assembly.work_axes.is_empty() {
-        namespace.set_arena(ctx, "am_dc_work_axes", &design_inventory.assembly.work_axes)?;
+    if !assembly_design.work_axes.is_empty() {
+        namespace.set_arena(ctx, "am_dc_work_axes", &assembly_design.work_axes)?;
     }
-    if !design_inventory.assembly.work_points.is_empty() {
-        namespace.set_arena(
-            ctx,
-            "am_dc_work_points",
-            &design_inventory.assembly.work_points,
-        )?;
+    if !assembly_design.work_points.is_empty() {
+        namespace.set_arena(ctx, "am_dc_work_points", &assembly_design.work_points)?;
     }
     namespace.set_arena(ctx, "assembly_record_issues", &assembly_inventory.issues)?;
     namespace.set_arena(ctx, "pm_app_default_styles", &pm_app_default_styles)?;
@@ -935,7 +924,10 @@ fn decode_container<'a>(
             ctx,
             &ir,
             &container.rse,
-            &design_inventory,
+            &DesignInventories {
+                design: &design_inventory,
+                assembly: &assembly_design,
+            },
             &SketchInventories {
                 sketch: &sketch_inventory,
                 spatial: &spatial_inventory,
@@ -994,7 +986,7 @@ fn decode_container<'a>(
     if document_kind == DocumentKind::Assembly && delivered >= DecodeDepth::Design {
         history_nodes.extend(crate::assembly::work_geometry::nodes(
             ctx,
-            &design_inventory,
+            &assembly_design,
         )?);
     }
     let mut stored_body_losses = Vec::new();
@@ -1339,7 +1331,7 @@ fn decode_container<'a>(
         {
             for (offset, record) in &kernel_withheld {
                 given_up.push(ctx.give_up_part(
-                    withheld_part(carrier, *offset, record),
+                    crate::rse::withheld_part(carrier, *offset, record),
                     record.cause,
                     record.error(),
                 )?);
@@ -1579,7 +1571,10 @@ fn decode_container<'a>(
             &projected_operations,
             &feature_inventory,
         ));
-        losses.extend(crate::feature::sheet_metal::retained_control_losses(read));
+        losses.extend(crate::feature::sheet_metal::retained_control_losses(
+            read,
+            &unresolved.whole_edge_joints,
+        ));
         losses.extend(crate::feature::sheet_metal::relief_form_losses(
             &feature_inventory,
             read,
@@ -2428,7 +2423,7 @@ fn decode_container<'a>(
                     )
                 },
             )?;
-            let joins = crate::assembly::features::joins(ctx, &container.rse, &design_inventory);
+            let joins = crate::assembly::features::joins(ctx, &container.rse, &assembly_design);
             let feature_counts = project_layer(
                 ctx,
                 &cadmpeg_ir::codec_id!("inventor"),
@@ -2549,6 +2544,7 @@ struct UnresolvedDesign {
     edge_treatment_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     loft_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     refused_surface_lofts: std::collections::HashSet<String>,
+    whole_edge_joints: std::collections::HashSet<cadmpeg_ir::design::ids::FeatureId>,
     split_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     thicken_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     bend_part_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -2573,19 +2569,26 @@ struct SketchInventories<'a> {
     spatial: &'a crate::sketch::spatial::Inventory,
 }
 
+struct DesignInventories<'a> {
+    design: &'a crate::design::DesignInventory,
+    assembly: &'a crate::assembly::AssemblyDesignRecords,
+}
+
 fn project_design(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
     rse: &crate::rse::RseInventory<'_>,
-    design: &crate::design::DesignInventory,
+    designs: &DesignInventories<'_>,
     sketches: &SketchInventories<'_>,
     feature: &crate::feature::FeatureInventory,
     result_states: Option<&dyn crate::feature::history_views::ResultStates>,
 ) -> Result<ProjectedDesign, CodecError> {
+    let design = designs.design;
     let sketch = sketches.sketch;
     let spatial = sketches.spatial;
     let mut admitted_entities = 0_u64;
-    let scopes = crate::design::parameter_scopes(design)?;
+    let scopes =
+        crate::design::parameter_scopes(design, &designs.assembly.roots, &designs.assembly.tables)?;
     let parameters = crate::design::project_parameters(
         ctx,
         design,
@@ -2595,7 +2598,7 @@ fn project_design(
         &mut admitted_entities,
     )?;
     let mut sketches = crate::sketch::project(ctx, sketch, &parameters.reads)?;
-    crate::sketch::exclude_face_placed(&mut sketches, sketch, &design.assembly.face_placements)?;
+    crate::sketch::exclude_face_placed(&mut sketches, sketch, &designs.assembly.face_placements)?;
     crate::sketch::block::attach_folders(&mut sketches, sketch, &feature.labels);
     let profile_bodies = crate::feature::profile::decode_profile_bodies(ctx, rse)?;
     let features = crate::feature::project(
@@ -2622,7 +2625,7 @@ fn project_design(
         .max()
         .map_or(Some(0), |ordinal| ordinal.checked_add(1))
         .ok_or_else(|| CodecError::malformed("Inventor feature ordinal overflows"))?;
-    let model_nodes = crate::design::scope::project_model_nodes(
+    let model_nodes = crate::feature::node::project_model_nodes(
         ctx,
         &design.model_roots,
         &design.brep_segments,
@@ -2665,6 +2668,7 @@ fn project_design(
             edge_treatment_losses: features.edge_treatment_losses,
             loft_losses: features.loft_losses,
             refused_surface_lofts: features.refused_surface_lofts,
+            whole_edge_joints: features.whole_edge_joints,
             split_losses: features.split_losses,
             thicken_losses: features.thicken_losses,
             bend_part_losses: features.bend_part_losses,
@@ -2887,22 +2891,6 @@ fn carrier_part<'a>(carrier: &crate::kernel::ActiveCarrier<'a>) -> (Part<'a>, (S
             carrier.record_ordinal,
         ),
     )
-}
-
-pub(crate) fn withheld_part<'r>(
-    carrier: &crate::kernel::ActiveCarrier<'_>,
-    offset: u64,
-    record: &'r cadmpeg_asm::brep::given_up::WithheldRecord,
-) -> Part<'r> {
-    crate::rse::bulk_record_part(
-        record.kind,
-        (&carrier.segment_token, carrier.record_ordinal),
-        offset,
-        &record.bytes,
-        ArenaClass::Model,
-    )
-    .dropping(record.dropped.iter().cloned())
-    .marking(record.marked.iter().cloned())
 }
 
 fn carrier_unknown_id(carrier: &crate::kernel::ActiveCarrier<'_>) -> UnknownId {

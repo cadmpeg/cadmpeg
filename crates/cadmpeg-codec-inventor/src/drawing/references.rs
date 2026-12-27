@@ -290,21 +290,18 @@ pub(super) fn link_validator<'a>(
     tables: &'a [Tables],
     records: &'a [super::Record],
 ) -> impl Fn(&super::Record) -> bool + 'a {
-    let views_by_key = cadmpeg_core::decode::unique_index(records.iter().map(|record| {
+    let views_by_key = cadmpeg_core::decode::unique_keys(records.iter().map(|record| {
         (
-            (
-                record.segment_token.as_str(),
-                record.ordinal,
-                record.type_id.as_str(),
-            ),
-            (),
+            record.segment_token.as_str(),
+            record.ordinal,
+            record.type_id.as_str(),
         )
     }));
-    let headers = cadmpeg_core::decode::unique_index(records.iter().filter_map(|record| {
+    let headers = cadmpeg_core::decode::unique_keys(records.iter().filter_map(|record| {
         let (0, id) = record.definition_header()? else {
             return None;
         };
-        Some(((record.segment_token.as_str(), id), ()))
+        Some((record.segment_token.as_str(), id))
     }));
     move |record| {
         if let super::records::Fields::Sheet {
@@ -316,8 +313,7 @@ pub(super) fn link_validator<'a>(
             let local_view = |reference: &PmDcReference, type_id: &str| {
                 reference.qualified()
                     && reference.record_ordinal().is_some_and(|ordinal| {
-                        views_by_key.get(&(record.segment_token.as_str(), ordinal, type_id))
-                            == Some(&Some(()))
+                        views_by_key.contains(&(record.segment_token.as_str(), ordinal, type_id))
                     })
             };
             return views
@@ -353,7 +349,7 @@ pub(super) fn link_validator<'a>(
         if targets.next().is_some() {
             return false;
         }
-        headers.get(&(target.segment_token.as_str(), external.header_id)) == Some(&Some(()))
+        headers.contains(&(target.segment_token.as_str(), external.header_id))
     }
 }
 

@@ -212,7 +212,7 @@ pub(crate) fn parameter(
     (raw, neutral)
 }
 
-pub(crate) fn label(chamfer: bool) -> crate::feature::PmDcFeatureLabel {
+pub(crate) fn label(chamfer: bool) -> crate::label::PmDcFeatureLabel {
     crate::feature::tests::test_label(
         100,
         1,
@@ -257,7 +257,7 @@ pub(crate) fn project_inventory_fixture(
     inventory.labels.push(crate::feature::tests::test_label(
         0,
         0,
-        crate::feature::ClassId::try_from("0".repeat(32)).expect("root class"),
+        crate::label::ClassId::try_from("0".repeat(32)).expect("root class"),
         &[101],
     ));
     let design = crate::design::DesignInventory {
@@ -272,7 +272,6 @@ pub(crate) fn project_inventory_fixture(
         }],
         issues: Vec::new(),
         opaque_base_units: std::collections::HashMap::default(),
-        assembly: crate::design::AssemblyDesignRecords::default(),
         display_units: crate::design::DocumentDisplayUnits::default(),
     };
     let sketch = crate::sketch::SketchInventory {

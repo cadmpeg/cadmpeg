@@ -50,7 +50,7 @@ fn travel(sweep: &ExtrudeTravel, planes: &[PlaneSides], tolerance: f64) -> Optio
 
 fn unchanged_face_indexed(
     indexes: &[HistoricalTopologyIndex<'_>; 2],
-    updated: &std::collections::HashSet<i64>,
+    updated: &cadmpeg_f3d_native::history_records::fast_map::FastSet<i64>,
     transition: &AsmHistoricalTransition,
     face: i64,
 ) -> bool {

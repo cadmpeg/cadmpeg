@@ -3,7 +3,7 @@
 
 use crate::feature::schema::SchemaClass;
 use crate::vecmath::normalize;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -22,9 +22,9 @@ use super::super::feature_history::round::{
 };
 use super::super::native::annotate;
 use super::super::sweep::nurbs::{extruded_nurbs_surface, placed_tabulated_cylinder_directrix};
-use super::super::uniqueness::{exactly_one, UniqueById};
 use crate::decode::sketch_transfer::recipe::FeatureSchemaClasses;
 use crate::decode::source_carriers::{SourceUnitCarriers, SurfaceRecord};
+use crate::uniqueness::{exactly_one, UniqueById};
 
 use super::prototypes::{prototype_scalar, unique_surface_prototype_associations};
 
@@ -435,13 +435,15 @@ pub(in super::super) fn transfer_tabulated_cylinder_spline_extrusions(
 ) -> Result<usize, cadmpeg_core::CodecError> {
     let parameters = UniqueById::new(&scan.surfaces.parameters, |record| record.surface_id);
     let rows = UniqueById::new(&scan.surfaces.rows, |row| row.id);
-    let mut replay_counts = BTreeMap::<u32, usize>::new();
-    for replay in &scan.curves.tabulated_cylinder_replays {
-        *replay_counts.entry(replay.surface_id).or_default() += 1;
-    }
+    let unique_replays = cadmpeg_core::decode::unique_keys(
+        scan.curves
+            .tabulated_cylinder_replays
+            .iter()
+            .map(|replay| replay.surface_id),
+    );
     let mut transferred = 0;
     for replay in &scan.curves.tabulated_cylinder_replays {
-        if replay_counts.get(&replay.surface_id) != Some(&1) {
+        if !unique_replays.contains(&replay.surface_id) {
             continue;
         }
         let Some(row) = rows.get(replay.surface_id) else {

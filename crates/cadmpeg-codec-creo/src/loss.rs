@@ -66,6 +66,7 @@ pub(crate) enum CreoLossCode {
     BrepCompactFrameComponentUnresolved,
     BrepCompactFrameBoundaryUnresolved,
     SectionSplineUnresolved,
+    SplineRowExtentsAssumed,
     SurfacePrototypeFieldRetained,
     PlaneCompactFrameUnresolved,
     PlaneAngularFrameUnresolved,
@@ -135,6 +136,7 @@ pub(crate) enum CreoLossCode {
     TopologyUnownedComponent,
     TopologyNonBodyComponent,
     TopologyExplicitUnownedSurface,
+    TopologyRowOwnersInferred,
     TopologyVertexIdentifierUnstatable,
     TopologyFaceBoundaryUnstated,
     FeatureNeutralSemanticsIncomplete,
@@ -190,6 +192,10 @@ pub(crate) enum CreoLossCode {
     AssemblyMemberTableUnread,
     AssemblyMemberReferenceUnresolved,
     AssemblyConstraintsNotTransferred,
+    DrawingContentNotTransferred,
+    DrawingReferencedModelsExternal,
+    DrawingViewsNotTransferred,
+    DrawingSheetSizeUnresolved,
 }
 }
 
@@ -239,6 +245,7 @@ impl CreoLossCode {
             Self::BrepCompactFrameBoundaryUnresolved => {
                 "geometry.brep-compact-frame-boundary-unresolved"
             }
+            Self::SplineRowExtentsAssumed => "geometry.spline-row-extents-assumed",
             Self::SectionSplineUnresolved => "geometry.section-spline-unresolved",
             Self::SurfacePrototypeFieldRetained => "geometry.surface-prototype-field-retained",
             Self::SweepEnvelopeReplayUnresolved => "geometry.sweep-envelope-replay-unresolved",
@@ -323,6 +330,7 @@ impl CreoLossCode {
             Self::TopologyUnownedComponent => "topology.unowned-component",
             Self::TopologyNonBodyComponent => "topology.non-body-component",
             Self::TopologyExplicitUnownedSurface => "topology.explicit-unowned-surface",
+            Self::TopologyRowOwnersInferred => "topology.row-owners-inferred",
             Self::TopologyVertexIdentifierUnstatable => "topology.vertex-identifier-unstatable",
             Self::TopologyFaceBoundaryUnstated => "topology.face-boundary-unstated",
             Self::FeatureNeutralSemanticsIncomplete => "feature.neutral-semantics-incomplete",
@@ -379,6 +387,10 @@ impl CreoLossCode {
             Self::AssemblyMemberTableUnread => "assembly.member-table-unread",
             Self::AssemblyMemberReferenceUnresolved => "assembly.member-reference-unresolved",
             Self::AssemblyConstraintsNotTransferred => "assembly.constraints-not-transferred",
+            Self::DrawingContentNotTransferred => "drawing.content-not-transferred",
+            Self::DrawingReferencedModelsExternal => "drawing.referenced-models-external",
+            Self::DrawingViewsNotTransferred => "drawing.views-not-transferred",
+            Self::DrawingSheetSizeUnresolved => "drawing.sheet-size-unresolved",
         }
     }
 
@@ -413,7 +425,8 @@ impl CreoLossCode {
             | Self::CarrierExtrusionSectionGenerators
             | Self::CarrierSharedExtrusionGenerators
             | Self::CarrierTorusParameterRetention
-            | Self::AssemblyComponentsExternal => Severity::Info,
+            | Self::AssemblyComponentsExternal
+            | Self::DrawingReferencedModelsExternal => Severity::Info,
             Self::BrepTransferIncomplete
             | Self::BrepCompactFrameComponentUnresolved
             | Self::BrepCompactFrameBoundaryUnresolved
@@ -425,6 +438,7 @@ impl CreoLossCode {
             | Self::TopologyVertexIdentifierUnstatable
             | Self::ExtrusionBodyRejected => Severity::Blocking,
             Self::GeometryLengthUnitAssumed
+            | Self::TopologyRowOwnersInferred
             | Self::RevolvedRowExtentAssumed
             | Self::PmiAssociationsUnresolved
             | Self::PmiRecordUnresolved
@@ -446,6 +460,7 @@ impl CreoLossCode {
             | Self::PmiAngularUnitAssumed
             | Self::PmiDimensionLimitFormAssumed
             | Self::SectionSplineUnresolved
+            | Self::SplineRowExtentsAssumed
             | Self::CompressedSectionUnexpanded
             | Self::PhysicalGeometryOwnerUnresolved
             | Self::SurfaceRowRepeated
@@ -542,6 +557,9 @@ impl CreoLossCode {
             | Self::AssemblyMemberReferenceUnresolved
             | Self::AssemblyConstraintsNotTransferred
             | Self::AssemblyConfigurationNameAssumed
+            | Self::DrawingContentNotTransferred
+            | Self::DrawingViewsNotTransferred
+            | Self::DrawingSheetSizeUnresolved
             | Self::DesignParameterReferenceAsText
             | Self::DesignParameterKindUnresolved
             | Self::TopologyFaceBoundaryUnstated
@@ -584,6 +602,7 @@ impl CreoLossCode {
             | Self::PmiDatumTargetUnresolved
             | Self::PmiTargetNamespaceAmbiguous => LossTaxonomy::PmiOmitted,
             Self::GeometryLengthUnitAssumed
+            | Self::TopologyRowOwnersInferred
             | Self::RevolvedRowExtentAssumed
             | Self::PmiDimensionLimitFormAssumed
             | Self::PmiLengthUnitAssumed
@@ -654,7 +673,8 @@ impl CreoLossCode {
             | Self::PlaneSupportVariantsCapped => LossTaxonomy::GeometryNotTransferred,
             Self::CountFramedCurveCarrierUnverified
             | Self::PeriodicTwinCarrierAssumed
-            | Self::CylinderPointOutlineAssumed => LossTaxonomy::CarrierAxisInferred,
+            | Self::CylinderPointOutlineAssumed
+            | Self::SplineRowExtentsAssumed => LossTaxonomy::CarrierAxisInferred,
             Self::TopologyIncompleteComponents
             | Self::TopologyUnownedComponent
             | Self::TopologyNonBodyComponent
@@ -713,7 +733,11 @@ impl CreoLossCode {
             Self::NonVisibleCarrierVisibilityNotStated
             | Self::GeneralToleranceUnresolved
             | Self::HeaderControlsOmitted
-            | Self::AssemblyConfigurationNameAssumed => LossTaxonomy::MetadataNotTransferred,
+            | Self::AssemblyConfigurationNameAssumed
+            | Self::DrawingContentNotTransferred
+            | Self::DrawingReferencedModelsExternal
+            | Self::DrawingViewsNotTransferred
+            | Self::DrawingSheetSizeUnresolved => LossTaxonomy::MetadataNotTransferred,
             Self::AssemblyMemberTableIncomplete
             | Self::AssemblyMemberTableUnread
             | Self::AssemblyConstraintsNotTransferred => {
@@ -812,6 +836,7 @@ mod tests {
                 "geometry.brep-compact-frame-component-unresolved",
                 "geometry.brep-compact-frame-boundary-unresolved",
                 "geometry.section-spline-unresolved",
+                "geometry.spline-row-extents-assumed",
                 "geometry.surface-prototype-field-retained",
                 "geometry.plane-compact-frame-unresolved",
                 "geometry.plane-angular-frame-unresolved",
@@ -881,6 +906,7 @@ mod tests {
                 "topology.unowned-component",
                 "topology.non-body-component",
                 "topology.explicit-unowned-surface",
+                "topology.row-owners-inferred",
                 "topology.vertex-identifier-unstatable",
                 "topology.face-boundary-unstated",
                 "feature.neutral-semantics-incomplete",
@@ -935,6 +961,10 @@ mod tests {
                 "assembly.member-table-unread",
                 "assembly.member-reference-unresolved",
                 "assembly.constraints-not-transferred",
+                "drawing.content-not-transferred",
+                "drawing.referenced-models-external",
+                "drawing.views-not-transferred",
+                "drawing.sheet-size-unresolved",
             ]
         );
     }

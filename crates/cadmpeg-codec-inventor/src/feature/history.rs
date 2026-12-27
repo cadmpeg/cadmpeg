@@ -16,11 +16,12 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
 use super::{
-    FeatureInventory, PmDcFeature, PmDcFeatureLabel, PmDcFeatureProperty, PmDcFeatureTerminator,
-    PmDcPatternFeature, PmDcWorkPlane,
+    FeatureInventory, PmDcFeature, PmDcFeatureProperty, PmDcFeatureTerminator, PmDcPatternFeature,
+    PmDcWorkPlane,
 };
 use crate::design::scope::{root_role, BrepSegmentName, BrepSegmentRole, PmDcModelRoot};
 use crate::design::DesignInventory;
+use crate::label::PmDcFeatureLabel;
 use crate::record_identity::RecordIdentity;
 
 pub(crate) const SUPPRESSED_FLAG: u32 = 0x0000_0004;
@@ -166,23 +167,13 @@ pub(crate) fn build_records(
             root.identity.record_ordinal,
         )
     });
-    let mut labels = HashMap::new();
-    let mut duplicate_owners = HashSet::new();
-    for label in records
-        .labels
-        .iter()
-        .filter(|label| label.identity.segment_token.as_str() == token)
-    {
-        let Some(owner) = label.header.owner.record_ordinal() else {
-            continue;
-        };
-        if labels.insert(owner, label).is_some() {
-            duplicate_owners.insert(owner);
-        }
-    }
-    for owner in &duplicate_owners {
-        labels.remove(owner);
-    }
+    let labels = cadmpeg_core::decode::unique_entries(
+        records
+            .labels
+            .iter()
+            .filter(|label| label.identity.segment_token.as_str() == token)
+            .filter_map(|label| Some((label.header.owner.record_ordinal()?, label))),
+    );
     let mut kinds = HashMap::new();
     let mut add_kind = |ordinal: u32, kind: Kind| {
         kinds.insert(ordinal, kind);

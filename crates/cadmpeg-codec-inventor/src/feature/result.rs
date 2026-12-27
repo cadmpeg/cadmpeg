@@ -29,7 +29,7 @@ impl FeatureResult {
             return Ok(None);
         }
         Ok(Some(Self {
-            output_of: super::history_feature_id(source)?,
+            output_of: crate::record_identity::history_feature_id(source)?,
             bodies,
             edges: Vec::new(),
             native_ref,

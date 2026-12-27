@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use cadmpeg_asm::{nurbs::toks::SubtypeTable, sab::Record};
 use cadmpeg_core::{
-    decode::{unique_index, DecodeContext, View},
+    decode::{unique_entries, unique_index, DecodeContext, View},
     CodecError,
 };
 use cadmpeg_ir::ids::HistoricalEdgeId;
@@ -115,10 +115,6 @@ pub(super) fn secondary_names_known(selector: &StoredSelector, features: &HashSe
         .all(|name| features.contains(name))
 }
 
-pub(crate) fn source(payload: View<'_>, version: u8) -> Result<u32, CodecError> {
-    Ok(state_content_header(&mut Cursor::new(payload), version)?.source_index)
-}
-
 pub(in crate::feature) fn links(
     selector: &StoredSelector,
     type_at: impl Fn(u32) -> Option<[u8; 16]>,
@@ -225,10 +221,7 @@ pub(in crate::feature) fn selected(
             },
         ));
     }
-    Ok(unique_index(edges)
-        .into_iter()
-        .filter_map(|(source, edge)| Some((source, edge?)))
-        .collect())
+    Ok(unique_entries(edges))
 }
 
 #[derive(Clone, Copy)]

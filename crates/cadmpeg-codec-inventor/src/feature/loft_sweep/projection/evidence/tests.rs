@@ -687,6 +687,20 @@ fn a_face_that_a_later_feature_re_surfaced_does_not_contradict_the_loft() {
     assert!(!contradicted(&modern));
     modern.model.attributes[2].values[21] = Some(AttributeValue::Integer(0));
     assert!(contradicted(&modern));
+
+    // A legacy NMx attribute modified by a later feature (multi-pair source
+    // list whose first pair is not `(generator, -1)`) matches the modern
+    // ATTRIB_CUSTOM rule and does not contradict the loft, even with a tail
+    // that names another section.
+    let mut legacy_modified = consumed_cap();
+    let mut values = legacy_modified.model.attributes[0].values[..6].to_vec();
+    values.extend(
+        [2, 999, 2, 17, -1, 0, 99, 260]
+            .into_iter()
+            .map(|value| Some(AttributeValue::Integer(value))),
+    );
+    legacy_modified.model.attributes[0].values = values;
+    assert!(!contradicted(&legacy_modified));
 }
 
 #[test]

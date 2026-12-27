@@ -123,22 +123,24 @@ pub(super) fn restate(
         let measured = id.as_ref().and_then(|_| {
             let parameter = kind.parameter()?;
             let quantity = match kind {
-                Kind::Native { .. } => scope.records.stored_quantity(parameter)?,
+                Kind::Native { .. } => scope.native_quantity(parameter)?,
                 _ => stated.quantity().unwrap_or(Quantity::LENGTH),
             };
             Some((parameter, quantity))
         });
         let reference = constraint.driving == Some(false);
-        let value = measured.and_then(|(parameter, quantity)| {
-            let (bound, value) = dimension(parameter, quantity, reference, owner, scope, out);
-            if !bound {
-                losses.push(F3dLossCode::DesignSketchDimensionUnbound.note(format!(
-                    "spatial sketch dimension {} binds no design parameter of its scope; it states the value its parameter record stores, or no value",
-                    constraint.id
-                )));
+        let (bound, value) = match measured {
+            Some((parameter, quantity)) => {
+                dimension(parameter, quantity, reference, owner, scope, out)
             }
-            value
-        });
+            None => (kind.parameter().is_none(), None),
+        };
+        if id.is_some() && !bound {
+            losses.push(F3dLossCode::DesignSketchDimensionUnbound.note(format!(
+                "spatial sketch dimension {} binds no design parameter of its scope; it states the value its parameter record stores, or no value",
+                constraint.id
+            )));
+        }
         let typed = id
             .as_ref()
             .and_then(|_| stated.typed(&mut places, value.as_ref(), reference));

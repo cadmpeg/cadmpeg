@@ -5,6 +5,7 @@ mod planar_domains;
 
 use cadmpeg_core::convert::f32_from_f64;
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_ir::topology::FaceLoops;
 
 type StandardProcedureOutputs = Result<
     (
@@ -32,9 +33,11 @@ use face_carriers::{
 use object_streams::ObjectStreams;
 use stored_boundaries::{BoundaryAssumptions, StoredBoundaries};
 
+use crate::boundary_roles::{outer_boundary, OuterBoundary};
 use crate::families::standard::fbb::EdgeTableForm;
 use crate::families::standard::records::{AnalyticSurfaceKind, StandardSurfaceRecord};
 use crate::families::standard::topology::StandardTopology;
+use crate::nurbs::LaneRefusals;
 use cadmpeg_core::decode::{BudgetExhausted, DecodeContext, WorkBudget};
 use cadmpeg_core::matching::complete_within;
 use cadmpeg_core::CodecError;
@@ -296,12 +299,7 @@ fn bind_consolidated_revolution_faces_and_seams(
         let Some(owner) = ir.geometry.procedural_curve_owner(&procedure.id) else {
             continue;
         };
-        if let Some(stored) = procedural_bindings.get_mut(owner) {
-            *stored = None;
-        } else {
-            let id = owner.clone();
-            procedural_bindings.insert(id, Some(binding));
-        }
+        cadmpeg_core::decode::insert_unique(&mut procedural_bindings, owner.clone(), binding);
     }
     let mut curve_edge_counts = HashMap::<CurveId, usize>::new();
     for curve in ir.geometry.edges.iter().filter_map(|edge| edge.curve()) {
@@ -695,16 +693,9 @@ fn refine_consolidated_analytic_surfaces(
         candidates: impl Iterator<Item = T>,
         key: impl Fn(&T) -> Option<K>,
     ) -> HashMap<K, Option<T>> {
-        let mut unique = HashMap::new();
-        for candidate in candidates {
-            if let Some(key) = key(&candidate) {
-                unique
-                    .entry(key)
-                    .and_modify(|slot: &mut Option<T>| *slot = None)
-                    .or_insert(Some(candidate));
-            }
-        }
-        unique
+        cadmpeg_core::decode::unique_index(
+            candidates.filter_map(|candidate| Some((key(&candidate)?, candidate))),
+        )
     }
     fn exactly_one<'a, K: Eq + std::hash::Hash, T>(
         unique: &'a HashMap<K, Option<T>>,
@@ -1361,23 +1352,13 @@ fn associate_standard_freeform_e5_swept_surfaces(
         return Ok(HashMap::new());
     }
     let swept = crate::families::e5::sweeps::e5_swept_surfaces(ctx, data, refusal)?;
-    let mut by_id = HashMap::<u32, Option<crate::families::e5::records::E5Procedure>>::new();
-    for surface in swept {
-        let Some(procedure) = surface.procedure else {
-            continue;
-        };
-        if procedure.offset_base.is_some() {
-            continue;
-        }
-        match by_id.entry(surface.record_id) {
-            std::collections::hash_map::Entry::Occupied(mut entry) => {
-                entry.insert(None);
-            }
-            std::collections::hash_map::Entry::Vacant(entry) => {
-                entry.insert(Some(procedure));
-            }
-        }
-    }
+    let by_id = cadmpeg_core::decode::unique_index(swept.into_iter().filter_map(|surface| {
+        let procedure = surface.procedure?;
+        procedure
+            .offset_base
+            .is_none()
+            .then_some((surface.record_id, procedure))
+    }));
     let mut associated = HashMap::new();
     for tag in unresolved_tags {
         let Some(&carrier_id) = carrier_ids.get(&tag) else {
@@ -4887,9 +4868,7 @@ fn standard_face_loops(
             .collect::<Vec<_>>();
         rows.push((id, points));
     }
-    Ok(crate::boundary_roles::classify_surface_boundaries(
-        surface, &rows, refusal,
-    ))
+    Ok(crate::families::standard::decode::classify_surface_boundaries(surface, &rows, refusal))
 }
 
 struct EmitStandardTopologyInputs<'a, 'entities, 'budget, Storage> {
@@ -5792,20 +5771,20 @@ pub(super) fn standard_native_support_edge_ids(
     supports: &[crate::families::standard::records::StandardCurveSupport],
     native_support_ids: &HashSet<u32>,
 ) -> Vec<Option<u32>> {
-    let mut exact_row_counts = HashMap::<u32, usize>::new();
-    for support in supports {
-        if native_support_ids.contains(&support.tag) {
-            *exact_row_counts.entry(support.tag).or_default() += 1;
-        }
-    }
+    let exact_rows = cadmpeg_core::decode::unique_keys(
+        supports
+            .iter()
+            .map(|support| support.tag)
+            .filter(|tag| native_support_ids.contains(tag)),
+    );
 
     let mut ids = Vec::new();
 
-    ids.extend(supports.iter().map(|support| {
-        (native_support_ids.contains(&support.tag)
-            && exact_row_counts.get(&support.tag) == Some(&1))
-        .then_some(support.tag)
-    }));
+    ids.extend(
+        supports
+            .iter()
+            .map(|support| exact_rows.contains(&support.tag).then_some(support.tag)),
+    );
     ids
 }
 
@@ -5920,7 +5899,7 @@ fn invariant_face_carrier_bindings(
 
 fn owner_matches_a5_carrier(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    tail: &crate::native::owner_numeric_tail::CatiaOwnerNumericTail,
+    tail: &crate::families::owner_numeric_tail::CatiaOwnerNumericTail,
     surface: &NurbsSurface,
 ) -> Result<bool, cadmpeg_core::decode::ResourceLimit> {
     let Some(domain) = nurbs_surface_parameter_domain(surface) else {
@@ -6002,7 +5981,7 @@ fn bind_standard_a5_owner_surfaces(
 
 fn owner_face_box(
     encoding: crate::families::b2::records::B2OwnerReferenceEncoding,
-    tail: &crate::native::owner_numeric_tail::CatiaOwnerNumericTail,
+    tail: &crate::families::owner_numeric_tail::CatiaOwnerNumericTail,
 ) -> Option<[[f32; 2]; 3]> {
     (encoding == crate::families::b2::records::B2OwnerReferenceEncoding::AllCompact)
         .then(|| tail.bounds())
@@ -6015,6 +5994,29 @@ fn has_unknown_surface(ir: &CadIr) -> bool {
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. })
         )
     })
+}
+
+pub(crate) fn classify_surface_boundaries(
+    surface: &SurfaceGeometry,
+    rows: &[(LoopId, Vec<Point3>)],
+    refusal: &mut LaneRefusals,
+) -> FaceLoops {
+    let boundaries = rows.iter().map(|(_, points)| points).collect::<Vec<_>>();
+    let outer = outer_boundary(surface, &boundaries);
+    let mut ids = rows.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>();
+    match outer {
+        OuterBoundary::At(outer) => {
+            let outer = ids.remove(outer);
+            return FaceLoops::classified(outer, ids);
+        }
+        OuterBoundary::Bounded(points) => {
+            if let Some(first) = ids.first() {
+                refusal.push_planar_boundary_bounded(first.as_str(), points);
+            }
+        }
+        OuterBoundary::Unstated => {}
+    }
+    FaceLoops::unspecified(ids)
 }
 
 #[cfg(test)]

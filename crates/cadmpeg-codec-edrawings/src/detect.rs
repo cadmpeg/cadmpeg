@@ -12,26 +12,13 @@
 //! The file extension never takes part.
 
 use cadmpeg_container::PackageEvidence;
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
 
 use crate::layout::archive_prefix;
-use crate::package::is_model_name;
+use crate::package::{has_archive_prefix, is_model_name, ARCHIVE_PREFIX_LEN};
 use crate::stream::{self, COMMENT_PREFIX};
-
-pub(crate) const ARCHIVE_PREFIX_LEN: usize = archive_prefix::LEN;
-
-/// Whether `bytes` begins with the fixed header and sentinel of the 92-byte
-/// eDrawings archive prefix.
-pub(crate) fn has_archive_prefix(bytes: &[u8]) -> bool {
-    bytes.len() >= archive_prefix::LEN
-        && bytes.starts_with(&archive_prefix::MAGIC_VALUE)
-        && bytes
-            .get(archive_prefix::LABEL..archive_prefix::LABEL + archive_prefix::LABEL_VALUE.len())
-            == Some(&archive_prefix::LABEL_VALUE)
-        && View::u32_le_at(bytes, archive_prefix::SENTINEL) == Some(archive_prefix::SENTINEL_VALUE)
-}
 
 fn starts_with_prefix_head(bytes: &[u8]) -> bool {
     bytes.starts_with(&archive_prefix::MAGIC_VALUE)
