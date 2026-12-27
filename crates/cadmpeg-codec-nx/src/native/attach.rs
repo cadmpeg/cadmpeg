@@ -35,6 +35,7 @@ pub(super) mod feature_projection;
 mod lineage;
 mod model_projection;
 mod pattern_records;
+mod sketch_frame;
 mod symbolic_thread;
 
 use body_selection::{
@@ -1144,6 +1145,7 @@ fn attach_feature_operations(
     let mut edge_picks = crate::native::features::feature_operation_edge_picks(&scan.container)?;
     let feature_bodies = crate::native::features::feature_operation_bodies(&scan.container)?;
     let mut body_results = body_results::BodyResults::default();
+    let sketch_frames = crate::native::features::feature_sketch_frames(&scan.container)?;
     let features = &model.features;
     let mut sketch_ids_by_offset = BTreeMap::<u64, SketchId>::new();
     for label in &features.feature_operation_labels {
@@ -2016,7 +2018,7 @@ fn attach_feature_operations(
                     &stream,
                 )
             });
-            Some(decoded.unwrap_or_else(|| SketchRecord {
+            let mut record = decoded.unwrap_or_else(|| SketchRecord {
                 id,
                 name: resolved_model.and_then(|resolved| resolved.name.clone()),
                 plane: resolved_model.map(|resolved| resolved.plane.clone()),
@@ -2025,7 +2027,20 @@ fn attach_feature_operations(
                 entities_unprojected: !resolved_model.is_some_and(|resolved| {
                     resolved.geom_list_decoded && resolved.unprojected_entity_count == 0
                 }),
-            }))
+                frame: None,
+            });
+            record.entities_unprojected |= resolved_model.is_some_and(|resolved| {
+                !resolved.geom_list_decoded || resolved.unprojected_entity_count != 0
+            });
+            record.frame = sketch_frame::placing_frame(
+                sketch_frames
+                    .get(&label.id)
+                    .and_then(|datum| feature_ids_by_operation.get(datum.as_str())),
+                record.plane.as_ref(),
+                &history.operations,
+                &ir.tolerances,
+            );
+            Some(record)
         } else {
             None
         };
@@ -2659,6 +2674,7 @@ fn note_sketch(
         native_ref: label.id.clone(),
         entities,
         entities_unprojected: false,
+        frame: None,
     }
 }
 

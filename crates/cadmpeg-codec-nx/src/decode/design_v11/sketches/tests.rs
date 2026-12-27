@@ -38,6 +38,7 @@ fn sketch(entities: Vec<SketchEntityRecord>) -> Operation {
         native_ref: "nx:feature-history:operation-label#a".to_owned(),
         entities,
         entities_unprojected,
+        frame: None,
     };
     operation("a", "SKETCH", Definition::Sketch(record))
 }
@@ -202,6 +203,7 @@ fn a_solved_planar_sketch_states_plane_name_and_free_curves_without_native_loss(
         plane: Some(plane.clone()),
         native_ref: "nx:feature-history:operation-label#a".to_owned(),
         entities_unprojected: false,
+        frame: None,
         entities: vec![
             solved_entity(
                 "l1",
@@ -279,6 +281,7 @@ fn empty_sketch_with_decoded_geometry_list_is_not_charged_as_unprojected() {
         native_ref: "nx:feature-history:operation-label#empty".to_owned(),
         entities: Vec::new(),
         entities_unprojected: false,
+        frame: None,
     };
     let (ir_empty, losses_empty) = projected(operation(
         "empty",
@@ -296,6 +299,7 @@ fn empty_sketch_with_decoded_geometry_list_is_not_charged_as_unprojected() {
         native_ref: "nx:feature-history:operation-label#unread".to_owned(),
         entities: Vec::new(),
         entities_unprojected: true,
+        frame: None,
     };
     let (_ir_unread, losses_unread) = projected(operation(
         "unread",
@@ -328,6 +332,7 @@ fn ellipse_entity_projects_and_validates_in_neutral_ir() {
         plane: Some(plane),
         native_ref: "nx:feature-history:operation-label#el".to_owned(),
         entities_unprojected: false,
+        frame: None,
         entities: vec![SketchEntityRecord {
             id: SketchEntityId::mint("nx:feature-history:sketch-entity#e1").unwrap(),
             content: SketchEntityContent::Solved(PlanarCurve::Ellipse {

@@ -1193,6 +1193,13 @@ writes its target again, so the target is the result of the last operation befor
 writes this body. The decoder states a target by that feature, where the section has one
 chain and the operation writes one body. The role of `(00|01)` is not known.
 
+The first of the `inputs` of a `SKETCH` is the `DATUM_CSYS` on which it lies: the plane of
+the sketch is the frame of this coordinate system. The decoder states it as the input of
+the plane where the coordinate system is earlier in the history and has the same frame.
+A `SKETCH` can also have the projected and intersected curves in it as `inputs`. The
+decoder reads no constraint and no dimension of a sketch, and charges
+`sketch.constraints-unread`.
+
 **Pattern members.** A `Pattern Feature` payload begins with
 `class 00 00 01 00 00 01  length  record_ref[length]`, its seeds. Its `results` are the
 `Instance Feature` operations of its instances, and the `results` of these are the copies of

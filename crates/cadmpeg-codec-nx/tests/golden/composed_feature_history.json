@@ -4552,6 +4552,18 @@
           },
           "message": "3 NX sketch entit(ies) state their native class and no solved curve.",
           "severity": "warning"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "sketch.constraints-unread",
+              "kind": "feature_history_retained",
+              "namespace": "nx"
+            }
+          },
+          "message": "The decoder reads no constraint and no dimension of the 2 NX sketch(es).",
+          "severity": "warning"
         }
       ],
       "notes": [

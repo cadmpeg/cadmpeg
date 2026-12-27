@@ -284,7 +284,12 @@ pub(super) fn state(
             stored(operation, StoredOrigin::Base {})
         }
         Definition::Sketch(sketch) => {
-            Stated::partly_read(FeatureOperation::Sketch(sketch.id.clone()))
+            let operands = match (sketch.is_solved(), &sketch.frame) {
+                (true, Some(_)) => Operands::Read,
+                (true, None) => Operands::InputUnread,
+                (false, _) => Operands::PartlyRead,
+            };
+            Stated::new(FeatureOperation::Sketch(sketch.id.clone()), operands)
         }
         Definition::EdgeBlend(value) => {
             let mut bound = BTreeSet::new();
@@ -514,6 +519,26 @@ pub(super) fn resolved_construction<K: ConstructionKind>(
     resolved: Option<K::Value>,
 ) -> Construction<K> {
     Construction::new(vec![input(None, InputReference::Picks(unread()))], resolved)
+}
+
+/// The frame of the coordinate system `datum`.
+pub(super) fn taken_frame(
+    datum: &FeatureId,
+    resolved: Option<FrameValue>,
+) -> Construction<kinds::Frame> {
+    let role = InputRole {
+        subject: Subject::Whole,
+        relation: Relation::Coincident,
+    };
+    let datum = PickTarget::Datum {
+        feature: datum.clone(),
+        part: None,
+    };
+    let pick = Selection::one(Anchor::Input, Picked::new(datum));
+    Construction::new(
+        vec![input(Some(role), InputReference::Picks(pick))],
+        resolved,
+    )
 }
 
 fn unread_construction<K: ConstructionKind>() -> Construction<K> {

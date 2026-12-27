@@ -60,26 +60,13 @@ pub(crate) fn pattern_members(
     operations: &[(usize, OperationPayload<'_>)],
 ) -> Vec<Option<PatternMembers>> {
     let is_pattern = |payload: &OperationPayload<'_>| payload.name() == "Pattern Feature";
-    let objects = operations
+    let history = operations
         .iter()
         .any(|(_, payload)| is_pattern(payload))
-        .then(|| ObjectStarts::read(section))
+        .then(|| History::read(section, operations))
         .flatten();
-    let Some(objects) = objects else {
+    let Some(history) = history else {
         return vec![None; operations.len()];
-    };
-    let holders = operations
-        .iter()
-        .map(|(header, _)| objects.containing(*header))
-        .collect::<Vec<_>>();
-    let history = History {
-        operations,
-        holders: &holders,
-        places: holders
-            .iter()
-            .enumerate()
-            .filter_map(|(place, holder)| Some(((*holder)?, place)))
-            .collect(),
     };
     operations
         .iter()
@@ -88,15 +75,36 @@ pub(crate) fn pattern_members(
         .collect()
 }
 
-struct History<'a> {
+pub(super) struct History<'a> {
     operations: &'a [(usize, OperationPayload<'a>)],
     /// The number of the object that holds each operation.
-    holders: &'a [Option<usize>],
+    holders: Vec<Option<usize>>,
     /// The operation that each object holds.
     places: BTreeMap<usize, usize>,
 }
 
-impl History<'_> {
+impl<'a> History<'a> {
+    pub(super) fn read(
+        section: &[u8],
+        operations: &'a [(usize, OperationPayload<'a>)],
+    ) -> Option<Self> {
+        let objects = ObjectStarts::read(section)?;
+        let holders = operations
+            .iter()
+            .map(|(header, _)| objects.containing(*header))
+            .collect::<Vec<_>>();
+        let places = holders
+            .iter()
+            .enumerate()
+            .filter_map(|(place, holder)| Some(((*holder)?, place)))
+            .collect();
+        Some(Self {
+            operations,
+            holders,
+            places,
+        })
+    }
+
     fn members(&self, pattern: usize) -> Option<PatternMembers> {
         let payload = self.operations.get(pattern)?.1.payload();
         let holder = (*self.holders.get(pattern)?)?;
@@ -153,7 +161,7 @@ impl History<'_> {
     }
 
     /// The operations that `operation` owns.
-    fn owned(&self, operation: usize) -> Option<Owned> {
+    pub(super) fn owned(&self, operation: usize) -> Option<Owned> {
         let payload = self.operations.get(operation)?.1.payload();
         let owned = owned_objects(payload, (*self.holders.get(operation)?)?)?;
         let places = |objects: Vec<usize>| {
@@ -172,9 +180,9 @@ impl History<'_> {
 /// The features that a feature owns: those that it is made from, and those
 /// that it makes.
 #[derive(Debug, PartialEq, Eq)]
-struct Owned {
-    inputs: Vec<usize>,
-    results: Vec<usize>,
+pub(super) struct Owned {
+    pub(super) inputs: Vec<usize>,
+    pub(super) results: Vec<usize>,
 }
 
 pub(super) fn literal(bytes: &[u8], at: &mut usize, expected: &[u8]) -> Option<()> {

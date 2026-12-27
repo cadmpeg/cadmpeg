@@ -496,7 +496,22 @@ pub(crate) struct SketchRecord {
     pub(crate) plane: Option<FrameValue>,
     pub(crate) native_ref: String,
     pub(crate) entities: Vec<SketchEntityRecord>,
+    /// Whether the sketch has entities that are not read.
     pub(crate) entities_unprojected: bool,
+    /// The earlier coordinate system whose frame is the plane of the sketch.
+    pub(crate) frame: Option<FeatureId>,
+}
+
+impl SketchRecord {
+    /// Whether the plane and every curve are read.
+    pub(crate) fn is_solved(&self) -> bool {
+        self.plane.is_some()
+            && !self.entities_unprojected
+            && self
+                .entities
+                .iter()
+                .all(|entity| matches!(entity.content, SketchEntityContent::Solved(_)))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

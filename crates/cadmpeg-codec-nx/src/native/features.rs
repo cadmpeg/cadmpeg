@@ -3996,6 +3996,23 @@ pub(super) fn feature_operation_edge_picks(
     Ok(picks)
 }
 
+/// The label of the `DATUM_CSYS` on which each sketch lies, by the id of the
+/// label of the sketch.
+pub(super) fn feature_sketch_frames(
+    container: &Container,
+) -> Result<BTreeMap<String, String>, cadmpeg_core::CodecError> {
+    let mut frames = BTreeMap::new();
+    visit_feature_history_operations(container, |bytes, operations, labels| {
+        let stated = crate::om::sketch_frames::sketch_frames(bytes, operations);
+        for (label, frame) in labels.iter().zip(stated) {
+            if let Some(frame) = frame {
+                frames.insert(label.clone(), labels[frame].clone());
+            }
+        }
+    })?;
+    Ok(frames)
+}
+
 /// A body of a feature-history section: the number of the section and that of
 /// the name record of the body.
 pub(super) type HistoryBody = (usize, usize);
