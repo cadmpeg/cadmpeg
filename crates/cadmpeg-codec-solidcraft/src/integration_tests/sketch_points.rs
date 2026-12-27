@@ -35,7 +35,7 @@ fn count(ir: &CadIr, wanted: impl Fn(&PlanarCurve) -> bool) -> usize {
 }
 
 fn check_infinite_line(ir: &CadIr) {
-    let validation = cadmpeg_ir::validate::validate_neutral(ir).unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral(ir).unwrap();
     assert!(validation.is_ok(), "{:?}", validation.findings);
     let (line, through, direction) = ir
         .design
@@ -135,7 +135,7 @@ fn a_middle_or_a_length_of_an_infinite_line_stays_native() {
             {"id": "k2", "type": "length", "l": 0, "value": 5.0}]),
     );
     let ir = design_ir(&document);
-    let validation = cadmpeg_ir::validate::validate_neutral(&ir).unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral(&ir).unwrap();
     assert!(validation.is_ok(), "{:?}", validation.findings);
     let relations: Vec<_> = ir
         .design
@@ -160,7 +160,7 @@ fn a_point_of_two_infinite_lines_holds_them_together() {
     );
     let mut ir = design_ir(&document);
     for _ in 0..2 {
-        let validation = cadmpeg_ir::validate::validate_neutral(&ir).unwrap();
+        let validation = cadmpeg_check::validate::validate_neutral(&ir).unwrap();
         assert!(validation.is_ok(), "{:?}", validation.findings);
         let points: Vec<_> = ir
             .design

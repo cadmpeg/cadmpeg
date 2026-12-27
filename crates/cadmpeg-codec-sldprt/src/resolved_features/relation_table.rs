@@ -44,7 +44,7 @@ use cadmpeg_ir::design::stated_relation::SketchLocus;
 
 use super::markers::sketch_marker_prefix_at;
 use super::measure;
-use super::sketch_lists::point_array_record;
+use super::sketch_lists::{point_array_record, REFERENCE_BIT};
 use super::sketch_projection::is_profile_stream_sketch;
 use super::transforms::sketch_entity_locus_points;
 use crate::records::{FeatureInputLane, SketchInputEntity};
@@ -539,13 +539,7 @@ fn tag_kinds_with_declarations<'a>(
         let classes = order.get(first..last).unwrap_or_default();
         if !tags.is_empty() && tags.len() == classes.len() {
             for (tag, class) in tags.into_iter().zip(classes) {
-                let kind = match class.as_str() {
-                    POINT_HANDLE => Some(ArrayKind::Point),
-                    LINE_HANDLE => Some(ArrayKind::Line),
-                    ARC_HANDLE => Some(ArrayKind::Arc),
-                    _ => None,
-                };
-                if let Some(kind) = kind {
+                if let Some(kind) = class_kind(class) {
                     kinds.insert(HandleTag::Class(tag), kind);
                 }
             }
@@ -557,16 +551,27 @@ fn tag_kinds_with_declarations<'a>(
 pub(crate) fn operand_kind(
     operand: &RowOperand,
     kinds: &HashMap<HandleTag, ArrayKind>,
+    classes: Option<&HashMap<u16, String>>,
 ) -> Option<ArrayKind> {
-    if let HandleTag::Declared(name) = &operand.tag {
-        return match name.as_str() {
-            POINT_HANDLE => Some(ArrayKind::Point),
-            LINE_HANDLE => Some(ArrayKind::Line),
-            ARC_HANDLE => Some(ArrayKind::Arc),
-            _ => None,
-        };
+    let class = match &operand.tag {
+        HandleTag::Declared(name) => Some(name),
+        HandleTag::Class(tag) => classes.and_then(|classes| classes.get(&(tag & !REFERENCE_BIT))),
+        HandleTag::Wide(_) => None,
+    };
+    match class {
+        Some(class) => class_kind(class),
+        None => kinds.get(&operand.tag).copied(),
     }
-    kinds.get(&operand.tag).copied()
+}
+
+/// The record array of the handle class `class`.
+fn class_kind(class: &str) -> Option<ArrayKind> {
+    match class {
+        POINT_HANDLE => Some(ArrayKind::Point),
+        LINE_HANDLE => Some(ArrayKind::Line),
+        ARC_HANDLE => Some(ArrayKind::Arc),
+        _ => None,
+    }
 }
 
 pub(crate) fn handle_declarations(payload: &[u8]) -> Vec<(usize, String)> {
@@ -622,24 +627,39 @@ impl CurveIndex {
     }
 }
 
+/// The sketch entities of one lane by the record that states each.
+struct RecordEntities<'a> {
+    markers: HashMap<u64, &'a SketchInputEntity>,
+    by_marker: &'a HashMap<&'a str, &'a SketchEntity>,
+    by_list_record: HashMap<usize, &'a SketchEntity>,
+}
+
+impl<'a> RecordEntities<'a> {
+    fn marker(&self, record: usize) -> Option<&'a SketchInputEntity> {
+        self.markers.get(&u64::try_from(record).ok()?).copied()
+    }
+
+    fn entity(&self, record: usize) -> Option<&'a SketchEntity> {
+        match self.marker(record) {
+            Some(marker) => self.by_marker.get(marker.id()).copied(),
+            None => self.by_list_record.get(&record).copied(),
+        }
+    }
+}
+
 fn point_locus_on_curves(
     payload: &[u8],
     sketch: &SketchTable,
     curves: &CurveIndex,
     slot: u16,
-    markers_by_offset: &HashMap<u64, &SketchInputEntity>,
-    entity_by_ref: &HashMap<&str, &SketchEntity>,
+    records: &RecordEntities<'_>,
 ) -> Option<SketchLocus> {
     let record = sketch.record(ArrayKind::Point, slot)?;
     let [u, v] = point_coordinates(payload, record)?;
     let target = [u * NATIVE_TO_IR, v * NATIVE_TO_IR];
     let tolerance = RELATIVE_TOLERANCE * target[0].abs().max(target[1].abs()).max(1.0);
     for &curve in curves.by_slot.get(&slot)? {
-        let Some(entity) = u64::try_from(curve)
-            .ok()
-            .and_then(|offset| markers_by_offset.get(&offset))
-            .and_then(|marker| entity_by_ref.get(marker.id()))
-        else {
+        let Some(entity) = records.entity(curve) else {
             continue;
         };
         for (at, role) in sketch_entity_locus_points(entity).into_iter().flatten() {
@@ -837,7 +857,7 @@ pub(super) fn project_relation_tables(
     lanes: &[FeatureInputLane],
 ) {
     project_relation_tables_with_cache(
-        None,
+        super::lane_cache::CachedLaneContext::default(),
         constraints,
         sketches_by_feature,
         sketch_entities,
@@ -846,12 +866,13 @@ pub(super) fn project_relation_tables(
 }
 
 pub(super) fn project_relation_tables_with_cache(
-    cache: Option<&super::lane_cache::LaneScanCache<'_>>,
+    context: super::lane_cache::CachedLaneContext<'_, '_>,
     constraints: &mut Vec<SketchConstraint>,
     sketches_by_feature: &HashMap<&str, &SketchId>,
     sketch_entities: &[SketchEntity],
     lanes: &[FeatureInputLane],
 ) {
+    let cache = context.cache;
     let tables = lanes
         .iter()
         .map(|lane| {
@@ -903,11 +924,22 @@ pub(super) fn project_relation_tables_with_cache(
     }
     for (lane, sketches) in lanes.iter().zip(&tables) {
         let lane_key = lane.key();
-        let markers_by_offset = lane
-            .sketch_entities
-            .iter()
-            .map(|marker| (marker.offset(), marker))
-            .collect::<HashMap<_, _>>();
+        let classes = context.exact.and_then(|exact| exact.known_tags(&lane.id));
+        let records = RecordEntities {
+            markers: lane
+                .sketch_entities
+                .iter()
+                .map(|marker| (marker.offset(), marker))
+                .collect(),
+            by_marker: &entity_by_ref,
+            by_list_record: sketch_entities
+                .iter()
+                .filter_map(|entity| {
+                    let record = entity.list_record.as_ref()?;
+                    (record.lane == lane_key).then_some((record.offset, entity))
+                })
+                .collect(),
+        };
         let mut lane_sketches = HashMap::<&str, BTreeMap<&SketchId, usize>>::new();
         for marker in &lane.sketch_entities {
             if let (Some(feature), Some(entity)) = (
@@ -925,7 +957,7 @@ pub(super) fn project_relation_tables_with_cache(
             if sketch.rows.is_empty() {
                 continue;
             }
-            let block_feature = block_feature(sketch, &markers_by_offset);
+            let block_feature = block_feature(sketch, &records);
             let curves = CurveIndex::new(&lane.native_payload, sketch);
             for row in &sketch.rows {
                 let row_identity = row_id(lane_key, row.offset);
@@ -938,16 +970,14 @@ pub(super) fn project_relation_tables_with_cache(
                 let mut resolved = Vec::new();
                 let mut owners = HashSet::new();
                 for operand in &row.operands {
-                    let kind = operand_kind(operand, &kinds);
+                    let kind = operand_kind(operand, &kinds, classes);
                     let record = kind.and_then(|kind| sketch.record(kind, operand.slot));
-                    let marker = record
-                        .and_then(|record| u64::try_from(record).ok())
-                        .and_then(|record| markers_by_offset.get(&record).copied());
+                    let marker = record.and_then(|record| records.marker(record));
                     if let Some(feature) = marker.and_then(|marker| marker.feature_ref.as_deref()) {
                         owners.insert(feature);
                     }
-                    let entity = marker
-                        .and_then(|marker| entity_by_ref.get(marker.id()))
+                    let entity = record
+                        .and_then(|record| records.entity(record))
                         .filter(|entity| kind.is_some() && geometry_kind(entity) == kind)
                         .map(|entity| entity.id().clone());
                     let locus = match kind {
@@ -956,8 +986,7 @@ pub(super) fn project_relation_tables_with_cache(
                             sketch,
                             &curves,
                             operand.slot,
-                            &markers_by_offset,
-                            &entity_by_ref,
+                            &records,
                         )
                         .or_else(|| entity.clone().map(SketchLocus::Entity)),
                         Some(_) => entity.clone().map(SketchLocus::Entity),
@@ -1035,10 +1064,7 @@ pub(super) fn project_relation_tables_with_cache(
     }
 }
 
-fn block_feature<'a>(
-    sketch: &SketchTable,
-    markers_by_offset: &HashMap<u64, &'a SketchInputEntity>,
-) -> Option<&'a str> {
+fn block_feature<'a>(sketch: &SketchTable, records: &RecordEntities<'a>) -> Option<&'a str> {
     let mut counts = BTreeMap::<&str, usize>::new();
     for &record in sketch
         .points
@@ -1046,9 +1072,8 @@ fn block_feature<'a>(
         .chain(&sketch.lines)
         .chain(&sketch.arcs)
     {
-        let feature = u64::try_from(record)
-            .ok()
-            .and_then(|offset| markers_by_offset.get(&offset))
+        let feature = records
+            .marker(record)
             .and_then(|marker| marker.feature_ref.as_deref());
         if let Some(feature) = feature {
             *counts.entry(feature).or_default() += 1;

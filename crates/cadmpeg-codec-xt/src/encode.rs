@@ -24,9 +24,10 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::{MeshProperty, TessellationId};
 use cadmpeg_parasolid::stream::{read as read_transmit_header, TransmitForm};
 use cadmpeg_parasolid::xt::encode::{
-    mesh_bodies, part_structure, pcurve_kind, stated_tessellations, writable_model, CarrierFamily,
-    EmitterProfile, MeshBodies, OccurrenceAssumption, OccurrenceOmission, OmissionReason,
-    OpaqueOmission, PartStructure, RestatedBodyKind, SchemaDiscriminant,
+    exact_edge_pcurve_uses, mesh_bodies, part_structure, pcurve_kind, stated_tessellations,
+    writable_model, CarrierFamily, EmitterProfile, MeshBodies, OccurrenceAssumption,
+    OccurrenceOmission, OmissionReason, OpaqueOmission, PartStructure, RestatedBodyKind,
+    SchemaDiscriminant,
 };
 use cadmpeg_parasolid::xt::file::{self, PreambleEntry};
 
@@ -56,6 +57,7 @@ fn emitter_profile() -> EmitterProfile<'static> {
         product_label: "XT",
         derived_seam_curve_prefix: None,
         line_edge_trims: true,
+        exact_edge_pcurves: false,
     }
 }
 
@@ -211,6 +213,7 @@ pub(crate) fn encode(
     let stream = writable.transmit_stream(&profile, &parts)?;
     let mut bytes = preamble(&stream)?;
     bytes.extend_from_slice(&stream);
+    let left_out = exact_edge_pcurve_uses(&writable.ir);
     let mut losses = Vec::new();
     losses.extend(counted_loss(
         XtLossCode::WriterProceduralReducedToCarrier,
@@ -269,6 +272,21 @@ pub(crate) fn encode(
             writable.degenerate_edge_curves.len()
         )));
     }
+    if let Some(first) = writable.point_edges.first() {
+        losses.push(XtLossCode::WriterDegenerateCurveOmitted.note(format!(
+            "the transmit stream states {} edge(s) that are one point as their vertex alone, \
+             first {first}; XT has no EDGE at a pole of a surface",
+            writable.point_edges.len()
+        )));
+    }
+    if let Some(first) = left_out.first() {
+        losses.push(XtLossCode::WriterPcurveOmitted.note(format!(
+            "the transmit stream omits the parameter-space curve of {} coedge(s) whose edge \
+             states a 3D curve and no tolerance, because only a FIN of an EDGE with a tolerance \
+             states a curve, first {first}",
+            left_out.len()
+        )));
+    }
     if let Some(first) = writable.dropped_edge_intervals.first() {
         losses.push(XtLossCode::WriterEdgeIntervalDropped.note(format!(
             "the transmit stream states the procedural carrier of {} edge(s) as its solved \
@@ -288,7 +306,11 @@ pub(crate) fn encode(
     ));
     losses.extend(counted_loss(
         XtLossCode::WriterPcurveFitted,
-        writable.fitted_pcurves.iter().map(|use_| use_.kind.clone()),
+        writable
+            .fitted_pcurves
+            .iter()
+            .filter(|use_| !left_out.iter().any(|coedge| coedge.as_str() == use_.coedge))
+            .map(|use_| use_.kind.clone()),
         "the transmit stream states {} polar parameter-space curve use(s) as B-curves fitted \
          on the same parameter, which no rational B-curve states exactly: {}",
     ));

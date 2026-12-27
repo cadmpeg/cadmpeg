@@ -141,16 +141,66 @@ fn resolved_adjacent_plane_selects_the_bound_reference_circle() {
         ref_direction: [1.0, 0.0, 0.0],
         radius: 1.0,
     };
-    let witness = fc05_cylinder_resolved_plane_witness(
+    let (witness, assumed) = fc05_cylinder_resolved_plane_witness(
         &scan,
         2,
         legacy,
         &ir,
         &crate::decode::source_carriers::SourceUnitCarriers::default(),
     );
+    assert!(!assumed);
     for (actual, expected) in witness.origin.into_iter().zip([1.0, 0.0, 0.5]) {
         assert!((actual - expected).abs() < 1.0e-12);
     }
+}
+
+#[test]
+fn a_cap_circle_on_two_rows_of_one_curve_id_gives_no_cylinder_witness() {
+    let mut scan = fc05_witness_scan();
+    scan.planes.outlines.push(crate::surface::OutlinePlane {
+        surface_id: 1,
+        origin: [0.0, 2.0, 0.0],
+        normal: cadmpeg_ir::units::UnitVector3::Y_AXIS,
+        u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+        offset: 5,
+    });
+    assert!(!super::super::fc05_cylinder_branch_witnesses(&scan).is_empty());
+    let mut second = scan.curves.topology_rows[0].clone();
+    second.faces[1] = std::num::NonZeroU32::new(3);
+    second.offset = 19;
+    scan.curves.topology_rows.push(second);
+    assert!(super::super::fc05_cylinder_branch_witnesses(&scan).is_empty());
+}
+
+#[test]
+fn a_cylinder_with_two_equal_positions_is_reported() {
+    let mut scan = fc05_witness_scan();
+    scan.planes.local_systems.clear();
+    scan.planes.outlines.push(crate::surface::OutlinePlane {
+        surface_id: 1,
+        origin: [0.0, 2.0, 0.0],
+        normal: cadmpeg_ir::units::UnitVector3::Y_AXIS,
+        u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+        offset: 5,
+    });
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    let mut losses = Vec::new();
+    crate::decode::with_service_context(|ctx| {
+        crate::decode::surfaces::transfer_fc05_cap_circles(
+            ctx,
+            &scan,
+            &mut ir,
+            &mut cadmpeg_ir::annotations::AnnotationBuilder::new(),
+            &mut losses,
+            &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
+        )
+    })
+    .expect("transfer the cap circle");
+    assert_eq!(ir.geometry.surfaces.len(), 1);
+    assert_eq!(
+        losses.iter().map(|loss| &loss.code).collect::<Vec<_>>(),
+        [&crate::loss::CreoLossCode::CylinderPositionAssumed.kind()]
+    );
 }
 
 fn stored_frame_branch_scan(with_pcurve: bool) -> crate::container::ContainerScan<'static> {

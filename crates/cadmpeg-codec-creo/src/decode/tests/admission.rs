@@ -377,6 +377,13 @@ fn disagreeing_operation_states_do_not_fall_back_to_schema_operations() {
     );
     let result = crate::test_support::decode_prt(&data);
     assert!(design::find_feature(result.ir(), 4).is_none());
+    let code = crate::loss::CreoLossCode::FeatureStateSelectionUnresolved.kind();
+    let named = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == code && loss.message.ends_with(": 4"));
+    assert_eq!(named.count(), 1);
 }
 
 #[test]

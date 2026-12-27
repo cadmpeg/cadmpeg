@@ -40,6 +40,18 @@ class LossCodes(harness.FixtureCase):
                           "assert!(codes.contains(&F3dLossCode::ComponentDefinitionRevised));\n"})
         self.assertEqual(harness.statuses(harness.run_check(check, self.repo.context())), ["PASS"])
 
+    def test_test_that_names_the_code_text_passes(self) -> None:
+        after = AFTER + ("impl F3dLossCode {\n    fn as_str(self) -> &'static str {\n        match self {\n"
+                         "            Self::ComponentDefinitionRevised => {\n"
+                         '                "component.definition-revised"\n            }\n'
+                         "        }\n    }\n}\n")
+        test = "crates/cadmpeg-codec-f3d/src/design/tests.rs"
+        for text, status in (("component.definition-revised", "PASS"),
+                             ("component.definition-revised-twice", "WARN")):
+            self.repo.commit({LOSS: after, test: f'assert_eq!(code.local_code(), "{text}");\n'})
+            results = harness.run_check(check, self.repo.context())
+            self.assertEqual(harness.statuses(results), [status], text)
+
     def test_untracked_test_counts(self) -> None:
         self.repo.commit({LOSS: AFTER})
         self.repo.write({"crates/cadmpeg-codec-f3d/src/meta/tests.rs":
