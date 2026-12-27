@@ -1445,7 +1445,7 @@ BOUNDED 143,0,1,1,11;"
             reports_text(
                 result.report(),
                 IgesLossCode::GeometryNotProjected,
-                "boundary loops are not simple"
+                "boundary loop is not a simple closed carrier"
             ),
             "{joint}: {:#?}",
             result.report().losses
