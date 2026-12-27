@@ -287,11 +287,7 @@ fn cube_with_face_pcurves(position: Point3, axis: Vector3) -> (CadIr, Annotation
             },
             metadata: PcurveMetadata::default(),
         });
-        coedge.pcurves.push(PcurveUse {
-            pcurve,
-            isoparametric: None,
-            parameter_range: None,
-        });
+        coedge.pcurves.push(PcurveUse::new(pcurve));
     }
     let mut builder = AnnotationBuilder::new();
     for curve in &ir.geometry.curves {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Component occurrences that a Remove takes out of the product.
 
-use crate::design::decode::scopes::shared_frames::zeros_in;
+use cadmpeg_f3d_native::bytes::zeros_in;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::container::ContainerRole;
@@ -685,6 +685,30 @@ pub(super) struct RemovalKey<'a> {
     pub(super) kind_end: usize,
 }
 
+impl RemovalKey<'_> {
+    /// The relation that the reference before the key of `record` names, and
+    /// whether [`PREFIX_ZEROS`] alone stand before that reference. `typed`
+    /// admits a reference that states its type.
+    pub(super) fn source_relation(&self, record: &[u8], typed: bool) -> Option<(u64, bool)> {
+        [PLAIN_REFERENCE_LEN, TYPED_LOCAL_REFERENCE_LEN]
+            .into_iter()
+            .take(1 + usize::from(typed))
+            .find_map(|width| {
+                let start = self.at.checked_sub(width)?;
+                let mut at = start;
+                let (relation, inline) = take_reference(record, &mut at)?.into_local()?;
+                (at == self.at
+                    && inline.is_none_or(|guid| {
+                        guid.eq_ignore_ascii_case(DERIVED_INSTANCE_RELATION_TYPE_GUID)
+                    }))
+                .then(|| {
+                    let known = start == PREFIX_ZEROS.end && zeros_in(record, PREFIX_ZEROS);
+                    (relation, known)
+                })
+            })
+    }
+}
+
 /// Read the occurrence key of a `RemoveInstance` record without its paired
 /// header. The key, seven zero bytes, the history state and the localized item
 /// kind are contiguous, and the record has one such run.
@@ -712,30 +736,13 @@ pub(super) fn removal_key(record: &[u8]) -> Option<RemovalKey<'_>> {
 /// reference stands before the occurrence key, and the item tail ends the
 /// record. `form` is the form of the item tail, when the stream states one.
 fn read_removal(record: &[u8], form: Option<ItemForm>) -> Option<Removal> {
-    let RemovalKey {
-        at: key_at,
-        key,
-        kind_end,
-    } = removal_key(record)?;
-    if !key.chars().eq(NULL_KEY.chars()) {
+    let removal = removal_key(record)?;
+    if !removal.key.chars().eq(NULL_KEY.chars()) {
         return Some(Removal::Moved);
     }
     let form = form?;
-    let state = item_tail_flags(record, kind_end, record.len(), form)?;
-    let ending_at_key = |width: usize| {
-        let start = key_at.checked_sub(width)?;
-        let mut at = start;
-        let (relation, inline) = take_reference(record, &mut at)?.into_local()?;
-        (at == key_at
-            && inline
-                .is_none_or(|guid| guid.eq_ignore_ascii_case(DERIVED_INSTANCE_RELATION_TYPE_GUID)))
-        .then_some((relation, start))
-    };
-    let relation = ending_at_key(PLAIN_REFERENCE_LEN).or_else(|| {
-        (form == ItemForm::Unslotted)
-            .then(|| ending_at_key(TYPED_LOCAL_REFERENCE_LEN))
-            .flatten()
-    });
+    let state = item_tail_flags(record, removal.kind_end, record.len(), form)?;
+    let relation = removal.source_relation(record, form == ItemForm::Unslotted);
     if state.suppressed() || state.rolled_back {
         return Some(Removal::Inactive {
             state,
@@ -743,12 +750,12 @@ fn read_removal(record: &[u8], form: Option<ItemForm>) -> Option<Removal> {
             form,
         });
     }
-    let (relation, start) = relation?;
+    let (relation, known_prefix) = relation?;
     Some(Removal::Applied {
         relation,
         form,
         state,
-        other_prefix: start != PREFIX_ZEROS.end || !zeros_in(record, PREFIX_ZEROS),
+        other_prefix: !known_prefix,
     })
 }
 

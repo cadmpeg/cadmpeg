@@ -161,7 +161,11 @@ impl<'a, C: Copy> StateChains<'a, C> {
             next = self.walk(at).base;
         }
         evaluations.reverse();
-        Ok(StateChain { root, evaluations })
+        Ok(StateChain {
+            root,
+            evaluations,
+            ..StateChain::new()
+        })
     }
 
     /// The number of evaluations with content in the chain of the evaluation at

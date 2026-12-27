@@ -133,6 +133,17 @@ impl SolvedCurveGeometry {
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         scale: PositiveReal,
     ) -> Result<(), ScalingError> {
+        let Self::Transformed(placed) = self else {
+            return self.scale_leaf(scale).map_err(ScalingError::from);
+        };
+        let basis = placed.basis.as_mut();
+        scale_placement(ctx, &mut placed.transform, scale, || {
+            basis.scale_in_place(ctx, scale)
+        })
+    }
+
+    // Kept apart: its large frame must not repeat at each level of a placement.
+    fn scale_leaf(&mut self, scale: PositiveReal) -> Result<(), ScaleRefusal> {
         match self {
             Self::Line(line) => *line = scaled_line(line, scale)?,
             Self::Circle(circle) => *circle = scaled_circle(circle, scale)?,
@@ -152,13 +163,7 @@ impl SolvedCurveGeometry {
                 .scale_points(scale)
                 .map_err(ScaleRefusal::ControlPoints)?,
             Self::Polyline(value) => value.scale_points(scale).map_err(ScaleRefusal::Samples)?,
-            Self::Transformed(placed) => {
-                let basis = placed.basis.as_mut();
-                scale_placement(ctx, &mut placed.transform, scale, || {
-                    basis.scale_in_place(ctx, scale)
-                })?;
-            }
-            Self::Composite { .. } | Self::Unknown { .. } => {}
+            Self::Transformed(_) | Self::Composite { .. } | Self::Unknown { .. } => {}
         }
         Ok(())
     }
@@ -293,6 +298,17 @@ impl SolvedSurfaceGeometry {
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         scale: PositiveReal,
     ) -> Result<(), ScalingError> {
+        let Self::Transformed(placed) = self else {
+            return self.scale_leaf(scale).map_err(ScalingError::from);
+        };
+        let basis = placed.basis.as_mut();
+        scale_placement(ctx, &mut placed.transform, scale, || {
+            basis.scale_in_place(ctx, scale)
+        })
+    }
+
+    // Kept apart: its large frame must not repeat at each level of a placement.
+    fn scale_leaf(&mut self, scale: PositiveReal) -> Result<(), ScaleRefusal> {
         match self {
             Self::Plane(plane) => *plane = scaled_plane(plane, scale)?,
             Self::Cylinder(cylinder) => *cylinder = scaled_cylinder(cylinder, scale)?,
@@ -301,13 +317,7 @@ impl SolvedSurfaceGeometry {
             Self::Torus(torus) => *torus = scaled_torus(torus, scale)?,
             Self::Nurbs(value) => scale_nurbs_surface(value, scale)?,
             Self::Polygonal(value) => value.scale_points(scale).map_err(ScaleRefusal::Samples)?,
-            Self::Transformed(placed) => {
-                let basis = placed.basis.as_mut();
-                scale_placement(ctx, &mut placed.transform, scale, || {
-                    basis.scale_in_place(ctx, scale)
-                })?;
-            }
-            Self::Unknown { .. } => {}
+            Self::Transformed(_) | Self::Unknown { .. } => {}
         }
         Ok(())
     }
