@@ -406,9 +406,7 @@ pub(crate) fn definition_record_with_userdata(
     payload: &DefinitionPayload,
     userdata: &[u8],
 ) -> Vec<u8> {
-    let mut uuid_body = INSTANCE_DEFINITION_CLASS.to_vec();
-    uuid_body.extend(crc32fast::hash(&INSTANCE_DEFINITION_CLASS).to_le_bytes());
-    let uuid = long_chunk(archive, 0x0002_fffb, &uuid_body);
+    let uuid = crc_chunk(archive, 0x0002_fffb, &INSTANCE_DEFINITION_CLASS);
     let anonymous = 0..payload.len();
     let children = match &payload.form {
         DefinitionPayloadForm::Legacy { children } => children.as_slice(),
@@ -422,6 +420,30 @@ pub(crate) fn definition_record_with_userdata(
         &[uuid, class_data, userdata.to_vec(), class_end].concat(),
     );
     nested_crc_chunk(archive, 0x2000_8076, &class)
+}
+
+/// The record of a static version 6 definition from its component, unit and closing fields.
+pub(crate) fn static_definition_record(
+    archive: ArchiveVersion,
+    component: &[u8],
+    units: &[u8],
+    tail: &[u8],
+) -> Vec<u8> {
+    let kind = 1_u32.to_le_bytes();
+    let units_start = component.len() + kind.len();
+    let bytes = anonymous_chunk_excluding(
+        archive,
+        0,
+        &[component, &kind, units, tail].concat(),
+        &[0..component.len(), units_start..units_start + units.len()],
+    );
+    definition_record(
+        archive,
+        &DefinitionPayload {
+            bytes,
+            form: DefinitionPayloadForm::Anonymous,
+        },
+    )
 }
 
 pub(crate) fn v5_definition_payload(
@@ -666,9 +688,7 @@ pub(crate) fn class_wrapper_with_userdata(
     payload: &[u8],
     userdata: &[u8],
 ) -> Vec<u8> {
-    let mut uuid_body = class_uuid.to_vec();
-    uuid_body.extend(crc32fast::hash(&uuid_body).to_le_bytes());
-    let uuid = long_chunk(archive, 0x0002_fffb, &uuid_body);
+    let uuid = crc_chunk(archive, 0x0002_fffb, &class_uuid);
     let class_data = crc_chunk(archive, 0x0002_fffc, payload);
     let class_end = short_chunk(archive, 0x8002_7fff, 0);
     long_chunk(
@@ -770,6 +790,47 @@ pub(crate) fn class_userdata_v2_with_class_and_item_direct_payload(
     ]
     .concat();
     framed_class_userdata(archive, &header_body, userdata_body)
+}
+
+/// The fields that every annotation record of archives 2 to 5 holds.
+pub(crate) struct LegacyAnnotation<'a> {
+    pub(crate) kind: i32,
+    pub(crate) plane: Vec<u8>,
+    pub(crate) points: &'a [[f64; 2]],
+    pub(crate) text: &'a str,
+    pub(crate) user_positioned: i32,
+    pub(crate) style_index: i32,
+}
+
+impl LegacyAnnotation<'_> {
+    pub(crate) fn fields(&self) -> Vec<u8> {
+        let mut bytes = self.kind.to_le_bytes().to_vec();
+        bytes.extend(0_i32.to_le_bytes());
+        bytes.extend(&self.plane);
+        super::push_counted_points(&mut bytes, self.points);
+        bytes.extend(utf16_bytes(self.text));
+        bytes.extend(self.user_positioned.to_le_bytes());
+        bytes.extend(self.style_index.to_le_bytes());
+        bytes.extend(1.5_f64.to_le_bytes());
+        bytes
+    }
+
+    /// The version 1.3 chunk: the fields and what the later minors added.
+    pub(crate) fn chunk(
+        &self,
+        archive: ArchiveVersion,
+        justification: i32,
+        scaled: bool,
+        formula: &str,
+        end: [i32; 2],
+    ) -> Vec<u8> {
+        let mut bytes = self.fields();
+        bytes.extend(justification.to_le_bytes());
+        bytes.push(u8::from(scaled));
+        bytes.extend(utf16_bytes(formula));
+        bytes.extend(end.into_iter().flat_map(i32::to_le_bytes));
+        anonymous_chunk(archive, 3, &bytes)
+    }
 }
 
 pub(crate) fn mesh_parameters(archive: ArchiveVersion) -> Vec<u8> {
