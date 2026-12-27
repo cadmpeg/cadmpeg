@@ -952,6 +952,7 @@ pub(crate) fn f3d_with_sketch_annotation_records(
             .position(|bytes| bytes == stated)
             .expect("the second dimension");
         bulk[at..at + stated.len()].copy_from_slice(&localized);
+        name_owners_in_sketch_scope(&mut bulk, &mut records, &[1200, 1203]);
     }
     let offset = |index| {
         usize::try_from(
@@ -1063,16 +1064,6 @@ pub(crate) fn f3d_with_sketch_annotation_records(
     }
     insert_frame_in_preceding_companion(&mut bulk, &mut records, &inserted);
     records.extend(position_at.map(|at| (500, at)));
-    if case == SketchAnnotationCase::LocalizedKind {
-        super::streams_fixture::append_parameter_scope(
-            &mut bulk,
-            &mut records,
-            b"260",
-            1100,
-            &[1200, 1203],
-            "Sketch",
-        );
-    }
     records.sort_by_key(|(_, offset)| *offset);
     let meta = design_metastream_with_records(&types, &records);
     let mut smbh = synthetic_geometry_smbh();
@@ -1082,6 +1073,25 @@ pub(crate) fn f3d_with_sketch_annotation_records(
         .expect("synthetic kernel tolerance");
     smbh[stated..stated + 8].copy_from_slice(&resabs.to_le_bytes());
     f3d_with_smbh_and_instance_properties_and_design_with_metastream(&smbh, &[], &bulk, &meta)
+}
+
+/// Adds the owners to the references of the generated `Sketch` scope.
+fn name_owners_in_sketch_scope(bulk: &mut Vec<u8>, records: &mut [(u64, u64)], owners: &[u32]) {
+    let (_, scope) = *records.iter().find(|(record, _)| *record == 1100).unwrap();
+    let count_at = usize::try_from(scope).unwrap() + 21;
+    let count = u32::from_le_bytes(bulk[count_at..count_at + 4].try_into().unwrap());
+    let mut references = Vec::new();
+    for owner in owners {
+        crate::test_support::push_marked_reference(&mut references, *owner);
+    }
+    let added = u32::try_from(owners.len()).unwrap();
+    bulk[count_at..count_at + 4].copy_from_slice(&(count + added).to_le_bytes());
+    let end = count_at + 4 + 11 * usize::try_from(count).unwrap();
+    let growth = u64::try_from(references.len()).unwrap();
+    bulk.splice(end..end, references);
+    for (_, offset) in records {
+        *offset += if *offset > scope { growth } else { 0 };
+    }
 }
 
 fn insert_frame_in_preceding_companion(

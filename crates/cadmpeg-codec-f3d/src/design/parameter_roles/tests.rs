@@ -66,6 +66,7 @@ fn pattern() -> (SketchRelation, u32) {
 
 fn text(height: u32) -> SketchText {
     let mut text = neutral_text_record();
+    text.id = format!("{STREAM}:sketch-text#20");
     text.layout = SketchTextLayout::TextexTag {
         width_factor: cadmpeg_ir::scalar::NonNegativeReal::new(1.0).unwrap(),
         alignment: None,

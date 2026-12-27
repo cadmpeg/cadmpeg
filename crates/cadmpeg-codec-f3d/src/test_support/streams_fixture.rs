@@ -1799,7 +1799,7 @@ pub(super) fn append_parameter_scope(
     records: &mut Vec<(u64, u64)>,
     class_tag: &[u8; 3],
     scope_record: u32,
-    owner_records: &[u32],
+    owner_record: u32,
     name: &str,
 ) {
     records.push((
@@ -1810,12 +1810,10 @@ pub(super) fn append_parameter_scope(
     out.extend_from_slice(class_tag);
     out.extend_from_slice(&scope_record.to_le_bytes());
     out.extend_from_slice(&[0; 10]);
-    out.extend_from_slice(&u32::try_from(owner_records.len()).unwrap().to_le_bytes());
-    for owner_record in owner_records {
-        out.push(1);
-        out.extend_from_slice(&owner_record.to_le_bytes());
-        out.extend_from_slice(&[0; 6]);
-    }
+    out.extend_from_slice(&1_u32.to_le_bytes());
+    out.push(1);
+    out.extend_from_slice(&owner_record.to_le_bytes());
+    out.extend_from_slice(&[0; 6]);
     out.extend_from_slice(&1_u32.to_le_bytes());
     lp_utf16(out, name);
     let mut tail = [0_u8; 78];
