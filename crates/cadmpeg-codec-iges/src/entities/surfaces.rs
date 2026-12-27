@@ -4,8 +4,9 @@
 pub(super) mod offset_side;
 
 use super::composite::{
-    bounded_nurbs_for_curve_with_tolerance, bounded_parameter_range_for_curve, curve_carrier_id,
-    curve_carrier_sequence, reverse_nurbs, CompositeIndex,
+    bounded_nurbs_for_curve, bounded_nurbs_for_curve_with_tolerance,
+    bounded_parameter_range_for_curve, curve_carrier_id, curve_carrier_sequence, reverse_nurbs,
+    CompositeIndex,
 };
 use super::curve_conversion::turn_arc;
 use super::directrix_file_interval;
@@ -2270,25 +2271,20 @@ pub(super) fn project(
             );
             continue;
         };
-        let directrix_carrier = match bounded_nurbs_for_curve_with_tolerance(
-            ir,
-            &directrix_id,
-            Some(global.minimum_resolution_mm()),
-            ctx,
-            Some(&composite_index),
-        ) {
-            Ok(carrier) => carrier,
-            Err(error) => {
-                let error = error.non_resource()?;
-                super::push_geometry_loss(
-                    &mut losses,
-                    entry,
-                    Cause::Undecoded,
-                    format_args!("the directrix states no NURBS carrier: {error}"),
-                );
-                continue;
-            }
-        };
+        let directrix_carrier =
+            match bounded_nurbs_for_curve(ir, &directrix_id, ctx, Some(&composite_index)) {
+                Ok(carrier) => carrier,
+                Err(error) => {
+                    let error = error.non_resource()?;
+                    super::push_geometry_loss(
+                        &mut losses,
+                        entry,
+                        Cause::Undecoded,
+                        format_args!("the directrix states no NURBS carrier: {error}"),
+                    );
+                    continue;
+                }
+            };
         let Some((directrix, cached_interval)) = directrix_carrier else {
             let Some((directrix_geometry, carrier_interval)) = bounded_evaluable_curve(
                 ir,
@@ -2617,25 +2613,20 @@ pub(super) fn project(
             );
             continue;
         };
-        let generatrix_carrier = match bounded_nurbs_for_curve_with_tolerance(
-            ir,
-            &generatrix_id,
-            Some(global.minimum_resolution_mm()),
-            ctx,
-            Some(&composite_index),
-        ) {
-            Ok(carrier) => carrier,
-            Err(error) => {
-                let error = error.non_resource()?;
-                super::push_geometry_loss(
-                    &mut losses,
-                    entry,
-                    Cause::Undecoded,
-                    format_args!("the generatrix states no NURBS carrier: {error}"),
-                );
-                continue;
-            }
-        };
+        let generatrix_carrier =
+            match bounded_nurbs_for_curve(ir, &generatrix_id, ctx, Some(&composite_index)) {
+                Ok(carrier) => carrier,
+                Err(error) => {
+                    let error = error.non_resource()?;
+                    super::push_geometry_loss(
+                        &mut losses,
+                        entry,
+                        Cause::Undecoded,
+                        format_args!("the generatrix states no NURBS carrier: {error}"),
+                    );
+                    continue;
+                }
+            };
         let Some((generatrix, cached_interval)) = generatrix_carrier else {
             let Some((directrix_geometry, carrier_interval)) = bounded_evaluable_curve(
                 ir,

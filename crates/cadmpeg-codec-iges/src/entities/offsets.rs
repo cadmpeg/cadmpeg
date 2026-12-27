@@ -1150,7 +1150,7 @@ pub(super) fn project(
             });
         }
 
-        let staged = match FreeEdge::stage(
+        let staged = match FreeEdge::stage_with(
             ctx,
             "iges_geometry_offsets",
             entry,
@@ -1161,6 +1161,7 @@ pub(super) fn project(
                 parameter_range: Some([start, end]),
                 tolerance: None,
             },
+            crate::ids::Stem::part,
         ) {
             Ok(staged) => staged,
             Err(error) => {

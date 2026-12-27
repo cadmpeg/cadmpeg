@@ -2714,6 +2714,8 @@ pub(crate) fn project_geometry(
                 CodecError::malformed("CircleCurve.radius must be positive and finite")
             })?,
         );
+        let closed = angle == std::f64::consts::TAU
+            && points_coincide(start.get(), end.get(), global.minimum_resolution_mm());
         let staged = FreeEdge::stage(
             ctx,
             GEOMETRY_OPERATION,
@@ -2721,7 +2723,7 @@ pub(crate) fn project_geometry(
             CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)),
             FreeSpan {
                 start,
-                end: (angle != std::f64::consts::TAU).then_some(end),
+                end: (!closed).then_some(end),
                 parameter_range: Some([0.0, angle]),
                 tolerance: None,
             },

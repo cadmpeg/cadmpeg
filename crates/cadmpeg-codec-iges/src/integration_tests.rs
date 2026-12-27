@@ -1063,7 +1063,7 @@ fn writer_replay_of_degraded_decode_output_writes_the_empty_file() {
     assert!(
         losses
             .iter()
-            .any(|loss| loss.code.to_string() == "export/output.empty"),
+            .any(|loss| loss.code == crate::loss::IgesLossCode::WriterOpenShellUnjoined.kind()),
         "{losses:#?}"
     );
 }

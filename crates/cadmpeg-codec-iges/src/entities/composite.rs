@@ -916,7 +916,6 @@ fn bounded_nurbs(
     )
 }
 
-#[cfg(test)]
 pub(super) fn bounded_nurbs_for_curve(
     ir: &CadIr,
     curve_id: &CurveId,
