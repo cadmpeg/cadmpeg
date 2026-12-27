@@ -210,7 +210,7 @@ fn removal_tail(moved: &[u8], key: &str) -> Vec<u8> {
 /// Nodes whose groups 81 and 82 name the bodies 91 and 92 with the placements
 /// `placements`, and whose removal scopes remove the bodies of the groups
 /// `removed`.
-fn moving_groups(placements: [Placement; 2], removed: [u64; 2]) -> PasteNodes {
+fn moving_groups(placements: &[Placement; 2], removed: [u64; 2]) -> PasteNodes {
     let source = |value| Located { value, offset: 7 };
     let groups = [(81, 91), (82, 92)].into_iter().zip(placements);
     PasteNodes {
@@ -218,6 +218,7 @@ fn moving_groups(placements: [Placement; 2], removed: [u64; 2]) -> PasteNodes {
             groups: groups
                 .map(|((group, body), placement)| {
                     let source = source(body);
+                    let placement = placement.clone();
                     (group, MoveGroup { source, placement })
                 })
                 .collect(),
@@ -227,13 +228,15 @@ fn moving_groups(placements: [Placement; 2], removed: [u64; 2]) -> PasteNodes {
     }
 }
 
-const EQUAL: Placement = Placement::Between {
-    object: 50,
-    placements: placements(SketchPlacementMatrix::IDENTITY),
-};
+fn equal() -> Placement {
+    Placement::Between {
+        object: 50,
+        placements: Box::new(placements(SketchPlacementMatrix::IDENTITY)),
+    }
+}
 
 /// The placement `target` and the identity as the placement of the source.
-const fn placements(target: SketchPlacementMatrix) -> DesignMovePlacements {
+fn placements(target: SketchPlacementMatrix) -> DesignMovePlacements {
     DesignMovePlacements {
         target: Located {
             value: target,
@@ -261,18 +264,21 @@ fn a_cut_paste_without_entries_takes_its_sources_from_its_groups() {
     let unplaced = |value| DesignMovedBody::unplaced(source(value));
     let shift = crate::test_support::translation(3.0, 0.0, 0.0);
     let apart = placements(shift.try_into().unwrap());
-    let between = |object, placements| Placement::Between { object, placements };
+    let between = |object, placements| Placement::Between {
+        object,
+        placements: Box::new(placements),
+    };
     for (placements, bodies) in [
-        ([EQUAL, EQUAL], [placed(91), placed(92)]),
-        ([Placement::Kept, EQUAL], [placed(91), placed(92)]),
+        ([equal(), equal()], [placed(91), placed(92)]),
+        ([Placement::Kept, equal()], [placed(91), placed(92)]),
         (
-            [EQUAL, between(50, apart)],
+            [equal(), between(50, apart)],
             [placed(91), DesignMovedBody::between(source(92), apart)],
         ),
-        ([between(49, apart), EQUAL], [unplaced(91), placed(92)]),
-        ([Placement::Unread, EQUAL], [unplaced(91), placed(92)]),
+        ([between(49, apart), equal()], [unplaced(91), placed(92)]),
+        ([Placement::Unread, equal()], [unplaced(91), placed(92)]),
     ] {
-        let nodes = moving_groups(placements, [81, 82]);
+        let nodes = moving_groups(&placements, [81, 82]);
         assert_eq!(
             moved(&nodes, &removal_tail(&EMPTY_LISTS, REMOVAL_KEY)),
             (bodies.to_vec(), vec![paired.clone(), paired.clone()]),
@@ -290,7 +296,7 @@ fn a_cut_paste_whose_removals_name_other_bodies_states_no_source() {
     let tail = removal_tail(&EMPTY_LISTS, REMOVAL_KEY);
     for removed in [[82, 81], [81, 81], [81, 85]] {
         assert_eq!(
-            moved(&moving_groups([EQUAL; 2], removed), &tail),
+            moved(&moving_groups(&[equal(), equal()], removed), &tail),
             (vec![], losses.clone()),
             "{removed:?}"
         );
@@ -324,7 +330,7 @@ fn moved_lists((origins, joints): (u32, u32), flag: u8, map: &[u8], last: u32) -
 
 #[test]
 fn a_cut_paste_reports_each_list_of_objects_that_move_with_its_bodies() {
-    let nodes = moving_groups([EQUAL; 2], [81, 82]);
+    let nodes = moving_groups(&[equal(), equal()], [81, 82]);
     let origins = "the joint origins that move with the bodies (2 in timeline object 50, DR-5490)";
     let joints = "the joints that move with the bodies (3 in timeline object 50, DR-5490)";
     for (counts, omitted) in [
@@ -350,7 +356,7 @@ fn a_cut_paste_reports_each_list_of_objects_that_move_with_its_bodies() {
 
 #[test]
 fn a_cut_paste_closes_on_its_removal_key_after_the_moved_joint_origins() {
-    let nodes = moving_groups([EQUAL; 2], [81, 82]);
+    let nodes = moving_groups(&[equal(), equal()], [81, 82]);
     let read = |tail: &[u8]| moved(&nodes, tail).0.len();
     for (lists, key, bodies) in [
         (moved_lists((1, 1), 1, &[], 0), REMOVAL_KEY, 2),

@@ -82,8 +82,8 @@ pub(in crate::design::decode::scopes) struct MoveGroups {
 }
 
 impl MoveGroups {
-    pub(super) fn group(&self, group: u64) -> Option<MoveGroup> {
-        self.groups.get(&group).copied()
+    pub(super) fn group(&self, group: u64) -> Option<&MoveGroup> {
+        self.groups.get(&group)
     }
 
     /// The Design entity suffix of the body that the removal scope `scope`
@@ -93,14 +93,13 @@ impl MoveGroups {
     }
 }
 
-#[derive(Clone, Copy)]
 pub(super) struct MoveGroup {
     pub(super) source: Located<u64>,
     pub(super) placement: Placement,
 }
 
 /// What the two locator slots of a body group say about the move of its body.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) enum Placement {
     /// Both slots are null: the body stays in its component.
     Kept,
@@ -108,7 +107,7 @@ pub(super) enum Placement {
     /// the paste object `object`.
     Between {
         object: u64,
-        placements: DesignMovePlacements,
+        placements: Box<DesignMovePlacements>,
     },
     Unread,
 }
@@ -182,7 +181,7 @@ fn placement(
             let (other, source) = locator(source)?;
             (object == other).then_some(Placement::Between {
                 object,
-                placements: DesignMovePlacements { target, source },
+                placements: Box::new(DesignMovePlacements { target, source }),
             })
         }
         _ => None,

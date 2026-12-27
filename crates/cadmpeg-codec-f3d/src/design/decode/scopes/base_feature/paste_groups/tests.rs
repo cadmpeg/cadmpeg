@@ -131,11 +131,11 @@ impl Stream {
 }
 
 /// The object and the two placements that a group states.
-fn between(placement: Placement) -> Option<(u64, [SketchPlacementMatrix; 2])> {
+fn between(placement: &Placement) -> Option<(u64, [SketchPlacementMatrix; 2])> {
     let Placement::Between { object, placements } = placement else {
         return None;
     };
-    Some((object, [placements.target.value, placements.source.value]))
+    Some((*object, [placements.target.value, placements.source.value]))
 }
 
 fn matrix(offset: Option<f64>) -> SketchPlacementMatrix {
@@ -160,11 +160,12 @@ fn a_body_group_names_its_source_and_the_placements_of_two_occurrences() {
         stream.group([Some(37), Some(38)]);
         stream.locator(37, target.0, target.1, target.2);
         stream.locator(38, source.0, source.1, source.2);
-        let group = stream.moves().group(39).expect("the group");
+        let moves = stream.moves();
+        let group = moves.group(39).expect("the group");
         assert_eq!(group.source.value, 50);
         assert_eq!(group.source.offset, u64_from_index(stream.body_at));
         assert_eq!(
-            between(group.placement),
+            between(&group.placement),
             read.then(|| (OBJECT, [matrix(target.1), matrix(source.1)])),
             "{target:?} {source:?}"
         );
@@ -179,13 +180,14 @@ fn each_version_of_a_locator_stores_its_placement() {
             stream.group([Some(37), Some(38)]);
             stream.locator_of(version, 37, OBJECT, target, &[1, 0, 0, 0, 0, 0]);
             stream.locator_of(version, 38, OBJECT, source, &[1, 0, 0, 0, 0, 0]);
-            let group = stream.moves().group(39).expect("the group");
+            let moves = stream.moves();
+            let group = moves.group(39).expect("the group");
             assert_eq!(
-                between(group.placement),
+                between(&group.placement),
                 Some((OBJECT, [matrix(target), matrix(source)])),
                 "{version}"
             );
-            let Placement::Between { placements, .. } = group.placement else {
+            let Placement::Between { placements, .. } = &group.placement else {
                 panic!("expected two placements")
             };
             for (placement, stored) in [(placements.target, target), (placements.source, source)] {
@@ -206,7 +208,8 @@ fn a_body_group_with_null_locator_slots_keeps_its_body_in_place() {
         let mut stream = Stream::new();
         stream.group(slots);
         stream.locator(37, OBJECT, None, &[0; 6]);
-        let group = stream.moves().group(39).expect("the group");
+        let moves = stream.moves();
+        let group = moves.group(39).expect("the group");
         assert_eq!(group.source.value, 50);
         assert_eq!(group.placement, placement, "{slots:?}");
     }
