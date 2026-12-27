@@ -500,3 +500,19 @@ fn surface_foot_flat_zone_contraction_and_fair_share_parity() {
         }
     }
 }
+
+#[test]
+fn rounding_at_preserves_nan_ignoring_max_semantics() {
+    assert_eq!(
+        rounding_at(Point3::new(10.0, 20.0, f64::NAN), 1.0).to_bits(),
+        (64.0 * f64::EPSILON * 20.0).to_bits()
+    );
+    assert_eq!(
+        rounding_at(Point3::new(10.0, f64::NAN, 5.0), 1.0).to_bits(),
+        (64.0 * f64::EPSILON * 10.0).to_bits()
+    );
+    assert_eq!(
+        rounding_at(Point3::new(10.0, 20.0, f64::NAN), f64::NAN).to_bits(),
+        (64.0 * f64::EPSILON * 20.0).to_bits()
+    );
+}

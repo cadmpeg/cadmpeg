@@ -142,22 +142,22 @@ impl ProceduralChart<'_> {
 }
 
 #[derive(Default)]
-pub(super) struct RefineCache {
+pub(super) struct RefineCache<'a> {
     pub(super) span_hint: Option<(usize, usize)>,
-    pub(super) patch: Option<crate::canonical::column::LocalSurfacePatch>,
+    pub(super) patch: Option<crate::canonical::column::LocalSurfacePatch<'a>>,
 }
 
 /// The foot of `point` on `chart` from `start`, whose points are exact to
 /// `noise`: its parameters and its surface point. `None` when the chart has no
 /// value at `start`.
-pub(super) fn refine(
-    chart: &Chart<'_>,
+pub(super) fn refine<'a>(
+    chart: &Chart<'a>,
     eval: &Eval<'_, '_>,
     point: Point3,
     start: [f64; 2],
     axes: [FootAxis; 2],
     noise: f64,
-    RefineCache { span_hint, patch }: &mut RefineCache,
+    RefineCache { span_hint, patch }: &mut RefineCache<'a>,
 ) -> Measure<Option<([f64; 2], Point3)>> {
     let [Some(u), Some(v)] = start.map(FiniteReal::new) else {
         return Ok(None);

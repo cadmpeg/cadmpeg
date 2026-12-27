@@ -950,12 +950,15 @@ fn roundings_of<const N: usize>(
     let mut least = 0.0_f64;
     if let Some(partials) = partials {
         for partial in partials {
-            least = max_finite(least, largest_component(partial.x, partial.y, partial.z));
+            least = max_finite(
+                least,
+                largest_component_finite(partial.x, partial.y, partial.z),
+            );
         }
     }
     let clamped = min_finite(least, 1.0);
     let point = point.get();
-    let point_max = largest_component(point.x, point.y, point.z);
+    let point_max = largest_component_finite(point.x, point.y, point.z);
     [
         64.0 * f64::EPSILON * max_finite(clamped, point_max),
         64.0 * f64::EPSILON * max_finite(max_finite(clamped, distance), point_max),
@@ -1068,6 +1071,11 @@ fn min_finite(a: f64, b: f64) -> f64 {
 
 #[inline]
 fn largest_component(x: f64, y: f64, z: f64) -> f64 {
+    x.abs().max(y.abs()).max(z.abs())
+}
+
+#[inline]
+fn largest_component_finite(x: f64, y: f64, z: f64) -> f64 {
     max_finite(max_finite(x.abs(), y.abs()), z.abs())
 }
 

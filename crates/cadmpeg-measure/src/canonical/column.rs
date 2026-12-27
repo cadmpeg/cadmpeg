@@ -3034,36 +3034,6 @@ impl DyadicBezier {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct SurfaceIdentity {
-    surface_ptr: usize,
-    pole_ptr: usize,
-    u_knots_ptr: usize,
-    v_knots_ptr: usize,
-    u_degree: u32,
-    v_degree: u32,
-    rational: bool,
-}
-
-impl SurfaceIdentity {
-    #[inline]
-    fn of(surface: &NurbsSurface) -> Self {
-        let (pole_ptr, rational) = match surface.pole_grid() {
-            NurbsPoleGrid::Polynomial { rows } => (rows.as_ptr().addr(), false),
-            NurbsPoleGrid::Rational { rows } => (rows.as_ptr().addr(), true),
-        };
-        Self {
-            surface_ptr: std::ptr::from_ref(surface).addr(),
-            pole_ptr,
-            u_knots_ptr: surface.u_knots().as_slice().as_ptr().addr(),
-            v_knots_ptr: surface.v_knots().as_slice().as_ptr().addr(),
-            u_degree: surface.u_degree(),
-            v_degree: surface.v_degree(),
-            rational,
-        }
-    }
-}
-
 #[derive(Clone)]
 enum LocalPatchPoles {
     PolyCubic([[[f64; 3]; LOCAL_CUBIC_SUPPORT]; LOCAL_CUBIC_SUPPORT]),
@@ -3077,12 +3047,13 @@ enum LocalPatchPoles {
 /// precomputed dyadic Bézier metadata once per span across repeated Newton
 /// iterates.
 #[derive(Clone)]
-pub(crate) struct LocalSurfacePatch {
-    identity: SurfaceIdentity,
+pub(crate) struct LocalSurfacePatch<'a> {
+    surface: &'a NurbsSurface,
     u_span: usize,
     v_span: usize,
     u_degree: usize,
     v_degree: usize,
+    rational: bool,
     valid: bool,
     hit_u: [f64; 2],
     hit_v: [f64; 2],
@@ -3091,21 +3062,20 @@ pub(crate) struct LocalSurfacePatch {
     poles: LocalPatchPoles,
 }
 
-impl LocalSurfacePatch {
+impl<'a> LocalSurfacePatch<'a> {
     #[inline]
-    fn matches(&self, identity: SurfaceIdentity, u_span: usize, v_span: usize) -> bool {
-        self.identity == identity && self.u_span == u_span && self.v_span == v_span
+    fn matches(&self, surface: &'a NurbsSurface, u_span: usize, v_span: usize) -> bool {
+        std::ptr::eq(self.surface, surface) && self.u_span == u_span && self.v_span == v_span
     }
 
-    fn populate_poly_cubic_into<'a>(
-        slot: &'a mut Option<Self>,
-        surface: &NurbsSurface,
-        identity: SurfaceIdentity,
+    fn populate_poly_cubic_into<'s>(
+        slot: &'s mut Option<Self>,
+        surface: &'a NurbsSurface,
         u_span: usize,
         v_span: usize,
         u_degree: usize,
         v_degree: usize,
-    ) -> Option<&'a Self> {
+    ) -> Option<&'s Self> {
         let u_start = u_span.checked_sub(u_degree)?;
         let v_start = v_span.checked_sub(v_degree)?;
         let nu = u_degree + 1;
@@ -3133,11 +3103,12 @@ impl LocalSurfacePatch {
             Some(existing) if matches!(existing.poles, LocalPatchPoles::PolyCubic(_))
         ) {
             *slot = Some(Self {
-                identity,
+                surface,
                 u_span,
                 v_span,
                 u_degree,
                 v_degree,
+                rational: false,
                 valid: true,
                 hit_u,
                 hit_v,
@@ -3149,11 +3120,12 @@ impl LocalSurfacePatch {
             });
         }
         let patch = slot.as_mut()?;
-        patch.identity = identity;
+        patch.surface = surface;
         patch.u_span = u_span;
         patch.v_span = v_span;
         patch.u_degree = u_degree;
         patch.v_degree = v_degree;
+        patch.rational = false;
         patch.valid = true;
         patch.hit_u = hit_u;
         patch.hit_v = hit_v;
@@ -3172,15 +3144,14 @@ impl LocalSurfacePatch {
         Some(patch)
     }
 
-    fn populate_rational_into<'a>(
-        slot: &'a mut Option<Self>,
-        surface: &NurbsSurface,
-        identity: SurfaceIdentity,
+    fn populate_rational_into<'s>(
+        slot: &'s mut Option<Self>,
+        surface: &'a NurbsSurface,
         u_span: usize,
         v_span: usize,
         u_degree: usize,
         v_degree: usize,
-    ) -> Option<&'a Self> {
+    ) -> Option<&'s Self> {
         let u_start = u_span.checked_sub(u_degree)?;
         let v_start = v_span.checked_sub(v_degree)?;
         let nu = u_degree + 1;
@@ -3210,11 +3181,12 @@ impl LocalSurfacePatch {
                 Some(existing) if matches!(existing.poles, LocalPatchPoles::RatCubic(_))
             ) {
                 *slot = Some(Self {
-                    identity,
+                    surface,
                     u_span,
                     v_span,
                     u_degree,
                     v_degree,
+                    rational: true,
                     valid: false,
                     hit_u,
                     hit_v,
@@ -3230,11 +3202,12 @@ impl LocalSurfacePatch {
             Some(existing) if matches!(existing.poles, LocalPatchPoles::HighDeg(_))
         ) {
             *slot = Some(Self {
-                identity,
+                surface,
                 u_span,
                 v_span,
                 u_degree,
                 v_degree,
+                rational: true,
                 valid: false,
                 hit_u,
                 hit_v,
@@ -3246,11 +3219,12 @@ impl LocalSurfacePatch {
             });
         }
         let patch = slot.as_mut()?;
-        patch.identity = identity;
+        patch.surface = surface;
         patch.u_span = u_span;
         patch.v_span = v_span;
         patch.u_degree = u_degree;
         patch.v_degree = v_degree;
+        patch.rational = true;
         patch.hit_u = hit_u;
         patch.hit_v = hit_v;
         patch.u_bezier = u_bezier;
@@ -3302,7 +3276,7 @@ fn contract_surface_partials_from_patch_fixed<
     const RATIONAL: bool,
 >(
     eval: &Eval<'_, '_>,
-    patch: &LocalSurfacePatch,
+    patch: &LocalSurfacePatch<'_>,
     u_knots: &[f64],
     v_knots: &[f64],
     u: f64,
@@ -3432,14 +3406,14 @@ fn contract_surface_partials_from_patch_fixed<
 #[inline]
 fn dispatch_patched_partials(
     eval: &Eval<'_, '_>,
-    patch: &LocalSurfacePatch,
+    patch: &LocalSurfacePatch<'_>,
     u_knots: &[f64],
     v_knots: &[f64],
     u: f64,
     v: f64,
     placement: &Placement,
 ) -> Measure<Option<Partials>> {
-    if !patch.identity.rational {
+    if !patch.rational {
         return match (patch.u_degree, patch.v_degree) {
             (3, 3) => contract_surface_partials_from_patch_fixed::<3, 3, 4, 4, false>(
                 eval, patch, u_knots, v_knots, u, v, placement,
@@ -3552,18 +3526,17 @@ fn dispatch_patched_partials(
 /// patch across Newton iterations (bit-identical to
 /// [`nurbs_surface_partials_fast_in_domain_with_hint`] with exact `WorkBudget`
 /// parity).
-pub(crate) fn nurbs_surface_partials_fast_in_domain_patched(
+pub(crate) fn nurbs_surface_partials_fast_in_domain_patched<'a>(
     eval: &Eval<'_, '_>,
-    surface: &NurbsSurface,
+    surface: &'a NurbsSurface,
     [u, v]: [f64; 2],
     [[u0, u1], [v0, v1]]: [[f64; 2]; 2],
     placement: &Placement,
     span_hint: &mut Option<(usize, usize)>,
-    patch_slot: &mut Option<LocalSurfacePatch>,
+    patch_slot: &mut Option<LocalSurfacePatch<'a>>,
 ) -> Measure<Option<Partials>> {
-    let identity = SurfaceIdentity::of(surface);
     if let Some(patch) = patch_slot.as_ref() {
-        if patch.identity == identity
+        if std::ptr::eq(patch.surface, surface)
             && u0 <= u
             && u <= u1
             && v0 <= v
@@ -3589,8 +3562,8 @@ pub(crate) fn nurbs_surface_partials_fast_in_domain_patched(
         return Ok(None);
     };
     let (Ok(u_degree), Ok(v_degree)) = (
-        usize::try_from(identity.u_degree),
-        usize::try_from(identity.v_degree),
+        usize::try_from(surface.u_degree()),
+        usize::try_from(surface.v_degree()),
     ) else {
         return Ok(None);
     };
@@ -3621,44 +3594,45 @@ pub(crate) fn nurbs_surface_partials_fast_in_domain_patched(
         v,
         placement,
     };
-    if !identity.rational
+    let rational = matches!(surface.pole_grid(), NurbsPoleGrid::Rational { .. });
+    if !rational
         && (1..=3).contains(&u_degree)
         && (1..=3).contains(&v_degree)
         && !(u_degree == 1 && v_degree == 1)
     {
         let patch = if patch_slot
             .as_ref()
-            .is_some_and(|p| p.matches(identity, u_span, v_span))
+            .is_some_and(|p| p.matches(surface, u_span, v_span))
         {
             patch_slot.as_ref()
         } else {
             LocalSurfacePatch::populate_poly_cubic_into(
-                patch_slot, surface, identity, u_span, v_span, u_degree, v_degree,
+                patch_slot, surface, u_span, v_span, u_degree, v_degree,
             )
         };
         if let Some(patch) = patch {
             return dispatch_patched_partials(eval, patch, u_knots, v_knots, u, v, placement);
         }
     }
-    if identity.rational
+    if rational
         && (1..=LOCAL_PATCH_MAX_DEGREE).contains(&u_degree)
         && (1..=LOCAL_PATCH_MAX_DEGREE).contains(&v_degree)
     {
         let patch = if patch_slot
             .as_ref()
-            .is_some_and(|p| p.matches(identity, u_span, v_span))
+            .is_some_and(|p| p.matches(surface, u_span, v_span))
         {
             patch_slot.as_ref()
         } else {
             LocalSurfacePatch::populate_rational_into(
-                patch_slot, surface, identity, u_span, v_span, u_degree, v_degree,
+                patch_slot, surface, u_span, v_span, u_degree, v_degree,
             )
         };
         if let Some(patch) = patch {
             return dispatch_patched_partials(eval, patch, u_knots, v_knots, u, v, placement);
         }
     }
-    dispatch_contraction::<PartialsContraction>(eval, surface, &at, identity.rational)
+    dispatch_contraction::<PartialsContraction>(eval, surface, &at, rational)
 }
 
 /// The value a control-grid contraction yields at one surface parameter.
@@ -9504,7 +9478,7 @@ mod batch_curve_tests {
         let domain = [[0.0, 1.0], [0.0, 1.0]];
         let mut hint_p = None;
         let mut hint_u = None;
-        let mut patch: Option<LocalSurfacePatch> = None;
+        let mut patch: Option<LocalSurfacePatch<'_>> = None;
         for &(u, v) in &[
             (0.1, 0.1),
             (0.25, 0.3),
@@ -9631,7 +9605,7 @@ mod batch_curve_tests {
     }
 
     #[test]
-    fn local_surface_patch_span_hit_matches_cold_path_with_m1_charge_and_m3_guard() {
+    fn local_surface_patch_span_hit_matches_cold_path_with_budget_charge_and_dyadic_guard() {
         use super::{
             nurbs_surface_partials_fast_in_domain_patched,
             nurbs_surface_partials_fast_in_domain_with_hint, LocalSurfacePatch,
@@ -9690,12 +9664,12 @@ mod batch_curve_tests {
 
         // Dyadic power-of-two Bezier ([0, 1] x [0, 0.5]) -> both axes populate DyadicBezier.
         let dyadic = make_rat_bezier(1.0, 0.5, 0.0);
-        // Non-dyadic Bezier ([0, 3] x [0, 0.3]) -> M3 guard rejects DyadicBezier, falls back to basis_order_cold.
+        // Non-dyadic Bezier ([0, 3] x [0, 0.3]) -> power-of-two width guard rejects DyadicBezier, falls back to basis_order_cold.
         let non_dyadic = make_rat_bezier(3.0, 0.3, 1.5);
-        // Second dyadic surface with identical degrees/spans/knots shape to test anti-aliasing key.
+        // Second dyadic surface with identical degrees/spans/knots shape to test pointer-identity separation.
         let other_dyadic = make_rat_bezier(1.0, 0.5, 7.0);
 
-        let mut patch: Option<LocalSurfacePatch> = None;
+        let mut patch: Option<LocalSurfacePatch<'_>> = None;
         let mut hint_p = None;
         let mut hint_u = None;
 
@@ -9751,7 +9725,7 @@ mod batch_curve_tests {
                 .unwrap();
                 let used_u = eval.work.slice().consumed() - before_u;
 
-                assert_eq!(used_p, used_u, "M1 work debit mismatch at ({u}, {v})");
+                assert_eq!(used_p, used_u, "work budget charge mismatch at ({u}, {v})");
                 assert_eq!(got.point.x.to_bits(), want.point.x.to_bits());
                 assert_eq!(got.point.y.to_bits(), want.point.y.to_bits());
                 assert_eq!(got.point.z.to_bits(), want.point.z.to_bits());
