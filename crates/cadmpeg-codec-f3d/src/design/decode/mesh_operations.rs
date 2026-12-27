@@ -56,7 +56,7 @@ impl Read {
                 crate::loss::F3dLossCode::FeatureNativeValueOmitted.note(format!(
                     "scope {}: these mesh operation fields do not have the specified form: {}.",
                     scope.id,
-                    Vec::from_iter(fields.iter().copied()).join(", ")
+                    fields.iter().copied().collect::<Vec<_>>().join(", ")
                 )),
             );
         }

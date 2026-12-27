@@ -751,7 +751,7 @@ pub(super) fn parse_mesh_graph(graph: &SyntheticMeshGraph) -> super::super::Mesh
             "Synthetic/BulkStream.dat",
             &super::super::IndexedRecordOffsets::build(&graph.bytes),
             &super::super::design_primary_frames(&graph.bytes, &graph.meta).unwrap(),
-            &mut no_texture_asset,
+            &mut |_: &str| Ok(None),
         )
     })
     .expect("mesh graph")

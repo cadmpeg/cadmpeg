@@ -343,7 +343,7 @@ fn a_scope_that_stops_names_the_field_where_it_stops() {
             "90B8D2C6-05BB-4D0F-89EF-83AAC46CA1FF",
             0,
             record(7, 40),
-            "output geometry reference",
+            "input geometry reference",
         ),
         (
             "Convert Mesh",

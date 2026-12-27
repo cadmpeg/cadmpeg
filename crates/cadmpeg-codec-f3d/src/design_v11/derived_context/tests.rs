@@ -773,13 +773,13 @@ fn a_derive_links_the_definition_that_the_document_has_of_its_source() {
             vec![external.clone()],
             false,
             &external.id,
-            by_version("Label external"),
+            by_version("\"Label external\""),
         ),
         (
             vec![external.clone()],
             true,
             &external.id,
-            by_version("Label external"),
+            by_version("\"Label external\""),
         ),
         (
             vec![unnamed.clone()],
@@ -826,7 +826,7 @@ fn a_loss_names_the_definitions_that_state_one_source_version() {
             } else {
                 "external document"
             };
-            format!("{kind} Label {at}")
+            format!("{kind} \"Label {at}\"")
         });
         assert_eq!(
             losses,
@@ -863,13 +863,16 @@ fn a_loss_names_a_document_by_the_file_name_of_its_path() {
         loss.message.clone()
     };
     let text = message(&paths.map(|path| at(path, path, false)));
-    assert_eq!(text.matches("external document Source.f3d (").count(), 2);
-    assert!(text.contains(", external document Other.f3d (DR-4509)."));
+    assert_eq!(
+        text.matches("external document \"Source.f3d\" (").count(),
+        2
+    );
+    assert!(text.contains(", external document \"Other.f3d\" (DR-4509)."));
     // A reference to a document that the decode also read.
     let path = paths[0];
     let text = message(&[at("reference", path, false), at("file", path, true)]);
-    assert!(text.contains("links the document Source.f3d as"));
-    assert!(text.contains(": external document Source.f3d (DR-4509)."));
+    assert!(text.contains("links the document \"Source.f3d\" as"));
+    assert!(text.contains(": external document \"Source.f3d\" (DR-4509)."));
 }
 
 #[test]

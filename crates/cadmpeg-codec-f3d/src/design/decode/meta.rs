@@ -92,22 +92,6 @@ impl<'a> StreamTypes<'a> {
             },
         }
     }
-
-    pub(crate) fn insert(&mut self, key: u64, value: (&'a str, u32)) -> Option<(&'a str, u32)> {
-        if let Self::Cached { types, by_entity } = self {
-            let owned = by_entity
-                .iter()
-                .filter_map(|(&id, &(ord, version))| {
-                    Some((id, (types.get(ord)?.type_guid.as_str(), version)))
-                })
-                .collect();
-            *self = Self::Owned(owned);
-        }
-        match self {
-            Self::Owned(map) => map.insert(key, value),
-            Self::Cached { .. } => None,
-        }
-    }
 }
 
 #[cfg(test)]
@@ -771,6 +755,7 @@ pub(crate) fn collect_cached_design_primary_frames(
         .map(|(_, cached)| cached)
 }
 
+#[cfg(test)]
 pub(super) fn design_primary_frames<'a>(
     bytes: &[u8],
     meta: &'a crate::metastream::MetaStream,
