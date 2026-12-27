@@ -242,9 +242,8 @@ fn curve(geometry: &PlanarCurve) -> Option<Curve> {
             let c = center.get();
             let axis = major.get();
             let axes = EllipseAxes {
-                angle: axis[1].atan2(axis[0]),
-                radii: [radii[0].get(), radii[1].get()],
                 range: range.map(|range| [range[0].get(), range[1].get()]),
+                ..EllipseAxes::new(axis[1].atan2(axis[0]), [radii[0].get(), radii[1].get()])
             }
             .major_first();
             let mut attributes = center_attributes([c.u, c.v]);

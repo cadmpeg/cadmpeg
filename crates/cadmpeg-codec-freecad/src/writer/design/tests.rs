@@ -203,9 +203,7 @@ fn only_an_operation_without_a_parametric_form_takes_the_design_writer() {
             center,
             second: RoundSide::Automatic {},
         }],
-        controls: BlendControls::default(),
-        native_options: std::collections::BTreeMap::new(),
-        source_settings: std::collections::BTreeMap::new(),
+        ..Fillet::new(BlendControls::default())
     }));
     ir.design.features.push(fillet);
     assert!(super::exceeds_parametric(&ir));
@@ -228,9 +226,7 @@ fn with_fillet(set: cadmpeg_ir::design::ops::dressup::FilletSet) -> CadIr {
     let mut ir = rectangle_extrusion();
     let fillet = FeatureOperation::Fillet(Box::new(Fillet {
         sets: vec![set],
-        controls: BlendControls::default(),
-        native_options: std::collections::BTreeMap::new(),
-        source_settings: std::collections::BTreeMap::new(),
+        ..Fillet::new(BlendControls::default())
     }));
     let id = cadmpeg_test_support::design::feature_id("fillet");
     cadmpeg_test_support::design::members(&mut ir)
@@ -254,8 +250,7 @@ fn a_fillet_is_reported_whether_it_is_suppressed_or_left_out() {
         edges: cadmpeg_test_support::design::picked(PickTarget::Sketch(sketch.clone())),
         section: FilletSection {
             size: Some(FilletSize::Radius(Dimension::Literal(radius))),
-            profile: None,
-            weight: None,
+            ..FilletSection::new()
         },
         spine: None,
         hold: [None, None],

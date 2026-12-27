@@ -172,6 +172,7 @@ fn solid(boolean: Boolean) -> SolidOutput {
     SolidOutput {
         body: Some(BodyForm::Solid),
         boolean: Some(boolean),
+        ..SolidOutput::new()
     }
 }
 
