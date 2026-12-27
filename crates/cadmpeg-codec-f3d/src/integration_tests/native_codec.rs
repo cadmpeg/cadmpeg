@@ -495,8 +495,13 @@ fn an_edit_patches_a_stream_whose_final_record_ends_at_eof() {
         cadmpeg_ir::units::FinitePoint3::new(moved).expect("a finite position is a point"),
     );
     let mut patched = Vec::new();
-    crate::test_support::plan_inherited_write(&edited, decoded.source_fidelity(), &mut patched)
-        .expect("the edit frames the stream as the decode does");
+    let path =
+        crate::test_support::plan_inherited_write(&edited, decoded.source_fidelity(), &mut patched)
+            .expect("an edit of a decoded file");
+    assert!(
+        matches!(path, cadmpeg_ir::report::export::WritePath::Patched { .. }),
+        "{path:?}"
+    );
     let written = decode(patched);
     assert_eq!(written.ir().geometry.points[0].position().get(), moved);
 }
