@@ -168,6 +168,8 @@ mod merge {
 
     const TYPED: &str = "f3d:A:design-dimension-annotation-frame#100";
     const OTHER_TYPED: &str = "f3d:A:design-dimension-annotation-frame#200";
+    const THIRD_TYPED: &str = "f3d:A:design-dimension-annotation-frame#300";
+    const FOURTH_TYPED: &str = "f3d:A:design-dimension-annotation-frame#400";
     const COMPANION: &str = "f3d:A:design-parameter-companion#22";
 
     fn frames<'a>(searched: &[&'a str]) -> TypedFrames<'a> {
@@ -388,6 +390,121 @@ mod merge {
             assert_eq!(constraints, [companion]);
             assert_eq!(conflicts, kept(&[TYPED]));
         }
+    }
+
+    /// Repeated diameters of `first`, `second` and `third`, one for each of
+    /// `parameters`.
+    fn repeated_diameters(parameters: &[&str]) -> Vec<SketchConstraint> {
+        parameters
+            .iter()
+            .map(|of| {
+                let definition = SketchConstraintDefinition::RepeatedDiameter {
+                    entities: ["first", "second", "third"].map(entity).to_vec(),
+                    parameter: parameter(of),
+                };
+                constraint(&format!("companion-{of}"), COMPANION, definition)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn typed_frames_that_each_name_a_circle_of_their_own_replace_repeated_diameters() {
+        let typed = [
+            constraint("typed-d2", TYPED, diameter("first", "d2")),
+            constraint("typed-d3", OTHER_TYPED, diameter("second", "d3")),
+        ];
+        let (constraints, conflicts) = merge(repeated_diameters(&["d2", "d3"]), typed.to_vec());
+        assert_eq!(constraints, typed);
+        assert_eq!(conflicts, TypedFrameConflicts::default());
+    }
+
+    #[test]
+    fn typed_frames_without_a_circle_for_each_parameter_keep_repeated_diameters() {
+        let typed = |second: &str| {
+            vec![
+                constraint("typed-d2", TYPED, diameter("first", "d2")),
+                constraint("typed-d3", OTHER_TYPED, diameter(second, "d3")),
+            ]
+        };
+        for (parameters, second) in [
+            (&["d2", "d3"][..], "first"),
+            (&["d2", "d3", "d4"][..], "second"),
+        ] {
+            let companions = repeated_diameters(parameters);
+            let (constraints, conflicts) = merge(companions.clone(), typed(second));
+            assert_eq!(constraints, companions);
+            assert_eq!(conflicts, kept(&[TYPED, OTHER_TYPED]));
+        }
+    }
+
+    #[test]
+    fn a_parameter_with_contradicting_typed_frames_keeps_its_group_of_repeated_diameters() {
+        let repeated = |of: &str, circles: &[&str]| {
+            let definition = SketchConstraintDefinition::RepeatedDiameter {
+                entities: circles.iter().copied().map(entity).collect(),
+                parameter: parameter(of),
+            };
+            constraint(&format!("companion-{of}"), COMPANION, definition)
+        };
+        let of_both = [
+            repeated("d2", &["first", "second"]),
+            repeated("d3", &["first", "second"]),
+        ];
+        // The tolerance of `d3` reaches a circle that the one of `d2` does not.
+        let split = [
+            repeated("d2", &["first", "second"]),
+            repeated("d3", &["first", "second", "third"]),
+        ];
+        // `d4` has the contradicting frames, and `d2` shares no circle with it.
+        let chain = [
+            repeated("d2", &["first", "second"]),
+            repeated("d3", &["second", "third"]),
+            repeated("d4", &["third", "fourth"]),
+        ];
+        let agreeing = [
+            constraint("typed-d2", TYPED, diameter("first", "d2")),
+            constraint("typed-d3", OTHER_TYPED, diameter("second", "d3")),
+        ];
+        let conflicting = constraint("typed-d3", THIRD_TYPED, diameter("third", "d3"));
+        let of_other_sketch = SketchConstraint {
+            sketch: SketchId::mint("synthetic:test:sketch#2").unwrap(),
+            ..conflicting.clone()
+        };
+        let merge = |companions: &[SketchConstraint], read, foreign: &[&'static str]| {
+            let typed = TypedFrames {
+                ids: HashSet::from([TYPED, OTHER_TYPED, THIRD_TYPED, FOURTH_TYPED]),
+                foreign: foreign.iter().copied().collect(),
+                ..TypedFrames::default()
+            };
+            merge_typed_frame_constraints(companions.to_vec(), read, &typed, &HashSet::new())
+        };
+        for (companions, third, foreign) in [
+            (&of_both, conflicting.clone(), &[THIRD_TYPED][..]),
+            (&of_both, of_other_sketch, &[][..]),
+            (&split, conflicting, &[][..]),
+        ] {
+            let mut read = agreeing.to_vec();
+            read.push(third);
+            let (constraints, conflicts) = merge(companions, read, foreign);
+            assert_eq!(constraints, companions);
+            assert_eq!(conflicts, kept(&[TYPED, OTHER_TYPED, THIRD_TYPED]));
+        }
+        let mut read = agreeing.to_vec();
+        read.push(constraint("typed-d4", THIRD_TYPED, diameter("third", "d4")));
+        let whole = read.clone();
+        let (constraints, conflicts) = merge(&chain, read.clone(), &[]);
+        assert_eq!(constraints, whole);
+        assert_eq!(conflicts, TypedFrameConflicts::default());
+        read.push(SketchConstraint {
+            sketch: SketchId::mint("synthetic:test:sketch#2").unwrap(),
+            ..constraint("typed-d4", FOURTH_TYPED, diameter("fifth", "d4"))
+        });
+        let (constraints, conflicts) = merge(&chain, read, &[]);
+        assert_eq!(constraints, chain);
+        assert_eq!(
+            conflicts,
+            kept(&[TYPED, OTHER_TYPED, THIRD_TYPED, FOURTH_TYPED])
+        );
     }
 
     #[test]
