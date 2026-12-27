@@ -105,7 +105,7 @@ fn constant_bits(selector: u8) -> Option<u64> {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum ScalarLane {
+pub(crate) enum ScalarLane {
     Fillet,
     SurfaceRow,
 }
@@ -159,6 +159,9 @@ fn decode_scalar_run(
             raw[2..].copy_from_slice(view.take(6)?);
         }
         0xea => raw[..3].copy_from_slice(view.take(3)?),
+        0xeb if matches!(lane, ScalarLane::SurfaceRow) => {
+            raw[..4].copy_from_slice(view.take(4)?);
+        }
         0xec => raw[..7].copy_from_slice(view.take(7)?),
         0xed => raw.copy_from_slice(view.take(8)?),
         0xee => {
@@ -179,7 +182,7 @@ fn read_scalars(body: &[u8], offset: usize, count: usize) -> Option<(Vec<f64>, u
     read_scalars_with(body, offset, count, ScalarLane::Fillet)
 }
 
-pub(super) fn read_scalars_with(
+pub(crate) fn read_scalars_with(
     body: &[u8],
     offset: usize,
     count: usize,

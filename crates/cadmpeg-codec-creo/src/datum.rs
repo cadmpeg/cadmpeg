@@ -2,6 +2,7 @@
 //! Standard model-space datum planes stored in `ActDatums`.
 
 pub(crate) mod boundary_planes;
+pub(crate) mod plane_frames;
 
 use cadmpeg_core::bytes::find_from as find;
 use cadmpeg_core::decode::DecodeContext;
@@ -10,9 +11,7 @@ use cadmpeg_core::CodecError;
 use crate::scalar;
 use crate::surface::cylinder_frame_readers::positional_cylinder_frames_agree;
 use crate::surface::row_prefix::named_row_identifier;
-use crate::surface::{
-    sole_held_axis, PositionalCylinderFrame, SurfaceKind, SurfaceParameterRecord, SurfaceRow,
-};
+use crate::surface::{PositionalCylinderFrame, SurfaceKind, SurfaceParameterRecord, SurfaceRow};
 
 const EPS_ACTIVE_CYLINDER_RELATIVE: f64 = 1.0e-9;
 const EPS_ACTIVE_CYLINDER_MIN: f64 = 1.0e-12;
@@ -52,6 +51,7 @@ pub(crate) struct DatumPlaneRecord {
     pub(crate) id: u32,
     pub(crate) feature_id: u32,
     plane: DatumPlane,
+    stored_frame: Option<crate::surface::PositionalFrame>,
     opposite_offset: FiniteReal,
     in_plane_corners: [[Option<FiniteReal>; 2]; 2],
     pub(crate) offset_in_payload: usize,
@@ -88,10 +88,14 @@ impl DatumPlaneRecord {
             id,
             feature_id,
             plane,
+            stored_frame: None,
             opposite_offset,
             in_plane_corners,
             offset_in_payload,
         })
+    }
+    pub(crate) fn stored_frame(&self) -> Option<crate::surface::PositionalFrame> {
+        self.stored_frame
     }
     pub(crate) fn plane(&self) -> DatumPlane {
         self.plane
@@ -124,7 +128,6 @@ pub(crate) fn planes(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Vec<DatumPlaneRecord> {
     let rows = crate::surface::counted_row_bounds(payload);
-    let cache = scalar::ScalarCache::from_section(payload);
     let mut planes = Vec::new();
     for (index, (row, frame_end)) in rows.iter().enumerate().filter(|(_, (row, _))| {
         row.id != 0
@@ -135,15 +138,8 @@ pub(crate) fn planes(
         let row_end = rows
             .get(index + 1)
             .map_or(*frame_end, |(next, _)| (*frame_end).min(next.offset));
-        if let Some(plane) = positional_plane(payload, row, row_end, &cache) {
+        if let Some(plane) = positional_plane(payload, row, row_end, losses) {
             planes.push(plane);
-        } else {
-            losses.push(
-                crate::loss::CreoLossCode::PlaneEnvelopeUnresolved.note(format!(
-                    "ActDatums datum plane {} at byte {} could not be read from its outline",
-                    row.id, row.offset
-                )),
-            );
         }
     }
     planes
@@ -330,45 +326,80 @@ fn positional_plane(
     payload: &[u8],
     row: &SurfaceRow,
     row_end: usize,
-    cache: &scalar::ScalarCache,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Option<DatumPlaneRecord> {
-    let id_start = row.offset;
-    (row.kind == SurfaceKind::Plane).then_some(())?;
-    let body_start = crate::surface::row_prefix::positional_body_start(payload, row)?;
-    let values = datum_slots(payload, body_start, 10, row_end, cache)?;
-    let outline = &values[4..];
-    let axis = sole_held_axis(held_axes(outline))?;
-    outline_plane([row.id, row.feature_id], axis, outline, id_start)
+    let Some(start) = crate::surface::row_prefix::positional_body_start(payload, row) else {
+        plane_frames::note(losses, row.id, row.offset, plane_frames::Refusal::Envelope);
+        return None;
+    };
+    let Some(body) = payload.get(start..row_end) else {
+        plane_frames::note(losses, row.id, row.offset, plane_frames::Refusal::Envelope);
+        return None;
+    };
+    let (values, frame) = match plane_frames::positional(body) {
+        Ok(result) => result,
+        Err(reason) => {
+            plane_frames::note(losses, row.id, row.offset, reason);
+            return None;
+        }
+    };
+    outline_plane(
+        row.id,
+        row.feature_id,
+        values.get(4..)?.try_into().ok()?,
+        row.offset,
+        frame,
+    )
+    .or_else(|| {
+        plane_frames::note(
+            losses,
+            row.id,
+            row.offset,
+            plane_frames::Refusal::FrameOutline,
+        );
+        None
+    })
 }
 
-/// Whether the two corners in the six slots of `outline` are equal on each axis.
-fn held_axes(outline: &[DatumSlot<'_>]) -> [Option<bool>; 3] {
-    std::array::from_fn(|axis| slot_equal(&outline[axis], &outline[axis + 3]))
-}
-
-/// The plane through the two corners in the six slots of `outline`, normal to `axis`.
 fn outline_plane(
-    [id, feature_id]: [u32; 2],
-    axis: usize,
-    outline: &[DatumSlot<'_>],
+    id: u32,
+    feature_id: u32,
+    outline: [f64; 6],
     offset: usize,
+    frame: crate::surface::PositionalFrame,
 ) -> Option<DatumPlaneRecord> {
-    let axis = Axis::ALL[axis];
+    let [x0, y0, z0, x1, y1, z1] = outline;
+    let mut axes = [(Axis::X, x0, x1), (Axis::Y, y0, y1), (Axis::Z, z0, z1)]
+        .into_iter()
+        .filter(|(_, a, b)| {
+            (a - b).abs() <= EPS_DATUM_COORDINATE_AGREEMENT * a.abs().max(b.abs()).max(1.0)
+        })
+        .map(|(axis, _, _)| axis);
+    let axis = axes.next().filter(|_| axes.next().is_none())?;
+    let normal = DatumPlane::new(axis, 0.0)?.normal();
+    (crate::vecmath::dot(frame.axis(), normal).abs() >= 1.0 - EPS_DATUM_COORDINATE_AGREEMENT)
+        .then_some(())?;
+    let [first, second] = [[x0, y0, z0], [x1, y1, z1]];
     let [u, v] = axis.complement().map(Axis::index);
-    DatumPlaneRecord::new(
+    let mut record = DatumPlaneRecord::new(
         id,
         feature_id,
-        DatumPlane::new(axis, outline[axis.index()].value?)?,
-        outline[axis.index() + 3].value?,
+        DatumPlane::new(axis, first[axis.index()])?,
+        second[axis.index()],
         [
-            [outline[u].value, outline[v].value],
-            [outline[u + 3].value, outline[v + 3].value],
+            [Some(first[u]), Some(first[v])],
+            [Some(second[u]), Some(second[v])],
         ],
         offset,
-    )
+    )?;
+    record.stored_frame = Some(frame);
+    Some(record)
 }
 
-pub(crate) fn named_plane(payload: &[u8]) -> Option<DatumPlaneRecord> {
+pub(crate) fn named_plane(
+    payload: &[u8],
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Option<DatumPlaneRecord> {
     let marker = b"outline\0\xf9\x02\x03";
     let packed = crate::surface::packed_reading_chosen(payload);
     let (outline, id, feature_id) = (|| {
@@ -392,136 +423,29 @@ pub(crate) fn named_plane(payload: &[u8]) -> Option<DatumPlaneRecord> {
         (feature_end <= outline_field_start).then_some(())?;
         Some((outline, id, feature_id))
     })()?;
-    let cache = scalar::ScalarCache::from_section(payload);
-    let slots = named_outline_slots(payload, outline + marker.len(), &cache)?;
-    let standalone_zero = |slot: &DatumSlot<'_>| matches!(slot.token, [0x18 | 0x0f]);
-    let zero = std::array::from_fn(|axis| {
-        Some(standalone_zero(&slots[axis]) && standalone_zero(&slots[axis + 3]))
-    });
-    let axis = if zero.contains(&Some(true)) {
-        sole_held_axis(zero)?
-    } else {
-        sole_held_axis(held_axes(&slots))?
-    };
-    outline_plane([id, feature_id], axis, &slots, outline)
-}
-
-/// Decode one named-outline slot token at `offset`, given the number of slots
-/// already filled. Returns the slot value and the offset past the token;
-/// `None` aborts the walk.
-///
-/// - `18`: an in-lane scalar, or a one-byte zero marker when the following
-///   byte opens a slot or exactly five slots are already filled.
-/// - `0f`/`e6`: a one-byte zero marker.
-/// - `41`: a seven-byte tail forming the IEEE double `3f XX..`.
-/// - `46`/`2d`: a world-coordinate scalar.
-/// - Datum-outline DICT prefixes use the model-coordinate lane in
-///   `scalar::decode_datum_outline_coordinate`.
-/// - `45`/`5c` retain a seven-byte token with an unresolved value.
-/// - Other `40..=bf`/`d3`/`d7`/`df` prefixes retain a seven-byte token whose
-///   value is kept only when the generic scalar decode consumes exactly seven
-///   bytes; otherwise the token remains valueless.
-fn decode_outline_slot(
-    data: &[u8],
-    offset: usize,
-    cache: &scalar::ScalarCache,
-    last_slot: bool,
-) -> Option<(Option<f64>, usize)> {
-    let head = *data.get(offset)?;
-    match head {
-        0x18 => {
-            let next_is_slot = matches!(
-                data.get(offset + 1),
-                Some(0x0f | 0x18 | 0x2d | 0x40..=0xbf | 0xd3 | 0xd7 | 0xdf)
-            );
-            let (value, next) = scalar::decode_in_lane(data, offset, cache)
-                .or_else(|| next_is_slot.then_some((0.0, offset + 1)))
-                .or_else(|| last_slot.then_some((0.0, offset + 1)))?;
-            Some((Some(value), next))
+    let rows = crate::surface::counted_row_bounds(payload);
+    let (index, (_, end)) = rows.iter().enumerate().find(|(_, (row, end))| {
+        row.id == id && row.feature_id == feature_id && row.offset <= outline && outline < *end
+    })?;
+    let end = rows
+        .get(index.checked_add(1)?)
+        .map_or(*end, |(next, _)| (*end).min(next.offset));
+    let payload = payload.get(..end)?;
+    let envelope_label = b"\xe0\x02envlp\0\xf9\x02\x02";
+    let start = cadmpeg_core::bytes::rfind_in(payload, envelope_label, 0, outline)?
+        .checked_add(envelope_label.len())?;
+    match plane_frames::named(payload, start) {
+        Ok((values, frame)) => outline_plane(
+            id,
+            feature_id,
+            values.get(4..)?.try_into().ok()?,
+            outline,
+            frame,
+        ),
+        Err(reason) => {
+            plane_frames::note(losses, id, outline, reason);
+            None
         }
-        0x0f | 0xe6 => Some((Some(0.0), offset + 1)),
-        _ => {
-            if let Some((value, next)) =
-                scalar::decode_datum_outline_coordinate(data, offset, cache)
-            {
-                return Some((Some(value), next));
-            }
-            let head = *data.get(offset)?;
-            if matches!(head, 0x45 | 0x5c) {
-                let next = offset + 7;
-                data.get(offset..next)?;
-                return Some((None, next));
-            }
-            if !matches!(head, 0x40..=0xbf | 0xd3 | 0xd7 | 0xdf) {
-                return None;
-            }
-            let next = offset + 7;
-            data.get(offset..next)?;
-            let value = scalar::decode(data, offset)
-                .filter(|(_, decoded_end)| *decoded_end == next)
-                .map(|(value, _)| value);
-            Some((value, next))
-        }
-    }
-}
-
-fn named_outline_slots<'a>(
-    data: &'a [u8],
-    offset: usize,
-    cache: &scalar::ScalarCache,
-) -> Option<Vec<DatumSlot<'a>>> {
-    let mut slots = Vec::new();
-    let mut cursor = crate::psb::Cursor::at(data, offset);
-    while slots.len() < 6 {
-        let start = cursor.pos();
-        let last_slot = slots.len() == 5;
-        let value =
-            cursor.take_with(|data, pos| decode_outline_slot(data, pos, cache, last_slot))?;
-        slots.push(DatumSlot {
-            value,
-            token: &data[start..cursor.pos()],
-        });
-    }
-    Some(slots)
-}
-
-#[derive(Debug)]
-struct DatumSlot<'a> {
-    value: Option<f64>,
-    token: &'a [u8],
-}
-
-fn datum_slots<'a>(
-    data: &'a [u8],
-    offset: usize,
-    count: usize,
-    end: usize,
-    cache: &scalar::ScalarCache,
-) -> Option<Vec<DatumSlot<'a>>> {
-    let mut slots = Vec::new();
-    let mut cursor = offset;
-    while slots.len() < count {
-        let start = cursor;
-        let last_slot = slots.len() + 1 == count;
-        let (value, next) = decode_outline_slot(data, cursor, cache, last_slot)?;
-        if next > end {
-            return None;
-        }
-        let token = data.get(start..next)?;
-        slots.push(DatumSlot { value, token });
-        cursor = next;
-    }
-    Some(slots)
-}
-
-fn slot_equal(first: &DatumSlot<'_>, second: &DatumSlot<'_>) -> Option<bool> {
-    match (first.value, second.value) {
-        (Some(first), Some(second)) => {
-            let scale = first.abs().max(second.abs()).max(1.0);
-            Some((first - second).abs() <= EPS_DATUM_COORDINATE_AGREEMENT * scale)
-        }
-        (None, None) => Some(first.token == second.token),
-        _ => None,
     }
 }
 

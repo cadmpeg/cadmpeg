@@ -769,10 +769,23 @@ fn is_neutral_face_reference(
     namespaces: &NativeSurfaceNamespaces,
     face_id: u32,
 ) -> bool {
-    !matches!(
-        scan.framing.layout,
-        crate::container::Layout::LegacyAscii(_)
-    ) || namespaces.is_visible(face_id)
+    let construction_plane = scan.planes.datums.iter().any(|plane| plane.id == face_id)
+        || scan
+            .planes
+            .datum_boundary_planes
+            .iter()
+            .any(|plane| plane.row.id == face_id)
+        || scan
+            .surfaces
+            .nonvisible_rows
+            .iter()
+            .any(|row| row.id == face_id && row.kind == crate::surface::SurfaceKind::Plane);
+    namespaces.is_visible(face_id)
+        || (!construction_plane
+            && !matches!(
+                scan.framing.layout,
+                crate::container::Layout::LegacyAscii(_)
+            ))
 }
 
 fn merge_body_components(components: Vec<NeutralShellSpec>) -> Vec<NeutralShellSpec> {
