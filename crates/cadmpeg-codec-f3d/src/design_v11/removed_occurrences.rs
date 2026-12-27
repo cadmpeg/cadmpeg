@@ -1,17 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The occurrences selected by component Remove timeline items.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::selection::{Anchor, Picked, SetSelection};
 use cadmpeg_ir::ids::OccurrenceId;
+use cadmpeg_ir::products::Occurrence;
 use cadmpeg_ir::CadIr;
 
 use super::joint::Places;
 use crate::design::decode::removed_occurrences::RemovalTargets;
 use crate::tree::operand_keys::OperandKeys;
 use cadmpeg_f3d_native::ids::document_prefix;
+
+/// The most occurrence paths that one Remove names.
+const PATHS: usize = 1024;
 
 pub(super) type Options = BTreeMap<(String, u64), Option<NativeOption>>;
 
@@ -28,8 +32,8 @@ pub(super) fn options(ir: &CadIr, targets: &RemovalTargets) -> Options {
         .model
         .occurrences
         .iter()
-        .map(|occurrence| &occurrence.id)
-        .collect::<BTreeSet<_>>();
+        .map(|occurrence| (&occurrence.id, occurrence))
+        .collect::<BTreeMap<_, _>>();
     targets
         .0
         .iter()
@@ -42,10 +46,10 @@ pub(super) fn options(ir: &CadIr, targets: &RemovalTargets) -> Options {
         .collect()
 }
 
-fn selection(
+fn selection<'a>(
     ir: &CadIr,
-    places: &Places<'_>,
-    declared: &BTreeSet<&OccurrenceId>,
+    places: &Places<'a>,
+    declared: &BTreeMap<&OccurrenceId, &'a Occurrence>,
     stream: &str,
     occurrences: &[OccurrenceId],
 ) -> Option<NativeOption> {
@@ -54,15 +58,25 @@ fn selection(
     }
     let definition =
         super::scope_definition(&ir.model.product_definitions, document_prefix(stream))?;
-    let picks = occurrences
-        .iter()
-        .map(|id| {
-            if !declared.contains(id) {
-                return None;
-            }
-            places.path(id, &definition).map(Picked::component)
-        })
-        .collect::<Option<Vec<_>>>()?;
+    let mut picks = Vec::new();
+    for id in occurrences {
+        let occurrence = *declared.get(id)?;
+        if let Some(path) = places.path(id, &definition) {
+            picks.push(Picked::component(path));
+            continue;
+        }
+        // The loss that suppresses an occurrence in every placement of its
+        // component names that assumption; an item that suppresses none has no
+        // such loss.
+        if occurrence.suppressed != Some(true) {
+            return None;
+        }
+        let paths = places.every_path(&occurrence.id, &definition, PATHS)?;
+        if paths.is_empty() {
+            return None;
+        }
+        picks.extend(paths.into_iter().map(Picked::component));
+    }
     SetSelection::named(Anchor::Input, picks)
         .ok()
         .map(NativeOption::Selection)

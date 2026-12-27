@@ -23,9 +23,13 @@ const MODERN: u32 = 1234;
 const MODULE: u32 = 401;
 /// The carrier of a part inside the module, which the root places two times.
 const PART: u32 = 402;
+/// The carrier of the other placement of the module.
+const OTHER_MODULE: u32 = 404;
 
 /// The state of a Remove that is suppressed.
 const SUPPRESSED: State = ([0, 1, 0], 1, 0);
+/// The state of a Remove after the rollback marker.
+const ROLLED_BACK: State = ([0; 3], 0, 1);
 
 fn archive(
     carrier: u32,
@@ -223,7 +227,7 @@ fn a_remove_keeps_the_appearances_of_the_occurrences() {
     }
 }
 
-fn selected_occurrences(ir: &CadIr) -> Option<Vec<cadmpeg_ir::ids::OccurrenceId>> {
+fn selected_paths(ir: &CadIr) -> Option<Vec<Vec<cadmpeg_ir::ids::OccurrenceId>>> {
     use cadmpeg_ir::design::feature::FeatureOperation;
     use cadmpeg_ir::design::options::NativeOption;
     use cadmpeg_ir::design::selection::{Anchor, PickContext, PickTarget, Picks, StepRef};
@@ -261,10 +265,13 @@ fn selected_occurrences(ir: &CadIr) -> Option<Vec<cadmpeg_ir::ids::OccurrenceId>
                 let Some(PickContext::Occurrence(path)) = &pick.context else {
                     panic!("an occurrence path")
                 };
-                let StepRef::Occurrence(id) = &path.0.last().expect("a target").occurrence else {
-                    panic!("a declared occurrence")
-                };
-                id.clone()
+                path.0
+                    .iter()
+                    .map(|step| match &step.occurrence {
+                        StepRef::Occurrence(id) => id.clone(),
+                        StepRef::Native(_) => panic!("a declared occurrence"),
+                    })
+                    .collect()
             })
             .collect(),
     )
@@ -273,30 +280,42 @@ fn selected_occurrences(ir: &CadIr) -> Option<Vec<cadmpeg_ir::ids::OccurrenceId>
 #[test]
 fn a_remove_names_its_occurrence_also_when_suppressed_or_rolled_back() {
     for carrier in [MODULE, PART] {
-        for state in [APPLIED, SUPPRESSED, ([0; 3], 0, 1)] {
+        for state in [APPLIED, SUPPRESSED, ROLLED_BACK] {
             let decoded = super::decode(archive(carrier, state, MODERN, &[], &[]));
             super::assert_valid(&decoded);
             let ir = decoded.ir();
             let native = f3d_native(ir);
-            let target = native
-                .design_component_occurrences
-                .iter()
-                .find(|item| item.record_index == carrier)
-                .expect("the target carrier");
-            let expected = ir
-                .model
-                .occurrences
-                .iter()
-                .filter(|occurrence| {
+            let placed = |record: u32| {
+                let target = native
+                    .design_component_occurrences
+                    .iter()
+                    .find(|item| item.record_index == record)
+                    .expect("the target carrier");
+                let mut placed = ir.model.occurrences.iter().filter(|occurrence| {
                     occurrence
                         .native_ref
                         .as_ref()
                         .is_some_and(|id| id.as_str() == target.id)
-                })
-                .map(|occurrence| occurrence.id.clone())
-                .collect::<Vec<_>>();
-            assert!(!expected.is_empty());
-            assert_eq!(selected_occurrences(ir), Some(expected));
+                });
+                let only = placed.next().expect("an occurrence").id.clone();
+                assert!(placed.next().is_none());
+                only
+            };
+            // An applied Remove takes the part out of both placements of its
+            // module. The source does not state which one an inactive one names.
+            let expected = match (carrier, state) {
+                (MODULE, _) => Some(vec![vec![placed(MODULE)]]),
+                (_, APPLIED) => Some(vec![
+                    vec![placed(MODULE), placed(PART)],
+                    vec![placed(OTHER_MODULE), placed(PART)],
+                ]),
+                _ => None,
+            };
+            let selected = selected_paths(ir).map(|mut paths| {
+                paths.sort();
+                paths
+            });
+            assert_eq!(selected, expected);
             assert_eq!(
                 suppressed(ir),
                 if state == APPLIED {
@@ -305,11 +324,12 @@ fn a_remove_names_its_occurrence_also_when_suppressed_or_rolled_back() {
                     vec![]
                 }
             );
-            assert!(!decoded
+            let omitted = decoded
                 .report()
                 .losses
                 .iter()
-                .any(|loss| { loss.code == F3dLossCode::FeatureNativeValueOmitted.kind() }));
+                .any(|loss| loss.code == F3dLossCode::FeatureNativeValueOmitted.kind());
+            assert_eq!(omitted, expected.is_none());
         }
     }
 }
@@ -318,7 +338,7 @@ fn a_remove_names_its_occurrence_also_when_suppressed_or_rolled_back() {
 fn a_remove_without_a_declared_occurrence_keeps_its_omission_loss() {
     let decoded = super::decode(archive(999, APPLIED, MODERN, &[], &[]));
     super::assert_valid(&decoded);
-    assert_eq!(selected_occurrences(decoded.ir()), None);
+    assert_eq!(selected_paths(decoded.ir()), None);
     assert!(suppressed(decoded.ir()).is_empty());
     for code in [
         F3dLossCode::FeatureNativeValueOmitted,
@@ -343,7 +363,7 @@ fn a_remove_in_an_archive_names_the_occurrence_in_its_member_document() {
         &[("root.f3d", &root), ("module.f3d", &member)],
     ));
     super::assert_valid(&decoded);
-    let selected = selected_occurrences(decoded.ir()).expect("a named occurrence");
+    let selected = selected_paths(decoded.ir()).expect("a named occurrence");
     assert_eq!(selected.len(), 1);
     for id in selected {
         assert!(id.as_str().starts_with("f3d:module.f3d@"));
@@ -386,7 +406,7 @@ fn an_unread_remove_reference_keeps_the_item_and_its_omission_loss() {
         &[],
     ));
     super::assert_valid(&decoded);
-    assert_eq!(selected_occurrences(decoded.ir()), None);
+    assert_eq!(selected_paths(decoded.ir()), None);
     assert!(suppressed(decoded.ir()).is_empty());
     for code in [
         F3dLossCode::FeatureNativeValueOmitted,
