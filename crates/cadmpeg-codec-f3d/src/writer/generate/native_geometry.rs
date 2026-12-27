@@ -4751,7 +4751,7 @@ fn native_embedded_surface(
 ) -> Result<(), CodecError> {
     let Some(geometry) = geometry.solved() else {
         return Err(CodecError::NotImplemented(
-            "source-less F3D carrier has no solved geometry".into(),
+            "a carrier without solved geometry is no embeddable analytic or spline support".into(),
         ));
     };
     if native_analytic_surface(bytes, geometry, native_ident, None)? {

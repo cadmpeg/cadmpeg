@@ -4,7 +4,6 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 
 use cadmpeg_core::container::ContainerRole;
-use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{evaluation_stale, value_unwritable};
 use cadmpeg_ir::codec::DecodeResult;

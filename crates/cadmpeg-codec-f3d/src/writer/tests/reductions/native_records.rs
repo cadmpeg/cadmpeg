@@ -1328,7 +1328,7 @@ fn a_class_tag_selects_its_row_in_the_table_of_its_own_segment() {
         let mut other = (*native.design_types[1]).clone();
         other.entities = cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![9000]);
         let other = cadmpeg_f3d_native::records::entity_header::SegmentType::try_new(
-            "f3d:other/MetaStream.dat:design-type#0".into(),
+            "f3d:other/MetaStream.dat:design-type#1".into(),
             other,
         )
         .expect("a type row");

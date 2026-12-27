@@ -1050,7 +1050,8 @@ pub(crate) mod operation_pose {
         }
 
         fn world(&self, mut i: usize, mut baseline: bool) -> Result<Transform, CodecError> {
-            // A candidate stands below one of its owners in the tree.
+            // discarded-value: a candidate stands below one of its owners in
+            // the tree, so only the refusal of a cycle has a reader.
             let _ = self.tree.owner_chain(i)?;
             let mut chain = Vec::new();
             loop {
