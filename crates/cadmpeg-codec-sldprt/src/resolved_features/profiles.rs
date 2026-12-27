@@ -70,7 +70,7 @@ use crate::classification::{native_object_class, NativeClassKind};
 use crate::design_read::nodes::{Node, Profile, Role};
 use crate::design_read::relations::SketchConstraint;
 use crate::design_read::sketches::{
-    EllipseRadii, ListRecord, Sketch, SketchEntity, SketchEntityUse, SketchGeometry,
+    EllipseRadii, Helper, ListRecord, Sketch, SketchEntity, SketchEntityUse, SketchGeometry,
     SketchGeometryDefinition, SketchGeometryKind, SketchPlacement, SketchProfiles, SketchTextSize,
 };
 use crate::history::project::sketch::{BlockInPlane, BlockPlane, BLOCK_PROFILE_SKETCH_KEY};
@@ -4188,6 +4188,7 @@ fn marker_sketch_profiles(
     let curves = projected
         .iter()
         .filter(|entity| !outside_profile.contains(entity.id()))
+        .filter(|entity| entity.helper != Some(Helper::Deleted))
         .collect::<Vec<_>>();
     let closed = closed_marker_profiles(&curves);
     let read = curves
