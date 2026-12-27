@@ -433,6 +433,8 @@ pub(crate) enum CatiaLossCode {
     /// `docs/formats/catia.md` §5.4.4. The surfacic tessellation is omitted.
     /// Open item SN-4565C records the unread remainder.
     GeometryDisplayMeshSurfacicUnreadable,
+    DrawingContentNotTransferred,
+    DrawingRecordsUnread,
 }
 }
 
@@ -722,6 +724,8 @@ impl CatiaLossCode {
             Self::GeometryDisplayMeshSurfacicUnreadable => {
                 "geometry.display-mesh-surfacic-unreadable"
             }
+            Self::DrawingContentNotTransferred => "drawing.content-not-transferred",
+            Self::DrawingRecordsUnread => "drawing.records-unread",
         }
     }
 
@@ -749,7 +753,9 @@ impl CatiaLossCode {
     const fn shared_taxonomy(self) -> LossTaxonomy {
         match self {
             Self::SourceDialectUnverified => LossTaxonomy::SourceDialectUnverified,
-            Self::HeaderControlsOmitted => LossTaxonomy::MetadataNotTransferred,
+            Self::HeaderControlsOmitted
+            | Self::DrawingContentNotTransferred
+            | Self::DrawingRecordsUnread => LossTaxonomy::MetadataNotTransferred,
             Self::PreviewAssetOmitted => LossTaxonomy::AssetNotTransferred,
             Self::SourceRouteFellThrough
             | Self::SourceAnnotationCollision
@@ -1226,6 +1232,8 @@ mod tests {
                 "topology.edge-curve-misses-vertex",
                 "geometry.display-mesh-surfacic-form-assumed",
                 "geometry.display-mesh-surfacic-unreadable",
+                "drawing.content-not-transferred",
+                "drawing.records-unread",
             ]
         );
     }

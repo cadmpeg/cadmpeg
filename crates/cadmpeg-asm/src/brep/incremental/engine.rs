@@ -15,6 +15,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, SourceAttribute};
 use cadmpeg_ir::geometry::{pcurve::Pcurve, Curve, ProceduralCurve, ProceduralSurface, Surface};
 use cadmpeg_ir::ids::{CurveId, EdgeId, FaceId, LoopId, PointId, RegionId, SurfaceId, VertexId};
+use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, Face, FaceBoundary, Loop, Point, Region, Sense,
     Shell, ShellMember, Unstated, Vertex,
@@ -1032,7 +1033,7 @@ impl AsmIncrementalEngine {
                 .and_then(|h| h.entity_count)
                 .and_then(|c| i64::try_from(c).ok());
             let save_format_major = step_input.header.and_then(KernelHeader::save_format_major);
-            let resabs = step_input.header.and_then(|h| h.linear);
+            let resabs = step_input.header.and_then(KernelHeader::linear_tolerance);
 
             let mut delta = plan_graph.apply_subphase0(&step_input.changes, saved_entity_limit);
             let whole_reason = if let Some(forced) = step_input.force_whole_decode {
@@ -3362,7 +3363,7 @@ impl AsmIncrementalEngine {
             .and_then(|h| h.entity_count)
             .and_then(|c| i64::try_from(c).ok());
         let save_format_major = input.header.and_then(KernelHeader::save_format_major);
-        let resabs = input.header.and_then(|h| h.linear);
+        let resabs = input.header.and_then(KernelHeader::linear_tolerance);
 
         // Subphase 0 (Sequential O(Δ)): Update LiveSlotGraph & reachability!
         let mut delta = self
@@ -6007,7 +6008,7 @@ struct PlannedStep0 {
     plan: AsmStepPlan,
     dirty_unknown_slots: BTreeSet<i64>,
     save_format_major: Option<u32>,
-    resabs: Option<f64>,
+    resabs: Option<PositiveLength>,
 }
 
 #[derive(Default)]

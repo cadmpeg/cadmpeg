@@ -407,8 +407,8 @@ fn refine_cone(
     slope: f64,
 ) -> Option<RefinedCone> {
     let seed = UnitVector3::normalized(seed)?;
-    let u = *seed.derived_reference().as_raw();
-    let frame = (u, seed.as_raw().cross(u));
+    let [u, v] = seed.derived_basis().map(Vector3::from);
+    let frame = (u, v);
     let mut x = [0.0, 0.0, 0.0, 0.0, radius];
     let evaluate = |x: [f64; 5]| cone_residuals(points, seed, frame, centre, slope, x);
     let steps = [1.0, 1.0, radius, radius, radius].map(|scale| scale * CONE_STEP);
@@ -511,8 +511,7 @@ pub(crate) fn axial_sweep(
 
 fn fit_circle_on_axis(points: &[Point3], axis: Vector3) -> Option<(Point3, f64)> {
     let axis = UnitVector3::normalized(axis)?;
-    let u = *axis.derived_reference().as_raw();
-    let v = axis.as_raw().cross(u);
+    let [u, v] = axis.derived_basis().map(Vector3::from);
     let reference = *points.first()?;
     let planar = points
         .iter()
@@ -594,6 +593,23 @@ mod tests {
         assert_eq!(origin.y, 0.0);
         assert_eq!(origin.z, 0.0);
         assert_eq!(radius, 5.0);
+    }
+
+    #[test]
+    fn circle_fit_normalizes_non_unit_axis() {
+        use cadmpeg_ir::math::{Point3, Vector3};
+        let points = [
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(-5.0, -5.0, 0.0),
+            Point3::new(-2.0, -4.0, 0.0),
+            Point3::new(-1.0, 3.0, 0.0),
+        ];
+        let (origin, radius) =
+            super::fit_circle_on_axis(&points, Vector3::new(0.0, 0.0, 2.0)).unwrap();
+        assert!((origin.x + 5.0).abs() < EPS_COORD_E9, "got {origin:?}");
+        assert!(origin.y.abs() < EPS_COORD_E9, "got {origin:?}");
+        assert!(origin.z.abs() < EPS_COORD_E9, "got {origin:?}");
+        assert!((radius - 5.0).abs() < EPS_COORD_E9, "got {radius}");
     }
 
     #[test]

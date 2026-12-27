@@ -197,6 +197,24 @@ impl Position {
             |feature| Self::After(feature.clone()),
         )
     }
+
+    /// The id of the feature or container that the position stands at.
+    #[must_use]
+    pub fn id(&self) -> &str {
+        match self {
+            Self::After(Member::Feature(id)) => id.as_str(),
+            Self::After(Member::Container(id)) | Self::Start(id) => id.as_str(),
+        }
+    }
+
+    /// The feature that the position follows.
+    #[must_use]
+    pub const fn feature(&self) -> Option<&FeatureId> {
+        match self {
+            Self::After(Member::Feature(feature)) => Some(feature),
+            Self::After(Member::Container(_)) | Self::Start(_) => None,
+        }
+    }
 }
 
 /// What an evaluation evaluates: the state at a position, or a tool body of
@@ -216,6 +234,26 @@ pub enum Evaluated {
     State(Position),
     /// The tool body of a feature.
     Tool(FeatureId),
+}
+
+impl Evaluated {
+    /// The position of the state, `None` for a tool body.
+    #[must_use]
+    pub const fn state(&self) -> Option<&Position> {
+        match self {
+            Self::State(position) => Some(position),
+            Self::Tool(_) => None,
+        }
+    }
+
+    /// The feature whose tool body or whose state after it this is.
+    #[must_use]
+    pub const fn feature(&self) -> Option<&FeatureId> {
+        match self {
+            Self::State(position) => position.feature(),
+            Self::Tool(feature) => Some(feature),
+        }
+    }
 }
 
 /// A state, by the evaluation that holds it, in a configuration.
