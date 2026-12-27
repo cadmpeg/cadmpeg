@@ -1441,7 +1441,7 @@ mod tests {
                 Token::Double(0.0),
                 Token::Ref(10),
                 Token::Double(0.0),
-                Token::Ref(-1),
+                Token::Ref(99),
                 Token::Ref(-1),
                 Token::False,
             ]
@@ -1460,7 +1460,7 @@ mod tests {
                 Token::Double(0.0),
                 Token::Ref(10),
                 Token::Double(0.0),
-                Token::Ref(-1),
+                Token::Ref(99),
                 Token::Ref(-1),
                 Token::False,
             ]
