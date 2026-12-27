@@ -1302,8 +1302,7 @@ mod tests {
             assert_eq!(
                 code.kind().taxonomy(),
                 LossTaxonomy::DecodeDiagnostic,
-                "{:?} should be DecodeDiagnostic",
-                code
+                "{code:?} should be DecodeDiagnostic"
             );
         }
     }

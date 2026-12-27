@@ -581,7 +581,7 @@ fn object(
                 continue;
             }
             payload.extend(names.token(&String::from_utf8_lossy(name)));
-            payload.extend(self::value(&value, names, unread)?);
+            payload.extend(self::value(value, names, unread)?);
         }
     }
     payload.push(NULL);
@@ -613,7 +613,7 @@ fn value(value: &Value<'_>, names: &mut Names, unread: &mut u64) -> Option<Vec<u
                 bytes.push(NO_SELECTOR);
             }
         }
-        Value::ParallelLists => unreachable!("skipped by caller"),
+        Value::ParallelLists => return None,
     }
     Some(bytes)
 }

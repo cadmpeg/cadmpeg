@@ -1113,12 +1113,15 @@ mod tests {
                 Point3::new(2.0, 0.0, 0.0),
                 Point3::new(3.0, 0.0, 0.0),
                 Point3::new(2.0, 1.0, 0.0),
+                Point3::new(0.0, 0.0, 10.0),
+                Point3::new(1.0, 0.0, 10.0),
+                Point3::new(0.0, 1.0, 10.0),
             ],
             &[
                 &[(0, 2, None), (2, 1, None), (1, 0, None)],
                 &[(3, 5, None), (5, 4, None), (4, 3, None)],
             ],
-            vec![],
+            vec![[6, 7, 8]],
         );
         orient(&mut ir);
         assert_eq!(coedge_senses(&ir), vec![Sense::Forward; 6]);
@@ -1134,7 +1137,7 @@ mod tests {
                 Point3::new(1.0, 1.0, 0.0),
             ],
             &[&TRIANGLE],
-            vec![],
+            vec![[0, 1, 2]],
         );
         let curve = ir.geometry.edges[0].curve().cloned().expect("curve");
         ir.geometry.coedges[0].use_curve = Some(cadmpeg_ir::topology::CoedgeUseCurve {

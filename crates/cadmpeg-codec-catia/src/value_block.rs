@@ -249,10 +249,15 @@ pub(crate) trait DisplayValueCursor<'a> {
     }
 }
 
+pub(crate) enum DisplayWalk<'a> {
+    Value,
+    Inline(&'a [u8]),
+}
+
 pub(crate) fn walk_display_value<'a, C: DisplayValueCursor<'a>>(
     cursor: &mut C,
     depth: usize,
-) -> Option<Option<&'a [u8]>> {
+) -> Option<DisplayWalk<'a>> {
     let bytes = cursor.bytes();
     let peek = |at: usize| bytes.get(at).copied();
     let at = *cursor.at();
@@ -303,7 +308,7 @@ pub(crate) fn walk_display_value<'a, C: DisplayValueCursor<'a>>(
             code @ 0xe8..=0xef => {
                 let (slice, end) = take_slice(next, 2, usize::from(code - 0xe7))?;
                 *cursor.at() = end;
-                return Some(Some(slice));
+                return Some(DisplayWalk::Inline(slice));
             }
             code @ 0xf0..=0xfd if cursor.allows_extended_8e() => {
                 if peek(next.checked_add(1)?) != Some(0x04) {
@@ -318,7 +323,7 @@ pub(crate) fn walk_display_value<'a, C: DisplayValueCursor<'a>>(
     };
     (end <= bytes.len()).then(|| {
         *cursor.at() = end;
-        None
+        DisplayWalk::Value
     })
 }
 
@@ -337,7 +342,7 @@ impl<'a> DisplayValueCursor<'a> for PayloadCursor<'a> {
     fn read_selector(&mut self) -> Option<u32> {
         let (value, next) = entity_identity(self.bytes, self.at)?;
         self.at = next;
-        u32::try_from(value).ok()
+        Some(value)
     }
     fn read_name(&mut self) -> Option<()> {
         self.at = catalog_entry(self.bytes, self.at)?.1;
@@ -356,7 +361,10 @@ impl<'a> DisplayValueCursor<'a> for PayloadCursor<'a> {
 
 fn property_value(payload: &[u8], at: usize, depth: usize) -> Option<(Option<&[u8]>, usize)> {
     let mut cursor = PayloadCursor { bytes: payload, at };
-    let inline = walk_display_value(&mut cursor, depth)?;
+    let inline = match walk_display_value(&mut cursor, depth)? {
+        DisplayWalk::Value => None,
+        DisplayWalk::Inline(slice) => Some(slice),
+    };
     Some((inline, cursor.at))
 }
 

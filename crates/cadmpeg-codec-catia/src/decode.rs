@@ -2345,7 +2345,7 @@ fn finish_decode(
     let dropped_legacy_run_count = legacy_runs
         .len()
         .checked_sub(native.legacy_entity_runs.len())
-        .unwrap_or(0);
+        .ok_or_else(|| CodecError::malformed("CATIA legacy run inventory exceeds source runs"))?;
     let unrestated_run_count = native
         .legacy_entity_runs
         .iter()

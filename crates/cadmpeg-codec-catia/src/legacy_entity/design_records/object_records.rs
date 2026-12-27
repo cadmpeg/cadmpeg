@@ -561,7 +561,10 @@ impl<'a> Reader<'a, '_> {
     }
 
     fn display_value(&mut self, depth: usize) -> Option<Inline<'a>> {
-        crate::value_block::walk_display_value(self, depth).map(Inline)
+        match crate::value_block::walk_display_value(self, depth)? {
+            crate::value_block::DisplayWalk::Value => Some(Inline(None)),
+            crate::value_block::DisplayWalk::Inline(slice) => Some(Inline(Some(slice))),
+        }
     }
 
     fn at_dimensions(&self) -> bool {

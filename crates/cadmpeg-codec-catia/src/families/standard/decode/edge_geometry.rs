@@ -2180,8 +2180,8 @@ mod incidence_tests {
                 cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
                 cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
                 0.01,
-                std::f64::consts::FRAC_PI_4,
                 1.0,
+                std::f64::consts::FRAC_PI_4,
             )
             .expect("cone"),
         ));
@@ -2205,8 +2205,8 @@ mod incidence_tests {
                 cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
                 cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
                 1.0,
-                std::f64::consts::FRAC_PI_4,
                 1.0,
+                std::f64::consts::FRAC_PI_4,
             )
             .expect("cone"),
         );
