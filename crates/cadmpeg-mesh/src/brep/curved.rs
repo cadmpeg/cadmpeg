@@ -511,6 +511,7 @@ impl<'a> Curved<'a> {
     }
 
     fn patches(&mut self) -> Vec<Patch> {
+        let clock = std::time::Instant::now();
         let mut patches: Vec<Patch> = Vec::new();
         let mut small: Vec<Option<Patch>> = Vec::new();
         small.resize_with(self.facets.len(), || None);
@@ -536,6 +537,11 @@ impl<'a> Curved<'a> {
                     found => small[middle] = found,
                 }
             }
+            eprintln!(
+                "DBG pass {pass} seeds done {:?} patches {}",
+                clock.elapsed(),
+                patches.len()
+            );
             let mut known = 0;
             while known < patches.len() {
                 let mut axes: Vec<(V3, V3)> = Vec::new();
@@ -565,6 +571,7 @@ impl<'a> Curved<'a> {
                 }
             }
         }
+        eprintln!("DBG settle at {:?}", clock.elapsed());
         self.settle(patches)
     }
 
