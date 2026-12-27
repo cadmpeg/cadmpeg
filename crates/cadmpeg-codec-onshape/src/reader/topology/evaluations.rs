@@ -208,7 +208,7 @@ fn resolve_selection<O: cadmpeg_ir::design::selection::MemberOrder>(
     let Picks::Named(members) = &selection.picks else {
         return Ok(());
     };
-    let mut picks = members.clone().into_vec();
+    let mut picks = members.as_slice().to_vec();
     let mut changed = false;
     for picked in &mut picks {
         if picked.resolved.is_some() {
@@ -233,7 +233,7 @@ fn resolve_feature_picks(
     names: &NameIndex,
 ) -> Result<(), CodecError> {
     use cadmpeg_ir::design::feature::FeatureOperation;
-    use cadmpeg_ir::design::ops::dressup::FilletSet;
+    use cadmpeg_ir::design::ops::dressup::{FilletSet, RoundSide};
     match &mut feature.definition.operation {
         FeatureOperation::Shell(shell) => {
             resolve_selection(&mut shell.removed, EntityKind::Face, names)?;
@@ -253,6 +253,18 @@ fn resolve_feature_picks(
                     FilletSet::Faces { first, second, .. } => {
                         resolve_selection(&mut first.faces, EntityKind::Face, names)?;
                         resolve_selection(&mut second.faces, EntityKind::Face, names)?;
+                    }
+                    FilletSet::FullRound {
+                        first,
+                        center,
+                        second,
+                    } => {
+                        resolve_selection(center, EntityKind::Face, names)?;
+                        for side in [first, second] {
+                            if let RoundSide::Faces(faces) = side {
+                                resolve_selection(faces, EntityKind::Face, names)?;
+                            }
+                        }
                     }
                 }
             }

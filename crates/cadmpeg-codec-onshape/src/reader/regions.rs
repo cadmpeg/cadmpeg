@@ -367,7 +367,7 @@ pub(super) fn profile(queries: &[Value], inputs: &topology::Inputs<'_>) -> Mappi
         .map_err(|_| "the sketch-region recovery state is already in use")?;
     let mut sketch: Option<SketchId> = None;
     let mut regions: Vec<TrimmedRegion> = Vec::new();
-    let mut region_buckets: BTreeMap<(usize, usize, Option<(&str, bool)>), Vec<usize>> =
+    let mut region_buckets: BTreeMap<(usize, usize, Option<(String, bool)>), Vec<usize>> =
         BTreeMap::new();
     let mut resolved_picks: BTreeMap<&str, TrimmedRegion> = BTreeMap::new();
     let mut assumed_crossing_picks = Vec::new();
@@ -431,7 +431,7 @@ pub(super) fn profile(queries: &[Value], inputs: &topology::Inputs<'_>) -> Mappi
         let bucket_key = (
             region.outer.len(),
             region.holes.len(),
-            ring_min_key(&region.outer),
+            ring_min_key(&region.outer).map(|(entity, reversed)| (entity.to_owned(), reversed)),
         );
         let bucket = region_buckets.entry(bucket_key).or_default();
         if bucket
@@ -876,6 +876,10 @@ fn same_ring(a: &[RingUse], b: &[RingUse]) -> bool {
     })
 }
 
+fn hole_key(hole: &[RingUse]) -> (usize, Option<(&str, bool)>) {
+    (hole.len(), ring_min_key(hole))
+}
+
 fn same_region(a: &TrimmedRegion, b: &TrimmedRegion) -> bool {
     if !same_ring(&a.outer, &b.outer) || a.holes.len() != b.holes.len() {
         return false;
@@ -883,18 +887,17 @@ fn same_region(a: &TrimmedRegion, b: &TrimmedRegion) -> bool {
     if a.holes.is_empty() {
         return true;
     }
-    let key = |hole: &Vec<RingUse>| (hole.len(), ring_min_key(hole));
     let mut holes_a: Vec<_> = a.holes.iter().collect();
     let mut holes_b: Vec<_> = b.holes.iter().collect();
-    holes_a.sort_by_key(|h| key(h));
-    holes_b.sort_by_key(|h| key(h));
+    holes_a.sort_by_key(|h| hole_key(h));
+    holes_b.sort_by_key(|h| hole_key(h));
     let mut matched = vec![false; holes_b.len()];
     for hole_a in holes_a {
-        let ka = key(hole_a);
-        let start = holes_b.partition_point(|hb| key(hb) < ka);
+        let ka = hole_key(hole_a);
+        let start = holes_b.partition_point(|hb| hole_key(hb) < ka);
         let Some(offset) = holes_b[start..]
             .iter()
-            .take_while(|hb| key(hb) == ka)
+            .take_while(|hb| hole_key(hb) == ka)
             .enumerate()
             .position(|(offset, hole_b)| !matched[start + offset] && same_ring(hole_a, hole_b))
         else {
@@ -2109,7 +2112,7 @@ impl Edge {
                 let (cx, cy) = (center.u, center.v);
                 let (major, minor, angle) = (*major_radius, *minor_radius, *major_angle);
                 let bounds = ellipse_bounds.or(*bounds);
-                let (from, to) = bounds.unwrap_or((0.0, std::f64::consts::TAU));
+                let [from, to] = bounds.unwrap_or([0.0, std::f64::consts::TAU]);
                 let at = |t: f64| {
                     [
                         cx + major * angle.cos() * t.cos() - minor * angle.sin() * t.sin(),
@@ -2566,14 +2569,8 @@ fn intersections(a: &Edge, b: &Edge) -> Mapping<Vec<[f64; 2]>> {
         carrier_intersections(a, b).map_err(|reason| {
             format!(
                 "the {} and {} boundary intersection is unresolved: {reason}",
-                a.geometry
-                    .get("kind")
-                    .and_then(Value::as_str)
-                    .unwrap_or("unknown"),
-                b.geometry
-                    .get("kind")
-                    .and_then(Value::as_str)
-                    .unwrap_or("unknown")
+                a.kind.as_str(),
+                b.kind.as_str()
             )
         })?
     };
