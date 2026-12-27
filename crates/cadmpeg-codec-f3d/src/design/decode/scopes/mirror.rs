@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact mirror scopes and mirror construction binding.
 
-use super::shared_frames::empty_prologue_end;
+use cadmpeg_f3d_native::bytes::empty_prologue_end;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
 

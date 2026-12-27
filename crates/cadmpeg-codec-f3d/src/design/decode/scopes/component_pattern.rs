@@ -2,6 +2,8 @@
 //! The seeds and the copies that the prologue of a component pattern lists.
 
 use super::derived_instance::relations;
+use super::shared_frames::zero_run_end;
+use cadmpeg_f3d_native::bytes::empty_prologue_end;
 use cadmpeg_f3d_native::bytes::zeros_in;
 use std::collections::{HashMap, HashSet};
 
@@ -12,8 +14,7 @@ use cadmpeg_ir::ids::IdentityKey;
 use crate::design::decode::meta::StreamTypes;
 use crate::design::{design_feature_family, DesignFeatureFamily};
 use crate::layout::{
-    component_pattern_copy_entry as entry_layout, component_pattern_prefix as prefix_layout,
-    component_pattern_prefix_flagged as flagged_layout, derived_instance_matrix as matrix_layout,
+    component_pattern_copy_entry as entry_layout, derived_instance_matrix as matrix_layout,
     derived_instance_reference as reference_layout, indexed_design_record_header as header_layout,
 };
 use crate::metastream::IndexedRecordOffsets;
@@ -115,16 +116,7 @@ fn listing(bytes: &[u8], scope: &DesignParameterScope, types: &StreamTypes<'_>) 
 }
 
 fn steps_start(prologue: &[u8]) -> Option<usize> {
-    let zero = |from, to| zeros_in(prologue, from..to);
-    if !zero(header_layout::LEN, flagged_layout::EXTENSION_FLAG) {
-        return None;
-    }
-    let count = match prologue.get(flagged_layout::EXTENSION_FLAG)? {
-        0 => prefix_layout::STEP_COUNT,
-        1 => flagged_layout::STEP_COUNT,
-        _ => return None,
-    };
-    zero(flagged_layout::EXTENSION_FLAG + 1, count).then_some(count)
+    zero_run_end(prologue, empty_prologue_end(prologue, 0)?, 1)
 }
 
 fn counted(bytes: &[u8], at: &mut usize, minimum: usize) -> Option<usize> {

@@ -57,9 +57,10 @@ pub(super) fn fillet_scope_prefix(
     scope: &DesignParameterScope,
 ) -> Option<FilletScopePrefix> {
     let (frame, mut cursor) = treatment_scope_prologue(bytes, scope, DesignFeatureFamily::Fillet)?;
-    let count = View::u32_le_at(frame, cursor)?;
-    cursor += 4;
-    let set_references = distinct_marked_references(frame, &mut cursor, count)?;
+    let mut view = View::over_retained(frame);
+    view.seek(cursor)?;
+    let set_references = distinct_marked_references(&mut view)?;
+    cursor = view.position();
     let compatibility = View::u32_le_at(frame, cursor)?;
     cursor += 4;
     let rolling_ball = *frame.get(cursor)?;
@@ -85,12 +86,9 @@ pub(super) fn fillet_scope_prefix(
     } else {
         return None;
     };
-    if View::u32_le_at(frame, cursor)? != count {
-        return None;
-    }
-    cursor += 4;
-    let group_references = distinct_marked_references(frame, &mut cursor, count)?;
-    if View::u32_le_at(frame, cursor)? != ENTITY_GUID_CODE_UNITS {
+    view.seek(cursor)?;
+    let group_references = distinct_marked_references(&mut view)?;
+    if group_references.len() != set_references.len() || view.u32_le()? != ENTITY_GUID_CODE_UNITS {
         return None;
     }
     group_references

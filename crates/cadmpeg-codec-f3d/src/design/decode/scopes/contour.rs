@@ -1,5 +1,4 @@
 use super::parameter_scope::ParameterScopeSources;
-use super::shared_frames::skip_empty_prologue;
 use super::sheet_metal_rule::{linked_settings_rule, local, rule_values, typed};
 use crate::design::decode::meta::StreamTypes;
 use crate::layout::{
@@ -8,6 +7,7 @@ use crate::layout::{
 };
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_f3d_native::bytes::skip_empty_prologue;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,

@@ -1,4 +1,3 @@
-use super::shared_frames::skip_empty_prologue;
 use super::shared_frames::zeros;
 use crate::design::decode::meta::StreamTypes;
 use crate::layout::edge_flange_full_edge_wrapper as full_layout;
@@ -13,6 +12,7 @@ use crate::layout::edge_flange_v7_prefix as v7_prefix;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::skip_empty_prologue;
 use cadmpeg_f3d_native::bytes::{take_reference, Reference};
 use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,

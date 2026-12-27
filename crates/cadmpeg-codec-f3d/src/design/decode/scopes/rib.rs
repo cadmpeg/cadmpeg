@@ -2,7 +2,6 @@
 //! The prefix of a `Rib` or `Web` scope (f3d.md §3.1).
 
 use super::shared_frames::located_flag;
-use super::shared_frames::located_references;
 use super::shared_frames::marked_record_reference;
 use super::shared_frames::MARKED_REFERENCE_LEN;
 use crate::design::decode::text::fixed_relaxed_guid_text;
@@ -13,6 +12,8 @@ use crate::layout::{
     web_scope_head_no_block as web_no_block_head,
 };
 use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_f3d_native::bytes::empty_prologue_end;
+use cadmpeg_f3d_native::bytes::located_references;
 use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::records::feature::rib::{DesignRibCurve, DesignRibOperation};
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
@@ -28,40 +29,30 @@ const EXTENT_TO_NEXT: u32 = 0;
 const EXTENT_BY_DEPTH: u32 = 1;
 
 struct Head {
-    property_presence: u8,
-    zero_word: Option<usize>,
     extended: Option<usize>,
     curve_count: usize,
     len: usize,
 }
 
 const RIB_HEAD: Head = Head {
-    property_presence: rib_head::PROPERTY_PRESENCE_VALUE,
-    zero_word: Some(rib_head::ZERO_WORD),
     extended: None,
     curve_count: rib_head::CURVE_COUNT,
     len: rib_head::LEN,
 };
 
 const RIB_NO_BLOCK_HEAD: Head = Head {
-    property_presence: rib_no_block_head::PROPERTY_PRESENCE_VALUE,
-    zero_word: None,
     extended: None,
     curve_count: rib_no_block_head::CURVE_COUNT,
     len: rib_no_block_head::LEN,
 };
 
 const WEB_HEAD: Head = Head {
-    property_presence: web_head::PROPERTY_PRESENCE_VALUE,
-    zero_word: Some(web_head::ZERO_WORD),
     extended: Some(web_head::EXTENDED),
     curve_count: web_head::CURVE_COUNT,
     len: web_head::LEN,
 };
 
 const WEB_NO_BLOCK_HEAD: Head = Head {
-    property_presence: web_no_block_head::PROPERTY_PRESENCE_VALUE,
-    zero_word: None,
     extended: Some(web_no_block_head::EXTENDED),
     curve_count: web_no_block_head::CURVE_COUNT,
     len: web_no_block_head::LEN,
@@ -104,20 +95,10 @@ pub(super) fn decode(
             })
     };
 
-    let presence = *bytes.get(at(rib_head::PROPERTY_PRESENCE)?)?;
+    let prologue_end = empty_prologue_end(bytes, start)?;
     let head = heads
         .into_iter()
-        .find(|head| head.property_presence == presence)?;
-    let empty_block = match head.zero_word {
-        Some(offset) => View::u32_le_at(bytes, at(offset)?)? == rib_head::ZERO_WORD_VALUE,
-        None => true,
-    };
-    if bytes.get(at(rib_head::ZERO_RUN)?..at(rib_head::PROPERTY_PRESENCE)?)?
-        != [0; rib_head::PROPERTY_PRESENCE - rib_head::ZERO_RUN]
-        || !empty_block
-    {
-        return None;
-    }
+        .find(|head| at(head.extended.unwrap_or(head.curve_count)) == Some(prologue_end))?;
     let extended = match head.extended {
         Some(offset) => Some(located_flag(bytes, at(offset)?)?),
         None => None,

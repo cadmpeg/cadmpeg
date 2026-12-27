@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::shared_frames::skip_empty_prologue;
 use crate::layout::boundary_fill_scope_prefix_plain as plain;
 use cadmpeg_core::decode::{BoundedCount, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::skip_empty_prologue;
 use cadmpeg_f3d_native::records::feature::boundary_fill::{
     DesignBoundaryFill, DesignBoundaryFillOperands, DesignBoundaryFillRemoval,
 };

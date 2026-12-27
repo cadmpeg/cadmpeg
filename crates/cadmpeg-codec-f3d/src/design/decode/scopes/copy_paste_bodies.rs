@@ -5,6 +5,7 @@ use super::shared_frames::marked_record_reference;
 use crate::layout::copy_paste_bodies_scope_prefix as prefix;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::bytes::located_references_at;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::records::feature::body_ops;
@@ -26,7 +27,6 @@ pub(super) fn exact_copy_paste_bodies_operation(
         return None;
     }
     let body_count = scope.reference_members().len() - 1;
-    let mut operands = Vec::new();
     let mut bodies = Vec::new();
     let parsed = (|| -> Option<DesignCopyPasteBodiesOperation> {
         let start = usize::try_from(scope.byte_offset()).ok()?;
@@ -58,22 +58,13 @@ pub(super) fn exact_copy_paste_bodies_operation(
             return None;
         }
         let body_group_count_at = body_group_after_index.checked_add(10)?;
-        let body_group_count =
-            usize::try_from(View::u32_le_at(bytes, body_group_count_at)?).ok()?;
-        if body_group_count != scope.reference_members().len().checked_sub(1)? {
+        let (operands, _) = located_references_at(bytes, body_group_count_at, false)?;
+        if !operands
+            .iter()
+            .map(|operand| &operand.value)
+            .eq(scope.reference_members().values().skip(1))
+        {
             return None;
-        }
-        let mut body_group_cursor = body_group_count_at.checked_add(4)?;
-        for expected in scope.reference_members().values().skip(1) {
-            let actual = marked_record_reference(bytes, body_group_cursor)?;
-            if actual != *expected {
-                return None;
-            }
-            operands.push(cadmpeg_f3d_native::records::identity::Located {
-                value: actual,
-                offset: u64::try_from(body_group_cursor + 1).ok()?,
-            });
-            body_group_cursor = body_group_cursor.checked_add(11)?;
         }
         let relation_at = records.first_at_or_after(search_at, relation_record_index)?;
         let (relation_class_tag, after_tag) =

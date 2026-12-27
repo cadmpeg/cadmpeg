@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_f3d_native::bytes::empty_prologue_end;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
 use cadmpeg_f3d_native::bytes::typed_local_reference;
 
@@ -117,9 +118,6 @@ pub(crate) fn tail_form_component_insert_construction(
     )
 }
 
-/// Nine zero bytes and `01 00 00 00 00` before the occurrence identity.
-const MARKED_HEAD: [u8; 14] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0];
-const MARKED_SHIFTED_HEAD: [u8; 18] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0];
 const IDENTITY_LEN: usize =
     identity_insert::ZERO_AFTER_IDENTITY - identity_insert::OCCURRENCE_IDENTITY;
 const RELATION_ZERO_TAIL_AT: usize =
@@ -136,45 +134,39 @@ fn read_insert_prologue(bytes: &[u8], scope: &DesignParameterScope) -> Option<In
     let start = usize::try_from(scope.byte_offset()).ok()?;
     let relation_record_index = *scope.reference_members().values().next()?;
     let table_at = usize::try_from(scope.reference_count_offset()).ok()?;
-    let head_at = start + identity_insert::ZERO_PREFIX;
-    if bytes.get(head_at..start + identity_insert::OCCURRENCE_IDENTITY)? == [0; 14]
-        && bytes.get(start + identity_insert::RELATION_REFERENCE) == Some(&1)
-    {
-        return None;
-    }
-    let (head, identity_at, relation_at) = if bytes
-        .get(head_at..start + component_identity_shifted::OCCURRENCE_IDENTITY)?
-        == [0; 10]
-    {
-        (
-            InsertPrologueHead::TenZero,
-            component_identity_shifted::OCCURRENCE_IDENTITY,
-            component_identity_shifted::RELATION_MARKER,
-        )
-    } else if bytes.get(head_at..start + shifted_matrix_insert::OCCURRENCE_IDENTITY)?
-        == MARKED_SHIFTED_HEAD
-        && bytes.get(
-            start + shifted_matrix_insert::ZERO_AFTER_IDENTITY
-                ..start + shifted_matrix_insert::RELATION_REFERENCE,
-        )? == [0; 4]
-        && bytes.get(start + shifted_matrix_insert::RELATION_REFERENCE) == Some(&1)
-    {
-        (
-            InsertPrologueHead::MarkedShifted,
-            shifted_matrix_insert::OCCURRENCE_IDENTITY,
-            shifted_matrix_insert::RELATION_REFERENCE,
-        )
-    } else if bytes.get(head_at..start + component_identity_scope::OCCURRENCE_IDENTITY)?
-        == MARKED_HEAD
-    {
-        (
-            InsertPrologueHead::Marked,
-            component_identity_scope::OCCURRENCE_IDENTITY,
-            matrix_insert::RELATION_REFERENCE,
-        )
-    } else {
-        return None;
-    };
+    let prologue_end = empty_prologue_end(bytes, start)?;
+    let zero_word_to = |end: usize| Some(bytes.get(prologue_end..start + end)? == [0; 4]);
+    let (head, identity_at, relation_at) =
+        if prologue_end == start + component_identity_shifted::OCCURRENCE_IDENTITY {
+            if zero_word_to(identity_insert::OCCURRENCE_IDENTITY)?
+                && bytes.get(start + identity_insert::RELATION_REFERENCE) == Some(&1)
+            {
+                return None;
+            }
+            (
+                InsertPrologueHead::TenZero,
+                component_identity_shifted::OCCURRENCE_IDENTITY,
+                component_identity_shifted::RELATION_MARKER,
+            )
+        } else if zero_word_to(shifted_matrix_insert::OCCURRENCE_IDENTITY)?
+            && bytes.get(
+                start + shifted_matrix_insert::ZERO_AFTER_IDENTITY
+                    ..start + shifted_matrix_insert::RELATION_REFERENCE,
+            )? == [0; 4]
+            && bytes.get(start + shifted_matrix_insert::RELATION_REFERENCE) == Some(&1)
+        {
+            (
+                InsertPrologueHead::MarkedShifted,
+                shifted_matrix_insert::OCCURRENCE_IDENTITY,
+                shifted_matrix_insert::RELATION_REFERENCE,
+            )
+        } else {
+            (
+                InsertPrologueHead::Marked,
+                component_identity_scope::OCCURRENCE_IDENTITY,
+                matrix_insert::RELATION_REFERENCE,
+            )
+        };
     let relation_at = start + relation_at;
     if bytes.get(start + identity_at + IDENTITY_LEN..relation_at)? != [0; 4] {
         return None;
@@ -234,12 +226,13 @@ fn component_insert_construction_as(
         {
             return None;
         }
+        let prologue_end = empty_prologue_end(bytes, start);
         let mut carrier_form = InsertCarrierForm::Standard;
         let (transform, transform_at, occurrence_identity) =
             match (frame_length, scope.paired_class_tag.as_str()) {
                 (399, _)
-                    if bytes.get(start + 11..start + 20)? == [0; 9]
-                        && bytes.get(start + 20..start + 25)? == [1, 0, 0, 0, 0]
+                    if prologue_end
+                        == Some(start + component_identity_scope::OCCURRENCE_IDENTITY)
                         && bytes.get(start + 33..start + 37)? == [0; 4]
                         && bytes.get(start + 37) == Some(&1)
                         && View::u32_le_at(bytes, start + 38)? == relation_record_index
@@ -263,8 +256,8 @@ fn component_insert_construction_as(
                     (transform, Some(transform_at), occurrence_identity)
                 }
                 (381, _)
-                    if bytes.get(start + 11..start + 20)? == [0; 9]
-                        && bytes.get(start + 20..start + 25)? == [1, 0, 0, 0, 0]
+                    if prologue_end
+                        == Some(start + component_identity_scope::OCCURRENCE_IDENTITY)
                         && bytes.get(start + 33..start + 37)? == [0; 4]
                         && bytes.get(start + 37) == Some(&1)
                         && View::u32_le_at(bytes, start + 38)? == relation_record_index
@@ -278,7 +271,8 @@ fn component_insert_construction_as(
                     )
                 }
                 (395, _)
-                    if bytes.get(start + 11..start + 21)? == [0; 10]
+                    if prologue_end
+                        == Some(start + component_identity_shifted::OCCURRENCE_IDENTITY)
                         && bytes.get(start + 29..start + 33)? == [0; 4]
                         && bytes.get(start + 33) == Some(&1)
                         && View::u32_le_at(bytes, start + 34)? == relation_record_index
@@ -297,8 +291,8 @@ fn component_insert_construction_as(
                     (transform, Some(transform_at), occurrence_identity)
                 }
                 (404, _)
-                    if bytes.get(start + 11..start + 20)? == [0; 9]
-                        && bytes.get(start + 20..start + 25)? == [1, 0, 0, 0, 0]
+                    if prologue_end
+                        == Some(start + component_identity_scope::OCCURRENCE_IDENTITY)
                         && bytes.get(start + 25..start + 29)? == [0; 4]
                         && bytes.get(start + 37..start + 41)? == [0; 4]
                         && bytes.get(start + 41) == Some(&1)
@@ -677,9 +671,8 @@ enum InsertCarrierForm {
 /// The typed-reference Component Insert scope: the occurrence identity, the
 /// typed relation reference, and the row-major scope transform.
 ///
-/// With `prologue_variants`, the prologue can also store nine zero bytes and
-/// `01 00 00 00 00` before the identity, which moves every later field four
-/// bytes later, and identity bytes `01 01` instead of the matrix, which moves
+/// With `prologue_variants`, the prologue can also store a zero property count
+/// before the identity, which moves every later field four bytes later, and identity bytes `01 01` instead of the matrix, which moves
 /// the null GUID to the transform offset.
 fn exact_typed_insert_scope(
     bytes: &[u8],
@@ -691,17 +684,11 @@ fn exact_typed_insert_scope(
     Option<usize>,
     u64,
 )> {
-    let head = bytes.get(
-        start + typed_insert::ZERO_PREFIX
-            ..start + typed_insert::OCCURRENCE_IDENTITY + assembly_features::MARKED_HEAD_SHIFT,
-    )?;
-    let delta = if head[..10] == [0; 10] {
-        0
-    } else if prologue_variants && head == MARKED_HEAD {
-        assembly_features::MARKED_HEAD_SHIFT
-    } else {
+    let delta =
+        empty_prologue_end(bytes, start)?.checked_sub(start + typed_insert::OCCURRENCE_IDENTITY)?;
+    if delta != 0 && !prologue_variants {
         return None;
-    };
+    }
     let at = start + delta;
     let markers = bytes.get(at + typed_insert::MATRIX_MARKERS..at + typed_insert::TRANSFORM)?;
     let (transform_at, null_guid_at, end) = match markers {
@@ -958,7 +945,7 @@ fn exact_legacy_matrix_insert_prefix(
     Option<usize>,
     u64,
 )> {
-    if bytes.get(start + 11..start + 21)? != [0; 10]
+    if empty_prologue_end(bytes, start)? != start + component_identity_shifted::OCCURRENCE_IDENTITY
         || bytes.get(start + 29..start + 33)? != [0; 4]
         || bytes.get(
             start + component_scope_283_385::TRANSFORM_MARKERS
@@ -1111,6 +1098,20 @@ fn insert_relation<'a>(
     (relation.paired == relation.at + length).then_some(relation)
 }
 
+/// `start` moved by the length of the property count when `shifted`, if the
+/// prologue has the form that `shifted` selects and a zero word follows it.
+fn insert_fields_start(bytes: &[u8], start: usize, shifted: bool) -> Option<usize> {
+    let prologue_end = empty_prologue_end(bytes, start)?;
+    let shift = if shifted {
+        assembly_features::MARKED_HEAD_SHIFT
+    } else {
+        0
+    };
+    (prologue_end == start + component_identity_shifted::OCCURRENCE_IDENTITY + shift
+        && View::u32_le_at(bytes, prologue_end)? == 0)
+        .then_some(start + shift)
+}
+
 fn exact_matrix_insert_scope(
     bytes: &[u8],
     start: usize,
@@ -1121,19 +1122,7 @@ fn exact_matrix_insert_scope(
     usize,
     u64,
 )> {
-    let delta = if shifted { 4 } else { 0 };
-    let prefix: &[u8] = if shifted {
-        &[0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]
-    } else {
-        &[0; 14]
-    };
-    if bytes.get(
-        start + matrix_insert::ZERO_PREFIX..start + matrix_insert::OCCURRENCE_IDENTITY + delta,
-    )? != prefix
-    {
-        return None;
-    }
-    let start = start + delta;
+    let start = insert_fields_start(bytes, start, shifted)?;
     let transform_at = start + matrix_insert::TRANSFORM;
     if bytes.get(
         start + matrix_insert::ZERO_AFTER_IDENTITY..start + matrix_insert::RELATION_REFERENCE,
@@ -1167,19 +1156,7 @@ fn exact_identity_insert_scope(
     relation_record_index: u32,
     shifted: bool,
 ) -> Option<u64> {
-    let delta = if shifted { 4 } else { 0 };
-    let prefix = if shifted {
-        &[0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0][..]
-    } else {
-        &[0; 14][..]
-    };
-    if bytes.get(
-        start + identity_insert::ZERO_PREFIX..start + identity_insert::OCCURRENCE_IDENTITY + delta,
-    )? != prefix
-    {
-        return None;
-    }
-    let at = start + delta;
+    let at = insert_fields_start(bytes, start, shifted)?;
     if bytes
         .get(at + identity_insert::ZERO_AFTER_IDENTITY..at + identity_insert::RELATION_REFERENCE)?
         != [0; 4]
@@ -1208,8 +1185,7 @@ fn exact_component_insert_identity_scope(
     relation_record_index: u32,
 ) -> Option<u64> {
     const NULL_GUID: &str = "00000000-0000-0000-0000-000000000000";
-    if bytes.get(start + 11..start + 20)? != [0; 9]
-        || bytes.get(start + 20..start + 25)? != [1, 0, 0, 0, 0]
+    if empty_prologue_end(bytes, start)? != start + component_identity_scope::OCCURRENCE_IDENTITY
         || bytes.get(start + 33..start + 37)? != [0; 4]
         || bytes.get(start + 37) != Some(&1)
         || View::u32_le_at(
@@ -1244,7 +1220,7 @@ fn exact_component_insert_identity_scope_shifted(
     start: usize,
     relation_record_index: u32,
 ) -> Option<u64> {
-    if bytes.get(start + 11..start + 21)? != [0; 10]
+    if empty_prologue_end(bytes, start)? != start + component_identity_shifted::OCCURRENCE_IDENTITY
         || bytes.get(start + 29..start + 33)? != [0; 4]
         || bytes.get(start + component_identity_shifted::RELATION_MARKER) != Some(&1)
         || View::u32_le_at(
@@ -1282,8 +1258,7 @@ fn exact_component_insert_scope_414_264_389(
     Option<usize>,
     u64,
 )> {
-    if bytes.get(start + 11..start + 20)? != [0; 9]
-        || bytes.get(start + 20..start + 25)? != [1, 0, 0, 0, 0]
+    if empty_prologue_end(bytes, start)? != start + component_identity_scope::OCCURRENCE_IDENTITY
         || bytes.get(start + 33..start + 37)? != [0; 4]
         || bytes.get(start + component_matrix_414::RELATION_MARKER) != Some(&1)
         || View::u32_le_at(bytes, start + component_matrix_414::RELATION_RECORD_INDEX)?

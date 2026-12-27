@@ -12,7 +12,9 @@
 use cadmpeg_core::text::is_guid_hyphenated;
 use std::ops::RangeInclusive;
 
-use cadmpeg_core::decode::View;
+use crate::records::feature::assembly_features::PLAIN_LOCAL_REFERENCE_LEN;
+use crate::records::identity::Located;
+use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::FiniteReal;
 
@@ -362,6 +364,83 @@ pub fn local_reference_target(bytes: &[u8], at: usize, typed: bool) -> Option<u3
     } else {
         None
     }
+}
+
+const COUNT_LEN: usize = 4;
+
+pub const fn local_reference_len(typed: bool) -> usize {
+    if typed {
+        TYPED_LOCAL_REFERENCE_LEN
+    } else {
+        PLAIN_LOCAL_REFERENCE_LEN
+    }
+}
+
+/// The entries of a counted run of local references of one spelling.
+pub fn reference_run<'a>(view: &mut View<'a>, typed: bool) -> Option<&'a [u8]> {
+    let width = local_reference_len(typed);
+    let stored = view.u32_le()?;
+    let count = view.counted(u64::from(stored), width)?.get();
+    let run = view.take(count.checked_mul(width)?)?;
+    run.chunks_exact(width)
+        .all(|entry| local_reference_target(entry, 0, typed).is_some())
+        .then_some(run)
+}
+
+/// The records that a [`reference_run`] names, and where it stores their indices.
+pub fn located_references(view: &mut View<'_>, typed: bool) -> Option<Vec<Located<u32>>> {
+    let first = view.position().checked_add(COUNT_LEN)?;
+    let width = local_reference_len(typed);
+    reference_run(view, typed)?
+        .chunks_exact(width)
+        .enumerate()
+        .map(|(ordinal, entry)| {
+            Some(Located {
+                value: local_reference_target(entry, 0, typed)?,
+                offset: u64_from_index(first + ordinal * width + 1),
+            })
+        })
+        .collect()
+}
+
+/// The [`located_references`] whose count is at `at`, and the position after them.
+pub fn located_references_at(
+    bytes: &[u8],
+    at: usize,
+    typed: bool,
+) -> Option<(Vec<Located<u32>>, usize)> {
+    let mut view = View::over_retained(bytes);
+    view.seek(at)?;
+    let references = located_references(&mut view, typed)?;
+    Some((references, view.position()))
+}
+
+/// The records that a run of marked references names.
+pub fn marked_references(view: &mut View<'_>) -> Option<Vec<u32>> {
+    reference_run(view, false)?
+        .chunks_exact(PLAIN_LOCAL_REFERENCE_LEN)
+        .map(|entry| local_reference_target(entry, 0, false))
+        .collect()
+}
+
+/// Pass the prologue of a record without properties: nine zero bytes, and a
+/// presence byte that is `0`, or `1` before a zero property count.
+pub fn skip_empty_prologue(view: &mut View<'_>) -> Option<()> {
+    let zeros = |bytes: &[u8]| bytes.iter().all(|byte| *byte == 0).then_some(());
+    zeros(view.take(9)?)?;
+    match view.u8()? {
+        0 => Some(()),
+        1 => zeros(view.take(COUNT_LEN)?),
+        _ => None,
+    }
+}
+
+/// The position after the empty prologue of the record at `start`.
+pub fn empty_prologue_end(bytes: &[u8], start: usize) -> Option<usize> {
+    let mut view = View::over_retained(bytes);
+    view.seek(start.checked_add(crate::layout::indexed_design_record_header::LEN)?)?;
+    skip_empty_prologue(&mut view)?;
+    Some(view.position())
 }
 
 pub fn is_guid_relaxed(value: &str) -> bool {

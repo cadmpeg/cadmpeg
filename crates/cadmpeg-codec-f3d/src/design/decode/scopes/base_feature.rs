@@ -1,4 +1,3 @@
-use super::shared_frames::empty_prologue_end;
 use crate::design::decode::text::{fixed_guid_end, fixed_relaxed_guid_text, fixed_utf16_ascii_eq};
 use crate::layout::base_feature_class_377_prefix as class_377;
 use crate::layout::base_feature_class_452_262_compact as class_452_compact;
@@ -6,6 +5,7 @@ use crate::layout::base_feature_class_452_262_expanded as class_452_expanded;
 use crate::loss::F3dLossCode;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::empty_prologue_end;
 use cadmpeg_f3d_native::bytes::property_block::{Property, PropertyBlock, PropertyValue};
 use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::records::feature::base_feature::DesignBaseFeatureConstruction;

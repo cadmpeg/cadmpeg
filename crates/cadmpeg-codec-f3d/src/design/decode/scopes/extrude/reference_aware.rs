@@ -3,6 +3,7 @@
 //! prologue (§3.1), for its decoder and for the native check.
 
 use cadmpeg_core::decode::{index_from_u64, u64_from_index, View};
+use cadmpeg_f3d_native::bytes::empty_prologue_end;
 
 use super::specified_color;
 use super::OpaqueDistanceWordForm;
@@ -40,8 +41,7 @@ const PLAIN_OPERATIONS: [usize; 5] = [
 
 /// A prefix of zero bytes before a typed-reference operation.
 pub(super) struct TypedPrefix {
-    /// Whether the word at [`shifted_typed::MARKER`] is one.
-    marked: bool,
+    prologue_end: usize,
     /// The construction-group reference between the zero bytes and the operation.
     pub(super) group: Option<usize>,
     pub(super) operation: usize,
@@ -50,22 +50,22 @@ pub(super) struct TypedPrefix {
 /// The typed prefixes, in the order in which a prologue is read.
 pub(super) const TYPED_PREFIXES: [TypedPrefix; 4] = [
     TypedPrefix {
-        marked: false,
+        prologue_end: compact_typed_anchor::CONSTRUCTION_GROUP_REFERENCE,
         group: None,
         operation: typed::OPERATION,
     },
     TypedPrefix {
-        marked: true,
+        prologue_end: typed_anchor::CONSTRUCTION_GROUP_REFERENCE,
         group: None,
         operation: shifted_typed::OPERATION,
     },
     TypedPrefix {
-        marked: true,
+        prologue_end: typed_anchor::CONSTRUCTION_GROUP_REFERENCE,
         group: Some(typed_anchor::CONSTRUCTION_GROUP_REFERENCE),
         operation: typed_anchor::LEN,
     },
     TypedPrefix {
-        marked: false,
+        prologue_end: compact_typed_anchor::CONSTRUCTION_GROUP_REFERENCE,
         group: Some(compact_typed_anchor::CONSTRUCTION_GROUP_REFERENCE),
         operation: compact_typed_anchor::LEN,
     },
@@ -75,14 +75,11 @@ impl TypedPrefix {
     /// Whether the bytes before the group reference or the operation have this form.
     pub(super) fn holds(&self, bytes: &[u8], start: usize) -> bool {
         bytes.get(start..).is_some_and(|scope| {
-            let end = self.group.unwrap_or(self.operation);
-            if self.marked {
-                zeros_in(scope, shifted_typed::ZERO_RUN_9..shifted_typed::MARKER)
-                    && View::u32_le_at(scope, shifted_typed::MARKER) == Some(1)
-                    && zeros_in(scope, shifted_typed::ZERO_RUN_2..end)
-            } else {
-                zeros_in(scope, typed::ZERO_RUN_11..end)
-            }
+            empty_prologue_end(scope, 0) == Some(self.prologue_end)
+                && zeros_in(
+                    scope,
+                    self.prologue_end..self.group.unwrap_or(self.operation),
+                )
         })
     }
 }

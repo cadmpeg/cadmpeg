@@ -3,12 +3,12 @@
 
 use crate::container::ContainerScan;
 use crate::design::decode::meta::metadata_for_bulk_stream;
-use crate::design::decode::scopes::shared_frames::skip_empty_prologue;
 use crate::design::extrusions::Extrusion;
 use crate::metastream::{raw_indexed_record_header_at, MetaStream};
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{index_from_u64, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::skip_empty_prologue;
 use cadmpeg_f3d_native::ids::native_stream;
 use std::collections::{BTreeMap, HashMap};
 

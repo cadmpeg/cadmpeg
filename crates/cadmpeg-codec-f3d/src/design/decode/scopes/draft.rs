@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact draft operation scopes.
 
-use super::shared_frames::empty_prologue_end;
 use super::shared_frames::exact_fixed_scalar;
 use super::shared_frames::marked_record_reference;
 use super::shared_frames::MARKED_REFERENCE_LEN;
@@ -17,6 +16,7 @@ use crate::loss::F3dLossCode;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::bytes::empty_prologue_end;
 use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::bytes::{
     local_reference_target, typed_local_reference_target, TYPED_LOCAL_REFERENCE_LEN,

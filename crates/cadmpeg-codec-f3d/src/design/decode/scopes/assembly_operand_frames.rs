@@ -4,6 +4,7 @@
 use crate::layout::assembly_compact_wide_limit_owner_run as limit_run;
 use crate::layout::assembly_compact_wide_scope as compact_wide;
 use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_f3d_native::bytes::empty_prologue_end;
 use cadmpeg_f3d_native::bytes::zeros_in;
 
 use super::legacy_operand_paths::exact_legacy_class_388_scope;
@@ -87,9 +88,19 @@ pub(super) fn exact_assembly_operand_frames(
             )
         }
     };
+    let prologue_end = match frame_variant {
+        crate::design::assembly::AssemblyOperandFrameVariant::Compact
+        | crate::design::assembly::AssemblyOperandFrameVariant::CompactWide => {
+            compact_wide::OPERAND_FLAG
+        }
+        crate::design::assembly::AssemblyOperandFrameVariant::Standard
+        | crate::design::assembly::AssemblyOperandFrameVariant::Axial
+        | crate::design::assembly::AssemblyOperandFrameVariant::LegacyClass388
+        | crate::design::assembly::AssemblyOperandFrameVariant::Wide => wide_scope::FRAME_SENSE,
+    };
     if usize::try_from(scope.paired_byte_offset()).ok()?
         != start.checked_add(usize::try_from(scope.frame_length()).ok()?)?
-        || bytes.get(start + 11..start + 20)? != [0; 9]
+        || empty_prologue_end(bytes, start)? != start + prologue_end
     {
         return None;
     }
@@ -98,12 +109,7 @@ pub(super) fn exact_assembly_operand_frames(
         crate::design::assembly::AssemblyOperandFrameVariant::LegacyClass388
     ) {
         exact_legacy_class_388_scope(bytes, scope)?;
-        if bytes.get(start + 11..start + class_388_assemble::SCOPE_FLAGS)?
-            != [0; class_388_assemble::SCOPE_FLAGS - 11]
-            || bytes.get(
-                start + class_388_assemble::SCOPE_FLAGS
-                    ..start + class_388_assemble::SCOPE_FLAGS + 6,
-            )? != class_388_assemble::SCOPE_FLAGS_VALUE
+        if bytes.get(start + prologue_end) != Some(&1)
             || bytes.get(start + 26..start + class_388_assemble::FIRST_OPERAND_REFERENCE)? != [0; 2]
             || bytes.get(start + 39) != Some(&0)
             || bytes.get(start + 168 + 11..start + class_388_assemble::SECOND_OPERAND_TRANSFORM)?
@@ -124,8 +130,7 @@ pub(super) fn exact_assembly_operand_frames(
         } else {
             308
         };
-        if bytes.get(start + 20..start + 25)? != [1, 0, 0, 0, 0]
-            || !matches!(bytes.get(start + 25), Some(0 | 1))
+        if !matches!(bytes.get(start + 25), Some(0 | 1))
             || bytes.get(start + 26..start + 28)? != [0; 2]
             || bytes.get(start + 33..start + 40)? != [0; 7]
             || bytes.get(start + 173..start + 180)? != [0; 7]
@@ -142,9 +147,7 @@ pub(super) fn exact_assembly_operand_frames(
         frame_variant,
         crate::design::assembly::AssemblyOperandFrameVariant::CompactWide
     ) {
-        if bytes.get(start + compact_wide::ZERO_RUN_11..start + compact_wide::OPERAND_FLAG)?
-            != [0; compact_wide::OPERAND_FLAG - compact_wide::ZERO_RUN_11]
-            || !matches!(bytes.get(start + compact_wide::OPERAND_FLAG), Some(0 | 1))
+        if !matches!(bytes.get(start + compact_wide::OPERAND_FLAG), Some(0 | 1))
             || bytes.get(
                 start + compact_wide::ZERO_RUN_22..start + compact_wide::FIRST_OPERAND_REFERENCE,
             )? != [0; compact_wide::FIRST_OPERAND_REFERENCE - compact_wide::ZERO_RUN_22]
@@ -174,12 +177,7 @@ pub(super) fn exact_assembly_operand_frames(
         frame_variant,
         crate::design::assembly::AssemblyOperandFrameVariant::Wide
     ) {
-        if bytes.get(start + wide_scope::WIDE_MARKER) != Some(&1)
-            || !zeros_in(
-                bytes,
-                start + wide_scope::ZERO_RUN_21..start + wide_scope::FRAME_SENSE,
-            )
-            || !matches!(bytes.get(start + wide_scope::FRAME_SENSE), Some(0 | 1))
+        if !matches!(bytes.get(start + wide_scope::FRAME_SENSE), Some(0 | 1))
             || !zeros_in(
                 bytes,
                 start + wide_scope::ZERO_RUN_26..start + frame_offsets.0,
@@ -193,16 +191,15 @@ pub(super) fn exact_assembly_operand_frames(
         frame_variant,
         crate::design::assembly::AssemblyOperandFrameVariant::Compact
     ) {
-        let compact_flags = bytes.get(start + 20..start + 24)?;
-        if (compact_flags != [0; 4] && compact_flags != [0, 1, 0, 0])
+        let compact_flags = bytes.get(start + prologue_end..start + 24)?;
+        if (compact_flags != [0; 3] && compact_flags != [1, 0, 0])
             || bytes.get(start + 29..start + 36)? != [0; 7]
             || bytes.get(start + 169..start + 176)? != [0; 7]
             || bytes.get(start + 304..start + 308)? != [0; 4]
         {
             return None;
         }
-    } else if bytes.get(start + 20..start + 25)? != [1, 0, 0, 0, 0]
-        || !matches!(bytes.get(start + 25), Some(0 | 1))
+    } else if !matches!(bytes.get(start + 25), Some(0 | 1))
         || bytes.get(start + 26..start + 28)? != [0; 2]
         || bytes.get(start + 33..start + 39)? != [0; 6]
         || bytes.get(start + 172..start + 178)? != [0; 6]

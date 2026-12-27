@@ -20,6 +20,7 @@ use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::{local_reference_target, lp_ascii_filtered_view};
+use cadmpeg_f3d_native::bytes::{located_references, skip_empty_prologue};
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::assembly::{
     DesignAssemblyAlignment, DesignAssemblyAlignmentForm, DesignAssemblyOperandFrame,
@@ -350,8 +351,7 @@ pub(crate) fn joint_binds_after_merge(
 pub(crate) struct ScopeGrammar {
     pub(crate) frames: [DesignAssemblyOperandFrame; 2],
     pub(crate) owners: [u32; 4],
-    additional_owner_count: Located<u32>,
-    additional_owner_start: usize,
+    additional_owners: DesignAssemblyOwnerRun,
     additional_tail_reference: Option<Located<u32>>,
     tail_links: Option<DesignAssemblyOwnerRun>,
     pub(crate) locator_offsets: [usize; 2],
@@ -406,24 +406,51 @@ impl Fields<'_, '_> {
 
     fn reference(&mut self) -> Option<u32> {
         let at = self.view.position();
-        let target = local_reference_target(
-            self.bytes,
-            at,
-            self.stride == cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN,
-        )?;
-        if target == 0 {
+        let target = local_reference_target(self.bytes, at, self.typed())?;
+        if !self.is_registered(target, at)? {
             return None;
-        }
-        if self.stride == cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN {
-            let (guid, _) =
-                lp_ascii_filtered_view(self.bytes, at.checked_add(9)?, 36..=36, u8::is_ascii)?;
-            let (expected, _) = self.types.get(u64::from(target))?;
-            if !guid.eq_ignore_ascii_case(expected) {
-                return None;
-            }
         }
         self.view.take(self.stride)?;
         Some(target)
+    }
+
+    /// A counted run of references. The offset of each is that of its marker.
+    fn owner_run(&mut self) -> Option<DesignAssemblyOwnerRun> {
+        let count_at = self.view.position();
+        let typed = self.typed();
+        let mut references = located_references(&mut self.view, typed)?;
+        for reference in &mut references {
+            reference.offset -= 1;
+            let marker = usize::try_from(reference.offset).ok()?;
+            if !self.is_registered(reference.value, marker)? {
+                return None;
+            }
+        }
+        Some(DesignAssemblyOwnerRun {
+            count: Located {
+                value: u32::try_from(references.len()).ok()?,
+                offset: u64_from_index(count_at),
+            },
+            references,
+        })
+    }
+
+    fn typed(&self) -> bool {
+        self.stride == cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN
+    }
+
+    /// Whether the reference at `at` names a record, and states the registered type of it.
+    fn is_registered(&self, target: u32, at: usize) -> Option<bool> {
+        if target == 0 {
+            return Some(false);
+        }
+        if !self.typed() {
+            return Some(true);
+        }
+        let (guid, _) =
+            lp_ascii_filtered_view(self.bytes, at.checked_add(9)?, 36..=36, u8::is_ascii)?;
+        let (expected, _) = self.types.get(u64::from(target))?;
+        Some(guid.eq_ignore_ascii_case(expected))
     }
 
     fn guid(&mut self) -> Option<()> {
@@ -498,19 +525,8 @@ fn parse_with_layout(
     }
     let mut view = View::over_retained(bytes).child(start, end)?;
     view.take(crate::layout::indexed_design_record_header::LEN)?;
-    if view.take(prefix::ZERO_RUN_VALUE.len())? != prefix::ZERO_RUN_VALUE {
-        return None;
-    }
-    let expanded = view.u8()?;
-    match expanded {
-        0 => (),
-        1 => {
-            if view.take(4)? != [0; 4] {
-                return None;
-            }
-        }
-        _ => return None,
-    }
+    skip_empty_prologue(&mut view)?;
+    let property_count_len = view.position().checked_sub(start + prefix::LEN)?;
     let facing = match view.u8()? {
         0 => DesignJointFrameSense::Aligned,
         1 => DesignJointFrameSense::Opposed,
@@ -546,17 +562,7 @@ fn parse_with_layout(
         fields.reference()?,
     ];
     fields.zero(2)?;
-    let additional_owner_count = Located {
-        offset: u64_from_index(fields.view.position()),
-        value: fields.view.u32_le()?,
-    };
-    let additional_owner_start = fields.view.position();
-    fields
-        .view
-        .counted(u64::from(additional_owner_count.value), stride)?;
-    for _ in 0..additional_owner_count.value {
-        fields.reference()?;
-    }
+    let additional_owners = fields.owner_run()?;
     if fields.view.u32_le()? != 2 {
         return None;
     }
@@ -607,32 +613,14 @@ fn parse_with_layout(
         return None;
     }
     fields.zero(8)?;
-    let tail_link_count = Located {
-        offset: u64_from_index(fields.view.position()),
-        value: fields.view.u32_le()?,
-    };
-    fields
-        .view
-        .counted(u64::from(tail_link_count.value), stride)?;
-    let mut tail_link_references = Vec::new();
-    for _ in 0..tail_link_count.value {
-        let offset = u64_from_index(fields.view.position());
-        tail_link_references.push(Located {
-            value: fields.reference()?,
-            offset,
-        });
-    }
-    if tail_link_count.value != 0
-        && (tail_link_references.len() != 2
-            || tail_link_references[0].value != scope.record_index
-            || tail_link_references[1].value != frames[1].reference_record_index)
+    let tail_links = fields.owner_run()?;
+    if tail_links.count.value != 0
+        && (tail_links.references.len() != 2
+            || tail_links.references[0].value != scope.record_index
+            || tail_links.references[1].value != frames[1].reference_record_index)
     {
         return None;
     }
-    let tail_links = (tail_link_count.value != 0).then_some(DesignAssemblyOwnerRun {
-        count: tail_link_count,
-        references: tail_link_references,
-    });
     let state = [fields.view.u8()?, fields.view.u8()?, fields.view.u8()?];
     if state.iter().any(|byte| *byte > 1) {
         return None;
@@ -662,7 +650,7 @@ fn parse_with_layout(
                     }
                     Some(Located { value, offset })
                 };
-                if additional_owner_count.value != 0 && !layout.tail_reference && extra == 0 {
+                if additional_owners.count.value != 0 && !layout.tail_reference && extra == 0 {
                     return None;
                 }
                 fields.zero(separator)?;
@@ -705,12 +693,12 @@ fn parse_with_layout(
                         usize::try_from(count)
                             .ok()?
                             .checked_add(12)?
-                            .checked_add(usize::try_from(additional_owner_count.value).ok()?)?
-                            .checked_add(usize::try_from(tail_link_count.value).ok()?)?
+                            .checked_add(usize::try_from(additional_owners.count.value).ok()?)?
+                            .checked_add(usize::try_from(tail_links.count.value).ok()?)?
                             .checked_mul(stride)?,
                     )?
                     .checked_add(128 * matrices)?
-                    .checked_add(4 * usize::from(expanded))?
+                    .checked_add(property_count_len)?
                     .checked_add(separator)?
                     .checked_add(layout.extra_span(stride))?
                     .checked_add(extra.checked_mul(stride)?)?
@@ -732,10 +720,9 @@ fn parse_with_layout(
     let grammar = ScopeGrammar {
         frames,
         owners,
-        additional_owner_count,
-        additional_owner_start,
+        additional_owners,
         additional_tail_reference,
-        tail_links,
+        tail_links: (tail_links.count.value != 0).then_some(tail_links),
         locator_offsets: [first, second],
         stride,
         facing,
@@ -758,14 +745,14 @@ pub(super) fn alignment(
     let Some(grammar) = parse(bytes, scope, types) else {
         return Ok(None);
     };
-    let Some(expected_owners) = usize::try_from(grammar.additional_owner_count.value)
+    let Some(expected_owners) = usize::try_from(grammar.additional_owners.count.value)
         .ok()
         .and_then(|count| count.checked_add(4))
     else {
         return Ok(None);
     };
     let stream = native_stream(&scope.id);
-    if (grammar.additional_owner_count.value != 0 || version_five(scope, types))
+    if (grammar.additional_owners.count.value != 0 || version_five(scope, types))
         && owners
             .iter()
             .filter(|owner| {
@@ -830,36 +817,8 @@ pub(super) fn alignment(
             frames: grammar.frames,
         },
     };
-    let additional_owner_run = if grammar.additional_owner_count.value == 0 {
-        None
-    } else {
-        let count = usize::try_from(grammar.additional_owner_count.value)
-            .map_err(|_| CodecError::malformed("assembly additional-owner count exceeds usize"))?;
-        let mut references = ctx.alloc_filled(
-            count,
-            Located {
-                value: 0,
-                offset: 0,
-            },
-            "decode F3D Assemble additional-owner references",
-        )?;
-        for (ordinal, reference) in references.iter_mut().enumerate() {
-            let at = grammar.additional_owner_start + ordinal * grammar.stride;
-            let Some(value) =
-                View::u64_le_at(bytes, at + 1).and_then(|value| u32::try_from(value).ok())
-            else {
-                return Ok(None);
-            };
-            *reference = Located {
-                value,
-                offset: u64_from_index(at),
-            };
-        }
-        Some(DesignAssemblyOwnerRun {
-            count: grammar.additional_owner_count,
-            references,
-        })
-    };
+    let additional_owner_run =
+        (grammar.additional_owners.count.value != 0).then(|| grammar.additional_owners.clone());
     Ok(DesignAssemblyAlignment::try_new(
         lanes[0].evaluated_value().get(),
         [

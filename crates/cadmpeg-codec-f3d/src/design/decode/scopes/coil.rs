@@ -3,6 +3,7 @@
 
 use super::shared_frames::extrude_operation_at;
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_f3d_native::bytes::empty_prologue_end;
 use cadmpeg_f3d_native::bytes::zeros_in;
 
 use super::shared_frames::exact_indexed_header_at;
@@ -685,22 +686,12 @@ fn exact_ten_reference_compact_coil(
 }
 
 fn long_coil_shift(bytes: &[u8], start: usize) -> Option<usize> {
-    let at = |offset: usize| start.checked_add(offset);
-    let boolean = |offset: usize| {
-        at(offset)
-            .and_then(|at| bytes.get(at))
-            .is_some_and(|byte| *byte <= 1)
-    };
-    if bytes.get(at(coil_long::ZERO_RUN_10)?..at(coil_long::LEFT_HAND)?)? == [0; 10]
-        && boolean(coil_long::LEFT_HAND)
-    {
-        return Some(0);
-    }
-    (bytes.get(at(coil_prefixed_long::ZERO_RUN_9)?..at(coil_prefixed_long::ONE_PREFIX)?)? == [0; 9]
-        && View::u32_le_at(bytes, at(coil_prefixed_long::ONE_PREFIX)?)? == 1
-        && bytes.get(at(coil_prefixed_long::ZERO_FLAG)?) == Some(&0)
-        && boolean(coil_prefixed_long::LEFT_HAND))
-    .then_some(coil_prefixed_long::OPERATION - coil_long::OPERATION)
+    let left_hand = empty_prologue_end(bytes, start)?;
+    (*bytes.get(left_hand)? <= 1).then(|| {
+        left_hand
+            .checked_sub(start)?
+            .checked_sub(coil_long::LEFT_HAND)
+    })?
 }
 
 fn long_coil_frame(

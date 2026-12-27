@@ -1,5 +1,4 @@
 use super::parameter_scope::ParameterScopeSources;
-use super::shared_frames::skip_empty_prologue;
 use super::sheet_metal_rule::{linked_settings_rule, local, rule_values, typed, UNFOLD_GUID};
 use crate::design::decode::meta::StreamTypes;
 use crate::layout::sheet_metal_bend_line as line_layout;
@@ -9,6 +8,7 @@ use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
+use cadmpeg_f3d_native::bytes::skip_empty_prologue;
 use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };

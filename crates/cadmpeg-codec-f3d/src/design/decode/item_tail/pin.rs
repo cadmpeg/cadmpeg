@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The occurrence that a pin names (f3d.md §3.1, "Occurrence pins").
 
-use crate::design::decode::scopes::shared_frames::empty_prologue_end;
+use cadmpeg_f3d_native::bytes::empty_prologue_end;
 use std::collections::HashSet;
 
 use cadmpeg_core::decode::View;

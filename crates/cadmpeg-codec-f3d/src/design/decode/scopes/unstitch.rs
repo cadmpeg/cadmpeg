@@ -2,11 +2,11 @@
 //! The extended prologue of an `UnStitch` scope (f3d.md §3.1).
 
 use super::shared_frames::located_flag;
-use super::shared_frames::located_references;
 use super::shared_frames::marked_record_reference;
 use crate::design::decode::text::fixed_relaxed_guid_text;
 use crate::layout::{unstitch_group_tail as tail, unstitch_prologue_extended as head};
 use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_f3d_native::bytes::located_references;
 use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::feature::unstitch::DesignUnstitchOperation;

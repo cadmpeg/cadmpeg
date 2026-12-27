@@ -3,13 +3,13 @@
 
 use super::pattern::{suppressed_keys, PayloadForm, LAST_COMPUTE_OPTION};
 use super::point_data::{point_data_places, PointDataVersion};
-use super::shared_frames::empty_prologue_end;
 use crate::layout::{
     path_pattern_controls as controls_layout, path_pattern_settings as settings_layout,
     path_pattern_start as start_layout, rectangular_pattern_payload_suffix as suffix,
 };
 use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
 use cadmpeg_core::decode::{index_from_u32, u64_from_index, View};
+use cadmpeg_f3d_native::bytes::empty_prologue_end;
 use cadmpeg_f3d_native::bytes::finite_reals_at;
 use cadmpeg_f3d_native::records::feature::patterns::{
     self, PATH_PATTERN_SETTINGS_TYPE, PATH_PATTERN_START_TYPE,

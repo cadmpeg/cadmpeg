@@ -2,7 +2,7 @@
 //! Full-round sets named by the prefix of a `Fillet` scope.
 
 use super::fillet_set::fillet_scope_prefix;
-use super::shared_frames::{marked_record_reference, marked_references};
+use super::shared_frames::marked_record_reference;
 use crate::layout::fillet_set_full_round as set_frame;
 use crate::layout::full_round_face_list as face_list;
 use crate::layout::full_round_face_pick as face_pick;
@@ -12,6 +12,7 @@ use crate::layout::full_round_selection_tail as tail;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::View;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
+use cadmpeg_f3d_native::bytes::marked_references;
 use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::records::feature::fillet_set::DesignFilletSetListForm;
 use cadmpeg_f3d_native::records::feature::full_round::{

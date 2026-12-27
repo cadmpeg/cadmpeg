@@ -3,9 +3,9 @@
 
 use crate::container::ContainerScan;
 use crate::design::decode::image::embedded_image_asset;
-use crate::design::decode::scopes::shared_frames::empty_prologue_end;
 use crate::design::decode::scopes::shared_frames::marked_reference;
 use crate::metastream::next_indexed_record_offset_with_index;
+use cadmpeg_f3d_native::bytes::empty_prologue_end;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
 use cadmpeg_f3d_native::bytes::zeros_in;

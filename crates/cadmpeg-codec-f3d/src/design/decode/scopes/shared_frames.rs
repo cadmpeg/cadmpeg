@@ -6,7 +6,6 @@ use super::sheet_metal_rule::typed;
 use crate::design::decode::meta::StreamTypes;
 use crate::design::decode::text::fixed_relaxed_guid_text;
 use crate::design::{design_feature_family, DesignFeatureFamily};
-use crate::layout::indexed_design_record_header as indexed_header;
 use crate::layout::typed_fixed_extrude_scalar_frame as typed_extrude_scalar;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::u64_from_index;
@@ -16,7 +15,7 @@ use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::bytes::matrix_rows_at;
 use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::bytes::{
-    local_reference_target, take_reference, TYPED_LOCAL_REFERENCE_LEN,
+    empty_prologue_end, local_reference_len, marked_references, take_reference,
 };
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_f3d_native::records::feature::scope::{
@@ -196,7 +195,6 @@ pub(in crate::design::decode) fn marked_record_reference(bytes: &[u8], at: usize
     View::u32_le_at(bytes, at + 1)
 }
 
-const COUNT_LEN: usize = 4;
 pub(super) const UNSET_LEN: usize = 4;
 
 #[derive(Clone, Copy)]
@@ -277,71 +275,6 @@ pub(in crate::design::decode) fn zero_run_end(
     zeros_in(bytes, at..end).then_some(end)
 }
 
-pub(in crate::design::decode) fn local_reference_len(typed: bool) -> usize {
-    if typed {
-        TYPED_LOCAL_REFERENCE_LEN
-    } else {
-        MARKED_REFERENCE_LEN
-    }
-}
-
-/// The entries of a counted run of local references of one spelling.
-pub(super) fn reference_run<'a>(view: &mut View<'a>, typed: bool) -> Option<&'a [u8]> {
-    let width = local_reference_len(typed);
-    let stored = view.u32_le()?;
-    let count = view.counted(u64::from(stored), width)?.get();
-    let run = view.take(count.checked_mul(width)?)?;
-    run.chunks_exact(width)
-        .all(|entry| local_reference_target(entry, 0, typed).is_some())
-        .then_some(run)
-}
-
-/// The records that a [`reference_run`] names, and where it stores their indices.
-pub(in crate::design::decode) fn located_references(
-    view: &mut View<'_>,
-    typed: bool,
-) -> Option<Vec<Located<u32>>> {
-    let first = view.position().checked_add(COUNT_LEN)?;
-    let width = local_reference_len(typed);
-    reference_run(view, typed)?
-        .chunks_exact(width)
-        .enumerate()
-        .map(|(ordinal, entry)| {
-            Some(Located {
-                value: local_reference_target(entry, 0, typed)?,
-                offset: u64_from_index(first + ordinal * width + 1),
-            })
-        })
-        .collect()
-}
-
-/// The records that a run of marked references names.
-pub(in crate::design::decode) fn marked_references(view: &mut View<'_>) -> Option<Vec<u32>> {
-    reference_run(view, false)?
-        .chunks_exact(MARKED_REFERENCE_LEN)
-        .map(|entry| marked_record_reference(entry, 0))
-        .collect()
-}
-
-/// Pass the prologue of a record without properties: nine zero bytes, and a
-/// presence byte that is `0`, or `1` before a zero property count.
-pub(in crate::design::decode) fn skip_empty_prologue(view: &mut View<'_>) -> Option<()> {
-    zeros(view, 9)?;
-    match view.u8()? {
-        0 => Some(()),
-        1 => zeros(view, COUNT_LEN),
-        _ => None,
-    }
-}
-
-/// The position after the empty prologue of the record at `start`.
-pub(in crate::design::decode) fn empty_prologue_end(bytes: &[u8], start: usize) -> Option<usize> {
-    let mut view = View::over_retained(bytes);
-    view.seek(start.checked_add(indexed_header::LEN)?)?;
-    skip_empty_prologue(&mut view)?;
-    Some(view.position())
-}
-
 /// The frame of a `Chamfer` or `Fillet` scope of `family`, and the position
 /// after its prologue.
 pub(super) fn treatment_scope_prologue<'a>(
@@ -378,28 +311,16 @@ pub(super) fn bind_typed_scope<T>(
     }
 }
 
-pub(in crate::design::decode) const MARKED_REFERENCE_LEN: usize = 11;
+pub(in crate::design::decode) const MARKED_REFERENCE_LEN: usize = local_reference_len(false);
 
-pub(super) fn distinct_marked_references(
-    frame: &[u8],
-    cursor: &mut usize,
-    count: u32,
-) -> Option<Vec<u32>> {
-    let count = usize::try_from(count).ok()?;
-    if count > frame.len() / MARKED_REFERENCE_LEN {
-        return None;
-    }
-    let mut out = Vec::new();
+/// The records that a run of marked references names, when it names none twice.
+pub(super) fn distinct_marked_references(view: &mut View<'_>) -> Option<Vec<u32>> {
+    let references = marked_references(view)?;
     let mut seen = std::collections::HashSet::new();
-    for _ in 0..count {
-        let value = marked_record_reference(frame, *cursor)?;
-        if !seen.insert(value) {
-            return None;
-        }
-        out.push(value);
-        *cursor += MARKED_REFERENCE_LEN;
-    }
-    Some(out)
+    references
+        .iter()
+        .all(|reference| seen.insert(*reference))
+        .then_some(references)
 }
 
 pub(super) fn identity_guid_pair(

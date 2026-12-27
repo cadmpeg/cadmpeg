@@ -9,6 +9,7 @@ use crate::layout::assembly_as_built_421_frame_376 as as_built_421_frame_376;
 use crate::layout::assembly_as_built_421_frame_448 as as_built_421_frame_448;
 use crate::layout::assembly_as_built_421_scope as as_built_421;
 use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::bytes::located_references_at;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::records::{
     decal::DesignRecordHeader,
@@ -59,8 +60,6 @@ pub(super) fn exact_legacy_as_built_421_alignment(
     if usize::try_from(scope.paired_byte_offset()).ok()? != start.checked_add(as_built_421::LEN)?
         || scope.reference_count_offset()
             != u64::try_from(start.checked_add(as_built_421::REFERENCE_COUNT)?).ok()?
-        || View::u32_le_at(bytes, start.checked_add(as_built_421::REFERENCE_COUNT)?)?
-            != as_built_421::REFERENCE_COUNT_VALUE
         || View::u32_le_at(bytes, start.checked_add(as_built_421::KIND_LENGTH)?)?
             != as_built_421::KIND_LENGTH_VALUE
         || scope.feature_ordinal_offset()
@@ -68,15 +67,13 @@ pub(super) fn exact_legacy_as_built_421_alignment(
     {
         return None;
     }
-    for (ordinal, reference) in references.iter().enumerate() {
-        let reference_at = start
-            .checked_add(as_built_421::REFERENCE_ENTRIES.checked_add(ordinal.checked_mul(11)?)?)?;
-        if marked_record_reference(bytes, reference_at)? != reference.value
-            || bytes.get(reference_at.checked_add(5)?..reference_at.checked_add(11)?)? != [0; 6]
-            || reference.offset != u64::try_from(reference_at.checked_add(1)?).ok()?
-        {
-            return None;
-        }
+    let (stored, _) = located_references_at(
+        bytes,
+        start.checked_add(as_built_421::REFERENCE_COUNT)?,
+        false,
+    )?;
+    if stored != references {
+        return None;
     }
     if bytes.get(
         start.checked_add(as_built_421::KIND_LENGTH)?..start.checked_add(as_built_421::KIND)?,

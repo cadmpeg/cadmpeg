@@ -8,6 +8,7 @@ use crate::layout::coil_compact_scope_discriminators as compact;
 use crate::layout::coil_prefixed_long_scope_prologue as prologue;
 use crate::layout::coil_ten_reference_compact_prologue as references;
 use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_f3d_native::bytes::empty_prologue_end;
 use cadmpeg_f3d_native::bytes::{local_reference_target, typed_local_reference_target};
 use cadmpeg_f3d_native::records::feature::coil::{
     DesignCoilExtent, DesignCoilSection, DesignCoilSectionPlacement, DesignCoilTransform,
@@ -73,13 +74,10 @@ pub(super) fn read(
     }
     let bytes = bytes.get(..paired_at)?;
     let at = |offset: usize| start.checked_add(offset);
-    if bytes.get(at(prologue::ZERO_RUN_9)?..at(prologue::ONE_PREFIX)?)? != [0; 9]
-        || View::u32_le_at(bytes, at(prologue::ONE_PREFIX)?)? != 1
-        || bytes.get(at(prologue::ZERO_FLAG)?) != Some(&0)
-    {
+    let left_hand_at = at(prologue::LEFT_HAND)?;
+    if empty_prologue_end(bytes, start)? != left_hand_at {
         return None;
     }
-    let left_hand_at = at(prologue::LEFT_HAND)?;
     let clockwise = match bytes.get(left_hand_at)? {
         0 => true,
         1 => false,

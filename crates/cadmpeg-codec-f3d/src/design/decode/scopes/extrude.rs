@@ -1466,7 +1466,7 @@ fn legacy_shifted_extrude_prologue(
         return None;
     }
     let operation = start.checked_add(shifted_extrude::OPERATION)?;
-    let marked = !matches!(View::u32_le_at(bytes, operation), Some(1..=4));
+    let marked = extrude_operation_at(bytes, operation).is_none();
     if marked && bytes.get(operation) != Some(&1) {
         return None;
     }

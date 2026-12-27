@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact direct-face, move and scale operation scopes.
 
-use super::shared_frames::empty_prologue_end;
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_f3d_native::bytes::empty_prologue_end;
+use cadmpeg_f3d_native::bytes::marked_references;
 
 use super::parameter_scope::parameter_scope_payload_length;
 use super::point_data::exact_point_data_construction;
@@ -889,26 +890,25 @@ pub(super) fn exact_modify_operation(
     let start = usize::try_from(scope.byte_offset()).ok()?;
     let transform_at = empty_prologue_end(bytes, start)?;
     let count_at = transform_at + modify_zero::BODY_COUNT - modify_zero::TRANSFORM_REFERENCE;
-    let groups_at = transform_at + modify_zero::FIRST_BODY_GROUP - modify_zero::TRANSFORM_REFERENCE;
     let transform_record_index = marked_record_reference(bytes, transform_at)?;
     let references = scope
         .reference_members()
         .values()
         .copied()
         .collect::<Vec<_>>();
-    let count = usize::try_from(View::u32_le_at(bytes, count_at)?).ok()?;
-    if count == 0 || references.len() < 1 + 4 * count {
-        return None;
-    }
-    let mut body_group_record_indices = Vec::with_capacity(count);
-    for ordinal in 0..count {
-        let group = marked_record_reference(bytes, groups_at + 11 * ordinal)?;
-        if references.get(1 + 2 * count + 2 * ordinal) != Some(&group) {
-            return None;
-        }
-        body_group_record_indices.push(group);
-    }
-    if references.first() != Some(&transform_record_index) {
+    let mut view = View::over_retained(bytes);
+    view.seek(count_at)?;
+    let body_group_record_indices = marked_references(&mut view)?;
+    let count = body_group_record_indices.len();
+    if count == 0
+        || references.len() < 1 + 4 * count
+        || references.first() != Some(&transform_record_index)
+        || !references[1 + 2 * count..]
+            .iter()
+            .step_by(2)
+            .take(count)
+            .eq(&body_group_record_indices)
+    {
         return None;
     }
     let (_, mut motion) =
@@ -1016,23 +1016,19 @@ fn matrix_scale(
     let start = usize::try_from(scope.byte_offset()).ok()?;
     let word_at = empty_prologue_end(bytes, start)?;
     let count_at = word_at + scale_matrix_zero::BODY_COUNT - scale_matrix_zero::WORD;
-    let groups_at = word_at + scale_matrix_zero::FIRST_BODY_GROUP - scale_matrix_zero::WORD;
     let word = View::u32_le_at(bytes, word_at)?;
     let references = scope
         .reference_members()
         .values()
         .copied()
         .collect::<Vec<_>>();
-    let count = usize::try_from(View::u32_le_at(bytes, count_at)?).ok()?;
-    if count == 0 || count > references.len() {
+    let mut view = View::over_retained(bytes);
+    view.seek(count_at)?;
+    let groups = marked_references(&mut view)?;
+    if groups.is_empty() || groups.len() > references.len() {
         return None;
     }
-    let mut at = groups_at;
-    let mut groups = Vec::with_capacity(count);
-    for _ in 0..count {
-        groups.push(marked_record_reference(bytes, at)?);
-        at += 11;
-    }
+    let mut at = view.position();
     let center_record_index = marked_record_reference(bytes, at)?;
     at += 11;
     let mut slots = [None; 4];
@@ -1388,13 +1384,9 @@ fn group_member_indices(
     record_index: u32,
 ) -> Option<Vec<u32>> {
     let (start, paired) = records.frames(record_index).next()?;
-    let count = usize::try_from(View::u32_le_at(bytes, start + 21)?).ok()?;
-    if count == 0 || count > paired.checked_sub(start.checked_add(25)?)? / 11 {
-        return None;
-    }
-    (0..count)
-        .map(|ordinal| marked_record_reference(bytes, start + 25 + 11 * ordinal))
-        .collect()
+    let mut view = View::over_retained(bytes.get(..paired)?);
+    view.seek(start + 21)?;
+    marked_references(&mut view).filter(|members| !members.is_empty())
 }
 
 /// What the scope of a Scale record stores after the record that the

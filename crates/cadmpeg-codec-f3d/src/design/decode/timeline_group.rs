@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Timeline group records (f3d.md §3.1 "A timeline group has type GUID").
 
-use crate::design::decode::scopes::shared_frames::empty_prologue_end;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::empty_prologue_end;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::container::ContainerScan;

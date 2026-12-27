@@ -3,7 +3,6 @@
 use super::point_direction::{
     point_direction_carrier_at, selector_identity, PointDirectionBoundary,
 };
-use super::shared_frames::{empty_prologue_end, marked_references};
 use crate::design::decode::text::fixed_guid_end;
 use crate::layout::silhouette_split_selection_prefix as selection;
 use crate::loss::F3dLossCode;
@@ -11,6 +10,7 @@ use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::local_reference_target;
+use cadmpeg_f3d_native::bytes::{empty_prologue_end, marked_references};
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::feature::silhouette_split::{
     DesignSilhouetteDirection, DesignSilhouetteSplit,

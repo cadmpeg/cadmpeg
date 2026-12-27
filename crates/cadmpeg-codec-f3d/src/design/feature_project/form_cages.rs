@@ -13,6 +13,7 @@ use crate::layout::{
 use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::located_references_at;
 use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::ids::{self, native_stream};
@@ -3615,24 +3616,14 @@ fn form_class_328_envelope(
         return false;
     }
     let mut members = [None; 4];
-    for ordinal in 0..members.len() {
-        let at = group_start
-            + form_class_328_cage_group::MEMBER_ENTRIES
-            + ordinal * form_class_328_reference_entry::LEN;
-        if bytes.get(at) != Some(&form_class_328_reference_entry::MARKER_VALUE)
-            || bytes.get(
-                at + form_class_328_reference_entry::ZERO_TAIL
-                    ..at + form_class_328_reference_entry::LEN,
-            ) != Some(&[0; 2])
-        {
-            return false;
-        }
-        let Some(member) =
-            View::u64_le_at(bytes, at + form_class_328_reference_entry::RECORD_INDEX)
-                .and_then(|value| u32::try_from(value).ok())
-        else {
-            return false;
-        };
+    let Some((stored, _)) = located_references_at(
+        bytes,
+        group_start + form_class_328_cage_group::MEMBER_COUNT,
+        false,
+    ) else {
+        return false;
+    };
+    for (ordinal, member) in stored.iter().map(|member| member.value).enumerate() {
         if members[..ordinal].contains(&Some(member)) {
             return false;
         }
@@ -3747,24 +3738,14 @@ fn form_class_328_envelope(
         return false;
     }
     let mut metadata_members = [None; 19];
-    for ordinal in 0..metadata_members.len() {
-        let at = metadata_start
-            + form_class_328_metadata_group::MEMBER_ENTRIES
-            + ordinal * form_class_328_reference_entry::LEN;
-        if bytes.get(at) != Some(&form_class_328_reference_entry::MARKER_VALUE)
-            || bytes.get(
-                at + form_class_328_reference_entry::ZERO_TAIL
-                    ..at + form_class_328_reference_entry::LEN,
-            ) != Some(&[0; 2])
-        {
-            return false;
-        }
-        let Some(member) =
-            View::u64_le_at(bytes, at + form_class_328_reference_entry::RECORD_INDEX)
-                .and_then(|value| u32::try_from(value).ok())
-        else {
-            return false;
-        };
+    let Some((stored, _)) = located_references_at(
+        bytes,
+        metadata_start + form_class_328_metadata_group::MEMBER_COUNT,
+        false,
+    ) else {
+        return false;
+    };
+    for (ordinal, member) in stored.iter().map(|member| member.value).enumerate() {
         if metadata_members[..ordinal].contains(&Some(member))
             || records.offsets(member).len() != 1
             || records

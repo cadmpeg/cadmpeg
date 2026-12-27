@@ -2,7 +2,6 @@
 //! Exact source framing and complete native Pipe binding.
 
 use super::point_data::exact_point_data_construction;
-use super::shared_frames::empty_prologue_end;
 use super::shared_frames::{
     exact_fixed_scalar, extrude_operation_at, marked_record_reference, MARKED_REFERENCE_LEN,
 };
@@ -16,6 +15,7 @@ use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::empty_prologue_end;
 use cadmpeg_f3d_native::bytes::{local_reference_target, typed_local_reference_target};
 use cadmpeg_f3d_native::ids::design_segment;
 use cadmpeg_f3d_native::records::decal::DesignRecordHeader;

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-use crate::design::decode::scopes::shared_frames::{reference_run, MARKED_REFERENCE_LEN};
+use crate::design::decode::scopes::shared_frames::MARKED_REFERENCE_LEN;
 use crate::design::decode::text::fixed_relaxed_guid_text;
 use crate::layout::replace_face_fixed_prefix as layout;
 use crate::layout::replace_face_flagged_prefix as flagged;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::reference_run;
 use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_f3d_native::records::feature::surface_ops::DesignReplaceFaceOperation;

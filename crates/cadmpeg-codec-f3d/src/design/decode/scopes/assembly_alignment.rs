@@ -17,6 +17,7 @@ use crate::design::DesignFeatureFamily;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::located_references_at;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::assembly;
 use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyAlignment;
@@ -71,7 +72,11 @@ fn placement_ordered_owner_run(
             crate::design::assembly::wide_placement_as_built_layout(scope).map(|(_, shift)| shift)
         })
         .unwrap_or_default();
-    let stored = View::u32_le_at(bytes, start + as_built::ADDITIONAL_OWNER_COUNT + shift);
+    let stored = located_references_at(
+        bytes,
+        start + as_built::ADDITIONAL_OWNER_COUNT + shift,
+        false,
+    );
     let additional_owners = lanes.get(4..).unwrap_or_default();
     let table = scope.reference_members();
     let compact = compact_shift.is_some();
@@ -81,19 +86,17 @@ fn placement_ordered_owner_run(
             .values_in(5..9)
             .is_some_and(|values| values.eq(owners.iter().map(|owner| &owner.value)));
     unextended_positions_hold
-        && stored.and_then(|stored| usize::try_from(stored).ok()) == Some(count)
-        && (compact || table.len() == 9 + count)
         && additional_owners.len() == count
+        && stored.is_some_and(|(stored, _)| {
+            stored
+                .iter()
+                .map(|owner| owner.value)
+                .eq(additional_owners.iter().map(|owner| owner.record_index()))
+        })
+        && (compact || table.len() == 9 + count)
         && additional_owners
             .iter()
-            .enumerate()
-            .all(|(ordinal, owner)| {
-                super::shared_frames::marked_record_reference(
-                    bytes,
-                    start + as_built::ADDITIONAL_OWNER_REFERENCES + shift + 11 * ordinal,
-                ) == Some(owner.record_index())
-                    && table.values().any(|value| *value == owner.record_index())
-            })
+            .all(|owner| table.values().any(|value| *value == owner.record_index()))
         && (0..table.len())
             .filter(|&at| {
                 table
@@ -210,9 +213,6 @@ fn legacy_assembly_alignment(
                 super::shared_frames::marked_record_reference(bytes, start + offset)
                     .is_none_or(|target| target == 0)
             })
-            || View::u32_le_at(bytes, start + layout::ADDITIONAL_OWNER_COUNT)
-                .and_then(|v| usize::try_from(v).ok())
-                != Some(count)
             || super::shared_frames::marked_record_reference(
                 bytes,
                 start + layout::JOINT_REFERENCE + 11 * count,
@@ -220,13 +220,13 @@ fn legacy_assembly_alignment(
         {
             return Ok(None);
         }
-        for ordinal in 0..count {
-            let Some(index) = super::shared_frames::marked_record_reference(
-                bytes,
-                start + layout::ADDITIONAL_OWNER_COUNT + 4 + 11 * ordinal,
-            ) else {
-                return Ok(None);
-            };
+        let Some((owners, _)) =
+            located_references_at(bytes, start + layout::ADDITIONAL_OWNER_COUNT, false)
+                .filter(|(owners, _)| owners.len() == count)
+        else {
+            return Ok(None);
+        };
+        for (ordinal, index) in owners.iter().map(|owner| owner.value).enumerate() {
             if scope
                 .reference_members()
                 .values()
@@ -622,17 +622,13 @@ fn legacy_assembly_alignment(
             let start = usize::try_from(scope.byte_offset()).ok()?;
             let shift = compact_placement_as_built_prefix_shift(scope).or_else(|| crate::design::assembly::wide_placement_as_built_layout(scope).map(|(_, shift)| shift)).unwrap_or_default();
             let count_at = start + as_built::ADDITIONAL_OWNER_COUNT + shift;
-            let count = View::u32_le_at(bytes, count_at)?;
-            let references = (0..usize::try_from(count).ok()?).map(|ordinal| {
-                let at = start + as_built::ADDITIONAL_OWNER_REFERENCES + shift + 11 * ordinal;
-                Some(cadmpeg_f3d_native::records::identity::Located {
-                    value: super::shared_frames::marked_record_reference(bytes, at)?,
-                    offset: cadmpeg_core::decode::u64_from_index(at),
-                })
-            }).collect::<Option<Vec<_>>>()?;
+            let (mut references, _) = located_references_at(bytes, count_at, false)?;
+            for reference in &mut references {
+                reference.offset -= 1;
+            }
             Some(assembly::DesignAssemblyOwnerRun {
                 count: cadmpeg_f3d_native::records::identity::Located {
-                    value: count,
+                    value: u32::try_from(references.len()).ok()?,
                     offset: cadmpeg_core::decode::u64_from_index(count_at),
                 },
                 references,
