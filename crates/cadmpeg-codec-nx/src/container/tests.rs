@@ -266,3 +266,71 @@ fn extref_string_table_search_matches_the_per_marker_walk() {
         .any(|payload| payload.len() > super::EXTREF_ENTRY_REACH
             && per_marker_extref_string_table(payload).is_some()));
 }
+
+#[test]
+fn container_rejects_truncated_and_out_of_bounds_file_payloads() {
+    // Footerless SPLMSSTR truncated partway through a file entry payload.
+    let mut footerless = without_footer(prt_with_named_payloads(&[
+        (
+            "/Root/UG_PART/UG_PART",
+            crate::test_support::test_bytes::zlib_compress(
+                &crate::test_support::test_streams::partition_stream(),
+            ),
+        ),
+        ("/Root/vendor/private", vec![1, 2, 3, 4, 5, 6, 7, 8]),
+    ]));
+    footerless.truncate(footerless.len() - 3);
+    assert!(
+        container::scan_bytes(footerless).is_err(),
+        "truncated payload in footerless SPLMSSTR must not become a Directory silently"
+    );
+
+    // Footed SPLMSSTR whose directory entry extends beyond data.len().
+    let mut footed = single_part_prt();
+    let entry_name = b"/Root/UG_PART/UG_PART";
+    let pos = footed
+        .windows(entry_name.len())
+        .position(|w| w == entry_name)
+        .unwrap()
+        + entry_name.len();
+    let huge_len = cadmpeg_core::decode::u64_from_index(footed.len() + 100);
+    footed[pos + 8..pos + 16].copy_from_slice(&huge_len.to_le_bytes());
+    assert!(
+        container::scan_bytes(footed).is_err(),
+        "out-of-bounds payload in footed SPLMSSTR must not become a Directory silently"
+    );
+}
+
+#[test]
+fn container_ignores_non_canonical_external_references_entries() {
+    let file = prt_with_named_payloads(&[("/Root/UG_PART/ExternalReferencesBackup", vec![1u8])]);
+    let container = container::scan_bytes(file.as_slice()).unwrap();
+    assert!(!container.has_external_references());
+    assert!(container.external_reference_payloads().is_empty());
+
+    let result = decode_prt(file);
+    assert!(!result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::NxLossCode::AssemblyComponentsExternal.kind()));
+}
+
+#[test]
+fn extref_record_rejects_declared_count_below_two() {
+    for bad_count in [0_u16, 1_u16] {
+        let mut p = crate::test_support::test_streams::external_reference_stream();
+        // Record 6 starts at byte 51: [1, 0, 0, 0] + declared_count:u16 BE.
+        p[55..57].copy_from_slice(&bad_count.to_be_bytes());
+        let records = super::parse_extref_records(&p);
+        assert!(
+            records.is_empty(),
+            "parse_extref_records must reject declared_count={bad_count}"
+        );
+        let record_entries = super::extref_entries::record_entries(&p[51..96]);
+        assert!(
+            record_entries.is_none(),
+            "record_entries must reject declared_count={bad_count}"
+        );
+    }
+}

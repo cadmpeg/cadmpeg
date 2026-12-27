@@ -343,6 +343,79 @@ fn native_sketch_groups_require_unique_exact_ownership_atomically() {
 }
 
 #[test]
+fn attach_sketch_graph_duplicate_point_use_preserves_other_group() {
+    let label = crate::native::features::FeatureOperationLabel {
+        id: "nx:feature-history:operation-label#section-8".to_string(),
+        section_link: "section".to_string(),
+        ordinal: 8,
+        value: "SKETCH".to_string(),
+        objects: crate::om::header_references::HeaderReferences([None; 4]),
+        stable_identity: None,
+        source_offset: 40,
+    };
+    let group_a = crate::native::features::FeatureSketchPointGroup {
+        id: "nx:feature-history:sketch-point-group#a".to_string(),
+        operation_label: label.id.clone(),
+        name: "PointA".to_string(),
+        points: vec!["payload-point-a".to_string()],
+        coordinates: cadmpeg_ir::units::FiniteVector::new([1.0, 2.0]).unwrap(),
+    };
+    let group_b = crate::native::features::FeatureSketchPointGroup {
+        id: "nx:feature-history:sketch-point-group#b".to_string(),
+        operation_label: label.id.clone(),
+        name: "PointB".to_string(),
+        points: vec!["payload-point-b".to_string()],
+        coordinates: cadmpeg_ir::units::FiniteVector::new([3.0, 4.0]).unwrap(),
+    };
+    let use_a = crate::native::features::FeatureSketchPointUse {
+        id: "nx:feature-history:sketch-point-use#section-8-0".to_string(),
+        operation_label: label.id.clone(),
+        references: vec![crate::native::features::FeatureSketchPointUseReference {
+            sketch_reference: "ref-a".to_string(),
+            block_use: "block-a".to_string(),
+            source_offset: 52,
+        }],
+        sketch_point_group: group_a.id.clone(),
+        named_point: "named-a".to_string(),
+    };
+    let use_b = crate::native::features::FeatureSketchPointUse {
+        id: "nx:feature-history:sketch-point-use#section-8-1".to_string(),
+        operation_label: label.id.clone(),
+        references: vec![crate::native::features::FeatureSketchPointUseReference {
+            sketch_reference: "ref-b".to_string(),
+            block_use: "block-b".to_string(),
+            source_offset: 60,
+        }],
+        sketch_point_group: group_b.id.clone(),
+        named_point: "named-b".to_string(),
+    };
+    let mut annotations = AnnotationBuilder::new();
+    let stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
+    let sketch = attach_sketch_graph(
+        &sketch_id(&label).unwrap(),
+        &label,
+        None,
+        None,
+        &SketchSources {
+            point_uses: &[&use_a, &use_a, &use_b],
+            point_groups: &[group_a, group_b],
+            points: &[],
+            payload_scalars: &[],
+            fixed_points: &[],
+            coordinate_pairs: &[],
+        },
+        &mut annotations,
+        &stream,
+    )
+    .expect("duplicate point_use for group A must not discard unambiguous group B");
+    assert_eq!(sketch.entities.len(), 1);
+    assert_eq!(
+        sketch.entities[0].native_ref.as_deref(),
+        Some(use_b.id.as_str())
+    );
+}
+
+#[test]
 fn nx_native_feature_parameters_require_unique_resolved_names() {
     let expression = |id: &str, name: &str, text: &str| crate::native::om::ParameterFormula {
         id: id.to_string(),

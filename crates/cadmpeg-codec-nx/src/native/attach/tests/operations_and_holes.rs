@@ -924,4 +924,34 @@ fn inert_common_frame_distinguishes_zeroed_state_fields() {
     assert!(!is_inert_common_frame(&make([1, 1, 1, 0, 2, 0, 0, 0])));
 }
 
+#[test]
+fn simple_hole_operations_skips_only_competing_operation() {
+    use crate::native::attach::feature_projection::simple_hole_operations;
+    use crate::native::features::holes::{
+        FeatureSimpleHoleTemplate, SimpleHoleEndTreatment, SimpleHoleExtent, SimpleHoleFamily,
+        SimpleHoleForm,
+    };
+
+    let template = |id: &str, op: &str| FeatureSimpleHoleTemplate {
+        id: id.into(),
+        operation_label: op.into(),
+        payload_string: format!("s-{id}"),
+        family: SimpleHoleFamily::GeneralHole,
+        form: SimpleHoleForm::Simple,
+        extent: SimpleHoleExtent::Through,
+        start_treatment: SimpleHoleEndTreatment::None,
+        end_treatment: SimpleHoleEndTreatment::None,
+    };
+    let templates = [
+        template("t-a1", "op-a"),
+        template("t-a2", "op-a"),
+        template("t-b", "op-b"),
+    ];
+    let positions = BTreeMap::from([("op-a", 0), ("op-b", 1)]);
+    assert_eq!(
+        simple_hole_operations(&templates, &[], &positions),
+        Some(vec!["op-b".to_string()])
+    );
+}
+
 mod hole_geometry;
