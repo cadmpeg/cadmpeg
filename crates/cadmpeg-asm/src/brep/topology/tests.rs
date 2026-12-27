@@ -1490,9 +1490,18 @@ fn cacheless_two_cylinder_intcurve_fits_approximation_and_names_edge() {
             [0.0, range],
         )
     };
+    let ways_assumed = |out: &AsmBrep| {
+        out.losses()
+            .iter()
+            .filter_map(|loss| match loss {
+                crate::brep::loss::AsmLoss::IntersectionWayAssumed { curves } => Some(*curves),
+                _ => None,
+            })
+            .sum::<usize>()
+    };
     let (out, _, reach) = quarter(1.0);
-    assert!(reach.undecoded_carriers.contains(&7));
-    assert_eq!(out.undecoded_procedural_curve_edges.len(), 1);
+    assert!(reach.curves.contains(&7));
+    assert_eq!(ways_assumed(&out), 1);
 
     let on = |step: u32| {
         let (sine, cosine) = (std::f64::consts::FRAC_PI_2 * f64::from(step) / 1000.0).sin_cos();
@@ -1500,6 +1509,7 @@ fn cacheless_two_cylinder_intcurve_fits_approximation_and_names_edge() {
     };
     let length: f64 = (0..1000).map(|step| on(step).distance(on(step + 1))).sum();
     let (out, carriers, reach) = quarter(length);
+    assert_eq!(ways_assumed(&out), 0);
     assert!(reach.curves.contains(&7));
     assert!(reach.undecoded_carriers.is_empty());
     assert_eq!(out.approximated_procedural_curve_edges.len(), 1);

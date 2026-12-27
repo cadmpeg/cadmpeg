@@ -2,8 +2,10 @@
 //! Recover 3D curve carriers for procedural `intcurve` edges that store no
 //! inline B-spline cache.
 
+use super::super::count_kind;
 use super::super::emit::{edge_tolerance, evaluated_vertex_tolerance};
 use super::super::geometry::collect_carrier;
+use super::super::stats::{Stats, INTERSECTION_WAY_ASSUMED};
 use crate::nurbs::proc_curve::{
     analytic_surface_isoline_along, conic_edge_arc, exact_line_nurbs, CachelessCurveSupports,
 };
@@ -53,12 +55,37 @@ pub(crate) struct EdgeUseContext {
     pub(crate) coedge_pcurves: Vec<(i64, PcurveNurbs)>,
 }
 
-pub(crate) enum RecoveredCurve {
-    Exact(NurbsCurve),
-    Approximated {
-        curve: NurbsCurve,
-        max_residual: f64,
-    },
+pub(crate) struct RecoveredCurve {
+    pub(crate) curve: NurbsCurve,
+    /// The largest distance of a fitted curve from the intersection.
+    pub(crate) max_residual: Option<f64>,
+    way: WayRound,
+}
+
+impl RecoveredCurve {
+    fn exact((curve, way): (NurbsCurve, WayRound)) -> Self {
+        Self {
+            curve,
+            max_residual: None,
+            way,
+        }
+    }
+
+    pub(crate) fn count_in(&self, stats: &mut Stats) {
+        stats.nurbs_curves += 1;
+        if self.way == WayRound::Assumed {
+            count_kind(&mut stats.other_record_kinds, INTERSECTION_WAY_ASSUMED);
+        }
+    }
+}
+
+/// Which of the two ways round a closed intersection an edge takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WayRound {
+    /// The file tells, or there is only one way.
+    Stated,
+    /// The shorter way, because nothing tells.
+    Assumed,
 }
 
 #[derive(Clone, Copy)]
@@ -272,7 +299,7 @@ pub(in crate::brep) fn recover_cacheless_intcurve_with<'e, 's: 'e>(
                     curve.reverse_parameterization();
                 }
                 if verify_candidate(ctx, &curve, uses, &[], primary.tolerance)? {
-                    return Ok(Some(RecoveredCurve::Exact(curve)));
+                    return Ok(Some(RecoveredCurve::exact((curve, WayRound::Stated))));
                 }
             }
         }
@@ -287,9 +314,9 @@ pub(in crate::brep) fn recover_cacheless_intcurve_with<'e, 's: 'e>(
     let mid_hint = midpoint_hint(ctx, &pcurve_sources, span, record_reversed, primary.sense)?;
 
     for [s0, s1] in pairs.clone() {
-        if let Some(curve) = exact_analytic_ssi(s0, s1, span, mid_hint) {
-            if verify_candidate(ctx, &curve, uses, &[s0, s1], primary.tolerance)? {
-                return Ok(Some(RecoveredCurve::Exact(curve)));
+        if let Some(found) = exact_analytic_ssi(s0, s1, span, mid_hint) {
+            if verify_candidate(ctx, &found.0, uses, &[s0, s1], primary.tolerance)? {
+                return Ok(Some(RecoveredCurve::exact(found)));
             }
         }
     }
@@ -312,16 +339,18 @@ pub(in crate::brep) fn recover_cacheless_intcurve_with<'e, 's: 'e>(
                 first_pair.as_ref().map_or(&[][..], |p| &p[..]),
                 primary.tolerance.max(residual),
             )? {
-                return Ok(Some(RecoveredCurve::Approximated {
+                return Ok(Some(RecoveredCurve {
                     curve,
-                    max_residual: residual,
+                    max_residual: Some(residual),
+                    way: WayRound::Stated,
                 }));
             }
         }
     }
 
     for [s0, s1] in pairs {
-        if let Some((curve, residual)) = march_surface_intersection(ctx, [s0, s1], span, mid_hint)?
+        if let Some((curve, residual, way)) =
+            march_surface_intersection(ctx, [s0, s1], span, mid_hint)?
         {
             if verify_candidate(
                 ctx,
@@ -330,9 +359,10 @@ pub(in crate::brep) fn recover_cacheless_intcurve_with<'e, 's: 'e>(
                 &[s0, s1],
                 primary.tolerance.max(residual),
             )? {
-                return Ok(Some(RecoveredCurve::Approximated {
+                return Ok(Some(RecoveredCurve {
                     curve,
-                    max_residual: residual,
+                    max_residual: Some(residual),
+                    way,
                 }));
             }
         }
@@ -422,13 +452,13 @@ fn exact_analytic_ssi(
     s1: &SurfaceGeometry,
     span: CurveSpan,
     mid_hint: Option<Point3>,
-) -> Option<NurbsCurve> {
+) -> Option<(NurbsCurve, WayRound)> {
     let (SurfaceGeometry::Solved(g0), SurfaceGeometry::Solved(g1)) = (s0, s1) else {
         return None;
     };
     match (g0, g1) {
         (SolvedSurfaceGeometry::Plane(a), SolvedSurfaceGeometry::Plane(b)) => {
-            plane_plane_intersection(a, b, span)
+            Some((plane_plane_intersection(a, b, span)?, WayRound::Stated))
         }
         (SolvedSurfaceGeometry::Plane(p), SolvedSurfaceGeometry::Cylinder(c))
         | (SolvedSurfaceGeometry::Cylinder(c), SolvedSurfaceGeometry::Plane(p)) => {
@@ -484,7 +514,7 @@ fn plane_cylinder_intersection(
     cyl: &CylinderSurface,
     span: CurveSpan,
     mid_hint: Option<Point3>,
-) -> Option<NurbsCurve> {
+) -> Option<(NurbsCurve, WayRound)> {
     let normal = *plane.frame().axis();
     let axis = *cyl.frame().axis();
     let radius = cyl.radius().get();
@@ -501,7 +531,11 @@ fn plane_cylinder_intersection(
     )? {
         CylinderSection::Rulings { middle, across } => {
             return [1.0, -1.0].into_iter().find_map(|side| {
-                line_over_span(middle.translated(across, side), *axis.as_raw(), span)
+                let base = middle.translated(across, side);
+                Some((
+                    line_over_span(base, *axis.as_raw(), span)?,
+                    WayRound::Stated,
+                ))
             });
         }
         CylinderSection::Circle { center } => (center, *cyl.frame().reference(), radius),
@@ -526,7 +560,7 @@ fn plane_sphere_intersection(
     sphere: &SphereSurface,
     span: CurveSpan,
     mid_hint: Option<Point3>,
-) -> Option<NurbsCurve> {
+) -> Option<(NurbsCurve, WayRound)> {
     let normal = *plane.frame().axis();
     let (center, radius) = plane_sphere(
         (plane.origin().get(), normal),
@@ -548,7 +582,7 @@ fn plane_cone_intersection(
     cone: &ConeSurface,
     span: CurveSpan,
     mid_hint: Option<Point3>,
-) -> Option<NurbsCurve> {
+) -> Option<(NurbsCurve, WayRound)> {
     let section = plane_cone(
         (plane.origin().get(), *plane.frame().axis()),
         cone,
@@ -579,7 +613,7 @@ fn conic_arc_from_endpoints(
     basis: ConicBasis,
     span: CurveSpan,
     mid_hint: Option<Point3>,
-) -> Option<NurbsCurve> {
+) -> Option<(NurbsCurve, WayRound)> {
     let ConicBasis {
         center,
         major,
@@ -615,6 +649,7 @@ fn conic_arc_from_endpoints(
         delta_pos = std::f64::consts::TAU;
     }
     let delta_neg = delta_pos - std::f64::consts::TAU;
+    let mut way = WayRound::Stated;
     let delta = if (delta_pos - std::f64::consts::TAU).abs() < EPS_CLOSED_LOOP {
         if let Some(mid) = mid_hint {
             let tm = angle_of(mid)?;
@@ -625,6 +660,7 @@ fn conic_arc_from_endpoints(
                 std::f64::consts::TAU
             }
         } else {
+            way = WayRound::Assumed;
             std::f64::consts::TAU
         }
     } else if let Some(mid) = mid_hint {
@@ -652,15 +688,17 @@ fn conic_arc_from_endpoints(
             && (delta_pos - span_len).abs() > EPS_ARC_MATCH
         {
             delta_neg
-        } else if delta_pos <= std::f64::consts::PI {
-            delta_pos
         } else {
-            delta_neg
+            way = WayRound::Assumed;
+            if delta_pos <= std::f64::consts::PI {
+                delta_pos
+            } else {
+                delta_neg
+            }
         }
     };
-    conic_edge_arc([theta0, theta0 + delta], span.domain)?
-        .curve(center, major, minor)
-        .ok()
+    let arc = conic_edge_arc([theta0, theta0 + delta], span.domain)?;
+    Some((arc.curve(center, major, minor).ok()?, way))
 }
 
 fn fit_from_pcurve(
@@ -877,14 +915,14 @@ fn march_way(
 
 /// The curve of the intersection of `supports` over `span`. A closed
 /// intersection leads from one end to the other in two ways: `mid_hint`, or else
-/// the length of the parameter interval, tells which one the edge has. `None`
-/// where neither does.
+/// the length of the parameter interval, tells which one the edge has. Where
+/// neither does, the edge has the shorter one.
 fn march_surface_intersection(
     ctx: &DecodeContext<'_>,
     supports: [&SurfaceGeometry; 2],
     span: CurveSpan,
     mid_hint: Option<Point3>,
-) -> Result<Option<(NurbsCurve, f64)>, CodecError> {
+) -> Result<Option<(NurbsCurve, f64, WayRound)>, CodecError> {
     let CurveSpan {
         domain,
         p_lo,
@@ -920,13 +958,23 @@ fn march_surface_intersection(
     }
     let range = domain[1] - domain[0];
     let stated = |way: &Way| mid_hint.map_or_else(|| way.spans(range), |sample| way.passes(sample));
-    if arrived.iter().filter(|way| stated(way)).count() == 1 {
-        arrived.retain(stated);
-    } else if mid_hint.is_some() || !other_ways_end {
-        return Ok(None);
-    }
-    let [way] = arrived.as_slice() else {
-        return Ok(None);
+    let is_only_way = arrived.len() == 1 && other_ways_end && mid_hint.is_none();
+    let mut stated_ways = arrived.iter().filter(|way| stated(way));
+    let (way, round) = if let (Some(way), None) = (stated_ways.next(), stated_ways.next()) {
+        (way, WayRound::Stated)
+    } else {
+        let shorter = arrived
+            .iter()
+            .min_by(|first, second| first.length.total_cmp(&second.length));
+        let Some(way) = shorter else {
+            return Ok(None);
+        };
+        let round = if is_only_way {
+            WayRound::Stated
+        } else {
+            WayRound::Assumed
+        };
+        (way, round)
     };
     let params: Vec<f64> = way
         .lengths
@@ -941,7 +989,7 @@ fn march_surface_intersection(
     })?;
     Ok(residual
         .filter(|residual| *residual <= tol.max(EPS_MARCH_RESIDUAL_MAX))
-        .map(|residual| (curve, residual)))
+        .map(|residual| (curve, residual, round)))
 }
 
 fn build_cubic_hermite_nurbs(
@@ -1153,14 +1201,15 @@ fn point_surface_distance(
 mod tests {
     use super::{
         build_cubic_hermite_nurbs, farthest_support_distance, intersection_near,
-        march_surface_intersection, plane_plane_intersection, CurveSpan,
+        march_surface_intersection, plane_plane_intersection, plane_sphere_intersection, CurveSpan,
+        WayRound,
     };
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
-    use cadmpeg_ir::geometry::analytic::{PlaneSurface, TorusSurface};
+    use cadmpeg_ir::geometry::analytic::{PlaneSurface, SphereSurface, TorusSurface};
     use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
     use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
     use cadmpeg_ir::math::{Point3, Vector3};
-    use std::f64::consts::{FRAC_PI_2, PI};
+    use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
     /// Planes a few arc seconds apart still have an exact line, here far from
     /// the origin of the coordinates.
@@ -1238,14 +1287,15 @@ mod tests {
     }
 
     /// Marches from `ends[0]` to `ends[1]` on that circle. Gives the angle of the
-    /// middle of the curve, after a check of the curve against the circle.
+    /// middle of the curve, after a check of the curve against the circle, and
+    /// what tells the way.
     fn marched_middle(
         base: &SurfaceGeometry,
         height: f64,
         ends: [f64; 2],
         range: f64,
         middle: Option<f64>,
-    ) -> Option<f64> {
+    ) -> (f64, WayRound) {
         let radius = circle_radius(height);
         let on = |angle: f64| Point3::new(radius * angle.cos(), radius * angle.sin(), height);
         let span = CurveSpan {
@@ -1257,7 +1307,7 @@ mod tests {
         with_context(|ctx| {
             let supports = [base, &ring()];
             let marched = march_surface_intersection(ctx, supports, span, middle.map(on)).unwrap();
-            let (curve, residual) = marched?;
+            let (curve, residual, way) = marched.unwrap();
             let solved = SolvedCurveGeometry::Nurbs(curve);
             let at = |step: u32| {
                 let parameter = range * f64::from(step) / 400.0;
@@ -1272,12 +1322,22 @@ mod tests {
                 aside <= residual + 1.0e-4,
                 "{aside} mm off, {residual} stated"
             );
-            Some(at(200).y.atan2(at(200).x).rem_euclid(std::f64::consts::TAU))
+            let middle = at(200).y.atan2(at(200).x).rem_euclid(TAU);
+            (middle, way)
         })
     }
 
     const TOUCHING: f64 = 0.0;
     const CROSSING: f64 = 1.0;
+
+    fn assert_middle(found: (f64, WayRound), middle: f64, way: WayRound) {
+        assert!(
+            (found.0 - middle).abs() < 1.0e-3,
+            "{} is not {middle}",
+            found.0
+        );
+        assert_eq!(found.1, way);
+    }
 
     #[test]
     fn a_march_round_a_closed_intersection_takes_the_way_of_the_middle_sample() {
@@ -1285,7 +1345,7 @@ mod tests {
             for turn in [FRAC_PI_2, PI, 1.5 * PI] {
                 let middle = 0.5 * turn;
                 let found = marched_middle(&floor(height), height, [0.0, turn], 1.0, Some(middle));
-                assert!((found.unwrap() - middle).abs() < 1.0e-3, "{height} {turn}");
+                assert_middle(found, middle, WayRound::Stated);
             }
         }
     }
@@ -1297,22 +1357,34 @@ mod tests {
                 let centimetres = turn * circle_radius(height) / 10.0;
                 for range in [turn, centimetres] {
                     let found = marched_middle(&floor(height), height, [0.0, turn], range, None);
-                    assert!(
-                        (found.unwrap() - 0.5 * turn).abs() < 1.0e-3,
-                        "{height} {turn}"
-                    );
+                    assert_middle(found, 0.5 * turn, WayRound::Stated);
                 }
             }
         }
     }
 
     #[test]
-    fn a_march_round_a_closed_intersection_gives_no_curve_where_nothing_tells_the_way() {
+    fn a_march_round_a_closed_intersection_assumes_the_shorter_way_where_nothing_tells() {
         for height in [TOUCHING, CROSSING] {
-            for (turn, range) in [(0.02, 5.0), (FRAC_PI_2, 1.0), (1.5 * PI, 1.0), (PI, PI)] {
+            for (turn, range, middle) in [
+                (0.02, 5.0, 0.01),
+                (FRAC_PI_2, 1.0, 0.25 * PI),
+                (1.5 * PI, 1.0, 1.75 * PI),
+            ] {
                 let found = marched_middle(&floor(height), height, [0.0, turn], range, None);
-                assert_eq!(found, None, "{height} {turn}");
+                assert_middle(found, middle, WayRound::Assumed);
             }
+            let (_, way) = marched_middle(&floor(height), height, [0.0, PI], PI, None);
+            assert_eq!(way, WayRound::Assumed);
+            let elsewhere = Some(0.75 * PI);
+            let found = marched_middle(
+                &patch([-1.0, 20.0], height),
+                height,
+                [0.0, 1.0],
+                9.0,
+                elsewhere,
+            );
+            assert_middle(found, 0.5, WayRound::Assumed);
         }
     }
 
@@ -1320,22 +1392,46 @@ mod tests {
     fn a_march_takes_the_only_way_that_stays_on_both_surfaces() {
         let third = PI / 3.0;
         for height in [TOUCHING, CROSSING] {
-            let far = marched_middle(
-                &patch([-20.0, 7.0], height),
-                height,
-                [third, 5.0 * third],
-                1.0,
-                None,
-            );
-            assert!((far.unwrap() - PI).abs() < 1.0e-3);
-            let near = marched_middle(
-                &patch([-7.0, 20.0], height),
-                height,
-                [0.0, third],
-                1.0,
-                None,
-            );
-            assert!((near.unwrap() - 0.5 * third).abs() < 1.0e-3);
+            let left = patch([-20.0, 7.0], height);
+            let far = marched_middle(&left, height, [third, 5.0 * third], 1.0, None);
+            assert_middle(far, PI, WayRound::Stated);
+            let right = patch([-7.0, 20.0], height);
+            let near = marched_middle(&right, height, [0.0, third], 1.0, None);
+            assert_middle(near, 0.5 * third, WayRound::Stated);
+        }
+    }
+
+    #[test]
+    fn a_circular_section_assumes_the_shorter_arc_where_nothing_tells() {
+        let up = Vector3::new(0.0, 0.0, 1.0);
+        let along = Vector3::new(1.0, 0.0, 0.0);
+        let center = Point3::new(0.0, 0.0, 0.0);
+        let plane = PlaneSurface::try_new(center, up, along).unwrap();
+        let sphere = SphereSurface::try_new(center, up, along, 10.0).unwrap();
+        let on = |angle: f64| Point3::new(10.0 * angle.cos(), 10.0 * angle.sin(), 0.0);
+        for (turn, range, sample, middle, way) in [
+            (1.5 * PI, 1.5 * PI, None, 0.75 * PI, WayRound::Stated),
+            (1.5 * PI, 1.0, Some(0.75 * PI), 0.75 * PI, WayRound::Stated),
+            (1.5 * PI, 1.0, None, 1.75 * PI, WayRound::Assumed),
+            (FRAC_PI_2, 1.0, None, 0.25 * PI, WayRound::Assumed),
+            (TAU, TAU, None, PI, WayRound::Assumed),
+        ] {
+            let span = CurveSpan {
+                domain: [0.0, range],
+                p_lo: on(0.0),
+                p_hi: if turn == TAU { on(0.0) } else { on(turn) },
+                tol: 1.0e-3,
+            };
+            let (curve, found) =
+                plane_sphere_intersection(&plane, &sphere, span, sample.map(on)).unwrap();
+            assert_eq!(found, way, "{turn} {range}");
+            let solved = SolvedCurveGeometry::Nurbs(curve);
+            let at = with_context(|ctx| {
+                cadmpeg_ir::eval::decode::curve_point_solved(ctx, &solved, 0.5 * range)
+                    .unwrap()
+                    .get()
+            });
+            assert!(at.distance(on(middle)) < 1.0e-6, "{turn} {range}: {at:?}");
         }
     }
 

@@ -462,6 +462,7 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> LossNote {
         AsmLoss::PcurveUndecoded { .. } => AlibreLossCode::GeometryPcurveUndecoded,
         AsmLoss::UseCurveIntervalInvalid { .. } => AlibreLossCode::GeometryUseCurveIntervalInvalid,
         AsmLoss::HelixAxisAssumed { .. } => AlibreLossCode::GeometryHelixAxisAssumed,
+        AsmLoss::IntersectionWayAssumed { .. } => AlibreLossCode::GeometryIntersectionWayAssumed,
         AsmLoss::TolerantCoedgeExtensionUnsettled { .. }
         | AsmLoss::TolerantCoedgeExtensionTailUnread { .. } => {
             AlibreLossCode::SourceRecordExtensionsUnprojected
