@@ -35,21 +35,15 @@ use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use crate::collection::flagged_objects;
 use crate::extents::model_point;
-use crate::extents::named;
 use crate::extents::named_of_class;
-use crate::extents::real_at;
+use crate::extents::positive_depth;
 use crate::extents::slot;
 use crate::extents::PART_CLASS;
 use crate::face_names::{face_topo_name, is_blend_operation, ProducerLink, ProducerLinks};
-use crate::feature_list::feature_id;
-use crate::feature_list::feature_indices;
-use crate::feature_list::function_name;
-use crate::feature_list::function_span;
-use crate::feature_list::Kind;
-use crate::feature_list::Listed;
-use crate::feature_list::ListedIndex;
-use crate::feature_list::GROUP_CLASS;
-use crate::feature_list::PLANE_CLASS;
+use crate::feature_list::{
+    apply, feature_id, feature_indices, function_name, function_span, Kind, Listed, ListedIndex,
+    GROUP_CLASS, PLANE_CLASS,
+};
 use crate::layout::{
     arc_2d, dummy_fast_pattern_slots, fast_mirror_seed_list, fast_mirror_slots,
     fast_pattern_seed_list, line_2d, mirror_group, pattern_group, pattern_group_older,
@@ -61,7 +55,7 @@ use crate::proxy::counted_name_end;
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::selection::input_selection;
 use crate::sketches::{profile_frame, profile_members, PROFILE_AFTER_NAME_SHORT};
-use crate::slots::MARK_REF;
+use crate::slots::{named, real_at, MARK_REF};
 use crate::units::MM_PER_M;
 
 /// The function of the part that stores a pattern's profile (§8.1).
@@ -486,18 +480,9 @@ fn linear_run(
 ) -> Result<LinearRun, String> {
     let from = pair(line, line_2d::X0, "pattern line")?;
     let to = pair(line, line_2d::X1, "pattern line")?;
-    let pitch = metres * MM_PER_M;
-    if !(pitch.is_finite() && pitch > 0.0) {
-        return Err(format!("the {what} spacing {metres} is not positive"));
-    }
     Ok(LinearRun {
         direction: run_direction(frame, from, to)?,
-        run: run(
-            count,
-            Dimension::Literal(
-                Length::new(pitch).ok_or_else(|| format!("the {what} spacing is not finite"))?,
-            ),
-        ),
+        run: run(count, positive_depth(metres, &format!("{what} spacing"))?),
     })
 }
 
@@ -1450,8 +1435,7 @@ pub(crate) fn project(
             }
             None
         };
-        let mut stored_idx = None;
-        match read {
+        let projected = match read {
             Ok(operation) => {
                 if what == "fast mirror" && !wrapped_fast_mirror {
                     losses.push(SolidEdgeLossCode::FeatureMirrorLayoutAssumed.note(
@@ -1475,22 +1459,21 @@ pub(crate) fn project(
                          are read as a mirror pattern",
                     ));
                 }
-                if let Some(&idx) = feature_indices.get(&feature_id(entry.object)) {
-                    ir.design.features[idx].definition.operation = operation;
-                    stored_idx = Some(idx);
-                }
+                Ok((operation, false))
             }
-            Err(reason) => {
-                if let Some(&idx) = feature_indices.get(&feature_id(entry.object)) {
-                    ir.design.features[idx].unstated =
-                        Some(cadmpeg_ir::topology::Unstated::Members);
-                }
-                losses.push(SolidEdgeLossCode::FeaturePatternUnread.note(format!(
+            Err(reason) => Err((
+                SolidEdgeLossCode::FeaturePatternUnread,
+                format!(
                     "the {what} feature object {:#x} does not read: {reason}; the feature stays \
                      unresolved",
                     entry.object
-                )));
-            }
+                ),
+            )),
+        };
+        let found = feature_indices.get(&feature_id(entry.object)).copied();
+        let stored_idx = found.filter(|_| projected.is_ok());
+        if let Some(index) = found {
+            apply(&mut ir.design.features[index], projected, losses);
         }
         let group_op = stored_idx.map(|idx| &ir.design.features[idx].definition.operation);
         let is_mirror_op = matches!(

@@ -5,14 +5,12 @@ use crate::feature_list::{feature_id, function_span, Kind};
 use crate::psm::SpaceMap;
 
 fn unread_scale() -> cadmpeg_ir::design::feature::Feature {
-    cadmpeg_ir::design::feature::Feature::new(
+    cadmpeg_test_support::design::bare_feature(
         feature_id(10),
-        cadmpeg_ir::design::feature::FeatureDefinition::new(FeatureOperation::TransformBodies(
-            Box::new(TransformBodies::new(
-                Selection::new(Anchor::Input, Picks::Unread),
-                Transformation::new(),
-            )),
-        )),
+        FeatureOperation::TransformBodies(Box::new(TransformBodies::new(
+            Selection::new(Anchor::Input, Picks::Unread),
+            Transformation::new(),
+        ))),
     )
 }
 

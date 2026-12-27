@@ -21,15 +21,15 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Angle;
 
-use super::{code_of, millimetres, option_key};
-use crate::extents::ScalarSlot::Double;
-use crate::extents::{named_of_class, slot, FeatureSlots};
+use super::{code_of, option_key};
+use crate::extents::{named_of_class, positive_depth, slot, FeatureSlots};
 use crate::feature_list::{project_part_functions, Listed};
 use crate::layout::hem_slots;
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{sheet_edges, PROXY_CLASS, UNREAD_EDGE_RECORD};
 use crate::psm::{Cluster, TypeTable};
 use crate::slots::is;
+use crate::slots::ScalarSlot::Double;
 
 const FUNCTION: &str = "JMHemAssocFunction";
 
@@ -48,17 +48,13 @@ fn length_option(
     losses: &mut Vec<LossNote>,
     object: u32,
 ) {
-    match millimetres(metres).filter(|_| metres > 0.0) {
-        Some(length) => {
+    match positive_depth(metres, name) {
+        Ok(length) => {
             if let Some(key) = option_key(name) {
-                options.insert(key, NativeOption::Length(Dimension::Literal(length)));
+                options.insert(key, NativeOption::Length(length));
             }
         }
-        None => unread(
-            losses,
-            object,
-            &format!("the {name} {metres} is not positive"),
-        ),
+        Err(reason) => unread(losses, object, &reason),
     }
 }
 

@@ -14,7 +14,6 @@ use cadmpeg_ir::design::selection::Picks;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 
-use crate::extents::ScalarSlot::Double;
 use crate::extents::{output, slot, FeatureSlots};
 use crate::feature_list::{feature_id, project_part_functions, Listed};
 use crate::layout::loft_slots;
@@ -27,6 +26,7 @@ use crate::sketches::{
     LOFT_SECTION_STRIDE,
 };
 use crate::slots::is;
+use crate::slots::ScalarSlot::Double;
 
 const MIN_SECTIONS: usize = 2;
 /// Bytes from the end of the function name to the two extent slots of a loft
@@ -127,9 +127,22 @@ fn loft(
     let mut guides = Vec::new();
     let stored = loft_guides(cluster, types, object, end, sections.len());
     for word in stored.words {
-        let profile = word.map_err(|()| "the guide list does not read".to_owned())?;
-        let selection = profiles_selection(ir, cluster, types, owner, &[profile], false, "guide")?;
-        guides.push(Guide::new(selection));
+        let path = word
+            .map_err(|()| "the guide list does not read to its end".to_owned())
+            .and_then(|profile| {
+                profiles_selection(ir, cluster, types, owner, &[profile], false, "guide")
+            });
+        match path {
+            Ok(path) => guides.push(Guide::new(path)),
+            Err(reason) => {
+                incomplete = true;
+                losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
+                    "loft feature object {:#x}: {reason}; the loft states its sections and its \
+                     other guides",
+                    object.id
+                )));
+            }
+        }
     }
     if stored.assumed {
         losses.push(SolidEdgeLossCode::FeatureLoftGuidesAssumed.note(format!(

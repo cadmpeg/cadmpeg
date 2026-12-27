@@ -95,7 +95,8 @@ impl RelationCtx<'_, '_> {
 
 pub(super) struct SketchContext {
     pub(super) profile: u32,
-    pub(super) owner_object: u32,
+    /// The first feature that uses the sketch.
+    pub(super) user_object: u32,
     pub(super) sketch: SketchId,
     pub(super) frame: FrameValue,
     pub(super) curves: BTreeMap<u32, (SketchEntityId, PlanarCurve)>,
@@ -595,7 +596,7 @@ fn project_point_on(
         rctx.cluster,
         rctx.types,
         rctx.listed_index,
-        rctx.sketch.owner_object,
+        rctx.sketch.user_object,
         &rctx.sketch.frame,
         curve,
     ) {

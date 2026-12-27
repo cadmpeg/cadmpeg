@@ -9,10 +9,10 @@ use std::ops::Range;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
-use cadmpeg_ir::design::edit::Value;
 use cadmpeg_ir::design::expr::{
     self, shortest_decimal, AddOp, BinaryOp, Function, MulOp, Node, UnaryOp,
 };
+use cadmpeg_ir::design::expr_eval::Value;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::units::{Quantity, Unit};
 use cadmpeg_ir::report::loss::LossNote;
