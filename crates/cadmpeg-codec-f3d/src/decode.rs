@@ -4664,13 +4664,15 @@ fn decode_result(
         scan.given_up.iter().cloned(),
         &mut ir,
         &mut source_fidelity,
+        &mut Vec::new(),
     )?;
-    report.losses.extend(commit_parts(
+    commit_parts(
         ctx,
         retained.given_up,
         &mut ir,
         &mut source_fidelity,
-    )?);
+        &mut report.losses,
+    )?;
     let archive_member = matches!(
         report_scope,
         crate::report::ReportScope::ArchiveMember { .. }
@@ -4716,13 +4718,14 @@ pub(crate) fn commit_parts(
     parts: impl IntoIterator<Item = GivenUpPart>,
     ir: &mut CadIr,
     fidelity: &mut cadmpeg_ir::SourceFidelity,
-) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, CodecError> {
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Result<(), CodecError> {
     let owner = file_definition(&ir.model).map(cadmpeg_ir::ids::Identity::from);
     let parts = parts.into_iter().map(|part| match &owner {
         Some(owner) if part.kind() == container::ENTRY_PART => part.contained_in(owner.clone()),
         _ => part,
     });
-    GivenUpPart::commit_all(parts, ctx, ir, fidelity)
+    GivenUpPart::commit_all(parts, ctx, ir, fidelity, losses)
 }
 
 fn file_definition(

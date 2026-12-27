@@ -548,12 +548,13 @@ fn decode_result(
     }
     let given_up = retention.take_given_up();
     retention.apply(&mut source_fidelity)?;
-    body.losses.extend(GivenUpPart::commit_all(
+    GivenUpPart::commit_all(
         given_up,
         ctx,
         &mut ir,
         &mut source_fidelity,
-    )?);
+        &mut body.losses,
+    )?;
     Ok(Decoded {
         ir,
         body,

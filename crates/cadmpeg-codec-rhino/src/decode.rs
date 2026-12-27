@@ -615,7 +615,7 @@ impl<'a> DecodeContext<'a> {
         let appended = self.session.try_admit_append(
             candidate,
             annotations,
-            cadmpeg_ir::RHINO_DRAFT,
+            cadmpeg_ir::ANNOTATED_DRAFT,
             |validation, annotations| {
                 let validation = match validation {
                     Ok(report) => report,
@@ -1503,7 +1503,7 @@ impl<'a> DecodeContext<'a> {
             Ok(value) => {
                 let validation = self
                     .session
-                    .admit_appended(&self.annotations, cadmpeg_ir::RHINO_INSTANCE)?;
+                    .admit_appended(&self.annotations, cadmpeg_ir::DRAFT_CORE)?;
                 if validation
                     .as_ref()
                     .is_ok_and(cadmpeg_ir::report::check::ValidationReport::is_ok)
@@ -2394,13 +2394,14 @@ impl<'a> DecodeContext<'a> {
                 .into_iter()
                 .map(|record| record.with_untyped([cadmpeg_core::decode::ArenaClass::Model])),
         )?;
-        losses.extend(crate::container::commit_given_up(
+        crate::container::commit_given_up(
             ctx,
             self.scan.data,
             &mut ir,
             &mut source_fidelity,
             given_up,
-        )?);
+            &mut losses,
+        )?;
         let primary = crate::container::dialect_match(self.scan);
         if let Some(loss) = crate::dialect::admission_loss(&primary) {
             losses.push(loss);

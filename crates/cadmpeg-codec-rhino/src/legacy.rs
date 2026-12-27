@@ -2629,13 +2629,14 @@ pub(crate) fn decode_v1(
             .map(|record| record.with_untyped([cadmpeg_core::decode::ArenaClass::Model]))
             .chain(records.typed),
     )?;
-    losses.extend(crate::container::commit_given_up(
+    crate::container::commit_given_up(
         ctx,
         data,
         &mut ir,
         &mut source_fidelity,
         records.given_up,
-    )?);
+        &mut losses,
+    )?;
     Ok(Decoded {
         ir,
         body: {
