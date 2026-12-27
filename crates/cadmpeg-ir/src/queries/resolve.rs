@@ -369,7 +369,7 @@ impl CadIr {
         if let Some(ParameterValue::Boolean(value)) =
             self.parameter_cache(parameter, configuration)?
         {
-            return Ok(value != negated);
+            return Ok(*value != negated);
         }
         let expression = match chain
             .iter()
@@ -401,7 +401,7 @@ impl CadIr {
                     .kind
                     .as_ref()?;
                 let cache = self.parameter_cache(target, configuration).ok()??;
-                crate::design::expr_eval::cache_value(kind, &cache)
+                crate::design::expr_eval::cache_value(kind, cache)
             });
         Ok(resolved.is_some_and(|value| value != negated))
     }

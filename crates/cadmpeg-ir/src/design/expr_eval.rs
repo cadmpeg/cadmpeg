@@ -974,7 +974,10 @@ pub fn boolean_expression_value(
         return None;
     };
     if !root
-        .picked(|node| matches!(node, Node::Measure(_)).then_some(()))
+        .picked(|node| match node {
+            Node::Measure(measure) => Some(&**measure),
+            _ => None,
+        })
         .is_empty()
     {
         return None;
