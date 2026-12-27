@@ -138,8 +138,7 @@ fn names(path: &OccurrencePath, ids: &[&OccurrenceId]) -> bool {
 }
 
 fn in_display_index(target: &InstanceTarget<AppearanceTarget>) -> Option<&Identity> {
-    if target.path.is_some()
-        || target.state.is_some()
+    if target.current().is_none()
         || matches!(
             target.entity,
             AppearanceTarget::Edge(_) | AppearanceTarget::Vertex(_)

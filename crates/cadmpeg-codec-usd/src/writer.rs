@@ -710,7 +710,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         };
         let mut group_bindings = BTreeMap::new();
         for binding in &ir.model.appearance_bindings {
-            if binding.target.state.is_some() || binding.target.path.is_some() {
+            if binding.target.current().is_none() {
                 continue;
             }
             if let AppearanceTarget::TriangleGroup {

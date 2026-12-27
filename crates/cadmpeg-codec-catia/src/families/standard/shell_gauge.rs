@@ -13,6 +13,7 @@ use cadmpeg_ir::ids::{FaceId, LoopId, VertexId};
 use cadmpeg_ir::topology::reversal::reverse_uses;
 use cadmpeg_ir::topology::{Coedge, Face, PcurveUse, Sense};
 
+use crate::closed_shell::Triangle;
 use crate::places::Places;
 
 const DISPLAY_VERTEX_TOLERANCE_MM: f64 = 2.0e-3;
@@ -260,7 +261,7 @@ impl DisplayBoundary {
 
     fn distance(&self, run: &[usize], point: [f64; 3]) -> f64 {
         run.windows(2)
-            .map(|pair| segment_distance(self.points[pair[0]], self.points[pair[1]], point))
+            .map(|pair| segment_distance(point, self.points[pair[0]], self.points[pair[1]]))
             .fold(f64::INFINITY, f64::min)
     }
 }
@@ -439,8 +440,6 @@ fn surface_normal_at<'ctx, 'arena: 'ctx>(
     Ok(unit([normal.x * side, normal.y * side, normal.z * side]))
 }
 
-pub(crate) type Triangle = [[f64; 3]; 3];
-
 pub(crate) fn face_triangle_map(ir: &CadIr) -> HashMap<FaceId, Vec<Triangle>> {
     let mut triangles = HashMap::<FaceId, Vec<Triangle>>::new();
     for tessellation in &ir.model.tessellations {
@@ -539,31 +538,7 @@ fn unit(vector: [f64; 3]) -> Option<[f64; 3]> {
     }
 }
 
-fn scale(vector: [f64; 3], factor: f64) -> [f64; 3] {
-    [vector[0] * factor, vector[1] * factor, vector[2] * factor]
-}
-
-fn distance(left: [f64; 3], right: [f64; 3]) -> f64 {
-    let delta = sub(left, right);
-    dot(delta, delta).sqrt()
-}
-
-fn segment_distance(start: [f64; 3], end: [f64; 3], point: [f64; 3]) -> f64 {
-    let along = sub(end, start);
-    let length = dot(along, along);
-    let fraction = if length > 0.0 {
-        (dot(sub(point, start), along) / length).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    distance(
-        point,
-        [0, 1, 2].map(|axis| start[axis] + fraction * along[axis]),
-    )
-}
-
-use super::point_run::{dot, sub};
-use cadmpeg_ir::math::array::cross;
+use cadmpeg_ir::math::array::{cross, distance, dot, scale, segment_distance, sub};
 
 #[cfg(test)]
 pub(crate) fn attach_loop_mesh(ir: &mut CadIr) {

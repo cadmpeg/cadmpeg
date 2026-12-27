@@ -6,7 +6,7 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
-use super::{collect_native_items, OverdeclaredCounts};
+use super::{collect_native_items, directory_entity, OverdeclaredCounts};
 
 use crate::directory::{DirectoryEntry, UseFlag};
 use crate::entities::annotation::{
@@ -15,8 +15,8 @@ use crate::entities::annotation::{
 };
 use crate::global::GlobalTable;
 use crate::graph::expectation::{ExpectationLabel, ReferenceExpectation};
-use crate::graph::ParameterResolver;
-use crate::parameter::ParameterRecord;
+use crate::graph::{ParameterResolver, Pointer};
+use crate::parameter::{CountedList, ParameterRecord};
 use crate::profile::general_note_form_admitted;
 use cadmpeg_core::CodecError;
 use serde::Serialize;
@@ -192,8 +192,10 @@ fn annotation_link_id(sequence: u32) -> String {
     format!("iges:presentation:annotation#D{sequence}")
 }
 
-fn entity_link_id(sequence: u32) -> String {
-    format!("iges:entity:directory#{sequence}")
+/// Whether the entity is annotation geometry that depends on its owner.
+pub(super) fn subordinate_annotation(target: &DirectoryEntry, global_table: GlobalTable) -> bool {
+    target.status.is_physically_dependent()
+        && target.status.use_flag(global_table) == Some(UseFlag::Annotation)
 }
 
 struct Subject<'a> {
@@ -212,39 +214,11 @@ impl Subject<'_> {
     }
 
     fn source_entity(&self) -> String {
-        format!("iges:entity:directory#{}", self.sequence)
+        directory_entity(self.sequence)
     }
 
-    fn counted_tail(
-        &self,
-        count_index: usize,
-        stride: usize,
-        overdeclared: &mut OverdeclaredCounts,
-    ) -> usize {
-        overdeclared.counted_tail(
-            self.sequence,
-            self.record,
-            self.primary_end,
-            count_index,
-            stride,
-        )
-    }
-
-    fn counted_tail_at(
-        &self,
-        count_index: usize,
-        item_start: usize,
-        stride: usize,
-        overdeclared: &mut OverdeclaredCounts,
-    ) -> usize {
-        overdeclared.counted_tail_at(
-            self.sequence,
-            self.record,
-            self.primary_end,
-            count_index,
-            item_start,
-            stride,
-        )
+    fn counted(&self, list: CountedList, overdeclared: &mut OverdeclaredCounts) -> usize {
+        overdeclared.counted(self.sequence, self.record, self.primary_end, list)
     }
 
     fn text_run(&self, start: usize) -> NativeTextRun {
@@ -258,7 +232,7 @@ impl Subject<'_> {
         let font_definition = match font_code.filter(|value| *value < 0) {
             Some(value) => self
                 .parameter_resolver
-                .resolve_negative_type(self.sequence, start + 3, value, 310, &[0])
+                .resolve_type(self.sequence, start + 3, Pointer::Negated(value), 310, &[0])
                 .map(|sequence| format!("iges:presentation:text-font#D{sequence}")),
             None => None,
         };
@@ -320,7 +294,10 @@ impl Subject<'_> {
         leader_start: usize,
         overdeclared: &mut OverdeclaredCounts,
     ) -> Vec<Option<String>> {
-        let count = self.counted_tail_at(count_index, leader_start, 1, overdeclared);
+        let count = self.counted(
+            CountedList::after(count_index, 1).at(leader_start),
+            overdeclared,
+        );
         (0..count)
             .map(|offset| self.leader_link(leader_start + offset))
             .collect::<Vec<_>>()
@@ -330,16 +307,25 @@ impl Subject<'_> {
         let sequence = self.record.and_then(|record| record.integer(index))?;
         self.parameter_resolver
             .resolve_type(self.sequence, index, sequence, 106, &[40])
-            .map(entity_link_id)
+            .map(directory_entity)
+    }
+
+    fn annotation_entity_link(
+        &self,
+        index: usize,
+        global_table: GlobalTable,
+        expected: ExpectationLabel,
+        accepts: impl FnOnce(&DirectoryEntry) -> bool,
+    ) -> Option<String> {
+        self.named_target(index, expected, |target| {
+            accepts(target) && subordinate_annotation(target, global_table)
+        })
+        .map(directory_entity)
     }
 
     fn curve_link(&self, index: usize, global_table: GlobalTable) -> Option<String> {
-        self.named_target(index, ExpectationLabel::ParameterizedCurve, |target| {
-            parameterized_curve_type(target)
-                && target.status.is_physically_dependent()
-                && target.status.use_flag(global_table) == Some(UseFlag::Annotation)
-        })
-        .map(entity_link_id)
+        let expected = ExpectationLabel::ParameterizedCurve;
+        self.annotation_entity_link(index, global_table, expected, parameterized_curve_type)
     }
 
     fn ordinate_link(&self, index: usize) -> Option<String> {
@@ -351,33 +337,10 @@ impl Subject<'_> {
                 .get(&sequence)
                 .filter(|target| target.entity_type == 214)
                 .map_or_else(
-                    || entity_link_id(sequence),
+                    || directory_entity(sequence),
                     |_| annotation_link_id(sequence),
                 )
         })
-    }
-
-    fn enclosure_link(&self, index: usize, global_table: GlobalTable) -> Option<String> {
-        self.named_target(index, ExpectationLabel::PointDimensionEnclosure, |target| {
-            matches!(
-                (target.entity_type, target.form),
-                (100 | 102, 0) | (106, 63)
-            ) && target.status.is_physically_dependent()
-                && target.status.use_flag(global_table) == Some(UseFlag::Annotation)
-        })
-        .map(entity_link_id)
-    }
-
-    fn geometry_link(&self, index: usize, global_table: GlobalTable) -> Option<String> {
-        self.named_target(
-            index,
-            ExpectationLabel::SubordinateAnnotationGeometry,
-            |target| {
-                target.status.is_physically_dependent()
-                    && target.status.use_flag(global_table) == Some(UseFlag::Annotation)
-            },
-        )
-        .map(entity_link_id)
     }
 
     fn section_boundary_link(&self, index: usize) -> Option<String> {
@@ -386,7 +349,7 @@ impl Subject<'_> {
             ExpectationLabel::SectionBoundaryEntity,
             section_boundary_type,
         )
-        .map(entity_link_id)
+        .map(directory_entity)
     }
 }
 
@@ -396,7 +359,7 @@ fn general_note(
     overdeclared: &mut OverdeclaredCounts,
 ) -> NativeAnnotation {
     let record = subject.record;
-    let count = subject.counted_tail(1, 12, overdeclared);
+    let count = subject.counted(CountedList::after(1, 12), overdeclared);
     NativeAnnotation::GeneralNote {
         id: subject.id(),
         source_entity: subject.source_entity(),
@@ -415,7 +378,7 @@ fn new_general_note(
     overdeclared: &mut OverdeclaredCounts,
 ) -> NativeAnnotation {
     let record = subject.record;
-    let count = subject.counted_tail(12, 20, overdeclared);
+    let count = subject.counted(CountedList::after(12, 20), overdeclared);
     NativeAnnotation::NewGeneralNote {
         id: subject.id(),
         source_entity: subject.source_entity(),
@@ -469,7 +432,7 @@ fn leader(
     overdeclared: &mut OverdeclaredCounts,
 ) -> NativeAnnotation {
     let record = subject.record;
-    let count = subject.counted_tail_at(1, 7, 2, overdeclared);
+    let count = subject.counted(CountedList::after(1, 2).at(7), overdeclared);
     let z = record.and_then(|record| record.number(4));
     NativeAnnotation::Leader {
         id: subject.id(),
@@ -541,28 +504,23 @@ fn general_label(
 fn general_symbol(
     subject: &Subject<'_>,
     transformation: Option<String>,
+    overdeclared: &mut OverdeclaredCounts,
     global_table: GlobalTable,
 ) -> NativeAnnotation {
     let record = subject.record;
-    let end = subject.primary_end;
     let declared_geometry_count = record.and_then(|record| record.integer(2));
     let declared_leader_count_index = declared_geometry_count
         .and_then(|count| usize::try_from(count).ok())
         .and_then(|count| 3_usize.checked_add(count));
     let declared_leader_count = declared_leader_count_index
         .and_then(|index| record.and_then(|record| record.integer(index)));
-    let (geometry_count, leader_count_index, leader_count) = record
-        .and_then(|record| record.count_with_stride_before(2, 1, end))
-        .and_then(|geometry_count| {
-            let leader_count_index = 3_usize.checked_add(geometry_count)?;
-            let leader_count = record
-                .and_then(|record| record.count_with_stride_before(leader_count_index, 1, end))?;
-            let finish = leader_count_index
-                .checked_add(1)?
-                .checked_add(leader_count)?;
-            (finish <= end).then_some((geometry_count, leader_count_index, leader_count))
-        })
-        .unwrap_or_default();
+    let geometry_count = subject.counted(CountedList::after(2, 1), overdeclared);
+    let leader_count_index = 3 + geometry_count;
+    let leader_count = if declared_leader_count_index == Some(leader_count_index) {
+        subject.counted(CountedList::after(leader_count_index, 1), overdeclared)
+    } else {
+        0
+    };
     NativeAnnotation::GeneralSymbol {
         id: subject.id(),
         source_entity: subject.source_entity(),
@@ -570,7 +528,14 @@ fn general_symbol(
         note: subject.note_link(1),
         declared_geometry_count,
         geometry: (0..geometry_count)
-            .map(|offset| subject.geometry_link(3 + offset, global_table))
+            .map(|offset| {
+                subject.annotation_entity_link(
+                    3 + offset,
+                    global_table,
+                    ExpectationLabel::SubordinateAnnotationGeometry,
+                    |_| true,
+                )
+            })
             .collect::<Vec<_>>(),
         declared_leader_count,
         leaders: (0..leader_count)
@@ -586,7 +551,7 @@ fn sectioned_area(
     overdeclared: &mut OverdeclaredCounts,
 ) -> NativeAnnotation {
     let record = subject.record;
-    let island_count = subject.counted_tail_at(8, 9, 1, overdeclared);
+    let island_count = subject.counted(CountedList::after(8, 1).at(9), overdeclared);
     NativeAnnotation::SectionedArea {
         id: subject.id(),
         source_entity: subject.source_entity(),
@@ -653,7 +618,7 @@ pub(super) fn build(
                     general_label(&subject, transformation, overdeclared_counts)
                 }
                 AnnotationKind::GeneralSymbol => {
-                    general_symbol(&subject, transformation, global_table)
+                    general_symbol(&subject, transformation, overdeclared_counts, global_table)
                 }
                 AnnotationKind::SectionedArea => {
                     sectioned_area(&subject, transformation, overdeclared_counts)
@@ -721,7 +686,17 @@ pub(super) fn build(
                     source_entity: subject.source_entity(),
                     note: subject.note_link(1),
                     leader: subject.leader_link(2),
-                    enclosure: subject.enclosure_link(3, global_table),
+                    enclosure: subject.annotation_entity_link(
+                        3,
+                        global_table,
+                        ExpectationLabel::PointDimensionEnclosure,
+                        |target| {
+                            matches!(
+                                (target.entity_type, target.form),
+                                (100 | 102, 0) | (106, 63)
+                            )
+                        },
+                    ),
                     transformation,
                 },
                 AnnotationKind::RadiusDimension => NativeAnnotation::RadiusDimension {

@@ -33,21 +33,17 @@ impl Solid {
         let key = self.faces.len();
         let surface = SurfaceId::mint(format!("sldprt:test:surface#{key}")).unwrap();
         let face = FaceId::mint(format!("sldprt:test:face#{key}")).unwrap();
-        self.surfaces.push(Surface {
-            id: surface.clone(),
-            geometry: SurfaceGeometry::Solved(geometry),
-            source_object: None,
-        });
-        self.faces.push(Face {
-            id: face.clone(),
-            shell: ShellId::mint(format!("sldprt:test:shell#{shell}")).unwrap(),
+        self.surfaces.push(Surface::new(
+            surface.clone(),
+            SurfaceGeometry::Solved(geometry),
+        ));
+        self.faces.push(Face::new(
+            face.clone(),
+            ShellId::mint(format!("sldprt:test:shell#{shell}")).unwrap(),
             surface,
-            sense: Sense::Forward,
-            loops: FaceLoops::unspecified(Vec::new()),
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+            Sense::Forward,
+            FaceLoops::unspecified(Vec::new()),
+        ));
         self.identities.push(NativeIdentity {
             target: face,
             values: list,

@@ -72,3 +72,42 @@ fn uncompressed_3d_jet_rejects_a_hostile_count() {
     jet.extend([0x04, 0x00]);
     assert!(uncompressed_3d_jet(&jet).is_none());
 }
+
+#[test]
+fn a_short_directrix_is_offset_along_its_own_normal() {
+    use crate::wire::bytes::AllocationReferenceEncoding;
+    let end = 0.001;
+    let radius = 0.001;
+    let extrusion = Extrusion {
+        directrix: AllocationReference {
+            value: 0,
+            encoding: AllocationReferenceEncoding::OwnedChild,
+        },
+        direction: UnitVector3::Z_AXIS,
+        bounds: [[0.0, end], [0.0, 1.0]],
+    };
+    let offset = DirectrixOffset {
+        from: [0.0, end],
+        result: [0.0, end],
+        distance: 0.1,
+        identity_continuation: false,
+    };
+    let arc = |t: f64| {
+        Some(Point3::new(
+            radius * (t / radius).cos(),
+            radius * (t / radius).sin(),
+            0.0,
+        ))
+    };
+    let surface = extrusion
+        .surface(&offset, [0.0, end], arc)
+        .expect("offset arc");
+    for row in [0, surface.u_count() - 1] {
+        let point = surface.pole(row, 0).expect("pole").get();
+        let distance = point.x.hypot(point.y);
+        assert!((distance - (radius + 0.1)).abs() < 1.0e-6, "{distance}");
+    }
+    let angle = end / radius;
+    let last = surface.pole(surface.u_count() - 1, 0).expect("pole").get();
+    assert!((last.y.atan2(last.x) - angle).abs() < 1.0e-3, "{last:?}");
+}

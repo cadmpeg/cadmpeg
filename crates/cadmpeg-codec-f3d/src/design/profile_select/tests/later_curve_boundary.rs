@@ -3,6 +3,7 @@
 use super::super::region_members::resolve_later_curve_boundary;
 use super::super::ScopedExtrudeProfileResolution;
 use super::{placement, profile_region_member, stream_sketch_curve};
+use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profiles::PlanarProfileRef;
 use crate::design::sketch_curves::SketchCurveIndex;
@@ -153,17 +154,20 @@ fn resolve_lines(
                 STREAM, &profile, &sketch, &curves, &entities, resolution, axis,
             )
             .unwrap();
-            assert_eq!(work.assumed_flags()[12], selected.is_some());
+            assert_eq!(
+                work.assumed().holds(ProfileNotes::LATER_CURVE_BOUNDARY),
+                selected.is_some()
+            );
             work.finish_selection();
             selected
         });
         assert_eq!(inferred, selected.is_some());
-        assert_eq!(work.assumptions(), usize::from(selected.is_some()));
-        let losses = work
+        let losses: Vec<_> = work
             .losses()
             .into_iter()
             .map(|loss| loss.code.to_string())
             .collect();
+        assert_eq!(work.assumptions(), losses.len());
         (selected, losses)
     })
 }

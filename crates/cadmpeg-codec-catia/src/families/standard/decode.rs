@@ -52,6 +52,7 @@ use cadmpeg_ir::geometry::procedural_curves::{
     DirectedParameterRange, ProceduralCurveDefinition, SupportPcurve,
 };
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
 use cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, SolvedCurveGeometry,
@@ -76,13 +77,14 @@ use std::borrow::Cow;
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use crate::admission::FamilyEntityAdmission;
 use crate::assemble::cgm_source;
 use crate::assemble::{
     annotate, build_geometry_report, circle_parameter_range_from_surface_branch, give_up_faces,
     link_payload_carriers, ordered_range, preserve_raw_payload, rational_pcurve_arc, try_topology,
     unwrap_angle, TypedCounts,
 };
-use crate::container::{self, ContainerScan};
+use crate::container;
 use crate::coverage::{self};
 use crate::face_family::FaceFamilies;
 use crate::families::b5::transfer::{parameter_record_bounds, ResolvedOffsetSupport};
@@ -91,8 +93,9 @@ use crate::families::freeform::weighted_edges::FileEdgeTables;
 use crate::families::freeform::{
     append_consolidated_revolutions, append_freeform_surface_pools, ConsolidatedRevolutionBinding,
 };
+use crate::families::scan::FamilyScan;
 use crate::families::standard::fbb;
-use crate::families::{FamilyEntityAdmission, FamilyOutput};
+use crate::families::FamilyOutput;
 use crate::loss::CatiaLossCode;
 use crate::math::unit_vector;
 use crate::nurbs::nurbs_surface_parameter_domain;
@@ -136,28 +139,22 @@ fn bind_consolidated_revolution_faces_and_seams(
 ) -> Result<(usize, usize), cadmpeg_core::CodecError> {
     const TOLERANCE: f64 = 2e-3;
 
-    fn point_on_torus(point: Point3, geometry: &SurfaceGeometry, tolerance: f64) -> bool {
-        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface)) = geometry else {
-            return false;
+    /// The centers of the profile circles in the plane through `point`, and
+    /// their radius.
+    fn profile_circles(geometry: &SurfaceGeometry, point: Point3) -> Option<(Vec<Point3>, f64)> {
+        let form = RevolvedForm::of(geometry.solved()?)?;
+        let RevolvedProfile::Circular { offset, radius } = form.profile else {
+            return None;
         };
-        let center = torus_surface.center().get();
-        let axis = torus_surface.frame().axis().as_raw();
-        let major_radius = torus_surface.major_radius().get();
-        let minor_radius = torus_surface.minor_radius().get();
-        let offset = point.vector_from(center);
-        let axial = offset.dot(*axis);
-        let radial = Vector3::new(
-            offset.x - axial * axis.x,
-            offset.y - axial * axis.y,
-            offset.z - axial * axis.z,
-        );
-        let radial = radial.norm();
-        [
-            (radial - major_radius).hypot(axial),
-            (radial + major_radius).hypot(axial),
-        ]
-        .into_iter()
-        .any(|distance| (distance - minor_radius).abs() < tolerance)
+        if offset == 0.0 {
+            return Some((vec![form.origin], radius));
+        }
+        let from_origin = point.vector_from(form.origin);
+        let radial = (from_origin - form.z.scale(from_origin.dot(form.z)))
+            .unit()
+            .unwrap_or(form.x);
+        let centers = [-offset, offset].map(|offset| form.origin.translated(radial, offset));
+        Some((centers.to_vec(), radius))
     }
 
     fn meridian_arc(
@@ -166,46 +163,19 @@ fn bind_consolidated_revolution_faces_and_seams(
         geometry: &SurfaceGeometry,
         expected_sweep: f64,
     ) -> Option<(CurveGeometry, [f64; 2])> {
-        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface)) = geometry else {
-            return None;
-        };
-        let center = torus_surface.center().get();
-        let axis = torus_surface.frame().axis().as_raw();
-        let major_radius = torus_surface.major_radius().get();
-        let minor_radius = torus_surface.minor_radius().get();
+        let axis = RevolvedForm::of(geometry.solved()?)?.z;
+        let (centers, radius) = profile_circles(geometry, start)?;
         if !expected_sweep.is_finite()
             || expected_sweep <= 0.0
             || expected_sweep > std::f64::consts::PI
         {
             return None;
         }
-        let start_offset = start.vector_from(center);
-        let start_axial = start_offset.dot(*axis);
-        let start_radial = Vector3::new(
-            start_offset.x - start_axial * axis.x,
-            start_offset.y - start_axial * axis.y,
-            start_offset.z - start_axial * axis.z,
-        );
-        let radial_norm = start_radial.norm();
-        if !radial_norm.is_finite() || radial_norm == 0.0 {
-            return None;
-        }
-        let radial_direction = Vector3::new(
-            start_radial.x / radial_norm,
-            start_radial.y / radial_norm,
-            start_radial.z / radial_norm,
-        );
-        let mut centers = [-1.0, 1.0].into_iter().filter_map(|sign| {
-            let circle_center = Point3::new(
-                center.x + sign * major_radius * radial_direction.x,
-                center.y + sign * major_radius * radial_direction.y,
-                center.z + sign * major_radius * radial_direction.z,
-            );
-            let first = start.vector_from(circle_center);
-            let second = end.vector_from(circle_center);
-            (((first.norm() - minor_radius).abs() < TOLERANCE)
-                && ((second.norm() - minor_radius).abs() < TOLERANCE))
-                .then_some((circle_center, first, second))
+        let mut centers = centers.into_iter().filter_map(|center| {
+            let ends = [start, end].map(|end| end.vector_from(center));
+            ends.iter()
+                .all(|end| (end.norm() - radius).abs() < TOLERANCE)
+                .then_some((center, ends[0], ends[1]))
         });
         let (circle_center, first, second) = centers.next()?;
         if centers.next().is_some() {
@@ -215,14 +185,14 @@ fn bind_consolidated_revolution_faces_and_seams(
         let second_norm = second.norm();
         let cosine = (first.dot(second) / (first_norm * second_norm)).clamp(-1.0, 1.0);
         let sweep = cosine.acos();
-        if (sweep - expected_sweep).abs() > TOLERANCE / minor_radius {
+        if (sweep - expected_sweep).abs() > TOLERANCE / radius {
             return None;
         }
         let normal = first.cross(second);
         let normal_norm = normal.norm();
         if !normal_norm.is_finite()
             || normal_norm == 0.0
-            || (normal.dot(*axis) / normal_norm).abs() > EPS_STANDARD_DECODE_COARSE_GEOMETRY
+            || (normal.dot(axis) / normal_norm).abs() > EPS_STANDARD_DECODE_COARSE_GEOMETRY
         {
             return None;
         }
@@ -240,7 +210,7 @@ fn bind_consolidated_revolution_faces_and_seams(
                         first.y / first_norm,
                         first.z / first_norm,
                     ),
-                    minor_radius,
+                    radius,
                 )
                 .ok()?,
             )),
@@ -262,9 +232,13 @@ fn bind_consolidated_revolution_faces_and_seams(
             continue;
         }
         let mut matches = revolutions.iter().enumerate().filter(|(_, revolution)| {
-            witnesses
-                .iter()
-                .all(|point| point_on_torus(*point, &revolution.geometry, TOLERANCE))
+            witnesses.iter().all(|&point| {
+                profile_circles(&revolution.geometry, point).is_some_and(|(centers, radius)| {
+                    centers
+                        .iter()
+                        .any(|&center| (point.distance(center) - radius).abs() < TOLERANCE)
+                })
+            })
         });
         if let (Some((binding, _)), None) = (matches.next(), matches.next()) {
             votes.push((surface, binding));
@@ -368,7 +342,7 @@ fn bind_consolidated_revolution_faces_and_seams(
 mod consolidated_revolution_binding_tests {
     use super::bind_consolidated_revolution_faces_and_seams;
     use crate::families::freeform::ConsolidatedRevolutionBinding;
-    use crate::test_support::test_geometry::torus_surface;
+    use crate::test_support::test_geometry::{sphere_surface, torus_surface};
     use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
     use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
@@ -508,154 +482,166 @@ mod consolidated_revolution_binding_tests {
     }
 
     #[test]
-    fn one_revolution_torus_closes_face_aliases_and_meridian_seam() {
-        let mut ir = CadIr::empty();
-        let surface_ids = [
-            SurfaceId::mint("catia:test:surface#face-surface%230".to_string())
-                .expect("identity grammar"),
-            SurfaceId::mint("catia:test:surface#face-surface%231".to_string())
-                .expect("identity grammar"),
-        ];
-        for id in &surface_ids {
-            ir.geometry.surfaces.push(Surface::new(
-                id.clone(),
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-            ));
-        }
-        let geometry = torus_surface(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            2.0,
-            3.0,
-        );
-        let profile_end = std::f64::consts::PI - 0.5;
-        let positions = [
-            Point3::new(-1.0, 0.0, 0.0),
-            Point3::new(2.0 + 3.0 * profile_end.cos(), 0.0, 3.0 * profile_end.sin()),
-        ];
-        for (index, position) in positions.into_iter().enumerate() {
-            let point = PointId::mint(format!("catia:test:point#point%23{index}"))
-                .expect("identity grammar");
-            ir.geometry.points.push(Point::new(
-                point.clone(),
-                cadmpeg_ir::units::FinitePoint3::new(position)
-                    .expect("a finite position is a point"),
-                None,
-            ));
-            ir.geometry.vertices.push(Vertex::new(
-                VertexId::mint(format!("catia:test:vertex#vertex%23{index}"))
+    fn one_revolution_closes_face_aliases_and_meridian_seam() {
+        for major_radius in [2.0, 0.0] {
+            let mut ir = CadIr::empty();
+            let surface_ids = [
+                SurfaceId::mint("catia:test:surface#face-surface%230".to_string())
                     .expect("identity grammar"),
-                point,
-            ));
-        }
-        let curve_id =
-            CurveId::mint("catia:test:curve#seam-curve".to_string()).expect("identity grammar");
-        ir.geometry.curves.push(Curve::new(
-            curve_id.clone(),
-            CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
-        ));
-        ir.geometry.edges.push(Edge {
-            ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
-                VertexId::mint("catia:test:vertex#vertex%230".to_string())
+                SurfaceId::mint("catia:test:surface#face-surface%231".to_string())
                     .expect("identity grammar"),
-                VertexId::mint("catia:test:vertex#vertex%231".to_string())
-                    .expect("identity grammar"),
-            )),
-            ..Edge::new(
-                EdgeId::mint("catia:test:edge#seam-edge".to_string()).expect("identity grammar"),
-                cadmpeg_ir::topology::EdgeCarrier::new(Some(curve_id.clone()), Some([0.0, 1.0]))
-                    .expect("valid edge carrier"),
-            )
-        });
-        for (side, surface) in surface_ids.iter().enumerate() {
-            let face =
-                FaceId::mint(format!("catia:test:face#face%23{side}")).expect("identity grammar");
-            let loop_id =
-                LoopId::mint(format!("catia:test:loop#loop%23{side}")).expect("identity grammar");
-            let coedge = CoedgeId::mint(format!("catia:test:coedge#coedge%23{side}"))
-                .expect("identity grammar");
-            ir.geometry.faces.push(Face::new(
-                face.clone(),
-                ShellId::mint("catia:test:shell#shell".to_string()).expect("identity grammar"),
-                surface.clone(),
-                Sense::Forward,
-                cadmpeg_ir::topology::FaceLoops::unspecified(vec![loop_id.clone()]),
-            ));
-            ir.geometry.loops.push(Loop {
-                id: loop_id.clone(),
-                face,
-                boundary: cadmpeg_ir::topology::LoopBoundary::Ring(
-                    cadmpeg_ir::topology::LoopRing::new(vec![coedge.clone()], Vec::new())
-                        .expect("valid loop ring"),
+            ];
+            for id in &surface_ids {
+                ir.geometry.surfaces.push(Surface::new(
+                    id.clone(),
+                    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+                ));
+            }
+            let origin = Point3::new(0.0, 0.0, 0.0);
+            let axis = Vector3::new(0.0, 0.0, 1.0);
+            let reference = Vector3::new(1.0, 0.0, 0.0);
+            let geometry = if major_radius == 0.0 {
+                sphere_surface(origin, axis, reference, 3.0)
+            } else {
+                torus_surface(origin, axis, reference, major_radius, 3.0)
+            };
+            let profile_end = std::f64::consts::PI - 0.5;
+            let positions = [
+                Point3::new(major_radius - 3.0, 0.0, 0.0),
+                Point3::new(
+                    major_radius + 3.0 * profile_end.cos(),
+                    0.0,
+                    3.0 * profile_end.sin(),
                 ),
-            });
-            ir.geometry.coedges.push(Coedge::new(
-                coedge.clone(),
-                loop_id,
-                EdgeId::mint("catia:test:edge#seam-edge".to_string()).expect("identity grammar"),
-                CoedgeId::mint(format!("catia:test:coedge#coedge%23{}", 1 - side))
-                    .expect("identity grammar"),
-                if side == 0 {
-                    Sense::Forward
-                } else {
-                    Sense::Reversed
-                },
+            ];
+            for (index, position) in positions.into_iter().enumerate() {
+                let point = PointId::mint(format!("catia:test:point#point%23{index}"))
+                    .expect("identity grammar");
+                ir.geometry.points.push(Point::new(
+                    point.clone(),
+                    cadmpeg_ir::units::FinitePoint3::new(position)
+                        .expect("a finite position is a point"),
+                    None,
+                ));
+                ir.geometry.vertices.push(Vertex::new(
+                    VertexId::mint(format!("catia:test:vertex#vertex%23{index}"))
+                        .expect("identity grammar"),
+                    point,
+                ));
+            }
+            let curve_id =
+                CurveId::mint("catia:test:curve#seam-curve".to_string()).expect("identity grammar");
+            ir.geometry.curves.push(Curve::new(
+                curve_id.clone(),
+                CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
             ));
-        }
-        ir.geometry
-            .add_procedural_curve(
-                &curve_id,
-                ProceduralCurve::new(
-                    ProceduralCurveId::mint(
-                        "catia:test:proceduralcurve#seam-construction".to_string(),
+            ir.geometry.edges.push(Edge {
+                ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
+                    VertexId::mint("catia:test:vertex#vertex%230".to_string())
+                        .expect("identity grammar"),
+                    VertexId::mint("catia:test:vertex#vertex%231".to_string())
+                        .expect("identity grammar"),
+                )),
+                ..Edge::new(
+                    EdgeId::mint("catia:test:edge#seam-edge".to_string())
+                        .expect("identity grammar"),
+                    cadmpeg_ir::topology::EdgeCarrier::new(
+                        Some(curve_id.clone()),
+                        Some([0.0, 1.0]),
                     )
-                    .expect("identity grammar"),
-                    ProceduralCurveDefinition::Intersection {
-                        context: IntcurveSupportContext::without_discontinuities(
-                            std::array::from_fn(|side| IntcurveSupportSide {
-                                surface: Some(surface_ids[side].clone()),
-                                ..IntcurveSupportSide::new()
-                            }),
-                            [0.0, 1.0],
-                        )
-                        .expect("valid IntcurveSupportContext fixture"),
-                        asm: None,
-                        cache: None,
-                    },
-                ),
-            )
-            .expect("attach construction to its fixture carrier");
-
-        assert_eq!(
-            crate::test_support::with_service_context(|ctx| {
-                bind_consolidated_revolution_faces_and_seams(
-                    ctx,
-                    &mut ir,
-                    &mut AnnotationBuilder::new(),
-                    &[ConsolidatedRevolutionBinding {
-                        geometry: geometry.clone(),
-                        profile_sweep: 0.5,
-                    }],
+                    .expect("valid edge carrier"),
                 )
-            })
-            .expect("valid exactness fields"),
-            (2, 1)
-        );
-        assert!(ir
-            .geometry
-            .surfaces
-            .iter()
-            .all(|surface| surface.geometry == geometry));
-        assert!(
-            matches!(ir.geometry.curves[0].geometry.solved_cache(), Some(SolvedCurveGeometry::Circle(circle_curve)) if { circle_curve.radius().get() == 3.0 })
-        );
-        assert_eq!(
-            ir.geometry.edges[0]
-                .param_range()
-                .map(cadmpeg_ir::units::FiniteVector::get),
-            Some([0.0, 0.5])
-        );
+            });
+            for (side, surface) in surface_ids.iter().enumerate() {
+                let face = FaceId::mint(format!("catia:test:face#face%23{side}"))
+                    .expect("identity grammar");
+                let loop_id = LoopId::mint(format!("catia:test:loop#loop%23{side}"))
+                    .expect("identity grammar");
+                let coedge = CoedgeId::mint(format!("catia:test:coedge#coedge%23{side}"))
+                    .expect("identity grammar");
+                ir.geometry.faces.push(Face::new(
+                    face.clone(),
+                    ShellId::mint("catia:test:shell#shell".to_string()).expect("identity grammar"),
+                    surface.clone(),
+                    Sense::Forward,
+                    cadmpeg_ir::topology::FaceLoops::unspecified(vec![loop_id.clone()]),
+                ));
+                ir.geometry.loops.push(Loop {
+                    id: loop_id.clone(),
+                    face,
+                    boundary: cadmpeg_ir::topology::LoopBoundary::Ring(
+                        cadmpeg_ir::topology::LoopRing::new(vec![coedge.clone()], Vec::new())
+                            .expect("valid loop ring"),
+                    ),
+                });
+                ir.geometry.coedges.push(Coedge::new(
+                    coedge.clone(),
+                    loop_id,
+                    EdgeId::mint("catia:test:edge#seam-edge".to_string())
+                        .expect("identity grammar"),
+                    CoedgeId::mint(format!("catia:test:coedge#coedge%23{}", 1 - side))
+                        .expect("identity grammar"),
+                    if side == 0 {
+                        Sense::Forward
+                    } else {
+                        Sense::Reversed
+                    },
+                ));
+            }
+            ir.geometry
+                .add_procedural_curve(
+                    &curve_id,
+                    ProceduralCurve::new(
+                        ProceduralCurveId::mint(
+                            "catia:test:proceduralcurve#seam-construction".to_string(),
+                        )
+                        .expect("identity grammar"),
+                        ProceduralCurveDefinition::Intersection {
+                            context: IntcurveSupportContext::without_discontinuities(
+                                std::array::from_fn(|side| IntcurveSupportSide {
+                                    surface: Some(surface_ids[side].clone()),
+                                    ..IntcurveSupportSide::new()
+                                }),
+                                [0.0, 1.0],
+                            )
+                            .expect("valid IntcurveSupportContext fixture"),
+                            asm: None,
+                            cache: None,
+                        },
+                    ),
+                )
+                .expect("attach construction to its fixture carrier");
+
+            assert_eq!(
+                crate::test_support::with_service_context(|ctx| {
+                    bind_consolidated_revolution_faces_and_seams(
+                        ctx,
+                        &mut ir,
+                        &mut AnnotationBuilder::new(),
+                        &[ConsolidatedRevolutionBinding {
+                            geometry: geometry.clone(),
+                            profile_sweep: 0.5,
+                        }],
+                    )
+                })
+                .expect("valid exactness fields"),
+                (2, 1)
+            );
+            assert!(ir
+                .geometry
+                .surfaces
+                .iter()
+                .all(|surface| surface.geometry == geometry));
+            assert!(
+                matches!(ir.geometry.curves[0].geometry.solved_cache(), Some(SolvedCurveGeometry::Circle(circle_curve)) if { circle_curve.radius().get() == 3.0 })
+            );
+            assert_eq!(
+                ir.geometry.edges[0]
+                    .param_range()
+                    .map(cadmpeg_ir::units::FiniteVector::get),
+                Some([0.0, 0.5])
+            );
+        }
     }
 }
 
@@ -1456,7 +1442,7 @@ struct StandardPopulationSelection {
 
 fn standard_population_selections(
     ctx: &DecodeContext<'_>,
-    scan: &ContainerScan<'_>,
+    scan: &FamilyScan<'_>,
 ) -> Result<
     Option<(
         StandardPopulationSelection,
@@ -1558,7 +1544,7 @@ impl<'a> StandardSharedConsolidated<'a> {
     fn object_streams(
         &self,
         ctx: &DecodeContext<'_>,
-        scan: &'a ContainerScan,
+        scan: &'a FamilyScan,
     ) -> Result<&ObjectStreams<'a>, CodecError> {
         if let Some(streams) = self.object_streams.get() {
             return Ok(streams);
@@ -1603,7 +1589,7 @@ impl<'a> StandardSharedConsolidated<'a> {
 
 fn freeform_tag_surfaces(
     ctx: &DecodeContext<'_>,
-    scan: &ContainerScan,
+    scan: &FamilyScan,
     records: &[StandardSurfaceRecord],
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<HashMap<u32, SurfaceGeometry>, CodecError> {
@@ -1642,7 +1628,7 @@ fn freeform_tag_surfaces(
 
 pub(in crate::families) fn try_decode_standard(
     ctx: &DecodeContext<'_>,
-    scan: &ContainerScan,
+    scan: &FamilyScan,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Option<FamilyOutput>, cadmpeg_core::CodecError> {
     if scan.brep.is_none() {
@@ -1964,7 +1950,7 @@ fn merge_standard_population_annotations(
 
 fn try_decode_standard_populations<'a>(
     ctx: &DecodeContext<'_>,
-    scan: &'a ContainerScan,
+    scan: &'a FamilyScan,
     (first, rest): (&StandardPopulationSelection, &[StandardPopulationSelection]),
     refusal: &mut crate::nurbs::LaneRefusals,
     e5_jets: &[crate::families::e5::records::E5RollingBallJet],
@@ -2180,7 +2166,7 @@ fn try_decode_standard_populations<'a>(
 
 fn try_decode_standard_population<'a>(
     ctx: &DecodeContext<'_>,
-    scan: &'a ContainerScan,
+    scan: &'a FamilyScan,
     selection: Option<&StandardPopulationSelection>,
     refusal: &mut crate::nurbs::LaneRefusals,
     e5_jets: &[crate::families::e5::records::E5RollingBallJet],
@@ -2418,6 +2404,7 @@ fn try_decode_standard_population<'a>(
         &mut unknowns,
         &mut annotations,
         scan,
+        scan.variant,
         admitted!(UnknownId::mint(("catia:payload:unknown#brep-stream").to_owned()).map_err(cadmpeg_core::CodecError::malformed)),
     ) {
         Ok(index) => index,
@@ -2804,18 +2791,18 @@ fn try_decode_standard_population<'a>(
     let mut given_up_faces: Vec<cadmpeg_ir::ids::FaceId> = Vec::new();
     let mut trial_failure = StandardTopologyFailure::InadmissibleNeutralModel;
     let attached = admitted!(try_topology(
-        ctx,
+        &mut admission,
         &mut ir,
         &mut annotations,
         &unknowns,
-        |trial, trial_annotations| {
+        |admission, trial, trial_annotations| {
             let faces_built = attach_standard_faces(
                 ctx,
                 trial,
                 trial_annotations,
                 &face_bindings,
                 standard_spine,
-                &mut admission,
+                admission,
                 &mut face_families,
             )?;
             if !faces_built {
@@ -2844,7 +2831,7 @@ fn try_decode_standard_population<'a>(
                 limit_curves: &object_streams.limit_curves,
                 tables: scan.visualization_tables(),
                 refusal,
-                admission: &mut admission,
+                admission,
             });
             given_up_faces = trial
                 .geometry

@@ -45,8 +45,13 @@ const EPS_RECT_CLOSED: f64 = 1e-9;
 /// Five-point closed display rectangle (`f64[3]` stride 24) (§8.2).
 const RECT_POINTS: usize = 5;
 const RECT_POINT_BYTES: usize = 24;
-/// Slot header `(0x10, 0x8000_0000)` offset for older construction slots (§8.2).
+/// Slot header `(0x10, 0x8000_0000)` and trailing scalar slot offsets for older
+/// construction slots (§8.2). Kept outside `layout.rs` so the generated layout
+/// table stays synchronized with `docs/layouts/solidedge.toml`.
 const OLDER_SLOT_HEADER: usize = 430;
+const OLDER_VALUE_OFFSET: usize = 550;
+const OLDER_SIDE_OFFSET: usize = 578;
+const OLDER_OPTION_OFFSET: usize = 606;
 const SLOT_HEADER_BYTES: usize = 8;
 const SELECTOR_PARALLEL_OFFSET: f64 = 11.0;
 const SELECTOR_ANGLE: f64 = 12.0;
@@ -74,14 +79,15 @@ fn construction_offsets(bytes: &[u8]) -> Option<ConstructionOffsets> {
             option: Some(reference_plane_construction_current::OPTION),
         })
     } else if has_slot_header(bytes, OLDER_SLOT_HEADER) {
+        let has_tail = bytes.len() > OLDER_VALUE_OFFSET - SLOT_HEADER_BYTES;
         Some(ConstructionOffsets {
             kind: reference_plane_construction::KIND,
             first_parent: reference_plane_construction::FIRST_PARENT,
             second_parent: reference_plane_construction::SECOND_PARENT,
             third_parent: reference_plane_construction::THIRD_PARENT,
-            value: None,
-            side: None,
-            option: None,
+            value: has_tail.then_some(OLDER_VALUE_OFFSET),
+            side: has_tail.then_some(OLDER_SIDE_OFFSET),
+            option: has_tail.then_some(OLDER_OPTION_OFFSET),
         })
     } else {
         None
@@ -573,11 +579,20 @@ mod tests {
         use crate::psm::SpaceMap;
         use crate::test_support::{cluster_and_map, type_table, Object as TestObject};
 
-        let mut old_body = vec![0_u8; 560];
+        let mut old_body = vec![0_u8; 640];
         write_slot(&mut old_body, 430, 20);
         write_slot(&mut old_body, 430 + 28, 30);
         write_slot(&mut old_body, 430 + 56, 31);
         write_slot(&mut old_body, 430 + 84, 0);
+        write_slot(&mut old_body, 430 + 112, 24);
+        write_slot(&mut old_body, 430 + 140, 25);
+        write_slot(&mut old_body, 430 + 168, 26);
+
+        let mut short_old_body = vec![0_u8; 560];
+        write_slot(&mut short_old_body, 430, 20);
+        write_slot(&mut short_old_body, 430 + 28, 30);
+        write_slot(&mut short_old_body, 430 + 56, 31);
+        write_slot(&mut short_old_body, 430 + 84, 0);
 
         let mut angle_body = vec![0_u8; 640];
         let header = reference_plane_construction_current::SLOT_TAG;
@@ -603,6 +618,12 @@ mod tests {
                 body: angle_body[8..].to_vec(),
             },
             TestObject {
+                id: 12,
+                form: 0,
+                flags: 0,
+                body: short_old_body[8..].to_vec(),
+            },
+            TestObject {
                 id: 20,
                 form: 1,
                 flags: 0,
@@ -620,6 +641,18 @@ mod tests {
                 flags: 0,
                 body: double_body(std::f64::consts::FRAC_PI_4),
             },
+            TestObject {
+                id: 25,
+                form: 1,
+                flags: 0,
+                body: double_body(SIDE_ALONG),
+            },
+            TestObject {
+                id: 26,
+                form: 1,
+                flags: 0,
+                body: double_body(3.0),
+            },
         ];
         let (cluster_bytes, map_bytes) = cluster_and_map(&objects);
         let map = SpaceMap::parse(&map_bytes).unwrap();
@@ -632,6 +665,25 @@ mod tests {
         .unwrap();
         assert!(unread_construction(&cluster, &types, 10).is_empty());
         assert!(unread_construction(&cluster, &types, 11).is_empty());
+        assert_eq!(
+            unread_construction(&cluster, &types, 12),
+            vec!["parameter value slot", "side slot", "option slot"]
+        );
+        let old_options = stored_options(&cluster, &types, 10);
+        for (name, expected) in [
+            ("plane-construction-value", std::f64::consts::FRAC_PI_4),
+            ("plane-construction-side", SIDE_ALONG),
+            ("plane-construction-option", 3.0),
+        ] {
+            let key = CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), name).unwrap();
+            assert_eq!(
+                old_options.get(&key),
+                Some(&NativeOption::Real(Dimension::Literal(
+                    FiniteReal::new(expected).unwrap()
+                ))),
+                "{name}"
+            );
+        }
         let method_key = CodecName::new(
             &cadmpeg_ir::codec_id!("solidedge"),
             "plane-construction-method",

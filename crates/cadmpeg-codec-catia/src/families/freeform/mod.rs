@@ -20,9 +20,10 @@ use cadmpeg_ir::eval::end_order::EndMisses;
 use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
 use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
-use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
+use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+use cadmpeg_ir::geometry::revolved::revolved_circle;
 use cadmpeg_ir::geometry::surface_curves::SurfaceCurveFamily;
 use cadmpeg_ir::geometry::surface_payloads::RevolutionSurfaceConstruction;
 use cadmpeg_ir::geometry::{
@@ -33,17 +34,17 @@ use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, ProceduralCurveId,
     ProceduralSurfaceId, RegionId, ShellId, SurfaceId, UnknownId, VertexId,
 };
+use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::scalar::{NonZeroLength, PositiveLength};
 use cadmpeg_ir::topology::wire_body::WireBodyIds;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, Face, FaceLoops, Loop, LoopBoundary, LoopRing, PcurveUse, Point,
     Region, Sense, Shell, Vertex,
 };
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::OrthonormalFrame3;
+use cadmpeg_ir::units::{FinitePoint2, FinitePoint3};
 use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_ir::Exactness;
+use cadmpeg_ir::SourceObjectAssociation;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 mod bezier;
@@ -53,12 +54,14 @@ pub(crate) mod rolling_ball_patch;
 #[cfg(test)]
 mod standard_carriers_tests;
 
+use crate::admission::FamilyEntityAdmission;
+use crate::analytic::ChartMap;
 use crate::assemble::{
     annotate, give_up_faces, inadmissible_faces, link_payload_carriers,
     neutral_model_is_admissible, preserve_raw_payload, quintic_jet_pcurve,
 };
 use crate::assemble::{cgm_source, cgm_source_key};
-use crate::container::{self, ContainerScan};
+use crate::container;
 use crate::families::b5::graph::body_groups::B5BodyGroup;
 use crate::families::b5::graph::controls::{
     B5EdgeTerminalControl, B5FramingControl, B5VertexIncidenceControl,
@@ -67,11 +70,14 @@ use crate::families::b5::graph::{
     counted_references, parameter_incidence, parse_edge, parse_face_record, parse_loop_record,
     parse_vertex_incidence_link, spline_pcurve, typed_records,
 };
-use crate::families::{FamilyEntityAdmission, FamilyOutput};
+use crate::families::scan::FamilyScan;
+use crate::families::FamilyOutput;
 use crate::loss::CatiaLossCode;
 
 const EPS_TORUS_FRAME: f64 = 1.0e-12;
-const EPS_APEX_ALIGNMENT: f64 = 1.0e-12;
+/// The distance to the axis below which a revolved circle is centered on it.
+const REVOLVED_CENTER_TOLERANCE_MM: f64 = 1.0e-6;
+const EPS_LOCUS_ALIGNMENT: f64 = 1.0e-12;
 // resource-cap: MAX_PATCH_RECORD_VISITS_PER_RECORD = 4
 const MAX_PATCH_RECORD_VISITS_PER_RECORD: usize = 64;
 
@@ -165,51 +171,21 @@ pub(super) fn append_consolidated_revolutions(
             index,
             SurfaceId::mint,
         )?;
-        let center_offset = Vector3::new(
-            center.x - origin.x,
-            center.y - origin.y,
-            center.z - origin.z,
-        );
-        let axis_coordinate =
-            center_offset.x * axis.x + center_offset.y * axis.y + center_offset.z * axis.z;
-        let radial = Vector3::new(
-            center_offset.x - axis.x * axis_coordinate,
-            center_offset.y - axis.y * axis_coordinate,
-            center_offset.z - axis.z * axis_coordinate,
-        );
-        let major_radius = radial.x.hypot(radial.y).hypot(radial.z);
-        let radial_follows_profile_reference = major_radius > 0.0
-            && ((radial.x * direction_y.x + radial.y * direction_y.y + radial.z * direction_y.z)
-                .abs()
-                / major_radius
-                - 1.0)
-                .abs()
-                <= EPS_TORUS_FRAME;
-        let torus_geometry = PositiveLength::new(major_radius)
-            .filter(|_| radial_follows_profile_reference)
-            .and_then(|major_radius| {
-                let ref_direction = Vector3::new(
-                    radial.x / major_radius.get(),
-                    radial.y / major_radius.get(),
-                    radial.z / major_radius.get(),
-                );
-                let torus_center = Point3::new(
-                    center.x - radial.x,
-                    center.y - radial.y,
-                    center.z - radial.z,
-                );
-                Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
-                    cadmpeg_ir::geometry::analytic::TorusSurface::new(
-                        FinitePoint3::new(torus_center)?,
-                        OrthonormalFrame3::from_units(
-                            revolution.axis.into(),
-                            cadmpeg_ir::units::UnitVector3::new(ref_direction)?,
-                        )?,
-                        major_radius,
-                        NonZeroLength::from(profile.radius),
-                    ),
-                )))
-            });
+        let geometry = revolved_circle(
+            admitted_center,
+            profile.radius,
+            (origin, revolution.axis.into()),
+            revolution.profile_frame.reference().into(),
+            REVOLVED_CENTER_TOLERANCE_MM,
+        )
+        .filter(|geometry| match geometry {
+            SolvedSurfaceGeometry::Torus(torus) => {
+                let along = torus.frame().reference().as_raw().dot(direction_y);
+                (along.abs() - 1.0).abs() <= EPS_TORUS_FRAME
+            }
+            _ => true,
+        })
+        .map(SurfaceGeometry::Solved);
         annotate(
             annotations,
             &surface,
@@ -228,7 +204,7 @@ pub(super) fn append_consolidated_revolutions(
         admission.charge()?;
         ir.geometry
             .add_constructed_surface(
-                Surface::new(surface, torus_geometry.clone().unwrap_or(unknown)),
+                Surface::new(surface, geometry.clone().unwrap_or(unknown)),
                 ProceduralSurface::new(
                     procedural_id,
                     ProceduralSurfaceDefinition::Revolution(RevolutionSurfaceConstruction::legacy(
@@ -244,7 +220,7 @@ pub(super) fn append_consolidated_revolutions(
                 ),
             )
             .map_err(cadmpeg_core::CodecError::malformed)?;
-        if let Some(geometry) = torus_geometry {
+        if let Some(geometry) = geometry {
             bindings.push(ConsolidatedRevolutionBinding {
                 geometry,
                 profile_sweep: (revolution.profile_range.upper()
@@ -448,7 +424,7 @@ fn consolidated_face_count(
 
 pub(super) fn try_decode_freeform_surfaces(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    scan: &ContainerScan,
+    scan: &FamilyScan,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Option<FamilyOutput>, cadmpeg_core::CodecError> {
     (|| -> Option<Result<FamilyOutput, cadmpeg_core::CodecError>> {
@@ -748,6 +724,7 @@ pub(super) fn try_decode_freeform_surfaces(
             &mut unknowns,
             &mut annotations,
             scan,
+            scan.variant,
             payload_id.clone(),
         ) {
             Ok(index) => index,
@@ -789,18 +766,18 @@ pub(super) fn try_decode_freeform_surfaces(
                     .iter()
                     .map(|face| face.object_id)
                     .collect::<Vec<_>>();
-                let transferred = admitted!(crate::families::b5::transfer::transfer(
-                    &mut topology_ir,
-                    &mut topology_annotations,
-                    &graph,
-                    &payload_id,
-                    refusal,
-                    &mut admission,
-                )) && admitted!(neutral_model_is_admissible(
-                    ctx,
-                    &mut topology_ir,
-                    &unknowns
-                ));
+                let transferred = admitted!(admission.attempt(|admission| {
+                    let kept = crate::families::b5::transfer::transfer(
+                        &mut topology_ir,
+                        &mut topology_annotations,
+                        &graph,
+                        &payload_id,
+                        refusal,
+                        admission,
+                    )? && neutral_model_is_admissible(ctx, &mut topology_ir, &unknowns)?;
+                    Ok(kept.then_some(()))
+                }))
+                .is_some();
                 gapped_vertices = graph.gapped_vertices();
                 crate::families::b5::transfer::GroupTransfer {
                     transferred: if transferred { faces } else { Vec::new() },
@@ -820,7 +797,7 @@ pub(super) fn try_decode_freeform_surfaces(
                         let mut attempt_ir = CadIr::empty();
                         let mut attempt_annotations = payload_annotations()?;
                         let mut attempt_admission =
-                            crate::families::FamilyEntityAdmission::new(scratch);
+                            crate::admission::FamilyEntityAdmission::new(scratch);
                         let transfer = crate::families::b5::transfer::transfer_groups(
                             &mut attempt_ir,
                             &mut attempt_annotations,
@@ -1587,7 +1564,7 @@ pub(super) fn try_decode_freeform_surfaces(
 
 fn give_up_object_stream(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    scan: &ContainerScan,
+    scan: &FamilyScan,
     payload: &UnknownId,
     why: &cadmpeg_ir::report::loss::LossNote,
 ) -> Result<cadmpeg_ir::unknown::part::GivenUpPart, cadmpeg_core::CodecError> {
@@ -1678,16 +1655,7 @@ fn attach_standalone_wires(
         .map_err(cadmpeg_core::CodecError::malformed)?;
     let shell_id = ShellId::mint("catia:freeform:wire-shell#0".to_owned())
         .map_err(cadmpeg_core::CodecError::malformed)?;
-    let mut edge_ids = Vec::new();
-    for (index, ..) in &plans {
-        let id = crate::resource::compose_index_id(
-            &cadmpeg_ir::identity_namespace!("catia", "freeform", "wire-edge"),
-            *index,
-            EdgeId::mint,
-        )?;
-        edge_ids.push(id);
-    }
-    if edge_ids.is_empty() {
+    if plans.is_empty() {
         return Ok(false);
     }
     for key in [
@@ -1704,43 +1672,11 @@ fn attach_standalone_wires(
             Exactness::Inferred,
         )?;
     }
+    let mut edge_ids = Vec::new();
+    let mut vertices = PointGrid::<Point3, 3>::new(ir.tolerances.linear.get());
+    let mut vertex_ids = Vec::<VertexId>::new();
     for (index, carrier, pos, ends) in plans {
-        let edge_id = crate::resource::compose_index_id(
-            &cadmpeg_ir::identity_namespace!("catia", "freeform", "wire-edge"),
-            index,
-            EdgeId::mint,
-        )?;
-        annotate(
-            annotations,
-            &edge_id,
-            "consolidated_curve_wire",
-            u64_from_index(pos),
-            "curve_domain_endpoint",
-            Exactness::Derived,
-        )?;
-        let Some([start, end]) = ends else {
-            admission.charge()?;
-            ir.geometry.edges.push(Edge::new(edge_id, carrier));
-            continue;
-        };
-        let point_ids = [
-            PointId::mint(format!("catia:freeform:wire-point#{index}:start"))
-                .map_err(cadmpeg_core::CodecError::malformed)?,
-            PointId::mint(format!("catia:freeform:wire-point#{index}:end"))
-                .map_err(cadmpeg_core::CodecError::malformed)?,
-        ];
-        let vertex_ids = [
-            VertexId::mint(format!("catia:freeform:wire-vertex#{index}:start"))
-                .map_err(cadmpeg_core::CodecError::malformed)?,
-            VertexId::mint(format!("catia:freeform:wire-vertex#{index}:end"))
-                .map_err(cadmpeg_core::CodecError::malformed)?,
-        ];
-        for key in [
-            cadmpeg_ir::annotations::AnnotationKey::from(&point_ids[0]),
-            cadmpeg_ir::annotations::AnnotationKey::from(&point_ids[1]),
-            cadmpeg_ir::annotations::AnnotationKey::from(&vertex_ids[0]),
-            cadmpeg_ir::annotations::AnnotationKey::from(&vertex_ids[1]),
-        ] {
+        let mut derive = |key: cadmpeg_ir::annotations::AnnotationKey| {
             annotate(
                 annotations,
                 &key,
@@ -1748,33 +1684,49 @@ fn attach_standalone_wires(
                 u64_from_index(pos),
                 "curve_domain_endpoint",
                 Exactness::Derived,
-            )?;
-        }
+            )
+        };
+        let mut vertex = |side: &str, position: FinitePoint3| {
+            if let Some(known) = vertices.first_near(position.get()) {
+                return Ok(vertex_ids[known].clone());
+            }
+            let point = PointId::mint(format!("catia:freeform:wire-point#{index}:{side}"))
+                .map_err(cadmpeg_core::CodecError::malformed)?;
+            let id = VertexId::mint(format!("catia:freeform:wire-vertex#{index}:{side}"))
+                .map_err(cadmpeg_core::CodecError::malformed)?;
+            derive((&point).into())?;
+            derive((&id).into())?;
+            admission.charge()?;
+            admission.charge()?;
+            ir.geometry
+                .points
+                .push(Point::new(point.clone(), position, None));
+            ir.geometry.vertices.push(Vertex::new(id.clone(), point));
+            vertices.push(position.get());
+            vertex_ids.push(id.clone());
+            Ok::<_, cadmpeg_core::CodecError>(id)
+        };
+        let ends = match ends {
+            Some([start, end]) => {
+                let end = vertex("end", end)?;
+                Some(cadmpeg_ir::topology::EdgeEnds::new(
+                    vertex("start", start)?,
+                    end,
+                ))
+            }
+            None => None,
+        };
+        let id = crate::resource::compose_index_id(
+            &cadmpeg_ir::identity_namespace!("catia", "freeform", "wire-edge"),
+            index,
+            EdgeId::mint,
+        )?;
+        derive((&id).into())?;
         admission.charge()?;
-        admission.charge()?;
-        let vertex_point_ids = [point_ids[0].clone(), point_ids[1].clone()];
-        let [start_point_id, end_point_id] = point_ids;
-        ir.geometry.points.extend([
-            Point::new(end_point_id, end, None),
-            Point::new(start_point_id, start, None),
-        ]);
-        let edge_vertex_ids = [vertex_ids[0].clone(), vertex_ids[1].clone()];
-        let [start_vertex_id, end_vertex_id] = vertex_ids;
-        let [start_vertex_point_id, end_vertex_point_id] = vertex_point_ids;
-        admission.charge()?;
-        admission.charge()?;
-        ir.geometry.vertices.extend([
-            Vertex::new(end_vertex_id, end_vertex_point_id),
-            Vertex::new(start_vertex_id, start_vertex_point_id),
-        ]);
-        let [start_edge_vertex_id, end_edge_vertex_id] = edge_vertex_ids;
-        admission.charge()?;
+        edge_ids.push(id.clone());
         ir.geometry.edges.push(Edge {
-            ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
-                start_edge_vertex_id,
-                end_edge_vertex_id,
-            )),
-            ..Edge::new(edge_id, carrier)
+            ends,
+            ..Edge::new(id, carrier)
         });
     }
     for _ in 0..3 {
@@ -2222,51 +2174,27 @@ fn append_a5_rolling_ball_pools(
                 CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
             ));
         }
-        let definition = jet.definition().ok_or_else(|| {
-            cadmpeg_core::CodecError::malformed("invalid CATIA rolling-ball stations")
-        })?;
-        let surface_index = ir.geometry.surfaces.len();
-        let surface_id = crate::resource::compose_index_id(
-            &cadmpeg_ir::identity_namespace!("catia", "rolling-ball", "surf"),
-            surface_index,
-            SurfaceId::mint,
-        )?;
-        let procedural_id = crate::resource::compose_index_id(
-            &cadmpeg_ir::identity_namespace!("catia", "rolling-ball", "construction"),
-            ir.geometry.procedural_surfaces.len(),
-            ProceduralSurfaceId::mint,
-        )?;
-        annotate(
+        let tag = format!("header_token:{:08x}", jet.header_token);
+        let Some(surface_index) = push_rolling_ball_surface(
+            ir,
             annotations,
-            &surface_id,
-            "consolidated_a5_03_32_cache",
-            u64_from_index(jet.pos),
-            format_args!("header_token:{:08x}", jet.header_token),
-            Exactness::Unknown,
-        )?;
-        admission.charge()?;
-        ir.geometry.surfaces.push(Surface::new(
-            surface_id.clone(),
-            SurfaceGeometry::Procedural {
-                construction: procedural_id.clone(),
-                cache: None,
+            RollingBallSurface {
+                pos: jet.pos,
+                record: "consolidated_a5_03_32",
+                definition: jet.definition(),
+                source_object: None,
+                tags: [&tag, &tag],
+                namespaces: [
+                    cadmpeg_ir::identity_namespace!("catia", "rolling-ball", "surf"),
+                    cadmpeg_ir::identity_namespace!("catia", "rolling-ball", "construction"),
+                ],
             },
-        ));
-
-        annotate(
-            annotations,
-            &procedural_id,
-            "consolidated_a5_03_32",
-            u64_from_index(jet.pos),
-            format_args!("header_token:{:08x}", jet.header_token),
-            Exactness::ByteExact,
-        )?;
-        admission.charge()?;
-        ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
-            procedural_id,
-            definition,
-            None,
-        ));
+            refusal,
+            admission,
+        )?
+        else {
+            continue;
+        };
         carriers.insert(jet.pos, surface_index);
         if let Some((source_index, owner_pos, source_records)) = rolling_ball_carriers
             .get(&jet.pos)
@@ -2286,9 +2214,10 @@ fn append_a5_rolling_ball_pools(
                 Some([0.0, 1.0]),
                 refusal,
             ) {
-                if let Some(patch) =
-                    rolling_ball_patch::fit(ir, carrier, closed.u_range, closed.v_range)
-                {
+                let chart = [closed.u_range, closed.v_range];
+                if let Some(patch) = jet.definition().and_then(|definition| {
+                    owned_patch::surface_fit::rolling(&definition, false, chart)
+                }) {
                     if let [Some(first), Some(second)] = closed.edges.each_ref().map(|edge| {
                         rolling_ball_patch::fit_edge(ir, carrier, edge, Some([0.0, 1.0]))
                     }) {
@@ -2718,11 +2647,12 @@ pub(super) fn append_freeform_surface_pools(
 
     let offsets = crate::families::b2::records::b2_offset_supports_from_records(data, records);
     let bindings = crate::families::b2::records::offset_support_carriers(&offsets, &surfaces);
-    for (offset, carrier) in offsets
-        .iter()
-        .zip(bindings)
-        .filter_map(|(offset, carrier)| Some((offset, carrier?)))
-    {
+    let mut unbound = Vec::new();
+    for (offset, carrier) in offsets.iter().zip(bindings) {
+        let Some(carrier) = carrier else {
+            unbound.push(offset.pos);
+            continue;
+        };
         let surface_index = ir.geometry.surfaces.len();
         let surface_id = crate::resource::compose_index_id(
             &cadmpeg_ir::identity_namespace!("catia", "offset", "surf"),
@@ -2771,6 +2701,7 @@ pub(super) fn append_freeform_surface_pools(
             ),
         );
     }
+    refusal.push_offset_supports_unbound(&unbound);
 
     append_consolidated_line_profiles(
         ir,
@@ -2807,6 +2738,10 @@ pub(super) fn append_freeform_surface_pools(
             )
         };
         let Some((knots, control_points)) = solution else {
+            refusal.push_solver(
+                format_args!("consolidated_a5_03_39 guide curve at byte {}", guide.pos),
+                "states knot-aligned jet samples the degree-5 B-spline lowering does not close",
+            );
             continue;
         };
         let mut poles = Vec::new();
@@ -2859,23 +2794,10 @@ pub(super) fn append_freeform_surface_pools(
 
 type ConsolidatedCarrierKey = (usize, Option<u64>);
 
-enum ConsolidatedCarrierChart<'a> {
+enum ConsolidatedCarrierChart {
     Identity,
-    Cylinder {
-        radius: f64,
-    },
-    Sphere {
-        sphere: &'a crate::families::b2::records::B2Sphere,
-    },
-    Cone {
-        cone: &'a crate::families::b2::records::B2Cone,
-    },
-    Torus {
-        torus: &'a crate::families::b2::records::B2Torus,
-    },
-    RollingBall {
-        arc_length: f64,
-    },
+    Scaled(ChartMap),
+    RollingBall(ChartMap),
     Revolution(RationalArc),
     Rigid {
         linear: [[f64; 2]; 2],
@@ -2900,18 +2822,11 @@ struct ConsolidatedStandardFaceBinding {
     inferred_partner: Option<(usize, usize)>,
 }
 
-impl ConsolidatedCarrierChart<'_> {
+impl ConsolidatedCarrierChart {
     pub(super) fn point(&self, [u, v]: [f64; 2]) -> [f64; 2] {
         match self {
             Self::Identity => [u, v],
-            Self::Cylinder { radius } => [u / radius, v],
-            Self::Sphere { sphere } => sphere.angles([u, v]),
-            Self::Cone { cone } => [
-                cone.azimuth_sense() * u / cone.angular_scale.get(),
-                (v - cone.slant_range.lower()) * cone.axial_per_slant(),
-            ],
-            Self::Torus { torus } => torus.angles([u, v]),
-            Self::RollingBall { arc_length } => [u, v / arc_length],
+            Self::Scaled(map) | Self::RollingBall(map) => map.point([u, v]),
             Self::Revolution(turn) => [u, turn.parameter_from_even(v)],
             Self::Rigid { linear, offset } => [
                 linear[0][0] * u + linear[0][1] * v + offset[0],
@@ -2920,28 +2835,23 @@ impl ConsolidatedCarrierChart<'_> {
         }
     }
 
-    fn derivative(&self, [u, v]: [f64; 2]) -> [f64; 2] {
-        match self {
-            Self::Identity | Self::Revolution(_) => [u, v],
-            Self::Cylinder { radius } => [u / radius, v],
-            Self::Sphere { sphere } => sphere.angles([u, v]),
-            Self::Cone { cone } => [
-                cone.azimuth_sense() * u / cone.angular_scale.get(),
-                v * cone.axial_per_slant(),
-            ],
-            Self::Torus { torus } => torus.angles([u, v]),
-            Self::RollingBall { arc_length } => [u, v / arc_length],
+    /// The image of a derivative. `None` on a turn, whose map is not linear.
+    fn derivative(&self, [u, v]: [f64; 2]) -> Option<[f64; 2]> {
+        Some(match self {
+            Self::Identity => [u, v],
+            Self::Scaled(map) | Self::RollingBall(map) => map.derivative([u, v]),
+            Self::Revolution(_) => return None,
             Self::Rigid { linear, .. } => [
                 linear[0][0] * u + linear[0][1] * v,
                 linear[1][0] * u + linear[1][1] * v,
             ],
-        }
+        })
     }
 }
 
 fn consolidated_jet_pcurve(
     pcurve: &crate::wire::records::ConsolidatedPcurve,
-    chart: &ConsolidatedCarrierChart<'_>,
+    chart: &ConsolidatedCarrierChart,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Option<PcurveGeometry> {
     let mut points = Vec::new();
@@ -2950,8 +2860,8 @@ fn consolidated_jet_pcurve(
     let mut knots = Vec::new();
     for site in &pcurve.sites {
         points.push(chart.point(site.point.get()));
-        first.push(chart.derivative(site.first_derivatives.get()));
-        second.push(chart.derivative(site.second_derivatives.get()));
+        first.push(chart.derivative(site.first_derivatives.get())?);
+        second.push(chart.derivative(site.second_derivatives.get())?);
         knots.push(site.knot.get());
     }
     quintic_jet_pcurve(
@@ -3304,7 +3214,7 @@ fn append_resolved_consolidated_surface_curves(
                         (*pos, None),
                         carrier,
                         None,
-                        ConsolidatedCarrierChart::Cylinder { radius },
+                        ConsolidatedCarrierChart::Scaled(ChartMap::arc_lengths(1.0, [radius, 1.0])),
                         "consolidated_b2_03_28_cylinder",
                         cadmpeg_ir::identity_namespace!("catia", "consolidated", "cylinder"),
                     )
@@ -3317,7 +3227,7 @@ fn append_resolved_consolidated_surface_curves(
                     (*pos, None),
                     crate::families::b2::records::b2_cone_geometry(cone),
                     None,
-                    ConsolidatedCarrierChart::Cone { cone },
+                    ConsolidatedCarrierChart::Scaled(cone.chart()),
                     "consolidated_b2_03_29_cone",
                     cadmpeg_ir::identity_namespace!("catia", "consolidated", "cone"),
                 )
@@ -3330,7 +3240,7 @@ fn append_resolved_consolidated_surface_curves(
                     (*pos, None),
                     crate::families::b2::records::b2_sphere_geometry(sphere),
                     None,
-                    ConsolidatedCarrierChart::Sphere { sphere },
+                    ConsolidatedCarrierChart::Scaled(sphere.chart()),
                     "consolidated_b2_03_2a_sphere",
                     cadmpeg_ir::identity_namespace!("catia", "consolidated", "sphere"),
                 )
@@ -3343,7 +3253,7 @@ fn append_resolved_consolidated_surface_curves(
                     (*pos, None),
                     crate::families::b2::records::b2_torus_geometry(torus),
                     None,
-                    ConsolidatedCarrierChart::Torus { torus },
+                    ConsolidatedCarrierChart::Scaled(torus.chart()),
                     "consolidated_b2_03_2b_torus",
                     cadmpeg_ir::identity_namespace!("catia", "consolidated", "torus"),
                 )
@@ -3558,7 +3468,8 @@ fn append_resolved_consolidated_surface_curves(
                             .iter()
                             .find(|surface| &surface.id == id)
                             .is_some_and(|surface| {
-                                same_surface_locus(&surface.geometry, resolved_geometry)
+                                same_locus_chart_shift(&surface.geometry, resolved_geometry)
+                                    .is_some()
                             })
                     });
                     let standard_resolved_side = match matches {
@@ -3936,7 +3847,7 @@ fn solve_planar_chart_rechart(
     sites: &[[f64; 2]],
     loci: &[Point3],
     target: &SurfaceGeometry,
-) -> Result<Option<ConsolidatedCarrierChart<'static>>, cadmpeg_core::CodecError> {
+) -> Result<Option<ConsolidatedCarrierChart>, cadmpeg_core::CodecError> {
     if !matches!(
         target,
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_))
@@ -4210,64 +4121,67 @@ fn unique_paired_surface_lift_match<'a, T>(
     Ok(winner)
 }
 
-fn same_surface_locus(left: &SurfaceGeometry, right: &SurfaceGeometry) -> bool {
-    if left == right {
-        return true;
+/// The chart translation from `source` to `target` when both are the same locus.
+fn same_locus_chart_shift(source: &SurfaceGeometry, target: &SurfaceGeometry) -> Option<[f64; 2]> {
+    use SolvedSurfaceGeometry::{Cone, Cylinder, Plane};
+    if source == target {
+        return Some([0.0; 2]);
     }
-    let (
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface)),
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface_2)),
-    ) = (left, right)
+    let (SurfaceGeometry::Solved(source), SurfaceGeometry::Solved(target)) = (source, target)
     else {
-        return false;
+        return None;
     };
-    let left_origin = cone_surface.origin();
-    let left_axis = cone_surface.frame().axis().as_raw();
-    let left_reference = cone_surface.frame().reference().as_raw();
-    let left_radius = cone_surface.radius().get();
-    let left_ratio = cone_surface.ratio().get();
-    let left_angle = cone_surface.half_angle().get();
-    let right_origin = cone_surface_2.origin();
-    let right_axis = cone_surface_2.frame().axis().as_raw();
-    let right_reference = cone_surface_2.frame().reference().as_raw();
-    let right_radius = cone_surface_2.radius().get();
-    let right_ratio = cone_surface_2.ratio().get();
-    let right_angle = cone_surface_2.half_angle().get();
-    if left_axis != right_axis
-        || left_reference != right_reference
-        || left_ratio.to_bits() != right_ratio.to_bits()
-        || left_angle.to_bits() != right_angle.to_bits()
-    {
-        return false;
-    }
-    let tangent = left_angle.tan();
-    if !tangent.is_finite() || tangent == 0.0 {
-        return false;
-    }
-    let apex = |origin: Point3, axis: Vector3, radius: f64| {
-        Point3::new(
-            origin.x - axis.x * radius / tangent,
-            origin.y - axis.y * radius / tangent,
-            origin.z - axis.z * radius / tangent,
-        )
+    let ([left, right], frames, apex_offset) = match (source, target) {
+        (Plane(left), Plane(right)) => (
+            [left.origin(), right.origin()],
+            [left.frame(), right.frame()],
+            None,
+        ),
+        (Cylinder(left), Cylinder(right)) if left.radius() == right.radius() => (
+            [left.origin(), right.origin()],
+            [left.frame(), right.frame()],
+            None,
+        ),
+        (Cone(left), Cone(right))
+            if left.ratio() == right.ratio() && left.half_angle() == right.half_angle() =>
+        {
+            let tangent = left.half_angle().get().tan();
+            (tangent.is_finite() && tangent != 0.0).then_some(())?;
+            (
+                [left.origin(), right.origin()],
+                [left.frame(), right.frame()],
+                Some(left.radius().get() / tangent - right.radius().get() / tangent),
+            )
+        }
+        _ => return None,
     };
-    let left_apex = apex(*left_origin, *left_axis, left_radius);
-    let right_apex = apex(*right_origin, *right_axis, right_radius);
-    let scale = [
-        left_apex.x,
-        left_apex.y,
-        left_apex.z,
-        right_apex.x,
-        right_apex.y,
-        right_apex.z,
-    ]
-    .into_iter()
-    .map(f64::abs)
-    .fold(1.0f64, f64::max);
-    (left_apex.x - right_apex.x)
-        .hypot(left_apex.y - right_apex.y)
-        .hypot(left_apex.z - right_apex.z)
-        <= EPS_APEX_ALIGNMENT * scale
+    if frames[0] != frames[1] {
+        return None;
+    }
+    let shift = left.vector_from(right.get());
+    let along = |axis: Vector3| shift.dot(axis);
+    let axis = *frames[0].axis().as_raw();
+    let axial = along(axis);
+    let (chart, normal_offset) = match source {
+        Plane(_) => {
+            let reference = *frames[0].reference().as_raw();
+            let chart = [along(reference), along(axis.cross(reference))];
+            (chart, axial.abs())
+        }
+        _ => {
+            let offset = apex_offset.unwrap_or(axial);
+            let residual = |shift: f64, axis: f64| shift - axis * offset;
+            let lateral = residual(shift.x, axis.x)
+                .hypot(residual(shift.y, axis.y))
+                .hypot(residual(shift.z, axis.z));
+            ([0.0, axial], lateral)
+        }
+    };
+    let scale = [left.x, left.y, left.z, right.x, right.y, right.z]
+        .into_iter()
+        .map(f64::abs)
+        .fold(1.0f64, f64::max);
+    (normal_offset <= EPS_LOCUS_ALIGNMENT * scale).then_some(chart)
 }
 
 #[derive(Debug)]
@@ -4278,82 +4192,24 @@ fn rechart_equivalent_surface_pcurve(
     source: &SurfaceGeometry,
     target: &SurfaceGeometry,
 ) -> Result<Option<PcurveGeometry>, RechartFailure> {
-    if source == target {
-        return Ok(Some(pcurve.clone()));
-    }
-    let (
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface)),
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface_2)),
-    ) = (source, target)
-    else {
+    let Some(shift) = same_locus_chart_shift(source, target) else {
         return Ok(None);
     };
-    let source_origin = cone_surface.origin();
-    let source_axis = cone_surface.frame().axis().as_raw();
-    let target_origin = cone_surface_2.origin();
-    if !same_surface_locus(source, target) {
-        return Ok(None);
+    if shift == [0.0; 2] {
+        return Ok(Some(pcurve.clone()));
     }
-    let v_shift = (source_origin.x - target_origin.x) * source_axis.x
-        + (source_origin.y - target_origin.y) * source_axis.y
-        + (source_origin.z - target_origin.z) * source_axis.z;
-    if !v_shift.is_finite() {
-        return Err(RechartFailure);
-    }
+    let shifted = |point: FinitePoint2| {
+        FinitePoint2::new(Point2::new(point.u + shift[0], point.v + shift[1])).ok_or(RechartFailure)
+    };
     match pcurve {
-        PcurveGeometry::Line(line_pcurve) => {
-            let origin = line_pcurve.origin().as_raw();
-            let shifted_origin =
-                cadmpeg_ir::units::FinitePoint2::new(Point2::new(origin.u, origin.v + v_shift))
-                    .ok_or(RechartFailure)?;
-            Ok(Some(PcurveGeometry::Line(
-                cadmpeg_ir::geometry::pcurve::LinePcurve::new(
-                    shifted_origin,
-                    *line_pcurve.direction(),
-                ),
-            )))
-        }
+        PcurveGeometry::Line(line) => Ok(Some(PcurveGeometry::Line(LinePcurve::new(
+            shifted(*line.origin())?,
+            *line.direction(),
+        )))),
         PcurveGeometry::Nurbs { nurbs } => {
-            use cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles;
-            let knots = nurbs.knots().clone();
-            let mut poles = match nurbs.pole_rows() {
-                PcurveNurbsPoles::Polynomial { points } => PcurveNurbsPoles::Polynomial {
-                    points: points.clone(),
-                },
-                PcurveNurbsPoles::Rational { points } => PcurveNurbsPoles::Rational {
-                    points: points.clone(),
-                },
-            };
-            match &mut poles {
-                PcurveNurbsPoles::Polynomial { points } => {
-                    for point in points {
-                        let raw = point.get();
-                        *point = cadmpeg_ir::units::FinitePoint2::new(Point2::new(
-                            raw.u,
-                            raw.v + v_shift,
-                        ))
-                        .ok_or(RechartFailure)?;
-                    }
-                }
-                PcurveNurbsPoles::Rational { points } => {
-                    for pole in points {
-                        let raw = pole.point.get();
-                        pole.point = cadmpeg_ir::units::FinitePoint2::new(Point2::new(
-                            raw.u,
-                            raw.v + v_shift,
-                        ))
-                        .ok_or(RechartFailure)?;
-                    }
-                }
-            }
-            let shifted = cadmpeg_ir::geometry::pcurve::PcurveNurbs::new(
-                nurbs.degree(),
-                knots,
-                poles,
-                nurbs.periodic(),
-            )
-            .map_err(|_| RechartFailure)?;
-            Ok(Some(PcurveGeometry::Nurbs { nurbs: shifted }))
+            let mut nurbs = nurbs.clone();
+            nurbs.try_map_control_points_in_place(shifted)?;
+            Ok(Some(PcurveGeometry::Nurbs { nurbs }))
         }
         _ => Ok(None),
     }
@@ -4370,61 +4226,98 @@ fn append_a8_rolling_ball_pools(
         data,
         crate::families::object_frames::object_stream_frames(data),
     ) {
-        let Some(definition) = crate::families::a5a8::records::rolling_ball_jet_definition(&jet)
-        else {
-            continue;
-        };
         jet.charge_assumptions(refusal);
-        let surface_id = crate::resource::compose_index_id(
-            &cadmpeg_ir::identity_namespace!("catia", "a8-rolling-ball", "surf"),
-            ir.geometry.surfaces.len(),
-            SurfaceId::mint,
-        )?;
-        let procedural_id = crate::resource::compose_index_id(
-            &cadmpeg_ir::identity_namespace!("catia", "a8-rolling-ball", "construction"),
-            ir.geometry.procedural_surfaces.len(),
-            ProceduralSurfaceId::mint,
-        )?;
-        annotate(
+        let tag = format!("object_id:{:08x}", jet.object_id);
+        push_rolling_ball_surface(
+            ir,
             annotations,
-            &surface_id,
-            "object_stream_a8_03_32_cache",
-            u64_from_index(jet.pos),
-            format_args!("object_id:{:08x}", jet.object_id),
-            Exactness::Unknown,
+            RollingBallSurface {
+                pos: jet.pos,
+                record: "object_stream_a8_03_32",
+                definition: crate::families::a5a8::records::rolling_ball_jet_definition(&jet),
+                source_object: Some(cgm_source("surface", jet.object_id)?),
+                tags: [
+                    &tag,
+                    &format!("{tag}:multiplicities:{:?}", jet.multiplicities()),
+                ],
+                namespaces: [
+                    cadmpeg_ir::identity_namespace!("catia", "a8-rolling-ball", "surf"),
+                    cadmpeg_ir::identity_namespace!("catia", "a8-rolling-ball", "construction"),
+                ],
+            },
+            refusal,
+            admission,
         )?;
-        admission.charge()?;
-        ir.geometry.surfaces.push(Surface {
-            source_object: Some(cgm_source("surface", jet.object_id)?),
-            ..Surface::new(
-                surface_id.clone(),
-                SurfaceGeometry::Procedural {
-                    construction: procedural_id.clone(),
-                    cache: None,
-                },
-            )
-        });
-
-        annotate(
-            annotations,
-            &procedural_id,
-            "object_stream_a8_03_32",
-            u64_from_index(jet.pos),
-            format_args!(
-                "object_id:{:08x}:multiplicities:{:?}",
-                jet.object_id,
-                jet.multiplicities()
-            ),
-            Exactness::ByteExact,
-        )?;
-        admission.charge()?;
-        ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
-            procedural_id,
-            definition,
-            None,
-        ));
     }
     Ok(())
+}
+
+struct RollingBallSurface<'a> {
+    pos: usize,
+    record: &'a str,
+    definition: Option<ProceduralSurfaceDefinition>,
+    source_object: Option<SourceObjectAssociation>,
+    /// Annotation tags of the surface and of its construction.
+    tags: [&'a str; 2],
+    /// Identity namespaces of the surface and of its construction.
+    namespaces: [cadmpeg_ir::ids::IdentityNamespace; 2],
+}
+
+fn push_rolling_ball_surface(
+    ir: &mut CadIr,
+    annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
+    jet: RollingBallSurface<'_>,
+    refusal: &mut crate::nurbs::LaneRefusals,
+    admission: &mut FamilyEntityAdmission<'_, '_>,
+) -> Result<Option<usize>, cadmpeg_core::CodecError> {
+    let Some(definition) = jet.definition else {
+        refusal.push_solver(
+            format_args!("{} rolling ball at byte {}", jet.record, jet.pos),
+            "states stations that no rolling-ball jet admits",
+        );
+        return Ok(None);
+    };
+    let surface_index = ir.geometry.surfaces.len();
+    let surface_id =
+        crate::resource::compose_index_id(&jet.namespaces[0], surface_index, SurfaceId::mint)?;
+    let construction = crate::resource::compose_index_id(
+        &jet.namespaces[1],
+        ir.geometry.procedural_surfaces.len(),
+        ProceduralSurfaceId::mint,
+    )?;
+    let offset = u64_from_index(jet.pos);
+    annotate(
+        annotations,
+        &surface_id,
+        &format!("{}_cache", jet.record),
+        offset,
+        jet.tags[0],
+        Exactness::Unknown,
+    )?;
+    admission.charge()?;
+    ir.geometry.surfaces.push(Surface {
+        source_object: jet.source_object,
+        ..Surface::new(
+            surface_id,
+            SurfaceGeometry::Procedural {
+                construction: construction.clone(),
+                cache: None,
+            },
+        )
+    });
+    annotate(
+        annotations,
+        &construction,
+        jet.record,
+        offset,
+        jet.tags[1],
+        Exactness::ByteExact,
+    )?;
+    admission.charge()?;
+    ir.geometry
+        .procedural_surfaces
+        .push(ProceduralSurface::new(construction, definition, None));
+    Ok(Some(surface_index))
 }
 
 #[cfg(test)]
@@ -4438,7 +4331,7 @@ mod tests {
         append_consolidated_line_profiles, append_freeform_surface_pools,
         append_resolved_consolidated_surface_curves, attach_standalone_wires,
         consolidated_line_profiles, pcurve_lift_reaches_endpoints,
-        rechart_equivalent_surface_pcurve, same_surface_locus, standard_carrier_surface_ids,
+        rechart_equivalent_surface_pcurve, same_locus_chart_shift, standard_carrier_surface_ids,
         unique_paired_surface_lift_match, ConsolidatedCarrierChart, FreeformSurfacePool,
         RechartFailure,
     };
@@ -4464,7 +4357,7 @@ mod tests {
         sites: &[[f64; 2]],
         loci: &[Point3],
         target: &SurfaceGeometry,
-    ) -> Option<ConsolidatedCarrierChart<'static>> {
+    ) -> Option<ConsolidatedCarrierChart> {
         crate::test_support::with_service_context(|ctx| {
             super::solve_planar_chart_rechart(ctx, sites, loci, target)
         })
@@ -4683,8 +4576,106 @@ mod tests {
         let apex_form = cone(Point3::new(111.0, 0.0, 0.0), 0.0);
         let shifted = cone(Point3::new(107.5, 0.0, 0.0), 3.5);
         let other = cone(Point3::new(107.0, 0.0, 0.0), 3.5);
-        assert!(same_surface_locus(&apex_form, &shifted));
-        assert!(!same_surface_locus(&apex_form, &other));
+        assert!(same_locus_chart_shift(&apex_form, &shifted).is_some());
+        assert!(same_locus_chart_shift(&apex_form, &other).is_none());
+    }
+
+    #[test]
+    fn a_shifted_cylinder_or_plane_keeps_the_points_of_its_pcurve() {
+        let axis = Vector3::new(0.0, 0.6, 0.8);
+        let reference = Vector3::new(1.0, 0.0, 0.0);
+        let origin = Point3::new(1.0, -2.0, 3.0);
+        let along = origin.translated(axis, 5.0);
+        let in_plane = origin
+            .translated(reference, 4.0)
+            .translated(axis.cross(reference), -7.0);
+        let cylinder =
+            |origin, radius| test_geometry::cylinder_surface(origin, axis, reference, radius);
+        let plane = |origin| test_geometry::plane(origin, axis, reference);
+        let pcurve = line_pcurve(Point2::new(0.25, 1.5), Point2::new(2.0, -0.5));
+        for (source, target) in [
+            (cylinder(along, 2.0), cylinder(origin, 2.0)),
+            (plane(in_plane), plane(origin)),
+        ] {
+            let moved = rechart_equivalent_surface_pcurve(&pcurve, &source, &target)
+                .expect("finite pcurve rechart")
+                .expect("one locus");
+            let lifted = |pcurve: &PcurveGeometry, surface| {
+                let PcurveGeometry::Line(line) = pcurve else {
+                    panic!("line pcurve")
+                };
+                cadmpeg_ir::eval::decode::surface_point(
+                    cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+                    surface,
+                    line.origin().u,
+                    line.origin().v,
+                )
+                .expect("surface point")
+                .get()
+            };
+            assert!(lifted(&pcurve, &source).distance(lifted(&moved, &target)) < 1.0e-12);
+        }
+        for (source, target) in [
+            (cylinder(along, 2.0), cylinder(origin, 2.5)),
+            (cylinder(in_plane, 2.0), cylinder(origin, 2.0)),
+            (plane(along), plane(origin)),
+        ] {
+            assert!(same_locus_chart_shift(&source, &target).is_none());
+        }
+    }
+
+    #[test]
+    fn a_pool_record_without_a_carrier_is_reported() {
+        let mut overflowing_guide = crate::test_support::test_a5a8::a5_guide_curve_stream();
+        let derivatives = overflowing_guide.len() - 48 - 2 * 96;
+        let first_site = derivatives - 96;
+        for (at, value) in [
+            (first_site, f64::MAX),
+            (first_site + 24, f64::MAX),
+            (first_site + 32, 1.0),
+            (derivatives, f64::MAX),
+        ] {
+            overflowing_guide[at..at + 8].copy_from_slice(&value.to_le_bytes());
+        }
+        for (bytes, code) in [
+            (
+                crate::test_support::test_b2::b2_offset_support_stream_for([0.0, 0.0, 1.0, 1.0]),
+                crate::loss::CatiaLossCode::GeometryOffsetSupportUnbound,
+            ),
+            (
+                overflowing_guide,
+                crate::loss::CatiaLossCode::GeometryAnalyticPayloadInvalid,
+            ),
+        ] {
+            let mut refusal = crate::nurbs::LaneRefusals::new();
+            let mut ir = CadIr::empty();
+            with_admission(|admission| {
+                append_freeform_surface_pools(
+                    &mut ir,
+                    &mut AnnotationBuilder::new(),
+                    super::FreeformSurfacePoolSource {
+                        data: &bytes,
+                        sources: &[vec![crate::wire::records::SourceExtent::whole(&bytes)]],
+                        edge_blocks:
+                            &crate::families::consolidated::records::EdgeBlockCache::default(),
+                        predecoded_a5: None,
+                    },
+                    &crate::wire::records::consolidated_records(&bytes),
+                    &HashMap::new(),
+                    &mut refusal,
+                    admission,
+                )
+                .map(|_| ())
+            })
+            .expect("append the pool");
+            assert_eq!(ir.entity_count(), 0);
+            let codes: Vec<_> = refusal
+                .take_notes()
+                .into_iter()
+                .map(|note| note.code)
+                .collect();
+            assert_eq!(codes, [code.kind()]);
+        }
     }
 
     #[test]
@@ -4727,7 +4718,7 @@ mod tests {
             shift,
         );
         let target = cone(Point3::new(0.0, 0.0, 0.0), 0.0);
-        assert!(same_surface_locus(&source, &target));
+        assert!(same_locus_chart_shift(&source, &target).is_some());
         let pcurve = PcurveGeometry::Nurbs {
             nurbs: cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
                 1,
@@ -5198,8 +5189,8 @@ mod tests {
     fn an_exhausted_object_stream_is_given_up_as_a_part_of_the_retained_payload() {
         let bytes = crate::test_support::test_container::standard_catpart();
         crate::test_support::with_service_context(|ctx| {
-            let scan =
-                crate::container::scan_bytes(ctx, bytes.clone()).expect("complete container");
+            let scan = crate::families::scan::FamilyScan::read(ctx, bytes.clone())
+                .expect("complete container");
             let payload =
                 cadmpeg_ir::ids::UnknownId::mint("catia:payload:unknown#freeform".to_owned())
                     .expect("payload identity");
