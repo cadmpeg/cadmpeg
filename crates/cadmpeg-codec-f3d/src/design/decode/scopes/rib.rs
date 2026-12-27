@@ -83,11 +83,9 @@ pub(super) fn decode(
     let end = usize::try_from(scope.reference_count_offset()).ok()?;
     let bytes = bytes.get(..end)?;
     let at = |offset: usize| start.checked_add(offset);
-    let members = scope.reference_members();
-    let named = |record: u32| members.values().any(|member| *member == record);
     let reference = |at: usize| {
         marked_record_reference(bytes, at)
-            .filter(|record| named(*record))
+            .filter(|record| scope.names_record(*record))
             .map(|record| Located {
                 value: record,
                 offset: u64_from_index(at + 1),
@@ -122,7 +120,11 @@ pub(super) fn decode(
     let mut view = View::over_retained(bytes.get(..end)?);
     view.seek(cursor)?;
     let profile_groups = located_references(&mut view, false)?;
-    if profile_groups.is_empty() || !profile_groups.iter().all(|group| named(group.value)) {
+    if profile_groups.is_empty()
+        || !profile_groups
+            .iter()
+            .all(|group| scope.names_record(group.value))
+    {
         return None;
     }
     cursor = view.position();
