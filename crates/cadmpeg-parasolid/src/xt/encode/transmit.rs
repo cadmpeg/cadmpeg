@@ -1513,7 +1513,7 @@ fn support_pcurve_unit_class(owners: &Owners<'_>, surface: &SurfaceGeometry) -> 
         owners
             .records
             .procedural_surfaces(id.as_str())
-            .map(ProceduralSurface::definition)
+            .map(cadmpeg_ir::geometry::ProceduralSurface::definition)
     };
     let surface_of = |id: &SurfaceId| {
         owners
@@ -1843,7 +1843,7 @@ fn write_fins(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecErro
         let loop_xmt = need(&sources.indices.loops, &coedge.owner_loop, "loop")?;
         let step = ring_steps.get(&xmt).copied();
         let (forward, backward) = step.unwrap_or((Some(xmt), Some(xmt)));
-        let edge = *sources
+        let edge = sources
             .owners
             .records
             .edges(coedge.edge.as_str())
@@ -2555,7 +2555,7 @@ fn procedural_surface_plan(
         .owners
         .records
         .procedural_surfaces(construction.as_str())
-        .map(ProceduralSurface::definition)
+        .map(cadmpeg_ir::geometry::ProceduralSurface::definition)
         .map_or(Err(NoRecord::Kind), SurfaceRecord::of);
     match record {
         Ok(SurfaceRecord::Blend {

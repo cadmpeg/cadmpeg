@@ -650,8 +650,8 @@ fn written_support<'a>(
                 return false;
             }
             let written = index
-                .procedural_surfaces
-                .get(construction)
+                .records
+                .procedural_surfaces(construction.as_str())
                 .is_some_and(|procedural| {
                     written_construction(index, procedural.definition(), walk)
                 });
