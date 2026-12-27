@@ -120,7 +120,7 @@ pub fn write_pretty_json_erased(
     }
     match outcome {
         Ok(()) => Ok(()),
-        Err(ser_error) => Err(renderer.finish_error(ser_error).into()),
+        Err(ser_error) => Err(renderer.finish_error(&ser_error).into()),
     }
 }
 

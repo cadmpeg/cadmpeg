@@ -323,7 +323,7 @@ impl<S: PrettySink, H: PrettyHooks> PrettyRenderer<S, H> {
         }
     }
 
-    pub(crate) fn finish_error(&mut self, ser_error: SerError) -> RenderError {
+    pub(crate) fn finish_error(&mut self, ser_error: &SerError) -> RenderError {
         if let Some(value) = self.refused {
             return RenderError::NonFinite(value);
         }
@@ -524,6 +524,12 @@ impl<S: PrettySink, H: PrettyHooks> PrettyRenderer<S, H> {
         res
     }
 
+    fn abort_container(&mut self, bracket: &str, err: SerError) -> SerError {
+        match self.close_container(bracket) {
+            Ok(()) | Err(_) => err,
+        }
+    }
+
     #[inline]
     fn write_bytes_checked(&mut self, value: &[u8]) -> Result<(), SerError> {
         self.enter_depth()?;
@@ -531,9 +537,7 @@ impl<S: PrettySink, H: PrettyHooks> PrettyRenderer<S, H> {
         for &byte in value {
             self.begin_element()?;
             if let Err(err) = self.write_scalar_checked(byte) {
-                // discarded-value: returning the earlier scalar error after balancing the container.
-                let _ = self.close_container("]");
-                return Err(err);
+                return Err(self.abort_container("]", err));
             }
             self.end_element();
         }
@@ -569,14 +573,10 @@ impl<S: PrettySink, H: PrettyHooks> PrettyRenderer<S, H> {
             .write_json_str(variant)
             .map_err(|e| self.record_json_error(e))
         {
-            // discarded-value: returning the earlier write error after balancing the container.
-            let _ = self.close_container("}");
-            return Err(err);
+            return Err(self.abort_container("}", err));
         }
         if let Err(err) = self.push_str(": ") {
-            // discarded-value: returning the earlier write error after balancing the container.
-            let _ = self.close_container("}");
-            return Err(err);
+            return Err(self.abort_container("}", err));
         }
         let res = serialize(self, value);
         if res.is_ok() {
@@ -708,9 +708,16 @@ impl PrettyVecRenderer {
             return Err(RenderError::NonFinite(value));
         }
         if let Err(ser_error) = outcome {
-            return Err(self.finish_error(ser_error));
+            return Err(self.finish_error(&ser_error));
         }
         Ok(self.peak)
+    }
+
+    fn expect_infallible(result: Result<(), SerError>) {
+        debug_assert!(
+            result.is_ok(),
+            "Vec<u8> sink and () hooks are infallible: {result:?}"
+        );
     }
 
     pub(crate) fn render_into(
@@ -782,8 +789,7 @@ impl PrettyVecRenderer {
 
     #[inline]
     pub(crate) fn write_bool(&mut self, value: bool) {
-        // discarded-value: Vec<u8> sink and () hooks are infallible.
-        let _ = self.write_bool_checked(value);
+        Self::expect_infallible(self.write_bool_checked(value));
     }
 
     #[inline]
@@ -813,8 +819,7 @@ impl PrettyVecRenderer {
 
     #[inline]
     pub(crate) fn write_null(&mut self) {
-        // discarded-value: Vec<u8> sink and () hooks are infallible.
-        let _ = self.write_null_checked();
+        Self::expect_infallible(self.write_null_checked());
     }
 
     #[inline]
@@ -856,20 +861,17 @@ impl PrettyVecRenderer {
 
     #[inline]
     pub(crate) fn begin_seq(&mut self) {
-        // discarded-value: Vec<u8> sink and () hooks are infallible.
-        let _ = self.begin_seq_checked();
+        Self::expect_infallible(self.begin_seq_checked());
     }
 
     #[inline]
     pub(crate) fn begin_map(&mut self) {
-        // discarded-value: Vec<u8> sink and () hooks are infallible.
-        let _ = self.begin_map_checked();
+        Self::expect_infallible(self.begin_map_checked());
     }
 
     #[inline]
     pub(crate) fn begin_struct(&mut self, name: &'static str) {
-        // discarded-value: Vec<u8> sink and () hooks are infallible.
-        let _ = self.begin_struct_checked(name);
+        Self::expect_infallible(self.begin_struct_checked(name));
     }
 
     #[inline]
@@ -912,14 +914,12 @@ impl PrettyVecRenderer {
 
     #[inline]
     pub(crate) fn end_seq(&mut self) {
-        // discarded-value: Vec<u8> sink and () hooks are infallible.
-        let _ = self.close_container("]");
+        Self::expect_infallible(self.close_container("]"));
     }
 
     #[inline]
     pub(crate) fn end_object(&mut self) {
-        // discarded-value: Vec<u8> sink and () hooks are infallible.
-        let _ = self.close_container("}");
+        Self::expect_infallible(self.close_container("}"));
     }
 
     #[inline]

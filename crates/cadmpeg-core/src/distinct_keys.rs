@@ -76,6 +76,15 @@ struct OrderedSeq<S> {
     restated: bool,
 }
 
+struct SeqOps<S, K, V> {
+    existing: fn(&S, &K, &V) -> Option<bool>,
+    last: fn(&S) -> Option<&K>,
+    insert: fn(&mut S, K, V),
+    duplicate: fn(&K) -> String,
+    conflict: fn(&K) -> String,
+    unsorted: fn(&K) -> String,
+}
+
 impl<S> OrderedSeq<S> {
     fn new(state: S) -> Self {
         Self {
@@ -85,51 +94,39 @@ impl<S> OrderedSeq<S> {
         }
     }
 
-    fn finish<E: Error>(
-        self,
-        unsorted_note: &'static str,
-        restated_note: &'static str,
-    ) -> Result<S, E> {
+    fn finish(self, unsorted_note: &'static str, restated_note: &'static str) -> S {
         if self.unsorted {
             read_session::repair(Repair::Spelling, &|| unsorted_note.into());
         }
         if self.restated {
             read_session::repair(Repair::Spelling, &|| restated_note.into());
         }
-        Ok(self.state)
+        self.state
     }
 
-    fn step<'de, A: SeqAccess<'de>, K, V>(
+    fn step<'de, A: SeqAccess<'de>, K: Ord, V>(
         &mut self,
         key: K,
         value: V,
-        matches_existing: impl Fn(&S, &K, &V) -> Option<bool>,
-        last: impl Fn(&S) -> Option<&K>,
-        insert: impl FnOnce(&mut S, K, V),
-        duplicate_msg: impl FnOnce(&K) -> String,
-        conflict_msg: impl FnOnce(&K) -> String,
-        unsorted_msg: impl FnOnce(&K) -> String,
-    ) -> Result<(), A::Error>
-    where
-        K: Ord,
-    {
-        if let Some(equal) = matches_existing(&self.state, &key, &value) {
+        ops: &SeqOps<S, K, V>,
+    ) -> Result<(), A::Error> {
+        if let Some(equal) = (ops.existing)(&self.state, &key, &value) {
             if !read_session::active() {
-                return Err(A::Error::custom(duplicate_msg(&key)));
+                return Err(A::Error::custom((ops.duplicate)(&key)));
             }
             if !equal {
-                return Err(A::Error::custom(conflict_msg(&key)));
+                return Err(A::Error::custom((ops.conflict)(&key)));
             }
             self.restated = true;
             return Ok(());
         }
-        if last(&self.state).is_some_and(|last| key < *last) {
+        if (ops.last)(&self.state).is_some_and(|last| key < *last) {
             if !read_session::active() {
-                return Err(A::Error::custom(unsorted_msg(&key)));
+                return Err(A::Error::custom((ops.unsorted)(&key)));
             }
             self.unsorted = true;
         }
-        insert(&mut self.state, key, value);
+        (ops.insert)(&mut self.state, key, value);
         Ok(())
     }
 }
@@ -296,24 +293,25 @@ pub mod pairs {
 
             fn visit_seq<A: SeqAccess<'de>>(self, mut access: A) -> Result<Self::Value, A::Error> {
                 let mut seq = super::OrderedSeq::new(BTreeMap::new());
+                let ops = super::SeqOps {
+                    existing: |map: &BTreeMap<K, V>, key, value| {
+                        map.get(key).map(|held| held == value)
+                    },
+                    last: |map: &BTreeMap<K, V>| map.last_key_value().map(|(last, _)| last),
+                    insert: |map: &mut BTreeMap<K, V>, key, value| {
+                        map.insert(key, value);
+                    },
+                    duplicate: |key| format!("key {key:?} is stated twice"),
+                    conflict: |key| format!("key {key:?} is stated twice with different values"),
+                    unsorted: |key| format!("key {key:?} is out of key order"),
+                };
                 while let Some((key, value)) = access.next_element::<(K, V)>()? {
-                    seq.step::<A, K, V>(
-                        key,
-                        value,
-                        |map, key, value| map.get(key).map(|held| held == value),
-                        |map| map.last_key_value().map(|(last, _)| last),
-                        |map, key, value| {
-                            map.insert(key, value);
-                        },
-                        |key| format!("key {key:?} is stated twice"),
-                        |key| format!("key {key:?} is stated twice with different values"),
-                        |key| format!("key {key:?} is out of key order"),
-                    )?;
+                    seq.step::<A, K, V>(key, value, &ops)?;
                 }
-                seq.finish(
+                Ok(seq.finish(
                     "a pair map states its keys out of order",
                     "a pair map states a key twice with one value",
-                )
+                ))
             }
         }
 
@@ -363,24 +361,23 @@ pub mod set {
 
             fn visit_seq<A: SeqAccess<'de>>(self, mut access: A) -> Result<Self::Value, A::Error> {
                 let mut seq = super::OrderedSeq::new(BTreeSet::new());
+                let ops = super::SeqOps {
+                    existing: |set: &BTreeSet<T>, key, &()| set.contains(key).then_some(true),
+                    last: BTreeSet::last,
+                    insert: |set: &mut BTreeSet<T>, key, ()| {
+                        set.insert(key);
+                    },
+                    duplicate: |_| "a set states a member twice".into(),
+                    conflict: |_| "a set states a member twice".into(),
+                    unsorted: |_| "a set states a member out of order".into(),
+                };
                 while let Some(value) = access.next_element::<T>()? {
-                    seq.step::<A, T, ()>(
-                        value,
-                        (),
-                        |set, key, ()| set.contains(key).then_some(true),
-                        BTreeSet::last,
-                        |set, key, ()| {
-                            set.insert(key);
-                        },
-                        |_| "a set states a member twice".into(),
-                        |_| "a set states a member twice".into(),
-                        |_| "a set states a member out of order".into(),
-                    )?;
+                    seq.step::<A, T, ()>(value, (), &ops)?;
                 }
-                seq.finish(
+                Ok(seq.finish(
                     "a set states its members out of order",
                     "a set states a member twice",
-                )
+                ))
             }
         }
 
