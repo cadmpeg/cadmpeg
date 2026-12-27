@@ -112,7 +112,8 @@ fn semantic_writer_applies_design_edits_beside_geometry_edits() {
 
 #[test]
 fn semantic_writer_patches_resolved_feature_sketch_types() {
-    use crate::records::{FeatureInputClassRole, SketchInputKind};
+    use crate::classification::FeatureInputClassRole;
+    use crate::records::SketchInputKind;
 
     assert_eq!(
         serde_json::from_str::<SketchInputKind>(r#""curve""#).unwrap(),
@@ -186,7 +187,7 @@ fn semantic_writer_patches_resolved_feature_sketch_types() {
     assert_eq!(lane.relation_bindings.len(), 1);
     assert_eq!(
         lane.relation_bindings[0].family,
-        crate::records::FeatureInputRelationFamily::PointPointDistance
+        crate::classification::FeatureInputRelationFamily::PointPointDistance
     );
     assert_eq!(lane.relation_bindings[0].class_ref, lane.classes[3].id);
     assert_eq!(lane.relation_bindings[0].scalar_ref, lane.scalars[0].id);

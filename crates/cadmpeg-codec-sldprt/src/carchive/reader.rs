@@ -5,6 +5,11 @@
 //! ...), which take an absolute offset: a range past the end compares unequal
 //! rather than failing, while an index past the end fails.
 
+use crate::word::word_at;
+use crate::word::Word;
+use crate::word::CLASS_TAG_BIT;
+use crate::word::LONG_CLASS_TAG_BIT;
+use crate::word::LONG_TAG_WORD;
 use cadmpeg_core::text::lower_hex;
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
@@ -13,13 +18,13 @@ use std::sync::Arc;
 use cadmpeg_container::compression::inflate_zlib_exact_owned;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ExpandSpec, ResourceLimit, View};
 
-use super::declaration::declaration_at;
 use super::layered_map::LayeredMap;
-use super::word::{word_at, Word, CLASS_TAG_BIT, LONG_CLASS_TAG_BIT, LONG_TAG_WORD};
 use crate::archive::clipped;
 use crate::axis_tail::AxisTail;
+use crate::declaration::declaration_at;
 use crate::framed_string::{text_range, utf16_units, MARKER};
 use crate::layout::stream_end_trailer;
+use crate::sole::sole;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Stop {
@@ -137,6 +142,14 @@ pub(crate) struct Scale {
     pub(crate) factors: [f64; 3],
     pub(crate) center: ScaleCenter,
     pub(crate) bodies: Option<Vec<u32>>,
+}
+
+impl Scale {
+    /// Whether three numbers state scale factors. A negative factor reflects;
+    /// zero, a subnormal number and a number that is not finite are no factor.
+    pub(crate) fn is_stated(factors: [f64; 3]) -> bool {
+        factors.into_iter().all(f64::is_normal)
+    }
 }
 
 /// The point a `moScale_c` object scales about, by its center word
@@ -478,16 +491,6 @@ pub(crate) struct WalkedFaceHop {
 }
 
 impl WalkedFaceHop {
-    pub(crate) fn list(&self) -> Option<Vec<u32>> {
-        use crate::resolved_features::hops::{face_id_list, wrapper_list};
-        match &self.wraps {
-            None => face_id_list(&self.class, self.fid, self.ts, &self.own),
-            Some((inner, words)) => {
-                wrapper_list(&self.class, self.fid, self.ts, words, &inner.list()?)
-            }
-        }
-    }
-
     pub(crate) fn names_edge(&self) -> bool {
         self.class.ends_with(EDGE_IDENTITY_SUFFIX)
             || self.class == PROJECTED_LINE_IDENTITY
@@ -497,28 +500,11 @@ impl WalkedFaceHop {
                     .as_ref()
                     .is_some_and(|(inner, _)| inner.names_edge()))
     }
-
-    pub(crate) fn unlisted(&self) -> bool {
-        use crate::resolved_features::hops::{listed_class, own_words};
-        let listed = match &self.wraps {
-            None => own_words(&self.class).is_some(),
-            Some(_) => listed_class(&self.class),
-        };
-        !listed
-            || self
-                .wraps
-                .as_ref()
-                .is_some_and(|(inner, _)| inner.unlisted())
-    }
 }
 
 fn only_in<'a, T>(kept: &'a [(usize, T)], span: &std::ops::Range<usize>) -> Option<&'a T> {
     let first = kept.partition_point(|(at, _)| *at < span.start);
-    let mut held = kept[first..].iter().take_while(|(at, _)| *at < span.end);
-    match (held.next(), held.next()) {
-        (Some((_, entry)), None) => Some(entry),
-        _ => None,
-    }
+    sole(kept[first..].iter().take_while(|(at, _)| *at < span.end)).map(|(_, entry)| entry)
 }
 
 const FACE_IDENTITY_SUFFIX: &str = "SurfIdRep_c";
@@ -703,6 +689,8 @@ pub(crate) struct WalkedDraft {
     pub(crate) direction: Option<WalkedEntity>,
     /// The drafted faces, or the parting edges.
     pub(crate) members: Vec<Option<WalkedEntity>>,
+    /// The words before the parting edges, one for each edge.
+    pub(crate) sides: Vec<u16>,
 }
 
 /// What a component of a reference names in this part (`sldprt.md` §2.3), each face by its
@@ -808,6 +796,22 @@ pub(crate) struct BodyMotion {
     pub(crate) copies: Option<u32>,
     /// The point or the line that the feature turns about, where it names one.
     pub(crate) reference: Option<TurnReference>,
+    /// The number of bodies that the feature selects.
+    pub(crate) bodies: u16,
+    /// The mates that place the bodies, in their order.
+    pub(crate) mates: Vec<WalkedMate>,
+}
+
+/// A mate in the object of a move or copy of bodies.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WalkedMate {
+    pub(crate) class: String,
+    /// The number of the mate in the feature tree.
+    pub(crate) number: Option<u32>,
+    /// `1` for aligned, `2` for opposed and `0` for no sense.
+    pub(crate) alignment: Option<u16>,
+    /// The class of each reference and what it names.
+    pub(crate) entities: Vec<(String, Option<WalkedEntity>)>,
 }
 
 /// The point or the line that a move or copy of bodies turns about.
@@ -895,6 +899,8 @@ pub(crate) struct WalkedPlaneReference {
 pub(crate) struct WalkedPlane {
     /// The name of the plane.
     pub(crate) name: String,
+    /// The object number of the plane, where its object holds one.
+    pub(crate) number: Option<u32>,
     pub(crate) references: Vec<WalkedPlaneReference>,
 }
 
@@ -983,6 +989,8 @@ pub(crate) struct WalkedRadius {
     pub(crate) edge: Option<WalkedEntity>,
 }
 
+/// The size of a variable fillet on one of its edges.
+const EDGE_DIMENSION: &str = "moEdgeDim_c";
 const LIST_OWNERS: &[&str] = &["Chamfer_c", "Fillet_c", "VarFillet_c", "moShell_c"];
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1187,6 +1195,8 @@ pub(crate) struct PatternSeedList {
     pub(crate) axis: Option<([f64; 7], u8)>,
     pub(crate) axis_line: bool,
     pub(crate) other_sources: bool,
+    /// The u16 after the seed lists of a sketch-driven pattern.
+    pub(crate) copy_word: Option<u16>,
     pub(crate) mirror_plane: Option<PlaneObject>,
     pub(crate) body_sources: Option<(usize, usize)>,
     pub(crate) axis_reference: Option<usize>,
@@ -1826,13 +1836,12 @@ impl<'b> Reader<'b> {
                             head = head.get("n");
                         }
                         head.get("name").as_str().and_then(|name| {
-                            let mut matching = self.positions.iter().filter(|(_, at)| {
+                            let matching = self.positions.iter().filter(|(_, at)| {
                                 self.names
                                     .get(at)
                                     .is_some_and(|candidate| candidate == name)
                             });
-                            let (&index, _) = matching.next()?;
-                            matching.next().is_none().then_some(index)
+                            sole(matching).map(|(&index, _)| index)
                         })
                     }
                     Ptr::Null => None,
@@ -1855,6 +1864,7 @@ impl<'b> Reader<'b> {
             directions: [None, None],
             body_carrier: None,
             other_sources: false,
+            copy_word: None,
             mirror_plane: None,
             reverse: None,
             table_pattern: None,
@@ -1866,6 +1876,12 @@ impl<'b> Reader<'b> {
         self.pattern_seeds
             .last_mut()
             .filter(|list| list.at == owner)
+    }
+
+    pub(crate) fn note_pattern_copy_word(&mut self, word: Option<u16>) {
+        if let Some(list) = self.open_pattern_list() {
+            list.copy_word = word;
+        }
     }
 
     pub(crate) fn note_pattern_body_helper(&mut self, helper_byte: u8) {
@@ -2476,10 +2492,12 @@ impl<'b> Reader<'b> {
         }
     }
 
-    /// The place in `nested_features` of the datum in place whose object ends here.
-    pub(crate) fn closed_datum(&self) -> Option<usize> {
-        let last = self.nested_features.last()?;
-        (last.headed && last.end == self.p).then(|| self.nested_features.len() - 1)
+    /// The place in `nested_features` of the datum in place whose object ends at `at`. The objects
+    /// of the features that hold it can end there too.
+    pub(crate) fn closed_datum(&self, at: usize) -> Option<usize> {
+        let nested = self.nested_features.iter().enumerate().rev();
+        let mut ended = nested.take_while(|(_, own)| own.end == at);
+        ended.find(|(_, own)| own.headed).map(|(place, _)| place)
     }
 
     /// Let the datum `datum` hold what the walk read after its object: its data and the features
@@ -2489,10 +2507,11 @@ impl<'b> Reader<'b> {
         let Some([datum, after @ ..]) = held else {
             return;
         };
-        datum.end = self.p;
+        let from = std::mem::replace(&mut datum.end, self.p);
         if let Some(number) = self.feature_numbers.get(&datum.at) {
             let holder = datum.parent;
-            for inner in after.iter_mut().filter(|inner| inner.parent == holder) {
+            let held = |inner: &&mut NestedFeature| inner.parent == holder && inner.at >= from;
+            for inner in after.iter_mut().filter(held) {
                 inner.parent = *number;
             }
         }
@@ -2525,6 +2544,8 @@ impl<'b> Reader<'b> {
             .checked_add(1)
             .ok_or_else(|| bad("archive object depth overflows"))?;
         self.open.push((class.clone(), at));
+        let data = super::rules::feature::ref_plane::is_plane_data(&class);
+        let datum = data.then(|| self.closed_datum(at)).flatten();
         let value = rule(self);
         self.open.pop();
         drop(guard);
@@ -2535,6 +2556,7 @@ impl<'b> Reader<'b> {
             self.ends.insert(at, self.p);
         }
         self.note_nested(&class, at);
+        self.extend_datum(datum);
         if &*class == PLANE_CLASS {
             let feature = value
                 .get("fid")
@@ -2549,6 +2571,9 @@ impl<'b> Reader<'b> {
                     feature,
                 },
             );
+        }
+        if BODY_CLASSES.contains(&&*class) {
+            self.ends.insert(at, self.p);
         }
         if ENTITY_CLASSES.contains(&&*class) {
             let entity = self.entity(&class, at, &value).or_else(|| {
@@ -2704,8 +2729,7 @@ impl<'b> Reader<'b> {
         };
         let read = self.trace.iter().rev();
         let inside = read.take_while(|object| object.at > at);
-        let mut lengths = inside.filter(|object| &*object.class == "moLengthParameter_c");
-        let length = lengths.next().filter(|_| lengths.next().is_none());
+        let length = sole(inside.filter(|object| &*object.class == "moLengthParameter_c"));
         let Some(name) = length
             .and_then(|object| self.names.get(&object.at))
             .cloned()
@@ -2737,9 +2761,13 @@ impl<'b> Reader<'b> {
     }
 
     pub(crate) fn note_fillet_member(&mut self, at: usize, member: &Ptr) {
-        let named = self
-            .pointed_at(at, member)
-            .and_then(|at| self.entities.get(&at).cloned().flatten());
+        let named = if member.obj_class() == Some(EDGE_DIMENSION) {
+            // The object of a size on an edge holds the edge.
+            self.entity_in(at..self.p).filter(WalkedEntity::is_edge)
+        } else {
+            self.pointed_at(at, member)
+                .and_then(|at| self.entities.get(&at).cloned().flatten())
+        };
         if let Some(list) = self.fillet_lists.last_mut() {
             list.members.push(named);
         }

@@ -30,8 +30,8 @@ const ATTRIBUTE_BODY_BYTES: &str = "model_stream_bytes";
 pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Decoded, CodecError> {
     let package = Package::open(ctx, root)?;
     let member = package.model(ctx)?;
-    let wrapper = stream::read_wrapper(member)?;
-    let classification = crate::dialect::classify(Some(&wrapper.version));
+    let version = stream::declared_version(member);
+    let classification = crate::dialect::classify(version.as_ref());
     let grammar = classification.grammar;
     let mut losses: Vec<_> = package
         .recovery_loss()
@@ -39,21 +39,23 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
         .chain(package.duplicate_loss())
         .chain(classification.loss)
         .collect();
-    let mut attributes = BTreeMap::from([
-        (
-            cadmpeg_core::nonblank_const!(ATTRIBUTE_MEMBERS),
-            package.member_count().to_string(),
-        ),
-        (
+    let mut attributes = BTreeMap::from([(
+        cadmpeg_core::nonblank_const!(ATTRIBUTE_MEMBERS),
+        package.member_count().to_string(),
+    )]);
+    if let Some(version) = &version {
+        attributes.insert(
             cadmpeg_core::nonblank_const!(ATTRIBUTE_HSF_VERSION),
-            wrapper.version.text().to_owned(),
-        ),
-    ]);
+            version.text().to_owned(),
+        );
+    }
     let mut model_body = None;
     let mut parsed_header = None;
     let mut given_up = Vec::new();
     if !ctx.container_only() {
-        match stream::parse_with_wrapper(ctx, member, &wrapper) {
+        let model = stream::read_wrapper(member)
+            .and_then(|wrapper| stream::parse_with_wrapper(ctx, member, &wrapper));
+        match model {
             Ok(model) => {
                 if !model.tail_is_observed() {
                     losses.push(EdrawingsLossCode::StreamTrailingBytes.note(format!(
@@ -165,12 +167,7 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
         }
     }
     let mut source_fidelity = SourceFidelity::for_root(root);
-    losses.extend(GivenUpPart::commit_all(
-        given_up,
-        ctx,
-        &mut ir,
-        &mut source_fidelity,
-    )?);
+    GivenUpPart::commit_all(given_up, ctx, &mut ir, &mut source_fidelity, &mut losses)?;
     Ok(Decoded {
         ir,
         body: {

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::carchive::walk_of;
 use crate::test_support::design;
 use crate::test_support::history::{authored_temporary_axis, component_face};
 use cadmpeg_ir::design::construction::{
@@ -25,7 +26,10 @@ use cadmpeg_test_support::ids::mint;
 use super::{
     assert_no_design_findings, objects, part_with_history, timeline_feature, typed_timeline_with,
 };
-use crate::carchive::reader::{PatternBodyCarrier, WalkedEntity, WalkedMirror};
+use crate::carchive::reader::{
+    PatternBodyCarrier, PlaneRelation, WalkedEntity, WalkedMirror, WalkedPlane,
+    WalkedPlaneReference,
+};
 use crate::carchive::PatternSeeds as SeedList;
 use crate::loss::SldprtLossCode;
 use crate::records::FeatureInputSurfaceSelection;
@@ -64,6 +68,7 @@ struct Stored<'a> {
     face: bool,
     reverse: Option<[bool; 2]>,
     mirror: Option<WalkedEntity>,
+    planes: Vec<WalkedPlane>,
     lines: Vec<[f64; 7]>,
     bodies: Vec<u32>,
 }
@@ -144,6 +149,7 @@ fn pattern(
         reverse: stored.reverse,
         table_pattern: None,
         other_sources: false,
+        copy_word: None,
     };
     let walked = WalkedPatterns::from([(native.feature_input_lanes[0].id.clone(), vec![list])]);
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
@@ -155,7 +161,8 @@ fn pattern(
         name: "Pattern1".into(),
         plane: plane.clone(),
     });
-    exact.insert_mirrors(&lane.id, mirrors.collect());
+    walk_of(&mut exact, &lane.id).mirrors = mirrors.collect();
+    walk_of(&mut exact, &lane.id).plane_references = stored.planes;
     objects.witnessed.exact_profiles = &exact;
     let record = &native.feature_histories[0].features[1];
     let mut operands = stored.operands;
@@ -610,6 +617,46 @@ fn a_mirror_takes_the_face_that_its_plane_reference_names() {
     }
 }
 
+/// The history can hold no plane with the number of a mirror plane. The mirror then states the
+/// references that place the plane. An angle belongs to a dimension of the plane, which no feature
+/// states.
+#[test]
+fn a_mirror_states_the_references_of_a_plane_without_a_feature() {
+    let midway = PlaneRelation::Midway;
+    for (own, relation, face, read) in [
+        (50, midway, 8, true),
+        (51, midway, 8, false),
+        (50, midway, 999, false),
+        (50, PlaneRelation::Angle(0.5), 8, false),
+        // A record that is no plane can have the number of the plane.
+        (8, midway, 8, true),
+    ] {
+        let reference = |local| WalkedPlaneReference {
+            relation: Some(relation),
+            entity: Some(WalkedEntity::Face(vec![40, face, 7, 0, local, 0])),
+        };
+        let stored = Stored {
+            mirror: Some(WalkedEntity::Datum(if own == 8 { 8 } else { 50 })),
+            planes: vec![WalkedPlane {
+                name: "Plane1".to_owned(),
+                number: Some(own),
+                references: vec![reference(1), reference(2)],
+            }],
+            ..Stored::default()
+        };
+        pattern("moMirrorSolid_c", &[], stored, |pattern, _, _| {
+            let PatternLayout::Mirror(layout) = &pattern.layout else {
+                panic!("the layout is a mirror");
+            };
+            let [input] = &layout.plane.inputs[..] else {
+                panic!("one input")
+            };
+            let between = input.role.as_ref().map(|role| &role.relation) == Some(&Relation::Midway);
+            assert_eq!((between, reference_unread(&layout.plane)), (read, !read));
+        });
+    }
+}
+
 #[test]
 fn the_count_of_a_pattern_is_an_integer_parameter() {
     let ir = part_with_history(
@@ -715,6 +762,7 @@ fn a_mirror_plane_names_its_walked_datum_plane() {
         directions: [None, None],
         body_carrier: None,
         other_sources: false,
+        copy_word: None,
     };
     let walked = WalkedPatterns::from([(native.feature_input_lanes[0].id.clone(), vec![list])]);
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
@@ -872,9 +920,9 @@ fn copied_about(
         let turn = std::f64::consts::TAU * f64::from(instance) / 4.0;
         let surface = SurfaceId::mint(format!("sldprt:test:surface#hole{instance}")).unwrap();
         let face = FaceId::mint(format!("sldprt:test:face#hole{instance}")).unwrap();
-        ir.geometry.surfaces.push(Surface {
-            id: surface.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+        ir.geometry.surfaces.push(Surface::new(
+            surface.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
                 CylinderSurface::try_new(
                     Point3::new(
                         centre[0] + 10.0 * turn.cos(),
@@ -887,18 +935,14 @@ fn copied_about(
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        });
-        ir.geometry.faces.push(Face {
-            id: face.clone(),
-            shell: mint::<ShellId>("sldprt:test:shell#0"),
+        ));
+        ir.geometry.faces.push(Face::new(
+            face.clone(),
+            mint::<ShellId>("sldprt:test:shell#0"),
             surface,
-            sense: Sense::Reversed,
-            loops: FaceLoops::unspecified(Vec::new()),
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+            Sense::Reversed,
+            FaceLoops::unspecified(Vec::new()),
+        ));
         let mut values = Vec::new();
         if instance > 0 {
             values.extend([52, 30, 200, 0, instance]);
@@ -926,13 +970,14 @@ fn copied_about(
         reverse: None,
         table_pattern: None,
         other_sources: false,
+        copy_word: None,
     };
     let walked = WalkedPatterns::from([(native.feature_input_lanes[0].id.clone(), vec![list])]);
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
     objects.witnessed.patterns = &walked;
     let datums = crate::resolved_features::datums::Datums::default();
     let read = crate::design_read::DesignRead {
-        nodes: crate::design_read::nodes::read(
+        nodes: crate::node_read::read(
             &native.feature_histories,
             &datums,
             &native.feature_input_lanes,
@@ -1408,6 +1453,7 @@ fn face_roster(
                 reverse: None,
                 table_pattern: None,
                 other_sources: false,
+                copy_word: None,
             }],
         );
     }
@@ -1428,7 +1474,7 @@ fn face_roster(
     };
     let datums = crate::resolved_features::datums::Datums::default();
     let read = crate::design_read::DesignRead {
-        nodes: crate::design_read::nodes::read(
+        nodes: crate::node_read::read(
             &native.feature_histories,
             &datums,
             &native.feature_input_lanes,

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Borrowed identity index over a complete CAD model.
 
-pub(crate) mod identities;
+pub mod identities;
 pub mod records;
 
 use identities::{hash_str, FlatStrMap};
@@ -274,7 +274,7 @@ macro_rules! define_model_index {
             curve_use_hulls: OnceLock<HashMap<&'a str, Option<[f64; 2]>, FastBuildHasher>>,
             edge_ranges: OnceLock<HashMap<&'a str, Option<crate::units::FiniteVector<2>>, FastBuildHasher>>,
             vertex_positions: OnceLock<HashMap<&'a str, (Point3, Option<f64>), FastBuildHasher>>,
-            single_use_edges: OnceLock<HashMap<&'a str, bool, FastBuildHasher>>,
+            single_use_edges: OnceLock<HashMap<&'a str, (), FastBuildHasher>>,
             child_lists: OnceLock<crate::topology::ChildLists<'a>>,
             procedural: OnceLock<ProceduralLookups<'a>>,
             identities: OnceLock<IdentityUniverse<'a>>,
@@ -302,7 +302,7 @@ macro_rules! define_model_index {
                 Self::with_identity_sources(ir, true, additional, None)
             }
 
-            pub(crate) fn with_native_unknowns(
+            pub fn with_native_unknowns(
                 ir: &'a CadIr,
                 format: &'a str,
                 records: &'a [crate::unknown::UnknownRecord],
@@ -311,7 +311,7 @@ macro_rules! define_model_index {
                 Self::with_identity_sources(ir, true, std::iter::empty(), Some((format, records, order)))
             }
 
-            pub(crate) fn native_view(&self) -> crate::native::view::NativeView<'a> {
+            pub fn native_view(&self) -> crate::native::view::NativeView<'a> {
                 crate::native::view::NativeView::new(self.ir, self.native_unknowns)
             }
 
@@ -346,7 +346,7 @@ macro_rules! define_model_index {
                 self.procedural();
             }
 
-            pub(crate) fn warm_identities(&self) {
+            pub fn warm_identities(&self) {
                 if self.identity_slots() >= PARALLEL_UNIVERSE {
                     self.identity_universe();
                 }
@@ -488,15 +488,9 @@ macro_rules! define_model_index {
             /// Whether exactly one coedge of the model uses `edge`.
             pub fn edge_has_one_use(&self, edge: &str) -> bool {
                 self.single_use_edges.get_or_init(|| {
-                    let mut single = HashMap::default();
-                    for coedge in &self.ir.geometry.coedges {
-                        single
-                            .entry(coedge.edge.as_str())
-                            .and_modify(|single| *single = false)
-                            .or_insert(true);
-                    }
-                    single
-                }).get(edge) == Some(&true)
+                    let coedges = self.ir.geometry.coedges.iter();
+                    cadmpeg_core::decode::unique_entries(coedges.map(|coedge| (coedge.edge.as_str(), ())))
+                }).contains_key(edge)
             }
 
             fn identity_universe(&self) -> &IdentityUniverse<'a> {
@@ -560,7 +554,7 @@ macro_rules! define_model_index {
                 IdentityUniverse { shards: built.into_iter().map(|(shard, _)| shard).collect(), distinct }
             }
 
-            pub(crate) fn native_record_owns(&self, identity: &str) -> bool {
+            pub fn native_record_owns(&self, identity: &str) -> bool {
                 self.identity_universe().owner(identity).is_some_and(|owner| owner.native)
             }
 
@@ -570,7 +564,7 @@ macro_rules! define_model_index {
                 self.identity_universe().owner(identity).and_then(|owner| owner.kind)
             }
 
-            pub(crate) fn entity_identities_distinct(&self) -> bool {
+            pub fn entity_identities_distinct(&self) -> bool {
                 self.identity_universe().distinct
             }
 

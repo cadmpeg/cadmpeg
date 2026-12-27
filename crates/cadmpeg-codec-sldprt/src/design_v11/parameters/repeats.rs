@@ -9,14 +9,13 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use cadmpeg_core::text::NonBlankString;
-
 use super::Decoded;
-use crate::history::bind::{repeats_sketch_record, sketch_alias_base_name};
+use crate::history::bind::sketch_alias_base_name;
 use crate::records::{Feature, FeatureHistory, FeatureInputLane};
 use crate::resolved_features::edge_flanges::EdgeFlange;
 use crate::resolved_features::profiles::ExactProfiles;
 use crate::resolved_features::scalars::FeatureObjects;
+use crate::sole::sole;
 
 const SKETCH_TAG: &str = "Sketch";
 
@@ -25,37 +24,25 @@ impl<'a> Decoded<'a> {
         for history in histories {
             let mut records = history.features.iter().collect::<Vec<_>>();
             records.sort_by_key(|record| record.ordinal);
-            let mut sketches = HashMap::<_, Vec<_>>::new();
-            for &record in records.iter().filter(|record| record.xml_tag == SKETCH_TAG) {
-                sketches
-                    .entry(record.name.as_str())
-                    .or_default()
-                    .push(record);
-            }
-            for &record in &records {
-                if let Some(base) = aliased(record, &sketches) {
-                    self.take_scalars(record, base);
-                }
-            }
-            for pair in records.windows(2) {
-                if let [sketch, consumer] = pair {
-                    if shows_sketch(consumer, sketch) {
-                        self.take_scalars(consumer, sketch);
-                    }
+            for (index, &record) in records.iter().enumerate() {
+                if let Some(source) = shown_again(record, &records[..index]) {
+                    self.take_scalars(record, source);
                 }
             }
         }
     }
 
     fn take_scalars(&mut self, record: &'a Feature, source: &Feature) {
-        for name in record.parameters.keys().map(NonBlankString::as_str) {
-            if self.named.contains_key(&(record.id.as_str(), name)) {
+        for (name, text) in &record.parameters {
+            let own = (record.id.as_str(), name.as_str());
+            if self.named.contains_key(&own) || source.parameters.get(name) != Some(text) {
                 continue;
             }
-            if let Some(scalars) = self.named.get(&(source.id.as_str(), name)).cloned() {
-                self.named.insert((record.id.as_str(), name), scalars);
-                if self.numbered.contains(&(source.id.as_str(), name)) {
-                    self.numbered.insert((record.id.as_str(), name));
+            let shown = (source.id.as_str(), name.as_str());
+            if let Some(scalars) = self.named.get(&shown).cloned() {
+                self.named.insert(own, scalars);
+                if self.numbered.contains(&shown) {
+                    self.numbered.insert(own);
                 }
             }
         }
@@ -116,11 +103,7 @@ pub(in crate::design_v11) fn shown_records<'a>(
         let mut records = history.features.iter().collect::<Vec<_>>();
         records.sort_by_key(|record| record.ordinal);
         for (index, &record) in records.iter().enumerate() {
-            let earlier = &records[..index];
-            let source = consumed(record, earlier)
-                .or_else(|| base(record, earlier))
-                .or_else(|| detached(record, earlier));
-            if let Some(source) = source {
+            if let Some(source) = shown_again(record, &records[..index]) {
                 shown
                     .entry(record.id.as_str())
                     .or_default()
@@ -195,20 +178,28 @@ fn numbered(histories: &[FeatureHistory]) -> BTreeMap<u32, &Feature> {
         .collect()
 }
 
+/// The sketch among the `earlier` records whose dimensions `record` shows again.
+fn shown_again<'a>(record: &Feature, earlier: &[&'a Feature]) -> Option<&'a Feature> {
+    consumed(record, earlier)
+        .or_else(|| base(record, earlier))
+        .or_else(|| detached(record, earlier))
+}
+
 fn consumed<'a>(record: &Feature, earlier: &[&'a Feature]) -> Option<&'a Feature> {
     let sketch = *earlier
         .iter()
         .rev()
         .find(|other| other.input_class.as_deref() != Some(TRANSFORM_FOLDER_CLASS))?;
-    if record.xml_tag == SKETCH_TAG
-        || sketch.xml_tag != SKETCH_TAG
-        || sketch.content.is_empty()
-        || sketch.parameters.is_empty()
+    if record.xml_tag == SKETCH_TAG || sketch.xml_tag != SKETCH_TAG || sketch.parameters.is_empty()
     {
         return None;
     }
-    let mut runs = record.content.windows(sketch.content.len());
-    let run = runs.any(|run| run == sketch.content);
+    let length = sketch.content.len();
+    let run = length > 0
+        && record
+            .content
+            .windows(length)
+            .any(|run| run == sketch.content);
     let mut dimensions = sketch.parameters.iter();
     let texts = dimensions.all(|(name, text)| record.parameters.get(name) == Some(text));
     (run || texts).then_some(sketch)
@@ -231,53 +222,31 @@ fn detached<'a>(record: &Feature, earlier: &[&'a Feature]) -> Option<&'a Feature
     })
 }
 
+/// The one sketch that states the same dimensions as `record`. The classes do not have to agree:
+/// an alias of a 3D sketch has the class of a planar one, and its numbers are still those of its
+/// base. `history::bind::repeats_sketch_record` compares them because it decides more, that the
+/// alias has the contours of its base.
 fn one_equal<'a>(
     record: &Feature,
     earlier: &[&'a Feature],
     named: impl Fn(&Feature) -> bool,
 ) -> Option<&'a Feature> {
-    let mut sketches = earlier.iter().copied().filter(|other| {
+    sole(earlier.iter().copied().filter(|other| {
         other.xml_tag == SKETCH_TAG
             && !other.parameters.is_empty()
             && other.parameters == record.parameters
             && other.content == record.content
             && named(other)
-    });
-    let sketch = sketches.next()?;
-    sketches.next().is_none().then_some(sketch)
-}
-
-fn aliased<'a>(
-    record: &Feature,
-    sketches: &HashMap<&str, Vec<&'a Feature>>,
-) -> Option<&'a Feature> {
-    if record.xml_tag != SKETCH_TAG {
-        return None;
-    }
-    let mut bases = sketches
-        .get(sketch_alias_base_name(&record.name)?)?
-        .iter()
-        .copied()
-        .filter(|base| repeats_sketch_record(record, base));
-    let base = bases.next()?;
-    bases.next().is_none().then_some(base)
-}
-
-fn shows_sketch(consumer: &Feature, sketch: &Feature) -> bool {
-    sketch.xml_tag == SKETCH_TAG
-        && consumer.xml_tag != SKETCH_TAG
-        && consumer.ordinal.checked_sub(1) == Some(sketch.ordinal)
-        && !consumer.parameters.is_empty()
-        && consumer.parameters == sketch.parameters
-        && consumer.content == sketch.content
+    }))
 }
 
 #[cfg(test)]
 mod tests {
     use std::collections::{BTreeMap, HashMap};
 
+    use cadmpeg_core::text::NonBlankString;
+
     use super::super::{Decoded, NamedScalar};
-    use super::NonBlankString;
     use crate::records::{Feature, FeatureHistory};
 
     fn record(ordinal: u32, tag: &str, name: &str, dimensions: &[(&str, &str)]) -> Feature {
@@ -371,12 +340,14 @@ mod tests {
             held(vec![base(), record(2, "Feature", "Own", &SHOWN)], "Own"),
             [Some(0.5), Some(0.033)]
         );
+        let boss = record(2, "Feature", "Boss", &[]);
         for later in [
-            record(3, "Feature", "Split", &SHOWN),
-            record(2, "Feature", "Split", &SHOWN[..1]),
-            record(2, "Sketch", "Split", &SHOWN),
+            vec![boss, record(3, "Feature", "Split", &SHOWN)],
+            vec![record(2, "Feature", "Split", &SHOWN[..1])],
+            vec![record(2, "Sketch", "Split", &SHOWN)],
         ] {
-            assert_eq!(held(vec![base(), later], "Split"), [None, None]);
+            let records = std::iter::once(base()).chain(later).collect();
+            assert_eq!(held(records, "Split"), [None, None]);
         }
     }
 
@@ -386,6 +357,17 @@ mod tests {
         record.input_class = class.map(str::to_owned);
         record.content = content.iter().map(item).collect();
         record
+    }
+
+    #[test]
+    fn a_feature_after_the_folder_of_a_sketch_holds_the_scalars_of_the_sketch() {
+        let sketch = listed(record(1, "Sketch", "Base", &SHOWN), None, &["D2", "D1"]);
+        let class = Some(super::TRANSFORM_FOLDER_CLASS);
+        let folder = listed(record(2, "Feature", "Folder", &[]), class, &[]);
+        let own = [("D1", "28"), ("D2", "33"), ("D4", "90°")];
+        let bend = record(3, "Feature", "Bend", &own);
+        let bend = listed(bend, Some("moOneBend_c"), &["D2", "D1", "D4"]);
+        assert_eq!(held(vec![sketch, folder, bend], "Bend"), BOTH);
     }
 
     fn sources(records: Vec<Feature>, flanges: &[super::EdgeFlange]) -> Vec<String> {

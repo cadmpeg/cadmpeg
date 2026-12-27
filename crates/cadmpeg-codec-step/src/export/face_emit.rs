@@ -11,30 +11,33 @@ use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_ir::eval::approximation;
 use cadmpeg_ir::eval::end_order::{sense_from_inside, EndMisses};
-use cadmpeg_ir::geometry::analytic::{unsigned::UnsignedChart, SphereSurface};
+use cadmpeg_ir::geometry::analytic::SphereSurface;
 use cadmpeg_ir::geometry::helix::{HelixCurveConstruction, HelixSurfaceConstruction};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
 use cadmpeg_ir::geometry::periods::LoopWalk;
 use cadmpeg_ir::geometry::procedural_curves::{DirectedParameterRange, ProceduralCurveDefinition};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+use cadmpeg_ir::geometry::surface_payloads::SubsetSurfaceConstruction;
 use cadmpeg_ir::geometry::{
     CompositeCurveSegment, CompositeCurveTransition, Curve, CurveGeometry, ProceduralCurve,
     ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
 };
 use cadmpeg_ir::identity_hash::FastBuildHasher;
-use cadmpeg_ir::ids::{BodyId, EdgeId, LoopId, ShellId};
+use cadmpeg_ir::ids::{BodyId, EdgeId, LoopId, ShellId, SurfaceId};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::edge_balance::EdgeBalance;
 use cadmpeg_ir::topology::loop_order::loop_order;
 use cadmpeg_ir::topology::{
     Body, ChildLists, Coedge, Edge, Face, Loop, LoopBoundary, LoopBoundaryRole, Point, Sense,
     Shell, Vertex,
 };
+use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::DirectionAboveEpsilon;
 use cadmpeg_ir::CadIr;
+use cadmpeg_lower::point_uses::span_samples;
 
 use super::closed_surfaces;
 use super::closed_surfaces::spindle::Spindle;
@@ -44,10 +47,11 @@ use super::natural_bound;
 use super::pcurves;
 use super::{
     is_neutral_extrusion, single_vertex, will_emit_procedural_curve, will_emit_procedural_surface,
-    FastMap, FastSet, PcurveEnds, PcurveUse, SeamRing, WrittenAnalyticSurface, WrittenSurface,
+    Chart, FastMap, FastSet, PcurveEnds, PcurveUse, SeamRing, Side, WrittenAnalyticSurface,
+    WrittenSurface,
 };
 use crate::dialect::StepSchema;
-use crate::geometry;
+use crate::geometry::{self, SectionArc};
 use crate::loss::StepLossCode;
 use crate::writer::{push_ref, push_refs, Emitter, Ref, StepEmit};
 
@@ -122,10 +126,6 @@ impl<'a, T> ArenaMap<'a, T> {
     pub(super) fn contains_key(&self, key: &str) -> bool {
         self.0.contains_key(key)
     }
-
-    pub(super) fn values(&self) -> impl Iterator<Item = &'a T> + '_ {
-        self.0.values().map(|&(_, item)| item)
-    }
 }
 
 pub(crate) struct ModelTables<'a> {
@@ -161,38 +161,27 @@ pub(crate) struct ModelTables<'a> {
     pub(super) zero_area_faces: BTreeSet<&'a str>,
     pub(super) omitted_prototype_bodies: FastSet<BodyId>,
     pub(super) precomputed_directed_ranges: FastMap<(&'a str, usize), Option<[f64; 2]>>,
-    pub(super) surface_faces: OnceLock<FastMap<&'a str, Vec<&'a Face>>>,
+    pub(super) surface_faces: OnceLock<FastMap<&'a str, Vec<SurfaceUse<'a>>>>,
 }
 
 impl<'a> ModelTables<'a> {
-    pub(super) fn declared_side(&self, surface: &str) -> (Option<UnsignedChart>, bool) {
-        let (mut surface, mut of_part) = (surface, false);
+    /// The side that the record of a surface gets.
+    pub(super) fn declared_side(&self, surface: &str) -> Side {
+        let mut surface = surface;
+        let mut constructions = Vec::new();
         for _ in 0..=self.procedural_surfaces.len() {
+            let source = self.procedural_surfaces.get(surface).copied();
+            let definition = source.map(ProceduralSurface::definition);
+            if let Some(support) = definition.and_then(support_of) {
+                constructions.extend(definition);
+                surface = support.as_str();
+                continue;
+            }
             let solved = self
                 .surfaces
                 .get(surface)
                 .and_then(|surface| surface.geometry.solved())
                 .map(SolvedSurfaceGeometry::unplaced);
-            let source = self.procedural_surfaces.get(surface).copied();
-            let definition = source.map(ProceduralSurface::definition);
-            let over = match definition {
-                Some(ProceduralSurfaceDefinition::Subset(subset)) => {
-                    of_part = true;
-                    Some(subset.support())
-                }
-                Some(
-                    ProceduralSurfaceDefinition::CurveBounded { support, .. }
-                    | ProceduralSurfaceDefinition::Replica {
-                        source: support, ..
-                    },
-                ) => Some(support),
-                Some(definition) => definition.uniform_offset().map(|(support, _)| support),
-                None => None,
-            };
-            if let Some(support) = over {
-                surface = support.as_str();
-                continue;
-            }
             let stated = definition.is_some_and(|definition| {
                 will_emit_procedural_surface(
                     &self.model_index,
@@ -205,21 +194,48 @@ impl<'a> ModelTables<'a> {
                     ProceduralSurfaceDefinition::DegenerateTorus { .. }
                 )
             });
-            let Some(solved) = solved.filter(|_| !stated) else {
-                break;
-            };
-            let chart = solved.unsigned().1.filter(|_| !of_part);
-            let reversed =
-                matches!(solved, SolvedSurfaceGeometry::Nurbs(nurbs) if nurbs.normal_reversed());
-            return (chart, reversed);
+            let side = solved.filter(|_| !stated).map(Side::of_carrier);
+            return constructions
+                .into_iter()
+                .rev()
+                .fold(side.unwrap_or_default(), |side, definition| {
+                    side_over(definition, side)
+                });
         }
-        (None, false)
+        Side::default()
     }
 
     pub(super) fn set_member_has_normal_of(&self, face: &Face) -> bool {
-        let (chart, reversed) = self.declared_side(face.surface.as_str());
-        let mirrored = chart.is_some_and(UnsignedChart::reverses_normal);
-        (face.sense == Sense::Forward) == (reversed == mirrored)
+        let side = self.declared_side(face.surface.as_str());
+        (face.sense == Sense::Forward) != side.reversed_normal
+    }
+
+    /// The faces on a surface, and those on a surface constructed over it.
+    pub(super) fn faces_over(&self, surface: &str) -> &[SurfaceUse<'a>] {
+        let surface_faces = self.surface_faces.get_or_init(|| {
+            let mut surface_faces = FastMap::<&'a str, Vec<SurfaceUse<'a>>>::default();
+            for face in &self.ir.geometry.faces {
+                let mut surface = face.surface.as_str();
+                let mut use_ = SurfaceUse {
+                    face,
+                    to_surface: Transform::identity(),
+                    offset: 0.0,
+                    ranges: None,
+                    arc: None,
+                };
+                for _ in 0..=self.procedural_surfaces.len() {
+                    surface_faces.entry(surface).or_default().push(use_);
+                    let definition = self.procedural_surfaces.get(surface).copied();
+                    let Some(over) = definition.and_then(|surface| use_.over(surface.definition()))
+                    else {
+                        break;
+                    };
+                    (use_, surface) = over;
+                }
+            }
+            surface_faces
+        });
+        surface_faces.get(surface).map_or(&[], Vec::as_slice)
     }
 
     pub(super) fn elliptical_cone_extent(
@@ -238,66 +254,83 @@ impl<'a> ModelTables<'a> {
         let mut low = f64::INFINITY;
         let mut high = f64::NEG_INFINITY;
         let mut section = Vec::new();
-        let surface_faces = self.surface_faces.get_or_init(|| {
-            let mut surface_faces = FastMap::<&'a str, Vec<&'a Face>>::default();
-            for face in &self.ir.geometry.faces {
-                surface_faces
-                    .entry(face.surface.as_str())
-                    .or_default()
-                    .push(face);
-            }
-            surface_faces
-        });
-        for face in surface_faces.get(surface_id).into_iter().flatten() {
-            let Some(loops) = face.loops.boundary() else {
-                continue;
+        let mut arcs = Vec::new();
+        let section_angle =
+            |local: Vector3| (local.dot(transverse) / ratio).portable_atan2(local.dot(reference));
+        // The points past `low` and `high` that an edge or an offset can reach.
+        let (mut below, mut above) = (f64::INFINITY, f64::NEG_INFINITY);
+        for use_ in self.faces_over(surface_id) {
+            arcs.extend(use_.arc);
+            let local = |point: Point3| {
+                let point = use_.to_surface.apply_point(point)?;
+                Some(point.get().vector_from(origin))
             };
-            for loop_id in loops {
-                let Some(lp) = self.loops.get(loop_id.as_str()).copied() else {
+            let loops = use_.face.loops.boundary().into_iter().flatten();
+            let edges = loops
+                .filter_map(|id| self.loops.get(id.as_str()).copied())
+                .flat_map(Loop::coedges)
+                .filter_map(|id| self.coedges.get(id.as_str()).copied())
+                .filter_map(|coedge| self.edges.get(coedge.edge.as_str()).copied());
+            let mut bounded = false;
+            for edge in edges {
+                bounded = true;
+                let vertices = [edge.start(), edge.end()].into_iter().flatten();
+                let vertices = vertices
+                    .filter_map(|id| self.vertices.get(id.as_str()).copied())
+                    .filter_map(|vertex| self.points.get(vertex.point.as_str()).copied())
+                    .filter_map(|point| local(point.position().get()));
+                for local in vertices {
+                    low = low.min(local.dot(axis));
+                    high = high.max(local.dot(axis));
+                    section.push(section_angle(local));
+                }
+                let (Some(curve), Some(range)) = (edge.curve(), edge.param_range()) else {
                     continue;
                 };
-                for coedge_id in lp.coedges() {
-                    let Some(coedge) = self.coedges.get(coedge_id.as_str()).copied() else {
-                        continue;
-                    };
-                    let Some(edge) = self.edges.get(coedge.edge.as_str()).copied() else {
-                        continue;
-                    };
-                    for vertex in [edge.start(), edge.end()].into_iter().flatten() {
-                        let Some(vertex) = self.vertices.get(vertex.as_str()).copied() else {
-                            continue;
-                        };
-                        let Some(point) = self.points.get(vertex.point.as_str()).copied() else {
-                            continue;
-                        };
-                        let local = point.position().get().vector_from(origin);
+                let [t0, t1] = range.get();
+                let carrier = self.curves.get(curve.as_str());
+                let parameters = match carrier.and_then(|curve| curve.geometry.solved()) {
+                    Some(
+                        SolvedCurveGeometry::Line(_)
+                        | SolvedCurveGeometry::Circle(_)
+                        | SolvedCurveGeometry::Ellipse(_)
+                        | SolvedCurveGeometry::Parabola(_)
+                        | SolvedCurveGeometry::Hyperbola(_),
+                    ) => [0.25, 0.5, 0.75].map(|part| t0 + (t1 - t0) * part).to_vec(),
+                    Some(SolvedCurveGeometry::Nurbs(nurbs)) => {
+                        for pole in nurbs.control_points() {
+                            if let Some(local) = local(pole.get()) {
+                                below = below.min(local.dot(axis) - use_.offset);
+                                above = above.max(local.dot(axis) + use_.offset);
+                            }
+                        }
+                        span_samples([t0.min(t1), t0.max(t1)], nurbs.knots())
+                    }
+                    _ => span_samples([t0.min(t1), t0.max(t1)], &[]),
+                };
+                for at in parameters {
+                    if let Some(local) = cadmpeg_ir::eval::finite_or_refusal(
+                        cadmpeg_ir::eval::model_curve_point_by_id(
+                            admission,
+                            &self.model_index,
+                            curve,
+                            at,
+                        ),
+                    )?
+                    .and_then(|point| local(point.get()))
+                    {
                         low = low.min(local.dot(axis));
                         high = high.max(local.dot(axis));
-                        section.push(
-                            (local.dot(transverse) / ratio).portable_atan2(local.dot(reference)),
-                        );
-                    }
-                    let (Some(curve), Some(range)) = (edge.curve(), edge.param_range()) else {
-                        continue;
-                    };
-                    let [t0, t1] = range.get();
-                    for fraction in [0.25, 0.5, 0.75] {
-                        let at = t0 + (t1 - t0) * fraction;
-                        if let Some(point) = cadmpeg_ir::eval::finite_or_refusal(
-                            cadmpeg_ir::eval::model_curve_point_by_id(
-                                admission,
-                                &self.model_index,
-                                curve,
-                                at,
-                            ),
-                        )? {
-                            let height = point.get().vector_from(origin).dot(axis);
-                            low = low.min(height);
-                            high = high.max(height);
-                        }
                     }
                 }
             }
+            if let (false, Some([angles, heights])) = (bounded, use_.ranges) {
+                low = low.min(heights[0].min(heights[1]));
+                high = high.max(heights[0].max(heights[1]));
+                section.extend(angles);
+            }
+            below = below.min(low - use_.offset);
+            above = above.max(high + use_.offset);
         }
         if !low.is_finite() || !high.is_finite() {
             return Ok(None);
@@ -309,25 +342,32 @@ impl<'a> ModelTables<'a> {
                 best.min(offset.min(turn - offset))
             })
         };
+        // The start that the most parts admit, and of these the clearest one.
         let mut start = std::f64::consts::PI / 32.0;
-        let mut widest = clearance(start);
-        for step in (3..CANDIDATES).step_by(2) {
-            let candidate = f64::from(step) * std::f64::consts::PI / 32.0;
-            let found = clearance(candidate);
-            if found > widest + START_CLEARANCE_GAIN {
+        let mut widest = (0, f64::NEG_INFINITY);
+        let candidates = (1..CANDIDATES)
+            .step_by(2)
+            .map(|step| f64::from(step) * std::f64::consts::PI / 32.0)
+            .chain(arcs.iter().map(SectionArc::opposite));
+        for candidate in candidates {
+            let admitted = arcs.iter().filter(|arc| arc.admits_start(candidate));
+            let found = (admitted.count(), clearance(candidate));
+            if found.0 > widest.0
+                || found.0 == widest.0 && found.1 > widest.1 + START_CLEARANCE_GAIN
+            {
                 widest = found;
                 start = candidate;
             }
         }
         let radius = cone.radius().get();
         let pad = 0.25 * (high - low) + 1.0e-3 * radius;
-        let mut heights = [low - pad, high + pad];
+        let mut heights = [below.min(low - pad), above.max(high + pad)];
         if slope != 0.0 {
             let apex = -radius / slope;
             if apex > high + APEX_HEIGHT_ROUNDING {
-                heights[1] = (high + pad).min(high + 0.5 * (apex - high));
+                heights[1] = heights[1].min(high + 0.5 * (apex - high));
             } else if apex < low - APEX_HEIGHT_ROUNDING {
-                heights[0] = (low - pad).max(low - 0.5 * (low - apex));
+                heights[0] = heights[0].max(low - 0.5 * (low - apex));
             } else {
                 if low >= apex - APEX_HEIGHT_ROUNDING {
                     heights[0] = heights[0].max(apex);
@@ -940,10 +980,10 @@ impl<'a> ModelTables<'a> {
         coedge: &Coedge,
         edge: &Edge,
     ) -> Result<bool, ResourceLimit> {
-        let Some(surface) = self
+        let Some((surface, face)) = self
             .coedge_faces
             .get(coedge.id.as_str())
-            .and_then(|(surface, _)| self.surfaces.get(surface).copied())
+            .and_then(|(surface, face)| Some((self.surfaces.get(surface).copied()?, *face)))
         else {
             return Ok(false);
         };
@@ -963,11 +1003,15 @@ impl<'a> ModelTables<'a> {
             &coedge.pcurves,
             |id| self.pcurves.get(id.as_str()).copied(),
             point.position().get(),
-            [edge.tolerance, vertex.tolerance]
-                .into_iter()
-                .flatten()
-                .map(cadmpeg_ir::scalar::PositiveLength::get)
-                .fold(self.ir.tolerances.linear.get(), f64::max),
+            cadmpeg_ir::units::binding_allowance(
+                self.ir.tolerances.linear,
+                &[
+                    self.faces.get(face).and_then(|face| face.tolerance),
+                    edge.tolerance,
+                    vertex.tolerance,
+                ]
+                .map(|tolerance| tolerance.map(cadmpeg_ir::scalar::PositiveLength::get)),
+            ),
         )
     }
 
@@ -1015,6 +1059,105 @@ impl<'a> ModelTables<'a> {
     }
 }
 
+/// A face that reaches a surface, directly or through constructions over it.
+#[derive(Clone, Copy)]
+pub(super) struct SurfaceUse<'a> {
+    pub(super) face: &'a Face,
+    /// Takes a point of the face to the space of the surface.
+    to_surface: Transform,
+    /// The most that a point of the face can stand off the surface there.
+    offset: f64,
+    /// The parameters that the outermost part of a surface keeps.
+    ranges: Option<[[f64; 2]; 2]>,
+    /// The section angles that the innermost part of a surface keeps.
+    arc: Option<SectionArc>,
+}
+
+/// The parameter ranges of a part of a surface, and the directions they run in.
+fn trim_of(subset: &SubsetSurfaceConstruction) -> ([[f64; 2]; 2], [bool; 2]) {
+    let ranges = subset
+        .parameter_ranges()
+        .map(DirectedParameterRange::endpoints);
+    let [u, v] = ranges.map(|[start, end]| end >= start);
+    let senses = [subset.u_sense().unwrap_or(u), subset.v_sense().unwrap_or(v)];
+    (ranges, senses)
+}
+
+impl<'a> SurfaceUse<'a> {
+    fn over(mut self, definition: &'a ProceduralSurfaceDefinition) -> Option<(Self, &'a str)> {
+        let support = support_of(definition)?;
+        match definition {
+            ProceduralSurfaceDefinition::Subset(subset) => {
+                let (ranges, senses) = trim_of(subset);
+                self.ranges.get_or_insert(ranges);
+                self.arc = Some(SectionArc::between(ranges[0], senses[0]));
+            }
+            ProceduralSurfaceDefinition::Replica { transform, .. } => {
+                let back = transform.try_inverse_affine().ok()?;
+                self.to_surface = back.compose(self.to_surface).ok()?;
+                self.offset *= back.apply_vector(Vector3::new(1.0, 0.0, 0.0))?.get().norm();
+            }
+            _ => {
+                let offset = definition.uniform_offset();
+                self.offset += offset.map_or(0.0, |(_, distance)| distance.get().abs());
+            }
+        }
+        Some((self, support.as_str()))
+    }
+}
+
+/// The surface that a construction takes its parameters and its side from.
+pub(super) fn support_of(definition: &ProceduralSurfaceDefinition) -> Option<&SurfaceId> {
+    match definition {
+        ProceduralSurfaceDefinition::Subset(subset) => Some(subset.support()),
+        ProceduralSurfaceDefinition::CurveBounded { support, .. } => Some(support),
+        ProceduralSurfaceDefinition::Replica { source, .. } => Some(source),
+        _ => definition.uniform_offset().map(|(support, _)| support),
+    }
+}
+
+/// The side of a construction over a support that has the side `support`.
+fn side_over(definition: &ProceduralSurfaceDefinition, support: Side) -> Side {
+    match definition {
+        ProceduralSurfaceDefinition::Subset(_) => support.in_carrier(),
+        _ => support,
+    }
+}
+
+impl Side {
+    fn of_carrier(solved: &SolvedSurfaceGeometry) -> Self {
+        match solved.unsigned().1 {
+            Some(chart) => Self {
+                chart: Chart::Unsigned(chart),
+                reversed_normal: chart.reverses_normal(),
+            },
+            None => Self {
+                chart: Chart::Carrier,
+                reversed_normal: matches!(solved, SolvedSurfaceGeometry::Nurbs(nurbs) if nurbs.normal_reversed()),
+            },
+        }
+    }
+
+    /// This side with the chart of a signed carrier taken back.
+    fn in_carrier(self) -> Self {
+        match self.chart {
+            Chart::Unsigned(chart) => Self {
+                chart: Chart::Carrier,
+                reversed_normal: self.reversed_normal != chart.reverses_normal(),
+            },
+            _ => self,
+        }
+    }
+}
+
+const fn logical(value: Option<bool>) -> &'static str {
+    match value {
+        Some(true) => ".T.",
+        Some(false) => ".F.",
+        None => ".U.",
+    }
+}
+
 pub(super) trait EmitStore<'a> {
     type Emitter: StepEmit;
 
@@ -1024,10 +1167,8 @@ pub(super) trait EmitStore<'a> {
 
     fn get_surface(&mut self, id: &'a str) -> Option<WrittenSurface>;
     fn insert_surface(&mut self, id: &'a str, written: WrittenSurface);
-    fn surface_chart(&self, surface_id: &str) -> Option<UnsignedChart>;
-    fn surface_normal_reversed(&self, surface_id: &str) -> bool;
-    fn surface_is_fitted_helix(&self, surface_id: &str) -> bool;
-    fn surface_is_elliptical_cone_net(&self, surface_id: &str) -> bool;
+    /// The side of the written record of a surface.
+    fn surface_side(&self, surface_id: &str) -> Side;
 
     fn get_curve(&mut self, id: &'a str) -> Option<Ref>;
     fn insert_curve(&mut self, id: &'a str, r: Ref);
@@ -1090,7 +1231,6 @@ pub(super) trait EmitStore<'a> {
     fn record_unknown_surface_face(&mut self, id: &'a str);
     fn record_unsplit_open_edge(&mut self, id: &'a str);
     fn record_fitted_surface_pcurve(&mut self, id: &'a str);
-    fn record_elliptical_cone_net_surface(&mut self, id: &'a str);
     fn record_elliptical_cone_net_pcurve(&mut self, id: &'a str);
     fn record_unwritten_pcurve_carrier(&mut self, id: &'a str);
     fn record_edge_split_error(&mut self, error: cadmpeg_core::CodecError);
@@ -1417,7 +1557,7 @@ pub(super) fn emit_face_with<'a, S: EmitStore<'a>>(
         return None;
     }
     let normal_reversed = sphere.as_ref().map_or_else(
-        || s.surface_normal_reversed(surface_id),
+        || s.surface_side(surface_id).reversed_normal,
         |sphere| sphere.reversed,
     );
     let flag = if same_sense == normal_reversed {
@@ -1821,8 +1961,13 @@ fn emit_edge_curve_with<'a, S: EmitStore<'a>>(
         return None;
     };
     let mut pcurve_refs = Vec::new();
+    let mut further = Vec::new();
     for &use_ in associated {
         let pcurve_id = use_.use_.pcurve.as_str();
+        if pcurve_refs.len() == 2 {
+            further.push(pcurve_id);
+            continue;
+        }
         let surface_id = use_.surface;
         let face_id = use_.face;
         let mark = s.emitter().non_finite_mark();
@@ -1831,20 +1976,32 @@ fn emit_edge_curve_with<'a, S: EmitStore<'a>>(
             s.record_non_finite_carrier(pcurve_id);
         } else if let Some(pcurve) = pcurve {
             pcurve_refs.push(pcurve);
-        } else if s.surface_is_fitted_helix(surface_id) {
-            s.record_fitted_surface_pcurve(pcurve_id);
-        } else if s.surface_is_elliptical_cone_net(surface_id) {
-            s.record_elliptical_cone_net_pcurve(pcurve_id);
-        } else if s.surface_chart(surface_id).is_some() {
-            s.loss(
-                StepLossCode::PcurveCarrierUnwritable,
-                format!(
-                    "face {face_id} pcurve {pcurve_id} was omitted because its geometry or surface reference could not be mapped to the written chart of its normalized surface"
+        } else {
+            match s.surface_side(surface_id).chart {
+                Chart::Fitted => s.record_fitted_surface_pcurve(pcurve_id),
+                Chart::ConeNet(_) => s.record_elliptical_cone_net_pcurve(pcurve_id),
+                Chart::Unsigned(_) => s.loss(
+                    StepLossCode::PcurveCarrierUnwritable,
+                    format!(
+                        "face {face_id} pcurve {pcurve_id} was omitted because its geometry or surface reference could not be mapped to the written chart of its normalized surface"
+                    ),
                 ),
-            );
-        } else if s.tables().pcurves.get(pcurve_id).is_some() {
-            s.record_unwritten_pcurve_carrier(pcurve_id);
+                Chart::Carrier => {
+                    if s.tables().pcurves.get(pcurve_id).is_some() {
+                        s.record_unwritten_pcurve_carrier(pcurve_id);
+                    }
+                }
+            }
         }
+    }
+    if !further.is_empty() {
+        s.loss(
+            StepLossCode::PcurveBeyondTwo,
+            format!(
+                "edge {edge_id} was written without pcurves {}: a SURFACE_CURVE holds at most two",
+                further.join(", ")
+            ),
+        );
     }
     let curve_ref = if pcurve_refs.is_empty() {
         basis_curve
@@ -1916,12 +2073,11 @@ fn emit_pcurve_with<'a, S: EmitStore<'a>>(
     let pcurve = s.tables().pcurves.get(pcurve_id).copied()?;
     s.tables().curves.get(edge.curve()?.as_str())?;
     let surface = emit_surface_with(s, surface_id)?;
-    if s.surface_is_fitted_helix(surface_id) {
-        return None;
-    }
-    if s.surface_is_elliptical_cone_net(surface_id) {
-        return None;
-    }
+    let chart = match s.surface_side(surface_id).chart {
+        Chart::Carrier => None,
+        Chart::Unsigned(chart) => Some(chart),
+        Chart::ConeNet(_) | Chart::Fitted => return None,
+    };
     let range = if let Some(&precomputed) = s
         .tables()
         .precomputed_directed_ranges
@@ -1983,7 +2139,7 @@ fn emit_pcurve_with<'a, S: EmitStore<'a>>(
         Some(moved) if shift != [0.0, 0.0] => std::borrow::Cow::Owned(moved),
         _ => aligned,
     };
-    let curve = match s.surface_chart(surface_id) {
+    let curve = match chart {
         Some(chart) => geometry::pcurve_in_chart(s.emitter(), chart, &aligned)?,
         None => geometry::pcurve(s.emitter(), &aligned)?,
     };
@@ -2048,40 +2204,27 @@ pub(super) fn emit_surface_with<'a, S: EmitStore<'a>>(
                 return None;
             }
             let reference = reference?;
-            let written_over = match definition {
-                ProceduralSurfaceDefinition::Replica { source, .. } => Some(source),
-                _ => definition.uniform_offset().map(|(support, _)| support),
-            };
-            let (chart, reversed_normal) = match (written_over, definition) {
-                (Some(source), _) => (
-                    s.surface_chart(source.as_str()),
-                    s.surface_normal_reversed(source.as_str()),
-                ),
-                (None, ProceduralSurfaceDefinition::Subset(subset)) => {
-                    let support = subset.support().as_str();
-                    let mirrored = s
-                        .surface_chart(support)
-                        .is_some_and(UnsignedChart::reverses_normal);
-                    (None, s.surface_normal_reversed(support) != mirrored)
-                }
+            let side = match (support_of(definition), definition) {
+                (Some(support), _) => side_over(definition, s.surface_side(support.as_str())),
                 (None, ProceduralSurfaceDefinition::DegenerateTorus { .. }) => {
-                    let chart = solved.and_then(|solved| solved.unsigned().1);
-                    (chart, chart.is_some_and(UnsignedChart::reverses_normal))
+                    solved.map(Side::of_carrier).unwrap_or_default()
                 }
-                (None, _) => (None, false),
+                (None, _) => Side::default(),
             };
-            Some((id, reference, chart, reversed_normal))
+            Some((id, reference, side))
         });
-        let (r, chart, reversed_normal) = if let Some((id, reference, chart, reversed_normal)) =
-            emitted
-        {
+        let (reference, side) = if let Some((id, reference, side)) = emitted {
             s.record_written_procedural_surface(id);
-            (reference, chart, reversed_normal)
+            (reference, side)
         } else if let Some((id, helix)) = s.tables().unsolved_helix_surface(surface_id) {
             let fitted = s.resolve_unsolved_helix_surface(id, helix)?;
             let reference = geometry::surface(s.emitter(), &SolvedSurfaceGeometry::Nurbs(fitted))?;
             s.record_fitted_helix_surface(id);
-            (reference, None, false)
+            let side = Side {
+                chart: Chart::Fitted,
+                reversed_normal: false,
+            };
+            (reference, side)
         } else if let Some(solved) = solved.filter(|solved| geometry::surface_is_supported(solved))
         {
             let basis = solved.unplaced();
@@ -2095,8 +2238,9 @@ pub(super) fn emit_surface_with<'a, S: EmitStore<'a>>(
                     cone,
                 ) {
                     Ok(extent) => {
-                        net =
-                            extent.and_then(|extent| geometry::elliptical_cone_net(cone, &extent));
+                        net = extent.and_then(|extent| {
+                            Some((geometry::elliptical_cone_net(cone, &extent)?, extent))
+                        });
                     }
                     Err(limit) => {
                         s.record_surface_error(limit.into());
@@ -2104,10 +2248,13 @@ pub(super) fn emit_surface_with<'a, S: EmitStore<'a>>(
                     }
                 }
             }
-            if let Some(net) = net {
+            if let Some((net, extent)) = net {
                 let reference = geometry::nurbs_surface(s.emitter(), &net)?;
-                s.record_elliptical_cone_net_surface(surface_id);
-                (reference, None, net.normal_reversed())
+                let side = Side {
+                    chart: Chart::ConeNet(extent),
+                    reversed_normal: net.normal_reversed(),
+                };
+                (reference, side)
             } else {
                 let turned = s
                     .tables()
@@ -2116,19 +2263,15 @@ pub(super) fn emit_surface_with<'a, S: EmitStore<'a>>(
                     .map(|sphere| SolvedSurfaceGeometry::Sphere(*sphere));
                 let reference = geometry::surface(s.emitter(), turned.as_ref().unwrap_or(solved))?;
                 s.push_analytic_surface(WrittenAnalyticSurface::Carrier(basis));
-                let chart = basis.unsigned().1;
-                let reversed_normal = chart.is_some_and(UnsignedChart::reverses_normal)
-                    || matches!(basis, SolvedSurfaceGeometry::Nurbs(nurbs) if nurbs.normal_reversed());
-                (reference, chart, reversed_normal)
+                (reference, Side::of_carrier(basis))
             }
         } else {
             let (procedural, surface) = s.resolve_approx_surface(surface_id)?;
             let reference = geometry::surface(s.emitter(), &surface)?;
             s.record_sampled_surface(procedural);
-            let (_, reversed_normal) = s.tables().declared_side(surface_id);
-            (reference, None, reversed_normal)
+            (reference, s.tables().declared_side(surface_id).in_carrier())
         };
-        Some((r, chart, reversed_normal))
+        Some(WrittenSurface { reference, side })
     })();
     s.remove_active_surface(surface_id);
     s.set_depth(depth);
@@ -2136,18 +2279,9 @@ pub(super) fn emit_surface_with<'a, S: EmitStore<'a>>(
         s.record_non_finite_carrier(surface_id);
         return None;
     }
-    if let Some((r, chart, reversed_normal)) = result {
-        s.insert_surface(
-            surface_id,
-            WrittenSurface {
-                reference: r,
-                chart,
-                reversed_normal,
-            },
-        );
-        return Some(r);
-    }
-    None
+    let written = result?;
+    s.insert_surface(surface_id, written);
+    Some(written.reference)
 }
 
 pub(super) fn emit_spindle_surface_with<'a, S: EmitStore<'a>>(
@@ -2173,8 +2307,7 @@ pub(super) fn emit_spindle_surface_with<'a, S: EmitStore<'a>>(
         surface_id,
         WrittenSurface {
             reference,
-            chart: None,
-            reversed_normal: false,
+            side: Side::default(),
         },
     );
     if let Some(procedural) = s.tables().procedural_surfaces.get(surface_id) {
@@ -2337,22 +2470,14 @@ pub(super) fn emit_procedural_surface_with<'a, S: EmitStore<'a>>(
                 .copied()?
                 .id
                 .as_str();
-            let parameter_ranges = payload
-                .parameter_ranges()
-                .map(DirectedParameterRange::endpoints);
-            let u_sense = payload
-                .u_sense()
-                .unwrap_or(parameter_ranges[0][1] >= parameter_ranges[0][0]);
-            let v_sense = payload
-                .v_sense()
-                .unwrap_or(parameter_ranges[1][1] >= parameter_ranges[1][0]);
+            let (ranges, senses) = trim_of(payload);
             let support_ref = emit_surface_with(s, support)?;
-            let chart = s.surface_chart(support);
+            let chart = s.surface_side(support).chart;
             Some(emit_rectangular_trim_with(
                 s,
                 support_ref,
-                parameter_ranges,
-                [u_sense, v_sense],
+                ranges,
+                senses,
                 chart,
             ))
         }
@@ -2409,15 +2534,10 @@ fn emit_offset_surface_with<'a, S: EmitStore<'a>>(
     self_intersect: Option<bool>,
 ) -> Option<Ref> {
     let support = emit_surface_with(s, support_id)?;
-    let distance = if s.surface_normal_reversed(support_id) {
+    let distance = if s.surface_side(support_id).reversed_normal {
         -distance
     } else {
         distance
-    };
-    let logical = match self_intersect {
-        Some(true) => ".T.",
-        Some(false) => ".F.",
-        None => ".U.",
     };
     Some(s.emitter().emit_entity("OFFSET_SURFACE", |out| {
         out.push_str("'',");
@@ -2425,7 +2545,7 @@ fn emit_offset_surface_with<'a, S: EmitStore<'a>>(
         out.push(',');
         Emitter::push_real(out, distance);
         out.push(',');
-        out.push_str(logical);
+        out.push_str(logical(self_intersect));
     }))
 }
 
@@ -2433,14 +2553,31 @@ pub(super) fn emit_rectangular_trim_with<'a, S: EmitStore<'a>>(
     s: &mut S,
     support: Ref,
     mut ranges: [[f64; 2]; 2],
-    senses: [bool; 2],
-    chart: Option<UnsignedChart>,
+    mut senses: [bool; 2],
+    chart: Chart,
 ) -> Ref {
     let mut reversed = [false; 2];
-    if let Some(chart) = chart {
-        for axis in 0..2 {
-            (ranges[axis], reversed[axis]) = chart.range(axis, ranges[axis]);
+    match chart {
+        Chart::Carrier => {}
+        Chart::Unsigned(chart) => {
+            for axis in 0..2 {
+                (ranges[axis], reversed[axis]) = chart.range(axis, ranges[axis]);
+            }
         }
+        Chart::ConeNet(extent) => {
+            let Some(trim) = extent.net_trim(ranges, senses[0]) else {
+                s.loss(
+                    StepLossCode::ProceduralReducedToCarrier,
+                    "a part of an elliptical cone was written as the cone: the net of the cone \
+                     starts inside the part or does not reach it"
+                        .to_owned(),
+                );
+                return support;
+            };
+            (ranges, senses) = trim;
+        }
+        // The trim has no values here, and the bounds of a face limit it.
+        Chart::Fitted => return support,
     }
     s.emitter()
         .emit_entity("RECTANGULAR_TRIMMED_SURFACE", |out| {
@@ -2502,16 +2639,11 @@ pub(super) fn emit_composite_with<'a, S: EmitStore<'a>>(
             push_ref(out, curve);
         }));
     }
-    let si = match self_intersect {
-        Some(true) => ".T.",
-        Some(false) => ".F.",
-        None => ".U.",
-    };
     Some(s.emitter().emit_entity(entity, |out| {
         out.push_str("'',");
         push_refs(out, &segment_refs);
         out.push(',');
-        out.push_str(si);
+        out.push_str(logical(self_intersect));
     }))
 }
 
@@ -2622,18 +2754,13 @@ fn emit_procedural_curve_with<'a, S: EmitStore<'a>>(
             let self_intersect = definition_payload.self_intersect();
             let source = emit_curve_with(s, source.as_str())?;
             let direction = geometry::direction(s.emitter(), (*reference_direction).into());
-            let self_intersect = match self_intersect {
-                Some(true) => ".T.",
-                Some(false) => ".F.",
-                None => ".U.",
-            };
             Some(s.emitter().emit_entity("OFFSET_CURVE_3D", |out| {
                 out.push_str("'',");
                 push_ref(out, source);
                 out.push(',');
                 Emitter::push_real(out, distance.get());
                 out.push(',');
-                out.push_str(self_intersect);
+                out.push_str(logical(*self_intersect));
                 out.push(',');
                 push_ref(out, direction);
             }))

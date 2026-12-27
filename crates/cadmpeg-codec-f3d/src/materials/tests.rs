@@ -42,16 +42,23 @@ use super::{
 };
 
 fn three_record_instance() -> Vec<u8> {
+    instance_of(&[
+        ("KnownSchema", "first-guid", &[]),
+        ("MissingSchema", "rejected-guid", &[]),
+        ("KnownSchema", "third-guid", &[]),
+    ])
+}
+
+/// An instance stream with one page for each record: its schema, its GUID, and
+/// its property values.
+fn instance_of(records: &[(&str, &str, &[u8])]) -> Vec<u8> {
     let mut instance = Vec::new();
-    for (schema, guid) in [
-        ("KnownSchema", "first-guid"),
-        ("MissingSchema", "rejected-guid"),
-        ("KnownSchema", "third-guid"),
-    ] {
+    for (schema, guid, values) in records {
         let mut logical = RECORD_MARKER.to_vec();
         for value in [schema, guid, "base", ""] {
-            super::push_lp(&mut logical, value).unwrap();
+            super::push_lp_text(&mut logical, value).unwrap();
         }
+        logical.extend_from_slice(values);
         if instance.is_empty() {
             instance.extend_from_slice(
                 &(u32::try_from(super::PAGE_SIZE).expect("fixture value fits u32")).to_le_bytes(),
@@ -472,19 +479,157 @@ fn appearance_connected_to(texture_guid: &str) -> cadmpeg_protein::DecodedRecord
 }
 
 #[test]
-fn conflicting_duplicate_texture_guids_reject_in_both_orders() {
+fn the_first_of_the_textures_that_share_a_guid_is_used() {
     let guid = "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb";
-    let first = texture_record(guid, "textures/first.png");
-    let second = texture_record(guid, "textures/second.png");
-    for textures in [[first.clone(), second.clone()], [second, first]] {
-        let error = schema_appearances(&[
-            appearance_connected_to(guid),
-            textures[0].clone(),
-            textures[1].clone(),
-        ])
-        .expect_err("one texture GUID cannot select conflicting payloads");
+    let catalog = super::appearances_from_schema_records(&[
+        appearance_connected_to(guid),
+        texture_record(guid, "textures/first.png"),
+        texture_record(guid, "textures/second.png"),
+    ])
+    .expect("a shared GUID does not cost the other appearances");
+    assert_eq!(
+        catalog.appearances[0].textures[0].paths,
+        ["textures/first.png"]
+    );
+    assert_eq!(catalog.ambiguous_textures, [guid]);
+}
 
-        assert!(matches!(error, cadmpeg_core::CodecError::Malformed(_)));
+/// The values of a `GenericSchema` record whose colour `texture` drives.
+fn connected_color(texture: &str) -> Vec<u8> {
+    let mut values = Vec::new();
+    for channel in [0.25_f64, 0.5, 0.75, 1.0] {
+        values.extend_from_slice(&channel.to_le_bytes());
+    }
+    values.extend_from_slice(&[1, 1]);
+    values.extend_from_slice(&1_u32.to_le_bytes());
+    super::push_lp_text(&mut values, texture).unwrap();
+    values
+}
+
+/// A Protein archive with `records`, whose `UnifiedBitmapSchema` declares the
+/// property `texture`.
+fn textured_protein(texture: &str, records: &[(&str, &str, &[u8])]) -> Vec<u8> {
+    let bitmap = format!(r#"<Schema><UID val="UnifiedBitmapSchema"/>{texture}</Schema>"#);
+    let generic: &[u8] = br#"<Schema><UID val="GenericSchema"/><Color id="generic_diffuse" allowconnectedassets="single"/></Schema>"#;
+    let instance = instance_of(records);
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
+    let mut protein = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, content) in [
+        ("Schemas/GenericSchema.xml", generic),
+        ("Schemas/UnifiedBitmapSchema.xml", bitmap.as_bytes()),
+        ("AssetData/InstanceProperties.bin", instance.as_slice()),
+    ] {
+        protein.start_file(name, stored).unwrap();
+        protein.write_all(content).unwrap();
+    }
+    protein.finish().unwrap().into_inner()
+}
+
+#[test]
+fn an_untyped_texture_distance_is_charged_in_a_file_with_bodies() {
+    let mut distance = 0x0002_1008_u32.to_le_bytes().to_vec();
+    distance.extend_from_slice(&3.0_f64.to_le_bytes());
+    let protein = textured_protein(
+        r#"<Distance id="unifiedbitmap_RealWorldScaleX"/>"#,
+        &[
+            ("GenericSchema", "first", &connected_color("texture")),
+            ("UnifiedBitmapSchema", "texture", &distance),
+        ],
+    );
+    let bodies = Cursor::new(f3d_with_smbh(&synthetic_geometry_smbh()));
+    let mut archive = zip::ZipWriter::new_append(bodies).unwrap();
+    archive
+        .start_file(
+            "FusionAssetName[Active]/ProteinAssets.BlobParts/ProteinAsset.9.protein",
+            cadmpeg_container::member_options(CompressionMethod::Stored),
+        )
+        .unwrap();
+    archive.write_all(&protein).unwrap();
+    let decoded =
+        crate::test_support::native_fixture::decode_full(&archive.finish().unwrap().into_inner());
+    assert!(!decoded.ir().geometry.bodies.is_empty());
+    assert!(!decoded.ir().model.appearances.is_empty());
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == F3dLossCode::MaterialDistanceUnitUntyped.kind()));
+}
+
+#[test]
+fn the_aspects_of_a_physical_material_are_not_missing_textures() {
+    let decoded = crate::test_support::native_fixture::decode_full(include_bytes!(
+        "../../../../corpus/f3d/box_edited.f3d"
+    ));
+    assert!(decoded
+        .ir()
+        .model
+        .appearances
+        .iter()
+        .any(|appearance| appearance.schema.as_deref() == Some("PhysMatSchema")));
+    assert!(!decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == F3dLossCode::MaterialTextureUnresolved.kind()));
+}
+
+#[test]
+fn a_missing_and_a_contested_texture_are_charged() {
+    let bitmap = |path: &str| {
+        let mut values = vec![0];
+        values.extend_from_slice(&1_u32.to_le_bytes());
+        super::push_lp_text(&mut values, path).unwrap();
+        values
+    };
+    let protein = textured_protein(
+        r#"<TextureURI id="unifiedbitmap_Bitmap"/>"#,
+        &[
+            ("GenericSchema", "first", &connected_color("shared-texture")),
+            (
+                "GenericSchema",
+                "second",
+                &connected_color("absent-texture"),
+            ),
+            (
+                "UnifiedBitmapSchema",
+                "shared-texture",
+                &bitmap("textures/first.png"),
+            ),
+            (
+                "UnifiedBitmapSchema",
+                "shared-texture",
+                &bitmap("textures/second.png"),
+            ),
+        ],
+    );
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
+    let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    write_synthetic_manifests(&mut archive, stored);
+    archive
+        .start_file(
+            "FusionAssetName[Active]/ProteinAssets.BlobParts/ProteinAsset.0.protein",
+            stored,
+        )
+        .unwrap();
+    archive.write_all(&protein).unwrap();
+    let decoded =
+        crate::test_support::native_fixture::decode_full(&archive.finish().unwrap().into_inner());
+    let paths: Vec<_> = decoded
+        .ir()
+        .model
+        .appearances
+        .iter()
+        .flat_map(|appearance| &appearance.textures)
+        .flat_map(|texture| &texture.paths)
+        .collect();
+    assert_eq!(paths, ["textures/first.png"]);
+    for code in [
+        F3dLossCode::MaterialTextureUnresolved,
+        F3dLossCode::MaterialTextureAmbiguous,
+    ] {
+        let charges = decoded.report().losses.iter();
+        assert_eq!(charges.filter(|loss| loss.code == code.kind()).count(), 1);
     }
 }
 
@@ -544,15 +689,17 @@ fn face_appearance_bindings_stay_unique_when_one_appearance_binds_many_faces() {
         "test:model:face#3",
     ] {
         ir.model.attributes.push(SourceAttribute {
-            id: format!("test:model:attribute#{}", face.rsplit_once('#').unwrap().1)
-                .try_into()
-                .expect("valid identity"),
-            target: AttributeTarget::Face(face.try_into().expect("valid identity")).into(),
-            name: "ATTRIB_CUSTOM-attrib".into(),
             values: vec![
                 Some(AttributeValue::String("NEUTRON_Material_attrib_def".into())),
                 Some(AttributeValue::String(face_guid.into())),
             ],
+            ..SourceAttribute::new(
+                format!("test:model:attribute#{}", face.rsplit_once('#').unwrap().1)
+                    .try_into()
+                    .expect("valid identity"),
+                AttributeTarget::Face(face.try_into().expect("valid identity")).into(),
+                "ATTRIB_CUSTOM-attrib".into(),
+            )
         });
     }
     let appearance = |id: &str, token: &str| Appearance {
@@ -665,15 +812,17 @@ fn legacy_face_assignment_color_precedes_appearance_base_but_not_brep_color() {
         let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
         let face = ir.geometry.faces[0].id.clone();
         ir.model.attributes.push(SourceAttribute {
-            id: "f3d:test:attribute#face-material"
-                .try_into()
-                .expect("valid identity"),
-            target: AttributeTarget::Face(face).into(),
-            name: "ATTRIB_CUSTOM-attrib".into(),
             values: vec![
                 Some(AttributeValue::String("NEUTRON_Material_attrib_def".into())),
                 Some(AttributeValue::String(face_guid.into())),
             ],
+            ..SourceAttribute::new(
+                "f3d:test:attribute#face-material"
+                    .try_into()
+                    .expect("valid identity"),
+                AttributeTarget::Face(face).into(),
+                "ATTRIB_CUSTOM-attrib".into(),
+            )
         });
         ir.model.appearances.push(Appearance {
             id: "test:model:appearance#face"
@@ -749,16 +898,18 @@ fn duplicate_face_assignments_with_conflicting_colors_state_none() {
     ir.model
         .attributes
         .push(cadmpeg_ir::attributes::SourceAttribute {
-            id: "test:model:attribute#0"
-                .to_owned()
-                .try_into()
-                .expect("identity grammar"),
-            target: cadmpeg_ir::attributes::AttributeTarget::Face(ir.geometry.faces[0].id.clone())
-                .into(),
-            name: "ATTRIB_CUSTOM-attrib".into(),
             values: ["NEUTRON_Material_attrib_def", face_guid]
                 .map(|value| Some(cadmpeg_ir::attributes::AttributeValue::String(value.into())))
                 .into(),
+            ..cadmpeg_ir::attributes::SourceAttribute::new(
+                "test:model:attribute#0"
+                    .to_owned()
+                    .try_into()
+                    .expect("identity grammar"),
+                cadmpeg_ir::attributes::AttributeTarget::Face(ir.geometry.faces[0].id.clone())
+                    .into(),
+                "ATTRIB_CUSTOM-attrib".into(),
+            )
         });
     ir.geometry.faces[0].color = None;
     let losses = crate::decode::resolve_face_appearance_bindings(
@@ -1187,7 +1338,7 @@ fn decode_mixed_analytic_and_unknown_faces_sharing_an_edge() {
     assert_eq!(paired, 2);
 
     let report =
-        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(report.is_ok(), "findings: {:?}", report.findings);
     assert_eq!(result.ir().geometry.surfaces.len(), 2);
 }
@@ -1282,8 +1433,8 @@ fn body_visibility_maps_asm_keys_through_member_nodes() {
 fn a_protein_appearance_record_truncated_past_its_guid_is_refused() {
     let guid = "11111111-2222-3333-4444-555555555555";
     let mut logical = RECORD_MARKER.to_vec();
-    super::push_lp(&mut logical, "GenericSchema").unwrap();
-    super::push_lp(&mut logical, guid).unwrap();
+    super::push_lp_text(&mut logical, "GenericSchema").unwrap();
+    super::push_lp_text(&mut logical, guid).unwrap();
     logical.extend_from_slice(&u32::MAX.to_le_bytes());
     let instance = super::page_logical(&logical).unwrap();
 

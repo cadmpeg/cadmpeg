@@ -28,7 +28,7 @@ fn user_reference_plane_is_a_valid_datum() {
         .any(|loss| loss.code.local_code() == "feature.plane-construction-assumed"));
     let mut ir = result.ir().clone();
     ir.source = None;
-    let report = cadmpeg_ir::validate::validate_neutral(&ir).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral(&ir).unwrap();
     assert!(
         !report
             .findings

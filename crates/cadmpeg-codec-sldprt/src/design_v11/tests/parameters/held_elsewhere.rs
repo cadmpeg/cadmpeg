@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Dimensions whose scalars stand after or outside the object of their feature.
 
+use crate::test_support::carchive::walk_of;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::scalar::FiniteReal;
 
@@ -95,7 +96,7 @@ fn a_dimension_after_a_feature_in_place_is_of_the_feature_around_it() {
             end: sketch + 2,
             headed: false,
         };
-        exact.insert_nested(&lane, vec![sketch]);
+        walk_of(&mut exact, &lane).nested_features = vec![sketch];
         let mut decoded = decoded(&native, &[]);
         let (histories, lanes) = (&native.feature_histories, &native.feature_input_lanes);
         decoded.hold_dimensions_after_nested(histories, lanes, &exact);
@@ -105,19 +106,58 @@ fn a_dimension_after_a_feature_in_place_is_of_the_feature_around_it() {
     assert!(read(77).is_empty());
 }
 
+/// A revolution shows a length of its sketch about its axis. The wall of a revolution is a length
+/// of its own.
+#[test]
+fn a_length_in_a_revolution_with_the_text_of_its_sketch_is_that_of_the_sketch() {
+    let read = |class: &str, shown: &str, child: u32| {
+        let (_, mut native) = part();
+        let sketch = start(&native, "Sketch1");
+        add(&mut native, sketch + 3, "D1", 0.006);
+        let [tool, inner, _] = &mut native.feature_histories[0].features[..] else {
+            panic!("three records")
+        };
+        tool.input_class = Some(class.to_owned());
+        let name = cadmpeg_core::text::NonBlankString::new("D1".to_owned()).unwrap();
+        inner.parameters.insert(name, shown.to_owned());
+        let mut exact = ExactProfiles::default();
+        let lane = &native.feature_input_lanes[0].id;
+        let nested = NestedFeature {
+            parent: 8,
+            at: sketch - 1,
+            end: sketch + 2,
+            headed: false,
+        };
+        walk_of(&mut exact, lane).nested_features = vec![nested];
+        walk_of(&mut exact, lane).feature_children = vec![(8, vec![child])];
+        let mut decoded = decoded(&native, &[]);
+        let (histories, lanes) = (&native.feature_histories, &native.feature_input_lanes);
+        decoded.hold_dimensions_after_nested(histories, lanes, &exact);
+        held(&native, &decoded, "D1")
+    };
+    assert!(read("moRevolution_c", "<MOD-DIAM>6", 9).is_empty());
+    for (class, shown, child) in [
+        ("moRevolution_c", "7", 9),
+        ("moRevolution_c", "6", 10),
+        ("moRevolutionThin_c", "6", 9),
+    ] {
+        assert_eq!(read(class, shown, child), [Some(0.006)], "{class}");
+    }
+}
+
 #[test]
 fn a_feature_shows_the_dimensions_of_its_sketch_and_of_the_plane_of_the_sketch() {
     let (_, native) = part();
     let lane = &native.feature_input_lanes[0];
     let mut exact = ExactProfiles::default();
     let site = start(&native, "Sketch1") + 1;
-    exact.insert_children(&lane.id, vec![(8, vec![9])]);
+    walk_of(&mut exact, &lane.id).feature_children = vec![(8, vec![9])];
     let plane = Some(PlaneObject {
         start: site,
         end: site,
         feature: Some(10),
     });
-    exact.insert_planes(&lane.id, vec![SketchPlanePointer { site, plane }]);
+    walk_of(&mut exact, &lane.id).sketch_planes = vec![SketchPlanePointer { site, plane }];
     let (histories, lanes) = (&native.feature_histories, &native.feature_input_lanes);
     let shown = shown_records(histories, &[], lanes, &exact);
     let [tool, sketch, plane] = &histories[0].features[..] else {
@@ -135,14 +175,14 @@ fn a_feature_shows_the_dimensions_of_its_sketch_and_of_the_plane_of_the_sketch()
 
     // A child that is no sketch, and a plane whose pointer stands in no sketch.
     let mut exact = ExactProfiles::default();
-    exact.insert_children(&lane.id, vec![(8, vec![10])]);
+    walk_of(&mut exact, &lane.id).feature_children = vec![(8, vec![10])];
     let site = start(&native, "Plane1") + 1;
     let plane = Some(PlaneObject {
         start: site,
         end: site,
         feature: Some(8),
     });
-    exact.insert_planes(&lane.id, vec![SketchPlanePointer { site, plane }]);
+    walk_of(&mut exact, &lane.id).sketch_planes = vec![SketchPlanePointer { site, plane }];
     let shown = shown_records(histories, &[], lanes, &exact);
     assert!(shown.records.is_empty());
 }

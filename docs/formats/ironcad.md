@@ -31,8 +31,10 @@ with this CLSID and these streams is an IronCAD scene. Legacy scenes without
 | `Image Data` | frame or raw | Embedded scene and texture images (§1.6). |
 | `Document Data` | raw | Scene path and unit names (§4). |
 | `Preview` | raw | Windows bitmap file, starting with `BM`. |
-| `HSF` | raw | HOOPS Stream File. |
-| `View`, `Animation`, `MetaInfo` | raw | |
+| `HSF` | raw | 12-byte prefix `(u32 11, u32 payload_len, u32 0)` followed by a `;; HSF V21.00` HOOPS Stream File. |
+| `View` | raw | 82-byte legacy (header `u16` `0x0501` or `0x0601`) or 98-byte modern (header `u16` `0x0b01`) record storing display flags and `f64` view parameters. |
+| `MetaInfo` | raw | 20-byte header of five little-endian `u32` words `(46, u32, 2, 0|1, u32)`. |
+| `Animation` | raw | Empty default animation container (§1.9). |
 | `PMIDraftDb` | raw | PMI draft database header and records (§1.5). |
 | `HSF_LIB`, `Public Access Cache` | raw | Empty. |
 | `Vba`, `apc/The VBA Project/...` | raw | VBA project (§1.8). |
@@ -175,9 +177,11 @@ undecoded with `ironcad/scene.decode-pending`.
 
 ### 1.7 Presentation layers (`Shared Objects`)
 
-The `Shared Objects` stream is framed (§2) or raw. Alongside line-type, hatch,
-dimension, text, and table style objects, it stores presentation layer objects
-tagged with class GUID `{3DE2D03F-922D-11CF-AC2E-00A024581E5C}`:
+The `Shared Objects` stream is framed (§2) or raw. Alongside line-style
+(`0x3de2d029`), hatch-pattern (`0x3de00023`), dimension-style (`0x3de2d02b`),
+text-style (`0x3de2d001`), and table-style (`0x3de30032`) objects, it stores
+presentation layer objects tagged with class GUID
+`{3DE2D03F-922D-11CF-AC2E-00A024581E5C}`:
 
 - **Modern form:** a 12-byte header `(u32, 0, 0)` followed by the layer name
   and description in the UTF-16LE record-name form (§5), then `u32 4`,
@@ -189,7 +193,8 @@ tagged with class GUID `{3DE2D03F-922D-11CF-AC2E-00A024581E5C}`:
 The decoder projects each layer as a neutral presentation layer with its name,
 optional non-empty description, and visibility flag under the remaining optional
 budget. Because other drafting styles in `Shared Objects` are not decoded, the
-stream remains charged with `ironcad/scene.decode-pending`.
+stream remains charged with `ironcad/scene.decode-pending` (as decoded in part
+when layers were admitted).
 
 ### 1.8 VBA project (`Vba`, `apc`)
 
@@ -268,9 +273,54 @@ in each record, and the decoder admits only these values:
 | `0x01C2` | UTF-16LE | Path of the scene file when the project was saved. |
 | `0x01CC` | `u32` | Unknown (DR-4065C). |
 
-The decoder charges `ironcad/property.unread` for the value of `0x01CC`. The
-stream `Host Project Items` holds values without a known meaning (DR-4065C) and
-stays undecoded with `ironcad/scene.decode-pending`.
+The decoder charges `ironcad/property.unread` for the value of `0x01CC`.
+
+`Host Project Items` holds record `0x01F4` = `1` followed by seven records,
+each preceded by a 10-byte prefix `(u16 tag, u32 1, u32 cookie)` where
+`cookie` is a multiple of `16`:
+
+| Prefix tag | Record | Type | Value |
+|---|---|---|---|
+| `0x7B16` | `0x0208` | UTF-16LE | `ThisDocument` |
+| `0x7B2A` | `0x021C` | `u32` | `1` |
+| `0x7B35` | `0x021E` | UTF-16LE | `{3DE05005-922D-11CF-AC2E-00A024581E5C}` |
+| `0x7B37` | `0x0220` | UTF-16LE | `{3DE03008-922D-11CF-AC2E-00A024581E5C}` |
+| `0x7B39` | `0x0222` | `u16` | `3` |
+| `0x7B3B` | `0x0224` | `u16` | `0` |
+| `0x7B3D` | `0x0226` | `u32` | `0` |
+
+When every prefix and record matches this single-document-module layout with
+no trailing bytes, the decoder admits `Host Project Items` without loss; the
+16-byte-aligned prefix cookies are ignored as opaque serialization words
+(DR-4065C). Any other layout stays undecoded with
+`ironcad/scene.decode-pending`.
+
+### 1.9 Empty animation container (`Animation`)
+
+The `Animation` stream starts with a little-endian `u32` `version`. A default
+container holds no animation tracks or keyframes and stores class identifier
+`{0002C51D-0000-0000-C000-000000000046}`:
+
+- **Legacy form (`142` bytes, `version` `3` or `4`):** `f64 duration` at `4`,
+  8 padding bytes at `12`, `f64 fps` at `20`, `f64 frame_step` at `28`
+  (`fps × frame_step` within `1e-12` of `1`), zero bytes at `36..52`, `u32 2` at `52`, zero bytes
+  at `56..72`, `f64 1.0` at `72`, `f64 duration` at `80`, zero bytes at
+  `88..100`, an opaque `u32` word at `100`, the CLSID at `104`, zero bytes at
+  `120..132`, and `<u8 9>"Animation"` at `132`.
+- **Modern form (`214` bytes, `version` `7`):** `f64 duration` at `4`, 8
+  padding bytes at `12`, `f64 fps` at `20`, `f64 frame_step` at `28`
+  (`fps × frame_step` within `1e-12` of `1`), zero bytes at `36..60`, `u32 1` at `60`, fixed
+  identifier `{96D978F8-5C08-4DDB-8FB8-514164571DCE}` at `64`, zero bytes at
+  `80..88`, `u32 4096` at `88`, `u32 0` at `92`, `u32 2` at `96`, zero bytes at
+  `100..116`, `f64 1.0` at `116`, `f64 duration` at `124`, zero bytes at
+  `132..144`, `u32 1` at `144`, the CLSID at `148`, zero bytes at `164..176`,
+  the UTF-16LE record name `"Animation"` (§5) at `176`, and zero bytes at
+  `198..214`.
+
+The decoder admits an `Animation` stream of either exact form without loss.
+Any shorter stream, unknown version, unexpected length, inconsistent timing,
+nonzero reserved region, or differing identifier/name stays undecoded with
+`ironcad/scene.decode-pending`.
 
 ## 2. Compressed stream frame
 
@@ -356,7 +406,10 @@ with the `End-of-ACIS-data` identifier. The save-format word is `3200`, and the
 header product string names `IronCAD`. Lengths are centimetres (`asm.md` §4). For a
 `helix_int_cur` record that stores the zero vector as its axis, the decoder
 states the axis of [`asm-open-items.md`](asm-open-items.md) GC-49 and reports
-`ironcad/geometry.helix-axis-assumed` with the count.
+`ironcad/geometry.helix-axis-assumed` with the count. For an edge without a
+stored curve on a closed intersection, where nothing states which way round it
+runs, the decoder takes the shorter way and reports
+`ironcad/geometry.intersection-way-assumed` with the count.
 
 ### 3.3 Legacy ACIS SAT records
 
@@ -403,7 +456,8 @@ matches the decoded part results, the decoder projects deduplicated
 each part's decoded bodies to its appearance under the remaining optional
 budget. Display facet caches stored ahead of each SmartPaint record remain
 undecoded, so `Public Access Data` remains charged with
-`ironcad/scene.decode-pending`.
+`ironcad/scene.decode-pending` (as decoded in part when SmartPaint bindings
+were admitted).
 
 ## 4. Units
 
@@ -816,7 +870,11 @@ conditions hold:
   face of the body. The vertices and the arcs of the two are the same.
 - The placement of the shape puts faces of the sweep on faces of the part
   result, with opposite normals where the shape removes material. The planes
-  must have two directions, or one face must be curved.
+  must have two directions, or one face must be curved. Free-form NURBS face
+  carriers (including under proper-rigid placement wrappers) are evaluated via
+  their nearest-point foot distance and oriented unit normal (`du × dv`,
+  negated when `normal_reversed` is set), and count as curved only when at
+  least two matched face samples have non-parallel normals.
 - An end through all of the part has no vertex of the part result past it.
 - The first shape of a part adds material. The one shape of a part has all of
   the faces of the part result and no others.
@@ -831,10 +889,23 @@ way using that sense, and emitted as an unresolved loft with option
 first shape with `slot 1 = 1` and a positive wall thickness in table `50` slot
 `57` is verified against the outer part result with reversed normals, and
 emitted as an unresolved shell with option `ironcad:thickness` and its verified
-solid as its tool body. A linked
-shape has the profile, the sweep definition, and the kernel record of the shape
-that it repeats, and is typed under the same conditions where that shape is
-typed.
+solid as its tool body. An extrusion whose table `13` holds only recognized
+slots and whose ends are in `0..=2` with at least one end of kind `2` (up to a
+face) is verified in the same way using its boolean sense, and emitted as an
+unresolved extrusion with options `ironcad:removes` and
+`ironcad:end_up_to_face` and its verified solid as its tool body (or as a
+stored base body when adding at index `0` in a multi-shape part). A hollow sweep
+whose table `13` holds `slot 13` in `1..=3` and a positive wall thickness in
+`slot 14` and whose legacy `Brep Data` record stores two SAT streams is
+verified by matching the first (outer) solid against the part result with the
+sweep's boolean sense and the second (inner cavity) solid with the opposite
+sense; when both match, it is emitted as an unresolved extrusion or revolution
+with options `ironcad:removes` and `ironcad:thickness` and both verified solids
+as its tool bodies (including when it is the first or only shape of a part,
+unless it removes material at index `0`), settling both streams of the record.
+A linked shape has the profile, the sweep definition, and the kernel record of
+the shape that it repeats, and is typed under the same conditions where that
+shape is typed.
 
 A closed curve inside an odd number of other closed curves bounds a hole. The
 first typed shape makes a new body. Each later typed shape joins its solid to

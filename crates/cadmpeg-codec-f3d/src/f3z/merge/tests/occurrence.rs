@@ -76,14 +76,11 @@ fn saved_edge_loss_counts_final_archive_ownership_once() {
                 .unwrap();
         }
         member.geometry.bodies = (0..2)
-            .map(|index| Body {
-                id: BodyId::mint(format!("f3d:brep:saved-edge-body#{index}")).unwrap(),
-                kind: BodyKind::Wire,
-                transform: None,
-                name: None,
-                color: None,
-                visible: None,
-                unstated: None,
+            .map(|index| {
+                Body::new(
+                    BodyId::mint(format!("f3d:brep:saved-edge-body#{index}")).unwrap(),
+                    BodyKind::Wire,
+                )
             })
             .collect();
         let member_loss = crate::decode::saved_free_edge_bodies_loss(&member).unwrap();
@@ -144,15 +141,10 @@ fn repeated_occurrence_merge_remaps_typed_graphs_disjointly() {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let mut merged = Topology::default();
     let component = Topology {
-        bodies: vec![Body {
-            id: BodyId::mint("f3d:brep:entity#1").expect("identity grammar"),
-            kind: BodyKind::Solid,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
-        }],
+        bodies: vec![Body::new(
+            BodyId::mint("f3d:brep:entity#1").expect("identity grammar"),
+            BodyKind::Solid,
+        )],
         regions: vec![Region::new(
             RegionId::mint("f3d:brep:entity#2").expect("identity grammar"),
             BodyId::mint("f3d:brep:entity#1").expect("identity grammar"),
@@ -185,13 +177,8 @@ fn occurrence_merge_preserves_a_body_name_that_spells_its_identity() {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let source_id = "f3d:model:body#source";
     let body = Body {
-        id: BodyId::mint(source_id).unwrap(),
-        kind: BodyKind::Solid,
-        transform: None,
         name: Some(source_id.into()),
-        color: None,
-        visible: None,
-        unstated: None,
+        ..Body::new(BodyId::mint(source_id).unwrap(), BodyKind::Solid)
     };
     let scoped = OccurrenceScope {
         native_text: &TextReplacements::default(),
@@ -766,7 +753,7 @@ fn merged_joint_descent_selects_unique_member_children_and_retains_ambiguous_pat
             .count();
         assert_eq!(ambiguous, if duplicate { 2 } else { 0 });
         ir.finalize();
-        let checked = cadmpeg_ir::validate::validate_neutral(&ir).unwrap();
+        let checked = cadmpeg_check::validate::validate_neutral(&ir).unwrap();
         assert!(checked.is_ok(), "{:?}", checked.findings);
     }
 }

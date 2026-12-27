@@ -38,8 +38,7 @@ pub(super) fn decode(
         return None;
     }
     let face_group = reference(bytes, cursor.checked_add(tail::FACE_GROUP)?)?;
-    let (link, link_end) =
-        fixed_relaxed_guid_text(bytes, cursor.checked_add(tail::LINK_GUID)?).ok()??;
+    let (link, link_end) = fixed_relaxed_guid_text(bytes, cursor.checked_add(tail::LINK_GUID)?)?;
     if View::u32_le_at(bytes, cursor.checked_add(tail::ONE_WORD)?)? != tail::ONE_WORD_VALUE
         || link.as_str() != NULL_LINK_GUID
         || link_end != cursor.checked_add(tail::ZERO_TAIL)?

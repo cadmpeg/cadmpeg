@@ -1075,6 +1075,7 @@ fn decode_graph_with_workers(
             &mut out,
             records,
             CoedgeDecodeInputs {
+                ctx,
                 token_table,
                 save_format_major,
             },

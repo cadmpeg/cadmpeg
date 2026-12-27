@@ -200,6 +200,7 @@ pub(super) fn decode(
                 .records()
                 .get(target)
                 .is_some_and(super::drawing::is_supported_invisibility_target)
+                || super::drawing::is_saved_view(target, exchange)
             {
                 continue;
             }
@@ -2280,8 +2281,8 @@ fn find_color(
             Some(ColorResolution::Candidate(candidate)) => {
                 candidate.color = candidate
                     .color
-                    .with_alpha(1.0 - transparency.get())
-                    .unwrap_or(candidate.color);
+                    .with_alpha(transparency.get())
+                    .map_or(candidate.color, Color::invert_alpha);
             }
             Some(ColorResolution::Ambiguous { .. }) => {}
             None => {}

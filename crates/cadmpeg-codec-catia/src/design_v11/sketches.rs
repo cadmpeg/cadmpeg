@@ -35,38 +35,32 @@ pub(super) fn sketch(
         }
     };
     Ok(Sketch {
-        loops: Vec::new(),
-        id: record.id.clone(),
-        owner: owner.unwrap_or(&record.feature).clone(),
         name: record.name.clone(),
-        plane: SketchPlane::Placed(Box::new(Construction {
-            inputs,
-            after: Vec::new(),
-            solution: None,
-            mode: None,
-            resolved: frame,
-            resolved_in: BTreeMap::default(),
-        })),
-        origin: None,
-        solve: SketchSolve {
-            state: None,
-            status,
-        },
         native_options,
-        source_settings: BTreeMap::new(),
         native_ref: native_record_id(record.native_ref.clone()),
+        ..Sketch::new(
+            record.id.clone(),
+            owner.unwrap_or(&record.feature).clone(),
+            SketchPlane::Placed(Box::new(Construction {
+                inputs,
+                after: Vec::new(),
+                solution: None,
+                mode: None,
+                resolved: frame,
+                resolved_in: BTreeMap::default(),
+            })),
+            SketchSolve::new(status),
+        )
     })
 }
 
 pub(super) fn constraint(record: &ConstraintRecord) -> SketchConstraint<Planar> {
     SketchConstraint {
-        id: record.id.clone(),
-        sketch: record.sketch.clone(),
-        relation: record.relation.clone(),
-        name: None,
-        active: None,
-        native_options: NativeOptions::new(),
-        source_settings: BTreeMap::new(),
         native_ref: record.native_ref.clone().and_then(native_record_id),
+        ..SketchConstraint::new(
+            record.id.clone(),
+            record.sketch.clone(),
+            record.relation.clone(),
+        )
     }
 }

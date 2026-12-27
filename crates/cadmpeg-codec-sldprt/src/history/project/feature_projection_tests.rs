@@ -5,10 +5,11 @@ use crate::classification::TreeNodeRole;
 use crate::history::classify::{feature_tree_node_role, scene_role_is_assumed, PrincipalPlanes};
 use crate::history::project::neutral_feature_id;
 use crate::history::tests::{feature, feature_input_lane};
+use crate::history::WalkedClasses;
 use crate::history::{enrich_design_classes, enrich_scene_classes, DesignClasses};
 use crate::records::{Feature, FeatureContent, FeatureHistory, ObjectId};
-use crate::resolved_features::classes::WalkedClasses;
 use crate::resolved_features::hole_profile::hole_sketch_construction;
+use crate::resolved_features::stream_votes::StreamVotes;
 use crate::test_support::name_record;
 use std::collections::{BTreeMap, HashMap};
 
@@ -100,6 +101,7 @@ fn design_classes_bind_by_object_and_then_by_a_classed_sibling() {
         scene: HashMap::new(),
         walked: by_number(classes(&[(10, "moRefPlane_c"), (11, "moMacroFeature_c")])),
         configured: HashMap::new(),
+        ..DesignClasses::default()
     };
     assert!(design.leave_unclassed(&histories));
     design.configured = classes(&[(11, "moRefAxis_c"), (12, "Fillet_c")]);
@@ -150,6 +152,7 @@ fn a_walked_extrusion_class_replaces_a_bound_one() {
         scene: HashMap::new(),
         walked: by_number(HashMap::from(walked)),
         configured: HashMap::new(),
+        ..DesignClasses::default()
     };
     enrich_design_classes(&mut histories, &design);
     let features = histories[0].features.iter();
@@ -179,6 +182,7 @@ fn a_configured_class_goes_before_the_class_of_a_sibling() {
         scene: HashMap::new(),
         walked: by_number(HashMap::from([(10, "moCut_c".to_owned())])),
         configured: HashMap::new(),
+        ..DesignClasses::default()
     };
     assert!(design.leave_unclassed(&histories));
     design.configured = HashMap::from([(11, "moExtrusion_c".to_owned())]);
@@ -221,6 +225,7 @@ fn a_walked_sketch_class_corrects_the_bound_one() {
             (12, "moExtrusion_c".to_owned()),
         ])),
         configured: HashMap::new(),
+        ..DesignClasses::default()
     };
 
     enrich_design_classes(&mut histories, &design);
@@ -271,6 +276,7 @@ fn a_shared_object_classes_its_feature_and_a_detail_folder_its_token() {
             (11, "moProfileFeature_c".to_owned()),
         ])),
         configured: HashMap::new(),
+        ..DesignClasses::default()
     };
 
     enrich_design_classes(&mut histories, &design);
@@ -606,6 +612,7 @@ fn sketch_block_instances_bind_to_adjacent_typed_definition_objects() {
         &mut conflicting,
         &[lane.clone(), missing_origin],
         &[],
+        &mut StreamVotes::default(),
     );
     assert!(!conflicting[0].features[1]
         .properties
@@ -618,6 +625,7 @@ fn sketch_block_instances_bind_to_adjacent_typed_definition_objects() {
         &mut histories,
         &[lane],
         &[],
+        &mut StreamVotes::default(),
     );
 
     assert_eq!(
@@ -728,6 +736,7 @@ fn indexed_definitions(indices: [u16; 2], cut: usize) -> [Option<String>; 2] {
         &mut histories,
         &[lane],
         &[],
+        &mut StreamVotes::default(),
     );
     [4, 5].map(|at: usize| {
         histories[0].features[at]
@@ -767,6 +776,7 @@ fn a_block_instance_origin_can_hold_a_rounded_third_component() {
             &mut histories,
             std::slice::from_ref(&lane),
             &[],
+            &mut StreamVotes::default(),
         );
         assert_eq!(
             histories[0].features[0]
@@ -790,6 +800,7 @@ fn sketch_block_placement_reads_the_record_of_a_supplemental_lane_with_any_paddi
         &mut histories,
         std::slice::from_ref(&main),
         std::slice::from_ref(&supplemental),
+        &mut StreamVotes::default(),
     );
     let properties = &histories[0].features[0].properties;
     assert_eq!(
@@ -807,10 +818,38 @@ fn sketch_block_placement_reads_the_record_of_a_supplemental_lane_with_any_paddi
         &mut histories,
         std::slice::from_ref(&main),
         &[],
+        &mut StreamVotes::default(),
     );
     assert!(!histories[0].features[0]
         .properties
         .contains_key("BlockOrigin"));
+}
+
+#[test]
+fn a_block_instance_takes_the_placement_of_the_active_configuration() {
+    const IDENTITY: [f64; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+    const QUARTER_TURN: [f64; 9] = [0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+    let lanes = [("0", IDENTITY), ("1", QUARTER_TURN), ("2", IDENTITY)].map(|(slot, rows)| {
+        let mut lane = feature_input_lane(slot, Some(slot));
+        lane.native_payload = block_instance_payload(25, 0, 0, rows).into();
+        lane
+    });
+    for (active, axes) in [
+        (Some(0), "1,0,0,0,1,0,0,0,1"),
+        (Some(1), "0,1,0,-1,0,0,0,0,1"),
+        (None, "1,0,0,0,1,0,0,0,1"),
+    ] {
+        let mut histories = block_instance_history("25");
+        let mut votes = StreamVotes::new(active);
+        crate::resolved_features::reference_geometry::enrich_history_sketch_block_references(
+            &mut histories,
+            &lanes,
+            &[],
+            &mut votes,
+        );
+        assert_eq!(histories[0].features[0].properties["BlockAxes"], axes);
+        assert_eq!(votes.loss().is_some(), active.is_none());
+    }
 }
 
 #[test]
@@ -832,6 +871,7 @@ fn sketch_block_placement_refuses_an_identity_flag_the_rows_contradict() {
             &mut histories,
             std::slice::from_ref(&main),
             std::slice::from_ref(&lane),
+            &mut StreamVotes::default(),
         );
         assert_eq!(
             histories[0].features[0]
@@ -845,10 +885,10 @@ fn sketch_block_placement_refuses_an_identity_flag_the_rows_contradict() {
 #[test]
 fn principal_plane_requires_the_reference_plane_native_class() {
     let mut plane = feature("plane", Some("2"), 0);
-    assert_eq!(crate::classification::principal_plane(&plane), None);
+    assert_eq!(crate::records::principal_plane(&plane), None);
     plane.input_class = Some("moRefPlane_c".into());
     assert_eq!(
-        crate::classification::principal_plane(&plane),
+        crate::records::principal_plane(&plane),
         Some(crate::classification::PrincipalPlane::Front)
     );
 }

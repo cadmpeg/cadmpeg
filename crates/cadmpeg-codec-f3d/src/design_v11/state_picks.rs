@@ -16,10 +16,11 @@ use super::read::{selects_together, Read};
 use super::records::Records;
 use super::unresolved_reason;
 use crate::design::decode::body_reference_tails::TailBodyNodes;
-use crate::history::brep_source::{entity_brep_source, historical_brep_source};
+use crate::history::brep_source::{entity_brep_source, entity_slot, historical_brep_source};
 use crate::loss::F3dLossCode;
 use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::unique_index;
+use cadmpeg_core::decode::ResourceLimits;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
@@ -30,6 +31,7 @@ use cadmpeg_f3d_native::records::feature::datum_input::{
 use cadmpeg_f3d_native::records::feature::hole::StartFaceEvidence;
 use cadmpeg_f3d_native::records::feature::input_state::DesignInputEntity;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::topology::body_recipe::DesignComponentBody;
 use cadmpeg_f3d_native::records::topology::construction::{
     DesignConstructionOperandGroup, DesignGroupEntity, DesignMemberEvidence,
     DesignUnresolvedMember, DesignUnresolvedMemberReason,
@@ -98,11 +100,12 @@ pub(crate) fn resolve(
     ir: &mut CadIr,
     records: &Records,
     request: &ScopePickRequest<'_>,
+    limits: &ResourceLimits,
     marks: &mut Vec<Mark>,
     losses: &mut Vec<LossNote>,
 ) -> Result<BTreeSet<FeatureId>, CodecError> {
     let mut cleared = BTreeSet::new();
-    for picks in resolve_scopes(ir, records, std::slice::from_ref(request))? {
+    for picks in resolve_scopes(ir, records, std::slice::from_ref(request), limits)? {
         cleared.extend(picks.settle(marks, losses));
     }
     Ok(cleared)
@@ -112,6 +115,7 @@ pub(crate) fn resolve_scopes(
     ir: &mut CadIr,
     records: &Records,
     requests: &[ScopePickRequest<'_>],
+    limits: &ResourceLimits,
 ) -> Result<Vec<ScopePicks>, CodecError> {
     let metas: Vec<Option<ScopeMeta>> = requests
         .iter()
@@ -126,6 +130,7 @@ pub(crate) fn resolve_scopes(
 
     let derivations = DerivationSources::new(records);
     let document = DocumentTables {
+        limits,
         geometry: &ir.geometry,
         base: requests
             .iter()
@@ -208,7 +213,8 @@ fn resolve_disjoint(
     let walks = Schedule::at_once(workers).map_owned(tasks, |((request, meta), owned)| {
         let mut walked = Walked::default();
         let states = meta.zip(document.base.as_ref()).and_then(|(meta, base)| {
-            ScopeStates::build(base, scopes, evaluations, request.scope_definition, meta)
+            let definition = request.scope_definition;
+            ScopeStates::build(base, scopes, evaluations, definition, meta, document.limits)
         });
         let Some(states) = states else {
             if stores_no_state(scopes, evaluations, request.scope_definition) {
@@ -391,6 +397,7 @@ impl GivenUp {
 }
 
 struct DocumentTables<'a> {
+    limits: &'a ResourceLimits,
     geometry: &'a Topology,
     base: Option<BaseGeometry<'a>>,
     records: &'a Records,
@@ -532,6 +539,7 @@ fn walk_feature_in_scope(
         assumed_identity: std::cell::Cell::new(false),
         assumed_tail: std::cell::Cell::new(false),
         assumed_body: std::cell::Cell::new(false),
+        assumed_node: std::cell::Cell::new(false),
         target_bodies: Vec::new(),
         prefix: &env.prefix,
         brep_source,
@@ -610,6 +618,12 @@ fn walk_feature_in_scope(
     if walker.assumed_body.get() {
         losses.push(F3dLossCode::FeatureBodyDesignLinkAssumed.note(format!(
             "feature {}: the design link and the face clauses of a body operand name two different bodies; the pick is assumed to select one of them, and no body browser node names that body",
+            feature.id
+        )));
+    }
+    if walker.assumed_node.get() {
+        losses.push(F3dLossCode::FeatureBodyDesignLinkAssumed.note(format!(
+            "feature {}: the recipe of a Combine tool of another component names no body of that component; the tool is assumed to be the current body that its body browser node names (DR-5449)",
             feature.id
         )));
     }
@@ -1423,7 +1437,7 @@ struct OperandSlots<'a> {
     datum_face_candidates: FastMap<OperandKey<'a>, Option<Vec<DatumSlot<'a>>>>,
     bodies: HashMap<OperandKey<'a>, Option<BodyRecipeSlots>>,
     disputed_bodies: FastSet<OperandKey<'a>>,
-    component_bodies: HashMap<OperandKey<'a>, Option<(&'a str, i64)>>,
+    component_bodies: HashMap<OperandKey<'a>, Option<&'a DesignComponentBody>>,
     component_faces: HashMap<OperandKey<'a>, (&'a str, &'a DesignInputEntity)>,
     faces: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
     partly_named_faces: FastSet<OperandKey<'a>>,
@@ -1478,7 +1492,7 @@ impl<'a> OperandSlots<'a> {
                 let body = operand.component_body.as_ref()?;
                 Some((
                     (stream, operand.scope_record_index, operand.record_index()),
-                    (body.brep_source.as_str(), body.slot),
+                    body,
                 ))
             },
         ));
@@ -2281,7 +2295,7 @@ struct EntityPool {
 
 impl EntityPool {
     fn record_slot(&mut self, kind: EntityKind, id: &str, idx: usize) {
-        if let Some(slot) = parse_entity_slot(id) {
+        if let Some(slot) = entity_slot(id) {
             self.by_slot[kind.index()]
                 .entry(slot)
                 .or_default()
@@ -2544,6 +2558,7 @@ impl<'a> ScopeStates<'a> {
         evals: &'a [cadmpeg_ir::design::evaluation::Evaluation],
         scope_def: &ProductDefinitionId,
         meta: ScopeMeta,
+        limits: &ResourceLimits,
     ) -> Option<Self> {
         Self::build_with_workers(
             base,
@@ -2551,6 +2566,7 @@ impl<'a> ScopeStates<'a> {
             evals,
             scope_def,
             meta,
+            limits,
             cadmpeg_core::parallelism(),
         )
     }
@@ -2561,6 +2577,7 @@ impl<'a> ScopeStates<'a> {
         evals: &'a [cadmpeg_ir::design::evaluation::Evaluation],
         scope_def: &ProductDefinitionId,
         meta: ScopeMeta,
+        limits: &ResourceLimits,
         workers: usize,
     ) -> Option<Self> {
         if stores_no_state(scopes, evals, scope_def) {
@@ -2619,7 +2636,6 @@ impl<'a> ScopeStates<'a> {
             }
         }
 
-        let limits = cadmpeg_core::decode::ResourceLimits::default();
         let mut chains = cadmpeg_ir::queries::state_view::StateChains::new(
             scope_evals.iter().copied(),
             scope
@@ -2631,7 +2647,7 @@ impl<'a> ScopeStates<'a> {
             .iter()
             .enumerate()
             .filter_map(|(idx, eval)| matches!(eval.of, Evaluated::State(_)).then_some(idx));
-        let order = chains.bottom_up(starts, &limits);
+        let order = chains.bottom_up(starts, limits);
         let mut remaining_uses = vec![0usize; scope_evals.len()];
         for &(_, base, _) in &order {
             if let Some(p) = base {
@@ -3016,11 +3032,6 @@ impl<'s> AnchoredStates<'_> for FeatureStates<'s, '_> {
     }
 }
 
-fn parse_entity_slot(id: &str) -> Option<i64> {
-    let (_, slot_text) = id.rsplit_once(":entity#")?;
-    slot_text.parse::<i64>().ok()
-}
-
 fn named_entities<O: MemberOrder>(selection: &Selection<O>) -> Vec<EntityRef> {
     let Picks::Named(members) = &selection.picks else {
         return Vec::new();
@@ -3168,6 +3179,7 @@ struct FeatureWalker<'a, 'b> {
     assumed_identity: std::cell::Cell<bool>,
     assumed_tail: std::cell::Cell<bool>,
     assumed_body: std::cell::Cell<bool>,
+    assumed_node: std::cell::Cell<bool>,
     target_bodies: Vec<EntityRef>,
     prefix: &'a str,
     brep_source: Option<&'a str>,
@@ -3635,19 +3647,26 @@ impl FeatureWalker<'_, '_> {
                 .then(|| (vec![face], Exactness::Inferred));
         }
         if slot_resolution.is_none() {
-            if let Some(&Some((source, slot))) = tail_key
+            if let Some(&Some(component)) = tail_key
                 .filter(|_| !names_several)
                 .and_then(|key| self.slots.component_bodies.get(&key))
             {
-                let body = self.states.match_slot(
-                    stored,
-                    self.prefix,
-                    Some(source),
-                    EntityKind::Body,
-                    slot,
-                )?;
-                return (entity_brep_source(body.id()) == Some(source))
-                    .then(|| (vec![body], Exactness::Derived));
+                let source = component.brep_source.as_str();
+                let body = self
+                    .states
+                    .match_slot(
+                        stored,
+                        self.prefix,
+                        Some(source),
+                        EntityKind::Body,
+                        component.slot,
+                    )
+                    .filter(|body| entity_brep_source(body.id()) == Some(source))?;
+                if component.named_by_node {
+                    self.assumed_node.set(true);
+                    return Some((vec![body], Exactness::Inferred));
+                }
+                return Some((vec![body], Exactness::Derived));
             }
         }
         let (kind, slots, inferred) = slot_resolution?;
@@ -3974,8 +3993,8 @@ impl FeatureWalker<'_, '_> {
                 if candidates.len() >= 2 {
                     candidates.truncate(16);
                     return Some(PickResolution::Unresolved(UnresolvedPick {
-                        reason: UnresolvedPickReason::MultipleCandidates,
                         candidates: Some(candidates),
+                        ..UnresolvedPick::new(UnresolvedPickReason::MultipleCandidates)
                     }));
                 }
             }
@@ -3996,8 +4015,8 @@ impl FeatureWalker<'_, '_> {
                 }
             }
             return Some(PickResolution::Unresolved(UnresolvedPick {
-                reason: unresolved_reason(unresolved.reason),
                 candidates: (!candidates.is_empty()).then_some(candidates),
+                ..UnresolvedPick::new(unresolved_reason(unresolved.reason))
             }));
         }
         let (EntityKind::Edge, slots, _) = self.slots.resolve(key, expected)? else {
@@ -4018,8 +4037,8 @@ impl FeatureWalker<'_, '_> {
             .edge_slot_candidates(stored, self.prefix, source, slots[0]);
         if candidates.len() > 1 {
             return Some(PickResolution::Unresolved(UnresolvedPick {
-                reason: UnresolvedPickReason::MultipleCandidates,
                 candidates: Some(candidates),
+                ..UnresolvedPick::new(UnresolvedPickReason::MultipleCandidates)
             }));
         }
         if candidates.is_empty()
@@ -4027,15 +4046,13 @@ impl FeatureWalker<'_, '_> {
                 .states
                 .edge_slot_in_other_state(stored, self.prefix, source, slots[0])
         {
-            return Some(PickResolution::Unresolved(UnresolvedPick {
-                reason: UnresolvedPickReason::DifferentEvaluation,
-                candidates: None,
-            }));
+            return Some(PickResolution::Unresolved(UnresolvedPick::new(
+                UnresolvedPickReason::DifferentEvaluation,
+            )));
         }
-        Some(PickResolution::Unresolved(UnresolvedPick {
-            reason: UnresolvedPickReason::NotFound,
-            candidates: None,
-        }))
+        Some(PickResolution::Unresolved(UnresolvedPick::new(
+            UnresolvedPickReason::NotFound,
+        )))
     }
 
     fn resolve_together<O: MemberOrder>(
@@ -5867,15 +5884,7 @@ trait NativePlaceholder {
 
 impl NativePlaceholder for Picked {
     fn native_placeholder() -> Self {
-        Self {
-            target: PickTarget::Native { within: None },
-            context: None,
-            native: None,
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
-        }
+        Self::new(PickTarget::Native { within: None })
     }
 }
 

@@ -28,10 +28,11 @@ fn curve_id(key: &str) -> CurveId {
 
 fn support() -> SourceObjectAssociation {
     SourceObjectAssociation {
-        format: cadmpeg_ir::codec_id!("step"),
         geometry_role: Some(SourceGeometryRole::Support),
-        object_id: cadmpeg_core::nonblank_literal!("support"),
-        instance_path: Vec::new(),
+        ..SourceObjectAssociation::new(
+            cadmpeg_ir::codec_id!("step"),
+            cadmpeg_core::nonblank_literal!("support"),
+        )
     }
 }
 
@@ -48,17 +49,13 @@ fn add_subset(
         .expect("a subset of the source");
     let cache = subset.local_cache(&source).expect("a local cache");
     ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: source_id,
-        geometry: CurveGeometry::Solved(source),
         source_object: Some(support()),
+        ..Curve::new(source_id, CurveGeometry::Solved(source))
     });
     let id = curve_id(key);
     ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: id.clone(),
-        geometry: CurveGeometry::Solved(cache),
         source_object: support_role.then(support),
+        ..Curve::new(id.clone(), CurveGeometry::Solved(cache))
     });
     let construction = ProceduralCurveId::try_from(format!("test:model:construction#{key}"))
         .expect("identity grammar");
@@ -188,15 +185,13 @@ fn a_composite_of_trimmed_lines_keeps_its_trims() {
         .collect::<Vec<_>>()
         .try_into()
         .expect("two segments");
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: curve_id("outline"),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Composite {
+    ir.geometry.curves.push(Curve::new(
+        curve_id("outline"),
+        CurveGeometry::Solved(SolvedCurveGeometry::Composite {
             segments,
             self_intersect: None,
         }),
-        source_object: None,
-    });
+    ));
     ir.finalize();
     let (decoded, losses) = written(&ir);
     assert!(

@@ -27,11 +27,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::appearance::Appearances;
 use crate::assemble::{build_container_report, build_metadata_fallback};
-use crate::container::{self, ContainerScan};
+use crate::container;
 use crate::design_feature;
 use crate::drawing::DrawingStructure;
 use crate::entity_table;
 use crate::families;
+use crate::families::scan::FamilyScan;
 use crate::formula;
 use crate::legacy_entity::restatement::DesignSource;
 use crate::legacy_entity::{CatiaLegacyIdentityLead, RunStreams};
@@ -232,12 +233,16 @@ fn decode_over_routes(
     routes: &[families::Route],
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Decoded, CodecError> {
-    let mut scan = container::scan_bytes(ctx, root.window())?;
-    let mut matched = crate::dialect::classify(&scan)?;
+    let mut scan = crate::families::scan::FamilyScan::read(ctx, root.window())?;
+    let mut matched = crate::dialect::classify(&scan, scan.variant)?;
 
     if ctx.container_only() {
-        let (ir, annotations, unknowns) = build_metadata_fallback(ctx, &scan)?;
-        let mut report = build_container_report(&scan);
+        let (ir, annotations, unknowns) = build_metadata_fallback(ctx, &scan, scan.variant)?;
+        let mut report = build_container_report(
+            &scan,
+            scan.variant,
+            crate::families::scan::stores_no_boundary_representation(&scan),
+        );
         report.transfer = cadmpeg_ir::report::decode::DecodeTransfer::ContainerOnly {};
         return decode_result(
             ctx,
@@ -257,7 +262,8 @@ fn decode_over_routes(
     let mut fell_through = Vec::new();
     for (index, route) in applicable.iter().enumerate() {
         let stated = refusal.note_count();
-        let mut output = (route.decode)(ctx, &scan, refusal)?;
+        let mut output =
+            (route.decode)(ctx, &scan, crate::compact_mesh::stored_positions, refusal)?;
         let mut standard_face_population = route.standard_face_population;
         if let Some(standard) = output.take_if(|out| {
             route.standard_face_population
@@ -281,7 +287,7 @@ fn decode_over_routes(
                     nested_spine_after_incomplete_e5(ctx, &mut scan, &out, refusal)?
                 {
                     scan.variant = nested_variant;
-                    matched = crate::dialect::classify(&scan)?;
+                    matched = crate::dialect::classify(&scan, scan.variant)?;
                     out = nested;
                     standard_face_population = true;
                 }
@@ -318,8 +324,12 @@ fn decode_over_routes(
         }
     }
 
-    let (ir, annotations, unknowns) = build_metadata_fallback(ctx, &scan)?;
-    let report = build_container_report(&scan);
+    let (ir, annotations, unknowns) = build_metadata_fallback(ctx, &scan, scan.variant)?;
+    let report = build_container_report(
+        &scan,
+        scan.variant,
+        crate::families::scan::stores_no_boundary_representation(&scan),
+    );
     finish_decode(
         ctx,
         token,
@@ -362,11 +372,12 @@ fn e5_result_is_incomplete(output: &families::FamilyOutput) -> bool {
 
 fn nested_spine_after_incomplete_e5(
     ctx: &DecodeContext<'_>,
-    scan: &mut ContainerScan<'_>,
+    scan: &mut FamilyScan<'_>,
     e5: &families::FamilyOutput,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Option<(crate::variant::Variant, families::FamilyOutput)>, CodecError> {
-    let Some(nested_variant) = container::admitted_nested_spine_variant(ctx, scan)? else {
+    let Some(nested_variant) = crate::families::scan::admitted_nested_spine_variant(ctx, scan)?
+    else {
         return Ok(None);
     };
     let original = std::mem::replace(&mut scan.variant, nested_variant);
@@ -421,7 +432,7 @@ fn e5_result_conflict(
 
 fn nested_spine_conflict(
     ctx: &DecodeContext<'_>,
-    scan: &ContainerScan<'_>,
+    scan: &FamilyScan<'_>,
     nested: &families::FamilyOutput,
 ) -> Result<Option<&'static str>, CodecError> {
     if nested
@@ -463,7 +474,7 @@ fn points_lie_on_rows(points: impl Iterator<Item = Point3>, rows: &[Point3], rea
 }
 
 struct FinishDecodeInputs<'input0, 'input1, 'input2, 'input3> {
-    scan: &'input0 ContainerScan<'input0>,
+    scan: &'input0 FamilyScan<'input0>,
     matched: &'input1 DialectMatch,
     ir: CadIr,
     report: DecodeBody,
@@ -557,13 +568,27 @@ fn finish_decode(
         crate::display_mesh::charge_exhausted(&mut report);
     }
     crate::mesh_owner::bind_and_orient(ctx, &mut ir, &mut annotations)?;
+    crate::families::freeform::surface_caches::complete_rolling_balls(
+        ctx,
+        &mut ir,
+        &mut annotations,
+    )?;
     crate::edge_sections::complete(ctx, &mut ir, &mut annotations, &mut report.losses)?;
-    crate::families::freeform::surface_caches::complete(
+    let cached = crate::families::freeform::surface_caches::complete(
         ctx,
         &mut ir,
         &mut annotations,
         &mut report.losses,
     )?;
+    if !cached.is_empty() {
+        crate::edge_sections::upgrade_sampled(
+            ctx,
+            &mut ir,
+            &mut annotations,
+            &mut report.losses,
+            &cached,
+        )?;
+    }
     crate::assemble::insert_unresolved_carrier_loss(&ir, &mut report.losses);
     report
         .losses
@@ -2719,7 +2744,7 @@ fn modeling_graph_scope(
 
 fn decode_result(
     ctx: &DecodeContext<'_>,
-    scan: &ContainerScan,
+    scan: &FamilyScan,
     matched: &DialectMatch,
     mut ir: CadIr,
     mut body: DecodeBody,
@@ -2802,7 +2827,7 @@ fn decode_result(
         matched,
         &mut body.losses,
     )?);
-    body.notes = crate::container::notes(scan);
+    body.notes = crate::families::scan::notes(scan);
     let outer_decl = scan
         .outer
         .as_ref()
@@ -2833,10 +2858,10 @@ fn decode_result(
     if let Some(loss) = crate::dialect::dialect_loss(matched) {
         body.losses.push(loss);
     }
-    let unread = scan
-        .e5_records
-        .as_ref()
-        .map_or(0, crate::container::E5RecordStream::unread_early_records);
+    let unread = scan.e5_records.as_ref().map_or(
+        0,
+        crate::families::scan::E5RecordStream::unread_early_records,
+    );
     if unread > 0 {
         body.losses
             .push(CatiaLossCode::GeometryE5EarlyRecordUnread.note(format!(
@@ -2846,7 +2871,7 @@ fn decode_result(
     let unread_tail = scan
         .e5_records
         .as_ref()
-        .map_or(0, crate::container::E5RecordStream::unread_early_tail);
+        .map_or(0, crate::families::scan::E5RecordStream::unread_early_tail);
     if unread_tail > 0 {
         body.losses
             .push(CatiaLossCode::GeometryE5EarlyRecordUnread.note(format!(
@@ -2856,12 +2881,13 @@ fn decode_result(
     let mut source_fidelity =
         SourceFidelity::with_annotations(annotations, Sha256Digest::digest(&scan.data));
     source_fidelity.attach_native_unknown_records(&mut ir, "catia", unknowns, ctx)?;
-    body.losses.extend(GivenUpPart::commit_all(
+    GivenUpPart::commit_all(
         given_up,
         ctx,
         &mut ir,
         &mut source_fidelity,
-    )?);
+        &mut body.losses,
+    )?;
     Ok(Decoded {
         ir,
         body,

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::profiles::SketchProfileRegion;
 use crate::design::sketches::{SketchFrame, SketchGeometry};
 use crate::test_support::stream_sketch_curve;
@@ -85,7 +86,7 @@ fn an_unlisted_corner_arc_closes_the_selected_region() {
             bridge.code.local_code(),
             "feature.profile-arc-bridge-assumed"
         );
-        assert!(!work.assumed_flags()[12]);
+        assert!(!work.assumed().holds(ProfileNotes::LATER_CURVE_BOUNDARY));
         assert!(work
             .losses()
             .iter()
@@ -344,7 +345,7 @@ fn an_arc_bridge_precedes_the_later_curve_reading() {
             bridge.expect("the arc-bridge loss").code.local_code(),
             "feature.profile-arc-bridge-assumed"
         );
-        assert!(!work.assumed_flags()[12]);
+        assert!(!work.assumed().holds(ProfileNotes::LATER_CURVE_BOUNDARY));
         assert!(!later_loss_charged(work));
         Ok(())
     });
@@ -381,11 +382,11 @@ fn a_later_match_refused_by_the_assumption_gate_charges_no_later_curve_loss() {
     let (sketch, entities, curves) = chamfered_rectangle();
     let profile = operand(4);
     with_resolution(&entities, |work, resolution| {
-        let flags = work.assumed_flags();
+        let flags = work.assumed();
         let refused =
             resolve_counted_later("stream", &profile, &sketch, &curves, &entities, resolution)?;
         assert!(refused.is_none());
-        assert_eq!(work.assumed_flags(), flags);
+        assert_eq!(work.assumed(), flags);
         work.finish_selection();
         assert!(!later_loss_charged(work));
         Ok(())
@@ -401,7 +402,7 @@ fn a_later_match_refused_by_the_assumption_gate_charges_no_later_curve_loss() {
             (true, None, true),
         )?;
         assert!(allowed.is_some());
-        assert!(work.assumed_flags()[12]);
+        assert!(work.assumed().holds(ProfileNotes::LATER_CURVE_BOUNDARY));
         Ok(())
     });
 }

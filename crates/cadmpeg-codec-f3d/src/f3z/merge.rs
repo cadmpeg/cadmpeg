@@ -185,7 +185,7 @@ fn member_placements<'a>(
             if occurrence.id.as_str() != expected {
                 scope = format!(
                     "{scope}/instance-{}",
-                    EscapedOccurrenceComponent(occurrence.id.as_str())
+                    occurrence_component(occurrence.id.as_str())
                 );
             }
             placements.push(MemberPlacement {
@@ -615,12 +615,13 @@ impl MergeSession<'_, '_> {
                 }
             }
         };
-        parent_report.losses.extend(crate::decode::commit_parts(
+        crate::decode::commit_parts(
             self.ctx,
             part,
             parent_ir,
             parent_fidelity,
-        )?);
+            &mut parent_report.losses,
+        )?;
         self.failed.insert(names.path.to_owned());
         Ok(None)
     }
@@ -1386,7 +1387,7 @@ fn place_contained_poses_in_members_cached(
                 instances_of(reference)
                     .into_iter()
                     .filter_map(|instance| {
-                        let owners = owners_of(instance);
+                        let owners = owners_of(instance).ok()?;
                         at_root |= owners.complete
                             && owners.records.is_empty()
                             && crate::xref_compose::stands_at_chain_pose(
@@ -1426,7 +1427,7 @@ fn place_contained_poses_in_members_cached(
         let instance_owners = instances
             .iter()
             .map(|&instance| owners_of(instance))
-            .collect::<Vec<_>>();
+            .collect::<Result<Vec<_>, _>>()?;
         let unique_owners = |owners: &[u64]| {
             instance_owners
                 .iter()
@@ -1916,29 +1917,15 @@ fn rescope_stream(stream: &str, occurrence: &str) -> String {
 }
 
 fn occurrence_key(reference: &XrefReference) -> String {
-    let role = EscapedOccurrenceComponent(&reference.neutron_role);
+    let role = occurrence_component(&reference.neutron_role);
     format!(
         "role-{role}/reference-{}/occurrence-{}",
         reference.ordinal, reference.occurrence_ordinal
     )
 }
 
-struct EscapedOccurrenceComponent<'a>(&'a str);
-
-impl std::fmt::Display for EscapedOccurrenceComponent<'_> {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for character in self.0.chars() {
-            if character == '/' || cadmpeg_ir::ids::IdentityKeyTail::escapes(character) {
-                let mut bytes = [0; 4];
-                for byte in character.encode_utf8(&mut bytes).as_bytes() {
-                    write!(formatter, "%{byte:02X}")?;
-                }
-            } else {
-                write!(formatter, "{character}")?;
-            }
-        }
-        Ok(())
-    }
+fn occurrence_component(text: &str) -> String {
+    cadmpeg_f3d_native::ids::identity_key_component(text).replace('/', "%2F")
 }
 
 pub(super) fn rescope(text: &str, occurrence: &str) -> Option<String> {

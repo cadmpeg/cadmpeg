@@ -22,12 +22,12 @@ use cadmpeg_ir::design::ops::sketch::{
     DefiningRole, DistanceAxis, EntityDefinition, EntityRole, Operand, Planar, PlanarCurve,
     RadialMeasure, SketchConstraint, SketchEntity, SketchRelation,
 };
-use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::design::stated_relation::{
     CurvePoint, EntityClass, Place, SketchPlaces, StatedRelation, Statement,
 };
 use cadmpeg_ir::design::units::Quantity;
+use serde_json::Value;
 
 use super::super::sketch::{
     self, Aligned, Locus, LocusKind, Relation, SolvedEntity, SolvedRelation, SolvedSketch,
@@ -40,6 +40,8 @@ pub(super) struct Projected {
     pub(super) relations: Vec<SketchConstraint<Planar>>,
     pub(super) points: Vec<SketchEntity<Planar>>,
     pub(super) native: Vec<(SketchConstraintId, String)>,
+    /// The rows of a native constraint whose value its options do not state.
+    pub(super) unstated: Vec<(SketchConstraintId, String)>,
 }
 
 pub(super) fn project(
@@ -71,7 +73,14 @@ pub(super) fn project(
             Some(statement) => (statement, BTreeMap::new()),
             None => {
                 let (relation, rest) = native(constraint, &mut points);
-                (Statement::Relations(relation, Vec::new()), rest)
+                let lost = options::unstated(rest.iter().copied());
+                if !lost.is_empty() {
+                    out.unstated.push((constraint.id.clone(), lost.join(", ")));
+                }
+                (
+                    Statement::Relations(relation, Vec::new()),
+                    options::stored(rest),
+                )
             }
         };
         let id = constraint.id.clone();
@@ -123,7 +132,7 @@ fn described(
 fn native<'e>(
     constraint: &'e SolvedRelation,
     points: &mut Points<'e, '_>,
-) -> (SketchRelation<Planar>, NativeOptions) {
+) -> (SketchRelation<Planar>, Vec<&'e Value>) {
     let mut operands = Vec::new();
     let mut values = Vec::new();
     let mut rest = Vec::new();
@@ -147,7 +156,7 @@ fn native<'e>(
         operands,
         values,
     };
-    (relation, options::stored(rest))
+    (relation, rest)
 }
 
 struct Points<'e, 's> {

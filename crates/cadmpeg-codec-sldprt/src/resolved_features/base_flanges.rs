@@ -9,8 +9,8 @@ use cadmpeg_core::decode::View;
 
 use super::component_paths::is_profile_feature_object;
 use super::lane_objects;
-use super::sheet_classes::{GAUGE_TABLE_CLASS, TEMPLATE_CLASS};
 use crate::records::{Feature, FeatureHistory, FeatureInputLane};
+use crate::sheet_classes::{GAUGE_TABLE_CLASS, TEMPLATE_CLASS};
 use crate::sole::unanimous;
 
 const BASE_FLANGE_CLASS: &str = "moSMBaseFlange_c";
@@ -42,7 +42,6 @@ pub(crate) struct BaseFlange {
     pub(crate) first_flag_unread: bool,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Reading {
     profile: Option<String>,
     template: Option<String>,
@@ -59,19 +58,23 @@ pub(crate) fn read(histories: &[FeatureHistory], lanes: &[FeatureInputLane]) -> 
             .iter()
             .filter(|feature| feature.input_class.as_deref() == Some(BASE_FLANGE_CLASS))
         {
-            let reading = feature
-                .source_value()
-                .and_then(|source| {
-                    let lanes = lanes.iter();
-                    unanimous(lanes.filter_map(|lane| lane_reading(lane, source, &by_source)))
-                })
-                .unwrap_or_default();
+            let readings = feature.source_value().map_or_else(Vec::new, |source| {
+                let lanes = lanes.iter();
+                lanes
+                    .filter_map(|lane| lane_reading(lane, source, &by_source))
+                    .collect()
+            });
+            let object = |field: fn(&Reading) -> &Option<String>| {
+                unanimous(readings.iter().map(field)).and_then(Clone::clone)
+            };
+            let side = unanimous(readings.iter().map(|reading| reading.side)).flatten();
             flanges.push(BaseFlange {
                 feature: feature.id.clone(),
-                profile: reading.profile,
-                template: reading.template,
-                side: reading.side,
-                first_flag_unread: reading.first_flag_unread,
+                profile: object(|reading| &reading.profile),
+                template: object(|reading| &reading.template),
+                side,
+                first_flag_unread: side.is_some()
+                    && readings.iter().any(|reading| reading.first_flag_unread),
             });
         }
     }
@@ -277,14 +280,14 @@ mod tests {
     }
 
     #[test]
-    fn lanes_that_disagree_state_nothing() {
+    fn lanes_that_disagree_on_the_side_keep_the_objects_that_they_share() {
         let flanges = read(&[sheet()], &[stream((0, 1)), stream((0, 0))]);
         assert_eq!(
             flanges,
             vec![BaseFlange {
                 feature: "flange".into(),
-                profile: None,
-                template: None,
+                profile: Some("profile".into()),
+                template: Some("template".into()),
                 side: None,
                 first_flag_unread: false,
             }]

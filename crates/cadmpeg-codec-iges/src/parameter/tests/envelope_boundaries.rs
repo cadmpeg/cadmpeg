@@ -137,7 +137,8 @@ fn blank_parameter_field_is_an_omitted_value() {
     )]));
 
     assert_eq!(result.ir().geometry.points.len(), 1);
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 
@@ -270,7 +271,7 @@ fn trailing_pointer_boundary_search_stays_linear_for_ambiguous_suffixes() {
         &BTreeMap::new(),
         crate::global::GlobalTable::V5Later,
     );
-    assert!(analysis.groups().is_none());
+    assert!(analysis.pointer_groups().is_none());
 }
 
 #[test]
@@ -307,7 +308,7 @@ fn unique_invalid_trailing_pointer_group_remains_visible() {
         analysis.candidate_count(&record, entity_primary_end(&record, &BTreeMap::new())),
         1
     );
-    let groups = analysis.groups().expect("unique structural group");
+    let groups = analysis.pointer_groups().expect("unique structural group");
     assert!(groups.clone().fully_valid().is_none());
     assert_eq!(groups.association_pointers[0].raw_pointer, 99);
     assert!(groups

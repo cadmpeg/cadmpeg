@@ -12,7 +12,7 @@ use cadmpeg_ir::design::expr_eval::{evaluate, Value};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::spreadsheet::Spreadsheet;
-use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
+use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, Length};
@@ -85,35 +85,67 @@ const fn function_name(function: Function) -> Option<&'static str> {
         Function::Ceil => "ceil",
         Function::Round => "round",
         Function::Trunc => "trunc",
-        Function::Mod => "mod",
-        Function::Sign => return None,
+        Function::Mod | Function::Sign => return None,
     })
 }
 
+/// A number with the unit of the source where `FreeCAD` names it. A revolution
+/// has no name there.
+fn number(value: f64, unit: &Unit) -> Result<String, String> {
+    let mut value = value;
+    let mut factors = Vec::new();
+    for factor in &unit.0 {
+        let power = factor.power.get();
+        let name = match factor.symbol {
+            UnitSymbol::Rev => {
+                value *= 360_f64.powi(i32::from(power));
+                "deg"
+            }
+            UnitSymbol::Grad => "gon",
+            UnitSymbol::Arcmin => "M",
+            UnitSymbol::Arcsec => "AS",
+            symbol => symbol.name(),
+        };
+        factors.push(match power {
+            1 => name.to_owned(),
+            _ => format!("{name}^{power}"),
+        });
+    }
+    if !value.is_finite() {
+        return Err("a number past the range of a cell".into());
+    }
+    Ok(match factors.as_slice() {
+        [] => value.to_string(),
+        [name] if !name.contains('^') => format!("{value} {name}"),
+        [power] => format!("({value} {power})"),
+        _ => format!("({value} ({}))", factors.join("*")),
+    })
+}
+
+/// A condition. `FreeCAD` has no logical operators, and reads a choice as a
+/// condition only where it is an operand of a comparison.
 fn condition(
     node: &Node<ParameterRef>,
-    row: &dyn Fn(&ParameterId) -> Option<usize>,
+    name: &dyn Fn(&ParameterId) -> Option<String>,
 ) -> Result<String, String> {
-    Ok(match node {
+    let number = match node {
         Node::Boolean(value) => i32::from(*value).to_string(),
         Node::Unary {
             op: UnaryOp::Not,
             operand,
-        } => format!("({} ? 0 : 1)", condition(operand, row)?),
-        Node::All(operands) => {
-            let mut text = String::from("1");
-            for operand in operands.iter().rev() {
-                text = format!("({} ? {text} : 0)", condition(operand, row)?);
-            }
-            text
-        }
-        Node::Any(operands) => {
-            let mut text = String::from("0");
-            for operand in operands.iter().rev() {
-                text = format!("({} ? 1 : {text})", condition(operand, row)?);
-            }
-            text
-        }
+        } => format!("({} ? 0 : 1)", condition(operand, name)?),
+        Node::All(operands) => operands
+            .iter()
+            .rev()
+            .try_fold(String::from("1"), |text, operand| {
+                condition(operand, name).map(|test| format!("({test} ? {text} : 0)"))
+            })?,
+        Node::Any(operands) => operands
+            .iter()
+            .rev()
+            .try_fold(String::from("0"), |text, operand| {
+                condition(operand, name).map(|test| format!("({test} ? 1 : {text})"))
+            })?,
         Node::Binary { op, left, right } => {
             let symbol = match op {
                 BinaryOp::Equal => "==",
@@ -124,65 +156,67 @@ fn condition(
                 BinaryOp::GreaterEqual => ">=",
                 BinaryOp::Power => return Err("a number as a condition".into()),
             };
-            format!("({} {symbol} {})", render(left, row)?, render(right, row)?)
+            return Ok(format!(
+                "({} {symbol} {})",
+                render(left, name)?,
+                render(right, name)?
+            ));
         }
         _ => return Err("unsupported spreadsheet condition".into()),
-    })
+    };
+    Ok(format!("({number} == 1)"))
+}
+
+/// The text of an operand that its function writes more than once, so nested
+/// calls multiply it.
+fn repeated(
+    node: &Node<ParameterRef>,
+    name: &dyn Fn(&ParameterId) -> Option<String>,
+) -> Result<String, String> {
+    const LONGEST: usize = 4096;
+    let text = render(node, name)?;
+    if text.len() > LONGEST {
+        return Err("an operand that is too long to repeat".into());
+    }
+    Ok(text)
 }
 
 fn render(
     node: &Node<ParameterRef>,
-    row: &dyn Fn(&ParameterId) -> Option<usize>,
+    name: &dyn Fn(&ParameterId) -> Option<String>,
 ) -> Result<String, String> {
     Ok(match node {
-        Node::Number { value, unit } if unit.0.is_empty() => value.get().to_string(),
-        Node::Number { value, unit } => {
-            let symbol = unit.symbol().ok_or("compound parameter unit")?;
-            let (scale, quantity) = symbol.canonical();
-            if quantity != Quantity::LENGTH && quantity != Quantity::ANGLE {
-                return Err("expected length, angle or dimensionless quantity".into());
-            }
-            let number = value.get();
-            match symbol {
-                UnitSymbol::Grad | UnitSymbol::Arcmin | UnitSymbol::Arcsec | UnitSymbol::Rev => {
-                    format!("{} rad", number * scale)
-                }
-                symbol => format!("{number} {}", symbol.name()),
-            }
-        }
+        Node::Number { value, unit } => number(value.get(), unit)?,
         Node::Reference(reference) => {
-            let row = reference
-                .local()
-                .and_then(row)
-                .ok_or("external or occurrence parameter reference")?;
-            format!("A{row}")
+            let target = reference.local().and_then(name);
+            target.ok_or("external or occurrence parameter reference")?
         }
         Node::Constant(Constant::Pi) => "pi".into(),
         Node::Constant(Constant::E) => "e".into(),
         Node::Unary {
             op: UnaryOp::Negate,
             operand,
-        } => format!("-({})", render(operand, row)?),
+        } => format!("-({})", render(operand, name)?),
         Node::Sum { first, rest } => {
-            let mut text = format!("({}", render(first, row)?);
+            let mut text = format!("({}", render(first, name)?);
             for (op, operand) in rest {
                 text.push_str(match op {
                     AddOp::Add => " + ",
                     AddOp::Subtract => " - ",
                 });
-                text.push_str(&render(operand, row)?);
+                text.push_str(&render(operand, name)?);
             }
             text.push(')');
             text
         }
         Node::Product { first, rest } => {
-            let mut text = format!("({}", render(first, row)?);
+            let mut text = format!("({}", render(first, name)?);
             for (op, operand) in rest {
                 text.push_str(match op {
                     MulOp::Multiply => " * ",
                     MulOp::Divide => " / ",
                 });
-                text.push_str(&render(operand, row)?);
+                text.push_str(&render(operand, name)?);
             }
             text.push(')');
             text
@@ -193,25 +227,41 @@ fn render(
             left,
             right,
         } => {
-            format!("(({}) ^ ({}))", render(left, row)?, render(right, row)?)
+            format!("(({}) ^ ({}))", render(left, name)?, render(right, name)?)
+        }
+        Node::Call {
+            function: Function::Sign,
+            args,
+        } if args.len() == 1 => {
+            let x = repeated(&args[0], name)?;
+            // A comparison needs the unit of the operand on both sides.
+            format!("(({x} > -({x})) ? 1 : (({x} < -({x})) ? -1 : 0))")
+        }
+        // The `mod` of FreeCAD divides the unit of the dividend by that of the divisor.
+        Node::Call {
+            function: Function::Mod,
+            args,
+        } if args.len() == 2 => {
+            let (a, b) = (repeated(&args[0], name)?, repeated(&args[1], name)?);
+            format!("({a} - trunc({a} / {b}) * {b})")
         }
         Node::Call { function, args } => {
-            let name = function_name(*function)
+            let function_name = function_name(*function)
                 .ok_or_else(|| format!("FreeCAD has no function {}", function.name()))?;
             let args = args
                 .iter()
-                .map(|arg| render(arg, row))
+                .map(|arg| render(arg, name))
                 .collect::<Result<Vec<_>, _>>()?;
             // A comma is also a decimal separator.
-            format!("{name}({})", args.join("; "))
+            format!("{function_name}({})", args.join("; "))
         }
         Node::If { cases, otherwise } => {
-            let mut text = render(otherwise, row)?;
+            let mut text = render(otherwise, name)?;
             for (test, value) in cases.iter().rev() {
                 text = format!(
                     "({} ? {} : {text})",
-                    condition(test, row)?,
-                    render(value, row)?
+                    condition(test, name)?,
+                    render(value, name)?
                 );
             }
             text
@@ -220,9 +270,9 @@ fn render(
     })
 }
 
-fn formula_of<'a>(
+pub(super) fn formula_of<'a>(
     expression: &'a Expression,
-    row: &dyn Fn(&ParameterId) -> Option<usize>,
+    name: &dyn Fn(&ParameterId) -> Option<String>,
 ) -> Result<(String, &'a Node<ParameterRef>), String> {
     let WriterExpression::Neutral(node) = expression.for_design_writer("fcstd") else {
         return Err("untranslated Expression::Source".into());
@@ -230,7 +280,7 @@ fn formula_of<'a>(
     if node.depth() > formula::MAX_NESTING {
         return Err("spreadsheet expression nesting limit".into());
     }
-    let text = render(node, row)?;
+    let text = render(node, name)?;
     formula::parse(&text).map_err(|_| "unsupported FreeCAD formula")?;
     Ok((text, node))
 }
@@ -241,19 +291,8 @@ fn check(
     rows: &BTreeMap<&ParameterId, usize>,
 ) -> Result<(), CodecError> {
     let id = &parameter.id;
-    let refuse = |reason: &str| unsupported(format!("parameter {id}: {reason}"));
-    if &parameter.scope != scope || !parameter.native_options.is_empty() {
-        return Err(refuse("foreign scope or unsupported parameter options"));
-    }
-    if parameter.tolerance.is_some() || parameter.display.is_some() {
-        return Err(refuse("unsupported dimension tolerance or display"));
-    }
-    if let (Some(ValueKind::Quantity(quantity)), Some(unit)) = (&parameter.kind, &parameter.unit) {
-        if unit.canonical().is_none_or(|(_, of)| of != *quantity) {
-            return Err(refuse(
-                "declared unit does not match the parameter quantity",
-            ));
-        }
+    if &parameter.scope != scope {
+        return Err(unsupported(format!("parameter {id}: foreign scope")));
     }
     let ParameterDefinition::Expression(Expression::Neutral(tree)) = &parameter.definition else {
         return Ok(());
@@ -311,8 +350,10 @@ impl Parameters {
                         _ => "unsupported parameter definition".into(),
                     })
                 })?;
-                let (text, node) = formula_of(expression, &|target| rows.get(target).copied())
-                    .map_err(Unstated::NoForm)?;
+                let (text, node) = formula_of(expression, &|target| {
+                    Some(format!("A{}", rows.get(target)?))
+                })
+                .map_err(Unstated::NoForm)?;
                 Ok((quantity, text, node))
             },
             |index, (quantity, text, node), table| {
@@ -518,16 +559,12 @@ mod tests {
     use cadmpeg_core::text::NonBlankString;
     use cadmpeg_ir::design::dimension::RefTarget;
     use cadmpeg_ir::design::expr::Neutral;
-    use cadmpeg_ir::design::units::Unit;
     use cadmpeg_ir::scalar::NonNegativeReal;
     use cadmpeg_test_support::design;
 
     fn reference(target: ParameterId) -> ParameterDefinition {
         ParameterDefinition::Expression(Expression::Neutral(Neutral(Node::Reference(
-            ParameterRef {
-                target: RefTarget::Parameter(target),
-                through: None,
-            },
+            ParameterRef::new(RefTarget::Parameter(target)),
         ))))
     }
 

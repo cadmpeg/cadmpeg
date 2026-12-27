@@ -1060,9 +1060,11 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &design.design_record_headers,
         &design.design_placement_constructions,
     )?);
-    crate::design::decode::placement_construction::joint_origins::bind(
-        &mut design.design_parameter_scopes,
-        &design.design_placement_constructions,
+    losses.extend(
+        crate::design::decode::placement_construction::joint_origins::bind(
+            &mut design.design_parameter_scopes,
+            &design.design_placement_constructions,
+        ),
     );
     losses.extend(untyped_placements);
 
@@ -1966,6 +1968,18 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         linear_tolerance: geometry.tolerances.linear.get(),
         angular_tolerance: geometry.tolerances.angular.get(),
     };
+    let vertex_names = crate::design::decode::operands::datum_inputs::limit_vertices(
+        ctx,
+        scan,
+        &group_places.limits,
+        crate::design::decode::operands::datum_inputs::DatumInputRecords {
+            headers: &design.design_record_headers,
+            groups: &design.design_construction_operand_groups,
+            recipes: &prereqs.construction_recipes,
+            sketch_points: &[],
+            types: &prereqs.design_types,
+        },
+    )?;
     let profile_faces = crate::history::extrude_target::other_component::profile::bind(
         &mut extrusions,
         &mut design.design_face_operands,
@@ -2040,6 +2054,12 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &mut design.design_face_operands,
         &other_components,
     )?;
+    let limit_vertices = crate::history::extrude_target::other_component::vertex::bind(
+        &extrusions,
+        &design.design_face_operands,
+        &vertex_names,
+        &other_components,
+    )?;
     let opposed_normals = crate::history::extrude_target::opposed_normal::read(
         scan,
         &extrusions,
@@ -2055,6 +2075,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     )?;
     let trimmed =
         crate::design::trimmed_regions::TrimmedRegions::within(geometry.tolerances.linear.get());
+    let selection_work = crate::design::geometry::ProfileGeometryWork::new();
     let mut selected = crate::history::swept_selections::read(
         (&extrusions, &targets),
         &revolutions,
@@ -2068,6 +2089,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             entities: &sketches.entities,
             trimmed: &trimmed,
             linear_tolerance: geometry.tolerances.linear.get(),
+            work: &selection_work,
         },
     );
     selected.drop_faces(|group| {
@@ -2126,6 +2148,10 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &mut design.design_parameter_scopes,
         &mut design.design_construction_operand_groups,
     );
+    crate::history::extrude_target::other_component::vertex::state(
+        &mut design.design_parameter_scopes,
+        limit_vertices,
+    );
     crate::history::extrude_target::other_component::state(
         &mut design.design_parameter_scopes,
         limit_faces,
@@ -2176,8 +2202,10 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             entities: &sketches.entities,
             trimmed: &trimmed,
             linear_tolerance: geometry.tolerances.linear.get(),
+            work: &selection_work,
         },
     );
+    losses.extend(selection_work.losses());
     crate::history::binding_histories::bind_tail_history_sweep(
         ctx,
         crate::history::binding_histories::TailHistoryInputs {
@@ -3050,7 +3078,10 @@ fn extend_related_design_records(
                         body_operands,
                         recipes,
                         scopes,
-                        naming_spaces,
+                        crate::history::combine_tools::ComponentSources {
+                            naming_spaces,
+                            bindings: body_bindings,
+                        },
                         histories,
                     )
                 });
@@ -3116,7 +3147,10 @@ fn extend_related_design_records(
             &mut design.design_body_recipe_operands,
             &prereqs.construction_recipes,
             &design.design_parameter_scopes,
-            &prereqs.design_component_naming_spaces,
+            crate::history::combine_tools::ComponentSources {
+                naming_spaces: &prereqs.design_component_naming_spaces,
+                bindings: &prereqs.design_body_bindings,
+            },
             &design.asm_histories,
         );
         crate::design::decode::operands::extrude_selections::bind_extrude_selection_identities(

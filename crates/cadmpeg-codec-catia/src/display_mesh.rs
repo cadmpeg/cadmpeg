@@ -1539,15 +1539,10 @@ mod tests {
         let region = cadmpeg_ir::ids::RegionId::mint("catia:standard:region#0").expect("id");
         let shell = cadmpeg_ir::ids::ShellId::mint("catia:standard:shell#0").expect("id");
         let surface = cadmpeg_ir::ids::SurfaceId::mint("catia:test:surface#0").expect("id");
-        ir.geometry.bodies.push(cadmpeg_ir::topology::Body {
-            id: body.clone(),
-            kind: cadmpeg_ir::topology::BodyKind::Solid,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
-        });
+        ir.geometry.bodies.push(cadmpeg_ir::topology::Body::new(
+            body.clone(),
+            cadmpeg_ir::topology::BodyKind::Solid,
+        ));
         ir.geometry.regions.push(cadmpeg_ir::topology::Region::new(
             region.clone(),
             body,
@@ -1560,16 +1555,13 @@ mod tests {
         for ordinal in 0..count {
             let face = cadmpeg_ir::ids::FaceId::mint(format!("catia:standard:face#{ordinal}"))
                 .expect("id");
-            ir.geometry.faces.push(cadmpeg_ir::topology::Face {
-                id: face.clone(),
-                shell: shell.clone(),
-                surface: surface.clone(),
-                sense: cadmpeg_ir::topology::Sense::Forward,
-                loops: cadmpeg_ir::topology::FaceLoops::Unspecified { loops: Vec::new() },
-                name: None,
-                color: None,
-                tolerance: None,
-            });
+            ir.geometry.faces.push(cadmpeg_ir::topology::Face::new(
+                face.clone(),
+                shell.clone(),
+                surface.clone(),
+                cadmpeg_ir::topology::Sense::Forward,
+                cadmpeg_ir::topology::FaceLoops::Unspecified { loops: Vec::new() },
+            ));
             families
                 .record_standard(face, ordinal)
                 .expect("standard face ordinal");

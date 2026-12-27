@@ -14,7 +14,7 @@ use cadmpeg_f3d_native::history_records::body_index::inserted_bodies_kind;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::topology::BodyKind;
 
-use super::new_body::{keep_assumptions, states_whole_pieces};
+use super::new_body::states_whole_pieces;
 use super::{cap_profile_selection, CapPlane, Step};
 use crate::design::profile_select::{ResolvedProfileSelection, ScopedExtrudeProfileResolution};
 use crate::design::profiles::PlanarProfileRef;
@@ -64,7 +64,7 @@ pub(in crate::design::profile_select) fn section_face_regions(
     if met.len() != named.len() {
         return Ok(None);
     }
-    keep_assumptions(&work, resolution.profile_work);
+    resolution.profile_work.note(work.assumed());
     Ok(PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).ok())
 }
 

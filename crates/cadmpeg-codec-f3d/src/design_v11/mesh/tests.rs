@@ -170,22 +170,10 @@ fn a_face_count_target_states_an_integer_parameter() {
     assert!(unread.lost("the reduction target"));
 
     let reduce = Feature {
-        id: document.id(),
-        name: None,
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation: unread.operation,
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        unstated: None,
         native_ref: cadmpeg_ir::native::native_record_id(
             document.records.design_parameter_scopes[0].id.clone(),
         ),
+        ..Feature::new(document.id(), FeatureDefinition::new(unread.operation))
     };
     pattern::type_counts(
         &[reduce],

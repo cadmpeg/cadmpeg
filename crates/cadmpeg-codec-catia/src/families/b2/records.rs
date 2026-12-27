@@ -23,7 +23,7 @@ use std::mem::size_of;
 
 use crate::analytic::{
     angular_range_is_in_turn, azimuth_sense, cone_radius_at, periodic_angular_range_is_valid,
-    sphere_angular_ranges_are_valid,
+    sphere_chart_origin, ChartMap,
 };
 use crate::checked::{
     ExactDeviation, ExactHypotUnitVector3, ExactNormUnitVector3, ExactUnitVector3, HypotLength,
@@ -50,7 +50,27 @@ use crate::wire::records::{
 const EPS_B2_RECORD_COARSE_GEOMETRY: f64 = 1.0e-6;
 const EPS_B2_RECORD_EXACT_GEOMETRY: f64 = 1.0e-12;
 const EPS_PARAMETER_LINE: f64 = 1.0e-12;
-pub(crate) const B2_SINGLE_CHILD_ALLOCATION_PAYLOAD: &[u8; 4] = &[0x81, 0x03, 0x05, 0x0d];
+/// Whether `record` is the class-`0x65` group separator, which starts a new
+/// allocation sequence.
+pub(crate) fn is_group_separator(data: &[u8], record: &ConsolidatedRecord) -> bool {
+    const SINGLE_CHILD_PAYLOAD: [u8; 4] = [0x81, 0x03, 0x05, 0x0d];
+    record.family() == crate::wire::records::ConsolidatedFamily::B
+        && record.class() == 0x65
+        && record
+            .payload()
+            .and_then(|payload| data.get(payload))
+            .is_some_and(|payload| payload == SINGLE_CHILD_PAYLOAD)
+}
+
+/// Whether the allocation sequence before `record` ends at it. A class-`0x65`
+/// record whose payload spans two sources can be a separator, so it ends the
+/// sequence too.
+pub(crate) fn ends_allocation_group(data: &[u8], record: &ConsolidatedRecord) -> bool {
+    is_group_separator(data, record)
+        || (record.family() == ConsolidatedFamily::B
+            && record.class() == 0x65
+            && record.payload().is_none())
+}
 
 /// Offset-surface constructor stored in a `b2 03 31` support record or a
 /// kind-`0x01` `b2 03 30` construction-use record.
@@ -860,13 +880,7 @@ pub(crate) fn b2_owner_identity_targets_from_records(
         if index > 0 && !crate::wire::records::records_are_contiguous(&records[index - 1..=index]) {
             allocation.clear();
         }
-        if record.family() == crate::wire::records::ConsolidatedFamily::B
-            && record.class() == 0x65
-            && record
-                .payload()
-                .and_then(|payload| data.get(payload))
-                .is_some_and(|payload| payload == B2_SINGLE_CHILD_ALLOCATION_PAYLOAD.as_slice())
-        {
+        if ends_allocation_group(data, record) {
             allocation.clear();
             continue;
         }
@@ -2025,12 +2039,32 @@ pub(crate) struct B2Cone {
 }
 
 impl B2Cone {
-    pub(in crate::families) fn azimuth_sense(&self) -> f64 {
-        azimuth_sense(self.surface.frame(), Vector3::from(self.t2.get()))
+    pub(in crate::families) fn chart(&self) -> ChartMap {
+        ChartMap::cone(
+            azimuth_sense(self.surface.frame(), Vector3::from(self.t2.get())),
+            self.angular_scale,
+            self.slant_range.lower(),
+            self.radial_angle.get(),
+        )
     }
 
-    pub(in crate::families) fn axial_per_slant(&self) -> f64 {
-        self.radial_angle.get().sin()
+    /// The cone at `distance` outside this one, on the same chart.
+    pub(in crate::families) fn offset(self, distance: f64) -> Option<Self> {
+        let moved = SolvedSurfaceGeometry::Cone(self.surface).analytic_offset(distance)?;
+        let SolvedSurfaceGeometry::Cone(surface) = moved else {
+            return None;
+        };
+        let shift = surface
+            .origin()
+            .get()
+            .vector_from(self.surface.origin().get());
+        let growth = surface.radius().get() - self.surface.radius().get();
+        Some(Self {
+            origin: FinitePoint3::new(self.origin.get().translated(shift, 1.0))?,
+            reference_radius: FiniteReal::new(self.reference_radius.get() + growth)?,
+            surface,
+            ..self
+        })
     }
 
     pub(in crate::families) fn surface_from_apex(&self) -> Option<ConeSurface> {
@@ -2110,18 +2144,17 @@ pub(crate) struct B2Torus {
 }
 
 impl B2Sphere {
-    pub(in crate::families) fn angles(&self, uv: [f64; 2]) -> [f64; 2] {
-        uv.map(|stored| stored / self.construction_radius.get())
+    pub(in crate::families) fn chart(&self) -> ChartMap {
+        ChartMap::arc_lengths(1.0, [self.construction_radius.get(); 2])
     }
 }
 
 impl B2Torus {
-    pub(in crate::families) fn angles(&self, [u, v]: [f64; 2]) -> [f64; 2] {
-        let sense = azimuth_sense(&self.frame.into(), Vector3::from(self.direction_y.get()));
-        [
-            sense * u / self.major_scale.get(),
-            v / self.minor_scale.get(),
-        ]
+    pub(in crate::families) fn chart(&self) -> ChartMap {
+        ChartMap::arc_lengths(
+            azimuth_sense(&self.frame.into(), Vector3::from(self.direction_y.get())),
+            [self.major_scale.get(), self.minor_scale.get()],
+        )
     }
 }
 
@@ -2499,20 +2532,16 @@ pub(crate) fn b2_spheres_from_records<'a>(
         let radius = values[12];
         let azimuth_range = [values[13], values[14]];
         let latitude_range = [values[15], values[16]];
-        let construction_radius = values[17];
+        let construction_radius = PositiveLength::new(values[17])?;
         let chart_origin = values[18];
-        let expected_chart_origin = construction_radius
-            * ((azimuth_range[0] + azimuth_range[1]) * 0.5 - std::f64::consts::PI);
-        let chart_origin_tolerance = (construction_radius.abs()
+        let expected_chart_origin =
+            sphere_chart_origin(azimuth_range, latitude_range, construction_radius)?;
+        let chart_origin_tolerance = (construction_radius.get()
             * (azimuth_range[0].abs() + azimuth_range[1].abs() + std::f64::consts::PI)
             + expected_chart_origin.abs())
             * f64::EPSILON;
-        (sphere_angular_ranges_are_valid(azimuth_range, latitude_range)
-            && expected_chart_origin.is_finite()
-            && (chart_origin - expected_chart_origin).abs() <= chart_origin_tolerance)
-            .then_some(())?;
+        ((chart_origin - expected_chart_origin).abs() <= chart_origin_tolerance).then_some(())?;
         let radius = PositiveLength::new(radius)?;
-        let construction_radius = PositiveLength::new(construction_radius)?;
         let unit_direction =
             |stored: [f64; 3]| ExactHypotUnitVector3::from_scaled(stored, radius.get());
         let direction_x = unit_direction(stored_x)?;

@@ -555,13 +555,12 @@ fn physics_records_survive_a_write() {
 fn a_collider_of_a_brep_body_is_written_on_its_mesh_and_read_back() {
     let mut ir = decode("#usda 1.0\ndef Cylinder \"C\"\n{\n}\n").ir().clone();
     let body = ir.geometry.bodies[0].id.clone();
-    ir.model.colliders.push(cadmpeg_ir::physics::Collider {
-        id: crate::ids::collider("collider"),
-        target: PhysicsTarget::Body { body }.into(),
-        shape: cadmpeg_ir::physics::ColliderShape::ConvexHull,
-        enabled: true,
-        material: None,
-    });
+    ir.model.colliders.push(cadmpeg_ir::physics::Collider::new(
+        crate::ids::collider("collider"),
+        PhysicsTarget::Body { body }.into(),
+        cadmpeg_ir::physics::ColliderShape::ConvexHull,
+        true,
+    ));
     let (written, _) = encode(&ir);
     let mesh = written.split("def Mesh \"Mesh\"").nth(1).expect("a mesh");
     let mesh_head: String = mesh.lines().take_while(|line| line.trim() != "{").collect();
@@ -762,7 +761,7 @@ fn physics_joints_are_design_joint_features() {
         .find(|scope| scope.definition == crate::ids::stage())
         .expect("the stage's scope");
     assert_eq!(scope.roots, [crate::ids::joint_group()]);
-    let report = cadmpeg_ir::validate::validate_neutral(ir).expect("validate");
+    let report = cadmpeg_check::validate::validate_neutral(ir).expect("validate");
     assert_eq!(report.error_count(), 0, "{:#?}", report.findings);
 }
 
@@ -1120,6 +1119,7 @@ fn cylindrical_joint_limits_round_trip() {
         Bounds {
             min: Some(Dimension::Literal(min)),
             max: Some(Dimension::Literal(max)),
+            ..Bounds::new()
         }
     }
     let mut ir = decode(LAYER).ir().clone();
@@ -1130,12 +1130,7 @@ fn cylindrical_joint_limits_round_trip() {
             axis: DesignAxis::X,
         },
         axes: None,
-        offset: JointOffset {
-            x: None,
-            y: None,
-            z: None,
-            angle: None,
-        },
+        offset: JointOffset::new(),
         limits: vec![
             AxisLimits::Rotation {
                 axis: DesignAxis::X,
@@ -1240,12 +1235,9 @@ fn a_body_states_the_density_of_its_material() {
     let mut ir = box_with_mass();
     let material = cadmpeg_ir::ids::PhysicalMaterialId::mint("test:usd:material#steel").unwrap();
     ir.model.physical_materials = vec![cadmpeg_ir::physics::PhysicalMaterial {
-        id: material.clone(),
         name: Some("Steel".to_owned()),
         density: PositiveReal::new(7.8e-6),
-        static_friction: None,
-        dynamic_friction: None,
-        restitution: None,
+        ..cadmpeg_ir::physics::PhysicalMaterial::new(material.clone())
     }];
     let mass = &mut ir.model.mass_properties[0];
     mass.mass = None;
@@ -1309,8 +1301,8 @@ fn moments_about_axes_without_a_rotation_are_reported() {
     let mut ir = box_with_mass();
     let moment = cadmpeg_ir::scalar::NonNegativeReal::new(1.0).expect("a moment");
     ir.model.mass_properties[0].inertia = Some(cadmpeg_ir::physics::PrincipalInertia {
-        moments: [moment; 3],
         axes: Some(quarter(2.0)),
+        ..cadmpeg_ir::physics::PrincipalInertia::new([moment; 3])
     });
     let not_written = |report: &cadmpeg_ir::report::export::ExportReport| {
         cadmpeg_test_support::losses::charged_local(&report.losses, "export.physics-not-written")

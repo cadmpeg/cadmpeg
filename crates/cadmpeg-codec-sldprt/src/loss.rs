@@ -103,6 +103,10 @@ pub(crate) enum SldprtLossCode {
     /// that holds a nonzero subnormal value gives no relation point.
     SketchPointCoordinatesSubnormal,
     SketchRelationPointPlaceUnsettled,
+    /// A curve marker that a relation names gives no line: its record names no
+    /// two end points, or neither the fitted transforms of the sketch nor its
+    /// frame place them.
+    SketchRelationLineUnplaced,
     /// A profile sketch lies on a plane the decoder assumes (open item
     /// DI-73): the plane that the preceding object's or the lane's plane
     /// reference names where neither its own object nor the plane object that
@@ -112,6 +116,7 @@ pub(crate) enum SldprtLossCode {
     SketchPlaneBindingAssumed,
     SketchReuseContoursAssumed,
     SketchPointRecordIndexBasisAssumed,
+    SketchPointSolverWorkCapped,
     SketchArcRecordOffChord,
     SketchProfileRejected,
     /// A closed compact line profile whose stored coordinates cross is kept as
@@ -165,6 +170,9 @@ pub(crate) enum SldprtLossCode {
     FeatureNetBlendInputsUnresolved,
     FeatureClasslessRoleUnresolved,
     FeatureSceneRoleAssumed,
+    /// A record takes its native class from other records of its kind or from
+    /// the form of its dimensions.
+    FeatureClassAssumed,
     SplitBodyOperandsUnread,
     SplitBodyHeadUnread,
     SplitBodyHeadInferred,
@@ -178,6 +186,9 @@ pub(crate) enum SldprtLossCode {
     /// the part remains in its native feature-input section (open item DI-129).
     FeatureInputSupportFaceRetained,
     FeatureInputArchiveWalkStopped,
+    /// The archive walk reads a length, angle, scaler or integer parameter
+    /// that the scan of the named scalars does not take.
+    FeatureInputParameterWithoutScalar,
     FeatureInputClassMapUnreconciled,
     FeatureInputMapCountUnstated,
     /// The file states no `swVersion` that selects the object layouts of a
@@ -236,6 +247,7 @@ pub(crate) enum SldprtLossCode {
     FeatureExtrudeReversalAssumed,
     FeatureExtrudeCutAssumed,
     FeatureOffsetPlaneSideAssumed,
+    FeatureStreamReadingAssumed,
     FeaturePlaneDataMatrixFormAssumed,
     FeatureOffsetPlaneFrameConflict,
     FeatureOffsetPlaneDistanceDisplayed,
@@ -270,6 +282,8 @@ pub(crate) enum SldprtLossCode {
     TopologyEdgeIntervalReanchored,
     TopologyEdgeIntervalOffChart,
     TopologyEdgeIntervalDropped,
+    TopologyRingEdgeStartConflict,
+    TopologyPcurveIntervalDropped,
     /// A neutral carrier uses an approximate intersection or fitted cache
     /// coarser than the linear resolution (`sldprt.md` §7).
     GeometryCarrierApproximated,
@@ -397,6 +411,9 @@ pub(crate) enum SldprtLossCode {
     /// faces from the ends of the edge in the final body. The stored extent
     /// option, a width from a corner or two offsets, is not read.
     DesignSheetFlangeExtentAssumed,
+    /// A record without a class between the wall and the flange is read as one
+    /// that does not change the sheet.
+    DesignSheetFlangeSheetAssumed,
     DesignSheetThicknessNameConflict,
     DesignSheetConvertUnread,
     /// A Corner Relief stays native, or holds operands the decoder does not
@@ -480,13 +497,19 @@ pub(crate) enum SldprtLossCode {
     DesignPatternSpacingNative,
     /// A fill pattern keeps its layout and the seed that it makes as native options.
     DesignPatternLayoutNative,
+    /// A deform or a freeform states its faces, and its new shape stays native.
+    DesignDeformationNative,
 
     DesignExtrudeProfileUnresolved,
     DesignOperandNative,
     DesignInContextCopyUnread,
     DesignParameterOwnerAssumed,
+    /// The mates of a body move do not tell which entity is on a moved body.
+    DesignBodyMateSideAssumed,
     /// A dimension takes a parameter of its name that no feature object holds.
     DesignLooseParameterAssumed,
+    /// A trim plane of a flex lies outside the bodies.
+    DesignFlexTrimNative,
     DesignInContextConfigurationAssumed,
     DesignSplitPiecesAssumed,
     /// The angles of a body move do not make its stored transform.
@@ -519,12 +542,16 @@ pub(crate) enum SldprtLossCode {
     /// Split lines whose projection the decoder takes to run both ways or one way
     /// along the normal of the sketch, by one byte.
     DesignSplitLineDirectionAssumed,
+    /// A draft states its parting edges, and the word that can state the drafted side is native.
+    DesignDraftSideNative,
     /// Drafts whose pull the decoder takes to run along the normal of the plane
     /// or the face that gives it.
     DesignDraftPullSenseAssumed,
     /// The start of a helix without a curve in the solid is taken from the x axis of its sketch.
     DesignHelixFrameAssumed,
     DesignScaleCenterAssumed,
+    /// A sketch-driven pattern keeps two words of its object as native options.
+    DesignSketchPatternWordNative,
     DesignExtrudeSketchEmpty,
     DesignExtrudeProfileUnchecked,
     /// Sketch circles built from a dimension record that the design leaves
@@ -535,6 +562,8 @@ pub(crate) enum SldprtLossCode {
     DesignSketchLocusUnplaced,
     DesignSketchLocusAmbiguous,
     DesignSketchRelationSinglePoint,
+    /// A relation-table row of row flag `1`, which the design leaves out.
+    DesignSketchRelationNotApplied,
     DesignSketchHelperLeftOut,
     DesignSketchHelperPointStated,
     DesignSketchHelperCurveStated,
@@ -575,6 +604,14 @@ pub(crate) enum SldprtLossCode {
     DesignDatumPlaneAxisAngled,
     DesignDatumSupportAssumed,
     DesignBlendEdgeGeometryUnavailable,
+    /// 2D drawing views, projections, geometry, dimensions, annotations, and
+    /// tables in a `.slddrw` document are not transferred.
+    DrawingViewsNotTransferred,
+    /// Part or assembly documents referenced by a `.slddrw` drawing are
+    /// external and not decoded.
+    DrawingModelsExternal,
+    /// A `.slddrw` drawing sheet states no readable width and height.
+    DrawingSheetSizeUnread,
 }
 }
 
@@ -664,9 +701,11 @@ impl SldprtLossCode {
             Self::SketchTextDropped => "sketch.text-dropped",
             Self::SketchPointCoordinatesSubnormal => "sketch.point-coordinates-subnormal",
             Self::SketchRelationPointPlaceUnsettled => "sketch.relation-point-place-unsettled",
+            Self::SketchRelationLineUnplaced => "sketch.relation-line-unplaced",
             Self::SketchPlaneBindingAssumed => "sketch.plane-binding-assumed",
             Self::SketchReuseContoursAssumed => "sketch.reuse-contours-assumed",
             Self::SketchPointRecordIndexBasisAssumed => "sketch.point-record-index-basis-assumed",
+            Self::SketchPointSolverWorkCapped => "sketch.point-solver-work-capped",
             Self::SketchArcRecordOffChord => "sketch.arc-record-off-chord",
             Self::SketchRelationUnprojected => "sketch.relation-unprojected",
             Self::SketchRelationMultiplyProjected => "sketch.relation-multiply-projected",
@@ -696,6 +735,7 @@ impl SldprtLossCode {
             }
             Self::FeatureNetBlendInputsUnresolved => "feature.net-blend-inputs-unresolved",
             Self::FeatureSceneRoleAssumed => "feature.scene-role-assumed",
+            Self::FeatureClassAssumed => "feature.class-assumed",
             Self::FeatureClasslessRoleUnresolved => "feature.classless-role-unresolved",
             Self::SplitBodyOperandsUnread => "feature.split-body-operands-unread",
             Self::SplitBodyHeadUnread => "feature.split-body-head-unread",
@@ -717,6 +757,7 @@ impl SldprtLossCode {
             Self::FeatureScaleConfigUnread => "feature.scale-config-unread",
             Self::FeatureDetailCabinetTailUnresolved => "feature.detail-cabinet-tail-unresolved",
             Self::FeatureInputArchiveWalkStopped => "feature.input-archive-walk-stopped",
+            Self::FeatureInputParameterWithoutScalar => "feature.input-parameter-without-scalar",
             Self::FeatureInputClassMapUnreconciled => "feature.input-class-map-unreconciled",
             Self::FeatureInputMapCountUnstated => "feature.input-map-count-unstated",
             Self::FeatureInputArchiveVersionUnstated => "feature.input-archive-version-unstated",
@@ -751,6 +792,7 @@ impl SldprtLossCode {
             Self::FeatureExtrudeReversalAssumed => "feature.extrude-reversal-assumed",
             Self::FeatureExtrudeCutAssumed => "feature.extrude-cut-assumed",
             Self::FeatureOffsetPlaneSideAssumed => "feature.offset-plane-side-assumed",
+            Self::FeatureStreamReadingAssumed => "feature.stream-reading-assumed",
             Self::FeaturePlaneDataMatrixFormAssumed => "feature.plane-data-matrix-form-assumed",
             Self::FeatureOffsetPlaneFrameConflict => "feature.offset-plane-frame-conflict",
             Self::FeatureOffsetPlaneDistanceDisplayed => "feature.offset-plane-distance-displayed",
@@ -782,6 +824,8 @@ impl SldprtLossCode {
             Self::TopologyEdgeIntervalReanchored => "topology.edge-interval-reanchored",
             Self::TopologyEdgeIntervalOffChart => "topology.edge-interval-off-chart",
             Self::TopologyEdgeIntervalDropped => "topology.edge-interval-dropped",
+            Self::TopologyRingEdgeStartConflict => "topology.ring-edge-start-conflict",
+            Self::TopologyPcurveIntervalDropped => "topology.pcurve-interval-dropped",
             Self::GeometryCarrierApproximated => "geometry.carrier-approximated",
             Self::GeometryIntersectionTerminatorAbsent => "geometry.intersection-terminator-absent",
             Self::MetadataAttributeUnresolved => "metadata.attribute-unresolved",
@@ -926,6 +970,7 @@ impl SldprtLossCode {
             Self::DesignSheetFlangeUnread => "design.sheet-flange-unread",
             Self::DesignSheetFlangeReliefUnread => "design.sheet-flange-relief-unread",
             Self::DesignSheetFlangeExtentAssumed => "design.sheet-flange-extent-assumed",
+            Self::DesignSheetFlangeSheetAssumed => "design.sheet-flange-sheet-assumed",
             Self::DesignSheetThicknessNameConflict => "design.sheet-thickness-name-conflict",
             Self::DesignSheetConvertUnread => "design.sheet-convert-unread",
             Self::DesignSheetCornerReliefUnread => "design.sheet-corner-relief-unread",
@@ -984,12 +1029,15 @@ impl SldprtLossCode {
             Self::DesignPatternAngleUnread => "design.pattern-angle-unread",
             Self::DesignPatternSpacingNative => "design.pattern-spacing-native",
             Self::DesignPatternLayoutNative => "design.pattern-layout-native",
+            Self::DesignDeformationNative => "design.deformation-native",
 
             Self::DesignExtrudeProfileUnresolved => "design.extrude-profile-unresolved",
             Self::DesignOperandNative => "design.operand-native",
             Self::DesignInContextCopyUnread => "design.in-context-copy-unread",
             Self::DesignParameterOwnerAssumed => "design.parameter-owner-assumed",
+            Self::DesignBodyMateSideAssumed => "design.body-mate-side-assumed",
             Self::DesignLooseParameterAssumed => "design.loose-parameter-assumed",
+            Self::DesignFlexTrimNative => "design.flex-trim-native",
             Self::DesignInContextConfigurationAssumed => "design.in-context-configuration-assumed",
             Self::DesignSplitPiecesAssumed => "design.split-pieces-assumed",
             Self::DesignBodyMoveAnglesDiffer => "design.body-move-angles-differ",
@@ -1011,9 +1059,11 @@ impl SldprtLossCode {
             Self::DesignExtensionMethodAssumed => "design.extension-method-assumed",
             Self::DesignFilletDistanceSideAssumed => "design.fillet-distance-side-assumed",
             Self::DesignSplitLineDirectionAssumed => "design.split-line-direction-assumed",
+            Self::DesignDraftSideNative => "design.draft-side-native",
             Self::DesignDraftPullSenseAssumed => "design.draft-pull-sense-assumed",
             Self::DesignHelixFrameAssumed => "design.helix-frame-assumed",
             Self::DesignScaleCenterAssumed => "design.scale-center-assumed",
+            Self::DesignSketchPatternWordNative => "design.sketch-pattern-word-native",
             Self::DesignExtrudeSketchEmpty => "design.extrude-sketch-empty",
             Self::DesignExtrudeProfileUnchecked => "design.extrude-profile-unchecked",
             Self::DesignRevolveAxisLineInferred => "design.revolve-axis-line-inferred",
@@ -1032,6 +1082,7 @@ impl SldprtLossCode {
             Self::DesignSketchLocusUnplaced => "design.sketch-locus-unplaced",
             Self::DesignSketchLocusAmbiguous => "design.sketch-locus-ambiguous",
             Self::DesignSketchRelationSinglePoint => "design.sketch-relation-single-point",
+            Self::DesignSketchRelationNotApplied => "design.sketch-relation-not-applied",
             Self::DesignSketchHelperLeftOut => "design.sketch-helper-left-out",
             Self::DesignSketchHelperPointStated => "design.sketch-helper-point-stated",
             Self::DesignSketchHelperCurveStated => "design.sketch-helper-curve-stated",
@@ -1044,6 +1095,9 @@ impl SldprtLossCode {
             Self::DesignSketchTextOffPlane => "design.sketch-text-off-plane",
             Self::DesignSketchTextStyleUnread => "design.sketch-text-style-unread",
             Self::DesignSketchDimensionUnbound => "design.sketch-dimension-unbound",
+            Self::DrawingViewsNotTransferred => "drawing.views-not-transferred",
+            Self::DrawingModelsExternal => "drawing.models-external",
+            Self::DrawingSheetSizeUnread => "drawing.sheet-size-unread",
         }
     }
 
@@ -1160,6 +1214,8 @@ impl SldprtLossCode {
             | Self::SketchTextDropped
             | Self::SketchPointCoordinatesSubnormal
             | Self::SketchRelationPointPlaceUnsettled
+            | Self::SketchRelationLineUnplaced
+            | Self::SketchPointSolverWorkCapped
             | Self::SketchArcRecordOffChord
             | Self::SketchPlaneBindingAssumed
             | Self::SketchReuseContoursAssumed
@@ -1197,6 +1253,7 @@ impl SldprtLossCode {
             | Self::FeatureImportedSurfaceNativeRetained
             | Self::FeatureNetBlendInputsUnresolved
             | Self::FeatureSceneRoleAssumed
+            | Self::FeatureClassAssumed
             | Self::FeatureClasslessRoleUnresolved
             | Self::SplitBodyOperandsUnread
             | Self::SplitBodyHeadUnread
@@ -1218,6 +1275,7 @@ impl SldprtLossCode {
             | Self::FeatureScaleConfigUnread
             | Self::FeatureDetailCabinetTailUnresolved
             | Self::FeatureInputArchiveWalkStopped
+            | Self::FeatureInputParameterWithoutScalar
             | Self::FeatureInputClassMapUnreconciled
             | Self::FeatureInputMapCountUnstated
             | Self::FeatureInputArchiveVersionUnstated
@@ -1248,6 +1306,7 @@ impl SldprtLossCode {
             | Self::FeatureExtrudeReversalAssumed
             | Self::FeatureExtrudeCutAssumed
             | Self::FeatureOffsetPlaneSideAssumed
+            | Self::FeatureStreamReadingAssumed
             | Self::FeaturePlaneDataMatrixFormAssumed
             | Self::FeatureOffsetPlaneFrameConflict
             | Self::FeatureOffsetPlaneDistanceDisplayed
@@ -1277,6 +1336,8 @@ impl SldprtLossCode {
             | Self::TopologyEdgeIntervalReanchored
             | Self::TopologyEdgeIntervalOffChart
             | Self::TopologyEdgeIntervalDropped
+            | Self::TopologyRingEdgeStartConflict
+            | Self::TopologyPcurveIntervalDropped
             | Self::GeometryCarrierApproximated
             | Self::GeometryIntersectionTerminatorAbsent
             | Self::MetadataAttributeUnresolved
@@ -1382,11 +1443,14 @@ impl SldprtLossCode {
             | Self::DesignPatternAngleUnread
             | Self::DesignPatternSpacingNative
             | Self::DesignPatternLayoutNative
+            | Self::DesignDeformationNative
             | Self::DesignExtrudeProfileUnresolved
             | Self::DesignOperandNative
             | Self::DesignInContextCopyUnread
             | Self::DesignParameterOwnerAssumed
+            | Self::DesignBodyMateSideAssumed
             | Self::DesignLooseParameterAssumed
+            | Self::DesignFlexTrimNative
             | Self::DesignInContextConfigurationAssumed
             | Self::DesignSplitPiecesAssumed
             | Self::DesignBodyMoveAnglesDiffer
@@ -1408,9 +1472,11 @@ impl SldprtLossCode {
             | Self::DesignExtensionMethodAssumed
             | Self::DesignFilletDistanceSideAssumed
             | Self::DesignSplitLineDirectionAssumed
+            | Self::DesignDraftSideNative
             | Self::DesignDraftPullSenseAssumed
             | Self::DesignHelixFrameAssumed
             | Self::DesignScaleCenterAssumed
+            | Self::DesignSketchPatternWordNative
             | Self::DesignFeatureUnresolved
             | Self::DesignNativeValueOmitted
             | Self::DesignDatumUnresolved
@@ -1419,6 +1485,7 @@ impl SldprtLossCode {
             | Self::DesignSketchLocusUnplaced
             | Self::DesignSketchLocusAmbiguous
             | Self::DesignSketchRelationSinglePoint
+            | Self::DesignSketchRelationNotApplied
             | Self::DesignSketchHelperLeftOut
             | Self::DesignSketchHelperPointStated
             | Self::DesignSketchHelperCurveStated
@@ -1441,10 +1508,13 @@ impl SldprtLossCode {
             | Self::DesignDatumPlaneAxisAngled
             | Self::DesignDatumSupportAssumed
             | Self::DesignBlendEdgeGeometryUnavailable
+            | Self::DrawingViewsNotTransferred
+            | Self::DrawingSheetSizeUnread
             | Self::AssemblyFlexiblePlacementsNotTransferred => Severity::Warning,
             Self::AssemblyStructureNotTransferred => Severity::Blocking,
             Self::AssemblyPlacementUnresolved => Severity::Error,
             Self::AssemblyComponentsExternal
+            | Self::DrawingModelsExternal
             | Self::AssemblyConfigurationsNotTransferred
             | Self::AssemblyDocumentLinkNative
             | Self::DesignFlatPatternFolderSplit
@@ -1456,6 +1526,7 @@ impl SldprtLossCode {
             | Self::DesignSheetFlangeUnread
             | Self::DesignSheetFlangeReliefUnread
             | Self::DesignSheetFlangeExtentAssumed
+            | Self::DesignSheetFlangeSheetAssumed
             | Self::DesignSheetThicknessNameConflict
             | Self::DesignSheetConvertUnread
             | Self::DesignSheetCornerReliefUnread
@@ -1550,6 +1621,7 @@ impl SldprtLossCode {
             | Self::MetadataDefaultValueUnsupported => LossTaxonomy::AttributesNotTransferred,
             Self::MetadataMassPropertiesNotCompared => LossTaxonomy::AttributesNotTransferred,
             Self::AssemblyComponentsExternal
+            | Self::DrawingModelsExternal
             | Self::AssemblyVirtualComponentsNotTransferred
             | Self::AssemblyEmbeddedDocumentsNotTransferred
             | Self::AssemblyDocumentLinkNative
@@ -1593,6 +1665,7 @@ impl SldprtLossCode {
             | Self::DesignSheetFlangeUnread
             | Self::DesignSheetFlangeReliefUnread
             | Self::DesignSheetFlangeExtentAssumed
+            | Self::DesignSheetFlangeSheetAssumed
             | Self::DesignSheetThicknessNameConflict
             | Self::DesignSheetConvertUnread
             | Self::DesignSheetCornerReliefUnread
@@ -1635,11 +1708,14 @@ impl SldprtLossCode {
             | Self::DesignPatternAngleUnread
             | Self::DesignPatternSpacingNative
             | Self::DesignPatternLayoutNative
+            | Self::DesignDeformationNative
             | Self::DesignExtrudeProfileUnresolved
             | Self::DesignOperandNative
             | Self::DesignInContextCopyUnread
             | Self::DesignParameterOwnerAssumed
+            | Self::DesignBodyMateSideAssumed
             | Self::DesignLooseParameterAssumed
+            | Self::DesignFlexTrimNative
             | Self::DesignInContextConfigurationAssumed
             | Self::DesignSplitPiecesAssumed
             | Self::DesignBodyMoveAnglesDiffer
@@ -1661,15 +1737,18 @@ impl SldprtLossCode {
             | Self::DesignExtensionMethodAssumed
             | Self::DesignFilletDistanceSideAssumed
             | Self::DesignSplitLineDirectionAssumed
+            | Self::DesignDraftSideNative
             | Self::DesignDraftPullSenseAssumed
             | Self::DesignHelixFrameAssumed
             | Self::DesignScaleCenterAssumed
+            | Self::DesignSketchPatternWordNative
             | Self::DesignExtrudeSketchEmpty
             | Self::DesignExtrudeProfileUnchecked
             | Self::DesignSketchDimensionCircle
             | Self::DesignSketchLocusUnplaced
             | Self::DesignSketchLocusAmbiguous
             | Self::DesignSketchRelationSinglePoint
+            | Self::DesignSketchRelationNotApplied
             | Self::DesignSketchHelperLeftOut
             | Self::DesignSketchHelperPointStated
             | Self::DesignSketchHelperCurveStated
@@ -1733,6 +1812,8 @@ impl SldprtLossCode {
             | Self::TopologyEdgeIntervalReanchored
             | Self::TopologyEdgeIntervalOffChart
             | Self::TopologyEdgeIntervalDropped
+            | Self::TopologyRingEdgeStartConflict
+            | Self::TopologyPcurveIntervalDropped
             | Self::GeometryParasolidNotTransferred
             | Self::GeometryMeshBodyNotTransferred
             | Self::GeometryImportedBodiesNotTransferred
@@ -1769,6 +1850,9 @@ impl SldprtLossCode {
             | Self::HistoryApplicationNestingCut
             | Self::HistoryXmlNormalised
             | Self::HistorySummaryIgnored => LossTaxonomy::MetadataNotTransferred,
+            Self::DrawingViewsNotTransferred | Self::DrawingSheetSizeUnread => {
+                LossTaxonomy::DecodeDiagnostic
+            }
             Self::ConfigActiveIdentityUnresolved
             | Self::ConfigActivePartitionMismatch
             | Self::ConfigActivePartitionUnread
@@ -1806,6 +1890,8 @@ impl SldprtLossCode {
             | Self::SketchTextDropped
             | Self::SketchPointCoordinatesSubnormal
             | Self::SketchRelationPointPlaceUnsettled
+            | Self::SketchRelationLineUnplaced
+            | Self::SketchPointSolverWorkCapped
             | Self::SketchArcRecordOffChord
             | Self::SketchPlaneBindingAssumed
             | Self::SketchReuseContoursAssumed
@@ -1844,6 +1930,7 @@ impl SldprtLossCode {
             | Self::FeatureImportedSurfaceNativeRetained
             | Self::FeatureNetBlendInputsUnresolved
             | Self::FeatureSceneRoleAssumed
+            | Self::FeatureClassAssumed
             | Self::FeatureClasslessRoleUnresolved
             | Self::SplitBodyOperandsUnread
             | Self::SplitBodyHeadUnread
@@ -1865,6 +1952,7 @@ impl SldprtLossCode {
             | Self::FeatureScaleConfigUnread
             | Self::FeatureDetailCabinetTailUnresolved
             | Self::FeatureInputArchiveWalkStopped
+            | Self::FeatureInputParameterWithoutScalar
             | Self::FeatureInputClassMapUnreconciled
             | Self::FeatureInputMapCountUnstated
             | Self::FeatureInputArchiveVersionUnstated
@@ -1895,6 +1983,7 @@ impl SldprtLossCode {
             | Self::FeatureExtrudeReversalAssumed
             | Self::FeatureExtrudeCutAssumed
             | Self::FeatureOffsetPlaneSideAssumed
+            | Self::FeatureStreamReadingAssumed
             | Self::FeaturePlaneDataMatrixFormAssumed
             | Self::FeatureOffsetPlaneFrameConflict
             | Self::FeatureOffsetPlaneDistanceDisplayed
@@ -2033,9 +2122,11 @@ mod tests {
                 "sketch.text-dropped",
                 "sketch.point-coordinates-subnormal",
                 "sketch.relation-point-place-unsettled",
+                "sketch.relation-line-unplaced",
                 "sketch.plane-binding-assumed",
                 "sketch.reuse-contours-assumed",
                 "sketch.point-record-index-basis-assumed",
+                "sketch.point-solver-work-capped",
                 "sketch.arc-record-off-chord",
                 "sketch.profile-rejected",
                 "sketch.profile-crossing-kept",
@@ -2072,6 +2163,7 @@ mod tests {
                 "feature.net-blend-inputs-unresolved",
                 "feature.classless-role-unresolved",
                 "feature.scene-role-assumed",
+                "feature.class-assumed",
                 "feature.split-body-operands-unread",
                 "feature.split-body-head-unread",
                 "feature.split-body-head-inferred",
@@ -2083,6 +2175,7 @@ mod tests {
                 "feature.input-solid-body-retained",
                 "feature.input-support-face-retained",
                 "feature.input-archive-walk-stopped",
+                "feature.input-parameter-without-scalar",
                 "feature.input-class-map-unreconciled",
                 "feature.input-map-count-unstated",
                 "feature.input-archive-version-unstated",
@@ -2122,6 +2215,7 @@ mod tests {
                 "feature.extrude-reversal-assumed",
                 "feature.extrude-cut-assumed",
                 "feature.offset-plane-side-assumed",
+                "feature.stream-reading-assumed",
                 "feature.plane-data-matrix-form-assumed",
                 "feature.offset-plane-frame-conflict",
                 "feature.offset-plane-distance-displayed",
@@ -2151,6 +2245,8 @@ mod tests {
                 "topology.edge-interval-reanchored",
                 "topology.edge-interval-off-chart",
                 "topology.edge-interval-dropped",
+                "topology.ring-edge-start-conflict",
+                "topology.pcurve-interval-dropped",
                 "geometry.carrier-approximated",
                 "geometry.intersection-terminator-absent",
                 "metadata.attribute-unresolved",
@@ -2262,6 +2358,7 @@ mod tests {
                 "design.sheet-flange-unread",
                 "design.sheet-flange-relief-unread",
                 "design.sheet-flange-extent-assumed",
+                "design.sheet-flange-sheet-assumed",
                 "design.sheet-thickness-name-conflict",
                 "design.sheet-convert-unread",
                 "design.sheet-corner-relief-unread",
@@ -2318,11 +2415,14 @@ mod tests {
                 "design.pattern-angle-unread",
                 "design.pattern-spacing-native",
                 "design.pattern-layout-native",
+                "design.deformation-native",
                 "design.extrude-profile-unresolved",
                 "design.operand-native",
                 "design.in-context-copy-unread",
                 "design.parameter-owner-assumed",
+                "design.body-mate-side-assumed",
                 "design.loose-parameter-assumed",
+                "design.flex-trim-native",
                 "design.in-context-configuration-assumed",
                 "design.split-pieces-assumed",
                 "design.body-move-angles-differ",
@@ -2344,15 +2444,18 @@ mod tests {
                 "design.extension-method-assumed",
                 "design.fillet-distance-side-assumed",
                 "design.split-line-direction-assumed",
+                "design.draft-side-native",
                 "design.draft-pull-sense-assumed",
                 "design.helix-frame-assumed",
                 "design.scale-center-assumed",
+                "design.sketch-pattern-word-native",
                 "design.extrude-sketch-empty",
                 "design.extrude-profile-unchecked",
                 "design.sketch-dimension-circle",
                 "design.sketch-locus-unplaced",
                 "design.sketch-locus-ambiguous",
                 "design.sketch-relation-single-point",
+                "design.sketch-relation-not-applied",
                 "design.sketch-helper-left-out",
                 "design.sketch-helper-point-stated",
                 "design.sketch-helper-curve-stated",
@@ -2377,6 +2480,9 @@ mod tests {
                 "design.datum-plane-axis-angled",
                 "design.datum-support-assumed",
                 "design.blend-edge-geometry-unavailable",
+                "drawing.views-not-transferred",
+                "drawing.models-external",
+                "drawing.sheet-size-unread",
             ]
         );
     }

@@ -1914,3 +1914,17 @@ fn suppression_holds_under_an_inactive_definition_that_nothing_places() {
         .effective_suppression(&InstanceTarget::new(AppearanceTarget::Body(body)))
         .unwrap());
 }
+
+#[test]
+fn an_edge_takes_the_body_of_its_second_use_where_the_first_names_no_loop() {
+    let mut cube = crate::examples::unit_cube().unwrap().geometry;
+    let edge = cube.coedges[0].edge.clone();
+    let mut dangling = cube.coedges[0].clone();
+    dangling.id = id("coedge", 1);
+    dangling.owner_loop = id("loop", 1);
+    cube.coedges.insert(0, dangling);
+    assert_eq!(
+        super::holding_body(&cube, &AppearanceTarget::Edge(edge)),
+        Some(cube.bodies[0].id.clone())
+    );
+}
