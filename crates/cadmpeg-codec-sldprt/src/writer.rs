@@ -1373,7 +1373,7 @@ fn push_partition(
     let stream = writable.transmit_stream(&profile, &PartStructure::default())?;
     generated
         .losses
-        .extend(reduce::opaque_carriers(&writable.opaque));
+        .extend(reduce::restated_carriers(&writable));
     generated
         .losses
         .extend(cadmpeg_ir::codec::write::value_unwritable(

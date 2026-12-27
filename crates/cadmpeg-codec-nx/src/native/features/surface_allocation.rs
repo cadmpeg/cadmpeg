@@ -77,7 +77,7 @@ impl<'de> Deserialize<'de> for FeatureSurfaceConstructionPayload {
                 "data_blocks cannot omit envelope, branch or Studio post-branch storage",
             ));
         }
-        let Some((store, first)) = blocks[0].id.rsplit_once(":block#") else {
+        let Some((store, first)) = crate::container::OffsetBlockId::split(&blocks[0].id) else {
             return Err(serde::de::Error::custom(
                 "data_blocks must name one consecutive positive object-index run",
             ));
@@ -88,7 +88,7 @@ impl<'de> Deserialize<'de> for FeatureSurfaceConstructionPayload {
                 let Some(index) = u32::try_from(i).ok().and_then(|i| first.checked_add(i)) else {
                     return true;
                 };
-                b.id != format!("{store}:block#{index}")
+                b.id != crate::container::OffsetBlockId::mint_in_store(store, index)
             })
         {
             return Err(serde::de::Error::custom(
@@ -267,14 +267,13 @@ pub(in crate::native) fn feature_surface_construction_payloads(
         {
             continue;
         }
-        let Some(store) = first_block.rsplit_once(":block#").map(|(store, _)| store) else {
+        let Some(store) = crate::container::OffsetBlockId::store(first_block) else {
             continue;
         };
-        if source_rows.iter().any(|(block, _, _)| {
-            block
-                .rsplit_once(":block#")
-                .is_none_or(|(prefix, _)| prefix != store)
-        }) {
+        if source_rows
+            .iter()
+            .any(|(block, _, _)| crate::container::OffsetBlockId::store(block) != Some(store))
+        {
             continue;
         }
         for pair in source_rows.windows(2) {

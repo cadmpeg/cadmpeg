@@ -52,14 +52,18 @@ const STITCH_TOLERANCE: &str = "the stitch tolerance";
 const COMBINE: &str = "whether each mirrored body merges with its seed";
 const EPS_FULL_TURN: f64 = 1e-9;
 
+/// The native options and the source settings of a pattern.
+pub(super) type PatternOptions = [NativeOptions; 2];
+
 pub(super) fn pattern(
     seeds: PatternSeeds,
     layout: PatternLayout,
     instances: Vec<InstanceOverride>,
-    native_options: NativeOptions,
+    [native_options, source_settings]: PatternOptions,
 ) -> FeatureOperation {
     FeatureOperation::Pattern(Box::new(Pattern {
         native_options,
+        source_settings,
         ..Pattern::new(seeds, layout, PatternInstances::Implicit(instances))
     }))
 }
@@ -88,7 +92,47 @@ pub(super) fn seeds(source: &mut Source<'_>) -> PatternSeeds {
     group_seeds(group, source)
 }
 
-/// The scopes that the members of `group` name by a compact identity.
+pub(super) fn apply_suppressed(
+    suppressed: Option<&[u32]>,
+    key_to_index: impl Fn(u32) -> Option<InstanceIndex>,
+    symmetric_assumption: Option<&str>,
+    source: &mut Source<'_>,
+) -> Vec<InstanceOverride> {
+    let mut instances = Vec::new();
+    let Some(keys) = suppressed else {
+        return instances;
+    };
+    for &key in keys {
+        match key_to_index(key) {
+            Some(index) => instances.push(InstanceOverride {
+                index,
+                change: InstanceChange::Skipped,
+            }),
+            None => source.unstated("a suppressed instance"),
+        }
+    }
+    if let Some(message) = symmetric_assumption.filter(|_| !instances.is_empty()) {
+        source.assume(F3dLossCode::FeatureCircularPatternControlsAssumed, message);
+    }
+    instances
+}
+
+pub(super) fn check_suppressed_in_run(
+    run: Option<&DesignComponentPatternRun>,
+    suppressed: Option<&[u32]>,
+    source: &mut Source<'_>,
+) {
+    let held = |key: &u32| run.is_some_and(|run| run.instances.iter().any(|i| i.key == *key));
+    if suppressed.is_some_and(|keys| keys.iter().any(held)) {
+        source.unstated("a suppressed instance");
+    }
+}
+
+fn compact_seed_identity(member: u32, source: &Source<'_>) -> Option<i64> {
+    let operand = source.read.entity(source.scope, member)?;
+    i64::try_from(operand.compact_identity()?).ok()
+}
+
 fn named_seeds<'a>(
     group: &DesignConstructionOperandGroup,
     source: &Source<'a>,
@@ -97,8 +141,8 @@ fn named_seeds<'a>(
         .members()
         .iter()
         .filter_map(|member| {
-            let operand = source.read.entity(source.scope, member.value)?;
-            seed_scope(u32::try_from(operand.compact_identity()?).ok()?, source)
+            let identity = compact_seed_identity(member.value, source)?;
+            seed_scope(u32::try_from(identity).ok()?, source)
                 .filter(|seed| seed.history_state_id().is_some())
         })
         .collect()
@@ -218,7 +262,12 @@ pub(super) fn unread(source: &mut Source<'_>) -> Option<FeatureOperation> {
     }
     let seeds = read_seeds(source)?;
     source.unstated("the runs");
-    Some(pattern(seeds, layout, Vec::new(), NativeOptions::new()))
+    Some(pattern(
+        seeds,
+        layout,
+        Vec::new(),
+        PatternOptions::default(),
+    ))
 }
 
 fn read_seeds(source: &mut Source<'_>) -> Option<PatternSeeds> {
@@ -237,47 +286,42 @@ pub(super) fn circular(
     if let Some(run) = source.scope.component_pattern.as_ref() {
         return Some(circular_components(stored, run, source));
     }
-    let mut instances = Vec::new();
-    let mut native_options = NativeOptions::new();
-    let mut source_settings = NativeOptions::new();
-    let (seeds, layout) = match stored {
-        Some(stored) => {
-            let mut seeds = seeds(source);
-            let conflicts = stored
-                .seed_kind
-                .map(|stored| seed_kind_conflicts(stored, Some(seed_kind(&seeds))))
-                .filter(|conflicts| !conflicts.is_empty());
-            if let Some(conflicts) = conflicts {
-                source.assume(
-                    F3dLossCode::FeaturePatternPayloadSeedUnconfirmed,
-                    format_args!(
-                        "the seeds are those of the operand groups, and the pattern payload {}",
-                        conflicts.join(", and ")
-                    ),
-                );
-            }
-            if let Some(option) = stored.compute_option {
-                state_compute_option(
-                    option.value,
-                    &mut seeds,
-                    [&mut native_options, &mut source_settings],
-                    source,
-                );
-            }
-            (seeds, circle(stored, &[], &mut instances, source))
-        }
-        None => (read_seeds(source)?, unread_circle(source)),
+    let Some(stored) = stored else {
+        let seeds = read_seeds(source)?;
+        let layout = unread_circle(source);
+        return Some(pattern(
+            seeds,
+            PatternLayout::Circular(layout),
+            Vec::new(),
+            PatternOptions::default(),
+        ));
     };
-    let mut operation = pattern(
+    let mut seeds = seeds(source);
+    let conflicts = stored
+        .seed_kind
+        .map(|kind| seed_kind_conflicts(kind, Some(seed_kind(&seeds))))
+        .filter(|conflicts| !conflicts.is_empty());
+    if let Some(conflicts) = conflicts {
+        source.assume(
+            F3dLossCode::FeaturePatternPayloadSeedUnconfirmed,
+            format_args!(
+                "the seeds are those of the operand groups, and the pattern payload {}",
+                conflicts.join(", and ")
+            ),
+        );
+    }
+    let mut options = PatternOptions::default();
+    if let Some(option) = stored.compute_option {
+        state_compute_option(option.value, &mut seeds, &mut options, source);
+    }
+    let mut instances = Vec::new();
+    let layout = circle(stored, &[], &mut instances, source);
+    Some(pattern(
         seeds,
         PatternLayout::Circular(layout),
         instances,
-        native_options,
-    );
-    if let FeatureOperation::Pattern(pattern) = &mut operation {
-        pattern.source_settings = source_settings;
-    }
-    Some(operation)
+        options,
+    ))
 }
 
 fn unread_circle(source: &mut Source<'_>) -> CircularLayout {
@@ -307,11 +351,10 @@ fn circular_components(
         Some(stored) => circle(stored, &instances, &mut skipped, source),
         None => unread_circle(source),
     };
-    let held = |key: &u32| run.instances.iter().any(|instance| instance.key == *key);
-    let suppressed = stored.and_then(|stored| stored.suppressed.as_ref());
-    if suppressed.is_some_and(|keys| keys.value.iter().any(held)) {
-        source.unstated("a suppressed instance");
-    }
+    let suppressed = stored
+        .and_then(|stored| stored.suppressed.as_ref())
+        .map(|s| s.value.as_slice());
+    check_suppressed_in_run(Some(run), suppressed, source);
     let symmetric = stored
         .and_then(|stored| stored.symmetric.as_ref())
         .is_some_and(|symmetric| symmetric.value);
@@ -388,7 +431,7 @@ pub(super) fn mirror(
         seeds,
         PatternLayout::Mirror(layout),
         Vec::new(),
-        NativeOptions::new(),
+        PatternOptions::default(),
     ))
 }
 
@@ -685,23 +728,15 @@ fn circle(
             None
         }
     };
-    if let Some(suppressed) = &stored.suppressed {
-        for key in &suppressed.value {
-            match keyed_step(stored, *key) {
-                Some(index) => instances.push(InstanceOverride {
-                    index,
-                    change: InstanceChange::Skipped,
-                }),
-                None => source.unstated("a suppressed instance"),
-            }
-        }
-        if symmetric == Some(true) && !instances.is_empty() {
-            source.assume(
-                F3dLossCode::FeatureCircularPatternControlsAssumed,
-                "the keys of the suppressed instances are assumed to alternate between the two sides of the seed (DR-925)",
-            );
-        }
-    }
+    let assumption = (symmetric == Some(true)).then_some(
+        "the keys of the suppressed instances are assumed to alternate between the two sides of the seed (DR-925)",
+    );
+    *instances = apply_suppressed(
+        stored.suppressed.as_ref().map(|s| s.value.as_slice()),
+        |key| keyed_step(stored, key),
+        assumption,
+        source,
+    );
     let sense = |direction: UnitVector3| {
         if reversed {
             direction.negated()
@@ -888,13 +923,7 @@ fn seed_scope<'a>(identity: u32, source: &Source<'a>) -> Option<&'a DesignParame
     let seed = source.read.scope(source.scope, identity)?;
     let holder = crate::record_ids::neutral_feature_id(source.scope);
     let feature = crate::record_ids::neutral_feature_id(seed);
-    (feature != holder
-        && source
-            .read
-            .order
-            .as_ref()
-            .is_none_or(|order| order.precedes(&feature, &holder)))
-    .then_some(seed)
+    (feature != holder && source.read.precedes_if_ordered(&feature, &holder)).then_some(seed)
 }
 
 /// The frame that the plane selection of the mirror stores, in the component of
@@ -1272,10 +1301,7 @@ pub(super) fn path(
     let identities = seeds
         .members()
         .iter()
-        .map(|member| {
-            let operand = source.read.entity(source.scope, member.value)?;
-            i64::try_from(operand.compact_identity()?).ok()
-        })
+        .map(|member| compact_seed_identity(member.value, source))
         .collect::<Option<Vec<_>>>()
         .filter(|_| seeds.role() == DesignOperandRole::BODIES_A);
     let mut seeds = match identities {
@@ -1303,19 +1329,10 @@ pub(super) fn path(
         }
         None => group_seeds(Some(seeds), source),
     };
-    let mut source_settings = NativeOptions::new();
+    let mut options = [native_options, NativeOptions::new()];
     match stored.and_then(|stored| stored.compute_option.as_ref()) {
-        Some(option) => state_compute_option(
-            option.value,
-            &mut seeds,
-            [&mut native_options, &mut source_settings],
-            source,
-        ),
+        Some(option) => state_compute_option(option.value, &mut seeds, &mut options, source),
         None => source.unstated("the Compute option"),
     }
-    let mut operation = pattern(seeds, layout, Vec::new(), native_options);
-    if let FeatureOperation::Pattern(pattern) = &mut operation {
-        pattern.source_settings = source_settings;
-    }
-    Some(operation)
+    Some(pattern(seeds, layout, Vec::new(), options))
 }
