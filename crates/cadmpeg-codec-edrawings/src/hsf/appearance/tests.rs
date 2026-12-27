@@ -6,13 +6,13 @@
 use std::collections::{BTreeMap, HashMap};
 use std::io::Cursor;
 
+use cadmpeg_check::validate::validate_neutral;
 use cadmpeg_ir::appearance::{AppearancePrecedence, AppearanceTarget, TextureAssetId};
 use cadmpeg_ir::assets::AssetContent;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::design::configuration::ArrangementKind;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::tessellation::ColorAddressing;
-use cadmpeg_ir::validate::validate_neutral;
 use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
 
 use super::{

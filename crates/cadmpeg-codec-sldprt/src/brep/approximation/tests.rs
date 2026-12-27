@@ -236,7 +236,7 @@ fn boundary_pcurves_report_fit_tolerance_beyond_chart_and_linear_resolution() {
     });
 
     let mut counts = ApproximationCounts::default();
-    counts.boundary_pcurves(&model);
+    counts.boundary_pcurves(&cadmpeg_ir::index::records::TopologyRecords::new(&model));
     let notes = counts.take_notes();
     assert_eq!(notes.len(), 1);
     assert_eq!(

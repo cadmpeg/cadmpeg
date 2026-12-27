@@ -20,10 +20,10 @@ use super::shape_appearance::material_appearance;
 use super::shape_index::GuiLookups;
 use super::subelements::{Spread, Subelement, Subelements};
 use super::{property_record_provenance, push_gui_appearance_loss, Graph, GuiSources};
-use crate::brep::location_identity::{LocationIdentity, LocationIdentityError};
-use crate::brep::{Tables, TextShapeKind, TextTShapeGeometry};
 use crate::loss::FreecadLossCode;
 use crate::native::{parse_bool, GuiPropertyRecord, ObjectRecord, PropertyRecord};
+use cadmpeg_brep::location_identity::{LocationIdentity, LocationIdentityError};
+use cadmpeg_brep::{Tables, TextShapeKind, TextTShapeGeometry};
 
 pub(super) struct Request<'a, 's, 'b, 'i> {
     pub(super) graph: &'a Graph,
@@ -233,14 +233,7 @@ pub(super) fn bind(
 }
 
 fn providers_by_object(graph: &Graph) -> HashMap<&str, Provider<'_>> {
-    let mut properties = HashMap::<&str, HashMap<&str, &GuiPropertyRecord>>::new();
-    for property in &graph.properties {
-        properties
-            .entry(property.owner.as_str())
-            .or_default()
-            .entry(property.name.as_str())
-            .or_insert(property);
-    }
+    let mut properties = graph.properties_by_name();
     graph
         .providers
         .iter()

@@ -11,10 +11,10 @@ use cadmpeg_ir::unknown::part::Cause;
 use crate::directory::{DirectoryEntry, UseFlag};
 use crate::global::ProjectedGlobal;
 use crate::loss::IgesLossCode;
-use crate::parameter::ParameterRecord;
+use crate::parameter::{pointers::CurveUses, ParameterRecord};
+use cadmpeg_check::draft::{CommitSession, ModelDraft};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::draft::{CommitSession, ModelDraft};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::ids::{BodyId, CoedgeId, EdgeId, FaceId, Identity, PointId, SurfaceId, VertexId};
 use cadmpeg_ir::math::Point3;
@@ -1466,7 +1466,10 @@ pub(super) fn project(
             );
             continue;
         };
-        let Some(count) = record.count(1).filter(|count| *count > 0) else {
+        let Some(count) = record
+            .count(CurveUses::LOOP.count)
+            .filter(|count| *count > 0)
+        else {
             super::push_geometry_loss(
                 &mut losses,
                 entry,
@@ -1475,7 +1478,7 @@ pub(super) fn project(
             );
             continue;
         };
-        let mut index = 2;
+        let mut index = CurveUses::LOOP.first();
         let mut uses = Vec::new();
         let mut needs = None;
         for _ in 0..count {
@@ -1496,13 +1499,20 @@ pub(super) fn project(
                 uses.clear();
                 break;
             };
-            let Some(pcurve_count) = record.count(index + 4) else {
+            let Some(pcurve_count) = CurveUses::LOOP
+                .pcurve_count(index)
+                .and_then(|at| record.count(at))
+            else {
                 uses.clear();
                 break;
             };
             let mut pcurves = Vec::new();
             for pcurve_index in 0..pcurve_count {
-                let isoparametric = match record.integer(index + 5 + pcurve_index * 2) {
+                let Some(at) = CurveUses::LOOP.pcurve(index, pcurve_index) else {
+                    pcurves.clear();
+                    break;
+                };
+                let isoparametric = match record.integer(at - 1) {
                     Some(1) => true,
                     Some(0) => false,
                     _ => {
@@ -1510,7 +1520,7 @@ pub(super) fn project(
                         break;
                     }
                 };
-                let Some(sequence) = pointer(record, index + 6 + pcurve_index * 2) else {
+                let Some(sequence) = pointer(record, at) else {
                     pcurves.clear();
                     break;
                 };
@@ -1579,7 +1589,10 @@ pub(super) fn project(
                 }
             };
             uses.push(use_);
-            index += 5 + pcurve_count * 2;
+            let Some(next) = CurveUses::LOOP.next(index, pcurve_count) else {
+                break;
+            };
+            index = next;
         }
         if uses.len() != count {
             match needs {

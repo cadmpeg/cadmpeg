@@ -142,16 +142,12 @@ impl DesignThreadForm {
             }
             Self::Standard | Self::StandardExtended => {
                 let mut locals = std::collections::HashMap::new();
-                for owner in owners {
-                    if crate::ids::native_stream(owner.id()) == crate::ids::native_stream(&scope.id)
-                        && owner.scope_record_index() == scope.record_index
-                    {
-                        cadmpeg_core::decode::insert_unique(
-                            &mut locals,
-                            owner.record_index(),
-                            owner.local_ordinal(),
-                        );
-                    }
+                for owner in scope.owners_among(owners) {
+                    cadmpeg_core::decode::insert_unique(
+                        &mut locals,
+                        owner.record_index(),
+                        owner.local_ordinal(),
+                    );
                 }
                 let ordinal_of = |local_ordinal: u32| {
                     let mut ordinals = scope.reference_members().values().enumerate().filter_map(
@@ -187,10 +183,11 @@ impl DesignThreadForm {
         let Some((offset_ordinal, length_ordinal)) = self.owner_ordinals(scope, owners) else {
             return false;
         };
-        match (
-            thread_owner_at(scope, owners, offset_ordinal),
-            thread_owner_at(scope, owners, length_ordinal),
-        ) {
+        let owner_at = |ordinal| {
+            let index = scope.reference_members().values().nth(ordinal)?;
+            scope.sole_owner_at(*index, owners)
+        };
+        match (owner_at(offset_ordinal), owner_at(length_ordinal)) {
             (Some(offset), Some(length)) => {
                 let offset_value = offset.evaluated_value().get();
                 let length_value = length.evaluated_value().get();
@@ -274,7 +271,8 @@ impl DesignThreadForm {
 
     pub fn face_groups(self, references: &[u32]) -> Vec<u32> {
         match self {
-            Self::StandardExtended | Self::CompactOwnersTrailing => references
+            Self::StandardExtended => Vec::new(),
+            Self::CompactOwnersTrailing => references
                 .len()
                 .checked_sub(2)
                 .and_then(|pairs| references.get(..pairs))
@@ -294,21 +292,6 @@ impl DesignThreadForm {
                 .collect(),
         }
     }
-}
-
-fn thread_owner_at<'a>(
-    scope: &super::scope::DesignParameterScope,
-    owners: &'a [crate::records::parameters::DesignParameterOwner],
-    ordinal: usize,
-) -> Option<&'a crate::records::parameters::DesignParameterOwner> {
-    let index = scope.reference_members().values().nth(ordinal)?;
-    let mut matching = owners.iter().filter(|owner| {
-        crate::ids::native_stream(owner.id()) == crate::ids::native_stream(&scope.id)
-            && owner.scope_record_index() == scope.record_index
-            && owner.record_index() == *index
-    });
-    let owner = matching.next()?;
-    matching.next().is_none().then_some(owner)
 }
 
 /// Exact form and size construction carried by a `Thread` scope.

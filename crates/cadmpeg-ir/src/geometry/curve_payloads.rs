@@ -30,8 +30,6 @@ fn admit_base_endpoint(value: Option<f64>) -> Result<Option<FiniteReal>, Procedu
         .transpose()
 }
 
-const EPS_OFFSET_PLANE_NORMAL: f64 = 1.0e-10;
-
 /// Admitted surface offset curve parameters.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -445,7 +443,7 @@ impl OffsetCurveConstruction {
     ) -> Result<Self, ProceduralGeometryError> {
         let side = side.admit().filter(|side| match side {
             OffsetSide::PlaneNormal { normal } => {
-                (normal.norm() - 1.0).abs() <= EPS_OFFSET_PLANE_NORMAL
+                crate::units::UnitVector3::new(normal.get()).is_some()
             }
             OffsetSide::Direction { direction, .. } => direction.norm() > 0.0,
         });
@@ -849,22 +847,6 @@ struct SubsetCurveConstructionWire {
 }
 
 impl SubsetCurveConstruction {
-    /// Build from finite source endpoints, checking only their order.
-    pub fn from_finite_parts(
-        source: CurveId,
-        parameter_range: [crate::scalar::FiniteReal; 2],
-        sense: bool,
-        cache: Option<LegacyCache>,
-    ) -> Result<Self, ProceduralGeometryError> {
-        Ok(Self {
-            cache,
-            source,
-            parameter_range: ParameterInterval::from_finite_endpoints(parameter_range.into())
-                .map_err(ProceduralGeometryError::Payload)?,
-            sense,
-        })
-    }
-
     /// Admit the construction parameters.
     pub fn try_new(
         source: CurveId,
@@ -1032,6 +1014,7 @@ fn spring_context_sides<R>(
                 )),
                 SpringPcurve::Range(_) => None,
             },
+            ..IntcurveSupportSide::new()
         },
         IntcurveSupportSide {
             surface: match &supports[1] {
@@ -1041,6 +1024,7 @@ fn spring_context_sides<R>(
             pcurve: second_pcurve
                 .cloned()
                 .map(|pcurve| super::procedural_curves::SupportPcurve::new(pcurve, None)),
+            ..IntcurveSupportSide::new()
         },
     ]
 }
@@ -1336,89 +1320,8 @@ impl SpringCurvePayload {
     }
 }
 
-impl SubsetCurveConstruction {
-    /// Solved-cache fit contract this construction states.
-    #[must_use]
-    pub const fn legacy_cache(&self) -> Option<LegacyCache> {
-        self.cache
-    }
-
-    pub(super) const fn legacy_cache_slot_mut(&mut self) -> &mut Option<LegacyCache> {
-        &mut self.cache
-    }
-}
-
-impl VectorOffsetCurveConstruction {
-    /// Solved-cache fit contract this construction states.
-    #[must_use]
-    pub const fn legacy_cache(&self) -> Option<LegacyCache> {
-        self.cache
-    }
-
-    pub(super) const fn legacy_cache_slot_mut(&mut self) -> &mut Option<LegacyCache> {
-        &mut self.cache
-    }
-}
-
-impl SpatialOffsetCurveConstruction {
-    /// Solved-cache fit contract this construction states.
-    #[must_use]
-    pub const fn legacy_cache(&self) -> Option<LegacyCache> {
-        self.cache
-    }
-
-    pub(super) const fn legacy_cache_slot_mut(&mut self) -> &mut Option<LegacyCache> {
-        &mut self.cache
-    }
-}
-
-impl TwoSidedOffsetCurveConstruction {
-    /// Solved-cache fit contract this construction states.
-    #[must_use]
-    pub const fn legacy_cache(&self) -> Option<LegacyCache> {
-        self.cache
-    }
-
-    pub(super) const fn legacy_cache_slot_mut(&mut self) -> &mut Option<LegacyCache> {
-        &mut self.cache
-    }
-}
-
-impl SilhouetteCurveConstruction {
-    /// Solved-cache fit contract this construction states.
-    #[must_use]
-    pub const fn legacy_cache(&self) -> Option<LegacyCache> {
-        self.cache
-    }
-
-    pub(super) const fn legacy_cache_slot_mut(&mut self) -> &mut Option<LegacyCache> {
-        &mut self.cache
-    }
-}
-
-impl ThreeSurfaceIntersectionCurvePayload {
-    /// Solved-cache fit contract this construction states.
-    #[must_use]
-    pub const fn legacy_cache(&self) -> Option<LegacyCache> {
-        self.cache
-    }
-
-    pub(super) const fn legacy_cache_slot_mut(&mut self) -> &mut Option<LegacyCache> {
-        &mut self.cache
-    }
-}
-
-impl ProjectionCurvePayload {
-    /// Solved-cache fit contract this construction states.
-    #[must_use]
-    pub const fn legacy_cache(&self) -> Option<LegacyCache> {
-        self.cache
-    }
-
-    pub(super) const fn legacy_cache_slot_mut(&mut self) -> &mut Option<LegacyCache> {
-        &mut self.cache
-    }
-}
+super::legacy_cache::owns_legacy_cache!(optional: SubsetCurveConstruction, VectorOffsetCurveConstruction, SpatialOffsetCurveConstruction, TwoSidedOffsetCurveConstruction, SilhouetteCurveConstruction, ThreeSurfaceIntersectionCurvePayload, ProjectionCurvePayload);
+super::legacy_cache::owns_legacy_cache!(contract: SurfaceOffsetCurveConstruction);
 
 impl SpringCurvePayload {
     /// Solved-cache fit contract the context-first layout states.
@@ -1437,20 +1340,6 @@ impl SpringCurvePayload {
             SpringLayout::ContextFirst { cache, .. } => Some(cache),
             SpringLayout::CacheFirst { .. } => None,
         }
-    }
-}
-
-impl SurfaceOffsetCurveConstruction {
-    /// Solved-cache fit contract the context-first layout states.
-    #[must_use]
-    pub fn legacy_cache(&self) -> Option<LegacyCache> {
-        self.cache.as_ref().and_then(CacheContract::legacy_cache)
-    }
-
-    pub(super) fn legacy_cache_slot_mut(
-        &mut self,
-    ) -> Option<&mut dyn super::legacy_cache::LegacyCacheHome> {
-        CacheContract::legacy_cache_home(&mut self.cache)
     }
 }
 

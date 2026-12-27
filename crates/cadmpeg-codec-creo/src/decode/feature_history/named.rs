@@ -232,14 +232,17 @@ pub(super) fn extrude_operation(
             (Travel::Unread, None, false),
             |((extent, direction), measured)| (Travel::new(direction), extent, measured),
         );
-    Ok(Operation::Extrude(Extrude {
+    let extrude = Extrude {
         profile: unique_feature_profile_ref(scan, source_carriers, feature_id),
         travel,
         extent,
         measured_from_section,
         effect,
         solid: sweep_solid(output_kind),
-    }))
+    };
+    Ok(Operation::Extrude(
+        crate::decode::sweep::stated::with_stored_extent(scan, feature_id, extrude),
+    ))
 }
 
 pub(super) fn revolve_operation(

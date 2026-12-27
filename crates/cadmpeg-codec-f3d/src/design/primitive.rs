@@ -5,8 +5,8 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::transform::Transform;
 
+use crate::design::decode::placement_construction::{sole_record, support_frame};
 use crate::loss::F3dLossCode;
-use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_f3d_native::records::feature::primitives::{
     DesignBoxPrimitive, DesignTorusPosition, DesignTorusPrimitive,
@@ -206,8 +206,9 @@ fn supported(
     local: Transform,
 ) -> (Transform, Support) {
     record
-        .and_then(|record| support_frame(scope, record, placements))
-        .and_then(|(support, assumed)| Some((support.compose(local).ok()?, assumed)))
+        .and_then(|record| sole_record(scope, record, placements))
+        .and_then(support_frame)
+        .and_then(|(support, assumed)| Some((frame(support.value)?.compose(local).ok()?, assumed)))
         .map_or((local, Support::Identity), |(placed, assumed)| {
             let support = if assumed {
                 Support::FlagsAssumed
@@ -233,7 +234,7 @@ fn box_frame(
         ])?;
         return Some((frame, None));
     };
-    let [x, y, z, _] = matrix.rows();
+    let [x, y, z, _] = matrix.value.rows();
     let local = Transform::affine([x, y, z].map(|[x, y, z, translation]| {
         [
             x,
@@ -279,32 +280,6 @@ fn box_frame(
         )));
     }
     Some((placed, record))
-}
-
-fn support_frame(
-    scope: &DesignParameterScope,
-    record: u32,
-    placements: &[DesignPlacementConstruction],
-) -> Option<(Transform, bool)> {
-    let stream = native_stream(&scope.id)?;
-    let mut candidates = placements.iter().filter(|placement| {
-        native_stream(&placement.id) == Some(stream) && placement.record_index == u64::from(record)
-    });
-    let placement = candidates.next().filter(|_| candidates.next().is_none())?;
-    let checked = crate::design::decode::placement_construction::checked_solved_frame(placement);
-    let fields = &placement.fields;
-    let assumed =
-        checked.is_none() || fields.inferred_x_axis.value != 0 || fields.inferred_z_axis.value != 0;
-    let matrix = checked
-        .map(|frame| frame.value)
-        .or_else(|| fields.matrix.as_ref().map(|matrix| matrix.value))
-        .or_else(|| {
-            let identity = fields.identity.as_ref()?;
-            identity.value.then_some(SketchPlacementMatrix::IDENTITY)
-        })?;
-    frame(matrix)
-        .filter(Transform::is_proper_rigid)
-        .map(|frame| (frame, assumed))
 }
 
 #[cfg(test)]

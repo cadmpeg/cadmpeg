@@ -60,20 +60,17 @@ fn a_projection_onto_a_cone_ends_at_the_plane_of_the_apex() {
         1.0,
         std::f64::consts::FRAC_PI_4,
     );
-    ir.geometry.curves.push(Curve {
-        id: source.clone(),
-        source_object: None,
-        parameter_range: None,
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(line)),
-    });
-    ir.geometry.surfaces.push(Surface {
-        id: support.clone(),
-        source_object: None,
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone.unwrap())),
-    });
+    ir.geometry.curves.push(Curve::new(
+        source.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(line)),
+    ));
+    ir.geometry.surfaces.push(Surface::new(
+        support.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone.unwrap())),
+    ));
     let side = |surface| IntcurveSupportSide {
         surface,
-        pcurve: None,
+        ..IntcurveSupportSide::new()
     };
     let context = IntcurveSupportContext::try_new(
         [side(Some(support)), side(None)],
@@ -98,15 +95,13 @@ fn a_projection_onto_a_cone_ends_at_the_plane_of_the_apex() {
     // A surface that sweeps the projection has the points of that curve.
     let projection = CurveId::mint("test:projection:curve#projection").unwrap();
     let construction = ProceduralCurveId::mint("test:projection:construction#projection").unwrap();
-    ir.geometry.curves.push(Curve {
-        id: projection.clone(),
-        source_object: None,
-        parameter_range: None,
-        geometry: CurveGeometry::Procedural {
+    ir.geometry.curves.push(Curve::new(
+        projection.clone(),
+        CurveGeometry::Procedural {
             construction: construction.clone(),
             cache: None,
         },
-    });
+    ));
     ir.geometry.procedural_curves.push(ProceduralCurve::new(
         construction,
         ProceduralCurveDefinition::Projection(payload),
@@ -116,14 +111,13 @@ fn a_projection_onto_a_cone_ends_at_the_plane_of_the_apex() {
     let across = Vector3::new(0.0, 1.0, 0.0);
     let extrusion =
         ExtrusionSurfaceConstruction::try_new(projection, None, across, None, None).unwrap();
-    ir.geometry.surfaces.push(Surface {
-        id: swept.clone(),
-        source_object: None,
-        geometry: SurfaceGeometry::Procedural {
+    ir.geometry.surfaces.push(Surface::new(
+        swept.clone(),
+        SurfaceGeometry::Procedural {
             construction: construction.clone(),
             cache: None,
         },
-    });
+    ));
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
         construction,
         ProceduralSurfaceDefinition::Extrusion(extrusion),
@@ -196,12 +190,7 @@ fn offset_ellipse(distance: f64) -> (CadIr, CurveId) {
             },
         ),
     ] {
-        ir.geometry.curves.push(Curve {
-            id: id.clone(),
-            geometry,
-            parameter_range: None,
-            source_object: None,
-        });
+        ir.geometry.curves.push(Curve::new(id.clone(), geometry));
     }
     ir.geometry.procedural_curves.push(ProceduralCurve::new(
         construction,

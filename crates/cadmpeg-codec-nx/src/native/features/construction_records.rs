@@ -590,22 +590,33 @@ pub(in crate::native) fn feature_skin_parameter_classes(
     Ok(classes)
 }
 
-/// The operation labels of the `DELETE` records that hold no construction: the
-/// parameter class is `UGS::CM_STUB_PARMS` and every reference slot is null.
-pub(in crate::native) fn feature_empty_delete_stubs(
+/// Whether `record` is the stand-in record of a part: a `DELETE` of the class
+/// `UGS::CM_STUB_PARMS` that names no body and writes none.
+pub(in crate::native) fn is_delete_stand_in(
+    types: &[crate::om::TypeDefinition<'_>],
+    record: crate::om::operation_record::OperationRecord<'_>,
+) -> bool {
+    let class = DeleteReferences::read(record.payload_view())
+        .and_then(|references| std::num::NonZeroU8::new(references.control()))
+        .and_then(|index| class_declared_once(types, index));
+    record.label().value == "DELETE"
+        && class == Some("UGS::CM_STUB_PARMS")
+        && crate::om::operation_body_references(record.body_view()).is_empty()
+        && !crate::om::operation_body_write_frames(record.payload_view())
+            .iter()
+            .any(|write| write.selects_body_image_class(types))
+}
+
+/// The operation labels of the stand-in records.
+pub(in crate::native) fn feature_delete_stand_ins(
     container: &Container,
 ) -> Result<BTreeSet<String>, CodecError> {
-    let mut stubs = BTreeSet::new();
+    let mut stand_ins = BTreeSet::new();
     visit_feature_history_operation_records(
         container,
         |section, section_key, _entry_offset, operation_ordinal, record| {
-            let Some(references) = DeleteReferences::read(record.payload_view()) else {
-                return;
-            };
-            let class = std::num::NonZeroU8::new(references.control())
-                .and_then(|index| class_declared_once(&section.types, index));
-            if class == Some("UGS::CM_STUB_PARMS") && references.names_no_object() {
-                stubs.insert(format_feature_history_id(
+            if is_delete_stand_in(&section.types, record) {
+                stand_ins.insert(format_feature_history_id(
                     "operation-label",
                     section_key,
                     operation_ordinal,
@@ -614,7 +625,7 @@ pub(in crate::native) fn feature_empty_delete_stubs(
             }
         },
     )?;
-    Ok(stubs)
+    Ok(stand_ins)
 }
 
 pub(in crate::native) fn swp104_parameter_class<'a>(
@@ -1743,7 +1754,8 @@ pub(in crate::native) fn data_block_object_frames(
                 object: LocatedCompactIndex {
                     atom: frame.atom,
                     offset,
-                },
+                }
+                .into(),
             });
         }
     }

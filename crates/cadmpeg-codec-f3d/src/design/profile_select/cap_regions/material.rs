@@ -32,8 +32,8 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use super::{
     atomic_sketch_regions, boundary_use_carrier, carrier_pieces_contain, chosen_regions, distance,
     edge_piece, full_circle, oriented_loops, refined_samples, ring_bounds, sides_of_middle,
-    unique_state_pair_with_envelopes, Aabb2, HistoricalTopologyIndex, PlaneFrame, Sampled, Step,
-    PARALLEL_CAP, SIDE_OFFSET,
+    unique_state_pair_with_envelopes, Aabb2, HistoricalTopologyIndex, NetOutline, PlaneFrame,
+    Sampled, Step, PARALLEL_CAP, SIDE_OFFSET,
 };
 use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides};
 use crate::design::geometry::ProfileGeometryWork;
@@ -1111,7 +1111,7 @@ impl Change {
 /// do not show its direction.
 struct OtherDirection;
 
-type UseKey<'a> = (&'a SketchEntityId, u64, u64);
+type UseKey<'a> = (&'a SketchEntityId, [u64; 2]);
 
 /// The boundary of one region with its holes.
 struct Outline<'a> {
@@ -1134,9 +1134,8 @@ fn outlines<'a>(
         let mut pieces = Vec::new();
         for ring in std::iter::once(index).chain(region.nested.iter().copied()) {
             for use_ in &sampled[ring].region.boundary {
-                let [a, b] = use_.parameter_range.endpoints();
                 pieces.push((
-                    (&use_.entity, a.min(b).to_bits(), a.max(b).to_bits()),
+                    use_.sorted_interval_key(),
                     boundary_use_carrier(use_, entities, Some(work))?,
                 ));
             }
@@ -1155,7 +1154,7 @@ fn probes<'a>(
     tolerance: f64,
 ) -> (Vec<Point2>, Vec<Point2>) {
     let pieces = outline.segments();
-    let mut inside = vec![region.point];
+    let mut inside = Vec::from_iter(region.point);
     let mut outside = Vec::new();
     for (key, piece) in &outline.pieces {
         let Some((left, right)) = sides_of_middle(piece, SIDE_OFFSET * tolerance) else {
@@ -1350,20 +1349,17 @@ fn picked(
     if change.changes_beside(&regions, tolerance)? {
         return None;
     }
-    let mut outline = HashMap::new();
-    for (key, piece) in selected
+    let chosen = selected
         .iter()
-        .flat_map(|picked| &outlines[picked.region].pieces)
-    {
-        outline.entry(*key).or_insert((piece, 0_usize)).1 += 1;
-    }
+        .map(|picked| picked.region)
+        .collect::<Vec<_>>();
+    let net = NetOutline::of(sampled, &chosen, entities, work, tolerance);
     change
         .corners
         .iter()
         .all(|corner| {
-            outline
-                .values()
-                .any(|(piece, count)| count % 2 == 1 && piece.distance(*corner) <= tolerance)
+            let mut pieces = net.carriers.iter().flatten();
+            pieces.any(|piece| piece.distance(*corner) <= tolerance)
         })
         .then_some(selected)
 }
@@ -1397,9 +1393,7 @@ pub(in crate::design::profile_select) fn changed_regions(
     else {
         return Ok(None);
     };
-    let Some(sampled) = refined_samples(sketch, resolution, &regions) else {
-        return Ok(None);
-    };
+    let sampled = refined_samples(sketch, resolution, &regions);
     let Some(shown) = picked(
         &change,
         travel,
@@ -1409,9 +1403,13 @@ pub(in crate::design::profile_select) fn changed_regions(
         tolerance,
     )
     .filter(|shown| {
-        !shown
-            .iter()
-            .any(|picked| sampled[picked.region].region.encloses_island)
+        shown.iter().all(|picked| {
+            let read = &sampled[picked.region];
+            read.region
+                .holes
+                .as_ref()
+                .is_some_and(|holes| holes.is_empty() == read.nested.is_empty())
+        })
     }) else {
         return Ok(None);
     };

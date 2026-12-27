@@ -87,15 +87,7 @@ fn resolve_symmetric_measures_upgrades_from_states_and_keeps_unproven_unstated()
         });
         ext.profile.picks = Picks::Named(
             cadmpeg_ir::design::selection::Members::try_from(vec![
-                cadmpeg_ir::design::selection::Picked {
-                    target: PickTarget::Sketch(sk_id),
-                    context: None,
-                    native: None,
-                    domain: None,
-                    witness: None,
-                    resolved: None,
-                    resolution: None,
-                },
+                cadmpeg_ir::design::selection::Picked::new(PickTarget::Sketch(sk_id)),
             ])
             .unwrap(),
         );
