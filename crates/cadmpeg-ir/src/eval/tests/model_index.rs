@@ -26,29 +26,26 @@ fn procedural_surface_points_read_the_callers_index() {
     let surface_id = SurfaceId::mint("test:model:entity#indexed-revolution").unwrap();
     let unknown_id = SurfaceId::mint("test:model:entity#indexed-unknown").unwrap();
     let mut ir = CadIr::empty();
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: directrix_id.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+    ir.geometry.curves.push(Curve::new(
+        directrix_id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
             crate::geometry::analytic::LineCurve::try_new(
                 Point3::new(2.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
             )
             .unwrap(),
         )),
-        source_object: None,
-    });
+    ));
     let mut cacheless =
         |surface: &SurfaceId, construction: &str, definition: ProceduralSurfaceDefinition| {
             let construction = ProceduralSurfaceId::mint(construction).unwrap();
-            ir.geometry.surfaces.push(Surface {
-                id: surface.clone(),
-                geometry: SurfaceGeometry::Procedural {
+            ir.geometry.surfaces.push(Surface::new(
+                surface.clone(),
+                SurfaceGeometry::Procedural {
                     construction: construction.clone(),
                     cache: None,
                 },
-                source_object: None,
-            });
+            ));
             ir.geometry
                 .add_procedural_surface(
                     surface,

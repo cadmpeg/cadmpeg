@@ -1,23 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Caller-specific ZIP footer resource admission.
-use std::borrow::Cow;
-use std::convert::Infallible;
-
 use cadmpeg_core::decode::{u64_from_index, View};
 
-use super::locate::{bytes_at, candidates, footer, ZipBytes};
+use super::locate::{candidates, footer, Uncharged};
 use super::records::LocalHeader;
-
-struct Uncharged<'bytes>(&'bytes [u8]);
-
-impl ZipBytes for Uncharged<'_> {
-    type Error = Infallible;
-
-    fn read(&mut self, start: u64, length: usize) -> Result<Cow<'_, [u8]>, Infallible> {
-        let bytes = bytes_at(self.0, start);
-        Ok(Cow::Borrowed(bytes.get(..length).unwrap_or(bytes)))
-    }
-}
 
 impl super::ArchiveSnapshot<'_> {
     /// Admits a ZIP with a local header where an end record that ends the ZIP

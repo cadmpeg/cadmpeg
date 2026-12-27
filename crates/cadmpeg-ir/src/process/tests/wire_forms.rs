@@ -53,6 +53,7 @@ fn sets_are_sorted_arrays_and_refuse_a_repeated_member() {
     let choice = Choice {
         value: Some(WcsOrigin::ModelOrigin),
         parameters: [parameter(2), parameter(1)].into(),
+        ..Choice::new()
     };
     assert_eq!(
         to_value(&choice),

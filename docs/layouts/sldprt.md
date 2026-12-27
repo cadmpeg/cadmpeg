@@ -6902,6 +6902,24 @@ Parsed by:
 | 18 | 24 | `point` | `f64[3]` | little | spec | A sketch-pattern reference tail stores twelve zero bytes, a u32 kind, a zero u16, three f64 coordinates in metres and twelve zero bytes. |
 | 42 | 12 | `zero_tail` | `bytes[12]` | little | spec | A sketch-pattern reference tail stores twelve zero bytes, a u32 kind, a zero u16, three f64 coordinates in metres and twelve zero bytes. |
 
+## `sketch_pattern_signed_tail`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 58 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/patterns/sketch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 12 | `zero_prefix` | `bytes[12]` | little | spec | After a component with three handles, i32 `-1` stands between the twelve zero bytes and the kind. |
+| 12 | 4 | `minus_one` | `bytes[4]` | little | spec | After a component with three handles, i32 `-1` stands between the twelve zero bytes and the kind. · value `[255, 255, 255, 255]` |
+| 16 | 4 | `kind` | `u32` | little | spec | After a component with three handles, i32 `-1` stands between the twelve zero bytes and the kind. |
+| 20 | 2 | `separator` | `u16` | little | spec | After a component with three handles, i32 `-1` stands between the twelve zero bytes and the kind. |
+| 22 | 8 | `x` | `f64` | little | spec | After a component with three handles, i32 `-1` stands between the twelve zero bytes and the kind. |
+| 30 | 8 | `y` | `f64` | little | spec | After a component with three handles, i32 `-1` stands between the twelve zero bytes and the kind. |
+| 38 | 8 | `z` | `f64` | little | spec | After a component with three handles, i32 `-1` stands between the twelve zero bytes and the kind. |
+| 46 | 12 | `zero_tail` | `bytes[12]` | little | spec | After a component with three handles, i32 `-1` stands between the twelve zero bytes and the kind. |
+
 ## `three_sentinel_box_block`
 
 Spec §In-context references · layout: byte offsets · size: 64 B
@@ -6978,6 +6996,42 @@ Parsed by:
 | 12 | 4 | `version` | `u32` | little | spec | A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, sixteen zero bytes and the line |
 | 16 | 16 | `zeros` | `bytes[16]` | little | spec | A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, sixteen zero bytes and the line |
 | 32 | 56 | `line` | `f64[7]` | little | spec | A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, sixteen zero bytes and the line |
+
+## `flex_data`
+
+Spec §2 · layout: byte offsets · size: 136 B
+
+Offsets begin after the eight zero bytes of the last body of the moBendingData_c and a u16 0. Lengths use metres.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/flex.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 24 | `origin` | `f64[3]` | little | spec | its origin, three f64 |
+| 24 | 72 | `axes` | `f64[9]` | little | spec | the directions of three axes at +24 |
+| 96 | 8 | `angle` | `f64` | little | spec | the angle in radians at +96 |
+| 104 | 8 | `length` | `f64` | little | spec | the length between the trim planes at +104 |
+| 112 | 4 | `kind` | `u32` | little | spec | a little-endian u32 kind at +112 |
+| 116 | 8 | `below` | `f64` | little | spec | the distance from the origin back to the first trim plane at +116 |
+| 124 | 8 | `above` | `f64` | little | spec | the distance from the origin on to the second one at +124 |
+| 132 | 4 | `word` | `u32` | little | spec | u32 `1` at +132 · value `1` |
+
+## `flex_tail`
+
+Spec §2 · layout: byte offsets · size: 26 B
+
+Offsets begin 26 bytes before the next feature object. Lengths use metres.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/flex.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `word` | `u32` | little | spec | u32 `1`, the two trims as signed f64 · value `1` |
+| 4 | 16 | `trims` | `f64[2]` | little | spec | u32 `1`, the two trims as signed f64 |
+| 20 | 4 | `last` | `u32` | little | spec | u32 `3` and u16 `0` · value `3` |
+| 24 | 2 | `zero` | `bytes[2]` | little | spec | u32 `3` and u16 `0` · value `[0, 0]` |
 
 ## Not tabulated
 

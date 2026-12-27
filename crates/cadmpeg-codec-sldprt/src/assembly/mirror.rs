@@ -9,7 +9,7 @@
 //! result does not join is a native operation. A joined mirror whose plane,
 //! orientation code, or placements do not read is unresolved.
 
-use cadmpeg_core::decode::View;
+use cadmpeg_core::decode::{utf16le_units, View};
 use cadmpeg_ir::design::construction::{Construction, PlaneValue};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
@@ -26,7 +26,7 @@ use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::UnitVector3;
 
-use crate::framed_string::{text_range, utf16_units, MARKER as STRING_MARKER};
+use crate::framed_string::{text_range, MARKER as STRING_MARKER};
 use crate::layout::component_mirror_plane as stored_plane;
 use crate::sole::sole;
 use crate::stored::millimetres;
@@ -115,7 +115,7 @@ fn encoded_string(units: &[u16]) -> Option<Vec<u8>> {
 fn named_object(bytes: &[u8], at: usize) -> Option<(Vec<u16>, u32, usize)> {
     let text = text_range(bytes, at.checked_add(2)?)?;
     let after = text.end;
-    let units = utf16_units(bytes.get(text)?).collect();
+    let units = utf16le_units(bytes.get(text)?).collect();
     if View::u32_le_at(bytes, after)? != 0 {
         return None;
     }
