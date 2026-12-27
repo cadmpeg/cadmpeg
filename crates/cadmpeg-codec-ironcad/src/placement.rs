@@ -3,7 +3,7 @@
 
 use cadmpeg_core::bytes::find_from;
 use cadmpeg_core::decode::View;
-use cadmpeg_ir::scalar::Magnification;
+use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::transform::Transform;
 
 use crate::layout::{scene_object_header, scene_record_matrix, scene_record_matrix_short};
@@ -79,7 +79,7 @@ const UNSET_REAL: f64 = -1.0e300;
 // resource-cap: MAX_PROPERTY_NAME = 1
 const MAX_PROPERTY_NAME: u32 = 256;
 
-pub(crate) const M_TO_MM: f64 = Magnification::MILLIMETERS_PER_METER.get();
+const M_TO_MM: f64 = 1000.0;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SceneRecord {
@@ -93,8 +93,8 @@ pub(crate) struct SceneRecord {
     pub(crate) paths: Vec<Vec<u32>>,
     pub(crate) transform: Option<Transform>,
     pub(crate) matrix_searched: bool,
-    /// The record stores a version that the specification does not give for
-    /// its class.
+    /// A class `0x3de1004a` record stores a version outside
+    /// [`PART_VERSIONS`].
     pub(crate) version_unrecognized: bool,
     pub(crate) embedded: Option<(u32, Vec<(String, PropertyValue)>)>,
     pub(crate) properties: Vec<(String, PropertyValue)>,
@@ -152,7 +152,7 @@ pub(crate) fn records(payload: &[u8]) -> Vec<SceneRecord> {
         let role = match class {
             PART_CLASS if features => Role::Part,
             PART_CLASS => Role::Assembly,
-            PART_COPY_CLASS => Role::Part,
+            PART_COPY_CLASS if version == PART_COPY_VERSION || copy => Role::Part,
             _ => continue,
         };
         if class == PART_CLASS {
@@ -162,10 +162,7 @@ pub(crate) fn records(payload: &[u8]) -> Vec<SceneRecord> {
         let next = next_name(payload, after).unwrap_or(payload.len());
         let record = payload.get(after..next).unwrap_or_default();
         let mut scene = scene_record(name, role, class, record);
-        scene.version_unrecognized = match class {
-            PART_CLASS => !PART_VERSIONS.contains(&version),
-            _ => ![COPY_VERSION, PART_COPY_VERSION].contains(&version),
-        };
+        scene.version_unrecognized = class == PART_CLASS && !PART_VERSIONS.contains(&version);
         scene.id = opened.map(|(_, id)| id);
         scene.copy = copy;
         if copy {
@@ -576,7 +573,7 @@ fn matrix(payload: &[u8], at: usize) -> Option<Transform> {
     Transform::from_matrix(std::array::from_fn(|row| {
         [m[row], m[4 + row], m[8 + row], m[12 + row]]
     }))?
-    .scaled_translation(Magnification::MILLIMETERS_PER_METER.into())
+    .scaled_translation(PositiveReal::new(M_TO_MM)?)
 }
 
 #[cfg(test)]

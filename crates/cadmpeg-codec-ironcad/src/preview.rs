@@ -5,9 +5,10 @@ use cadmpeg_container::compound::CompoundSnapshot;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ParseError, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::{Asset, AssetContent, AssetData, AssetId};
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
-use crate::container::{self, Spare};
+use crate::container;
 use crate::layout::preview_bitmap_header as header;
 
 pub(crate) const PREVIEW: &str = "Preview";
@@ -180,9 +181,9 @@ pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     snapshot: &CompoundSnapshot<'_>,
     ir: &mut CadIr,
-    spare: &mut Spare,
+    losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    container::spare_stream(ctx, snapshot, PREVIEW, spare, |stream| {
+    container::spare_stream(ctx, snapshot, PREVIEW, losses, |stream| {
         if let Err(refusal) = check(stream) {
             return Ok(Err(refusal.check().to_owned()));
         }

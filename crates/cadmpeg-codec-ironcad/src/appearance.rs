@@ -14,7 +14,7 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::CadIr;
 
-use crate::container::{self, Spare};
+use crate::frame;
 
 pub(crate) const PUBLIC_ACCESS_DATA: &str = "Public Access Data";
 
@@ -48,60 +48,66 @@ pub(crate) struct SmartPaint {
 
 /// Extracts part-result `SmartPaint` appearances from `Public Access Data` and
 /// binds each part's decoded bodies to its `SmartPaint` appearance when the part
-/// count matches `result_bodies`. The display facet caches of the stream stay
-/// charged.
+/// count matches `result_bodies`. Returns `true` when at least one appearance
+/// binding was admitted. Display facet caches in `Public Access Data` remain
+/// reported by `scene_streams`.
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     snapshot: &CompoundSnapshot<'_>,
     result_bodies: &[Vec<BodyId>],
     ir: &mut CadIr,
-    spare: &mut Spare,
-) -> Result<(), CodecError> {
-    container::partial_stream(ctx, snapshot, PUBLIC_ACCESS_DATA, spare, |stream| {
-        let binding_count: usize = result_bodies.iter().map(Vec::len).sum();
-        if binding_count == 0 {
-            return Ok(Err(
-                "no part result has a body for its appearances".to_owned()
-            ));
-        }
-        let payload = match container::unframed(ctx, stream)? {
-            Ok(decoded) => decoded.payload,
-            Err(reason) => return Ok(Err(reason)),
-        };
-        let Some(paints) = parse_part_paints(payload.window()) else {
-            return Ok(Err("its node tree does not read".to_owned()));
-        };
-        if paints.len() != result_bodies.len() {
-            return Ok(Err(format!(
-                "it holds {} part appearance(s) for {} part result(s)",
-                paints.len(),
-                result_bodies.len()
-            )));
-        }
-        let mut unique: Vec<SmartPaint> = Vec::new();
-        let mut part_appearance_index: Vec<usize> = Vec::with_capacity(paints.len());
-        for paint in paints {
-            if let Some(existing) = unique.iter().position(|other| other == &paint) {
-                part_appearance_index.push(existing);
-            } else {
-                part_appearance_index.push(unique.len());
-                unique.push(paint);
-            }
-        }
-        let entities = u64_from_index(unique.len() + binding_count);
-        if let Err(limit) = ctx.admit_optional(0, entities, "admit IronCAD SmartPaint appearances")
-        {
-            return Ok(Err(container::unheld(&limit, "the appearances")));
-        }
-        bind(unique, &part_appearance_index, result_bodies, ir);
-        Ok(Ok(()))
-    })
-}
+) -> Result<bool, CodecError> {
+    if result_bodies.is_empty() {
+        return Ok(false);
+    }
+    let Some(entry) = snapshot.stream(PUBLIC_ACCESS_DATA) else {
+        return Ok(false);
+    };
+    if entry.logical_size() == 0 || entry.chain_error().is_some() {
+        return Ok(false);
+    }
+    let Ok(stream) = ctx.run_part(|| snapshot.open_part(ctx, entry))? else {
+        return Ok(false);
+    };
+    if !frame::is_framed(stream.window()) {
+        return Ok(false);
+    }
+    let Ok(decoded) = ctx.run_part(|| frame::payload(ctx, stream))? else {
+        return Ok(false);
+    };
+    let Some(paints) = parse_part_paints(decoded.payload.window()) else {
+        return Ok(false);
+    };
+    if paints.len() != result_bodies.len() {
+        return Ok(false);
+    }
 
-/// States the appearances `paints` and binds the bodies of each part result to
-/// the one that `of_part` names.
-fn bind(paints: Vec<SmartPaint>, of_part: &[usize], result_bodies: &[Vec<BodyId>], ir: &mut CadIr) {
-    let appearance_ids: Vec<AppearanceId> = paints
+    let mut unique: Vec<SmartPaint> = Vec::new();
+    let mut part_appearance_index: Vec<usize> = Vec::with_capacity(paints.len());
+    for paint in paints {
+        if let Some(existing) = unique.iter().position(|other| other == &paint) {
+            part_appearance_index.push(existing);
+        } else {
+            part_appearance_index.push(unique.len());
+            unique.push(paint);
+        }
+    }
+    let binding_count: usize = result_bodies.iter().map(Vec::len).sum();
+    if binding_count == 0 {
+        return Ok(false);
+    }
+    let Some(total_count) = unique.len().checked_add(binding_count) else {
+        return Ok(false);
+    };
+    let total_entities = u64_from_index(total_count);
+    if ctx
+        .admit_optional(0, total_entities, "admit IronCAD SmartPaint appearances")
+        .is_err()
+    {
+        return Ok(false);
+    }
+
+    let appearance_ids: Vec<AppearanceId> = unique
         .into_iter()
         .enumerate()
         .map(|(index, paint)| {
@@ -129,7 +135,7 @@ fn bind(paints: Vec<SmartPaint>, of_part: &[usize], result_bodies: &[Vec<BodyId>
         .collect();
 
     let mut binding_ordinal = 0usize;
-    for (bodies, &app_idx) in result_bodies.iter().zip(of_part) {
+    for (bodies, &app_idx) in result_bodies.iter().zip(&part_appearance_index) {
         let appearance_id = &appearance_ids[app_idx];
         for body_id in bodies {
             let id = AppearanceBindingId::compose(
@@ -144,6 +150,7 @@ fn bind(paints: Vec<SmartPaint>, of_part: &[usize], result_bodies: &[Vec<BodyId>
             ));
         }
     }
+    Ok(true)
 }
 
 /// Walks the `u64`-length node tree of `Public Access Data` and returns the

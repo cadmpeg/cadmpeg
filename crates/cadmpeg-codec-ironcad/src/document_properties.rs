@@ -20,7 +20,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
-use crate::container::{self, Spare};
+use crate::container;
 use crate::loss::IronCadLossCode;
 
 pub(crate) const SUMMARY_INFORMATION: &str = "\u{5}SummaryInformation";
@@ -394,7 +394,7 @@ pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     snapshot: &CompoundSnapshot<'_>,
     ir: &mut CadIr,
-    spare: &mut Spare,
+    losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let Some(source) = ir.source.as_mut() else {
         return Ok(());
@@ -406,7 +406,7 @@ pub(crate) fn project(
             &[DOCUMENT_SUMMARY, USER_DEFINED][..],
         ),
     ] {
-        project_stream(ctx, snapshot, name, sets, &mut source.attributes, spare)?;
+        project_stream(ctx, snapshot, name, sets, &mut source.attributes, losses)?;
     }
     Ok(())
 }
@@ -420,9 +420,9 @@ fn project_stream(
     name: &str,
     sets: &[[u8; 16]],
     attributes: &mut BTreeMap<NonBlankString, String>,
-    spare: &mut Spare,
+    losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let notes = container::spare_stream(ctx, snapshot, name, spare, |stream| {
+    let notes = container::spare_stream(ctx, snapshot, name, losses, |stream| {
         let properties = match read(stream, sets, ctx.retained_bytes_available()) {
             Ok(properties) => properties,
             Err(refusal) => return Ok(Err(refusal.to_owned())),
@@ -443,7 +443,7 @@ fn project_stream(
         attributes.append(&mut admitted);
         Ok(Ok(capped(name, notes, more)))
     })?;
-    spare.losses.extend(notes.into_iter().flatten());
+    losses.extend(notes.into_iter().flatten());
     Ok(())
 }
 

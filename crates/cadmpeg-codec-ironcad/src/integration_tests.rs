@@ -536,9 +536,7 @@ fn a_brep_data_stream_that_does_not_open_is_one_unreadable_give_up() {
     for (_, message) in &mut expected {
         if message.starts_with("stream `Public Access Data` of ") {
             if let Some(prefix) = message.strip_suffix(" is decoded in part") {
-                *message = format!(
-                    "{prefix} is not decoded: no part result has a body for its appearances"
-                );
+                *message = format!("{prefix} is not decoded");
             }
         }
     }

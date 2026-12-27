@@ -4,8 +4,9 @@
 use cadmpeg_container::compound::CompoundSnapshot;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::report::loss::LossNote;
 
-use crate::container::{self, Spare};
+use crate::container;
 use crate::placement::NAME_MARKER;
 
 pub(crate) const ANIMATION: &str = "Animation";
@@ -101,9 +102,9 @@ impl std::fmt::Display for AnimationError {
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     snapshot: &CompoundSnapshot<'_>,
-    spare: &mut Spare,
+    losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    container::spare_stream(ctx, snapshot, ANIMATION, spare, |stream| {
+    container::spare_stream(ctx, snapshot, ANIMATION, losses, |stream| {
         Ok(check(stream).map_err(|error| error.to_string()))
     })?;
     Ok(())

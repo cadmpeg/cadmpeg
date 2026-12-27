@@ -7,9 +7,10 @@ use cadmpeg_container::compound::CompoundSnapshot;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::text::{attribute_text_checked, NonBlankString};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
-use crate::container::{self, Spare};
+use crate::container;
 use crate::loss::IronCadLossCode;
 
 const PRESENCE: &str = "Vba";
@@ -95,27 +96,27 @@ pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     snapshot: &CompoundSnapshot<'_>,
     ir: &mut CadIr,
-    spare: &mut Spare,
+    losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let Some(source) = ir.source.as_mut() else {
         return Ok(());
     };
     let attributes = &mut source.attributes;
-    container::spare_stream(ctx, snapshot, PRESENCE, spare, |stream| {
+    container::spare_stream(ctx, snapshot, PRESENCE, losses, |stream| {
         Ok(presence(stream))
     })?;
     for (name, values) in SWITCHES {
-        container::spare_stream(ctx, snapshot, name, spare, |stream| {
+        container::spare_stream(ctx, snapshot, name, losses, |stream| {
             Ok(switches(stream, values))
         })?;
     }
-    container::spare_stream(ctx, snapshot, VERSION_HEADER, spare, |stream| {
+    container::spare_stream(ctx, snapshot, VERSION_HEADER, losses, |stream| {
         Ok(version_header(stream))
     })?;
-    container::spare_stream(ctx, snapshot, MODULE_NAMES, spare, |stream| {
+    container::spare_stream(ctx, snapshot, MODULE_NAMES, losses, |stream| {
         Ok(module_names(stream))
     })?;
-    let directory = container::spare_stream(ctx, snapshot, DIRECTORY, spare, |stream| {
+    let directory = container::spare_stream(ctx, snapshot, DIRECTORY, losses, |stream| {
         Ok(directory(stream).and_then(|read| {
             let version = format!("{}.{}", read.version.0, read.version.1);
             state(
@@ -130,31 +131,29 @@ pub(crate) fn project(
             Ok(read)
         }))
     })?;
-    container::spare_stream(ctx, snapshot, MODULE, spare, |stream| {
+    container::spare_stream(ctx, snapshot, MODULE, losses, |stream| {
         Ok(match &directory {
             Some(directory) => module(stream, directory.source_offset),
             None => Err("the `dir` stream that locates its source is not decoded".to_owned()),
         })
     })?;
-    container::spare_stream(ctx, snapshot, PROJECT, spare, |stream| {
+    container::spare_stream(ctx, snapshot, PROJECT, losses, |stream| {
         Ok(match &directory {
             Some(directory) => project_id(stream, &directory.name)
                 .and_then(|id| state(ctx, attributes, &[("vba_project_id", id)])),
             None => Err("the `dir` stream that names the project is not decoded".to_owned()),
         })
     })?;
-    let host = container::spare_stream(ctx, snapshot, HOST_DATA, spare, |stream| {
+    let host = container::spare_stream(ctx, snapshot, HOST_DATA, losses, |stream| {
         Ok(document_path(ctx, stream)
             .and_then(|path| state(ctx, attributes, &[("vba_document_path", &path)])))
     })?;
     if host.is_some() {
-        spare
-            .losses
-            .push(IronCadLossCode::PropertyUnread.note(format!(
-                "stream `{HOST_DATA}`: the value of record 0x01cc is not read"
-            )));
+        losses.push(IronCadLossCode::PropertyUnread.note(format!(
+            "stream `{HOST_DATA}`: the value of record 0x01cc is not read"
+        )));
     }
-    container::spare_stream(ctx, snapshot, HOST_ITEMS, spare, |stream| {
+    container::spare_stream(ctx, snapshot, HOST_ITEMS, losses, |stream| {
         Ok(host_items(stream))
     })?;
     Ok(())

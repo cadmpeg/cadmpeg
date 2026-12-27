@@ -13,7 +13,6 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::transform::Transform;
 
 use crate::parameter_table::{frame, ParameterTable, FRAME_PREFIX, PLACEMENT_TABLE};
-use crate::placement::M_TO_MM;
 
 pub(crate) const ACCESS_TAG_V14: u16 = 0xfffb;
 pub(crate) const ACCESS_TAG_V11: u16 = 0xfffd;
@@ -27,6 +26,7 @@ const PLACEMENT_ITEM: u16 = 0x04;
 const ITEM_LEN: usize = 24;
 const ITEM_FLAGS: [u16; 3] = [0x0000, 0x0014, 0x8003];
 
+const M_TO_MM: f64 = 1000.0;
 const CM_TO_MM: f64 = 10.0;
 
 // resource-cap: MAX_TREE_DEPTH = 1

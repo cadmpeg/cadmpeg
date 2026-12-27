@@ -2,7 +2,6 @@
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
 
 use super::{check, project, Refusal, PREVIEW};
-use crate::container::Spare;
 use crate::layout::preview_bitmap_header as header;
 use crate::loss::IronCadLossCode;
 use crate::test_support::corpus;
@@ -81,14 +80,13 @@ fn projected_under(
     let length = snapshot.stream(PREVIEW).unwrap().logical_size();
     spend(&ctx, length);
     let mut ir = cadmpeg_ir::CadIr::empty();
-    let mut spare = Spare::default();
-    project(&ctx, &snapshot, &mut ir, &mut spare).unwrap();
-    assert!(spare.given_up.is_empty());
+    let mut losses = Vec::new();
+    project(&ctx, &snapshot, &mut ir, &mut losses).unwrap();
     let pending = IronCadLossCode::SceneStreamsPending.note("").code;
-    assert!(spare.losses.iter().all(|loss| loss.code == pending));
+    assert!(losses.iter().all(|loss| loss.code == pending));
     (
         ir.model.assets.len(),
-        spare.losses.into_iter().map(|loss| loss.message).collect(),
+        losses.into_iter().map(|loss| loss.message).collect(),
     )
 }
 
