@@ -11,6 +11,7 @@ use cadmpeg_ir::design::ids::ConfigurationId;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::topology::BodyKind;
 
 use crate::loss::SldprtLossCode;
 
@@ -35,15 +36,20 @@ pub(super) fn encode_without_unwritable_bodies<T>(
         }
         Err(error) => bounded(error)?,
     };
-    let bodies = ir.geometry.bodies.iter().map(|body| body.id.clone());
+    let mut bodies = ir.geometry.bodies.iter().collect::<Vec<_>>();
+    // A wire body that shares records with another body yields to it.
+    bodies.sort_by_key(|body| body.kind == BodyKind::Wire);
+    let bodies = bodies.into_iter().map(|body| body.id.clone());
     let bodies = bodies.collect::<Vec<_>>();
     let mut entries = Vec::new();
     let mut encoded = None;
     let owned = subset(ir, &bodies)?;
     if record_count(&owned) < record_count(ir) {
-        entries.push(format!("geometry no body owns ({error})"));
         match encode(&owned) {
-            Ok(partitions) => encoded = Some((partitions, owned)),
+            Ok(partitions) => {
+                entries.push(format!("geometry no body owns ({error})"));
+                encoded = Some((partitions, owned));
+            }
             Err(left) => error = bounded(left)?,
         }
     }

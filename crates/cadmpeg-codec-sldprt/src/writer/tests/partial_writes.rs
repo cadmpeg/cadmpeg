@@ -4,7 +4,7 @@
 use super::{loss, plan_losses};
 use crate::test_support::container::sldprt_with_body;
 use crate::test_support::ir::encode_decode;
-use crate::test_support::parasolid::{owned_triangle, triangle_sheet};
+use crate::test_support::parasolid::{owned_triangle, triangle_body, triangle_sheet};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::geometry::analytic::{ConeSurface, ParabolaCurve};
 use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw, BlendSupport};
@@ -380,7 +380,10 @@ fn a_body_that_is_left_out_takes_its_construction_along() {
 /// The writer regenerates the B-rep of a document it has no partition for.
 #[test]
 fn a_generated_partition_reports_its_omissions_beside_an_opaque_curve() {
-    let mut ir = source_less_cube();
+    let source = sldprt_with_body(&triangle_body());
+    let decoded =
+        crate::SldprtCodec.decode(&mut std::io::Cursor::new(source), &DecodeOptions::default());
+    let mut ir = decoded.unwrap().ir().clone();
     let omitted = "writer.coedge-pcurve-uses-omitted";
     assert!(loss(&plan_losses(&ir), omitted).is_some());
     ir.geometry.curves.push(Curve {
