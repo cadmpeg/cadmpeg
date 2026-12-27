@@ -1068,8 +1068,20 @@ fn curve_distance(
         .parameter_range
         .map(IncreasingParameterInterval::endpoints);
     let solved = curve.geometry.solved();
-    if let Some(SolvedCurveGeometry::Line(_)) = solved {
-        return line_distance(ctx, curve, range, point);
+    match (solved, range) {
+        (Some(SolvedCurveGeometry::Line(_)), _) => return line_distance(ctx, curve, range, point),
+        (Some(SolvedCurveGeometry::Parabola(parabola)), None) => {
+            return parabola_distance(ctx, curve, parabola, point);
+        }
+        (Some(SolvedCurveGeometry::Hyperbola(hyperbola)), None) => {
+            return hyperbola_distance(ctx, curve, hyperbola, point);
+        }
+        (Some(SolvedCurveGeometry::Nurbs(nurbs)), _) => {
+            if let Some(distance) = nurbs_distance(nurbs, range, point) {
+                return Ok(Some(distance));
+            }
+        }
+        _ => {}
     }
     let domain = range.or_else(|| match solved {
         Some(SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_)) => {
@@ -1096,6 +1108,258 @@ fn curve_distance(
         distance_at,
     )?;
     Ok(nearest.map(|nearest| nearest.value))
+}
+
+fn best_curve_distance(
+    ctx: &DecodeContext<'_>,
+    curve: &Curve,
+    point: Point3,
+    parameters: impl IntoIterator<Item = f64>,
+) -> Result<Option<f64>, ResourceLimit> {
+    let mut best: Option<f64> = None;
+    for parameter in parameters {
+        if !parameter.is_finite() {
+            continue;
+        }
+        if let Some(at) = finite_or_refusal(curve_point(ctx, &curve.geometry, parameter))? {
+            let distance = Point3::distance(at.get(), point);
+            if distance.is_finite() {
+                best = Some(best.map_or(distance, |current| current.min(distance)));
+            }
+        }
+    }
+    Ok(best)
+}
+
+fn frame_plane_coords(
+    origin: Point3,
+    frame: &crate::units::OrthonormalFrame3,
+    point: Point3,
+) -> (f64, f64) {
+    let x = *frame.reference().as_raw();
+    let y = frame.axis().as_raw().cross(x);
+    let dx = point.x - origin.x;
+    let dy = point.y - origin.y;
+    let dz = point.z - origin.z;
+    (
+        dx * x.x + dy * x.y + dz * x.z,
+        dx * y.x + dy * y.y + dz * y.z,
+    )
+}
+
+fn parabola_distance(
+    ctx: &DecodeContext<'_>,
+    curve: &Curve,
+    parabola: &crate::geometry::analytic::ParabolaCurve,
+    point: Point3,
+) -> Result<Option<f64>, ResourceLimit> {
+    use crate::math::portable::Portable;
+
+    let f = parabola.focal_distance().get();
+    let (px, py) = frame_plane_coords(parabola.vertex().get(), parabola.frame(), point);
+    let p = 2.0 - px / f;
+    let q = -py / f;
+    if !(p.is_finite() && q.is_finite()) {
+        return Ok(None);
+    }
+    // Real roots of t^3 + p*t + q = 0 (stationary points of squared distance).
+    let mut candidates = vec![0.0];
+    let half_q = 0.5 * q;
+    let third_p = p / 3.0;
+    let disc = half_q * half_q + third_p * third_p * third_p;
+    if disc.is_finite() {
+        if disc >= 0.0 {
+            let s = disc.sqrt();
+            candidates.push(libm::cbrt(-half_q + s) + libm::cbrt(-half_q - s));
+        } else if third_p < 0.0 {
+            let radius = 2.0 * (-third_p).sqrt();
+            let ratio = ((3.0 * q) / (2.0 * p) * (-3.0 / p).sqrt()).clamp(-1.0, 1.0);
+            let angle = ratio.portable_acos() / 3.0;
+            for k in 0..3 {
+                candidates.push(
+                    radius * (angle - f64::from(k) * std::f64::consts::TAU / 3.0).portable_cos(),
+                );
+            }
+        }
+    }
+    for root in &mut candidates {
+        for _ in 0..8 {
+            let deriv = 3.0 * *root * *root + p;
+            if !deriv.is_finite() || deriv == 0.0 {
+                break;
+            }
+            let step = ((*root * *root + p) * *root + q) / deriv;
+            if !step.is_finite() {
+                break;
+            }
+            *root -= step;
+        }
+    }
+    best_curve_distance(ctx, curve, point, candidates)
+}
+
+fn hyperbola_distance(
+    ctx: &DecodeContext<'_>,
+    curve: &Curve,
+    hyperbola: &crate::geometry::analytic::HyperbolaCurve,
+    point: Point3,
+) -> Result<Option<f64>, ResourceLimit> {
+    use crate::math::portable::Portable;
+
+    let a = hyperbola.major_radius().get();
+    let b = hyperbola.minor_radius().get();
+    let (px, py) = frame_plane_coords(hyperbola.center().get(), hyperbola.frame(), point);
+    let d0 = (px - a).portable_hypot(py);
+    let s_max = (py.abs() + d0) / b;
+    let scale = a.max(b);
+    let (aa, bb) = (a / scale, b / scale);
+    let sum_sq = aa * aa + bb * bb;
+    let c1 = (aa / sum_sq) * (px / scale);
+    let c2 = (bb / sum_sq) * (py / scale);
+    if !(s_max.is_finite() && c1.is_finite() && c2.is_finite() && sum_sq > 0.0) {
+        return Ok(None);
+    }
+    // h(s) = s - c1 * s / hypot(1, s) - c2 has derivative vanishing only at ±s_crit when c1 > 1.
+    let h = |s: f64| s - c1 * (s / 1.0_f64.portable_hypot(s)) - c2;
+    let mut splits = vec![-s_max];
+    if c1 > 1.0 {
+        let s_crit = (c1.portable_powf(2.0 / 3.0) - 1.0).max(0.0).sqrt();
+        if s_crit < s_max {
+            splits.push(-s_crit);
+            splits.push(s_crit);
+        }
+    }
+    splits.push(s_max);
+    let mut candidates = vec![0.0];
+    for pair in splits.windows(2) {
+        let (mut lo, mut hi) = (pair[0], pair[1]);
+        let (mut flo, fhi) = (h(lo), h(hi));
+        if flo == 0.0 {
+            candidates.push(lo.portable_asinh());
+            continue;
+        }
+        if fhi == 0.0 {
+            candidates.push(hi.portable_asinh());
+            continue;
+        }
+        if flo.signum() == fhi.signum() {
+            continue;
+        }
+        for _ in 0..64 {
+            let mid = f64::midpoint(lo, hi);
+            if mid == lo || mid == hi {
+                break;
+            }
+            let fmid = h(mid);
+            if fmid == 0.0 {
+                lo = mid;
+                hi = mid;
+                break;
+            }
+            if fmid.signum() == flo.signum() {
+                lo = mid;
+                flo = fmid;
+            } else {
+                hi = mid;
+            }
+        }
+        candidates.push(f64::midpoint(lo, hi).portable_asinh());
+    }
+    best_curve_distance(ctx, curve, point, candidates)
+}
+
+fn nurbs_distance(
+    nurbs: &crate::geometry::nurbs::NurbsCurve,
+    range: Option<[f64; 2]>,
+    point: Point3,
+) -> Option<f64> {
+    use crate::geometry::nurbs::bezier;
+    use crate::math::portable::Portable;
+
+    // resource-cap: MAX_DEPTH = N
+    const MAX_DEPTH: u32 = 48;
+    // resource-cap: MAX_VISITS = N
+    const MAX_VISITS: usize = 8192;
+    const NURBS_DISTANCE_REL_TOL: f64 = 1e-12;
+
+    let restricted = match range {
+        Some(range) => Some(nurbs.restricted(range, 0.0).ok()?),
+        None => None,
+    };
+    let active = restricted.as_ref().unwrap_or(nurbs);
+    let degree = usize::try_from(active.degree()).ok()?;
+    let points = active.pole_rows().raw_points();
+    let weights = active.pole_rows().weights();
+    let controls = bezier::positive_controls(&points, weights.as_deref())?;
+    let spans = bezier::homogeneous_spans(degree, active.knots().as_slice(), &controls)?;
+    let box_dist = |poles: &[[f64; 4]]| -> Option<(f64, f64)> {
+        let mut lo = [f64::INFINITY; 3];
+        let mut hi = [f64::NEG_INFINITY; 3];
+        let mut end_best = f64::INFINITY;
+        for (idx, pole) in poles.iter().enumerate() {
+            if !pole[3].is_finite() || pole[3] <= 0.0 {
+                return None;
+            }
+            let coords = [pole[0] / pole[3], pole[1] / pole[3], pole[2] / pole[3]];
+            if coords.iter().any(|c| !c.is_finite()) {
+                return None;
+            }
+            for axis in 0..3 {
+                lo[axis] = lo[axis].min(coords[axis]);
+                hi[axis] = hi[axis].max(coords[axis]);
+            }
+            if idx == 0 || idx + 1 == poles.len() {
+                let d = (coords[0] - point.x)
+                    .portable_hypot(coords[1] - point.y)
+                    .portable_hypot(coords[2] - point.z);
+                end_best = end_best.min(d);
+            }
+        }
+        let target = [point.x, point.y, point.z];
+        let gap: [f64; 3] = std::array::from_fn(|axis| {
+            (lo[axis] - target[axis])
+                .max(0.0)
+                .max(target[axis] - hi[axis])
+        });
+        let lb = gap[0].portable_hypot(gap[1]).portable_hypot(gap[2]);
+        Some((lb, end_best))
+    };
+    let mut best = f64::INFINITY;
+    let mut stack = Vec::with_capacity(spans.len());
+    for span in spans {
+        let (lb, end_best) = box_dist(&span.controls)?;
+        best = best.min(end_best);
+        stack.push((lb, 0_u32, span.controls));
+    }
+    stack.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let mut visits = 0_usize;
+    let mut incomplete = false;
+    while let Some((lb, depth, poles)) = stack.pop() {
+        if lb >= best || best <= 0.0 || best - lb <= NURBS_DISTANCE_REL_TOL * best.max(1.0) {
+            continue;
+        }
+        if depth >= MAX_DEPTH || visits >= MAX_VISITS {
+            incomplete = true;
+            continue;
+        }
+        visits += 1;
+        let [left, right] = bezier::split(&poles, 0.5);
+        let (left_lb, left_end) = box_dist(&left)?;
+        let (right_lb, right_end) = box_dist(&right)?;
+        best = best.min(left_end).min(right_end);
+        let (first, second) = if left_lb <= right_lb {
+            ((right_lb, depth + 1, right), (left_lb, depth + 1, left))
+        } else {
+            ((left_lb, depth + 1, left), (right_lb, depth + 1, right))
+        };
+        if first.0 < best {
+            stack.push(first);
+        }
+        if second.0 < best {
+            stack.push(second);
+        }
+    }
+    (!incomplete && best.is_finite()).then_some(best)
 }
 
 fn line_distance(

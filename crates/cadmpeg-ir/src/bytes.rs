@@ -20,26 +20,43 @@ struct Base64Text<'a>(&'a [u8]);
 
 impl fmt::Display for Base64Text<'_> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        const INPUT_CHUNK: usize = 768;
-        const OUTPUT_CHUNK: usize = 1024;
-        let workers = cadmpeg_core::parallelism();
-        if encodes_in_parallel(self.0, workers) {
-            return encode_parallel(self.0, workers, 1 << 20, |text| formatter.write_str(text));
-        }
-        let mut output = [0u8; OUTPUT_CHUNK];
-        for chunk in self.0.chunks(INPUT_CHUNK) {
-            let used = STANDARD
-                .encode_slice(chunk, &mut output)
-                .map_err(|_| fmt::Error)?;
-            let text = std::str::from_utf8(&output[..used]).map_err(|_| fmt::Error)?;
-            formatter.write_str(text)?;
-        }
-        Ok(())
+        encode_base64(self.0, cadmpeg_core::parallelism(), 1 << 20, |text| {
+            formatter.write_str(text)
+        })
     }
 }
 
 fn encodes_in_parallel(bytes: &[u8], workers: usize) -> bool {
     bytes.len() >= 1 << 20 && workers > 1 && !cfg!(target_arch = "wasm32")
+}
+
+fn encode_base64<E>(
+    bytes: &[u8],
+    workers: usize,
+    triples: usize,
+    mut write: impl FnMut(&str) -> Result<(), E>,
+) -> Result<(), E> {
+    const SMALL_INPUT: usize = 768;
+    const SMALL_OUTPUT: usize = 1024;
+    if encodes_in_parallel(bytes, workers) {
+        return encode_parallel(bytes, workers, triples, write);
+    }
+    let mut output = [0u8; SMALL_OUTPUT];
+    if bytes.len() <= SMALL_INPUT {
+        if let Ok(used) = STANDARD.encode_slice(bytes, &mut output) {
+            if let Ok(text) = std::str::from_utf8(&output[..used]) {
+                return write(text);
+            }
+        }
+    }
+    let chunk_size = 3 * triples;
+    let mut output = String::with_capacity(4 * triples.min(bytes.len().div_ceil(3)));
+    for chunk in bytes.chunks(chunk_size) {
+        output.clear();
+        STANDARD.encode_string(chunk, &mut output);
+        write(&output)?;
+    }
+    Ok(())
 }
 
 fn encode_parallel<E>(
@@ -72,19 +89,9 @@ pub(crate) fn write_base64_streaming(
     writer: &mut dyn std::io::Write,
     workers: usize,
 ) -> std::io::Result<()> {
-    const STREAM_INPUT_CHUNK: usize = 3 * (512 << 10);
-    if encodes_in_parallel(bytes, workers) {
-        return encode_parallel(bytes, workers, 512 << 10, |text| {
-            writer.write_all(text.as_bytes())
-        });
-    }
-    let mut output = String::with_capacity(2 << 20);
-    for chunk in bytes.chunks(STREAM_INPUT_CHUNK) {
-        output.clear();
-        STANDARD.encode_string(chunk, &mut output);
-        writer.write_all(output.as_bytes())?;
-    }
-    Ok(())
+    encode_base64(bytes, workers, 512 << 10, |text| {
+        writer.write_all(text.as_bytes())
+    })
 }
 
 pub(crate) fn deserialize<'de, D>(deserializer: D) -> Result<Vec<u8>, D::Error>

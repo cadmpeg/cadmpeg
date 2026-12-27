@@ -212,3 +212,66 @@ fn records_that_leave_take_their_names_and_source_metadata_along() {
     assert!(decoded.source_fidelity.annotations.provenance.is_empty());
     assert_eq!(decoded.source_fidelity.retained_records().len(), 1);
 }
+
+#[test]
+fn free_text_fields_outside_source_text_list_keep_identity_shaped_text() {
+    let mut doc = decoded(b"component", "part");
+    let scope = ProductDefinitionId::mint("test:model:definition#root").unwrap();
+    let cfg_id = crate::design::ids::ConfigurationId::mint("test:model:config#1").unwrap();
+    doc.ir
+        .design
+        .configurations
+        .push(crate::design::configuration::DesignConfiguration {
+            comment: Some(BODY.to_owned()),
+            ..crate::design::configuration::DesignConfiguration::new(
+                cfg_id,
+                scope.clone(),
+                crate::design::configuration::Overrides::default(),
+            )
+        });
+    let param_id = crate::design::ids::ParameterId::mint("test:model:parameter#1").unwrap();
+    let definition = crate::design::parameter::ParameterDefinition::Expression(
+        crate::design::expr::Expression::Source {
+            dialect: crate::design::expr::ExpressionDialect::Fusion,
+            tokens: vec![crate::design::expr::ExpressionToken::Text(BODY.to_owned())],
+            unplaced: Vec::new(),
+        },
+    );
+    doc.ir
+        .design
+        .parameters
+        .push(crate::design::parameter::DesignParameter {
+            comment: Some(BODY.to_owned()),
+            native_options: std::collections::BTreeMap::from([(
+                crate::codec_name!("test:opt"),
+                crate::design::options::NativeOption::text(BODY),
+            )]),
+            ..crate::design::parameter::DesignParameter::new(param_id, scope, definition)
+        });
+    let rescoped = with_ctx(|ctx| doc.rescoped(ctx, &in_part, &|_| None)).unwrap();
+    assert_eq!(
+        rescoped.ir.design.configurations[0].comment.as_deref(),
+        Some(BODY)
+    );
+    assert_eq!(
+        rescoped.ir.design.parameters[0].comment.as_deref(),
+        Some(BODY)
+    );
+    assert_eq!(
+        rescoped.ir.design.parameters[0]
+            .native_options
+            .get(&crate::codec_name!("test:opt")),
+        Some(&crate::design::options::NativeOption::text(BODY))
+    );
+    match &rescoped.ir.design.parameters[0].definition {
+        crate::design::parameter::ParameterDefinition::Expression(
+            crate::design::expr::Expression::Source { tokens, .. },
+        ) => {
+            assert_eq!(
+                tokens.as_slice(),
+                &[crate::design::expr::ExpressionToken::Text(BODY.to_owned())]
+            );
+        }
+        other => panic!("unexpected definition: {other:?}"),
+    }
+}

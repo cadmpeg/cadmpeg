@@ -2403,13 +2403,7 @@ fn restate_expressions_past_the_bound(
     ),
     CodecError,
 > {
-    ir.finalize();
-    let seeds: Vec<crate::give_up::Seed> = records
-        .iter()
-        .filter(|(_, bound)| **bound == crate::bounds::Bound::Expression)
-        .filter_map(|(place, _)| ir.record_at(place))
-        .collect();
-    let restated = crate::give_up::restate_past_the_bound(ir, &seeds);
+    let restated = crate::bounds::restate_expression_records(ir, records);
     if restated.is_empty() {
         return Ok((Vec::new(), records.clone()));
     }
@@ -2444,14 +2438,10 @@ fn drop_records_past_the_bounds(
     records: &std::collections::BTreeMap<crate::bounds::Place, crate::bounds::Bound>,
     native: &mut NativeDispositions,
 ) -> Result<Vec<LossNote>, CodecError> {
-    if records.is_empty() {
+    let bounds = crate::bounds::seeds_past_bounds(ir, records);
+    if bounds.is_empty() {
         return Ok(Vec::new());
     }
-    ir.finalize();
-    let bounds: std::collections::BTreeMap<crate::give_up::Seed, crate::bounds::Bound> = records
-        .iter()
-        .filter_map(|(place, bound)| ir.record_at(place).map(|seed| (seed, *bound)))
-        .collect();
     let native_codec = native_record_codecs(ir);
     let removed = crate::give_up::unstate_records(ctx, ir, bounds.keys().cloned().collect())?;
     let mut losses = Vec::new();

@@ -67,6 +67,7 @@ fn a_vertex_off_the_ends_of_its_edges_states_its_largest_distance_marked_derived
         decoded,
         crate::format_id!("test"),
         &crate::report::strictness::Strictness::default(),
+        crate::codec::ContentDigest::Record,
     )
     .unwrap();
     ctx.finish_session().unwrap();
@@ -780,4 +781,147 @@ fn settling_stops_unsettled_after_one_measure_more_than_the_geometry_holds_verti
     assert_eq!(again, 2);
     assert!(!settled.settled);
     assert_eq!(settled.widened, BTreeMap::from([("a".into(), 3.0)]));
+}
+
+fn single_edge_ir(
+    curve_geometry: crate::geometry::CurveGeometry,
+    curve_range: Option<[f64; 2]>,
+    edge_range: [f64; 2],
+    start_pos: Point3,
+    end_pos: Point3,
+) -> CadIr {
+    use crate::geometry::Curve;
+    use crate::ids::{CurveId, EdgeId, PointId, VertexId};
+    use crate::topology::{Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
+
+    let mut ir = CadIr::empty();
+    let p0 = PointId::mint("test:model:point#0").unwrap();
+    let p1 = PointId::mint("test:model:point#1").unwrap();
+    let v0 = VertexId::mint("test:model:vertex#0").unwrap();
+    let v1 = VertexId::mint("test:model:vertex#1").unwrap();
+    let c0 = CurveId::mint("test:model:curve#0").unwrap();
+    let e0 = EdgeId::mint("test:model:edge#0").unwrap();
+    ir.geometry.points.push(Point::new(
+        p0.clone(),
+        FinitePoint3::new(start_pos).unwrap(),
+        None,
+    ));
+    ir.geometry.points.push(Point::new(
+        p1.clone(),
+        FinitePoint3::new(end_pos).unwrap(),
+        None,
+    ));
+    ir.geometry.vertices.push(Vertex::new(v0.clone(), p0));
+    ir.geometry.vertices.push(Vertex::new(v1.clone(), p1));
+    ir.geometry.curves.push(Curve {
+        id: c0.clone(),
+        geometry: curve_geometry,
+        parameter_range: curve_range
+            .map(|r| crate::topology::IncreasingParameterInterval::new(r).unwrap()),
+        source_object: None,
+    });
+    ir.geometry.edges.push(Edge {
+        ends: Some(EdgeEnds { start: v0, end: v1 }),
+        ..Edge::new(e0, EdgeCarrier::new(Some(c0), Some(edge_range)).unwrap())
+    });
+    ir
+}
+
+#[test]
+fn a_vertex_on_an_unbounded_parabola_or_hyperbola_widens_to_its_distance() {
+    use crate::geometry::analytic::{HyperbolaCurve, ParabolaCurve};
+    use crate::geometry::{CurveGeometry, SolvedCurveGeometry};
+
+    let axis = Vector3::new(0.0, 0.0, 1.0);
+    let major = Vector3::new(1.0, 0.0, 0.0);
+    let cases = [
+        (
+            "parabola",
+            CurveGeometry::Solved(SolvedCurveGeometry::Parabola(
+                ParabolaCurve::try_new(Point3::new(0.0, 0.0, 0.0), axis, major, 1.0).unwrap(),
+            )),
+            Point3::new(0.0, 0.0, 0.02),
+            Point3::new(1.0, 2.0, 0.0),
+        ),
+        (
+            "hyperbola",
+            CurveGeometry::Solved(SolvedCurveGeometry::Hyperbola(
+                HyperbolaCurve::try_new(Point3::new(0.0, 0.0, 0.0), axis, major, 1.0, 1.0).unwrap(),
+            )),
+            Point3::new(1.0, 0.0, 0.02),
+            Point3::new(1.0_f64.cosh(), 1.0_f64.sinh(), 0.0),
+        ),
+    ];
+    for (name, geometry, start_pos, end_pos) in cases {
+        let mut ir = single_edge_ir(geometry.clone(), None, [0.0, 1.0], start_pos, end_pos);
+        ir.tolerances.linear = crate::scalar::PositiveLength::new(1e-6).unwrap();
+        let mut annotations = Annotations::default();
+        widen(&mut ir, &mut annotations, &DecodePolicy::default());
+        let widened = vertex_tolerance(&ir.geometry, 0);
+        assert!(
+            widened.is_some_and(|tol| (tol - 0.02).abs() <= 1e-12),
+            "{name}: expected tolerance ~= 0.02, got {widened:?}"
+        );
+
+        // A vertex lying 0.02 from the curve at t = 1.0 (not t = 0.0) while
+        // the edge ends at t = 0.0 (far away) must NOT be widened.
+        let near_t1 = Point3::new(end_pos.x, end_pos.y, 0.02);
+        let mut far = single_edge_ir(geometry, None, [0.0, 1.0], near_t1, end_pos);
+        far.tolerances.linear = crate::scalar::PositiveLength::new(1e-6).unwrap();
+        let mut annotations = Annotations::default();
+        widen(&mut far, &mut annotations, &DecodePolicy::default());
+        assert_eq!(
+            vertex_tolerance(&far.geometry, 0),
+            None,
+            "{name}: vertex far from t=0 but near t=1 must not be widened"
+        );
+    }
+}
+
+#[test]
+fn a_vertex_near_a_closer_curve_branch_between_samples_is_not_widened() {
+    use crate::geometry::nurbs::{NurbsCurve, NurbsPoles3};
+    use crate::geometry::{CurveGeometry, SolvedCurveGeometry};
+
+    // Degree-1 polyline over [0, 1]: at t = 0 it is at distance 1.5 from the
+    // vertex (0, 0, 0); at t = 32/64 it sits at distance 1.0 (the lowest of
+    // the 65 uniform samples); between samples 16/64 and 17/64 it dips to
+    // distance 0.01 (both surrounding samples are at distance 1.1).
+    let knots = vec![
+        0.0,
+        0.0,
+        15.0 / 64.0,
+        16.0 / 64.0,
+        16.5 / 64.0,
+        17.0 / 64.0,
+        18.0 / 64.0,
+        32.0 / 64.0,
+        1.0,
+        1.0,
+    ];
+    let points = vec![
+        Point3::new(1.5, 0.0, 0.0),
+        Point3::new(0.0, 1.2, 0.0),
+        Point3::new(0.0, 1.1, 0.0),
+        Point3::new(0.0, 0.01, 0.0),
+        Point3::new(0.0, 1.1, 0.0),
+        Point3::new(0.0, 1.2, 0.0),
+        Point3::new(0.0, 1.0, 0.0),
+        Point3::new(1.5, 0.0, 0.0),
+    ];
+    let nurbs = NurbsCurve::new(1, knots, NurbsPoles3::Polynomial { points }, false).unwrap();
+    let mut ir = single_edge_ir(
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
+        Some([0.0, 1.0]),
+        [0.0, 1.0],
+        Point3::new(0.0, 0.0, 0.0),
+        Point3::new(1.5, 0.0, 0.0),
+    );
+    let mut annotations = Annotations::default();
+    widen(&mut ir, &mut annotations, &DecodePolicy::default());
+    assert_eq!(
+        vertex_tolerance(&ir.geometry, 0),
+        None,
+        "vertex must not be widened against a curve that passes within 0.01"
+    );
 }

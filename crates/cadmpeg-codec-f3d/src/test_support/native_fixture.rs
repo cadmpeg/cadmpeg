@@ -78,6 +78,7 @@ pub(crate) fn decode_full_with_options(
         decoded,
         <F3dCodec as cadmpeg_ir::codec::CodecBackend>::FORMAT,
         &options.strictness,
+        cadmpeg_ir::codec::ContentDigest::Record,
     )
 }
 

@@ -97,50 +97,69 @@ pub fn sampled<E>(
             f64::from(index) / f64::from(samples.max(1)),
         )
     };
-    let mut nearest: Option<(u32, Minimum)> = None;
-    // The values at each end and beside it.
-    let mut ends = [[f64::INFINITY; 2]; 2];
+    let mut nearest: Option<Minimum> = None;
+    let mut window: [(f64, f64); 3] = [(0.0, f64::INFINITY); 3];
+    let update = |candidate: Minimum, nearest: &mut Option<Minimum>| {
+        if candidate.value.is_finite()
+            && candidate.value < nearest.map_or(f64::INFINITY, |least| least.value)
+        {
+            *nearest = Some(candidate);
+        }
+    };
     for index in 0..=samples {
         let Some(parameter) = at(index) else {
             return Ok(None);
         };
         let parameter = parameter.get();
-        let value = value(parameter)?;
-        for (end, distance) in ends.iter_mut().zip([index, samples - index]) {
-            if let Some(end) = usize::try_from(distance)
-                .ok()
-                .and_then(|at| end.get_mut(at))
-            {
-                *end = value;
-            }
+        let sampled_value = value(parameter)?;
+        update(
+            Minimum {
+                parameter,
+                value: sampled_value,
+            },
+            &mut nearest,
+        );
+        if sampled_value <= enough {
+            return Ok(nearest);
         }
-        if value < nearest.map_or(f64::INFINITY, |(_, least)| least.value) {
-            nearest = Some((index, Minimum { parameter, value }));
-            if value <= enough {
-                break;
-            }
+        window[0] = window[1];
+        window[1] = window[2];
+        window[2] = (parameter, sampled_value);
+        if index == 1 && window[1].1.is_finite() && window[1].1 <= window[2].1 {
+            let start = Minimum {
+                parameter: window[1].0,
+                value: window[1].1,
+            };
+            let narrowed_min =
+                narrowed([window[1].0, window[2].0], start, steps, enough, &mut value)?;
+            update(narrowed_min, &mut nearest);
+        }
+        if index >= 2
+            && window[1].1.is_finite()
+            && window[1].1 <= window[0].1
+            && window[1].1 <= window[2].1
+        {
+            let start = Minimum {
+                parameter: window[1].0,
+                value: window[1].1,
+            };
+            let narrowed_min =
+                narrowed([window[0].0, window[2].0], start, steps, enough, &mut value)?;
+            update(narrowed_min, &mut nearest);
+        }
+        if nearest.is_some_and(|least| least.value <= enough) {
+            return Ok(nearest);
         }
     }
-    let Some((index, least)) = nearest else {
-        return Ok(None);
-    };
-    if least.value <= enough {
-        return Ok(Some(least));
+    if samples >= 1 && window[2].1.is_finite() && window[2].1 <= window[1].1 {
+        let start = Minimum {
+            parameter: window[2].0,
+            value: window[2].1,
+        };
+        let narrowed_min = narrowed([window[1].0, window[2].0], start, steps, enough, &mut value)?;
+        update(narrowed_min, &mut nearest);
     }
-    let beside = |index: u32| {
-        let own = at(index).map_or(least.parameter, crate::scalar::FiniteReal::get);
-        let before = index.checked_sub(1).and_then(at);
-        let after = Some(index + 1).filter(|next| *next <= samples).and_then(at);
-        [before, after].map(|end| end.map_or(own, crate::scalar::FiniteReal::get))
-    };
-    let least = narrowed(beside(index), least, steps, enough, &mut value)?;
-    let [[first, second], [last, last_but_one]] = ends;
-    let other = match index {
-        0 if last < second => samples,
-        _ if index == samples && first < last_but_one => 0,
-        _ => return Ok(Some(least)),
-    };
-    narrowed(beside(other), least, steps, enough, value).map(Some)
+    Ok(nearest)
 }
 
 /// The parameter at `share` of the way from `low` to `high`, where it lies
@@ -208,6 +227,21 @@ mod tests {
             sampled([0.0, 1.0], 4, 64, NEVER, |_| Err("stop")),
             Err("stop")
         );
+    }
+
+    #[test]
+    fn a_deeper_local_minimum_between_higher_samples_is_narrowed() {
+        // At t = 0.5 the sample sits at 1.0 (unique lowest sample on 8 steps).
+        // Around t = 0.1875 (between 0.125 and 0.25) a deeper narrow dip reaches 0.01.
+        let found = sampled([0.0, 1.0], 8, 64, NEVER, |at: f64| {
+            let main: f64 = if (at - 0.5).abs() < 0.01 { 1.0 } else { 1.2 };
+            let dip = (at - 0.1875).abs() * 20.0 + 0.01;
+            Ok::<_, Infallible>(main.min(dip))
+        })
+        .unwrap()
+        .expect("a finite value");
+        assert!((found.parameter - 0.1875).abs() <= EPS_PARAMETER);
+        assert!((found.value - 0.01).abs() <= 20.0 * EPS_PARAMETER);
     }
 
     #[test]

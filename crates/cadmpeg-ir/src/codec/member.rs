@@ -26,7 +26,30 @@ use crate::NativeRecord;
 /// document that places the component. `None` keeps the text.
 pub type Moved<'m> = &'m dyn Fn(&str) -> Option<String>;
 
-const SOURCE_TEXT: [&str; 5] = ["name", "label", "source_name", "description", "expression"];
+const SOURCE_TEXT: &[&str] = &[
+    "name",
+    "label",
+    "source_name",
+    "description",
+    "expression",
+    "comment",
+    "title",
+    "text",
+    "content",
+    "font",
+    "filename",
+    "folder",
+    "extension",
+    "post",
+    "vendor",
+    "product_id",
+    "model",
+    "control",
+];
+
+const SOURCE_TEXT_TAGS: &[&str] = &[
+    "text", "literal", "comment", "message", "code", "uri", "named", "native", "blank",
+];
 
 struct Scope<'m, 'a> {
     ctx: &'m DecodeContext<'a>,
@@ -65,8 +88,18 @@ fn rescope_value(value: &mut Value, identity: Moved<'_>) {
 }
 
 fn rescope_members(members: &mut Map<String, Value>, identity: Moved<'_>) {
+    let text_tagged = members
+        .get("kind")
+        .and_then(Value::as_str)
+        .is_some_and(|tag| SOURCE_TEXT_TAGS.contains(&tag));
     for (field, member) in members.iter_mut() {
-        if !(member.is_string() && SOURCE_TEXT.contains(&field.as_str())) {
+        let key = field.as_str();
+        if key == "bom_properties" {
+            continue;
+        }
+        let is_text =
+            member.is_string() && (SOURCE_TEXT.contains(&key) || (text_tagged && key == "value"));
+        if !is_text {
             rescope_value(member, identity);
         }
     }

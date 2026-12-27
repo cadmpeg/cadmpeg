@@ -296,26 +296,10 @@ fn held_beyond_depth(depth: DecodeDepth, class: ArenaClass) -> DecodeLoss {
 impl DecodeResult {
     /// Finalizes backend output with classification and depth, then applies
     /// the caller's `strictness` to the completed report. A decode at
-    /// `Container` depth exempts [`Strictness::pinned`].
+    /// `Container` depth exempts [`Strictness::pinned`]. Records the content
+    /// digest only where `digest` asks for it.
     /// The caller must close the context with `finish_session`, including on error.
     pub fn from_decoded(
-        ctx: &DecodeContext<'_>,
-        decoded: Decoded,
-        format: FormatId,
-        strictness: &Strictness,
-    ) -> Result<Self, DecodeFailure> {
-        Self::from_decoded_inner(
-            ctx,
-            decoded,
-            format,
-            strictness,
-            Some(ContentDigest::Record),
-        )
-    }
-
-    /// [`Self::from_decoded`], recording the content digest only where
-    /// `digest` asks for it.
-    pub fn from_decoded_with(
         ctx: &DecodeContext<'_>,
         decoded: Decoded,
         format: FormatId,
@@ -704,19 +688,7 @@ impl DecodeResult {
         &mut self,
         records: &std::collections::BTreeMap<crate::bounds::Place, crate::bounds::Bound>,
     ) -> bool {
-        if !records
-            .values()
-            .any(|bound| *bound == crate::bounds::Bound::Expression)
-        {
-            return false;
-        }
-        self.ir.finalize();
-        let seeds: Vec<crate::give_up::Seed> = records
-            .iter()
-            .filter(|(_, bound)| **bound == crate::bounds::Bound::Expression)
-            .filter_map(|(place, _)| self.ir.record_at(place))
-            .collect();
-        let restated = crate::give_up::restate_past_the_bound(&mut self.ir, &seeds);
+        let restated = crate::bounds::restate_expression_records(&mut self.ir, records);
         for seed in &restated {
             self.report
                 .losses
@@ -740,18 +712,10 @@ impl DecodeResult {
         format: FormatId,
         records: &std::collections::BTreeMap<crate::bounds::Place, crate::bounds::Bound>,
     ) -> Result<bool, CodecError> {
-        if records.is_empty() {
+        let bounds = crate::bounds::seeds_past_bounds(&mut self.ir, records);
+        if bounds.is_empty() {
             return Ok(false);
         }
-        self.ir.finalize();
-        let bounds: std::collections::BTreeMap<crate::give_up::Seed, String> = records
-            .iter()
-            .filter_map(|(place, bound)| {
-                self.ir
-                    .record_at(place)
-                    .map(|seed| (seed, bound.describe()))
-            })
-            .collect();
         let losses = crate::give_up::give_up(
             ctx,
             &mut self.ir,
@@ -768,7 +732,9 @@ impl DecodeResult {
                     retained.stub,
                     seed.id,
                     seed.arena,
-                    bounds.get(seed).map_or("", String::as_str),
+                    bounds
+                        .get(seed)
+                        .map_or_else(String::new, |bound| bound.describe()),
                     released.tail(&seed.id)
                 ))
             },
@@ -1176,7 +1142,7 @@ impl<C: CodecBackend + ?Sized> Codec for C {
         if digest == ContentDigest::Record {
             self.record_codec_digests(ctx, token, &mut decoded)?;
         }
-        DecodeResult::from_decoded_with(ctx, decoded, C::FORMAT, strictness, digest)
+        DecodeResult::from_decoded(ctx, decoded, C::FORMAT, strictness, digest)
     }
 }
 
