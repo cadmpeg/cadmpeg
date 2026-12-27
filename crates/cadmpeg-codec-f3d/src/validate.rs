@@ -48,7 +48,10 @@ use face_operands::{
 use fillets::{
     validate_fillet_operand_groups, validate_fillet_radius_groups, validate_fillet_sets,
 };
-use links::{validate_body_links, validate_history_graphs, validate_subentity_tags};
+use links::{
+    validate_body_links, validate_history_graphs, validate_subentity_tags,
+    validate_topology_metadata,
+};
 use operand_groups::{
     validate_body_recipe_operands, validate_edge_identity_operands, validate_operand_group_carriers,
 };
@@ -94,32 +97,6 @@ const EPS_VALIDATE_VALIDATE_PARAMETER_SCOPES_E8: f64 = 1.0e-8;
 
 fn design_stream(id: &str) -> &str {
     ids::native_stream(id).unwrap_or(ids::DEFAULT_STREAM)
-}
-
-fn type_table<'a>(
-    native: &'a native::F3dNative,
-    stream: &str,
-) -> Vec<&'a records::entity_header::SegmentType> {
-    let segment = stream.strip_suffix("BulkStream.dat");
-    let mut rows = native
-        .design_types
-        .iter()
-        .filter(|row| design_stream(row.id()).strip_suffix("MetaStream.dat") == segment)
-        .collect::<Vec<_>>();
-    rows.sort_by_key(|row| row.byte_offset);
-    rows
-}
-
-fn registered_row<'a>(
-    rows: &[&'a records::entity_header::SegmentType],
-    class_tag: &records::references::DesignClassTag,
-    entity: u64,
-) -> Option<&'a records::entity_header::SegmentType> {
-    let row = *rows.get(class_tag.dynamic_ordinal()?)?;
-    row.entities
-        .values()
-        .any(|registered| *registered == entity)
-        .then_some(row)
 }
 
 fn design_stream_contains_entry(stream: &str, entry: &str) -> bool {
@@ -610,6 +587,7 @@ fn validate_loaded(
     ];
     let full_only_groups: &[Group<'_>] = &[
         &|ctx, findings| {
+            validate_topology_metadata(ctx, findings);
             validate_act(ctx, findings)?;
             validate_body_bindings(ctx, findings)?;
             Ok(())

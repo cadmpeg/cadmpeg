@@ -1304,3 +1304,122 @@ fn sketch_records_that_share_a_record_index_are_dropped_alone() {
         .all(|curve| curve.record_index != shared));
     assert!(!f3d_native(&decoded).sketch_curve_identities.is_empty());
 }
+
+#[test]
+fn a_class_tag_selects_its_row_in_the_table_of_its_own_segment() {
+    let mut ir = crate::writer::tests::source_less_design::sketch_graph_cube();
+    let expected = write_and_decode(&ir);
+    {
+        let mut native = f3d_native_mut(&mut ir);
+        let stream =
+            |id: &mut String| *id = id.replace("f3d:generated:", "f3d:generated/BulkStream.dat:");
+        for row in &mut native.design_entity_headers {
+            stream(&mut row.id);
+        }
+        for row in &mut native.sketch_points {
+            stream(&mut row.id);
+        }
+        for row in &mut native.sketch_curve_identities {
+            stream(&mut row.id);
+        }
+        for row in &mut native.sketch_relations {
+            stream(&mut row.id);
+        }
+        let mut other = (*native.design_types[1]).clone();
+        other.entities = cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![9000]);
+        let other = cadmpeg_f3d_native::records::entity_header::SegmentType::try_new(
+            "f3d:other/MetaStream.dat:design-type#0".into(),
+            other,
+        )
+        .expect("a type row");
+        native.design_types.insert(0, other);
+    }
+
+    let (report, decoded) = write_with_report(&ir);
+    assert_no_whole_drop(&report);
+    let (expected, decoded) = (f3d_native(&expected), f3d_native(&decoded));
+    let points = |native: &cadmpeg_f3d_native::native::F3dNative| {
+        (native.sketch_points.iter())
+            .map(|point| point.coordinates())
+            .collect::<Vec<_>>()
+    };
+    let curves = |native: &cadmpeg_f3d_native::native::F3dNative| {
+        (native.sketch_curve_identities.iter())
+            .map(|curve| curve.primary_id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(points(&decoded).len(), 1);
+    assert_eq!(points(&decoded), points(&expected));
+    assert_eq!(curves(&decoded).len(), 3);
+    assert_eq!(curves(&decoded), curves(&expected));
+    assert_eq!(decoded.sketch_relations.len(), 1);
+}
+
+#[test]
+fn face_metadata_of_a_missing_face_is_found_and_dropped_alone() {
+    use cadmpeg_asm::brep::records::FaceSidedness;
+
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
+    let row = |record_index, face| FaceSidedness {
+        source_namespace: NativeRecordNamespace::new(cadmpeg_f3d_native::ids::ID_FORMAT),
+        record_index,
+        face,
+        native_sense: cadmpeg_ir::topology::Sense::Forward,
+        carrier_flipped: false,
+        containment: None,
+    };
+    let held = row(1, ir.geometry.faces[0].id.clone());
+    let missing = row(
+        2,
+        "test:model:face#missing".try_into().expect("face identity"),
+    );
+    let (kept, dropped) = (held.id(), missing.id());
+    f3d_native_mut(&mut ir).face_sidedness = vec![held, missing];
+
+    let findings =
+        crate::test_support::with_decode_context(|ctx| crate::validate::validate_native(ctx, &ir))
+            .expect("validate the native namespace");
+    let named = findings
+        .iter()
+        .filter(|finding| finding.check == cadmpeg_ir::report::check::Check::NativeLinks)
+        .filter_map(|finding| finding.entity.as_deref())
+        .collect::<Vec<_>>();
+    assert!(named.contains(&dropped.as_str()), "{findings:#?}");
+    assert!(!named.contains(&kept.as_str()), "{findings:#?}");
+
+    let (report, decoded) = write_with_report(&ir);
+    assert_no_whole_drop(&report);
+    let messages = omitted(&report);
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.contains(&dropped) && !message.contains(&kept)),
+        "{messages:#?}"
+    );
+    assert_eq!(decoded.geometry.faces.len(), ir.geometry.faces.len());
+}
+
+#[test]
+fn a_genesis_on_a_sketch_spline_leaves_its_geometry_in_place() {
+    use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveGeometry;
+
+    let mut ir = crate::writer::tests::source_less_design::sketch_graph_cube();
+    f3d_native_mut(&mut ir).sketch_curve_identities[2].entity_genesis = Some(902);
+    let written = f3d_native(&ir).sketch_curve_identities[2].clone();
+    let decoded = write_and_decode(&ir);
+    let native = f3d_native(&decoded);
+    let read = (native.sketch_curve_identities.iter())
+        .find(|curve| curve.primary_id == written.primary_id)
+        .expect("the spline");
+    assert_eq!(read.entity_genesis, Some(902));
+    let spline =
+        |curve: &cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity| match curve
+            .geometry
+            .clone()
+        {
+            Some(SketchCurveGeometry::Nurbs { geometry, .. }) => Some(geometry),
+            _ => None,
+        };
+    assert!(spline(&written).is_some());
+    assert_eq!(spline(read), spline(&written));
+}
