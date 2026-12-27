@@ -2120,10 +2120,8 @@ struct WorkPlaneFrameWire {
 
 fn frame_from_wire<R, T, E: serde::de::Error>(
     prefix: &str,
-    transform: Option<SketchPlacementMatrix>,
-    transform_offset: Option<u64>,
-    reference: Option<u32>,
-    reference_offset: Option<u64>,
+    (transform, transform_offset): (Option<SketchPlacementMatrix>, Option<u64>),
+    (reference, reference_offset): (Option<u32>, Option<u64>),
     extras_absent: bool,
     make_ref: impl FnOnce(Located<u32>) -> R,
     build: impl FnOnce(SketchPlacementMatrix, u64, Option<R>) -> T,
@@ -2153,10 +2151,8 @@ where
         wire.construction.is_none() && wire.input_selections.is_none() && wire.entity.is_none();
     frame_from_wire(
         "work_plane",
-        wire.transform,
-        wire.transform_offset,
-        wire.reference,
-        wire.reference_offset,
+        (wire.transform, wire.transform_offset),
+        (wire.reference, wire.reference_offset),
         extras_absent,
         |located| DesignWorkPlaneReference {
             work_plane_reference: located.value,
@@ -2215,10 +2211,8 @@ where
     let extras_absent = wire.carrier.is_none();
     frame_from_wire(
         "joint_origin",
-        wire.transform,
-        wire.transform_offset,
-        wire.reference,
-        wire.reference_offset,
+        (wire.transform, wire.transform_offset),
+        (wire.reference, wire.reference_offset),
         extras_absent,
         |located| DesignJointOriginReference {
             joint_origin_reference: located.value,

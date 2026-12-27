@@ -761,7 +761,9 @@ impl DesignExtrudePrologue {
     pub fn operation(self) -> DesignExtrudeOperation {
         match self {
             Self::LegacyDistance { operation, .. } => operation,
-            _ => self.shifted().expect("shifted").operation,
+            Self::ReferenceAware { common, .. }
+            | Self::ShiftedReferenceAware { common, .. }
+            | Self::LegacyShifted { common, .. } => common.operation,
         }
     }
 
@@ -770,7 +772,9 @@ impl DesignExtrudePrologue {
             Self::LegacyDistance {
                 operation_offset, ..
             } => operation_offset,
-            _ => self.shifted().expect("shifted").operation_offset,
+            Self::ReferenceAware { common, .. }
+            | Self::ShiftedReferenceAware { common, .. }
+            | Self::LegacyShifted { common, .. } => common.operation_offset,
         }
     }
 
@@ -875,7 +879,9 @@ impl DesignExtrudePrologue {
             Self::LegacyDistance {
                 direction_reversed, ..
             } => direction_reversed,
-            _ => self.shifted().expect("shifted").direction_reversed,
+            Self::ReferenceAware { common, .. }
+            | Self::ShiftedReferenceAware { common, .. }
+            | Self::LegacyShifted { common, .. } => common.direction_reversed,
         }
     }
 
@@ -884,14 +890,18 @@ impl DesignExtrudePrologue {
             Self::LegacyDistance {
                 solid_operation, ..
             } => solid_operation,
-            _ => self.shifted().expect("shifted").solid_operation,
+            Self::ReferenceAware { common, .. }
+            | Self::ShiftedReferenceAware { common, .. }
+            | Self::LegacyShifted { common, .. } => common.solid_operation,
         }
     }
 
     pub fn start(self) -> DesignExtrudeStart {
         match self {
             Self::LegacyDistance { .. } => DesignExtrudeStart::ProfilePlane,
-            _ => self.shifted().expect("shifted").start,
+            Self::ReferenceAware { common, .. }
+            | Self::ShiftedReferenceAware { common, .. }
+            | Self::LegacyShifted { common, .. } => common.start,
         }
     }
 }

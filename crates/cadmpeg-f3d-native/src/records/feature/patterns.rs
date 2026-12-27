@@ -1216,7 +1216,7 @@ mod tests {
         let instances = super::DesignRectangularPatternInstances::try_from(
             super::DesignRectangularPatternInstancesWire {
                 record_indices: vec![10, 11, 12],
-                transforms: vec![super::SketchPlacementMatrix::IDENTITY; 3],
+                transforms: [super::SketchPlacementMatrix::IDENTITY; 3].to_vec(),
                 transform_offsets: vec![100, 200, 300],
                 component_occurrences: None,
             },

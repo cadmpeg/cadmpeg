@@ -114,7 +114,7 @@ pub(crate) struct EntitySelectionEnvelopeView<'a> {
     pub(crate) next_byte_offset: u64,
 }
 
-impl<'a> EntitySelectionEnvelopeView<'a> {
+impl EntitySelectionEnvelopeView<'_> {
     pub(crate) fn split_secondary(
         secondary: Option<DesignSecondaryIdentity<Located<u64>>>,
     ) -> (Option<u64>, Option<u64>, Option<u64>, Option<u64>) {
