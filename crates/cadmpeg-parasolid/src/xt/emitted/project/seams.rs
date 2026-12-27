@@ -15,6 +15,7 @@ use cadmpeg_ir::ids::PcurveId;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::band_seam::BandSeam;
+use std::collections::HashSet;
 
 /// One write the host applies for a synthesized seam, in emission order.
 #[derive(Debug)]
@@ -369,7 +370,7 @@ pub fn synthesize_band_seams(
     }
 
     let mut seams = BandSeams::default();
-    let mut moved = std::collections::HashSet::new();
+    let mut moved = HashSet::new();
     let placed = place_ring_seams(&rings);
     for ((face_id, loop_a, loop_b, circle_a, circle_b), (ring, seam)) in
         candidates.into_iter().zip(rings.iter().zip(placed))
@@ -760,6 +761,7 @@ pub fn synthesize_sphere_seams(
         })
         .collect::<HashMap<_, _>>();
     let mut existing = Vec::new();
+    let mut collapsed = HashSet::new();
     for face in faces {
         let Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere_surface))) =
             surface_geometry.get(&face.surface).copied()
@@ -817,7 +819,7 @@ pub fn synthesize_sphere_seams(
                         })
                     })
             });
-            if let Some(pole) = pole {
+            if let Some(pole) = pole.filter(|_| collapsed.insert(*edge_index)) {
                 existing.push((*edge_index, pole));
             }
         }
