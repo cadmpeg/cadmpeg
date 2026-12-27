@@ -1984,7 +1984,7 @@ impl<'a> MeshStreamRecords<'a, '_> {
                 Ok(record) => {
                     records.insert(*index, record);
                 }
-                Err(error) if super::record::is_fatal(&error) => return Err(error),
+                Err(error) if error.is_fatal() => return Err(error),
                 Err(error) => self.unread.push((kind, error)),
             }
         }
@@ -2586,7 +2586,7 @@ where
                     unresolved_textures.extend(external_files);
                     Some(table)
                 }
-                Err(error) if super::record::is_fatal(&error) => return Err(error),
+                Err(error) if error.is_fatal() => return Err(error),
                 Err(error) => {
                     losses.push(
                         crate::loss::F3dLossCode::MeshTextureUnresolved.note(format!(
@@ -2632,7 +2632,7 @@ where
                         current_guids.insert(body.guid.record().record_index());
                         feature_bodies.push(body);
                     }
-                    Err(error) if super::record::is_fatal(&error) => return Err(error),
+                    Err(error) if error.is_fatal() => return Err(error),
                     Err(error) => {
                         unjoined_bodies.push(DesignMeshUnjoinedBody {
                             collection_ordinal: ordinal,
@@ -2680,12 +2680,12 @@ where
                     &parts.entry_names,
                 ) {
                     Ok(Some(relation)) => relation,
-                    Err(error) if super::record::is_fatal(&error) => return Err(error),
+                    Err(error) if error.is_fatal() => return Err(error),
                     Ok(None) | Err(_) => continue,
                 };
                 let body = match parts.join(&stream, body.remove(), None) {
                     Ok(body) => body,
-                    Err(error) if super::record::is_fatal(&error) => return Err(error),
+                    Err(error) if error.is_fatal() => return Err(error),
                     Err(error) => {
                         losses.push(crate::loss::F3dLossCode::MeshRecordUnjoined.note(format!(
                             "mesh body {body_index}, which a mesh operation made and no mesh collection lists, does not join its records: {error}"
@@ -2723,7 +2723,7 @@ where
         })();
         match joined {
             Ok(feature) => features.push(feature),
-            Err(error) if super::record::is_fatal(&error) => return Err(error),
+            Err(error) if error.is_fatal() => return Err(error),
             Err(error) => failures.push((collection_index, error)),
         }
     }
@@ -2739,7 +2739,7 @@ where
     if !unresolved_textures.is_empty() {
         let known = || unresolved_textures.iter().map(String::as_str);
         let names = known()
-            .map(|path| format!("{:?}", crate::xref::message_name(path, known())))
+            .map(|path| crate::xref::message_name(path, known()))
             .collect::<Vec<_>>();
         losses.push(crate::loss::F3dLossCode::MeshTextureUnresolved.note(format!(
             "the archive has no single readable image for the mesh texture file(s) {}; the meshes keep the names as external images",
@@ -2804,7 +2804,7 @@ fn decode_mesh_design_records(
         });
         match graph {
             Ok(graph) => out.push(graph),
-            Err(error) if super::record::is_fatal(&error) => return Err(error),
+            Err(error) if error.is_fatal() => return Err(error),
             Err(error) => failed.push((entry.name.as_str(), error)),
         }
     }
@@ -3075,7 +3075,7 @@ pub(crate) fn decode_mesh_bodies(
             .and_then(|bytes| decode_mesh_container(ctx, bytes))
         {
             Ok(container) => container,
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+            Err(error) if error.is_fatal() => return Err(error),
             Err(error) => {
                 undecoded.insert(base);
                 outcomes.push(MeshContainerOutcome::Failed {
@@ -3110,7 +3110,7 @@ pub(crate) fn decode_mesh_bodies(
                     .and_then(|bytes| decode_mesh_container(ctx, bytes))
                 {
                     Ok(container) => container,
-                    Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+                    Err(error) if error.is_fatal() => return Err(error),
                     Err(error) => {
                         outcomes.push(MeshContainerOutcome::Unplaced {
                             entry_name: entry.name.clone(),
@@ -3138,7 +3138,7 @@ pub(crate) fn decode_mesh_bodies(
                 container,
             ) {
                 Ok(projected) => projected,
-                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+                Err(error) if error.is_fatal() => return Err(error),
                 Err(error) => {
                     outcomes.push(MeshContainerOutcome::Unplaced {
                         entry_name: entry.name.clone(),

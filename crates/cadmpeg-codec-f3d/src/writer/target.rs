@@ -52,7 +52,7 @@ pub(crate) fn plan(
                 );
             }
             Ok(Preservation::SourceImageUnavailable) => Consumption::source_unavailable(LABEL),
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+            Err(error) if error.is_fatal() => return Err(error),
             Err(error) => Consumption::Degraded {
                 reason: error.to_string(),
             },
@@ -172,7 +172,7 @@ pub(crate) fn with_source_native<'c: 'a, 'a>(
     if maybe_compacted {
         let baseline = match source.decoded(ctx, token) {
             Ok(baseline) => baseline,
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+            Err(error) if error.is_fatal() => return Err(error),
             Err(_) => return Ok(None),
         };
         let Some(baseline) = crate::writer::primitives::f3d_native(ctx, token, baseline.ir())?
@@ -201,7 +201,7 @@ pub(crate) fn with_source_native<'c: 'a, 'a>(
     }
     let scan = match source.scan(ctx) {
         Ok(scan) => scan,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+        Err(error) if error.is_fatal() => return Err(error),
         Err(_) => return Ok(None),
     };
     let mut native = cadmpeg_f3d_native::native::F3dNative::load_inner(ctx, namespace)?;

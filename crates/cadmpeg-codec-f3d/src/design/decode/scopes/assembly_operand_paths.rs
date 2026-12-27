@@ -239,7 +239,7 @@ pub(super) fn exact_position_operand_path(
             at,
             |retained| ctx.retain_bytes(retained, "retain F3D Position locator path"),
         ) {
-            Err(error @ CodecError::ResourceLimit(_)) => Err(error),
+            Err(error) if error.is_fatal() => Err(error),
             Err(_) => Ok(None),
             Ok(path) => Ok(path.filter(DesignAssemblyOperandPath::admitted_by_type)),
         },

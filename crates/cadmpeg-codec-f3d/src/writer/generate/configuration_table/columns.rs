@@ -17,7 +17,6 @@ use crate::design::configurations::{
     read, CellValue, ColumnRecords, ConfigurationTargets, OwnFeature, OwnParameter, ParameterCell,
     TableRows,
 };
-use crate::design::decode::record::is_fatal;
 use crate::design_v11::configurations::rebase::Rebased;
 use crate::design_v11::parameters::formula::Vocabulary;
 use crate::writer::generate::design::parameters::printed_expression;
@@ -296,7 +295,7 @@ impl<'a> Columns<'a> {
             },
         ) {
             Ok(projection) => Ok(projection),
-            Err(error) if is_fatal(&error) => Err(error),
+            Err(error) if error.is_fatal() => Err(error),
             Err(_) => Ok(TableRows::default()),
         }
     }

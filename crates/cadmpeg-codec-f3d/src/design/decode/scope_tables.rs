@@ -320,7 +320,7 @@ fn segment_tables(meta: &MetaStream, bytes: &[u8]) -> Result<SegmentTables, Code
     }
     let index = match crate::metastream::RecordIndex::new(bytes, meta) {
         Ok(index) => index,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+        Err(error) if error.is_fatal() => return Err(error),
         Err(_) => return Ok(out),
     };
     let types = RegisteredTypes::new(meta);

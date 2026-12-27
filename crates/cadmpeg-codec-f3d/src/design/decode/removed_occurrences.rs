@@ -431,7 +431,7 @@ impl<'a> StreamRemovals<'a> {
     fn read(&self, removals: &BTreeSet<u64>, out: &mut Removals) -> Result<(), CodecError> {
         let index = match RecordIndex::new(self.bytes, self.meta) {
             Ok(index) => Some(index),
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+            Err(error) if error.is_fatal() => return Err(error),
             Err(_) => None,
         };
         let starts = index

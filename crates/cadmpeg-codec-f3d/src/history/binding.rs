@@ -2390,7 +2390,7 @@ fn decode_record_refs(
     let result = crate::brep::decode_history_with_subtypes(ctx, records, bytes, header, subtypes);
     let decoded = match result {
         Ok(decoded) => decoded,
-        Err(error @ cadmpeg_core::CodecError::ResourceLimit(_)) => return Err(error),
+        Err(error) if error.is_fatal() => return Err(error),
         Err(_) => return Ok(None),
     };
     Ok(historical_topology_with_tags(&decoded)?.filter(IndexedTopology::ordered))
@@ -3298,7 +3298,7 @@ fn decode_record_list(
     let result = crate::brep::decode_history_with_subtypes(ctx, records, bytes, header, subtypes);
     let decoded = match result {
         Ok(decoded) => decoded,
-        Err(error @ cadmpeg_core::CodecError::ResourceLimit(_)) => return Err(error),
+        Err(error) if error.is_fatal() => return Err(error),
         Err(_) => return Ok(None),
     };
     Ok(historical_topology_with_tags(&decoded)?.filter(IndexedTopology::ordered))
@@ -5527,7 +5527,7 @@ impl<'a, 'w> Binder<'a, 'w> {
             };
             match res {
                 Ok(Some(part)) => Some(part),
-                Err(error @ cadmpeg_core::CodecError::ResourceLimit(_)) => return Err(error),
+                Err(error) if error.is_fatal() => return Err(error),
                 Ok(None) | Err(_) => {
                     *stats.fallbacks.entry("container-decode").or_default() += 1;
                     return self.replace_full(ctx, previous, bytes, stats);

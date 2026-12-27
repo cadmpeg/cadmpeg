@@ -605,7 +605,7 @@ fn decode_kind_table(
             cadmpeg_f3d_native::ids::ID_FORMAT,
         ) {
             Ok(brep) => brep,
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+            Err(error) if error.is_fatal() => return Err(error),
             Err(_) => return Ok(None),
         };
         let Some(body) = brep

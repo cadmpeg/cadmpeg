@@ -525,7 +525,7 @@ pub(crate) fn decode(
         let bytes = scan.entry_bytes(&bulk_entry.name)?;
         let records = match RecordIndex::new(bytes, &meta) {
             Ok(records) => records,
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+            Err(error) if error.is_fatal() => return Err(error),
             Err(_) => continue,
         };
         for (ordinal, row, layout) in rows {

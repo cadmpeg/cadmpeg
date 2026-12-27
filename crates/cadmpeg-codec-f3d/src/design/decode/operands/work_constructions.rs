@@ -13,8 +13,8 @@ use crate::design::decode::placement_construction::work_planes::{
 };
 use crate::design::decode::record::{recover, DesignRecord};
 use cadmpeg_core::container::ContainerRole;
-use cadmpeg_core::decode::FastMap;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
 use cadmpeg_f3d_native::records::entity_header::{SegmentType, SegmentTypeData};

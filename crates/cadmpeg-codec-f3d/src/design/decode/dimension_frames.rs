@@ -11,7 +11,6 @@ use crate::design::decode::meta::{
     asset_settings_registration, decode_types, metadata_for_bulk_stream,
     scan_cached_primary_frames, stream_types_by_class_tag, AssetSettingsRegistration,
 };
-use crate::design::decode::record::is_fatal;
 use crate::design::decode::scopes::position::has_no_references;
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
 use crate::design::decode::text::design_record_id;
@@ -1855,7 +1854,7 @@ fn registered_dimension_frames(
     };
     let frames = match scan_cached_primary_frames(scan, bulk_entry_name) {
         Ok(frames) => frames.unwrap_or_default(),
-        Err(error) if is_fatal(&error) => return Err(error),
+        Err(error) if error.is_fatal() => return Err(error),
         Err(_) => return Ok(Vec::new()),
     };
     Ok(frames

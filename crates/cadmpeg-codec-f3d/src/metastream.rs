@@ -4,8 +4,9 @@
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::collections::insert_consistent;
-use cadmpeg_core::decode::{bounded_len, u64_from_index, FastMap, View};
+use cadmpeg_core::decode::{bounded_len, u64_from_index, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 
 use cadmpeg_core::text::is_guid_hyphenated;
 use cadmpeg_f3d_native::bytes::{lp_ascii_filtered_view, lp_ascii_strict, lp_utf16_bounded};

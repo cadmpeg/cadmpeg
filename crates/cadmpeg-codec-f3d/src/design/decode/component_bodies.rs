@@ -3,8 +3,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::decode::{DecodeContext, FastMap};
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 
 use cadmpeg_f3d_native::records::body_ownership::roster::{
     names_once, owner_links, roster_links, OwnerRoster, OWNER_BASE_GUID, OWNER_GUID, ROSTER_GUID,
@@ -67,9 +68,14 @@ pub(crate) fn charge_type_index<'a>(
     rows: impl Iterator<Item = &'a SegmentTypeData>,
     what: &'static str,
 ) -> Result<(), CodecError> {
-    let entities = rows.map(|row| row.entities.len()).sum::<usize>();
-    let bytes = entities.saturating_mul(std::mem::size_of::<(u64, &SegmentTypeData)>());
-    ctx.retain_bytes(cadmpeg_core::decode::u64_from_index(bytes), what)
+    let entry = std::mem::size_of::<(u64, &SegmentTypeData)>();
+    for row in rows {
+        let bytes = row.entities.len().checked_mul(entry).ok_or_else(|| {
+            CodecError::malformed("F3D type row entities exceed the address space")
+        })?;
+        ctx.retain_bytes(cadmpeg_core::decode::u64_from_index(bytes), what)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn supported_container(data: &SegmentTypeData) -> bool {

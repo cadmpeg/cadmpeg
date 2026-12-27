@@ -241,7 +241,7 @@ pub(crate) fn decode(
         let bytes = scan.entry_bytes(&bulk_entry.name)?;
         let index = match RecordIndex::new(bytes, &meta) {
             Ok(index) => index,
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+            Err(error) if error.is_fatal() => return Err(error),
             Err(_) => continue,
         };
         let states_member_byte = stores_member_byte(&meta);

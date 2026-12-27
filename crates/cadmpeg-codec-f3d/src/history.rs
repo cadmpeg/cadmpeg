@@ -589,7 +589,7 @@ pub(crate) fn restore_state_children(
             scan.try_with_entry_bytes(&stream, |bytes| {
                 match decode_state_children(ctx, bytes, &stream) {
                     Ok(children) => Ok(children),
-                    Err(error @ cadmpeg_core::CodecError::ResourceLimit(_)) => Err(error),
+                    Err(error) if error.is_fatal() => Err(error),
                     Err(_) => Ok(None),
                 }
             })?

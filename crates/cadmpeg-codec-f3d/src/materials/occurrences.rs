@@ -102,7 +102,7 @@ impl Unstated {
                 "appearance(s) are bound to the occurrence path of a record that also lists other occurrences; that the path alone counts is assumed (DR-4246).",
             ));
         }
-        if !self.rows.is_empty() {
+        if !self.versions.is_empty() {
             losses.push(F3dLossCode::OccurrenceAppearanceAssumed.note_records(
                 &self.versions,
                 &format!("appearance(s) are bound from a record of a type version other than {TYPE_VERSION}; that it has the members of that version is assumed (DR-4246)."),
@@ -188,8 +188,8 @@ pub(super) fn read_stream(
     metadata: &crate::metastream::MetaStream,
 ) -> Result<OccurrenceAppearances, CodecError> {
     let mut out = OccurrenceAppearances::default();
-    let versions =
-        crate::metastream::sole_types((metadata.types.iter()).filter(|row| row.is_type(TYPE_GUID)));
+    let types = metadata.types.iter().enumerate();
+    let rows = crate::metastream::sole_rows(types.filter(|(_, row)| row.is_type(TYPE_GUID)));
     if rows.is_empty() {
         return Ok(out);
     }
@@ -224,6 +224,10 @@ pub(super) fn read_stream(
     let stream = cadmpeg_f3d_native::ids::native_scope(stream_name);
     for frame in frames {
         let Some(row) = rows.get(&frame.entity_id) else {
+            continue;
+        };
+        let Some(row) = row.map(|row| &metadata.types[row]) else {
+            out.unread.push(record_name(&stream, frame.entity_id));
             continue;
         };
         match read_record(&bytes[frame.start..frame.end], &named) {

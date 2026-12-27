@@ -105,7 +105,7 @@ pub(crate) fn decode(
         let bytes = scan.entry_bytes(&bulk_entry.name)?;
         let index = match crate::metastream::RecordIndex::new(bytes, &meta) {
             Ok(index) => index,
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+            Err(error) if error.is_fatal() => return Err(error),
             Err(_) => continue,
         };
         for (tag, row) in rows {
