@@ -3,10 +3,11 @@
 //!
 //! Each boundary piece of the profile that lies off the axis sweeps one face,
 //! and each face of the body is swept by one curve. In the half plane of the
-//! axis, a plane, a cylinder, or a cone gives a straight trace. Another face
-//! gives the ends of its trace, and the middle of its seam when it has one. The
-//! profile is the set of regions on one side of the axis whose outline equals
-//! the traces, when exactly one set does.
+//! axis, a plane, a cylinder, or a cone gives a straight trace, and a torus or a
+//! sphere gives an arc of a known circle. Another face gives the ends and the
+//! middle of its seam. The sense of a face gives the side of its trace that has
+//! material. The profile is the set of regions on one side of the axis whose
+//! outline equals the traces, when exactly one set does.
 
 use std::collections::HashMap;
 
@@ -14,7 +15,9 @@ use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::body_index::{inserted_bodies_kind, CompleteBodyIndex};
 use cadmpeg_f3d_native::history_records::fast_map::FastSet;
 use cadmpeg_f3d_native::history_records::keyed_rows::KeyedRows;
-use cadmpeg_f3d_native::history_records::{AsmHistoricalCone, AsmHistoricalSurfaceAxis};
+use cadmpeg_f3d_native::history_records::{
+    AsmHistoricalCone, AsmHistoricalFaceSample, HistoricalFaceSurface,
+};
 use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::math::planar::segment::{point_chord_distance, PlanarSegment};
@@ -24,9 +27,10 @@ use cadmpeg_ir::topology::BodyKind;
 use super::new_body::states_whole_pieces;
 use super::{
     atomic_sketch_regions, boundary_use_carrier, boundary_use_samples, chosen_regions, distance,
-    polyline_distance, polyline_slack, refined_samples, HistoricalTopologyIndex, PlaneFrame,
-    Sampled, Step, CURVE_SAMPLES, PARALLEL_CAP,
+    refined_samples, HistoricalTopologyIndex, PlaneFrame, Sampled, Step, CURVE_SAMPLES,
+    PARALLEL_CAP,
 };
+use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profile_select::{ResolvedProfileSelection, ScopedExtrudeProfileResolution};
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use crate::design::sketches::Sketch;
@@ -62,7 +66,11 @@ impl Axis {
 
 /// The curve in the half plane of the axis that sweeps one face.
 enum Trace {
-    Line([Point2; 2]),
+    Line {
+        ends: [Point2; 2],
+        /// The outward normal of the face, along the axis and off it.
+        outward: Option<[f64; 2]>,
+    },
     Curve(CurveTrace),
 }
 
@@ -70,17 +78,43 @@ struct CurveTrace {
     start: Point2,
     /// The other end. A trace without it ends on the axis.
     end: Option<Point2>,
-    /// The place of the center of the arc that sweeps a torus.
-    torus: Option<f64>,
+    tube: Option<Tube>,
     /// A point between the ends.
     middle: Option<Point2>,
 }
+
+/// The circle that sweeps a torus, or a sphere when its center is on the axis.
+struct Tube {
+    /// The place of its center along the axis.
+    place: f64,
+    /// The distance of its center from the axis.
+    major: f64,
+    radius: f64,
+    /// Whether the outward normal of the face points away from the center. It is
+    /// the other way round for a center on the other side of the axis.
+    away: bool,
+}
+
+impl Tube {
+    fn holds(&self, center: Point2, radius: f64, tolerance: f64) -> bool {
+        (center.u - self.place).abs() <= tolerance
+            && (center.v.abs() - self.major).abs() <= tolerance
+            && (radius - self.radius).abs() <= tolerance
+    }
+
+    fn has_material_at(&self, center: Point2) -> bool {
+        self.away != (self.major > 0.0 && center.v < 0.0)
+    }
+}
+
+/// A face that does not turn about the axis.
+struct NotSwept;
 
 /// The faces of the bodies that a step makes, when it changes nothing else.
 struct NewBodies<'a> {
     index: HistoricalTopologyIndex<'a>,
     cones: KeyedRows<'a, AsmHistoricalCone>,
-    axes: KeyedRows<'a, AsmHistoricalSurfaceAxis>,
+    samples: KeyedRows<'a, AsmHistoricalFaceSample>,
     faces: &'a [i64],
 }
 
@@ -107,7 +141,7 @@ impl<'a> NewBodies<'a> {
         .then(|| Self {
             index: HistoricalTopologyIndex::new(topology),
             cones: KeyedRows::new(&topology.surface_cones),
-            axes: KeyedRows::new(&topology.surface_axes),
+            samples: KeyedRows::new(&topology.face_samples),
             faces: &faces.inserted,
         })
     }
@@ -247,44 +281,100 @@ impl<'a> NewBodies<'a> {
         }
     }
 
+    /// The outward normal of a plane, a cylinder, or a cone in the half plane of
+    /// `axis`, at the place `at`.
+    fn outward(&self, face: i64, axis: &Axis, at: Point2) -> Option<[f64; 2]> {
+        let sample = self.samples.sole(face)?;
+        let side = if sample.reversed { -1.0 } else { 1.0 };
+        match &sample.surface {
+            HistoricalFaceSurface::Plane(plane) => {
+                let normal = *plane.frame().axis().as_raw();
+                Some([side * normal.dot(axis.direction), 0.0])
+            }
+            HistoricalFaceSurface::Cylinder(_) => Some([0.0, side]),
+            HistoricalFaceSurface::Cone(cone) => {
+                let direction = *cone.frame().axis().as_raw();
+                let origin = axis.place(cone.origin().get());
+                let along = (at.u - origin.u) * direction.dot(axis.direction);
+                let radius = cone.radius().get() + along * cone.half_angle().get().tan();
+                (radius != 0.0).then(|| [0.0, side * radius.signum()])
+            }
+            _ => None,
+        }
+    }
+
+    /// The circle that sweeps a torus or a sphere, and `None` for a face without
+    /// an analytic surface.
+    fn tube(&self, face: i64, axis: &Axis, tolerance: f64) -> Result<Option<Tube>, NotSwept> {
+        let Some(sample) = self.samples.at_most_one(face).map_err(|_| NotSwept)? else {
+            return Ok(None);
+        };
+        let tube = match &sample.surface {
+            HistoricalFaceSurface::Nurbs(_) => return Ok(None),
+            HistoricalFaceSurface::Torus(torus) => {
+                let center = torus.center().get();
+                if !axis.is_line(center, *torus.frame().axis().as_raw(), tolerance) {
+                    return Err(NotSwept);
+                }
+                Tube {
+                    place: axis.place(center).u,
+                    major: torus.major_radius().get(),
+                    radius: torus.minor_radius().get().abs(),
+                    away: !sample.reversed,
+                }
+            }
+            HistoricalFaceSurface::Sphere(sphere) => {
+                let center = axis.place(sphere.center().get());
+                if center.v > tolerance {
+                    return Err(NotSwept);
+                }
+                let radius = sphere.radius().get();
+                Tube {
+                    place: center.u,
+                    major: 0.0,
+                    radius: radius.abs(),
+                    away: (radius > 0.0) != sample.reversed,
+                }
+            }
+            _ => return Err(NotSwept),
+        };
+        Ok(Some(tube))
+    }
+
     /// `None` when the face is not one that a full turn about `axis` sweeps, or
     /// when its trace is not read.
     fn trace(&self, face: i64, axis: &Axis, tolerance: f64) -> Option<Trace> {
         let (start, end, seam) = self.swept_ends(face, axis, tolerance)?;
         let surface = self.index.face_surface(face).ok()??;
+        let line = |end: Point2| Trace::Line {
+            ends: [start, end],
+            outward: self.outward(face, axis, start),
+        };
         if let Some(plane) = self.index.surface_plane(surface).ok()? {
             let end = end.unwrap_or(Point2::new(start.u, 0.0));
             return (axis.is_parallel(plane.normal) && (end.u - start.u).abs() <= tolerance)
-                .then_some(Trace::Line([start, end]));
+                .then(|| line(end));
         }
         if let Some(cylinder) = self.index.surface_cylinders.at_most_one(surface).ok()? {
             let end = end?;
             return (axis.is_line(cylinder.origin, cylinder.axis, tolerance)
                 && (end.v - start.v).abs() <= tolerance)
-                .then_some(Trace::Line([start, end]));
+                .then(|| line(end));
         }
         if let Some(cone) = self.cones.at_most_one(surface).ok()? {
             let end = end.unwrap_or(Point2::new(axis.place(cone.apex).u, 0.0));
             return axis
                 .is_line(cone.apex, cone.axis, tolerance)
-                .then_some(Trace::Line([start, end]));
+                .then(|| line(end));
         }
-        let torus = match self.axes.at_most_one(surface).ok()? {
-            Some(row) => {
-                if !axis.is_line(row.origin, row.direction, tolerance) {
-                    return None;
-                }
-                Some(axis.place(row.origin).u)
-            }
-            None => None,
-        };
+        let tube = self.tube(face, axis, tolerance).ok()?;
         let middle = seam
             .and_then(|seam| self.middle(seam))
             .map(|point| axis.place(point));
-        Some(Trace::Curve(CurveTrace {
+        (tube.is_some() || middle.is_some()).then_some(Trace::Curve(CurveTrace {
             start,
             end,
-            torus,
+            tube,
             middle,
         }))
     }
@@ -318,8 +408,9 @@ impl FlatAxis {
 /// One piece of the Sketch curves between two nodes.
 struct Piece<'a> {
     curve: &'a SketchEntityId,
-    /// The regions with this piece on an odd number of their boundaries.
-    regions: Vec<usize>,
+    /// The regions with this piece on an odd number of their boundaries, and
+    /// whether each lies to the left of `points`.
+    regions: Vec<(usize, bool)>,
     points: Vec<Point2>,
     form: Form,
 }
@@ -327,14 +418,38 @@ struct Piece<'a> {
 #[derive(Clone, Copy)]
 enum Form {
     Line,
-    /// With the center.
-    Arc(Point2),
+    Arc { center: Point2, radius: f64 },
     Other,
 }
 
 impl Piece<'_> {
     fn ends(&self) -> Option<[Point2; 2]> {
         Some([*self.points.first()?, *self.points.last()?])
+    }
+
+    /// Whether `center` lies to the left of an arc about it.
+    fn runs_around(&self, center: Point2) -> Option<bool> {
+        let [a, b, ..] = self.points.as_slice() else {
+            return None;
+        };
+        let across = (b.u - a.u) * (center.v - a.v) - (b.v - a.v) * (center.u - a.u);
+        Some(across > 0.0)
+    }
+
+    /// Whether the curve runs through `point`. Between two samples, it leaves
+    /// their chord by less than it does over the chord of the next ones.
+    fn passes(&self, point: Point2, tolerance: f64) -> bool {
+        let points = &self.points;
+        let bend = |at: usize| {
+            if at == 0 || at + 1 >= points.len() {
+                return 0.0;
+            }
+            point_chord_distance(points[at], (points[at - 1], points[at + 1]))
+        };
+        points.windows(2).enumerate().any(|(at, pair)| {
+            point_chord_distance(point, (pair[0], pair[1]))
+                <= bend(at).max(bend(at + 1)) + tolerance
+        })
     }
 
     /// The piece seen from the side of the axis that `mirrored` names.
@@ -345,10 +460,17 @@ impl Piece<'_> {
         };
         Self {
             curve: self.curve,
-            regions: self.regions.clone(),
+            regions: self
+                .regions
+                .iter()
+                .map(|(region, left)| (*region, *left != mirrored))
+                .collect(),
             points: self.points.iter().copied().map(turn).collect(),
             form: match self.form {
-                Form::Arc(center) => Form::Arc(turn(center)),
+                Form::Arc { center, radius } => Form::Arc {
+                    center: turn(center),
+                    radius,
+                },
                 form => form,
             },
         }
@@ -366,14 +488,17 @@ fn pieces<'a>(
         for ring in std::iter::once(region).chain(held.nested.iter().copied()) {
             for use_ in &sampled[ring].region.boundary {
                 let [a, b] = use_.parameter_range.endpoints();
+                // A ring has its area to the left, and a region has a nested ring
+                // to its right.
+                let left = use_.reversed != (ring == region);
                 let key = (&use_.entity, a.min(b).to_bits(), a.max(b).to_bits());
                 if let Some(piece) = places.get(&key) {
                     let regions = &mut pieces[*piece].regions;
-                    match regions.iter().position(|other| *other == region) {
+                    match regions.iter().position(|(other, _)| *other == region) {
                         Some(place) => {
                             regions.swap_remove(place);
                         }
-                        None => regions.push(region),
+                        None => regions.push((region, left)),
                     }
                     continue;
                 }
@@ -381,8 +506,12 @@ fn pieces<'a>(
                 let carrier = boundary_use_carrier(use_, resolution.entities, work);
                 let (form, count) = match carrier {
                     Some(PlanarSegment::Line { .. }) => (Form::Line, 1),
-                    Some(PlanarSegment::Arc { center, .. }) => {
-                        (Form::Arc(flat.place(center)), CURVE_SAMPLES)
+                    Some(PlanarSegment::Arc { center, radius, .. }) => {
+                        let form = Form::Arc {
+                            center: flat.place(center),
+                            radius: radius.get(),
+                        };
+                        (form, CURVE_SAMPLES)
                     }
                     None => (Form::Other, CURVE_SAMPLES),
                 };
@@ -394,7 +523,7 @@ fn pieces<'a>(
                 places.insert(key, pieces.len());
                 pieces.push(Piece {
                     curve: &use_.entity,
-                    regions: vec![region],
+                    regions: vec![(region, left)],
                     points: points.into_iter().map(|point| flat.place(point)).collect(),
                     form,
                 });
@@ -409,9 +538,18 @@ fn pieces<'a>(
 enum Reading {
     /// The piece lies on the axis and sweeps nothing.
     OnAxis,
-    In,
+    /// The piece is on the outline. The sense of the face can tell whether the
+    /// material lies to the left of the piece.
+    In(Option<bool>),
     Out,
     Open,
+}
+
+/// Whether the side of a straight piece against `outward` is its left side.
+fn material_left([start, end]: [Point2; 2], outward: [f64; 2], tolerance: f64) -> Option<bool> {
+    let [along, off] = [end.u - start.u, end.v - start.v];
+    let across = outward[1] * along - outward[0] * off;
+    (across.abs() > tolerance).then_some(across < 0.0)
 }
 
 /// The reading of each piece. `None` when the traces do not divide at the nodes
@@ -431,7 +569,7 @@ fn readings(pieces: &[Piece<'_>], traces: &[Trace], tolerance: f64) -> Option<Ve
         if !matches!(piece.form, Form::Line) {
             let possible = traces.iter().any(|trace| match trace {
                 Trace::Curve(trace) => trace.takes_form(piece, tolerance),
-                Trace::Line(_) => false,
+                Trace::Line { .. } => false,
             });
             readings.push(if possible {
                 Reading::Open
@@ -444,13 +582,19 @@ fn readings(pieces: &[Piece<'_>], traces: &[Trace], tolerance: f64) -> Option<Ve
         let middle = Point2::new(start.u.midpoint(end.u), start.v.midpoint(end.v));
         let mut reading = Reading::Out;
         for (trace, (length, count)) in traces.iter().zip(&mut covered) {
-            let Trace::Line([from, to]) = trace else {
+            let Trace::Line {
+                ends: [from, to],
+                outward,
+            } = trace
+            else {
                 continue;
             };
             let on = |point| point_chord_distance(point, (*from, *to)) <= tolerance;
             match ([start, end].map(on), on(middle)) {
                 ([true, true], _) if reading == Reading::Out => {
-                    reading = Reading::In;
+                    let left =
+                        outward.and_then(|outward| material_left([start, end], outward, tolerance));
+                    reading = Reading::In(left);
                     *length += distance(start, end);
                     *count += 1;
                 }
@@ -464,7 +608,9 @@ fn readings(pieces: &[Piece<'_>], traces: &[Trace], tolerance: f64) -> Option<Ve
         .iter()
         .zip(&covered)
         .all(|(trace, (length, count))| match trace {
-            Trace::Line([from, to]) => {
+            Trace::Line {
+                ends: [from, to], ..
+            } => {
                 let slack = tolerance * (f64::from(*count) + 1.0);
                 *count > 0 && (distance(*from, *to) - length).abs() <= 2.0 * slack
             }
@@ -515,27 +661,30 @@ impl Groups {
     }
 }
 
+/// A piece of the outline, and whether the material lies to its left.
+type Bound<'a, 'p> = (&'p Piece<'a>, bool);
+
 /// Curve pieces of the outline that one curve holds without a gap.
 struct Run<'a, 'p> {
-    pieces: Vec<&'p Piece<'a>>,
+    pieces: Vec<Bound<'a, 'p>>,
     ends: [Point2; 2],
 }
 
 /// `None` when more than one piece continues a run.
-fn runs<'a, 'p>(outline: Vec<&'p Piece<'a>>, tolerance: f64) -> Option<Vec<Run<'a, 'p>>> {
+fn runs<'a, 'p>(outline: Vec<Bound<'a, 'p>>, tolerance: f64) -> Option<Vec<Run<'a, 'p>>> {
     let mut left = outline;
     let mut runs = Vec::new();
     while let Some(first) = left.pop() {
         let mut run = Run {
             pieces: vec![first],
-            ends: first.ends()?,
+            ends: first.0.ends()?,
         };
         for side in 0..2 {
             loop {
                 let end = run.ends[side];
-                let next = |piece: &&Piece<'_>| -> Option<Point2> {
+                let next = |(piece, _): &Bound<'_, '_>| -> Option<Point2> {
                     let [start, last] = piece.ends()?;
-                    if piece.curve != first.curve {
+                    if piece.curve != first.0.curve {
                         None
                     } else if distance(start, end) <= tolerance {
                         Some(last)
@@ -565,14 +714,23 @@ fn runs<'a, 'p>(outline: Vec<&'p Piece<'a>>, tolerance: f64) -> Option<Vec<Run<'
 }
 
 impl CurveTrace {
-    /// Whether the curve of `piece` can sweep the face: an arc sweeps a torus
-    /// about its center, or a sphere when the center is on the axis.
+    /// Whether the curve of `piece` can sweep the face. The middle of the seam
+    /// decides it for a face that is no torus and no sphere.
     fn takes_form(&self, piece: &Piece<'_>, tolerance: f64) -> bool {
-        match (piece.form, self.torus) {
-            (Form::Arc(center), Some(place)) => (center.u - place).abs() <= tolerance,
-            (Form::Arc(center), None) => self.middle.is_some() || center.v.abs() <= tolerance,
-            (Form::Other, torus) => torus.is_none(),
-            (Form::Line, _) => false,
+        match (piece.form, &self.tube) {
+            (Form::Line, _) | (Form::Other, Some(_)) => false,
+            (Form::Arc { center, radius }, Some(tube)) => tube.holds(center, radius, tolerance),
+            (_, None) => true,
+        }
+    }
+
+    /// Whether the material lies on the side of `piece` that the face shows.
+    fn takes_side(&self, (piece, left): Bound<'_, '_>) -> bool {
+        match (piece.form, &self.tube) {
+            (Form::Arc { center, .. }, Some(tube)) => {
+                piece.runs_around(center) == Some(left == tube.has_material_at(center))
+            }
+            _ => true,
         }
     }
 
@@ -584,13 +742,12 @@ impl CurveTrace {
         let [start, end] = run.ends;
         run.pieces
             .iter()
-            .all(|piece| self.takes_form(piece, tolerance))
+            .all(|bound| self.takes_form(bound.0, tolerance) && self.takes_side(*bound))
             && (ends([start, end]) || ends([end, start]))
             && self.middle.is_none_or(|middle| {
-                run.pieces.iter().any(|piece| {
-                    polyline_distance(middle, &piece.points)
-                        <= polyline_slack(&piece.points) + tolerance
-                })
+                run.pieces
+                    .iter()
+                    .any(|(piece, _)| piece.passes(middle, tolerance))
             })
     }
 }
@@ -602,7 +759,7 @@ enum Fit {
     Unclear,
 }
 
-fn fit(outline: Vec<&Piece<'_>>, traces: &[Trace], tolerance: f64) -> Fit {
+fn fit(outline: Vec<Bound<'_, '_>>, traces: &[Trace], tolerance: f64) -> Fit {
     let Some(runs) = runs(outline, tolerance) else {
         return Fit::Unclear;
     };
@@ -632,31 +789,39 @@ fn fit(outline: Vec<&Piece<'_>>, traces: &[Trace], tolerance: f64) -> Fit {
 }
 
 /// The only set of regions on the positive side whose outline equals the
-/// traces. An error when several sets can have it.
+/// traces. An error when several sets can have it, or when the sets are too many
+/// to compare.
 fn selected(
     pieces: &[Piece<'_>],
     regions: usize,
     traces: &[Trace],
     tolerance: f64,
-) -> Result<Option<Vec<usize>>, SeveralSets> {
+    work: &ProfileGeometryWork,
+) -> Result<Option<Vec<usize>>, Undecided> {
     let Some(readings) = readings(pieces, traces, tolerance) else {
         return Ok(None);
     };
     let mut groups = Groups::new(regions);
     let outside = groups.outside();
     for (piece, reading) in pieces.iter().zip(&readings) {
-        let differ = match reading {
-            Reading::In => true,
-            Reading::Out => false,
+        let (differ, material) = match reading {
+            Reading::In(material) => (true, *material),
+            Reading::Out => (false, None),
             Reading::OnAxis | Reading::Open => continue,
         };
         let joined = match *piece.regions.as_slice() {
             [] => (!differ).then_some(()),
-            [region] => groups.join(region, outside, differ),
-            [a, b] => groups.join(a, b, differ),
+            [(region, _)] => groups.join(region, outside, differ),
+            [(a, _), (b, _)] => groups.join(a, b, differ),
             _ => None,
         };
-        if joined.is_none() {
+        let sided = material.is_none_or(|material| {
+            piece
+                .regions
+                .iter()
+                .all(|(region, left)| groups.join(*region, outside, *left == material).is_some())
+        });
+        if joined.is_none() || !sided {
             return Ok(None);
         }
     }
@@ -672,7 +837,7 @@ fn selected(
     open.sort_unstable();
     open.dedup();
     if open.len() > MAX_OPEN_REGIONS {
-        return Err(SeveralSets);
+        return Err(Undecided);
     }
     let mut found = None;
     for choice in 0_u32..(1 << open.len()) {
@@ -686,30 +851,31 @@ fn selected(
         let outline = pieces
             .iter()
             .zip(&readings)
-            .filter(|(piece, reading)| {
-                **reading == Reading::Open
-                    && piece
-                        .regions
-                        .iter()
-                        .filter(|region| takes(**region))
-                        .count()
-                        % 2
-                        == 1
+            .filter(|(_, reading)| **reading == Reading::Open)
+            .filter_map(|(piece, _)| {
+                let mut taken = piece.regions.iter().filter(|(region, _)| takes(*region));
+                match (taken.next(), taken.next()) {
+                    (Some((_, left)), None) => Some((piece, *left)),
+                    _ => None,
+                }
             })
-            .map(|(piece, _)| piece)
-            .collect();
+            .collect::<Vec<_>>();
+        let compared = outline.len().checked_mul(outline.len());
+        if !work.charge_walks(compared.and_then(|pairs| pairs.checked_add(pieces.len()))) {
+            return Err(Undecided);
+        }
         match fit(outline, traces, tolerance) {
             Fit::No => {}
             Fit::Yes if found.is_none() => {
                 found = Some((0..regions).filter(|region| takes(*region)).collect());
             }
-            Fit::Yes | Fit::Unclear => return Err(SeveralSets),
+            Fit::Yes | Fit::Unclear => return Err(Undecided),
         }
     }
     Ok(found)
 }
 
-struct SeveralSets;
+struct Undecided;
 
 /// The axis about which each face of the new bodies of a full turn turns.
 pub(in crate::design::profile_select) fn axis_of_new_bodies(
@@ -778,10 +944,12 @@ pub(in crate::design::profile_select) fn turned_regions(
             .iter()
             .map(|piece| piece.seen(mirrored))
             .collect::<Vec<_>>();
-        match selected(&seen, sampled.len(), &traces, tolerance) {
+        let selected = selected(&seen, sampled.len(), &traces, tolerance, &work);
+        resolution.profile_work.note_skips_of(&work);
+        match selected {
             Ok(None) => {}
             Ok(Some(regions)) if shown.is_none() => shown = Some(regions),
-            Ok(Some(_)) | Err(SeveralSets) => return Ok(None),
+            Ok(Some(_)) | Err(Undecided) => return Ok(None),
         }
     }
     let Some(shown) = shown.filter(|shown: &Vec<usize>| {

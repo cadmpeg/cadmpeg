@@ -15,8 +15,9 @@ use crate::design::profiles::PlanarProfileRef;
 use crate::design::revolutions::Revolution;
 
 /// Give `revolution` the axis of its new body when its axis selection states
-/// none and it works in the component of its operands, and return the regions that the body shows when `profile` is a native
-/// pick in a Sketch, with the loss that states the reading.
+/// none, and return the regions that the body shows when `profile` is a native
+/// pick in a Sketch, with the loss that states the reading. A Revolve with an
+/// operand in another component has neither.
 pub(super) fn read(
     revolution: &mut Revolution<'_>,
     profile: &PlanarProfileRef,
@@ -51,7 +52,11 @@ pub(super) fn read(
     let Some(sketch) = resolution.sketches.iter().find(|held| held.id == *sketch) else {
         return Ok(None);
     };
+    let work = scoped.profile_work;
+    let counts = work.counts();
     let shown = cap_regions::turned::turned_regions(sketch, scoped, states, axis)?;
+    work.finish_selection();
+    work.name_counted(&scope.id, counts);
     Ok(shown.map(|shown| {
         let feature = crate::record_ids::neutral_feature_id(scope);
         let loss = crate::loss::F3dLossCode::FeatureProfileTransitionRegionAssumed.note(format!(

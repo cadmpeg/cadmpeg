@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{axis_of_new_bodies, turned_regions};
+use super::{axis_of_new_bodies, selected, turned_regions, Form, Piece};
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profile_select::ScopedExtrudeProfileResolution;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
@@ -9,12 +9,13 @@ use crate::design::test_support::empty_sketch;
 use crate::test_support::history::{delta_state, edge_sample, history};
 use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCone, AsmHistoricalCurveAxis,
-    AsmHistoricalCylinder, AsmHistoricalEdge, AsmHistoricalOptionalCarrierBinding,
-    AsmHistoricalPlane, AsmHistoricalPoint, AsmHistoricalRelation, AsmHistoricalSurfaceAxis,
-    AsmHistoricalTopology, AsmHistory, SharedVec,
+    AsmHistoricalCylinder, AsmHistoricalEdge, AsmHistoricalFaceSample,
+    AsmHistoricalOptionalCarrierBinding, AsmHistoricalPlane, AsmHistoricalPoint,
+    AsmHistoricalRelation, AsmHistoricalTopology, AsmHistory, HistoricalFaceSurface, SharedVec,
 };
 use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::geometry::analytic::{PlaneSurface, SphereSurface, TorusSurface};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
@@ -36,10 +37,16 @@ pub(in crate::design::profile_select) enum Face {
     Cylinder,
     /// With the place of the apex.
     Cone(f64),
-    /// With the place of the center.
-    Torus(f64),
+    /// With the place of the center of the tube, the radius of the tube, and
+    /// whether the face is reversed.
+    Torus(Place, f64, bool),
+    /// With the place of the center, the signed radius, and whether the face is
+    /// reversed.
+    Sphere(f64, f64, bool),
     /// A face with a seam, by the middle of the seam.
     Seamed(Place),
+    /// A face without a seam whose surface is not read.
+    Unread,
 }
 
 /// Each face with the places of its two ends along the axis and off it.
@@ -102,13 +109,34 @@ fn add_surface(topology: &mut AsmHistoricalTopology, surface: i64, face: Face, s
             axis: ALONG,
             half_angle: (start.1 / (start.0 - apex)).atan(),
         }),
-        Face::Torus(center) => topology.surface_axes.push(AsmHistoricalSurfaceAxis {
-            surface,
-            origin: Point3::new(center, 0.0, 0.0),
-            direction: ALONG,
-        }),
-        Face::Seamed(_) => {}
+        Face::Torus(..) | Face::Sphere(..) | Face::Seamed(_) | Face::Unread => {}
     }
+}
+
+const ACROSS: Vector3 = Vector3 {
+    x: 0.0,
+    y: 1.0,
+    z: 0.0,
+};
+
+fn add_sample(topology: &mut AsmHistoricalTopology, slot: i64, face: Face) {
+    let center = |along| Point3::new(along, 0.0, 0.0);
+    let (surface, reversed) = match face {
+        Face::Torus((along, major), minor, reversed) => {
+            let torus = TorusSurface::try_new(center(along), ALONG, ACROSS, major, minor);
+            (HistoricalFaceSurface::Torus(torus.unwrap()), reversed)
+        }
+        Face::Sphere(along, radius, reversed) => {
+            let sphere = SphereSurface::try_new(center(along), ALONG, ACROSS, radius);
+            (HistoricalFaceSurface::Sphere(sphere.unwrap()), reversed)
+        }
+        _ => return,
+    };
+    topology.face_samples.push(AsmHistoricalFaceSample {
+        face: slot,
+        surface,
+        reversed,
+    });
 }
 
 fn add_loops(topology: &mut AsmHistoricalTopology, face: i64, loops: Vec<Vec<i64>>) {
@@ -188,6 +216,7 @@ pub(in crate::design::profile_select) fn add_body(
         }
         let surface = slot + 700;
         add_surface(topology, surface, *face, ends[0]);
+        add_sample(topology, slot, *face);
         topology.faces.push(slot);
         slots.push(slot);
         topology.face_surfaces.push(AsmHistoricalCarrierBinding {
@@ -475,22 +504,151 @@ fn bar_faces(round: Face) -> [Turned; 5] {
 
 /// A bead on the bar and a groove in it have tori with the same ends.
 #[test]
-fn a_torus_that_two_arcs_can_sweep_leaves_the_profile_open() {
-    let faces = bar_faces(Face::Torus(3.0));
-    assert_eq!(shown(&faces, bar(true)), None);
+fn the_sense_of_a_torus_tells_a_bead_from_a_groove() {
+    let faces = |reversed| bar_faces(Face::Torus((3.0, 2.0), 1.0, reversed));
+    assert_eq!(shown(&faces(false), bar(true)).expect("a bead").len(), 3);
+    assert_eq!(shown(&faces(true), bar(true)).expect("a groove").len(), 1);
     assert_eq!(
-        shown(&faces, bar(false)),
+        shown(&faces(false), bar(false)),
         regions(&[&["axis", "left", "right", "upper"], &["round", "upper"]])
+    );
+    assert_eq!(
+        shown(&faces(true), bar(false)),
+        None,
+        "the Sketch lost the arc of the groove"
     );
 }
 
 #[test]
-fn a_torus_about_another_center_leaves_the_profile_open() {
+fn a_torus_about_another_circle_leaves_the_profile_open() {
+    for (center, radius) in [
+        ((3.5, 2.0), 1.0),
+        ((3.0, 1.0), 2.0_f64.sqrt()),
+        ((3.0, 2.0), 1.5),
+    ] {
+        assert_eq!(
+            shown(&bar_faces(Face::Torus(center, radius, false)), bar(false)),
+            None,
+            "{center:?} {radius}"
+        );
+    }
+}
+
+/// The normal of a torus points toward the center of a tube on the other side of
+/// the axis.
+#[test]
+fn an_arc_about_a_center_across_the_axis_sweeps_an_inner_sheet() {
+    let radius = 10.0_f64.sqrt();
+    let [start, end] = [3.0_f64.atan2(1.0), 3.0_f64.atan2(-1.0)];
+    let mut curves = bar(false);
+    curves[4].1 = SketchGeometry::arc(
+        Point2::new(3.0, -1.0),
+        Length::new(radius).unwrap(),
+        Angle::new(start).unwrap(),
+        Angle::new(end).unwrap(),
+    )
+    .unwrap();
+    let faces = |reversed| bar_faces(Face::Torus((3.0, 1.0), radius, reversed));
     assert_eq!(
-        shown(&bar_faces(Face::Torus(3.5)), bar(false)),
-        None,
-        "the center of the arc is at 3"
+        shown(&faces(true), curves.clone()),
+        regions(&[&["axis", "left", "right", "upper"], &["round", "upper"]])
     );
+    assert_eq!(shown(&faces(false), curves), None);
+}
+
+fn quarter(start: Angle, end: Angle) -> (&'static str, SketchGeometry) {
+    let (center, radius) = (Point2::new(4.0, 0.0), Length::new(2.0).unwrap());
+    let arc = SketchGeometry::arc(center, radius, start, end);
+    ("round", arc.unwrap())
+}
+
+#[test]
+fn a_sphere_shows_the_arc_about_its_center() {
+    let curves = vec![
+        line("axis", (0.0, 0.0), (6.0, 0.0)),
+        line("left", (0.0, 2.0), (0.0, 0.0)),
+        line("upper", (4.0, 2.0), (0.0, 2.0)),
+        quarter(Angle::ZERO, Angle::QUARTER_TURN),
+    ];
+    let whole: &[&[&str]] = &[&["axis", "left", "round", "upper"]];
+    for (radius, reversed, expected) in [
+        (2.0, false, regions(whole)),
+        (-2.0, true, regions(whole)),
+        (2.0, true, None),
+        (-2.0, false, None),
+        (2.5, false, None),
+    ] {
+        let faces = [
+            (Face::Plane, [(0.0, 2.0), (0.0, 0.0)]),
+            (Face::Cylinder, [(0.0, 2.0), (4.0, 2.0)]),
+            (
+                Face::Sphere(4.0, radius, reversed),
+                [(4.0, 2.0), (6.0, 0.0)],
+            ),
+        ];
+        assert_eq!(
+            shown(&faces, curves.clone()),
+            expected,
+            "{radius} {reversed}"
+        );
+    }
+}
+
+/// Both halves of a ball have the same circle and the same sphere.
+#[test]
+fn the_sense_of_a_plane_tells_the_halves_of_a_ball() {
+    let curves = vec![
+        line("axis", (2.0, 0.0), (4.0, 0.0)),
+        line("flat", (4.0, 0.0), (4.0, 2.0)),
+        quarter(Angle::QUARTER_TURN, Angle::HALF_TURN),
+    ];
+    let half: [Turned; 2] = [
+        (Face::Plane, [(4.0, 2.0), (4.0, 0.0)]),
+        (Face::Sphere(4.0, 2.0, false), [(4.0, 2.0), (2.0, 0.0)]),
+    ];
+    for (reversed, expected) in [
+        (false, regions(&[&["axis", "flat", "round"]])),
+        (true, None),
+    ] {
+        let mut after = bodies(&[&half]);
+        let plane = PlaneSurface::try_new(Point3::new(4.0, 0.0, 0.0), ALONG, ACROSS);
+        after.face_samples.push(AsmHistoricalFaceSample {
+            face: after.faces[0],
+            surface: HistoricalFaceSurface::Plane(plane.unwrap()),
+            reversed,
+        });
+        in_order(&mut after.face_samples, |row| row.face);
+        assert_eq!(
+            shown_between([bodies(&[]), after], curves.clone(), (0.0, 0.0)),
+            expected,
+            "{reversed}"
+        );
+    }
+}
+
+#[test]
+fn a_face_with_neither_surface_nor_seam_leaves_the_profile_open() {
+    assert_eq!(shown(&bar_faces(Face::Unread), bar(false)), None);
+}
+
+#[test]
+fn a_curve_close_to_the_middle_of_a_seam_does_not_sweep_it() {
+    let faces = bar_faces(Face::Seamed((3.0, 3.004)));
+    assert_eq!(shown(&faces, bar(false)), None);
+}
+
+#[test]
+fn a_spent_work_limit_leaves_the_sets_undecided() {
+    let curve = SketchEntityId::mint("synthetic:test:curve#axis").unwrap();
+    let piece = Piece {
+        curve: &curve,
+        regions: vec![(0, true)],
+        points: vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)],
+        form: Form::Line,
+    };
+    let work = ProfileGeometryWork::with_arrangement_work(0);
+    assert!(selected(&[piece], 1, &[], TOLERANCE, &work).is_err());
+    assert!(work.skipped());
 }
 
 #[test]
