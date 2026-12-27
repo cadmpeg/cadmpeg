@@ -324,3 +324,31 @@ fn a_connection_that_a_stronger_site_deletes_or_puts_first_changes_the_source() 
         });
     }
 }
+
+#[test]
+fn a_selection_that_does_not_settle_is_tallied() {
+    let mut text = String::from("#usda 1.0\ndef \"A\" (\n    variants = {\n        string s0 = \"on\"\n    }\n    variantSets = [");
+    text.push_str("\"s0\", \"s1\", \"s2\", \"s3\", \"s4\", \"s5\", \"s6\"]\n)\n{\n");
+    for set in 0..6 {
+        write!(
+            text,
+            "    variantSet \"s{set}\" = {{\n        \"on\" (\n            variants = {{\n                string s{} = \"on\"\n            }}\n        ) {{\n        }}\n    }}\n",
+            set + 1
+        )
+        .unwrap();
+    }
+    text.push_str("    variantSet \"s6\" = {\n        \"on\" {\n            def \"Last\" {\n            }\n        }\n    }\n}\n");
+    with_stage(&text, |stage| {
+        assert!(stage.find("/A/Last").is_some() || stage.tally.unselected_variants > 0);
+    });
+}
+
+#[test]
+fn an_instance_key_holds_the_strongest_choice_of_each_variant_set() {
+    let text = "#usda 1.0\nclass \"Proto\" (\n    variants = {\n        string size = \"big\"\n    }\n    variantSets = \"size\"\n)\n{\n    variantSet \"size\" = {\n        \"big\" {\n        }\n        \"small\" {\n        }\n    }\n}\ndef \"I1\" (\n    instanceable = true\n    references = </Proto>\n)\n{\n}\ndef \"I2\" (\n    instanceable = true\n    references = </Proto>\n    variants = {\n        string size = \"small\"\n    }\n)\n{\n}\n";
+    with_stage(text, |stage| {
+        let key = |path| stage.find(path).unwrap().instance_key.clone();
+        assert!(key("/I1").is_some());
+        assert_ne!(key("/I1"), key("/I2"));
+    });
+}

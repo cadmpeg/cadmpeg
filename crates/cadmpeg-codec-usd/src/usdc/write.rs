@@ -8,7 +8,7 @@
 //! arrays of 16 or more elements are compressed (spec §9.7).
 
 mod encode;
-mod values;
+pub(super) mod values;
 
 type FastMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::identity_hash::FastBuildHasher>;
 

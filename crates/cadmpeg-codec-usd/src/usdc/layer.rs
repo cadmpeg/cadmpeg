@@ -724,3 +724,6 @@ pub(super) fn build(
     };
     Ok((layer, unread))
 }
+
+#[cfg(test)]
+mod tests;

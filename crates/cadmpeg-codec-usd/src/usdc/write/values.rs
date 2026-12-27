@@ -41,7 +41,7 @@ pub(super) mod ty {
     pub(in crate::usdc) const PAYLOAD_LIST_OP: u8 = 55;
 }
 
-pub(super) fn rep(ty: u8, payload: u64, array: bool, inlined: bool) -> u64 {
+pub(in crate::usdc) fn rep(ty: u8, payload: u64, array: bool, inlined: bool) -> u64 {
     let mut out = (u64::from(ty) << TYPE_SHIFT) | payload;
     if array {
         out |= ARRAY_BIT;
