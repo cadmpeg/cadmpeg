@@ -635,17 +635,6 @@ pub(crate) fn decode_two_chart_second_coordinate(
     ieee7_dict(data, offset, head)
 }
 
-pub(crate) fn decode_datum_outline_coordinate(
-    data: &[u8],
-    offset: usize,
-    cache: &ScalarCache,
-) -> Option<(f64, usize)> {
-    if matches!(data.get(offset), Some(0x45 | 0x5c)) {
-        return None;
-    }
-    decode_second_coordinate_lane(data, offset, cache)
-}
-
 fn decode_second_coordinate_lane(
     data: &[u8],
     offset: usize,
