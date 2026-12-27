@@ -12,7 +12,7 @@ use cadmpeg_core::{CodecError, ContainerEntry};
 use crate::compression::{deflate_writer, zstd_writer, PROBE_BYTES};
 
 use locate::Sole;
-use records::{directory_signature_len, CentralHeader, EndRecord, LocalHeader, Zip64End};
+use records::{CentralHeader, EndRecord, LocalHeader, Zip64End};
 
 mod admission;
 mod entry;
@@ -395,7 +395,6 @@ impl<'a> ArchiveSnapshot<'a> {
                     admitted.entry_count,
                 )
             };
-        let mut names = BTreeSet::new();
         let mut entries = Vec::new();
         let mut central = archive_central_start;
         for ordinal in 0..central_entry_count {
@@ -413,11 +412,6 @@ impl<'a> ArchiveSnapshot<'a> {
                     index::declaration_name(root.window(), central, admitted.entries_end)?;
                 (name.into(), error)
             };
-            if !names.insert(name.clone().into_owned()) && !repeats {
-                return Err(CodecError::malformed(format_args!(
-                    "duplicate ZIP entry name {name}"
-                )));
-            }
             let admission = entry::read(
                 root.window(),
                 central,
@@ -746,10 +740,10 @@ impl<'a> ArchiveSnapshot<'a> {
         match entry.compression {
             ZipCompression::Zstd => zstd_writer(ctx, source, spec),
             ZipCompression::Deflate => {
-                let (writer, exhausted) = deflate_writer(ctx, source, spec, |error| {
+                let (writer, consumed) = deflate_writer(ctx, source, spec, |error| {
                     CodecError::malformed(format_args!("cannot inflate {}: {error}", entry.name))
                 })?;
-                if !exhausted {
+                if consumed != source.window().len() {
                     return Err(CodecError::malformed(
                         "raw-DEFLATE member does not exhaust its declared ZIP payload",
                     ));
@@ -857,13 +851,9 @@ fn directory_admission(
     bytes: &[u8],
 ) -> Result<Admission<DirectoryPreflight>, CodecError> {
     let (start, tail) = locate::footer(bytes);
-    let (candidates, zip64_records) = locate::candidates(tail, start);
-    let mut search = DirectorySearch {
-        zip64_records,
-        central_headers: None,
-    };
+    let (candidates, mut zip64_records) = locate::candidates(tail, start);
     let directory = locate::sole(&candidates, |candidate| {
-        match central_directory_inventory(ctx, bytes, candidate, &mut search) {
+        match central_directory_inventory(ctx, bytes, candidate, &mut zip64_records) {
             Err(error @ CodecError::ResourceLimit(_)) => Err(error),
             directory => Ok(directory),
         }
@@ -881,31 +871,6 @@ fn directory_admission(
     }
 }
 
-struct DirectorySearch {
-    zip64_records: locate::Zip64Records,
-    central_headers: Option<Vec<usize>>,
-}
-
-impl DirectorySearch {
-    fn central_header(&mut self, bytes: &[u8], start: u64, end: u64) -> Option<u64> {
-        if end > u64_from_index(bytes.len()) {
-            return None;
-        }
-        let headers = self.central_headers.get_or_insert_with(|| {
-            bytes
-                .windows(4)
-                .enumerate()
-                .filter(|(_, window)| *window == b"PK\x01\x02")
-                .map(|(offset, _)| offset)
-                .collect()
-        });
-        headers
-            .get(headers.partition_point(|&offset| u64_from_index(offset) < start))
-            .map(|&offset| u64_from_index(offset))
-            .filter(|offset| offset + 4 <= end)
-    }
-}
-
 fn central_header_at(bytes: &[u8], offset: u64) -> Option<(CentralHeader, u64)> {
     let header = CentralHeader::read(locate::bytes_at(bytes, offset))?;
     Some((header, offset + u64_from_index(header.len())))
@@ -915,61 +880,25 @@ fn central_directory_inventory(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
     candidate: &locate::Candidate,
-    search: &mut DirectorySearch,
+    zip64_records: &mut locate::Zip64Records,
 ) -> Result<DirectoryPreflight, CodecError> {
+    let mut source = probe::SeekBytes {
+        ctx,
+        source: &mut std::io::Cursor::new(bytes),
+    };
     let claim = candidate
-        .claim(
-            &mut probe::SeekBytes {
-                ctx,
-                source: &mut std::io::Cursor::new(bytes),
-            },
-            &mut search.zip64_records,
-        )?
+        .claim(&mut source, zip64_records)?
         .ok_or_else(|| CodecError::malformed("ZIP64 end record is absent"))?;
-    let canonical_start = claim
-        .end
-        .checked_sub(claim.size)
-        .ok_or_else(|| CodecError::malformed("ZIP directory size exceeds archive"))?;
-    let entries_start =
-        if claim.entries == 0 || signature_at(bytes, canonical_start) == Some(*b"PK\x01\x02") {
-            canonical_start
-        } else {
-            search
-                .central_header(bytes, claim.position, claim.end)
-                .ok_or_else(|| CodecError::malformed("ZIP central header is absent"))?
-        };
-    let mut offset = entries_start;
-    for _ in 0..claim.entries {
-        (_, offset) = central_header_at(bytes, offset)
-            .ok_or_else(|| CodecError::malformed("ZIP central header is absent"))?;
-        if offset > claim.end {
-            return Err(CodecError::malformed(
-                "ZIP central record exceeds directory",
-            ));
-        }
-    }
-    let entries_end = offset;
-    let declared_end = entries_start
-        .checked_add(claim.size)
-        .ok_or_else(|| CodecError::malformed("ZIP declared directory end overflows"))?;
-    if offset < declared_end {
-        if let Some(length) = directory_signature_len(locate::bytes_at(bytes, offset)) {
-            offset += u64_from_index(length);
-        }
-    }
-    if offset != declared_end {
-        return Err(CodecError::malformed(
-            "ZIP directory count and declared size disagree",
-        ));
-    }
+    let extent = locate::frame_directory(&mut source, &claim, |_, _, _, _| Ok(()))?
+        .ok_or_else(|| CodecError::malformed("ZIP central header is absent"))?;
     Ok(DirectoryPreflight {
         end_record: usize::try_from(candidate.end)
             .map_err(|_| CodecError::malformed("ZIP end record offset does not fit memory"))?,
-        central_start: entries_start,
-        archive_offset: entries_start.checked_sub(claim.position),
+        central_start: extent.start,
+        archive_offset: extent.archive_offset,
         entry_count: usize::try_from(claim.entries)
             .map_err(|_| CodecError::malformed("ZIP entry count exceeds memory"))?,
-        entries_end,
+        entries_end: extent.entries_end,
     })
 }
 
@@ -1059,10 +988,6 @@ pub struct PhysicalSpan {
     pub end: u64,
     /// Structural role, including an owning entry where applicable.
     pub role: ZipSpanRole,
-}
-
-fn signature_at(bytes: &[u8], offset: u64) -> Option<[u8; 4]> {
-    locate::bytes_at(bytes, offset).first_chunk().copied()
 }
 
 fn push_region(regions: &mut Vec<PhysicalSpan>, start: u64, end: u64, role: ZipSpanRole) {

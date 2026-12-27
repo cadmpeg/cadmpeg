@@ -9,8 +9,8 @@ use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::u64_from_index;
 
-use super::records::{directory_signature_len, EndRecord, Zip64End, Zip64Locator};
-use crate::layout::{digital_signature, end_record, zip64_end, zip64_locator};
+use super::records::{directory_signature_len, CentralHeader, EndRecord, Zip64End, Zip64Locator};
+use crate::layout::{central_header, digital_signature, end_record, zip64_end, zip64_locator};
 
 pub(crate) const FOOTER_WINDOW: usize = zip64_locator::LEN + end_record::LEN + 65_535;
 
@@ -148,6 +148,106 @@ pub(crate) fn sole<T, E>(
         Some(directory) => Sole::One(directory),
         None => Sole::Absent(refusal),
     })
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct DirectoryExtent {
+    pub(crate) start: u64,
+    pub(crate) entries_end: u64,
+    pub(crate) archive_offset: Option<u64>,
+}
+
+/// Resolves `claim` to its central-directory entries span (including prefixed
+/// signed ZIPs), invoking `visit` per header; retries reset at `index = 0`.
+pub(crate) fn frame_directory<S: ZipBytes>(
+    source: &mut S,
+    claim: &DirectoryClaim,
+    mut visit: impl FnMut(&mut S, u64, u64, &CentralHeader) -> Result<(), S::Error>,
+) -> Result<Option<DirectoryExtent>, S::Error> {
+    let mut try_span =
+        |start: u64, end: u64, allow_sig: bool| -> Result<Option<DirectoryExtent>, S::Error> {
+            Ok(
+                frame_span(source, start, end, claim.entries, allow_sig, &mut visit)?.map(
+                    |entries_end| DirectoryExtent {
+                        start,
+                        entries_end,
+                        archive_offset: start.checked_sub(claim.position),
+                    },
+                ),
+            )
+        };
+    if let Some(start) = claim.end.checked_sub(claim.size) {
+        if let Some(extent) = try_span(start, claim.end, true)? {
+            return Ok(Some(extent));
+        }
+    }
+    if let Some(at) = claim
+        .position
+        .checked_add(claim.size)
+        .filter(|at| *at < claim.end)
+    {
+        if signature_ends_at(source, at, claim.end)? {
+            if let Some(extent) = try_span(claim.position, at, false)? {
+                return Ok(Some(extent));
+            }
+        }
+    }
+    for (start, entries_end) in before_signature(source, claim.size, claim.end)? {
+        if let Some(extent) = try_span(start, entries_end, false)? {
+            return Ok(Some(extent));
+        }
+    }
+    Ok(None)
+}
+
+fn frame_span<S: ZipBytes>(
+    source: &mut S,
+    start: u64,
+    end: u64,
+    count: u64,
+    allow_signature: bool,
+    visit: &mut impl FnMut(&mut S, u64, u64, &CentralHeader) -> Result<(), S::Error>,
+) -> Result<Option<u64>, S::Error> {
+    let prefix = u64_from_index(central_header::LEN);
+    if count
+        .checked_mul(prefix)
+        .is_none_or(|size| size > end - start)
+    {
+        return Ok(None);
+    }
+    let mut position = start;
+    for index in 0..count {
+        if end - position < prefix {
+            return Ok(None);
+        }
+        let Some((header, next)) =
+            CentralHeader::read(&source.read(position, central_header::LEN)?)
+                .and_then(|header| {
+                    Some((header, position.checked_add(u64_from_index(header.len()))?))
+                })
+                .filter(|(_, next)| *next <= end)
+        else {
+            return Ok(None);
+        };
+        visit(source, index, position, &header)?;
+        position = next;
+    }
+    if position == end || (allow_signature && signature_ends_at(source, position, end)?) {
+        return Ok(Some(position));
+    }
+    Ok(None)
+}
+
+fn signature_ends_at<S: ZipBytes>(
+    source: &mut S,
+    position: u64,
+    end: u64,
+) -> Result<bool, S::Error> {
+    if end - position < u64_from_index(digital_signature::LEN) {
+        return Ok(false);
+    }
+    let length = directory_signature_len(&source.read(position, digital_signature::LEN)?);
+    Ok(length.and_then(|length| position.checked_add(u64_from_index(length))) == Some(end))
 }
 
 pub(crate) fn before_signature<S: ZipBytes>(
