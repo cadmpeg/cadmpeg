@@ -55,7 +55,8 @@ for expanded, suffix in [(False, "Lists"), (True, "Objects")]:
     else:
         array.PlacementList = frames
         array.ScaleList = [(1, 1, 1), (2, 2, 2), (3, 3, 3)]
-    array.VisibilityList = [True, False, True]
+    if array.setElementVisible("1", False) != 1:
+        raise RuntimeError("the second element was not hidden")
     follows = link("Follows" + suffix, array, placement(y=20))
     link("Overrides" + suffix, array, placement(y=20), False)
     link("Third" + suffix, follows, placement(z=30))
