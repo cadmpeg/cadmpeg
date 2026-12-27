@@ -33,7 +33,7 @@ use super::refusal::ApplicationError;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FileDestination {
     pub(crate) path: PathBuf,
-    pub(super) overwrite: bool,
+    pub(crate) overwrite: bool,
 }
 
 impl FileDestination {
@@ -691,7 +691,7 @@ fn parent_dir(output: &Path) -> &Path {
         .unwrap_or_else(|| Path::new("."))
 }
 
-pub(super) fn write_plan_atomic(
+pub(crate) fn write_plan_atomic(
     output: &Path,
     plan: ExportPlan,
     spool: Option<PayloadSpool>,
@@ -770,7 +770,7 @@ pub(super) fn write_plan_atomic(
     Ok((report, vec![written]))
 }
 
-pub(super) fn persist_decode_sidecar(
+pub(crate) fn persist_decode_sidecar(
     cadir_path: &Path,
     cadir_sha256: &Sha256Digest,
     origin: &LoadOrigin,

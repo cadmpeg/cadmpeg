@@ -144,6 +144,8 @@ impl NativeOption {
 /// A text of white space only, the empty text included.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
 pub struct BlankText(String);
 
 one_zero_wrapper!(BlankText);

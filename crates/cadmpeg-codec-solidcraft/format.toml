@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+id = "solidcraft"
+name = "SolidCraft"
+scopes = ["solidcraft"]
+codec = "SolidcraftCodec"
+extensions = ["sc", "solidcraft"]
+built_by_hand = true
+
+[write]
+extensions = ["solidcraft", "sc"]
+binary = true

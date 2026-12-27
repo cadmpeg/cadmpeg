@@ -46,7 +46,7 @@ mod motion_link;
 pub(crate) mod occurrence_transfer;
 pub(crate) mod parameter_scope;
 mod path_feature;
-mod path_pattern;
+pub(crate) mod path_pattern;
 mod pattern;
 pub(crate) mod pipe;
 pub(in crate::design) mod point_data;
