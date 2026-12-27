@@ -259,12 +259,12 @@ fn a_datum_in_place_holds_its_data_and_the_features_in_it() {
         }
         reader.open.push(("moExtrusion_c".into(), 10));
         reader.p = 30;
-        assert_eq!(reader.closed_datum(), None);
+        assert_eq!(reader.closed_datum(30), None);
         reader.note_nested("moRefPlane_c", 20);
-        let datum = reader.closed_datum();
+        let datum = reader.closed_datum(30);
         reader.p = 40;
         reader.note_nested("moICE_c", 32);
-        assert_eq!(reader.closed_datum(), None);
+        assert_eq!(reader.closed_datum(40), None);
         reader.p = 44;
         reader.extend_datum(datum);
         let nested = reader.nested_features.iter();
@@ -296,5 +296,29 @@ fn a_face_of_a_macro_feature_has_an_identity() {
         assert_eq!((hop.fid, hop.ts), (33, 7));
         assert_eq!(hop.own, [14_u32, 16].map(u32::to_le_bytes).concat());
         assert!(hop.unlisted());
+    });
+}
+
+/// The objects of the features that hold a plane can end with it. Its data follow them.
+#[test]
+fn a_datum_that_ends_with_its_holders_takes_the_data_after_them() {
+    crate::test_support::carchive::read_with(&[0; 64], None, |reader| {
+        for (at, number) in [(2, 20), (10, 21), (20, 22)] {
+            reader.feature_numbers.insert(at, number);
+        }
+        reader.open.push(("moExtrusion_c".into(), 2));
+        reader.open.push(("moProfileFeature_c".into(), 10));
+        reader.p = 30;
+        reader.note_nested("moRefPlane_c", 20);
+        reader.open.pop();
+        reader.note_nested("moProfileFeature_c", 10);
+        let datum = reader.closed_datum(30);
+        assert_eq!(reader.closed_datum(29), None);
+        reader.p = 44;
+        reader.extend_datum(datum);
+        let nested = reader.nested_features.iter();
+        let nested = nested.map(|inner| (inner.parent, inner.at, inner.end, inner.headed));
+        let expected = [(21, 20, 44, true), (20, 10, 30, false)];
+        assert_eq!(nested.collect::<Vec<_>>(), expected);
     });
 }
