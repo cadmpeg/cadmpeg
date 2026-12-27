@@ -252,24 +252,17 @@ fn open_workspace<'a>(
         .ok())
 }
 
-/// What `read` gives of the workspace, or a loss that names `what`. A resource
-/// limit and an I/O error end the decode.
+/// What `read` gives of the workspace, or a loss that names `what`.
 fn workspace_part<T>(
     what: &str,
     read: Result<T, CodecError>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Option<T>, CodecError> {
-    match read {
-        Ok(value) => Ok(Some(value)),
-        Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => Err(error),
-        Err(error) => {
-            losses.push(
-                Shapr3dLossCode::WorkspaceUnreadable
-                    .note(format!("`workspace` {what} could not be read: {error}")),
-            );
-            Ok(None)
-        }
-    }
+    Shapr3dLossCode::WorkspaceUnreadable.optional(
+        read,
+        format_args!("`workspace` {what} could not be read"),
+        losses,
+    )
 }
 
 /// The history tables that the bodies, the items and the timeline share.

@@ -140,17 +140,11 @@ fn row_json(
     let Some(text) = row.get_text(column) else {
         return Ok(None);
     };
-    match ctx.parse_json_value(&text, operation) {
-        Ok(value) => Ok(Some(value)),
-        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-        Err(error) => {
-            losses.push(
-                Shapr3dLossCode::SketchRowUnreadable
-                    .note(format!("{operation} of {subject} unreadable: {error}")),
-            );
-            Ok(None)
-        }
-    }
+    Shapr3dLossCode::SketchRowUnreadable.optional(
+        ctx.parse_json_value(&text, operation),
+        format_args!("{operation} of {subject} unreadable"),
+        losses,
+    )
 }
 
 fn row_vec3(row: &Row<'_, '_>, columns: [&str; 3], scale: f64) -> Option<Vector3> {
