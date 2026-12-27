@@ -632,3 +632,6 @@ fn legacy_assembly_alignment(
     }
     Ok(Some(alignment))
 }
+
+#[cfg(test)]
+mod tests;
