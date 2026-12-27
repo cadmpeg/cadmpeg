@@ -5,6 +5,7 @@ mod planar_domains;
 
 use cadmpeg_core::convert::f32_from_f64;
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_core::error::readable;
 use cadmpeg_ir::topology::FaceLoops;
 
 type StandardProcedureOutputs = Result<
@@ -1078,7 +1079,7 @@ fn emit_standard_extrusion_definition(
     }
     let definition = ExtrusionSurfaceConstruction::legacy(
         directrix_id,
-        Some(parameter_range.into()),
+        Some(parameter_range),
         direction.into(),
         None,
         None,
@@ -2048,7 +2049,7 @@ fn try_decode_standard_populations<'a>(
             remap: &remap,
             ctx,
         };
-        match merged
+        let rewritten = merged
             .ir
             .geometry
             .extend_rewritten(population.geometry, &mut rewriter)
@@ -2058,11 +2059,9 @@ fn try_decode_standard_populations<'a>(
                     .model
                     .extend_rewritten(population.model, &mut rewriter)
             })
-            .map_err(CodecError::from)
-        {
-            Ok(()) => {}
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-            Err(_) => return Ok(None),
+            .map_err(CodecError::from);
+        if readable(rewritten)?.is_none() {
+            return Ok(None);
         }
         if let Err(error) = merge_standard_population_annotations(
             &mut merged.annotations,

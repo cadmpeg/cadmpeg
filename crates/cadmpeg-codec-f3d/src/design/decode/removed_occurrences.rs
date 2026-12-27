@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::products::Occurrence;
@@ -426,11 +427,7 @@ struct RegisteredRecord<'a> {
 impl<'a> StreamRemovals<'a> {
     /// Read the records `removals`, which [`remove_records`] gives.
     fn read(&self, removals: &BTreeSet<u64>, out: &mut Removals) -> Result<(), CodecError> {
-        let index = match RecordIndex::new(self.bytes, self.meta) {
-            Ok(index) => Some(index),
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-            Err(_) => None,
-        };
+        let index = readable(RecordIndex::new(self.bytes, self.meta))?;
         let starts = index
             .iter()
             .flat_map(RecordIndex::frames)

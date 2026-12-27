@@ -22,6 +22,7 @@ use cadmpeg_f3d_native::records::feature::fixed_parameters::DesignFixedExtrudeSc
 use cadmpeg_f3d_native::records::feature::fixed_parameters::DesignFixedFilletGroup;
 use cadmpeg_f3d_native::records::feature::fixed_parameters::DesignFixedFilletParameters;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::parameters::DesignParameter;
 use cadmpeg_f3d_native::records::parameters::DesignParameterOwner;
 use cadmpeg_ir::scalar::{NonZeroReal, PositiveReal};
@@ -547,12 +548,7 @@ pub(super) fn exact_fixed_chamfer_parameters(
     if design_feature_family(&scope.kind()) != Some(DesignFeatureFamily::Chamfer) {
         return None;
     }
-    let stream = native_stream(&scope.id);
-    if parameter_owners.iter().any(|owner| {
-        stream.is_some()
-            && native_stream(owner.id()) == stream
-            && owner.scope_record_index() == scope.record_index
-    }) {
+    if scope.owners_among(parameter_owners).next().is_some() {
         return None;
     }
     let mut lanes = [None; 2];
@@ -637,17 +633,9 @@ pub(super) fn revolve_angle_owner<'a>(
     local_ordinal: u32,
     rule: RevolveAngleRule,
 ) -> Option<&'a DesignParameterOwner> {
-    let mut candidates = parameter_owners.iter().filter(|owner| {
-        native_stream(owner.id()) == native_stream(&scope.id)
-            && owner.scope_record_index() == scope.record_index
-            && scope
-                .reference_members()
-                .values()
-                .any(|value| value == &owner.record_index())
-            && record_index.is_none_or(|index| owner.record_index() == index)
+    sole(scope.referenced_owners(parameter_owners).filter(|owner| {
+        record_index.is_none_or(|index| owner.record_index() == index)
             && owner.local_ordinal() == local_ordinal
             && rule.admits(owner.evaluated_value().get())
-    });
-    let angle = candidates.next()?;
-    candidates.next().is_none().then_some(angle)
+    }))
 }

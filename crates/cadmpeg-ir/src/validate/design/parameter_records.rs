@@ -4,6 +4,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::CodecError;
+
 use crate::attributes::AttributeValue;
 use crate::design::container::Container;
 use crate::design::feature::FeatureOperation;
@@ -19,7 +22,11 @@ type NameKey<'a> = (&'a str, Option<(&'static str, &'a str)>, &'a str);
 
 type PositionKey<'a> = (&'a str, Option<(&'static str, &'a str)>, u32);
 
-pub(super) fn check_parameter_records(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
+pub(super) fn check_parameter_records(
+    ctx: &DecodeContext<'_>,
+    index: &DesignRecords<'_>,
+    findings: &mut Vec<Finding>,
+) -> Result<(), CodecError> {
     let design = &index.ir.design;
     let cells: BTreeSet<&str> = design
         .spreadsheets
@@ -78,7 +85,7 @@ pub(super) fn check_parameter_records(index: &DesignRecords<'_>, findings: &mut 
         }
     }
     if !unnamed.is_empty() {
-        let sketch_bound = super::dimensions::sketch_constraint_bindings(index);
+        let sketch_bound = super::dimensions::sketch_constraint_bindings(ctx, index)?;
         for id in unnamed {
             if !sketch_bound.contains(id) {
                 super::error(
@@ -124,6 +131,7 @@ pub(super) fn check_parameter_records(index: &DesignRecords<'_>, findings: &mut 
         }
     }
     check_spreadsheets(index, findings);
+    Ok(())
 }
 
 fn owner_key(owner: &ParameterOwner) -> (&'static str, &str) {

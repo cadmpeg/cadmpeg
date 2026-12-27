@@ -9,7 +9,7 @@ use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::surface_payloads::BlendSurfacePayload;
 use cadmpeg_ir::geometry::{ProceduralSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::CurveId;
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::topology::IncreasingParameterInterval;
 
 use super::curve::CurveChart;
 use super::surface::canal::{CanalChart, CanalSupport, SupportChart};
@@ -326,7 +326,7 @@ impl<'ir> Carrier<'ir> {
                 let stated = procedural.directrix_carrier_interval().or_else(|| {
                     extrusion
                         .parameter_interval()
-                        .map(FiniteVector::finite_components)
+                        .map(IncreasingParameterInterval::finite_endpoints)
                 });
                 if let Some([start, end]) = stated {
                     low = low.max(start.get());

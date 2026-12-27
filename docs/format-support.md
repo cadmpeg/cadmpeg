@@ -93,6 +93,7 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | Ansys SpaceClaim and Discovery                     | L0    |
 | AutoCAD `.dxf`                                     | L0    |
 | Graphisoft ArchiCAD `.pln` and `.pla`              | L0    |
+| SolveSpace `.slvs`                                 | L0    |
 
 <!-- /generated: ladder-table -->
 
@@ -1313,6 +1314,31 @@ Content detection for modern `ROF FDB ` v2 and legacy `MM`/`mm`/`WW` `ArchiCAD` 
 - **Write:** None.
 
 See [`formats/pln.md`](formats/pln.md) and [`formats/pln-open-items.md`](formats/pln-open-items.md).
+
+## SolveSpace `.slvs`
+
+**Container and kernel:** Plain-text parametric CAD file opening with the three-byte prefix `B1 B2 B3` followed by `SolveSpaceREVa` and a line terminator (`LF` or `CRLF`). Records are line-oriented `Key=Value` blocks terminated by `AddGroup`, `AddParam`, `AddRequest`, `AddEntity`, `AddConstraint`, `AddStyle`, `AddSurface`, and `AddCurve`. Internal lengths are stored in millimeters.
+
+<!-- generated: dialects slvs -->
+
+**Ladder: L0.**
+
+| Dialect        | Read     | Write |
+| -------------- | -------- | ----- |
+| `slvs:rev-a`   | detected | none  |
+| `slvs:unknown` | refused  | none  |
+
+<!-- /generated: dialects slvs -->
+
+Header detection for `SolveSpaceREVa`, bounded framing of all eight record families (including multiline `Group.remap={...}` blocks), metadata and external link asset extraction, analytic line/circle/arc entity curve validation in millimeters, and explicit pending losses establish L0. Parametric history, constraint semantics, and cached NURBS surface/curve transfer block higher levels. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Header and framing:** Detects the exact `B1 B2 B3` + `SolveSpaceREVa` + `LF`/`CRLF` signature and rejects arbitrary text prefixes, UTF-8-reencoded prefixes, and unrecognized revisions. Parses `Group`, `Param`, `Request`, `Entity`, `Constraint`, `Style`, `Surface`, and `Curve` records under line, record, remap, and work-budget ceilings (`slvs/body.scan-capped`). Reports malformed fields, non-UTF-8 lines, duplicate entity handles, or unterminated blocks as `slvs/container.noncanonical` and unrecognized line prefixes or `Add*` commands as `slvs/record.unknown`.
+- **Metadata, links, and analytic curves:** Records revision, millimeter units, record counts, type-code breakdowns, suppressed/linked group counts, and cached surface/curve control and sample counts in `SourceMeta` attributes. Emits linked external `.slvs` paths as external `Asset` entries alongside a root `ProductDefinition` (`slvs/link.unresolved`). Validates non-construction line-segment (`11000`), circle (`13000`), and circular-arc (`14000`) entity curves using unit-quaternion normal frames and millimeter coordinates. Reports pending design-history (`slvs/design.decode-pending`), constraint (`slvs/constraints.decode-pending`), cached surface (`slvs/surface.decode-pending`), cached/entity curve (`slvs/curve.decode-pending`), and style (`slvs/style.decode-pending`) transfer.
+- **Write:** None.
+
+See [`formats/slvs.md`](formats/slvs.md) and [`formats/slvs-open-items.md`](formats/slvs-open-items.md).
 
 ## Maintaining these profiles
 

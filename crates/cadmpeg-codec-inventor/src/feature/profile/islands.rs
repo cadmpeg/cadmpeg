@@ -84,7 +84,7 @@ impl ProfileIndex<'_> {
         let affects = |curve| affects_loops(curve, &curves, &involved, selected, nested);
         let outside = self.by_id.values().any(|entity| {
             entity.sketch == sketch.id
-                && !entity.construction
+                && !entity.is_construction()
                 && !entity.is_point()
                 && !self.non_curves.contains(entity.id.as_str())
                 && !used.contains(&entity.id)

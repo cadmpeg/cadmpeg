@@ -46,19 +46,14 @@ use crate::units::FinitePoint3;
 
 fn pick(key: u32, entity: EntityRef) -> Picked {
     Picked {
-        target: PickTarget::Entity(TopoName::Generated {
+        resolved: Some(vec![entity]),
+        ..Picked::new(PickTarget::Entity(TopoName::Generated {
             kind: NameKind::Face,
             feature: fixture::feature("extrude"),
             role: None,
             generator: None,
             index: Some(key),
-        }),
-        context: None,
-        native: None,
-        domain: None,
-        witness: None,
-        resolved: Some(vec![entity]),
-        resolution: None,
+        }))
     }
 }
 

@@ -114,7 +114,11 @@ fn a_parameter_that_names_a_size_drives_the_operation() {
     assert_eq!(steps[0]["value"]["angle"], bound("lean"));
     assert_eq!(
         steps[1]["value"]["delta"],
-        json!([bound("size"), negated("wide"), literal(4.0)])
+        json!([
+            bound("size"),
+            negated("wide"),
+            bound("9%3Alength%202%20size")
+        ])
     );
     assert_eq!(
         value(9)["transformation"]["steps"][0]["value"]["factors"]["value"],
