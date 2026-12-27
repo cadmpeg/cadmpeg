@@ -105,12 +105,8 @@ fn assert_apex_trimmed(label: &str, ir: &CadIr) {
     );
 }
 
-fn assert_apex_kept_out(label: &str, ir: &CadIr) {
-    assert_kept_out(
-        label,
-        ir,
-        &format!("{KEPT_OUT}surface test:band:surface#band: {UNCOVERED}"),
-    );
+fn assert_apex_kept_out(label: &str, ir: &CadIr, reason: &str) {
+    assert_kept_out(label, ir, reason);
     assert_no_loss_of(label, ir, RhinoLossCode::WriterApexTrimAdded);
 }
 
@@ -156,7 +152,7 @@ fn a_cone_sector_whose_lines_meet_off_the_apex_keeps_its_loss() {
     let off = Point3::new(1.0e-3, 0.0, apex().z);
     let tolerance = cadmpeg_ir::scalar::PositiveLength::new(1.0e-2).expect("a tolerance");
     run_lines_through_apex(&mut ir, off, Some(tolerance));
-    assert_apex_kept_out("lines off the apex", &ir);
+    assert_apex_kept_out("lines off the apex", &ir, OPEN_LOOP);
 }
 
 #[test]
@@ -174,7 +170,7 @@ fn a_cone_sector_with_a_hole_keeps_its_loss() {
         },
     );
     ir.finalize();
-    assert_apex_kept_out("sector with a hole", &ir);
+    assert_apex_kept_out("sector with a hole", &ir, OPEN_LOOP);
 }
 
 #[test]
@@ -238,7 +234,7 @@ fn a_cone_sector_whose_lines_meet_at_two_apex_vertices_keeps_its_loss() {
         .expect("the line down");
     fall.ends = Some(EdgeEnds::new(id("vertex", "start"), id("vertex", "twin")));
     ir.finalize();
-    assert_apex_kept_out("two apex vertices", &ir);
+    assert_apex_kept_out("two apex vertices", &ir, OPEN_LOOP);
 }
 
 #[test]
@@ -284,7 +280,11 @@ fn a_loop_that_meets_at_the_apex_twice_keeps_its_loss() {
         "pair",
         uses.into_iter().map(|(key, sense)| (key, key, sense, key)),
     );
-    assert_apex_kept_out("two apex meetings", &ir);
+    assert_apex_kept_out(
+        "two apex meetings",
+        &ir,
+        "coedge test:band:coedge#climb starts",
+    );
 }
 
 #[test]
@@ -319,7 +319,11 @@ fn a_cone_sector_whose_lines_pass_the_apex_keeps_its_loss() {
     let past = Point3::new(0.0, 0.0, apex().z - 5.0e-4);
     run_lines_through_apex(&mut ir, past, None);
     ir.finalize();
-    assert_apex_kept_out("lines past the apex", &ir);
+    assert_apex_kept_out(
+        "lines past the apex",
+        &ir,
+        "at or past the apex of its cone",
+    );
 }
 
 #[test]
@@ -363,7 +367,7 @@ fn a_cone_sector_whose_apex_identity_is_taken_keeps_its_loss() {
         ));
     }
     for (label, ir) in cases {
-        assert_apex_kept_out(&format!("taken {label}"), &ir);
+        assert_apex_kept_out(&format!("taken {label}"), &ir, OPEN_LOOP);
     }
 }
 
@@ -389,5 +393,5 @@ fn a_cone_sector_whose_loop_states_a_vertex_use_keeps_its_loss() {
         )
         .expect("a ring"),
     );
-    assert_apex_kept_out("sector with a vertex use", &ir);
+    assert_apex_kept_out("sector with a vertex use", &ir, OPEN_LOOP);
 }
