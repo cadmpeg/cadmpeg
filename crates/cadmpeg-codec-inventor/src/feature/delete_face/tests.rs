@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
-use crate::feature::node::Nodes;
-use crate::feature::tests::{reference_list, test_feature, test_label, test_property};
+use crate::feature::tests::{reference_list, test_feature, test_property};
 use std::collections::HashMap;
 
 fn types() -> HashMap<u32, &'static str> {
@@ -48,50 +47,44 @@ fn source() -> PmDcFeature {
     test_feature(0, 4, &[(0, 20), (1, 21), (2, 22), (3, 23)])
 }
 
-fn placed(source: &PmDcFeature) -> Nodes<'static> {
-    crate::test_support::records::read(vec![(
-        crate::test_support::records::feature(
-            "inventor:design:feature#generated",
-            &source.id(),
-            "DeleteFace",
-        ),
-        None,
-    )])
-}
-
-fn inventory(source: PmDcFeature, class: ClassId, pair: (bool, bool)) -> FeatureInventory {
-    let mut inventory = FeatureInventory {
-        features: vec![source],
-        labels: vec![test_label(0, 1, class, &[])],
-        properties: properties(pair.0, pair.1),
-        ..Default::default()
-    };
-    inventory.record_types.insert(
-        crate::feature::tests::segment(),
-        types()
-            .into_iter()
-            .map(|(ordinal, type_id)| (ordinal, Some(type_id.to_owned())))
-            .collect(),
-    );
-    inventory
+fn read(
+    source: &PmDcFeature,
+    properties: &[PmDcFeatureProperty],
+) -> Result<Operation, &'static str> {
+    let types = types();
+    operation(
+        source,
+        |reference| {
+            properties
+                .iter()
+                .find(|p| Some(p.identity.record_ordinal) == reference.record_ordinal())
+        },
+        |ordinal| types.get(&ordinal).copied(),
+    )
 }
 
 #[test]
-fn a_refused_record_that_stays_native_emits_the_pinned_loss() {
-    let source = source();
-    let nodes = placed(&source);
-    let inventory = inventory(source, CLASS_ID, (false, true));
-    assert!(native_losses(&inventory, Nodes::EMPTY).is_empty());
-    let losses = native_losses(&inventory, nodes);
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code.local_code(),
-        "feature.delete-face-operands-native"
-    );
-    assert_eq!(
-        losses[0].code.local_code(),
-        InventorLossCode::FeatureDeleteFaceOperandsNative.code()
-    );
-    assert!(losses[0].message.contains("Boolean pair"));
-    assert_eq!(losses.len(), 1);
+fn a_complete_record_states_its_face_collection_for_every_boolean_pair() {
+    for (slot_1, slot_2) in [(false, false), (true, false), (false, true)] {
+        let properties = properties(slot_1, slot_2);
+        let operation = read(&source(), &properties).expect("DeleteFace operation");
+        assert!(matches!(
+            operation,
+            Operation::DeleteFaces { faces: FaceRead::Native(faces) }
+                if faces == properties[0].id()
+        ));
+    }
+}
+
+#[test]
+fn a_record_with_an_operand_of_another_kind_is_refused() {
+    for slot in 0..4 {
+        let mut properties = properties(false, false);
+        properties[slot].edit(|payload| {
+            payload.kind = PmDcFeaturePropertyKind::SurfaceBody {
+                body: PmDcReference::from_packed(0),
+            };
+        });
+        assert!(read(&source(), &properties).is_err(), "slot {slot}");
+    }
 }

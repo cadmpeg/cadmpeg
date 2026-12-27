@@ -154,6 +154,7 @@ fn emit_one_tcoedge(
         out,
         &records,
         CoedgeDecodeInputs {
+            ctx: &cadmpeg_core::decode::test_support::service_decode_context(),
             token_table: &table,
             save_format_major: Some(save_format_major),
         },
@@ -894,6 +895,7 @@ fn invalid_embedded_use_curve_interval_keeps_independent_coedges() {
         &mut out,
         &records,
         CoedgeDecodeInputs {
+            ctx: &cadmpeg_core::decode::test_support::service_decode_context(),
             token_table: &table,
             save_format_major: Some(225),
         },

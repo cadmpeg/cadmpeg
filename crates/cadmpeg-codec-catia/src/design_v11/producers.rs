@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The result that each transferred body is (`catia.md` §7.7, Bodies).
 
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::WorkBudget;
@@ -140,15 +141,13 @@ fn body_tags(geometry: &Topology) -> Vec<HashSet<u32>> {
 }
 
 pub(super) fn face_tags(geometry: &Topology) -> impl Iterator<Item = (&Face, Option<u32>)> {
-    let surfaces = geometry
-        .surfaces
-        .iter()
-        .map(|surface| (&surface.id, surface))
-        .collect::<HashMap<_, _>>();
-    geometry
-        .faces
-        .iter()
-        .map(move |face| (face, face_tag(face, surfaces.get(&face.surface).copied())))
+    let records = TopologyRecords::new(geometry);
+    geometry.faces.iter().map(move |face| {
+        (
+            face,
+            face_tag(face, records.surfaces(face.surface.as_str())),
+        )
+    })
 }
 
 fn face_tag(face: &Face, surface: Option<&Surface>) -> Option<u32> {

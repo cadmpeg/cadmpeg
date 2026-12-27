@@ -142,6 +142,16 @@ pub(super) fn stored(parameter: &Value, dimension: Dimension) -> Option<f64> {
     value.is_finite().then_some(value)
 }
 
+/// The value that the expression of `parameter` gives with `history`, or else its stored number.
+pub(super) fn value(parameter: &Value, dimension: Dimension, history: &History) -> Option<f64> {
+    parameter
+        .get("expression")
+        .and_then(Value::as_str)
+        .and_then(|source| evaluate(source, dimension, history).ok())
+        .map(|evaluated| evaluated.value)
+        .or_else(|| stored(parameter, dimension))
+}
+
 pub(super) fn literal(source: &str) -> bool {
     let mut words = source.split_whitespace();
     match (words.next(), words.next(), words.next()) {

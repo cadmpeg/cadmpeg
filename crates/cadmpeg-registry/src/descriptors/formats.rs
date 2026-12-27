@@ -44,6 +44,10 @@ reader!(DGN, cadmpeg_ir::format_id!("dgn"), &["dgn"], || Box::new(
 reader!(DWG, cadmpeg_ir::format_id!("dwg"), &["dwg"], || Box::new(
     cadmpeg_codec_dwg::DwgCodec
 ));
+#[cfg(feature = "dxf")]
+reader!(DXF, cadmpeg_ir::format_id!("dxf"), &["dxf"], || Box::new(
+    cadmpeg_codec_dxf::DxfCodec
+));
 #[cfg(feature = "edrawings")]
 reader!(
     EDRAWINGS,
@@ -72,6 +76,13 @@ writable!(
     &["fcstd"],
     super::OutputPhysics::Binary,
     || Box::new(cadmpeg_codec_freecad::FcstdCodec)
+);
+#[cfg(feature = "ifc")]
+reader!(
+    IFC,
+    cadmpeg_ir::format_id!("ifc"),
+    &["ifc", "ifczip"],
+    || Box::new(cadmpeg_codec_ifc::IfcCodec)
 );
 #[cfg(feature = "iges")]
 writable!(
@@ -110,6 +121,10 @@ reader!(
     &["plasticity"],
     || Box::new(cadmpeg_codec_plasticity::PlasticityCodec)
 );
+#[cfg(feature = "pln")]
+reader!(PLN, cadmpeg_ir::format_id!("pln"), &["pln", "pla"], || {
+    Box::new(cadmpeg_codec_pln::PlnCodec)
+});
 #[cfg(feature = "prc")]
 reader!(PRC, cadmpeg_ir::format_id!("prc"), &["prc", "pdf"], || {
     Box::new(cadmpeg_codec_prc::PrcCodec)
@@ -140,6 +155,13 @@ reader!(
     &["sat", "sab", "smt", "smb"],
     || Box::new(cadmpeg_codec_sat::SatCodec)
 );
+#[cfg(feature = "scdoc")]
+reader!(
+    SCDOC,
+    cadmpeg_ir::format_id!("scdoc"),
+    &["scdoc", "scdocx", "dsco"],
+    || Box::new(cadmpeg_codec_scdoc::ScdocCodec)
+);
 #[cfg(feature = "shapr3d")]
 reader!(
     SHAPR3D,
@@ -161,6 +183,13 @@ writable!(
     &["sldprt", "sldasm"],
     super::OutputPhysics::Binary,
     || Box::new(cadmpeg_codec_sldprt::SldprtCodec)
+);
+#[cfg(feature = "slvs")]
+reader!(
+    SLVS,
+    cadmpeg_ir::format_id!("slvs"),
+    &["slvs"],
+    || Box::new(cadmpeg_codec_slvs::SlvsCodec)
 );
 #[cfg(feature = "solidedge")]
 reader!(
@@ -215,12 +244,16 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     &DGN,
     #[cfg(feature = "dwg")]
     &DWG,
+    #[cfg(feature = "dxf")]
+    &DXF,
     #[cfg(feature = "edrawings")]
     &EDRAWINGS,
     #[cfg(feature = "f3d")]
     &F3D,
     #[cfg(feature = "fcstd")]
     &FCSTD,
+    #[cfg(feature = "ifc")]
+    &IFC,
     #[cfg(feature = "iges")]
     &IGES,
     #[cfg(feature = "inventor")]
@@ -235,6 +268,8 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     &super::ONSHAPE,
     #[cfg(feature = "plasticity")]
     &PLASTICITY,
+    #[cfg(feature = "pln")]
+    &PLN,
     #[cfg(feature = "prc")]
     &PRC,
     #[cfg(feature = "pvz")]
@@ -245,12 +280,16 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     &RVT,
     #[cfg(feature = "sat")]
     &SAT,
+    #[cfg(feature = "scdoc")]
+    &SCDOC,
     #[cfg(feature = "shapr3d")]
     &SHAPR3D,
     #[cfg(feature = "skp")]
     &SKP,
     #[cfg(feature = "sldprt")]
     &SLDPRT,
+    #[cfg(feature = "slvs")]
+    &SLVS,
     #[cfg(feature = "solidcraft")]
     &super::SOLIDCRAFT,
     #[cfg(feature = "solidedge")]

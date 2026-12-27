@@ -38,6 +38,8 @@ pub(crate) enum StepLossCode {
     ContainerMemberNoncanonical,
     ContainerDirectoryRecovered,
     ContainerReferenceUnresolved,
+    /// A declared archive root was excluded because another root was selected.
+    ContainerRootExcluded,
     DecodeWarning,
     ByteAccountingUnclassified,
     OpaqueRecordPreserved,
@@ -94,6 +96,9 @@ pub(crate) enum StepLossCode {
     /// nearer end of that range; beside a value inside it, it is not read.
     SurfaceTransparencyOutOfRange,
     DrawingFactUnstated,
+    ViewAnnotationsUnnamed,
+    ViewCountDiffers,
+    DefaultViewUnstated,
     TessellationItemBodyUnresolved,
     TessellationItemUndeclared,
     TessellationPlacementUnresolved,
@@ -302,6 +307,7 @@ impl StepLossCode {
             Self::ContainerMemberNoncanonical => "container.member-noncanonical",
             Self::ContainerDirectoryRecovered => "container.directory-recovered",
             Self::ContainerReferenceUnresolved => "container.reference-unresolved",
+            Self::ContainerRootExcluded => "container.root-excluded",
             Self::ParseNoncanonicalSyntax => "parse.noncanonical-syntax",
             Self::ParseRecordOmitted => "parse.record-omitted",
             Self::ParsePreambleOmitted => "parse.preamble-omitted",
@@ -371,6 +377,9 @@ impl StepLossCode {
             Self::SurfaceTransparencyMisplaced => "presentation.surface-transparency-misplaced",
             Self::SurfaceTransparencyOutOfRange => "presentation.surface-transparency-out-of-range",
             Self::DrawingFactUnstated => "drawing.fact-unstated",
+            Self::ViewAnnotationsUnnamed => "drawing.view-annotations-unnamed",
+            Self::ViewCountDiffers => "drawing.view-count-differs",
+            Self::DefaultViewUnstated => "drawing.default-view-unstated",
             Self::TessellationItemBodyUnresolved => "tessellation.item-body-unresolved",
             Self::TessellationItemUndeclared => "tessellation.item-undeclared",
             Self::TessellationPlacementUnresolved => "tessellation.placement-unresolved",
@@ -665,6 +674,9 @@ impl StepLossCode {
             | Self::SurfaceTransparencyMisplaced
             | Self::SurfaceTransparencyOutOfRange
             | Self::DrawingFactUnstated
+            | Self::ViewAnnotationsUnnamed
+            | Self::ViewCountDiffers
+            | Self::DefaultViewUnstated
             | Self::ProductNonPartKind
             | Self::ProductBomPropertyOmitted
             | Self::ProductTitleOmitted
@@ -861,7 +873,9 @@ impl StepLossCode {
             | Self::CalloutVisibilityMixed
             | Self::PmiAngleSelectionUnparsed => LossTaxonomy::PmiOmitted,
             Self::DocumentAssetOmitted => LossTaxonomy::AssetNotTransferred,
-            Self::OccurrenceExternalProduct => LossTaxonomy::AssemblyComponentsExternal,
+            Self::OccurrenceExternalProduct | Self::ContainerRootExcluded => {
+                LossTaxonomy::AssemblyComponentsExternal
+            }
             Self::SourceAssociationOmitted => LossTaxonomy::SourceAssociationOmitted,
             Self::AppearanceReducedToBaseColor | Self::AppearanceBindingMetadataReduced => {
                 LossTaxonomy::AppearanceReduced
@@ -957,6 +971,7 @@ mod tests {
                 "container.member-noncanonical",
                 "container.directory-recovered",
                 "container.reference-unresolved",
+                "container.root-excluded",
                 "decode.warning",
                 "decode.byte-accounting-unclassified",
                 "decode.opaque-record-preserved",
@@ -1010,6 +1025,9 @@ mod tests {
                 "presentation.surface-transparency-misplaced",
                 "presentation.surface-transparency-out-of-range",
                 "drawing.fact-unstated",
+                "drawing.view-annotations-unnamed",
+                "drawing.view-count-differs",
+                "drawing.default-view-unstated",
                 "tessellation.item-body-unresolved",
                 "tessellation.item-undeclared",
                 "tessellation.placement-unresolved",

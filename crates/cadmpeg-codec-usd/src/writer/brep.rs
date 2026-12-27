@@ -54,12 +54,7 @@ pub(super) fn mesh_options(index: &ModelIndex<'_>, body: &Body) -> cadmpeg_tesse
         }
     };
     let lists = index.child_lists();
-    let faces = lists
-        .stated_body_regions(&body.id)
-        .iter()
-        .flat_map(|region| region.stated_shells())
-        .flat_map(|shell| lists.stated_shell_faces(shell));
-    for face in faces {
+    for face in lists.stated_body_faces(&body.id) {
         if let Some(geometry) = index
             .surfaces(face.surface.as_str(), query)
             .and_then(|surface| surface.geometry.solved())

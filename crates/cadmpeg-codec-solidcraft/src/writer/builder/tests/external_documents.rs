@@ -130,8 +130,16 @@ fn assert_refused(ir: &CadIr) {
     assert!(reason.ends_with(expected), "{reason}");
 }
 
+/// An extrusion of one rectangle beside a body for which the design states no
+/// feature.
+fn extrusion_and_box() -> CadIr {
+    let mut ir = design::cube_with_extrusion();
+    append_body(&mut ir, second_box());
+    ir
+}
+
 /// An external document that no occurrence places changes no feature of these
-/// parts.
+/// parts. A loss names a part with more bodies than the writer counts.
 #[test]
 fn an_unplaced_external_document_adds_only_its_component_to_a_part() {
     let edited = state_after(
@@ -139,18 +147,23 @@ fn an_unplaced_external_document_adds_only_its_component_to_a_part() {
         design::feature_id("Boss"),
         EvaluationStatus::Stale,
     );
-    for base in [
-        state_current(design::cube_with_extrusion()),
-        state_current(two_rectangles()),
-        edited,
-        rolled_back(),
+    for (base, assumed) in [
+        (state_current(design::cube_with_extrusion()), false),
+        (state_current(two_rectangles()), true),
+        (state_current(extrusion_and_box()), true),
+        (edited, true),
+        (rolled_back(), true),
     ] {
         let expected = build(&base).unwrap();
         assert!(expected.document.get("components").is_none());
-        let built = build(&with_source(&base)).unwrap();
+        let mut built = build(&with_source(&base)).unwrap();
         assert_eq!(built.frozen_imports, 0);
         assert_eq!(built.document["components"], source_component());
         assert_eq!(part(&built), part(&expected));
+        let code = SolidcraftLossCode::WriterFeatureBodiesAssumed.kind();
+        let count = built.losses.len();
+        built.losses.retain(|loss| loss.code != code);
+        assert_eq!(count - built.losses.len(), usize::from(assumed));
         assert_eq!(built.losses, expected.losses);
     }
 }

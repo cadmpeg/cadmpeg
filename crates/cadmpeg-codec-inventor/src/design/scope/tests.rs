@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::test_support::located;
-use crate::test_support::test_fixtures::push_utf16;
+use crate::test_support::thicken::{model_root_bytes, parameter_table_bytes};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
-use cadmpeg_test_support::bytes::push_fields;
 
 use super::{
     parse_model_root, parse_parameter_table, resolve_scopes, BrepSegmentName, BrepSegmentRole,
@@ -16,50 +15,6 @@ use crate::record_identity::RecordTypeId;
 const DOCUMENT_SEGMENT: &str = "PmBRepSegment";
 const FLAT_SEGMENT: &str = "MbBrepSegment";
 
-fn push_u32(bytes: &mut Vec<u8>, value: u32) {
-    bytes.extend_from_slice(&value.to_le_bytes());
-}
-
-fn model_root_header() -> Vec<u8> {
-    let mut bytes = Vec::new();
-    push_fields(&mut bytes, "u32:0 u16:2 u32:0x80000002 u32:0x40 11*16");
-    push_utf16(&mut bytes, "Part");
-    push_fields(&mut bytes, "u16:2 u16:0x3000 u32:0");
-    bytes
-}
-
-fn model_root_bytes(table: u32, repeat: u32, segment: &str) -> Vec<u8> {
-    let mut bytes = model_root_header();
-    for index in 0..15 {
-        push_u32(
-            &mut bytes,
-            match index {
-                3 => table,
-                9 => repeat,
-                12 => 1,
-                _ => 0,
-            },
-        );
-    }
-    push_utf16(&mut bytes, segment);
-    bytes.extend_from_slice(&1.0_f64.to_le_bytes());
-    push_u32(&mut bytes, 0);
-    bytes
-}
-
-fn parameter_table_bytes(context: u32, member: u32, name: &str) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    push_fields(&mut bytes, "u32:0 u16:1 u32:0 u32:0x100");
-    push_u32(&mut bytes, context);
-    push_fields(&mut bytes, "u16:2 u16:0x3000 u32:1 u32:1 u32:0");
-    push_u32(&mut bytes, member);
-    push_fields(&mut bytes, "u16:6 u16:0x3000 u32:1 u32:0 u32:0");
-    push_utf16(&mut bytes, name);
-    push_u32(&mut bytes, member);
-    bytes.extend_from_slice(&[0x5a; 6]);
-    bytes
-}
-
 fn with_view<T>(bytes: &[u8], test: impl FnOnce(&DecodeContext<'_>, View<'_>) -> T) -> T {
     let arena = DecodeArena::new();
     let (ctx, view) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::service())
@@ -68,18 +23,15 @@ fn with_view<T>(bytes: &[u8], test: impl FnOnce(&DecodeContext<'_>, View<'_>) ->
 }
 
 fn root(ordinal: u32, table: u32, segment: &str) -> PmDcModelRoot {
-    let payload = with_view(&model_root_bytes(table, table, segment), |ctx, view| {
+    let payload = with_view(&model_root_bytes(table, segment, &[]), |ctx, view| {
         parse_model_root(ctx, view, 19).expect("model root parses")
     });
     located(payload, MODEL_ROOT_TYPE, ordinal)
 }
 
 fn table(ordinal: u32, context: u32) -> PmDcParameterTable {
-    let payload = with_view(
-        &parameter_table_bytes(context, 0x8000_0010, "Thickness"),
-        |ctx, view| parse_parameter_table(ctx, view, 19).expect("parameter table parses"),
-    );
-    located(payload, PARAMETER_TABLE_TYPE, ordinal)
+    let thickness = 0x8000_0010;
+    parameter_table_with(ordinal, context, &[thickness], &[("Thickness", thickness)])
 }
 
 fn segments() -> Vec<BrepSegmentName> {
@@ -199,31 +151,10 @@ fn parameter_table_with(
     members: &[u32],
     names: &[(&str, u32)],
 ) -> PmDcParameterTable {
-    let mut bytes = Vec::new();
-    push_fields(&mut bytes, "u32:0 u16:1 u32:0 u32:0x100");
-    push_u32(&mut bytes, context);
-    push_fields(&mut bytes, "u16:2 u16:0x3000");
-    push_u32(&mut bytes, u32::try_from(members.len()).expect("len"));
-    if !members.is_empty() {
-        push_u32(&mut bytes, u32::try_from(members.len()).expect("len"));
-        push_u32(&mut bytes, 0);
-        for &member in members {
-            push_u32(&mut bytes, member);
-        }
-    }
-    push_fields(&mut bytes, "u16:6 u16:0x3000");
-    push_u32(&mut bytes, u32::try_from(names.len()).expect("len"));
-    if !names.is_empty() {
-        push_u32(&mut bytes, 0);
-        push_u32(&mut bytes, 0);
-        for &(name, reference) in names {
-            push_utf16(&mut bytes, name);
-            push_u32(&mut bytes, reference);
-        }
-    }
-    let payload = with_view(&bytes, |ctx, view| {
-        parse_parameter_table(ctx, view, 25).expect("parameter table parses")
-    });
+    let payload = with_view(
+        &parameter_table_bytes(context, members, names),
+        |ctx, view| parse_parameter_table(ctx, view, 19).expect("parameter table parses"),
+    );
     located(payload, PARAMETER_TABLE_TYPE, ordinal)
 }
 

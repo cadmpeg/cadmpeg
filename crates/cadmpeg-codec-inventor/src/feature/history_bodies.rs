@@ -80,7 +80,7 @@ pub(crate) struct Outcome {
     pub(crate) requested: usize,
     pub(crate) built: usize,
     pub(crate) undecoded: usize,
-    pub(crate) open: [usize; 3],
+    pub(crate) open: [usize; 4],
     pub(crate) bounded: usize,
     pub(crate) unlinked: usize,
 }
@@ -139,6 +139,7 @@ pub(crate) enum Open {
     Reference,
     Kind,
     Edge,
+    Rule,
 }
 
 impl Open {
@@ -147,6 +148,7 @@ impl Open {
             Self::Reference => 0,
             Self::Kind => 1,
             Self::Edge => 2,
+            Self::Rule => 3,
         }
     }
 }
@@ -656,6 +658,10 @@ fn measure_indexed<'a>(
     }
     if let Err(open) = closed(root, geometry, &reached) {
         return Ok(Err(Unbuilt::NotClosed(open)));
+    }
+    let own = geometry.solved_subset(|id| reached.contains(id));
+    if !cadmpeg_ir::admit_closed_topology(ctx, own)? {
+        return Ok(Err(Unbuilt::NotClosed(Open::Rule)));
     }
     Ok(Ok(Some(Extent {
         records: reached.len(),

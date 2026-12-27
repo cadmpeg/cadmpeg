@@ -13,7 +13,7 @@ use cadmpeg_ir::design::ops::sheet_metal::{
     BendAllowance, BendSpec, RadiusSide, SheetMetal, SheetMetalKind, SheetMetalRule,
 };
 use cadmpeg_ir::design::ops::sketch::{Sketch, SpatialSketch};
-use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
+use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks, SetSelection};
 use cadmpeg_ir::ids::ProductDefinitionId;
@@ -57,20 +57,13 @@ pub(super) fn native_position(features: &[Feature], native_ref: &str) -> Option<
 }
 
 pub(super) fn restate_native(operation: &mut FeatureOperation, kind: SheetMetalKind) -> bool {
-    let FeatureOperation::Native {
-        native_options,
-        source_settings,
-        ..
-    } = operation
-    else {
-        return false;
-    };
-    *operation = FeatureOperation::SheetMetal(Box::new(SheetMetal {
-        native_options: std::mem::take(native_options),
-        source_settings: std::mem::take(source_settings),
-        ..SheetMetal::new(kind)
-    }));
-    true
+    super::replace_native(operation, |native_options, source_settings| {
+        FeatureOperation::SheetMetal(Box::new(SheetMetal {
+            native_options,
+            source_settings,
+            ..SheetMetal::new(kind)
+        }))
+    })
 }
 
 #[derive(Default)]
@@ -375,24 +368,23 @@ pub(super) fn rules(
                     "the sheet-metal allowance form or its D2 parameter is unresolved; the native feature retains the allowance",
                 ));
             }
+            // `D1` is the inner radius (sldprt.md §2, sheet metal).
             Some(SheetMetalRule {
-                id: SheetMetalRuleId::from(cadmpeg_ir::ids::Identity::compose(
-                    &cadmpeg_ir::identity_namespace!("sldprt", "model", "sheet-metal-rule"),
-                    cadmpeg_ir::ids::IdentityKey::encode_segment(owner.as_str()),
-                )),
-                scope: scope.clone(),
-                name: None,
                 thickness: thickness.map(Dimension::Parameter),
-                bend: BendSpec {
-                    // `D1` is the inner radius (sldprt.md §2, sheet metal).
-                    radius_side: radius.is_some().then_some(RadiusSide::Inside),
-                    radius: radius.map(Dimension::Parameter),
-                    ..BendSpec::new()
-                },
                 allowance,
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
                 native_ref: cadmpeg_ir::native::native_record_id(feature.id.clone()),
+                ..SheetMetalRule::new(
+                    SheetMetalRuleId::from(cadmpeg_ir::ids::Identity::compose(
+                        &cadmpeg_ir::identity_namespace!("sldprt", "model", "sheet-metal-rule"),
+                        cadmpeg_ir::ids::IdentityKey::encode_segment(owner.as_str()),
+                    )),
+                    scope.clone(),
+                    BendSpec {
+                        radius_side: radius.is_some().then_some(RadiusSide::Inside),
+                        radius: radius.map(Dimension::Parameter),
+                        ..BendSpec::new()
+                    },
+                )
             })
         })
         .collect()

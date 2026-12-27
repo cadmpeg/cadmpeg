@@ -95,13 +95,14 @@ pub(super) struct Source<'a> {
     pub(super) dependencies: BTreeMap<String, BTreeMap<String, String>>,
     pub(super) dependency_identities: DependencyIdentities,
     pub(super) derived: Option<super::derived::Captured>,
+    assumed: std::cell::RefCell<Vec<(OnshapeLossCode, String)>>,
 }
 
 #[derive(Debug, Default)]
 pub(super) struct Sources<'a> {
     pub(super) features: Vec<Source<'a>>,
     pub(super) unidentified: Vec<(usize, &'a Value)>,
-    pub(super) unbound_variables: BTreeMap<String, Option<usize>>,
+    pub(super) unbound_variables: BTreeMap<String, Vec<Option<usize>>>,
     pub(super) variable_rows: BTreeMap<String, usize>,
     pub(super) external_variable_studios: Vec<super::variables::ExternalVariableStudio>,
 }
@@ -140,21 +141,13 @@ impl<'a> Source<'a> {
             dependencies: BTreeMap::new(),
             dependency_identities: DependencyIdentities::default(),
             derived: None,
+            assumed: std::cell::RefCell::default(),
         };
-        for &(key, _, dimension) in quantity_roles(record) {
-            let Ok(row) = features::parameter(record, source.hole_key(key)) else {
-                continue;
-            };
+        for &(key, ..) in quantity_roles(record) {
             if !source.quantity_active(key) {
                 continue;
             }
-            let value = row
-                .get("expression")
-                .and_then(Value::as_str)
-                .and_then(|text| expression::evaluate(text, dimension, history).ok())
-                .map(|evaluated| evaluated.value)
-                .or_else(|| expression::stored(row, dimension));
-            if let Some(value) = value {
+            if let Some(value) = evaluated(record, key, history) {
                 source.quantities.insert(key, value);
             }
         }
@@ -205,7 +198,6 @@ impl<'a> Source<'a> {
         use cadmpeg_ir::design::ops::shared::{Limit, Span};
         match (control, operation) {
             (Control::PeerCombine, FeatureOperation::Combine(combine)) => combine.target.is_none(),
-            (Control::SweepBoolean, FeatureOperation::Sweep(_)) => true,
             (Control::LimitOffset, FeatureOperation::Extrude(extrude)) => {
                 matches!(extrude.span.as_ref(), Some(Span::Between { end, .. })
                     if matches!(end.as_ref(), Limit::ToGeometry { offset: Some(_), .. }))
@@ -222,14 +214,13 @@ impl<'a> Source<'a> {
             (Control::SecondDirectionDraft, FeatureOperation::Extrude(_)) => {
                 self.symmetric_extrude() == Ok(true)
             }
-            (Control::SweepProfile, FeatureOperation::Sweep(sweep)) => {
-                sweep.controls.orientation.is_some()
-            }
-            (Control::SweepScale, FeatureOperation::Sweep(sweep)) => {
-                sweep.controls.scaling.is_some()
-            }
             _ => false,
         }
+    }
+
+    /// Charges `code` for a reading that the stated operation rests on.
+    fn assume(&self, code: OnshapeLossCode, reading: impl Into<String>) {
+        self.assumed.borrow_mut().push((code, reading.into()));
     }
 
     fn unread(&self) -> NativeOptions {
@@ -281,6 +272,31 @@ impl<'a> Source<'a> {
         Ok(value)
     }
 
+    fn required_flag(&self, key: &'static str) -> Reading<bool> {
+        let key = self.hole_key(key);
+        let stored = super::rows(self.record, "parameters")?
+            .iter()
+            .any(|row| row["parameterId"] == key);
+        if !stored {
+            return Err(Refusal::new(
+                Cause::Absent,
+                format!("parameter {key} is missing"),
+            ));
+        }
+        let value = features::required_boolean(self.record, key)?;
+        self.usage.account(&[key]);
+        Ok(value)
+    }
+
+    /// Accounts for each quantity row that the stated form does not use.
+    fn account_inactive_quantities(&self) {
+        for &(key, ..) in quantity_roles(self.record) {
+            if !self.quantity_active(key) {
+                self.usage.account(&[key, self.hole_key(key)]);
+            }
+        }
+    }
+
     fn quantity<Q>(&self, key: &'static str, convert: impl FnOnce(f64) -> Option<Q>) -> Reading<Q> {
         let value = self.quantity_value(key, convert)?;
         self.usage.account(&[self.hole_key(key)]);
@@ -306,13 +322,32 @@ impl<'a> Source<'a> {
     }
 }
 
+/// Charges the parameters `keys` of `owner`, whose values its native options lose.
+fn unstated_values(notes: &mut Vec<LossNote>, owner: &str, keys: &str) {
+    note(
+        notes,
+        OnshapeLossCode::DesignParameterUnprojected,
+        owner,
+        &format!("the stored options do not state the value of: {keys}"),
+    );
+}
+
+/// The value of the quantity row `key` of `record`, in the unit of its role.
+pub(super) fn evaluated(record: &Value, key: &str, history: &History) -> Option<f64> {
+    let &(.., dimension) = quantity_roles(record)
+        .iter()
+        .find(|(known, ..)| *known == key)?;
+    let row = features::parameter(record, features::hole_key(record, key)).ok()?;
+    expression::value(row, dimension, history)
+}
+
 type QuantityRole = (&'static str, &'static str, expression::Dimension);
 
 fn quantity_roles(record: &Value) -> &'static [QuantityRole] {
     use expression::Dimension::{Angle, Count, Length, Scalar};
     match record.get("featureType").and_then(Value::as_str) {
         Some("helix") => &[
-            ("revolutions", "Turns", Count),
+            ("revolutions", "Turns", Scalar),
             ("helicalPitch", "Pitch", Length),
             ("height", "Height", Length),
             ("startAngle", "StartAngle", Angle),
@@ -410,6 +445,7 @@ fn quantity_roles(record: &Value) -> &'static [QuantityRole] {
             ("pitch", "TwistPitch", Length),
             ("scaleFactor", "ScaleFactor", Scalar),
         ],
+        Some("cPlane") => &[("offset", "OffsetDistance", Length)],
         _ => &[],
     }
 }
@@ -516,6 +552,7 @@ impl Source<'_> {
                             _ => "turns",
                         }
             }
+            (Some("cPlane"), "offset") => tag("cplaneType") == Some("OFFSET"),
             _ => true,
         }
     }
@@ -624,6 +661,9 @@ pub(super) fn project<'a>(
             &format!("{reason}; the design states the constraint native"),
         );
     }
+    for (constraint, keys) in &sketched.unstated {
+        unstated_values(notes, constraint.as_str(), keys);
+    }
     let part_studio = cadmpeg_ir::ids::ProductDefinitionId::compose(
         &cadmpeg_ir::identity_namespace!("onshape", "model", "product-definition"),
         cadmpeg_ir::identity_key!("part-studio"),
@@ -696,25 +736,23 @@ pub(super) fn project<'a>(
         let legacy = source.legacy.as_ref();
         let restated = match (&typed, legacy) {
             (
-                Ok((operation, _)),
+                Ok(operation),
                 Some(Legacy {
                     cause: Cause::Control(control),
                     ..
                 }),
             ) => source.states(operation, *control),
-            (Ok((FeatureOperation::Revolve(revolve), _)), Some(legacy))
+            (Ok(FeatureOperation::Revolve(revolve)), Some(legacy))
                 if OnshapeLossCode::HistoryNotSupported.matches(&legacy.note) =>
             {
                 matches!(revolve.output.body, Some(BodyForm::Sheet))
             }
-            (Ok((FeatureOperation::Extrude(extrude), _)), Some(legacy))
+            (Ok(FeatureOperation::Extrude(extrude)), Some(legacy))
                 if OnshapeLossCode::HistoryNotSupported.matches(&legacy.note) =>
             {
                 matches!(extrude.output.body, Some(BodyForm::Sheet))
             }
-            (Ok((FeatureOperation::Loft(_), _)), Some(legacy)) if legacy.cause == Cause::Form => {
-                true
-            }
+            (Ok(FeatureOperation::Loft(_)), Some(legacy)) if legacy.cause == Cause::Form => true,
             _ => false,
         };
         if let Some(legacy) = legacy.filter(|_| !restated) {
@@ -734,39 +772,9 @@ pub(super) fn project<'a>(
         }
         let projected = typed.is_ok();
         let operation = match typed {
-            Ok((operation, assumed)) => {
-                if let Some(reason) = operation::mirror_plane_unresolved(source, &operation) {
-                    note(notes, OnshapeLossCode::MirrorPlaneUnresolved, name, &reason);
-                }
-                if let FeatureOperation::SheetMetal(sheet) = &operation {
-                    for assumed in operation::sheet_metal::flange_placement_assumed(&sheet.kind) {
-                        note(
-                            notes,
-                            OnshapeLossCode::SheetMetalFlangePlacementAssumed,
-                            name,
-                            assumed,
-                        );
-                    }
-                }
-                if matches!(operation, FeatureOperation::Split(_)) {
-                    if let Some(assumed) = operation::split_side_assumed(source) {
-                        note(notes, OnshapeLossCode::SplitSideAssumed, name, assumed);
-                    }
-                    let tools = operation::retained_split_tools(source, &context);
-                    if !tools.is_empty() {
-                        note(
-                            notes,
-                            OnshapeLossCode::SplitConsumedToolRetained,
-                            name,
-                            &format!(
-                                "split retains sheet or wire body tools consumed by the source: {}",
-                                tools.join(", ")
-                            ),
-                        );
-                    }
-                }
-                if let Some((code, assumed)) = assumed {
-                    note(notes, code, name, assumed);
+            Ok(operation) => {
+                for (code, reading) in source.assumed.take() {
+                    note(notes, code, name, &reading);
                 }
                 operation
             }
@@ -803,29 +811,11 @@ pub(super) fn project<'a>(
                     )
                 });
                 if !unstated.is_empty() && !matches!(source.read, Read::Variable) {
-                    note(
-                        notes,
-                        OnshapeLossCode::DesignParameterUnprojected,
-                        name,
-                        &format!(
-                            "the stored options do not state the value of: {}",
-                            unstated.join(", ")
-                        ),
-                    );
+                    unstated_values(notes, name, &unstated.join(", "));
                 }
                 operation
             }
         };
-        if let FeatureOperation::Sweep(sweep) = &operation {
-            if sweep.controls.scaling.is_some() {
-                note(
-                    notes,
-                    OnshapeLossCode::SweepScaleAssumed,
-                    name,
-                    "the sweep uses a linear ramp from unity to the stored end scale",
-                );
-            }
-        }
         if !features::is_custom(source.record)
             && (projected || matches!(source.read, Read::Variable))
         {
@@ -1061,13 +1051,9 @@ fn name_bodies(ir: &mut CadIr, sources: &Sources<'_>, current: usize) {
         entries.insert(
             cadmpeg_ir::design::refs::EntityRef::Body(body),
             cadmpeg_ir::design::names::NameEntry {
-                name: Some(cadmpeg_ir::design::names::TopoName::Generated {
-                    kind: cadmpeg_ir::design::names::NameKind::Body,
-                    feature,
-                    role: Some(cadmpeg_ir::design::names::GenerationRole::Body),
-                    generator: None,
-                    index: None,
-                }),
+                name: Some(cadmpeg_ir::design::names::TopoName::made_body(
+                    feature, None,
+                )),
                 ..cadmpeg_ir::design::names::NameEntry::new()
             },
         );

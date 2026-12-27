@@ -148,13 +148,11 @@ pub(crate) fn collect(
 }
 
 fn unique_history_ids(histories: &[AsmHistory]) -> Vec<bool> {
-    let mut counts: FastMap<&str, usize> = FastMap::default();
-    for history in histories {
-        *counts.entry(history.id.as_str()).or_default() += 1;
-    }
+    let unique_ids =
+        cadmpeg_core::decode::unique_keys(histories.iter().map(|history| history.id.as_str()));
     histories
         .iter()
-        .map(|history| counts.get(history.id.as_str()).copied() == Some(1))
+        .map(|history| unique_ids.contains(history.id.as_str()))
         .collect()
 }
 
@@ -2126,16 +2124,86 @@ fn same_body_slots(
         return false;
     };
     let lookup = |versions: StateRevisions<'_>, topology: &AsmHistoricalTopology| {
-        left_slots
-            .iter()
-            .map(|slot| {
-                work.charge_by(1);
-                topology
-                    .has_slot(*slot)
-                    .then(|| versions.get(*slot))
-                    .flatten()
-            })
-            .collect::<Vec<_>>()
+        #[inline]
+        fn advance_cursor(
+            family: &cadmpeg_f3d_native::history_records::PagedSlots,
+            cursor: &mut usize,
+            target: i64,
+        ) -> bool {
+            let len = family.len();
+            let mut i = *cursor;
+            if i >= len {
+                return false;
+            }
+            let cur = family[i];
+            if cur >= target {
+                return cur == target;
+            }
+            let mut step = 1_usize;
+            while i + step < len {
+                let next = i + step;
+                if family[next] >= target {
+                    let mut lo = i + 1;
+                    let mut hi = next;
+                    while lo < hi {
+                        let mid = lo + (hi - lo) / 2;
+                        if family[mid] < target {
+                            lo = mid + 1;
+                        } else {
+                            hi = mid;
+                        }
+                    }
+                    *cursor = lo;
+                    return family[lo] == target;
+                }
+                i = next;
+                step <<= 1;
+            }
+            let mut lo = i + 1;
+            let mut hi = len;
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2;
+                if family[mid] < target {
+                    lo = mid + 1;
+                } else {
+                    hi = mid;
+                }
+            }
+            *cursor = lo;
+            lo < len && family[lo] == target
+        }
+
+        let families = topology.families();
+        let all_sorted = families.iter().all(|f| f.in_key_order())
+            && left_slots.windows(2).all(|w| w[0] <= w[1]);
+        if all_sorted {
+            let mut cursors = [0_usize; 12];
+            left_slots
+                .iter()
+                .map(|&slot| {
+                    work.charge_by(1);
+                    let mut found = false;
+                    for (family, cursor) in families.iter().zip(&mut cursors) {
+                        if advance_cursor(family, cursor, slot) {
+                            found = true;
+                            break;
+                        }
+                    }
+                    found.then(|| versions.get(slot)).flatten()
+                })
+                .collect::<Vec<_>>()
+        } else {
+            left_slots
+                .iter()
+                .map(|slot| {
+                    work.charge_by(1);
+                    topology
+                        .has_slot(*slot)
+                        .then(|| versions.get(*slot))
+                        .flatten()
+                })
+                .collect::<Vec<_>>()
+        }
     };
     let older = lookup(older, left);
     let newer = lookup(newer, right);
