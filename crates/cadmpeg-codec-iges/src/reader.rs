@@ -866,14 +866,15 @@ fn decode_with_limits(
             &directory,
         );
     }
-    for (source_sequence, refusal) in unstatable_attribute_tables {
+    let attributed = attributed_sequences(&losses);
+    for (source_sequence, refusal) in unstatable_attribute_tables
+        .into_iter()
+        .filter(|(sequence, _)| !attributed.contains(sequence))
+    {
         push_occurrence_loss(
             &mut losses,
             IgesLossCode::AttributeTableCountUnstatable,
-            format_args!(
-                "IGES attribute table instance D{source_sequence} {}, so no attribute row was read",
-                refusal.reason()
-            ),
+            format_args!("{}", refusal.message(source_sequence)),
             source_sequence,
             &directory,
         );

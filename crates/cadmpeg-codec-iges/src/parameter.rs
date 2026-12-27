@@ -231,23 +231,48 @@ pub(crate) struct TrailingPointers {
 
 impl TrailingPointers {
     fn new(analysis: BTreeMap<u32, TrailingPointerAnalysis>) -> Self {
-        let mut property_owners = BTreeMap::<u32, Vec<u32>>::new();
-        for (sequence, record) in &analysis {
-            let TrailingPointerAnalysis::Unambiguous(groups) = record else {
-                continue;
-            };
-            for property in groups.properties() {
-                let owners = property_owners.entry(*property).or_default();
-                if owners.last() != Some(sequence) {
-                    owners.push(*sequence);
-                }
-            }
-        }
         Self {
+            property_owners: pointer_owners(&analysis, ResolvedGroups::properties),
             analysis,
-            property_owners,
         }
     }
+}
+
+/// The records whose trailing pointers name each target, in sequence order.
+/// `pointers` selects one of the two groups.
+pub(crate) fn pointer_owners(
+    analysis: &BTreeMap<u32, TrailingPointerAnalysis>,
+    pointers: fn(&ResolvedGroups) -> &[u32],
+) -> BTreeMap<u32, Vec<u32>> {
+    let mut owners_by_target = BTreeMap::<u32, Vec<u32>>::new();
+    for (sequence, record) in analysis {
+        for target in record.groups().map_or(&[][..], pointers) {
+            let owners = owners_by_target.entry(*target).or_default();
+            if owners.last() != Some(sequence) {
+                owners.push(*sequence);
+            }
+        }
+    }
+    owners_by_target
+}
+
+impl TrailingPointerAnalysis {
+    /// The trailing pointer groups whose place is certain and whose pointers
+    /// all resolve.
+    pub(crate) const fn groups(&self) -> Option<&ResolvedGroups> {
+        match self {
+            Self::Unambiguous(groups) => Some(groups),
+            Self::Macro | Self::SingleInvalid(_) | Self::Ambiguous { .. } => None,
+        }
+    }
+}
+
+/// The trailing pointer groups of the record at `sequence`.
+pub(crate) fn trailing_groups(
+    analysis: &BTreeMap<u32, TrailingPointerAnalysis>,
+    sequence: u32,
+) -> Option<&ResolvedGroups> {
+    analysis.get(&sequence)?.groups()
 }
 
 #[cfg(test)]
@@ -271,7 +296,7 @@ impl TrailingPointerAnalysis {
         }
     }
 
-    fn groups(&self) -> Option<TrailingPointerGroups> {
+    fn pointer_groups(&self) -> Option<TrailingPointerGroups> {
         match self {
             Self::Unambiguous(groups) => {
                 let pointers = |sequences: &[u32], start| {
@@ -327,7 +352,7 @@ impl CountedList {
     pub(crate) const fn after(count: usize, stride: usize) -> Self {
         Self {
             count,
-            items: count.saturating_add(1),
+            items: count + 1,
             stride,
             whole: false,
         }
@@ -639,7 +664,7 @@ impl ParameterRecord {
         else {
             return DefaultTailCount::Unreadable;
         };
-        let available = end.saturating_sub(list.items);
+        let available = (list.items..end).len();
         let present = if list.whole || end < self.token_count {
             available / list.stride
         } else {
@@ -3344,10 +3369,9 @@ pub(crate) fn assemble(
         let mut map = BTreeMap::new();
         if unique_sorted {
             for (record, (sequence, analysis)) in records.iter_mut().zip(analyzed) {
-                record.parameter_end = match &analysis {
-                    TrailingPointerAnalysis::Unambiguous(groups) => groups.token_start,
-                    _ => record.tokens.len(),
-                };
+                record.parameter_end = analysis
+                    .groups()
+                    .map_or(record.tokens.len(), |groups| groups.token_start);
                 map.insert(sequence, analysis);
             }
         } else {
@@ -3355,12 +3379,7 @@ pub(crate) fn assemble(
                 map.insert(sequence, analysis);
             }
             for record in &mut records {
-                record.parameter_end = map
-                    .get(&record.directory_sequence)
-                    .and_then(|analysis| match analysis {
-                        TrailingPointerAnalysis::Unambiguous(groups) => Some(groups),
-                        _ => None,
-                    })
+                record.parameter_end = trailing_groups(&map, record.directory_sequence)
                     .map_or(record.tokens.len(), |groups| groups.token_start);
             }
         }

@@ -302,3 +302,25 @@ fn graph_build_parallel_matches_serial() {
         .iter()
         .any(|edge| matches!(edge.resolution, Resolution::Cyclic(1))));
 }
+
+#[test]
+fn a_target_of_a_wrong_form_is_reported_with_the_forms_the_field_accepts() {
+    let mut source = directory_target(1, 116);
+    source.line_font = Some(-3);
+    source.color = Some(-5);
+    let mut color = directory_target(5, 314);
+    color.form = 1;
+    let graph = build(&[source, directory_target(3, 304), color]);
+
+    let edges = graph[&1]
+        .iter()
+        .map(|edge| (edge.resolution, edge.expected.to_string()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        edges,
+        [
+            (Resolution::WrongType(3), "type-304-form-1-or-2".to_owned()),
+            (Resolution::WrongType(5), "type-314-form-0".to_owned()),
+        ]
+    );
+}

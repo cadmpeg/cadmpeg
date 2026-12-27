@@ -20,9 +20,9 @@ use crate::global::{MatrixContext, ResolvedGlobal};
 use crate::graph::expectation::{ExpectationLabel, ReferenceExpectation};
 use crate::graph::{ParameterResolver, Pointer, ReferenceEdge, ReferenceKind};
 use crate::parameter::{
-    connect_node_layout, signal_string_layout, text_node_layout, CountedList, DefaultTailCount,
-    MacroDataError, OverdeclaredCount, ParameterRecord, ResolvedGroups, TextNodeLayout, Token,
-    TokenValue, TrailingPointerAnalysis, TrailingPointers,
+    connect_node_layout, signal_string_layout, text_node_layout, trailing_groups, CountedList,
+    DefaultTailCount, MacroDataError, OverdeclaredCount, ParameterRecord, ResolvedGroups,
+    TextNodeLayout, Token, TokenValue, TrailingPointerAnalysis, TrailingPointers,
 };
 use crate::profile::{
     assembly_item_type, boolean_operand_type, dimension_type, group_type,
@@ -2176,12 +2176,7 @@ pub(crate) fn store(
         });
     }
     let clamped_primary_end = |sequence: u32, record: &ParameterRecord| {
-        trailing_pointer_analysis
-            .get(&sequence)
-            .and_then(|analysis| match analysis {
-                TrailingPointerAnalysis::Unambiguous(groups) => Some(groups),
-                _ => None,
-            })
+        trailing_groups(trailing_pointer_analysis, sequence)
             .map_or(record.parameter_end(), |groups| groups.token_start)
             .min(
                 crate::parameter::entity_primary_end_for_global_table(
@@ -2244,12 +2239,7 @@ pub(crate) fn store(
     let resolver_directory = parameter_resolver.directory();
     let build_entity = |entry: &DirectoryEntry| -> (NativeEntity<'_>, Vec<ReferenceEdge>) {
         let parameters = by_directory.get(&entry.sequence).copied();
-        let trailing = trailing_pointer_analysis
-            .get(&entry.sequence)
-            .and_then(|analysis| match analysis {
-                TrailingPointerAnalysis::Unambiguous(groups) => Some(groups),
-                _ => None,
-            });
+        let trailing = trailing_groups(trailing_pointer_analysis, entry.sequence);
         let invalid_trailing = (trailing.is_none()
             && required_back_pointer_members.contains(&entry.sequence))
         .then(|| {
@@ -4034,7 +4024,7 @@ pub(crate) fn store(
                     let declared = count_options
                         .iter()
                         .try_fold(0_usize, |total, count| total.checked_add((*count)?));
-                    let present = end.saturating_sub(first_list_index);
+                    let present = (first_list_index..end).len();
                     let counts = overdeclared_counts
                         .within(entry.sequence, declared, present)
                         .map_or([0; 6], |_| count_options.map(Option::unwrap_or_default));
@@ -4774,7 +4764,7 @@ pub(crate) fn store(
                 crate::parameter::view_visibility_entity_count(record, global.global_table())
             });
             let entity_count = overdeclared_counts
-                .within(entry.sequence, declared, end.saturating_sub(entity_start))
+                .within(entry.sequence, declared, (entity_start..end).len())
                 .unwrap_or_default();
             Ok(NativeViewVisibility {
                 id: format!("iges:presentation:view-visibility#D{}", entry.sequence),

@@ -5,6 +5,7 @@ use super::geometry::{entry_transform, ProjectionOutcome};
 use super::properties::{
     attached_properties, attached_property, property_value, PropertyRead, PropertyValue,
 };
+use super::structure::has_association_back_pointer;
 
 use crate::directory::{negated_target, DirectoryEntry, Subordinate, UseFlag};
 use crate::global::{GlobalTable, ProjectedGlobal};
@@ -529,17 +530,11 @@ pub(super) fn project(
                     .is_some_and(|view| {
                         view.entity_type == 410
                             && records.get(&view.sequence).is_some_and(|view_record| {
-                                trailing_pointer_analysis
-                                    .get(&view_record.directory_sequence)
-                                    .and_then(|analysis| match analysis {
-                                        TrailingPointerAnalysis::Unambiguous(groups) => {
-                                            Some(groups)
-                                        }
-                                        _ => None,
-                                    })
-                                    .is_some_and(|groups| {
-                                        groups.associations().contains(&entry.sequence)
-                                    })
+                                has_association_back_pointer(
+                                    view_record,
+                                    entry.sequence,
+                                    trailing_pointer_analysis,
+                                )
                             })
                     })
                     && (entry.form == 3 || {

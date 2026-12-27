@@ -557,7 +557,7 @@ fn flash_form0_target_valid(
             .sum::<f64>()
             .sqrt()
             * length_factor_mm;
-        spline_endpoints_coincide(distance, minimum_resolution_mm)
+        distance_coincides(distance, minimum_resolution_mm)
     })
 }
 
@@ -634,8 +634,15 @@ fn control_point_extent(points: &[Point3]) -> f64 {
         .fold(0.0_f64, f64::max)
 }
 
-pub(crate) fn spline_endpoints_coincide(distance: f64, minimum_resolution: f64) -> bool {
+/// Whether two points this far apart are one point under IGES 5.3
+/// §2.2.4.3.19. The Global minimum resolution is itself a distance that the
+/// file resolves.
+pub(crate) fn distance_coincides(distance: f64, minimum_resolution: f64) -> bool {
     distance == 0.0 || distance < minimum_resolution
+}
+
+pub(crate) fn points_coincide(left: Point3, right: Point3, minimum_resolution: f64) -> bool {
+    distance_coincides(left.distance(right), minimum_resolution)
 }
 
 /// The plane that holds the control points within `tolerance`. The first turn
@@ -2262,7 +2269,11 @@ fn stage_type126_entry(
         else {
             return Ok(false);
         };
-        Ok(at_bound.get().distance(at_inner.get()) < global.minimum_resolution_mm())
+        Ok(points_coincide(
+            at_bound.get(),
+            at_inner.get(),
+            global.minimum_resolution_mm(),
+        ))
     };
     if parameter_range[0].get() < domain_start.get() {
         let excess = domain_start.get() - parameter_range[0].get();
@@ -2327,7 +2338,7 @@ fn stage_type126_entry(
         return Ok((losses, None));
     };
     let endpoint_distance = start.distance(end.get());
-    let closed = spline_endpoints_coincide(endpoint_distance, global.minimum_resolution_mm());
+    let closed = distance_coincides(endpoint_distance, global.minimum_resolution_mm());
     let closed_as_stored = stored_tolerance.is_some_and(|tolerance| endpoint_distance <= tolerance);
     if ![closed, closed_as_stored]
         .map(|closed| Some(i64::from(closed)))
@@ -2674,10 +2685,8 @@ pub(crate) fn project_geometry(
             .atan2(ref_raw.dot(end_raw))
             .rem_euclid(std::f64::consts::TAU);
         if angularly_equal(angle, 0.0)
-            || (spline_endpoints_coincide(
-                start.distance(end.get()),
-                global.minimum_resolution_mm(),
-            ) && owners.closes(entry.sequence, angle))
+            || (points_coincide(start, end.get(), global.minimum_resolution_mm())
+                && owners.closes(entry.sequence, angle))
         {
             angle = std::f64::consts::TAU;
         }

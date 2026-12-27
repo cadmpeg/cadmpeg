@@ -4,7 +4,7 @@ use crate::native::tests::code_count;
 use crate::test_support::test_owned::{
     append_tetrahedral_shell, owned_test_file, owned_test_file_with_structures, OwnedTestEntity,
 };
-use crate::test_support::{decode, iges_arena};
+use crate::test_support::{decode, decode_container, iges_arena};
 
 #[track_caller]
 fn first_fields(
@@ -457,7 +457,7 @@ fn decode_drawing_with_a_negative_declared_view_count_locates_no_annotation_coun
 }
 
 #[test]
-fn decode_general_symbol_retains_both_declared_counts_when_the_leader_list_overruns() {
+fn decode_general_symbol_keeps_its_geometry_when_the_leader_list_overruns() {
     let bytes = owned_test_file(&[
         entity(
             212,
@@ -465,9 +465,10 @@ fn decode_general_symbol_retains_both_declared_counts_when_the_leader_list_overr
             "NOTE",
             "212,1,1,1,1,1,1.5707963267948966,0,0,0,0,0,0,1HS;",
         ),
-        entity(100, 0, "GEOMETRY", "100,0,0,0,1,0,1,0;"),
+        OwnedTestEntity::new(100, 0, "GEOMETRY", "00010100", "100,0,0,0,1,0,1,0;"),
         entity(228, 0, "SYMBOL", "228,1,1,3,2,5;"),
     ]);
+    assert_overdeclared_contract(&bytes, 5);
     let result = decode(bytes);
     let native = result.ir().native.namespace_any("iges").unwrap();
     let symbol = native.arenas()["annotations"]
@@ -478,9 +479,36 @@ fn decode_general_symbol_retains_both_declared_counts_when_the_leader_list_overr
 
     assert_eq!(fields["declared_geometry_count"], 1);
     assert_eq!(fields["declared_leader_count"], 2);
-    assert!(fields["geometry"].as_array().unwrap().is_empty());
+    assert_eq!(
+        fields["geometry"],
+        cadmpeg_core::json!(["iges:entity:directory#3"])
+    );
     assert!(fields["leaders"].as_array().unwrap().is_empty());
-    assert_no_count_loss(&result);
+}
+
+#[test]
+fn every_list_past_the_end_of_its_record_is_charged() {
+    for (entity_type, form, parameters) in [
+        (228, 0, "228,0,5,1,3,0;"),
+        (310, 0, "310,1,1HA,0,10,3,65,10,0,1,0,0,0;"),
+        (310, 0, "310,1,1HA,0,10,1,65,10,0,4,0,0,0;"),
+        (302, 5001, "302,1,1,1,5,1;"),
+        (302, 5001, "302,4,1,1,1,1;"),
+        (320, 0, "320,0,3HNET,4,1,0,3HREF,0,0;"),
+        (402, 3, "402,4,0,1;"),
+        (402, 3, "402,0,4,1;"),
+        (402, 18, "402,2,9,0,0,0,0,0,1,1;"),
+        (404, 0, "404,3,1,0.,0.,0;"),
+        (404, 0, "404,0,4,1;"),
+    ] {
+        let bytes = owned_test_file(&[entity(entity_type, form, "LIST", parameters)]);
+        let result = decode_container(bytes);
+        assert_eq!(
+            code_count(result.report(), IgesLossCode::ParameterCountOverdeclared),
+            1,
+            "{parameters}"
+        );
+    }
 }
 
 #[test]

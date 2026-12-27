@@ -9,7 +9,7 @@ use crate::card::write::CardWriter;
 use crate::directory::{integer_field, render_field};
 use crate::entities::curve_conversion::{ANGULAR_TOLERANCE, TURN_ARCS};
 use crate::entities::geometry::{
-    classify_control_point_plane, curve_is_line, spline_endpoints_coincide, spline_plane_tolerance,
+    classify_control_point_plane, curve_is_line, distance_coincides, spline_plane_tolerance,
     ControlPointPlane,
 };
 use crate::entities::surfaces::surface_boundary_is_closed;
@@ -8111,9 +8111,8 @@ fn state_spline_claims(
                         ControlPointPlane::NonPlanar | ControlPointPlane::NoUniquePlane => None,
                     },
                 );
-                let closed = endpoint_distance.is_some_and(|distance| {
-                    spline_endpoints_coincide(distance, minimum_resolution)
-                });
+                let closed = endpoint_distance
+                    .is_some_and(|distance| distance_coincides(distance, minimum_resolution));
                 let normal_fields = normal
                     .map_or([0.0; 3], |normal| [normal.x, normal.y, normal.z])
                     .into_iter()

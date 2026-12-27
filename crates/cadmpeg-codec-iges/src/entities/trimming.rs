@@ -1747,7 +1747,11 @@ fn pcurve_point_excess_is_coincident(
     let (Some(edge), Some(inner)) = (point(edge)?, point(inner)?) else {
         return Ok(false);
     };
-    Ok(edge.get().distance(inner.get()) < resolution)
+    Ok(super::geometry::points_coincide(
+        edge.get(),
+        inner.get(),
+        resolution,
+    ))
 }
 
 fn pcurve_excess_is_coincident(
