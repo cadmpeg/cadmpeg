@@ -1,1 +1,1 @@
-Fusion designs that store inline type GUIDs in their references give each sketch dimension its stored points and curves wherever the dimension frame lies. Before, a frame outside the payload of a dimension's parameter companion was not read.
+Sketch dimensions of Fusion designs that store inline type GUIDs in their references are now also read where the dimension frame lies outside the payload of a dimension's parameter companion, before the parameter owner that it names.

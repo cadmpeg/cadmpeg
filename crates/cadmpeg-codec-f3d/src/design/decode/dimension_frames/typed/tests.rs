@@ -184,11 +184,11 @@ fn a_typed_frame_that_the_reader_admits_passes_native_validation() {
 }
 
 #[test]
-fn a_frame_states_the_companion_whose_payload_holds_it() {
+fn a_frame_states_the_dimension_companion_whose_payload_holds_it() {
     let another = Some(COMPANION + 1);
     for (holding_companion, payload_shortfall, stated) in [
         (Some(COMPANION), 0, Some(COMPANION)),
-        (another, 0, another),
+        (another, 0, None),
         (None, 0, None),
         (Some(COMPANION), 1, None),
     ] {
@@ -222,21 +222,42 @@ fn a_typed_frame_after_its_parameter_owner_fails_native_validation() {
         ..Frame::default()
     };
     let (_, owner_offset, paired_offset) = frame.stream();
-    let mut native = frame.native();
-    native.design_parameter_owners = vec![owner(
-        OWNER,
-        paired_offset,
-        parameter(owner_offset, Kind::Linear).record_index,
-        COMPANION,
-    )];
-    assert_eq!(frame_findings(native).len(), 1);
+    for (length, findings) in [(0, 1), (138, 1), (139, 0)] {
+        let mut native = frame.native();
+        native.design_parameter_owners = vec![owner(
+            OWNER,
+            paired_offset + length,
+            parameter(owner_offset, Kind::Linear).record_index,
+            COMPANION,
+        )];
+        assert_eq!(frame_findings(native).len(), findings, "{length}");
+    }
 }
 
 #[test]
-fn a_frame_outside_the_record_index_is_not_read() {
-    let frame = Frame {
-        indexed: false,
-        ..Frame::default()
-    };
-    assert!(frame.decode().is_empty());
+fn a_frame_outside_each_payload_needs_a_record_index_row() {
+    for (indexed, holding_companion, read) in [
+        (false, Some(COMPANION), 1),
+        (false, None, 0),
+        (true, None, 1),
+    ] {
+        let frame = Frame {
+            indexed,
+            holding_companion,
+            ..Frame::default()
+        };
+        assert_eq!(frame.decode().len(), read);
+    }
+}
+
+#[test]
+fn only_a_frame_outside_each_payload_must_precede_its_parameter_owner() {
+    for (holding_companion, read) in [(Some(COMPANION), 1), (None, 0)] {
+        let frame = Frame {
+            holding_companion,
+            owner_at: Some(0),
+            ..Frame::default()
+        };
+        assert_eq!(frame.decode().len(), read);
+    }
 }

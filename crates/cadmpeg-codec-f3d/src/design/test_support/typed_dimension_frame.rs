@@ -107,6 +107,9 @@ pub(crate) struct Frame {
     pub(crate) sketch_headers: Vec<u32>,
     /// Whether the record index holds the frame.
     pub(crate) indexed: bool,
+    /// The offset of the parameter owner, where it is not the end of the
+    /// stored frame.
+    pub(crate) owner_at: Option<u64>,
 }
 
 impl Default for Frame {
@@ -144,6 +147,7 @@ impl Default for Frame {
             after_flag: 0,
             sketch_headers: vec![SKETCH],
             indexed: true,
+            owner_at: None,
         }
     }
 }
@@ -293,7 +297,7 @@ impl Frame {
         let dimension = parameter(owner_offset, self.kind);
         let owners = [owner(
             OWNER,
-            owner_offset,
+            self.owner_at.unwrap_or(owner_offset),
             dimension.record_index,
             COMPANION,
         )];
