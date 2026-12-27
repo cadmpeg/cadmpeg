@@ -48,7 +48,8 @@ The privacy pass reads [`cadmpeg_ir::CADIR_JSON_SCHEMA`](../crates/cadmpeg-ir/sc
 
 - consistently rewrites identity scopes and non-numeric keys;
 - replaces free text with opaque tokens while preserving codec-admitted discriminator strings (such as custom feature kinds and parameter source kinds);
-- replaces a native byte payload with zero bytes of the same length when it can hold text: three adjacent letters or digits, one of them a letter, in UTF-8 or UTF-16LE, outside a hyphenated GUID. The bytes of numbers often meet this rule too. Other byte payloads remain intact;
+- replaces a native byte payload with zero bytes of the same length when it can hold text: three adjacent letters or digits, one of them a letter, in ASCII, UTF-8, an old code page, or UTF-16LE, outside a hyphenated GUID. The bytes of numbers often meet this rule too. Other byte payloads remain intact. The rule also covers a byte or code-unit payload that the record stores as an array of numbers, and the integers of a source attribute;
+- writes an array of UTF-16 code units that repeats a text of its record as the code units of the opaque token;
 - reduces source classification to the codec ID and strips metadata and path strings;
 - preserves numeric geometry intact and emits per-arena row counts, compact JSON byte sizes, and descriptions in the manifest.
 

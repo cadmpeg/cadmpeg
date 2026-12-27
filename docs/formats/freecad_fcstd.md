@@ -1470,8 +1470,10 @@ when `LinkTransform` enables it. A scalar link applies scalar placement and scal
 linked prototype placement. Nonuniform scale does not commute with rotation or translation.
 
 A `Draft` array is a `Part::FeaturePython` whose `App::PropertyPythonObject` `Proxy` names class
-`Array` of module `draftobjects.array` or class `PointArray` of module `draftobjects.pointarray`.
-`Base` is an `App::PropertyLink` to the copied object, and `Count` is an `App::PropertyInteger`,
+`Array` of module `draftobjects.array`, class `PointArray` of module `draftobjects.pointarray`, or
+class `PathArray` of module `draftobjects.patharray`.
+`Base` is an `App::PropertyLink` to the copied object (or `App::PropertyLinkGlobal` on a
+`PathArray`), and `Count` is an `App::PropertyInteger`,
 the number of copies. The array states its copies in one of two carriers:
 
 - An array that links its base stores no `Shape`. `PlacementList[i]` is the full placement of copy
@@ -1530,7 +1532,7 @@ interval along one axis. A bound number that the layout does not name emits
 `feature.operand-not-transferred`.
 
 An array of two or more copies that is no such pattern emits `feature.array-layout-unstated`, which
-names the reason: its `ArrayType` is absent or another type, as for a point array; a number does not
+names the reason: its `ArrayType` is absent or another type, as for a point array or a path array; a number does not
 read; an interval, the axis, or the angle is zero; `AxisReference` names an object; `IntervalAxis` is
 not zero; its copies are scaled; or its numbers do not give a stored placement.
 
@@ -2489,7 +2491,12 @@ The display of a face is the first of these statements that exists:
    with `Transparency` and `ShapeMaterial`.
 
 The color of an earlier feature of a Body belongs to the state after that feature and does not color
-the Body. A face is shown only when each of these statements allows it:
+the Body. Where the stored `Shape` of a `Draft` array repeats its placed copy occurrences, a uniform
+`ShapeAppearance` binds onto each copy occurrence with outer precedence. Where the stored `Shape`
+of a Body's `Tip` repeats the Body's current state and its
+appearance binding matches a uniform appearance already held on the Body's current geometry for
+that entity kind, removing the duplicate `Tip` binding is not counted as an appearance held outside
+the current geometry. A face is shown only when each of these statements allows it:
 
 1. No occurrence along its path is hidden, from the outermost container or link inward. A link and
    the linked object have separate visibilities.

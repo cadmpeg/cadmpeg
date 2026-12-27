@@ -38,9 +38,13 @@ fn legacy_spline_topology_filter_is_layout_scoped() {
     let mut scan = crate::test_support::empty_container_scan();
     scan.framing.layout = crate::test_support::legacy_layout();
     scan.surfaces.rows = rows;
-    assert_eq!(topology_ignored_surface_ids(&scan), BTreeSet::from([7]),);
+    let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    assert_eq!(
+        topology_ignored_surface_ids(&scan, &carriers),
+        BTreeSet::from([7]),
+    );
     scan.framing.layout = crate::container::Layout::Nd;
-    assert!(topology_ignored_surface_ids(&scan).is_empty());
+    assert!(topology_ignored_surface_ids(&scan, &carriers).is_empty());
 }
 
 fn curve_7_scan(
@@ -171,8 +175,11 @@ fn unresolved_plane_chart_keeps_envelope_geometry_out_of_endpoint_evidence() {
             row_offset: 0,
             offset: 0,
         });
-    assert_eq!(topology_ignored_surface_ids(&scan), BTreeSet::from([10]));
-    let losses = super::unresolved_pcurve_chart_losses(&scan);
+    assert_eq!(
+        topology_ignored_surface_ids(&scan, &carriers),
+        BTreeSet::from([10])
+    );
+    let losses = super::unresolved_pcurve_chart_losses(&scan, &carriers);
     assert_eq!(losses.len(), 1);
     assert_eq!(
         losses[0].code,
