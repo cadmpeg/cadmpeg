@@ -12,7 +12,8 @@ use crate::history::{
 use crate::kernel_header::RefWidth;
 use crate::nurbs::toks::{ReferenceReach as TokenReferenceReach, SubtypeTable};
 use crate::sab::{
-    Boundary, Extent, Record, RecordScan, RecordScanner, RecordSink, ScanToken, Token,
+    AttributeBase, Boundary, Extent, Record, RecordScan, RecordScanner, RecordSink, ScanToken,
+    Token,
 };
 use crate::stream_error::StreamFailure;
 use crate::test_support::carrier::{

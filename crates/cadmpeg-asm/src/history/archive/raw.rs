@@ -18,8 +18,7 @@ use std::ops::Range;
 use super::ids::{ArchiveKey, ArchiveRecordKey, ArchiveRevisions, RevisionId, SlotId};
 use super::lease::ArchiveLease;
 use super::summary::{
-    AttributeBase, BinderSubtypeMeta, ChunkClass, ChunkRef, ChunkSummary, NeedsMaterialization,
-    RecordKindTag, SparseChunk,
+    BinderSubtypeMeta, ChunkRef, ChunkSummary, NeedsMaterialization, RecordKindTag, SparseChunk,
 };
 use crate::history::{
     active_span, after_state_separator, delta_state_offsets, dense_revision_slots,
@@ -688,11 +687,6 @@ fn record_head(name: &str) -> &str {
     name.split('-').next().unwrap_or_default()
 }
 
-fn is_attribute_name(name: &str) -> bool {
-    name.strip_suffix("attrib")
-        .is_some_and(|derived| derived.is_empty() || derived.ends_with('-'))
-}
-
 #[derive(Clone, Copy)]
 enum GeometryRefState {
     Idle,
@@ -974,7 +968,7 @@ impl<'t, 'g, 'c, 'a> RecordIndexer<'t, 'g, 'c, 'a> {
             chunk_count: u32::try_from(self.chunk_index).ok()?,
             flags,
             header_len,
-            attr_layout: AttributeBase::to_bits(layout),
+            attr_layout: layout.map_or(0, |layout| layout as u8),
             attr_next,
             attr_owner,
             chunk0,

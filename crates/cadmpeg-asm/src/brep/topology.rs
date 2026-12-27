@@ -701,8 +701,8 @@ pub(super) fn collect_wire_topology_dense(
     let DenseEmit {
         view,
         reach,
-        visited,
         id_cache,
+        ..
     } = state;
     let format = inputs.format;
     let mut wire_edges_by_shell = FastMap::<i64, Vec<i64>>::default();
@@ -729,9 +729,7 @@ pub(super) fn collect_wire_topology_dense(
         let mut wire_guard = FastSet::default();
         let mut shell_edges = FastSet::default();
         let mut shell_vertices = FastSet::default();
-        for root in
-            shell_wire_roots_dense(shell_pos, shell, records, view, subshell_shells, visited)
-        {
+        for root in shell_wire_roots_dense(shell_pos, shell, records, view, subshell_shells) {
             let mut wire_ref = Some(root);
             while let Some(wire_index) = wire_ref {
                 if !wire_guard.insert(wire_index) {
@@ -1243,6 +1241,46 @@ pub(super) fn subshell_ancestor_shells_dense(
     shells.collect()
 }
 
+/// Walk the subshells of a shell from its first one. `visit` reads one
+/// subshell and gives its next sibling and its first child, or `None` for an
+/// index that is no subshell of the shell. The walk ends there, and at an index
+/// that it reaches again.
+pub(super) fn walk_subshells(
+    first: Option<i64>,
+    mut visit: impl FnMut(i64) -> Option<[Option<i64>; 2]>,
+) {
+    let mut pending = Vec::from_iter(first);
+    let mut seen = FastSet::default();
+    while let Some(index) = pending.pop() {
+        if !seen.insert(index) {
+            return;
+        }
+        let Some(links) = visit(index) else {
+            return;
+        };
+        pending.extend(links.into_iter().flatten());
+    }
+}
+
+fn walk_subshells_dense(
+    (shell_pos, shell): (usize, &Record),
+    records: &[impl AsRef<Record>],
+    view: &RecordTableView,
+    subshell_shells: &FastMap<i64, i64>,
+    mut visit: impl FnMut(usize, &Record),
+) {
+    let shell_index = view.indices[shell_pos];
+    walk_subshells(view.ref_at(shell_pos, shell, 4), |index| {
+        let pos = view.pos_of(index).filter(|&pos| {
+            view.kinds[pos] == RecordKind::Subshell
+                && subshell_shells.get(&index) == Some(&shell_index)
+        })?;
+        let subshell = records[pos].as_ref();
+        visit(pos, subshell);
+        Some([4, 5].map(|slot| view.ref_at(pos, subshell, slot)))
+    });
+}
+
 pub(super) fn shell_faces_dense(
     shell_pos: usize,
     shell: &Record,
@@ -1251,51 +1289,27 @@ pub(super) fn shell_faces_dense(
     state: &mut DenseEmit<'_>,
 ) -> Vec<FaceId> {
     let mut out = Vec::new();
-    let shell_index = state.view.indices[shell_pos];
+    let view = state.view;
+    let shell_index = view.indices[shell_pos];
     let in_shell = |owner: i64| resolves_to_shell(owner, shell_index, subshell_shells);
     state.visited.next_epoch();
     face_chain_dense(
-        state.view.ref_at(shell_pos, shell, 5),
-        |f_pos, face| state.view.ref_at(f_pos, face, 5) == Some(shell_index),
+        view.ref_at(shell_pos, shell, 5),
+        |f_pos, face| view.ref_at(f_pos, face, 5) == Some(shell_index),
         records,
         state,
         &mut out,
     );
-    let mut pending = state
-        .view
-        .ref_at(shell_pos, shell, 4)
-        .into_iter()
-        .collect::<Vec<_>>();
-    if pending.is_empty() {
-        return out;
-    }
-    let mut guard = FastSet::default();
-    while let Some(index) = pending.pop() {
-        if !guard.insert(index) {
-            break;
-        }
-        let Some(sub_pos) = state
-            .view
-            .pos_of(index)
-            .filter(|&sp| state.view.kinds[sp] == RecordKind::Subshell && in_shell(index))
-        else {
-            break;
-        };
-        let record = records[sub_pos].as_ref();
+    let shell = (shell_pos, shell);
+    walk_subshells_dense(shell, records, view, subshell_shells, |pos, subshell| {
         face_chain_dense(
-            state.view.ref_at(sub_pos, record, 6),
-            |f_pos, face| state.view.ref_at(f_pos, face, 5).is_some_and(in_shell),
+            view.ref_at(pos, subshell, 6),
+            |f_pos, face| view.ref_at(f_pos, face, 5).is_some_and(in_shell),
             records,
             state,
             &mut out,
         );
-        if let Some(next) = state.view.ref_at(sub_pos, record, 4) {
-            pending.push(next);
-        }
-        if let Some(child) = state.view.ref_at(sub_pos, record, 5) {
-            pending.push(child);
-        }
-    }
+    });
     out
 }
 
@@ -1309,42 +1323,12 @@ fn shell_wire_roots_dense(
     records: &[impl AsRef<Record>],
     view: &RecordTableView,
     subshell_shells: &FastMap<i64, i64>,
-    visited: &mut VisitedMarks,
 ) -> Vec<i64> {
-    let mut out = view
-        .ref_at(shell_pos, shell, 6)
-        .into_iter()
-        .collect::<Vec<_>>();
-    let shell_index = view.indices[shell_pos];
-    let mut pending = view
-        .ref_at(shell_pos, shell, 4)
-        .into_iter()
-        .collect::<Vec<_>>();
-    if pending.is_empty() {
-        return out;
-    }
-    visited.next_epoch();
-    while let Some(index) = pending.pop() {
-        let Some(sub_pos) = view.pos_of(index).filter(|&sp| {
-            view.kinds[sp] == RecordKind::Subshell
-                && subshell_shells.get(&index) == Some(&shell_index)
-        }) else {
-            break;
-        };
-        if !visited.insert(sub_pos) {
-            break;
-        }
-        let record = records[sub_pos].as_ref();
-        if let Some(wire) = view.ref_at(sub_pos, record, 7) {
-            out.push(wire);
-        }
-        if let Some(next) = view.ref_at(sub_pos, record, 4) {
-            pending.push(next);
-        }
-        if let Some(child) = view.ref_at(sub_pos, record, 5) {
-            pending.push(child);
-        }
-    }
+    let mut out = Vec::from_iter(view.ref_at(shell_pos, shell, 6));
+    let shell = (shell_pos, shell);
+    walk_subshells_dense(shell, records, view, subshell_shells, |pos, subshell| {
+        out.extend(view.ref_at(pos, subshell, 7));
+    });
     out
 }
 
@@ -1437,6 +1421,22 @@ pub(super) fn subshell_ancestor_shells(
     Ok(subshell_ancestor_shells_dense(records, &view))
 }
 
+/// Run one dense step on the reached indices of `reach`, and add what the step
+/// reaches to it.
+#[cfg(test)]
+fn on_sparse_reach<T>(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    records: &[impl AsRef<Record>],
+    reach: &mut super::Reachable,
+    step: impl FnOnce(&RecordTableView, &mut ReachableBits) -> Result<T, cadmpeg_core::CodecError>,
+) -> Result<T, cadmpeg_core::CodecError> {
+    let view = RecordTableView::new(Some(ctx), records)?;
+    let mut bits = ReachableBits::from_reachable(&view, reach);
+    let result = step(&view, &mut bits)?;
+    bits.sync_to_reachable(&view, reach);
+    Ok(result)
+}
+
 #[cfg(test)]
 pub(super) fn keep_faces_and_carriers(
     inputs: TopologyContext<'_, '_, '_>,
@@ -1445,20 +1445,10 @@ pub(super) fn keep_faces_and_carriers(
     carriers: &mut Carriers,
     reach: &mut super::Reachable,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let view = RecordTableView::new(Some(inputs.ctx), records)?;
-    let mut reach_bits = ReachableBits::from_reachable(&view, reach);
-    let mut id_cache = IdCache::new(inputs.format, &view);
-    keep_faces_and_carriers_dense(
-        inputs,
-        out,
-        records,
-        &view,
-        carriers,
-        &mut reach_bits,
-        &mut id_cache,
-    )?;
-    reach_bits.sync_to_reachable(&view, reach);
-    Ok(())
+    on_sparse_reach(inputs.ctx, records, reach, |view, bits| {
+        let mut id_cache = IdCache::new(inputs.format, view);
+        keep_faces_and_carriers_dense(inputs, out, records, view, carriers, bits, &mut id_cache)
+    })
 }
 
 #[cfg(test)]
@@ -1468,12 +1458,10 @@ pub(super) fn walk_reachable_topology(
     carriers: &mut Carriers,
     reach: &mut super::Reachable,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let records_vec = records_by_index(inputs.by_index);
-    let view = RecordTableView::new(Some(inputs.ctx), &records_vec)?;
-    let mut reach_bits = ReachableBits::from_reachable(&view, reach);
-    walk_reachable_topology_dense(inputs, out, &records_vec, &view, carriers, &mut reach_bits)?;
-    reach_bits.sync_to_reachable(&view, reach);
-    Ok(())
+    let records = records_by_index(inputs.by_index);
+    on_sparse_reach(inputs.ctx, &records, reach, |view, bits| {
+        walk_reachable_topology_dense(inputs, out, &records, view, carriers, bits)
+    })
 }
 
 #[cfg(test)]
@@ -1485,17 +1473,13 @@ pub(super) fn collect_wire_topology(
     carriers: &mut Carriers,
     reach: &mut super::Reachable,
 ) -> Result<WireShellTopology, cadmpeg_core::CodecError> {
-    let view = RecordTableView::new(Some(inputs.ctx), records)?;
-    let mut reach_bits = ReachableBits::from_reachable(&view, reach);
-    let mut visited = VisitedMarks::new(&view);
-    let mut id_cache = IdCache::new(inputs.format, &view);
-    let subshells = subshell_ancestor_shells_dense(records, &view);
-    let wire = {
+    on_sparse_reach(inputs.ctx, records, reach, |view, bits| {
+        let subshells = subshell_ancestor_shells_dense(records, view);
         let mut dense = DenseEmit {
-            view: &view,
-            reach: &mut reach_bits,
-            visited: &mut visited,
-            id_cache: &mut id_cache,
+            view,
+            reach: bits,
+            visited: &mut VisitedMarks::new(view),
+            id_cache: &mut IdCache::new(inputs.format, view),
         };
         collect_wire_topology_dense(
             inputs,
@@ -1505,10 +1489,8 @@ pub(super) fn collect_wire_topology(
             &subshells,
             carriers,
             &mut dense,
-        )?
-    };
-    reach_bits.sync_to_reachable(&view, reach);
-    Ok(wire)
+        )
+    })
 }
 
 #[cfg(test)]
@@ -1519,23 +1501,13 @@ pub(super) fn keep_wire_edge(
     carriers: &mut Carriers,
     reach: &mut super::Reachable,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let records_vec = records_by_index(inputs.by_index);
-    let view = RecordTableView::new(Some(inputs.ctx), &records_vec)?;
-    let Some(edge_pos) = view.pos_of(edge_index) else {
-        return Ok(());
-    };
-    let mut reach_bits = ReachableBits::from_reachable(&view, reach);
-    keep_wire_edge_dense(
-        inputs,
-        out,
-        &records_vec,
-        &view,
-        edge_pos,
-        carriers,
-        &mut reach_bits,
-    )?;
-    reach_bits.sync_to_reachable(&view, reach);
-    Ok(())
+    let records = records_by_index(inputs.by_index);
+    on_sparse_reach(inputs.ctx, &records, reach, |view, bits| {
+        match view.pos_of(edge_index) {
+            Some(edge) => keep_wire_edge_dense(inputs, out, &records, view, edge, carriers, bits),
+            None => Ok(()),
+        }
+    })
 }
 
 #[cfg(test)]

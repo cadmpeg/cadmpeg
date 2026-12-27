@@ -29,6 +29,7 @@ use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveI64};
 use cadmpeg_ir::units::UnitVector3;
+use std::convert::Infallible;
 use std::num::NonZeroI64;
 
 /// The legacy and revision offset surface layouts.
@@ -1726,37 +1727,108 @@ pub enum EmbeddedDeformableSurfaceData {
     },
 }
 
+/// The block that a loft states for a section: its profile members, its path,
+/// its auxiliary curves and the integer that closes it. The two record
+/// generations differ in how they write a member and the path.
+struct LoftScale<D, P> {
+    members: Vec<EmbeddedLoftProfileMember<D>>,
+    path: P,
+    auxiliaries: Vec<NurbsCurve>,
+    flag: i64,
+}
+
+fn loft_scale<D, P, E>(
+    cur: &mut Cur<'_>,
+    mut member: impl FnMut(&mut Cur<'_>) -> Option<Result<EmbeddedLoftProfileMember<D>, E>>,
+    path: impl FnOnce(&mut Cur<'_>) -> Option<P>,
+) -> Option<Result<LoftScale<D, P>, E>> {
+    let count = cur.take_count()?;
+    let mut members = Vec::new();
+    for _ in 0..count {
+        members.push(propagate_resource!(member(cur)?));
+    }
+    Some(Ok(LoftScale {
+        members,
+        path: path(cur)?,
+        auxiliaries: auxiliary_curves(cur)?,
+        flag: cur.take_long()?,
+    }))
+}
+
+fn auxiliary_curves(cur: &mut Cur<'_>) -> Option<Vec<NurbsCurve>> {
+    let count = cur.take_count()?;
+    let mut curves = Vec::new();
+    for _ in 0..count {
+        curves.push(cur.take_curve_block()?);
+    }
+    Some(curves)
+}
+
+fn classic_loft_member(
+    cur: &mut Cur<'_>,
+) -> Option<EmbeddedLoftProfileMember<ClassicLoftProfileData>> {
+    let type_code = cur.take_long()?;
+    let curve = cur.take_curve_block()?;
+    let data = loft_profile_data(cur, type_code)?;
+    Some(EmbeddedLoftProfileMember { curve, data })
+}
+
+fn optional_direction(cur: &mut Cur<'_>) -> Option<Option<Vector3>> {
+    Some(if cur.take_bool()? {
+        Some(Vector3::from(cur.take_vector3()?))
+    } else {
+        None
+    })
+}
+
+fn compound_loft_direction(cur: &mut Cur<'_>) -> Option<EmbeddedCompoundLoftDirection> {
+    Some(match NonZeroI64::new(cur.take_long()?) {
+        None => EmbeddedCompoundLoftDirection::Vector(Vector3::from(cur.take_vector3()?)),
+        Some(selector) => EmbeddedCompoundLoftDirection::Curve {
+            selector,
+            curve: cur.take_curve_block()?,
+        },
+    })
+}
+
+/// [`loft_scale`] as the legacy records write it.
+fn legacy_loft_scale<D>(
+    cur: &mut Cur<'_>,
+    data: impl Fn(ClassicLoftProfileData) -> D,
+) -> Option<LoftScale<D, NurbsCurve>> {
+    let Ok(scale) = loft_scale(
+        cur,
+        |cur| {
+            let EmbeddedLoftProfileMember {
+                curve,
+                data: classic,
+            } = classic_loft_member(cur)?;
+            let data = data(classic);
+            Some(Ok::<_, Infallible>(EmbeddedLoftProfileMember {
+                curve,
+                data,
+            }))
+        },
+        Cur::take_curve_block,
+    )?;
+    Some(scale)
+}
+
 fn compound_loft_scale(cur: &mut Cur<'_>) -> Option<Nullable<EmbeddedCompoundLoftScale>> {
     if matches!(cur.peek(), Some(Token::True | Token::False)) {
         return Some(Nullable::Null);
     }
-    let count = usize::try_from(cur.take_long()?).ok()?;
-    if count > 100_000 {
-        return None;
-    }
-    let mut members = Vec::new();
-    for _ in 0..count {
-        let type_code = cur.take_long()?;
-        let curve = cur.take_curve_block()?;
-        let data = loft_profile_data(cur, type_code)?;
-        members.push(EmbeddedLoftProfileMember { curve, data });
-    }
-    let path = cur.take_curve_block()?;
-    let auxiliary_count = usize::try_from(cur.take_long()?).ok()?;
-    if auxiliary_count > 100_000 {
-        return None;
-    }
-    let mut auxiliaries = Vec::new();
-    for _ in 0..auxiliary_count {
-        let curve = cur.take_curve_block()?;
-        auxiliaries.push(curve);
-    }
-    let tail = [cur.take_long()?, cur.take_long()?];
+    let LoftScale {
+        members,
+        path,
+        auxiliaries,
+        flag,
+    } = legacy_loft_scale(cur, |data| data)?;
     Some(Nullable::Value(EmbeddedCompoundLoftScale {
         members,
         path,
         auxiliaries,
-        tail,
+        tail: [flag, cur.take_long()?],
     }))
 }
 
@@ -1817,12 +1889,7 @@ fn revision_loft_profile_data(
             None
         };
         let subdata = loft_subdata_form(cur, true)?;
-        let direction = if cur.take_bool()? {
-            let value = cur.take_vector3()?;
-            Some(Vector3::new(value[0], value[1], value[2]))
-        } else {
-            None
-        };
+        let direction = optional_direction(cur)?;
         Some(Ok((asm_extension, subdata, direction)))
     };
     match std::num::NonZeroI64::new(type_code) {
@@ -1867,25 +1934,19 @@ fn revision_loft_profile_data(
     }
 }
 
-fn revision_loft_section(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+type LoftSectionBody = (Vec<EmbeddedLoftProfileMember>, EmbeddedLoftPath);
+
+/// The entries of a loft section, each a parameter and the block that `scale`
+/// reads.
+fn loft_section<E>(
     cur: &mut Cur<'_>,
-    table: &SubtypeTable,
-    asm_extension_present: bool,
-) -> Option<Result<Vec<EmbeddedLoftSectionEntry>, cadmpeg_core::CodecError>> {
-    let count = usize::try_from(cur.take_long()?).ok()?;
-    let count = bounded_len(
-        cadmpeg_core::decode::u64_from_index(count),
-        1,
-        cur.rest().len(),
-    )?;
+    mut scale: impl FnMut(&mut Cur<'_>) -> Option<Result<LoftSectionBody, E>>,
+) -> Option<Result<Vec<EmbeddedLoftSectionEntry>, E>> {
+    let count = cur.take_count()?;
     let mut entries = Vec::new();
     for _ in 0..count {
         let parameter = cur.take_f64()?;
-        let (profile, path) = match revision_cl_scale(ctx, cur, table, asm_extension_present)? {
-            Ok(block) => block,
-            Err(error) => return Some(Err(error)),
-        };
+        let (profile, path) = propagate_resource!(scale(cur)?);
         entries.push(EmbeddedLoftSectionEntry {
             parameter,
             profile,
@@ -1969,12 +2030,7 @@ pub(super) fn loft_profile_data(
     let first_flag = cur.take_bool()?;
     let asm_extension = cur.take_long()?;
     let subdata = loft_subdata(cur)?;
-    let direction = if cur.take_bool()? {
-        let value = cur.take_vector3()?;
-        Some(Vector3::new(value[0], value[1], value[2]))
-    } else {
-        None
-    };
+    let direction = optional_direction(cur)?;
     Some(ClassicLoftProfileData {
         type_code,
         surface,
@@ -1986,55 +2042,18 @@ pub(super) fn loft_profile_data(
     })
 }
 
-fn loft_section(cur: &mut Cur<'_>) -> Option<Vec<EmbeddedLoftSectionEntry>> {
-    let count = usize::try_from(cur.take_long()?).ok()?;
-    let count = bounded_len(
-        cadmpeg_core::decode::u64_from_index(count),
-        1,
-        cur.rest().len(),
-    )?;
-    let mut entries = Vec::new();
-    for _ in 0..count {
-        let parameter = cur.take_f64()?;
-        let member_count = usize::try_from(cur.take_long()?).ok()?;
-        let member_count = bounded_len(
-            cadmpeg_core::decode::u64_from_index(member_count),
-            1,
-            cur.rest().len(),
-        )?;
-        let mut profile = Vec::new();
-        for _ in 0..member_count {
-            let type_code = cur.take_long()?;
-            let curve = cur.take_curve_block()?;
-            let data = loft_profile_data(cur, type_code)?;
-            profile.push(EmbeddedLoftProfileMember {
-                curve,
-                data: LoftProfileData::Classic(data),
-            });
-        }
-        let curve = cur.take_curve_block()?;
-        let auxiliary_count = usize::try_from(cur.take_long()?).ok()?;
-        let auxiliary_count = bounded_len(
-            cadmpeg_core::decode::u64_from_index(auxiliary_count),
-            1,
-            cur.rest().len(),
-        )?;
-        let mut auxiliaries = Vec::new();
-        for _ in 0..auxiliary_count {
-            let auxiliary = cur.take_curve_block()?;
-            auxiliaries.push(auxiliary);
-        }
-        let flag = cur.take_long()?;
-        entries.push(EmbeddedLoftSectionEntry {
-            parameter,
-            profile,
-            path: EmbeddedLoftPath {
-                layout: EmbeddedLoftPathLayout::Legacy(curve),
-                auxiliaries,
-                flag,
+fn legacy_loft_section(cur: &mut Cur<'_>) -> Option<Vec<EmbeddedLoftSectionEntry>> {
+    let Ok(entries) = loft_section(cur, |cur| {
+        let scale = legacy_loft_scale(cur, LoftProfileData::Classic)?;
+        Some(Ok::<_, Infallible>((
+            scale.members,
+            EmbeddedLoftPath {
+                layout: EmbeddedLoftPathLayout::Legacy(scale.path),
+                auxiliaries: scale.auxiliaries,
+                flag: scale.flag,
             },
-        });
-    }
+        )))
+    })?;
     Some(entries)
 }
 
@@ -2048,15 +2067,14 @@ fn revision_loft(
     let mut cur = Cur::at(span, position);
     let revision = PositiveI64::new(cur.take_long()?)?;
     let asm_extension_present = revision_loft_carries_asm_extension(table);
+    let mut section = || {
+        loft_section(&mut cur, |cur| {
+            revision_cl_scale(ctx, cur, table, asm_extension_present)
+        })
+    };
     let sections = [
-        match revision_loft_section(ctx, &mut cur, table, asm_extension_present)? {
-            Ok(section) => section,
-            Err(error) => return Some(Err(error)),
-        },
-        match revision_loft_section(ctx, &mut cur, table, asm_extension_present)? {
-            Ok(section) => section,
-            Err(error) => return Some(Err(error)),
-        },
+        propagate_resource!(section()?),
+        propagate_resource!(section()?),
     ];
     // The record stores V, then U.
     let v_closure = wrap_closure(&mut cur)?;
@@ -2127,7 +2145,10 @@ fn loft_spl_sur(
             return Some(decoded);
         }
     }
-    let sections = [loft_section(&mut cur)?, loft_section(&mut cur)?];
+    let sections = [
+        legacy_loft_section(&mut cur)?,
+        legacy_loft_section(&mut cur)?,
+    ];
     let parameter_ranges = [
         [cur.take_f64()?, cur.take_f64()?],
         [cur.take_f64()?, cur.take_f64()?],
@@ -2172,62 +2193,50 @@ fn loft_spl_sur(
     )))
 }
 
+/// The path of a revision record: `null_curve`, or a curve with its bounds.
+fn revision_loft_path(
+    cur: &mut Cur<'_>,
+    table: &SubtypeTable,
+) -> Option<Option<EmbeddedRevisionLoftPathCurve>> {
+    if cur.take_word("null_curve") {
+        return Some(None);
+    }
+    let (geometry, endpoints) = bounded_base_nurbs(cur, table)?;
+    Some(Some(EmbeddedRevisionLoftPathCurve {
+        geometry,
+        endpoints,
+    }))
+}
+
+/// [`loft_scale`] as the revision records write it.
 fn revision_cl_scale(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     cur: &mut Cur<'_>,
     table: &SubtypeTable,
     asm_extension_present: bool,
-) -> Option<Result<(Vec<EmbeddedLoftProfileMember>, EmbeddedLoftPath), cadmpeg_core::CodecError>> {
-    let member_count = usize::try_from(cur.take_long()?).ok()?;
-    let member_count = bounded_len(
-        cadmpeg_core::decode::u64_from_index(member_count),
-        1,
-        cur.rest().len(),
-    )?;
-    let mut profile = Vec::new();
-    for _ in 0..member_count {
+) -> Option<Result<LoftSectionBody, cadmpeg_core::CodecError>> {
+    let member = |cur: &mut Cur<'_>| {
         let type_code = cur.take_long()?;
         let (curve, endpoints) = bounded_base_nurbs(cur, table)?;
-        let data = match revision_loft_profile_data(
+        let data = propagate_resource!(revision_loft_profile_data(
             ctx,
             cur,
             table,
             type_code,
             asm_extension_present,
             endpoints,
-        )? {
-            Ok(data) => data,
-            Err(error) => return Some(Err(error)),
-        };
-        profile.push(EmbeddedLoftProfileMember { curve, data });
-    }
-    let path_curve = if cur.take_word("null_curve") {
-        None
-    } else {
-        let (curve, endpoints) = bounded_base_nurbs(cur, table)?;
-        Some(EmbeddedRevisionLoftPathCurve {
-            geometry: curve,
-            endpoints,
-        })
+        )?);
+        Some(Ok(EmbeddedLoftProfileMember { curve, data }))
     };
-    let auxiliary_count = usize::try_from(cur.take_long()?).ok()?;
-    let auxiliary_count = bounded_len(
-        cadmpeg_core::decode::u64_from_index(auxiliary_count),
-        1,
-        cur.rest().len(),
-    )?;
-    let mut auxiliaries = Vec::new();
-    for _ in 0..auxiliary_count {
-        let auxiliary = cur.take_curve_block()?;
-        auxiliaries.push(auxiliary);
-    }
-    let flag = cur.take_long()?;
+    let scale = propagate_resource!(loft_scale(cur, member, |cur| {
+        revision_loft_path(cur, table)
+    })?);
     Some(Ok((
-        profile,
+        scale.members,
         EmbeddedLoftPath {
-            layout: EmbeddedLoftPathLayout::Revision(path_curve),
-            auxiliaries,
-            flag,
+            layout: EmbeddedLoftPathLayout::Revision(scale.path),
+            auxiliaries: scale.auxiliaries,
+            flag: scale.flag,
         },
     )))
 }
@@ -2246,24 +2255,12 @@ fn revision_compound_loft(
         tail_flag,
     } = revision_surface_tail(&mut cur)?;
     let asm_extension_present = revision_loft_carries_asm_extension(table);
-    let (base_profile, base_path) =
-        match revision_cl_scale(ctx, &mut cur, table, asm_extension_present)? {
-            Ok(scale) => scale,
-            Err(error) => return Some(Err(error)),
-        };
-    let entry_count = usize::try_from(cur.take_long()?).ok()?;
-    let entry_count = bounded_len(
-        cadmpeg_core::decode::u64_from_index(entry_count),
-        1,
-        cur.rest().len(),
-    )?;
+    let scale = |cur: &mut Cur<'_>| revision_cl_scale(ctx, cur, table, asm_extension_present);
+    let (base_profile, base_path) = propagate_resource!(scale(&mut cur)?);
+    let entry_count = cur.take_count()?;
     let mut entries = Vec::new();
     for _ in 0..entry_count {
-        let (profile, path) = match revision_cl_scale(ctx, &mut cur, table, asm_extension_present)?
-        {
-            Ok(scale) => scale,
-            Err(error) => return Some(Err(error)),
-        };
+        let (profile, path) = propagate_resource!(scale(&mut cur)?);
         let parameter = cur.take_f64()?;
         entries.push(EmbeddedLoftSectionEntry {
             parameter,
@@ -2275,17 +2272,7 @@ fn revision_compound_loft(
     let kind = cur.take_long()?;
     (kind == 0).then_some(())?;
     let kind_flags = [cur.take_bool()?, cur.take_bool()?];
-    let selector = cur.take_long()?;
-    let direction = if selector == 0 {
-        let value = cur.take_vector3()?;
-        EmbeddedCompoundLoftDirection::Vector(Vector3::new(value[0], value[1], value[2]))
-    } else {
-        let curve = cur.take_curve_block()?;
-        EmbeddedCompoundLoftDirection::Curve {
-            selector: NonZeroI64::new(selector)?,
-            curve,
-        }
-    };
+    let direction = compound_loft_direction(&mut cur)?;
     let interval = cur.take_optional_range()?;
     let tail = match interval {
         [None, None] => {
@@ -2393,17 +2380,7 @@ fn compound_loft_spl_sur(
         }
         0 => {
             let tail_flags = [cur.take_bool()?, cur.take_bool()?];
-            let selector = cur.take_long()?;
-            let direction = if selector == 0 {
-                let value = cur.take_vector3()?;
-                EmbeddedCompoundLoftDirection::Vector(Vector3::new(value[0], value[1], value[2]))
-            } else {
-                let curve = cur.take_curve_block()?;
-                EmbeddedCompoundLoftDirection::Curve {
-                    selector: NonZeroI64::new(selector)?,
-                    curve,
-                }
-            };
+            let direction = compound_loft_direction(&mut cur)?;
             let trailing_flags = [cur.take_bool()?, cur.take_bool()?];
             EmbeddedCompoundLoftTail::Zero {
                 flags: tail_flags,
@@ -2480,21 +2457,7 @@ fn scaled_compound_loft_spl_sur(toks: &[Token]) -> Option<DecodedProceduralSurfa
         }
     } else {
         let flag = cur.take_bool()?;
-        let selector = cur.take_long()?;
-        let direction = if selector == 0 {
-            let direction = cur.take_vector3()?;
-            EmbeddedCompoundLoftDirection::Vector(Vector3::new(
-                direction[0],
-                direction[1],
-                direction[2],
-            ))
-        } else {
-            let curve = cur.take_curve_block()?;
-            EmbeddedCompoundLoftDirection::Curve {
-                selector: NonZeroI64::new(selector)?,
-                curve,
-            }
-        };
+        let direction = compound_loft_direction(&mut cur)?;
         EmbeddedScaledCompoundLoftBranch::Direct { flag, direction }
     };
     let trailing_flags = [cur.take_bool()?, cur.take_bool()?];
@@ -2685,10 +2648,7 @@ pub(super) fn law_formula_resolving(
     if name == "null_law" {
         return Some(Ok(EmbeddedLawFormula::Null));
     }
-    let count = usize::try_from(cur.take_long()?).ok()?;
-    if count > 100_000 {
-        return None;
-    }
+    let count = cur.take_count()?;
     let mut variables = Vec::new();
     for _ in 0..count {
         variables.push(propagate_resource!(law_expression_resolving(
@@ -2721,12 +2681,7 @@ fn revision_skin_member(
         None
     };
     let subdata = loft_subdata_form(cur, true)?;
-    let vector = if cur.take_bool()? {
-        let value = cur.take_vector3()?;
-        Some(Vector3::new(value[0], value[1], value[2]))
-    } else {
-        None
-    };
+    let vector = optional_direction(cur)?;
     Some(EmbeddedRevisionSkinMember {
         type_code,
         curve,
@@ -2751,36 +2706,19 @@ fn revision_skin_entry(
         cur.take_f64()?,
         cur.take_f64()?,
     ];
-    let member_count = usize::try_from(cur.take_long()?).ok()?;
+    let member_count = cur.take_count()?;
     if member_count == 0 {
         return None;
     }
-    let member_count = bounded_len(
-        cadmpeg_core::decode::u64_from_index(member_count),
-        1,
-        cur.rest().len(),
-    )?;
     let mut members = Vec::new();
     for _ in 0..member_count {
         members.push(revision_skin_member(cur, table, asm_extension_present)?);
     }
-    let (path, path_endpoints) = if cur.take_word("null_curve") {
-        (None, [None, None])
-    } else {
-        let (curve, endpoints) = bounded_base_nurbs(cur, table)?;
-        (Some(curve), endpoints)
+    let (path, path_endpoints) = match revision_loft_path(cur, table)? {
+        Some(path) => (Some(path.geometry), path.endpoints),
+        None => (None, [None; 2]),
     };
-    let auxiliary_count = usize::try_from(cur.take_long()?).ok()?;
-    let auxiliary_count = bounded_len(
-        cadmpeg_core::decode::u64_from_index(auxiliary_count),
-        1,
-        cur.rest().len(),
-    )?;
-    let mut auxiliaries = Vec::new();
-    for _ in 0..auxiliary_count {
-        let auxiliary = cur.take_curve_block()?;
-        auxiliaries.push(auxiliary);
-    }
+    let auxiliaries = auxiliary_curves(cur)?;
     let flag = cur.take_long()?;
     let vector = cur.take_vector3()?;
     let scalar = cur.take_f64()?;
@@ -2811,15 +2749,10 @@ fn revision_skin_spl_sur(
 ) -> Option<Result<DecodedProceduralSurface, cadmpeg_core::CodecError>> {
     let revision = cur.take_long()?;
     let flags = [cur.take_bool()?, cur.take_bool()?, cur.take_bool()?];
-    let count = usize::try_from(cur.take_long()?).ok()?;
+    let count = cur.take_count()?;
     if count == 0 {
         return None;
     }
-    let count = bounded_len(
-        cadmpeg_core::decode::u64_from_index(count),
-        1,
-        cur.rest().len(),
-    )?;
     let asm_extension_present = revision_loft_carries_asm_extension(table);
     let mut entries = Vec::new();
     for _ in 0..count {
@@ -2902,16 +2835,10 @@ fn skin_spl_sur(
             second_tail,
         }
     } else {
-        let profile_count = usize::try_from(inner_count).ok()?;
-        if profile_count > 100_000 {
-            return None;
-        }
+        let profile_count = bounded_len(u64::try_from(inner_count).ok()?, 1, cur.rest().len())?;
         let mut profiles = Vec::new();
         for _ in 0..profile_count {
-            let type_code = cur.take_long()?;
-            let curve = cur.take_curve_block()?;
-            let data = loft_profile_data(&mut cur, type_code)?;
-            profiles.push(EmbeddedLoftProfileMember { curve, data });
+            profiles.push(classic_loft_member(&mut cur)?);
         }
         let path = cur.take_curve_block()?;
         let tail = [cur.take_long()?, cur.take_long()?];
@@ -2982,10 +2909,7 @@ pub(super) fn law_spl_sur(
         None
     };
     let primary = propagate_resource!(law_formula(ctx, &mut cur)?);
-    let count = usize::try_from(cur.take_long()?).ok()?;
-    if count > 100_000 {
-        return None;
-    }
+    let count = cur.take_count()?;
     let mut additional = Vec::new();
     for _ in 0..count {
         additional.push(propagate_resource!(law_formula(ctx, &mut cur)?));
@@ -3090,7 +3014,10 @@ fn net_spl_sur(
     let (_, _, scope) = toks::find_owned_subtype_scope(toks, &names)?;
     let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
-    let sections = Box::new([loft_section(&mut cur)?, loft_section(&mut cur)?]);
+    let sections = Box::new([
+        legacy_loft_section(&mut cur)?,
+        legacy_loft_section(&mut cur)?,
+    ]);
     let mut frame_parameters = [0.0; 12];
     for parameter in &mut frame_parameters {
         *parameter = cur.take_f64()?;

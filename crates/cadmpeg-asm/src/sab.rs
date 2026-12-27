@@ -869,14 +869,11 @@ impl Record {
         &self.name
     }
 
-    /// Whether the record is an attribute: the last name component, the base
-    /// class, is `attrib`.
+    /// Whether the record is an attribute.
     #[inline]
     #[must_use]
     pub fn is_attribute(&self) -> bool {
-        self.name
-            .strip_suffix("attrib")
-            .is_some_and(|derived| derived.is_empty() || derived.ends_with('-'))
+        is_attribute_name(&self.name)
     }
 
     /// Returns the `i`th payload value token. Payload identifiers leave field
@@ -943,6 +940,111 @@ impl Record {
     }
 }
 
+/// Whether a record name is an attribute's: the last component, the base
+/// class, is `attrib`.
+#[inline]
+#[must_use]
+pub fn is_attribute_name(name: &str) -> bool {
+    name.strip_suffix("attrib")
+        .is_some_and(|derived| derived.is_empty() || derived.ends_with('-'))
+}
+
+/// Layout of an attribute record's entity base.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum AttributeBase {
+    /// `reserved, marker, next, previous, owner`.
+    Current = 1,
+    /// `reserved, next, previous, owner`.
+    Legacy,
+    /// `next` first, without owner: the form that early cadmpeg versions wrote.
+    Compact,
+}
+
+impl AttributeBase {
+    /// Chunk index of the next attribute of the chain.
+    #[must_use]
+    pub const fn next_chunk(self) -> usize {
+        match self {
+            Self::Current => 2,
+            Self::Legacy => 1,
+            Self::Compact => 0,
+        }
+    }
+
+    /// Chunk index of the owner, where the layout has one.
+    #[must_use]
+    pub const fn owner_chunk(self) -> Option<usize> {
+        match self {
+            Self::Current => Some(4),
+            Self::Legacy => Some(3),
+            Self::Compact => None,
+        }
+    }
+
+    /// Chunk index of the first field of the derived class.
+    #[must_use]
+    pub const fn payload_chunk(self) -> usize {
+        match self {
+            Self::Current => 5,
+            Self::Legacy => 4,
+            Self::Compact => 1,
+        }
+    }
+
+    pub(crate) fn classify(head: [ChunkClass; 5]) -> Option<Self> {
+        use ChunkClass::{Integer, Ref};
+        match head {
+            [Ref, Integer, Ref, Ref, Ref] => Some(Self::Current),
+            [Ref, Ref, Ref, Ref, _] => Some(Self::Legacy),
+            [Ref, ..] => Some(Self::Compact),
+            _ => None,
+        }
+    }
+
+    /// The layout of an attribute record.
+    #[must_use]
+    pub fn of(record: &Record) -> Option<Self> {
+        let mut head = [ChunkClass::Absent; 5];
+        for (class, token) in head.iter_mut().zip(record.chunks()) {
+            *class = ChunkClass::of(token);
+        }
+        Self::classify(head)
+    }
+
+    pub(crate) const fn from_bits(bits: u8) -> Option<Self> {
+        match bits {
+            1 => Some(Self::Current),
+            2 => Some(Self::Legacy),
+            3 => Some(Self::Compact),
+            _ => None,
+        }
+    }
+}
+
+/// Kind of one leading chunk, for attribute layout classification.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ChunkClass {
+    Absent,
+    Ref,
+    Integer,
+    Other,
+}
+
+impl ChunkClass {
+    pub(crate) fn of(token: &Token) -> Self {
+        match token {
+            Token::Ref(_) => Self::Ref,
+            Token::Char(_)
+            | Token::Short(_)
+            | Token::Long(_)
+            | Token::Enum(_)
+            | Token::Int64(_) => Self::Integer,
+            _ => Self::Other,
+        }
+    }
+}
+
 /// Return the absolute byte range inside payload subtype `token_index` when
 /// its immediately following identifier is `expected`.
 pub fn payload_subtype_range(
@@ -952,64 +1054,36 @@ pub fn payload_subtype_range(
     ref_width: RefWidth,
     expected: &str,
 ) -> Option<Range<usize>> {
+    let (opening, Token::SubtypeOpen) = payload_token(bytes, record, ref_width, token_index)?
+    else {
+        return None;
+    };
     let limit = record.offset.checked_add(record.len)?;
     let bytes = bytes.get(..limit)?;
-    let mut pos = record.offset;
-    let mut name_done = false;
-    let mut payload_index = 0usize;
+    let (_, name) = lex(bytes, opening, ref_width).ok()?;
+    let (Lexed::Ident(name) | Lexed::SubIdent(name), start) = lex(bytes, name, ref_width).ok()?
+    else {
+        return None;
+    };
+    if name.text().ok()? != expected {
+        return None;
+    }
+    let mut pos = start;
+    let mut depth = 1usize;
     while pos < limit {
-        let Ok((lexed, next)) = lex(bytes, pos, ref_width) else {
-            return None;
-        };
-        pos = next;
-        match lexed {
-            Lexed::SubIdent(_) if !name_done => {}
-            Lexed::Ident(_) if !name_done => name_done = true,
-            Lexed::Value(token) => {
-                name_done = true;
-                if payload_index == token_index {
-                    if !matches!(token, Token::SubtypeOpen) {
-                        return None;
-                    }
-                    let Ok((Lexed::Ident(name) | Lexed::SubIdent(name), start)) =
-                        lex(bytes, pos, ref_width)
-                    else {
-                        return None;
-                    };
-                    if name.text().ok()? != expected {
-                        return None;
-                    }
-                    pos = start;
-                    let mut depth = 1usize;
-                    while pos < limit {
-                        let token_start = pos;
-                        let Ok((nested, next)) = lex(bytes, pos, ref_width) else {
-                            return None;
-                        };
-                        pos = next;
-                        match nested {
-                            Lexed::Value(Token::SubtypeOpen) => depth += 1,
-                            Lexed::Value(Token::SubtypeClose) => {
-                                depth -= 1;
-                                if depth == 0 {
-                                    return Some(start..token_start);
-                                }
-                            }
-                            Lexed::Terminator => return None,
-                            _ => {}
-                        }
-                    }
-                    return None;
+        let (nested, next) = lex(bytes, pos, ref_width).ok()?;
+        match nested {
+            Lexed::Value(Token::SubtypeOpen) => depth += 1,
+            Lexed::Value(Token::SubtypeClose) => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(start..pos);
                 }
-                payload_index += 1;
-            }
-            Lexed::Str(_) => {
-                name_done = true;
-                payload_index += 1;
             }
             Lexed::Terminator => return None,
-            Lexed::Ident(_) | Lexed::SubIdent(_) => {}
+            _ => {}
         }
+        pos = next;
     }
     None
 }

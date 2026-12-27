@@ -131,6 +131,54 @@ pub(super) const FLAG_EMPTY_HEAD: u8 = 1 << 5;
 const TOKEN_MASK: u8 = FLAG_HAS_SUBTYPE_OPEN | FLAG_HAS_BSPLINE_MARKER | FLAG_HAS_PAYLOAD_IDENT;
 const SMALL_SORTED_LEN: usize = 32;
 
+#[inline]
+pub(super) fn record_flags(record: &Record) -> u8 {
+    let mut flag = record.tokens.flags() & TOKEN_MASK;
+    if record.is_attribute() {
+        flag |= FLAG_ENDS_WITH_ATTRIB;
+    }
+    if is_stream_delimiter(&record.name) {
+        flag |= FLAG_IS_DELIMITER;
+    }
+    if record.head().is_empty() {
+        flag |= FLAG_EMPTY_HEAD;
+    }
+    flag
+}
+
+#[inline]
+pub(super) fn chunk_at(flags: u8, record: &Record, slot: usize) -> Option<&Token> {
+    if flags & FLAG_HAS_PAYLOAD_IDENT == 0 {
+        record.tokens.get(slot)
+    } else {
+        record.chunk(slot)
+    }
+}
+
+#[inline]
+pub(super) fn ref_at(flags: u8, record: &Record, slot: usize) -> Option<i64> {
+    match chunk_at(flags, record, slot) {
+        Some(Token::Ref(v)) if *v >= 0 => Some(*v),
+        _ => None,
+    }
+}
+
+#[inline]
+pub(super) fn double_at(flags: u8, record: &Record, slot: usize) -> Option<f64> {
+    match chunk_at(flags, record, slot) {
+        Some(Token::Double(v)) => Some(*v),
+        _ => None,
+    }
+}
+
+#[inline]
+pub(super) fn sense_at(flags: u8, record: &Record, slot: usize) -> Sense {
+    match chunk_at(flags, record, slot) {
+        Some(Token::True) => Sense::Reversed,
+        _ => Sense::Forward,
+    }
+}
+
 pub(super) enum RecordLookup {
     SmallSorted(Vec<(i64, u32)>),
     Dense(Vec<u32>),
@@ -211,16 +259,8 @@ impl RecordTableView {
 
             let head = record.head();
             let kind = RecordKind::from_head(head);
-            let mut flag = record.tokens.flags() & TOKEN_MASK;
             if record.is_attribute() {
-                flag |= FLAG_ENDS_WITH_ATTRIB;
                 attribs.push(pos);
-            }
-            if is_stream_delimiter(&record.name) {
-                flag |= FLAG_IS_DELIMITER;
-            }
-            if head.is_empty() {
-                flag |= FLAG_EMPTY_HEAD;
             }
 
             match kind {
@@ -241,7 +281,7 @@ impl RecordTableView {
 
             indices.push(index);
             kinds.push(kind);
-            flags.push(flag);
+            flags.push(record_flags(record));
         }
 
         let dense_limit = len.checked_mul(4).map(|scaled| scaled.max(1024));
@@ -360,35 +400,22 @@ impl RecordTableView {
         record: &'r Record,
         slot: usize,
     ) -> Option<&'r Token> {
-        if self.flags[pos] & FLAG_HAS_PAYLOAD_IDENT == 0 {
-            record.tokens.get(slot)
-        } else {
-            record.chunk(slot)
-        }
+        chunk_at(self.flags[pos], record, slot)
     }
 
     #[inline]
     pub(super) fn ref_at(&self, pos: usize, record: &Record, slot: usize) -> Option<i64> {
-        match self.chunk(pos, record, slot) {
-            Some(Token::Ref(v)) if *v >= 0 => Some(*v),
-            _ => None,
-        }
+        ref_at(self.flags[pos], record, slot)
     }
 
     #[inline]
     pub(super) fn double_at(&self, pos: usize, record: &Record, slot: usize) -> Option<f64> {
-        match self.chunk(pos, record, slot) {
-            Some(Token::Double(v)) => Some(*v),
-            _ => None,
-        }
+        double_at(self.flags[pos], record, slot)
     }
 
     #[inline]
     pub(super) fn sense_at(&self, pos: usize, record: &Record, slot: usize) -> Sense {
-        match self.chunk(pos, record, slot) {
-            Some(Token::True) => Sense::Reversed,
-            _ => Sense::Forward,
-        }
+        sense_at(self.flags[pos], record, slot)
     }
 }
 

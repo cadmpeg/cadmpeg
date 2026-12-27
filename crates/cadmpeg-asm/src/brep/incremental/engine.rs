@@ -26,7 +26,7 @@ use super::admission::{
     PassthroughTriggerMask, PassthroughUnknownTracker, SlotAdmissionError, SlotAdmissionTracker,
 };
 use super::graph::{
-    into_sorted_vec, ref_at, sort_dedup, LiveSlotGraph, Subphase0Delta, R_PCURVE_ENCOUNTERED,
+    into_sorted_vec, sort_dedup, LiveSlotGraph, Subphase0Delta, R_PCURVE_ENCOUNTERED,
 };
 use super::minter::ScopeMinter;
 use super::paged::{PagedArena, PagedMap, PagedSet, SlotPagedMap, SlotPagedSet, SmallRevSet};
@@ -48,7 +48,8 @@ use super::types::{
 use crate::brep::attributes::{attribute_chain, attribute_owner};
 use crate::brep::carriers::StreamCarriers;
 use crate::brep::dense::{
-    RecordKind, FLAG_ENDS_WITH_ATTRIB, R_COEDGE, R_EDGE, R_FACE, R_LOOP, R_POINT, R_VERTEX,
+    record_flags, ref_at, RecordKind, FLAG_ENDS_WITH_ATTRIB, R_COEDGE, R_EDGE, R_FACE, R_LOOP,
+    R_POINT, R_VERTEX,
 };
 use crate::brep::geometry::{coedge_pcurve_ref, collect_carrier, vertex_point_ref};
 use crate::brep::records::BodyNativeKey;
@@ -2033,7 +2034,7 @@ impl AsmIncrementalEngine {
                 AsmSlotChange::Upsert { record, .. } => {
                     let rec = record.as_record();
                     let kind = RecordKind::from_head(rec.head());
-                    let flags = super::graph::record_flags(rec);
+                    let flags = record_flags(rec);
                     let mask = PassthroughUnknownTracker::compute_static_triggers(kind, flags, rec);
                     self.state.unknowns.set_static_triggers(slot, mask);
                 }
@@ -3375,7 +3376,7 @@ impl AsmIncrementalEngine {
                 AsmSlotChange::Upsert { record, .. } => {
                     let rec = record.as_record();
                     let kind = RecordKind::from_head(rec.head());
-                    let flags = super::graph::record_flags(rec);
+                    let flags = record_flags(rec);
                     let mask = PassthroughUnknownTracker::compute_static_triggers(kind, flags, rec);
                     self.state.unknowns.set_static_triggers(slot, mask);
                 }

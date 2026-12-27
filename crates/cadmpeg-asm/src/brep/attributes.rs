@@ -3,7 +3,7 @@
 //! and transforms.
 
 use crate::ids::{brep_id, IdFormat};
-use crate::sab::{Record, Token};
+use crate::sab::{AttributeBase, Record, Token};
 use crate::units::LEN_TO_MM;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::ids::{AttributeId, IdentityComponent, UnknownId};
@@ -53,97 +53,14 @@ pub(crate) fn attribute_chain<'r>(
     })
 }
 
-fn is_integer(token: Option<&Token>) -> bool {
-    matches!(
-        token,
-        Some(Token::Char(_) | Token::Short(_) | Token::Long(_) | Token::Enum(_) | Token::Int64(_))
-    )
-}
-
-#[derive(Clone, Copy)]
-enum AttributeBase {
-    Current,
-    Legacy,
-    Compact,
-}
-
-impl AttributeBase {
-    fn next(self) -> usize {
-        match self {
-            Self::Current => 2,
-            Self::Legacy => 1,
-            Self::Compact => 0,
-        }
-    }
-
-    fn owner(self) -> Option<usize> {
-        match self {
-            Self::Current => Some(4),
-            Self::Legacy => Some(3),
-            Self::Compact => None,
-        }
-    }
-
-    fn payload(self) -> usize {
-        match self {
-            Self::Current => 5,
-            Self::Legacy => 4,
-            Self::Compact => 1,
-        }
-    }
-}
-
-fn attribute_base(record: &Record) -> Option<AttributeBase> {
-    let current = matches!(
-        (
-            record.chunk(0),
-            record.chunk(2),
-            record.chunk(3),
-            record.chunk(4),
-        ),
-        (
-            Some(Token::Ref(_)),
-            Some(Token::Ref(_)),
-            Some(Token::Ref(_)),
-            Some(Token::Ref(_)),
-        )
-    ) && is_integer(record.chunk(1));
-    if current {
-        return Some(AttributeBase::Current);
-    }
-    let legacy = matches!(
-        (
-            record.chunk(0),
-            record.chunk(1),
-            record.chunk(2),
-            record.chunk(3),
-        ),
-        (
-            Some(Token::Ref(_)),
-            Some(Token::Ref(_)),
-            Some(Token::Ref(_)),
-            Some(Token::Ref(_)),
-        )
-    );
-    if legacy {
-        return Some(AttributeBase::Legacy);
-    }
-    matches!(record.chunk(0), Some(Token::Ref(_))).then_some(AttributeBase::Compact)
-}
-
 /// The next record in an attribute chain.
-///
-/// A current ASM attribute starts with `reserved, marker, next, previous,
-/// owner`; a legacy attribute omits `marker`. Source-less streams written by
-/// older cadmpeg versions used a compact record whose first field was `next`;
-/// retain read compatibility with all three forms.
 pub fn attribute_next(record: &Record) -> Option<i64> {
-    record.ref_at(attribute_base(record)?.next())
+    record.ref_at(AttributeBase::of(record)?.next_chunk())
 }
 
 /// The topology or parent-attribute owner of a current or legacy attribute.
 pub fn attribute_owner(record: &Record) -> Option<i64> {
-    record.ref_at(attribute_base(record)?.owner()?)
+    record.ref_at(AttributeBase::of(record)?.owner_chunk()?)
 }
 
 /// The numeric record-index key of an attribute id
@@ -313,7 +230,7 @@ fn packed_rgb(packed: u32) -> Option<Color> {
 }
 
 fn direct_attribute_color(record: &Record) -> Option<DirectAttributeColor> {
-    let payload = attribute_base(record)?.payload();
+    let payload = AttributeBase::of(record)?.payload_chunk();
     match record.name.as_str() {
         "rgb_color-st-attrib" => {
             let mut channels = record.chunks().enumerate().skip(payload).filter_map(

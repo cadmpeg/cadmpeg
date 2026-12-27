@@ -12,68 +12,18 @@ use super::paged::{dec_slot_u32, inc_slot_u32, SlotPagedMap, SlotPagedSet, Small
 use super::types::{AsmSlotChange, SlotRecord};
 use crate::brep::attributes::{attribute_next, attribute_owner};
 use crate::brep::dense::{
-    RecordKind, FLAG_EMPTY_HEAD, FLAG_ENDS_WITH_ATTRIB, FLAG_HAS_BSPLINE_MARKER,
-    FLAG_HAS_PAYLOAD_IDENT, FLAG_HAS_SUBTYPE_OPEN, FLAG_IS_DELIMITER, R_COEDGE, R_EDGE, R_FACE,
-    R_LOOP, R_POINT, R_VERTEX,
+    record_flags, ref_at, RecordKind, FLAG_ENDS_WITH_ATTRIB, R_COEDGE, R_EDGE, R_FACE, R_LOOP,
+    R_POINT, R_VERTEX,
 };
-use crate::brep::geometry::{coedge_pcurve_ref, is_stream_delimiter, vertex_point_ref};
+use crate::brep::geometry::{coedge_pcurve_ref, vertex_point_ref};
+use crate::brep::topology::walk_subshells;
 use crate::fast_hash::{FastMap, FastSet};
-use crate::sab::{Record, Token};
-
-const TOKEN_MASK: u8 = FLAG_HAS_SUBTYPE_OPEN | FLAG_HAS_BSPLINE_MARKER | FLAG_HAS_PAYLOAD_IDENT;
+use crate::sab::Record;
 
 /// Extra reachability bit marking a pcurve encountered by at least one reached
 /// coedge during Subphase 0 (distinct from `PcurveDecoded` / `R_PCURVE` finalized
 /// in Subphase 1).
 pub(super) const R_PCURVE_ENCOUNTERED: u32 = 1 << 24;
-
-#[inline]
-pub(super) fn record_flags(record: &Record) -> u8 {
-    let mut flag = record.tokens.flags() & TOKEN_MASK;
-    if record.is_attribute() {
-        flag |= FLAG_ENDS_WITH_ATTRIB;
-    }
-    if is_stream_delimiter(&record.name) {
-        flag |= FLAG_IS_DELIMITER;
-    }
-    if record.head().is_empty() {
-        flag |= FLAG_EMPTY_HEAD;
-    }
-    flag
-}
-
-#[inline]
-pub(super) fn chunk_at(flags: u8, record: &Record, slot: usize) -> Option<&Token> {
-    if flags & FLAG_HAS_PAYLOAD_IDENT == 0 {
-        record.tokens.get(slot)
-    } else {
-        record.chunk(slot)
-    }
-}
-
-#[inline]
-pub(super) fn ref_at(flags: u8, record: &Record, slot: usize) -> Option<i64> {
-    match chunk_at(flags, record, slot) {
-        Some(Token::Ref(v)) if *v >= 0 => Some(*v),
-        _ => None,
-    }
-}
-
-#[inline]
-pub(super) fn double_at(flags: u8, record: &Record, slot: usize) -> Option<f64> {
-    match chunk_at(flags, record, slot) {
-        Some(Token::Double(v)) => Some(*v),
-        _ => None,
-    }
-}
-
-#[inline]
-pub(super) fn sense_at(flags: u8, record: &Record, slot: usize) -> cadmpeg_ir::topology::Sense {
-    match chunk_at(flags, record, slot) {
-        Some(Token::True) => cadmpeg_ir::topology::Sense::Reversed,
-        _ => cadmpeg_ir::topology::Sense::Forward,
-    }
-}
 
 /// One coedge's face-walk use of a pcurve, ordered canonically by `(face_slot, walk_ordinal)`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -2029,32 +1979,22 @@ impl LiveSlotGraph {
         }
     }
 
-    fn shell_wire_roots(&self, shell_slot: i64) -> Vec<i64> {
-        let mut out: Vec<i64> = self.ref_at_slot(shell_slot, 6).into_iter().collect();
-        let mut pending: Vec<i64> = self.ref_at_slot(shell_slot, 4).into_iter().collect();
-        if pending.is_empty() {
-            return out;
-        }
-        let mut visited = FastSet::default();
-        while let Some(index) = pending.pop() {
+    /// Give each subshell of a shell to `visit`.
+    fn walk_shell_subshells(&self, shell_slot: i64, mut visit: impl FnMut(i64)) {
+        walk_subshells(self.ref_at_slot(shell_slot, 4), |index| {
             if self.kind(index) != Some(RecordKind::Subshell)
                 || self.subshell_ancestor_shells.get(index) != Some(&shell_slot)
             {
-                break;
+                return None;
             }
-            if !visited.insert(index) {
-                break;
-            }
-            if let Some(wire) = self.ref_at_slot(index, 7) {
-                out.push(wire);
-            }
-            if let Some(next) = self.ref_at_slot(index, 4) {
-                pending.push(next);
-            }
-            if let Some(child) = self.ref_at_slot(index, 5) {
-                pending.push(child);
-            }
-        }
+            visit(index);
+            Some([4, 5].map(|slot| self.ref_at_slot(index, slot)))
+        });
+    }
+
+    fn shell_wire_roots(&self, shell_slot: i64) -> Vec<i64> {
+        let mut out = Vec::from_iter(self.ref_at_slot(shell_slot, 6));
+        self.walk_shell_subshells(shell_slot, |index| out.extend(self.ref_at_slot(index, 7)));
         out
     }
 
@@ -2063,7 +2003,7 @@ impl LiveSlotGraph {
         owner == shell_slot || self.subshell_ancestor_shells.get(owner) == Some(&shell_slot)
     }
 
-    /// Exact forward-chain `shell_faces_dense` walk (`topology.rs:1257-1310`).
+    /// The kept faces that a shell and its subshells list, in chain order.
     pub(crate) fn walk_shell_faces(&self, shell_slot: i64) -> Vec<i64> {
         let mut out = Vec::new();
         let mut visited = FastSet::default();
@@ -2073,20 +2013,7 @@ impl LiveSlotGraph {
             &mut visited,
             &mut out,
         );
-        let mut pending: Vec<i64> = self.ref_at_slot(shell_slot, 4).into_iter().collect();
-        if pending.is_empty() {
-            return out;
-        }
-        let mut guard = FastSet::default();
-        while let Some(index) = pending.pop() {
-            if !guard.insert(index) {
-                break;
-            }
-            if self.kind(index) != Some(RecordKind::Subshell)
-                || !self.resolves_to_shell(index, shell_slot)
-            {
-                break;
-            }
+        self.walk_shell_subshells(shell_slot, |index| {
             self.walk_face_chain(
                 self.ref_at_slot(index, 6),
                 |f| {
@@ -2096,13 +2023,7 @@ impl LiveSlotGraph {
                 &mut visited,
                 &mut out,
             );
-            if let Some(next) = self.ref_at_slot(index, 4) {
-                pending.push(next);
-            }
-            if let Some(child) = self.ref_at_slot(index, 5) {
-                pending.push(child);
-            }
-        }
+        });
         out
     }
 

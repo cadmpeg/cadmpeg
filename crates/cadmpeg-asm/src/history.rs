@@ -17,9 +17,9 @@ pub mod content;
 
 pub use archive::{
     symbolic_binding_census, ArchiveKey, ArchiveLease, ArchiveOutcome, ArchiveRecordId,
-    ArchiveRecordKey, ArchiveRevisions, ArchivedRecord, AttributeBase, BinderSubtypeMeta,
-    BindingCensus, BoundRevisions, BoundedSubtypeLeaseCache, ByteSubtypeDef, ByteSubtypeTable,
-    ChunkRef, ChunkSummary, EnclosingScopeNode, ExecutionAuthority, IntegerTag, MaterializeError,
+    ArchiveRecordKey, ArchiveRevisions, ArchivedRecord, BinderSubtypeMeta, BindingCensus,
+    BoundRevisions, BoundedSubtypeLeaseCache, ByteSubtypeDef, ByteSubtypeTable, ChunkRef,
+    ChunkSummary, EnclosingScopeNode, ExecutionAuthority, IntegerTag, MaterializeError,
     MaterializedBatch, MemoryLedger, MemoryReservation, NeedsMaterialization, RawSabArchive,
     RecordKindTag, ReferenceReach, RevisionId, RevisionMeta, SlotId, SparseChunk,
     StoragePreference, SubtypeCheckpoint, SubtypeIndexOptions, SubtypeIndexStorage, SubtypeTokens,

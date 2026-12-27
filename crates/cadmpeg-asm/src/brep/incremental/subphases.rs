@@ -37,7 +37,7 @@ use cadmpeg_ir::topology::{
 };
 use cadmpeg_ir::units::{binding_allowance, FinitePoint3, FiniteVector, COINCIDENCE_TOLERANCE};
 
-use super::graph::{chunk_at, double_at, ref_at, sense_at, LiveSlotGraph, PcurveUseSite};
+use super::graph::{LiveSlotGraph, PcurveUseSite};
 use super::minter::ScopeMinter;
 use super::paged::SmallRevSet;
 use super::types::{OrderKey, OrderPass};
@@ -47,8 +47,8 @@ use crate::brep::attributes::{
 };
 use crate::brep::carriers::{CarrierDecodes, StreamCarriers};
 use crate::brep::dense::{
-    RecordKind, FLAG_HAS_BSPLINE_MARKER, FLAG_HAS_SUBTYPE_OPEN, R_COEDGE, R_EDGE, R_FACE, R_LOOP,
-    R_POINT, R_VERTEX,
+    chunk_at, double_at, ref_at, sense_at, RecordKind, FLAG_HAS_BSPLINE_MARKER,
+    FLAG_HAS_SUBTYPE_OPEN, R_COEDGE, R_EDGE, R_FACE, R_LOOP, R_POINT, R_VERTEX,
 };
 use crate::brep::emit::{
     clamp_to_knot_domain, edge_tolerance, emit_carrier_curve_dense, emit_carrier_surface_dense,

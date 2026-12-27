@@ -530,10 +530,7 @@ fn variable_blend_value(
             } else {
                 cur.take_long()?
             };
-            let count = usize::try_from(cur.take_long()?).ok()?;
-            if count > 100_000 {
-                return None;
-            }
+            let count = cur.take_count()?;
             let mut points = Vec::new();
             for _ in 0..count {
                 let parameter = cur.take_f64()?;
@@ -998,10 +995,7 @@ pub(super) fn vertex_blend_spl_sur(
         Some(_) => Some(resolver?),
         None => None,
     };
-    let count = usize::try_from(cur.take_long()?).ok()?;
-    if count > 100_000 {
-        return None;
-    }
+    let count = cur.take_count()?;
     let mut boundaries = Vec::new();
     for _ in 0..count {
         let boundary = vertex_blend_boundary(ctx, &mut cur, revision_table)?;

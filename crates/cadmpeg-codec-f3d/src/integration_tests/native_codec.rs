@@ -483,6 +483,7 @@ fn an_edit_patches_a_stream_whose_final_record_ends_at_eof() {
             &DecodeOptions::default(),
         )
         .expect("history-less stream must decode")
+        .into()
     };
     let decoded = decode(f3d_with_smbh_and_protein(
         &smbh_whose_final_record_ends_at_eof(),
