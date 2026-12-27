@@ -19,8 +19,8 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 use super::key;
 use crate::xt::emitted::evaluate;
-use crate::xt::emitted::project::ProjectedBrep;
 use crate::xt::emitted::project::site::complete_parametric_curve_caches;
+use crate::xt::emitted::project::ProjectedBrep;
 
 const RADIUS: f64 = 10.0;
 const UP: Vector3 = Vector3 {

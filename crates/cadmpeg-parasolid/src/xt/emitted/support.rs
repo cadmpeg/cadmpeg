@@ -6,8 +6,8 @@
 //! evaluates a support through the shared [`crate::xt::emitted::evaluate`]
 //! admission and the IR length scale.
 
-use cadmpeg_core::CodecError;
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point2, Point3};
