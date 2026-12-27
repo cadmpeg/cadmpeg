@@ -38,6 +38,8 @@ pub(crate) enum StepLossCode {
     ContainerMemberNoncanonical,
     ContainerDirectoryRecovered,
     ContainerReferenceUnresolved,
+    /// A declared archive root was excluded because another root was selected.
+    ContainerRootExcluded,
     DecodeWarning,
     ByteAccountingUnclassified,
     OpaqueRecordPreserved,
@@ -302,6 +304,7 @@ impl StepLossCode {
             Self::ContainerMemberNoncanonical => "container.member-noncanonical",
             Self::ContainerDirectoryRecovered => "container.directory-recovered",
             Self::ContainerReferenceUnresolved => "container.reference-unresolved",
+            Self::ContainerRootExcluded => "container.root-excluded",
             Self::ParseNoncanonicalSyntax => "parse.noncanonical-syntax",
             Self::ParseRecordOmitted => "parse.record-omitted",
             Self::ParsePreambleOmitted => "parse.preamble-omitted",
@@ -861,7 +864,9 @@ impl StepLossCode {
             | Self::CalloutVisibilityMixed
             | Self::PmiAngleSelectionUnparsed => LossTaxonomy::PmiOmitted,
             Self::DocumentAssetOmitted => LossTaxonomy::AssetNotTransferred,
-            Self::OccurrenceExternalProduct => LossTaxonomy::AssemblyComponentsExternal,
+            Self::OccurrenceExternalProduct | Self::ContainerRootExcluded => {
+                LossTaxonomy::AssemblyComponentsExternal
+            }
             Self::SourceAssociationOmitted => LossTaxonomy::SourceAssociationOmitted,
             Self::AppearanceReducedToBaseColor | Self::AppearanceBindingMetadataReduced => {
                 LossTaxonomy::AppearanceReduced
@@ -957,6 +962,7 @@ mod tests {
                 "container.member-noncanonical",
                 "container.directory-recovered",
                 "container.reference-unresolved",
+                "container.root-excluded",
                 "decode.warning",
                 "decode.byte-accounting-unclassified",
                 "decode.opaque-record-preserved",

@@ -7,6 +7,7 @@ use crate::resolved_features::markers::spatial_relation_marker_coordinates;
 use crate::resolved_features::markers::spatial_vertex_offsets;
 use crate::resolved_features::scalars::FeatureObjects;
 use crate::resolved_features::SPATIAL_VERTEX_PREFIX;
+use crate::sole::sole;
 use crate::stored::IR_TO_NATIVE;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::SpatialSketchId;
@@ -83,9 +84,8 @@ fn stage_spatial_sketch(
     let owners = read
         .nodes
         .iter()
-        .filter(|node| node.spatial_sketch() == Some(&sketch.id))
-        .collect::<Vec<_>>();
-    let [owner] = owners.as_slice() else {
+        .filter(|node| node.spatial_sketch() == Some(&sketch.id));
+    let Some(owner) = sole(owners) else {
         return Err(cadmpeg_core::CodecError::malformed(format_args!(
             "SLDPRT spatial sketch {} requires one owning feature",
             sketch.id.as_str()

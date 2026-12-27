@@ -206,7 +206,6 @@ fn a_real_feature_rename_replaces_a_patched_member_and_charges_its_metadata() {
         &decoded.source_fidelity().annotations,
         &owners,
         &mut patched,
-        0.001,
         &mut unwritten,
     );
     assert_ne!(patched[0].1, original);

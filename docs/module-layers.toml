@@ -23,14 +23,6 @@ order = [
     ["writer"],
 ]
 
-[cadmpeg-codec-sldprt.backward]
-records = ["resolved_features"]
-
-[cadmpeg-core.backward]
-decode = ["scan"]
-error = ["decode"]
-serde_erase = ["finite_json"]
-
 [cadmpeg-f3d-native]
 order = [
     ["bytes", "scoped"],
@@ -65,4 +57,3 @@ topology = ["document", "geometry", "index"]
 units = ["geometry", "schema", "topology", "transform"]
 unknown = ["codec", "document", "source_fidelity"]
 validate = ["draft"]
-

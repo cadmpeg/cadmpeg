@@ -9,7 +9,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::decode::{insert_unique, unique_keys, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
 use serde::{Deserialize, Serialize};
@@ -378,14 +378,14 @@ pub(crate) fn resolve_scopes(
     segments: &[BrepSegmentName],
 ) -> Result<ParameterScopes, CodecError> {
     let mut by_root = HashMap::new();
-    let mut document_roots = HashMap::<&str, usize>::new();
+    let mut document_roots = HashMap::<&str, Option<()>>::new();
     for root in roots {
         let Some(role) = root_role(root, segments) else {
             continue;
         };
         let token = root.identity.segment_token.as_str();
         if role == BrepSegmentRole::Document {
-            *document_roots.entry(token).or_default() += 1;
+            insert_unique(&mut document_roots, token, ());
         }
         by_root.insert((token, root.identity.record_ordinal), (role, root));
     }
@@ -401,10 +401,10 @@ pub(crate) fn resolve_scopes(
             )
         })
         .collect();
-    let mut secondary_claims = HashMap::<(&str, u32, u32), usize>::new();
+    let mut secondary_claims = HashMap::new();
     for table in tables {
         let token = table.identity.segment_token.as_str();
-        if document_roots.get(token) != Some(&1) || !table.names.is_empty() {
+        if document_roots.get(token) != Some(&Some(())) || !table.names.is_empty() {
             continue;
         }
         let Some(root_ordinal) = table.context.record_ordinal() else {
@@ -424,15 +424,13 @@ pub(crate) fn resolve_scopes(
             .filter_map(PmDcReference::record_ordinal)
             .collect();
         for ordinal in unique_members {
-            *secondary_claims
-                .entry((token, root_ordinal, ordinal))
-                .or_default() += 1;
+            insert_unique(&mut secondary_claims, (token, root_ordinal, ordinal), ());
         }
     }
     let mut scopes = ParameterScopes::default();
     for table in tables {
         let token = table.identity.segment_token.as_str();
-        if document_roots.get(token) != Some(&1) {
+        if document_roots.get(token) != Some(&Some(())) {
             continue;
         }
         let Some(root_ordinal) = table.context.record_ordinal() else {
@@ -473,12 +471,12 @@ pub(crate) fn resolve_scopes(
                         .copied()
                         .filter_map(PmDcReference::record_ordinal)
                         .collect();
-                    let mut name_counts = HashMap::<u32, usize>::new();
-                    for entry in &primary.names {
-                        if let Some(ordinal) = entry.reference.record_ordinal() {
-                            *name_counts.entry(ordinal).or_default() += 1;
-                        }
-                    }
+                    let named_once = unique_keys(
+                        primary
+                            .names
+                            .iter()
+                            .filter_map(|entry| entry.reference.record_ordinal()),
+                    );
                     let delegated: Vec<PmDcNamedReference> = primary
                         .names
                         .iter()
@@ -488,8 +486,9 @@ pub(crate) fn resolve_scopes(
                             };
                             secondary_members.contains(&ordinal)
                                 && !primary_members.contains(&ordinal)
-                                && name_counts.get(&ordinal) == Some(&1)
-                                && secondary_claims.get(&(token, root_ordinal, ordinal)) == Some(&1)
+                                && named_once.contains(&ordinal)
+                                && secondary_claims.get(&(token, root_ordinal, ordinal))
+                                    == Some(&Some(()))
                         })
                         .cloned()
                         .collect();

@@ -23,6 +23,8 @@ use cadmpeg_codec_creo::CreoCodec;
 use cadmpeg_codec_dgn::DgnCodec;
 #[cfg(feature = "dwg")]
 use cadmpeg_codec_dwg::DwgCodec;
+#[cfg(feature = "dxf")]
+use cadmpeg_codec_dxf::DxfCodec;
 #[cfg(feature = "edrawings")]
 use cadmpeg_codec_edrawings::EdrawingsCodec;
 #[cfg(feature = "f3d")]
@@ -43,6 +45,8 @@ use cadmpeg_codec_nx::NxCodec;
 use cadmpeg_codec_onshape::OnshapeCodec;
 #[cfg(feature = "plasticity")]
 use cadmpeg_codec_plasticity::PlasticityCodec;
+#[cfg(feature = "pln")]
+use cadmpeg_codec_pln::PlnCodec;
 #[cfg(feature = "prc")]
 use cadmpeg_codec_prc::PrcCodec;
 #[cfg(feature = "pvz")]
@@ -53,12 +57,16 @@ use cadmpeg_codec_rhino::RhinoCodec;
 use cadmpeg_codec_rvt::RvtCodec;
 #[cfg(feature = "sat")]
 use cadmpeg_codec_sat::SatCodec;
+#[cfg(feature = "scdoc")]
+use cadmpeg_codec_scdoc::ScdocCodec;
 #[cfg(feature = "shapr3d")]
 use cadmpeg_codec_shapr3d::Shapr3dCodec;
 #[cfg(feature = "skp")]
 use cadmpeg_codec_skp::SkpCodec;
 #[cfg(feature = "sldprt")]
 use cadmpeg_codec_sldprt::SldprtCodec;
+#[cfg(feature = "slvs")]
+use cadmpeg_codec_slvs::SlvsCodec;
 #[cfg(feature = "solidcraft")]
 use cadmpeg_codec_solidcraft::SolidcraftCodec;
 #[cfg(feature = "solidedge")]
@@ -177,6 +185,14 @@ fuzz_target!(|data: &[u8]| {
         Box::new(CatiaV4Codec),
         #[cfg(feature = "wire")]
         Box::new(WireCodec),
+        #[cfg(feature = "scdoc")]
+        Box::new(ScdocCodec),
+        #[cfg(feature = "dxf")]
+        Box::new(DxfCodec),
+        #[cfg(feature = "pln")]
+        Box::new(PlnCodec),
+        #[cfg(feature = "slvs")]
+        Box::new(SlvsCodec),
         #[cfg(feature = "xt")]
         Box::new(XtCodec),
         #[cfg(feature = "jt")]

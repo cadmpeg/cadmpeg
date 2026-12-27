@@ -81,26 +81,30 @@ pub(crate) fn annotate(
 }
 
 pub(crate) fn try_topology<T>(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    admission: &mut crate::admission::FamilyEntityAdmission<'_, '_>,
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
     pending_unknowns: &[UnknownRecord],
     transfer: impl FnOnce(
+        &mut crate::admission::FamilyEntityAdmission<'_, '_>,
         &mut CadIr,
         &mut AnnotationBuilder<cadmpeg_ir::annotations::TransactionStorage>,
     ) -> Result<Option<T>, cadmpeg_core::CodecError>,
 ) -> Result<Option<T>, cadmpeg_core::CodecError> {
     let mut trial = ir.clone();
     let mut trial_annotations = annotations.copy_transaction();
-    let Some(transferred) = transfer(&mut trial, &mut trial_annotations)? else {
-        return Ok(None);
-    };
-    if !neutral_model_is_admissible(ctx, &mut trial, pending_unknowns)? {
-        return Ok(None);
+    let transferred = admission.attempt(|admission| {
+        let Some(transferred) = transfer(admission, &mut trial, &mut trial_annotations)? else {
+            return Ok(None);
+        };
+        let kept = neutral_model_is_admissible(admission.context(), &mut trial, pending_unknowns)?;
+        Ok(kept.then_some(transferred))
+    })?;
+    if transferred.is_some() {
+        *ir = trial;
+        *annotations = trial_annotations.into_retained();
     }
-    *ir = trial;
-    *annotations = trial_annotations.into_retained();
-    Ok(Some(transferred))
+    Ok(transferred)
 }
 
 pub(crate) fn give_up_faces<F: Into<cadmpeg_ir::ids::Identity>>(

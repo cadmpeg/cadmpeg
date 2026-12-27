@@ -47,9 +47,9 @@ pub(crate) fn patch_point_values(
     xyz_at: usize,
     old: Point3,
     new: Point3,
-    scale: f64,
 ) -> bool {
-    let read = |slot: usize| Some(View::f64_be_at(stream, xyz_at + slot * 8)? * scale.recip());
+    let read =
+        |slot: usize| Some(View::f64_be_at(stream, xyz_at + slot * 8)? * IR_TO_NATIVE.recip());
     [old.x, old.y, old.z]
         .into_iter()
         .enumerate()
@@ -57,7 +57,7 @@ pub(crate) fn patch_point_values(
         && write_values(
             stream,
             xyz_at,
-            &[new.x, new.y, new.z].map(|value| metres(value, scale)),
+            &[new.x, new.y, new.z].map(|value| metres(value, IR_TO_NATIVE)),
         )
 }
 
@@ -115,7 +115,7 @@ impl<'a> StreamPatch<'a> {
         let Some(SolvedCurveGeometry::Nurbs(old)) = curve.geometry.solved() else {
             return Ok(false);
         };
-        Ok(patch_nurbs_curve(self.stream, curve.pos, old, new, IR_TO_NATIVE)?.is_some())
+        Ok(patch_nurbs_curve(self.stream, curve.pos, old, new)?.is_some())
     }
 }
 
@@ -130,12 +130,12 @@ pub(crate) fn patch_nurbs_curve(
     wrapper_offset: usize,
     old: &NurbsCurve,
     new: &NurbsCurve,
-    scale: f64,
 ) -> Result<Option<()>, CodecError> {
     wrapper_offset
         .checked_add(2)
         .ok_or_else(|| CodecError::malformed("Parasolid patch wrapper offset overflow"))?;
-    let Some(writes) = emitted::curve_patch_plan(bytes, wrapper_offset, old, new, scale) else {
+    let Some(writes) = emitted::curve_patch_plan(bytes, wrapper_offset, old, new, IR_TO_NATIVE)
+    else {
         return Ok(None);
     };
     Ok(apply_writes(bytes, &writes).then_some(()))
@@ -146,12 +146,12 @@ pub(crate) fn patch_nurbs_surface(
     wrapper_offset: usize,
     old: &NurbsSurface,
     new: &NurbsSurface,
-    scale: f64,
 ) -> Result<Option<()>, CodecError> {
     wrapper_offset
         .checked_add(2)
         .ok_or_else(|| CodecError::malformed("Parasolid patch wrapper offset overflow"))?;
-    let Some(writes) = emitted::surface_patch_plan(bytes, wrapper_offset, old, new, scale) else {
+    let Some(writes) = emitted::surface_patch_plan(bytes, wrapper_offset, old, new, IR_TO_NATIVE)
+    else {
         return Ok(None);
     };
     Ok(apply_writes(bytes, &writes).then_some(()))
@@ -173,11 +173,11 @@ mod tests {
         let old = Point3::new(0.9, 0.0, -250.0);
         assert_ne!((old.x * 0.001).to_bits(), stored[0].to_bits());
         let new = Point3::new(1.0, 2.0, 3.0);
-        assert!(!patch_point_values(&mut stream, 4, new, old, 0.001));
-        assert!(patch_point_values(&mut stream, 4, old, new, 0.001));
+        assert!(!patch_point_values(&mut stream, 4, new, old));
+        assert!(patch_point_values(&mut stream, 4, old, new));
         assert_eq!(stream[4..12], 0.001_f64.to_be_bytes());
         assert_eq!(stream[..4], [0xaa; 4]);
         assert_eq!(stream[28..], [0xaa; 4]);
-        assert!(!patch_point_values(&mut stream, 12, old, new, 0.001));
+        assert!(!patch_point_values(&mut stream, 12, old, new));
     }
 }
