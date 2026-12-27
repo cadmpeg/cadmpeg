@@ -404,6 +404,9 @@ pub(crate) enum SldprtLossCode {
     /// faces from the ends of the edge in the final body. The stored extent
     /// option, a width from a corner or two offsets, is not read.
     DesignSheetFlangeExtentAssumed,
+    /// A record without a class between the wall and the flange is read as one
+    /// that does not change the sheet.
+    DesignSheetFlangeSheetAssumed,
     DesignSheetThicknessNameConflict,
     DesignSheetConvertUnread,
     /// A Corner Relief stays native, or holds operands the decoder does not
@@ -953,6 +956,7 @@ impl SldprtLossCode {
             Self::DesignSheetFlangeUnread => "design.sheet-flange-unread",
             Self::DesignSheetFlangeReliefUnread => "design.sheet-flange-relief-unread",
             Self::DesignSheetFlangeExtentAssumed => "design.sheet-flange-extent-assumed",
+            Self::DesignSheetFlangeSheetAssumed => "design.sheet-flange-sheet-assumed",
             Self::DesignSheetThicknessNameConflict => "design.sheet-thickness-name-conflict",
             Self::DesignSheetConvertUnread => "design.sheet-convert-unread",
             Self::DesignSheetCornerReliefUnread => "design.sheet-corner-relief-unread",
@@ -1501,6 +1505,7 @@ impl SldprtLossCode {
             | Self::DesignSheetFlangeUnread
             | Self::DesignSheetFlangeReliefUnread
             | Self::DesignSheetFlangeExtentAssumed
+            | Self::DesignSheetFlangeSheetAssumed
             | Self::DesignSheetThicknessNameConflict
             | Self::DesignSheetConvertUnread
             | Self::DesignSheetCornerReliefUnread
@@ -1639,6 +1644,7 @@ impl SldprtLossCode {
             | Self::DesignSheetFlangeUnread
             | Self::DesignSheetFlangeReliefUnread
             | Self::DesignSheetFlangeExtentAssumed
+            | Self::DesignSheetFlangeSheetAssumed
             | Self::DesignSheetThicknessNameConflict
             | Self::DesignSheetConvertUnread
             | Self::DesignSheetCornerReliefUnread
@@ -2323,6 +2329,7 @@ mod tests {
                 "design.sheet-flange-unread",
                 "design.sheet-flange-relief-unread",
                 "design.sheet-flange-extent-assumed",
+                "design.sheet-flange-sheet-assumed",
                 "design.sheet-thickness-name-conflict",
                 "design.sheet-convert-unread",
                 "design.sheet-corner-relief-unread",

@@ -8,20 +8,20 @@ use crate::document::CadIr;
 use crate::unknown::UnknownRecord;
 
 #[derive(Clone, Copy)]
-pub(crate) enum NativeEntity<'a> {
+pub enum NativeEntity<'a> {
     Product(&'a NativeRecord),
     Source(&'a UnknownRecord),
 }
 
 impl<'a> NativeEntity<'a> {
-    pub(crate) fn id(self) -> &'a str {
+    pub fn id(self) -> &'a str {
         match self {
             Self::Product(record) => record.id(),
             Self::Source(record) => record.id().as_str(),
         }
     }
 
-    pub(crate) fn links(self) -> impl Iterator<Item = Cow<'a, str>> {
+    pub fn links(self) -> impl Iterator<Item = Cow<'a, str>> {
         let product = match self {
             Self::Product(record) => match record.field("links") {
                 Some(serde_json::Value::Array(links)) => links,
@@ -44,13 +44,13 @@ impl<'a> NativeEntity<'a> {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum NativeArena<'a> {
+pub enum NativeArena<'a> {
     Product(&'a [NativeRecord]),
     Source(&'a [UnknownRecord], &'a [usize]),
 }
 
 impl<'a> NativeArena<'a> {
-    pub(crate) fn records(self) -> impl Iterator<Item = NativeEntity<'a>> {
+    pub fn records(self) -> impl Iterator<Item = NativeEntity<'a>> {
         let (products, sources, order): (&[NativeRecord], &[UnknownRecord], &[usize]) = match self {
             Self::Product(records) => (records, &[], &[]),
             Self::Source(records, order) => (&[], records, order),
@@ -62,29 +62,33 @@ impl<'a> NativeArena<'a> {
         )
     }
 
-    pub(crate) fn len(self) -> usize {
+    pub fn len(self) -> usize {
         match self {
             Self::Product(records) => records.len(),
             Self::Source(_, order) => order.len(),
         }
     }
+
+    pub fn is_empty(self) -> bool {
+        self.len() == 0
+    }
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct NativeView<'a> {
-    pub(crate) ir: &'a CadIr,
-    pub(crate) unknowns: Option<(&'a str, &'a [UnknownRecord], &'a [usize])>,
+pub struct NativeView<'a> {
+    pub ir: &'a CadIr,
+    pub unknowns: Option<(&'a str, &'a [UnknownRecord], &'a [usize])>,
 }
 
 impl<'a> NativeView<'a> {
-    pub(crate) fn new(
+    pub fn new(
         ir: &'a CadIr,
         unknowns: Option<(&'a str, &'a [UnknownRecord], &'a [usize])>,
     ) -> Self {
         Self { ir, unknowns }
     }
 
-    pub(crate) fn visit<E>(
+    pub fn visit<E>(
         self,
         mut visit: impl FnMut(&'a str, &'a str, NativeArena<'a>) -> Result<(), E>,
     ) -> Result<(), E> {
@@ -127,7 +131,7 @@ impl<'a> NativeView<'a> {
         Ok(())
     }
 
-    pub(crate) fn for_each(self, mut visit: impl FnMut(&'a str, &'a str, NativeArena<'a>)) {
+    pub fn for_each(self, mut visit: impl FnMut(&'a str, &'a str, NativeArena<'a>)) {
         let Ok(()) = self.visit::<std::convert::Infallible>(|format, arena, records| {
             visit(format, arena, records);
             Ok(())

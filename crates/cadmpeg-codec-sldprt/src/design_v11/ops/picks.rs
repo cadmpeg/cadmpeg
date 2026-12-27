@@ -32,7 +32,7 @@ use crate::carchive::reader::{
 use crate::classification::FeatureClass;
 use crate::records;
 use crate::records::classify;
-use crate::sole::sole;
+use crate::sole::{same_ends, sole};
 use crate::stored::millimetres;
 
 impl<'a> Reader<'a> {
@@ -365,7 +365,7 @@ impl<'a> Reader<'a> {
                 && matches!(
                     &entity.definition,
                     EntityDefinition::Free(PlanarCurve::Line { start: one, end: other })
-                        if same_ends([start, end], [one.get(), other.get()])
+                        if same_ends([start, end], [one.get(), other.get()], near)
                 )
         }))?;
         Some(Picked::new(PickTarget::SketchEntity(line.id.clone())))
@@ -716,44 +716,20 @@ const VERTEX_FACES: usize = 3;
 /// The faces that an edge lies between. The other faces of its list stand at its ends.
 const EDGE_SIDES: usize = 2;
 
-pub(super) fn axis_through(
+/// The construction that stands in `relation` to the whole of `reference`.
+pub(super) fn whole_through<K: ConstructionKind>(
+    relation: Relation,
     reference: OrderedSelection,
-    face: bool,
-) -> Construction<cadmpeg_ir::design::construction::kinds::Axis> {
+) -> Construction<K> {
     let role = InputRole {
         subject: Subject::Whole,
-        relation: if face {
-            Relation::AxisOf
-        } else {
-            Relation::Coincident
-        },
+        relation,
     };
     through(Some(role), reference)
 }
 
 pub(super) fn coincident<K: ConstructionKind>(reference: OrderedSelection) -> Construction<K> {
     Construction::new(vec![ConstructionInput::coincident(reference)], None)
-}
-
-/// The direction perpendicular to the plane of `reference`.
-pub(super) fn normal_to(
-    reference: OrderedSelection,
-) -> Construction<cadmpeg_ir::design::construction::kinds::Direction> {
-    let role = InputRole {
-        subject: Subject::Whole,
-        relation: Relation::Perpendicular,
-    };
-    through(Some(role), reference)
-}
-
-pub(super) fn along(
-    reference: OrderedSelection,
-) -> Construction<cadmpeg_ir::design::construction::kinds::Direction> {
-    let role = InputRole {
-        subject: Subject::Whole,
-        relation: Relation::Parallel,
-    };
-    through(Some(role), reference)
 }
 
 pub(super) fn construction<K: ConstructionKind>(reference: OrderedSelection) -> Construction<K> {
@@ -782,7 +758,7 @@ fn in_slot(places: impl Iterator<Item = Option<usize>>, slot: u16) -> Option<usi
         let place = place.as_ref();
         place.is_some_and(|place| *place <= usize::from(slot))
     });
-    crate::sole::sole(allowed).map(|(index, _)| index)
+    sole(allowed).map(|(index, _)| index)
 }
 
 fn distinct_edges<'e, 's>(edges: &'e [Stored<'s>]) -> Vec<&'e Stored<'s>> {
@@ -840,13 +816,8 @@ impl PlacedSketch<'_> {
     }
 }
 
-fn same_ends(held: [[f64; 2]; 2], stated: [Point2; 2]) -> bool {
-    let near = |one: [f64; 2], other: Point2| {
-        (one[0] - other.u).hypot(one[1] - other.v) <= EPS_SKETCH_POINT
-    };
-    let [start, end] = held;
-    let [one, other] = stated;
-    near(start, one) && near(end, other) || near(end, one) && near(start, other)
+fn near(held: [f64; 2], stated: Point2) -> bool {
+    (held[0] - stated.u).hypot(held[1] - stated.v) <= EPS_SKETCH_POINT
 }
 
 #[cfg(test)]

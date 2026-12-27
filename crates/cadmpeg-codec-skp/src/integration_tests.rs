@@ -4,6 +4,7 @@
 
 use std::io::Cursor;
 
+use cadmpeg_check::validate::validate_neutral;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{
     DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, InspectOptions, ResourceDimension,
@@ -12,7 +13,6 @@ use cadmpeg_core::decode::{
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::AssetContent;
 use cadmpeg_ir::codec::{Codec, Confidence, DecodeFailure, DecodeOptions};
-use cadmpeg_ir::validate::validate_neutral;
 use cadmpeg_ir::ContainerKind;
 
 use crate::classic::MAX_VERSION_MAP_ENTRIES;

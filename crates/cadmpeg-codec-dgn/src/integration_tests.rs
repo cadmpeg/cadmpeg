@@ -181,7 +181,7 @@ fn decodes_v7_tcb_metadata_element_counts_and_losses() {
         .iter()
         .any(|loss| DgnLossCode::ContainerNoncanonical.matches(loss)));
 
-    let validation = cadmpeg_ir::validate::validate_neutral(decoded.ir()).expect("validate");
+    let validation = cadmpeg_check::validate::validate_neutral(decoded.ir()).expect("validate");
     assert!(
         validation.findings.is_empty(),
         "unexpected validation findings: {:?}",
@@ -261,7 +261,7 @@ fn decodes_v8_headers_models_ole_summary_preview_and_losses() {
         .iter()
         .any(|loss| DgnLossCode::ModelMetadataPending.matches(loss)));
 
-    let validation = cadmpeg_ir::validate::validate_neutral(decoded.ir()).expect("validate");
+    let validation = cadmpeg_check::validate::validate_neutral(decoded.ir()).expect("validate");
     assert!(
         validation.findings.is_empty(),
         "unexpected validation findings: {:?}",

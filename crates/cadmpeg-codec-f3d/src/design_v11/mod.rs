@@ -667,11 +667,7 @@ pub(crate) fn project_with_states(
         records,
         &ir.model.assets,
         scope_histories,
-        (
-            &ir.geometry.bodies,
-            &ir.geometry.subds,
-            &ir.geometry.procedural_surfaces,
-        ),
+        &ir.geometry,
         &ir.design.features,
     );
     let body_tails = match src_body_tails {

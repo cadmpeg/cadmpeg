@@ -107,7 +107,7 @@ fn reversed_nurbs_edge(gap: f64) -> CadIr {
 #[test]
 fn a_nurbs_edge_against_its_coedges_reads_back_along_its_curve() {
     let ir = reversed_nurbs_edge(1.0e-3);
-    let source = cadmpeg_ir::validate_neutral(&ir).unwrap();
+    let source = cadmpeg_check::validate::validate_neutral(&ir).unwrap();
     assert!(
         !format!("{:?}", source.findings).contains("runs against its curve"),
         "{:?}",
@@ -130,7 +130,7 @@ fn a_nurbs_edge_against_its_coedges_reads_back_along_its_curve() {
         "{} edges, curves {kinds:#?}",
         decoded.geometry.edges.len()
     );
-    let report = cadmpeg_ir::validate_neutral(&decoded).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral(&decoded).unwrap();
     let findings = format!("{:?}", report.findings);
     assert!(!findings.contains("runs against its curve"), "{findings}");
 }
