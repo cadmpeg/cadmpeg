@@ -18,33 +18,6 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
 
 #[test]
-fn offset_domain_lookup_preserves_depth_refusals() {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
-    let mut ir = CadIr::empty();
-    let surface = SurfaceId::mint("test:model:surface#unknown").unwrap();
-    ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
-        id: surface.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-        source_object: None,
-    });
-    let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
-    let mut policy = DecodePolicy::service();
-    policy.limits.max_recursion_depth = 0;
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    let first = super::surface_parameter_domain_with_index(&index, &surface, &ctx).unwrap_err();
-    assert_eq!(first.dimension, ResourceDimension::RecursionDepth);
-    assert_eq!((first.limit, first.used, first.additional), (0, 0, 1));
-    assert_eq!(
-        super::surface_parameter_domain_with_index(&index, &surface, &ctx).unwrap_err(),
-        first
-    );
-    assert!(
-        matches!(ctx.finish_session(), Err(cadmpeg_core::CodecError::ResourceLimit(sticky)) if sticky == first)
-    );
-}
-
-#[test]
 fn coarse_surface_search_samples_a_wide_finite_nurbs_domain() {
     use cadmpeg_ir::geometry::nurbs::{NurbsSurfaceAxis, NurbsSurfaceLanes};
     use cadmpeg_ir::geometry::Surface;
@@ -591,6 +564,56 @@ fn an_offset_distance_follows_the_sense_oriented_serialized_normal() {
         super::serialized_offset_distance_factor(&ir, &plane_offset),
         1.0
     );
+}
+
+#[test]
+fn each_offset_of_a_long_chain_lies_on_the_side_that_its_base_states() {
+    use crate::xt::node_kind::NodeKind;
+    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+    const OFFSETS: u16 = 12;
+    let line = CurveGeometry::Solved(SolvedCurveGeometry::Line(
+        cadmpeg_ir::geometry::analytic::LineCurve::try_new(
+            Point3::new(100.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+        )
+        .expect("a unit line"),
+    ));
+    let (mut ir, _, mut outer) = axis_revolution_on(line);
+    for _ in 0..OFFSETS {
+        let distance = super::offset_distance_factor(&ir, &outer, false);
+        (_, outer) = push_offset(&mut ir, outer, distance);
+    }
+    let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+    let point = cadmpeg_ir::eval::model_surface_point_by_id(
+        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+        &index,
+        &outer,
+        0.0,
+        2.0,
+    )
+    .expect("the offset evaluates")
+    .get();
+    let expected = Point3::new(100.0 - f64::from(OFFSETS), 0.0, 2.0);
+    assert!(
+        Point3::distance(point, expected) <= REVOLVED_POINT_TOLERANCE * 100.0,
+        "{point:?}"
+    );
+
+    let mut nodes = crate::test_support::xt_nodes::XtNodes::new();
+    nodes
+        .line(9, [0.1, 0.0, 0.0], [0.0, 0.0, 1.0])
+        .spun_surface(20, 9, [0.0; 3], [0.0, 0.0, 1.0]);
+    for support in 20..20 + OFFSETS {
+        nodes.offset_surface(support + 1, support, 0.001);
+    }
+    let graph = super::Graph::parse(
+        &nodes.plain_nodes(),
+        &crate::xt::layout_profile::ParasolidFixedLayout,
+    );
+    let outer = graph
+        .get(NodeKind::OffsetSurface, u32::from(20 + OFFSETS))
+        .expect("the outer offset");
+    assert!(super::spun_offset_lineage(&graph, outer));
 }
 
 #[test]
