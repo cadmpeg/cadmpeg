@@ -826,4 +826,30 @@ mod tests {
             assert_eq!(scoped.as_str(), "f3d:brep/blob-7/brep:entity#10");
         });
     }
+
+    #[test]
+    fn duplicate_record_number_reports_a_loss() {
+        let records = vec![
+            record(5, "point", vec![Token::Position([0.0, 0.0, 0.0])]),
+            record(5, "point", vec![Token::Position([1.0, 0.0, 0.0])]),
+        ];
+        let brep = crate::test_support::with_service_context(&[], |ctx| {
+            super::super::decode_with_header(
+                ctx,
+                &records,
+                &[],
+                None,
+                "stream",
+                crate::asm_format!("f3d"),
+                super::super::DecodePurpose::Model,
+            )
+            .expect("decode succeeds")
+        })
+        .expect("service context");
+        let losses = brep.losses();
+        assert!(
+            !losses.is_empty(),
+            "duplicate record index 5 was silently overwritten with no loss"
+        );
+    }
 }

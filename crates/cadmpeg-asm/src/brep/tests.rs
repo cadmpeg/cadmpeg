@@ -1690,3 +1690,114 @@ End-of-ASM-data \n"
         .expect("fixture is within the service input limit");
     }
 }
+
+#[test]
+fn out_of_domain_edge_interval_for_pcurve_reports_a_loss() {
+    let record = |index: usize, name: &str, tokens: Vec<Token>| Record {
+        index,
+        name: name.into(),
+        tokens: tokens.into(),
+        offset: 0,
+        len: 0,
+    };
+    let mut pcurve_tokens = vec![
+        Token::Ref(-1),
+        Token::Long(-1),
+        Token::Ref(-1),
+        Token::Long(0),
+        Token::False,
+        Token::SubtypeOpen,
+        Token::Ident("exp_par_cur".into()),
+        Token::Ident("nubs".into()),
+        Token::Long(1),
+        Token::Enum(0),
+        Token::Long(2),
+        Token::Double(2.0),
+        Token::Long(1),
+        Token::Double(3.0),
+        Token::Long(1),
+    ];
+    pcurve_tokens.extend([0.0, 0.0, 1.0, 0.0].map(Token::Double));
+    pcurve_tokens.push(Token::SubtypeClose);
+    let records = vec![
+        record(
+            0,
+            "face",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Ref(-1),
+                Token::Ref(1),
+                Token::Ref(-1),
+                Token::Ref(-1),
+                Token::Ref(-1),
+                Token::False,
+                Token::False,
+            ],
+        ),
+        record(
+            1,
+            "loop",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Ref(-1),
+                Token::Ref(2),
+                Token::Ref(0),
+            ],
+        ),
+        record(
+            2,
+            "coedge",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Ref(2),
+                Token::Ref(2),
+                Token::Ref(-1),
+                Token::Ref(3),
+                Token::False,
+                Token::Ref(1),
+                Token::Ref(4),
+            ],
+        ),
+        record(
+            3,
+            "edge",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Ref(-1),
+                Token::Double(12.0),
+                Token::Ref(-1),
+                Token::Double(14.0),
+                Token::Ref(2),
+                Token::Ref(-1),
+                Token::False,
+            ],
+        ),
+        record(4, "pcurve", pcurve_tokens),
+    ];
+    let brep = crate::test_support::with_service_context(&[], |ctx| {
+        super::decode_with_header(
+            ctx,
+            &records,
+            &[],
+            None,
+            "stream",
+            FORMAT,
+            DecodePurpose::Model,
+        )
+        .expect("decode succeeds")
+    })
+    .expect("service context");
+    assert_eq!(brep.pcurves.len(), 1);
+    assert!(
+        !brep.losses().is_empty(),
+        "out-of-domain edge range [12, 14] fell back to whole pcurve domain [2, 3] with no loss"
+    );
+}

@@ -1394,4 +1394,102 @@ mod tests {
             Some([0., 5e-13])
         );
     }
+
+    #[test]
+    fn periodic_nurbs_seam_crossing_range_is_not_clamped() {
+        use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+        use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
+        use cadmpeg_ir::ids::{CurveId, EdgeId, VertexId};
+        use cadmpeg_ir::topology::{Edge, EdgeCarrier};
+
+        let id = CurveId::mint("sat:audit:curve#periodic").unwrap();
+        let curve = NurbsCurve::from_lanes(
+            1,
+            vec![-0.5, 0.0, 0.5, 1.0, 1.5],
+            vec![
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(1.0, 0.0, 0.0),
+                Point3::new(0.0, 1.0, 0.0),
+            ],
+            None,
+            true,
+        )
+        .unwrap();
+        assert!(curve.periodic());
+        let range = [0.5, 1.0 + 5.0e-10];
+        let edge = Edge {
+            ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
+                VertexId::mint("sat:audit:vertex#pa").unwrap(),
+                VertexId::mint("sat:audit:vertex#pb").unwrap(),
+            )),
+            ..Edge::new(
+                EdgeId::mint("sat:audit:edge#periodic").unwrap(),
+                EdgeCarrier::new(Some(id.clone()), Some(range)).unwrap(),
+            )
+        };
+        let mut out = super::AsmBrep {
+            curves: vec![Curve::new(
+                id,
+                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+            )],
+            edges: vec![edge],
+            ..Default::default()
+        };
+        super::clamp_edge_ranges_to_carrier_domains(&mut out).unwrap();
+        assert_eq!(
+            out.edges[0]
+                .param_range()
+                .map(cadmpeg_ir::units::FiniteVector::get),
+            Some(range)
+        );
+    }
+
+    #[test]
+    fn is_point_edge_reads_chunk_8_and_accepts_tedge() {
+        use super::entity::is_point_edge;
+        use crate::brep::dense::RecordKind;
+        use crate::sab::{Record, Token};
+
+        let with_ident = Record {
+            index: 1,
+            name: "edge".into(),
+            tokens: vec![
+                Token::Ident("marker".into()),
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Ref(10),
+                Token::Double(0.0),
+                Token::Ref(10),
+                Token::Double(0.0),
+                Token::Ref(-1),
+                Token::Ref(-1),
+                Token::False,
+            ]
+            .into(),
+            offset: 0,
+            len: 0,
+        };
+        let tedge = Record {
+            index: 2,
+            name: "tedge".into(),
+            tokens: vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Ref(10),
+                Token::Double(0.0),
+                Token::Ref(10),
+                Token::Double(0.0),
+                Token::Ref(-1),
+                Token::Ref(-1),
+                Token::False,
+            ]
+            .into(),
+            offset: 0,
+            len: 0,
+        };
+        assert!(is_point_edge(RecordKind::Edge, &with_ident));
+        assert!(is_point_edge(RecordKind::TEdge, &tedge));
+    }
 }

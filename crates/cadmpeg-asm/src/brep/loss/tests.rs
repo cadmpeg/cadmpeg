@@ -122,3 +122,73 @@ fn settle_losses_excludes_only_carrier_records_and_includes_support_charts() {
         .message
         .starts_with("Curve test:model:construction#0 support side 0 "));
 }
+
+#[test]
+fn unreferenced_known_carrier_record_is_reported_as_unread() {
+    let source = String::from_utf8(crate::brep::tests::CONE_WITH_POINT_APEX_SAT.to_vec())
+        .unwrap()
+        .replace(
+            "End-of-ASM-data \n",
+            "plane-surface $-1 -1 $-1 0 0 0 0 0 1 1 0 0 forward_v I I I I #\nEnd-of-ASM-data \n",
+        );
+    let bytes = source.as_bytes();
+    let brep = crate::test_support::with_service_context(bytes, |ctx| {
+        let parsed = crate::sat::parse(ctx, bytes).expect("synthetic SAT stream");
+        let header = parsed.header.as_kernel_header();
+        crate::brep::decode_with_header(
+            ctx,
+            &parsed.records,
+            bytes,
+            Some(&header),
+            "stream",
+            crate::asm_format!("f3d"),
+            crate::brep::DecodePurpose::Model,
+        )
+        .expect("decode succeeds")
+    })
+    .expect("service context");
+    let losses = brep.losses();
+    assert!(
+        losses.iter().any(|loss| matches!(
+            loss,
+            AsmLoss::RecordsUnread(kinds) if kinds.get("plane-surface") == Some(&1)
+        )),
+        "unreferenced plane-surface was silently omitted: {losses:#?}"
+    );
+}
+
+#[test]
+fn unread_record_named_like_sentinel_is_reported_as_unread() {
+    let source = String::from_utf8(crate::brep::tests::CONE_WITH_POINT_APEX_SAT.to_vec())
+        .unwrap()
+        .replace(
+            "End-of-ASM-data \n",
+            "tedge-tolerance-unresolved $-1 -1 $-1 #\ncached-procedural-surface-untyped $-1 -1 $-1 #\nEnd-of-ASM-data \n",
+        );
+    let bytes = source.as_bytes();
+    let brep = crate::test_support::with_service_context(bytes, |ctx| {
+        let parsed = crate::sat::parse(ctx, bytes).expect("synthetic SAT stream");
+        let header = parsed.header.as_kernel_header();
+        crate::brep::decode_with_header(
+            ctx,
+            &parsed.records,
+            bytes,
+            Some(&header),
+            "stream",
+            crate::asm_format!("f3d"),
+            crate::brep::DecodePurpose::Model,
+        )
+        .expect("decode succeeds")
+    })
+    .expect("service context");
+    let losses = brep.losses();
+    assert!(
+        losses.iter().any(|loss| matches!(
+            loss,
+            AsmLoss::RecordsUnread(kinds)
+                if kinds.get("tedge-tolerance-unresolved") == Some(&1)
+                    && kinds.get("cached-procedural-surface-untyped") == Some(&1)
+        )),
+        "unread records matching sentinel keys were dropped or misclassified: {losses:#?}"
+    );
+}
