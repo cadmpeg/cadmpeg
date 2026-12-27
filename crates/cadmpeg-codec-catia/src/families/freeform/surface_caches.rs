@@ -79,10 +79,10 @@ pub(crate) fn complete(
     ir: &mut CadIr,
     annotations: &mut Annotations,
     losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
+) -> Result<HashSet<SurfaceId>, CodecError> {
     let open = open_surfaces(ir);
     if open.is_empty() {
-        return Ok(());
+        return Ok(HashSet::new());
     }
     let points = boundary_points(ctx, ir, &open)?;
     let mut cached = HashSet::new();
@@ -177,7 +177,7 @@ pub(crate) fn complete(
                 .with_count(u64_from_index(left.len())),
         );
     }
-    Ok(())
+    Ok(cached)
 }
 
 fn is_open(surface: &Surface) -> bool {

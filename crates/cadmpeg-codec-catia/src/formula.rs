@@ -27,9 +27,9 @@ use crate::native::named_records::{graph_catalogs, NamedRecords};
 use crate::native::named_value::{named_value, NamedValue, StoredValue};
 use crate::native::properties::Properties;
 use crate::native::{
-    relation_symbol_input, CatiaCatalog, CatiaEntityReference, CatiaFormulaRelation,
+    formula_input_index, CatiaCatalog, CatiaEntityReference, CatiaFormulaRelation,
     CatiaLegacyEntityRun, CatiaLegacyTypedValue, CatiaLegacyValue, CatiaNative,
-    CatiaRelationExpression, CatiaRelationParameterDependency,
+    CatiaRelationExpression, CatiaRelationParameterDependency, CatiaRelationTypeSignature,
 };
 use crate::product::structure::Structure;
 use expression::{Operand, Reading};
@@ -116,7 +116,11 @@ pub(crate) fn transfer_parameters<'a>(
             .iter()
             .flat_map(|signature| &signature.inputs)
             .filter_map(|input| {
-                let index = relation_symbol_input(&input.parameter)?;
+                let index = formula_input_index(
+                    &input.parameter,
+                    signature.as_ref(),
+                    relation.inputs.len(),
+                )?;
                 Some((index, input.input_type.as_str()))
             })
             .collect::<HashMap<_, _>>();
@@ -158,7 +162,8 @@ pub(crate) fn transfer_parameters<'a>(
             transfer.external_formula_count += 1;
             continue;
         }
-        let (Some(expression_entity), Some(text), Some(_)) = (expression_entity, text, signature)
+        let (Some(expression_entity), Some(text), Some(sig)) =
+            (expression_entity, text, signature.as_ref())
         else {
             continue;
         };
@@ -169,7 +174,7 @@ pub(crate) fn transfer_parameters<'a>(
             continue;
         };
         let reading = readings.of(expression_entity, relation, || {
-            read_relation(text, relation, &inputs, &kind, &candidates)
+            read_relation(text, Some(sig), relation, &inputs, &kind, &candidates)
         });
         let Some(reading) = reading else {
             continue;
@@ -600,6 +605,7 @@ impl<'a> Readings<'a> {
 
 fn read_relation(
     text: &CatiaRelationExpression,
+    signature: Option<&CatiaRelationTypeSignature>,
     relation: &CatiaFormulaRelation,
     inputs: &[Option<Operand>],
     result: &ValueKind,
@@ -609,7 +615,7 @@ fn read_relation(
     let symbols = dependencies
         .iter()
         .map(|dependency| {
-            let index = relation_symbol_input(&dependency.symbol)?;
+            let index = formula_input_index(&dependency.symbol, signature, inputs.len())?;
             let operand = inputs.get(index)?.as_ref()?;
             Some((dependency.symbol.as_str(), operand))
         })
