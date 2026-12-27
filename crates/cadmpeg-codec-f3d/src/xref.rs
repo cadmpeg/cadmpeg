@@ -14,6 +14,7 @@ pub(crate) mod operation_pose;
 
 use crate::loss::F3dLossCode;
 use cadmpeg_core::container::ContainerRole;
+use cadmpeg_core::error::readable;
 
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -44,6 +45,7 @@ use cadmpeg_f3d_native::bytes::{
 };
 use cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID;
 use cadmpeg_f3d_native::records::scene::ROOT_INSTANCE_NAME;
+use cadmpeg_f3d_native::records::sketch_placement::{placements_agree, SketchPlacementMatrix};
 use cadmpeg_f3d_native::records::{
     component_path::ComponentPathTransform,
     feature::{assembly_features::DesignComponentInsertConstruction, scope::DesignParameterScope},
@@ -510,10 +512,8 @@ pub(crate) fn docstruct(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
 ) -> Result<Option<Docstruct>, CodecError> {
-    let bytes = match scan.entry_bytes(PROPERTIES_ENTRY) {
-        Ok(bytes) => bytes,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => return Ok(None),
+    let Some(bytes) = readable(scan.entry_bytes(PROPERTIES_ENTRY))? else {
+        return Ok(None);
     };
     let mut view = View::over_retained(bytes);
     let Some(count) = view.u32_le().and_then(|count| usize::try_from(count).ok()) else {
@@ -526,10 +526,8 @@ pub(crate) fn docstruct(
     let Ok(text) = std::str::from_utf8(payload) else {
         return Ok(None);
     };
-    let value = match ctx.parse_json_value(text, "parse F3D properties JSON") {
-        Ok(value) => value,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => return Ok(None),
+    let Some(value) = readable(ctx.parse_json_value(text, "parse F3D properties JSON"))? else {
+        return Ok(None);
     };
     let Some(docstruct) = value.get("docstruct") else {
         return Ok(None);
@@ -727,8 +725,10 @@ pub(crate) fn component_insert_reference<'a>(
                     && source.carrier_record_index == u64::from(construction.carrier_record_index)
             })
             && (kept_placement
-                || reference.transform.map(XrefPlacementTransform::rows)
-                    == Some((*construction.transform()).into())
+                || placements_agree(
+                    pose_rows(reference.transform),
+                    construction.transform().rows(),
+                )
                 || legacy_carrier_kept_moved_pose(reference, construction))
     });
     let reference = matches.next()?;
@@ -748,7 +748,6 @@ fn legacy_carrier_kept_moved_pose(
     let kept = pose_rows(details.transform);
     details.carrier_record_index == u64::from(construction.carrier_record_index)
         && details.role.eq_str(construction.neutron_role.as_str())
-        && kept != <[[f64; 4]; 4]>::from(*construction.transform())
         && pose_rows(reference.transform) == kept
 }
 
@@ -1148,11 +1147,9 @@ fn occurrence_transforms_with_precedence(
             .map(|(_, transform)| *transform)
             .peekable();
         let first = stated.peek().is_none() || overridden.insert(placement.carrier_record_index);
-        if let Some(transform) =
-            stated.find(|transform| pose_rows(placement.transform) == *transform)
-        {
+        if stated.any(|transform| placements_agree(pose_rows(placement.transform), transform)) {
             repeated += 1;
-            placement.transform = Some(transform);
+            placement.transform = Some(pose_rows(placement.transform));
         }
         if first {
             selected.push(placement);
@@ -2150,7 +2147,7 @@ pub(crate) fn repeated_target_component_insert(
     carrier_at: usize,
     relation_at: usize,
     carrier_record_index: u32,
-    expected_transform: [[f64; 4]; 4],
+    expected: SketchPlacementMatrix,
 ) -> Result<Option<(String, usize, Option<usize>)>, CodecError> {
     let (role, role_offset, transform) = xref_some!(repeated_target_component_insert_carrier(
         bytes,
@@ -2158,7 +2155,8 @@ pub(crate) fn repeated_target_component_insert(
         relation_at,
         carrier_record_index
     )?);
-    if pose_rows(transform.map(|(_, matrix)| matrix)) != expected_transform {
+    let stored = pose_rows(transform.map(|(_, matrix)| matrix));
+    if !placements_agree(stored, expected.rows()) {
         return Ok(None);
     }
     Ok(Some((
@@ -3451,15 +3449,15 @@ pub(crate) fn legacy_typed_component_insert_carrier(
     carrier_at: usize,
     relation_at: usize,
     carrier_record_index: u32,
-    expected_transform: [[f64; 4]; 4],
+    expected: SketchPlacementMatrix,
 ) -> Option<(String, usize, Option<usize>)> {
     let body = bytes.get(carrier_at..relation_at)?;
     if View::u64_le_at(body, 7)? != u64::from(carrier_record_index) {
         return None;
     }
     let (role, role_offset, transform) = legacy_occurrence_placement_details(body)?;
-    let matrix = pose_rows(transform.map(|(_, matrix)| matrix));
-    (matrix == expected_transform).then(|| {
+    let stored = pose_rows(transform.map(|(_, matrix)| matrix));
+    placements_agree(stored, expected.rows()).then(|| {
         (
             role.to_string(),
             carrier_at + role_offset,

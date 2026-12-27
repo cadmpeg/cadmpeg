@@ -65,6 +65,8 @@ use cadmpeg_codec_shapr3d::Shapr3dCodec;
 use cadmpeg_codec_skp::SkpCodec;
 #[cfg(feature = "sldprt")]
 use cadmpeg_codec_sldprt::SldprtCodec;
+#[cfg(feature = "slvs")]
+use cadmpeg_codec_slvs::SlvsCodec;
 #[cfg(feature = "solidcraft")]
 use cadmpeg_codec_solidcraft::SolidcraftCodec;
 #[cfg(feature = "solidedge")]
@@ -189,6 +191,8 @@ fuzz_target!(|data: &[u8]| {
         Box::new(DxfCodec),
         #[cfg(feature = "pln")]
         Box::new(PlnCodec),
+        #[cfg(feature = "slvs")]
+        Box::new(SlvsCodec),
         #[cfg(feature = "xt")]
         Box::new(XtCodec),
         #[cfg(feature = "jt")]

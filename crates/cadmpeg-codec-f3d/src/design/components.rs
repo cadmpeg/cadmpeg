@@ -31,6 +31,7 @@ use cadmpeg_f3d_native::records::feature::{
 };
 use cadmpeg_f3d_native::records::identity::is_chainable;
 use cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText;
+use cadmpeg_f3d_native::records::sketch_placement::placements_agree;
 
 pub(crate) struct LocalComponentSources<'a> {
     pub(crate) scopes: &'a [DesignParameterScope],
@@ -145,7 +146,7 @@ pub(crate) fn project_local_components_with_types(
                     ComponentIdentity::CarrierGuid(&root.component_guid),
                     &root.occurrence_guid,
                     pose.unwrap_or_else(|| {
-                        pose_rows(root.transform().map(|frame| frame.value))
+                        root.pose().rows()
                     }),
                 );
                 if pose.is_some() {
@@ -740,7 +741,7 @@ impl<'a> Projector<'a> {
             let transform = match construction.placement_for(source.reference.target) {
                 Some(placement) if neutral_affine(placement.value()).is_some() => {
                     let value = placement.value();
-                    if !posed && value != carrier_transform {
+                    if !posed && !placements_agree(value, carrier_transform) {
                         self.derived.scope_placements.push(occurrence.as_str());
                     }
                     value
@@ -845,7 +846,7 @@ impl<'a> Projector<'a> {
                     self.current_poses.insert(&carrier.id);
                     pose_rows(pose.transform)
                 }
-                None => pose_rows(carrier.transform().map(|frame| frame.value)),
+                None => carrier.pose().rows(),
             };
             self.place(
                 cadmpeg_f3d_native::ids::native_stream(&carrier.id).unwrap_or_default(),
@@ -1068,7 +1069,7 @@ impl<'a> Projector<'a> {
                             .get(carrier.id.as_str())
                             .copied()
                             .or_else(|| {
-                                let rows = pose_rows(carrier.transform().map(|frame| frame.value));
+                                let rows = carrier.pose().rows();
                                 Some((neutral_affine(rows)?, None))
                             });
                         let Some((transform, suppressed)) = placed else {
