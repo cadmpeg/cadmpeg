@@ -422,6 +422,30 @@ pub(crate) fn definition_record_with_userdata(
     nested_crc_chunk(archive, 0x2000_8076, &class)
 }
 
+/// The record of a static version 6 definition from its component, unit and closing fields.
+pub(crate) fn static_definition_record(
+    archive: ArchiveVersion,
+    component: &[u8],
+    units: &[u8],
+    tail: &[u8],
+) -> Vec<u8> {
+    let kind = 1_u32.to_le_bytes();
+    let units_start = component.len() + kind.len();
+    let bytes = anonymous_chunk_excluding(
+        archive,
+        0,
+        &[component, &kind, units, tail].concat(),
+        &[0..component.len(), units_start..units_start + units.len()],
+    );
+    definition_record(
+        archive,
+        &DefinitionPayload {
+            bytes,
+            form: DefinitionPayloadForm::Anonymous,
+        },
+    )
+}
+
 pub(crate) fn v5_definition_payload(
     archive: ArchiveVersion,
     minor: u8,
