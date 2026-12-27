@@ -172,19 +172,21 @@ branch point and the singularity with the chord.
 **Question.** Which field lists does a direct schema token
 `SCH_<modeller>_<schema>` state when its schema number has no established
 field lists, such as pre-11004 schemas (`1012`, `3000`, `4035`, `4039`, `5041`,
-`5054`, `5059`, `7007`, `9003`, `9008`, `10004`), `12102`, `14000`, `16004`,
+`5054`, `5059`), `12102`, `14000`, `16004`,
 `16100`, `18007`, `19008`, or `31001`? Which field lists do the node
 type 176 of schema 26105 and the mesh and polyline types of schema 30000
 state?
 
-**Known.** `parasolid.md` §2, §2.1, and §2.2 give the base-11004,
-base-13006, schema-30100, schema-26105, and schema-30000 field lists. Schema
+**Known.** `parasolid.md` §2, §2.1, §2.2, and §2.3 give the base-11004,
+base-13006, schema-30100, schema-26105, schema-30000, and pre-11004
+(`7007`, `9003`, `9008`, `10004`) field lists. Schema
 32001 declares the same edits over base 13006 as schema 30100 for each type
 that both declare. A direct stream whose schema number is below 13006 and at
 least 11004 frames to its terminator under the base-11004 lists, and one whose
 schema number is from 30100 to 32001 frames to its terminator under the
-schema-30100 lists. Pre-11004 direct schemas and direct schemas `18007`
-(including bare-binary streams) and `19008` have no established field lists;
+schema-30100 lists. Pre-11004 direct schemas other than `7007`, `9003`,
+`9008`, and `10004`, together with direct schemas `18007`
+(including bare-binary streams) and `19008`, have no established field lists;
 text and bare-binary readers stop before their node sequences and charge
 `kernel.schema-base-unestablished`, `source.text-stream-stopped`, or
 `source.bare-stream-unframed`. A direct stream whose schema number is 14000,
@@ -318,14 +320,16 @@ parameter-space B-curve?
 
 **Known.** `parasolid.md` §6.4 gives the SP_CURVE and TRIMMED_CURVE records.
 Such a trim interval can leave the knot domain by more than `1e-6` of the
-domain width. The decoder continues the end span as its line to the interval
+domain width. Where whole domain widths move that of a ring EDGE into the domain
+and its moved ends are `point_1` and `point_2`, it states the moved interval.
+For any other interval the decoder continues the end span as its line to the interval
 end. It restates the B-curve with one new end knot pair and one new end pole
 on that line at each extended end, keeps every serialized knot and pole, and
 covers every trim interval that references the B-curve.
 
-**Need.** A tolerant edge with a linear pcurve whose trim interval leaves the
-knot domain, transmitted with and without the pcurve cache. Compare the
-model-space edge ends with the extended end span of the pcurve.
+**Need.** A tolerant edge with a linear pcurve whose trim interval crosses an
+end of the knot domain, transmitted with and without the pcurve cache. Compare
+the model-space edge ends with the extended end span of the pcurve.
 
 **Conflict.** None.
 
@@ -365,23 +369,6 @@ opposite-side chain does not resolve retains an unresolved role.
 **Need.** Transmit a hollow solid and the same solid with its cavity removed,
 under field lists with and without the REGION frame pointer. Compare REGION,
 SHELL, and both sides of FACE ownership where a boundary chain is incomplete.
-
-## 80-column line wrapping inside standalone transmit-file preambles
-
-**Question.** Can a standalone transmit-file preamble wrap a `KEY=value;` entry
-across an 80-column line break, and which characters mark continuation lines?
-
-**Known.** `parasolid.md` §3.1 states that preamble sections hold `KEY=value;`
-lines ending with LF or CR LF. Real standalone preambles wrap lines at 80
-characters, splitting keys and values (including `FORMAT=text`) across line
-breaks before the terminating `;`. The preamble reader in `xt/file.rs` splits on
-line terminators without joining wrapped lines, so wrapped entries trigger
-`header.metadata-noncanonical`, `header.format-undeclared`, or an `xt:unknown`
-dialect refusal.
-
-**Need.** Transmit one model in text form with long preamble values and compare
-line breaks inside `**PART1;` through `**PART3;` against the unwrapped
-`KEY=value;` pairs.
 
 ## BLEND_SURF rail order when support contacts never both evaluate
 

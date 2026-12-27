@@ -69,6 +69,7 @@ fn a_circular_axis_picks_the_sketch_line_that_its_reference_holds() {
             reverse: None,
             table_pattern: None,
             other_sources: false,
+            copy_word: None,
         };
         let walked = WalkedPatterns::from([(lane.id.clone(), vec![list])]);
         let exact = sketch_lines::exact(lane, &[line]);

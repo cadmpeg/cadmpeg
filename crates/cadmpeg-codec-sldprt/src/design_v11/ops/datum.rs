@@ -28,7 +28,7 @@ use super::super::read::Read;
 use super::super::typed::named;
 use super::sizes::{ANGLE, LENGTH};
 use super::Reader;
-use crate::carchive::reader::{PlaneRelation, PointPlace};
+use crate::carchive::reader::{PlaneRelation, PointPlace, WalkedPlaneReference};
 use crate::classification::FeatureClass;
 use crate::history::project::neutral_feature_id;
 use crate::loss::SldprtLossCode;
@@ -119,7 +119,8 @@ pub(super) fn read(mut reader: Reader<'_>) -> Option<FeatureOperation> {
     if let (DatumElement::Plane(plane), false) =
         (&mut element, read.datums.offsets.contains_key(&record.id))
     {
-        let inputs = placing(&mut reader);
+        let references = reader.context.read.plane_references(record);
+        let inputs = placing(&mut reader, references.unwrap_or_default());
         if !inputs.is_empty() {
             plane.inputs = inputs;
         }
@@ -190,10 +191,8 @@ pub(super) fn read(mut reader: Reader<'_>) -> Option<FeatureOperation> {
 
 /// The references that place the reference plane of `reader`, with their
 /// relations, where the archive walk read them and each names an entity.
-fn placing(reader: &mut Reader<'_>) -> Vec<ConstructionInput> {
-    let walked = reader.context.read.plane_references(reader.record);
-    let walked = walked.unwrap_or_default().iter();
-    let named = walked.map(|reference| {
+fn placing(reader: &mut Reader<'_>, references: &[WalkedPlaneReference]) -> Vec<ConstructionInput> {
+    let named = references.iter().map(|reference| {
         let entity = reader.vertex_entity(reference.entity.as_ref()?, None)?;
         Some((reference.relation?, entity))
     });
@@ -225,6 +224,21 @@ fn placing(reader: &mut Reader<'_>) -> Vec<ConstructionInput> {
         inputs.push(placed_by(reader, Relation::Midway, midway, None));
     }
     inputs.into_iter().flatten().collect()
+}
+
+/// The references of a plane that has no feature of its own, as the inputs of the feature of
+/// `reader` that uses the plane. Such a plane has no dimension, so an angle stays unread.
+pub(super) fn inline_plane(
+    reader: &mut Reader<'_>,
+    references: &[WalkedPlaneReference],
+) -> Vec<ConstructionInput> {
+    let angle = |reference: &WalkedPlaneReference| {
+        matches!(reference.relation, Some(PlaneRelation::Angle(_)))
+    };
+    if references.iter().any(angle) {
+        return Vec::new();
+    }
+    placing(reader, references)
 }
 
 /// The reference that places the reference point of `reader`, where it names an
@@ -344,17 +358,8 @@ fn support(
     let context = reader.context;
     let faces = context
         .names
-        .identities()
-        .iter()
-        .chain(context.names.wrapped())
-        .filter(|identity| identity.values.as_slice() == list)
-        .filter_map(|identity| {
-            let face = context
-                .faces
-                .iter()
-                .find(|face| face.id == identity.target)?;
-            context.surfaces.iter().find(|row| row.id == face.surface)
-        })
+        .faces_of(list)
+        .filter_map(|face| context.surface_of(face))
         .map(|surface| match surface.geometry.solved() {
             Some(SolvedSurfaceGeometry::Plane(plane)) => {
                 Some((plane.origin().get(), *plane.frame().axis()))

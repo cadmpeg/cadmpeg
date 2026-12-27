@@ -287,6 +287,38 @@ fn a_pad_runs_along_the_element_of_its_direction() {
 }
 
 #[test]
+fn a_pad_along_a_settled_plane_with_rev_has_no_assumed_sense() {
+    for (rev, reversed) in [(0, false), (1, true)] {
+        let mut operands = pad_operands(limit(10, 12.5, 0));
+        operands[2] = NamedEntity::new(16, "Axis1")
+            .one("Direction", PLANE)
+            .property("Rev", Property::Integer(rev));
+        let result = user(pad(), operands);
+        let direction = operation(result.ir(), USER)["direction"].clone();
+        assert_eq!(direction["kind"], "along");
+        assert_eq!(direction["direction"]["inputs"][0]["reversed"], reversed);
+        assert!(!has_loss(
+            &result,
+            CatiaLossCode::DesignOperandSenseAssumed,
+            ""
+        ));
+    }
+    for class in ["GSMPlane", "FeatureFSUR"] {
+        let mut operands = pad_operands(limit(10, 12.5, 0));
+        operands[2] = NamedEntity::new(16, "Axis1")
+            .one("Direction", 22)
+            .property("Rev", Property::Integer(0));
+        operands.push(NamedEntity::new(22, class));
+        let assumed = user(pad(), operands);
+        assert!(has_loss(
+            &assumed,
+            CatiaLossCode::DesignOperandSenseAssumed,
+            ""
+        ));
+    }
+}
+
+#[test]
 fn a_pad_runs_along_stored_components() {
     for (reversed, z) in [(0, 1.0), (1, -1.0)] {
         let mut operands = pad_operands(limit(10, 12.5, 0));
@@ -1337,6 +1369,34 @@ fn a_first_variable_ribbon_without_radii_is_reported_once() {
         "{}",
         loss.message
     );
+}
+
+#[test]
+fn a_variable_ribbon_without_radii_inherits_a_preceding_constant_radius() {
+    let ribbon = |class| NamedEntity::new(0, class);
+    let constant = || ribbon("CstEdgeRibbon").one("Radius", 30);
+    let zero_constant = || ribbon("CstEdgeRibbon").one("Radius", 33);
+    for (ribbons, sets, unread) in [
+        (
+            vec![constant(), ribbon("VarEdgeRibbon")],
+            vec![(2, true)],
+            false,
+        ),
+        (
+            vec![constant(), ribbon("VarEdgeRibbon").one("Radius", 30)],
+            vec![(1, true), (1, false)],
+            true,
+        ),
+        (
+            vec![zero_constant(), ribbon("VarEdgeRibbon")],
+            vec![(2, false)],
+            true,
+        ),
+        (vec![ribbon("VarEdgeRibbon")], vec![(1, false)], true),
+    ] {
+        let read = blend_sets("EdgeFillet", ribbons, |set| set["section"]["size"].clone());
+        assert_eq!(read, (sets, unread));
+    }
 }
 
 #[test]

@@ -1560,17 +1560,25 @@ pub(super) fn generated_design_copy_paste_bulkstream() -> (Vec<u8>, Vec<(u64, u6
     let scope_offset = u64::try_from(out.len()).expect("synthetic CopyPaste scope offset");
     let mut scope = vec![0_u8; 529];
     write_indexed_header(&mut scope, *b"268", scope_record);
+    let reference = |scope: &mut [u8], at: usize, record: u32| {
+        scope[at] = 1;
+        scope[at + 1..at + 5].copy_from_slice(&record.to_le_bytes());
+    };
+    scope[20] = 1;
+    reference(&mut scope, 26, source_record);
     transform(&mut scope, 38, [0.0, 0.0, 0.0]);
-    scope[378..382].copy_from_slice(&1_u32.to_le_bytes());
-    scope[382] = 1;
-    scope[383..391].copy_from_slice(&u64::from(relation_record).to_le_bytes());
-    scope[393..397].copy_from_slice(&0_u32.to_le_bytes());
-    scope[397..401].copy_from_slice(&9_u32.to_le_bytes());
-    for (ordinal, unit) in "CopyPaste".encode_utf16().enumerate() {
-        scope[401 + ordinal * 2..403 + ordinal * 2].copy_from_slice(&unit.to_le_bytes());
-    }
-    scope[419..423].copy_from_slice(&1_u32.to_le_bytes());
+    reference(&mut scope, 166, source_record);
+    reference(&mut scope, 181, relation_record);
+    scope[192] = 1;
     transform(&mut scope, 194, [2.0, 3.0, 4.0]);
+    guid(&mut scope, 322, "00000000-0000-0000-0000-000000000000");
+    scope[401..405].copy_from_slice(&1_u32.to_le_bytes());
+    reference(&mut scope, 405, relation_record);
+    scope[420..424].copy_from_slice(&9_u32.to_le_bytes());
+    for (ordinal, unit) in "CopyPaste".encode_utf16().enumerate() {
+        scope[424 + ordinal * 2..426 + ordinal * 2].copy_from_slice(&unit.to_le_bytes());
+    }
+    scope[442..446].copy_from_slice(&1_u32.to_le_bytes());
     out.extend_from_slice(&scope);
     records.push((u64::from(scope_record), scope_offset));
 

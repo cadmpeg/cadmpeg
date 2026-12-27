@@ -26,8 +26,12 @@ use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
+use super::super::names::Copies;
 use super::sizes::{ANGLE, LENGTH};
-use super::{datum, picks, Reader};
+use super::{
+    datum, picks, Reader, PATTERN_ANGLE, PATTERN_AXIS, PATTERN_COUNT, PATTERN_SEEDS,
+    PATTERN_SPACING,
+};
 use crate::carchive::reader::{
     PatternBodyCarrier, TablePatternData, TablePatternSkipped, WalkedEntity, WalkedFill,
 };
@@ -35,7 +39,7 @@ use crate::classification::FeatureClass;
 use crate::history::project::pattern::{pattern_form, NativePatternClass};
 use crate::records;
 use crate::records::classify;
-use crate::resolved_features::hops::{self, code};
+use crate::resolved_features::hops;
 use crate::resolved_features::patterns::{PatternDirection, PatternOperands};
 use crate::resolved_features::walked_patterns::{walked_circular, EPS_FULL_TURN_RAD};
 use crate::sole::sole;
@@ -44,20 +48,9 @@ use crate::stored::millimetres;
 mod copies;
 mod sketch;
 
-/// Whether a pattern of the class `class` writes a copy hop of the class
-/// `code` (`docs/formats/sldprt.md` 搂5).
-fn writes_copy(class: &str, code: u32) -> bool {
-    match class {
-        "moLPattern_c" => code == code::LINEAR_PATTERN,
-        "moCirPattern_c" => matches!(code, code::CIRCULAR_PATTERN | code::CIRCULAR_PATTERN_2),
-        "moMirrorPattern_c" => matches!(code, code::MIRROR_PATTERN | code::MIRROR_PATTERN_2),
-        _ => false,
-    }
-}
-
-fn wrapped_seed(list: &[u32], source: u32, class: &str) -> Option<u32> {
+fn wrapped_seed(list: &[u32], source: u32, copies: Copies) -> Option<u32> {
     let copy = hops::split_wrapped(list)
-        .filter(|copy| copy.producer == source && writes_copy(class, copy.code))?;
+        .filter(|copy| copy.producer == source && copies.codes().contains(&copy.code))?;
     let &[_, producer, _, 0, ..] = copy.inner else {
         return None;
     };
@@ -121,7 +114,7 @@ impl Reader<'_> {
     fn count(&mut self, name: &str) -> Option<Dimension<u32>> {
         let count = self.named_size(name, &ValueKind::Integer, count);
         if count.is_none() {
-            self.unread("the count of a pattern");
+            self.unread(PATTERN_COUNT);
         }
         count
     }
@@ -216,17 +209,17 @@ impl Reader<'_> {
         };
         match seeds {
             Some(picks) => self.selection(picks),
-            None => self.unread_picks("the seeds of a pattern"),
+            None => self.unread_picks(PATTERN_SEEDS),
         }
     }
 
     fn copy_face_seeds(&self) -> Option<(Vec<Picked>, bool)> {
         let source = self.record.source_value()?;
-        let class = self.record.input_class.as_deref()?;
+        let copies = Copies::of(self.record).filter(|copies| copies.of_features())?;
         let current = &self.feature.id;
         let mut producers = Vec::new();
         for identity in self.context.names.wrapped() {
-            let Some(producer) = wrapped_seed(&identity.values, source, class) else {
+            let Some(producer) = wrapped_seed(&identity.values, source, copies) else {
                 continue;
             };
             if !producers.contains(&producer) {
@@ -277,7 +270,10 @@ impl Reader<'_> {
             return None;
         }
         let picks = picks::named(std::iter::once(self.entity(face)))?;
-        Some(picks::along(self.selection(picks)))
+        Some(picks::whole_through(
+            Relation::Parallel,
+            self.selection(picks),
+        ))
     }
 
     fn linear_run(
@@ -412,7 +408,10 @@ impl Reader<'_> {
         let (axis, segment) = match axis {
             Some(stored) if self.copies_contradict(&stored) => {
                 options.extend(stored_axis(&stored));
-                match self.copies_place(&stored) {
+                match self
+                    .copy_groups()
+                    .and_then(|groups| groups.placed_axis(&stored))
+                {
                     Some(placed) => {
                         self.out.placed_axes.push(self.feature.id.clone());
                         (Some(placed), None)
@@ -448,7 +447,7 @@ impl Reader<'_> {
             });
         let axis = match axis {
             None if unstated && reference.is_none() => {
-                let placed = self.copies_state();
+                let placed = self.copy_groups().and_then(|groups| groups.unstated_axis());
                 if placed.is_some() {
                     self.out.unstated_axes.push(self.feature.id.clone());
                 }
@@ -458,12 +457,19 @@ impl Reader<'_> {
         };
         let axis = if let Some((reference, face)) = reference {
             let reference = self.selection(reference);
-            let mut construction = picks::axis_through(reference, face);
+            let mut construction = picks::whole_through(
+                if face {
+                    Relation::AxisOf
+                } else {
+                    Relation::Coincident
+                },
+                reference,
+            );
             construction.resolved = axis;
             construction
         } else {
             if axis.is_none() {
-                self.unread("the axis of a circular pattern");
+                self.unread(PATTERN_AXIS);
             }
             self.placed("the axis reference of a circular pattern", axis)
         };
@@ -497,7 +503,7 @@ impl Reader<'_> {
             let count = self.count(count);
             let pitch = self.named_size(CIRCULAR_STEP, &ANGLE, Angle::new);
             if pitch.is_none() {
-                self.unread("the angle of a circular pattern");
+                self.unread(PATTERN_ANGLE);
             }
             Spacing::Pitch { count, pitch }
         } else if turn.is_some_and(|turn| turn.get() > 0.0)
@@ -517,14 +523,14 @@ impl Reader<'_> {
                 })
                 .map(|dimension| (count, NativeOption::Integer(dimension)));
             if count.is_none() {
-                self.unread("the count of a pattern");
+                self.unread(PATTERN_COUNT);
             }
             let angle = angle.and_then(|name| {
                 let dimension = self.named_size(name, &ANGLE, Angle::new)?;
                 Some((name, NativeOption::Angle(dimension)))
             });
             if angle.is_none() {
-                self.unread("the angle of a circular pattern");
+                self.unread(PATTERN_ANGLE);
             }
             options.extend(count.into_iter().chain(angle).filter_map(|(name, option)| {
                 Some((
@@ -532,7 +538,7 @@ impl Reader<'_> {
                     option,
                 ))
             }));
-            self.unread("the spacing interpretation of a circular pattern");
+            self.unread(PATTERN_SPACING);
             Spacing::Native(cadmpeg_core::nonblank_literal!("sldprt:circular_angle"))
         };
         PatternLayout::Circular(CircularLayout::new(axis, PatternRun::new(spacing, None)))
@@ -545,7 +551,7 @@ impl Reader<'_> {
             number.is_some_and(|value| value.0.is_some())
                 && step.is_some_and(|value| value.0.is_some())
         });
-        if !states {
+        if !states || self.shows_total_only() {
             return None;
         }
         let [first, second] = CIRCULAR_ARMS.map(|[number, step]| Spacing::Pitch {
@@ -556,6 +562,24 @@ impl Reader<'_> {
             first,
             Some(RunSides::Reverse(Box::new(second))),
         ))
+    }
+
+    /// Whether the history shows the total angle of a pattern of one direction and no angle between
+    /// neighbours, and the one that the object holds does not give that total. The object
+    /// then keeps a former angle, and the total is read as that of a pattern that holds no angle.
+    fn shows_total_only(&self) -> bool {
+        let [[number, step], [second, _]] = CIRCULAR_ARMS;
+        let shown = &self.record.parameters;
+        let read = || {
+            let whole = self.value(CIRCULAR_TURNS[0], &ANGLE, Angle::new)?.0?;
+            let step = self.value(step, &ANGLE, Angle::new)?.0?;
+            let count = |name| self.value(name, &ValueKind::Integer, count)?.0;
+            let counts = [count(number)?, count(second)?];
+            Some(is_former_step(whole.get(), step.get(), counts))
+        };
+        shown.contains_key(CIRCULAR_TURNS[0])
+            && !shown.contains_key(step)
+            && read().unwrap_or(false)
     }
 
     fn arm_turns(&mut self) -> Vec<(CodecName, NativeOption)> {
@@ -579,33 +603,17 @@ impl Reader<'_> {
         turns.collect()
     }
 
-    fn copies_state(&self) -> Option<AxisValue> {
-        let source = self.record.source_value()?;
-        copies::unstated_axis(
-            source,
+    fn copy_groups(&self) -> Option<copies::Groups<'_>> {
+        Some(copies::Groups::new(
+            self.record.source_value()?,
             self.context.names.wrapped(),
             self.context.names.identities(),
             self.context.faces,
             self.context.surfaces,
-        )
-    }
-
-    fn copies_place(&self, axis: &AxisValue) -> Option<AxisValue> {
-        let source = self.record.source_value()?;
-        copies::placed_axis(
-            axis,
-            source,
-            self.context.names.wrapped(),
-            self.context.names.identities(),
-            self.context.faces,
-            self.context.surfaces,
-        )
+        ))
     }
 
     fn copies_contradict(&self, axis: &AxisValue) -> bool {
-        let Some(source) = self.record.source_value() else {
-            return false;
-        };
         let moves = self
             .context
             .read
@@ -619,14 +627,9 @@ impl Reader<'_> {
                 )
             });
         !moves
-            && copies::contradicted(
-                axis,
-                source,
-                self.context.names.wrapped(),
-                self.context.names.identities(),
-                self.context.faces,
-                self.context.surfaces,
-            )
+            && self
+                .copy_groups()
+                .is_some_and(|groups| groups.contradicted(axis))
     }
 
     fn along(&mut self, operands: &PatternOperands<'_>) -> PatternLayout {
@@ -697,7 +700,15 @@ impl Reader<'_> {
                         plane.resolved = resolved;
                         plane
                     }
-                    None => self.placed("the plane of a mirror", resolved),
+                    None => {
+                        let references = self.context.read.mirror_plane_references(self.record);
+                        let inputs = datum::inline_plane(self, references.unwrap_or_default());
+                        if inputs.is_empty() {
+                            self.placed("the plane of a mirror", resolved)
+                        } else {
+                            Construction::new(inputs, resolved)
+                        }
+                    }
                 }
             }
         };
@@ -1014,7 +1025,7 @@ pub(super) fn read(mut reader: Reader<'_>) -> FeatureOperation {
         Some(NativePatternClass::Mirror) => reader.mirror(operands),
         None => {
             if record.input_class.as_deref() == Some("moSketchPattern_c") {
-                sketch::read(&mut reader, operands)
+                sketch::read(&mut reader, operands, &mut native_options)
             } else {
                 reader.unread("the layout of a pattern");
                 if record.input_class.as_deref() == Some("moTablePattern_c") {
@@ -1064,4 +1075,29 @@ pub(super) fn read(mut reader: Reader<'_>) -> FeatureOperation {
         native_options,
         ..Pattern::new(seeds, layout, PatternInstances::Implicit(instances))
     }))
+}
+
+/// Whether the angle `step` between neighbours is not that of a pattern of one direction with the
+/// total angle `whole`, in radians. `counts` are those of the two directions with the seed.
+fn is_former_step(whole: f64, step: f64, counts: [u32; 2]) -> bool {
+    let [first, second] = counts;
+    second == 1 && (whole - f64::from(first) * step).abs() > EPS_FULL_TURN_RAD
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_former_step;
+    use std::f64::consts::TAU;
+
+    #[test]
+    fn a_step_that_does_not_give_the_total_is_a_former_one() {
+        for (step, counts, former) in [
+            (0.4833, [16, 1], true),
+            (TAU / 16.0, [16, 1], false),
+            // The second direction has a step of its own.
+            (0.4833, [16, 3], false),
+        ] {
+            assert_eq!(is_former_step(TAU, step, counts), former);
+        }
+    }
 }

@@ -246,7 +246,7 @@ fn split_face_chain_keeps_live_parameters_and_the_face_role() {
         ],
     );
     let decoded = decode(&document);
-    let validation = cadmpeg_ir::validate::validate_neutral(decoded.ir()).unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral(decoded.ir()).unwrap();
     assert_eq!(validation.error_count(), 0, "{:?}", validation.findings);
     assert_eq!(validation.warning_count(), 0, "{:?}", validation.findings);
     for (name, parameter_name) in [

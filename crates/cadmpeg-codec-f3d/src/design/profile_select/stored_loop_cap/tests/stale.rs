@@ -9,7 +9,9 @@ use crate::design::profile_select::tests::placement;
 use crate::design::profiles::PlanarProfileRef;
 use crate::loss::F3dLossCode;
 use crate::test_support::stream_sketch_curve;
-use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmEntityVersion, AsmHistoricalTopology};
+use cadmpeg_f3d_native::history_records::{
+    AsmDeltaState, AsmEntityVersion, AsmHistoricalTopology, AsmHistory,
+};
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
@@ -93,16 +95,19 @@ fn select(
     )
 }
 
-type Versioned = (AsmHistoricalTopology, Vec<AsmEntityVersion>);
+pub(in crate::design::profile_select) type Versioned =
+    (AsmHistoricalTopology, Vec<AsmEntityVersion>);
 
-fn added(after: AsmHistoricalTopology) -> (Versioned, Versioned) {
+pub(in crate::design::profile_select) fn added(
+    after: AsmHistoricalTopology,
+) -> (Versioned, Versioned) {
     (
         (AsmHistoricalTopology::default(), Vec::new()),
         (after, Vec::new()),
     )
 }
 
-fn cut() -> (Versioned, Versioned) {
+pub(in crate::design::profile_select) fn cut() -> (Versioned, Versioned) {
     let versions = |faces: &[(i64, i64)]| {
         faces
             .iter()
@@ -148,6 +153,42 @@ fn cut() -> (Versioned, Versioned) {
             after,
             versions(&[(0, 2), (1, 2), (2, 2), (3, 1), (4, 2), (6, 1)]),
         ),
+    )
+}
+
+/// The history that goes from the first of `states` to the second one.
+pub(in crate::design::profile_select) fn history_of(states: (Versioned, Versioned)) -> AsmHistory {
+    let states = [(2, states.1), (1, states.0)]
+        .into_iter()
+        .map(|(state_id, (topology, versions))| {
+            (
+                AsmDeltaState {
+                    id: format!("synthetic:test:state#{state_id}"),
+                    parent: "synthetic:test:history#stale".into(),
+                    byte_offset: 0,
+                    state_id,
+                    version_flag: 1,
+                    state_flag: 0,
+                    previous_ref: None,
+                    next_ref: None,
+                    node_index: state_id,
+                    partner_ref: None,
+                    owner_ref: 0,
+                    bulletin_boards: Vec::new(),
+                    records: Vec::new(),
+                    transition: None,
+                },
+                Some(topology),
+                versions,
+            )
+        })
+        .collect();
+    crate::test_support::history::history(
+        "synthetic:test:history#stale".into(),
+        0,
+        None,
+        false,
+        states,
     )
 }
 
@@ -210,38 +251,7 @@ fn select_through(
             )
         })
         .collect::<Vec<_>>();
-    let states = [(2, states.1), (1, states.0)]
-        .into_iter()
-        .map(|(state_id, (topology, versions))| {
-            (
-                AsmDeltaState {
-                    id: format!("synthetic:test:state#{state_id}"),
-                    parent: "synthetic:test:history#stale".into(),
-                    byte_offset: 0,
-                    state_id,
-                    version_flag: 1,
-                    state_flag: 0,
-                    previous_ref: None,
-                    next_ref: None,
-                    node_index: state_id,
-                    partner_ref: None,
-                    owner_ref: 0,
-                    bulletin_boards: Vec::new(),
-                    records: Vec::new(),
-                    transition: None,
-                },
-                Some(topology),
-                versions,
-            )
-        })
-        .collect();
-    let history = crate::test_support::history::history(
-        "synthetic:test:history#stale".into(),
-        0,
-        None,
-        false,
-        states,
-    );
+    let history = history_of(states);
     let sketches = [sketch];
     let selections = [selection];
     crate::test_support::with_decode_context(|ctx| {

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parse body members, bounds, bindings, and visibility.
 
-use crate::design::decode::scopes::shared_frames::zeros_in;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
+use cadmpeg_f3d_native::bytes::zeros_in;
 
 use crate::container::ContainerScan;
 use crate::design::decode::body_recipe_table;
@@ -884,9 +884,7 @@ pub(crate) fn body_bindings(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
 ) -> Result<Vec<BodyBinding>, CodecError> {
-    let carriers = body_map_carriers(bytes, meta, &mut Vec::new())?;
-    Ok(carriers
-        .maps
+    Ok(selected_body_map_records(bytes, meta)?
         .into_iter()
         .flat_map(|record| record.bindings)
         .collect())

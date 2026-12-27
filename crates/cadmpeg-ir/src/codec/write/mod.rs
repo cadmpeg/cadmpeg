@@ -55,7 +55,8 @@ pub use loss::{
     output_empty, parameter_flattened, parameter_renamed, partial_topology_omitted, record_invalid,
     record_residual_unavailable, rule_invalid, solid_partial, value_quantized, value_unwritable,
 };
-mod partial;
+#[doc(hidden)]
+pub mod partial;
 #[doc(hidden)]
 pub use partial::{
     leave_out, without_faces_and_bodies, without_partial_topology, LeftOut, NamedOutside,
@@ -1170,16 +1171,16 @@ fn planned_outputs(
                     Some(name.clone())
                 }
             };
-            Ok(PlannedOutput { definition, name })
+            Ok(PlannedOutput {
+                definition,
+                name,
+                ..PlannedOutput::new()
+            })
         })
         .collect()
 }
 
-static PERMISSIVE: Strictness = Strictness {
-    pinned: false,
-    floor: None,
-    codes: std::collections::BTreeSet::new(),
-};
+static PERMISSIVE: Strictness = Strictness::new(false);
 
 /// Borrowed inputs used to plan an export. Build one with
 /// [`EncodeInput::new`] and its `with_` methods.
@@ -1587,8 +1588,8 @@ impl ExportBody {
         Self::new(
             bytes,
             EntityCensus {
-                basis: CensusBasis::IrArenas,
                 counts: ir.census(),
+                ..EntityCensus::new(CensusBasis::IrArenas)
             },
             WritePath::Synthesized {
                 consumption: Consumption::NotConsumed,
@@ -2234,7 +2235,8 @@ fn without_unwritable_records(
     let native_codec = native_record_codecs(ir);
     let mut ir = ir.clone();
     let seeds = unwritable.keys().cloned().collect();
-    let removed = crate::give_up::drop_records(ctx, &mut ir, seeds)?;
+    let removed =
+        crate::give_up::release_records(ctx, &mut ir, seeds, crate::give_up::ReleaseMode::Drop)?;
     let losses = removed
         .into_iter()
         .filter_map(|(seed, released)| {
@@ -2453,7 +2455,12 @@ fn drop_records_past_the_bounds(
         .filter_map(|(place, bound)| ir.record_at(place).map(|seed| (seed, *bound)))
         .collect();
     let native_codec = native_record_codecs(ir);
-    let removed = crate::give_up::unstate_records(ctx, ir, bounds.keys().cloned().collect())?;
+    let removed = crate::give_up::release_records(
+        ctx,
+        ir,
+        bounds.keys().cloned().collect(),
+        crate::give_up::ReleaseMode::Unstate,
+    )?;
     let mut losses = Vec::new();
     for (seed, released) in removed {
         let bound = bounds

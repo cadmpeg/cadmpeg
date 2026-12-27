@@ -11,7 +11,7 @@ use cadmpeg_ir::products::{
     ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
 };
 use cadmpeg_ir::report::export::ExportReport;
-use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_parasolid::test_support::transmit::WireCircle;
 use cadmpeg_parasolid::xt::file::{self, TransmitFileForm};
@@ -31,6 +31,16 @@ fn write(ir: &CadIr) -> Result<(Vec<u8>, ExportReport), EncodeError> {
     let mut bytes = Vec::new();
     let report = plan.write_to(&mut bytes).expect("the transmit file writes");
     Ok((bytes, report))
+}
+
+/// `ir` with a tolerance on each edge, so that the FINs state the
+/// parameter-space curves.
+pub(super) fn with_tolerant_edges(mut ir: CadIr) -> CadIr {
+    for edge in &mut ir.geometry.edges {
+        edge.tolerance =
+            PositiveLength::new(cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM);
+    }
+    ir
 }
 
 fn read(bytes: &[u8]) -> DecodeResult {
@@ -123,8 +133,8 @@ fn a_written_cube_reads_back_with_its_topology_and_preamble() {
         preamble
             .entries
             .iter()
-            .find(|entry| entry.key == b"SCH")
-            .map(|entry| String::from_utf8_lossy(entry.value).into_owned()),
+            .find(|entry| entry.key.as_ref() == b"SCH")
+            .map(|entry| String::from_utf8_lossy(entry.value.as_ref()).into_owned()),
         schema
     );
     let model = &decoded.ir().geometry;
@@ -377,7 +387,7 @@ fn an_unranged_line_pcurve_reads_back_on_its_coedge() {
         metadata: PcurveMetadata::default(),
     });
     ir.geometry.coedges[0].pcurves.push(PcurveUse::new(pcurve));
-    let (bytes, _) = write(&ir).unwrap();
+    let (bytes, _) = write(&with_tolerant_edges(ir.clone())).unwrap();
     let decoded = read(&bytes);
     let uses: usize = decoded
         .ir()
@@ -473,6 +483,30 @@ fn a_coedge_with_two_pcurve_uses_keeps_the_first_and_charges_the_other() {
         .losses
         .iter()
         .any(|loss| loss.code == XtLossCode::WriterPcurveOmitted.kind()));
+}
+
+#[test]
+fn an_edge_on_an_offset_without_a_solved_form_is_written_as_a_fitted_curve() {
+    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+    let curve = cadmpeg_test_support::cacheless::state_first_edge_as_an_offset(&mut ir);
+    let (bytes, report) = write(&ir).unwrap();
+    assert!(
+        report.losses.iter().any(|loss| {
+            loss.code == XtLossCode::WriterCurveFitted.kind()
+                && loss.message.contains(curve.as_str())
+        }),
+        "{:?}",
+        report.losses
+    );
+    let back = read(&bytes);
+    assert_eq!(back.ir().geometry.faces.len(), 6);
+    assert!(back
+        .ir()
+        .geometry
+        .edges
+        .iter()
+        .all(|edge| edge.curve().is_some()));
+    assert_eq!(vertex_positions(back.ir()), vertex_positions(&ir));
 }
 
 #[test]
@@ -936,12 +970,28 @@ fn a_pcurve_within_the_reader_resolution_of_its_vertices_reads_back() {
         0.5 * LINEAR_RESOLUTION_MM,
     )
     .expect("the pcurve fixture");
-    let (bytes, report) = write(&ir).unwrap();
+    let (bytes, report) = write(&with_tolerant_edges(ir.clone())).unwrap();
     assert!(report
         .losses
         .iter()
         .all(|loss| loss.code != XtLossCode::WriterPcurveEndsUnreached.kind()));
     assert_eq!(pcurve_uses_and_rejections(&read(&bytes)), (1, 0));
+}
+
+#[test]
+fn a_pcurve_on_an_edge_with_a_curve_and_no_tolerance_is_omitted_and_charged() {
+    let ir = cadmpeg_parasolid::test_support::pcurve::offset_line_pcurve_cube(0.0)
+        .expect("the pcurve fixture");
+    let omitted = |ir: &CadIr| {
+        let (bytes, report) = write(ir).unwrap();
+        let charged = report
+            .losses
+            .iter()
+            .any(|loss| loss.code == XtLossCode::WriterPcurveOmitted.kind());
+        (pcurve_uses_and_rejections(&read(&bytes)).0, charged)
+    };
+    assert_eq!(omitted(&ir), (0, true));
+    assert_eq!(omitted(&with_tolerant_edges(ir)), (1, false));
 }
 
 #[test]
@@ -952,7 +1002,7 @@ fn a_pcurve_beyond_the_reader_resolution_of_its_vertices_is_omitted_and_charged(
         2.0 * LINEAR_RESOLUTION_MM,
     )
     .expect("the pcurve fixture");
-    let (bytes, report) = write(&ir).unwrap();
+    let (bytes, report) = write(&with_tolerant_edges(ir.clone())).unwrap();
     assert_eq!(
         report
             .losses
@@ -973,7 +1023,7 @@ fn a_pcurve_use_reads_back_in_the_direction_of_its_coedge() {
 
     for stated in [false, true] {
         let ir = edge_line_pcurves_cube(stated).expect("the pcurve fixture");
-        let (bytes, _) = write(&ir).unwrap();
+        let (bytes, _) = write(&with_tolerant_edges(ir.clone())).unwrap();
         let decoded = read(&bytes);
         let model = &decoded.ir().geometry;
         assert_eq!(
@@ -1088,7 +1138,7 @@ fn a_fitted_polar_pcurve_reads_back_on_its_parameter() {
         .expect("the polar pcurve")
         .geometry
         .clone();
-    let (bytes, report) = write(&ir).unwrap();
+    let (bytes, report) = write(&with_tolerant_edges(ir.clone())).unwrap();
     assert_eq!(
         report
             .losses

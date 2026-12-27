@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Schema-4 construction from a fully resolved design history.
 
+pub(super) mod edits;
 mod features;
 mod parameters;
 mod plan;
@@ -16,7 +17,6 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::document::{CadIr, Topology};
-use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::BodyKind;
 use cadmpeg_ir::transform::Transform;
@@ -106,8 +106,8 @@ fn xy_plane() -> Transform {
 }
 
 /// Writes the complete design history.
-pub(super) fn plan(ir: &CadIr) -> Result<ExportBody, CodecError> {
-    write(ir, None)
+pub(super) fn plan(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<ExportBody, CodecError> {
+    write(ctx, ir, None)
 }
 
 /// Writes the design history behind the smallest stored state that holds the
@@ -120,7 +120,7 @@ pub(super) fn plan_over_stored(
     refused: usize,
     reason: &str,
 ) -> Result<Option<ExportBody>, CodecError> {
-    let (scope, order) = plan::timeline(ir)?;
+    let (scope, order) = plan::timeline(ctx, ir)?;
     let steps = order
         .iter()
         .map(|entry| Step {
@@ -132,7 +132,7 @@ pub(super) fn plan_over_stored(
     let limits = ctx.policy().limits;
     for candidate in timeline.boundaries(refused, &limits) {
         let (boundary, stored) = candidate.map_err(CodecError::ResourceLimit)?;
-        let Some(shape) = stored_shape(ir, stored.topology()) else {
+        let Some(shape) = stored_shape(ctx, ir, stored.topology()) else {
             continue;
         };
         let base = StoredBase {
@@ -140,7 +140,7 @@ pub(super) fn plan_over_stored(
             shape,
             reason,
         };
-        match write(ir, Some(base)) {
+        match write(ctx, ir, Some(base)) {
             Ok(body) => return Ok(Some(body)),
             Err(CodecError::NotImplemented(_)) => {}
             Err(error) => return Err(error),
@@ -151,8 +151,8 @@ pub(super) fn plan_over_stored(
 
 /// The place of the feature for which the complete history has no `FreeCAD`
 /// form, with the reason.
-pub(super) fn refusal(ir: &CadIr) -> Option<(usize, String)> {
-    match plan::lower(ir, 0, &mut Vec::new()) {
+pub(super) fn refusal(ctx: &DecodeContext<'_>, ir: &CadIr) -> Option<(usize, String)> {
+    match plan::lower(ctx, ir, 0, &mut Vec::new()) {
         Err(Refused {
             at: Some(at),
             error: CodecError::NotImplemented(reason),
@@ -169,29 +169,21 @@ struct StoredBase<'a> {
 }
 
 /// The B-rep text of `topology` where it is one solid body without a placement
-/// that the text holds whole. Each face is flat, because the text holds no
-/// pcurves and `FreeCAD` builds nothing on a curved face without them.
-fn stored_shape(ir: &CadIr, topology: &Topology) -> Option<Vec<u8>> {
+/// that the text holds whole. `FreeCAD` builds nothing on a face whose boundary
+/// does not close in the parameters of its surface.
+fn stored_shape(ctx: &DecodeContext<'_>, ir: &CadIr, topology: &Topology) -> Option<Vec<u8>> {
     let [body] = topology.bodies.as_slice() else {
         return None;
     };
     if body.kind != BodyKind::Solid || body.transform.is_some() {
         return None;
     }
-    if !topology.surfaces.iter().all(|surface| {
-        matches!(
-            surface.geometry.solved(),
-            Some(SolvedSurfaceGeometry::Plane(_))
-        )
-    }) {
-        return None;
-    }
     let mut stored = CadIr::empty();
     stored.tolerances = ir.tolerances;
     stored.geometry = topology.clone();
-    let index = super::topology::index(&stored);
-    let written = super::topology::body(&index, &stored, &stored.geometry.bodies[0]).ok()?;
-    written.omitted.is_empty().then_some(written.bytes)
+    let source = super::topology::Source::new(ctx, &stored);
+    let written = super::topology::body(&source, &stored.geometry.bodies[0]).ok()?;
+    (written.omitted.is_empty() && written.untrimmed.is_empty()).then_some(written.bytes)
 }
 
 const STORED_SHAPE: &str = "StoredGeometry";
@@ -225,10 +217,14 @@ fn stored_base(
     Ok(())
 }
 
-fn write(ir: &CadIr, base: Option<StoredBase<'_>>) -> Result<ExportBody, CodecError> {
+fn write(
+    ctx: &DecodeContext<'_>,
+    ir: &CadIr,
+    base: Option<StoredBase<'_>>,
+) -> Result<ExportBody, CodecError> {
     let mut losses = Vec::new();
     let stored = base.as_ref().map_or(0, |base| base.boundary.end());
-    let plan = plan::lower(ir, stored, &mut losses).map_err(|refused| refused.error)?;
+    let plan = plan::lower(ctx, ir, stored, &mut losses).map_err(|refused| refused.error)?;
     let mut builder = FcstdDocumentBuilder::new("Model");
     let mut objects = Vec::with_capacity(ir.design.features.len());
     plan.parameters.emit(&mut builder)?;

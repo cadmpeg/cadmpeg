@@ -19,7 +19,8 @@ mod key;
 mod named;
 mod sparse;
 pub use key::{AnnotationKey, AnnotationTarget, Qualifier};
-pub(crate) use named::{delta_records_map, deltas, design_and_process_records_set, Removed};
+#[doc(hidden)]
+pub use named::{delta_records_map, deltas, design_and_process_records_set, Removed};
 pub use sparse::{PreparedAnnotationDelta, SparseAnnotationTransaction};
 
 /// Document-wide provenance and exactness tables keyed by annotation key.
@@ -289,13 +290,12 @@ impl JsonSchema for NonEmptyMap {
     }
 
     fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        let mut schema = BTreeMap::<FieldName, Exactness>::json_schema(generator);
-        schema.insert(
-            "description".into(),
-            "Field exactness overrides, at least one.".into(),
-        );
-        schema.insert("minProperties".into(), 1.into());
-        schema
+        crate::constrained_json_schema::<BTreeMap<FieldName, Exactness>>(
+            generator,
+            "Field exactness overrides, at least one.",
+            "minProperties",
+            1,
+        )
     }
 }
 

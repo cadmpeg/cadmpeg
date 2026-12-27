@@ -2,6 +2,7 @@
 
 use crate::test_support::pipe::{Config, Fixture, Layout, References, SectionFrame};
 use cadmpeg_f3d_native::records::feature::scope::DesignScopePayload;
+use cadmpeg_f3d_native::records::feature::work_geometry::POINT_DATA_TYPE_GUID;
 
 #[test]
 fn pipe_point_input_count_rejects_an_unbounded_run() {
@@ -22,7 +23,7 @@ fn pipe_point_input_count_rejects_an_unbounded_run() {
     let records = crate::metastream::IndexedRecordOffsets::build(&fixture.bulk);
     let types = crate::design::decode::meta::StreamTypes::from_iter([(
         500_u64,
-        (super::pipe::POINT_GUID, 3_u32),
+        (POINT_DATA_TYPE_GUID, 3_u32),
     )]);
     assert!(super::exact_point_data_construction(
         &fixture.bulk,

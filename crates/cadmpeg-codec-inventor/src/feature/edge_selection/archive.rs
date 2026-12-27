@@ -3,29 +3,16 @@
 
 use crate::kernel::ActiveCarrier;
 use cadmpeg_asm::history::{after_state_separator, read_delta_state, DELTA_STATE_MARKER};
-use cadmpeg_asm::{kernel_header::RefWidth, sab};
+use cadmpeg_asm::kernel_header::{KernelFamily, RefWidth};
+use cadmpeg_asm::sab;
 use cadmpeg_core::{decode::DecodeContext, CodecError};
 
-struct Branch {
-    preamble: &'static str,
-    section: &'static str,
-    wrapper: &'static [u8],
-    end: &'static str,
+const fn section_chain(family: KernelFamily) -> &'static [u8] {
+    match family {
+        KernelFamily::Asm => b"\x0e\x03End\x0e\x02of\x0e\x03ASM\x0e\x07History\x0d\x07Section",
+        KernelFamily::Acis => b"\x0e\x03End\x0e\x02of\x0e\x04ACIS\x0e\x07History\x0d\x07Section",
+    }
 }
-
-const ASM: Branch = Branch {
-    preamble: "Begin-of-ASM-History-Data",
-    section: "End-of-ASM-History-Section",
-    wrapper: b"\x0e\x03End\x0e\x02of\x0e\x03ASM\x0e\x07History\x0d\x07Section",
-    end: "End-of-ASM-data",
-};
-
-const ACIS: Branch = Branch {
-    preamble: "Begin-of-ACIS-History-Data",
-    section: "End-of-ACIS-History-Section",
-    wrapper: b"\x0e\x03End\x0e\x02of\x0e\x04ACIS\x0e\x07History\x0d\x07Section",
-    end: "End-of-ACIS-data",
-};
 
 fn wrapped_snapshot(
     bytes: &[u8],
@@ -121,13 +108,13 @@ fn branch_records(
     width: RefWidth,
     has_history: bool,
 ) -> Result<(Vec<sab::Record>, bool), CodecError> {
-    let mut records = sab::frame_history(ctx, bytes, start, bytes.len(), width, None)
+    let mut records = sab::frame_history(ctx, bytes, start, bytes.len(), width)
         .map_err(|error| error.into_codec_error(ctx, CodecError::malformed))?;
-    let Some((preamble, branch)) = records.last().and_then(|record| {
-        [&ASM, &ACIS]
+    let Some((preamble, family)) = records.last().and_then(|record| {
+        KernelFamily::BOTH
             .into_iter()
-            .find(|branch| record.name == branch.preamble)
-            .map(|branch| (record, branch))
+            .find(|family| record.name == family.history_preamble())
+            .map(|family| (record, family))
     }) else {
         let complete = !has_history
             && records
@@ -138,16 +125,21 @@ fn branch_records(
     let start = snapshot_start(bytes, preamble.offset + preamble.len, width)?;
     records.pop();
     let base = records.len();
-    let mut archive = sab::frame_history(ctx, bytes, start, bytes.len(), width, None)
+    let mut archive = sab::frame_history(ctx, bytes, start, bytes.len(), width)
         .map_err(|error| error.into_codec_error(ctx, CodecError::malformed))?;
     let starts_with_marker = archive.first().is_some_and(|record| {
-        record.name == branch.section
+        record.name == family.history_section_end()
             || (record.name == "edge"
                 && matches!(record.tokens.first(), Some(sab::Token::Ident(name)) if name == "edge"))
-    }) || wrapped_snapshot(bytes, start, archive.first(), branch.wrapper);
+    }) || wrapped_snapshot(
+        bytes,
+        start,
+        archive.first(),
+        section_chain(family),
+    );
     let ends_with_marker = archive
         .last()
-        .is_some_and(|record| record.name == branch.end);
+        .is_some_and(|record| record.name == family.end_record());
     if !starts_with_marker || !ends_with_marker {
         return Err(CodecError::malformed("Inventor kernel archive bounds"));
     }
@@ -183,35 +175,28 @@ mod tests {
         bytes
     }
 
-    fn window(preamble: &Branch, section: &Branch) -> Vec<u8> {
-        let kernel = |branch: &Branch| {
-            if branch.end == ACIS.end {
-                "ACIS"
-            } else {
-                "ASM"
-            }
-        };
+    fn window(preamble: KernelFamily, section: KernelFamily) -> Vec<u8> {
         let mut bytes = b"\x0d\x04body".to_vec();
         for reference in [-1_i32, 1] {
             bytes.push(0x0c);
             bytes.extend_from_slice(&reference.to_le_bytes());
         }
         bytes.push(0x11);
-        let name = kernel(preamble);
+        let name = preamble.name();
         bytes.extend_from_slice(b"\x0e\x05Begin\x0e\x02of\x0e");
         bytes.push(u8::try_from(name.len()).expect("name length"));
         bytes.extend_from_slice(name.as_bytes());
         bytes.extend_from_slice(b"\x0e\x07History\x0d\x04Data");
         push_fields(&mut bytes, "04 i32:3 11");
         bytes.extend_from_slice(&empty_state());
-        bytes.extend_from_slice(section.wrapper);
+        bytes.extend_from_slice(section_chain(section));
         bytes.extend_from_slice(b"\x0d\x04edge");
         for reference in [-1_i32, 5, -1, 6] {
             bytes.push(0x0c);
             bytes.extend_from_slice(&reference.to_le_bytes());
         }
         bytes.push(0x11);
-        let name = kernel(section);
+        let name = section.name();
         bytes.extend_from_slice(b"\x0e\x03End\x0e\x02of\x0e");
         bytes.push(u8::try_from(name.len()).expect("name length"));
         bytes.extend_from_slice(name.as_bytes());
@@ -228,11 +213,11 @@ mod tests {
             &cadmpeg_core::decode::DecodePolicy::service(),
         )
         .expect("context");
-        for branch in [&ACIS, &ASM] {
-            let bytes = window(branch, branch);
+        for family in KernelFamily::BOTH {
+            let bytes = window(family, family);
             let (records, complete) =
                 branch_records(&ctx, &bytes, 0, RefWidth::Four, true).expect("archive");
-            assert!(complete, "{}", branch.preamble);
+            assert!(complete, "{family:?}");
             let named = records
                 .iter()
                 .map(|record| (record.index, record.name.as_str()))
@@ -240,7 +225,10 @@ mod tests {
             assert_eq!(named, [(0, "body"), (1, "edge")]);
             assert_eq!(records[1].ref_at(1), Some(5));
         }
-        for (preamble, section) in [(&ASM, &ACIS), (&ACIS, &ASM)] {
+        for (preamble, section) in [
+            (KernelFamily::Asm, KernelFamily::Acis),
+            (KernelFamily::Acis, KernelFamily::Asm),
+        ] {
             let bytes = window(preamble, section);
             assert!(branch_records(&ctx, &bytes, 0, RefWidth::Four, true).is_err());
         }

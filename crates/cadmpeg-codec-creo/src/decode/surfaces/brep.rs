@@ -46,7 +46,9 @@ use crate::decode::analytic::edges::{
     orient_periodic_conic_edge_carrier, periodic_conic_edge_parameter_range, stated_edge_range,
 };
 use crate::decode::analytic::equations::CarrierEquation;
-use crate::decode::analytic::pcurve_geometry::{planar_curve_pcurve, revolved_curve_pcurve};
+use crate::decode::analytic::pcurve_geometry::{
+    pieces_between_poles, planar_curve_pcurve, revolved_curve_pcurve,
+};
 use crate::decode::analytic::pcurves::{
     bounded_cylinder_circle_parameter_range, canonicalized_pcurve_endpoints,
     pcurve_backed_periodic_conic_parameter_range, unique_oriented_native_pcurve, NamedSurfaces,
@@ -766,10 +768,23 @@ fn is_neutral_face_reference(
     namespaces: &NativeSurfaceNamespaces,
     face_id: u32,
 ) -> bool {
-    !matches!(
-        scan.framing.layout,
-        crate::container::Layout::LegacyAscii(_)
-    ) || namespaces.is_visible(face_id)
+    let construction_plane = scan.planes.datums.iter().any(|plane| plane.id == face_id)
+        || scan
+            .planes
+            .datum_boundary_planes
+            .iter()
+            .any(|plane| plane.row.id == face_id)
+        || scan
+            .surfaces
+            .nonvisible_rows
+            .iter()
+            .any(|row| row.id == face_id && row.kind == crate::surface::SurfaceKind::Plane);
+    namespaces.is_visible(face_id)
+        || (!construction_plane
+            && !matches!(
+                scan.framing.layout,
+                crate::container::Layout::LegacyAscii(_)
+            ))
 }
 
 fn merge_body_components(components: Vec<NeutralShellSpec>) -> Vec<NeutralShellSpec> {
@@ -2828,6 +2843,38 @@ fn ordered_parameter_loops_with_bounds<'a>(
     Some(outer_loop_first(loops, outer))
 }
 
+fn sampled_two_edge_loop_polygon(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    lp: &crate::topology::Loop,
+    boundary: &FaceBoundary<'_>,
+    endpoints: &[[f64; 2]],
+) -> Result<Option<Vec<[f64; 2]>>, cadmpeg_core::CodecError> {
+    if lp.half_edges().len() != 2 || endpoints.len() != 2 {
+        return Ok(None);
+    }
+    let mut polygon = Vec::new();
+    for (half_edge, start) in lp.half_edges().iter().zip(endpoints) {
+        let Some(ends) = boundary.ends(*half_edge) else {
+            return Ok(None);
+        };
+        let Some(curve) = boundary.curves.typed_nonlinear(half_edge.curve_id) else {
+            push_unwrapped_chart_point(boundary.surface, &mut polygon, *start);
+            continue;
+        };
+        let Some(interior) = boundary.interior_points(ctx, curve, ends)? else {
+            return Ok(None);
+        };
+        push_unwrapped_chart_point(boundary.surface, &mut polygon, *start);
+        for point in interior {
+            let Some(chart) = geometry_chart_point(ctx, boundary.surface, point)? else {
+                return Ok(None);
+            };
+            push_unwrapped_chart_point(boundary.surface, &mut polygon, chart);
+        }
+    }
+    Ok((polygon.len() >= 3).then_some(polygon))
+}
+
 fn disjoint_native_parameter_regions<'a>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     loops: &[&'a crate::topology::Loop],
@@ -2839,6 +2886,9 @@ fn disjoint_native_parameter_regions<'a>(
     let mut polygons = Vec::with_capacity(loops.len());
     for lp in loops {
         let polygon = match native_parameter_loop_polygon(ctx, lp, boundary)? {
+            Some(stored) if stored.polygon.len() == 2 && stored.conservative.is_none() => {
+                sampled_two_edge_loop_polygon(ctx, lp, boundary, &stored.polygon)?
+            }
             Some(stored) => Some(stored.polygon),
             None => geometry_sampled_chart_loop_polygon(ctx, lp, boundary)?,
         };
@@ -3275,11 +3325,17 @@ fn coedge_id(half_edge: HalfEdgeId) -> Result<CoedgeId, cadmpeg_core::CodecError
     )
 }
 
-fn pcurve_id(curve_id: u32, face_id: u32) -> Result<PcurveId, cadmpeg_core::CodecError> {
-    crate::identity::compose_checked(
-        &crate::identity::VISIBGEOM_PCURVE,
-        format_args!("{curve_id}:{face_id}"),
-    )
+fn pcurve_id(
+    curve_id: u32,
+    face_id: u32,
+    piece: usize,
+) -> Result<PcurveId, cadmpeg_core::CodecError> {
+    let namespace = &crate::identity::VISIBGEOM_PCURVE;
+    if piece == 0 {
+        crate::identity::compose_checked(namespace, format_args!("{curve_id}:{face_id}"))
+    } else {
+        crate::identity::compose_checked(namespace, format_args!("{curve_id}:{face_id}:{piece}"))
+    }
 }
 
 /// The identities of the body, the region and the shells of the component at
@@ -3350,7 +3406,7 @@ impl GatedComponents<'_, '_> {
                             .native_pcurves
                             .contains_key(&(half_edge.curve_id, face_key.source))
                         {
-                            records.push(pcurve_id(half_edge.curve_id, face_key.source)?.into());
+                            records.push(pcurve_id(half_edge.curve_id, face_key.source, 0)?.into());
                         }
                         records.extend(edge_records(half_edge.curve_id)?);
                     }
@@ -3620,14 +3676,6 @@ fn push_untransferred_pcurve_loss(
      pcurve carrier: {record}"
     );
     losses.push(crate::loss::CreoLossCode::VisibGeomCurveUntransferred.note(message));
-}
-
-fn one_coedge_pcurve_use(value: Option<PcurveUse>) -> Vec<PcurveUse> {
-    let mut pcurves = Vec::new();
-    if let Some(value) = value {
-        pcurves.push(value);
-    }
-    pcurves
 }
 
 /// Withdraw the unresolved-carrier losses of `curve_id`: a carrier that every
@@ -5295,34 +5343,48 @@ pub(in super::super) fn transfer_native_brep(
                             );
                         }
                     }
-                    let pcurve_use = pcurve_geometry
-                        .map(|(geometry, parameter_range, offset, tag)| -> Result<_, cadmpeg_core::CodecError> {
-                            let parameter_range = match parameter_range {
-                                Some(range) => {
-                                    let Some(range) = cadmpeg_ir::units::FiniteVector::new(range) else {
-                                        return Ok(None);
-                                    };
-                                    Some(range)
-                                }
-                                None => None,
-                            };
-                            let metadata = cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
-                                None,
-                                parameter_range,
-                                None,
-                            );
-                            let pcurve = pcurve_id(half_edge.curve_id, *face_id)?;
+                    let sense = native_coedge_sense(half_edge.side);
+                    let mut pcurves = Vec::new();
+                    if let Some((geometry, range, offset, tag)) = pcurve_geometry {
+                        let pieces = match face_surface {
+                            Some(position) => pieces_between_poles(
+                                source_carriers.surface_geometry(&ir.geometry.surfaces[position]),
+                                geometry,
+                                range,
+                            ),
+                            None => vec![(geometry, range)],
+                        };
+                        let whole = pieces.len() == 1;
+                        for (index, (geometry, range)) in pieces.into_iter().enumerate() {
+                            let parameter_range =
+                                match range.map(cadmpeg_ir::units::FiniteVector::new) {
+                                    Some(None) => {
+                                        pcurves.clear();
+                                        break;
+                                    }
+                                    Some(range) => range,
+                                    None => None,
+                                };
+                            let pcurve = pcurve_id(half_edge.curve_id, *face_id, index)?;
                             if !exact_pcurves.contains(pcurve.as_str()) {
                                 let pcurve_position = ir.geometry.pcurves.len();
                                 let record = Pcurve {
                                     id: crate::identity::copy_checked_id(pcurve.as_str())?,
                                     geometry,
-                                    metadata,
+                                    metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
+                                        None,
+                                        parameter_range,
+                                        None,
+                                    ),
                                 };
                                 if intersection_pcurve {
                                     ir.geometry.pcurves.push(record);
                                 } else if !source_carriers.admit_pcurve_indexed(
-                                    ctx, ir, record, &namespaces.surface_id(*face_id)?, &exact_surfaces,
+                                    ctx,
+                                    ir,
+                                    record,
+                                    &namespaces.surface_id(*face_id)?,
+                                    &exact_surfaces,
                                 )? {
                                     push_untransferred_pcurve_loss(
                                         losses,
@@ -5330,20 +5392,35 @@ pub(in super::super) fn transfer_native_brep(
                                         *face_id,
                                         "a coordinate of its path has no finite value in millimetres",
                                     );
-                                    return Ok(None);
+                                    pcurves.clear();
+                                    break;
                                 }
                                 ctx.charge_entities(1, "admit Creo model pcurves")?;
-                                annotate(annotations, &pcurve, "VisibGeom", cadmpeg_core::decode::u64_from_index(offset), tag, Exactness::Derived)?;
+                                annotate(
+                                    annotations,
+                                    &pcurve,
+                                    "VisibGeom",
+                                    cadmpeg_core::decode::u64_from_index(offset),
+                                    tag,
+                                    Exactness::Derived,
+                                )?;
                                 exact_pcurves.admit(
                                     ir.geometry.pcurves[pcurve_position].id.as_str(),
                                     pcurve_position,
                                 );
                             }
-                            Ok(Some(PcurveUse::new(pcurve)))
-                        })
-                        .transpose()?
-                        .flatten();
-                    let pcurves = one_coedge_pcurve_use(pcurve_use);
+                            pcurves.push(match range.filter(|_| !whole) {
+                                Some(range) => {
+                                    PcurveUse::over(pcurve, range, sense == Sense::Reversed)
+                                        .map_err(cadmpeg_core::CodecError::malformed)?
+                                }
+                                None => PcurveUse::new(pcurve),
+                            });
+                        }
+                        if sense == Sense::Reversed {
+                            pcurves.reverse();
+                        }
+                    }
                     ctx.charge_entities(1, "admit Creo model coedges")?;
                     source_carriers.admit_coedge(
                         ctx,
@@ -5358,7 +5435,7 @@ pub(in super::super) fn transfer_native_brep(
                                     half_edge.curve_id,
                                 )?,
                                 radial_next,
-                                native_coedge_sense(half_edge.side),
+                                sense,
                             )
                         },
                     )?;

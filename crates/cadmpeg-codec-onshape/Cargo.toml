@@ -19,6 +19,7 @@ base64.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+cadmpeg-check.workspace = true
 cadmpeg-test-features.workspace = true
 flate2.workspace = true
 cadmpeg-codec-step.workspace = true

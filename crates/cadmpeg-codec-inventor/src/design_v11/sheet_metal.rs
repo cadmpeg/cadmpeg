@@ -154,6 +154,59 @@ pub(super) fn project(
                 )),
             );
         }
+        let enum_setting = |reference: PmDcReference, prefix: &str| {
+            reference
+                .record_ordinal()
+                .and_then(|ordinal| {
+                    properties.get(&(style.identity.segment_token.as_str(), ordinal))
+                })
+                .and_then(Option::as_ref)
+                .and_then(|property| crate::feature::sheet_metal::operands::enumeration(property))
+                .and_then(|(family, value)| {
+                    cadmpeg_core::text::NonBlankString::new(format!(
+                        "inventor:{prefix}:{family}:{value}"
+                    ))
+                })
+                .map(|text| {
+                    cadmpeg_ir::design::options::NativeOption::Text(Dimension::Literal(text))
+                })
+        };
+        let length_setting = |reference: PmDcReference| {
+            let value = length(style, reference)?;
+            Some(cadmpeg_ir::design::options::NativeOption::Length(
+                binding(style, reference).map_or(Dimension::Literal(value), Dimension::Parameter),
+            ))
+        };
+        for (key, option) in [
+            (
+                cadmpeg_ir::codec_name!("inventor:corner_relief_form"),
+                enum_setting(style.corner_relief_form, "corner_relief"),
+            ),
+            (
+                cadmpeg_ir::codec_name!("inventor:corner_relief_size"),
+                length_setting(style.corner_relief_size),
+            ),
+            (
+                cadmpeg_ir::codec_name!("inventor:seam_gap"),
+                length_setting(style.seam_gap),
+            ),
+            (
+                cadmpeg_ir::codec_name!("inventor:minimum_remnant"),
+                length_setting(style.minimum_remnant),
+            ),
+            (
+                cadmpeg_ir::codec_name!("inventor:transition_form"),
+                enum_setting(style.transition_form, "transition_form"),
+            ),
+            (
+                cadmpeg_ir::codec_name!("inventor:transition_radius"),
+                length_setting(style.transition_radius),
+            ),
+        ] {
+            if let Some(option) = option {
+                rule.source_settings.insert(key, option);
+            }
+        }
     }
     ir.design.sheet_metal_rules.extend(projected);
     ir.design.sheet_metal_rules.sort_by(|a, b| a.id.cmp(&b.id));

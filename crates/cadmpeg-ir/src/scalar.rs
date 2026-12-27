@@ -83,7 +83,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(transparent)]
-pub struct FiniteBinary32(#[serde(serialize_with = "crate::math::serialize_one_zero_f32")] f32);
+pub struct FiniteBinary32(#[serde(serialize_with = "crate::math::serialize_one_zero")] f32);
 
 impl crate::one_zero::OneZero for FiniteBinary32 {
     fn one_zero(&mut self) {
@@ -144,7 +144,7 @@ impl From<FiniteBinary32> for FiniteReal {
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(transparent)]
-pub struct UnitBinary32(#[serde(serialize_with = "crate::math::serialize_one_zero_f32")] f32);
+pub struct UnitBinary32(#[serde(serialize_with = "crate::math::serialize_one_zero")] f32);
 
 impl crate::one_zero::OneZero for UnitBinary32 {
     fn one_zero(&mut self) {
@@ -969,7 +969,8 @@ impl crate::topology::IncreasingParameterInterval {
         }
     }
 
-    pub(crate) fn scaled_span(self) -> crate::math::sum::ScaledValue {
+    #[doc(hidden)]
+    pub fn scaled_span(self) -> crate::math::sum::ScaledValue {
         use crate::math::sum::ScaledValue;
         let (factor, doubled) = self.span_factors();
         let span = ScaledValue::of_nonzero(NonZeroReal(factor));

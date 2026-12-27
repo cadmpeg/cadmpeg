@@ -26,19 +26,14 @@ pub(super) fn operand_kind_name(kind: FeatureInputOperandKind) -> NonBlankString
 }
 
 pub(crate) fn object_names(
-    ctx: &DecodeContext<'_>,
+    _ctx: &DecodeContext<'_>,
     payload: &[u8],
     parent: &str,
 ) -> Result<Vec<FeatureInputName>, cadmpeg_core::CodecError> {
     let lane_key = parent.rsplit_once('#').map_or(parent, |(_, key)| key);
     let mut names = Vec::new();
     for (offset, object_id, units) in payload_name_candidates(payload) {
-        let decoded = match ctx.utf16le_text(
-            units,
-            units.len() / 2,
-            false,
-            "decode SLDPRT feature input name",
-        ) {
+        let decoded = match cadmpeg_core::decode::utf16le_text(units, units.len() / 2, false) {
             Ok(text) => text,
             Err(cadmpeg_core::CodecError::Malformed(_)) => continue,
             Err(error) => return Err(error),
@@ -115,7 +110,7 @@ fn payload_name_candidates(
 
 fn payload_names(payload: &[u8]) -> impl Iterator<Item = (usize, Option<ObjectId>, &[u8])> {
     payload_name_candidates(payload).filter(|(_, _, units)| {
-        std::char::decode_utf16(crate::framed_string::utf16_units(units))
+        std::char::decode_utf16(cadmpeg_core::decode::utf16le_units(units))
             .all(|character| character.is_ok_and(|character| !character.is_control()))
     })
 }
@@ -172,7 +167,7 @@ pub(crate) fn first_object_name_value_mismatch<'a>(
         .zip(payload_names(payload))
         .enumerate()
         .find_map(|(index, (actual, (_, _, units)))| {
-            let expected = std::char::decode_utf16(crate::framed_string::utf16_units(units));
+            let expected = std::char::decode_utf16(cadmpeg_core::decode::utf16le_units(units));
             if actual.value.chars().eq(expected.filter_map(Result::ok)) {
                 None
             } else {

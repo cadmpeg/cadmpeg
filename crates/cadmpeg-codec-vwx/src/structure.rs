@@ -2532,7 +2532,8 @@ pub(crate) fn collect_record_formats(
             else {
                 break;
             };
-            let name = read_nul_terminated_utf16(ctx, name_buf)?;
+            let name =
+                cadmpeg_core::decode::utf16le_lossy_text(name_buf, name_buf.len() / 2, true)?;
             field_name_bytes = field_name_bytes
                 .checked_add(u64::try_from(name.len()).unwrap_or(0))
                 .unwrap_or(field_name_bytes);
@@ -2651,19 +2652,8 @@ fn record_key(rec: Record<'_>) -> String {
     format!("o{}", rec.index())
 }
 
-fn read_nul_terminated_utf16(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<String, CodecError> {
-    let mut end = bytes.len() - (bytes.len() % 2);
-    for i in (0..end).step_by(2) {
-        if bytes[i] == 0 && bytes[i + 1] == 0 {
-            end = i;
-            break;
-        }
-    }
-    ctx.utf16le_lossy_text(&bytes[..end], end / 2, false, "vwx.format-field-name")
-}
-
 fn extract_bom_utf16_at(
-    ctx: &DecodeContext<'_>,
+    _ctx: &DecodeContext<'_>,
     payload: &[u8],
     len_offset: usize,
 ) -> Result<Option<(String, usize)>, CodecError> {
@@ -2684,7 +2674,7 @@ fn extract_bom_utf16_at(
         return Ok(None);
     }
     let body = &slice[2..];
-    let text = ctx.utf16le_lossy_text(body, body.len() / 2, false, "vwx.user-data-text")?;
+    let text = cadmpeg_core::decode::utf16le_lossy_text(body, body.len() / 2, false)?;
     Ok(Some((text.trim_end_matches('\0').to_owned(), end)))
 }
 
@@ -2718,7 +2708,7 @@ type Record48Parse = (Vec<(String, FieldValue)>, bool, usize);
 type LegacyRecord48Parse = (Vec<(String, FieldValue)>, bool, usize, bool);
 
 fn parse_r48_v200(
-    ctx: &DecodeContext<'_>,
+    _ctx: &DecodeContext<'_>,
     p: &[u8],
     fixed_start: usize,
     fmt: &RecordFormatDef,
@@ -2786,8 +2776,7 @@ fn parse_r48_v200(
                     continue;
                 };
                 max_end = max_end.max(s_end);
-                let raw_text =
-                    ctx.utf16le_lossy_text(slice, len / 2, false, "vwx.record-string")?;
+                let raw_text = cadmpeg_core::decode::utf16le_lossy_text(slice, len / 2, false)?;
                 let text = if is_choice_kind(field.kind) {
                     raw_text.split('\0').next().unwrap_or("").to_owned()
                 } else {
@@ -2893,7 +2882,7 @@ fn parse_r48_v195_legacy(
 }
 
 fn extract_wkt_from_ferg(
-    ctx: &DecodeContext<'_>,
+    _ctx: &DecodeContext<'_>,
     work: &WorkBudget,
     payload: &[u8],
 ) -> Result<Option<String>, CodecError> {
@@ -2908,11 +2897,10 @@ fn extract_wkt_from_ferg(
             if (2..=65_536).contains(&blen) && blen.is_multiple_of(2) {
                 if let Some(end) = cursor.checked_add(blen) {
                     if let Some(slice) = payload.get(cursor + 2..end) {
-                        let text = ctx.utf16le_lossy_text(
+                        let text = cadmpeg_core::decode::utf16le_lossy_text(
                             slice,
                             slice.len() / 2,
                             false,
-                            "vwx.georef-text",
                         )?;
                         let trimmed = text.trim_end_matches('\0');
                         if saw_wkt_key
@@ -2996,6 +2984,7 @@ fn scale_texture_rgb(r: i64, g: i64, b: i64, wide_count: &mut u64) -> Option<[f6
 mod tests {
     use std::io::Cursor;
 
+    use cadmpeg_check::validate::validate_neutral;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, WorkBudget};
     use cadmpeg_ir::appearance::AppearanceTarget;
     use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
@@ -3003,7 +2992,6 @@ mod tests {
     use cadmpeg_ir::ids::{BodyId, Identity, IdentityKey};
     use cadmpeg_ir::presentation::PresentationItem;
     use cadmpeg_ir::products::ProductDefinitionKind;
-    use cadmpeg_ir::validate::validate_neutral;
     use cadmpeg_ir::CadIr;
 
     use super::{
