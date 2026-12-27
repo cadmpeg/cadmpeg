@@ -64,7 +64,6 @@ pub(crate) mod binding;
 mod blend_spine;
 
 pub(crate) mod body_history_tail;
-mod body_index;
 pub(crate) mod body_producers;
 pub(crate) mod body_recipe_operands;
 pub(crate) mod brep_source;
@@ -95,7 +94,6 @@ pub(crate) mod fragment_edge;
 mod full_round_center;
 pub(crate) mod history_bodies;
 pub(crate) mod linked_states;
-mod loop_index;
 mod mirror_result;
 mod output_chain;
 mod own_edge;
@@ -881,14 +879,6 @@ fn finalized_documents(histories: &[AsmHistory]) -> BTreeSet<String> {
         .filter(|(_, finalized)| *finalized)
         .map(|(document, _)| document.to_owned())
         .collect()
-}
-
-#[cfg(test)]
-pub(crate) fn materialize_record_table(
-    versions: &BTreeMap<i64, i64>,
-    archive: &HistoricalRecordArchive,
-) -> Option<Vec<cadmpeg_asm::sab::Record>> {
-    cadmpeg_asm::history::materialize_record_table(versions, |revision| archive.get(revision))
 }
 
 fn entity_change_kind(kind: EntityChange) -> AsmEntityChangeKind {

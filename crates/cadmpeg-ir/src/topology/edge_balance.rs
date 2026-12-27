@@ -6,8 +6,8 @@ use std::hash::Hash;
 
 use super::owners::BodyOwners;
 use super::{Body, BodyKind, Coedge, Face, FaceBoundary, Loop, Region, Sense, Shell, ShellMember};
+use crate::identity_hash::FastBuildHasher;
 use crate::ids::{BodyId, EdgeId, FaceId, LoopId};
-use crate::index::FastBuildHasher;
 
 /// The uses of each edge by a set of faces: the forward uses less the
 /// reversed uses.

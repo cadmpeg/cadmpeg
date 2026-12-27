@@ -91,6 +91,7 @@ pub(crate) enum DecodedGeometry {
     },
     Surface {
         surface: crate::surfaces::DecodedSurface,
+        warnings: Diagnostics,
     },
 }
 
@@ -335,9 +336,9 @@ pub(crate) fn decode_inner(
             | SUM_SURFACE
             | SUM_SURFACE_LEGACY
     ) {
-        return Ok(DecodedGeometry::Surface {
-            surface: crate::surfaces::decode(ctx, data, class_uuid, range, scale, archive, depth)?,
-        });
+        let (surface, warnings) =
+            crate::surfaces::decode(ctx, data, class_uuid, range, scale, archive, depth)?;
+        return Ok(DecodedGeometry::Surface { surface, warnings });
     }
     let mut reader = BoundedReader::new(data, range.start, range.end)?;
     let result = match class_uuid {

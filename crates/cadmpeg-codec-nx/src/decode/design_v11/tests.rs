@@ -44,7 +44,7 @@ pub(super) fn sketch(key: &str) -> Operation {
 }
 
 fn native(key: &str, label: &str) -> Operation {
-    let parameters = BTreeMap::new();
+    let parameters = std::collections::BTreeMap::new();
     operation(key, label, Definition::Native { parameters })
 }
 
@@ -120,15 +120,10 @@ pub(super) fn arrangement(ordinal: u32, name: &str, active: bool) -> Arrangement
 }
 
 fn body(key: &str) -> Body {
-    Body {
-        id: BodyId::mint(format!("nx:s0:body#{key}")).expect("id"),
-        kind: BodyKind::Solid,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    }
+    Body::new(
+        BodyId::mint(format!("nx:s0:body#{key}")).expect("id"),
+        BodyKind::Solid,
+    )
 }
 
 fn ir_with_bound_segment(bodies: Vec<Body>) -> CadIr {
@@ -702,8 +697,8 @@ fn a_hole_axis_is_a_coincidence_and_no_direction() {
 
 #[test]
 fn a_write_carries_the_owner_and_value_of_an_nx_expression() {
-    use cadmpeg_ir::design::edit::{evaluate, Value};
     use cadmpeg_ir::design::expr::{Expression, Neutral};
+    use cadmpeg_ir::design::expr_eval::{evaluate, Value};
     use cadmpeg_ir::design::parameter::ParameterDefinition;
 
     use cadmpeg_test_support::EditableDecodeResult;

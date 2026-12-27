@@ -3,9 +3,7 @@
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::dressup::{Offset, OffsetResult, OffsetSet};
 use cadmpeg_ir::design::ops::surface::{Extend, ExtendLimit, ExtendMethod};
-use cadmpeg_ir::design::options::{
-    Boolean, BooleanOp, NativeOptions, SheetOutput, Solidify, Targets,
-};
+use cadmpeg_ir::design::options::{Boolean, BooleanOp, SheetOutput, Solidify, Targets};
 use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::scalar::Length;
 
@@ -38,6 +36,7 @@ fn output(boolean: Boolean) -> SheetOutput {
     SheetOutput {
         solid: Some(Solidify::Sheet),
         boolean: Some(boolean),
+        ..SheetOutput::new()
     }
 }
 
@@ -56,18 +55,14 @@ pub(super) fn offset(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<
     )?;
     Ok(FeatureOperation::Offset(Box::new(Offset {
         sets: vec![OffsetSet {
-            faces: picks::selected_in(
+            distance: Some(distance),
+            ..OffsetSet::new(picks::selected_in(
                 source,
                 "surfacesAndFaces",
                 context.state(source).as_deref(),
-            )?,
-            distance: Some(distance),
+            )?)
         }],
-        result: OffsetResult::Copy(output(Boolean::NewBody)),
-        join: None,
-        face_meeting: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Offset::new(OffsetResult::Copy(output(Boolean::NewBody)))
     })))
 }
 
@@ -97,7 +92,6 @@ pub(super) fn extend(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<
     let ids = picks::references(source, "entities")?;
     let seeds = picks::edge_picks(source, "entities", &ids, None)?;
     Ok(FeatureOperation::Extend(Box::new(Extend {
-        edges: picks::blend(seeds, tangent, Vec::new())?,
         limit: Some(ExtendLimit::Distance(bound(
             context.owned(source, "ExtendDistance"),
             distance,
@@ -107,8 +101,7 @@ pub(super) fn extend(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<
             op: BooleanOp::Sew,
             targets: Some(Targets::unread(Anchor::Input)),
         })),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Extend::new(picks::blend(seeds, tangent, Vec::new())?)
     })))
 }
 

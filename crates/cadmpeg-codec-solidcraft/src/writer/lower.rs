@@ -10,8 +10,7 @@ use cadmpeg_ir::codec::taken_names::TakenNames;
 use cadmpeg_ir::codec::write::{dependency_cycle_broken, parameter_flattened, parameter_renamed};
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::edit::state_view::ResolvedState;
-use cadmpeg_ir::design::edit::{cache_value, ConfiguredFeature, ConfiguredParameter};
+use cadmpeg_ir::design::expr_eval::cache_value;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId, SketchId};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
@@ -20,7 +19,9 @@ use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::timeline::Timelines;
 use cadmpeg_ir::design::units::{UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::edit::{ConfiguredFeature, ConfiguredParameter};
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
+use cadmpeg_ir::queries::state_view::ResolvedState;
 use cadmpeg_lower::parameter_table::{parameter_table, NoExpression};
 
 use super::expr::{self, Names, Rendered};
@@ -42,7 +43,7 @@ pub(super) struct SplitFaceMeta {
 
 #[derive(Default)]
 pub(super) struct Lineage {
-    pub body_counter: u64,
+    pub body_counter: crate::body_counter::BodyCounter<FeatureId>,
     pub active_bodies: Vec<String>,
     pub feature_bodies: BTreeMap<FeatureId, String>,
     pub body_ids: BTreeMap<BodyId, String>,
@@ -62,12 +63,6 @@ pub(super) struct Lineage {
     pub unavailable_bodies: BTreeSet<String>,
     /// Features whose bodies, faces, or edges a later feature cannot reference.
     pub unavailable_features: BTreeSet<FeatureId>,
-    /// A pattern allocated a number of bodies this writer cannot count, so a
-    /// later `new_body` cannot choose the next `BodyN`.
-    pub body_counter_unavailable: bool,
-    /// A pattern allocated bodies this writer does not list in `active_bodies`.
-    /// A later pick must not fall back to the one body that is still listed.
-    pub has_untracked_bodies: bool,
     /// A feature that the writer left out made or changed a body, so the one
     /// body in `active_bodies` can be another than an unread pick means.
     pub omits_bodies: bool,
@@ -180,9 +175,9 @@ impl Lineage {
     }
 
     pub(super) fn sole_active_body(&self) -> Result<Option<&String>, CodecError> {
-        if self.has_untracked_bodies {
+        if self.body_counter.is_uncounted() {
             return Err(refuse(
-                "SolidCraft body set is untracked after a pattern that allocates bodies",
+                "SolidCraft body set is untracked after a feature that allocates bodies",
             ));
         }
         self.refuse_omitted_candidate()?;
@@ -203,7 +198,7 @@ impl Lineage {
     }
 
     pub(super) fn refuse_untargeted(&self) -> Result<(), CodecError> {
-        if self.unavailable_bodies.is_empty() && !self.has_untracked_bodies {
+        if self.unavailable_bodies.is_empty() && !self.body_counter.is_uncounted() {
             return Ok(());
         }
         Err(refuse(

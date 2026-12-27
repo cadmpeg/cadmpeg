@@ -16,22 +16,16 @@ fn a_sublayer_of_a_hidden_layer_is_written_hidden() {
     let body = ir.geometry.bodies[0].id.clone();
     let parent = LayerId::mint("test:model:layer#parent").expect("identity grammar");
     ir.model.presentation_layers.push(PresentationLayer {
-        id: parent.clone(),
-        name: "parent".into(),
-        parent: None,
-        description: None,
         visible: Some(false),
-        items: std::collections::BTreeSet::new(),
-        native_ref: None,
+        ..PresentationLayer::new(parent.clone(), "parent".into())
     });
     ir.model.presentation_layers.push(PresentationLayer {
-        id: LayerId::mint("test:model:layer#child").expect("identity grammar"),
-        name: "child".into(),
         parent: Some(parent),
-        description: None,
-        visible: None,
         items: std::collections::BTreeSet::from([PresentationItem::Body { body }.into()]),
-        native_ref: None,
+        ..PresentationLayer::new(
+            LayerId::mint("test:model:layer#child").expect("identity grammar"),
+            "child".into(),
+        )
     });
 
     let (text, report) = written_step(&ir, StepSchema::Ap214);
@@ -68,18 +62,16 @@ fn a_layer_item_without_a_carrier_is_named_by_its_kind() {
         source_id: cadmpeg_core::text::NonBlankString::new("block 7").expect("text"),
     };
     ir.model.presentation_layers.push(PresentationLayer {
-        id: LayerId::mint("test:model:layer#scan").expect("identity grammar"),
-        name: "scan".into(),
-        parent: None,
-        description: None,
-        visible: None,
         items: std::collections::BTreeSet::from([
             PresentationItem::Body { body }.into(),
             cloud("a").into(),
             cloud("b").into(),
             source.into(),
         ]),
-        native_ref: None,
+        ..PresentationLayer::new(
+            LayerId::mint("test:model:layer#scan").expect("identity grammar"),
+            "scan".into(),
+        )
     });
 
     let (text, report) = written_step(&ir, StepSchema::Ap242Edition3);
@@ -133,16 +125,15 @@ fn the_mesh_of_a_body_reads_back_on_its_layer() {
             }),
     );
     ir.model.presentation_layers.push(PresentationLayer {
-        id: LayerId::mint("test:model:layer#mesh").expect("identity grammar"),
-        name: "mesh".into(),
-        parent: None,
-        description: None,
         visible: Some(false),
         items: std::collections::BTreeSet::from([PresentationItem::Tessellation {
             tessellation: id,
         }
         .into()]),
-        native_ref: None,
+        ..PresentationLayer::new(
+            LayerId::mint("test:model:layer#mesh").expect("identity grammar"),
+            "mesh".into(),
+        )
     });
     let (text, _) = written_step(&ir, StepSchema::Ap242Edition3);
     let decoded = decode_source(text);
@@ -197,21 +188,16 @@ fn a_layer_item_of_an_instance_is_written_for_its_definition() {
             Some(placement),
         ));
         let mut item = InstanceTarget::new(PresentationItem::Face { face: face.clone() });
-        item.path = Some(OccurrencePath(vec![PathStep {
-            occurrence: StepRef::Occurrence(id),
-            configuration: None,
-        }]));
+        item.path = Some(OccurrencePath(vec![PathStep::new(StepRef::Occurrence(id))]));
         items.insert(item);
     }
     ir.model.product_definitions = vec![part, root];
     ir.model.presentation_layers.push(PresentationLayer {
-        id: LayerId::mint("test:model:layer#marks").expect("identity grammar"),
-        name: "marks".into(),
-        parent: None,
-        description: None,
-        visible: None,
         items,
-        native_ref: None,
+        ..PresentationLayer::new(
+            LayerId::mint("test:model:layer#marks").expect("identity grammar"),
+            "marks".into(),
+        )
     });
 
     let (text, report) = written_step(&ir, StepSchema::Ap242Edition3);

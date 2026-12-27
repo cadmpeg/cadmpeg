@@ -1052,8 +1052,7 @@ fn a_mirror_seed_that_is_no_feature_leaves_the_seed_group_with_a_loss() {
         };
         let at = |value| Located { value, offset: 0 };
         *slot = Some(DesignMirrorConstruction {
-            count_record_index: 11,
-            count_offset: 0,
+            count_record_index: Some(at(11)),
             stitch_tolerance: None,
             seed_group_record_index: 20,
             plane_group_record_index: 30,
@@ -1112,8 +1111,10 @@ fn mirror_states_its_plane_and_its_stitch_tolerance() {
             panic!("mirror scope")
         };
         *slot = Some(DesignMirrorConstruction {
-            count_record_index: 11,
-            count_offset: 0,
+            count_record_index: Some(Located {
+                value: 11,
+                offset: 0,
+            }),
             stitch_tolerance: owned.then(|| DesignMirrorStitchTolerance {
                 value: cadmpeg_ir::scalar::PositiveReal::new(0.001).unwrap(),
                 offset: 0,

@@ -49,21 +49,16 @@ fn body(faces: impl IntoIterator<Item = NamedFace>) -> Topology {
     let mut topology = Topology::default();
     for (name, geometry) in faces {
         let surface = mint::<SurfaceId>(&format!("test:model:surface#{name}"));
-        topology.faces.push(Face {
-            id: mint::<FaceId>(&format!("test:model:face#{name}")),
-            shell: mint::<ShellId>("test:model:shell#sheet"),
-            surface: surface.clone(),
-            sense: Sense::Forward,
-            loops: FaceLoops::Unspecified { loops: Vec::new() },
-            name: None,
-            color: None,
-            tolerance: None,
-        });
-        topology.surfaces.push(Surface {
-            id: surface,
-            geometry: SurfaceGeometry::Solved(geometry),
-            source_object: None,
-        });
+        topology.faces.push(Face::new(
+            mint::<FaceId>(&format!("test:model:face#{name}")),
+            mint::<ShellId>("test:model:shell#sheet"),
+            surface.clone(),
+            Sense::Forward,
+            FaceLoops::Unspecified { loops: Vec::new() },
+        ));
+        topology
+            .surfaces
+            .push(Surface::new(surface, SurfaceGeometry::Solved(geometry)));
     }
     topology
 }

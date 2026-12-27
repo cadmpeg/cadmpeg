@@ -35,7 +35,7 @@ fn scope() -> DesignParameterScope {
         target_transform_offset: Some(1190),
         source: DesignOccurrenceTransferSource::Copy {
             source_transform: SketchPlacementMatrix::IDENTITY,
-            source_transform_offset: 1034,
+            source_transform_offset: Some(1034),
         },
     });
     scope
@@ -106,4 +106,39 @@ fn a_transfer_collection_key_is_absent_or_an_index_and_refuses_null() {
     assert!(error
         .to_string()
         .contains("target_owner_collection_record_index"));
+}
+
+#[test]
+fn paste_matrix_offsets_follow_the_form_of_the_prefix() {
+    let scope = scope();
+    let value = scope.occurrence_transfer.as_ref().unwrap();
+    let valid = |source: Option<u64>, target: Option<u64>| {
+        let mut value = value.clone();
+        value.target_transform_offset = target;
+        value.source = DesignOccurrenceTransferSource::Copy {
+            source_transform: SketchPlacementMatrix::IDENTITY,
+            source_transform_offset: source,
+        };
+        value.valid_for_scope(&scope)
+    };
+    for (source, target) in [
+        (Some(1034), Some(1190)),
+        (Some(1038), Some(1194)),
+        (Some(1074), Some(1310)),
+        (Some(1034), None),
+        (None, Some(1062)),
+        (None, Some(1066)),
+        (None, Some(1182)),
+        (None, None),
+    ] {
+        assert!(valid(source, target), "{source:?} {target:?}");
+    }
+    for (source, target) in [
+        (Some(1034), Some(1194)),
+        (Some(1035), None),
+        (None, Some(1190)),
+        (Some(999), None),
+    ] {
+        assert!(!valid(source, target), "{source:?} {target:?}");
+    }
 }

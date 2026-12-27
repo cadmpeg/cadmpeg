@@ -2,7 +2,8 @@
 //! Parse the legacy class-397 symmetric-distance Extrude grammar.
 
 use super::extrude::frame_layouts::{ScopeFrame, CLASS_397_SYMMETRIC};
-use super::prologue_fields::{reference_slots_end, unit_normal_at, zeros_in};
+use super::prologue_fields::{reference_slots_end, unit_normal_at};
+use super::shared_frames::zeros_in;
 use crate::design::decode::text::fixed_guid_end;
 use crate::layout::legacy_class_397_symmetric_extrude_frame as symmetric;
 use cadmpeg_core::decode::View;

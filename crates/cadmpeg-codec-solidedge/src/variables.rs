@@ -15,7 +15,6 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::text::{number_length, NonBlankString};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
-use cadmpeg_ir::design::edit::parameter_expression_matches;
 use cadmpeg_ir::design::expr::{CanonicalText, Expression, ExpressionDialect, Neutral, Node};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{Planar, RadialMeasure, SketchConstraint, SketchRelation};
@@ -25,6 +24,7 @@ use cadmpeg_ir::design::parameter::{
 use cadmpeg_ir::design::timeline::Timelines;
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, UnitSystem, ValueKind};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::edit::parameter_expression_matches;
 use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -116,10 +116,7 @@ pub(super) struct BoundParam {
 
 impl BoundParam {
     fn reference(&self) -> ParameterRef {
-        ParameterRef {
-            target: RefTarget::Parameter(self.id.clone()),
-            through: None,
-        }
+        ParameterRef::new(RefTarget::Parameter(self.id.clone()))
     }
 
     fn holds(&self, stored: f64, quantity: Quantity) -> bool {
@@ -242,22 +239,17 @@ pub(crate) fn project(
             }
         }
         ir.design.parameters.push(DesignParameter {
-            id: item.id,
-            scope: definition.clone(),
             owner,
             position: Some(item.ordinal),
             name: NonBlankString::new(item.entry.name),
             kind,
-            unit: None,
-            definition: ParameterDefinition::Expression(expression),
             value,
-            display: None,
-            tolerance: None,
-            decimals: None,
             comment: item.read.and_then(|read| read.comment),
-            native_options: BTreeMap::default(),
-            source_settings: BTreeMap::default(),
-            native_ref: None,
+            ..DesignParameter::new(
+                item.id,
+                definition.clone(),
+                ParameterDefinition::Expression(expression),
+            )
         });
         emitted = true;
     }

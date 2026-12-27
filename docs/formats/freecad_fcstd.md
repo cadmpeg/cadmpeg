@@ -483,8 +483,11 @@ pcurve replaces the preceding representation for the same surface identity and n
 The replacement supplies its own curve references and parameter range. A native location has an
 ordered chain of elementary-location identities and integer powers; equal affine matrices do not
 establish equal native locations. A surface and location with no later replacement keep their
-representation. Face access selects the restored representation on its surface and relative
-native location. A closed-surface representation supplies its second pcurve when the edge use is
+representation. When no representation matches the face's native location chain and exactly one
+representation for that surface has an equal matrix and a reduced chain equal to the face's after
+removing exact-identity elementary locations, that representation supplies the pcurve references
+and range. Face access selects the restored representation on its surface and relative native
+location. A closed-surface representation supplies its second pcurve when the edge use is
 reversed. A primary and secondary pcurve in one closed-surface representation are one paired edge
 representation, not duplicate matching pcurves for one face use. Polygon carriers are separate
 representation families and are not implied by pcurve multiplicity. The
