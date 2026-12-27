@@ -124,10 +124,20 @@ pub(super) struct FeatureOperationLabel {
         deserialize_with = "deserialize_stable_identity"
     )]
     pub(super) stable_identity: Option<String>,
+    /// The place in the chain of operations that the section links, from its
+    /// first operation. An operation outside the chain has none.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_chain_place"
+    )]
+    pub(super) chain_place: Option<u32>,
     /// Absolute file offset of the `03` label tag.
     pub(super) source_offset: u64,
 }
 
+/// The labels in construction order: by the chain of each section, and by
+/// descending offset where a section has no chain.
 pub(super) fn feature_operation_chronological_labels(
     labels: &[FeatureOperationLabel],
 ) -> Vec<&FeatureOperationLabel> {
@@ -146,6 +156,7 @@ pub(super) fn feature_operation_chronological_labels(
             .get(left.section_link.as_str())
             .cmp(&sections.get(right.section_link.as_str()))
             .then_with(|| left.section_link.cmp(&right.section_link))
+            .then_with(|| left.chain_place.cmp(&right.chain_place))
             .then_with(|| right.source_offset.cmp(&left.source_offset))
     });
     ordered
@@ -400,71 +411,26 @@ pub(super) struct FeaturePayloadString {
 }
 
 /// Primary selection or ordered body-reference field in one feature operation.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(try_from = "FeatureBodyReferenceWire")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct FeatureBodyReference {
     /// Globally unique reference identity.
     pub(super) id: String,
     /// Owning operation-label identity.
     pub(super) operation_label: String,
     /// Zero-based field order; absent for the primary body selection.
-    pub(super) ordinal: Option<u32>,
-    /// Serialized reference index interpreted through its resolved namespace.
-    pub(super) body: crate::om::reference_index::FeatureReferenceToken,
-    /// Absolute file offset of the object-index token.
-    pub(super) source_offset: u64,
-}
-
-#[derive(Serialize, Deserialize)]
-struct FeatureBodyReferenceWire {
-    /// Globally unique reference identity.
-    id: String,
-    /// Owning operation-label identity.
-    operation_label: String,
-    /// Zero-based field order; absent for the primary body selection.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_ordinal"
     )]
-    ordinal: Option<u32>,
+    pub(super) ordinal: Option<u32>,
     /// Serialized reference index interpreted through its resolved namespace.
-    body_object_index: u32,
-    /// Exact serialized variable-width object-index token.
-    raw_body_object_index: NativeBytes<Vec<u8>>,
+    #[serde(flatten)]
+    pub(super) body: crate::om::reference_index::WireReferenceToken<
+        crate::om::reference_index::BodyObjectIndexNames,
+    >,
     /// Absolute file offset of the object-index token.
-    source_offset: u64,
-}
-
-#[cfg(test)]
-impl From<FeatureBodyReference> for FeatureBodyReferenceWire {
-    fn from(value: FeatureBodyReference) -> Self {
-        Self {
-            id: value.id,
-            operation_label: value.operation_label,
-            ordinal: value.ordinal,
-            body_object_index: value.body.value(),
-            raw_body_object_index: (value.body.raw().to_vec()).into(),
-            source_offset: value.source_offset,
-        }
-    }
-}
-
-impl TryFrom<FeatureBodyReferenceWire> for FeatureBodyReference {
-    type Error = String;
-    fn try_from(value: FeatureBodyReferenceWire) -> Result<Self, Self::Error> {
-        Ok(Self {
-            id: value.id,
-            operation_label: value.operation_label,
-            ordinal: value.ordinal,
-            body: crate::om::reference_index::FeatureReferenceToken::from_wire(
-                value.body_object_index,
-                &value.raw_body_object_index,
-            )
-            .map_err(|error| format!("body_object_index/raw_body_object_index: {error}"))?,
-            source_offset: value.source_offset,
-        })
-    }
+    pub(super) source_offset: u64,
 }
 
 /// Unambiguous reuse of one segment body image by a primary feature body field.
@@ -3850,6 +3816,50 @@ fn format_feature_child_id(parent: &str, suffix: &'static str, ordinal: usize) -
     format!("{parent}{suffix}{ordinal:010}")
 }
 
+/// The place of each record in the operation chain of its section. Only the
+/// stand-in record of the part stands outside the chain. Where another record
+/// does, the section has no chain.
+fn operation_chain_places(
+    container: &Container,
+    entry_offset: u64,
+    section: &crate::om::Section<'_>,
+    records: &[(usize, crate::om::operation_record::OperationRecord<'_>)],
+) -> Vec<Option<u32>> {
+    let places = usize::try_from(entry_offset)
+        .ok()
+        .and_then(|offset| section.in_entry(container.data.get(offset..)?))
+        .and_then(|bytes| {
+            let header = |record: &crate::om::operation_record::OperationRecord<'_>| {
+                record
+                    .label()
+                    .header
+                    .end_offset()
+                    .checked_sub(section.offset)
+            };
+            let headers = records
+                .iter()
+                .map(|(_, record)| header(record))
+                .collect::<Option<Vec<_>>>()?;
+            let apart = records
+                .iter()
+                .filter(|(_, record)| {
+                    construction_records::is_delete_stand_in(&section.types, *record)
+                })
+                .map(|(_, record)| header(record))
+                .collect::<Option<Vec<_>>>()?;
+            crate::om::operation_chain::operation_places(bytes, &headers, &apart)
+        });
+    places.map_or_else(
+        || vec![None; records.len()],
+        |places| {
+            places
+                .into_iter()
+                .map(|place| place.and_then(|place| u32::try_from(place).ok()))
+                .collect()
+        },
+    )
+}
+
 pub(super) fn feature_operation_labels(
     container: &Container,
 ) -> Result<Vec<FeatureOperationLabel>, cadmpeg_core::CodecError> {
@@ -3861,8 +3871,9 @@ pub(super) fn feature_operation_labels(
         let section_key = format!("{:010}", history.ordinal);
         let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
         let records = section.operation_records_with_label_ordinals();
+        let places = operation_chain_places(container, entry_offset, section, &records);
 
-        for (ordinal, record) in records {
+        for ((ordinal, record), chain_place) in records.into_iter().zip(places) {
             let label = record.label();
             let ordinal_u32 = u32::try_from(ordinal)
                 .map_err(|_| CodecError::malformed("NX feature operation ordinal exceeds u32"))?;
@@ -3881,6 +3892,7 @@ pub(super) fn feature_operation_labels(
                 value: label.value.to_owned(),
                 objects: label.header.objects(),
                 stable_identity: None,
+                chain_place,
                 source_offset,
             });
         }
@@ -3907,6 +3919,65 @@ pub(super) fn feature_operation_states(
         }
     }
     Ok(states)
+}
+
+/// An edge that a feature operation picks, by the two faces beside it.
+pub(super) struct FeatureEdgePick {
+    /// The id of the label of the operation that made each face, and the label
+    /// of the face in that operation.
+    pub(super) faces: [(String, u32); 2],
+    /// The number of the edge among the edges of the same two faces.
+    pub(super) number: u32,
+}
+
+/// The edges that each feature operation picks, by the id of its label.
+pub(super) fn feature_operation_edge_picks(
+    container: &Container,
+) -> Result<BTreeMap<String, Vec<FeatureEdgePick>>, cadmpeg_core::CodecError> {
+    let sections = container.om_sections()?;
+    let mut picks = BTreeMap::new();
+    for history in feature_history_sections(container, &sections, None)? {
+        let (entry, section) = &sections[history.position];
+        let bytes = entry
+            .file_span()
+            .and_then(|(offset, _)| container.data.get(usize::try_from(offset).ok()?..))
+            .and_then(|entry| section.in_entry(entry));
+        let records = section.operation_records_with_label_ordinals();
+        let operations = records
+            .iter()
+            .map(|(_, record)| {
+                let header = record.label().header.end_offset();
+                Some((header.checked_sub(section.offset)?, record.payload_view()))
+            })
+            .collect::<Option<Vec<_>>>();
+        let (Some(bytes), Some(operations)) = (bytes, operations) else {
+            continue;
+        };
+        let section_key = format!("{:010}", history.ordinal);
+        let labels = records
+            .iter()
+            .map(|(ordinal, _)| {
+                format_feature_history_id("operation-label", &section_key, *ordinal, None)
+            })
+            .collect::<Vec<_>>();
+        let edges = crate::om::edge_picks::picked_edges(bytes, &operations);
+        for (label, edges) in labels.iter().zip(edges) {
+            let Some(edges) = edges else {
+                continue;
+            };
+            let edges = edges
+                .into_iter()
+                .map(|edge| FeatureEdgePick {
+                    faces: edge
+                        .faces
+                        .map(|face| (labels[face.operation].clone(), face.label)),
+                    number: u32::from(edge.number),
+                })
+                .collect();
+            picks.insert(label.clone(), edges);
+        }
+    }
+    Ok(picks)
 }
 
 pub(super) fn feature_boolean_operations(
@@ -4804,7 +4875,7 @@ pub(super) fn feature_body_references(
                     operation_ordinal,
                     None,
                 ),
-                body: reference.object_index,
+                body: reference.object_index.into(),
                 source_offset,
             });
         },
@@ -4865,7 +4936,7 @@ pub(super) fn feature_body_reference_occurrences(
                         None,
                     ),
                     ordinal: Some(ordinal_u32),
-                    body: reference.object_index,
+                    body: reference.object_index.into(),
                     source_offset,
                 });
             }
@@ -7248,6 +7319,7 @@ fn deserialize_reference_lane_count<'de, D: serde::Deserializer<'de>>(
 mod test_support;
 
 cadmpeg_core::named_optional_field!(deserialize_stable_identity, String, "stable_identity");
+cadmpeg_core::named_optional_field!(deserialize_chain_place, u32, "chain_place");
 cadmpeg_core::named_optional_field!(deserialize_tag, u8, "tag");
 cadmpeg_core::named_optional_field!(deserialize_data_block, String, "data_block");
 cadmpeg_core::named_optional_field!(deserialize_ordinal, u32, "ordinal");

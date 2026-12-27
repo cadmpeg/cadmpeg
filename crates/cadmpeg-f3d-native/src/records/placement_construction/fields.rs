@@ -74,17 +74,8 @@ pub(super) fn validate(
         version >= 14,
         1,
     )?;
-    optional(
-        &mut position,
-        value.align_up_direction.as_ref(),
-        version >= 4,
-        24,
-    )?;
-    if value
-        .align_up_direction
-        .as_ref()
-        .is_some_and(|value| !super::valid_align_up_direction(&value.value))
-    {
+    scalar(&mut position, &value.align_up_direction, 24)?;
+    if !super::valid_align_up_direction(&value.align_up_direction.value) {
         return Err("placement alignment direction must be unit or zero".into());
     }
     optional(
@@ -135,13 +126,7 @@ pub(super) fn validate(
         128,
     )?;
     optional(&mut position, value.old_rotation.as_ref(), version >= 7, 8)?;
-    optional(
-        &mut position,
-        value.pick_point_parameter.as_ref(),
-        version == 2,
-        8,
-    )?;
-    optional(&mut position, value.pick_point.as_ref(), version >= 1, 16)?;
+    scalar(&mut position, &value.pick_point, 16)?;
     match (&value.edge_references, version >= 5) {
         (Some(values), true) => references(&mut position, values)?,
         (None, false) => {}

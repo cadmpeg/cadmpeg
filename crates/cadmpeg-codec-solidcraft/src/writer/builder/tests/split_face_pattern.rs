@@ -95,7 +95,7 @@ fn push_face_split(ir: &mut CadIr, name: &str, plane: &str, face: TopoName, at: 
     );
 }
 
-fn attach_sketch(ir: &mut CadIr, name: &str, face: TopoName, at: [f64; 3]) {
+pub(super) fn attach_sketch(ir: &mut CadIr, name: &str, face: TopoName, at: [f64; 3]) {
     let sketch = ir
         .design
         .sketches
@@ -553,7 +553,7 @@ fn untargeted_cut(ir: &mut CadIr, name: &str, sketch: &str) {
     design::push_feature(ir, name, FeatureOperation::Extrude(Box::new(cut)));
 }
 
-fn body_pattern(seed: &str, join: bool) -> FeatureOperation {
+pub(super) fn body_pattern(seed: &str, join: bool) -> FeatureOperation {
     use cadmpeg_ir::design::ops::body::{Pattern, PatternInstances, PatternSeeds};
     FeatureOperation::Pattern(Box::new(Pattern::new(
         PatternSeeds::Bodies {

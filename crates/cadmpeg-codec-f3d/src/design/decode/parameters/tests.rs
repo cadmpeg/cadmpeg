@@ -1104,3 +1104,17 @@ fn discriminated_thread_length_parameter_recovers_its_owner() {
     assert_eq!(parameter.owner_record_index(), Some(945));
     assert_eq!(parameter.evaluated_value().get(), 1.0);
 }
+
+#[test]
+fn an_instance_number_states_a_dimension_in_every_language() {
+    for (source_kind, kind) in [
+        ("Linear Dimension-2", DesignParameterKind::Dimension),
+        ("Lineare Bemaßung-2", DesignParameterKind::Dimension),
+        ("AlongDistance", DesignParameterKind::Feature),
+        ("C-Pattern1-Count", DesignParameterKind::Feature),
+    ] {
+        let frame = parameter_record(Some(238), "40.00 mm", source_kind, Some("mm"), "d1", 4.0);
+        let parameter = parse_design_parameter_record(&frame).expect("owned parameter");
+        assert_eq!(parameter.kind(), kind, "{source_kind}");
+    }
+}

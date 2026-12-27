@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::decode::{utf16le, DecodeContext, View};
 use cadmpeg_ir::assets::{Asset, AssetId};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{Identity, PmiId};
@@ -23,8 +23,8 @@ use crate::tables::DocumentTables;
 
 use super::drawings::{placement_for_record, DrawingsIndex};
 use super::offsets::{
-    bitmap_layout, decode_utf16le_strict, hatch_layout, image_media_type, is_orthonormal,
-    matrix3_at, skip_dexa_prefix, worksheet_layout, BBox2,
+    bitmap_layout, hatch_layout, image_media_type, is_orthonormal, matrix3_at, skip_dexa_prefix,
+    worksheet_layout, BBox2,
 };
 
 const KIND_BITMAP: u8 = 14;
@@ -157,7 +157,7 @@ fn parse_worksheet(
                 text_cells += 1;
                 non_empty_cells += 1;
                 if let Some(raw) = cell.get(text_start..text_end) {
-                    if let Some(text) = decode_utf16le_strict(raw) {
+                    if let Some(text) = utf16le(raw) {
                         if !text.is_empty() {
                             sample_val = Some(Value::String(text));
                         }
@@ -201,7 +201,7 @@ fn parse_worksheet(
                                 .and_then(|bytes| tstart.checked_add(bytes))
                             {
                                 if let Some(raw) = cell.get(tstart..tend) {
-                                    if let Some(text) = decode_utf16le_strict(raw) {
+                                    if let Some(text) = utf16le(raw) {
                                         sample_val = Some(Value::String(text));
                                     }
                                 }

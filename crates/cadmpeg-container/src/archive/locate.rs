@@ -5,12 +5,13 @@
 //! [`ZipBytes`]. All offsets are from the start of that source.
 
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::convert::Infallible;
 
 use cadmpeg_core::decode::u64_from_index;
 
-use super::records::{directory_signature_len, EndRecord, Zip64End, Zip64Locator};
-use crate::layout::{digital_signature, end_record, zip64_end, zip64_locator};
+use super::records::{directory_signature_len, CentralHeader, EndRecord, Zip64End, Zip64Locator};
+use crate::layout::{central_header, digital_signature, end_record, zip64_end, zip64_locator};
 
 pub(crate) const FOOTER_WINDOW: usize = zip64_locator::LEN + end_record::LEN + 65_535;
 
@@ -21,6 +22,28 @@ pub(crate) trait ZipBytes {
 
     /// The `length` bytes at `start`, which are inside the source.
     fn read(&mut self, start: u64, length: usize) -> Result<Cow<'_, [u8]>, Self::Error>;
+}
+
+/// The `bytes` of an in-memory ZIP, read without allocation or copying.
+pub(crate) struct Uncharged<'bytes>(pub(crate) &'bytes [u8]);
+
+impl ZipBytes for Uncharged<'_> {
+    type Error = Infallible;
+
+    fn read(&mut self, start: u64, length: usize) -> Result<Cow<'_, [u8]>, Infallible> {
+        let bytes = bytes_at(self.0, start);
+        Ok(Cow::Borrowed(bytes.get(..length).unwrap_or(bytes)))
+    }
+}
+
+pub(crate) fn reject_duplicate_name<T: Ord>(
+    seen: &mut BTreeSet<T>,
+    name: T,
+) -> Result<(), &'static str> {
+    if !seen.insert(name) {
+        return Err("duplicate ZIP central entry name");
+    }
+    Ok(())
 }
 
 pub(crate) fn bytes_at(bytes: &[u8], start: u64) -> &[u8] {
@@ -148,6 +171,100 @@ pub(crate) fn sole<T, E>(
         Some(directory) => Sole::One(directory),
         None => Sole::Absent(refusal),
     })
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct DirectoryExtent {
+    pub(crate) start: u64,
+    pub(crate) entries_end: u64,
+    pub(crate) archive_offset: Option<u64>,
+}
+
+/// Resolves `claim` to its central-directory entries span (including prefixed
+/// signed ZIPs), invoking `visit` per header; retries reset at `index = 0`.
+pub(crate) fn frame_directory<S: ZipBytes>(
+    source: &mut S,
+    claim: &DirectoryClaim,
+    mut visit: impl FnMut(&mut S, u64, u64, &CentralHeader) -> Result<(), S::Error>,
+) -> Result<Option<DirectoryExtent>, S::Error> {
+    if let Some(start) = claim.end.checked_sub(claim.size) {
+        if let Some(extent) = frame_span(source, claim, start, claim.end, true, &mut visit)? {
+            return Ok(Some(extent));
+        }
+    }
+    if let Some(at) = claim
+        .position
+        .checked_add(claim.size)
+        .filter(|at| *at < claim.end)
+    {
+        if signature_ends_at(source, at, claim.end)? {
+            if let Some(extent) = frame_span(source, claim, claim.position, at, false, &mut visit)?
+            {
+                return Ok(Some(extent));
+            }
+        }
+    }
+    for (start, entries_end) in before_signature(source, claim.size, claim.end)? {
+        if let Some(extent) = frame_span(source, claim, start, entries_end, false, &mut visit)? {
+            return Ok(Some(extent));
+        }
+    }
+    Ok(None)
+}
+
+fn frame_span<S: ZipBytes>(
+    source: &mut S,
+    claim: &DirectoryClaim,
+    start: u64,
+    end: u64,
+    allow_signature: bool,
+    visit: &mut impl FnMut(&mut S, u64, u64, &CentralHeader) -> Result<(), S::Error>,
+) -> Result<Option<DirectoryExtent>, S::Error> {
+    let prefix = u64_from_index(central_header::LEN);
+    if claim
+        .entries
+        .checked_mul(prefix)
+        .is_none_or(|size| size > end - start)
+    {
+        return Ok(None);
+    }
+    let mut position = start;
+    for index in 0..claim.entries {
+        if end - position < prefix {
+            return Ok(None);
+        }
+        let Some((header, next)) =
+            CentralHeader::read(&source.read(position, central_header::LEN)?)
+                .and_then(|header| {
+                    Some((header, position.checked_add(u64_from_index(header.len()))?))
+                })
+                .filter(|(_, next)| *next <= end)
+        else {
+            return Ok(None);
+        };
+        visit(source, index, position, &header)?;
+        position = next;
+    }
+    if position == end || (allow_signature && signature_ends_at(source, position, end)?) {
+        return Ok(Some(DirectoryExtent {
+            start,
+            entries_end: position,
+            archive_offset: start.checked_sub(claim.position),
+        }));
+    }
+    Ok(None)
+}
+
+fn signature_ends_at<S: ZipBytes>(
+    source: &mut S,
+    position: u64,
+    end: u64,
+) -> Result<bool, S::Error> {
+    if end - position < u64_from_index(digital_signature::LEN) {
+        return Ok(false);
+    }
+    let length = directory_signature_len(&source.read(position, digital_signature::LEN)?);
+    Ok(length.and_then(|length| position.checked_add(u64_from_index(length))) == Some(end))
 }
 
 pub(crate) fn before_signature<S: ZipBytes>(
