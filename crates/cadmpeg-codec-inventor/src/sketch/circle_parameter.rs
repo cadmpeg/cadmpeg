@@ -6,7 +6,7 @@
 //! names is an ordinary sketch entity record, and the sketch geometry does not
 //! depend on the record.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use cadmpeg_ir::report::loss::LossNote;
 
