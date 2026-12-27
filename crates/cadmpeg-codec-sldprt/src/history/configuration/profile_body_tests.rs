@@ -46,14 +46,12 @@ fn decoded() -> (CadIr, cadmpeg_ir::SourceFidelity, ExactProfiles, Vec<u8>) {
         .unwrap();
     let start = usize::try_from(name.offset).unwrap();
     let mut exact = ExactProfiles::default();
-    exact.insert(
-        &lane.id,
+    crate::test_support::carchive::walk_of(&mut exact, &lane.id).sketch_profiles =
         vec![crate::carchive::SketchProfile {
             stream,
             owner_start: start,
             owner_end: start + 1,
-        }],
-    );
+        }];
     (ir, fidelity, exact, file)
 }
 

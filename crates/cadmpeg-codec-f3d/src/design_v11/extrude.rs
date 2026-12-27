@@ -256,18 +256,12 @@ pub(super) fn extrude(
     let targets = targets(prologue.operation(), source);
     let direction = reversed.map(|reversed| travel(&profile, reversed, source.read));
     Some(FeatureOperation::Extrude(Box::new(Extrude {
-        profile,
-        loops: None,
         direction,
         origin,
         span,
         draft,
-        fit: None,
-        outside: None,
-        sheet_cut: None,
-        output: output(prologue.operation(), body, targets),
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Extrude::new(profile, output(prologue.operation(), body, targets))
     })))
 }
 
@@ -1452,7 +1446,7 @@ pub(super) fn resolve_symmetric_measures(
     use cadmpeg_ir::design::ops::shared::Span;
     use cadmpeg_ir::design::refs::Member;
     use cadmpeg_ir::edit::SymmetricStartPolicy;
-    use cadmpeg_ir::index::FastBuildHasher;
+    use cadmpeg_ir::identity_hash::FastBuildHasher;
     use cadmpeg_ir::Exactness;
 
     let limits = ResourceLimits::desktop();

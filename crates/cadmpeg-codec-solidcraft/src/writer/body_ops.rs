@@ -654,16 +654,13 @@ mod tests {
 
     fn deletion() -> DeleteBodies {
         DeleteBodies {
-            bodies: Selection {
-                at: Anchor::Input,
-                picks: Picks::Named(
+            retain: Some(Retention::DeleteSelected),
+            ..DeleteBodies::new(Selection::new(
+                Anchor::Input,
+                Picks::Named(
                     Members::new(vec![Picked::new(PickTarget::Native { within: None })]).unwrap(),
                 ),
-                native: None,
-            },
-            retain: Some(Retention::DeleteSelected),
-            native_options: std::collections::BTreeMap::new(),
-            source_settings: std::collections::BTreeMap::new(),
+            ))
         }
     }
 
@@ -761,36 +758,30 @@ mod tests {
         };
         let feature = design::feature_id("Pattern");
         let mut write = |second| {
-            let value = Pattern {
-                seeds: PatternSeeds::Bodies {
+            let value = Pattern::new(
+                PatternSeeds::Bodies {
                     bodies: design::picked(PickTarget::FeatureResult(seed.clone())),
                     join: Some(false),
                 },
-                layout: PatternLayout::Linear(LinearLayout {
-                    first: axis(
+                PatternLayout::Linear(LinearLayout {
+                    second: Some(second),
+                    ..LinearLayout::new(axis(
                         Some(UnitVector3::X_AXIS),
                         2,
                         Dimension::Literal(Length::new(5.0).unwrap()),
-                    ),
-                    second: Some(second),
-                    seed_only: None,
+                    ))
                 }),
-                instances: PatternInstances::Implicit(vec![]),
-                native_options: std::collections::BTreeMap::new(),
-                source_settings: std::collections::BTreeMap::new(),
-            };
+                PatternInstances::Implicit(vec![]),
+            );
             pattern(&ir, &mut lineage, &value, 2, &feature, "Pattern", true)
         };
         let mut placeholder = axis(None, 1, Dimension::Literal(Length::ZERO));
         placeholder.direction.inputs.push(ConstructionInput {
-            role: None,
-            reference: Some(InputReference::Picks(Selection {
-                at: Anchor::Input,
-                picks: Picks::Unread,
-                native: None,
-            })),
-            value: None,
-            reversed: None,
+            reference: Some(InputReference::Picks(Selection::new(
+                Anchor::Input,
+                Picks::Unread,
+            ))),
+            ..ConstructionInput::new()
         });
         assert!(write(placeholder).unwrap()["pattern"].get("dir2").is_none());
         assert!(write(axis(None, 1, pitch.clone())).is_err());
@@ -824,27 +815,26 @@ mod tests {
         };
         let feature = design::feature_id("Pattern");
         let mut write = |spacing, orientation| {
-            let value = Pattern {
-                seeds: PatternSeeds::Bodies {
+            let value = Pattern::new(
+                PatternSeeds::Bodies {
                     bodies: design::picked(PickTarget::FeatureResult(seed.clone())),
                     join: Some(false),
                 },
-                layout: PatternLayout::Circular(CircularLayout {
-                    axis: Construction::new(
-                        Vec::new(),
-                        Some(AxisValue {
-                            origin: FinitePoint3::ZERO,
-                            direction: UnitVector3::Z_AXIS,
-                        }),
-                    ),
-                    angular: PatternRun::new(spacing, None),
-                    radial: None,
+                PatternLayout::Circular(CircularLayout {
                     orientation,
+                    ..CircularLayout::new(
+                        Construction::new(
+                            Vec::new(),
+                            Some(AxisValue {
+                                origin: FinitePoint3::ZERO,
+                                direction: UnitVector3::Z_AXIS,
+                            }),
+                        ),
+                        PatternRun::new(spacing, None),
+                    )
                 }),
-                instances: PatternInstances::Implicit(vec![]),
-                native_options: std::collections::BTreeMap::new(),
-                source_settings: std::collections::BTreeMap::new(),
-            };
+                PatternInstances::Implicit(vec![]),
+            );
             pattern(&ir, &mut lineage, &value, 2, &feature, "Pattern", true)
                 .map(|record| record["pattern"]["angle"].clone())
         };
@@ -889,24 +879,24 @@ mod tests {
         let box_id = design::feature_id("Box1");
         let move_id = design::feature_id("CopyMove");
         let transform = TransformBodies {
-            bodies: design::picked(PickTarget::FeatureResult(box_id.clone())),
             mode: Some(TransformMode::Copy {
                 count: Some(Dimension::Literal(1)),
                 divisions: None,
             }),
-            transformation: Transformation {
-                steps: vec![TransformStep::Components {
-                    frame: None,
-                    delta: [
-                        Some(Dimension::Literal(Length::new(10.0).unwrap())),
-                        Some(Dimension::Literal(Length::ZERO)),
-                        Some(Dimension::Literal(Length::ZERO)),
-                    ],
-                }],
-                resolved: None,
-            },
-            native_options: std::collections::BTreeMap::new(),
-            source_settings: std::collections::BTreeMap::new(),
+            ..TransformBodies::new(
+                design::picked(PickTarget::FeatureResult(box_id.clone())),
+                Transformation {
+                    steps: vec![TransformStep::Components {
+                        frame: None,
+                        delta: [
+                            Some(Dimension::Literal(Length::new(10.0).unwrap())),
+                            Some(Dimension::Literal(Length::ZERO)),
+                            Some(Dimension::Literal(Length::ZERO)),
+                        ],
+                    }],
+                    ..Transformation::new()
+                },
+            )
         };
         let mut lineage = Lineage {
             active_bodies: vec!["Body1".into(), "Body2".into()],

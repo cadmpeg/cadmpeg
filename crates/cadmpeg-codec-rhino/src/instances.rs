@@ -14,7 +14,10 @@ use crate::chunks::{
     checked_count_bytes, chunk_at, warn_direct_checksum, ArchiveVersion, BoundedReader,
     FramingError,
 };
-use crate::class_wrapper::{parse_class_wrapper_with_userdata, ClassUserdata, UserdataDescriptor};
+use crate::class_wrapper::{
+    parse_class_wrapper_with_userdata, userdata_records, ClassUserdata, UserdataDescriptor,
+    UserdataSource,
+};
 use crate::records::{OpaqueRecord, Record};
 use crate::settings::{bbox, utf16_retained, MillimeterScale};
 use crate::wire::{uuid, Uuid};
@@ -992,28 +995,24 @@ fn apply_idef_alternative_path(
     }
 
     let mut degraded = false;
-    for item in userdata
-        .iter()
-        .filter_map(UserdataDescriptor::known)
-        .filter(|item| {
-            item.class_uuid == IDEF_ALTERNATIVE_PATH_USERDATA
-                && item.item_uuid == IDEF_ALTERNATIVE_PATH_USERDATA
-                && (item.application_uuid.is_none()
-                    || item.application_uuid == Some(OPENNURBS5_APPLICATION))
-        })
-    {
-        let (path, relative) = match parse_idef_alternative_path(ctx, data, item, archive, warnings)
-        {
-            Ok(value) => value,
-            Err(error @ FramingError::Resource(_)) => return Err(error),
-            Err(error) => {
-                degraded = true;
-                warnings.push(format_args!(
-                    "instance-definition alternate-path userdata at offset {} was dropped: {error}",
-                    item.range.start
-                ));
-                continue;
-            }
+    for item in userdata_records(
+        userdata,
+        IDEF_ALTERNATIVE_PATH_USERDATA,
+        IDEF_ALTERNATIVE_PATH_USERDATA,
+        UserdataSource::StatedOrNone(OPENNURBS5_APPLICATION),
+    ) {
+        let parsed = parse_idef_alternative_path(ctx, data, item, archive, warnings);
+        let Some((path, relative)) = warnings.optional(
+            parsed,
+            None,
+            format_args!(
+                "instance-definition alternate-path userdata at offset {} was dropped",
+                item.range.start
+            ),
+        )?
+        else {
+            degraded = true;
+            continue;
         };
 
         let Some(path) = NonBlankString::new(path.trim()) else {

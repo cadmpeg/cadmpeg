@@ -14,7 +14,7 @@ fn assert_writer_limit(ir: &cadmpeg_ir::document::CadIr, expectation: &str) {
     let error = WritableModel::try_new(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         ir,
-        &std::collections::BTreeSet::new(),
+        &crate::writer::model::TrimChecks::default(),
         true,
     )
     .err()
@@ -72,7 +72,7 @@ fn single_face_resolves_arena_permutations_in_traversal_order() {
         &WritableModel::try_new(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &ir,
-            &std::collections::BTreeSet::new(),
+            &crate::writer::model::TrimChecks::default(),
             true,
         )
         .expect("writable triangle"),
@@ -86,7 +86,7 @@ fn single_face_resolves_arena_permutations_in_traversal_order() {
     let model = WritableModel::try_new(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &ir,
-        &std::collections::BTreeSet::new(),
+        &crate::writer::model::TrimChecks::default(),
         true,
     )
     .expect("references resolve independently of arena order");
@@ -116,7 +116,7 @@ fn a_face_of_another_shell_is_an_inconsistent_ownership_graph() {
     assert!(WritableModel::try_new(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &ir,
-        &std::collections::BTreeSet::new(),
+        &crate::writer::model::TrimChecks::default(),
         true,
     )
     .is_ok());
@@ -125,7 +125,7 @@ fn a_face_of_another_shell_is_an_inconsistent_ownership_graph() {
     let error = WritableModel::try_new(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &ir,
-        &std::collections::BTreeSet::new(),
+        &crate::writer::model::TrimChecks::default(),
         true,
     )
     .err()

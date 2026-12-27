@@ -143,13 +143,20 @@ pub(crate) fn cylinders(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Vec<DatumCylinder>, CodecError> {
     let rows = crate::surface::rows(payload);
-    let parameters = crate::surface::parameter_records_with_losses(ctx, payload, losses)?;
     let cache = scalar::ScalarCache::from_section(payload);
     let mut refusals = crate::lane_refusal::LaneRefusals::new();
-    let prototypes = crate::surface::named_cylinder_prototype_records(ctx, payload, &mut refusals)?;
+    let prototypes = crate::surface::named_prototype_records(ctx, payload, &mut refusals)?;
     for refusal in refusals.take_records() {
         losses.push(crate::loss::CreoLossCode::SurfacePrototypeFieldRetained.note(refusal));
     }
+    let parameters = crate::surface::parameter_records_for_rows_cached(
+        ctx,
+        &cache,
+        payload,
+        &rows,
+        &prototypes,
+        losses,
+    )?;
     let frame_bounds = crate::surface::complete_surface_array_bounds(payload);
     let mut cylinders = Vec::new();
     for row in rows

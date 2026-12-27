@@ -161,6 +161,8 @@ pub struct Operation {
     pub native_ref: Option<Identity>,
 }
 
+arena_record!(Operation, ProcessOperation, id);
+
 /// A machining operation or a modifier.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]

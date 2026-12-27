@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::shared_frames::marked_record_reference;
+use super::shared_frames::zeros_in;
 use crate::design::decode::text::fixed_relaxed_guid_text;
 use crate::layout::reverse_normal_prefix as compact;
 use crate::layout::shifted_reverse_normal_prefix as shifted;
@@ -64,10 +65,7 @@ pub(super) fn reverse_normal_operation(
     if View::u32_le_at(bytes, at(fields.group_count)?)? != fields.group_count_value
         || references.first() != Some(&group)
         || guid_end != at(fields.zero_tail)?
-        || bytes
-            .get(at(fields.zero_tail)?..reference_count_at)?
-            .iter()
-            .any(|byte| *byte != 0)
+        || !zeros_in(bytes, at(fields.zero_tail)?..reference_count_at)
     {
         return None;
     }

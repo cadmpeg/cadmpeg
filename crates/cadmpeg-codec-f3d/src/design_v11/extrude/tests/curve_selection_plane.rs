@@ -122,18 +122,11 @@ fn selections_that_name_no_one_planar_sketch_give_no_plane() {
         }),
         ("a spatial sketch", |document| {
             let placement = &document.records.design_sketch_placements[0];
-            document.sketches.spatial = vec![SpatialSketch {
-                id: crate::record_ids::neutral_spatial_sketch_id(placement),
-                owner: document.id(),
-                name: None,
-                solve: SketchSolve {
-                    state: None,
-                    status: EvaluationStatus::Current,
-                },
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
-                native_ref: None,
-            }];
+            document.sketches.spatial = vec![SpatialSketch::new(
+                crate::record_ids::neutral_spatial_sketch_id(placement),
+                document.id(),
+                SketchSolve::new(EvaluationStatus::Current),
+            )];
         }),
     ];
     for (case, spoil) in spoil {

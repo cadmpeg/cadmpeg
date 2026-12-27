@@ -132,16 +132,18 @@ struct TolerantEdgePrep<'a> {
     curves_by_id: std::collections::HashMap<
         &'a cadmpeg_ir::ids::CurveId,
         &'a cadmpeg_ir::geometry::Curve,
-        cadmpeg_ir::index::FastBuildHasher,
+        cadmpeg_ir::identity_hash::FastBuildHasher,
     >,
-    unknown_curves:
-        std::collections::HashSet<&'a cadmpeg_ir::ids::CurveId, cadmpeg_ir::index::FastBuildHasher>,
+    unknown_curves: std::collections::HashSet<
+        &'a cadmpeg_ir::ids::CurveId,
+        cadmpeg_ir::identity_hash::FastBuildHasher,
+    >,
     replaced: Vec<usize>,
 }
 
 fn prepare_tolerant_edges(ir: &cadmpeg_ir::CadIr) -> TolerantEdgePrep<'_> {
     use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
-    use cadmpeg_ir::index::FastBuildHasher;
+    use cadmpeg_ir::identity_hash::FastBuildHasher;
     use std::collections::{HashMap, HashSet};
 
     let pcurve_edges: HashSet<_, FastBuildHasher> = ir
@@ -246,7 +248,7 @@ fn check_replaced_agreements_on(
     recovered_edges: &mut std::collections::HashSet<cadmpeg_ir::ids::EdgeId>,
     workers: usize,
 ) -> Result<(), cadmpeg_core::decode::ResourceLimit> {
-    use cadmpeg_ir::index::FastBuildHasher;
+    use cadmpeg_ir::identity_hash::FastBuildHasher;
     use std::collections::HashSet;
 
     let ir = check.ir;
@@ -388,7 +390,7 @@ pub(crate) fn recover_tolerant_edges_overlay(
     context: &DecodeContext<'_>,
 ) -> Result<EdgeRecoveryOverlayPlan, cadmpeg_core::decode::ResourceLimit> {
     use cadmpeg_ir::geometry::{CurveGeometry, SurfaceGeometry};
-    use cadmpeg_ir::index::FastBuildHasher;
+    use cadmpeg_ir::identity_hash::FastBuildHasher;
     use cadmpeg_ir::topology::EdgeCarrier;
     use std::collections::HashSet;
 
@@ -783,9 +785,8 @@ mod tests {
                 metadata: PcurveMetadata::default(),
             });
             ir.geometry.coedges[coedge_idx].pcurves.push(PcurveUse {
-                pcurve: pcurve_id,
-                isoparametric: None,
                 parameter_range: Some(DirectedParameterRange::new([0.0, 1.0]).unwrap()),
+                ..PcurveUse::new(pcurve_id)
             });
             ir.geometry.edges[0].tolerance = cadmpeg_ir::scalar::PositiveLength::new(1.0e-5);
             if mode == 0 {
@@ -810,11 +811,9 @@ mod tests {
                                 pcurve_geom,
                                 Some(DirectedParameterRange::new([0.0, 1.0]).unwrap()),
                             )),
+                            ..IntcurveSupportSide::new()
                         },
-                        IntcurveSupportSide {
-                            surface: None,
-                            pcurve: None,
-                        },
+                        IntcurveSupportSide::new(),
                     ],
                     [0.0, 1.0],
                 )
@@ -920,9 +919,8 @@ mod tests {
             ir.geometry.edges[edge_idx].tolerance = cadmpeg_ir::scalar::PositiveLength::new(1e-5);
             if let Some(coedge) = ir.geometry.coedges.iter_mut().find(|c| c.edge == *edge_id) {
                 coedge.pcurves.push(PcurveUse {
-                    pcurve: pcurve_id.clone(),
-                    isoparametric: None,
                     parameter_range: Some(DirectedParameterRange::new([0.0, 1.0]).unwrap()),
+                    ..PcurveUse::new(pcurve_id.clone())
                 });
             }
         }

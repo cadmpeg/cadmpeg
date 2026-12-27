@@ -749,10 +749,7 @@ mod tests {
     #[test]
     fn substitute_keeps_a_quoted_reference() {
         let parameter = ParameterId::try_from("test:query:parameter#w".to_owned()).unwrap();
-        let reference = ParameterRef {
-            target: RefTarget::Parameter(parameter),
-            through: None,
-        };
+        let reference = ParameterRef::new(RefTarget::Parameter(parameter));
         let text = r#"if($0 > 0[mm], "$0", "ok")"#;
         assert_eq!(
             substitute(text, &[reference], &CadIr::empty()),

@@ -1075,13 +1075,11 @@ fn body_layers_and_visibility_cover_every_region_shape_item() {
     ir.geometry.regions.push(region);
     ir.geometry.bodies[0].visible = Some(false);
     ir.model.presentation_layers.push(PresentationLayer {
-        id: LayerId::mint("test:model:layer#body").expect("identity grammar"),
-        name: "all body regions".into(),
-        parent: None,
-        description: None,
-        visible: None,
         items: std::collections::BTreeSet::from([PresentationItem::Body { body }.into()]),
-        native_ref: None,
+        ..PresentationLayer::new(
+            LayerId::mint("test:model:layer#body").expect("identity grammar"),
+            "all body regions".into(),
+        )
     });
 
     let bytes = written_step(&ir, StepSchema::Ap214).0;
@@ -1340,13 +1338,12 @@ fn point_presentation_layer_writes_the_cartesian_point_carrier() {
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     let point = ir.geometry.points[0].id.clone();
     ir.model.presentation_layers.push(PresentationLayer {
-        id: LayerId::mint("test:model:layer#point".to_string()).expect("identity grammar"),
-        name: "point layer".to_string(),
-        parent: None,
         description: Some("standalone points".to_string()),
-        visible: None,
         items: std::collections::BTreeSet::from([PresentationItem::Point { point }.into()]),
-        native_ref: None,
+        ..PresentationLayer::new(
+            LayerId::mint("test:model:layer#point".to_string()).expect("identity grammar"),
+            "point layer".to_string(),
+        )
     });
 
     let (text, report) = written_step(&ir, StepSchema::Ap214);
@@ -1417,11 +1414,6 @@ fn presentation_layer_round_trips_product_occurrence_and_pmi_items() {
         source_settings: NativeOptions::new(),
     });
     ir.model.presentation_layers.push(PresentationLayer {
-        id: LayerId::mint("test:model:layer#mixed").expect("identity grammar"),
-        name: "mixed layer".into(),
-        parent: None,
-        description: None,
-        visible: None,
         items: std::collections::BTreeSet::from([
             PresentationItem::Product {
                 product: parent_product,
@@ -1430,7 +1422,10 @@ fn presentation_layer_round_trips_product_occurrence_and_pmi_items() {
             PresentationItem::Occurrence { occurrence: child }.into(),
             PresentationItem::Pmi { annotation }.into(),
         ]),
-        native_ref: None,
+        ..PresentationLayer::new(
+            LayerId::mint("test:model:layer#mixed").expect("identity grammar"),
+            "mixed layer".into(),
+        )
     });
 
     let mut bytes = Vec::new();

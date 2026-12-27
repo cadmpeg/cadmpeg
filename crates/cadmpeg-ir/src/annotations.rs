@@ -763,7 +763,7 @@ impl Annotations {
         use std::cmp::Ordering;
         use std::collections::{HashMap, HashSet};
 
-        use crate::index::FastBuildHasher;
+        use crate::identity_hash::FastBuildHasher;
 
         let mut ids = self
             .provenance

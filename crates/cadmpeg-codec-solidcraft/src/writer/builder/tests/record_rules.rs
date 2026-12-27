@@ -329,23 +329,23 @@ fn a_new_body_takes_its_name_from_the_feature_that_made_it() {
                 generator: None,
                 index: Some(0),
             }),
-            native: None,
+            ..NameEntry::new()
         }),
     );
     delta.records.bodies = vec![unproduced.clone(), made.clone()];
     ir.design.evaluations.push(Evaluation {
-        id: "synthetic:test:evaluation#extrude".try_into().unwrap(),
-        scope: ir.design.scopes[0].definition.clone(),
-        configuration: None,
-        of: Evaluated::State(Position::After(Member::Feature(design::feature_id(
-            "Extrude",
-        )))),
-        status: EvaluationStatus::Current,
         content: Some(StateContent {
             base: StateBase::Empty,
             delta,
         }),
-        native_ref: None,
+        ..Evaluation::new(
+            "synthetic:test:evaluation#extrude".try_into().unwrap(),
+            ir.design.scopes[0].definition.clone(),
+            Evaluated::State(Position::After(Member::Feature(design::feature_id(
+                "Extrude",
+            )))),
+            EvaluationStatus::Current,
+        )
     });
     let delete = |id| {
         let mut ir = ir.clone();
@@ -357,10 +357,8 @@ fn a_new_body_takes_its_name_from_the_feature_that_made_it() {
             &mut ir,
             "Remove",
             FeatureOperation::DeleteBodies(Box::new(DeleteBodies {
-                bodies,
                 retain: Some(Retention::DeleteSelected),
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
+                ..DeleteBodies::new(bodies)
             })),
         );
         document(&ir, Encoding::Json, None)
@@ -388,13 +386,6 @@ fn a_suppressed_import_takes_no_body_name() {
     );
     design::feature(&mut ir, "Import").suppressed = Some(Dimension::Literal(true));
     ir.design.evaluations.push(Evaluation {
-        id: "synthetic:test:evaluation#import".try_into().unwrap(),
-        scope: ir.design.scopes[0].definition.clone(),
-        configuration: None,
-        of: Evaluated::State(Position::After(Member::Feature(design::feature_id(
-            "Import",
-        )))),
-        status: EvaluationStatus::Current,
         content: Some(StateContent {
             base: StateBase::Empty,
             delta: StateDelta {
@@ -402,7 +393,14 @@ fn a_suppressed_import_takes_no_body_name() {
                 ..Default::default()
             },
         }),
-        native_ref: None,
+        ..Evaluation::new(
+            "synthetic:test:evaluation#import".try_into().unwrap(),
+            ir.design.scopes[0].definition.clone(),
+            Evaluated::State(Position::After(Member::Feature(design::feature_id(
+                "Import",
+            )))),
+            EvaluationStatus::Current,
+        )
     });
     let pad = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]];
     design::push_sketch(
@@ -640,7 +638,7 @@ fn a_look_is_written_on_its_body_and_on_its_named_face() {
                 generator: None,
                 index: None,
             }),
-            native: None,
+            ..NameEntry::new()
         },
     );
     ir.design.names = NameTable::from(names);

@@ -6,10 +6,9 @@ use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::geometry::analytic::LineCurve;
-use cadmpeg_ir::geometry::revolved::RevolvedForm;
-use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry, SurfaceGeometry};
+use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::{CoedgeId, CurveId, EdgeId, LoopId, VertexId};
-use cadmpeg_ir::index::{ModelIndex, StandardIndex};
+use cadmpeg_ir::index::StandardIndex;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::topology::band_seam::BandSeam;
 use cadmpeg_ir::topology::{
@@ -17,7 +16,7 @@ use cadmpeg_ir::topology::{
 };
 
 use super::{
-    chained, coedge_trace, is_bare_ring, joint_tolerance, parameter_line, position, Line, Trace,
+    is_bare_ring, parameter_line, position, stated_write_tolerance, FaceChart, Path, Trace,
 };
 
 pub(in crate::writer) struct Seam {
@@ -78,12 +77,11 @@ impl Band {
 
 pub(super) fn seam(
     ctx: &DecodeContext<'_>,
-    index: &ModelIndex<'_>,
+    chart: &FaceChart<'_>,
     face: &Face,
-    surface: &SurfaceGeometry,
-    form: &RevolvedForm,
     face_loops: &[Vec<&Coedge>],
 ) -> Result<Option<(Vec<Trace>, Band)>, ResourceLimit> {
+    let index = chart.index;
     let [first, second] = face_loops else {
         return Ok(None);
     };
@@ -108,7 +106,7 @@ pub(super) fn seam(
     let (Some(from), Some(to)) = (position(index, &vertex_a), position(index, &vertex_b)) else {
         return Ok(None);
     };
-    let tolerance = joint_tolerance(index.ir());
+    let tolerance = stated_write_tolerance(None, index.ir());
     let chord = to.vector_from(from);
     let length = chord.norm();
     let direction = Vector3::new(chord.x / length, chord.y / length, chord.z / length);
@@ -143,32 +141,33 @@ pub(super) fn seam(
         return Ok(None);
     };
     let carried = SolvedCurveGeometry::Line(line);
-    let Some(outward) = parameter_line(form, &carried, [0.0, length]) else {
+    let Some(outward) = parameter_line(&chart.form, &carried, [0.0, length]) else {
         return Ok(None);
     };
     let carried = CurveGeometry::Solved(carried);
     let admission = EvaluationAdmission::Write(ctx);
-    if !outward.follows(admission, index, surface, &carried, tolerance)? {
+    if !outward.follows(admission, index, chart.surface, &carried, tolerance)? {
         return Ok(None);
     }
-    let seam_trace = |coedge: &CoedgeId, sense: Sense| Line {
+    let seam_trace = |coedge: &CoedgeId, sense: Sense| Trace {
         coedge: coedge.clone(),
         sense,
-        image: outward,
+        tolerance,
+        path: Path::Line(outward),
     };
-    let (Ok(trace_a @ Trace::Line(_)), Ok(trace_b @ Trace::Line(_))) = (
-        coedge_trace(ctx, index, surface, form, ring_a)?,
-        coedge_trace(ctx, index, surface, form, ring_b)?,
-    ) else {
+    let (Ok(trace_a), Ok(trace_b)) = (chart.trace(ctx, ring_a)?, chart.trace(ctx, ring_b)?) else {
         return Ok(None);
     };
+    if !trace_a.is_line() || !trace_b.is_line() {
+        return Ok(None);
+    }
     let traced = vec![
         trace_a,
-        Trace::Line(seam_trace(&forward, Sense::Forward)),
+        seam_trace(&forward, Sense::Forward),
         trace_b,
-        Trace::Line(seam_trace(&reversed, Sense::Reversed)),
+        seam_trace(&reversed, Sense::Reversed),
     ];
-    let Some(chain) = chained(index.ir(), form, traced) else {
+    let Ok(chain) = chart.chained(traced) else {
         return Ok(None);
     };
     let edge = Edge {
