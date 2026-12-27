@@ -10,6 +10,7 @@ use super::selections::{
 };
 use super::{is_class_token, CLASS_MARKER, NAME_MARKER};
 use crate::classification::{native_object_class, FeatureClass, NativeClassKind};
+use crate::framed_string::MARKER as STRING_MARKER;
 use crate::history::literals::parse_point3_mm;
 use crate::history::literals::{
     parse_dimension_display_length, valid_direction, valid_plane_frame, DisplayNumber,
@@ -2607,7 +2608,7 @@ fn frame_origin_contains_string(bytes: &[u8]) -> bool {
     let Some(origin) = bytes.get(..matrix_plane::NORMAL) else {
         return false;
     };
-    memchr::memmem::find_iter(origin, b"\xff\xfe\xff").any(|offset| {
+    memchr::memmem::find_iter(origin, &STRING_MARKER).any(|offset| {
         let Some(&count) = origin.get(offset + 3) else {
             return false;
         };

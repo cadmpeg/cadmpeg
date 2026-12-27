@@ -4,6 +4,7 @@ use cadmpeg_core::decode::View;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::scalars::LaneObjects;
+use crate::framed_string::MARKER as STRING_MARKER;
 use crate::layout::{wrap_scalar_compact as compact, wrap_scalar_expanded as expanded};
 use crate::loss::SldprtLossCode;
 use crate::records::{indexed_features, FeatureHistory, FeatureInputLane};
@@ -45,7 +46,7 @@ fn scalar(bytes: &[u8]) -> Option<f64> {
 
 fn object_scalar(object: &[u8]) -> Option<f64> {
     let count = usize::from(*object.get(5)?);
-    if count == 0xff || object.get(2..5)? != [0xff, 0xfe, 0xff] {
+    if count == 0xff || object.get(2..5)? != STRING_MARKER {
         return None;
     }
     scalar(object.get(6 + count * 2..)?)

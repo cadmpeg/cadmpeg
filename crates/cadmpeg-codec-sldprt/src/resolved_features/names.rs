@@ -2,6 +2,7 @@
 
 use super::{is_class_token, NAME_MARKER};
 use crate::declaration::{schema_one_declarations, Declaration};
+use crate::framed_string::MARKER as STRING_MARKER;
 use crate::records::ObjectId;
 use crate::records::{FeatureInputClass, FeatureInputName, FeatureInputOperandKind};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
@@ -193,7 +194,7 @@ fn name_class_token(payload: &[u8]) -> Option<u16> {
         if !is_class_token(token) {
             return None;
         }
-        if payload.get(token_offset + 2..token_offset + 5) != Some(&[0xff, 0xfe, 0xff]) {
+        if payload.get(token_offset + 2..token_offset + 5) != Some(&STRING_MARKER) {
             return None;
         }
         let units = usize::from(*payload.get(token_offset + 5)?);

@@ -6,6 +6,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use super::scalars::FeatureObjects;
 use crate::carchive::rules::feature::opens_with_tail_marker;
 use crate::declaration::declaration_at;
+use crate::framed_string::text_range;
 use crate::layout::feature_object_block_tail as block_tail;
 use crate::layout::split_first_surface_identity_short as identity;
 use crate::layout::split_surface_prefix as prefix;
@@ -147,11 +148,9 @@ fn read_prefix<'a>(
     let bytes = payload.get(..end)?;
     let mut found = None;
     for string in start..end {
-        if bytes.get(string..string.checked_add(3)?) != Some(&[0xff, 0xfe, 0xff]) {
+        let Some(tail) = text_range(bytes, string).map(|text| text.end) else {
             continue;
-        }
-        let length = usize::from(*bytes.get(string + 3)?);
-        let tail = string.checked_add(4 + 2 * length)?;
+        };
         if !bytes
             .get(tail.checked_add(block_tail::MARKER)?..tail.checked_add(block_tail::SLOT)?)
             .is_some_and(opens_with_tail_marker)

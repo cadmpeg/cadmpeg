@@ -365,6 +365,8 @@ const MARK_RECORD_CLASS: &str = "moPMarkRecord_c";
 const TAG_LEN: usize = 2;
 
 const LONG_TAG_LEN: usize = 6;
+/// The marker, schema and name length before the name of a class declaration.
+const DECLARATION_HEAD: usize = 6;
 
 const OPENING_BYTES: usize = 6;
 
@@ -3242,19 +3244,54 @@ impl<'b> Reader<'b> {
     /// The class that a class tag at `at` names: a u16 with bit 15 set, or
     /// u16 `0x7fff` and a u32 with bit 31 set.
     pub(crate) fn tagged_class_at(&self, at: usize) -> Option<&Arc<str>> {
+        self.known.get(&self.class_tag_at(at)?)
+    }
+
+    /// The map index that the class tag at `at` names.
+    pub(crate) fn class_tag_at(&self, at: usize) -> Option<u32> {
         let word = self.pu16(at).ok()?;
-        let index = if word == 0x7fff {
-            let long = self.pu32(at + 2).ok()?;
-            if long & 0x8000_0000 == 0 {
-                return None;
-            }
-            long & 0x7fff_ffff
-        } else if word & 0x8000 != 0 && word != 0xffff {
-            u32::from(word & 0x7fff)
+        if word == LONG_TAG_WORD {
+            let long = self.pu32(at + TAG_LEN).ok()?;
+            (long & LONG_CLASS_TAG_BIT != 0).then_some(long & !LONG_CLASS_TAG_BIT)
         } else {
-            return None;
+            (word & CLASS_TAG_BIT != 0 && word != u16::MAX)
+                .then_some(u32::from(word & !CLASS_TAG_BIT))
+        }
+    }
+
+    /// The map index that the back-reference at `at` names: a non-zero u16
+    /// with bit 15 clear, or u16 `0x7fff` and a u32 with bit 31 clear.
+    pub(crate) fn back_ref_at(&self, at: usize) -> Option<u32> {
+        let word = self.pu16(at).ok()?;
+        let (index, class_bit) = if word == LONG_TAG_WORD {
+            (self.pu32(at + TAG_LEN).ok()?, LONG_CLASS_TAG_BIT)
+        } else {
+            (u32::from(word), u32::from(CLASS_TAG_BIT))
         };
-        self.known.get(&index)
+        (index != 0 && index & class_bit == 0).then_some(index)
+    }
+
+    /// The class of the earlier object that the back-reference at `at` names.
+    pub(crate) fn back_ref_class(&self, at: usize) -> Option<&Arc<str>> {
+        self.objs.get(&self.back_ref_at(at)?)
+    }
+
+    /// Where the class tag or back-reference at `at` ends.
+    pub(crate) fn tag_end(&self, at: usize) -> usize {
+        at + if self.eq(at, &LONG_TAG_WORD.to_le_bytes()) {
+            LONG_TAG_LEN
+        } else {
+            TAG_LEN
+        }
+    }
+
+    /// Where the body of the object that opens at `at` starts: after its
+    /// class declaration or its class tag.
+    pub(crate) fn body_at(&self, at: usize) -> Res<usize> {
+        if self.eq(at, &[0xff; 2]) {
+            return Ok(at + DECLARATION_HEAD + usize::from(self.pu16(at + 4)?));
+        }
+        Ok(self.tag_end(at))
     }
 
     /// The little-endian f64 at `at`.

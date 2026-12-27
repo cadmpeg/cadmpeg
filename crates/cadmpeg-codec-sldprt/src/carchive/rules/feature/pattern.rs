@@ -5,8 +5,8 @@
 use super::axis::axistail;
 use super::dimension::DISPLAY;
 use super::{
-    body_selector, bodyhead, feature, isclass, item1, named_object_has_id, named_object_start,
-    next_named_object, objat, u32s, units_after_head, ver_or, BODY_SELECTOR_IDS, M12345,
+    bodyhead, feature, isclass, item1, named_object_has_id, named_object_start, next_named_object,
+    objat, selector_with_zero_words, u32s, units_after_head, ver_or, BODY_SELECTOR_IDS, M12345,
     PATTERN_INSTANCE_LIMIT, PMARK, REVOLVE_HEAD_REACH,
 };
 use crate::carchive::reader::WalkedEntity;
@@ -156,16 +156,6 @@ pub(super) fn pattern_body_count(list: &Ptr) -> Option<usize> {
         .then_some(entries.len())
 }
 
-/// One of a body pattern's two identifier rosters: a body selector whose last two words are
-/// zero.
-pub(super) fn pattern_body_ids(reader: &mut Reader<'_>) -> Res<Vec<V>> {
-    let (ids, _) = body_selector(reader)?;
-    if !reader.zeros(reader.p - 8, 8) {
-        return Err(bad("pattern body identifier zeros"));
-    }
-    Ok(ids)
-}
-
 /// The bytes before a body pattern's matrix index helper: the flag byte `1`, or u16 `0` and
 /// u32 `1`.
 const PATTERN_HELPER_FLAGS: [&[u8]; 2] = [&[1], &[0, 0, 1, 0, 0, 0]];
@@ -185,7 +175,7 @@ pub(super) fn pattern_body_block(
     body_count: usize,
 ) -> Res<Option<PatternBlock>> {
     let block = reader.attempt(|reader| {
-        let first = pattern_body_ids(reader)?;
+        let (first, _) = selector_with_zero_words(reader, "pattern body identifiers")?;
         let Some(flags) = PATTERN_HELPER_FLAGS.into_iter().find(|flags| {
             reader.eq(reader.p, flags)
                 && isclass(reader, reader.p + flags.len(), &["moMatrixIndexHelper_c"])
@@ -195,7 +185,7 @@ pub(super) fn pattern_body_block(
         };
         reader.skip(flags.len());
         reader.ptr(Some(&["moMatrixIndexHelper_c"]))?;
-        let second = pattern_body_ids(reader)?;
+        let (second, _) = selector_with_zero_words(reader, "pattern body identifiers")?;
         let helper_byte = reader.u8()?;
         let mut block = pattern_block(reader, "moCirPattern_c");
         if !isclass(reader, reader.p + block.length, &["suObList"])? {
@@ -217,7 +207,7 @@ pub(super) fn pattern_body_end(
     let Ok(width) = u32::try_from(expected_ids.len()) else {
         return Ok(None);
     };
-    if width == 0 || width > PATTERN_BODY_ID_LIMIT {
+    if width == 0 || width > BODY_SELECTOR_IDS {
         return Ok(None);
     }
     let end = reader.attempt(|reader| {
@@ -275,7 +265,6 @@ pub(super) fn pattern_body_end(
     Ok(end.ok())
 }
 
-const PATTERN_BODY_ID_LIMIT: u32 = 64;
 const PATTERN_BODY_ROW_LIMIT: u32 = 4096;
 const PATTERN_BODY_ROW_LEN: usize = 8;
 

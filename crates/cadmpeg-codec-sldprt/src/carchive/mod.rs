@@ -1048,20 +1048,7 @@ fn read_base_body(
 }
 
 fn expected_field_class(r: &mut reader::Reader<'_>, expected: &str) -> reader::Res<()> {
-    let saved = r.p;
-    let index = (|| {
-        let token = r.u16()?;
-        Ok::<_, reader::Stop>(if token == 0x7fff {
-            let long = r.u32()?;
-            (long & 0x8000_0000 != 0).then_some(long & 0x7fff_ffff)
-        } else if token != 0xffff && token & 0x8000 != 0 {
-            Some(u32::from(token & 0x7fff))
-        } else {
-            None
-        })
-    })();
-    r.p = saved;
-    if let Some(index) = index? {
+    if let Some(index) = r.class_tag_at(r.p) {
         if let Some(class) = r.known.get(&index) {
             if &**class != expected {
                 return Err(reader::bad("inconsistent imported field class"));

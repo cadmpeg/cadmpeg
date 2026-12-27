@@ -5,9 +5,10 @@ use super::super::reader::{bad, Reader, Res, V};
 use super::feature::dimension::{display_object_at, DISPLAY};
 use super::feature::extrusion_block::EXTRUSION_OVERLAP_VERSION;
 use super::feature::{
-    before_named_string, f64s, fill_rings_at, is76, isclass, list, objat, ver_or, FFFEFF,
+    before_named_string, f64s, fill_rings_at, is76, isclass, list, objat, ver_or,
 };
 use super::frame::{frame, frame_end};
+use crate::framed_string::MARKER as STRING_MARKER;
 use crate::layout::extrusion_start_block as extrusion_block;
 use crate::layout::favourite_drafted_block_lead as drafted_lead;
 pub(crate) fn favblock(reader: &Reader<'_>, pos: usize) -> Option<usize> {
@@ -68,7 +69,7 @@ fn led_string_flag(r: &Reader<'_>) -> bool {
         && r.pu32(word).is_ok_and(|flag| flag & 0x80 != 0)
         && r.eq(
             word + FAV_FLAG_WORD + FAV_FLAGGED_TAIL + FAV_STRING_LEAD,
-            &FFFEFF,
+            &STRING_MARKER,
         )
 }
 
@@ -243,7 +244,7 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
     if fl & FAV_VALUES_FLAG != 0
         && fl & 0x80 == 0
         && r.zeros(r.p, FAV_VALUES_AT)
-        && r.eq(name_at, &FFFEFF)
+        && r.eq(name_at, &STRING_MARKER)
     {
         // Zero bytes, five f64, zero bytes and a `CString`, then zero bytes up
         // to the next object.
@@ -277,7 +278,7 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
             return Ok(list(s));
         }
     }
-    if fl & 0x10080 == 0 && r.zeros(r.p, 6) && r.eq(r.p + 6, &FFFEFF) {
+    if fl & 0x10080 == 0 && r.zeros(r.p, 6) && r.eq(r.p + 6, &STRING_MARKER) {
         let q = r.p;
         r.skip(6);
         s.push(V::from(r.cstring()?));
@@ -339,11 +340,11 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
         }
     }
     if fl & 0x80 != 0 {
-        let lead = if r.eq(r.p + FAV_STRING_LEAD, &[0xff, 0xfe, 0xff]) {
+        let lead = if r.eq(r.p + FAV_STRING_LEAD, &STRING_MARKER) {
             FAV_STRING_LEAD
         } else {
             (FAV_STRING_LEAD..FAV_STRING_REACH)
-                .find(|&n| r.zeros(r.p, n) && r.eq(r.p + n, &[0xff, 0xfe, 0xff]))
+                .find(|&n| r.zeros(r.p, n) && r.eq(r.p + n, &STRING_MARKER))
                 .unwrap_or(FAV_STRING_LEAD)
         };
         r.skip(lead);

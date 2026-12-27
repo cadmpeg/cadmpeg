@@ -7,12 +7,13 @@ use super::super::reader::{
 };
 use super::feature::extrusion_block::EXTRUSION_OVERLAP_VERSION;
 use super::feature::{
-    f64s, flag_run_end, is76, isblob, isclass, isver, list, objat, two_handle_at, ver_or, FFFEFF,
-    M12345, SURFACE_BODY_HANDLE_REACH, TWO_HANDLE_RUN,
+    f64s, flag_run_end, is76, isblob, isclass, isver, list, objat, two_handle_at, ver_or, M12345,
+    SURFACE_BODY_HANDLE_REACH, TWO_HANDLE_RUN,
 };
 use super::refs::{handle_only, handle_only_at, refblock};
 use super::sketch;
 use crate::carchive::start_blocks::{START_SURFACE, START_VERTEX};
+use crate::framed_string::MARKER as STRING_MARKER;
 use crate::layout::from_end_spec_stamped_start as from_end;
 use crate::layout::up_to_surface_short_tail as surface_tail_short;
 use crate::sole::sole;
@@ -855,7 +856,7 @@ fn fromendspec_body(r: &mut Reader<'_>) -> Res<V> {
             let later = r.p + 20 + tail;
             let z = if r.zeros(r.p, 16)
                 && objat(r, r.p + 16 + tail)
-                && (!objat(r, later) || r.eq(later, &FFFEFF))
+                && (!objat(r, later) || r.eq(later, &STRING_MARKER))
             {
                 16
             } else {

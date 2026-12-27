@@ -11,7 +11,6 @@ mod body_move;
 mod bounding_box;
 pub(crate) mod dome;
 pub(crate) mod loft;
-pub(crate) mod pmark_close;
 pub(crate) mod wrap;
 pub(crate) use bounding_box::{bbox, bbox2};
 pub(crate) mod component_transform;
@@ -62,19 +61,6 @@ pub(super) const THREAD_FRAME_LEAD: usize = 2;
 /// stream of no declared version reads as the later layout.
 pub(crate) fn before_named_string(r: &Reader<'_>) -> bool {
     ver_or(r, u32::MAX) < NAMED_STRING_VERSION
-}
-
-const HANDLE_BLOCK_VERSION_MIN: u32 = 4400;
-
-/// `is_handle_block_version`: the version u32 of a handle block, which a file
-/// of any `swVersion` writes as the version of the data it holds, from
-/// [`HANDLE_BLOCK_VERSION_MIN`] up.
-pub(crate) fn is_handle_block_version(r: &Reader<'_>, p: usize) -> bool {
-    if p + 4 > r.len() {
-        return false;
-    }
-    r.pu32(p)
-        .is_ok_and(|x| (HANDLE_BLOCK_VERSION_MIN..=40000).contains(&x) && x % 100 == 0)
 }
 
 /// The zero bytes a body folder writes after its block: ten in a file whose
@@ -130,7 +116,7 @@ fn end_point_handle_len(r: &Reader<'_>, at: usize) -> Res<Option<usize>> {
         && r.zeros(at + first_gap, end_handle::FIRST_SENTINEL - first_gap)
         && r.eq(at + end_handle::FIRST_SENTINEL, &M12345)
         && r.pu32(at + end_handle::THIRD_ZERO)? == 0
-        && is_handle_block_version(r, at + end_handle::VERSION)
+        && isver(r, at + end_handle::VERSION)
         && r.zeros(at + last_gap, end_handle::LEN - last_gap);
     if !shaped {
         return Ok(None);
@@ -149,7 +135,7 @@ fn end_point_handle_len(r: &Reader<'_>, at: usize) -> Res<Option<usize>> {
 
 fn bbox_bodies(r: &mut Reader<'_>) -> Res<V> {
     let count = r.u16()?;
-    if count == 0 || count > 64 {
+    if count == 0 || u32::from(count) > BODY_SELECTOR_IDS {
         return Err(bad("bbox body count"));
     }
     let mut bodies = Vec::new();
@@ -162,11 +148,7 @@ fn bbox_bodies(r: &mut Reader<'_>) -> Res<V> {
             V::None
         });
     }
-    let count = r.u32()?;
-    if count > 4096 {
-        return Err(bad("bbox body id count"));
-    }
-    let ids = u32s(r, count)?;
+    let ids = body_id_list(r)?;
     let words = u32s(r, 4)?;
     Ok(V::map([
         ("bodies", V::from(bodies)),
@@ -348,11 +330,14 @@ fn cut_item_property_count(r: &Reader<'_>, short: bool) -> Res<Option<(usize, u3
     while words < at + MAX_CUT_ITEM_LEAD_ZEROS && words < r.len() && r.byte(words)? == 0 {
         words += 1;
     }
-    if words + U32_LEN + FFFEFF.len() > r.len() {
+    if words + U32_LEN + STRING_MARKER.len() > r.len() {
         return Ok(None);
     }
     let properties = r.pu32(words)?;
-    if properties == 0 || properties > MAX_CUT_ITEM_PROPERTIES || !r.eq(words + U32_LEN, &FFFEFF) {
+    if properties == 0
+        || properties > MAX_CUT_ITEM_PROPERTIES
+        || !r.eq(words + U32_LEN, &STRING_MARKER)
+    {
         return Ok(None);
     }
     Ok(Some((words, properties)))
@@ -388,7 +373,7 @@ fn sheet_metal_flags(r: &mut Reader<'_>) -> Res<()> {
     r.skip(sheet_flags::LEN);
     if ver_or(r, 0) >= 20000
         && r.zeros(r.p, std::mem::size_of::<u32>())
-        && r.eq(r.p + std::mem::size_of::<u32>(), &FFFEFF)
+        && r.eq(r.p + std::mem::size_of::<u32>(), &STRING_MARKER)
     {
         r.skip(std::mem::size_of::<u32>());
     }
@@ -561,7 +546,7 @@ fn declared_class_start(reader: &Reader<'_>, end: usize) -> Res<Option<usize>> {
 /// The start of the named object whose name `CString` starts at `cursor`: the object's class tag, the tag of
 /// `moNodeName_c`, then the `CString`. With `declared`, the class can also be a class declaration.
 fn named_object_start(reader: &Reader<'_>, cursor: usize, declared: bool) -> Res<Option<usize>> {
-    if !reader.eq(cursor, &FFFEFF) {
+    if !reader.eq(cursor, &STRING_MARKER) {
         return Ok(None);
     }
     let (Some(first_at), Some(node_at)) = (cursor.checked_sub(4), cursor.checked_sub(2)) else {
@@ -1206,9 +1191,10 @@ use super::endspec::{
 };
 use super::favhandle::view_frames_end;
 use super::frame::{frame, frame_end};
-use super::refs::{pmark_guid_refs_at, refblock};
+use super::refs::{pmark_close_refs_at, refblock};
 use super::{contact, ctx, sketch};
 use crate::declaration::{declaration_at, Declaration, LONGEST_NAME};
+use crate::framed_string::MARKER as STRING_MARKER;
 use crate::layout::bend_block_trailer as bend_trailer;
 use crate::layout::bend_flange_block_lead as flange_lead;
 use crate::layout::bend_table_axes_end as table_axes_end;
@@ -1256,8 +1242,6 @@ use crate::layout::sketch_dimension_parameter_trailer_before_10000 as trailer_be
 
 use crate::layout::ui_bend_trailer as ui_trailer;
 use crate::layout::weldment_feature_own_bytes as weldment_own;
-
-pub(crate) const FFFEFF: [u8; 3] = [0xff, 0xfe, 0xff];
 
 pub(crate) const UCS: &[&str] = &[
     "moUnitComponent_c",
@@ -1355,7 +1339,7 @@ pub(crate) fn named(r: &mut Reader<'_>) -> Res<V> {
     if ver_or(r, u32::MAX) >= NAMED_WORD_VERSION {
         r.u32()?;
     }
-    let has_string = r.eq(r.p, &FFFEFF);
+    let has_string = r.eq(r.p, &STRING_MARKER);
     if has_string == before_named_string(r) {
         r.layout_assumptions.push(format!(
             "named-object header: assume CString present={has_string} from the record bytes"
@@ -1382,15 +1366,9 @@ pub(crate) fn named(r: &mut Reader<'_>) -> Res<V> {
 /// `tailat`: the end of the block's +55 string when the block tail's
 /// marks follow it.
 pub(crate) fn tailat(r: &Reader<'_>, s: usize) -> Res<Option<usize>> {
-    if !r.eq(s, &[0xff, 0xfe, 0xff]) {
-        return Ok(None);
-    }
-    let n = usize::from(r.byte(s + 3)?);
-    let e = s + 4 + 2 * n;
-    Ok(
-        (r.b.get(e..).is_some_and(opens_with_tail_marker) && r.eq(e + 54, &[0x02, 0x00]))
-            .then_some(e),
-    )
+    Ok(r.cstring_end(s).filter(|&e| {
+        r.b.get(e..).is_some_and(opens_with_tail_marker) && r.eq(e + 54, &[0x02, 0x00])
+    }))
 }
 
 /// Whether `bytes` opens with a block tail marker: a byte `0` or `1`, then
@@ -1405,9 +1383,7 @@ const FEATURE_MESSAGE_REACH: usize = 32;
 /// The tail string of a feature block that opens with a group identifier
 /// (u32 `100000` + *k*), zero bytes and 35 or 37 fixed bytes.
 fn grouped_block_tail(r: &Reader<'_>, class: &str) -> Res<Option<usize>> {
-    if !(GROUP_IDENTIFIER_BASE..GROUP_IDENTIFIER_BASE + GROUP_IDENTIFIER_SPAN)
-        .contains(&r.pu32(r.p)?)
-    {
+    if contour_group_at(r, r.p).is_none() {
         return Ok(None);
     }
     let at = r.p + 4;
@@ -1437,7 +1413,6 @@ pub(crate) fn word_lead_at(r: &Reader<'_>, at: usize) -> bool {
 const BLOCK_TAIL_RECORD: usize = 64;
 const BLOCK_TAIL_ZEROS: [usize; 5] = [12, 14, 10, 16, 8];
 const BLOCK_ZERO_RUN: usize = 12;
-const GROUP_IDENTIFIER_SPAN: u32 = 64;
 
 /// A feature block's rebuild message after its zero run: a non-zero u32
 /// code, a byte `1` and a `CString` that the block's tail string follows 30
@@ -1451,11 +1426,13 @@ fn feature_message(r: &Reader<'_>) -> Res<Option<(usize, usize)>> {
         if q + 9 > r.len() {
             break;
         }
-        if r.pu32(q)? == 0 || r.byte(q + 4)? != 1 || !r.eq(q + 5, &[0xff, 0xfe, 0xff]) {
+        if r.pu32(q)? == 0 || r.byte(q + 4)? != 1 {
             continue;
         }
         let at = q + 5;
-        let end = at + 4 + 2 * usize::from(r.byte(at + 3)?);
+        let Some(end) = r.cstring_end(at) else {
+            continue;
+        };
         if tailat(r, end + FEATURE_MESSAGE_TAIL)?.is_some() {
             return Ok(Some((at, end)));
         }
@@ -2130,12 +2107,15 @@ pub(crate) fn bodyhead(reader: &mut Reader<'_>, class: &str) -> Res<V> {
     Ok(head)
 }
 
+/// Whether the u32 at `p` is a version of the data that a record holds.
 pub(crate) fn isver(r: &Reader<'_>, p: usize) -> bool {
-    if p + 4 > r.len() {
-        return false;
-    }
-    r.pu32(p)
-        .is_ok_and(|x| (VERSION_MIN..=VERSION_MAX).contains(&x) && x % 100 == 0)
+    r.pu32(p).is_ok_and(is_version)
+}
+
+/// Whether `word` is a version of the data that a record holds. A record in a
+/// file of any `swVersion` can hold data of an earlier version.
+pub(crate) fn is_version(word: u32) -> bool {
+    VERSIONS.contains(&word) && word.is_multiple_of(100)
 }
 
 /// The end of a `moContourChooser_c` list: two zero bytes, or none when an
@@ -2147,8 +2127,7 @@ pub(crate) fn chooser_end(r: &mut Reader<'_>, what: &str) -> Res<()> {
     Ok(())
 }
 
-const VERSION_MIN: u32 = 7000;
-const VERSION_MAX: u32 = 40000;
+const VERSIONS: std::ops::RangeInclusive<u32> = 3000..=40000;
 
 pub(crate) fn objat(r: &Reader<'_>, q: usize) -> bool {
     if q + 2 > r.len() {
@@ -2223,12 +2202,12 @@ pub(crate) fn isclass(reader: &Reader<'_>, at: usize, names: &[&str]) -> Res<boo
 
 pub(crate) fn ftrlink(r: &mut Reader<'_>, c: &str) -> Res<V> {
     r.ptr(None)?;
-    if r.pu32(r.p)? == GROUP_IDENTIFIER_BASE && r.zeros(r.p + 4, 8) {
+    if contour_group_at(r, r.p) == Some(0) && r.zeros(r.p + 4, 8) {
         // A group identifier and eight zero bytes end the link.
         r.skip(12);
         return Ok(V::List(Vec::new()));
     }
-    if r.eq(r.p, &[0, 0]) && r.pu32(r.p + 2)? == GROUP_IDENTIFIER_BASE && r.zeros(r.p + 6, 8) {
+    if r.eq(r.p, &[0, 0]) && contour_group_at(r, r.p + 2) == Some(0) && r.zeros(r.p + 6, 8) {
         // u16 `0`, the group identifier and eight zero bytes end the link.
         r.skip(14);
         return Ok(V::List(Vec::new()));
@@ -2255,7 +2234,17 @@ pub(crate) fn ftrlink(r: &mut Reader<'_>, c: &str) -> Res<V> {
     Ok(V::List(run))
 }
 
-const GROUP_IDENTIFIER_BASE: u32 = 100_000;
+pub(crate) const GROUP_ID_BASE: u32 = 100_000;
+const CONTOUR_GROUP_LIMIT: u32 = 4096;
+
+/// The *k* of the contour group identifier at `at`, u32 `100000` + *k*. The
+/// same word before a group block counts its groups.
+pub(crate) fn contour_group_at(r: &Reader<'_>, at: usize) -> Option<u32> {
+    r.pu32(at)
+        .ok()?
+        .checked_sub(GROUP_ID_BASE)
+        .filter(|&k| k <= CONTOUR_GROUP_LIMIT)
+}
 
 const PER_BODY_CHOOSERS: &[&str] = &[
     "moPerBodyChooserData_c",
@@ -2797,7 +2786,7 @@ pub(crate) fn compface(r: &mut Reader<'_>) -> Res<V> {
         return Ok(V::from(entity));
     }
     r.u8()?;
-    if r.eq(r.p, &FFFEFF) {
+    if r.eq(r.p, &STRING_MARKER) {
         r.cstring()?;
     }
     Ok(V::from(r.ptr(None)?))
@@ -2812,7 +2801,7 @@ pub(crate) fn compedge(r: &mut Reader<'_>) -> Res<V> {
         return Ok(V::from(entity));
     }
     r.u8()?;
-    if r.eq(r.p, &FFFEFF) {
+    if r.eq(r.p, &STRING_MARKER) {
         r.cstring()?;
     }
     let e = r.ptr(None)?;
@@ -2867,7 +2856,7 @@ pub(crate) fn histitem(r: &mut Reader<'_>) -> Res<V> {
     r.u32()?;
     r.u32()?;
     r.u32()?;
-    if !before_named_string(r) || r.eq(r.p, &FFFEFF) {
+    if !before_named_string(r) || r.eq(r.p, &STRING_MARKER) {
         r.cstring()?;
     }
     Ok(V::from(r.ptr(None)?))
@@ -2967,7 +2956,7 @@ fn mate_body(r: &mut Reader<'_>, c: &str) -> Res<V> {
     }
     // No list: the mate's eight zero bytes and its analysis data follow.
     let unlisted = r.zeros(r.p, 8) && isclass(r, r.p + 8, &["moMateAnalysisData_c"])?;
-    let listless = unlisted || (r.zeros(r.p, 16) && r.eq(r.p + 16, &FFFEFF));
+    let listless = unlisted || (r.zeros(r.p, 16) && r.eq(r.p + 16, &STRING_MARKER));
     if !(listless || (r.zeros(r.p, 2) && objat(r, r.p + 6))) {
         let Some(k) = (r.p..r.p + MATE_GAP).find(|&q| {
             r.zeros(q, 2)
@@ -3137,13 +3126,7 @@ pub(crate) fn profile(r: &mut Reader<'_>, c: &str) -> Res<V> {
         .last_class()
         .map_or_else(|| c.to_owned(), |c| c.to_string());
     let mut n = feature(r, c)?;
-    let chooser_at = r.p
-        + 12
-        + if r.eq(r.p + 10, &LONG_REF_MARK) {
-            LONG_REF_EXTRA
-        } else {
-            0
-        };
+    let chooser_at = r.tag_end(r.p + 10);
     if r.zeros(r.p, 6) && !r.zeros(r.p + 6, 4) && isclass(r, chooser_at, &["moContourChooser_c"])? {
         r.skip(6);
         r.u32()?;
@@ -3251,7 +3234,7 @@ pub(crate) fn parameter(r: &mut Reader<'_>, integer: bool) -> Res<V> {
             }
             Some(r.pu32(q + 3)?)
         };
-        let Some(j) = r.find(&FFFEFF, r.p, r.p + 2000) else {
+        let Some(j) = r.find(&STRING_MARKER, r.p, r.p + 2000) else {
             return Err(bad("feature dim placement: no string"));
         };
         if let Some(q) = (r.p..j).find(|&q| {
@@ -3280,13 +3263,13 @@ pub(crate) fn parameter(r: &mut Reader<'_>, integer: bool) -> Res<V> {
         } else {
             262
         };
-        if !r.eq(r.p + l, &FFFEFF) && r.eq(r.p + 262, &FFFEFF) {
+        if !r.eq(r.p + l, &STRING_MARKER) && r.eq(r.p + 262, &STRING_MARKER) {
             l = 262;
         }
         r.skip(l);
-        if !r.eq(r.p, &FFFEFF)
+        if !r.eq(r.p, &STRING_MARKER)
             && r.eq(r.p, &[1, 0, 0, 0, 1, 0, 0, 0])
-            && r.eq(r.p + PLACEMENT_VALUE_BLOCK, &FFFEFF)
+            && r.eq(r.p + PLACEMENT_VALUE_BLOCK, &STRING_MARKER)
         {
             // u32 `1`, u32 `1` and the value again before the string.
             r.skip(PLACEMENT_VALUE_BLOCK);
@@ -3295,7 +3278,7 @@ pub(crate) fn parameter(r: &mut Reader<'_>, integer: bool) -> Res<V> {
         if objat(r, r.p)
             && !(PLACEMENT_GAPS
                 .into_iter()
-                .any(|gap| r.eq(r.p + gap, &FFFEFF)))
+                .any(|gap| r.eq(r.p + gap, &STRING_MARKER)))
         {
             let object = r.ptr(None)?;
             record(r, entry.as_ref(), &name, &val, value_at, oid);
@@ -3308,7 +3291,7 @@ pub(crate) fn parameter(r: &mut Reader<'_>, integer: bool) -> Res<V> {
         }
         let gap = PLACEMENT_GAPS
             .into_iter()
-            .find(|&gap| r.eq(r.p + gap, &FFFEFF))
+            .find(|&gap| r.eq(r.p + gap, &STRING_MARKER))
             .unwrap_or(PLACEMENT_GAPS[0]);
         r.skip(gap);
         r.cstring()?;
@@ -3507,13 +3490,7 @@ fn scaled_bodies(r: &mut Reader<'_>) -> Res<()> {
         if bodies != 0 {
             r.ptr(None)?;
         }
-        let count = r.u32()?;
-        if count > BODY_SELECTOR_IDS {
-            return Err(bad("scale body id count"));
-        }
-        for _ in 0..count {
-            r.u32()?;
-        }
+        body_id_list(r)?;
         if list == lists && r.p == r.len() {
             return Ok(());
         }
@@ -3532,18 +3509,18 @@ fn scaled_bodies(r: &mut Reader<'_>) -> Res<()> {
 /// A body head's `g == 1` continuation: u32 count and that many body ids,
 /// then X, two u32, e and the u16 `x`, which it returns.
 fn body_ids(r: &mut Reader<'_>) -> Res<u16> {
-    let k = r.u32()?;
-    if k > 4096 {
-        return Err(bad("body id count"));
-    }
-    for _ in 0..k {
-        r.u32()?;
-    }
-    r.u32()?;
-    r.u32()?;
-    r.u32()?;
+    body_selector(r)?;
     r.u32()?;
     r.u16()
+}
+
+/// A list of body identifiers: a u32 count and that many u32.
+pub(crate) fn body_id_list(r: &mut Reader<'_>) -> Res<Vec<V>> {
+    let count = r.u32()?;
+    if count > BODY_SELECTOR_IDS {
+        return Err(bad("body identifier count"));
+    }
+    u32s(r, count)
 }
 
 /// The bytes of a body selector after its identifiers: three u32 words.
@@ -3553,19 +3530,27 @@ const BODY_SELECTOR_TAIL: usize = 12;
 /// many u32 identifiers and three u32 words, the first the i32 `-1`, `0` or an
 /// identifier. Gives the identifiers and the words.
 pub(crate) fn body_selector(r: &mut Reader<'_>) -> Res<(Vec<V>, [V; 3])> {
-    let count = r.u32()?;
-    if count > BODY_SELECTOR_IDS {
-        return Err(bad("body selector count"));
-    }
-    let ids = u32s(r, count)?;
+    let ids = body_id_list(r)?;
     let mut word = || r.u32().map(V::from);
     Ok((ids, [word()?, word()?, word()?]))
 }
 
-/// The bytes of the body selector at `at`, where its count is from one to
-/// `most`.
-pub(crate) fn body_selector_len(r: &Reader<'_>, at: usize, most: u32) -> Option<usize> {
-    let count = r.pu32(at).ok().filter(|count| (1..=most).contains(count))?;
+/// A body selector whose last two words are `0`; gives its identifiers and
+/// its first word.
+fn selector_with_zero_words(r: &mut Reader<'_>, what: &str) -> Res<(Vec<V>, V)> {
+    let (ids, [word, zeros @ ..]) = body_selector(r)?;
+    if zeros != [V::from(0_u32), V::from(0_u32)] {
+        return Err(bad(what));
+    }
+    Ok((ids, word))
+}
+
+/// The bytes of the body selector at `at`, where it holds an identifier.
+pub(crate) fn body_selector_len(r: &Reader<'_>, at: usize) -> Option<usize> {
+    let count = r
+        .pu32(at)
+        .ok()
+        .filter(|count| (1..=BODY_SELECTOR_IDS).contains(count))?;
     Some(4 + 4 * usize::try_from(count).ok()? + BODY_SELECTOR_TAIL)
 }
 
@@ -3576,8 +3561,7 @@ pub(crate) fn bodies_with_selectors(r: &mut Reader<'_>) -> Res<Vec<Ptr>> {
     let mut bodies = Vec::new();
     for index in 0..count {
         if index != 0 && !objat(r, r.p) {
-            let selector =
-                body_selector_len(r, r.p, BODY_SELECTOR_IDS).filter(|len| objat(r, r.p + len));
+            let selector = body_selector_len(r, r.p).filter(|len| objat(r, r.p + len));
             r.skip(selector.unwrap_or(0));
         }
         bodies.push(r.ptr(None)?);
@@ -3835,7 +3819,7 @@ const INK_VIEW_FIELDS: usize = 93;
 
 pub(crate) fn inkview(r: &mut Reader<'_>) -> Res<V> {
     let mut n = feature(r, "moInkMarkupView_c")?;
-    if r.p >= 4 && r.eq(r.p - 4, &FFFEFF) {
+    if r.p >= 4 && r.eq(r.p - 4, &STRING_MARKER) {
         let k = r.byte(r.p - 1)?;
         r.skip(2 * usize::from(k));
     }
@@ -3869,13 +3853,10 @@ pub(crate) fn perbody(r: &mut Reader<'_>) -> Res<V> {
     let n = r.u16()?;
     let mut refs = Vec::new();
     for _ in 0..n {
-        let word = r.pu16(r.p)?;
-        let index = u32::from(word & 0x7fff);
-        if word & 0x8000 != 0
-            && word != 0xffff
-            && !r.known.contains_key(&index)
-            && super::refs::identity_reference_at(r, r.p + 2)
-        {
+        let unknown = r.class_tag_at(r.p).filter(|index| {
+            !r.known.contains_key(index) && super::refs::identity_reference_at(r, r.tag_end(r.p))
+        });
+        if let Some(index) = unknown {
             r.known.insert(index, "moFaceRef_c".into());
             r.layout_assumptions.push(
                 "per-body chooser: assume moFaceRef_c for an unheld class tag from the face-reference field and identity-reference header"
@@ -4816,17 +4797,8 @@ fn face_blend_items_at(r: &Reader<'_>, at: usize, lead: usize) -> Option<usize> 
         .filter(|count| (1..=FACE_BLEND_HOPS).contains(count))?;
     let mut cursor = at + lead + 4;
     for _ in 0..hops {
-        let word = r.pu16(cursor).ok()?;
-        if word == 0x7fff {
-            r.pu32(cursor + 2)
-                .ok()
-                .filter(|index| index & 0x8000_0000 == 0)?;
-            cursor += 6;
-        } else if word != 0 && word & 0x8000 == 0 {
-            cursor += 2;
-        } else {
-            return None;
-        }
+        r.back_ref_at(cursor)?;
+        cursor = r.tag_end(cursor);
     }
     if pmark_items_at(r, cursor) {
         Some(cursor)
@@ -4973,7 +4945,7 @@ fn inplace_bare_pmark(r: &mut Reader<'_>, end: usize) -> Res<V> {
         ("lists word", V::from(word)),
         ("id", V::from(id)),
     ]);
-    if r.eq(r.p, &FFFEFF) {
+    if r.eq(r.p, &STRING_MARKER) {
         n.set("guid", V::Str(r.cstring()?));
     } else {
         let count = r.u32()?;
@@ -5012,9 +4984,11 @@ const GUID_CHARS: u8 = 36;
 
 /// Whether the bytes just before the reader's position are a GUID `CString`.
 fn after_guid(r: &Reader<'_>) -> bool {
-    let len = FFFEFF.len() + 1 + 2 * usize::from(GUID_CHARS);
+    let len = STRING_MARKER.len() + 1 + 2 * usize::from(GUID_CHARS);
     r.p.checked_sub(len).is_some_and(|start| {
-        r.eq(start, &FFFEFF) && r.byte(start + FFFEFF.len()).is_ok_and(|n| n == GUID_CHARS)
+        r.eq(start, &STRING_MARKER)
+            && r.byte(start + STRING_MARKER.len())
+                .is_ok_and(|n| n == GUID_CHARS)
     })
 }
 
@@ -5027,7 +5001,7 @@ fn pmark_zero(r: &mut Reader<'_>, big_x: u32) -> Res<V> {
     let listed = !(r.zeros(r.p, 4) && objat(r, r.p + 8));
     for _ in 0..if listed { 2 } else { 0 } {
         let c1 = r.u32()?;
-        if c1 > 64 {
+        if c1 > MARK_PAIRS {
             return Err(bad("pmark 32 zero"));
         }
         for _ in 0..c1 {
@@ -5076,8 +5050,9 @@ fn pmark_zero(r: &mut Reader<'_>, big_x: u32) -> Res<V> {
         if !after_guid(r) {
             r.u16()?;
         }
-        while r.eq(r.p, &FFFEFF)
-            && r.pu16(r.p + 4 + 2 * usize::from(r.byte(r.p + 3)?))? & 0x8000 != 0
+        while r
+            .cstring_end(r.p)
+            .is_some_and(|end| r.pu16(end).is_ok_and(|tag| tag & 0x8000 != 0))
         {
             r.cstring()?;
             obj = r.ptr(None)?;
@@ -5088,7 +5063,7 @@ fn pmark_zero(r: &mut Reader<'_>, big_x: u32) -> Res<V> {
                 r.u16()?;
             }
         }
-        if r.eq(r.p, &FFFEFF) {
+        if r.eq(r.p, &STRING_MARKER) {
             r.cstring()?;
         }
         if r.zeros(r.p, 2)
@@ -5132,7 +5107,7 @@ fn pmark_zero(r: &mut Reader<'_>, big_x: u32) -> Res<V> {
         && r.zeros(r.p, 2)
         && r.pu32(r.p + 2)
             .is_ok_and(|n| (1..=PMARK_GUIDS).contains(&n))
-        && r.eq(r.p + 10, &FFFEFF)
+        && r.eq(r.p + 10, &STRING_MARKER)
     {
         // u16 `0` before the GUID count.
         r.skip(2);
@@ -5142,8 +5117,10 @@ fn pmark_zero(r: &mut Reader<'_>, big_x: u32) -> Res<V> {
         let tail_word = if r.eq(r.p, &[1, 0, 0, 0]) && r.zeros(r.p + 4, 10) && objat(r, r.p + 14) {
             // u32 `1` and ten zero bytes in place of the fourteen.
             r.u32()?
-        } else if let Some(close) = pmark_close::counted(r)? {
-            return Ok(close);
+        } else if let Some((refs, end)) = pmark_close_refs_at(r, r.p) {
+            r.p = end;
+            let refs = refs.into_iter().map(V::from).collect();
+            return Ok(V::map([("close_refs", V::List(refs))]));
         } else if ver_or(r, u32::MAX) < PMARK_LONG_CLOSE_VERSION {
             let short_end = r.p + PMARK_SHORT_CLOSE_ZEROS;
             if !(short_end == r.len() || objat(r, short_end))
@@ -5178,7 +5155,7 @@ fn pmark_zero(r: &mut Reader<'_>, big_x: u32) -> Res<V> {
             guid = r.cstring()?;
             entries.push(V::List(vec![V::from(id), V::from(guid.clone())]));
         }
-        if let Some((refs, end)) = pmark_guid_refs_at(r, r.p) {
+        if let Some((refs, end)) = pmark_close_refs_at(r, r.p) {
             r.p = end;
             let refs = refs.into_iter().map(V::from).collect();
             return Ok(V::List(vec![
@@ -5246,7 +5223,7 @@ fn pmark_faces(r: &mut Reader<'_>) -> Res<()> {
             continue;
         }
         r.u16()?;
-        if r.eq(r.p, &FFFEFF) {
+        if r.eq(r.p, &STRING_MARKER) {
             r.cstring()?;
         }
     }
@@ -5359,10 +5336,6 @@ fn len_v(n: usize) -> Res<V> {
 
 const BASE_FLANGE_REFERENCE_AT: usize = 14;
 
-/// The u16 that opens a long reference (u16 `0x7fff` and a u32 index).
-const LONG_REF_MARK: [u8; 2] = [0xff, 0x7f];
-const LONG_REF_EXTRA: usize = 4;
-
 const PLACEMENT_GAPS: [usize; 3] = [40, 44, 48];
 
 pub(crate) fn ppdd(r: &mut Reader<'_>) -> Res<V> {
@@ -5372,7 +5345,7 @@ pub(crate) fn ppdd(r: &mut Reader<'_>) -> Res<V> {
     r.st.core.featdim.pop();
     let p = p?;
     if p.is_ref() {
-        let Some(j) = r.find(&FFFEFF, r.p, r.p + 1200) else {
+        let Some(j) = r.find(&STRING_MARKER, r.p, r.p + 1200) else {
             return Err(bad("feature dim (back-reference): no placement"));
         };
         r.skip(j - r.p);
@@ -5493,14 +5466,7 @@ pub(crate) fn fillet(r: &mut Reader<'_>) -> Res<V> {
     lists_lead(r)?;
     let mut lists: Vec<Ptr> = Vec::new();
     loop {
-        let w = r.pu16(r.p)?;
-        let is_list = (w & 0x8000 != 0
-            && w != 0xffff
-            && r.known
-                .get(&u32::from(w & 0x7fff))
-                .is_some_and(|c| &**c == "suObList"))
-            || (w == 0xffff && r.eq(r.p + 6, b"suObList"));
-        if !is_list {
+        if !isclass(r, r.p, SUOBLIST)? {
             if !lists.is_empty() && isclass(r, r.p, &["moCompFace_c"])? {
                 lists.push(r.ptr(None)?);
                 if r.eq(r.p, &[0, 0]) && isclass(r, r.p + 2, SUOBLIST)? {
@@ -5877,13 +5843,10 @@ pub(crate) fn savedext(r: &mut Reader<'_>) -> Res<V> {
     r.ptr(Some(PMARK))?;
     r.expect_zeros(16, "saved body 16 zero")?;
     r.ptr(Some(&["moSolidRef_w"]))?;
-    let k = r.u32()?;
-    if k > 4096 {
-        return Err(bad("saved body ids"));
+    let (_, [end, zero, _]) = body_selector(r)?;
+    if (end, zero) != (V::from(u32::MAX), V::from(0_u32)) {
+        return Err(bad("saved body -1 0"));
     }
-    u32s(r, k)?;
-    r.expect_bytes(&zff_zero(4, 4), "saved body -1 0")?;
-    r.u32()?;
     r.u32()?;
     r.u32()?;
     r.u32()?;
@@ -6080,7 +6043,7 @@ pub(crate) fn incontextholder(reader: &mut Reader<'_>) -> Res<V> {
         while held.len() + names.len() < HELD_FEATURES {
             if objat(reader, reader.p) {
                 held.push(reader.ptr(None)?);
-            } else if reader.eq(reader.p, &FFFEFF) {
+            } else if reader.eq(reader.p, &STRING_MARKER) {
                 names.push(V::from(reader.cstring()?));
                 if !objat(reader, reader.p) {
                     names.push(V::from(reader.u16()?));
@@ -6170,7 +6133,7 @@ pub(crate) fn localpattern(reader: &mut Reader<'_>) -> Res<V> {
     let has_axis = !axes.is_empty();
     n.set("axes", V::List(axes));
     if reader.eq(reader.p, &[1, 0, 0, 0, 1, 0, 0, 1])
-        && reader.eq(reader.p + 8, &[0xff, 0xfe, 0xff])
+        && reader.eq(reader.p + 8, &STRING_MARKER)
         && !(reader.p..reader.len()).any(|q| {
             reader.eq(q, &[0xff, 0xff, 1, 0])
                 && reader.pu16(q + 4).is_ok_and(|n| (3..64).contains(&n))
@@ -6622,7 +6585,7 @@ fn upto(r: &mut Reader<'_>, lim: usize) -> Res<()> {
 pub(crate) fn sheetmetal(r: &mut Reader<'_>) -> Res<V> {
     let n = feature(r, "moTemplateSheetMetal_c")?;
     upto(r, 400)?;
-    let Some(j) = r.find(&FFFEFF, r.p, r.p + 64) else {
+    let Some(j) = r.find(&STRING_MARKER, r.p, r.p + 64) else {
         return Err(bad("sheet metal: no bend table"));
     };
     r.p = j;
@@ -6707,7 +6670,7 @@ const THREAD_STRINGS_REACH: usize = 1024;
 pub(crate) fn threaddata(r: &mut Reader<'_>) -> Res<V> {
     // Its values can hold a class tag's bytes: the next object stands after the first string.
     let from = r
-        .find(&FFFEFF, r.p, r.p + THREAD_STRINGS_REACH)
+        .find(&STRING_MARKER, r.p, r.p + THREAD_STRINGS_REACH)
         .unwrap_or(r.p);
     let Some(next) = next_object_tag(r, from)? else {
         return Err(bad("thread data: no next object"));
@@ -6728,7 +6691,7 @@ const SHELL_LIST_NONZERO_MAX: usize = 8;
 fn next_named_head(reader: &Reader<'_>, from: usize, limit: usize) -> Option<usize> {
     let end = from.checked_add(limit)?;
     (from.max(4)..end).find_map(|cursor| {
-        if cursor + 8 >= reader.len() || !reader.eq(cursor, &[0xff, 0xfe, 0xff]) {
+        if cursor + 8 >= reader.len() || !reader.eq(cursor, &STRING_MARKER) {
             return None;
         }
         let first = reader.pu16(cursor - 4).ok()?;
@@ -6769,7 +6732,7 @@ pub(crate) fn shell(r: &mut Reader<'_>) -> Res<V> {
     let parameter = r.ptr(None);
     r.st.core.featdim.pop();
     parameter?;
-    let Some(second) = r.find(&FFFEFF, r.p, r.p + SHELL_LIST_MAX) else {
+    let Some(second) = r.find(&STRING_MARKER, r.p, r.p + SHELL_LIST_MAX) else {
         return Err(bad("shell tail: no second placement block"));
     };
     r.p = second;
@@ -6787,14 +6750,7 @@ pub(crate) fn shell(r: &mut Reader<'_>) -> Res<V> {
 }
 
 fn empty_list_at(r: &Reader<'_>, at: usize) -> bool {
-    let body = if r.eq(at, &[0xff, 0xff]) {
-        at + 6 + SUOBLIST[0].len()
-    } else if r.eq(at, &LONG_REF_MARK) {
-        at + LONG_REF_MARK.len() + 4
-    } else {
-        at + 2
-    };
-    r.zeros(body, 2)
+    r.body_at(at).is_ok_and(|body| r.zeros(body, 2))
 }
 
 /// `moSolidToSheetMetal_c`, `moCosmeticThread_c`: the feature, then a block
@@ -6952,15 +6908,9 @@ fn toolbox_data_at(r: &Reader<'_>, q: usize) -> bool {
     if r.eq(q, &[0xff, 0xff]) {
         return true;
     }
-    let body = q
-        + 2
-        + if r.eq(q, &LONG_REF_MARK) {
-            LONG_REF_EXTRA
-        } else {
-            0
-        };
+    let body = r.tag_end(q);
     if isclass(r, q, &["moSmartPartData_c"]).unwrap_or(false) {
-        return r.eq(body, &FFFEFF);
+        return r.eq(body, &STRING_MARKER);
     }
     r.pu16(body).is_ok_and(|n| (1..=TOOLBOX_SPECS).contains(&n))
         && isclass(r, body + 2, &["moToolboxPartSpec_c"]).unwrap_or(false)
@@ -7309,7 +7259,6 @@ const MIRROR_SCOPE_BLOCK: usize = MIRROR_SCOPE_LEAD + 12 + MIRROR_SCOPE_TAIL;
 
 const MIRROR_FACE_TAIL_REACH: usize = 32;
 const MIRROR_BODY_BLOCK: usize = 60;
-const MIRROR_BODY_LIMIT: u16 = 64;
 
 pub(crate) fn mirrorsolid(r: &mut Reader<'_>) -> Res<V> {
     let mut n = feature(r, "moMirrorSolid_c")?;
@@ -7329,7 +7278,7 @@ pub(crate) fn mirrorsolid(r: &mut Reader<'_>) -> Res<V> {
     }
     let counted = r
         .pu16(r.p + MIRROR_BODY_BLOCK)
-        .is_ok_and(|n| (1..=MIRROR_BODY_LIMIT).contains(&n))
+        .is_ok_and(|n| (1..=BODY_SELECTOR_IDS).contains(&u32::from(n)))
         && objat(r, r.p + MIRROR_BODY_BLOCK + 2);
     if !r.eq(r.p, &[0, 0, 1, 0, 0, 0, 1, 0, 0, 0])
         || !(r.eq(r.p + 34, &1.0_f64.to_le_bytes()) || counted)
@@ -7338,7 +7287,7 @@ pub(crate) fn mirrorsolid(r: &mut Reader<'_>) -> Res<V> {
     }
     r.skip(MIRROR_BODY_BLOCK);
     let nb = r.u16()?;
-    if nb > MIRROR_BODY_LIMIT {
+    if u32::from(nb) > BODY_SELECTOR_IDS {
         return Err(bad("mirror body count"));
     }
     for _ in 0..nb {
@@ -7376,14 +7325,8 @@ pub(crate) fn mirrorsolid(r: &mut Reader<'_>) -> Res<V> {
         r.expect_zeros(4, "mirror body plane u32 0")?;
     }
     r.ptr(Some(&["moMatrixIndexHelper_c"]))?;
-    let c = r.u32()?;
-    if c > 64 {
-        return Err(bad("mirror body tail count"));
-    }
-    u32s(r, c)?;
-    // i32 `-1` or u32 `0`, then eight zero bytes.
-    r.u32()?;
-    r.expect_zeros(8, "mirror body tail")?;
+    // The first word is i32 `-1` or u32 `0`.
+    selector_with_zero_words(r, "mirror body tail")?;
     let slots = r.u32()?;
     let mut tail = vec![0; 6];
     tail.extend_from_slice(&[1, 1]);
@@ -7495,14 +7438,12 @@ pub(crate) fn movecopydata(r: &mut Reader<'_>) -> Res<V> {
     let mut bodies = Vec::new();
     for _ in 0..n {
         let body = r.ptr(None)?;
-        let c = r.u32()?;
-        if c > u32::from(MOVE_COPY_BODIES) {
-            return Err(bad("move/copy data identifier count"));
+        // The last two words are `0`, or an identifier and a value.
+        let (ids, [end, words @ ..]) = body_selector(r)?;
+        if end != V::from(u32::MAX) {
+            return Err(bad("move/copy data -1"));
         }
-        let ids = u32s(r, c)?;
-        r.expect_bytes(&[0xff; 4], "move/copy data -1")?;
-        // Eight zero bytes, or two u32 (an identifier and a value).
-        let words = vec![V::from(r.u32()?), V::from(r.u32()?)];
+        let words = words.to_vec();
         bodies.push(V::List(vec![V::from(body), V::List(ids), V::List(words)]));
     }
     body_move::note(r, data, r.p, reference);
@@ -7627,7 +7568,7 @@ pub(crate) fn matrixhelper(r: &mut Reader<'_>) -> Res<V> {
         arrays.push(V::List(vec![V::from(arr), V::from(b)]));
     }
     let k = r.u16()?;
-    if k > 64 {
+    if u32::from(k) > BODY_SELECTOR_IDS {
         return Err(bad("matrix helper count"));
     }
     let mut objs = Vec::new();
@@ -7642,16 +7583,11 @@ pub(crate) fn matrixhelper(r: &mut Reader<'_>) -> Res<V> {
 
 const HOLE_BODY_FLAGS_REACH: usize = 64;
 
-const HOLE_BODY_IDS: u32 = 4096;
-
 /// The count of a hole's body identifiers at the reader: a u32 count, that many u32, four u32 and
 /// bytes of `0` and `1` up to the mark record.
 fn hole_body_ids_at(r: &Reader<'_>) -> Option<u32> {
-    let k = r
-        .pu32(r.p)
-        .ok()
-        .filter(|k| (1..=HOLE_BODY_IDS).contains(k))?;
-    let after = r.p + 4 + 4 * usize::try_from(k).ok()? + 16;
+    let k = r.pu32(r.p).ok()?;
+    let after = r.p + body_selector_len(r, r.p)? + 4;
     (after..after + HOLE_BODY_FLAGS_REACH)
         .find(|&q| isclass(r, q, PMARK).unwrap_or(false))
         .filter(|&at| r.slice(after, at - after).iter().all(|&b| b <= 1))
@@ -7795,7 +7731,7 @@ pub(crate) fn refsurface(r: &mut Reader<'_>) -> Res<V> {
         && r.zeros(r.p + 32, 4)
         && (r.p + REF_SURFACE_SHORT_TAIL == r.len()
             || objat(r, r.p + REF_SURFACE_SHORT_TAIL)
-            || r.eq(r.p + REF_SURFACE_SHORT_TAIL + 4, &FFFEFF));
+            || r.eq(r.p + REF_SURFACE_SHORT_TAIL + 4, &STRING_MARKER));
     if short {
         r.skip(REF_SURFACE_SHORT_TAIL);
     } else if !r.zeros(r.p, 14) || !r.zeros(r.p + 18, 10) || !r.zeros(r.p + 36, 8) {
@@ -8046,12 +7982,11 @@ const ID_LISTS_GAP: usize = 6;
 /// `CString`, a u32, byte `1`, twelve f64 and f64 `1`.
 fn named_frame_end(r: &Reader<'_>, reach: usize) -> Option<usize> {
     let mut from = r.p;
-    while let Some(at) = r.find(&FFFEFF, from, r.p + reach) {
+    while let Some(at) = r.find(&STRING_MARKER, from, r.p + reach) {
         from = at + 1;
-        let Some(len) = r.byte(at + 3).ok().filter(|&n| n != 0xff) else {
+        let Some(values) = r.cstring_end(at) else {
             continue;
         };
-        let values = at + 4 + 2 * usize::from(len);
         let end = values + NAMED_FRAME_VALUES;
         if r.byte(values + 4).is_ok_and(|b| b == 1) && r.pf64(end - 8).is_ok_and(|v| v == 1.0) {
             return (!(r.p..at).any(|q| objat(r, q))).then_some(end);
@@ -8109,15 +8044,7 @@ pub(crate) fn next_named_object(r: &Reader<'_>, from: usize, reach: usize) -> Re
     let Some(next) = next_object_within(r, from, reach)? else {
         return Ok(None);
     };
-    let body = if r.eq(next, &[0xff, 0xff]) {
-        // A declaration: its schema word, name length and name before the body.
-        next + 6 + usize::from(r.pu16(next + 4)?)
-    } else if r.eq(next, &LONG_REF_MARK) {
-        next + LONG_REF_MARK.len() + 4
-    } else {
-        next + 2
-    };
-    Ok(isclass(r, body, &["moNodeName_c"])?.then_some(next))
+    Ok(isclass(r, r.body_at(next)?, &["moNodeName_c"])?.then_some(next))
 }
 
 /// The first position within `reach` where the block tail of an `owner`
@@ -8294,13 +8221,7 @@ pub(crate) fn next_object_within(r: &Reader<'_>, from: usize, reach: usize) -> R
             j = end;
             continue;
         }
-        let body = j
-            + 2
-            + if r.eq(j, &LONG_REF_MARK) {
-                LONG_REF_EXTRA
-            } else {
-                0
-            };
+        let body = r.tag_end(j);
         if r.tagged_class_at(j).is_some_and(|c| {
             super::rule(c).is_some()
                 && (!c.ends_with("Handle") || handle_body_at(r, body))
@@ -8326,14 +8247,14 @@ pub(crate) fn next_object_within(r: &Reader<'_>, from: usize, reach: usize) -> R
 }
 
 fn pointer_at(r: &Reader<'_>, at: usize) -> bool {
-    objat(r, at) || r.zeros(at, 2) || super::sketch::back_ref_class(r, at).is_some()
+    objat(r, at) || r.zeros(at, 2) || r.back_ref_class(at).is_some()
 }
 
 /// Whether a `moSketchRegion_c` body stands at `at`: an object, or a back-reference to a sketch or
 /// profile feature.
 fn region_body_at(r: &Reader<'_>, at: usize) -> bool {
     objat(r, at)
-        || super::sketch::back_ref_class(r, at)
+        || r.back_ref_class(at)
             .is_some_and(|c| c.contains("Sketch") || c.contains("Profile"))
 }
 
@@ -8354,13 +8275,11 @@ fn reference_list_end(r: &Reader<'_>, at: usize) -> Option<usize> {
         .pu16(at)
         .ok()
         .filter(|n| (REFERENCE_LIST_MIN..=REFERENCE_LIST_MAX).contains(n))?;
-    let end = at + 2 + 2 * usize::from(n);
-    (0..usize::from(n))
-        .all(|i| {
-            r.pu16(at + 2 + 2 * i)
-                .is_ok_and(|w| w != 0 && w & 0x8000 == 0 && u32::from(w) < r.counter)
-        })
-        .then_some(end)
+    (0..n).try_fold(at + 2, |at, _| {
+        r.back_ref_at(at)
+            .filter(|&index| index < r.counter)
+            .map(|_| r.tag_end(at))
+    })
 }
 
 /// Whether a little-endian u16 count of identity hops stands at `at`: a small non-zero u16 that
@@ -8368,19 +8287,13 @@ fn reference_list_end(r: &Reader<'_>, at: usize) -> Option<usize> {
 fn hop_count_at(r: &Reader<'_>, at: usize) -> bool {
     r.pu16(at)
         .is_ok_and(|n| n != 0 && n & 0x8000 == 0 && n != 0x7fff)
-        && r.pu16(at + 2).is_ok_and(|w| w & 0x8000 != 0 && w != 0xffff)
         && r.tagged_class_at(at + 2)
             .is_some_and(|c| c.ends_with("IdRep_c"))
-        && id_rep_body_at(r, at + 4)
+        && id_rep_body_at(r, r.tag_end(at + 2))
 }
 
 fn id_rep_body_at(r: &Reader<'_>, at: usize) -> bool {
-    let owner = if r.eq(at, &LONG_REF_MARK) {
-        2 + LONG_REF_EXTRA
-    } else {
-        2
-    };
-    isclass(r, at + owner, &["moFR_c"]).unwrap_or(false)
+    isclass(r, r.tag_end(at), &["moFR_c"]).unwrap_or(false)
 }
 
 /// Whether an id-rep class declaration (`ff ff`, a schema word, the name's length and the name)
@@ -8430,7 +8343,7 @@ fn bend_frame(reader: &Reader<'_>, reach: usize) -> Res<Option<usize>> {
         if cursor >= reader.p + reach || cursor + 8 >= reader.len() {
             return Ok(None);
         }
-        if reader.eq(cursor, &[0xff, 0xfe, 0xff]) {
+        if reader.eq(cursor, &STRING_MARKER) {
             let first = reader.pu16(cursor - 4)?;
             let class = reader.pu16(cursor - 2)?;
             let named = class & 0x8000 != 0
@@ -8583,13 +8496,7 @@ pub(crate) fn combine(r: &mut Reader<'_>) -> Res<V> {
     }
     r.ptr(Some(PMARK))?;
     r.ptr(None)?;
-    let k = r.u32()?;
-    if k > 4096 {
-        return Err(bad("combine id count"));
-    }
-    u32s(r, k)?;
-    let word = r.u32()?;
-    r.expect_zeros(8, "combine 8 zero")?;
+    let (_, word) = selector_with_zero_words(r, "combine 8 zero")?;
     let nt = r.u16()?;
     let mut handled = false;
     for i in 0..nt {
@@ -8602,7 +8509,8 @@ pub(crate) fn combine(r: &mut Reader<'_>) -> Res<V> {
             selector_after_zeros(r)?;
             up_to_body_handle(r)?;
             handled = true;
-        } else if i + 1 < nt && !objat(r, r.p) && r.pu32(r.p).is_ok_and(|k| k <= 4096) {
+        } else if i + 1 < nt && !objat(r, r.p) && r.pu32(r.p).is_ok_and(|k| k <= BODY_SELECTOR_IDS)
+        {
             // A tool's own identifiers and handle block before the next tool.
             combine_tool_head(r)?;
             let Some(next) = (r.p..r.p + COMBINE_TOOL_TAIL_REACH).find(|&q| objat(r, q)) else {
@@ -8658,11 +8566,7 @@ const COMBINE_TOOL_TAIL_REACH: usize = 32;
 /// A combine tool's identifiers (a u32 count and the u32 identifiers), a u32 and its handle block
 /// up to the version after the -12345 run.
 fn combine_tool_head(r: &mut Reader<'_>) -> Res<()> {
-    let k2 = r.u32()?;
-    if k2 > 4096 {
-        return Err(bad("combine id count 2"));
-    }
-    u32s(r, k2)?;
+    body_id_list(r)?;
     r.u32()?;
     let run = r
         .find(&M12345, r.p, r.p + COMBINE_HANDLE_REACH)
@@ -9468,7 +9372,7 @@ fn pairs_tail_words(r: &Reader<'_>, at: usize, strings: bool) -> Option<usize> {
     let most = if strings { MARK_PAIRS_TAIL_WORDS } else { 1 };
     (1..=most).find(|&n| {
         (0..n).all(|i| r.pu32(at + 4 * i).is_ok_and(|w| w <= MARK_PAIRS))
-            && (objat(r, at + 4 * n) || (strings && r.eq(at + 4 * n, &FFFEFF)))
+            && (objat(r, at + 4 * n) || (strings && r.eq(at + 4 * n, &STRING_MARKER)))
     })
 }
 

@@ -86,3 +86,19 @@ fn an_empty_list_after_the_mark_record_of_a_shell_keeps_its_place() {
     // The list after the mark record and the one after the thickness.
     assert_eq!(lists, [0, 0]);
 }
+
+/// A class that the open bytes declare and its object take map indices, so a later tag names the
+/// class it stands for.
+#[test]
+fn an_object_in_the_open_bytes_of_a_shell_takes_its_map_indices() {
+    let counted = |selection: &[u8]| {
+        let bytes = shell_stream(selection);
+        read_with_classes(&bytes, shell_classes(), 20, Some(10000), |reader| {
+            reader.open.push(("moShell_c".into(), 0));
+            shell(reader).expect("the shell");
+            reader.counter
+        })
+    };
+    let declared = crate::test_support::carchive::inline_declaration("moUnread_c");
+    assert_eq!(counted(&declared), counted(&vec![0; declared.len()]) + 2);
+}

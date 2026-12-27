@@ -11,6 +11,7 @@ use cadmpeg_core::decode::View;
 
 use super::NAME_MARKER;
 use crate::carchive::rules::feature::opens_with_tail_marker;
+use crate::framed_string::text_range;
 use crate::layout::feature_object_block_head as block;
 use crate::layout::named_object_header as header;
 use crate::records::{FeatureInputLane, FeatureInputName, ObjectId};
@@ -22,7 +23,6 @@ pub(crate) enum Flag {
     Unread,
 }
 
-const LONG_STRING: u8 = 0xff;
 /// A class tag with bit 15 clear is a reference of two bytes; `ff 7f` opens a
 /// reference whose index follows as a u32 (`sldprt.md` §2.2).
 const WIDE_REFERENCE: u16 = 0x7fff;
@@ -138,15 +138,5 @@ fn inputs_end(payload: &[u8], start: usize) -> Option<usize> {
 }
 
 fn string_end(payload: &[u8], at: usize) -> Option<usize> {
-    if payload.get(at..at + 3)? != [0xff, 0xfe, 0xff] {
-        return None;
-    }
-    let length = *payload.get(at + 3)?;
-    let (units, text) = if length == LONG_STRING {
-        (usize::from(View::u16_le_at(payload, at + 4)?), at + 6)
-    } else {
-        (usize::from(length), at + 4)
-    };
-    let end = text.checked_add(units.checked_mul(2)?)?;
-    (end <= payload.len()).then_some(end)
+    text_range(payload, at).map(|text| text.end)
 }

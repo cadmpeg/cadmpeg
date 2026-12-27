@@ -4,8 +4,9 @@
 use std::sync::Arc;
 
 use super::super::reader::{bad, ComponentPath, Ptr, Reader, Res, V};
-use super::feature::{isver, objat, ver_or, FFFEFF};
+use super::feature::{isver, objat, ver_or};
 use super::frame::{frame, frame_end};
+use crate::framed_string::MARKER as STRING_MARKER;
 use crate::layout::context_form_a_tail as form_a_tail;
 use crate::layout::context_form_a_tail_middle as form_a_middle;
 use crate::layout::context_form_a_tail_short as form_a_short;
@@ -157,7 +158,7 @@ fn bodied_selection(
     super::sketch::blob(r)?;
     if r.zeros(r.p, 2)
         && r.zeros(r.p + BODY_WORDS_END, 16)
-        && r.eq(r.p + BODY_WORDS_END + 16, &super::feature::FFFEFF)
+        && r.eq(r.p + BODY_WORDS_END + 16, &super::feature::STRING_MARKER)
     {
         // u16 `0` and two little-endian u32 before the mate's tail.
         r.skip(2);
@@ -427,7 +428,7 @@ fn line_selection(
     }
     if r.eq(r.p, &[0])
         && (super::feature::objat(r, r.p + 1)
-            || (r.zeros(r.p + 1, 16) && r.eq(r.p + 17, &[0xff, 0xfe, 0xff]))
+            || (r.zeros(r.p + 1, 16) && r.eq(r.p + 17, &STRING_MARKER))
             || (r.zeros(r.p + 1, 8)
                 && super::feature::isclass(r, r.p + 9, &["moMateAnalysisData_c"])?))
     {
@@ -769,7 +770,7 @@ fn extfeature_body(r: &mut Reader<'_>) -> Res<V> {
     }
     // A file of some versions writes the i32 `-1` at once, with no byte and
     // `CString` before it; a fourth `CString` can stand in place of the byte and `CString`.
-    if r.eq(r.p, &FFFEFF) {
+    if r.eq(r.p, &STRING_MARKER) {
         r.cstring()?;
     } else if !r.eq(r.p, &[0xff; 4]) {
         r.u8()?;
@@ -795,7 +796,7 @@ fn extfeature_body(r: &mut Reader<'_>) -> Res<V> {
     r.u8()?;
     r.u32()?;
     let inst = r.ptr(None)?;
-    if r.ffs(r.p, 4) && r.eq(r.p + 8, &FFFEFF) {
+    if r.ffs(r.p, 4) && r.eq(r.p + 8, &STRING_MARKER) {
         // i32 `-1` with no u16 `0` before it; the list's u32 and configuration name follow.
         let b0 = r.u32()?;
         return Ok(V::map([

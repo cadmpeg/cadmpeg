@@ -3,9 +3,10 @@
 
 use super::super::reader::{bad, MeshSource, Reader, Res, V};
 use super::feature::{
-    block, body_selector, f64s, feature, isclass, objat, FFFEFF, M12345, PLANE_SELECTOR_TAIL, PMARK,
+    block, body_selector, f64s, feature, isclass, objat, M12345, PLANE_SELECTOR_TAIL, PMARK,
 };
 use super::sketch;
+use crate::framed_string::MARKER as STRING_MARKER;
 use crate::layout::macro_curve_component_tail as curve_tail;
 use crate::layout::three_sentinel_box_block as sentinel_box;
 
@@ -37,16 +38,8 @@ fn macro_lead_words(r: &Reader<'_>, at: usize) -> Option<usize> {
 
 /// Where `count` back-references that start at `at` end: a u16 index each, or u16 `0x7fff` and a
 /// u32 index.
-fn macro_references_end(r: &Reader<'_>, at: usize, count: usize) -> Option<usize> {
-    let mut end = at;
-    for _ in 0..count {
-        end += if r.pu16(end).ok()? == LONG_REFERENCE {
-            6
-        } else {
-            2
-        };
-    }
-    Some(end)
+fn macro_references_end(r: &Reader<'_>, at: usize, count: usize) -> usize {
+    (0..count).fold(at, |end, _| r.tag_end(end))
 }
 
 const MACRO_FACE_HANDLE_REACH: usize = 64;
@@ -77,8 +70,6 @@ fn curve_tail_at(r: &Reader<'_>) -> bool {
         && r.eq(r.p + curve_tail::MINUS_ONES, &curve_tail::MINUS_ONES_VALUE)
         && r.zeros(r.p + curve_tail::ZEROS, curve_tail::LEN - curve_tail::ZEROS)
 }
-
-const LONG_REFERENCE: u16 = 0x7fff;
 
 /// The words before a macro feature's component, before a u32 flag and u16 `1`.
 const MACRO_COMPONENT_LEAD: [u8; 16] = [4, 0, 0, 0, 16, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0];
@@ -228,7 +219,7 @@ fn macro_part(r: &mut Reader<'_>) -> Res<V> {
     r.ptr(Some(PMARK))?;
     let mut strings = Vec::new();
     for _ in 0..MACRO_STRINGS {
-        while r.zeros(r.p, 1) && !r.eq(r.p, &FFFEFF) {
+        while r.zeros(r.p, 1) && !r.eq(r.p, &STRING_MARKER) {
             r.skip(1);
         }
         strings.push(V::Str(r.cstring()?));
@@ -250,9 +241,8 @@ fn macro_part(r: &mut Reader<'_>) -> Res<V> {
     let counted = if macro_lead_words(r, lead).is_some() {
         Some(None)
     } else {
-        macro_references_end(r, lead + 2, ids)
-            .filter(|&end| ids > 0 && macro_lead_words(r, end).is_some())
-            .map(|_| Some(ids))
+        (ids > 0 && macro_lead_words(r, macro_references_end(r, lead + 2, ids)).is_some())
+            .then_some(Some(ids))
     };
     let component = if let Some(ids) = counted {
         // An optional u16 count and that many back-references, then the counted lead.
@@ -299,7 +289,7 @@ fn macro_part(r: &mut Reader<'_>) -> Res<V> {
         while r.zeros(r.p + z, 1) {
             z += 1;
         }
-        if !(r.pu16(r.p + z).is_ok_and(|n| n != 0) && r.eq(r.p + z + 2, &FFFEFF)) {
+        if !(r.pu16(r.p + z).is_ok_and(|n| n != 0) && r.eq(r.p + z + 2, &STRING_MARKER)) {
             break;
         }
         // A named value map: u16 *n* and *n* names, the counted lead, u16 *k* and *k* values.
@@ -335,7 +325,7 @@ fn macro_part(r: &mut Reader<'_>) -> Res<V> {
     while r.zeros(r.p, 1) {
         r.skip(1);
     }
-    if !r.eq(r.p, &FFFEFF) {
+    if !r.eq(r.p, &STRING_MARKER) {
         r.expect_bytes(&[1, 0, 0, 0], "macro feature icons u32 1")?;
     }
     let mut objects = Vec::new();
@@ -365,7 +355,7 @@ fn macro_part(r: &mut Reader<'_>) -> Res<V> {
         while z < MACRO_ICON_GAP && r.zeros(r.p + z, 1) {
             z += 1;
         }
-        if !r.eq(r.p + z, &FFFEFF) {
+        if !r.eq(r.p + z, &STRING_MARKER) {
             break;
         }
         r.skip(z);

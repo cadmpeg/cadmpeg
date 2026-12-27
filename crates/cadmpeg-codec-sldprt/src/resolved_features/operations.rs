@@ -3,6 +3,7 @@
 use super::is_class_token;
 use super::scalars::{FeatureObjectNames, FeatureObjects};
 use crate::classification::FeatureClass;
+use crate::framed_string::MARKER as STRING_MARKER;
 use crate::history::classify::{extrude_feature_op, joins_by_default};
 use crate::layout::extrusion_boundary_operation_trailer as boundary_tr;
 use crate::layout::extrusion_compact_operation_trailer as compact_tr;
@@ -220,7 +221,7 @@ fn boundary_operation_trailer(payload: &[u8], name_offset: usize, trailer: usize
     let next_object_at = |start: usize| {
         View::u16_le_at(payload, start).is_some_and(is_class_token)
             && payload.get(start + 2..start + 4) == Some(name_token)
-            && payload.get(start + 4..start + 7) == Some(&[0xff, 0xfe, 0xff])
+            && payload.get(start + 4..start + 7) == Some(&STRING_MARKER)
     };
     let wide = |frame: &[u8]| {
         frame[boundary_tr::ZERO_PREFIX..boundary_tr::MARKER] == [0; 6]
@@ -259,7 +260,7 @@ fn inline_operation_fields(
     let name_offset = usize::try_from(name.offset).ok()?;
     let trailer = operation_trailer_start(name)?;
     let bytes = lane.native_payload.get(trailer..trailer + 19)?;
-    let terminated = bytes[sparse_tr::SPARSE_ZERO_PREFIX..19] == [0xff, 0xfe, 0xff]
+    let terminated = bytes[sparse_tr::SPARSE_ZERO_PREFIX..19] == STRING_MARKER
         || lane
             .native_payload
             .get(trailer + sparse_tr::SPARSE_ZERO_PREFIX..trailer + sparse_tr::LEN)

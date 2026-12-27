@@ -21,6 +21,7 @@ use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::export::{LoweringOutcome, LoweringReport};
 use cadmpeg_ir::units::UnitVector3;
 
+use crate::framed_string::MARKER as STRING_MARKER;
 use crate::SldprtCodec;
 use cadmpeg_test_support::design::{
     self, cube_with_constrained_sketches, cube_with_extrusion, cube_with_sketches,
@@ -806,7 +807,7 @@ fn named_header(stream: &[u8], body: usize) -> Option<(String, u32)> {
     } else {
         body + 2
     };
-    if stream.get(string..string + 3)? != [0xff, 0xfe, 0xff] {
+    if stream.get(string..string + 3)? != STRING_MARKER {
         return None;
     }
     let units = usize::from(*stream.get(string + 3)?);
@@ -819,7 +820,7 @@ fn named_header(stream: &[u8], body: usize) -> Option<(String, u32)> {
             .collect::<Vec<_>>(),
     )
     .ok()?;
-    if stream.get(end + 16..end + 19)? != [0xff, 0xfe, 0xff] {
+    if stream.get(end + 16..end + 19)? != STRING_MARKER {
         return None;
     }
     let id = u32::from_le_bytes(stream.get(end + 8..end + 12)?.try_into().ok()?);

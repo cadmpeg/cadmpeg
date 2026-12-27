@@ -1,9 +1,12 @@
 //! Face, edge, loop and vertex references.
 
 use super::super::reader::{bad, Ptr, Reader, Res, V};
-use super::feature::{before_named_string, isclass, objat, two_handle_at, M12345, TWO_HANDLE_RUN};
+use super::feature::{
+    before_named_string, is_version, isclass, objat, two_handle_at, M12345, TWO_HANDLE_RUN,
+};
 use crate::framed_string::text_range;
 use crate::layout::identity_reference_header as header;
+use crate::word::LONG_TAG_WORD;
 
 /// The zero bytes that end the entries of a reference in a file whose `swVersion` is below 10000.
 const REF_TRAILER_BEFORE_10000: usize = 4;
@@ -36,22 +39,12 @@ pub(crate) fn hop_at(r: &Reader<'_>, at: usize) -> bool {
 }
 
 fn back_ref_hop_at(r: &Reader<'_>, at: usize) -> bool {
-    r.pu16(at)
-        .ok()
-        .filter(|&word| word != 0 && word < 0x7fff)
-        .and_then(|word| r.objs.get(&u32::from(word)))
+    r.back_ref_class(at)
         .is_some_and(|class| class.ends_with("IdRep_c") || class.ends_with("IdRep2_c"))
 }
 
 const EXTRA_HOP_ZEROS: usize = 16;
 const EXTRA_HOPS: usize = 256;
-
-const REFERENCE_VERSION_MIN: u32 = 3000;
-const REFERENCE_VERSION_MAX: u32 = 40000;
-
-fn reference_version(word: u32) -> bool {
-    (REFERENCE_VERSION_MIN..=REFERENCE_VERSION_MAX).contains(&word) && word.is_multiple_of(100)
-}
 
 const TRAILER_LEAD: usize = 8;
 const SHORT_TRAILER_LEADS: [usize; 2] = [2, 4];
@@ -250,7 +243,11 @@ fn ref_inner(r: &mut Reader<'_>, from: &mut usize) -> Res<V> {
         r.skip(LAST_HOP_SEPARATOR.len());
         separated = true;
     }
-    if !r.zeros(r.p, 8) && r.zeros(r.p, 2) && back_ref_hop_at(r, r.p + 2) && r.zeros(r.p + 4, 8) {
+    if !r.zeros(r.p, 8)
+        && r.zeros(r.p, 2)
+        && back_ref_hop_at(r, r.p + 2)
+        && r.zeros(r.tag_end(r.p + 2), 8)
+    {
         // u16 `0` and a further hop written as a back-reference before the trailer.
         r.skip(2);
         r.ptr(None)?;
@@ -292,7 +289,7 @@ fn ref_inner(r: &mut Reader<'_>, from: &mut usize) -> Res<V> {
         None
     };
     let padded = !r.st.reference.unpadded_face;
-    if nv.is_some_and(reference_version) && r.zeros(r.p + 4, 4) {
+    if nv.is_some_and(is_version) && r.zeros(r.p + 4, 4) {
         r.skip(8);
         if r.st.face && padded && r.zeros(r.p, 4) {
             r.skip(4);
@@ -384,7 +381,7 @@ pub(crate) fn vertexref(r: &mut Reader<'_>) -> Res<V> {
     }
     r.skip(8);
     let nv = r.pu32(r.p)?;
-    if reference_version(nv) && r.zeros(r.p + 4, 4) {
+    if is_version(nv) && r.zeros(r.p + 4, 4) {
         r.skip(8);
     }
     let k = r.u32()?;
@@ -509,43 +506,26 @@ fn version_tail(r: &mut Reader<'_>) -> Res<()> {
     Ok(())
 }
 
-/// The zero bytes before a mark record's back-reference count after its GUID entries.
-const PMARK_GUID_REFS_LEAD: usize = 8;
-const PMARK_GUID_REFS_TAIL: usize = 4;
-/// The most back-references after a mark record's GUID entries.
-const PMARK_GUID_REFS: u16 = 4096;
+/// The zero bytes before the back-reference count of a mark record's close.
+const PMARK_CLOSE_REFS_LEAD: usize = 8;
+const PMARK_CLOSE_REFS_TAIL: usize = 4;
+const PMARK_CLOSE_REFS: u16 = 4096;
 
-/// The back-references at `at` after a mark record's GUID entries and where they end: eight
-/// zero bytes, a u16 count, that many back-references to earlier objects (a u16, or `ff 7f` and
+/// The back-references that close the mark record at `at` and where they end: eight zero bytes, a u16 count, that many back-references to earlier objects (a u16, or `ff 7f` and
 /// a u32) and four zero bytes.
-pub(crate) fn pmark_guid_refs_at(r: &Reader<'_>, at: usize) -> Option<(Vec<u32>, usize)> {
-    let n = r.pu16(at + PMARK_GUID_REFS_LEAD).ok()?;
-    if !r.zeros(at, PMARK_GUID_REFS_LEAD) || !(1..=PMARK_GUID_REFS).contains(&n) {
+pub(crate) fn pmark_close_refs_at(r: &Reader<'_>, at: usize) -> Option<(Vec<u32>, usize)> {
+    let n = r.pu16(at + PMARK_CLOSE_REFS_LEAD).ok()?;
+    if !r.zeros(at, PMARK_CLOSE_REFS_LEAD) || !(1..=PMARK_CLOSE_REFS).contains(&n) {
         return None;
     }
-    let mut q = at + PMARK_GUID_REFS_LEAD + 2;
+    let mut q = at + PMARK_CLOSE_REFS_LEAD + 2;
     let mut refs = Vec::new();
     for _ in 0..n {
-        let w = r.pu16(q).ok()?;
-        let index = if w == 0x7fff {
-            let long = r.pu32(q + 2).ok()?;
-            q += 6;
-            long
-        } else {
-            q += 2;
-            u32::from(w)
-        };
-        if index == 0
-            || index & 0x8000_0000 != 0
-            || (w != 0x7fff && w & 0x8000 != 0)
-            || index >= r.counter
-        {
-            return None;
-        }
-        refs.push(index);
+        refs.push(r.back_ref_at(q).filter(|&index| index < r.counter)?);
+        q = r.tag_end(q);
     }
-    r.zeros(q, PMARK_GUID_REFS_TAIL)
-        .then_some((refs, q + PMARK_GUID_REFS_TAIL))
+    r.zeros(q, PMARK_CLOSE_REFS_TAIL)
+        .then_some((refs, q + PMARK_CLOSE_REFS_TAIL))
 }
 
 const DERIVED_FIELDS_REACH: usize = 256;
@@ -580,8 +560,6 @@ pub(crate) fn derivedfeatref(r: &mut Reader<'_>) -> Res<V> {
 const SELECTOR_WORD_IDS: u32 = 4096;
 const SELECTOR_WORDS_REACH: usize = 200;
 
-const LONG_TAG: u16 = 0x7fff;
-
 /// The next object after a body selector at the reader's position and the words that follow it:
 /// a u32 count, that many u32 identifiers, three u32, then words without `ff` bytes.
 pub(crate) fn selector_words_end(r: &Reader<'_>) -> Option<usize> {
@@ -597,9 +575,9 @@ pub(crate) fn selector_words_end(r: &Reader<'_>) -> Option<usize> {
         return None;
     }
     let words = r.p + 4 + 4 * ids + 12;
-    if (r.p..words)
-        .any(|q| r.pu16(q).is_ok_and(|word| word == LONG_TAG) && r.tagged_class_at(q).is_some())
-    {
+    if (r.p..words).any(|q| {
+        r.pu16(q).is_ok_and(|word| word == LONG_TAG_WORD) && r.tagged_class_at(q).is_some()
+    }) {
         // A long class tag opens an object among these bytes: they are no selector.
         return None;
     }
@@ -631,3 +609,6 @@ pub(crate) fn counted_words_end(r: &Reader<'_>) -> Option<usize> {
         && !r.zeros(words, 4 * usize::from(n)))
     .then_some(end)
 }
+
+#[cfg(test)]
+mod tests;

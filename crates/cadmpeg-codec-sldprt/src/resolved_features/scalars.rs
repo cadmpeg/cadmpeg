@@ -9,6 +9,7 @@ use super::{
     SCALAR_HEADER, VALUE_ONLY_SCALAR_HEADER,
 };
 use crate::declaration::schema_one_declarations;
+use crate::framed_string::MARKER as STRING_MARKER;
 use crate::records::{
     Feature, FeatureHistory, FeatureInputLane, FeatureInputName, FeatureInputOperand,
     FeatureInputOperandKind, FeatureInputScalar, FeatureInputScalarRole,
@@ -43,7 +44,6 @@ pub(crate) fn stating<T>(
 }
 
 /// The start of a counted UTF-16 string.
-const STRING_MARKER: &[u8] = &[0xff, 0xfe, 0xff];
 
 pub(crate) fn named_scalars(
     payload: &[u8],

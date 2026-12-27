@@ -9,6 +9,7 @@
 //! scales no body still gives its tail from the stream end when the interval
 //! held no tail.
 
+use crate::framed_string::MARKER as STRING_MARKER;
 use crate::loss::SldprtLossCode;
 use crate::stored::triple;
 use cadmpeg_core::decode::View;
@@ -327,7 +328,7 @@ fn name_end(payload: &[u8], name_at: usize) -> Option<usize> {
     if !super::is_class_token(token) {
         return None;
     }
-    if payload.get(name_at.checked_add(2)?..name_at.checked_add(5)?) != Some(&[0xff, 0xfe, 0xff]) {
+    if payload.get(name_at.checked_add(2)?..name_at.checked_add(5)?) != Some(&STRING_MARKER) {
         return None;
     }
     let units = usize::from(*payload.get(name_at.checked_add(5)?)?);

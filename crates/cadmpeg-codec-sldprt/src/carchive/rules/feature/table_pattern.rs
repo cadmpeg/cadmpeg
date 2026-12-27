@@ -4,7 +4,7 @@
 //! (`moAllRangeDim_c`), and skipped instance items (`moTablePatternItemId_c`).
 
 use super::super::frame::frame;
-use super::{feature, is_handle_block_version, objat, M12345, PATTERN_INSTANCE_LIMIT, UCS};
+use super::{feature, isver, objat, M12345, PATTERN_INSTANCE_LIMIT, UCS};
 use crate::carchive::reader::{bad, Ptr, Reader, Res, TablePatternData, TablePatternSkipped, V};
 
 /// Leading zero bytes of a numerical `moCoordSys_c` body before its first `u32 1`.
@@ -84,7 +84,7 @@ pub(crate) fn compcoordsys(r: &mut Reader<'_>) -> Res<V> {
     r.expect_zeros(12, "compcoordsys handle zeros")?;
     r.expect_bytes(&M12345, "compcoordsys handle sentinels")?;
     r.expect_zeros(4, "compcoordsys handle u32 0")?;
-    if !is_handle_block_version(r, r.p) {
+    if !isver(r, r.p) {
         return Err(bad("compcoordsys handle version"));
     }
     let version = r.u32()?;

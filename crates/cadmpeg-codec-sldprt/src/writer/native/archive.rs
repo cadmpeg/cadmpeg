@@ -8,6 +8,7 @@
 //! The `ResolvedFeatures` stream continues the map its `Config-N` stream ended
 //! with ([`Archive::continuing`]).
 
+use crate::framed_string::MARKER as STRING_MARKER;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::CodecError;
@@ -17,8 +18,6 @@ pub(super) const FIRST_INDEX: u32 = 2;
 /// The class tag `0x8000 | index` reaches index `0x7ffe`; a larger index
 /// writes `0x7fff` and a u32.
 const LONG_TAG: u16 = 0x7fff;
-
-const STRING_MARKER: [u8; 3] = [0xff, 0xfe, 0xff];
 
 /// A `CString` length byte of `ff` is followed by a u16 length.
 const LONG_STRING: u8 = 0xff;
