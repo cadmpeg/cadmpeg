@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed `PmDc` parameters, expression nodes, and unit records.
 
-use cadmpeg_core::decode::unique_index;
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::decode::{unique_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{
@@ -25,7 +24,7 @@ use crate::pmdc::{
     content_header, inventor_id, PmDcContentHeader, PmDcPairedReferenceList, PmDcReference,
 };
 use crate::reader::Cursor;
-use crate::record_identity::{Located, RecordPayload};
+use crate::record_identity::{record_index, Located, RecordPayload};
 use crate::record_issue::RecordIssue;
 use crate::units::MM_PER_CM;
 
@@ -177,7 +176,7 @@ fn choose_display<'a>(
     (unit.symbol, unit.scale_to_internal, DisplayUse::Document)
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub(crate) struct DesignInventory {
     pub(crate) parameters: Vec<PmDcParameter>,
     pub(crate) expressions: Vec<PmDcExpression>,
@@ -463,6 +462,33 @@ pub(crate) struct ReadParameter {
     pub(crate) native_ref: String,
 }
 
+/// The read parameter that a stored reference selects.
+pub(crate) struct ParameterIndex<'a> {
+    records: HashMap<(&'a str, u32), Option<&'a PmDcParameter>>,
+    reads: HashMap<&'a str, Option<&'a ReadParameter>>,
+}
+
+impl<'a> ParameterIndex<'a> {
+    pub(crate) fn new(records: &'a [PmDcParameter], reads: &'a [ReadParameter]) -> Self {
+        Self {
+            records: record_index(records),
+            reads: unique_index(
+                reads
+                    .iter()
+                    .map(|parameter| (parameter.native_ref.as_str(), parameter)),
+            ),
+        }
+    }
+
+    pub(crate) fn at(&self, token: &str, ordinal: u32) -> Option<&'a ReadParameter> {
+        self.read((*self.records.get(&(token, ordinal))?)?)
+    }
+
+    pub(crate) fn read(&self, record: &PmDcParameter) -> Option<&'a ReadParameter> {
+        *self.reads.get(record.id().as_str())?
+    }
+}
+
 impl ReadParameter {
     pub(crate) fn value(&self) -> Option<ParameterValue> {
         let number = self.number?;
@@ -503,11 +529,9 @@ pub(crate) fn layout_assumed_loss(assumed: &BTreeMap<[u8; 16], usize>) -> Option
     )))
 }
 pub(crate) fn bounded_expression_loss(bounded: usize) -> Option<LossNote> {
-    (bounded != 0).then(|| {
-        InventorLossCode::ParameterExpressionBounded.note(format!(
+    InventorLossCode::ParameterExpressionBounded.counted(bounded, |bounded| format!(
             "Transferred {bounded} Inventor parameter(s) with their exact value and no expression text: the text would pass the {MAX_EXPRESSION_TEXT_BYTES}-byte expression text cap, or the expression graph is deeper than the recursion limit."
         ))
-    })
 }
 
 pub(crate) fn parameter_scopes(
@@ -532,33 +556,9 @@ pub(crate) fn project_parameters(
     tolerances: &Tolerances,
     admitted_entities: &mut u64,
 ) -> Result<ParameterProjection, CodecError> {
-    let expressions = unique_index(inventory.expressions.iter().map(|record| {
-        (
-            (
-                record.identity.segment_token.as_str(),
-                record.identity.record_ordinal,
-            ),
-            record,
-        )
-    }));
-    let units = unique_index(inventory.units.iter().map(|record| {
-        (
-            (
-                record.identity.segment_token.as_str(),
-                record.identity.record_ordinal,
-            ),
-            record,
-        )
-    }));
-    let parameters = unique_index(inventory.parameters.iter().map(|record| {
-        (
-            (
-                record.identity.segment_token.as_str(),
-                record.identity.record_ordinal,
-            ),
-            record,
-        )
-    }));
+    let expressions = crate::record_identity::record_index(&inventory.expressions);
+    let units = crate::record_identity::record_index(&inventory.units);
+    let parameters = crate::record_identity::record_index(&inventory.parameters);
     let mut renderer = ExpressionRenderer::new(ctx, &expressions, &units, &parameters, display);
     let mut projected: Vec<ReadParameter> = Vec::new();
     let mut unresolved = 0usize;
@@ -1991,12 +1991,7 @@ mod tests {
             parameters: vec![first, second],
             expressions: vec![literal, reference_expression],
             units: vec![base, unit],
-            parameter_tables: Vec::new(),
-            model_roots: Vec::new(),
-            brep_segments: Vec::new(),
-            issues: Vec::new(),
-            opaque_base_units: std::collections::HashMap::default(),
-            display_units: DocumentDisplayUnits::default(),
+            ..DesignInventory::default()
         };
         let scopes = document_scopes(&[("width", 3), ("height", 5)]);
         let arena = DecodeArena::new();
@@ -2121,12 +2116,7 @@ mod tests {
             parameters: vec![parameter],
             expressions: vec![literal],
             units: vec![base, unit],
-            parameter_tables: Vec::new(),
-            model_roots: Vec::new(),
-            brep_segments: Vec::new(),
-            issues: Vec::new(),
-            opaque_base_units: std::collections::HashMap::default(),
-            display_units: DocumentDisplayUnits::default(),
+            ..DesignInventory::default()
         }
     }
 
@@ -2629,12 +2619,7 @@ mod tests {
             parameters,
             expressions,
             units: vec![base, unit],
-            parameter_tables: Vec::new(),
-            model_roots: Vec::new(),
-            brep_segments: Vec::new(),
-            issues: Vec::new(),
-            opaque_base_units: std::collections::HashMap::default(),
-            display_units: DocumentDisplayUnits::default(),
+            ..DesignInventory::default()
         }
     }
 

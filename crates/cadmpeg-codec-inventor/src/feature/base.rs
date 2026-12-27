@@ -483,15 +483,7 @@ pub(crate) fn project(
     else {
         return Ok(Projection::default());
     };
-    let properties = unique_index(inventory.properties.iter().map(|property| {
-        (
-            (
-                property.identity.segment_token.as_str(),
-                property.identity.record_ordinal,
-            ),
-            property,
-        )
-    }));
+    let properties = crate::record_identity::record_index(&inventory.properties);
     let raw = unique_index(
         inventory
             .features

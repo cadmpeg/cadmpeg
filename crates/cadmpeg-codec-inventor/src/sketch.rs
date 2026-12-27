@@ -293,7 +293,7 @@ const fn sketch_entity_id(time_low: u32) -> [u8; 16] {
     ]
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub(crate) struct SketchInventory {
     pub(crate) sketches: Vec<PmDcSketch>,
     pub(crate) entities: Vec<PmDcSketchEntity>,
@@ -817,39 +817,17 @@ pub(crate) fn inventory(
     ctx: &DecodeContext<'_>,
     document: &RseInventory<'_>,
 ) -> Result<SketchInventory, CodecError> {
-    let mut inventory = SketchInventory {
-        sketches: Vec::new(),
-        entities: Vec::new(),
-        transforms: Vec::new(),
-        directions: Vec::new(),
-        constraints: Vec::new(),
-        projection_links: Vec::new(),
-        edge_items: Vec::new(),
-        selector_sources: Vec::new(),
-        text_members: Vec::new(),
-        patterns: Vec::new(),
-        block_definitions: Vec::new(),
-        block_folders: Vec::new(),
-        issues: Vec::new(),
-    };
-    for segment in &document.segments {
-        if !matches!(segment.kind, SegmentKind::PmDc | SegmentKind::AmDc) {
-            continue;
-        }
-        let Some(version) = segment.readable_version() else {
-            continue;
-        };
-        let Some(table) = segment.record_table() else {
-            continue;
-        };
+    let mut inventory = SketchInventory::default();
+    for (segment, version, table) in
+        document.readable_tables(&[SegmentKind::PmDc, SegmentKind::AmDc])
+    {
         for record in &table.records {
             if segment.kind == SegmentKind::PmDc && record.type_id == block::FOLDER_TYPE {
                 push_identity(
                     ctx,
                     &mut inventory.block_folders,
-                    record.type_id,
                     segment.pair.token.key(),
-                    record.ordinal,
+                    record,
                     "admit Inventor PmDc sketch block folder",
                 )?;
                 continue;
@@ -915,9 +893,8 @@ pub(crate) fn inventory(
                             ctx,
                             &mut inventory.sketches,
                             value,
-                            record.type_id,
                             segment.pair.token.key(),
-                            record.ordinal,
+                            record,
                             "admit Inventor PmDc sketch record",
                         )
                     })
@@ -927,9 +904,8 @@ pub(crate) fn inventory(
                         ctx,
                         &mut inventory.entities,
                         value,
-                        record.type_id,
                         segment.pair.token.key(),
-                        record.ordinal,
+                        record,
                         "admit Inventor PmDc spline record",
                     ),
                     Err(CodecError::NotImplemented(_)) => continue,
@@ -941,9 +917,8 @@ pub(crate) fn inventory(
                             ctx,
                             &mut inventory.entities,
                             value,
-                            record.type_id,
                             segment.pair.token.key(),
-                            record.ordinal,
+                            record,
                             "admit Inventor PmDc rational curve record",
                         ),
                         Err(CodecError::NotImplemented(_)) => continue,
@@ -956,9 +931,8 @@ pub(crate) fn inventory(
                             ctx,
                             &mut inventory.entities,
                             value,
-                            record.type_id,
                             segment.pair.token.key(),
-                            record.ordinal,
+                            record,
                             "admit Inventor PmDc sketch entity record",
                         )
                     }),
@@ -968,9 +942,8 @@ pub(crate) fn inventory(
                             ctx,
                             &mut inventory.transforms,
                             value,
-                            record.type_id,
                             segment.pair.token.key(),
-                            record.ordinal,
+                            record,
                             "admit Inventor PmDc transform record",
                         )
                     })
@@ -981,9 +954,8 @@ pub(crate) fn inventory(
                             ctx,
                             &mut inventory.directions,
                             value,
-                            record.type_id,
                             segment.pair.token.key(),
-                            record.ordinal,
+                            record,
                             "admit Inventor PmDc direction record",
                         )
                     })
@@ -994,9 +966,8 @@ pub(crate) fn inventory(
                             ctx,
                             &mut inventory.projection_links,
                             value,
-                            record.type_id,
                             segment.pair.token.key(),
-                            record.ordinal,
+                            record,
                             "admit Inventor PmDc projection link record",
                         ),
                         Err(CodecError::NotImplemented(_)) => continue,
@@ -1009,9 +980,8 @@ pub(crate) fn inventory(
                             ctx,
                             &mut inventory.edge_items,
                             value,
-                            record.type_id,
                             segment.pair.token.key(),
-                            record.ordinal,
+                            record,
                             "admit Inventor PmDc edge item record",
                         ),
                         Err(CodecError::NotImplemented(_)) => continue,
@@ -1024,9 +994,8 @@ pub(crate) fn inventory(
                             ctx,
                             &mut inventory.selector_sources,
                             value,
-                            record.type_id,
                             segment.pair.token.key(),
-                            record.ordinal,
+                            record,
                             "admit Inventor PmDc edge selector record",
                         ),
                         Err(CodecError::NotImplemented(_)) => continue,
@@ -1038,9 +1007,8 @@ pub(crate) fn inventory(
                         ctx,
                         &mut inventory.patterns,
                         value,
-                        record.type_id,
                         segment.pair.token.key(),
-                        record.ordinal,
+                        record,
                         "admit Inventor PmDc sketch pattern record",
                     ),
                     Err(CodecError::NotImplemented(_)) => continue,
@@ -1056,9 +1024,8 @@ pub(crate) fn inventory(
                             ctx,
                             &mut inventory.block_definitions,
                             value,
-                            record.type_id,
                             segment.pair.token.key(),
-                            record.ordinal,
+                            record,
                             "admit Inventor PmDc sketch block definition record",
                         )
                     })
@@ -1069,9 +1036,8 @@ pub(crate) fn inventory(
                             ctx,
                             &mut inventory.constraints,
                             value,
-                            record.type_id,
                             segment.pair.token.key(),
-                            record.ordinal,
+                            record,
                             "admit Inventor PmDc sketch constraint record",
                         )
                     })
@@ -1766,64 +1732,16 @@ pub(crate) fn project(
     inventory: &SketchInventory,
     parameters: &[crate::design::ReadParameter],
 ) -> Result<SketchProjection, CodecError> {
-    let raw_sketches = unique_index(inventory.sketches.iter().map(|record| {
-        (
-            (
-                record.identity.segment_token.as_str(),
-                record.identity.record_ordinal,
-            ),
-            record,
-        )
-    }));
-    let raw_entities = unique_index(inventory.entities.iter().map(|record| {
-        (
-            (
-                record.identity.segment_token.as_str(),
-                record.identity.record_ordinal,
-            ),
-            record,
-        )
-    }));
-    let transforms = unique_index(inventory.transforms.iter().map(|record| {
-        (
-            (
-                record.identity.segment_token.as_str(),
-                record.identity.record_ordinal,
-            ),
-            record,
-        )
-    }));
-    let directions = unique_index(inventory.directions.iter().map(|record| {
-        (
-            (
-                record.identity.segment_token.as_str(),
-                record.identity.record_ordinal,
-            ),
-            record,
-        )
-    }));
-    let raw_constraints = unique_index(inventory.constraints.iter().map(|record| {
-        (
-            (
-                record.identity.segment_token.as_str(),
-                record.identity.record_ordinal,
-            ),
-            record,
-        )
-    }));
+    let raw_sketches = crate::record_identity::record_index(&inventory.sketches);
+    let raw_entities = crate::record_identity::record_index(&inventory.entities);
+    let transforms = crate::record_identity::record_index(&inventory.transforms);
+    let directions = crate::record_identity::record_index(&inventory.directions);
+    let raw_constraints = crate::record_identity::record_index(&inventory.constraints);
     let projection_links = unique_index(inventory.projection_links.iter().filter_map(|record| {
         let ordinal = record.curve.index().checked_sub(1)?;
         Some(((record.identity.segment_token.as_str(), ordinal), record))
     }));
-    let edge_items = unique_index(inventory.edge_items.iter().map(|record| {
-        (
-            (
-                record.identity.segment_token.as_str(),
-                record.identity.record_ordinal,
-            ),
-            record,
-        )
-    }));
+    let edge_items = crate::record_identity::record_index(&inventory.edge_items);
     let selector_sources = unique_index(inventory.selector_sources.iter().map(|record| {
         (
             (record.identity.segment_token.as_str(), record.source_index),
@@ -1915,15 +1833,7 @@ pub(crate) fn project(
         })
         .filter(|key| !polygons.line_relations.contains(key))
         .collect::<HashSet<_>>();
-    let block_definitions = unique_index(inventory.block_definitions.iter().map(|record| {
-        (
-            (
-                record.identity.segment_token.as_str(),
-                record.identity.record_ordinal,
-            ),
-            record,
-        )
-    }));
+    let block_definitions = crate::record_identity::record_index(&inventory.block_definitions);
     let circle_parameter_keys = circle_parameter::admitted_keys(inventory);
     let text_keys = inventory
         .text_members
@@ -2968,27 +2878,21 @@ fn projected_paired_curve(kind: &PmDcSketchEntityKind, curve: &PlanarCurve) -> b
 }
 
 pub(crate) fn carrier_conflict_loss(count: usize) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    (count != 0).then(|| {
-        crate::loss::InventorLossCode::SketchConstructionCarrierConflict.note(format!(
+    crate::loss::InventorLossCode::SketchConstructionCarrierConflict.counted(count, |count| format!(
             "Retained {count} Inventor construction line(s) natively: the stored carrier and the endpoint positions disagree, and neither is applied. Construction lines bound no profile."
         ))
-    })
 }
 
 pub(crate) fn degenerate_line_loss(count: usize) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    (count != 0).then(|| {
-        crate::loss::InventorLossCode::SketchDegenerateLineNative.note(format!(
+    crate::loss::InventorLossCode::SketchDegenerateLineNative.counted(count, |count| format!(
             "Retained {count} Inventor line(s) natively: the endpoints share one position, so the record stores no segment, and a zero-length line bounds no profile."
         ))
-    })
 }
 
 pub(crate) fn rounded_line_loss(count: usize) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    (count != 0).then(|| {
-        crate::loss::InventorLossCode::SketchLineEndpointsRoundingAssumed.note(format!(
+    crate::loss::InventorLossCode::SketchLineEndpointsRoundingAssumed.counted(count, |count| format!(
             "{count} Inventor line(s) have distinct stored endpoints within rounding; the reader assumes that the difference is rounding and reads one position."
         ))
-    })
 }
 
 pub(crate) fn graph_loss(
@@ -2996,11 +2900,9 @@ pub(crate) fn graph_loss(
     entities: usize,
     constraints: usize,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    (sketches != 0).then(|| {
-        crate::loss::InventorLossCode::SketchGraphOpen.note(format!(
+    crate::loss::InventorLossCode::SketchGraphOpen.counted(sketches, |sketches| format!(
             "Retained {sketches} Inventor sketch record(s), {entities} sketch-entity record(s), and {constraints} sketch-constraint record(s) whose neutral graph is not closed."
         ))
-    })
 }
 
 pub(crate) fn polygon_control_vertex_loss(
@@ -3015,11 +2917,9 @@ pub(crate) fn polygon_control_vertex_loss(
             )
         })
         .count();
-    (count != 0).then(|| {
-        crate::loss::InventorLossCode::SketchPolygonControlVerticesDiffer.note(format!(
+    crate::loss::InventorLossCode::SketchPolygonControlVerticesDiffer.counted(count, |count| format!(
             "Retained {count} Inventor polygon control relation(s) with two different vertex references natively: the reading that the relation repeats one vertex reference is not proven and is not applied."
         ))
-    })
 }
 
 fn measures_axis_line(members: &[&read::ReadEntity], axis_lines: &HashSet<String>) -> bool {
@@ -4441,7 +4341,6 @@ pub(crate) mod tests {
     use crate::test_support::test_fixtures::{
         content, content_at, parse, primary_envelope_fixture,
     };
-    use cadmpeg_core::decode::unique_index;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
     use cadmpeg_core::CodecError;
     use cadmpeg_ir::math::Point2;
@@ -4474,9 +4373,6 @@ pub(crate) mod tests {
             parse_entity(SketchEntityTag::Point, source, 22).expect("point record")
         });
         SketchInventory {
-            projection_links: Vec::new(),
-            edge_items: Vec::new(),
-            selector_sources: Vec::new(),
             sketches: vec![Located::new(
                 sketch,
                 crate::record_identity::RecordTypeId::from_bytes(SKETCH_TYPE),
@@ -4489,14 +4385,7 @@ pub(crate) mod tests {
                 cadmpeg_ir::identity_key!("segment"),
                 point_ordinal,
             )],
-            transforms: Vec::new(),
-            directions: Vec::new(),
-            constraints: Vec::new(),
-            text_members: Vec::new(),
-            patterns: Vec::new(),
-            block_definitions: Vec::new(),
-            block_folders: Vec::new(),
-            issues: Vec::new(),
+            ..SketchInventory::default()
         }
     }
 
@@ -4565,16 +4454,12 @@ pub(crate) mod tests {
             parse_sketch(source, 22).expect("sketch")
         });
         let inventory = SketchInventory {
-            projection_links: Vec::new(),
-            edge_items: Vec::new(),
-            selector_sources: Vec::new(),
             sketches: vec![Located::new(
                 sketch,
                 crate::record_identity::RecordTypeId::from_bytes(SKETCH_TYPE),
                 cadmpeg_ir::identity_key!("segment"),
                 2,
             )],
-            entities: Vec::new(),
             transforms: vec![Located::new(
                 transform,
                 crate::record_identity::RecordTypeId::from_bytes(TRANSFORM_TYPE),
@@ -4587,12 +4472,7 @@ pub(crate) mod tests {
                 cadmpeg_ir::identity_key!("segment"),
                 1,
             )],
-            constraints: Vec::new(),
-            text_members: Vec::new(),
-            patterns: Vec::new(),
-            block_definitions: Vec::new(),
-            block_folders: Vec::new(),
-            issues: Vec::new(),
+            ..SketchInventory::default()
         };
         let arena = DecodeArena::new();
         let mut policy = DecodePolicy::service();
@@ -4847,19 +4727,11 @@ pub(crate) mod tests {
             })
             .collect();
         let inventory = SketchInventory {
-            projection_links: Vec::new(),
-            edge_items: Vec::new(),
-            selector_sources: Vec::new(),
             sketches: vec![located_sketch],
             entities,
             transforms: vec![transform],
             directions: vec![direction],
-            constraints: Vec::new(),
-            text_members: Vec::new(),
-            patterns: Vec::new(),
-            block_definitions: Vec::new(),
-            block_folders: Vec::new(),
-            issues: Vec::new(),
+            ..SketchInventory::default()
         };
         (inventory, sketch)
     }
@@ -5237,15 +5109,7 @@ pub(crate) mod tests {
     #[test]
     fn a_mirrored_block_placement_reverses_a_placed_arc() {
         let inventory = half_disc_inventory();
-        let entities = unique_index(inventory.entities.iter().map(|record| {
-            (
-                (
-                    record.identity.segment_token.as_str(),
-                    record.identity.record_ordinal,
-                ),
-                record,
-            )
-        }));
+        let entities = crate::record_identity::record_index(&inventory.entities);
         let arc = &inventory.entities[4];
         let mirror = [[1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, 1.0]].map(|row| row.map(real));
         let placement = block_placement(&mirror).expect("rigid placement");

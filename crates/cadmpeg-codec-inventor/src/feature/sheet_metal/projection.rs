@@ -462,14 +462,7 @@ fn plate_attachment<'a>(
     let slots = source.properties.references();
     let form = operands::PlateForm::of(source)?;
     if form == operands::PlateForm::Collection
-        && !matches!(
-            property(slots[16]).map(|property| &property.kind),
-            Some(PmDcFeaturePropertyKind::Enumeration {
-                family: crate::feature::PmDcFeatureEnumFamily::PartOperation,
-                type_value: 5,
-                value: 3,
-            })
-        )
+        && property(slots[16]).and_then(PmDcFeatureProperty::part_operation) != Some(3)
     {
         return None;
     }

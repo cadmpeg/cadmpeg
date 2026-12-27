@@ -97,6 +97,7 @@ pub(crate) mod changed_solids;
 pub(crate) mod constraints;
 pub(crate) mod features;
 mod native_records;
+mod segment_records;
 pub(crate) mod work_geometry;
 
 #[derive(Debug)]
@@ -692,21 +693,12 @@ pub(crate) fn inventory<'a>(
     let mut issues = Vec::new();
     let mut paths = HashMap::new();
     let mut positions = None;
-    for segment in &document.segments {
-        let relevant = matches!(
-            segment.kind,
-            SegmentKind::AmDc
-                | SegmentKind::AmGraphics
-                | SegmentKind::DesignView
-                | SegmentKind::AmRx
-        );
-        if !relevant {
-            continue;
-        }
-        let Some(table) = segment.record_table() else {
-            continue;
-        };
-        let version = segment.version_major().unwrap_or(0);
+    for (segment, version, table) in document.record_tables(&[
+        SegmentKind::AmDc,
+        SegmentKind::AmGraphics,
+        SegmentKind::DesignView,
+        SegmentKind::AmRx,
+    ]) {
         if segment.kind == SegmentKind::DesignView {
             paths.clear();
             let mut targets = RecordReferenceTargets::default();

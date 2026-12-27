@@ -26,15 +26,7 @@ pub(in crate::feature) fn project(
             .iter()
             .map(|source| (source.id(), source)),
     );
-    let properties = unique_index(inventory.properties.iter().map(|property| {
-        (
-            (
-                property.identity.segment_token.as_str(),
-                property.identity.record_ordinal,
-            ),
-            property,
-        )
-    }));
+    let properties = crate::record_identity::record_index(&inventory.properties);
     for plate in nodes {
         let Some(Operation::AttachedPlate { attachment, .. }) = plate.operation(operations) else {
             continue;

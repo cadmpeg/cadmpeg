@@ -11,7 +11,7 @@ use cadmpeg_ir::CadIr;
 
 use super::feature_options::parameter_option;
 use super::operations::boolean;
-use crate::design::{PmDcParameter, ReadParameter};
+use crate::design::{ParameterIndex, PmDcParameter, ReadParameter};
 use crate::feature::operation::BodyBoolean;
 use crate::feature::{
     FeatureInventory, PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind,
@@ -92,29 +92,8 @@ pub(super) fn project<'a, P>(
             .iter()
             .map(|source| (source.id(), source)),
     );
-    let properties = unique_index(inventory.properties.iter().map(|property| {
-        (
-            (
-                property.identity.segment_token.as_str(),
-                property.identity.record_ordinal,
-            ),
-            property,
-        )
-    }));
-    let parameters = unique_index(parameters.iter().map(|parameter| {
-        (
-            (
-                parameter.identity.segment_token.as_str(),
-                parameter.identity.record_ordinal,
-            ),
-            parameter,
-        )
-    }));
-    let reads = unique_index(
-        reads
-            .iter()
-            .map(|parameter| (parameter.native_ref.as_str(), parameter)),
-    );
+    let properties = crate::record_identity::record_index(&inventory.properties);
+    let parameters = ParameterIndex::new(parameters, reads);
     for feature in &mut ir.design.features {
         let FeatureOperation::Native {
             kind: native,
@@ -148,14 +127,7 @@ pub(super) fn project<'a, P>(
             continue;
         };
         ctx.charge_entities(1, kind.charge)?;
-        let parameter = |ordinal| {
-            parameters
-                .get(&(token, ordinal))
-                .and_then(Option::as_ref)
-                .and_then(|raw| reads.get(raw.id().as_str()))
-                .and_then(Option::as_ref)
-                .copied()
-        };
+        let parameter = |ordinal| parameters.at(token, ordinal);
         let mut options = native_options.clone();
         for (slot, reference) in source.properties.references().iter().enumerate() {
             let Some(ordinal) = reference.record_ordinal() else {

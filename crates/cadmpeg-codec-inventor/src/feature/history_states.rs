@@ -1093,12 +1093,7 @@ pub(crate) fn losses(projection: &Projection) -> Vec<LossNote> {
         .iter()
         .map(|&(reader, features)| reader.loss(features))
         .collect::<Vec<_>>();
-    if projection.schema_assumed > 0 {
-        notes.push(InventorLossCode::KernelHistoryTagSchemaAssumed.note(format!(
-            "{} feature(s) retain a history state from a naming tag whose stored schema differs from the carrier schema, including features that the body check leaves unbound; the state assumes that the tag still names the feature.",
-            projection.schema_assumed
-        )));
-    }
+    notes.extend(InventorLossCode::KernelHistoryTagSchemaAssumed.counted(projection.schema_assumed, |count| format!("{count} feature(s) retain a history state from a naming tag whose stored schema differs from the carrier schema, including features that the body check leaves unbound; the state assumes that the tag still names the feature.")));
     let mut counts = [0_usize; 4];
     for record in &projection.records {
         if !body_checked(&record.kind) {
@@ -1197,12 +1192,7 @@ fn body_given_up(
 fn body_losses(outcome: &super::history_bodies::Outcome) -> Vec<LossNote> {
     use crate::loss::InventorLossCode;
     let mut notes = Vec::new();
-    if outcome.undecoded > 0 {
-        notes.push(InventorLossCode::FeatureHistoryBodyUndecoded.note(format!(
-            "{} history state(s) of Split and Base features did not materialize or decode to the body of the feature; those bodies have no history body.",
-            outcome.undecoded
-        )));
-    }
+    notes.extend(InventorLossCode::FeatureHistoryBodyUndecoded.counted(outcome.undecoded, |count| format!("{count} history state(s) of Split and Base features did not materialize or decode to the body of the feature; those bodies have no history body.")));
     if outcome.not_closed() > 0 {
         let [reference, kind, edge, rule] = outcome.open;
         notes.push(InventorLossCode::FeatureHistoryBodyNotClosed.note(format!(
@@ -1210,18 +1200,8 @@ fn body_losses(outcome: &super::history_bodies::Outcome) -> Vec<LossNote> {
             outcome.not_closed()
         )));
     }
-    if outcome.unlinked > 0 {
-        notes.push(InventorLossCode::FeatureHistoryBodyUnlinked.note(format!(
-            "{} decoded body(ies) of Split and Base features belong to a feature that is not projected; those bodies have no history body.",
-            outcome.unlinked
-        )));
-    }
-    if outcome.bounded > 0 {
-        notes.push(InventorLossCode::FeatureHistoryBodyBounded.note(format!(
-            "{} body(ies) of Split and Base features reached a history body resource limit; those bodies have no history body.",
-            outcome.bounded
-        )));
-    }
+    notes.extend(InventorLossCode::FeatureHistoryBodyUnlinked.counted(outcome.unlinked, |count| format!("{count} decoded body(ies) of Split and Base features belong to a feature that is not projected; those bodies have no history body.")));
+    notes.extend(InventorLossCode::FeatureHistoryBodyBounded.counted(outcome.bounded, |count| format!("{count} body(ies) of Split and Base features reached a history body resource limit; those bodies have no history body.")));
     notes
 }
 

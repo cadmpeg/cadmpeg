@@ -624,30 +624,12 @@ pub(crate) fn inventory(
     let mut issues = Vec::new();
     let mut inventory = FeatureInventory {
         edge_inputs: edge_selection::inventory(ctx, document, &mut issues)?,
-        record_types: HashMap::new(),
-        features: Vec::new(),
-        pattern_features: Vec::new(),
-        pattern_operands: pattern::Operands::default(),
-        terminators: Vec::new(),
-        properties: Vec::new(),
-        dimensions: Vec::new(),
-        labels: Vec::new(),
-        entity_style_links: Vec::new(),
-        kernel_entity_links: Vec::new(),
-        work_planes: Vec::new(),
         issues,
         ..Default::default()
     };
-    for segment in &document.segments {
-        if !matches!(segment.kind, SegmentKind::PmDc | SegmentKind::PmBRep) {
-            continue;
-        }
-        let Some(version) = segment.readable_version() else {
-            continue;
-        };
-        let Some(table) = segment.record_table() else {
-            continue;
-        };
+    for (segment, version, table) in
+        document.readable_tables(&[SegmentKind::PmDc, SegmentKind::PmBRep])
+    {
         let record_types = inventory
             .record_types
             .entry(segment.pair.token.key().clone())
@@ -685,9 +667,8 @@ pub(crate) fn inventory(
                             ctx,
                             &mut inventory.sheet_metal_styles,
                             style,
-                            record.type_id,
                             segment.pair.token.key(),
-                            record.ordinal,
+                            record,
                             "admit Inventor sheet-metal style",
                         )
                     }),
@@ -697,9 +678,8 @@ pub(crate) fn inventory(
                             ctx,
                             &mut inventory.sheet_metal_flanges,
                             flange,
-                            record.type_id,
                             segment.pair.token.key(),
-                            record.ordinal,
+                            record,
                             "admit Inventor sheet-metal flange",
                         )
                     })
@@ -710,9 +690,8 @@ pub(crate) fn inventory(
                             ctx,
                             &mut inventory.dimensions,
                             dimension,
-                            record.type_id,
                             segment.pair.token.key(),
-                            record.ordinal,
+                            record,
                             "admit Inventor feature dimension",
                         )
                     })
@@ -722,9 +701,8 @@ pub(crate) fn inventory(
                         ctx,
                         &mut inventory.features,
                         feature,
-                        record.type_id,
                         segment.pair.token.key(),
-                        record.ordinal,
+                        record,
                         "admit Inventor PmDc feature record",
                     )
                 }),
@@ -743,9 +721,8 @@ pub(crate) fn inventory(
                             ctx,
                             &mut inventory.pattern_features,
                             feature,
-                            record.type_id,
                             segment.pair.token.key(),
-                            record.ordinal,
+                            record,
                             "admit Inventor PmDc pattern feature record",
                         )
                     })
@@ -756,9 +733,8 @@ pub(crate) fn inventory(
                             ctx,
                             &mut inventory.terminators,
                             terminator,
-                            record.type_id,
                             segment.pair.token.key(),
-                            record.ordinal,
+                            record,
                             "admit Inventor PmDc feature terminator record",
                         )
                     })
@@ -769,9 +745,8 @@ pub(crate) fn inventory(
                             ctx,
                             &mut inventory.thread_definitions,
                             definition,
-                            record.type_id,
                             segment.pair.token.key(),
-                            record.ordinal,
+                            record,
                             "admit Inventor thread definition",
                         ),
                         Err(error) if matches!(error, CodecError::ResourceLimit(_)) => Err(error),
@@ -787,9 +762,8 @@ pub(crate) fn inventory(
                         ctx,
                         &mut inventory.labels,
                         label,
-                        record.type_id,
                         segment.pair.token.key(),
-                        record.ordinal,
+                        record,
                         "admit Inventor PmDc feature label record",
                     )
                 }),
@@ -799,9 +773,8 @@ pub(crate) fn inventory(
                             ctx,
                             &mut inventory.entity_style_links,
                             link,
-                            record.type_id,
                             segment.pair.token.key(),
-                            record.ordinal,
+                            record,
                             "admit Inventor PmDc entity style link record",
                         )
                     }),
@@ -811,9 +784,8 @@ pub(crate) fn inventory(
                             ctx,
                             &mut inventory.kernel_entity_links,
                             link,
-                            record.type_id,
                             segment.pair.token.key(),
-                            record.ordinal,
+                            record,
                             "admit Inventor PmDc kernel entity link record",
                         )
                     }),
@@ -822,26 +794,23 @@ pub(crate) fn inventory(
                         ctx,
                         &mut inventory.work_planes,
                         plane,
-                        record.type_id,
                         segment.pair.token.key(),
-                        record.ordinal,
+                        record,
                         "admit Inventor PmDc work plane record",
                     )
                 }),
                 ORIGIN_FOLDER_TYPE => push_identity(
                     ctx,
                     &mut inventory.origin_folders,
-                    record.type_id,
                     segment.pair.token.key(),
-                    record.ordinal,
+                    record,
                     "admit Inventor PmDc origin folder record",
                 ),
                 USER_COORDINATE_SYSTEM_TYPE => push_identity(
                     ctx,
                     &mut inventory.user_coordinate_systems,
-                    record.type_id,
                     segment.pair.token.key(),
-                    record.ordinal,
+                    record,
                     "admit Inventor PmDc user coordinate system record",
                 ),
                 SURFACE_TYPE => parse_surface(record.payload, version).and_then(|surface| {
@@ -850,9 +819,8 @@ pub(crate) fn inventory(
                             ctx,
                             &mut inventory.properties,
                             surface,
-                            record.type_id,
                             segment.pair.token.key(),
-                            record.ordinal,
+                            record,
                             "admit Inventor PmDc surface record",
                         )
                     })
@@ -867,9 +835,8 @@ pub(crate) fn inventory(
                                     ctx,
                                     &mut inventory.properties,
                                     property,
-                                    record.type_id,
                                     segment.pair.token.key(),
-                                    record.ordinal,
+                                    record,
                                     "admit Inventor PmDc feature property record",
                                 )
                             })
@@ -2215,60 +2182,12 @@ pub(crate) fn project(
         });
     }
 
-    let unique_properties = unique_index(inventory.properties.iter().map(|record| {
-        (
-            (
-                record.identity.segment_token.as_str(),
-                record.identity.record_ordinal,
-            ),
-            record,
-        )
-    }));
-    let unique_parameters = unique_index(design.parameters.iter().map(|record| {
-        (
-            (
-                record.identity.segment_token.as_str(),
-                record.identity.record_ordinal,
-            ),
-            record,
-        )
-    }));
-    let unique_sketches = unique_index(sketch.sketches.iter().map(|record| {
-        (
-            (
-                record.identity.segment_token.as_str(),
-                record.identity.record_ordinal,
-            ),
-            record,
-        )
-    }));
-    let unique_directions = unique_index(sketch.directions.iter().map(|record| {
-        (
-            (
-                record.identity.segment_token.as_str(),
-                record.identity.record_ordinal,
-            ),
-            record,
-        )
-    }));
-    let unique_work_planes = unique_index(inventory.work_planes.iter().map(|record| {
-        (
-            (
-                record.identity.segment_token.as_str(),
-                record.identity.record_ordinal,
-            ),
-            record,
-        )
-    }));
-    let unique_transforms = unique_index(sketch.transforms.iter().map(|record| {
-        (
-            (
-                record.identity.segment_token.as_str(),
-                record.identity.record_ordinal,
-            ),
-            record,
-        )
-    }));
+    let unique_properties = crate::record_identity::record_index(&inventory.properties);
+    let unique_parameters = crate::record_identity::record_index(&design.parameters);
+    let unique_sketches = crate::record_identity::record_index(&sketch.sketches);
+    let unique_directions = crate::record_identity::record_index(&sketch.directions);
+    let unique_work_planes = crate::record_identity::record_index(&inventory.work_planes);
+    let unique_transforms = crate::record_identity::record_index(&sketch.transforms);
     let profile_entities = {
         let mut all = Vec::with_capacity(sketch_entities.len() + open_entities.len());
         all.extend_from_slice(sketch_entities);
@@ -2312,15 +2231,7 @@ pub(crate) fn project(
         } else {
             HashMap::new()
         },
-        dimensions: unique_index(inventory.dimensions.iter().map(|record| {
-            (
-                (
-                    record.identity.segment_token.as_str(),
-                    record.identity.record_ordinal,
-                ),
-                record,
-            )
-        })),
+        dimensions: crate::record_identity::record_index(&inventory.dimensions),
         properties: unique_properties,
         parameters: unique_parameters,
         parameter_values: unique_index(
@@ -5159,7 +5070,6 @@ fn enum16(
 ) -> Option<u16> {
     let property = slot_property(source, slot, index)?;
     let expected_type = match family {
-        PmDcFeatureEnumFamily::PartOperation => 5,
         PmDcFeatureEnumFamily::Extent => extent_type_value(property.save_version_major),
         PmDcFeatureEnumFamily::Hole => hole_type_value(property.save_version_major),
         PmDcFeatureEnumFamily::Fillet
@@ -5167,6 +5077,7 @@ fn enum16(
         | PmDcFeatureEnumFamily::PlateSide
         | PmDcFeatureEnumFamily::Motion
         | PmDcFeatureEnumFamily::ShellDirection => 2,
+        PmDcFeatureEnumFamily::PartOperation => return property.part_operation(),
         PmDcFeatureEnumFamily::Auxiliary
         | PmDcFeatureEnumFamily::ThickenControl13
         | PmDcFeatureEnumFamily::ThickenControl14 => return None,
@@ -5789,24 +5700,8 @@ pub(crate) mod tests {
             edge_names: std::collections::HashMap::new(),
             dimensions: std::collections::HashMap::new(),
             sketch_entities: std::collections::HashMap::new(),
-            properties: super::unique_index(properties.iter().map(|record| {
-                (
-                    (
-                        record.identity.segment_token.as_str(),
-                        record.identity.record_ordinal,
-                    ),
-                    record,
-                )
-            })),
-            parameters: super::unique_index(parameters.iter().map(|record| {
-                (
-                    (
-                        record.identity.segment_token.as_str(),
-                        record.identity.record_ordinal,
-                    ),
-                    record,
-                )
-            })),
+            properties: crate::record_identity::record_index(properties),
+            parameters: crate::record_identity::record_index(parameters),
             parameter_values: super::unique_index(
                 neutral_parameters
                     .iter()
@@ -5938,25 +5833,7 @@ pub(crate) mod tests {
                 ParameterValue::Angle(Angle::new(0.1).expect("finite angle fixture")),
             ),
         ];
-        let raw_sketch = Located::new(
-            crate::sketch::PmDcSketchPayload {
-                save_version_major: 16,
-                header: test_header(),
-                state: 0,
-                count_value: 0,
-                entities: PmDcReferenceList::new(8, None, Vec::new()).expect("empty entity list"),
-                transform: reference(0),
-                direction: reference(0),
-                values: [0; 2],
-                auxiliary: None,
-            },
-            crate::record_identity::RecordTypeId::try_from(
-                "114d8790d011f8d10008cabc0663dc09".to_owned(),
-            )
-            .expect("test GUID"),
-            segment().clone(),
-            50,
-        );
+        let raw_sketch = crate::test_support::sketch_curves::empty_sketch(16, 50, [0, 0]);
         let neutral_sketch = test_sketch(&raw_sketch);
         let direction = Located::new(
             crate::sketch::PmDcDirectionPayload {

@@ -310,12 +310,15 @@ pub(crate) fn root_role(
     root: &PmDcModelRootPayload,
     segments: &[BrepSegmentName],
 ) -> Option<BrepSegmentRole> {
-    named_role(
-        &root.brep_segment,
-        segments
-            .iter()
-            .map(|segment| (segment.display_name.as_str(), segment.role)),
-    )
+    named_role(&root.brep_segment, body_roles(segments))
+}
+
+pub(crate) fn body_roles(
+    segments: &[BrepSegmentName],
+) -> impl Iterator<Item = (&str, BrepSegmentRole)> + Clone {
+    segments
+        .iter()
+        .map(|segment| (segment.display_name.as_str(), segment.role))
 }
 
 pub(crate) fn named_role<'a>(
@@ -325,6 +328,47 @@ pub(crate) fn named_role<'a>(
     let mut matches = segments.into_iter().filter(|(segment, _)| *segment == name);
     let (_, role) = matches.next()?;
     matches.next().is_none().then_some(role)
+}
+
+/// What a stored segment says about itself to the join with a kernel carrier.
+#[derive(Clone, Copy)]
+pub(crate) struct BodySegment<'a, I> {
+    pub(crate) token: &'a str,
+    /// `None` for a segment that holds no body.
+    pub(crate) role: Option<BrepSegmentRole>,
+    pub(crate) segment_id: I,
+}
+
+/// The one document body segment of the token `carrier`, where no other
+/// segment has its segment id.
+pub(crate) fn document_body_segment<'a, T, I: PartialEq>(
+    segments: impl Iterator<Item = (T, BodySegment<'a, I>)> + Clone,
+    carrier: &str,
+) -> Option<T> {
+    let mut targets = segments.clone().filter(|(_, segment)| {
+        segment.token == carrier && segment.role == Some(BrepSegmentRole::Document)
+    });
+    let (target, stated) = targets.next()?;
+    if targets.next().is_some() {
+        return None;
+    }
+    let mut holders = segments.filter(|(_, segment)| segment.segment_id == stated.segment_id);
+    (holders.next().is_some() && holders.next().is_none()).then_some(target)
+}
+
+/// Whether the one document model root of the design segment `token` names the
+/// body segment `name`.
+pub(crate) fn names_document_body<'a>(
+    roots: &[PmDcModelRoot],
+    bodies: impl Iterator<Item = (&'a str, BrepSegmentRole)> + Clone,
+    token: &str,
+    name: &str,
+) -> bool {
+    let mut roots = roots.iter().filter(|root| {
+        root.identity.segment_token.as_str() == token
+            && named_role(&root.brep_segment, bodies.clone()) == Some(BrepSegmentRole::Document)
+    });
+    roots.next().is_some_and(|root| root.brep_segment == name) && roots.next().is_none()
 }
 
 pub(crate) fn model_feature_id(root: &PmDcModelRoot) -> Result<FeatureId, CodecError> {

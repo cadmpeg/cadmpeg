@@ -714,21 +714,15 @@ pub(crate) fn native_kind_losses(
                 .join(", ")
         )));
     }
-    if attached_plates != 0 {
-        losses.push(InventorLossCode::FeatureSheetMetalAttachmentControlsNative.note(format!(
+    losses.extend(InventorLossCode::FeatureSheetMetalAttachmentControlsNative.counted(attached_plates, |attached_plates| format!(
             "Retained {attached_plates} attached plate(s) as native history features: the operands, controls, style defaults, or attachment selections do not close the neutral construction."
         )));
-    }
-    if bends != 0 {
-        losses.push(InventorLossCode::FeatureSheetMetalBendControlsNative.note(format!(
+    losses.extend(InventorLossCode::FeatureSheetMetalBendControlsNative.counted(bends, |bends| format!(
             "Retained {bends} separate bend record(s) as native history features: the attached plate or repeated bend operands do not close the neutral construction."
         )));
-    }
-    if corner_rounds != 0 {
-        losses.push(InventorLossCode::FeatureSheetMetalCornerRoundOperandsNative.note(format!(
+    losses.extend(InventorLossCode::FeatureSheetMetalCornerRoundOperandsNative.counted(corner_rounds, |corner_rounds| format!(
             "Retained {corner_rounds} sheet-metal corner round(s) as native: the edge selections, radius operands, controls, or result references do not close the neutral fillet."
         )));
-    }
     for (node, family) in nodes.native() {
         if family == "SheetMetalCorner" {
             losses.push(InventorLossCode::FeatureSheetMetalCornerEffectNative.note(format!(

@@ -731,16 +731,7 @@ fn validate_features(data: &NativeData, stored: &StoredTypes<'_>, findings: &mut
         })
         .collect::<HashMap<_, _>>();
     let selection_list_type = crate::pmdc::type_id_string(crate::feature::SELECTION_LIST_TYPE);
-    let kernel_links =
-        cadmpeg_core::decode::unique_index(data.pm_dc_kernel_entity_links.iter().map(|link| {
-            (
-                (
-                    link.identity.segment_token.as_str(),
-                    link.identity.record_ordinal,
-                ),
-                link,
-            )
-        }));
+    let kernel_links = crate::record_identity::record_index(&data.pm_dc_kernel_entity_links);
     let dimension_type = crate::pmdc::type_id_string(crate::feature::revolve::DIMENSION_TYPE);
     check_records(
         findings,

@@ -131,9 +131,7 @@ pub(crate) fn loss(constraints: &[PmDcSketchConstraint]) -> Option<LossNote> {
             )
         })
         .count();
-    (count != 0).then(|| {
-        InventorLossCode::SketchCircleParameterNative.note(format!(
+    InventorLossCode::SketchCircleParameterNative.counted(count, |count| format!(
             "Retained {count} Inventor circle parameter record(s): the record stores no curve, its parameter role stays unresolved, and the circle that it names remains an ordinary sketch entity."
         ))
-    })
 }

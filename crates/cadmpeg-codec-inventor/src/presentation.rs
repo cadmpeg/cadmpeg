@@ -35,7 +35,7 @@ const GRAPHICS_PRIMARY_COLOR_STYLE_TYPE: [u8; 16] = [
     0x0f, 0x56, 0x48, 0xaf, 0xd4, 0x11, 0xc7, 0x8d, 0x10, 0x00, 0xd5, 0x8d, 0xc0, 0x4a, 0x0a, 0xb5,
 ];
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub(crate) struct PresentationInventory<'a> {
     pub(crate) default_styles: Vec<Located<PmAppDefaultStyle<'a>>>,
     pub(crate) rendering_styles: Vec<Located<PmAppRenderingStyle<'a>>>,
@@ -498,16 +498,9 @@ pub(crate) fn inventory<'a>(
     let mut graphics_primary_color_styles = Vec::new();
     let mut issues = Vec::new();
     let mut reference_targets = RecordReferenceTargets::default();
-    for segment in &document.segments {
-        if !matches!(segment.kind, SegmentKind::PmApp | SegmentKind::PmGraphics) {
-            continue;
-        }
-        let Some(version) = segment.version_major() else {
-            continue;
-        };
-        let Some(table) = segment.record_table() else {
-            continue;
-        };
+    for (segment, version, table) in
+        document.record_tables(&[SegmentKind::PmApp, SegmentKind::PmGraphics])
+    {
         reference_targets.add_segment(
             segment.pair.token.as_str(),
             version,
@@ -1113,11 +1106,7 @@ mod tests {
                 cadmpeg_ir::identity_key!("segment"),
                 8,
             )],
-            graphics_faces: Vec::new(),
-            graphics_style_collections: Vec::new(),
-            graphics_primary_color_styles: Vec::new(),
-            issues: Vec::new(),
-            reference_targets: crate::rse::RecordReferenceTargets::default(),
+            ..PresentationInventory::default()
         };
         let appearance = Appearance {
             id: mint::<AppearanceId>("inventor:test:appearance#1"),
@@ -1196,11 +1185,7 @@ mod tests {
                 cadmpeg_ir::identity_key!("segment"),
                 8,
             )],
-            graphics_faces: Vec::new(),
-            graphics_style_collections: Vec::new(),
-            graphics_primary_color_styles: Vec::new(),
-            issues: Vec::new(),
-            reference_targets: crate::rse::RecordReferenceTargets::default(),
+            ..PresentationInventory::default()
         };
         let appearance = Appearance {
             id: mint::<AppearanceId>("inventor:test:appearance#1"),
@@ -1266,11 +1251,7 @@ mod tests {
                 cadmpeg_ir::identity_key!("segment"),
                 8,
             )],
-            graphics_faces: Vec::new(),
-            graphics_style_collections: Vec::new(),
-            graphics_primary_color_styles: Vec::new(),
-            issues: Vec::new(),
-            reference_targets: crate::rse::RecordReferenceTargets::default(),
+            ..PresentationInventory::default()
         }
     }
 
@@ -1510,13 +1491,10 @@ mod tests {
             6,
         );
         PresentationInventory {
-            default_styles: Vec::new(),
-            rendering_styles: Vec::new(),
             graphics_faces: vec![face],
             graphics_style_collections: vec![collection],
             graphics_primary_color_styles: vec![style],
-            issues: Vec::new(),
-            reference_targets: crate::rse::RecordReferenceTargets::default(),
+            ..PresentationInventory::default()
         }
     }
 

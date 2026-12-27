@@ -680,15 +680,7 @@ pub(crate) fn project(
             .iter()
             .map(|property| (property.id(), property)),
     );
-    let by_ordinal = unique_index(inventory.properties.iter().map(|property| {
-        (
-            (
-                property.identity.segment_token.as_str(),
-                property.identity.record_ordinal,
-            ),
-            property,
-        )
-    }));
+    let by_ordinal = crate::record_identity::record_index(&inventory.properties);
     for node in nodes {
         let (Some(Some(source)), Some(operation)) = (
             sources.get(&node.record).copied(),
@@ -858,9 +850,7 @@ pub(crate) fn native_losses(operations: &Operations) -> Vec<cadmpeg_ir::report::
         })
         .count();
     let mut notes = Vec::new();
-    if count > 0 {
-        notes.push(crate::loss::InventorLossCode::FeatureMoveFaceSelectionNative.note(format!("Retained {count} Move Face feature(s) with face operands that do not join exactly one stored face revision.")));
-    }
+    notes.extend(crate::loss::InventorLossCode::FeatureMoveFaceSelectionNative.counted(count, |count| format!("Retained {count} Move Face feature(s) with face operands that do not join exactly one stored face revision.")));
     for operation in operations.values() {
         for end in super::extrusion::terminations(operation) {
             if matches!(
@@ -946,30 +936,14 @@ pub(crate) fn assumption_losses(
     let tolerated = thread_count(&thread_tolerance_used);
     let nonfinite = thread_count(&|surface, _| thread_ratio_nonfinite(surface));
     let mut notes = Vec::new();
-    if selecting > 0 {
-        notes.push(crate::loss::InventorLossCode::FeatureFaceJoinInputRevisionAssumed.note(format!("{selecting} face-selecting feature(s) keep historical face selections; the join does not establish the stored body state of a matched revision, so the selection assumes that the revision represents the input face of the feature.")));
-    }
-    if repeated > 0 {
-        notes.push(crate::loss::InventorLossCode::FeatureFaceJoinRepeatedAttribute.note(format!("{repeated} face-selecting feature(s) select a face through a matching attribute that repeats on its owner; the selection assumes that the copies state one selection.")));
-    }
-    if modified > 0 {
-        notes.push(crate::loss::InventorLossCode::FeatureFaceJoinStateAssumed.note(format!("{modified} face-selecting feature(s) select a face through a selector with state 2; the selection assumes that the state does not change the matched face.")));
-    }
-    if unshared > 0 {
-        notes.push(crate::loss::InventorLossCode::FeatureFaceJoinUnsharedFamily.note(format!("{unshared} face-selecting feature(s) select a face with a generated-name family that shares no feature with the selector; the selection assumes that another family of the face identifies it.")));
-    }
-    if nonfinite > 0 {
-        notes.push(crate::loss::InventorLossCode::FeatureFaceJoinThreadRatioNonfinite.note(format!("{nonfinite} Thread feature(s) select a cone face whose stored axis ratio is not a finite number; the selection assumes that the face is a circular cone.")));
-    }
-    if tolerated > 0 {
-        notes.push(crate::loss::InventorLossCode::FeatureFaceJoinThreadToleranceAssumed.note(format!("{tolerated} Thread feature(s) select a face within the tolerances of the cone axis ratio, the cylinder sine, or the stated diameter; the selection assumes that the difference is rounding.")));
-    }
-    if identical > 0 {
-        notes.push(crate::loss::InventorLossCode::FeatureFaceJoinIdenticalOwners.note(format!("{identical} face-selecting feature(s) select a face through a selector pair with several matched owners of identical surface geometry; the selection takes the owner with the lowest entity index.")));
-    }
-    if qualifier > 0 {
-        notes.push(crate::loss::InventorLossCode::FeatureFaceMatchQualifierAssumed.note(format!("{qualifier} face-selecting feature(s) select a face through a matching attribute whose last integer is not one; the selection assumes that the qualifier does not change the matched face.")));
-    }
+    notes.extend(crate::loss::InventorLossCode::FeatureFaceJoinInputRevisionAssumed.counted(selecting, |selecting| format!("{selecting} face-selecting feature(s) keep historical face selections; the join does not establish the stored body state of a matched revision, so the selection assumes that the revision represents the input face of the feature.")));
+    notes.extend(crate::loss::InventorLossCode::FeatureFaceJoinRepeatedAttribute.counted(repeated, |repeated| format!("{repeated} face-selecting feature(s) select a face through a matching attribute that repeats on its owner; the selection assumes that the copies state one selection.")));
+    notes.extend(crate::loss::InventorLossCode::FeatureFaceJoinStateAssumed.counted(modified, |modified| format!("{modified} face-selecting feature(s) select a face through a selector with state 2; the selection assumes that the state does not change the matched face.")));
+    notes.extend(crate::loss::InventorLossCode::FeatureFaceJoinUnsharedFamily.counted(unshared, |unshared| format!("{unshared} face-selecting feature(s) select a face with a generated-name family that shares no feature with the selector; the selection assumes that another family of the face identifies it.")));
+    notes.extend(crate::loss::InventorLossCode::FeatureFaceJoinThreadRatioNonfinite.counted(nonfinite, |nonfinite| format!("{nonfinite} Thread feature(s) select a cone face whose stored axis ratio is not a finite number; the selection assumes that the face is a circular cone.")));
+    notes.extend(crate::loss::InventorLossCode::FeatureFaceJoinThreadToleranceAssumed.counted(tolerated, |tolerated| format!("{tolerated} Thread feature(s) select a face within the tolerances of the cone axis ratio, the cylinder sine, or the stated diameter; the selection assumes that the difference is rounding.")));
+    notes.extend(crate::loss::InventorLossCode::FeatureFaceJoinIdenticalOwners.counted(identical, |identical| format!("{identical} face-selecting feature(s) select a face through a selector pair with several matched owners of identical surface geometry; the selection takes the owner with the lowest entity index.")));
+    notes.extend(crate::loss::InventorLossCode::FeatureFaceMatchQualifierAssumed.counted(qualifier, |qualifier| format!("{qualifier} face-selecting feature(s) select a face through a matching attribute whose last integer is not one; the selection assumes that the qualifier does not change the matched face.")));
     notes
 }
 

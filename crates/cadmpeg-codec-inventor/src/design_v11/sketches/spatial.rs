@@ -398,20 +398,8 @@ pub(in crate::design_v11) fn project(
             counts.unemitted, counts.disagreeing_roles
         )));
     }
-    if counts.relations != 0 {
-        losses.push(InventorLossCode::SketchSpatialConstraintNative.note(format!(
-            "Retained {} spatial sketch constraint(s) natively: their operands resolved to no transferred entity, or their stored geometry disagrees with the transferred curves.",
-            counts.relations
-        )));
-    }
-    if counts.unevaluated_curves != 0 {
-        losses.push(
-            InventorLossCode::SketchSpatialConstraintCurveUnevaluated.note(format!(
-                "Retained {} spatial sketch point-on-curve relation(s) natively: the curve is a spline the reader does not evaluate, and the point agrees with neither stored end pole within the linear tolerance.",
-                counts.unevaluated_curves
-            )),
-        );
-    }
+    losses.extend(InventorLossCode::SketchSpatialConstraintNative.counted(counts.relations, |count| format!("Retained {count} spatial sketch constraint(s) natively: their operands resolved to no transferred entity, or their stored geometry disagrees with the transferred curves.")));
+    losses.extend(InventorLossCode::SketchSpatialConstraintCurveUnevaluated.counted(counts.unevaluated_curves, |count| format!("Retained {count} spatial sketch point-on-curve relation(s) natively: the curve is a spline the reader does not evaluate, and the point agrees with neither stored end pole within the linear tolerance.")));
     ir.design.spatial_sketches.sort_by(|a, b| a.id.cmp(&b.id));
     ir.design
         .spatial_sketch_entities
@@ -731,29 +719,12 @@ fn emit_spline(
 ) -> Result<(), CodecError> {
     let curve = &spline.curve;
     let pole_count = curve.poles.len();
-    let knot_count = curve.knots.len();
-    let settled = match (
-        usize::try_from(curve.degree),
-        usize::try_from(curve.knot_value),
-        usize::try_from(curve.pole_value),
-    ) {
-        (Ok(degree), Ok(knot_value), Ok(pole_value)) => {
-            curve.form == 0
-                && degree > 0
-                && pole_count >= 2
-                && knot_count == pole_count + degree + 1
-                && knot_value == knot_count
-                && pole_value == pole_count
-                && curve.weight_value == 0
-                && curve.weights.is_empty()
-                && curve.values == [1, 1]
-                && curve.knots[0] == curve.knots[degree]
-                && curve.knots[knot_count - 1] == curve.knots[pole_count]
-                && curve.interval[0] == curve.knots[degree]
-                && curve.interval[1] == curve.knots[pole_count]
-        }
-        _ => false,
-    };
+    let settled = curve.form == 0
+        && pole_count >= 2
+        && usize::try_from(curve.knot_value) == Ok(curve.knots.len())
+        && usize::try_from(curve.pole_value) == Ok(pole_count)
+        && curve.values == [1, 1]
+        && curve.clamped_domain() == Some(curve.interval);
     if !settled {
         counts.unemitted += 1;
         return Ok(());

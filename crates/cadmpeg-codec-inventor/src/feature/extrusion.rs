@@ -273,14 +273,7 @@ pub(super) fn solid_result_wrappers<'a>(
         let new_body = property(0).is_some_and(|operation| {
             operation.identity.type_id.as_str()
                 == crate::pmdc::type_id_string(super::PART_OPERATION_TYPE)
-                && matches!(
-                    operation.kind,
-                    PmDcFeaturePropertyKind::Enumeration {
-                        family: PmDcFeatureEnumFamily::PartOperation,
-                        type_value: 5,
-                        value: 1,
-                    }
-                )
+                && operation.part_operation() == Some(1)
         });
         let Some(PmDcFeaturePropertyKind::References {
             family: PmDcFeatureReferenceFamily::ObjectCollection,

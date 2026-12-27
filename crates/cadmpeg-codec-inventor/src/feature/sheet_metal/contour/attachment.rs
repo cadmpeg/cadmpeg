@@ -2,7 +2,7 @@
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_asm::history::materialize_record_refs;
-use cadmpeg_core::decode::{unique_index, work_units, DecodeContext, WorkBudget};
+use cadmpeg_core::decode::{work_units, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
 
 use super::{attachment_edges, AttachmentEdges};
@@ -55,15 +55,7 @@ pub(super) fn read(
     let Some(stream) = chain.stream() else {
         return Ok(resolved);
     };
-    let properties = unique_index(inventory.properties.iter().map(|property| {
-        (
-            (
-                property.identity.segment_token.as_str(),
-                property.identity.record_ordinal,
-            ),
-            property,
-        )
-    }));
+    let properties = crate::record_identity::record_index(&inventory.properties);
     let work = WorkBudget::new(MAX_ATTACHMENT_WORK);
     let mut signatures = HashMap::new();
     let mut ambiguous = HashSet::new();

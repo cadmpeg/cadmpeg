@@ -113,15 +113,7 @@ pub(super) fn attach(
     curves: &HashMap<String, BTreeMap<u32, KeyedCurve>>,
 ) {
     let planes = {
-        let transforms = unique_index(inventory.transforms.iter().map(|transform| {
-            (
-                (
-                    transform.identity.segment_token.as_str(),
-                    transform.identity.record_ordinal,
-                ),
-                transform,
-            )
-        }));
+        let transforms = crate::record_identity::record_index(&inventory.transforms);
         unique_index(inventory.sketches.iter().filter_map(|sketch| {
             let token = sketch.identity.segment_token.as_str();
             let transform = transforms

@@ -348,19 +348,10 @@ pub(crate) fn project(
     let names = BodyNames::new(ir);
     let mut outcome = Outcome::default();
     let mut annotations = Vec::new();
-    for rse_segment in &inputs.rse.segments {
-        if rse_segment.kind != SegmentKind::PmDc {
-            continue;
-        }
-        let Some(version) = rse_segment.version_major() else {
-            continue;
-        };
+    for (rse_segment, version, table) in inputs.rse.record_tables(&[SegmentKind::PmDc]) {
         if !version_supported(version) {
             continue;
         }
-        let Some(table) = rse_segment.record_table() else {
-            continue;
-        };
         let segment = Segment {
             token: rse_segment.pair.token.as_str().to_owned(),
             version,
@@ -1608,54 +1599,21 @@ fn leader(
 
 fn losses(outcome: &Outcome) -> Vec<LossNote> {
     let mut losses = Vec::new();
-    if outcome.unresolved_targets > 0 {
-        losses.push(InventorLossCode::PmiTargetUnresolved.note(format!(
-            "{} annotation selection items name no unique active-body face or edge; their annotations carry no target for them",
-            outcome.unresolved_targets
-        )));
-    }
-    if outcome.tolerance_unresolved > 0 {
-        losses.push(InventorLossCode::PmiToleranceUnresolved.note(format!(
-            "{} dimensions store a tolerance outside the established forms or values; they transfer without a tolerance",
-            outcome.tolerance_unresolved
-        )));
-    }
-    if outcome.leaders_native > 0 {
-        losses.push(InventorLossCode::PmiLeaderNative.note(format!(
-            "{} leader annotations have unresolved text and target fields; they stay native",
-            outcome.leaders_native
-        )));
-    }
-    if outcome.frames_native > 0 {
-        losses.push(InventorLossCode::PmiFrameNative.note(format!(
-            "{} feature control frames store a characteristic code, zone or datum modifiers, or further values outside the established grammar; they stay native",
-            outcome.frames_native
-        )));
-    }
-    if outcome.datum_systems_unresolved > 0 {
-        losses.push(InventorLossCode::PmiDatumSystemUnresolved.note(format!(
-            "{} feature control frames name datums through a datum reference frame or an unresolved datum feature; they transfer without a datum system",
-            outcome.datum_systems_unresolved
-        )));
-    }
-    if outcome.thread_diameters_assumed > 0 {
-        losses.push(InventorLossCode::PmiThreadDiameterAssumed.note(format!(
-            "{} thread hole notes state as their nominal diameter the size of their ISO metric designation, with tolerance form 0; the hole diameter is not the minor diameter of that designation, or a tolerance field is not zero",
-            outcome.thread_diameters_assumed
-        )));
-    }
-    if outcome.hole_parameters_assumed > 0 {
-        losses.push(InventorLossCode::PmiHoleParametersAssumed.note(format!(
-            "{} plain hole notes store an earlier unaligned run that also reads as four parameter references; their hole parameters are read as the run that the plain hole flags follow",
-            outcome.hole_parameters_assumed
-        )));
-    }
+    losses.extend(InventorLossCode::PmiTargetUnresolved.counted(outcome.unresolved_targets, |count| format!("{count} annotation selection items name no unique active-body face or edge; their annotations carry no target for them")));
+    losses.extend(InventorLossCode::PmiToleranceUnresolved.counted(outcome.tolerance_unresolved, |count| format!("{count} dimensions store a tolerance outside the established forms or values; they transfer without a tolerance")));
+    losses.extend(
+        InventorLossCode::PmiLeaderNative.counted(outcome.leaders_native, |count| {
+            format!("{count} leader annotations have unresolved text and target fields; they stay native")
+        }),
+    );
+    losses.extend(InventorLossCode::PmiFrameNative.counted(outcome.frames_native, |count| format!("{count} feature control frames store a characteristic code, zone or datum modifiers, or further values outside the established grammar; they stay native")));
+    losses.extend(InventorLossCode::PmiDatumSystemUnresolved.counted(outcome.datum_systems_unresolved, |count| format!("{count} feature control frames name datums through a datum reference frame or an unresolved datum feature; they transfer without a datum system")));
+    losses.extend(InventorLossCode::PmiThreadDiameterAssumed.counted(outcome.thread_diameters_assumed, |count| format!("{count} thread hole notes state as their nominal diameter the size of their ISO metric designation, with tolerance form 0; the hole diameter is not the minor diameter of that designation, or a tolerance field is not zero")));
+    losses.extend(InventorLossCode::PmiHoleParametersAssumed.counted(outcome.hole_parameters_assumed, |count| format!("{count} plain hole notes store an earlier unaligned run that also reads as four parameter references; their hole parameters are read as the run that the plain hole flags follow")));
     let malformed = outcome.malformed.len();
-    if malformed > 0 {
-        losses.push(InventorLossCode::PmiRecordMalformed.note(format!(
+    losses.extend(InventorLossCode::PmiRecordMalformed.counted(malformed, |malformed| format!(
             "{malformed} annotation records are outside the established grammar; their annotations or joins stay native"
         )));
-    }
     losses
 }
 

@@ -3,7 +3,6 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_core::decode::unique_index;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -45,16 +44,7 @@ pub(crate) fn definition<'a>(
     }) else {
         return Ok(None);
     };
-    if !property(slots[16]).is_some_and(|property| {
-        matches!(
-            property.kind,
-            PmDcFeaturePropertyKind::Enumeration {
-                family: crate::feature::PmDcFeatureEnumFamily::PartOperation,
-                type_value: 5,
-                value: 1,
-            }
-        )
-    }) {
+    if property(slots[16]).and_then(PmDcFeatureProperty::part_operation) != Some(1) {
         return Ok(None);
     }
     let Some(state) = attachment.state else {
@@ -135,16 +125,8 @@ pub(crate) fn definition<'a>(
 }
 
 pub(crate) fn project(ir: &mut CadIr, inventory: &FeatureInventory) -> Result<(), CodecError> {
-    let sources = unique_index(inventory.features.iter().map(|source| {
-        (
-            (
-                source.identity.segment_token.as_str(),
-                source.identity.record_ordinal,
-            ),
-            source,
-        )
-    }));
-    let properties = super::property_index(inventory);
+    let sources = crate::record_identity::record_index(&inventory.features);
+    let properties = crate::record_identity::record_index(&inventory.properties);
     for parent in &inventory.sheet_metal_flanges {
         let token = parent.identity.segment_token.as_str();
         let Some(source) = parent

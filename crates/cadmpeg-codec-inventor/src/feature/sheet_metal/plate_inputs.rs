@@ -28,12 +28,7 @@ struct Wanted<'a> {
 }
 
 fn wanted(inventory: &FeatureInventory) -> Vec<Wanted<'_>> {
-    let properties = cadmpeg_core::decode::unique_index(inventory.properties.iter().map(|p| {
-        (
-            (p.identity.segment_token.as_str(), p.identity.record_ordinal),
-            p,
-        )
-    }));
+    let properties = crate::record_identity::record_index(&inventory.properties);
     inventory
         .features
         .iter()

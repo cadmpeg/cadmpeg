@@ -3,7 +3,6 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use cadmpeg_core::decode::unique_index;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::{
@@ -71,16 +70,8 @@ pub(crate) fn admission<'a>(
             && record.identity.type_id.as_str() == crate::pmdc::type_id_string(expected))
         .then_some(record)
     };
-    if !slot(0, super::PART_OPERATION_TYPE).is_some_and(|record| {
-        matches!(
-            record.kind,
-            PmDcFeaturePropertyKind::Enumeration {
-                family: PmDcFeatureEnumFamily::PartOperation,
-                type_value: 5,
-                value: 1,
-            }
-        )
-    }) {
+    if slot(0, super::PART_OPERATION_TYPE).and_then(PmDcFeatureProperty::part_operation) != Some(1)
+    {
         return Err(NativeReason::Operation);
     }
     if !slot(1, super::BOUNDARY_PATCH_TYPE).is_some_and(|record| {
@@ -121,15 +112,7 @@ pub(crate) fn native_losses(
     {
         return Vec::new();
     }
-    let properties = unique_index(inventory.properties.iter().map(|record| {
-        (
-            (
-                record.identity.segment_token.as_str(),
-                record.identity.record_ordinal,
-            ),
-            record,
-        )
-    }));
+    let properties = crate::record_identity::record_index(&inventory.properties);
     let placed = nodes
         .native()
         .map(|(node, _)| node.record.as_str())

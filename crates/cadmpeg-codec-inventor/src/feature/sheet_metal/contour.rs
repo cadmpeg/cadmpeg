@@ -219,12 +219,12 @@ pub(crate) fn operands<'a>(
             }
             _ => return Err(PlateRefusal::ReservedSlot),
         };
-        if !operands::part_operation(property(slots[16]), 3) {
+        if property(slots[16]).and_then(PmDcFeatureProperty::part_operation) != Some(3) {
             return Err(PlateRefusal::EdgeAttached(attachment.edges.len()));
         }
     } else {
         require(
-            operands::part_operation(property(slots[16]), 1),
+            property(slots[16]).and_then(PmDcFeatureProperty::part_operation) == Some(1),
             PlateRefusal::PartOperation,
         )?;
     }

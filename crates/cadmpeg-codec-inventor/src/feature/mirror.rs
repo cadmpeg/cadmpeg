@@ -173,24 +173,9 @@ impl<'a> MirrorIndex<'a> {
             generated_nodes: None,
             label_classes: HashMap::new(),
             parents: HashMap::new(),
-            properties: unique_index(properties.iter().map(|r| {
-                (
-                    (r.identity.segment_token.as_str(), r.identity.record_ordinal),
-                    r,
-                )
-            })),
-            transforms: unique_index(transforms.iter().map(|r| {
-                (
-                    (r.identity.segment_token.as_str(), r.identity.record_ordinal),
-                    r,
-                )
-            })),
-            planes: unique_index(planes.iter().map(|r| {
-                (
-                    (r.identity.segment_token.as_str(), r.identity.record_ordinal),
-                    r,
-                )
-            })),
+            properties: crate::record_identity::record_index(properties),
+            transforms: crate::record_identity::record_index(transforms),
+            planes: crate::record_identity::record_index(planes),
         }
     }
 
@@ -764,16 +749,7 @@ pub(super) fn admit_operands(
     }
     let participants = participant_references(&inventory.pattern_features);
     let planes = plane_operands(&inventory.pattern_features);
-    for segment in &document.segments {
-        if segment.kind != SegmentKind::PmDc {
-            continue;
-        }
-        let Some(version) = segment.readable_version() else {
-            continue;
-        };
-        let Some(table) = segment.record_table() else {
-            continue;
-        };
+    for (segment, version, table) in document.readable_tables(&[SegmentKind::PmDc]) {
         for record in &table.records {
             let key = (segment.pair.token.key().as_str(), record.ordinal);
             let parsed = match record.type_id {
@@ -793,9 +769,8 @@ pub(super) fn admit_operands(
                                 ctx,
                                 &mut inventory.sheet_metal_faces,
                                 face,
-                                record.type_id,
                                 segment.pair.token.key(),
-                                record.ordinal,
+                                record,
                                 "admit Inventor mirror seed face",
                             )
                         })
@@ -822,9 +797,8 @@ pub(super) fn admit_operands(
                     ctx,
                     &mut inventory.properties,
                     property,
-                    record.type_id,
                     segment.pair.token.key(),
-                    record.ordinal,
+                    record,
                     "admit Inventor mirror operand",
                 )?,
                 Ok(None) => {}

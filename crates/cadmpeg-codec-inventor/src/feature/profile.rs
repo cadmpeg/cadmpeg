@@ -87,16 +87,7 @@ pub(crate) fn decode_profile_bodies(
         undecoded: 0,
         bounded: Vec::new(),
     };
-    for segment in &document.segments {
-        if segment.kind != SegmentKind::PmDc {
-            continue;
-        }
-        let Some(version) = segment.readable_version() else {
-            continue;
-        };
-        let Some(table) = segment.record_table() else {
-            continue;
-        };
+    for (segment, version, table) in document.readable_tables(&[SegmentKind::PmDc]) {
         for record in table
             .records
             .iter()
@@ -526,15 +517,7 @@ impl<'a> ProfileIndex<'a> {
             .filter(|entity| entity.curve.planar.is_some())
             .map(|entity| &entity.id)
             .collect::<std::collections::HashSet<_>>();
-        let raw_geometry = cadmpeg_core::decode::unique_index(raw_entities.iter().map(|entity| {
-            (
-                (
-                    entity.identity.segment_token.as_str(),
-                    entity.identity.record_ordinal,
-                ),
-                entity,
-            )
-        }));
+        let raw_geometry = crate::record_identity::record_index(raw_entities);
         let mut incomplete_sketches = HashMap::<_, Vec<_>>::new();
         let mut non_curves = std::collections::HashSet::new();
         for entity in raw_entities {

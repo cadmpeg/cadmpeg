@@ -1319,6 +1319,11 @@ pub(crate) fn push_u32(bytes: &mut Vec<u8>, value: u32) {
     bytes.extend_from_slice(&value.to_le_bytes());
 }
 
+/// Append a little-endian `i32`.
+pub(crate) fn push_i32(bytes: &mut Vec<u8>, value: i32) {
+    bytes.extend_from_slice(&value.to_le_bytes());
+}
+
 pub(crate) fn content(index: u32) -> Vec<u8> {
     let mut bytes = Vec::new();
     bytes.extend_from_slice(&0u32.to_le_bytes());

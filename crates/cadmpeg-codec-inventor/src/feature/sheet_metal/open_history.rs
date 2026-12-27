@@ -48,16 +48,7 @@ fn selectors_by_token<'a>(
     document: &'a crate::rse::RseInventory<'_>,
 ) -> Result<HashMap<&'a str, Vec<historical::StoredSelector>>, CodecError> {
     let mut selectors = HashMap::new();
-    for segment in &document.segments {
-        if segment.kind != SegmentKind::PmDc {
-            continue;
-        }
-        let Some(version) = segment.readable_version() else {
-            continue;
-        };
-        let Some(table) = segment.record_table() else {
-            continue;
-        };
+    for (segment, version, table) in document.readable_tables(&[SegmentKind::PmDc]) {
         let types = unique_index(
             table
                 .records

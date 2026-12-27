@@ -142,14 +142,7 @@ pub(crate) fn operation<'a>(
             return Err(NativeReason::Slot(slot));
         }
     }
-    if !matches!(
-        property_at(1).map(|property| &property.kind),
-        Some(PmDcFeaturePropertyKind::Enumeration {
-            family: PmDcFeatureEnumFamily::PartOperation,
-            type_value: 5,
-            value: 3,
-        })
-    ) {
+    if property_at(1).and_then(PmDcFeatureProperty::part_operation) != Some(3) {
         return Err(NativeReason::Slot(1));
     }
     let offset = match property_at(2).map(|property| &property.kind) {

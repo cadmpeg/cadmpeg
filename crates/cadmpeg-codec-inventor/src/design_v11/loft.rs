@@ -180,13 +180,11 @@ pub(super) fn project(
             losses.push(InventorLossCode::FeatureLoftDefinitionPartial.note(format!(
             "{retained}; section order and parameter bindings are retained, and section members, correspondence, shape controls, and result-body joins remain unresolved."
         )));
-            if read_rails != 0 {
-                losses.push(InventorLossCode::FeatureLoftGuideRailsEffectUnresolved.note(format!(
+            losses.extend(InventorLossCode::FeatureLoftGuideRailsEffectUnresolved.counted(read_rails, |read_rails| format!(
                 "Loft {} reads {} guide-rail selection(s) as sketch curves; the rail effect on the lofted surface is unresolved (DE-54).",
                 source.id(),
                 read_rails
             )));
-            }
             if read_rails != partial.rails.len() {
                 losses.push(InventorLossCode::FeatureLoftGuideRailsNative.note(format!(
                 "Loft {} retains {} guide-rail selection(s) as unread paths; the rail effect on the lofted surface is unresolved.",
@@ -239,13 +237,11 @@ pub(super) fn project(
                 .iter()
                 .filter(|condition| condition.is_some())
                 .count();
-            if non_free != 0 {
-                losses.push(InventorLossCode::FeatureLoftSectionConditionNative.note(format!(
+            losses.extend(InventorLossCode::FeatureLoftSectionConditionNative.counted(non_free, |non_free| format!(
                 "Loft {} keeps {} section condition(s) native; the condition meaning is unresolved.",
                 source.id(),
                 non_free
             )));
-            }
             Ok(Some(operation))
         },
     )

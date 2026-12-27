@@ -512,18 +512,13 @@ pub(super) fn inventory(
     let mut face_selectors = Vec::new();
     let mut sample_geometry = false;
     let mut has_flange = false;
-    let mut tokens = HashSet::new();
-    for segment in &document.segments {
-        if segment.kind != SegmentKind::PmDc {
-            continue;
-        }
-        tokens.insert(segment.pair.token.key().as_str().to_owned());
-        let Some(version) = segment.readable_version() else {
-            continue;
-        };
-        let Some(table) = segment.record_table() else {
-            continue;
-        };
+    let tokens = document
+        .segments
+        .iter()
+        .filter(|segment| segment.kind == SegmentKind::PmDc)
+        .map(|segment| segment.pair.token.key().as_str().to_owned())
+        .collect::<HashSet<_>>();
+    for (segment, version, table) in document.readable_tables(&[SegmentKind::PmDc]) {
         let record_types = unique_index(
             table
                 .records
@@ -782,15 +777,7 @@ pub(super) fn generated_names(
             .contains(&(token, sketch))
             .then_some(((token, plate), sketch))
     }));
-    let entities = unique_index(sketches.entities.iter().map(|entity| {
-        (
-            (
-                entity.identity.segment_token.as_str(),
-                entity.identity.record_ordinal,
-            ),
-            entity,
-        )
-    }));
+    let entities = crate::record_identity::record_index(&sketches.entities);
     let links = unique_index(inventory.entity_style_links.iter().filter_map(|link| {
         let token = link.identity.segment_token.as_str();
         let entity = entities
@@ -971,18 +958,8 @@ pub(crate) fn native_losses(
     losses.extend(historical::ambiguous_owner_losses(inventory, operations));
     losses.extend(historical::fitted_losses(inventory, operations));
     losses.extend(historical::qualifier_losses(inventory, operations));
-    if inventory.edge_inputs.match_qualifier_assumed > 0 {
-        losses.push(InventorLossCode::FeatureEdgeMatchQualifierAssumed.note(format!(
-            "{} generated edge name join(s) read a matching attribute whose last integer is not zero; the join assumes that the qualifier does not change the matched edge.",
-            inventory.edge_inputs.match_qualifier_assumed
-        )));
-    }
-    if inventory.edge_inputs.sweep_tail_assumed > 0 {
-        losses.push(InventorLossCode::FeatureEdgeSweepTailAssumed.note(format!(
-            "{} generated edge name join(s) rest on a sweep generated name whose role or trailing integers differ from the verified form; the join assumes that they do not change the named edge.",
-            inventory.edge_inputs.sweep_tail_assumed
-        )));
-    }
+    losses.extend(InventorLossCode::FeatureEdgeMatchQualifierAssumed.counted(inventory.edge_inputs.match_qualifier_assumed, |count| format!("{count} generated edge name join(s) read a matching attribute whose last integer is not zero; the join assumes that the qualifier does not change the matched edge.")));
+    losses.extend(InventorLossCode::FeatureEdgeSweepTailAssumed.counted(inventory.edge_inputs.sweep_tail_assumed, |count| format!("{count} generated edge name join(s) rest on a sweep generated name whose role or trailing integers differ from the verified form; the join assumes that they do not change the named edge.")));
     losses
 }
 
@@ -1120,15 +1097,7 @@ fn empty_set_losses(
     if projected.is_empty() {
         return Vec::new();
     }
-    let properties = unique_index(inventory.properties.iter().map(|property| {
-        (
-            (
-                property.identity.segment_token.as_str(),
-                property.identity.record_ordinal,
-            ),
-            property,
-        )
-    }));
+    let properties = crate::record_identity::record_index(&inventory.properties);
     let projected_sources = || {
         inventory
             .features

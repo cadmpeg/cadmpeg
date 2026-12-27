@@ -61,12 +61,16 @@ fn project(
 
 fn native_losses(features: &[Feature]) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     super::native_losses(&operations(features))
+        .into_iter()
+        .collect()
 }
 fn ambiguous_owner_losses(
     inventory: &crate::feature::FeatureInventory,
     features: &[Feature],
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     super::ambiguous_owner_losses(inventory, &operations(features))
+        .into_iter()
+        .collect()
 }
 fn selections(feature: &Feature) -> Vec<&EdgeRead> {
     feature.operation.edges()
@@ -700,15 +704,15 @@ fn fitted_samples_charge_an_assumption_only_for_selected_operands() {
             }
             assert!(
                 super::fitted_losses(&inventory, &operations(std::slice::from_ref(&feature)))
-                    .is_empty()
+                    .is_none()
             );
             let groups =
                 project(&ctx, std::slice::from_mut(&mut feature), &inventory).expect("projection");
             assert_eq!(groups.len(), usize::from(joined));
             let losses =
                 super::fitted_losses(&inventory, &operations(std::slice::from_ref(&feature)));
-            assert_eq!(losses.len(), usize::from(fitted && joined));
-            if let Some(loss) = losses.first() {
+            assert_eq!(losses.is_some(), fitted && joined);
+            if let Some(loss) = losses {
                 assert_eq!(loss.code.local_code(), "feature.edge-sample-fitted");
             }
             assert_eq!(
