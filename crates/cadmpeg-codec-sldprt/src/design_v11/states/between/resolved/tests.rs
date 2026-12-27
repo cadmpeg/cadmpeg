@@ -1309,8 +1309,11 @@ fn break_corner_with_four_face_lists_uses_end_faces_to_disambiguate() {
         .find(|edge| edge.id == back_top)
         .unwrap();
     if let Some(ends) = &mut edge.ends {
+        ends.start = other_vertex.clone();
         ends.end = other_vertex;
     }
+    let only_two = break_corner_operation("chamfer", &picks(&[3, 2]));
+    assert!(resolved(&only_two, &state).is_none());
     assert!(resolved(&operation, &state).is_some());
 }
 

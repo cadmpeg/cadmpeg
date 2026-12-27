@@ -469,11 +469,9 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
         .or_else(|| reader.stated_chain(unsettled?))
         .or_else(|| reader.sketch_path(&unsettled?.id))
         .or_else(|| reader.spatial_path(unsettled?));
-    let model_from_stated = matches!(path, Some(Some(_)));
-    let path_mismatch = model_from_stated
-        && walked_path
-            .zip(path_record)
-            .is_some_and(|(walked, stated)| walked.id != stated);
+    let path_mismatch = walked_path
+        .zip(path_record)
+        .is_some_and(|(walked, stated)| walked.id != stated);
     let path = match (path, curve) {
         (Some(Some(path)), _) | (_, Some(path)) => Some(path),
         (Some(None), None) => None,
