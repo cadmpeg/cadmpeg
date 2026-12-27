@@ -207,3 +207,55 @@ fn a_cap_extrusion_lies_between_its_caps_wherever_the_section_plane_is() {
         assert_eq!([span.lower(), span.upper()], [lower, upper]);
     }
 }
+
+#[test]
+fn thicken_operation_names_present_source_surface_as_generated() {
+    let mut scan = crate::test_support::empty_container_scan();
+    scan.surfaces.rows.push(crate::test_support::surface_row(
+        1,
+        crate::surface::SurfaceKind::Plane,
+        10,
+        0,
+    ));
+    scan.surfaces.rows.push(crate::test_support::surface_row(
+        2,
+        crate::surface::SurfaceKind::Plane,
+        20,
+        1,
+    ));
+    scan.features.rows.push(crate::feature::rows::FeatureRow {
+        feature_id: 10,
+        ..crate::test_support::feature_row(10, SchemaClass::Surface)
+    });
+    scan.features
+        .entity_tables
+        .push(crate::test_support::feature_entity_table(
+            20,
+            29,
+            vec![crate::feature::entity::FeatureEntityTableEntry {
+                entity_id: 2,
+                payload: crate::feature::entity::entry_payload(210, Some(1), None, None),
+                prefixed: false,
+                offset: 0,
+                end_offset: 1,
+            }],
+        ));
+    let mut ir = CadIr::empty();
+    ir.geometry.faces.push(cadmpeg_ir::topology::Face::new(
+        cadmpeg_ir::ids::FaceId::mint("creo:visibgeom:face#1".to_owned()).expect("face id"),
+        cadmpeg_ir::ids::SurfaceId::mint("creo:visibgeom:surface#1".to_owned())
+            .expect("surface id"),
+    ));
+    let op = super::thicken_operation(&scan, &ir, 20).expect("thicken");
+    let Operation::Thicken(thicken) = op else {
+        panic!("expected thicken");
+    };
+    assert!(
+        matches!(
+            thicken.faces,
+            crate::decode::operation::Faces::Generated { .. }
+        ),
+        "expected Generated faces, got {:?}",
+        thicken.faces
+    );
+}

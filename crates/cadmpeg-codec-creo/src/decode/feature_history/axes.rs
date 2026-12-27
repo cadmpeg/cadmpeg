@@ -358,3 +358,67 @@ pub(in super::super) fn model_feature_ids(
     }
     Ok(ids)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::resolved_revolution_axis;
+    use crate::feature::definitions::{
+        FeatureSectionPoint, FeatureSegment, FeatureSegmentKind, FeatureSegmentTable,
+        FeatureVariableTable,
+    };
+    use crate::feature::segment_rows::SegmentRow;
+    use crate::placement::FeatureSectionTransform;
+    use crate::test_support::blank_definition;
+
+    #[test]
+    fn resolved_revolution_axis_accepts_solver_rounding_near_zero_u() {
+        let mut definition = blank_definition(40, None);
+        definition.variables = Some(crate::feature::definitions::test_support::with_points(
+            FeatureVariableTable {
+                rows_end: 0,
+                declared_count: 0,
+                entity_ref: None,
+                rows: Vec::new(),
+                offset: 0,
+            },
+            vec![
+                FeatureSectionPoint {
+                    point_id: 1,
+                    u: Some(1.0e-17),
+                    v: Some(0.0),
+                },
+                FeatureSectionPoint {
+                    point_id: 2,
+                    u: Some(1.0e-17),
+                    v: Some(10.0),
+                },
+            ],
+        ));
+        definition.segments = Some(FeatureSegmentTable {
+            declared_count: 1,
+            has_elided_prototype: false,
+            entity_ref: None,
+            rows: vec![SegmentRow::Ordinary(FeatureSegment {
+                kind: FeatureSegmentKind::Line([1, 2]),
+                directions: [None; 3],
+                center_id: None,
+                arc_orientation: None,
+                vertical_horizontal: None,
+                radius_ref: None,
+                radius2_ref: None,
+                external_id: 0,
+                body: Vec::new(),
+                offset: 0,
+            })]
+            .into_iter()
+            .collect(),
+            offset: 0,
+        });
+        let transform = FeatureSectionTransform::identity();
+        let axis = crate::decode::with_service_context(|ctx| {
+            resolved_revolution_axis(ctx, &definition, &transform)
+        })
+        .expect("axis resolve");
+        assert!(axis.is_some());
+    }
+}

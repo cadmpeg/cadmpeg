@@ -1622,4 +1622,227 @@ mod tests {
             Some(&2.0)
         );
     }
+
+    #[test]
+    fn relation_type_zero_does_not_use_raw_diameter_dimension_scalar() {
+        let definition = FeatureDefinition {
+            variables: Some(crate::feature::definitions::test_support::with_points(
+                FeatureVariableTable {
+                    rows_end: 0,
+                    declared_count: 0,
+                    entity_ref: None,
+                    rows: Vec::new(),
+                    offset: 0,
+                },
+                vec![
+                    FeatureSectionPoint {
+                        point_id: 1,
+                        u: Some(0.0),
+                        v: Some(0.0),
+                    },
+                    FeatureSectionPoint {
+                        point_id: 2,
+                        u: None,
+                        v: Some(0.0),
+                    },
+                ],
+            )),
+            segments: Some(FeatureSegmentTable {
+                declared_count: 1,
+                has_elided_prototype: false,
+                entity_ref: None,
+                rows: vec![crate::feature::segment_rows::SegmentRow::Ordinary(
+                    FeatureSegment {
+                        kind: FeatureSegmentKind::Line([1, 2]),
+                        directions: [None; 3],
+                        center_id: None,
+                        arc_orientation: None,
+                        vertical_horizontal: Some(0),
+                        radius_ref: None,
+                        radius2_ref: None,
+                        external_id: 0,
+                        body: Vec::new(),
+                        offset: 0,
+                    },
+                )],
+                offset: 0,
+            }),
+            dimensions: Some(FeatureDimensionTable {
+                rows_end: None,
+                declared_count: 1,
+                entity_ref: None,
+                rows: vec![FeatureDimension {
+                    dimension_type: 4,
+                    value: crate::feature::definitions::DimensionValue::Resolved(5.0),
+                    value_body: Vec::new(),
+                    direction_byte: 0,
+                    auxiliary_value: None,
+                    auxiliary_body: Vec::new(),
+                    external_id: 0,
+                    references: None,
+                    offset: 0,
+                }],
+                offset: 0,
+            }),
+            relations: Some(FeatureRelationTable {
+                rows_end: None,
+                declared_count: 1,
+                entity_ref: None,
+                rows: vec![FeatureRelation {
+                    relation_id: 1,
+                    used: 1,
+                    operands: vec![1, 2],
+                    operand_vectors: None,
+                    sign: 1,
+                    dimension_id: 0,
+                    relation_type: 0,
+                    body: Vec::new(),
+                    offset: 0,
+                }],
+                skamps: None,
+                triples: None,
+                offset: 0,
+            }),
+            ..blank_definition(8, None)
+        };
+        let mut losses = Vec::new();
+        let resolved = crate::decode::with_service_context(|ctx| {
+            super::resolved_section_coordinates_with_losses(ctx, &definition, &mut losses)
+        })
+        .expect("solve");
+        assert_ne!(resolved.get(&2).and_then(|p| p[0]), Some(5.0));
+    }
+
+    #[test]
+    fn disagreeing_signed_linear_dimensions_leave_component_contradictory() {
+        let make = |second_value: f64| FeatureDefinition {
+            variables: Some(crate::feature::definitions::test_support::with_points(
+                FeatureVariableTable {
+                    rows_end: 0,
+                    declared_count: 0,
+                    entity_ref: None,
+                    rows: Vec::new(),
+                    offset: 0,
+                },
+                vec![
+                    FeatureSectionPoint {
+                        point_id: 1,
+                        u: Some(0.0),
+                        v: Some(0.0),
+                    },
+                    FeatureSectionPoint {
+                        point_id: 2,
+                        u: None,
+                        v: Some(0.0),
+                    },
+                    FeatureSectionPoint {
+                        point_id: 3,
+                        u: Some(6.0),
+                        v: Some(1.0),
+                    },
+                ],
+            )),
+            segments: Some(FeatureSegmentTable {
+                declared_count: 2,
+                has_elided_prototype: false,
+                entity_ref: None,
+                rows: vec![
+                    crate::feature::segment_rows::SegmentRow::Ordinary(FeatureSegment {
+                        kind: FeatureSegmentKind::Line([1, 2]),
+                        directions: [None; 3],
+                        center_id: None,
+                        arc_orientation: None,
+                        vertical_horizontal: Some(0),
+                        radius_ref: None,
+                        radius2_ref: None,
+                        external_id: 0,
+                        body: Vec::new(),
+                        offset: 0,
+                    }),
+                    crate::feature::segment_rows::SegmentRow::Ordinary(FeatureSegment {
+                        kind: FeatureSegmentKind::Line([2, 3]),
+                        directions: [None; 3],
+                        center_id: None,
+                        arc_orientation: None,
+                        vertical_horizontal: Some(1),
+                        radius_ref: None,
+                        radius2_ref: None,
+                        external_id: 1,
+                        body: Vec::new(),
+                        offset: 0,
+                    }),
+                ],
+                offset: 0,
+            }),
+            dimensions: Some(FeatureDimensionTable {
+                rows_end: None,
+                declared_count: 2,
+                entity_ref: None,
+                rows: vec![
+                    FeatureDimension {
+                        dimension_type: 1,
+                        value: crate::feature::definitions::DimensionValue::Resolved(5.0),
+                        value_body: Vec::new(),
+                        direction_byte: 0,
+                        auxiliary_value: None,
+                        auxiliary_body: Vec::new(),
+                        external_id: 0,
+                        references: None,
+                        offset: 0,
+                    },
+                    FeatureDimension {
+                        dimension_type: 1,
+                        value: crate::feature::definitions::DimensionValue::Resolved(second_value),
+                        value_body: Vec::new(),
+                        direction_byte: 0,
+                        auxiliary_value: None,
+                        auxiliary_body: Vec::new(),
+                        external_id: 1,
+                        references: None,
+                        offset: 0,
+                    },
+                ],
+                offset: 0,
+            }),
+            relations: Some(FeatureRelationTable {
+                rows_end: None,
+                declared_count: 2,
+                entity_ref: None,
+                rows: vec![
+                    FeatureRelation {
+                        relation_id: 1,
+                        used: 1,
+                        operands: vec![1, 2],
+                        operand_vectors: None,
+                        sign: 1,
+                        dimension_id: 0,
+                        relation_type: 0,
+                        body: Vec::new(),
+                        offset: 0,
+                    },
+                    FeatureRelation {
+                        relation_id: 2,
+                        used: 1,
+                        operands: vec![1, 2],
+                        operand_vectors: None,
+                        sign: 1,
+                        dimension_id: 1,
+                        relation_type: 0,
+                        body: Vec::new(),
+                        offset: 0,
+                    },
+                ],
+                skamps: None,
+                triples: None,
+                offset: 0,
+            }),
+            ..blank_definition(8, None)
+        };
+        let mut losses = Vec::new();
+        let contradicting = crate::decode::with_service_context(|ctx| {
+            super::resolved_section_coordinates_with_losses(ctx, &make(7.0), &mut losses)
+        })
+        .expect("solve");
+        assert_eq!(contradicting.get(&2).and_then(|p| p[0]), None);
+    }
 }

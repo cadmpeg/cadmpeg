@@ -76,3 +76,36 @@ fn numerical_followup_slot_requires_one_tangent_radius() {
         }
     }
 }
+
+#[test]
+fn round_constant_radius_keeps_stated_dimension_when_cylinder_disagrees() {
+    let mut scan = crate::test_support::empty_container_scan();
+    scan.surfaces.rows.push(crate::test_support::surface_row(
+        1,
+        crate::surface::SurfaceKind::Cylinder,
+        50,
+        0,
+    ));
+    scan.features
+        .legacy_rounds
+        .push(crate::feature::rows::LegacyRound {
+            feature_id: 50,
+            radius: crate::feature::dimensions::RoundDimensionRadius::Constant(
+                cadmpeg_ir::scalar::PositiveReal::new(2.0).expect("radius"),
+            ),
+            edge_ids: None,
+            offset: 0,
+        });
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    let surface = crate::test_support::model_surface(
+        1,
+        crate::test_support::cylinder_geometry([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 3.0),
+    );
+    ir.geometry.surfaces.push(surface);
+    let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    let radius = crate::decode::with_service_context(|ctx| {
+        super::round_constant_radius(ctx, &scan, &ir, &carriers, 50)
+    })
+    .expect("round radius");
+    assert_eq!(radius, Some(2.0));
+}
