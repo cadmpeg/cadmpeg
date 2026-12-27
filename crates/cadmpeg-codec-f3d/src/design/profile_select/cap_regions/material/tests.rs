@@ -1011,7 +1011,8 @@ fn step_beside(
         block(13, [2.0, 3.0], -1.0, outer),
     ];
     open.extend(rest);
-    let full = [open.as_slice(), step].concat();
+    let mut full = [open.as_slice(), step].concat();
+    full.sort_by_key(|block| block.slot);
     [full, open].map(|blocks| {
         let mut topology = unread(&blocks, UNREAD);
         topology.face_envelopes.push(AsmHistoricalEnvelope {
