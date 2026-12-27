@@ -546,7 +546,11 @@ impl Seam {
                         ))
                         .expect("name"),
                     };
-                    (("fixture".to_owned(), selector), Some(edge))
+                    let key = crate::feature::edge_selection::historical::EdgeKey {
+                        item: 7,
+                        source: selector,
+                    };
+                    (("fixture".to_owned(), key), Some(edge))
                 })
                 .into_iter()
                 .collect(),

@@ -2087,7 +2087,10 @@ pub(crate) struct ProjectionIndex<'a> {
     result_model: Option<&'a CadIr>,
     result_states: Option<&'a dyn history_views::ResultStates>,
     thread_definitions: &'a [thread::Definition],
-    edge_names: HashMap<(String, u32), Option<operation::operands::GeneratedEdge>>,
+    edge_names: HashMap<
+        (String, edge_selection::historical::EdgeKey),
+        Option<operation::operands::GeneratedEdge>,
+    >,
     dimensions: HashMap<(&'a str, u32), Option<&'a revolve::Dimension>>,
     sketch_entities: HashMap<(&'a str, u32), Option<&'a crate::sketch::PmDcSketchEntity>>,
     properties: HashMap<(&'a str, u32), Option<&'a PmDcFeatureProperty>>,

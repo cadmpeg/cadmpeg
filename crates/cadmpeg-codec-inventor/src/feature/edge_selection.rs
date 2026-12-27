@@ -31,8 +31,8 @@ pub(crate) mod historical;
 
 #[derive(Debug, Default)]
 pub(super) struct EdgeInventory {
-    pub(super) names: HashMap<(String, u32), Option<EdgeName>>,
-    pub(super) geometry: HashMap<(String, u32), geometry::EdgeGeometry>,
+    pub(super) names: HashMap<(String, historical::EdgeKey), Option<EdgeName>>,
+    pub(super) geometry: HashMap<(String, historical::EdgeKey), geometry::EdgeGeometry>,
     pub(super) generated_sources: Option<HashMap<u32, SourceNames>>,
     pub(super) generated_sources_complete: bool,
     pub(super) historical: HashMap<(String, historical::EdgeKey), historical::SelectedEdge>,
@@ -210,7 +210,7 @@ pub(super) fn source_names(record: &Record, schema: u32) -> Option<(i64, &str, H
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Selector {
-    source: u32,
+    edge: historical::EdgeKey,
     generator: u32,
     key: u32,
 }
@@ -237,7 +237,7 @@ fn selector(
                 return None;
             };
             Some(Selector {
-                source: stored.source,
+                edge: stored.key()?,
                 generator: *generator,
                 key: stored.key,
             })
@@ -413,7 +413,7 @@ fn names(
     records: &[Record],
     selectors: &[Selector],
     schema: u32,
-) -> (HashMap<u32, Option<EdgeName>>, usize, usize) {
+) -> (HashMap<historical::EdgeKey, Option<EdgeName>>, usize, usize) {
     let edges: HashSet<_> = records
         .iter()
         .filter(|record| is_edge(record))
@@ -433,7 +433,7 @@ fn names(
     let mut match_qualifier_assumed = 0usize;
     let mut sweep_tail_assumed = 0usize;
     let joined = unique_index(selectors.iter().filter_map(|selector| {
-        let owners = matches.get(selector.source, selector.key)?;
+        let owners = matches.get(selector.edge.source, selector.key)?;
         let mut candidates = HashSet::new();
         let mut qualifier_assumed = false;
         let mut tail_assumed = false;
@@ -451,7 +451,7 @@ fn names(
         if name.generator == selector.generator && candidates.next().is_none() {
             match_qualifier_assumed += usize::from(qualifier_assumed);
             sweep_tail_assumed += usize::from(tail_assumed);
-            Some((selector.source, name))
+            Some((selector.edge, name))
         } else {
             None
         }
@@ -519,27 +519,10 @@ pub(super) fn inventory(
         .map(|segment| segment.pair.token.key().as_str().to_owned())
         .collect::<HashSet<_>>();
     for (segment, version, table) in document.readable_tables(&[SegmentKind::PmDc]) {
-        let record_types = unique_index(
-            table
-                .records
-                .iter()
-                .map(|record| (record.ordinal, record.type_id)),
-        );
+        let targets = super::face_selection::SelectorTargets::of(table, version);
         let mut record_sources = HashSet::<u32>::new();
         let stored_start = stored_selectors.len();
         let face_start = face_selectors.len();
-        let body_sources = unique_index(
-            table
-                .records
-                .iter()
-                .filter(|record| record.type_id == super::face_selection::BODY_TYPE)
-                .filter_map(|record| {
-                    Some((
-                        record.ordinal,
-                        crate::pmdc::state_source_index(record.payload, version).ok()?,
-                    ))
-                }),
-        );
         let mut face_sources = HashMap::<u32, usize>::new();
         for record in &table.records {
             has_flange |= record.type_id == super::sheet_metal::flange::TYPE;
@@ -568,8 +551,8 @@ pub(super) fn inventory(
                     Ok(Some(face)) => {
                         if super::face_selection::links(
                             &face,
-                            |ordinal| record_types.get(&ordinal).copied().flatten(),
-                            |ordinal| body_sources.get(&ordinal).copied().flatten(),
+                            |ordinal| targets.type_at(ordinal),
+                            |ordinal| targets.body_source_at(ordinal),
                         ) {
                             face_selectors.push(face);
                         }
@@ -590,19 +573,21 @@ pub(super) fn inventory(
                 }
             };
             if let Some(stored) = stored {
-                if let ([generator], []) =
-                    (stored.generators.as_slice(), stored.secondary.as_slice())
-                {
+                if let ([generator], [], Some(edge)) = (
+                    stored.generators.as_slice(),
+                    stored.secondary.as_slice(),
+                    stored.key(),
+                ) {
                     selectors.push(Selector {
-                        source: stored.source,
+                        edge,
                         generator: *generator,
                         key: stored.key,
                     });
                 }
                 if historical::links(
                     &stored,
-                    |ordinal| record_types.get(&ordinal).copied().flatten(),
-                    |ordinal| body_sources.get(&ordinal).copied().flatten(),
+                    |ordinal| targets.type_at(ordinal),
+                    |ordinal| targets.body_source_at(ordinal),
                 ) {
                     stored_selectors.push(stored);
                 }
@@ -712,7 +697,7 @@ pub(super) fn inventory(
     let geometry = if sample_geometry {
         geometry::selected(&records, &selectors, &names, carrier.schema)
             .into_iter()
-            .map(|(source, geometry)| ((token.clone(), source), geometry))
+            .map(|(edge, geometry)| ((token.clone(), edge), geometry))
             .collect()
     } else {
         HashMap::new()
@@ -720,7 +705,7 @@ pub(super) fn inventory(
     Ok(EdgeInventory {
         names: names
             .into_iter()
-            .map(|(source, name)| ((token.clone(), source), name))
+            .map(|(edge, name)| ((token.clone(), edge), name))
             .collect(),
         geometry,
         selectors: state_selectors,
@@ -742,7 +727,7 @@ pub(super) fn generated_names(
     history: &super::history::History,
     sketches: &crate::sketch::SketchInventory,
     consumed: &std::collections::BTreeMap<(String, u32), cadmpeg_ir::design::ids::FeatureId>,
-) -> HashMap<(String, u32), Option<GeneratedEdge>> {
+) -> HashMap<(String, historical::EdgeKey), Option<GeneratedEdge>> {
     let features = unique_index(inventory.features.iter().map(|feature| {
         (
             (
@@ -820,7 +805,7 @@ pub(super) fn generated_names(
         .edge_inputs
         .names
         .iter()
-        .filter_map(|((token, source), name)| {
+        .filter_map(|((token, edge), name)| {
             let name = name.as_ref()?;
             let feature: &PmDcFeature =
                 features.get(&(token.as_str(), name.generator))?.as_ref()?;
@@ -835,7 +820,7 @@ pub(super) fn generated_names(
                 name.family, entity, name.role
             ))?;
             Some((
-                (token.clone(), *source),
+                (token.clone(), *edge),
                 Some(GeneratedEdge { feature, local_id }),
             ))
         })
@@ -862,7 +847,11 @@ pub(super) fn resolve(collection: &PmDcFeatureProperty, index: &ProjectionIndex<
             return fallback();
         };
         for source in index_references.values() {
-            let Some(Some(edge)) = index.edge_names.get(&(token.to_owned(), *source)) else {
+            let key = historical::EdgeKey {
+                item: property.identity.record_ordinal,
+                source: *source,
+            };
+            let Some(Some(edge)) = index.edge_names.get(&(token.to_owned(), key)) else {
                 return fallback();
             };
             if edges.contains(edge) {
@@ -982,15 +971,7 @@ fn empty_item_losses(
         return Vec::new();
     }
     let labels = crate::label::labels_by_owner(&inventory.labels);
-    let properties = unique_index(inventory.properties.iter().map(|property| {
-        (
-            (
-                property.identity.segment_token.as_str(),
-                property.identity.record_ordinal,
-            ),
-            &property.kind,
-        )
-    }));
+    let properties = crate::record_identity::record_index(&inventory.properties);
     let count = inventory
         .features
         .iter()
@@ -1021,8 +1002,7 @@ fn empty_item_losses(
                         source.identity.segment_token.as_str(),
                         reference.record_ordinal()?,
                     ))?
-                    .as_ref()
-                    .copied()
+                    .map(|property| &property.kind)
             };
             let Some(kind) = source
                 .properties

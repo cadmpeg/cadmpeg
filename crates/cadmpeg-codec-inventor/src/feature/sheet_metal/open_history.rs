@@ -4,10 +4,11 @@
 
 use std::collections::HashMap;
 
-use cadmpeg_core::decode::{unique_index, DecodeContext};
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
 use crate::feature::edge_selection::historical;
+use crate::feature::face_selection::SelectorTargets;
 use crate::feature::history_states::{Closed, History, Read};
 use crate::kernel::ActiveCarrierState;
 use crate::rse::SegmentKind;
@@ -49,24 +50,7 @@ fn selectors_by_token<'a>(
 ) -> Result<HashMap<&'a str, Vec<historical::StoredSelector>>, CodecError> {
     let mut selectors = HashMap::new();
     for (segment, version, table) in document.readable_tables(&[SegmentKind::PmDc]) {
-        let types = unique_index(
-            table
-                .records
-                .iter()
-                .map(|record| (record.ordinal, record.type_id)),
-        );
-        let bodies = unique_index(
-            table
-                .records
-                .iter()
-                .filter(|record| record.type_id == super::super::face_selection::BODY_TYPE)
-                .filter_map(|record| {
-                    Some((
-                        record.ordinal,
-                        crate::pmdc::state_source_index(record.payload, version).ok()?,
-                    ))
-                }),
-        );
+        let targets = SelectorTargets::of(table, version);
         let mut parsed = Vec::new();
         for record in &table.records {
             if record.type_id != crate::sketch::projection::SELECTOR_TYPE {
@@ -79,8 +63,8 @@ fn selectors_by_token<'a>(
             };
             if historical::links(
                 &selector,
-                |ordinal| types.get(&ordinal).copied().flatten(),
-                |ordinal| bodies.get(&ordinal).copied().flatten(),
+                |ordinal| targets.type_at(ordinal),
+                |ordinal| targets.body_source_at(ordinal),
             ) {
                 parsed.push(selector);
             }

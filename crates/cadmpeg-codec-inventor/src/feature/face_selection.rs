@@ -25,6 +25,7 @@ use super::operation::{Operation, Operations};
 use super::{PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily};
 use crate::pmdc::{state_content_header, u32_list, PmDcReference};
 use crate::reader::Cursor;
+use crate::records::RseRecordTable;
 use crate::units::MM_PER_CM;
 
 pub(super) const SELECTOR_TYPE: [u8; 16] = [
@@ -230,6 +231,37 @@ pub(super) fn parse_direct(
         context: stored.context,
         direct: true,
     }))
+}
+
+/// The records of one segment that the links of its selectors can name.
+pub(super) struct SelectorTargets {
+    types: HashMap<u32, Option<[u8; 16]>>,
+    body_sources: HashMap<u32, Option<u32>>,
+}
+
+impl SelectorTargets {
+    pub(super) fn of(table: &RseRecordTable<'_>, version: u8) -> Self {
+        let records = || table.records.iter();
+        Self {
+            types: unique_index(records().map(|record| (record.ordinal, record.type_id))),
+            body_sources: unique_index(
+                records()
+                    .filter(|record| record.type_id == BODY_TYPE)
+                    .filter_map(|record| {
+                        let source = crate::pmdc::state_source_index(record.payload, version);
+                        Some((record.ordinal, source.ok()?))
+                    }),
+            ),
+        }
+    }
+
+    pub(super) fn type_at(&self, ordinal: u32) -> Option<[u8; 16]> {
+        self.types.get(&ordinal).copied().flatten()
+    }
+
+    pub(super) fn body_source_at(&self, ordinal: u32) -> Option<u32> {
+        self.body_sources.get(&ordinal).copied().flatten()
+    }
 }
 
 pub(super) fn selector_links(

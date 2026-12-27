@@ -1014,14 +1014,14 @@ pub(in crate::feature::loft_sweep) fn loft_proof(
         return Err(Unproved::Result);
     };
     match &*states.after(ctx, generator).map_err(Unproved::Codec)? {
-        StateModel::Model(model) => loft_result_in(
-            model.as_ref().into(),
-            generator,
-            sections,
-            &section_curves,
-            &curve_points,
-        )
-        .ok_or(Unproved::Result),
+        StateModel::Model(model) => {
+            let ir = model.as_ref().into();
+            loft_result_in(ir, generator, sections, &section_curves, &curve_points)
+                .and_then(|()| foreign_faces(ir, generator))
+                .filter(|foreign| *foreign == 0)
+                .map(|_| ())
+                .ok_or(Unproved::Result)
+        }
         StateModel::Unavailable => Err(Unproved::Result),
         StateModel::Failed => Err(Unproved::StateFailed),
         StateModel::Bounded(limit) => Err(Unproved::Bounded(*limit)),
@@ -1107,6 +1107,11 @@ fn joined_result(
         true,
     )
     .or_else(|| legacy_loft_in(ir, generator, sections, section_curves, curve_points, true))?;
+    foreign_faces(ir, generator)
+}
+
+/// The faces of the loft's body that the loft does not own.
+fn foreign_faces(ir: ResultGeometry<'_>, generator: u32) -> Option<usize> {
     let owned = owned_faces_in(ir, generator, true)
         .map(|faces| {
             faces

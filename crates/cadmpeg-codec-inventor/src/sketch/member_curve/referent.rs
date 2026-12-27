@@ -13,6 +13,7 @@ use cadmpeg_ir::transform::Transform;
 
 use super::{MemberCurveBody, MemberCurveRecord};
 use crate::kernel::KeyedCurve;
+use crate::records::RseRecordTable;
 use crate::rse::{RseInventory, SegmentDescriptor, SegmentKind};
 use crate::sketch::spline::{verify_endpoint_points, EPS_SPLINE_END_ON_POLE_CM};
 use crate::sketch::{PmDcSketchEntity, PmDcSketchEntityKind, SketchInventory};
@@ -48,10 +49,13 @@ pub(crate) fn resolve_referents(
         return Ok(());
     }
     let mut curves = HashMap::new();
-    for segment in &document.segments {
+    for (segment, version, table) in document.readable_tables(&[SegmentKind::PmDc]) {
         let token = segment.pair.token.key().as_str();
         if let Some(keys) = keys.get(token) {
-            curves.insert(token.to_owned(), segment_curves(ctx, segment, keys)?);
+            curves.insert(
+                token.to_owned(),
+                segment_curves(ctx, segment, version, table, keys)?,
+            );
         }
     }
     attach(inventory, &curves);
@@ -61,15 +65,10 @@ pub(crate) fn resolve_referents(
 fn segment_curves(
     ctx: &DecodeContext<'_>,
     segment: &SegmentDescriptor<'_>,
+    version: u8,
+    table: &RseRecordTable<'_>,
     keys: &BTreeSet<u32>,
 ) -> Result<BTreeMap<u32, KeyedCurve>, CodecError> {
-    let (SegmentKind::PmDc, Some(version), Some(table)) = (
-        &segment.kind,
-        segment.readable_version(),
-        segment.record_table(),
-    ) else {
-        return Ok(BTreeMap::new());
-    };
     let mut carriers = table
         .records
         .iter()

@@ -29,6 +29,7 @@ use crate::feature::{
     ProjectionIndex,
 };
 use crate::label::PmDcFeatureLabel;
+use crate::record_identity::records_by_id;
 use crate::sketch::read::SketchAxes;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -227,7 +228,7 @@ fn historical_attachment(
                 if stored.len() != 1 {
                     return None;
                 }
-                let sample = inventory.edge_inputs.geometry.get(&(key.0, source))?;
+                let sample = inventory.edge_inputs.geometry.get(&key)?;
                 edges.push(InputEdge {
                     selector: selected,
                     sample: sample.clone(),
@@ -285,10 +286,7 @@ fn attachment_geometry(
             EdgeRead::Generated { .. } => true,
             EdgeRead::Historical { .. } => {
                 inventory.edge_inputs.historical.contains_key(&key)
-                    || inventory
-                        .edge_inputs
-                        .geometry
-                        .contains_key(&(key.0, input.source))
+                    || inventory.edge_inputs.geometry.contains_key(&key)
             }
             EdgeRead::Native(_) => false,
         }
@@ -587,7 +585,7 @@ pub(in crate::feature) fn reject_unresolved_inputs(
     inventory: &FeatureInventory,
     refusals: &mut Refusals,
 ) -> Result<usize, CodecError> {
-    let sources = source_index(inventory);
+    let sources = records_by_id(&inventory.features);
     let properties = crate::record_identity::record_index(&inventory.properties);
     let generators = generator_index(inventory);
     let producers: HashMap<_, _> = projected
@@ -651,11 +649,11 @@ pub(in crate::feature) fn reject_unresolved_inputs(
 fn historical_producers(
     plate: &Node,
     inventory: &FeatureInventory,
-    sources: &HashMap<String, &PmDcFeature>,
+    sources: &HashMap<String, Option<&PmDcFeature>>,
     properties: &HashMap<(&str, u32), Option<&PmDcFeatureProperty>>,
     by_source: &HashMap<(&str, u32), Option<&crate::record_identity::RecordIdentity>>,
 ) -> Result<Option<Vec<FeatureId>>, CodecError> {
-    let Some(&source) = sources.get(&plate.record) else {
+    let Some(&Some(source)) = sources.get(&plate.record) else {
         return Ok(None);
     };
     let token = source.identity.segment_token.as_str();
@@ -668,10 +666,7 @@ fn historical_producers(
     for selected in selected {
         let key = (token.to_owned(), selected);
         if !inventory.edge_inputs.historical.contains_key(&key)
-            && inventory
-                .edge_inputs
-                .geometry
-                .contains_key(&(key.0, selected.source))
+            && inventory.edge_inputs.geometry.contains_key(&key)
             && inventory
                 .edge_inputs
                 .selectors
@@ -682,11 +677,7 @@ fn historical_producers(
         {
             continue;
         }
-        let Some(generators) = inventory
-            .edge_inputs
-            .historical_generators
-            .get(&(token.to_owned(), selected))
-        else {
+        let Some(generators) = inventory.edge_inputs.historical_generators.get(&key) else {
             return Ok(None);
         };
         for generator in generators {
@@ -762,15 +753,6 @@ impl Refusals {
     }
 }
 
-fn source_index(inventory: &FeatureInventory) -> HashMap<String, &PmDcFeature> {
-    inventory
-        .features
-        .iter()
-        .rev()
-        .map(|f| (f.id().clone(), f))
-        .collect()
-}
-
 fn generator_index(
     inventory: &FeatureInventory,
 ) -> HashMap<(&str, u32), Option<&crate::record_identity::RecordIdentity>> {
@@ -793,7 +775,7 @@ fn retain_native(
     ctx: &DecodeContext<'_>,
     item: &mut HistoryItem<'_>,
     operations: &mut Operations,
-    sources: &HashMap<String, &PmDcFeature>,
+    sources: &HashMap<String, Option<&PmDcFeature>>,
 ) -> Result<(), CodecError> {
     if !sources.contains_key(&item.node.record) {
         return Err(CodecError::malformed(
@@ -814,11 +796,7 @@ pub(in crate::feature) fn reject_incomplete_pairs(
     inventory: &FeatureInventory,
     refusals: &mut Refusals,
 ) -> Result<usize, CodecError> {
-    let sources: HashMap<_, _> = inventory
-        .features
-        .iter()
-        .map(|f| (f.id().clone(), f))
-        .collect();
+    let sources = records_by_id(&inventory.features);
     let mut by_plate = HashMap::<_, Vec<_>>::new();
     for item in projected.iter().filter(|item| item.neutral) {
         if let Some(Operation::Bend(bend)) = item.operation(operations) {
@@ -905,17 +883,7 @@ pub(in crate::feature) fn project_bends(
     inventory: &FeatureInventory,
 ) -> Result<usize, CodecError> {
     let pairs = bend_pairs(inventory);
-    let sources: HashMap<_, _> = inventory
-        .features
-        .iter()
-        .rev()
-        .map(|f| {
-            (
-                (f.identity.segment_token.as_str(), f.identity.record_ordinal),
-                f,
-            )
-        })
-        .collect();
+    let sources = crate::record_identity::record_index(&inventory.features);
     let mut positions = HashMap::<_, Vec<_>>::new();
     for (at, item) in projected.iter().enumerate() {
         positions
@@ -928,7 +896,7 @@ pub(in crate::feature) fn project_bends(
         let Some(plate) = plate else {
             continue;
         };
-        let (Some(&plate_source), Some(&bend_source)) =
+        let (Some(&Some(plate_source)), Some(&Some(bend_source))) =
             (sources.get(&(token, plate)), sources.get(&(token, bend)))
         else {
             continue;

@@ -57,9 +57,8 @@ fn wanted(inventory: &FeatureInventory) -> Vec<Wanted<'_>> {
                 .into_iter()
                 .filter(|selector| {
                     let key = (token.to_owned(), *selector);
-                    let name = (token.to_owned(), selector.source);
                     !inventory.edge_inputs.historical.contains_key(&key)
-                        && !matches!(inventory.edge_inputs.names.get(&name), Some(Some(_)))
+                        && !matches!(inventory.edge_inputs.names.get(&key), Some(Some(_)))
                 })
                 .collect::<Vec<_>>();
             (!missing.is_empty()).then_some(Wanted {
