@@ -269,7 +269,7 @@ fn unresolved_transfer_target<'a>(
         .entries
         .iter()
         .filter_map(TransferRecord::target)
-        .collect::<std::collections::HashSet<_, cadmpeg_ir::index::FastBuildHasher>>(
+        .collect::<std::collections::HashSet<_, cadmpeg_ir::identity_hash::FastBuildHasher>>(
     );
     let records = ir
         .native

@@ -36,8 +36,10 @@ impl<'a> Builder<'a> {
         workers: usize,
         support_feet: &std::sync::Arc<cadmpeg_ir::eval::nurbs_projection::SupportFeet>,
     ) -> Result<FastMap<&'a str, OuterBound>, ResourceLimit> {
-        let mut bounds =
-            FastMap::with_capacity_and_hasher(0, cadmpeg_ir::index::FastBuildHasher::default());
+        let mut bounds = FastMap::with_capacity_and_hasher(
+            0,
+            cadmpeg_ir::identity_hash::FastBuildHasher::default(),
+        );
         let mut rect_jobs: Vec<(&'a str, &'a Face, &'a NurbsSurface)> = Vec::new();
         let tolerance = self.ir.tolerances.linear.get();
         for face in &self.ir.geometry.faces {

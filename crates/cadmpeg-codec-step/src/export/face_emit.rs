@@ -22,8 +22,9 @@ use cadmpeg_ir::geometry::{
     CompositeCurveSegment, CompositeCurveTransition, Curve, CurveGeometry, ProceduralCurve,
     ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
 };
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{BodyId, EdgeId, LoopId, ShellId};
-use cadmpeg_ir::index::{FastBuildHasher, ModelIndex};
+use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::edge_balance::EdgeBalance;
