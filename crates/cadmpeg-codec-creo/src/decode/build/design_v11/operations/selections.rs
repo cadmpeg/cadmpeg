@@ -21,7 +21,11 @@ pub(in super::super) fn named<O: MemberOrder>(picks: Vec<Picked>) -> Option<Sele
 }
 
 pub(super) fn unread<O: MemberOrder>() -> Selection<O> {
-    Selection::new(Anchor::Input, Picks::Unread)
+    Selection {
+        at: Anchor::Input,
+        picks: Picks::Unread,
+        native: None,
+    }
 }
 
 fn unread_record<O: MemberOrder>(native: &str) -> Selection<O> {
@@ -35,8 +39,10 @@ fn unread_record<O: MemberOrder>(native: &str) -> Selection<O> {
 /// (§5.9).
 pub(super) fn unread_input() -> ConstructionInput {
     ConstructionInput {
+        role: None,
         reference: Some(InputReference::Picks(unread())),
-        ..ConstructionInput::new()
+        value: None,
+        reversed: None,
     }
 }
 

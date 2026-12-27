@@ -34,9 +34,15 @@ fn suffix_refresh_follows_an_earlier_producers_generated_input() {
     let scan = crate::test_support::empty_container_scan();
     let mut ir = CadIr::empty();
     let body = BodyId::mint("creo:feature:extrusion#50:body".to_string()).unwrap();
-    ir.geometry
-        .bodies
-        .push(Body::new(body.clone(), BodyKind::Solid));
+    ir.geometry.bodies.push(Body {
+        id: body.clone(),
+        kind: BodyKind::Solid,
+        transform: None,
+        name: None,
+        color: None,
+        visible: None,
+        unstated: None,
+    });
     let mut carriers = thickened_feature();
     let mut positions = BTreeMap::new();
     assert!(!FeatureOutputIndex::index_features(
@@ -95,11 +101,16 @@ fn consuming_features(consumers: &[(u32, &[u32])]) -> Vec<FeatureRecord> {
 }
 
 fn extrusion_body(feature_id: u32) -> Body {
-    Body::new(
-        BodyId::mint(format!("creo:feature:extrusion#{feature_id}:body"))
+    Body {
+        id: BodyId::mint(format!("creo:feature:extrusion#{feature_id}:body"))
             .expect("identity grammar"),
-        BodyKind::Solid,
-    )
+        kind: BodyKind::Solid,
+        transform: None,
+        name: None,
+        color: None,
+        visible: None,
+        unstated: None,
+    }
 }
 
 #[test]

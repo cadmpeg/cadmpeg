@@ -11,15 +11,17 @@ use super::super::sketch_ids::model_sketch_id;
 use super::super::uniqueness::{
     unique_feature_definition_for_transform, unique_feature_section_transform,
 };
+use super::circular::resolved_circular_extrusion_profile;
 use super::extent::resolved_feature_extrusion_span;
 use super::nurbs::{
     extrusion_brep_side_surface, oriented_sketch_nurbs_curve, placed_section_nurbs,
     translated_nurbs_curve,
 };
-use super::pcurves::{add_extrusion_pcurve, PcurveAdmission};
+use super::pcurves::{add_extrusion_pcurve, SweptPcurve};
 use super::profiles::{
     arc_axis_sign, extrusion_cap_pcurve, extrusion_side_uvs, line_pcurve,
-    ordered_extrusion_profiles, oriented_arc_range, resolved_sketch_profiles, ProfileGeometry,
+    ordered_extrusion_profiles, oriented_arc_range, resolved_sketch_profiles, ProfileEntity,
+    ProfileGeometry,
 };
 use crate::container::ContainerScan;
 use crate::decode::analytic::edges::nurbs_intrinsic_parameter_range;
@@ -35,7 +37,8 @@ use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, RegionId, ShellId,
     SurfaceId, VertexId,
 };
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, Face, IncreasingParameterInterval, Loop as IrLoop, PcurveUse,
     Point, Region, Sense, Shell, Vertex,
@@ -220,13 +223,26 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
             };
         }
         let length = span.upper() - span.lower();
-        let Some(section) = source_carriers.section(&sketch_id) else {
-            continue;
+        let circle = resolved_circular_extrusion_profile(
+            scan,
+            source_carriers,
+            transform,
+            feature_id,
+            &sketch_id,
+        )
+        .and_then(|([u, v], radius)| {
+            SectionGeometry::circle(Point2::new(u, v), Length::new(radius)?).ok()
+        });
+        let profiles = if let Some(circle) = circle {
+            ProfileEntity::new(ctx, circle, false)?.map(|entity| vec![vec![entity]])
+        } else if source_carriers.section(&sketch_id).is_some_and(|section| {
+            sketch_profiles_cover_generated_extrusion_sides(scan, definition, feature_id, section)
+        }) {
+            resolved_sketch_profiles(ctx, source_carriers, &sketch_id, 1)?
+        } else {
+            None
         };
-        if !sketch_profiles_cover_generated_extrusion_sides(scan, definition, feature_id, section) {
-            continue;
-        }
-        let Some(profiles) = resolved_sketch_profiles(ctx, source_carriers, &sketch_id, 1)? else {
+        let Some(profiles) = profiles else {
             continue;
         };
         let mut profile_refusal = crate::lane_refusal::LaneRefusals::new();
@@ -375,13 +391,12 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                 "extrusion_cap_plane",
                 Exactness::Derived,
             )?;
-            ctx.charge_entities(1, "admit Creo model surfaces")?;
             source_carriers.admit_surface(
                 ctx,
                 ir,
-                Surface::new(
-                    copy_id!(id),
-                    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                Surface {
+                    id: copy_id!(id),
+                    geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                         cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                             Point3::new(
                                 transform.origin()[0] + offset * transform.normal()[0],
@@ -393,7 +408,8 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                         )
                         .map_err(cadmpeg_core::CodecError::malformed)?,
                     )),
-                ),
+                    source_object: None,
+                },
             )?;
         }
 
@@ -432,7 +448,14 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                     source_carriers
                         .admit_point(ir, Point::new(copy_id!(point_id), finite_position, None))?;
                     ctx.charge_entities(1, "admit Creo model vertices")?;
-                    source_carriers.admit_vertex(ir, Vertex::new(copy_id!(vertex_id), point_id))?;
+                    source_carriers.admit_vertex(
+                        ir,
+                        Vertex {
+                            id: copy_id!(vertex_id),
+                            point: point_id,
+                            tolerance: None,
+                        },
+                    )?;
                     arena.push(vertex_id);
                 }
             }
@@ -528,8 +551,16 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                             CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(translated))
                         }
                     };
-                    ctx.charge_entities(1, "admit Creo model curves")?;
-                    source_carriers.admit_curve(ctx, ir, Curve::new(copy_id!(curve_id), curve))?;
+                    source_carriers.admit_curve(
+                        ctx,
+                        ir,
+                        Curve {
+                            parameter_range: None,
+                            id: copy_id!(curve_id),
+                            geometry: curve,
+                            source_object: None,
+                        },
+                    )?;
                     let param_range = match geometry {
                         ProfileGeometry::Line { .. } => {
                             Some([0.0, (end[0] - start[0]).hypot(end[1] - start[1])])
@@ -553,15 +584,17 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                         ctx,
                         ir,
                         Edge {
+                            id: copy_id!(edge_id),
+                            carrier: cadmpeg_ir::topology::EdgeCarrier::new(
+                                Some(curve_id),
+                                param_range,
+                            )
+                            .map_err(cadmpeg_core::CodecError::malformed)?,
                             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                                 copy_id!(vertices[index]),
                                 copy_id!(vertices[next]),
                             )),
-                            ..Edge::new(
-                                copy_id!(edge_id),
-                                cadmpeg_ir::topology::EdgeCarrier::new(Some(curve_id), param_range)
-                                    .map_err(cadmpeg_core::CodecError::malformed)?,
-                            )
+                            tolerance: None,
                         },
                     )?;
                     arena.push(edge_id);
@@ -569,13 +602,13 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                 let curve_id = extrusion_id!(CurveId, "curve:{}:{}:vertical", profile_index, index);
                 let edge_id = extrusion_id!(EdgeId, "edge:{}:{}:vertical", profile_index, index);
                 let origin = section_point_in_model(transform, start);
-                ctx.charge_entities(1, "admit Creo model curves")?;
                 source_carriers.admit_curve(
                     ctx,
                     ir,
-                    Curve::new(
-                        copy_id!(curve_id),
-                        CurveGeometry::Solved(SolvedCurveGeometry::Line(
+                    Curve {
+                        parameter_range: None,
+                        id: copy_id!(curve_id),
+                        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
                             cadmpeg_ir::geometry::analytic::LineCurve::try_new(
                                 Point3::new(
                                     origin[0] + span.lower() * transform.normal()[0],
@@ -586,25 +619,25 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                             )
                             .map_err(cadmpeg_core::CodecError::malformed)?,
                         )),
-                    ),
+                        source_object: None,
+                    },
                 )?;
                 ctx.charge_entities(1, "admit Creo model edges")?;
                 source_carriers.admit_edge(
                     ctx,
                     ir,
                     Edge {
+                        id: copy_id!(edge_id),
+                        carrier: cadmpeg_ir::topology::EdgeCarrier::new(
+                            Some(curve_id),
+                            Some([0.0, length]),
+                        )
+                        .map_err(cadmpeg_core::CodecError::malformed)?,
                         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                             copy_id!(bottom_vertices[index]),
                             copy_id!(top_vertices[index]),
                         )),
-                        ..Edge::new(
-                            copy_id!(edge_id),
-                            cadmpeg_ir::topology::EdgeCarrier::new(
-                                Some(curve_id),
-                                Some([0.0, length]),
-                            )
-                            .map_err(cadmpeg_core::CodecError::malformed)?,
-                        )
+                        tolerance: None,
                     },
                 )?;
                 vertical_edges.push(edge_id);
@@ -649,34 +682,40 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                     ctx,
                     ir,
                     annotations,
-                    PcurveAdmission::Existing(source_carriers, &bottom_surface),
-                    extrusion_id!(
-                        PcurveId,
-                        "pcurve:{}:{}:bottom-cap",
-                        profile_index,
-                        edge_index
-                    ),
-                    transform.offset,
-                    caps[edge_index].clone(),
+                    source_carriers,
+                    &bottom_surface,
+                    SweptPcurve {
+                        id: extrusion_id!(
+                            PcurveId,
+                            "pcurve:{}:{}:bottom-cap",
+                            profile_index,
+                            edge_index
+                        ),
+                        source_offset: transform.offset,
+                        geometry: caps[edge_index].clone(),
+                    },
                 )?;
                 ctx.charge_entities(1, "admit Creo model coedges")?;
                 source_carriers.admit_coedge(
                     ctx,
                     ir,
                     Coedge {
-                        pcurves: vec![PcurveUse::new(bottom_pcurve)],
-                        ..Coedge::new(
-                            id,
-                            copy_id!(bottom_loop),
-                            copy_id!(bottom_edges[edge_index]),
-                            extrusion_id!(
-                                CoedgeId,
-                                "coedge:{}:{}:side-bottom",
-                                profile_index,
-                                edge_index
-                            ),
-                            Sense::Reversed,
-                        )
+                        id,
+                        owner_loop: copy_id!(bottom_loop),
+                        edge: copy_id!(bottom_edges[edge_index]),
+                        radial_next: extrusion_id!(
+                            CoedgeId,
+                            "coedge:{}:{}:side-bottom",
+                            profile_index,
+                            edge_index
+                        ),
+                        sense: Sense::Reversed,
+                        pcurves: vec![PcurveUse {
+                            pcurve: bottom_pcurve,
+                            isoparametric: None,
+                            parameter_range: None,
+                        }],
+                        use_curve: None,
                     },
                 )?;
                 let id = copy_id!(top_coedges[ring_index]);
@@ -684,29 +723,40 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                     ctx,
                     ir,
                     annotations,
-                    PcurveAdmission::Existing(source_carriers, &top_surface),
-                    extrusion_id!(PcurveId, "pcurve:{}:{}:top-cap", profile_index, ring_index),
-                    transform.offset,
-                    caps[ring_index].clone(),
+                    source_carriers,
+                    &top_surface,
+                    SweptPcurve {
+                        id: extrusion_id!(
+                            PcurveId,
+                            "pcurve:{}:{}:top-cap",
+                            profile_index,
+                            ring_index
+                        ),
+                        source_offset: transform.offset,
+                        geometry: caps[ring_index].clone(),
+                    },
                 )?;
                 ctx.charge_entities(1, "admit Creo model coedges")?;
                 source_carriers.admit_coedge(
                     ctx,
                     ir,
                     Coedge {
-                        pcurves: vec![PcurveUse::new(top_pcurve)],
-                        ..Coedge::new(
-                            id,
-                            copy_id!(top_loop),
-                            copy_id!(top_edges[ring_index]),
-                            extrusion_id!(
-                                CoedgeId,
-                                "coedge:{}:{}:side-top",
-                                profile_index,
-                                ring_index
-                            ),
-                            Sense::Forward,
-                        )
+                        id,
+                        owner_loop: copy_id!(top_loop),
+                        edge: copy_id!(top_edges[ring_index]),
+                        radial_next: extrusion_id!(
+                            CoedgeId,
+                            "coedge:{}:{}:side-top",
+                            profile_index,
+                            ring_index
+                        ),
+                        sense: Sense::Forward,
+                        pcurves: vec![PcurveUse {
+                            pcurve: top_pcurve,
+                            isoparametric: None,
+                            parameter_range: None,
+                        }],
+                        use_curve: None,
                     },
                 )?;
             }
@@ -743,11 +793,14 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                 let Some(surface_geometry) = surface_geometry else {
                     break;
                 };
-                ctx.charge_entities(1, "admit Creo model surfaces")?;
                 source_carriers.admit_surface(
                     ctx,
                     ir,
-                    Surface::new(copy_id!(surface_id), surface_geometry),
+                    Surface {
+                        id: copy_id!(surface_id),
+                        geometry: surface_geometry,
+                        source_object: None,
+                    },
                 )?;
                 let face_id = extrusion_id!(FaceId, "face:{}:side:{}", profile_index, index);
                 let loop_id = extrusion_id!(LoopId, "loop:{}:side:{}", profile_index, index);
@@ -814,73 +867,87 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                         ctx,
                         ir,
                         annotations,
-                        PcurveAdmission::Existing(source_carriers, &surface_id),
-                        extrusion_id!(
-                            PcurveId,
-                            "pcurve:{}:{}:side:{}",
-                            profile_index,
-                            index,
-                            use_index
-                        ),
-                        transform.offset,
-                        line_pcurve(side_uvs[use_index][0], side_uvs[use_index][1]).ok_or_else(
-                            || {
+                        source_carriers,
+                        &surface_id,
+                        SweptPcurve {
+                            id: extrusion_id!(
+                                PcurveId,
+                                "pcurve:{}:{}:side:{}",
+                                profile_index,
+                                index,
+                                use_index
+                            ),
+                            source_offset: transform.offset,
+                            geometry: line_pcurve(side_uvs[use_index][0], side_uvs[use_index][1])
+                                .ok_or_else(|| {
                                 cadmpeg_core::CodecError::malformed(
                                     "extrusion pcurve geometry is invalid",
                                 )
-                            },
-                        )?,
+                            })?,
+                        },
                     )?;
                     ctx.charge_entities(1, "admit Creo model coedges")?;
                     source_carriers.admit_coedge(
                         ctx,
                         ir,
                         Coedge {
-                            pcurves: vec![PcurveUse::new(pcurve)],
-                            ..Coedge::new(
-                                copy_id!(coedges[use_index]),
-                                copy_id!(loop_id),
-                                copy_id!(edge_uses[use_index].0),
-                                radial_next,
-                                edge_uses[use_index].1,
-                            )
+                            id: copy_id!(coedges[use_index]),
+                            owner_loop: copy_id!(loop_id),
+                            edge: copy_id!(edge_uses[use_index].0),
+                            radial_next,
+                            sense: edge_uses[use_index].1,
+                            pcurves: vec![PcurveUse {
+                                pcurve,
+                                isoparametric: None,
+                                parameter_range: None,
+                            }],
+                            use_curve: None,
                         },
                     )?;
                 }
                 ctx.charge_entities(1, "admit Creo model faces")?;
                 source_carriers.admit_face(
                     ir,
-                    Face::new(
-                        copy_id!(face_id),
-                        copy_id!(shell_id),
-                        surface_id,
-                        side_sense(&sketch_geometry, entity.reversed()),
-                        cadmpeg_ir::topology::FaceLoops::unspecified(vec![loop_id]),
-                    ),
+                    Face {
+                        id: copy_id!(face_id),
+                        shell: copy_id!(shell_id),
+                        surface: surface_id,
+                        sense: side_sense(&sketch_geometry, entity.reversed()),
+                        loops: cadmpeg_ir::topology::FaceLoops::unspecified(vec![loop_id]),
+                        name: None,
+                        color: None,
+                        tolerance: None,
+                    },
                 )?;
             }
         }
         ctx.charge_entities(1, "admit Creo model faces")?;
         source_carriers.admit_face(
             ir,
-            Face::new(
-                bottom_face,
-                copy_id!(shell_id),
-                bottom_surface,
-                Sense::Reversed,
-                cadmpeg_ir::topology::FaceLoops::unspecified(bottom_loops),
-            ),
+            Face {
+                id: bottom_face,
+                shell: copy_id!(shell_id),
+                surface: bottom_surface,
+                sense: Sense::Reversed,
+                loops: cadmpeg_ir::topology::FaceLoops::unspecified(bottom_loops),
+                name: None,
+                color: None,
+                tolerance: None,
+            },
         )?;
         ctx.charge_entities(1, "admit Creo model faces")?;
         source_carriers.admit_face(
             ir,
-            Face::new(
-                top_face,
-                copy_id!(shell_id),
-                top_surface,
-                Sense::Forward,
-                cadmpeg_ir::topology::FaceLoops::unspecified(top_loops),
-            ),
+            Face {
+                id: top_face,
+                shell: copy_id!(shell_id),
+                surface: top_surface,
+                sense: Sense::Forward,
+                loops: cadmpeg_ir::topology::FaceLoops::unspecified(top_loops),
+                name: None,
+                color: None,
+                tolerance: None,
+            },
         )?;
         ctx.charge_entities(1, "admit Creo model shells")?;
         ir.geometry.shells.push(shell);
@@ -891,7 +958,18 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
             vec![shell_id],
         ));
         ctx.charge_entities(1, "admit Creo model bodies")?;
-        source_carriers.admit_body(ir, Body::new(body_id, BodyKind::Solid))?;
+        source_carriers.admit_body(
+            ir,
+            Body {
+                id: body_id,
+                kind: BodyKind::Solid,
+                transform: None,
+                name: None,
+                color: None,
+                visible: None,
+                unstated: None,
+            },
+        )?;
         transferred += 1;
     }
     Ok(transferred)

@@ -28,7 +28,7 @@ use crate::decode::sketch_transfer::identity::semantic_saved_section_entities;
 use crate::decode::sketch_transfer::recipe::{
     feature_recipe, feature_revolution_extent, unique_feature_revolution_extent,
 };
-use crate::decode::source_carriers::{SourceUnitCarriers, SurfaceRecord};
+use crate::decode::source_carriers::{CarrierRecord, SourceUnitCarriers};
 use crate::identity::{
     compose_checked, FEATURE_EXTRUSION_VERTEX_ORBIT, FEATURE_REVOLUTION_VERTEX_ORBIT,
 };
@@ -36,11 +36,10 @@ use crate::uniqueness::exactly_one;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
-    Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
-    SurfaceGeometry,
+    CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId, SurfaceId};
-use cadmpeg_ir::{AnnotationBuilder, Exactness, SourceObjectAssociation};
+use cadmpeg_ir::{AnnotationBuilder, Exactness};
 use std::collections::{BTreeMap, BTreeSet};
 
 fn revolution_unit_axis(
@@ -259,44 +258,26 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
                     format_args!("{feature_id}:segment{}", segment.external_id),
                 )?
             };
-            if ir
-                .geometry
-                .surfaces
-                .iter()
-                .any(|item| item.id == surface_id)
-            {
-                continue;
-            }
-            annotate(
-                annotations,
-                &surface_id,
-                "FeatDefs",
-                cadmpeg_core::decode::u64_from_index(segment.offset),
-                "evaluated_analytic_revolution_surface",
-                Exactness::Derived,
-            )?;
-            ctx.charge_entities(1, "admit Creo model surfaces")?;
-            source_carriers.admit_surface(
+            let object = match native_surface {
+                Some(id) => format!("VisibGeom:{id}"),
+                None => format!(
+                    "FeatDefs:revolution#{feature_id}:segment{}",
+                    segment.external_id
+                ),
+            };
+            transferred += usize::from(source_carriers.admit_row_surface(
                 ctx,
                 ir,
-                Surface {
-                    source_object: Some(SourceObjectAssociation::new(
-                        cadmpeg_ir::codec_id!("creo"),
-                        if let Some(id) = native_surface {
-                            crate::identity::source_object_id_checked(format_args!(
-                                "VisibGeom:{id}"
-                            ))?
-                        } else {
-                            crate::identity::source_object_id_checked(format_args!(
-                                "FeatDefs:revolution#{feature_id}:segment{}",
-                                segment.external_id
-                            ))?
-                        },
-                    )),
-                    ..Surface::new(surface_id, surface)
+                annotations,
+                surface_id,
+                surface,
+                CarrierRecord {
+                    section: "FeatDefs",
+                    offset: segment.offset,
+                    tag: "evaluated_analytic_revolution_surface",
+                    object: format_args!("{object}"),
                 },
-            )?;
-            transferred += 1;
+            )?);
         }
         if let Some(order) = definition.order_table.as_ref() {
             for (internal_id, section_geometry, offset) in
@@ -324,28 +305,19 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
                     &crate::identity::VISIBGEOM_SURFACE,
                     native_surface,
                 )?;
-                if ir
-                    .geometry
-                    .surfaces
-                    .iter()
-                    .any(|item| item.id == surface_id)
-                {
-                    continue;
-                }
-                source_carriers.admit_row_surface(
+                transferred += usize::from(source_carriers.admit_row_surface(
                     ctx,
                     ir,
                     annotations,
                     surface_id,
                     surface,
-                    SurfaceRecord {
+                    CarrierRecord {
                         section: "FeatDefs",
                         offset,
                         tag: "evaluated_saved_analytic_revolution_surface",
                         object: format_args!("VisibGeom:{native_surface}"),
                     },
-                )?;
-                transferred += 1;
+                )?);
             }
         }
         for spline in
@@ -417,22 +389,9 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
                 &crate::identity::FEATURE_REVOLUTION_CONSTRUCTION,
                 format_args!("{feature_id}:{suffix}"),
             )?;
-            if ir
-                .geometry
-                .surfaces
-                .iter()
-                .any(|item| item.id == surface_id)
-            {
+            if source_carriers.holds_surface(&surface_id) {
                 continue;
             }
-            annotate(
-                annotations,
-                &surface_id,
-                "FeatDefs",
-                cadmpeg_core::decode::u64_from_index(spline.offset),
-                "evaluated_revolution_surface",
-                Exactness::Derived,
-            )?;
             annotate(
                 annotations,
                 &procedural_id,
@@ -441,21 +400,17 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
                 "revolution_surface_construction",
                 Exactness::Derived,
             )?;
-            ctx.charge_entities(1, "admit Creo model surfaces")?;
-            source_carriers.admit_surface(
+            source_carriers.admit_row_surface(
                 ctx,
                 ir,
-                Surface {
-                    source_object: Some(SourceObjectAssociation::new(
-                        cadmpeg_ir::codec_id!("creo"),
-                        crate::identity::source_object_id_checked(format_args!(
-                            "VisibGeom:{native_surface}"
-                        ))?,
-                    )),
-                    ..Surface::new(
-                        surface_id.clone(),
-                        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
-                    )
+                annotations,
+                surface_id.clone(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
+                CarrierRecord {
+                    section: "FeatDefs",
+                    offset: spline.offset,
+                    tag: "evaluated_revolution_surface",
+                    object: format_args!("VisibGeom:{native_surface}"),
                 },
             )?;
             source_carriers.admit_procedural_surface(
@@ -506,33 +461,20 @@ fn admit_vertex_orbit_curves(
     tag: &str,
 ) -> Result<usize, cadmpeg_core::CodecError> {
     let mut transferred = 0;
-    for (id, geometry, offset, object_id) in orbits {
-        if ir.geometry.curves.iter().any(|curve| curve.id == id) {
-            continue;
-        }
-        annotate(
-            annotations,
-            &id,
-            "FeatDefs",
-            cadmpeg_core::decode::u64_from_index(offset),
-            tag,
-            Exactness::Derived,
-        )?;
-        ctx.charge_entities(1, "admit Creo model curves")?;
-        source_carriers.admit_curve(
+    for (id, geometry, offset, object) in orbits {
+        transferred += usize::from(source_carriers.admit_row_curve(
             ctx,
             ir,
-            Curve {
-                source_object: Some(SourceObjectAssociation::new(
-                    cadmpeg_ir::codec_id!("creo"),
-                    cadmpeg_core::text::NonBlankString::new(object_id).ok_or_else(|| {
-                        cadmpeg_core::CodecError::malformed("source object_id must not be empty")
-                    })?,
-                )),
-                ..Curve::new(id, geometry)
+            annotations,
+            id,
+            geometry,
+            CarrierRecord {
+                section: "FeatDefs",
+                offset,
+                tag,
+                object: format_args!("{object}"),
             },
-        )?;
-        transferred += 1;
+        )?);
     }
     Ok(transferred)
 }

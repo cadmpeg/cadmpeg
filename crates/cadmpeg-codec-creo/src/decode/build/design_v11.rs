@@ -321,7 +321,10 @@ fn assembly_occurrence_designs(
             id,
             OccurrenceDesign {
                 configuration: Some(ConfigurationRef::Named(configuration)),
-                ..OccurrenceDesign::new()
+                arrangements: Vec::new(),
+                grounded: None,
+                flexible: None,
+                parameters: BTreeMap::new(),
             },
         );
     }
@@ -358,11 +361,11 @@ fn project_scope(
         let id = crate::identity::compose_checked::<ContainerId>(&TIMELINE, "root")?;
         ctx.charge_entities(1, "project Creo v11 timeline")?;
         scope.current.push(CurrentState {
+            at: Position::After(Member::Container(id.clone())),
             bodies,
-            ..CurrentState::new(
-                Position::After(Member::Container(id.clone())),
-                EvaluationStatus::Current,
-            )
+            poses: BTreeMap::new(),
+            status: EvaluationStatus::Current,
+            native_ref: None,
         });
         scope.roots.push(id.clone());
         ir.design.containers.push(Container::Ordered {
@@ -432,8 +435,20 @@ fn active_features(
 
 fn feature(id: FeatureId, operation: FeatureOperation, native_ref: Option<String>) -> Feature {
     Feature {
+        unstated: None,
+        id,
+        name: None,
+        suppressed: None,
+        definition: FeatureDefinition {
+            operation,
+            assembly: None,
+            refine: None,
+            fuzzy_tolerance: None,
+        },
+        placement: None,
+        component: None,
+        driven_by: None,
         native_ref: native_ref.and_then(native_record_id),
-        ..Feature::new(id, FeatureDefinition::new(operation))
     }
 }
 

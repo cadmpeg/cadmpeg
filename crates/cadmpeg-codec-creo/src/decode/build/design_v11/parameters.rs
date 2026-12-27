@@ -233,20 +233,24 @@ fn project_parameter(
         ),
     };
     DesignParameter {
+        id: parameter.id.clone(),
+        scope: scope.clone(),
         owner: Some(ParameterOwner::Feature(
             owners.stated(&parameter.owner).clone(),
         )),
+        position: None,
         name: NonBlankString::new(parameter.name.clone()),
         kind,
         unit,
+        definition: ParameterDefinition::Expression(expression),
         value,
         display,
+        tolerance: None,
+        decimals: None,
+        comment: None,
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
         native_ref: native_record_id(parameter.native_ref.clone()),
-        ..DesignParameter::new(
-            parameter.id.clone(),
-            scope.clone(),
-            ParameterDefinition::Expression(expression),
-        )
     }
 }
 
@@ -370,7 +374,10 @@ fn relation(
 }
 
 fn reference(parameter: &ParameterId) -> ParameterRef {
-    ParameterRef::new(RefTarget::Parameter(parameter.clone()))
+    ParameterRef {
+        target: RefTarget::Parameter(parameter.clone()),
+        through: None,
+    }
 }
 
 fn literal(

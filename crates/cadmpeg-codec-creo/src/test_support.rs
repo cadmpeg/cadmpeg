@@ -57,9 +57,11 @@ use cadmpeg_ir::Exactness;
 use std::num::NonZeroU32;
 
 pub(crate) fn circle_curve(id: u32, center: [f64; 3], radius: f64, reference: [f64; 3]) -> Curve {
-    Curve::new(
-        CurveId::mint(format!("creo:visibgeom:curve#{id}")).expect("identity grammar"),
-        CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+    Curve {
+        id: CurveId::mint(format!("creo:visibgeom:curve#{id}")).expect("identity grammar"),
+        parameter_range: None,
+        source_object: None,
+        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
             CircleCurve::try_new(
                 Point3::new(center[0], center[1], center[2]),
                 Vector3::new(0.0, 0.0, 1.0),
@@ -68,7 +70,7 @@ pub(crate) fn circle_curve(id: u32, center: [f64; 3], radius: f64, reference: [f
             )
             .expect("valid CircleCurve fixture"),
         )),
-    )
+    }
 }
 
 /// Assemble a minimal PSB file: the `#UGC:2` header, a TOC, then the given
@@ -671,10 +673,11 @@ pub(crate) fn resolved_surface_parameters(
 }
 
 pub(crate) fn model_surface(id: u32, geometry: SolvedSurfaceGeometry) -> Surface {
-    Surface::new(
-        SurfaceId::mint(format!("creo:visibgeom:surface#{id}")).expect("identity grammar"),
-        SurfaceGeometry::Solved(geometry),
-    )
+    Surface {
+        id: SurfaceId::mint(format!("creo:visibgeom:surface#{id}")).expect("identity grammar"),
+        geometry: SurfaceGeometry::Solved(geometry),
+        source_object: None,
+    }
 }
 
 pub(crate) fn xy_plane_surface(id: u32) -> Surface {

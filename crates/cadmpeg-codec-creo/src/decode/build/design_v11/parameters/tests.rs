@@ -91,7 +91,10 @@ fn project_last(parameters: &[&Parameter]) -> DesignParameter {
 }
 
 fn reference(parameter: &Parameter) -> ParameterRef {
-    ParameterRef::new(RefTarget::Parameter(parameter.id.clone()))
+    ParameterRef {
+        target: RefTarget::Parameter(parameter.id.clone()),
+        through: None,
+    }
 }
 
 fn neutral_text(parameter: &DesignParameter) -> String {

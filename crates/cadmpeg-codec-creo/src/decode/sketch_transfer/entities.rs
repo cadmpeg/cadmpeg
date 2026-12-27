@@ -24,11 +24,11 @@ use crate::decode::sketch_transfer::profiles::{
     section_entity_has_conic_owner, unique_section_incidence_curve_family,
     SectionEntityIncidenceFamily,
 };
+use crate::decode::source_carriers::CarrierRecord;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::Curve;
 use cadmpeg_ir::ids::CurveId;
-use cadmpeg_ir::{AnnotationBuilder, Exactness, SourceObjectAssociation};
+use cadmpeg_ir::{AnnotationBuilder, Exactness};
 use std::collections::{BTreeMap, BTreeSet};
 
 fn admitted_endpoint_refs(sketch: &SketchId, points: impl IntoIterator<Item = u32>) -> Vec<String> {
@@ -138,18 +138,6 @@ fn solved_or_native(
     } else {
         (native_note, Exactness::ByteExact)
     }
-}
-
-fn placed_source_object(
-    object_id: impl std::fmt::Display,
-) -> Result<SourceObjectAssociation, cadmpeg_core::CodecError> {
-    let object_id = format!("{object_id}");
-    Ok(SourceObjectAssociation::new(
-        cadmpeg_ir::codec_id!("creo"),
-        cadmpeg_core::text::NonBlankString::new(object_id).ok_or_else(|| {
-            cadmpeg_core::CodecError::malformed("source object_id must not be empty")
-        })?,
-    ))
 }
 
 pub(super) struct SectionEntityTransfer<'a> {
@@ -820,27 +808,20 @@ pub(super) fn transfer_section_entities(
                          note: &'static str,
                          source: std::fmt::Arguments<'_>|
          -> Result<(), cadmpeg_core::CodecError> {
-            if ir.geometry.curves.iter().any(|existing| existing.id == id) {
-                return Ok(());
-            }
             let Some(geometry) = placed_section_geometry_curve(transform, geometry) else {
                 return Ok(());
             };
-            annotate(
-                annotations,
-                &id,
-                "FeatDefs",
-                cadmpeg_core::decode::u64_from_index(offset),
-                note,
-                Exactness::Derived,
-            )?;
-            ctx.charge_entities(1, "admit Creo model curves")?;
-            source_carriers.admit_curve(
+            source_carriers.admit_row_curve(
                 ctx,
                 ir,
-                Curve {
-                    source_object: Some(placed_source_object(source)?),
-                    ..Curve::new(id, geometry)
+                annotations,
+                id,
+                geometry,
+                CarrierRecord {
+                    section: "FeatDefs",
+                    offset,
+                    tag: note,
+                    object: source,
                 },
             )?;
             Ok(())

@@ -15,8 +15,10 @@ use super::{selections, Projected};
 
 fn datum(element: DatumElement, native_options: NativeOptions) -> Projected {
     Projected::whole(FeatureOperation::Datum(Box::new(Datum {
+        element,
+        link: None,
         native_options,
-        ..Datum::new(element)
+        source_settings: NativeOptions::new(),
     })))
 }
 

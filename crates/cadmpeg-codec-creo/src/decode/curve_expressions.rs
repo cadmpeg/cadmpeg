@@ -474,14 +474,15 @@ pub(super) fn transfer_curve_expression_features(
                 "curve_expression_helix",
                 Exactness::Derived,
             )?;
-            ctx.charge_entities(1, "admit Creo model curves")?;
             source_carriers.admit_curve(
                 ctx,
                 ir,
-                Curve::new(
-                    crate::identity::copy_checked_id(curve_id.as_str())?,
-                    CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
-                ),
+                Curve {
+                    parameter_range: None,
+                    id: crate::identity::copy_checked_id(curve_id.as_str())?,
+                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
+                    source_object: None,
+                },
             )?;
             source_carriers.admit_procedural_curve(
                 ir,
