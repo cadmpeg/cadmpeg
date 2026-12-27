@@ -1608,7 +1608,9 @@ seven-scalar second-diameter-and-extent frame. The selector and auxiliary value
 do not contribute geometry. The prefixed-control form begins with the five-byte
 control field `eb ba <payload3>`, followed by the one-scalar first-diameter
 frame, literal `12`, and the seven-scalar second-diameter-and-extent frame. The
-control field does not contribute geometry. A replay body may append one
+control field does not contribute geometry. A scalar follows its payload
+directly; where none does, `eb ba`, `ec ba` or `ed ba` opens no such field and
+the next scalar can follow these two bytes. A replay body may append one
 complete reference encoded as `f7 <reference-id>` after the last scalar frame;
 that reference does not alter the envelope. The diameter endpoints are distinct. Exactly one
 coordinate span between the extent endpoints equals their absolute difference.

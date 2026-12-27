@@ -4062,11 +4062,19 @@ fn cylinder_control_end(body: &[u8], offset: usize) -> Option<usize> {
     matches!(body.get(offset..)?, [0xeb..=0xed, 0xba, _, _, _, ..]).then_some(offset + 5)
 }
 
-/// Where a row-body walk goes on after an offset that starts no scalar.
-fn opaque_field_end(kind: SurfaceKind, body: &[u8], offset: usize) -> usize {
+/// Where a row-body walk goes on after an offset that starts no scalar. The
+/// bytes `eb..ed ba` open a control field only when a scalar follows its
+/// payload; else the scalar can follow them directly.
+fn opaque_field_end(
+    kind: SurfaceKind,
+    body: &[u8],
+    offset: usize,
+    cache: &scalar::ScalarCache,
+) -> usize {
     (kind == SurfaceKind::Cylinder)
         .then(|| cylinder_control_end(body, offset))
         .flatten()
+        .filter(|end| decode_row_scalar(kind, body, *end, cache).is_some())
         .unwrap_or(offset + 1)
 }
 
@@ -4261,7 +4269,7 @@ fn scalar_tokens(
             });
             cursor = next;
         } else {
-            cursor = opaque_field_end(kind, body, cursor);
+            cursor = opaque_field_end(kind, body, cursor, cache);
         }
     }
     tokens
@@ -4448,7 +4456,7 @@ fn named_record_boundary(
             }
             cursor = next;
         } else {
-            cursor = opaque_field_end(kind, body, cursor);
+            cursor = opaque_field_end(kind, body, cursor, cache);
         }
     }
     None
@@ -6894,7 +6902,7 @@ fn scalar_surface_body_compound_close(
         if let Some((_, next)) = decode_row_scalar(kind, body, cursor, cache) {
             cursor = next;
         } else {
-            cursor = opaque_field_end(kind, body, cursor);
+            cursor = opaque_field_end(kind, body, cursor, cache);
         }
     }
     None
