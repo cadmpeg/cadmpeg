@@ -639,7 +639,8 @@ pub(super) fn beside_held_pieces(
     {
         return Ok(None);
     }
-    let Some(stored) = StoredProfile::of(scope, selection.groups, selection.profile_curves) else {
+    let Some(stored) = StoredProfile::of(scope, selection.groups, selection.paths.profile_curves)
+    else {
         return Ok(None);
     };
     let Some(held) = HeldCurves::of(&stored, selection) else {
