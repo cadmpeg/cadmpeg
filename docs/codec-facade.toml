@@ -242,3 +242,9 @@ id = "slvs"
 names = ["SlvsCodec"]
 fuzz = "absent"
 fuzz_reason = "the codec target calls SlvsCodec directly"
+
+[[crate]]
+id = "ifc"
+names = ["IfcCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls IfcCodec directly"
