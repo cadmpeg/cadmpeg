@@ -162,11 +162,13 @@ fn collect_occurrence_paths(
         let Some((stream, target)) = record(o) else {
             continue;
         };
-        let owners = tree.owner_records(&model.occurrences, position, None, |owner| {
+        let Ok(owners) = tree.owner_records(&model.occurrences, position, None, |owner| {
             record(owner)
                 .filter(|(owner_stream, _)| *owner_stream == stream)
                 .map(|(_, index)| index)
-        });
+        }) else {
+            continue;
+        };
         let mut chain = vec![target];
         chain.extend(owners.records);
         chain.reverse();
