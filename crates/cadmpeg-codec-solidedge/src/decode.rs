@@ -26,7 +26,8 @@ use cadmpeg_container::compound::{
     CompoundEntry, CompoundSnapshot, CompoundStreamEntry, CompoundStreamId,
 };
 use cadmpeg_parasolid::records::PrimaryRecords;
-use cadmpeg_parasolid::xt::stream::{self, TransmitForm};
+use cadmpeg_parasolid::stream;
+use cadmpeg_parasolid::stream::TransmitForm;
 use cadmpeg_parasolid::{precision, OwnedSchemaToken};
 
 pub(crate) fn decode(

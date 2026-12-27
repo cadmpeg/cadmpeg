@@ -143,17 +143,18 @@ pub(super) fn configuration_states(
             }
         };
         evaluations.push(Evaluation {
-            id: evaluation_id(&configuration.id),
-            scope: scope.definition.clone(),
             configuration: Some(configuration.id.clone()),
-            of: Evaluated::State(at.clone()),
-            status: if stale {
-                EvaluationStatus::Stale
-            } else {
-                EvaluationStatus::Current
-            },
             content,
-            native_ref: None,
+            ..Evaluation::new(
+                evaluation_id(&configuration.id),
+                scope.definition.clone(),
+                Evaluated::State(at.clone()),
+                if stale {
+                    EvaluationStatus::Stale
+                } else {
+                    EvaluationStatus::Current
+                },
+            )
         });
     }
     Ok(States {

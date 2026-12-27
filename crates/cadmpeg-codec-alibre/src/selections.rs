@@ -224,7 +224,7 @@ fn face_attributes<'a>(
         .attributes
         .iter()
         .filter(move |attribute| attribute.name == name)
-        .filter(|attribute| attribute.target.path.is_none() && attribute.target.state.is_none())
+        .filter(|attribute| attribute.target.current().is_some())
         .filter_map(
             |attribute| match (&attribute.target.entity, attribute.values.last()) {
                 (AttributeTarget::Face(face), Some(Some(value))) => Some((face, value)),

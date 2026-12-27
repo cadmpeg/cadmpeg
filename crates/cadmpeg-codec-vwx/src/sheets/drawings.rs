@@ -520,10 +520,8 @@ fn append_shape_curves(
             continue;
         };
         let curve = DrawingCurve {
-            geometry,
-            visibility: None,
             displayed: Some(seg.visible),
-            source: None,
+            ..DrawingCurve::new(geometry)
         };
         if curve.is_valid() {
             curves_out.push(curve);
@@ -809,9 +807,9 @@ fn decode_viewport(
     Ok(Some((
         drawing,
         Placed {
-            drawing: vp_id,
             position,
             rotation,
+            ..Placed::new(vp_id)
         },
     )))
 }

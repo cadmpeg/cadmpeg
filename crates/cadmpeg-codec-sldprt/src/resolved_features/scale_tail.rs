@@ -17,9 +17,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::stream_votes::StreamVotes;
 use crate::carchive::reader::{Scale, ScaleCenter, ScaleTail};
-use crate::classification::{classify, FeatureClass};
+use crate::classification::FeatureClass;
 use crate::layout::scale_body_reference as body_ref;
 use crate::layout::scale_tail as layout;
+use crate::records::classify;
 use crate::records::{FeatureInputClass, FeatureInputLane, FeatureInputName};
 use crate::sole::sole;
 

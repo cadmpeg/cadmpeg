@@ -4,6 +4,7 @@
 use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::tessellation::{Meshed, Tessellation};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::assembly::{
@@ -878,6 +879,127 @@ fn a_suppressed_only_product_does_not_become_a_root() {
         losses(&report, StepLossCode::InstancePrototypeBodiesOmitted),
         0
     );
+}
+
+fn triangle(id: &str, of: Meshed) -> Tessellation {
+    let point = cadmpeg_ir::math::Point3::new;
+    Tessellation::new(
+        cadmpeg_ir::tessellation::TessellationId::mint(id).expect("identity grammar"),
+        cadmpeg_ir::tessellation::TessellationMesh::List {
+            vertices: vec![
+                point(0.0, 0.0, 0.0),
+                point(1.0, 0.0, 0.0),
+                point(0.0, 1.0, 0.0),
+            ],
+            triangles: vec![[0, 1, 2]],
+        },
+        Vec::new(),
+    )
+    .expect("a mesh of one triangle")
+    .with_of(of)
+}
+
+#[test]
+fn the_mesh_geometry_of_a_suppressed_product_goes_with_its_occurrence() {
+    for suppressed in [false, true] {
+        let mut ir = single_use_subassembly();
+        ir.model.tessellations.push(triangle(
+            "test:model:tessellation#part",
+            Meshed::Definition {
+                definition: ProductDefinitionId::mint("test:model:product-definition#component")
+                    .unwrap(),
+                name: None,
+                color: None,
+                visible: None,
+            },
+        ));
+        ir.model.occurrences[0].suppressed = Some(suppressed);
+        let (text, report) = written_step(&ir, StepSchema::Ap242Edition3);
+        assert_eq!(
+            text.matches("= TRIANGULATED_SURFACE_SET(").count(),
+            usize::from(!suppressed),
+            "{text}"
+        );
+        assert_eq!(
+            losses(&report, StepLossCode::OccurrenceSuppressedOmitted),
+            usize::from(suppressed)
+        );
+    }
+}
+
+#[test]
+fn a_mesh_of_a_body_without_a_link_is_written_without_it() {
+    let mut ir = super::round_trips::wire_body_ir(1.0);
+    let body = ir.geometry.bodies[0].id.clone();
+    ir.model.tessellations.push(triangle(
+        "test:model:tessellation#wire",
+        Meshed::Body {
+            body: body.clone(),
+            faces: Vec::new(),
+        },
+    ));
+    let mut structured = ir.clone();
+    structured.model.product_definitions = vec![part_definition(
+        "test:model:product-definition#part",
+        vec![body],
+    )];
+    let mut unowned = structured.clone();
+    unowned.model.product_definitions[0].bodies.clear();
+    for ir in [ir, structured, unowned] {
+        let (text, report) = written_step(&ir, StepSchema::Ap242Edition3);
+        let sets = record_lines(&text, "TRIANGULATED_SURFACE_SET");
+        assert_eq!(sets.len(), 1, "{text}");
+        assert!(sets[0].ends_with("((1,2,3)));"), "{}", sets[0]);
+        let shapes = record_lines(&text, "TESSELLATED_SHAPE_REPRESENTATION");
+        assert_eq!(shapes.len(), 1, "{text}");
+        assert_eq!(
+            losses(&report, StepLossCode::TessellationBodyLinkUnwritable),
+            1
+        );
+    }
+}
+
+fn record_lines<'t>(step: &'t str, keyword: &str) -> Vec<&'t str> {
+    let opening = format!(" = {keyword}(");
+    step.lines()
+        .filter(|line| line.contains(&opening))
+        .collect()
+}
+
+#[test]
+fn what_no_definition_claims_goes_to_one_added_product_with_an_id_of_its_own() {
+    let mut ir = cadmpeg_test_support::assembly::two_cubes();
+    let mut first = root_definition("test:model:product-definition#first", &[]);
+    first.part_number = Some("Part".into());
+    first.bodies = vec![ir.geometry.bodies[0].id.clone()];
+    let second = root_definition("test:model:product-definition#second", &[]);
+    ir.model.product_definitions = vec![first, second];
+    ir.model.tessellations.push(triangle(
+        "test:model:tessellation#loose",
+        Meshed::Unresolved,
+    ));
+
+    for preserve_source_product_ids in [false, true] {
+        let options = StepWriteOptions {
+            product_name: "Part".into(),
+            preserve_source_product_ids,
+            ..StepWriteOptions::default()
+        };
+        let mut output = Vec::new();
+        let report = write_step(&ir, &mut output, StepSchema::Ap242Edition3, &options).unwrap();
+        let text = String::from_utf8(output).unwrap();
+        let ids = record_ids(&text, "PRODUCT");
+        assert_eq!(ids.len(), 3, "{ids:?}");
+        assert!(ids.contains(&"Part-2".to_owned()), "{ids:?}");
+        assert_eq!(record_lines(&text, "APPLICATION_CONTEXT").len(), 1);
+        assert_eq!(record_lines(&text, "PRODUCT_DEFINITION_CONTEXT").len(), 1);
+        let loss = report
+            .losses
+            .iter()
+            .find(|loss| loss.code == StepLossCode::BodyWithoutProductRepresentation.kind())
+            .expect("the unclaimed body is reported");
+        assert!(loss.message.contains("'Part-2'"), "{}", loss.message);
+    }
 }
 
 #[test]

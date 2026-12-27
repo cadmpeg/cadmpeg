@@ -70,7 +70,7 @@ impl DecodeContext<'_> {
         };
         let association = self.source_association(identity)?;
         let session = self.expand.ctx();
-        let boundary = crate::curves::DecodedCurve::leaf(
+        let boundary = crate::decoded_curve::DecodedCurve::leaf(
             CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(detail.boundary.clone())),
             Diagnostics::new(),
         );
@@ -447,7 +447,7 @@ impl DecodeContext<'_> {
                         ctx,
                         candidate,
                         annotations,
-                        crate::curves::DecodedCurve::leaf(
+                        crate::decoded_curve::DecodedCurve::leaf(
                             CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(stroke)),
                             Diagnostics::new(),
                         ),

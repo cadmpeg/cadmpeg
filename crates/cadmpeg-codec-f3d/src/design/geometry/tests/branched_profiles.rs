@@ -775,3 +775,74 @@ fn inward_bridge_preserves_each_closed_loop() {
         "synthetic:test:id#bridge"
     );
 }
+
+#[test]
+fn a_joint_of_curves_that_run_along_each_other_closes_no_loop() {
+    let sketch = SketchId::mint("synthetic:test:id#shared-start").unwrap();
+    for [long, short] in [["a", "b"], ["b", "a"]] {
+        let arc = |name: &str, end: f64| {
+            arc_entity(
+                &sketch,
+                &format!("synthetic:test:id#{name}"),
+                (0.0, 5.0),
+                5.0,
+                -FRAC_PI_2,
+                end,
+            )
+        };
+        let mut entities = vec![arc(long, FRAC_PI_2), arc(short, 0.0)];
+        entities.extend(test_lines(
+            &sketch,
+            &[
+                ("top", (0.0, 10.0), (-5.0, 5.0)),
+                ("left", (-5.0, 5.0), (0.0, 0.0)),
+                ("cross", (5.0, 5.0), (-5.0, 5.0)),
+            ],
+        ));
+        let profiles = profiles_of(&sketch, &entities);
+        assert!(profiles.is_empty(), "{:?}", profiles.profiles);
+        assert_eq!(profiles.unprofiled.len(), entities.len());
+    }
+}
+
+#[test]
+fn a_component_with_a_spline_notes_each_curve_in_no_loop() {
+    let sketch = SketchId::mint("synthetic:test:id#splined").unwrap();
+    let spline = SketchEntity::new(
+        SketchEntityId::mint("synthetic:test:id#tail").unwrap(),
+        sketch.clone(),
+        SketchGeometry::Curve(PlanarCurve::Nurbs(
+            cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+                2,
+                vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                [(4.0, 0.0), (6.0, 1.0), (8.0, 0.0)]
+                    .map(|(u, v)| Point2::new(u, v))
+                    .to_vec(),
+                None,
+                false,
+            )
+            .unwrap(),
+        )),
+    );
+    let mut open = test_lines(&sketch, &[("open", (0.0, 0.0), (4.0, 0.0))]);
+    open.push(spline.clone());
+    let profiles = profiles_of(&sketch, &open);
+    assert!(profiles.is_empty());
+    assert_eq!(profiles.unprofiled.len(), 2);
+
+    let mut branched = test_lines(
+        &sketch,
+        &[
+            ("bottom", (0.0, 0.0), (4.0, 0.0)),
+            ("side", (4.0, 0.0), (0.0, 3.0)),
+            ("left", (0.0, 3.0), (0.0, 0.0)),
+        ],
+    );
+    branched.push(spline);
+    let profiles = profiles_of(&sketch, &branched);
+    assert_eq!(profiles.len() * 3 + profiles.unprofiled.len(), 4);
+    assert!(profiles
+        .unprofiled
+        .iter()
+        .any(|(id, _)| id.as_str() == "synthetic:test:id#tail"));
+}
