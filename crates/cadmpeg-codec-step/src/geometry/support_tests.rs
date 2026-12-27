@@ -26,7 +26,7 @@ fn rejects_transform_that_step_operator_cannot_represent() {
         .expect("placed curve"),
     ));
 
-    assert!(!curve_is_supported(&curve));
+    assert!(!curve_is_supported(&curve, true));
 }
 
 #[test]
@@ -51,7 +51,7 @@ fn a_transformed_composite_curve_is_an_omitted_carrier() {
 
     let mut emitter = crate::writer::Emitter::new();
     assert!(curve(&mut emitter, transformed.solved().expect("solved carrier")).is_none());
-    assert!(!curve_is_supported(&transformed));
+    assert!(!curve_is_supported(&transformed, true));
 }
 
 #[test]
@@ -132,7 +132,7 @@ fn a_surface_placement_chain_past_the_bound_is_unwritable() {
     use super::{surface, surface_is_supported};
 
     let accepted = placed_plane(ACCEPTED_PLACEMENTS).expect("admitted nesting");
-    assert!(surface_is_supported(&accepted));
+    assert!(surface_is_supported(&accepted, true));
     assert!(matches!(
         accepted.unplaced(),
         cadmpeg_ir::geometry::SolvedSurfaceGeometry::Plane(_)
@@ -372,4 +372,8 @@ fn ap203_edition_1_emits_no_orphan_basis_for_scaled_analytic_carriers() {
         emitter.into_lines().is_empty(),
         "AP203e1 must not leave orphan CIRCLE entities"
     );
+    assert!(!super::surface_is_supported(&cylinder, false));
+    assert!(!super::curve_is_supported(&circle, false));
+    assert!(super::surface_is_supported(&cylinder, true));
+    assert!(super::curve_is_supported(&circle, true));
 }
