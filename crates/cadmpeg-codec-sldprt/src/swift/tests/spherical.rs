@@ -111,16 +111,13 @@ fn fixture() -> (Entity, TopologyIdentityIndex, FeatureHistory) {
 }
 
 fn face(attribute: u32) -> Face {
-    Face {
-        id: FaceId::mint(format!("sldprt:brep:face#{attribute}")).unwrap(),
-        shell: ShellId::mint(format!("sldprt:brep:shell#{attribute}")).unwrap(),
-        surface: SurfaceId::mint(format!("sldprt:brep:surface#{attribute}")).unwrap(),
-        sense: Sense::Forward,
-        loops: FaceLoops::unspecified(Vec::new()),
-        name: None,
-        color: None,
-        tolerance: None,
-    }
+    Face::new(
+        FaceId::mint(format!("sldprt:brep:face#{attribute}")).unwrap(),
+        ShellId::mint(format!("sldprt:brep:shell#{attribute}")).unwrap(),
+        SurfaceId::mint(format!("sldprt:brep:surface#{attribute}")).unwrap(),
+        Sense::Forward,
+        FaceLoops::unspecified(Vec::new()),
+    )
 }
 
 fn raw_counted_display() -> SphericalDiameterDisplay {

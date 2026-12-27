@@ -744,22 +744,15 @@ fn mint(
             }
         };
         parameters.push(DesignParameter {
-            id,
-            scope: scope.clone(),
-            owner: None,
-            position: None,
             name: Some(name),
             kind: Some(kind),
-            unit: None,
-            definition: ParameterDefinition::Expression(expression),
             value,
-            display: None,
-            tolerance: None,
-            decimals: None,
             comment: line.comment.clone(),
-            native_options: cadmpeg_ir::design::options::NativeOptions::new(),
-            source_settings: cadmpeg_ir::design::options::NativeOptions::new(),
-            native_ref: None,
+            ..DesignParameter::new(
+                id,
+                scope.clone(),
+                ParameterDefinition::Expression(expression),
+            )
         });
     }
     textual
@@ -926,10 +919,7 @@ fn source(parameters: &[DesignParameter], line: &Line, names: &Names) -> Express
 }
 
 fn reference(parameter: &DesignParameter) -> ParameterRef {
-    ParameterRef {
-        target: RefTarget::Parameter(parameter.id.clone()),
-        through: None,
-    }
+    ParameterRef::new(RefTarget::Parameter(parameter.id.clone()))
 }
 
 enum Test {

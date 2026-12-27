@@ -66,10 +66,9 @@ pub(super) fn restate_native(operation: &mut FeatureOperation, kind: SheetMetalK
         return false;
     };
     *operation = FeatureOperation::SheetMetal(Box::new(SheetMetal {
-        kind,
-        allowance: None,
         native_options: std::mem::take(native_options),
         source_settings: std::mem::take(source_settings),
+        ..SheetMetal::new(kind)
     }));
     true
 }
@@ -388,7 +387,7 @@ pub(super) fn rules(
                     // `D1` is the inner radius (sldprt.md §2, sheet metal).
                     radius_side: radius.is_some().then_some(RadiusSide::Inside),
                     radius: radius.map(Dimension::Parameter),
-                    relief: None,
+                    ..BendSpec::new()
                 },
                 allowance,
                 native_options: NativeOptions::new(),

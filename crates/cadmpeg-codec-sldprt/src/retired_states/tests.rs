@@ -132,21 +132,22 @@ fn the_appearance_on_a_retired_face_names_the_state_of_its_configuration() {
         "sldprt:appearance:entity53#1@block@1",
     ));
     ir.design.evaluations.push(Evaluation {
-        id: mint::<EvaluationId>("sldprt:design:evaluation#configuration:7:0"),
-        scope: mint::<ProductDefinitionId>("sldprt:model:definition#part"),
         configuration: Some(configuration.clone()),
-        of: of.clone(),
-        status: EvaluationStatus::Current,
         content: Some(StateContent {
             base: StateBase::Empty,
             delta: StateDelta::default(),
         }),
-        native_ref: None,
+        ..Evaluation::new(
+            mint::<EvaluationId>("sldprt:design:evaluation#configuration:7:0"),
+            mint::<ProductDefinitionId>("sldprt:model:definition#part"),
+            of.clone(),
+            EvaluationStatus::Current,
+        )
     });
     let mut expected = ir.model.clone();
     expected.appearance_bindings[0].target.state = Some(StateRef {
         configuration: Some(configuration.clone()),
-        of,
+        ..StateRef::new(of)
     });
     let retired = BTreeMap::from([(FACE.to_owned(), configuration)]);
     let mut losses = Vec::new();
@@ -182,11 +183,7 @@ fn a_retired_record_keeps_its_annotations_under_its_evaluation() {
     let mut records = Topology::default();
     records.points.push(point);
     ir.design.evaluations.push(Evaluation {
-        id: evaluation.clone(),
-        scope: mint::<ProductDefinitionId>("sldprt:model:definition#part"),
         configuration: Some(configuration.clone()),
-        of: Evaluated::Tool(mint::<FeatureId>("sldprt:history:feature#boss")),
-        status: EvaluationStatus::Current,
         content: Some(StateContent {
             base: StateBase::Empty,
             delta: StateDelta {
@@ -194,7 +191,12 @@ fn a_retired_record_keeps_its_annotations_under_its_evaluation() {
                 ..StateDelta::default()
             },
         }),
-        native_ref: None,
+        ..Evaluation::new(
+            evaluation.clone(),
+            mint::<ProductDefinitionId>("sldprt:model:definition#part"),
+            Evaluated::Tool(mint::<FeatureId>("sldprt:history:feature#boss")),
+            EvaluationStatus::Current,
+        )
     });
     let stream = StreamHandle::new(cadmpeg_ir::stream_name!("Config-0-Partition"));
     let mut builder = AnnotationBuilder::new();
