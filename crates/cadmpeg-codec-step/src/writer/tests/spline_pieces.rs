@@ -138,7 +138,10 @@ fn a_use_of_one_piece_of_a_parameter_curve_is_kept() {
     let knots = [range[0], range[1], range[1] + 1.0];
     let nurbs = PcurveNurbs::from_lanes(
         1,
-        knots.into_iter().flat_map(|knot| [knot; 2]).collect(),
+        knots
+            .into_iter()
+            .flat_map(|knot| [knot; 2])
+            .collect::<Vec<f64>>(),
         vec![from, to, apart(0.0), apart(1.0)],
         None,
         false,

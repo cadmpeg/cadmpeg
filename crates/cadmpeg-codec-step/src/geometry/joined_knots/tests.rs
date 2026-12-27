@@ -20,7 +20,7 @@ fn direction<'a>(
         rows: poles.len(),
         across: 1,
         tolerance,
-        pole: |row, _| poles[row],
+        pole: |row: usize, _: usize| poles[row],
     }
 }
 

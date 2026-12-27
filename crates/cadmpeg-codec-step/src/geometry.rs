@@ -66,7 +66,7 @@ fn curve_direction(n: &NurbsCurve) -> Direction<'_, impl Fn(usize, usize) -> (Po
         rows: n.pole_count(),
         across: 1,
         tolerance: COINCIDENCE_TOLERANCE,
-        pole: |row, _| match n.pole_rows() {
+        pole: |row: usize, _: usize| match n.pole_rows() {
             NurbsPoles3::Polynomial { points } => (points[row].get(), 1.0),
             NurbsPoles3::Rational { points } => (points[row].point.get(), points[row].weight.get()),
         },
@@ -81,7 +81,7 @@ fn pcurve_direction(n: &PcurveNurbs) -> Direction<'_, impl Fn(usize, usize) -> (
         rows: n.pole_rows().count(),
         across: 1,
         tolerance: EPS_PCURVE_JOIN,
-        pole: |row, _| {
+        pole: |row: usize, _: usize| {
             let (at, weight) = match n.pole_rows() {
                 PcurveNurbsPoles::Polynomial { points } => (points[row], 1.0),
                 PcurveNurbsPoles::Rational { points } => {
@@ -112,7 +112,7 @@ fn surface_direction(
         rows,
         across,
         tolerance: COINCIDENCE_TOLERANCE,
-        pole: move |row, across| {
+        pole: move |row: usize, across: usize| {
             if along_u {
                 weighted_pole(n, row, across)
             } else {
