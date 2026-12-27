@@ -344,14 +344,7 @@ impl OwnerIndex {
             let finite_p0 = p0_world.is_finite()
                 && p0_world.x.abs().max(p0_world.y.abs()).max(p0_world.z.abs())
                     < INDEXED_SCALE_LIMIT;
-            if !finite_p0 {
-                out.extend(
-                    self.bounded_3d
-                        .items
-                        .iter()
-                        .map(|item| item.candidate_index),
-                );
-            } else {
+            if finite_p0 {
                 stack.clear();
                 stack.push(0_usize);
                 while let Some(node_idx) = stack.pop() {
@@ -398,6 +391,13 @@ impl OwnerIndex {
                         }
                     }
                 }
+            } else {
+                out.extend(
+                    self.bounded_3d
+                        .items
+                        .iter()
+                        .map(|item| item.candidate_index),
+                );
             }
         }
 
@@ -989,7 +989,11 @@ fn transform_box(
     Some((out_min, out_max, pre_scale.max(t_scale).max(post_scale)))
 }
 
-fn local_bounds_3d(surface: &SolvedSurfaceGeometry) -> Option<([f64; 3], [f64; 3], f64, f64, f64)> {
+/// The corners of a box, the rounding margin, the scale and the stretch of
+/// the tolerance.
+type LocalBounds = ([f64; 3], [f64; 3], f64, f64, f64);
+
+fn local_bounds_3d(surface: &SolvedSurfaceGeometry) -> Option<LocalBounds> {
     match surface {
         SolvedSurfaceGeometry::Nurbs(nurbs) => {
             let b = PoleBox::of_surface(nurbs)?.bounds();
@@ -1114,9 +1118,8 @@ mod tests {
         assert!(index.fallback.is_empty());
 
         // Query a point on cylinder #17 (x=170, offset perpendicular by radius=1.0).
-        let base_cyl = match geometries[17].solved() {
-            Some(SolvedSurfaceGeometry::Cylinder(c)) => c,
-            _ => unreachable!(),
+        let Some(SolvedSurfaceGeometry::Cylinder(base_cyl)) = geometries[17].solved() else {
+            panic!("geometry 17 is a cylinder");
         };
         let radial = *base_cyl.frame().reference().as_raw();
         let on_17 = FinitePoint3::new(Point3::new(170.0 + radial.x, radial.y, radial.z))
@@ -1283,7 +1286,7 @@ mod tests {
         )
         .expect("sphere");
         geometries.push(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
-            sphere.clone(),
+            sphere,
         )));
         transforms.push(None);
 
