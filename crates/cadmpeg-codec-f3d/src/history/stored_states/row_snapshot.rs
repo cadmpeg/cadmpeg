@@ -203,10 +203,6 @@ impl<K: Copy + Ord, const N: usize> InlineBuf<K, N> {
 }
 
 #[derive(Clone, Debug)]
-#[expect(
-    clippy::large_enum_variant,
-    reason = "keep children inline to avoid a second heap allocation per CoW node"
-)]
 enum CowNode<K: Copy + Ord, V: Clone> {
     Leaf {
         keys: InlineBuf<K, TREE_MAX_KEYS>,
@@ -215,7 +211,7 @@ enum CowNode<K: Copy + Ord, V: Clone> {
     Internal {
         keys: InlineBuf<K, TREE_MAX_KEYS>,
         vals: InlineBuf<V, TREE_MAX_KEYS>,
-        children: InlineBuf<Arc<Self>, TREE_MAX_CHILDREN>,
+        children: Box<InlineBuf<Arc<Self>, TREE_MAX_CHILDREN>>,
     },
 }
 
@@ -288,7 +284,7 @@ impl<K: Copy + Ord, V: Clone> CowNode<K, V> {
                     Self::Internal {
                         keys: right_keys,
                         vals: right_vals,
-                        children: right_children,
+                        children: Box::new(right_children),
                     },
                 ))
             }
@@ -431,7 +427,7 @@ impl<K: Copy + Ord, V: Clone> CowNode<K, V> {
                 lv.push(sep_v);
                 lk.extend(rk);
                 lv.extend(rv);
-                lc.extend(rc);
+                lc.extend(*rc);
             }
             _ => {}
         }
@@ -682,7 +678,7 @@ impl<K: Copy + Ord, V: Clone> CowTree<K, V> {
                     let new_root = CowNode::Internal {
                         keys: InlineBuf::one(mid_k),
                         vals: InlineBuf::one(mid_v),
-                        children: InlineBuf::two(old_root, Arc::new(right)),
+                        children: Box::new(InlineBuf::two(old_root, Arc::new(right))),
                     };
                     self.root = Some(Arc::new(new_root));
                     if let Some(next_h) = self.height.checked_add(1) {

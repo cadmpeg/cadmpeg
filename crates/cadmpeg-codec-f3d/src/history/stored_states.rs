@@ -991,6 +991,7 @@ impl StateReader {
                 last_committed_cp: Option<cadmpeg_asm::brep::incremental::AsmRewindCheckpoint>,
                 pending_unapplied: Vec<i64>,
                 need_abandon: bool,
+                revisions_tree_emitted: bool,
             },
         }
 
@@ -1261,6 +1262,10 @@ impl StateReader {
                 if wave_eligible && wave_batch_len >= 2 {
                     Some(pre)
                 } else {
+                    decoder
+                        .engine
+                        .borrow_mut()
+                        .rewind_asm(&pre.wave_base_checkpoint, Vec::new());
                     None
                 }
             } else if wave_eligible && wave_batch_len >= 2 && wave_width > 1 {
@@ -1384,6 +1389,7 @@ impl StateReader {
                                             last_committed_cp,
                                             pending_unapplied,
                                             need_abandon: false,
+                                            revisions_tree_emitted: true,
                                         });
                                     };
                                     let mut step_accepted = false;
@@ -1506,6 +1512,7 @@ impl StateReader {
                                                 last_committed_cp,
                                                 pending_unapplied,
                                                 need_abandon: false,
+                                                revisions_tree_emitted: true,
                                             });
                                         }
                                         let records = refusals
@@ -1513,13 +1520,20 @@ impl StateReader {
                                         sink.state_snapshot(want, records);
                                         if need_abandon {
                                             pending_unapplied.clear();
+                                            let (next_step_idx, next_want_idx, revs_emitted) =
+                                                if want_idx + 1 < item.wants.len() {
+                                                    (step_idx, want_idx + 1, true)
+                                                } else {
+                                                    (step_idx + 1, 0, false)
+                                                };
                                             return Ok(CommitOutcome::FallbackAt {
-                                                step_idx: step_idx + 1,
-                                                want_idx: 0,
+                                                step_idx: next_step_idx,
+                                                want_idx: next_want_idx,
                                                 step_accepted: false,
                                                 last_committed_cp: None,
                                                 pending_unapplied,
                                                 need_abandon: true,
+                                                revisions_tree_emitted: revs_emitted,
                                             });
                                         }
                                     }
@@ -1534,6 +1548,7 @@ impl StateReader {
                                             last_committed_cp,
                                             pending_unapplied,
                                             need_abandon: false,
+                                            revisions_tree_emitted: false,
                                         });
                                     }
                                     wave_refusals_stopped = refusals.stopped.is_some();
@@ -1577,18 +1592,22 @@ impl StateReader {
                                 mut last_committed_cp,
                                 mut pending_unapplied,
                                 need_abandon,
+                                revisions_tree_emitted,
                             } => {
                                 drop(next_res);
                                 stashed_wave = next_wave;
                                 if need_abandon {
                                     drop(decoder.engine.borrow_mut().abandon());
                                 }
-                                let mut fall_back_serial = step_idx >= wave_batch_len;
+                                let mut fall_back_serial =
+                                    step_idx >= wave_batch_len || need_abandon;
                                 let mut remaining = planned.into_iter().enumerate().skip(step_idx);
                                 let mut first_want_start = want_idx;
+                                let mut first_revs_emitted = revisions_tree_emitted;
                                 let mut carried_accepted = init_accepted;
                                 for (idx, item) in &mut remaining {
                                     let want_start = std::mem::take(&mut first_want_start);
+                                    let skip_revs = std::mem::take(&mut first_revs_emitted);
                                     if sink.done() {
                                         if let Some(cp) = last_committed_cp.take() {
                                             decoder.engine.borrow_mut().rewind_asm(
@@ -1598,7 +1617,8 @@ impl StateReader {
                                         }
                                         break;
                                     }
-                                    if want_start == 0
+                                    if !skip_revs
+                                        && want_start == 0
                                         && item.save_revs
                                         && refusals.stopped.is_none()
                                     {
@@ -1697,13 +1717,11 @@ impl StateReader {
                                     }
                                     wave_refusals_stopped = refusals.stopped.is_some();
                                 }
-                                if !pending_unapplied.is_empty() {
-                                    if let Some(cp) = last_committed_cp.take() {
-                                        decoder.engine.borrow_mut().rewind_asm(
-                                            &cp,
-                                            std::mem::take(&mut pending_unapplied),
-                                        );
-                                    }
+                                if let Some(cp) = last_committed_cp.take() {
+                                    decoder
+                                        .engine
+                                        .borrow_mut()
+                                        .rewind_asm(&cp, std::mem::take(&mut pending_unapplied));
                                 }
                                 drop(wave_reservations);
                                 continue;
