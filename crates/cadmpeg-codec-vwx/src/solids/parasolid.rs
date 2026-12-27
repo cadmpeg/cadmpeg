@@ -24,6 +24,7 @@ use cadmpeg_ir::geometry::{
     SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{BodyId, PcurveId, SurfaceId};
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{PositiveLength, PositiveReal};
 use cadmpeg_ir::topology::EdgeCarrier;
@@ -33,6 +34,8 @@ use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{AnnotationBuilder, SourceFidelity, StreamName};
 use cadmpeg_parasolid::records::PrimaryRecords;
+use cadmpeg_parasolid::stream;
+use cadmpeg_parasolid::stream::{description_kind, holds_no_node, DescriptionKind, TransmitForm};
 use cadmpeg_parasolid::xt::attribute::{attribute_facts_with_primary, AttributeUnresolved};
 use cadmpeg_parasolid::xt::driver::{XtHost, XtHostHooks};
 use cadmpeg_parasolid::xt::emitted::project::site::BoundaryCompletion;
@@ -47,9 +50,6 @@ use cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout;
 use cadmpeg_parasolid::xt::policy::{
     EmittedProjectionHost, IdentityCandidate, ParasolidProjectionPolicy, XtExactness, XtKeySources,
     XtProjectionSite,
-};
-use cadmpeg_parasolid::xt::stream::{
-    self, description_kind, holds_no_node, DescriptionKind, TransmitForm,
 };
 use cadmpeg_parasolid::xt::transfer::attribute::{
     attach_attributes, stream_attributes, StreamAttributes,
@@ -672,21 +672,12 @@ fn scale_topology(
     }
 
     // Map each pcurve to its owning face surface's parameter scales.
-    let shell_surface_by_face: BTreeMap<_, _> = geometry
-        .faces
-        .iter()
-        .map(|f| (f.id.clone(), f.surface.clone()))
-        .collect();
-    let face_by_loop: BTreeMap<_, _> = geometry
-        .loops
-        .iter()
-        .map(|l| (l.id.clone(), l.face.clone()))
-        .collect();
+    let records = TopologyRecords::new(geometry);
     let mut pcurve_scales: BTreeMap<PcurveId, [f64; 2]> = BTreeMap::new();
     for loop_ in &geometry.loops {
         if let cadmpeg_ir::topology::LoopBoundary::Vertex { pcurves, .. } = &loop_.boundary {
-            if let Some(surface_id) = shell_surface_by_face.get(&loop_.face) {
-                if let Some(&scales) = surface_scales.get(surface_id) {
+            if let Some(face) = records.faces(loop_.face.as_str()) {
+                if let Some(&scales) = surface_scales.get(&face.surface) {
                     for puse in pcurves {
                         if let Err(msg) =
                             record_pcurve_scale(&mut pcurve_scales, &puse.pcurve, scales)
@@ -699,13 +690,10 @@ fn scale_topology(
         }
     }
     for coedge in &geometry.coedges {
-        let Some(face_id) = face_by_loop.get(&coedge.owner_loop) else {
+        let Some(surface) = records.coedge_surface(coedge) else {
             continue;
         };
-        let Some(surface_id) = shell_surface_by_face.get(face_id) else {
-            continue;
-        };
-        let Some(&scales) = surface_scales.get(surface_id) else {
+        let Some(&scales) = surface_scales.get(&surface.id) else {
             continue;
         };
         for puse in &coedge.pcurves {

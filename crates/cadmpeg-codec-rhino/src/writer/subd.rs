@@ -5,6 +5,7 @@
 //! archive ids run over vertices, then edges, then faces, from 1; each
 //! component's `m_id` is its one-based index among its own type.
 
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
@@ -136,70 +137,52 @@ pub(super) struct CageOwner<'ir> {
 }
 
 pub(super) fn cage_owners(ir: &CadIr) -> HashMap<&str, CageOwner<'_>> {
-    use cadmpeg_ir::topology::ShellMember;
-
     let geometry = &ir.geometry;
     let face_shells = geometry
         .faces
         .iter()
         .map(|face| face.shell.as_str())
         .collect::<HashSet<_>>();
-    let shells = geometry
-        .shells
-        .iter()
-        .map(|shell| (shell.id.as_str(), shell))
-        .collect::<HashMap<_, _>>();
-    let bodies = geometry
-        .bodies
-        .iter()
-        .map(|body| (body.id.as_str(), body))
-        .collect::<HashMap<_, _>>();
+    let records = TopologyRecords::new(geometry);
+    let body_owners = geometry.body_owners();
     let mut owners = HashMap::new();
-    let mut cages_by_body = HashMap::<&str, usize>::new();
+    let mut cages_by_body = HashMap::<&str, Option<()>>::new();
     let mut mixed_bodies = HashSet::new();
-    for region in &geometry.regions {
-        let Some(body) = bodies.get(region.body.as_str()).copied() else {
+    for shell in &geometry.shells {
+        let body = body_owners.of_shell(&shell.id);
+        let Some(body) = body.and_then(|body| records.bodies(body.as_str())) else {
             continue;
         };
-        for shell in region.stated_shells() {
-            let Some(record) = shells.get(shell.as_str()) else {
-                continue;
-            };
-            let cages = record
-                .members
-                .iter()
-                .filter_map(|member| match member {
-                    ShellMember::Subd { id } => Some(id.as_str()),
-                    _ => None,
-                })
-                .collect::<Vec<_>>();
-            if cages.is_empty()
-                || cages.len() != record.members.len()
-                || face_shells.contains(shell.as_str())
-            {
-                mixed_bodies.insert(body.id.as_str());
+        let cages = shell
+            .subds()
+            .map(cadmpeg_ir::ids::SubdId::as_str)
+            .collect::<Vec<_>>();
+        if cages.is_empty()
+            || cages.len() != shell.members.len()
+            || face_shells.contains(shell.id.as_str())
+        {
+            mixed_bodies.insert(body.id.as_str());
+            continue;
+        }
+        for cage in cages {
+            if owners.contains_key(cage) {
                 continue;
             }
-            for cage in cages {
-                if owners.contains_key(cage) {
-                    continue;
-                }
-                *cages_by_body.entry(body.id.as_str()).or_default() += 1;
-                owners.insert(
-                    cage,
-                    CageOwner {
-                        body,
-                        region: region.id.as_str(),
-                        shell: shell.as_str(),
-                        shared: false,
-                    },
-                );
-            }
+            cadmpeg_core::decode::insert_unique(&mut cages_by_body, body.id.as_str(), ());
+            owners.insert(
+                cage,
+                CageOwner {
+                    body,
+                    region: shell.region.as_str(),
+                    shell: shell.id.as_str(),
+                    shared: false,
+                },
+            );
         }
     }
     for owner in owners.values_mut() {
         let body = owner.body.id.as_str();
-        owner.shared = cages_by_body.get(body) > Some(&1) || mixed_bodies.contains(body);
+        owner.shared = cages_by_body.get(body) == Some(&None) || mixed_bodies.contains(body);
     }
     owners
 }
@@ -381,8 +364,10 @@ pub(super) fn mesh_proxy(subd: &SubdPayload, mesh: &ControlMesh) -> Result<Vec<u
             .map_err(|_| CodecError::Malformed("the archive version exceeds i32".into()))?
             .to_le_bytes(),
     );
+    // SubD mesh proxies emit post-7.17 corner sector coefficients, so stamp
+    // the writer's encoded version rather than the legacy archive-50 date.
     header.extend(
-        u32::try_from(super::OPENNURBS_WRITER_VERSION)
+        u32::try_from(super::opennurbs_writer_version(RhinoArchiveVersion::V8))
             .map_err(|_| CodecError::Malformed("the writer version exceeds u32".into()))?
             .to_le_bytes(),
     );

@@ -631,6 +631,7 @@ impl Note<'_> {
                 (height.is_some() || font.family.is_some()).then_some(TextStyle {
                     height,
                     font_family: font.family,
+                    ..TextStyle::new()
                 });
             let mut annotation = PmiAnnotation::new(
                 crate::ids::pmi(&Stem::directory(entry.sequence).slot(string)),

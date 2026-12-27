@@ -72,16 +72,18 @@ pub(crate) fn state(
         for (index, target) in stated.into_iter().enumerate() {
             ctx.charge_entities(1, "iges_implementor_properties")?;
             ir.model.attributes.push(SourceAttribute {
-                id: AttributeId::compose(
-                    &cadmpeg_ir::identity_namespace!("iges", "model", "attribute"),
-                    IdentityKey::encode_key_text(&format!(
-                        "property.D{}.{index}",
-                        property.sequence
-                    )),
-                ),
-                target: target.clone().into(),
-                name: format!("property_form_{}", property.form),
                 values: values.clone(),
+                ..SourceAttribute::new(
+                    AttributeId::compose(
+                        &cadmpeg_ir::identity_namespace!("iges", "model", "attribute"),
+                        IdentityKey::encode_key_text(&format!(
+                            "property.D{}.{index}",
+                            property.sequence
+                        )),
+                    ),
+                    target.clone().into(),
+                    format!("property_form_{}", property.form),
+                )
             });
         }
         decoded.insert(property.sequence);

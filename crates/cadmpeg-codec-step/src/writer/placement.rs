@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::value_unwritable;
+use cadmpeg_ir::declared_measures::DeclaredTarget;
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::geometry::pcurve::{
@@ -33,7 +34,8 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::math::{Point2, Vector3};
-use cadmpeg_ir::queries::carrier_use::{drop_unused_carriers, reach_named_carriers, Carrier};
+use cadmpeg_ir::queries::carrier_use::reach_bodies;
+use cadmpeg_ir::queries::carrier_use::{drop_unused_carriers, Carrier};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::body_placement::{stretch_tolerances, BodyCopies};
@@ -50,7 +52,7 @@ use cadmpeg_ir::CadIr;
 use cadmpeg_lower::solved_form_pcurves::{redrawn_pcurves, RedrawnPcurves};
 
 use crate::dialect::StepSchema;
-use crate::loss::StepLossCode;
+use crate::loss::{measure_not_written, told, StepLossCode};
 
 mod occurrences;
 
@@ -450,7 +452,8 @@ impl<'a> Records<'a> {
                     (1.0, proc_surf.record_bounds())
                 } else if let Some(pi) = updated.parameter_interval() {
                     let scaled =
-                        FiniteVector::new(pi.get().map(|end| end * d_scale)).ok_or_else(|| {
+                        IncreasingParameterInterval::new(pi.endpoints().map(|end| end * d_scale))
+                            .ok_or_else(|| {
                             format!(
                                 "surface '{surface_id}' has a non-finite placed extrusion interval"
                             )
@@ -769,16 +772,13 @@ impl<'a> Records<'a> {
         ctx: &DecodeContext<'_>,
         images: &BTreeMap<BodyId, Image>,
     ) -> Result<Vec<(BodyId, String)>, CodecError> {
-        let mut named = cadmpeg_ir::topology::body_reach::ReachedIds::default();
-        for body in &self.ir.geometry.bodies {
-            if !images.contains_key(&body.id) {
-                named.extend(self.index.reach(UsedRecord::Body(&body.id)));
-            }
-        }
-        if named.is_empty() {
+        let geometry = &self.ir.geometry;
+        let bodies = geometry.bodies.iter().map(|body| &body.id);
+        let mut others = bodies.filter(|id| !images.contains_key(id)).peekable();
+        if others.peek().is_none() {
             return Ok(Vec::new());
         }
-        reach_named_carriers(ctx, &self.ir.geometry, &mut named)?;
+        let named = reach_bodies(ctx, &self.index, geometry, others)?;
         Ok(images
             .iter()
             .filter_map(|(body, image)| {
@@ -1020,6 +1020,17 @@ impl Image {
         }
         let unscaled = stretch_tolerances(geometry, |id| self.transforms.get(id).copied());
         let mut losses = Vec::new();
+        ir.model.declared_measures.retain(|measure| {
+            let own = !matches!(&measure.target, DeclaredTarget::Bodies { bodies }
+                if bodies.iter().any(|body| self.bodies.contains(body.as_str())));
+            if !own {
+                losses.push(measure_not_written(
+                    measure,
+                    "a target body is written as its image under a scale or a reflection",
+                ));
+            }
+            own
+        });
         losses.extend(value_unwritable(
             "STEP",
             "drops the tolerance of these records, which the scale of their body moves out of the \
@@ -1034,16 +1045,13 @@ impl Image {
                     Carrier::Surface(_) | Carrier::Curve(_) => return false,
                 })
             })?;
-            losses.push(StepLossCode::ProceduralReducedToCarrier.note(format!(
-                "{} procedural definition(s) of bodies under a scale or a reflection were reduced \
-                 to their placed solved carriers: {}",
-                self.released.len(),
-                self.released
-                    .iter()
-                    .map(String::as_str)
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )));
+            losses.extend(told(
+                StepLossCode::ProceduralReducedToCarrier,
+                "procedural definition(s)",
+                "of bodies under a scale or a reflection were reduced to their placed solved \
+                 carriers",
+                &self.released,
+            ));
         }
         Ok(losses)
     }

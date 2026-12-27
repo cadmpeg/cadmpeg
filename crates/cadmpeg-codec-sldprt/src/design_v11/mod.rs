@@ -133,7 +133,7 @@ pub(crate) struct Projection {
     /// geometry (§5.5).
     pub(crate) retired: BTreeMap<String, ConfigurationId>,
     pub(crate) annotations: Annotations,
-    pub(crate) shared_point_relations: Vec<cadmpeg_ir::design::ids::SketchConstraintId>,
+    pub(crate) left_out_relations: Vec<cadmpeg_ir::design::ids::SketchConstraintId>,
 }
 
 fn sketch_helper_left_out_note(left: &sketch::LeftOut) -> Option<LossNote> {
@@ -1223,7 +1223,11 @@ pub(crate) fn project(
         root: Some(root),
         external: typed.external,
         retired: states.retired,
-        shared_point_relations: sketches.single_point,
+        left_out_relations: sketches
+            .single_point
+            .into_iter()
+            .chain(sketches.not_applied)
+            .collect(),
         annotations: annotations.build(),
     })
 }
@@ -1386,12 +1390,7 @@ fn root(
 ) -> ProductDefinition {
     let mut root = ProductDefinition::root(definition, ExternalDocument::default());
     root.kind = Some(ProductDefinitionKind::Part);
-    root.units = length.map(|length| UnitSystem {
-        length,
-        angle: None,
-        mass: None,
-        time: None,
-    });
+    root.units = length.map(UnitSystem::new);
     root.bodies = bodies;
     root
 }
@@ -1470,15 +1469,15 @@ fn container_id(key: impl Into<cadmpeg_ir::ids::IdentityKey>) -> ContainerId {
 
 fn current_state(at: Position, bodies: Vec<BodyId>, stale: bool) -> CurrentState {
     CurrentState {
-        at,
         bodies,
-        poses: BTreeMap::new(),
-        status: if stale {
-            EvaluationStatus::Stale
-        } else {
-            EvaluationStatus::Current
-        },
-        native_ref: None,
+        ..CurrentState::new(
+            at,
+            if stale {
+                EvaluationStatus::Stale
+            } else {
+                EvaluationStatus::Current
+            },
+        )
     }
 }
 
@@ -1486,6 +1485,7 @@ fn note_names_entity(note: &LossNote) -> bool {
     [
         SldprtLossCode::SketchHandleUnresolved,
         SldprtLossCode::SketchLineDegenerate,
+        SldprtLossCode::SketchArcRecordConflict,
     ]
     .iter()
     .any(|code| note.code == code.kind())

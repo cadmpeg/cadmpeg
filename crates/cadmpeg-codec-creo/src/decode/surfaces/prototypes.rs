@@ -407,15 +407,9 @@ pub(in super::super) fn unique_surface_prototype_associations<'a>(
         }
         associations.push((prototype, row, section, frame));
     }
-    let mut association_counts = BTreeMap::<usize, usize>::new();
-    for (_, row, _, _) in &associations {
-        let count = match association_counts.entry(row.offset) {
-            std::collections::btree_map::Entry::Vacant(entry) => entry.insert(0),
-            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-        };
-        *count += 1;
-    }
-    associations.retain(|(_, row, _, _)| association_counts.get(&row.offset) == Some(&1));
+    let unique_rows =
+        cadmpeg_core::decode::unique_keys(associations.iter().map(|(_, row, _, _)| row.offset));
+    associations.retain(|(_, row, _, _)| unique_rows.contains(&row.offset));
     Ok(associations)
 }
 
@@ -451,7 +445,7 @@ pub(in super::super) fn first_instance_nonvisible_plane_frames(
         return Ok(frames);
     }
     let rows = &scan.surfaces.nonvisible_rows;
-    let mut bound = BTreeMap::<usize, Vec<&crate::surface::SurfacePrototypeRecord>>::new();
+    let mut bound = BTreeMap::new();
     for record in &scan.surfaces.nonvisible_prototype_records {
         if record.family != crate::surface::SurfacePrototypeFamily::Plane {
             continue;
@@ -493,11 +487,11 @@ pub(in super::super) fn first_instance_nonvisible_plane_frames(
         if row.kind == crate::surface::SurfaceKind::Plane
             && crate::surface::unique_surface_row(rows, row.id) == Some(row)
         {
-            bound.entry(row.offset).or_default().push(record);
+            cadmpeg_core::decode::insert_unique(&mut bound, row.offset, record);
         }
     }
-    for (offset, records) in bound {
-        let [record] = records.as_slice() else {
+    for (offset, record) in bound {
+        let Some(record) = record else {
             continue;
         };
         let Some(row) = rows.iter().find(|row| row.offset == offset) else {
@@ -745,11 +739,12 @@ pub(in super::super) fn transfer_first_instance_prototype_surfaces(
             &crate::identity::VISIBGEOM_SURFACE,
             row.id,
         )?;
-        transferred += usize::from(source_carriers.admit_row_surface(
+        let is_plane = matches!(prototype, SupportedPrototype::Plane(_));
+        let admitted = source_carriers.admit_row_surface(
             ctx,
             ir,
             annotations,
-            id,
+            id.clone(),
             geometry,
             CarrierRecord {
                 section: section.name(),
@@ -757,7 +752,11 @@ pub(in super::super) fn transfer_first_instance_prototype_surfaces(
                 tag: "first_instance_surface_prototype",
                 object: format_args!("{}:{}", section.name(), row.id),
             },
-        )?);
+        )?;
+        if admitted && is_plane {
+            source_carriers.mark_prototype_plane(id);
+        }
+        transferred += usize::from(admitted);
     }
     Ok(transferred)
 }

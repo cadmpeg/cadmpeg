@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::error::readable;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -77,16 +78,8 @@ pub(crate) fn enrich(
                 let size = if let [name] = property.side_entries() {
                     if let Some(bytes) = data.get(name.as_str()) {
                         match std::str::from_utf8(bytes.window()) {
-                            Ok(text) => {
-                                let xml = ctx.parse_xml(text, "drawing sheet SVG");
-                                match xml {
-                                    Ok(xml) => sheet_size(xml.root_element()),
-                                    Err(CodecError::ResourceLimit(limit)) => {
-                                        return Err(CodecError::ResourceLimit(limit));
-                                    }
-                                    Err(_) => None,
-                                }
-                            }
+                            Ok(text) => readable(ctx.parse_xml(text, "drawing sheet SVG"))?
+                                .and_then(|xml| sheet_size(xml.root_element())),
                             Err(_) => None,
                         }
                     } else {
@@ -310,10 +303,10 @@ fn cosmetic(node: roxmltree::Node<'_, '_>, source: CurveSource) -> Option<Drawin
         _ => return None,
     };
     Some(DrawingCurve {
-        geometry,
         visibility: Some(visibility),
         source: Some(source),
         displayed: Some(displayed),
+        ..DrawingCurve::new(geometry)
     })
 }
 

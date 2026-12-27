@@ -11,6 +11,7 @@ use crate::ascii_case::contains_ascii_case_insensitive;
 use crate::parasolid::WRAPPED_PAYLOAD_MAGIC;
 use crate::sole::sole;
 use cadmpeg_core::container::{CompressionMethod, ContainerRole, EntryStorage, VerbatimLabel};
+use cadmpeg_core::error::readable;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
@@ -28,7 +29,7 @@ use cadmpeg_core::{CodecError, ContainerEntry};
 use cadmpeg_ir::hash::sha256_hex;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::ContainerSummary;
-use cadmpeg_parasolid::xt::stream::DescriptionKind;
+use cadmpeg_parasolid::stream::DescriptionKind;
 
 mod configuration_bindings;
 pub(crate) mod native_layout;
@@ -338,11 +339,13 @@ pub(crate) fn compound_paths_are_sldprt(
     let mut header = false;
     let mut resolved_features = false;
     let mut model_version = false;
+    let mut drawing_marker = false;
     let information = visit(&mut |path| {
         let (parent, name) = path.rsplit_once('/').unwrap_or(("", path));
         if name.eq_ignore_ascii_case("ISolidWorksInformation") {
             return true;
         }
+        drawing_marker |= is_drawing_compound_path(path);
         header |= parent.is_empty() && name.eq_ignore_ascii_case("Header2");
         resolved_features |= parent.eq_ignore_ascii_case("Contents")
             && name.len() > RESOLVED_FEATURES_SUFFIX.len()
@@ -352,7 +355,7 @@ pub(crate) fn compound_paths_are_sldprt(
         model_version |= storage_version(path).is_some();
         false
     });
-    information || (header && (resolved_features || model_version))
+    information || drawing_marker || (header && (resolved_features || model_version))
 }
 
 const RESOLVED_FEATURES_SUFFIX: &str = "-ResolvedFeatures";
@@ -1241,14 +1244,13 @@ fn try_block(
     let Some(payload_view) = root.child(abs_start, abs_end) else {
         return Ok(None);
     };
-    let inflated = match inflate_deflate_owned(
+    let Some(inflated) = readable(inflate_deflate_owned(
         ctx,
         payload_view,
         ExpandSpec::Exact(u64::from(frame.uncomp_sz)),
-    ) {
-        Ok(view) => view,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => return Ok(None),
+    ))?
+    else {
+        return Ok(None);
     };
     block_from_inflated(ctx, bytes, off, &frame, inflated, given_up)
 }
@@ -1402,7 +1404,64 @@ pub(crate) fn summarize(scan: &ContainerScan, dialects: DialectLayers) -> Contai
 const NO_ACTIVE_PARASOLID_NOTE: &str =
     "no unique active Parasolid partition located; available B-rep sites remain decodable";
 
+const DWG_HEADER_SECTION: &str = "dwg/dwg_header";
+const SHEET_NAMES_SECTION: &str = "sheetpreviews/sheetnames";
+const DEFINITION_SECTION: &str = "contents/definition";
+const DRAWING_CLASS_MARKER: &[u8] = b"\xff\xff\x01\x00\x0b\x00moDrawing_c";
+
+pub(crate) fn normalized_section_name(name: &str) -> String {
+    unwrapped_name(name).replace('\\', "/").to_ascii_lowercase()
+}
+
+pub(crate) fn is_drawing_compound_path(path: &str) -> bool {
+    let normalized = normalized_section_name(path);
+    normalized == DWG_HEADER_SECTION || normalized == SHEET_NAMES_SECTION
+}
+
+/// Returns `true` when `scan` holds a `SolidWorks` `.slddrw` drawing document.
+pub(crate) fn is_drawing(scan: &ContainerScan<'_>) -> bool {
+    scan.sections().any(|section| {
+        let Some(name) = section.name() else {
+            return false;
+        };
+        let normalized = normalized_section_name(name);
+        if normalized == DWG_HEADER_SECTION || normalized == SHEET_NAMES_SECTION {
+            return true;
+        }
+        normalized == DEFINITION_SECTION
+            && cadmpeg_core::bytes::contains(section.payload(), DRAWING_CLASS_MARKER)
+    })
+}
+
 pub(crate) fn notes(scan: &ContainerScan<'_>) -> Vec<String> {
+    if is_drawing(scan) {
+        let version = scan
+            .version
+            .map_or_else(|| "none".to_owned(), |word| format!("0x{word:08x}"));
+        let sheet_count = scan
+            .sections()
+            .find(|section| {
+                section
+                    .name()
+                    .is_some_and(|name| normalized_section_name(name) == SHEET_NAMES_SECTION)
+            })
+            .and_then(|section| View::u16_le_at(section.payload(), 0))
+            .unwrap_or(0);
+        return vec![
+            format!(
+                "outer version word: {version}; {} CRC-validated block(s), {} tail-directory \
+                 entry/entries, {} cache-cell(s), {} compound stream(s)",
+                scan.blocks.len(),
+                scan.directory.len(),
+                scan.cache_cells.len(),
+                scan.compound_streams.len()
+            ),
+            format!("SolidWorks drawing document (.slddrw): {sheet_count} named sheet(s)"),
+            "drawing sheets, sheet previews, document metadata, and external model references are \
+             decoded; 2D view geometry and annotations remain untransferred"
+                .to_owned(),
+        ];
+    }
     let mut notes = Vec::new();
     let given_up_streams = scan
         .given_up
@@ -1690,8 +1749,7 @@ fn is_features_manifest_name(name: Option<&str>) -> bool {
 
 fn explicit_active_configuration_index(scan: &ContainerScan<'_>) -> Option<usize> {
     let active = active_configuration_name_ref(scan)?;
-    let indices = scan.solidworks.configuration_source_indices.get(active)?;
-    (indices.len() == 1).then(|| indices[0])
+    sole(scan.solidworks.configuration_source_indices.get(active)?).copied()
 }
 
 pub(crate) fn active_configuration_name_ref<'a>(scan: &'a ContainerScan<'_>) -> Option<&'a str> {
@@ -1700,18 +1758,12 @@ pub(crate) fn active_configuration_name_ref<'a>(scan: &'a ContainerScan<'_>) -> 
         .unique_ref()
         .and_then(|(_, name)| name)
         .or_else(|| {
-            (matches!(
+            matches!(
                 scan.solidworks.manifest_active_configuration,
                 ManifestActiveConfiguration::Absent
-            ) && scan.solidworks.configuration_names.len() == 1)
-                .then(|| {
-                    scan.solidworks
-                        .configuration_names
-                        .iter()
-                        .next()
-                        .map(String::as_str)
-                })
-                .flatten()
+            )
+            .then(|| sole(&scan.solidworks.configuration_names))?
+            .map(String::as_str)
         })
 }
 
@@ -1852,10 +1904,8 @@ fn scan_solidworks_envelopes<'a>(
         let Some(text) = xml_text(payload) else {
             continue;
         };
-        let document = match ctx.parse_xml(&text, operation) {
-            Ok(tree) => tree,
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-            Err(_) => continue,
+        let Some(document) = readable(ctx.parse_xml(&text, operation))? else {
+            continue;
         };
         let root = document.root_element();
         if is_features_manifest_name(section) && root.tag_name().name() == "swSolidWorks" {

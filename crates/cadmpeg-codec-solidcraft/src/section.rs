@@ -18,6 +18,15 @@ pub(crate) struct SectionOutcome {
     pub(crate) read_blobs: BTreeSet<String>,
 }
 
+/// The key of the record at `index` of a document section: its id, or its
+/// place where it has none.
+pub(crate) fn record_key(index: usize, record: &Value) -> String {
+    record
+        .get("id")
+        .and_then(Value::as_u64)
+        .map_or_else(|| format!("at:{index}"), |id| id.to_string())
+}
+
 impl SectionOutcome {
     /// The outcome of the section `name` before any of its records is read,
     /// and those records.

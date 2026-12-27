@@ -3,9 +3,7 @@
 use super::NativeReason;
 use crate::design::ParameterValue;
 use crate::feature::operation::{operands::FaceRead, Operation};
-use crate::feature::{
-    PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty, PmDcFeaturePropertyKind,
-};
+use crate::feature::{PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind};
 use crate::pmdc::PmDcReference;
 use cadmpeg_ir::scalar::Length;
 
@@ -31,14 +29,10 @@ pub(super) fn operation<'a>(
             return Err(NativeReason::Slot(slot));
         }
     }
-    let op = match at(1) {
-        Some(PmDcFeaturePropertyKind::Enumeration {
-            family: PmDcFeatureEnumFamily::PartOperation,
-            type_value: 5,
-            value: value @ (1 | 2 | 3 | 5),
-        }) => *value,
-        _ => return Err(NativeReason::Slot(1)),
-    };
+    let op = property(slots[1])
+        .and_then(PmDcFeatureProperty::part_operation)
+        .filter(|value| matches!(value, 1 | 2 | 3 | 5))
+        .ok_or(NativeReason::Slot(1))?;
     let thickness = super::selected_length(source, &property, &parameter, dimension)?.distance;
     let (_, ParameterValue::Real(_)) = parameter(slots[12]).ok_or(NativeReason::Slot(12))? else {
         return Err(NativeReason::Slot(12));

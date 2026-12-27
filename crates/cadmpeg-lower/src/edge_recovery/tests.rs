@@ -105,9 +105,8 @@ fn attach_pcurve(ir: &mut CadIr, coedge_index: usize, reverse: bool, bow: f64) {
         metadata: PcurveMetadata::default(),
     });
     ir.geometry.coedges[coedge_index].pcurves.push(PcurveUse {
-        pcurve: id,
-        isoparametric: None,
         parameter_range: Some(DirectedParameterRange::new([0.0, 1.0]).unwrap()),
+        ..PcurveUse::new(id)
     });
 }
 
@@ -351,9 +350,8 @@ fn cylinder_pcurve(direction: Point2, end: Point3) -> CadIr {
         metadata: PcurveMetadata::default(),
     });
     ir.geometry.coedges[coedge].pcurves.push(PcurveUse {
-        pcurve: id,
-        isoparametric: None,
         parameter_range: Some(DirectedParameterRange::new([0.0, 1.0]).unwrap()),
+        ..PcurveUse::new(id)
     });
     ir.geometry.edges[0].carrier = EdgeCarrier::Free;
     ir
@@ -516,11 +514,10 @@ fn planar_circles_recover_in_both_edge_directions() {
             metadata: PcurveMetadata::default(),
         });
         ir.geometry.coedges[coedge].pcurves.push(PcurveUse {
-            pcurve: id,
-            isoparametric: None,
             parameter_range: Some(
                 DirectedParameterRange::new([0.0, std::f64::consts::FRAC_PI_2]).unwrap(),
             ),
+            ..PcurveUse::new(id)
         });
         ir.geometry.edges[0].carrier = EdgeCarrier::Free;
         let recovered = recover(&ir);
@@ -605,9 +602,8 @@ fn curved_edge(
         metadata: PcurveMetadata::default(),
     });
     ir.geometry.coedges[coedge].pcurves.push(PcurveUse {
-        pcurve: id,
-        isoparametric: None,
         parameter_range: Some(DirectedParameterRange::new(range).unwrap()),
+        ..PcurveUse::new(id)
     });
     ir.geometry.edges[0].carrier = EdgeCarrier::Free;
     ir.geometry.edges[0].tolerance = cadmpeg_ir::scalar::PositiveLength::new(tolerance);

@@ -253,23 +253,11 @@ fn build_chunks<T>(
     let target = (total_weight / (CHUNKS_PER_WORKER * workers))
         .max(cfg.min_chunk)
         .min(cfg.max_chunk_weight);
-    let mut chunks = Vec::new();
-    let (mut first, mut acc) = (0usize, 0usize);
-    for (at, record) in records.iter().enumerate() {
-        let w = weight_of(record).max(1);
-        let overflowed = acc.checked_add(w).is_none_or(|sum| sum > target);
-        if at > first && (at - first >= cfg.chunk || overflowed) {
-            chunks.push(first..at);
-            first = at;
-            acc = w;
-        } else {
-            acc = acc.checked_add(w).unwrap_or(target);
-        }
-    }
-    if first < records.len() {
-        chunks.push(first..records.len());
-    }
-    chunks
+    cadmpeg_core::parallelism::weighted_runs(
+        records.iter().map(|record| weight_of(record).max(1)),
+        cfg.chunk,
+        target,
+    )
 }
 
 fn emit_stream<T, Q>(

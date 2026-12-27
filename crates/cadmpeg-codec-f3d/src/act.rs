@@ -3,8 +3,6 @@
 
 use cadmpeg_core::decode::u64_from_index;
 
-use cadmpeg_core::container::ContainerRole;
-
 use cadmpeg_f3d_native::records::act::is_entity_key;
 use std::collections::{btree_map::Entry, BTreeMap, BTreeSet};
 use std::ops::Range;
@@ -90,11 +88,6 @@ fn decode_record_frames(bytes: &[u8], meta: &MetaStream) -> Result<Vec<RecordFra
         .collect()
 }
 
-fn sibling_meta_name(stream: &str) -> Option<String> {
-    let prefix = stream.strip_suffix("BulkStream.dat")?;
-    Some(format!("{prefix}MetaStream.dat"))
-}
-
 pub(crate) fn decode(scan: &ContainerScan<'_>) -> DecodedAct {
     let mut decoded = DecodedAct::default();
     for entry in scan
@@ -115,22 +108,11 @@ fn decode_segment(
     decoded: &mut DecodedAct,
 ) -> Result<(), CodecError> {
     let bytes = scan.entry_bytes(stream)?;
-    let meta_name = sibling_meta_name(stream).ok_or_else(|| {
+    let meta_entry = scan.paired_meta(stream).ok_or_else(|| {
         CodecError::malformed(format_args!(
-            "F3D ACT BulkStream has no sibling MetaStream name: {stream}"
+            "F3D ACT BulkStream has no sibling MetaStream: {stream}"
         ))
     })?;
-    let meta_entry = scan
-        .entries
-        .iter()
-        .find(|candidate| {
-            candidate.role == ContainerRole::Metastream && candidate.name == meta_name
-        })
-        .ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "F3D ACT BulkStream has no sibling MetaStream: {stream}"
-            ))
-        })?;
     let meta = crate::metastream::parse(scan.entry_bytes(&meta_entry.name)?, &meta_entry.name)?;
     let frames = decode_record_frames(bytes, &meta)?;
     let table_frames = frames

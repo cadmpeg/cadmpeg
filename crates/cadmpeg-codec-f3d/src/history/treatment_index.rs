@@ -7,13 +7,13 @@ use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::history_records::keyed_rows::KeyedRows;
 use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, FamilySlots};
 use std::cell::OnceCell;
-use std::sync::Arc;
+use std::rc::Rc;
 
 type TransitionKey = (*const AsmHistoricalTopology, *const AsmHistoricalTopology);
 
 pub(super) struct TreatmentIndex<'a> {
-    pub(super) result_boundaries: Arc<BoundaryEdges>,
-    pub(super) preceding_boundaries: Arc<BoundaryEdges>,
+    pub(super) result_boundaries: Rc<BoundaryEdges>,
+    pub(super) preceding_boundaries: Rc<BoundaryEdges>,
     preceding_edges: OnceCell<EdgeRows<'a>>,
     pub(super) supports: FastMap<i64, Option<(i64, Vec<i64>)>>,
     pub(super) radii: FastMap<i64, Option<f64>>,
@@ -21,10 +21,7 @@ pub(super) struct TreatmentIndex<'a> {
 }
 
 impl<'a> TreatmentIndex<'a> {
-    fn new(
-        result_boundaries: Arc<BoundaryEdges>,
-        preceding_boundaries: Arc<BoundaryEdges>,
-    ) -> Self {
+    fn new(result_boundaries: Rc<BoundaryEdges>, preceding_boundaries: Rc<BoundaryEdges>) -> Self {
         Self {
             result_boundaries,
             preceding_boundaries,
@@ -114,7 +111,7 @@ impl<'a> TreatmentIndex<'a> {
 #[derive(Default)]
 pub(super) struct TreatmentCache<'a> {
     entries: FastMap<TransitionKey, TreatmentIndex<'a>>,
-    boundaries: FastMap<*const AsmHistoricalTopology, Arc<BoundaryEdges>>,
+    boundaries: FastMap<*const AsmHistoricalTopology, Rc<BoundaryEdges>>,
 }
 
 impl<'a> TreatmentCache<'a> {
@@ -129,12 +126,12 @@ impl<'a> TreatmentCache<'a> {
             let result_boundaries = self
                 .boundaries
                 .entry(std::ptr::from_ref(result))
-                .or_insert_with(|| Arc::new(BoundaryEdges::new(result)))
+                .or_insert_with(|| Rc::new(BoundaryEdges::new(result)))
                 .clone();
             let preceding_boundaries = self
                 .boundaries
                 .entry(std::ptr::from_ref(preceding))
-                .or_insert_with(|| Arc::new(BoundaryEdges::new(preceding)))
+                .or_insert_with(|| Rc::new(BoundaryEdges::new(preceding)))
                 .clone();
             TreatmentIndex::new(result_boundaries, preceding_boundaries)
         });

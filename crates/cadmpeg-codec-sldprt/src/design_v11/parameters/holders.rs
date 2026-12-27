@@ -93,14 +93,14 @@ impl<'a> Decoded<'a> {
         let held = held.filter(|(dimension, _)| self.named.contains_key(dimension));
         let held = held.map(|((_, name), text)| (*name, *text));
         let held = held.collect::<HashSet<_>>();
-        let mut missing = HashMap::<_, Vec<_>>::new();
+        let mut missing = HashMap::new();
         for (dimension, text) in stated {
             if !held.contains(&(dimension.1, text)) {
-                missing.entry(dimension.1).or_default().push(dimension);
+                cadmpeg_core::decode::insert_unique(&mut missing, dimension.1, dimension);
             }
         }
-        for (name, dimensions) in missing {
-            let [dimension] = dimensions[..] else {
+        for (name, dimension) in missing {
+            let Some(dimension) = dimension else {
                 continue;
             };
             let lengths = exact.loose_lengths(name);

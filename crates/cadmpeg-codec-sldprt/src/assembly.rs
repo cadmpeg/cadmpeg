@@ -17,6 +17,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, DecodeDepth, Product};
+use cadmpeg_core::error::readable;
 use cadmpeg_core::text::decimal_number;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Decoded;
@@ -24,9 +25,9 @@ use cadmpeg_ir::design::container::{Container, Folder, OrderedKind};
 use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::refs::Member;
-use cadmpeg_ir::ids::{BodyId, IdentityKey, OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::ids::{IdentityKey, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::native::NativeToken;
-use cadmpeg_ir::products::{Occurrence, ProductDefinition};
+use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::unknown::part::{Cause, GivenUpPart};
@@ -129,11 +130,6 @@ impl AssemblyProjection {
                 )),
             );
         }
-        let root = self
-            .definitions
-            .iter()
-            .find(|definition| definition.is_root())
-            .map(|definition| definition.id.clone());
         decoded
             .ir
             .model
@@ -171,19 +167,25 @@ impl AssemblyProjection {
                 .own_mut(token)
                 .set_arena(ctx, mates::ARENA, &self.mates)?;
         }
-        if let Some(root) = root {
+        let root = decoded.ir.state_root_definition(
+            ctx,
+            root_definition_id(),
+            ExternalDocument::default(),
+        )?;
+        if let Some(root) = root.map(|root| root.id.clone()) {
             state_mirrors(ctx, &mut decoded.ir, &root, self.mirrors)?;
         }
         if ctx.depth() != DecodeDepth::Geometry && !self.joints.is_empty() {
             state_joints(decoded, std::mem::take(&mut self.joints))?;
         }
         decoded.body.losses.extend(self.losses);
-        decoded.body.losses.extend(GivenUpPart::commit_all(
+        GivenUpPart::commit_all(
             self.given_up,
             ctx,
             &mut decoded.ir,
             &mut decoded.source_fidelity,
-        )?);
+            &mut decoded.body.losses,
+        )?;
         decoded.ir.finalize();
         Ok(())
     }
@@ -272,27 +274,8 @@ fn state_mirrors(
         .into_iter()
         .map(|mirror| mirror.feature)
         .collect::<Vec<_>>();
-    let unproduced = scope_bodies(ir, root);
     ir.add_scope_group(root, container, features);
-    ir.scope_entry(root).unproduced = unproduced;
     Ok(())
-}
-
-fn scope_bodies(ir: &CadIr, root: &ProductDefinitionId) -> BTreeSet<BodyId> {
-    let spanned = ir.spanned_definitions(root);
-    let outside = ir
-        .model
-        .product_definitions
-        .iter()
-        .filter(|definition| !spanned.contains(definition.id.as_str()))
-        .flat_map(|definition| &definition.bodies)
-        .collect::<BTreeSet<_>>();
-    ir.geometry
-        .bodies
-        .iter()
-        .filter(|body| !outside.contains(&body.id))
-        .map(|body| body.id.clone())
-        .collect()
 }
 
 fn listed_mirrors(
@@ -302,10 +285,9 @@ fn listed_mirrors(
     let Some(text) = keywords.and_then(xml_text) else {
         return Ok(Vec::new());
     };
-    let document = match ctx.parse_xml(&text, "parse SolidWorks mirror feature list") {
-        Ok(document) => document,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => return Ok(Vec::new()),
+    let Some(document) = readable(ctx.parse_xml(&text, "parse SolidWorks mirror feature list"))?
+    else {
+        return Ok(Vec::new());
     };
     let mut mirrors = BTreeMap::new();
     for node in document.root_element().descendants() {
@@ -662,21 +644,15 @@ fn state_joints(decoded: &mut Decoded, joints: Vec<Feature>) -> Result<(), Codec
             .iter()
             .map(|feature| Member::Feature(feature.id.clone()))
             .collect(),
-        folders: vec![Folder {
-            name: None,
-            first: 0,
-            last,
-        }],
+        folders: vec![Folder::new(0, last)],
         rollback: None,
         placement: None,
     };
     let ir = &mut decoded.ir;
     ir.design.containers.push(container);
     ir.design.features.extend(joints);
-    let unproduced = scope_bodies(ir, &root);
     let scope = ir.scope_entry(&root);
     scope.roots.push(id);
-    scope.unproduced = unproduced;
     scope.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
     Ok(())
 }
