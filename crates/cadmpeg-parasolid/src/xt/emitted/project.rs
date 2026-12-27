@@ -1279,21 +1279,6 @@ pub(crate) struct SphereLineSpan {
     pub(crate) range: Option<[f64; 2]>,
 }
 
-pub(crate) fn meridian_poles(
-    [start, end]: [f64; 2],
-    phase: f64,
-    margin: f64,
-) -> impl Iterator<Item = f64> {
-    let (pi, half) = (std::f64::consts::PI, std::f64::consts::FRAC_PI_2);
-    let first = ((start + phase - half) / pi).ceil();
-    std::iter::successors(Some(first), |&step| {
-        Some(step + 1.0).filter(|next| *next > step)
-    })
-    .map(move |step| step * pi + half - phase)
-    .take_while(move |pole| *pole < end - margin)
-    .filter(move |pole| *pole > start + margin)
-}
-
 pub(crate) fn meridian_interval(
     range: Option<[f64; 2]>,
     vertex_angles: Option<[f64; 2]>,
@@ -1316,43 +1301,29 @@ pub(crate) fn meridian_spans(
     margin: f64,
     reversed: bool,
 ) -> Result<Vec<SphereLineSpan>, CodecError> {
-    let line_at = |parameter: f64| Some(sphere.image(circle, parameter)?.pcurve);
-    let mut bounds = Vec::new();
-    if let Some(interval) = interval {
-        let Some(PcurveGeometry::Line(line)) = line_at(0.0) else {
-            return Ok(Vec::new());
-        };
-        let phase = line.origin().get().v * line.direction().as_raw().v;
-        bounds.push(interval[0]);
-        for pole in meridian_poles(interval, phase, margin) {
+    let Some(PcurveGeometry::Line(line)) = sphere.image(circle, 0.0).map(|image| image.pcurve)
+    else {
+        return Ok(Vec::new());
+    };
+    let Some(interval) = interval else {
+        return Ok(vec![SphereLineSpan {
+            geometry: PcurveGeometry::Line(line),
+            range: None,
+        }]);
+    };
+    let mut spans = Vec::new();
+    for (piece, [start, end]) in line.pieces_between_poles(interval, margin) {
+        if !spans.is_empty() {
             ctx.charge_entities(1, "admit a spherical meridian piece")?;
-            bounds.push(pole);
         }
-        bounds.push(interval[1]);
+        spans.push(SphereLineSpan {
+            geometry: PcurveGeometry::Line(piece),
+            range: Some(if reversed { [end, start] } else { [start, end] }),
+        });
     }
-    if bounds.len() <= 2 {
-        let middle = interval.map_or(0.0, |[start, end]| start.midpoint(end));
-        return Ok(line_at(middle)
-            .map(|geometry| SphereLineSpan {
-                geometry,
-                range: None,
-            })
-            .into_iter()
-            .collect());
+    if let [whole] = spans.as_mut_slice() {
+        whole.range = None;
     }
-    let mut spans: Vec<SphereLineSpan> = bounds
-        .windows(2)
-        .filter_map(|pair| {
-            Some(SphereLineSpan {
-                geometry: line_at(pair[0].midpoint(pair[1]))?,
-                range: Some(if reversed {
-                    [pair[1], pair[0]]
-                } else {
-                    [pair[0], pair[1]]
-                }),
-            })
-        })
-        .collect();
     if reversed {
         spans.reverse();
     }

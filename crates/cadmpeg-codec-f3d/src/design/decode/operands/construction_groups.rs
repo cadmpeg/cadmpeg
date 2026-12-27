@@ -15,7 +15,6 @@ use crate::design::decode::scopes::extrude::{
 use crate::design::decode::scopes::parameter_scope::payload_prologue;
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
 use crate::design::decode::scopes::shared_frames::rigid_transform_at;
-use crate::design::decode::scopes::shared_frames::zeros_in;
 use crate::design::decode::text::design_record_id;
 use crate::design::{design_feature_family, is_solid_primitive, DesignFeatureFamily};
 use crate::layout::{
@@ -28,6 +27,7 @@ use crate::metastream::{next_indexed_record_offset_with_index, IndexedRecordOffs
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{index_from_u32, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::bytes::{lp_ascii_filtered_view, take_reference};
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
@@ -36,6 +36,7 @@ use cadmpeg_f3d_native::records::feature::extrude::{
 };
 use cadmpeg_f3d_native::records::feature::mesh_operation::PLANE_CUT_KIND;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::work_geometry::POINT_DATA_TYPE_GUID;
 use cadmpeg_f3d_native::records::references::LostEdgeReference;
 use cadmpeg_f3d_native::records::topology::construction::{
     DesignConstructionOperandGroup, DesignConstructionOperandGroupFrame,
@@ -55,14 +56,14 @@ pub(super) fn reference_group_parse(
     record_index: u32,
     parse: impl FnOnce() -> ConstructionOperandGroupParse,
 ) -> ConstructionOperandGroupParse {
-    use crate::design::decode::{placement_construction, scopes::point_data};
+    use crate::design::decode::placement_construction;
 
     let registered = |expected: &str| {
         stream_types
             .get(u64::from(record_index))
             .is_some_and(|(type_guid, _)| type_guid.eq_ignore_ascii_case(expected))
     };
-    if registered(point_data::POINT_DATA_TYPE_GUID) {
+    if registered(POINT_DATA_TYPE_GUID) {
         return ConstructionOperandGroupParse::NotAGroup;
     }
     match parse() {
