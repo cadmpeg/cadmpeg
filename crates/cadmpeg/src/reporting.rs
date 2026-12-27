@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Human-readable and JSON command-report rendering.
 
+use crate::application::refusal::ApplicationError;
+use anyhow::anyhow;
+use cadmpeg_registry::dialect_provenance;
+use cadmpeg_registry::DialectProvenance;
+use cadmpeg_registry::RegistryLoadError;
 use std::collections::BTreeSet;
 use std::io::{self, Write};
 use std::path::Path;
@@ -14,7 +19,7 @@ use serde::{Serialize, Serializer};
 
 use crate::application::artifact_store::{ReportDestination, SidecarPersistOutcome};
 use crate::application::refusal::ConversionRefusal;
-use crate::application::transcoder::{EmittedArtifact, ExportEmission};
+use crate::transcoder::{EmittedArtifact, ExportEmission};
 
 pub(crate) mod listing;
 
@@ -462,9 +467,6 @@ enum CommandStatus {
 pub(crate) trait ReportBody: Serialize {}
 
 impl ReportBody for Reports<'_> {}
-impl ReportBody for super::InspectPayload<'_> {}
-impl ReportBody for super::DiffReportPayload<'_> {}
-impl ReportBody for crate::measure::MeasurePayload<'_> {}
 impl ReportBody for serde_json::Value {}
 impl<T: ReportBody + ?Sized> ReportBody for &T {}
 
@@ -645,8 +647,7 @@ pub(crate) fn print_decode_report(
         report.depth(),
         report.geometry_transferred()
     )?;
-    let dialects =
-        crate::registry_view::dialect_lines(report.dialects()).map_err(io::Error::other)?;
+    let dialects = crate::reporting::dialect_lines(report.dialects()).map_err(io::Error::other)?;
     for line in listing::collapse_repeats(dialects) {
         writeln!(writer, "{line}")?;
     }
@@ -761,6 +762,170 @@ pub(crate) fn print_check_report(
     writer.flush()
 }
 
+pub(crate) fn report_failure<T>(
+    result: CommandResult<T>,
+    input: &Path,
+    output: Option<&ReportDestination>,
+    command: &'static str,
+    json: bool,
+    dry_run: bool,
+) -> CommandResult<T> {
+    result.inspect_err(|error| {
+        let Some(refusal) = error.refusal() else {
+            if let ApplicationError::Operational(operational) = error {
+                if operational
+                    .downcast_ref::<ReportDestinationRefused>()
+                    .is_none()
+                {
+                    let message = format!("{operational:#}");
+                    write_refusal(
+                        input,
+                        output,
+                        command,
+                        &CommandReportBody::Failed(&message, dry_run).payload(),
+                        json,
+                    );
+                }
+            }
+            return;
+        };
+        let reports = refusal.evidence().reports;
+        if command == "convert" || command == "edit" {
+            let mut stderr = io::stderr();
+            let diagnostics = (|| -> io::Result<()> {
+                if let Some(report) = reports.decode {
+                    print_decode_report(&mut stderr, report, FullReport::of(output))?;
+                    writeln!(stderr)?;
+                }
+                if let Some(report) = reports.check {
+                    print_check_report(&mut stderr, report, FullReport::of(output))?;
+                }
+                Ok(())
+            })();
+            if let Err(error) = diagnostics {
+                eprintln!("warning: could not write command diagnostics: {error}");
+            }
+        } else if command == "check" && !json {
+            if let Some(report) = reports.check {
+                if let Err(error) =
+                    print_check_report(&mut io::stdout(), report, FullReport::of(output))
+                {
+                    eprintln!("warning: could not write check diagnostics: {error}");
+                }
+            }
+        }
+        write_refusal(
+            input,
+            output,
+            command,
+            &CommandReportBody::Refused(refusal, error.load_reports(), dry_run).payload(),
+            json,
+        );
+    })
+}
+
+pub(crate) fn admit_report_destination(
+    report: Option<&ReportDestination>,
+    stdout_advice: Option<&str>,
+) -> Result<(), ApplicationError> {
+    if let (Some(advice), Some(ReportDestination::Stdout)) = (stdout_advice, report) {
+        return Err(report_destination_refused(&anyhow!(
+            "refusing --report -: standard output already receives this command's primary \
+             output; {advice}"
+        )));
+    }
+    Ok(())
+}
+
+pub(crate) const REPORT_ON_STDOUT_ADVICE: &str =
+    "pass --json to write the report to standard output instead of the text";
+
+pub(crate) fn report_destination_refused(error: &anyhow::Error) -> ApplicationError {
+    anyhow::Error::new(ReportDestinationRefused(format!("{error:#}"))).into()
+}
+
+#[derive(Debug)]
+struct ReportDestinationRefused(String);
+
+pub(crate) fn dialect_lines(
+    dialects: Option<&cadmpeg_core::dialect::DialectLayers>,
+) -> Result<Vec<String>, RegistryLoadError> {
+    let Some(dialects) = dialects else {
+        return Ok(Vec::new());
+    };
+    let DialectProvenance {
+        id,
+        read,
+        write_targets,
+        ..
+    } = dialect_provenance(dialects)?;
+    let id = id.as_str().to_owned();
+
+    let mut clauses = Vec::new();
+    if let Some(read) = read {
+        clauses.push(format!("read {read}"));
+    }
+    if !write_targets.is_empty() {
+        let targets = write_targets
+            .iter()
+            .map(|target| suffix(target.id.as_str()))
+            .collect::<Vec<_>>()
+            .join(", ");
+        clauses.push(format!("write targets {targets}"));
+    }
+    let primary = if clauses.is_empty() {
+        format!("dialect: {id}")
+    } else {
+        format!("dialect: {id} — {}", clauses.join(", "))
+    };
+    let mut carried: Vec<(&str, usize)> = Vec::new();
+    for layer in dialects.iter().skip(1) {
+        let dialect = layer.dialect().as_str();
+        match carried.iter_mut().find(|(seen, _)| *seen == dialect) {
+            Some((_, count)) => *count += 1,
+            None => carried.push((dialect, 1)),
+        }
+    }
+    Ok(std::iter::once(primary)
+        .chain(carried.into_iter().map(|(dialect, count)| match count {
+            1 => format!("dialect: {dialect}"),
+            count => format!("dialect: {dialect} ({count} instances)"),
+        }))
+        .collect())
+}
+
+fn suffix(id: &str) -> &str {
+    id.split_once(':').map_or(id, |(_, rest)| rest)
+}
+
+pub(crate) type CommandResult<T> = std::result::Result<T, ApplicationError>;
+
+impl std::fmt::Display for ReportDestinationRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ReportDestinationRefused {}
+
+pub(crate) fn write_refusal<P: crate::reporting::ReportBody>(
+    input: &Path,
+    output: Option<&ReportDestination>,
+    command: &'static str,
+    payload: &Payload<'_, P>,
+    json: bool,
+) {
+    if let Err(error) = crate::reporting::write_payload_report(input, output, command, payload) {
+        eprintln!("warning: could not write {command} refusal report: {error:#}; preserving the original refusal");
+    }
+    if json {
+        match crate::reporting::payload_report_json(command, payload) {
+            Ok(report) => println!("{report}"),
+            Err(error) => eprintln!("warning: could not serialize {command} refusal report: {error:#}; preserving the original refusal"),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::FidelityDiff;
@@ -826,10 +991,10 @@ mod tests {
         let censuses = plan.censuses().to_vec();
         assert_eq!(censuses.len(), 1);
         let destination = dir.path().join("assembly.out");
-        let emission = crate::application::transcoder::emit_export_plan(
+        let emission = crate::transcoder::emit_export_plan(
             plan,
             cadmpeg_registry::Format::Cadir,
-            &crate::application::transcoder::ResolvedDestination::File(destination.clone()),
+            &crate::transcoder::ResolvedDestination::File(destination.clone()),
             &crate::application::document::LoadOrigin::Neutral,
             None,
         )

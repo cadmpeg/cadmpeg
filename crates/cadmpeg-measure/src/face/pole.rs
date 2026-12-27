@@ -4,11 +4,11 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::Coedge;
 
 use crate::bbox::curve_box;
+use crate::boundary::EdgeGeometry;
 use crate::boundary::FaceFrame;
 use crate::canonical::curve::CurveShape;
 use crate::canonical::surface::Chart;
 use crate::context::Eval;
-use crate::edges::EdgeGeometry;
 use crate::failure::Measure;
 use crate::geom::coordinate;
 use crate::region::Region;

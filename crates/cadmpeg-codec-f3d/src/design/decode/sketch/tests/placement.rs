@@ -361,7 +361,8 @@ fn tested_decode_sketch_nurbs(
     payload: &[u8],
     record_at: usize,
 ) -> Option<Result<(SketchCurveGeometry, usize), cadmpeg_core::CodecError>> {
-    crate::design::decode::sketch::decode_sketch_nurbs(payload, record_at)
+    let members = crate::design::decode::sketch::fixed_sketch_nurbs_members(payload, false)?;
+    crate::design::decode::sketch::decode_sketch_nurbs(payload, &members, record_at).transpose()
 }
 
 fn modern_sketch_nurbs_payload() -> Vec<u8> {
@@ -434,7 +435,7 @@ pub(super) fn tested_decode_carried_sketch_nurbs(
     record_at: usize,
 ) -> Option<Result<(SketchCurveGeometry, usize), cadmpeg_core::CodecError>> {
     let members = crate::design::decode::sketch::sketch_nurbs_members(payload, 133)?;
-    crate::design::decode::sketch::decode_carried_sketch_nurbs(payload, &members, record_at)
+    crate::design::decode::sketch::decode_sketch_nurbs(payload, &members, record_at).transpose()
 }
 
 fn nurbs_record_head(class_tag: &str, paired_tag: &str) -> Vec<u8> {

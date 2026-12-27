@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Decode local component-occurrence carriers and their stored placements.
 
+use crate::design::decode::scopes::shared_frames::zeros_in;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
 
@@ -1352,10 +1353,10 @@ impl FixedFrameShape {
         } - shape.short_key_bytes();
         shape.source = match frame.get(source_at)? {
             0 => None,
-            1 if frame
-                .get(source_at + MARKED_U64..source_at + SOURCE_REFERENCE_BYTES)?
-                .iter()
-                .all(|byte| *byte == 0) =>
+            1 if zeros_in(
+                frame,
+                source_at + MARKED_U64..source_at + SOURCE_REFERENCE_BYTES,
+            ) =>
             {
                 Some(std::num::NonZeroU64::new(View::u64_le_at(
                     frame,

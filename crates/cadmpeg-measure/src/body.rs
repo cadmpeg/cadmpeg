@@ -15,8 +15,9 @@ use crate::failure::Outcome;
 use volume::{Member, VolumeInput};
 
 use crate::aggregate::{BoxUnion, ReadingSum};
-use crate::edges::EdgeGeometry;
-use crate::face::{box_value, FaceResult};
+use crate::boundary::EdgeGeometry;
+use crate::edges::box_value;
+use crate::face::FaceResult;
 use crate::geom::Aabb;
 use crate::owners::Owners;
 use crate::reason::{CaveatCode, UnavailableReason};
@@ -36,7 +37,7 @@ pub(crate) struct BodyInput<'a, 'ir> {
     pub(crate) edges: &'a FastMap<&'ir str, EdgeGeometry<'ir>>,
     pub(crate) origins: &'a FastMap<&'ir str, Point3>,
     pub(crate) placements: &'a FastMap<&'ir str, Outcome<Placement>>,
-    pub(crate) density: Option<crate::session::Density>,
+    pub(crate) density: Option<crate::body::Density>,
 }
 
 impl<'a> BodyInput<'a, '_> {
@@ -439,5 +440,25 @@ pub(crate) fn closure<'ir>(
     Closure {
         open,
         natural_edge_faces,
+    }
+}
+
+/// A material density in kilograms per cubic metre: finite and positive.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Density(f64);
+
+impl Density {
+    /// The density `kilograms_per_cubic_metre`, absent unless it is finite
+    /// and positive.
+    #[must_use]
+    pub fn new(kilograms_per_cubic_metre: f64) -> Option<Self> {
+        (kilograms_per_cubic_metre.is_finite() && kilograms_per_cubic_metre > 0.0)
+            .then_some(Self(kilograms_per_cubic_metre))
+    }
+
+    /// The density in kilograms per cubic metre.
+    #[must_use]
+    pub const fn get(self) -> f64 {
+        self.0
     }
 }

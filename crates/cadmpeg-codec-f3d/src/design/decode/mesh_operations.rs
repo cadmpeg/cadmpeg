@@ -3,6 +3,7 @@
 use super::mesh;
 use super::meta::CachedDesignPrimaryFrame;
 use crate::container::ContainerScan;
+use crate::design::decode::scopes::shared_frames::zeros_in;
 use crate::layout::indexed_design_record_header as header;
 use crate::layout::mesh_operation_group_prefix as group;
 use crate::layout::mesh_operation_scope_prefix as prefix;
@@ -817,10 +818,7 @@ pub(crate) fn read_scope(
     kind: MeshOperationKind,
     scope: &[u8],
 ) -> Result<MeshOperationScope, MeshOperationFraming> {
-    if scope
-        .get(prefix::ZERO_RUN_9..prefix::FLAG)
-        .is_none_or(|run| run.iter().any(|byte| *byte != 0))
-    {
+    if !zeros_in(scope, prefix::ZERO_RUN_9..prefix::FLAG) {
         return Err(MeshOperationFraming("scope zero run"));
     }
     let mut cursor = Cursor {
@@ -1062,10 +1060,7 @@ impl<'a> MeshOperationRecords<'a> {
         source: SourceRecord,
     ) -> Result<&'a [u8], MeshOperationFraming> {
         let record = self.source_record(record_index, field, source)?.window();
-        if record
-            .get(member::ZERO_RUN_10..member::BODY_REFERENCE)
-            .is_none_or(|run| run.iter().any(|byte| *byte != 0))
-        {
+        if !zeros_in(record, member::ZERO_RUN_10..member::BODY_REFERENCE) {
             return Err(MeshOperationFraming(field));
         }
         Ok(record)

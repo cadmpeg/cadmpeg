@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parse dimension recipe, locus, and annotation frames.
 
+use crate::design::decode::scopes::shared_frames::zeros_in;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::index_from_u32;
 
@@ -286,7 +287,7 @@ pub(super) struct AdjacentRecipes {
 
 pub(super) fn adjacent_recipes(prefix: &[u8]) -> Option<AdjacentRecipes> {
     const RUNS_AT: usize = 10;
-    if prefix.get(..RUNS_AT)?.iter().any(|byte| *byte != 0) {
+    if !zeros_in(prefix, 0..RUNS_AT) {
         return None;
     }
     let (repeated, repeated_first, at) = consecutive_reference_run(prefix, RUNS_AT)?;
@@ -336,10 +337,7 @@ pub(crate) fn decode_recipe_references(
     prefix: &[u8],
     prefix_offset: u64,
 ) -> Vec<cadmpeg_f3d_native::records::dimensions::DesignRecipeReference> {
-    if prefix
-        .get(..10)
-        .is_none_or(|bytes| bytes.iter().any(|byte| *byte != 0))
-    {
+    if !zeros_in(prefix, 0..10) {
         return Vec::new();
     }
     let runs = adjacent_recipes(prefix).map_or(0, |adjacent| adjacent.len);
@@ -591,9 +589,7 @@ pub(crate) fn is_standard_recipe_reference_frame(prefix: &[u8]) -> bool {
 }
 
 fn recipe_prefix_form(prefix: &[u8]) -> Option<u32> {
-    let headed = prefix
-        .get(..10)
-        .is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
+    let headed = zeros_in(prefix, 0..10)
         && View::u32_le_at(prefix, 10) == Some(1)
         && View::u32_le_at(prefix, 18).is_some_and(|value| value != 0);
     View::u32_le_at(prefix, grouped_recipe::GROUP_COUNT).filter(|_| headed)

@@ -7,6 +7,7 @@
 
 mod frames;
 
+use crate::design::decode::scopes::shared_frames::zeros_in;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
@@ -693,11 +694,7 @@ fn parse_mesh_body_record(
         } else {
             mesh_body::ZERO_RUN_10..mesh_body::ZERO_RUN_10 + 10
         };
-        record
-            .get(zero_run)?
-            .iter()
-            .all(|byte| *byte == 0)
-            .then_some(())?;
+        zeros_in(record, zero_run).then_some(())?;
         let layout = MeshBodyLayout::of(flagged && !version_six);
         let transform = mesh_body_transform(record, layout)?;
         let words = mesh_body_words(record, flagged)?;
@@ -858,12 +855,7 @@ fn parse_variable_mesh_body_at(
         } else {
             mesh_body::ZERO_RUN_10..mesh_body::ZERO_RUN_10 + 10
         };
-        let mut view = View::over_retained(record);
-        view.seek(zero_run.start)?;
-        view.take(zero_run.len())?
-            .iter()
-            .all(|byte| *byte == 0)
-            .then_some(())?;
+        zeros_in(record, zero_run).then_some(())?;
         let shifted = flagged && frame.design_type.version != 6;
         let mut at = first_presence;
         let mut presence = [0_u64; 2];
@@ -981,11 +973,7 @@ fn parse_mesh_collection_record(
     let counted_bodies =
         counted_local_record_indices(record, prefix_len + mesh_collection_base::BODY_COUNT);
     let parsed = (|| {
-        record
-            .get(zero_run)?
-            .iter()
-            .all(|byte| *byte == 0)
-            .then_some(())?;
+        zeros_in(record, zero_run).then_some(())?;
         (record.get(constant_at..texture_at) == Some(&[1, 1])).then_some(())?;
         let first_count =
             usize::try_from(View::u32_le_at(record, mesh_collection::BODY_COUNT)?).ok()?;

@@ -2,6 +2,7 @@
 //! Retain placement construction members by semantic type registration.
 
 use crate::container::ContainerScan;
+use crate::design::decode::scopes::shared_frames::zeros;
 use crate::layout::placement_indexed_prefix as long;
 use crate::loss::named_records::NamedRecords;
 use crate::metastream::primary_record_frames;
@@ -79,14 +80,8 @@ impl DecodedPlacements {
 
 fn prefix(mut view: View<'_>, length: usize) -> Option<View<'_>> {
     let start = view.start();
-    let zeros = view.child(
-        start.checked_add(long::ZERO_PREFIX)?,
-        start.checked_add(length)?,
-    )?;
-    if !zeros.window().iter().all(|value| *value == 0) {
-        return None;
-    }
-    view.seek(start.checked_add(length)?)?;
+    view.seek(start.checked_add(long::ZERO_PREFIX)?)?;
+    zeros(&mut view, length.checked_sub(long::ZERO_PREFIX)?)?;
     Some(view)
 }
 

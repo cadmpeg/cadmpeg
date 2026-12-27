@@ -25,7 +25,6 @@ impl TextRecordCase {
             self.record_index,
             0,
         )
-        .unwrap()
         .unwrap_or_else(|| panic!("{}", self.label))
     }
 }
@@ -84,6 +83,5 @@ pub(crate) fn neutral_text_record() -> cadmpeg_f3d_native::records::sketch_geome
         20,
         20,
     )
-    .unwrap()
     .unwrap()
 }
