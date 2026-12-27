@@ -395,4 +395,20 @@ mod tests {
         assert_eq!(nodes[7].name.as_deref(), Some("Feature 108"));
         assert!(nodes.iter().all(|node| !node.record.ends_with("-11")));
     }
+
+    #[test]
+    fn repeated_participant_ordinal_is_emitted_once_and_keeps_origin_holder() {
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
+        let mut design = inventory();
+        design.labels[0] = test_label(0, 2, class_id(), &[2, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+        let nodes = nodes(&ctx, &design).expect("datum nodes");
+        let unique_ids: HashSet<_> = nodes.iter().map(|node| &node.id).collect();
+        assert_eq!(unique_ids.len(), nodes.len(), "duplicate FeatureId emitted");
+        assert_eq!(nodes.len(), 9);
+        for node in &nodes[..7] {
+            assert_eq!(node.holder, WorkGeometryHolder::OriginFolder);
+        }
+    }
 }

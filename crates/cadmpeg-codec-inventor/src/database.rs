@@ -727,6 +727,55 @@ mod tests {
     }
 
     #[test]
+    fn schema_26_unframed_detail_names_the_schema_26_grammar() {
+        let mut bytes = database_fixture();
+        bytes[16..20].copy_from_slice(&26_u32.to_le_bytes());
+        let mut extension = Vec::new();
+        push_version(&mut extension, 1);
+        extension.extend_from_slice(&0_u64.to_le_bytes());
+        push_version(&mut extension, 10);
+        push_fields(&mut extension, "u64:19 33*16 u16:0 u32:1 u32:2");
+        push_utf16(&mut extension, "12");
+        extension.extend_from_slice(&0_u64.to_le_bytes());
+        push_utf16(&mut extension, "synthetic path");
+        push_u32(&mut extension, 1);
+        push_u32(&mut extension, 0);
+        push_u32(&mut extension, 0);
+        push_u32(&mut extension, 0);
+        extension.extend_from_slice(&band_registry_fixture(4));
+        extension.push(0xff);
+        bytes.extend_from_slice(&extension);
+        with_context(&bytes, |ctx| {
+            let DatabaseHeader::Unframed { schema, detail, .. } =
+                parse_database(ctx, &bytes).expect("trailing byte yields unframed header")
+            else {
+                panic!("expected unframed schema 26 database");
+            };
+            let message = DatabaseHeader::unframed_detail(schema, &detail);
+            assert!(
+                message.contains("schema 26 grammar"),
+                "expected schema 26 grammar in message: {message}"
+            );
+        });
+    }
+
+    #[test]
+    fn registry_node_count_above_limit_is_not_implemented_or_truncated() {
+        let bytes = registry_fixture(&[1_000_002]);
+        with_context(&bytes, |ctx| {
+            let err = parse_registry(ctx, &bytes, RseSchema::SCHEMA_31)
+                .expect_err("node count above limit must fail");
+            assert!(
+                matches!(
+                    err,
+                    CodecError::Truncated { .. } | CodecError::NotImplemented(_)
+                ),
+                "expected Truncated or NotImplemented, got {err:?}"
+            );
+        });
+    }
+
+    #[test]
     fn revision_selector_framing_preserves_short_and_long_payload_bytes() {
         for selector in [0, 1, 2, u8::MAX] {
             let mut bytes = Vec::new();

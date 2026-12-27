@@ -2856,5 +2856,22 @@ mod tests {
         assert_eq!(projection.reads[0].formula.text, "2");
     }
 
+    #[test]
+    fn cyclic_expression_leaves_valid_parameter_projected() {
+        let kinds = vec![
+            leaf(6.0),
+            PmDcExpressionKind::Unary {
+                operation: PmDcUnaryOperation::Parentheses,
+                operand: formula_node(1),
+            },
+        ];
+        let inventory = formula_inventory(kinds, &[formula_node(0), formula_node(1)]);
+        let projection = project(&DecodePolicy::service(), &inventory)
+            .expect("one cyclic formula must not abort the entire decode");
+        assert_eq!(projection.reads.len(), 1);
+        assert_eq!(projection.reads[0].name, "p0");
+        assert_eq!(projection.unresolved, 1);
+    }
+
     mod display_units;
 }
