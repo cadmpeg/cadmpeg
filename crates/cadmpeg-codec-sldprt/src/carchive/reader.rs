@@ -5,6 +5,11 @@
 //! ...), which take an absolute offset: a range past the end compares unequal
 //! rather than failing, while an index past the end fails.
 
+use crate::word::word_at;
+use crate::word::Word;
+use crate::word::CLASS_TAG_BIT;
+use crate::word::LONG_CLASS_TAG_BIT;
+use crate::word::LONG_TAG_WORD;
 use cadmpeg_core::text::lower_hex;
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
@@ -13,11 +18,10 @@ use std::sync::Arc;
 use cadmpeg_container::compression::inflate_zlib_exact_owned;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ExpandSpec, ResourceLimit, View};
 
-use super::declaration::declaration_at;
 use super::layered_map::LayeredMap;
-use super::word::{word_at, Word, CLASS_TAG_BIT, LONG_CLASS_TAG_BIT, LONG_TAG_WORD};
 use crate::archive::clipped;
 use crate::axis_tail::AxisTail;
+use crate::declaration::declaration_at;
 use crate::framed_string::{text_range, utf16_units, MARKER};
 use crate::layout::stream_end_trailer;
 use crate::sole::sole;
@@ -487,16 +491,6 @@ pub(crate) struct WalkedFaceHop {
 }
 
 impl WalkedFaceHop {
-    pub(crate) fn list(&self) -> Option<Vec<u32>> {
-        use crate::resolved_features::hops::{face_id_list, wrapper_list};
-        match &self.wraps {
-            None => face_id_list(&self.class, self.fid, self.ts, &self.own),
-            Some((inner, words)) => {
-                wrapper_list(&self.class, self.fid, self.ts, words, &inner.list()?)
-            }
-        }
-    }
-
     pub(crate) fn names_edge(&self) -> bool {
         self.class.ends_with(EDGE_IDENTITY_SUFFIX)
             || self.class == PROJECTED_LINE_IDENTITY
@@ -505,19 +499,6 @@ impl WalkedFaceHop {
                     .wraps
                     .as_ref()
                     .is_some_and(|(inner, _)| inner.names_edge()))
-    }
-
-    pub(crate) fn unlisted(&self) -> bool {
-        use crate::resolved_features::hops::{listed_class, own_words};
-        let listed = match &self.wraps {
-            None => own_words(&self.class).is_some(),
-            Some(_) => listed_class(&self.class),
-        };
-        !listed
-            || self
-                .wraps
-                .as_ref()
-                .is_some_and(|(inner, _)| inner.unlisted())
     }
 }
 

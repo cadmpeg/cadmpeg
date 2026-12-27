@@ -2,7 +2,9 @@
 //! Piecewise parametric spline projection.
 
 use super::free_edge::{FreeEdge, FreeSpan};
-use super::geometry::{entry_transform, source_object, DeclaredInterval, WireProjectionOutcome};
+use super::geometry::{
+    entry_transform, points_coincide, source_object, DeclaredInterval, WireProjectionOutcome,
+};
 use cadmpeg_ir::unknown::part::Cause;
 
 use crate::directory::DirectoryEntry;
@@ -23,7 +25,7 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
 use std::collections::BTreeSet;
 
-const EPS_SPLINE_DEGENERATE: f64 = 1.0e-10;
+const EPS_SPLINE_JOINT_ROUNDING: f64 = 1.0e-10;
 
 // resource-cap: MAX_SPLINE_SEGMENTS = 2
 const MAX_SPLINE_SEGMENTS: usize = 100_000;
@@ -110,20 +112,15 @@ fn intervals_overlap(left: IntervalVector, right: IntervalVector) -> bool {
         .all(|(left, right)| left.overlaps(right))
 }
 
-fn points_within_resolution(left: Point3, right: Point3, resolution: f64) -> bool {
-    let distance = left.distance(right);
-    if resolution == 0.0 {
-        distance == 0.0
-    } else {
-        distance < resolution
-    }
-}
-
-fn surface_point_close(left: Point3, right: Point3) -> bool {
-    let close = |left: f64, right: f64| {
-        (left - right).abs() <= left.abs().max(right.abs()).max(1.0) * EPS_SPLINE_DEGENERATE
-    };
-    close(left.x, right.x) && close(left.y, right.y) && close(left.z, right.z)
+/// Whether the end of one piece and the start of the next are one point: the
+/// Global resolution does not tell them apart, or they differ only by the
+/// rounding of the power series that gives the end.
+fn pieces_meet(end: Point3, start: Point3, resolution: f64) -> bool {
+    let rounding = [end.x, end.y, end.z]
+        .into_iter()
+        .fold(1.0, |extent: f64, value| extent.max(value.abs()))
+        * EPS_SPLINE_JOINT_ROUNDING;
+    points_coincide(end, start, resolution) || end.distance(start) <= rounding
 }
 
 fn power_to_bezier(coefficients: [f64; 4], width: f64) -> [f64; 4] {
@@ -424,9 +421,9 @@ pub(super) fn project(
                 break;
             };
             // GE-03: IGES §2.2.4.3.19 supplies the positional comparison only.
-            if previous_terminal_point.is_some_and(|previous| {
-                !points_within_resolution(previous.get(), start_point.get(), resolution)
-            }) {
+            if previous_terminal_point
+                .is_some_and(|previous| !pieces_meet(previous.get(), start_point.get(), resolution))
+            {
                 continuous = false;
                 break;
             }
@@ -847,7 +844,11 @@ pub(super) fn project(
                         let v_index = v_patch * 3 + v_local;
                         let index = u_index * v_count + v_index;
                         if grid[index].is_some_and(|existing: FinitePoint3| {
-                            !surface_point_close(existing.get(), point.get())
+                            !pieces_meet(
+                                existing.get(),
+                                point.get(),
+                                global.minimum_resolution_mm(),
+                            )
                         }) {
                             valid = false;
                             break 'patches;

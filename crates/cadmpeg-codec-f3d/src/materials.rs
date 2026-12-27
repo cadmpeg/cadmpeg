@@ -2829,12 +2829,9 @@ fn resolve_body_physical_materials(
             materials_by_id
                 .entry(material_id.clone())
                 .or_insert_with(|| PhysicalMaterial {
-                    id: material_id.clone(),
                     name: phys_def.name.clone(),
                     density: phys_def.density,
-                    static_friction: None,
-                    dynamic_friction: None,
-                    restitution: None,
+                    ..PhysicalMaterial::new(material_id.clone())
                 });
             let mass_id = cadmpeg_f3d_native::ids::body_mass_properties_id(&body);
             mass_by_body

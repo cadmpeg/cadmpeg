@@ -1,6 +1,7 @@
 //! Marker-to-sketch transform selection.
 
 use super::grid::{located, quantize, GridCoordinate, GridPoint};
+use crate::frame::Frame;
 use crate::sole::sole;
 
 use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition};
@@ -10,7 +11,6 @@ use cadmpeg_ir::design::stated_relation::{CurvePoint, SketchLocus};
 use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::math::Point2;
 
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
 use std::hash::BuildHasher;
@@ -18,8 +18,6 @@ use std::hash::BuildHasher;
 const EPS_TRANSFORMS_AXIS_ALIGNED_SKETCH_FRAME_MARKER_TRANSFORM_E8: f64 = 1.0e-8;
 const EPS_TRANSFORMS_AFFINE_SKETCH_FRAME_MARKER_TRANSFORM_E8: f64 = 1.0e-8;
 const EPS_TRANSFORMS_DIMENSIONED_CIRCLE_SURFACE_TRANSFORMS_E8: f64 = 1.0e-8;
-
-pub(crate) type Frame = (FinitePoint3, FiniteVector3, FiniteVector3);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct MarkerTransform {

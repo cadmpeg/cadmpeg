@@ -4,18 +4,22 @@
 use super::curve_conversion::angularly_equal;
 use super::geometry::{
     curve_geometry_coplanar, entry_transform, linear_nurbs_points,
-    planar_polyline_has_self_intersection, plane_coordinates, resolve_transform, PlanarPairBudget,
-    ProjectionOutcome, TransformFailure, TransformResolutionError,
+    planar_polyline_has_self_intersection, plane_coordinates, points_coincide, resolve_transform,
+    PlanarPairBudget, ProjectionOutcome, TransformFailure, TransformResolutionError,
 };
 use super::trimming::winding::{closed_curve_winding, BoundaryWinding};
 use super::{existing_pointer, point_position};
-use crate::directory::{DirectoryEntry, Hierarchy, Subordinate, UseFlag};
+use crate::directory::{
+    negated_sequence, negated_text_font, stated_sequence, stated_target, DirectoryEntry, Hierarchy,
+    Subordinate, UseFlag,
+};
 use crate::global::{GlobalTable, MatrixContext, ProjectedGlobal};
 use crate::parameter::attribute_table;
 use crate::parameter::{
-    connect_node_layout, signal_string_layout, text_node_layout, ParameterRecord, TokenValue,
-    TrailingPointerAnalysis,
+    connect_node_layout, pointer_owners, signal_string_layout, text_node_layout, trailing_groups,
+    ParameterRecord, ResolvedGroups, TokenValue, TrailingPointerAnalysis,
 };
+use crate::profile::{assembly_item_type, dimension_type, group_type, solid_instance_target_type};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::graph::keyed_cycles;
 use cadmpeg_core::CodecError;
@@ -23,7 +27,7 @@ use cadmpeg_ir::draft::{CommitSession, ModelDraft};
 use cadmpeg_ir::geometry::{
     nurbs::NurbsCurve, parallel, SolvedCurveGeometry, SolvedSurfaceGeometry,
 };
-use cadmpeg_ir::ids::{CurveId, FaceId};
+use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
@@ -104,14 +108,8 @@ fn subfigure_definition_label_display_valid(
 ) -> bool {
     entry.label_display.is_none_or(|pointer| {
         pointer == 0
-            || u32::try_from(pointer)
-                .ok()
-                .filter(|sequence| sequence % 2 == 1)
-                .is_some_and(|sequence| {
-                    entries
-                        .get(&sequence)
-                        .is_some_and(|target| target.entity_type == 402 && target.form == 5)
-                })
+            || stated_target(pointer, entries)
+                .is_some_and(|target| target.entity_type == 402 && target.form == 5)
     })
 }
 
@@ -160,7 +158,7 @@ pub(crate) fn array_base_type(entity_type: i64, form: i64) -> bool {
             | 308
             | 412
             | 414
-    ) || (entity_type == 402 && matches!(form, 1 | 7 | 14 | 15))
+    ) || group_type(entity_type, form)
 }
 
 pub(crate) fn signal_string_geometry_target(entity_type: i64, form: i64) -> bool {
@@ -253,8 +251,7 @@ fn flow_connection_target_valid(
     }
     target.entity_type == 132
         || (!matches!(global_table, GlobalTable::V4_0)
-            && target.entity_type == 402
-            && matches!(target.form, 1 | 7 | 14 | 15))
+            && group_type(target.entity_type, target.form))
 }
 
 fn flow_display_target_valid(
@@ -319,17 +316,12 @@ fn array_mask_valid(
         }
 }
 
-fn has_association_back_pointer(
+pub(super) fn has_association_back_pointer(
     record: &ParameterRecord,
     group_sequence: u32,
     trailing_pointer_analysis: &BTreeMap<u32, TrailingPointerAnalysis>,
 ) -> bool {
-    trailing_pointer_analysis
-        .get(&record.directory_sequence)
-        .and_then(|analysis| match analysis {
-            TrailingPointerAnalysis::Unambiguous(groups) => Some(groups),
-            _ => None,
-        })
+    trailing_groups(trailing_pointer_analysis, record.directory_sequence)
         .is_some_and(|groups| groups.associations().contains(&group_sequence))
 }
 
@@ -339,12 +331,7 @@ fn legacy_primary_end_valid(
     trailing_pointer_analysis: &BTreeMap<u32, TrailingPointerAnalysis>,
 ) -> bool {
     record.parameter_end() == primary_end
-        || trailing_pointer_analysis
-            .get(&record.directory_sequence)
-            .and_then(|analysis| match analysis {
-                TrailingPointerAnalysis::Unambiguous(groups) => Some(groups),
-                _ => None,
-            })
+        || trailing_groups(trailing_pointer_analysis, record.directory_sequence)
             .is_some_and(|groups| groups.token_start == primary_end)
 }
 
@@ -398,16 +385,8 @@ fn negative_font_pointer_valid(
 ) -> bool {
     match record.integer_or(index, 1) {
         Some(value) if value > 0 => true,
-        Some(value) if value < 0 => value
-            .checked_neg()
-            .and_then(|value| u32::try_from(value).ok())
-            .is_some_and(|sequence| {
-                sequence % 2 == 1
-                    && entries
-                        .get(&sequence)
-                        .is_some_and(|target| target.entity_type == 310 && target.form == 0)
-            }),
-        _ => false,
+        Some(value) => negated_text_font(value, entries),
+        None => false,
     }
 }
 
@@ -511,10 +490,7 @@ fn attribute_value_valid(
         | (1, Some(TokenValue::Integer(_)))
         | (3, Some(TokenValue::String(_))) => true,
         (2, Some(TokenValue::Integer(_) | TokenValue::Real(_))) => record.number(index).is_some(),
-        (4, Some(TokenValue::Integer(value))) => u32::try_from(*value)
-            .ok()
-            .filter(|sequence| sequence % 2 == 1)
-            .is_some_and(|sequence| entries.contains_key(&sequence)),
+        (4, Some(TokenValue::Integer(value))) => stated_target(*value, entries).is_some(),
         (6, Some(TokenValue::Integer(value))) => matches!(*value, 0..=1),
         _ => false,
     }
@@ -713,10 +689,6 @@ fn generic_property_value_valid(
             .is_some_and(|value| matches!(value, 0..=1)),
         _ => false,
     }
-}
-
-fn dimension_entity_type(entity_type: i64) -> bool {
-    matches!(entity_type, 202 | 206 | 216 | 218 | 220 | 222)
 }
 
 fn closure_owner_dimension(entity_type: i64) -> Option<usize> {
@@ -1040,6 +1012,7 @@ fn predefined_associativity_valid(
     entries: &BTreeMap<u32, &DirectoryEntry>,
     records: &BTreeMap<u32, &ParameterRecord>,
     trailing_pointer_analysis: &BTreeMap<u32, TrailingPointerAnalysis>,
+    association_owners: &BTreeMap<u32, Vec<u32>>,
 ) -> bool {
     let end = record.parameter_end();
     match entry.form {
@@ -1150,15 +1123,16 @@ fn predefined_associativity_valid(
                             .all(|offset| existing_pointer(record, 4 + offset, entries).is_some())
                 })
                 && dimension.is_some_and(|sequence| {
-                    entries.get(&sequence).is_some_and(|target| {
-                        matches!(target.entity_type, 202 | 206 | 216 | 218 | 220 | 222)
-                    }) && records.get(&sequence).is_some_and(|member| {
-                        has_association_back_pointer(
-                            member,
-                            entry.sequence,
-                            trailing_pointer_analysis,
-                        )
-                    })
+                    entries
+                        .get(&sequence)
+                        .is_some_and(|target| dimension_type(target.entity_type))
+                        && records.get(&sequence).is_some_and(|member| {
+                            has_association_back_pointer(
+                                member,
+                                entry.sequence,
+                                trailing_pointer_analysis,
+                            )
+                        })
                 })
         }
         16 => {
@@ -1228,18 +1202,15 @@ fn predefined_associativity_valid(
                     .unwrap_or_default();
                 arrow_count != 2 || geometry_count == Some(2)
             });
-            let mut back_pointer_owners = records.iter().filter_map(|(sequence, owner)| {
-                has_association_back_pointer(owner, entry.sequence, trailing_pointer_analysis)
-                    .then_some(*sequence)
-            });
             record.integer(1) == Some(1)
                 && orientation_valid
                 && angle_valid
                 && geometry_valid
                 && arrow_cardinality_valid
                 && dimension.is_some_and(|dimension| {
-                    back_pointer_owners.next() == Some(dimension)
-                        && back_pointer_owners.next().is_none()
+                    association_owners
+                        .get(&entry.sequence)
+                        .is_some_and(|owners| owners[..] == [dimension])
                 })
                 && entry.status.is_physically_dependent()
         }
@@ -1269,15 +1240,10 @@ fn planes_are_coplanar(
         .is_some_and(|(_, distance)| distance.abs() <= resolution)
 }
 
-fn points_coincident(left: Point3, right: Point3, resolution: f64) -> bool {
-    let distance = left.distance(right);
-    distance == 0.0 || (resolution > 0.0 && distance < resolution)
-}
-
 fn linear_nurbs_is_simple_closed(
     nurbs: &NurbsCurve,
     parameter_range: [f64; 2],
-    context: PlaneBoundarySimplicity<'_, '_, '_>,
+    context: PlaneBoundarySimplicity<'_, '_>,
 ) -> Result<bool, PlaneBoundaryError> {
     let Some(points) =
         linear_nurbs_points(nurbs, parameter_range, |weight| weight <= 0.0, context.ctx)?
@@ -1301,11 +1267,11 @@ fn linear_nurbs_is_simple_closed(
 
 fn closed_points_are_simple(
     points: &[Point3],
-    context: PlaneBoundarySimplicity<'_, '_, '_>,
+    context: PlaneBoundarySimplicity<'_, '_>,
 ) -> Result<bool, PlaneBoundaryError> {
     let resolution = context.resolution;
     if points.len() < 3
-        || !points_coincident(points[0], *points.last().unwrap_or(&points[0]), resolution)
+        || !points_coincide(points[0], *points.last().unwrap_or(&points[0]), resolution)
     {
         return Ok(false);
     }
@@ -1313,7 +1279,7 @@ fn closed_points_are_simple(
         return Err(PlaneBoundaryError::PairLimit);
     }
     if super::geometry::closed_polyline_has_duplicate(points, |left, right| {
-        points_coincident(*left, *right, resolution)
+        points_coincide(*left, *right, resolution)
     }) {
         return Ok(false);
     }
@@ -1338,11 +1304,10 @@ fn analytic_curve_is_simple_closed(
 }
 
 #[derive(Clone, Copy)]
-struct PlaneBoundarySimplicity<'index, 'ir, 'ctx> {
-    index: &'index ModelIndex<'ir>,
+struct PlaneBoundarySimplicity<'pass, 'ctx> {
     plane: (Point3, Vector3),
     resolution: f64,
-    pairs: &'index PlanarPairBudget,
+    pairs: &'pass PlanarPairBudget,
     transform: Transform,
     ctx: &'ctx DecodeContext<'ctx>,
 }
@@ -1355,10 +1320,9 @@ struct PlaneBoundaryRules<'pass> {
 
 fn bounded_plane_curve_is_simple(
     geometry: &SolvedCurveGeometry,
-    context: PlaneBoundarySimplicity<'_, '_, '_>,
+    context: PlaneBoundarySimplicity<'_, '_>,
     source_is_certified_simple: bool,
     parameter_range: Option<[f64; 2]>,
-    active: &mut BTreeSet<CurveId>,
 ) -> Result<bool, PlaneBoundaryError> {
     let _nested = context.ctx.enter_nested("iges plane boundary simplicity")?;
     match geometry {
@@ -1366,38 +1330,8 @@ fn bounded_plane_curve_is_simple(
         | SolvedCurveGeometry::Line(_)
         | SolvedCurveGeometry::Parabola(_)
         | SolvedCurveGeometry::Hyperbola(_)
+        | SolvedCurveGeometry::Composite { .. }
         | SolvedCurveGeometry::Unknown { .. } => Ok(false),
-        SolvedCurveGeometry::Composite {
-            segments,
-            self_intersect,
-        } => {
-            if self_intersect != &Some(false) {
-                return Ok(false);
-            }
-            for segment in segments {
-                let Some(curve) = context
-                    .index
-                    .curves(segment.curve.as_str(), cadmpeg_ir::index::StandardIndex)
-                else {
-                    return Ok(false);
-                };
-                if active.contains(&segment.curve) {
-                    return Ok(false);
-                }
-                let active_id = segment.curve.clone();
-                active.insert(active_id);
-                let Some(geometry) = curve.geometry.solved() else {
-                    active.remove(&segment.curve);
-                    return Ok(false);
-                };
-                let valid = bounded_plane_curve_is_simple(geometry, context, false, None, active);
-                active.remove(&segment.curve);
-                if !valid? {
-                    return Ok(false);
-                }
-            }
-            Ok(true)
-        }
         SolvedCurveGeometry::Transformed(placed) => {
             let Ok(transform) = context.transform.compose(*placed.transform()) else {
                 return Ok(false);
@@ -1410,7 +1344,6 @@ fn bounded_plane_curve_is_simple(
                 },
                 source_is_certified_simple,
                 parameter_range,
-                active,
             )
         }
         SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_) => {
@@ -1487,26 +1420,6 @@ impl PlaneBoundaryError {
             Self::Resource(error) => return Err(error),
         })
     }
-
-    fn legacy_message(self) -> Result<&'static str, CodecError> {
-        Ok(match self {
-            Self::MissingEdge => "legacy single-parent plane boundary was not projected",
-            Self::MissingCurve | Self::MissingCurveCarrier => {
-                "legacy single-parent plane boundary carrier is invalid"
-            }
-            Self::NotSimple => {
-                "legacy single-parent plane boundary is not proven simple, degenerate, cyclic, or self-intersecting"
-            }
-            Self::PairLimit => {
-                "legacy single-parent plane boundary simplicity check does not fit the pass's remaining MAX_PLANAR_POINT_PAIRS allowance"
-            }
-            Self::NotCoplanar => "legacy single-parent plane boundary does not lie in the plane",
-            Self::MissingStart => "legacy single-parent boundary start vertex is missing",
-            Self::MissingEnd => "legacy single-parent boundary end vertex is missing",
-            Self::NotClosed => "legacy single-parent plane boundary is not closed",
-            Self::Resource(error) => return Err(error),
-        })
-    }
 }
 
 impl From<CodecError> for PlaneBoundaryError {
@@ -1571,26 +1484,20 @@ fn plane_boundary(
     let source_is_certified_simple = entries
         .get(&boundary_sequence)
         .is_some_and(|entry| entry.entity_type == 106 && entry.form == 63);
-    let mut active = BTreeSet::new();
-    let active_id = curve_id.clone();
-    if !active.insert(active_id)
-        || !bounded_plane_curve_is_simple(
-            geometry,
-            PlaneBoundarySimplicity {
-                index,
-                plane,
-                resolution,
-                pairs: rules.pairs,
-                transform: Transform::identity(),
-                ctx,
-            },
-            source_is_certified_simple,
-            source_edge
-                .param_range()
-                .map(cadmpeg_ir::units::FiniteVector::get),
-            &mut active,
-        )?
-    {
+    if !bounded_plane_curve_is_simple(
+        geometry,
+        PlaneBoundarySimplicity {
+            plane,
+            resolution,
+            pairs: rules.pairs,
+            transform: Transform::identity(),
+            ctx,
+        },
+        source_is_certified_simple,
+        source_edge
+            .param_range()
+            .map(cadmpeg_ir::units::FiniteVector::get),
+    )? {
         return Err(PlaneBoundaryError::NotSimple);
     }
     if !curve_geometry_coplanar(
@@ -1612,7 +1519,7 @@ fn plane_boundary(
         .end()
         .and_then(|vertex| point_position(index, vertex).map(FinitePoint3::get))
         .ok_or(PlaneBoundaryError::MissingEnd)?;
-    if start.distance(end) > resolution {
+    if !points_coincide(start, end, resolution) {
         return Err(PlaneBoundaryError::NotClosed);
     }
     let winding = match source_edge.param_range() {
@@ -1858,7 +1765,7 @@ fn legacy_single_parent_face(
             rules,
             ctx,
         )
-        .map_err(|error| match error.legacy_message() {
+        .map_err(|error| match error.message() {
             Ok(message) => LegacyPlaneError::Invalid(message),
             Err(resource) => LegacyPlaneError::Resource(resource),
         })?;
@@ -1975,56 +1882,20 @@ fn state_holes_unstated(candidate: &mut ModelDraft) {
     }
 }
 
-enum FlowPointer {
-    Null,
-    Sequence(u32),
-}
-
-fn read_flow_pointer(
-    record: &ParameterRecord,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
-    cursor: &mut usize,
-    nullable: bool,
-) -> Option<FlowPointer> {
-    let raw = record.integer(*cursor)?;
-    let index = *cursor;
-    *cursor = cursor.checked_add(1)?;
-    if nullable && raw == 0 {
-        return Some(FlowPointer::Null);
-    }
-    existing_pointer(record, index, entries).map(FlowPointer::Sequence)
-}
-
-fn read_flow_required_pointers(
-    record: &ParameterRecord,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
-    cursor: &mut usize,
-    count: usize,
-) -> Option<Vec<u32>> {
-    (0..count)
-        .map(
-            |_| match read_flow_pointer(record, entries, cursor, false)? {
-                FlowPointer::Null => None,
-                FlowPointer::Sequence(sequence) => Some(sequence),
-            },
-        )
-        .collect()
-}
-
-fn read_flow_optional_pointers(
+/// Reads `count` pointers from `cursor`. A zero is null.
+fn read_flow_pointers(
     record: &ParameterRecord,
     entries: &BTreeMap<u32, &DirectoryEntry>,
     cursor: &mut usize,
     count: usize,
 ) -> Option<Vec<Option<u32>>> {
-    (0..count)
-        .map(|_| {
-            Some(match read_flow_pointer(record, entries, cursor, true)? {
-                FlowPointer::Null => None,
-                FlowPointer::Sequence(sequence) => Some(sequence),
-            })
-        })
-        .collect()
+    let end = cursor.checked_add(count)?;
+    let pointers = (*cursor..end).map(|index| match record.integer(index)? {
+        0 => Some(None),
+        _ => existing_pointer(record, index, entries).map(Some),
+    });
+    *cursor = end;
+    pointers.collect()
 }
 
 fn flow_associativity(
@@ -2066,9 +1937,14 @@ fn flow_associativity(
         return None;
     }
     let mut cursor = if form == 18 { 10 } else { 9 };
-    let associated = read_flow_required_pointers(record, entries, &mut cursor, counts[0])?;
-    let connections = read_flow_required_pointers(record, entries, &mut cursor, counts[1])?;
-    let joins = read_flow_required_pointers(record, entries, &mut cursor, counts[2])?;
+    let required = |cursor: &mut usize, count| -> Option<Vec<u32>> {
+        read_flow_pointers(record, entries, cursor, count)?
+            .into_iter()
+            .collect()
+    };
+    let associated = required(&mut cursor, counts[0])?;
+    let connections = required(&mut cursor, counts[1])?;
+    let joins = required(&mut cursor, counts[2])?;
     for _ in 0..counts[3] {
         if record.string(cursor).is_none_or(<[u8]>::is_empty) {
             return None;
@@ -2076,8 +1952,8 @@ fn flow_associativity(
         let next = cursor.checked_add(1)?;
         cursor = next;
     }
-    let displays = read_flow_required_pointers(record, entries, &mut cursor, counts[4])?;
-    let continuations = read_flow_optional_pointers(record, entries, &mut cursor, counts[5])?;
+    let displays = required(&mut cursor, counts[4])?;
+    let continuations = read_flow_pointers(record, entries, &mut cursor, counts[5])?;
     let associated_valid = associated.iter().all(|sequence| {
         entries
             .get(sequence)
@@ -2216,7 +2092,7 @@ pub(crate) fn placement_affine(
     ctx: &DecodeContext<'_>,
 ) -> Result<(u32, Transform), PlacementAffineError> {
     let length_factor = matrices.length_factor_mm;
-    let definition = u32::try_from(record.integer(1).ok_or(())?).map_err(|_| ())?;
+    let definition = super::pointer(record, 1).ok_or(())?;
     let translation_component = |index| {
         record
             .number_or(index, 0.0)
@@ -2314,6 +2190,19 @@ pub(super) fn project(
     } = inputs;
     let records = crate::parameter::by_directory(parameters);
     let entries = crate::directory::by_sequence(directory);
+    let association_owners =
+        pointer_owners(trailing_pointer_analysis, ResolvedGroups::associations);
+    let sheet_identity = |record: &'_ ParameterRecord| -> Option<(i64, Vec<u8>)> {
+        record.integer(2).zip(record.string(3).map(<[u8]>::to_vec))
+    };
+    let mut sheets_by_identity = BTreeMap::<_, usize>::new();
+    for identity in directory
+        .iter()
+        .filter(|entry| entry.entity_type == 406 && entry.form == 33)
+        .filter_map(|entry| sheet_identity(records.get(&entry.sequence)?))
+    {
+        *sheets_by_identity.entry(identity).or_default() += 1;
+    }
     let mut decoded = BTreeSet::new();
     let mut losses = Vec::new();
     let planar_pairs = PlanarPairBudget::new(limits);
@@ -2400,9 +2289,9 @@ pub(super) fn project(
             23 => {
                 !owners.is_empty()
                     && owners.iter().all(|owner| {
-                        entries.get(owner).is_some_and(|owner| {
-                            owner.entity_type == 402 && matches!(owner.form, 1 | 7 | 14 | 15)
-                        })
+                        entries
+                            .get(owner)
+                            .is_some_and(|owner| group_type(owner.entity_type, owner.form))
                     })
             }
             26 => {
@@ -2423,7 +2312,7 @@ pub(super) fn project(
                     && owners.iter().all(|owner| {
                         entries
                             .get(owner)
-                            .is_some_and(|owner| dimension_entity_type(owner.entity_type))
+                            .is_some_and(|owner| dimension_type(owner.entity_type))
                     })
             }
             30 => {
@@ -2434,18 +2323,16 @@ pub(super) fn project(
                         let Some(owner_entry) = entries.get(owner) else {
                             return false;
                         };
-                        if !dimension_entity_type(owner_entry.entity_type) {
+                        if !dimension_type(owner_entry.entity_type) {
                             return false;
                         }
                         let Some(owner_record) = records.get(owner) else {
                             return false;
                         };
-                        let groups = trailing_pointer_analysis
-                            .get(&owner_record.directory_sequence)
-                            .and_then(|analysis| match analysis {
-                                TrailingPointerAnalysis::Unambiguous(groups) => Some(groups),
-                                _ => None,
-                            });
+                        let groups = trailing_groups(
+                            trailing_pointer_analysis,
+                            owner_record.directory_sequence,
+                        );
                         let has_basic = groups.as_ref().is_some_and(|groups| {
                             groups.properties().iter().any(|sequence| {
                                 entries.get(sequence).is_some_and(|property| {
@@ -2490,7 +2377,7 @@ pub(super) fn project(
                     && owners.len() == 1
                     && entries
                         .get(&owners[0])
-                        .is_some_and(|owner| dimension_entity_type(owner.entity_type))
+                        .is_some_and(|owner| dimension_type(owner.entity_type))
             }
             32 => {
                 !owners.is_empty()
@@ -2501,27 +2388,11 @@ pub(super) fn project(
                     })
             }
             33 => {
-                let identity = record.integer(2).zip(record.string(3));
-                let unique_identity = identity.is_some_and(|identity| {
-                    directory
-                        .iter()
-                        .filter(|candidate| candidate.entity_type == 406 && candidate.form == 33)
-                        .filter(|candidate| {
-                            records.get(&candidate.sequence).is_some_and(|candidate| {
-                                candidate.integer(2).zip(candidate.string(3)) == Some(identity)
-                            })
-                        })
-                        .count()
-                        == 1
-                });
+                let unique_identity = sheet_identity(record)
+                    .is_some_and(|identity| sheets_by_identity.get(&identity) == Some(&1));
                 let sole_sheet_id = owners.first().is_some_and(|owner| {
                     records.get(owner).is_some_and(|owner_record| {
-                        trailing_pointer_analysis
-                            .get(&owner_record.directory_sequence)
-                            .and_then(|analysis| match analysis {
-                                TrailingPointerAnalysis::Unambiguous(groups) => Some(groups),
-                                _ => None,
-                            })
+                        trailing_groups(trailing_pointer_analysis, owner_record.directory_sequence)
                             .is_some_and(|groups| {
                                 groups
                                     .properties()
@@ -2626,9 +2497,7 @@ pub(super) fn project(
                     let template_valid = entry.form != 2
                         || record.integer_or(value + 1, 0).is_some_and(|template| {
                             template == 0
-                                || u32::try_from(template)
-                                    .ok()
-                                    .and_then(|sequence| entries.get(&sequence))
+                                || stated_target(template, &entries)
                                     .is_some_and(|target| target.entity_type == 312)
                         });
                     template_valid && attribute_value_valid(record, value, data_type, &entries)
@@ -2659,30 +2528,46 @@ pub(super) fn project(
             );
             continue;
         };
-        let definition = entry
-            .structure
-            .checked_neg()
-            .and_then(|value| u32::try_from(value).ok())
-            .filter(|sequence| sequence % 2 == 1);
+        let definition = negated_sequence(entry.structure);
         let shape = definition.and_then(|sequence| attribute_shapes.get(&sequence));
         let states_rows = entry.form == 0 || record.integer(1).is_some_and(|count| count > 0);
-        let values_valid = shape.filter(|_| states_rows).is_some_and(|shape| {
-            let types = shape
-                .iter()
-                .flat_map(|(data_type, count)| std::iter::repeat_n(*data_type, *count));
-            shape
-                .iter()
-                .try_fold(0_usize, |total, (_, count)| total.checked_add(*count))
-                .and_then(|width| {
-                    let end = record.parameter_end();
-                    attribute_table::instance_values(record, entry.form, width, end).ok()
-                })
-                .is_some_and(|values| {
+        let values = definition
+            .filter(|sequence| {
+                entries
+                    .get(sequence)
+                    .is_some_and(|entry| entry.entity_type == 322 && entry.form == 0)
+            })
+            .and_then(|sequence| records.get(&sequence))
+            .map(|definition| {
+                let width =
+                    attribute_table::values_per_row(definition, definition.parameter_end())?;
+                attribute_table::instance_values(record, entry.form, width, record.parameter_end())
+            })
+            .transpose();
+        let values = match values {
+            Ok(values) => values,
+            Err(refusal) => {
+                super::push_attributed_loss(
+                    &mut losses,
+                    entry,
+                    crate::loss::IgesLossCode::AttributeTableCountUnstatable,
+                    format_args!("{}", refusal.message(entry.sequence)),
+                );
+                continue;
+            }
+        };
+        let values_valid =
+            values
+                .zip(shape)
+                .filter(|_| states_rows)
+                .is_some_and(|(values, shape)| {
+                    let types = shape
+                        .iter()
+                        .flat_map(|(data_type, count)| std::iter::repeat_n(*data_type, *count));
                     values.zip(types.cycle()).all(|(value, data_type)| {
                         attribute_value_valid(record, value, data_type, &entries)
                     })
-                })
-        });
+                });
         if values_valid {
             decoded.insert(entry.sequence);
         } else {
@@ -2795,7 +2680,7 @@ pub(super) fn project(
 
     for entry in directory
         .iter()
-        .filter(|entry| entry.entity_type == 402 && matches!(entry.form, 1 | 7 | 14 | 15))
+        .filter(|entry| group_type(entry.entity_type, entry.form))
     {
         let Some(record) = records.get(&entry.sequence).copied() else {
             super::push_entity_finding(
@@ -2808,12 +2693,7 @@ pub(super) fn project(
         let count = record.count(1).filter(|count| *count > 0);
         let member_sequences = count.and_then(|count| {
             (0..count)
-                .map(|index| {
-                    record
-                        .integer(2 + index)
-                        .and_then(|value| u32::try_from(value).ok())
-                        .filter(|sequence| sequence % 2 == 1 && entries.contains_key(sequence))
-                })
+                .map(|index| existing_pointer(record, 2 + index, &entries))
                 .collect::<Option<Vec<_>>>()
         });
         let Some(member_sequences) = member_sequences else {
@@ -2901,6 +2781,7 @@ pub(super) fn project(
                     &entries,
                     &records,
                     trailing_pointer_analysis,
+                    &association_owners,
                 )
             };
         let recoverable_plane_relation = entry.form == 9
@@ -3283,7 +3164,7 @@ pub(super) fn project(
         if let Some(target) = records
             .get(&entry.sequence)
             .and_then(|record| record.integer(1))
-            .and_then(|value| u32::try_from(value).ok())
+            .and_then(stated_sequence)
         {
             array_targets.insert(entry.sequence, target);
         }
@@ -3303,10 +3184,9 @@ pub(super) fn project(
             continue;
         };
         let target_valid = array_targets.get(&entry.sequence).is_some_and(|target| {
-            target % 2 == 1
-                && entries
-                    .get(target)
-                    .is_some_and(|base| array_base_type(base.entity_type, base.form))
+            entries
+                .get(target)
+                .is_some_and(|base| array_base_type(base.entity_type, base.form))
         });
         let cyclic = cyclic_arrays.contains(&entry.sequence);
         let transform_valid =
@@ -3378,11 +3258,8 @@ pub(super) fn project(
         let optional_pointer_valid = |index: usize, entity_type: Option<i64>| {
             record.integer_or(index, 0).is_some_and(|value| {
                 value == 0
-                    || u32::try_from(value).ok().is_some_and(|sequence| {
-                        sequence % 2 == 1
-                            && entries.get(&sequence).is_some_and(|target| {
-                                entity_type.is_none_or(|expected| target.entity_type == expected)
-                            })
+                    || stated_target(value, &entries).is_some_and(|target| {
+                        entity_type.is_none_or(|expected| target.entity_type == expected)
                     })
             })
         };
@@ -3406,12 +3283,8 @@ pub(super) fn project(
             .is_some_and(|value| matches!(value, 0..=1));
         let owner_valid = record.integer_or(14, 0).is_some_and(|value| {
             value == 0
-                || u32::try_from(value).ok().is_some_and(|sequence| {
-                    sequence % 2 == 1
-                        && entries
-                            .get(&sequence)
-                            .is_some_and(|target| matches!(target.entity_type, 320 | 420))
-                })
+                || stated_target(value, &entries)
+                    .is_some_and(|target| matches!(target.entity_type, 320 | 420))
         });
         let transform_valid =
             subfigure_definition_transform_valid(entry, &entries, &records, global, ctx)?;
@@ -3454,10 +3327,7 @@ pub(super) fn project(
             );
             continue;
         };
-        let target = record.integer(1).and_then(|value| {
-            let sequence = u32::try_from(value).ok()?;
-            (sequence % 2 == 1).then_some(sequence)
-        });
+        let target = super::pointer(record, 1);
         if let Some(target) = target {
             solid_instances.insert(entry.sequence, target);
         } else {
@@ -3476,14 +3346,7 @@ pub(super) fn project(
     for (sequence, target) in &solid_instances {
         let entry = entries[sequence];
         let target_valid = entries.get(target).is_some_and(|target_entry| {
-            if entry.form == 1 {
-                target_entry.entity_type == 186
-            } else {
-                matches!(
-                    target_entry.entity_type,
-                    150 | 152 | 154 | 156 | 158 | 160 | 162 | 164 | 168 | 180 | 184 | 430
-                )
-            }
+            solid_instance_target_type(entry.form, target_entry.entity_type)
         });
         let transform_valid =
             subfigure_definition_transform_valid(entry, &entries, &records, global, ctx)?;
@@ -3522,14 +3385,12 @@ pub(super) fn project(
         let mut items_valid = true;
         for index in 0..count {
             let Some(item) = (|| {
-                let item = record.integer(2 + index).and_then(|value| {
-                    let sequence = u32::try_from(value).ok()?;
-                    (sequence % 2 == 1).then_some(sequence)
-                })?;
-                let transformation = record
-                    .integer(2 + count + index)
-                    .and_then(|value| u32::try_from(value).ok())?;
-                (transformation == 0 || transformation % 2 == 1).then_some((item, transformation))
+                let item = super::pointer(record, 2 + index)?;
+                let transformation = match record.integer(2 + count + index)? {
+                    0 => 0,
+                    value => stated_sequence(value)?,
+                };
+                Some((item, transformation))
             })() else {
                 items_valid = false;
                 break;
@@ -3567,12 +3428,9 @@ pub(super) fn project(
         });
         let mut items_valid = true;
         for (item, transformation) in &assembly.items {
-            let item_valid = entries.get(item).is_some_and(|target| {
-                matches!(
-                    target.entity_type,
-                    150 | 152 | 154 | 156 | 158 | 160 | 162 | 164 | 168 | 180 | 184 | 430
-                ) || (assembly.form == 1 && target.entity_type == 186)
-            });
+            let item_valid = entries
+                .get(item)
+                .is_some_and(|target| assembly_item_type(assembly.form, target.entity_type));
             let transform_valid = if *transformation == 0 {
                 true
             } else if entries

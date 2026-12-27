@@ -4,6 +4,7 @@
 //! follows its bend features, the fixed face, and the bends
 //! (`docs/formats/sldprt.md` §2, sheet metal).
 
+use crate::sheet_classes::BEND_CLASS;
 use crate::sole::{sole, unanimous};
 use std::collections::HashMap;
 
@@ -12,7 +13,6 @@ use cadmpeg_core::decode::View;
 use super::component_paths::is_profile_feature_object;
 use super::is_class_token;
 use super::lane_objects;
-use super::sheet_classes::BEND_CLASS;
 use super::terminations::declared_single_face_path;
 use crate::layout::sheet_metal_convert_parameters_head as head;
 use crate::records::{Feature, FeatureHistory, FeatureInputComponentPathEntry, FeatureInputLane};

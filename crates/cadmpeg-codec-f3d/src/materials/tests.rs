@@ -671,15 +671,17 @@ fn face_appearance_bindings_stay_unique_when_one_appearance_binds_many_faces() {
         "test:model:face#3",
     ] {
         ir.model.attributes.push(SourceAttribute {
-            id: format!("test:model:attribute#{}", face.rsplit_once('#').unwrap().1)
-                .try_into()
-                .expect("valid identity"),
-            target: AttributeTarget::Face(face.try_into().expect("valid identity")).into(),
-            name: "ATTRIB_CUSTOM-attrib".into(),
             values: vec![
                 Some(AttributeValue::String("NEUTRON_Material_attrib_def".into())),
                 Some(AttributeValue::String(face_guid.into())),
             ],
+            ..SourceAttribute::new(
+                format!("test:model:attribute#{}", face.rsplit_once('#').unwrap().1)
+                    .try_into()
+                    .expect("valid identity"),
+                AttributeTarget::Face(face.try_into().expect("valid identity")).into(),
+                "ATTRIB_CUSTOM-attrib".into(),
+            )
         });
     }
     let appearance = |id: &str, token: &str| Appearance {
@@ -792,15 +794,17 @@ fn legacy_face_assignment_color_precedes_appearance_base_but_not_brep_color() {
         let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
         let face = ir.geometry.faces[0].id.clone();
         ir.model.attributes.push(SourceAttribute {
-            id: "f3d:test:attribute#face-material"
-                .try_into()
-                .expect("valid identity"),
-            target: AttributeTarget::Face(face).into(),
-            name: "ATTRIB_CUSTOM-attrib".into(),
             values: vec![
                 Some(AttributeValue::String("NEUTRON_Material_attrib_def".into())),
                 Some(AttributeValue::String(face_guid.into())),
             ],
+            ..SourceAttribute::new(
+                "f3d:test:attribute#face-material"
+                    .try_into()
+                    .expect("valid identity"),
+                AttributeTarget::Face(face).into(),
+                "ATTRIB_CUSTOM-attrib".into(),
+            )
         });
         ir.model.appearances.push(Appearance {
             id: "test:model:appearance#face"
@@ -876,16 +880,18 @@ fn duplicate_face_assignments_with_conflicting_colors_state_none() {
     ir.model
         .attributes
         .push(cadmpeg_ir::attributes::SourceAttribute {
-            id: "test:model:attribute#0"
-                .to_owned()
-                .try_into()
-                .expect("identity grammar"),
-            target: cadmpeg_ir::attributes::AttributeTarget::Face(ir.geometry.faces[0].id.clone())
-                .into(),
-            name: "ATTRIB_CUSTOM-attrib".into(),
             values: ["NEUTRON_Material_attrib_def", face_guid]
                 .map(|value| Some(cadmpeg_ir::attributes::AttributeValue::String(value.into())))
                 .into(),
+            ..cadmpeg_ir::attributes::SourceAttribute::new(
+                "test:model:attribute#0"
+                    .to_owned()
+                    .try_into()
+                    .expect("identity grammar"),
+                cadmpeg_ir::attributes::AttributeTarget::Face(ir.geometry.faces[0].id.clone())
+                    .into(),
+                "ATTRIB_CUSTOM-attrib".into(),
+            )
         });
     ir.geometry.faces[0].color = None;
     let losses = crate::decode::resolve_face_appearance_bindings(

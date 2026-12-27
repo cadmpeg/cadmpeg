@@ -67,6 +67,8 @@
 //! (`docs/formats/sldprt.md` §2), which state no parameter, and its native
 //! record keeps their values.
 
+use crate::history::literals::literal;
+use crate::history::literals::without_own_name;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 
@@ -502,12 +504,6 @@ fn stored(parameter: &Parameter, display: Option<f64>) -> bool {
         })
 }
 
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct DisplayedLength {
-    pub(crate) number: f64,
-    pub(crate) mm_per_unit: f64,
-}
-
 const UNSTATED_UNIT_MM: [f64; 3] = [1.0, 25.4, 1000.0];
 
 /// The unit and number of the bare display `text` of a length whose
@@ -573,7 +569,6 @@ pub(crate) fn displayed_length(
         mm_per_unit,
     })
 }
-
 fn same_stored(a: f64, b: f64) -> bool {
     (a - b).abs() <= EPS_STORED_DISPLAY * a.abs().max(b.abs())
 }
@@ -788,7 +783,7 @@ impl<'a> Entries<'a> {
     pub(super) fn mark_configuration_only(
         &mut self,
         active: Option<&cadmpeg_ir::design::ids::ConfigurationId>,
-        samples: &crate::history::configuration::ConfigurationSamples,
+        samples: &crate::design_read::configurations::ConfigurationSamples,
         decoded: &Decoded<'_>,
         lanes: &[FeatureInputLane],
     ) {
@@ -1413,37 +1408,6 @@ fn entries<'a>(
         }
     }
     Ok((entries, outside))
-}
-
-pub(crate) fn without_own_name<'a>(text: &'a str, names: &[Option<&str>]) -> &'a str {
-    let trimmed = text.trim_end();
-    for name in names.iter().flatten().filter(|name| !name.is_empty()) {
-        let quoted = equation::quoted(name);
-        let unit = LITERAL_UNITS
-            .iter()
-            .any(|(unit, _)| name.eq_ignore_ascii_case(unit));
-        for suffix in [quoted.as_str(), name] {
-            if unit && suffix == *name {
-                continue;
-            }
-            let Some(at) = trimmed.len().checked_sub(suffix.len()) else {
-                continue;
-            };
-            let (Some(head), Some(tail)) = (trimmed.get(..at), trimmed.get(at..)) else {
-                continue;
-            };
-            let head = head.trim_end();
-            if tail.eq_ignore_ascii_case(suffix)
-                && head.starts_with(|first: char| {
-                    first.is_ascii_digit() || matches!(first, '-' | '+' | '.')
-                })
-                && literal(head, true).is_some()
-            {
-                return head;
-            }
-        }
-    }
-    text
 }
 
 fn parameter(
@@ -2392,70 +2356,6 @@ fn is_text(text: &str) -> bool {
         && text.parse::<f64>().is_err()
 }
 
-pub(crate) const LITERAL_UNITS: [(&str, UnitSymbol); 11] = [
-    ("deg", UnitSymbol::Deg),
-    ("rad", UnitSymbol::Rad),
-    ("mm", UnitSymbol::Mm),
-    ("cm", UnitSymbol::Cm),
-    ("km", UnitSymbol::Km),
-    ("um", UnitSymbol::Um),
-    ("nm", UnitSymbol::Nm),
-    ("in", UnitSymbol::In),
-    ("ft", UnitSymbol::Ft),
-    ("\u{00b0}", UnitSymbol::Deg),
-    ("m", UnitSymbol::M),
-];
-
-/// A literal of one number with a unit the vocabulary names, a Boolean, or a
-/// global variable's bare number, which is dimensionless: its tree, kind, and
-/// canonical value.
-///
-/// A dimension's bare number is no literal here: it is a display in the
-/// document's unit, which the root definition does not state (§5.13, §5.15).
-fn literal(text: &str, user: bool) -> Option<(Node<ParameterRef>, ValueKind, ParameterValue)> {
-    let text = text.trim();
-    if text.eq_ignore_ascii_case("true") || text.eq_ignore_ascii_case("false") {
-        let flag = text.eq_ignore_ascii_case("true");
-        return Some((
-            Node::Boolean(flag),
-            ValueKind::Boolean,
-            ParameterValue::Boolean(flag),
-        ));
-    }
-    let (number, unit) = LITERAL_UNITS
-        .iter()
-        .find_map(|(suffix, symbol)| Some((text.strip_suffix(suffix)?, Some(*symbol))))
-        .unwrap_or((text, None));
-    let number = number.trim();
-    if number.is_empty()
-        || !number
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || matches!(byte, b'.' | b'-' | b'+' | b'e' | b'E'))
-    {
-        return None;
-    }
-    let signed = number
-        .parse::<f64>()
-        .ok()
-        .filter(|value| value.is_finite())?;
-    let (kind, value) = match unit {
-        Some(symbol) => {
-            let (scale, quantity) = symbol.canonical();
-            (
-                ValueKind::Quantity(quantity),
-                ParameterValue::Number(FiniteReal::new(signed * scale)?),
-            )
-        }
-        None if user => (
-            ValueKind::Quantity(Quantity::REAL),
-            ParameterValue::Number(FiniteReal::new(signed)?),
-        ),
-        None => return None,
-    };
-    let unit = unit.map(Unit::from).unwrap_or_default();
-    Some((Node::literal(signed, unit)?, kind, value))
-}
-
 fn named_parameters(
     text: &str,
     owner: Option<&FeatureId>,
@@ -2506,5 +2406,11 @@ fn parameter_names(entries: &[Entry<'_>]) -> ParameterNames {
 
 mod holders;
 pub(super) mod repeats;
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct DisplayedLength {
+    pub(crate) number: f64,
+    pub(crate) mm_per_unit: f64,
+}
+
 #[cfg(test)]
 mod tests;
