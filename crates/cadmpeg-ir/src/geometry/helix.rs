@@ -595,16 +595,6 @@ impl TryFrom<HelixSurfaceConstructionWire> for HelixSurfaceConstruction {
     }
 }
 
-impl HelixCurveConstruction {
-    /// Solved-cache fit contract this construction states.
-    #[must_use]
-    pub const fn legacy_cache(&self) -> Option<LegacyCache> {
-        self.cache
-    }
-
-    pub(super) const fn legacy_cache_slot_mut(&mut self) -> &mut Option<LegacyCache> {
-        &mut self.cache
-    }
-}
+super::legacy_cache::owns_legacy_cache!(optional: HelixCurveConstruction);
 
 cadmpeg_core::named_optional_field!(deserialize_cache, LegacyCache, "cache");

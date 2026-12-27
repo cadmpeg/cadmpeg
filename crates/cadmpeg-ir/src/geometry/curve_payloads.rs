@@ -847,22 +847,6 @@ struct SubsetCurveConstructionWire {
 }
 
 impl SubsetCurveConstruction {
-    /// Build from finite source endpoints, checking only their order.
-    pub fn from_finite_parts(
-        source: CurveId,
-        parameter_range: [crate::scalar::FiniteReal; 2],
-        sense: bool,
-        cache: Option<LegacyCache>,
-    ) -> Result<Self, ProceduralGeometryError> {
-        Ok(Self {
-            cache,
-            source,
-            parameter_range: ParameterInterval::from_finite_endpoints(parameter_range.into())
-                .map_err(ProceduralGeometryError::Payload)?,
-            sense,
-        })
-    }
-
     /// Admit the construction parameters.
     pub fn try_new(
         source: CurveId,
@@ -1334,89 +1318,8 @@ impl SpringCurvePayload {
     }
 }
 
-impl SubsetCurveConstruction {
-    /// Solved-cache fit contract this construction states.
-    #[must_use]
-    pub const fn legacy_cache(&self) -> Option<LegacyCache> {
-        self.cache
-    }
-
-    pub(super) const fn legacy_cache_slot_mut(&mut self) -> &mut Option<LegacyCache> {
-        &mut self.cache
-    }
-}
-
-impl VectorOffsetCurveConstruction {
-    /// Solved-cache fit contract this construction states.
-    #[must_use]
-    pub const fn legacy_cache(&self) -> Option<LegacyCache> {
-        self.cache
-    }
-
-    pub(super) const fn legacy_cache_slot_mut(&mut self) -> &mut Option<LegacyCache> {
-        &mut self.cache
-    }
-}
-
-impl SpatialOffsetCurveConstruction {
-    /// Solved-cache fit contract this construction states.
-    #[must_use]
-    pub const fn legacy_cache(&self) -> Option<LegacyCache> {
-        self.cache
-    }
-
-    pub(super) const fn legacy_cache_slot_mut(&mut self) -> &mut Option<LegacyCache> {
-        &mut self.cache
-    }
-}
-
-impl TwoSidedOffsetCurveConstruction {
-    /// Solved-cache fit contract this construction states.
-    #[must_use]
-    pub const fn legacy_cache(&self) -> Option<LegacyCache> {
-        self.cache
-    }
-
-    pub(super) const fn legacy_cache_slot_mut(&mut self) -> &mut Option<LegacyCache> {
-        &mut self.cache
-    }
-}
-
-impl SilhouetteCurveConstruction {
-    /// Solved-cache fit contract this construction states.
-    #[must_use]
-    pub const fn legacy_cache(&self) -> Option<LegacyCache> {
-        self.cache
-    }
-
-    pub(super) const fn legacy_cache_slot_mut(&mut self) -> &mut Option<LegacyCache> {
-        &mut self.cache
-    }
-}
-
-impl ThreeSurfaceIntersectionCurvePayload {
-    /// Solved-cache fit contract this construction states.
-    #[must_use]
-    pub const fn legacy_cache(&self) -> Option<LegacyCache> {
-        self.cache
-    }
-
-    pub(super) const fn legacy_cache_slot_mut(&mut self) -> &mut Option<LegacyCache> {
-        &mut self.cache
-    }
-}
-
-impl ProjectionCurvePayload {
-    /// Solved-cache fit contract this construction states.
-    #[must_use]
-    pub const fn legacy_cache(&self) -> Option<LegacyCache> {
-        self.cache
-    }
-
-    pub(super) const fn legacy_cache_slot_mut(&mut self) -> &mut Option<LegacyCache> {
-        &mut self.cache
-    }
-}
+super::legacy_cache::owns_legacy_cache!(optional: SubsetCurveConstruction, VectorOffsetCurveConstruction, SpatialOffsetCurveConstruction, TwoSidedOffsetCurveConstruction, SilhouetteCurveConstruction, ThreeSurfaceIntersectionCurvePayload, ProjectionCurvePayload);
+super::legacy_cache::owns_legacy_cache!(contract: SurfaceOffsetCurveConstruction);
 
 impl SpringCurvePayload {
     /// Solved-cache fit contract the context-first layout states.
@@ -1435,20 +1338,6 @@ impl SpringCurvePayload {
             SpringLayout::ContextFirst { cache, .. } => Some(cache),
             SpringLayout::CacheFirst { .. } => None,
         }
-    }
-}
-
-impl SurfaceOffsetCurveConstruction {
-    /// Solved-cache fit contract the context-first layout states.
-    #[must_use]
-    pub fn legacy_cache(&self) -> Option<LegacyCache> {
-        self.cache.as_ref().and_then(CacheContract::legacy_cache)
-    }
-
-    pub(super) fn legacy_cache_slot_mut(
-        &mut self,
-    ) -> Option<&mut dyn super::legacy_cache::LegacyCacheHome> {
-        CacheContract::legacy_cache_home(&mut self.cache)
     }
 }
 

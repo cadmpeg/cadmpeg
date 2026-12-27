@@ -347,6 +347,55 @@ impl<F> CacheContract<F> {
     }
 }
 
+/// The accessors of a construction whose field `cache` is an `Option` of a
+/// legacy cache, or of a contract that states it in the legacy layout only.
+macro_rules! owns_legacy_cache {
+    (optional: $($owner:ident),+) => {
+        $(
+            impl $owner {
+                /// Solved-cache fit contract this construction states.
+                #[must_use]
+                pub const fn legacy_cache(
+                    &self,
+                ) -> Option<$crate::geometry::legacy_cache::LegacyCache> {
+                    self.cache
+                }
+
+                pub(super) const fn legacy_cache_slot_mut(
+                    &mut self,
+                ) -> &mut Option<$crate::geometry::legacy_cache::LegacyCache> {
+                    &mut self.cache
+                }
+            }
+        )+
+    };
+    (contract: $($owner:ident),+) => {
+        $(
+            impl $owner {
+                /// Solved-cache fit contract this construction states, absent
+                /// when a revision-gated form states it instead.
+                #[must_use]
+                pub fn legacy_cache(
+                    &self,
+                ) -> Option<$crate::geometry::legacy_cache::LegacyCache> {
+                    self.cache
+                        .as_ref()
+                        .and_then($crate::geometry::legacy_cache::CacheContract::legacy_cache)
+                }
+
+                pub(super) fn legacy_cache_slot_mut(
+                    &mut self,
+                ) -> Option<&mut dyn $crate::geometry::legacy_cache::LegacyCacheHome> {
+                    $crate::geometry::legacy_cache::CacheContract::legacy_cache_home(
+                        &mut self.cache,
+                    )
+                }
+            }
+        )+
+    };
+}
+pub(super) use owns_legacy_cache;
+
 pub(super) trait LegacyCacheHome {
     /// The contract it holds.
     fn held_mut(&mut self) -> Option<&mut LegacyCache>;
