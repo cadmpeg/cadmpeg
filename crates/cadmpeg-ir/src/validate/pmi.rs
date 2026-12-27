@@ -686,7 +686,7 @@ fn states_two_dimensional(presentation: &crate::pmi::Presentation) -> bool {
 
 fn check_placement<'a>(
     owner: &'a str,
-    presentation: &crate::pmi::Presentation,
+    presentation: &'a crate::pmi::Presentation,
     stated: bool,
     definitions: &BorrowedIdentities<'_, &'a PmiDefinition>,
     drawings: &BorrowedIdentities<'_, &crate::drawings::Drawing>,
