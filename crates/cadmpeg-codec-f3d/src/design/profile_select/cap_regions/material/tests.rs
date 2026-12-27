@@ -363,12 +363,12 @@ fn picked_around_a_hole(divided: bool) -> Option<Vec<SketchProfileRegion>> {
         owner_ref,
         member_refs,
     };
-    after.bodies = vec![BODY];
-    after.regions = vec![REGION];
-    after.shells = vec![SHELL];
-    after.body_regions = vec![relation(BODY, vec![REGION])];
-    after.region_shells = vec![relation(REGION, vec![SHELL])];
-    after.shell_faces = vec![relation(SHELL, vec![11, 12])];
+    after.bodies = vec![BODY].into();
+    after.regions = vec![REGION].into();
+    after.shells = vec![SHELL].into();
+    after.body_regions = vec![relation(BODY, vec![REGION])].into();
+    after.region_shells = vec![relation(REGION, vec![SHELL])].into();
+    after.shell_faces = vec![relation(SHELL, vec![11, 12])].into();
     let through = travel(
         DesignExtrudeOperation::NewBody,
         TravelSides::One(TravelEnd::ThroughAll),
