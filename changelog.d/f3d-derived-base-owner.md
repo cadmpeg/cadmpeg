@@ -1,0 +1,1 @@
+The Fusion reader takes the states of a derive from the derived base scopes that name it as their owner, and a derive of components states the bodies of these scopes beside the link to its source document. `feature.derived-base-owner-assumed` names the owner reading.
