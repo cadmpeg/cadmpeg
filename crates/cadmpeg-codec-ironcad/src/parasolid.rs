@@ -160,11 +160,12 @@ fn transmit(
         name,
         &mut Admission(ctx),
     )?;
-    cadmpeg_parasolid::xt::carrier::blend::state_blend_supports_in_rail_order(
+    let orders = cadmpeg_parasolid::xt::carrier::blend::state_blend_supports_in_rail_order(
         ctx,
         &mut decoded.ir,
         &decoded.completed_rail_orders,
     )?;
+    decoded.stats.unconfirmed_pcurves = orders.unconfirmed_pcurves;
     let mut given_up = std::mem::take(&mut decoded.given_up);
     let mut losses: Vec<String> = decoded
         .give_up_parts(

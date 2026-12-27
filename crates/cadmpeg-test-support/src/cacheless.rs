@@ -2,7 +2,7 @@
 //! A face or an edge of a model on a construction with no solved cache.
 
 use crate::model::id;
-use cadmpeg_ir::geometry::analytic::LineCurve;
+use cadmpeg_ir::geometry::analytic::{EllipseCurve, LineCurve};
 use cadmpeg_ir::geometry::curve_payloads::SpatialOffsetCurveConstruction;
 use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
@@ -130,24 +130,68 @@ pub fn state_first_edge_as_an_offset(ir: &mut CadIr) -> CurveId {
         origin.y - DISTANCE * side.y,
         origin.z - DISTANCE * side.z,
     );
-    let source = id(CurveId::mint, "curve", "offset-source");
+    let source = SolvedCurveGeometry::Line(LineCurve::try_new(beside, tangent).expect("a line"));
+    attach_offset(ir, &curve, source, DISTANCE, axis);
+    curve
+}
+
+/// Replaces the curve of the first edge of `ir` by the offset of an ellipse
+/// about the origin in the xy plane, which has no solved form. The ends of the
+/// edge stay where they are. Returns the curve of the edge.
+///
+/// # Panics
+///
+/// Panics if the first edge of `ir` has no curve.
+#[track_caller]
+pub fn state_first_edge_as_an_ellipse_offset(ir: &mut CadIr) -> CurveId {
+    let axis = Vector3::new(0.0, 0.0, 1.0);
+    let curve = ir.geometry.edges[0]
+        .curve()
+        .expect("an edge with a curve")
+        .clone();
+    ir.geometry
+        .curves
+        .iter_mut()
+        .find(|row| row.id == curve)
+        .expect("the curve of the edge")
+        .geometry = CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None });
+    let source = SolvedCurveGeometry::Ellipse(
+        EllipseCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            axis,
+            Vector3::new(1.0, 0.0, 0.0),
+            6.0,
+            2.0,
+        )
+        .expect("an ellipse"),
+    );
+    attach_offset(ir, &curve, source, 0.5, axis);
+    curve
+}
+
+#[track_caller]
+fn attach_offset(
+    ir: &mut CadIr,
+    curve: &CurveId,
+    source: SolvedCurveGeometry,
+    distance: f64,
+    axis: Vector3,
+) {
+    let id_of_source = id(CurveId::mint, "curve", "offset-source");
     ir.geometry.curves.push(Curve::new(
-        source.clone(),
-        CurveGeometry::Solved(SolvedCurveGeometry::Line(
-            LineCurve::try_new(beside, tangent).expect("a line"),
-        )),
+        id_of_source.clone(),
+        CurveGeometry::Solved(source),
     ));
     ir.geometry
         .add_procedural_curve(
-            &curve,
+            curve,
             ProceduralCurve::new(
                 id(ProceduralCurveId::mint, "offset", "cacheless"),
                 ProceduralCurveDefinition::SpatialOffset(
-                    SpatialOffsetCurveConstruction::try_new(source, DISTANCE, axis, None)
+                    SpatialOffsetCurveConstruction::try_new(id_of_source, distance, axis, None)
                         .expect("an offset"),
                 ),
             ),
         )
         .expect("the offset attaches");
-    curve
 }

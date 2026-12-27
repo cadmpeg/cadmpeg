@@ -373,12 +373,14 @@ fn decode_site_suffix(
             "{cleared} intersection support pcurve(s) whose ends miss the solved curve are not transferred."
         )));
     }
-    cadmpeg_parasolid::xt::carrier::blend::state_blend_supports_in_rail_order_with_solves(
-        ctx,
-        &mut decode.ir,
-        &decode.completed_rail_orders,
-        solves,
-    )?;
+    let orders =
+        cadmpeg_parasolid::xt::carrier::blend::state_blend_supports_in_rail_order_with_solves(
+            ctx,
+            &mut decode.ir,
+            &decode.completed_rail_orders,
+            solves,
+        )?;
+    decode.stats.unconfirmed_pcurves = orders.unconfirmed_pcurves;
     state_spindle_sheets(
         ctx,
         &mut decode.ir,

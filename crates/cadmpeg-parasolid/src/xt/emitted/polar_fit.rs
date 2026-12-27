@@ -44,6 +44,22 @@ const MAX_POLAR_FIT_SPANS: u16 = 4096;
 
 const HARMONIC_INITIAL_SPAN: f64 = FRAC_PI_2;
 
+/// How far a point that `fitted` places on a cylinder of `radius` can lie from
+/// the one that its polar source places.
+pub(crate) fn polar_fit_departure(fitted: &PcurveGeometry, radius: f64) -> f64 {
+    let PcurveGeometry::Nurbs { nurbs } = fitted else {
+        return 0.0;
+    };
+    let reach = nurbs
+        .control_points()
+        .into_iter()
+        .map(|point| point.get())
+        .fold([1.0_f64; 2], |[u, v], point| {
+            [u.max(point.u.abs()), v.max(point.v.abs())]
+        });
+    EPS_POLAR_FIT_RELATIVE * (reach[0] * radius).hypot(reach[1])
+}
+
 pub(crate) fn fitted_polar_pcurve(
     geometry: &PcurveGeometry,
     interval: [f64; 2],

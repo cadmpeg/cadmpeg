@@ -266,6 +266,11 @@ pub(crate) fn encode(
             writable.fitted_curves.len()
         )));
     }
+    losses.extend(writable.fitted_curve_assumptions.iter().map(|text| {
+        XtLossCode::WriterCurveFitted.note(format!(
+            "the range of an edge on a fitted curve comes from its vertices; {text}"
+        ))
+    }));
     if let Some(first) = writable.vertex_intervals.first() {
         losses.push(XtLossCode::WriterEdgeIntervalFromVertices.note(format!(
             "the transmit stream states {} edge(s) with no interval on a degree-1 B-curve whose \

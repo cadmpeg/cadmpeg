@@ -66,7 +66,8 @@ use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::{Coedge, Edge, EdgeCarrier, PcurveUse};
 use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_lower::curve_fits::with_fitted_curves;
+use cadmpeg_lower::curve_fits::{with_fitted_curves, FittedCurves};
+use cadmpeg_lower::edge_ranges::edges_with_directed_uses;
 use cadmpeg_lower::solved_form_pcurves::with_redrawn_pcurves;
 
 use super::construction::{
@@ -164,6 +165,9 @@ pub struct WritableModel<'a> {
     /// The curves of edges that state only a construction with no XT record,
     /// stated as a curve computed from it within the tolerance of the model.
     pub fitted_curves: Vec<String>,
+    /// What the ranges between the vertices of edges on those curves assume or
+    /// change, one text for each vertex or edge.
+    pub fitted_curve_assumptions: Vec<String>,
     /// The constant-radius blend constructions whose radius sign disagrees
     /// with the offset side of their first support. A `BLEND_SURF` states the
     /// radius sign by that side, so the written radius takes the side's sign.
@@ -230,26 +234,39 @@ impl WritableModel<'_> {
 ///
 /// # Errors
 ///
-/// Returns [`ResourceLimit`] when an edge-interval evaluation refuses to
-/// continue.
-pub fn writable_model(ir: &CadIr) -> Result<WritableModel<'_>, ResourceLimit> {
+/// Returns the refusal of an edge-interval evaluation to continue, and the
+/// errors of the ranges of fitted edge curves.
+pub fn writable_model(ir: &CadIr) -> Result<WritableModel<'_>, CodecError> {
     let source = ir;
     let (ir, further_uses) = with_one_curve_per_fin(Cow::Borrowed(source));
     let (ir, undrawn) = with_redrawn_pcurves(EvaluationAdmission::Standard, ir)?;
     let (ir, degenerate_edge_curves) = without_degenerate_edge_curves(ir);
     let arena = DecodeArena::new();
     let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
-    let (ir, fitted) = with_fitted_curves(&context, ir, |definition| {
-        SurfaceCurveRecord::of(definition).is_none()
-    })?;
-    let fitted_curves: Vec<_> = fitted.iter().map(ToString::to_string).collect();
+    let directed: BTreeSet<_> = edges_with_directed_uses(&ir.geometry)
+        .into_iter()
+        .cloned()
+        .collect();
+    let FittedCurves {
+        ir,
+        curves,
+        assumptions: fitted_curve_assumptions,
+    } = with_fitted_curves(
+        &context,
+        ir,
+        |definition| SurfaceCurveRecord::of(definition).is_none(),
+        |edge| directed.contains(&edge.id),
+    )?;
+    let fitted_curves: Vec<_> = curves.iter().map(ToString::to_string).collect();
     let found = FoundSteps::default();
     let ir = ball_supports::with_ball_supports(ir, &found)?;
     let (ir, mut reduced, dropped_edge_intervals) = reduced_model_of(ir, &found)?;
     let rewrite = without_opaque_carriers(ir);
     let (ir, opaque, derived) = (rewrite.ir, rewrite.omission, rewrite.derived);
     reduced.extend(rewrite.reduced);
-    reduced.retain(|procedural| !fitted_curves.contains(&procedural.id));
+    reduced.retain(|procedural| {
+        procedural.carrier != CarrierFamily::Curve || !fitted_curves.contains(&procedural.id)
+    });
     let (ir, mut omitted) = without_unwritten_orphans(ir);
     omitted.splice(0..0, derived);
     let (ir, mut omitted_pcurves, mut fitted_pcurves) = with_fitted_polar_pcurve_uses(ir)?;
@@ -273,6 +290,7 @@ pub fn writable_model(ir: &CadIr) -> Result<WritableModel<'_>, ResourceLimit> {
         omitted_pcurves,
         fitted_pcurves,
         fitted_curves,
+        fitted_curve_assumptions,
         restated_blend_radii,
         degenerate_edge_curves,
         dropped_edge_intervals,

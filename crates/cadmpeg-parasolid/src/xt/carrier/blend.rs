@@ -5236,6 +5236,16 @@ fn settled_blend_rail_start(
     blend_rail_start_at_points(index, surface, spine, &points, depth, ctx)
 }
 
+/// What [`state_blend_supports_in_rail_order`] changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RailOrders {
+    /// The blends reordered.
+    pub reordered: usize,
+    /// The completed pcurves on them that no measurement in the new order
+    /// places within the bound of their completion.
+    pub unconfirmed_pcurves: usize,
+}
+
 type DerivedLane = (cadmpeg_ir::ids::ProceduralCurveId, usize, PcurveGeometry);
 
 /// The rail orders in which pcurve completion stated its lanes on blends,
@@ -5451,8 +5461,7 @@ pub(super) fn section_parameter_flipped(geometry: &PcurveGeometry) -> Option<Pcu
 /// lanes completion derived under an assumed order takes those lanes, and the
 /// coedge pcurves that copy them, in its new order. The fit tolerance of each
 /// completed pcurve on it is measured again, and a pcurve that is nearer to its
-/// edge in the new order when reversed is reversed. Returns the number of
-/// blends reordered.
+/// edge in the new order when reversed is reversed.
 ///
 /// # Errors
 ///
@@ -5461,7 +5470,7 @@ pub fn state_blend_supports_in_rail_order(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &mut cadmpeg_ir::document::CadIr,
     completed: &CompletedRailOrders,
-) -> Result<usize, cadmpeg_core::decode::ResourceLimit> {
+) -> Result<RailOrders, cadmpeg_core::decode::ResourceLimit> {
     state_blend_supports_in_rail_order_with_solves(ctx, ir, completed, None)
 }
 
@@ -5485,7 +5494,7 @@ pub fn state_blend_supports_in_rail_order_with_solves(
     ir: &mut cadmpeg_ir::document::CadIr,
     completed: &CompletedRailOrders,
     solves: Option<&ReplaySolves>,
-) -> Result<usize, cadmpeg_core::decode::ResourceLimit> {
+) -> Result<RailOrders, cadmpeg_core::decode::ResourceLimit> {
     let reordered = {
         type Lookup<K, V> =
             std::collections::HashMap<K, V, cadmpeg_ir::identity_hash::FastBuildHasher>;
@@ -5694,6 +5703,10 @@ pub fn state_blend_supports_in_rail_order_with_solves(
         });
     }
     completed.restate_swapped(ir, &swapped);
-    super::support_uv::restate_departures(ctx, ir, &completed.departures, &swapped)?;
-    Ok(reordered.len())
+    let unconfirmed_pcurves =
+        super::support_uv::restate_departures(ctx, ir, &completed.departures, &swapped)?;
+    Ok(RailOrders {
+        reordered: reordered.len(),
+        unconfirmed_pcurves,
+    })
 }

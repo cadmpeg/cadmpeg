@@ -670,6 +670,12 @@ pub(super) fn restated_carriers(writable: &WritableModel<'_>) -> impl Iterator<I
              for, and are written as curves fitted to it within the model tolerance",
             &writable.fitted_curves,
         ),
+        note(
+            SldprtLossCode::WriterEdgeCurvesFitted,
+            "vertex or vertices and edge or edges on fitted curves take a range from the \
+             vertices with an assumption or a change",
+            &writable.fitted_curve_assumptions,
+        ),
     ]
     .into_iter()
     .flatten()

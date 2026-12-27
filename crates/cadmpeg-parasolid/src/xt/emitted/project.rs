@@ -37,7 +37,7 @@ use crate::xt::carrier::geometry_work::projections::Projections;
 use crate::xt::emitted::carrier::{chart_between, LINEAR_RESOLUTION_MM};
 use crate::xt::emitted::evaluate;
 use crate::xt::emitted::lane_refusal::LaneRefusals;
-use crate::xt::emitted::polar_fit::fitted_polar_pcurve;
+use crate::xt::emitted::polar_fit::{fitted_polar_pcurve, polar_fit_departure};
 use crate::xt::emitted::replay_solves::{ReplaySolves, SurfaceDigestScope};
 use crate::xt::identity::{XtIdentityKind, XtScopeRole};
 use crate::xt::policy::{EmittedProjectionHost, IdentityCandidate, XtKeySources, XtProjectionSite};
@@ -238,7 +238,8 @@ pub(crate) fn conic_edge_range(
 
 /// The range between the parameters where `nurbs` passes within `allowance` of
 /// each endpoint, and whether the edge runs against it. A curve that passes an
-/// endpoint twice, or that has its seam nearest to it, states no range.
+/// endpoint twice, or whose seam lies within `allowance` of it, states no range:
+/// the edge can start or end on either side of the seam.
 pub(crate) fn nurbs_vertex_range(
     ctx: &DecodeContext<'_>,
     nurbs: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
@@ -263,7 +264,7 @@ pub(crate) fn nurbs_vertex_range(
             .count();
         let seam = |at: f64| candidates.iter().any(|near| near.0 == at && within(near));
         let around_seam = closed && passes > 1 && seam(low) && seam(high);
-        if passes - usize::from(around_seam) != 1 {
+        if around_seam || passes != 1 {
             return Ok(None);
         }
         let Some(&(parameter, _)) = candidates
@@ -272,9 +273,6 @@ pub(crate) fn nurbs_vertex_range(
         else {
             return Ok(None);
         };
-        if around_seam && (parameter == low || parameter == high) {
-            return Ok(None);
-        }
         parameters[slot] = parameter;
     }
     let [start, end] = parameters;
@@ -936,7 +934,7 @@ pub(crate) fn derive_cylindrical_pcurves_with_lookup(
                             center.y.abs() + radius.get(),
                             center.z.abs() + radius.get(),
                         ));
-                    if distance > crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM {
+                    if distance > LINEAR_RESOLUTION_MM {
                         fit_tolerance = Some(distance);
                     }
                     pcurve
@@ -1014,6 +1012,10 @@ pub(crate) fn derive_cylindrical_pcurves_with_lookup(
                         let Some(fitted) = fitted_polar_pcurve(&polar, extent)? else {
                             return Ok(CylindricalOutcome::Skip);
                         };
+                        let distance = polar_fit_departure(&fitted, radius.get());
+                        if distance > LINEAR_RESOLUTION_MM {
+                            fit_tolerance = Some(distance);
+                        }
                         fitted
                     }
                 }
@@ -1269,11 +1271,18 @@ pub(crate) struct SphericalPcurves {
     pub(crate) derived: Vec<(usize, Pcurve, Option<[f64; 2]>)>,
 }
 
+/// The largest angle from an end of a meridian at which a pole is that end.
+const WIDEST_POLE_MARGIN: f64 = std::f64::consts::FRAC_PI_4;
+
 pub(crate) struct SphereLineSpan {
     pub(crate) geometry: PcurveGeometry,
     pub(crate) range: Option<[f64; 2]>,
 }
 
+/// The parameters in `[start, end]` where a meridian passes a pole of its
+/// sphere, in order. The latitude is `parameter + phase` or its negative, so a
+/// pole comes each half turn. A pole within `margin` of an end is that end.
+/// `margin` is less than a quarter turn and `start <= end`.
 pub(crate) fn meridian_poles(
     [start, end]: [f64; 2],
     phase: f64,
@@ -1319,6 +1328,9 @@ pub(crate) fn meridian_spans(
         };
         let phase = line.origin().get().v * line.direction().as_raw().v;
         bounds.push(interval[0]);
+        // The fit tolerance of a sphere that is not larger than it reaches past
+        // a pole on every arc.
+        let margin = margin.min(WIDEST_POLE_MARGIN);
         for pole in meridian_poles(interval, phase, margin) {
             ctx.charge_entities(1, "admit a spherical meridian piece")?;
             bounds.push(pole);

@@ -154,6 +154,9 @@ pub struct XtStats {
     /// Where the last completion attempt of each intersection lane that the
     /// decode leaves open stopped.
     pub lane_attempts: LaneAttemptLog,
+    /// Completed pcurves on blends whose supports changed their order that no
+    /// measurement places within the bound of their completion.
+    pub unconfirmed_pcurves: usize,
 }
 
 /// The host facts and callbacks one decode reads.
@@ -3283,7 +3286,6 @@ fn settle_stream_carriers(
         ir.geometry
             .pcurves
             .retain(|candidate| !invalid_pcurves.contains(&candidate.id));
-        pcurves_by_xmt.retain(|_, pcurve| !invalid_pcurves.contains(pcurve));
         intersection_index.reindex_pcurves_after_prune(ir);
         native_facts.push(XtLoss::SurfaceCurveParametersUnconverted {
             stream: si,
@@ -3888,14 +3890,17 @@ fn finish_decode(
     {
         return Ok(Err(XtRefused { given_up }));
     }
-    if !host.hooks.completes_boundaries() {
+    let unconfirmed_pcurves = if host.hooks.completes_boundaries() {
+        0
+    } else {
         crate::xt::carrier::blend::state_blend_supports_in_rail_order(
             ctx,
             &mut ir,
             &completed_rail_orders,
         )
-        .map_err(CodecError::from)?;
-    }
+        .map_err(CodecError::from)?
+        .unconfirmed_pcurves
+    };
     let transfer_facts = transfer_stream_extras(
         ctx,
         &mut ir,
@@ -4029,6 +4034,7 @@ fn finish_decode(
         completion,
         adaptive_geometry_exhausted: adaptive_geometry_budget.exhausted(),
         lane_attempts,
+        unconfirmed_pcurves,
     };
     let bounded_charts = bounded_chart_supports(&ir, bounded_trims);
     let mut decoded = XtDecode {
@@ -4437,6 +4443,30 @@ impl CarrierBindings<'_> {
         let pcurve = self.pcurves.get(&xmt)?;
         (!self.invalid_pcurves.contains(pcurve)).then(|| pcurve.clone())
     }
+
+    /// Takes the invalid pcurves from every record that was bound to them
+    /// before they were found invalid. A trim keeps the range of its curve.
+    fn release_invalid_pcurves(&mut self) {
+        if self.invalid_pcurves.is_empty() {
+            return;
+        }
+        let invalid = &*self.invalid_pcurves;
+        let (curves, supports, ranges) = (
+            &*self.curves,
+            &mut *self.pcurve_supports,
+            &mut *self.trim_ranges,
+        );
+        self.pcurves.retain(|xmt, pcurve| {
+            let valid = !invalid.contains(pcurve);
+            if !valid {
+                supports.remove(xmt);
+                if !curves.contains_key(xmt) {
+                    ranges.remove(xmt);
+                }
+            }
+            valid
+        });
+    }
 }
 
 fn bind_trims_and_surface_curves(
@@ -4723,6 +4753,7 @@ fn bind_trims_and_surface_curves(
             break;
         }
     }
+    bindings.release_invalid_pcurves();
 }
 
 #[cfg(test)]

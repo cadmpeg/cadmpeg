@@ -422,3 +422,39 @@ fn vertex_ranges_read_on_forks_are_those_read_in_order() {
         assert!(range[0].abs() <= 1.0e-6 && (range[1] - 2.0).abs() <= 1.0e-6);
     }
 }
+
+#[test]
+fn a_vertex_beside_the_seam_of_a_closed_curve_states_no_range() {
+    // The closed square of side 4 starts in the middle of its first side.
+    let corners = [
+        [0.0, 0.0],
+        [2.0, 0.0],
+        [2.0, 4.0],
+        [-2.0, 4.0],
+        [-2.0, 0.0],
+        [0.0, 0.0],
+    ];
+    let curve = NurbsCurve::from_lanes(
+        1,
+        vec![0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 5.0],
+        corners.map(|[x, y]| Point3::new(x, y, 0.0)).to_vec(),
+        None,
+        false,
+    )
+    .unwrap();
+    let far = Point3::new(0.0, 4.0, 0.0);
+    service_context(|ctx| {
+        for off in [-1.0e-4, 0.0, 1.0e-4] {
+            let ends = [Point3::new(off, 0.0, 0.0), far];
+            assert_eq!(
+                nurbs_vertex_range(ctx, &curve, ends, 1.0e-3).unwrap(),
+                None,
+                "{off}"
+            );
+        }
+        let clear = [Point3::new(1.0, 0.0, 0.0), far];
+        assert!(nurbs_vertex_range(ctx, &curve, clear, 1.0e-3)
+            .unwrap()
+            .is_some());
+    });
+}

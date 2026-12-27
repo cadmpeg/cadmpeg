@@ -202,6 +202,30 @@ fn a_trim_before_its_surface_curve_binds_while_other_curves_lose_their_pcurves()
 }
 
 #[test]
+fn a_trim_that_an_earlier_pass_bound_releases_a_pcurve_that_becomes_invalid() {
+    let (mut ir, mut view, pcurves) = surface_curve_fixture();
+    view.trimmed_curves.push(crate::xt::topology::TrimmedCurve {
+        xmt: 537,
+        state: cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+            "basis_xmt": 544, "points": [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]], "parameters": [0.0, 1.0],
+        }))
+        .expect("a trim state"),
+        pos: 0,
+    });
+    let mut maps = BindingMaps {
+        pcurves,
+        ..BindingMaps::default()
+    };
+    maps.bind(&mut ir, &view, super::SupportPass::Defer);
+    assert_eq!(maps.pcurves.get(&537), maps.pcurves.get(&544));
+    assert!(maps.trim_ranges.contains_key(&537));
+    maps.bind(&mut ir, &view, super::SupportPass::Final);
+    assert_eq!(maps.invalid.len(), 1);
+    assert!(maps.pcurves.is_empty());
+    assert!(maps.trim_ranges.is_empty());
+}
+
+#[test]
 fn a_record_comes_after_the_records_that_it_names_and_a_cycle_comes_last() {
     let records = [(10_u32, 11), (11, 12), (20, 21), (21, 20), (12, 1)];
     let order = super::referenced_first(records.iter().map(|&(xmt, _)| xmt), |index| {

@@ -284,46 +284,13 @@ fn an_edge_on_an_opaque_curve_states_no_curve() {
 #[test]
 fn an_edge_on_the_offset_of_an_ellipse_states_a_fitted_curve() {
     use cadmpeg_ir::eval::admission::EvaluationAdmission;
-    use cadmpeg_ir::geometry::analytic::EllipseCurve;
-    use cadmpeg_ir::geometry::curve_payloads::SpatialOffsetCurveConstruction;
-    use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
-    use cadmpeg_ir::geometry::{Curve, ProceduralCurve};
-    use cadmpeg_ir::ids::ProceduralCurveId;
 
     let mut ir = cube();
-    let edge = &ir.geometry.edges[0];
-    let owner = edge.curve().cloned().expect("a curved edge");
-    let [low, high] = edge.param_range().expect("a bounded edge").get();
-    let source = CurveId::mint("test:model:curve#ellipse").expect("identity grammar");
-    let construction = ProceduralCurveId::mint("test:model:offset#0").expect("identity grammar");
-    let axis = Vector3::new(0.0, 0.0, 1.0);
-    for carrier in &mut ir.geometry.curves {
-        if carrier.id == owner {
-            carrier.geometry = CurveGeometry::Procedural {
-                construction: construction.clone(),
-                cache: None,
-            };
-        }
-    }
-    ir.geometry.curves.push(Curve::new(
-        source.clone(),
-        CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(
-            EllipseCurve::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                axis,
-                Vector3::new(1.0, 0.0, 0.0),
-                6.0,
-                2.0,
-            )
-            .expect("an ellipse"),
-        )),
-    ));
-    ir.geometry.procedural_curves.push(ProceduralCurve::new(
-        construction,
-        ProceduralCurveDefinition::SpatialOffset(
-            SpatialOffsetCurveConstruction::try_new(source, 0.5, axis, None).expect("an offset"),
-        ),
-    ));
+    let [low, high] = ir.geometry.edges[0]
+        .param_range()
+        .expect("a bounded edge")
+        .get();
+    let owner = cadmpeg_test_support::cacheless::state_first_edge_as_an_ellipse_offset(&mut ir);
     let writable = writable_model(&ir).expect("the model is writable");
     assert_eq!(writable.fitted_curves, [owner.to_string()]);
     assert!(writable.opaque.edge_curves.is_empty());

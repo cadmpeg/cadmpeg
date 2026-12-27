@@ -67,10 +67,20 @@ fn meridian_spans(
     interval: Option<[f64; 2]>,
     reversed: bool,
 ) -> Vec<SphereLineSpan> {
+    spans_with_margin(longitude, phase, interval, 1.0e-10, reversed)
+}
+
+fn spans_with_margin(
+    longitude: f64,
+    phase: f64,
+    interval: Option<[f64; 2]>,
+    margin: f64,
+    reversed: bool,
+) -> Vec<SphereLineSpan> {
     let (sphere, circle) = meridian(longitude, phase);
     with_decode_context(|ctx| {
         crate::xt::emitted::project::meridian_spans(
-            ctx, &sphere, &circle, interval, 1.0e-10, reversed,
+            ctx, &sphere, &circle, interval, margin, reversed,
         )
         .expect("spans")
     })
@@ -120,6 +130,16 @@ fn spherical_meridian_keeps_a_pole_within_the_margin_of_an_end() {
     assert_close(&meridian_poles([0.0, 2.0], phase, margin), &[pole]);
     assert!(meridian_poles([pole - 0.5 * margin, 2.0], phase, margin).is_empty());
     assert!(meridian_poles([0.0, pole + 0.5 * margin], phase, margin).is_empty());
+}
+
+#[test]
+fn spherical_meridian_splits_at_the_pole_of_a_sphere_smaller_than_its_tolerance() {
+    use std::f64::consts::{FRAC_PI_2, PI};
+    for margin in [FRAC_PI_2, 2.0, 1.0e3] {
+        let spans = spans_with_margin(0.3, 0.0, Some([0.0, PI]), margin, false);
+        let ranges: Vec<_> = spans.iter().map(|span| span.range).collect();
+        assert_eq!(ranges, [Some([0.0, FRAC_PI_2]), Some([FRAC_PI_2, PI])]);
+    }
 }
 
 #[test]

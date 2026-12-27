@@ -8,63 +8,84 @@
 use std::borrow::Cow;
 use std::collections::HashSet;
 
-use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::approximation::Approximator;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
-use cadmpeg_ir::geometry::CurveGeometry;
+use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
+use cadmpeg_ir::topology::Edge;
 
 use crate::edge_ranges::unstated_edge_ranges;
 
-/// A copy of `ir` in which each edge without a range takes the one that its
-/// vertices fix, where an edge on a curve of `asked` states none. A fit needs
-/// the range, but the document keeps its edges as stated.
-fn with_ranges_of(
+/// A document whose edge curves have a solved form.
+#[derive(Debug)]
+pub struct FittedCurves<'ir> {
+    /// The document. An edge on a fitted curve that stated no range states
+    /// the one between its vertices.
+    pub ir: Cow<'ir, CadIr>,
+    /// The curves that got a form.
+    pub curves: Vec<CurveId>,
+    /// What those ranges assume or change, one text for each vertex or edge.
+    pub assumptions: Vec<String>,
+}
+
+/// States in `ir` the range between its vertices for each edge on one of
+/// `curves` that states none.
+fn state_ranges_on(
     context: &DecodeContext<'_>,
-    ir: &CadIr,
-    index: &ModelIndex<'_>,
-    asked: &[(usize, &str)],
-) -> Result<Option<CadIr>, ResourceLimit> {
-    let asked: HashSet<_> = asked.iter().map(|&(_, id)| id).collect();
-    let unranged = ir.geometry.edges.iter().any(|edge| {
-        edge.param_range().is_none()
-            && edge
-                .curve()
-                .is_some_and(|curve| asked.contains(curve.as_str()))
-    });
-    if !unranged {
-        return Ok(None);
+    ir: &mut Cow<'_, CadIr>,
+    curves: &HashSet<CurveId>,
+    names_edge_uses: &impl Fn(&Edge) -> bool,
+    assumptions: &mut Vec<String>,
+) -> Result<(), CodecError> {
+    let asked = |edge: &Edge| edge.curve().is_some_and(|curve| curves.contains(curve));
+    let open = |edge: &Edge| edge.param_range().is_none() && asked(edge);
+    if !ir.geometry.edges.iter().any(open) {
+        return Ok(());
     }
-    let plan = match unstated_edge_ranges(context, index, &ir.geometry, |_| false) {
-        Ok(plan) => plan,
-        Err(CodecError::ResourceLimit(refusal)) => return Err(refusal),
-        Err(_) => None,
+    let index = ModelIndex::new_model_only(ir);
+    let plan = unstated_edge_ranges(context, &index, &ir.geometry, asked, names_edge_uses)?;
+    let Some(plan) = plan else {
+        return Ok(());
     };
-    Ok(plan.map(|plan| {
-        let mut ranged = ir.clone();
-        plan.apply(&mut ranged);
-        ranged
-    }))
+    assumptions.extend(
+        plan.widened_texts(" mm")
+            .map(|(vertex, text)| format!("vertex {vertex}: {text}")),
+    );
+    assumptions.extend(
+        plan.assumed_arc_texts()
+            .chain(plan.off_curve_texts(" mm"))
+            .map(|(edge, text)| format!("edge {edge}: {text}")),
+    );
+    plan.apply(ir.to_mut());
+    Ok(())
 }
 
 /// Gives a solved form to each curve that an edge names, that has none, and
-/// whose construction the format has no record for as `unwritten` tells. Returns
-/// the curves that got one. A curve that no fit follows within the tolerance
-/// stays as it is.
+/// whose construction the format has no record for as `unwritten` tells. A
+/// curve that no fit follows within the tolerance stays as it is, and so does
+/// one with an edge whose range its vertices do not fix. The ends of an edge
+/// that `names_edge_uses` accepts are not exchanged.
 ///
 /// # Errors
 ///
-/// Returns the resource refusal of a fit.
+/// Returns the errors of the ranges and the resource refusal of a fit.
 pub fn with_fitted_curves<'ir>(
     context: &DecodeContext<'_>,
     ir: Cow<'ir, CadIr>,
     unwritten: impl Fn(&ProceduralCurveDefinition) -> bool,
-) -> Result<(Cow<'ir, CadIr>, Vec<CurveId>), ResourceLimit> {
+    names_edge_uses: impl Fn(&Edge) -> bool,
+) -> Result<FittedCurves<'ir>, CodecError> {
     let without_form = |geometry: &CurveGeometry| {
         matches!(geometry, CurveGeometry::Procedural { cache: None, .. })
+    };
+    let unfitted = |ir| FittedCurves {
+        ir,
+        curves: Vec::new(),
+        assumptions: Vec::new(),
     };
     if !ir
         .geometry
@@ -72,9 +93,9 @@ pub fn with_fitted_curves<'ir>(
         .iter()
         .any(|curve| without_form(&curve.geometry))
     {
-        return Ok((ir, Vec::new()));
+        return Ok(unfitted(ir));
     }
-    let fits: Vec<_> = {
+    let asked: Vec<(usize, CurveId)> = {
         let on_edges: HashSet<_> = ir
             .geometry
             .edges
@@ -82,8 +103,7 @@ pub fn with_fitted_curves<'ir>(
             .filter_map(|edge| edge.curve())
             .collect();
         let index = ModelIndex::new_model_only(&ir);
-        let asked: Vec<_> = ir
-            .geometry
+        ir.geometry
             .curves
             .iter()
             .enumerate()
@@ -95,34 +115,82 @@ pub fn with_fitted_curves<'ir>(
                         .and_then(|constructions| constructions.first())
                         .is_some_and(|construction| unwritten(construction.definition()))
             })
-            .map(|(slot, curve)| (slot, curve.id.as_str()))
-            .collect();
-        let ranged = with_ranges_of(context, &ir, &index, &asked)?;
-        let mut approximator = Approximator::new(ranged.as_ref().unwrap_or(&ir), context);
-        let ahead: Vec<_> = asked.iter().map(|&(_, id)| id).collect();
+            .map(|(slot, curve)| (slot, curve.id.clone()))
+            .collect()
+    };
+    if asked.is_empty() {
+        return Ok(unfitted(ir));
+    }
+    let named: HashSet<_> = asked.iter().map(|(_, id)| id.clone()).collect();
+    let mut assumptions = Vec::new();
+    let mut ranged = Cow::Borrowed(ir.as_ref());
+    state_ranges_on(
+        context,
+        &mut ranged,
+        &named,
+        &names_edge_uses,
+        &mut assumptions,
+    )?;
+    let fits: Vec<_> = {
+        let mut approximator = Approximator::new(&ranged, context);
+        let ahead: Vec<_> = asked.iter().map(|(_, id)| id.as_str()).collect();
         approximator.fit_curves_ahead(&[], &ahead);
         let fits = asked
             .iter()
-            .filter_map(|&(slot, id)| Some((slot, approximator.curve(id)?)))
+            .filter_map(|(slot, id)| Some((*slot, approximator.curve(id.as_str())?)))
             .collect();
         if let Some(refusal) = approximator.resource_limit() {
-            return Err(refusal);
+            return Err(refusal.into());
         }
         fits
     };
     if fits.is_empty() {
-        return Ok((ir, Vec::new()));
+        return Ok(unfitted(ir));
     }
-    let mut owned = ir.into_owned();
+    let ranged = match ranged {
+        Cow::Owned(ranged) => Some(ranged),
+        Cow::Borrowed(_) => None,
+    };
+    let mut owned = Cow::Owned(ranged.unwrap_or_else(|| ir.into_owned()));
+    let state = |ir: &mut CadIr, slot: usize, form: Option<SolvedCurveGeometry>| {
+        if let CurveGeometry::Procedural { cache, .. } = &mut ir.geometry.curves[slot].geometry {
+            *cache = form;
+        }
+    };
+    let mut curves = HashSet::new();
+    for (slot, form) in &fits {
+        curves.insert(owned.geometry.curves[*slot].id.clone());
+        state(owned.to_mut(), *slot, Some(form.clone()));
+    }
+    // A form places the vertices of an edge whose construction does not.
+    state_ranges_on(
+        context,
+        &mut owned,
+        &curves,
+        &names_edge_uses,
+        &mut assumptions,
+    )?;
+    let open: HashSet<_> = owned
+        .geometry
+        .edges
+        .iter()
+        .filter(|edge| edge.param_range().is_none() && edge.ends.is_some())
+        .filter_map(|edge| edge.curve().cloned())
+        .collect();
     let mut fitted = Vec::with_capacity(fits.len());
-    for (slot, form) in fits {
-        let curve = &mut owned.geometry.curves[slot];
-        if let CurveGeometry::Procedural { cache, .. } = &mut curve.geometry {
-            *cache = Some(form);
-            fitted.push(curve.id.clone());
+    for (slot, _) in fits {
+        let id = owned.geometry.curves[slot].id.clone();
+        if open.contains(&id) {
+            state(owned.to_mut(), slot, None);
+        } else {
+            fitted.push(id);
         }
     }
-    Ok((Cow::Owned(owned), fitted))
+    Ok(FittedCurves {
+        ir: owned,
+        curves: fitted,
+        assumptions,
+    })
 }
 
 #[cfg(test)]
