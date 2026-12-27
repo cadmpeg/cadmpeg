@@ -21,7 +21,7 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use crate::support::{Foot, Support};
 
 pub(super) const FIT_TARGET_MM: f64 = 5.0e-5;
-const SPLIT_DEPTH: usize = 7;
+const SPLIT_DEPTH: u32 = 7;
 const ADDED_NODES: usize = 256;
 const SECTION_STEPS: usize = 16;
 const SECTION_SETTLED_MM: f64 = 1.0e-7;
