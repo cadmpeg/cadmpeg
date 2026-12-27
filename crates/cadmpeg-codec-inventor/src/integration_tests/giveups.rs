@@ -851,7 +851,7 @@ fn a_loose_face_in_an_assembly_carrier_is_given_up_without_its_bodies() {
     let mut link = Vec::new();
     push_fields(
         &mut link,
-        "u32:0 u16:0 u32:1 u8:0 u32:0x80000001 u32:77 u32:24",
+        "u32:0 u16:0 u32:1 00 u32:0x80000001 u32:77 u32:24",
     );
     let bytes = primary_envelope_fixture_with_brep_records(
         &kernel,
