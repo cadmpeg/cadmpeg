@@ -679,21 +679,10 @@ fn configuration_solid(
         );
     };
     let bodies = body_ids.iter().collect::<HashSet<_>>();
-    let faces = geometry
-        .faces_of_bodies(|body| bodies.contains(body))
-        .map(|face| &face.id)
-        .collect::<HashSet<_>>();
-    let loops = geometry
-        .loops
-        .iter()
-        .filter(|face_loop| faces.contains(&face_loop.face))
-        .map(|face_loop| &face_loop.id)
-        .collect::<HashSet<_>>();
     let edge_ids = geometry
-        .coedges
-        .iter()
-        .filter(|coedge| loops.contains(&coedge.owner_loop))
-        .map(|coedge| &coedge.edge)
+        .body_edges()
+        .filter(|(body, _)| bodies.contains(body))
+        .map(|(_, edge)| edge)
         .collect::<HashSet<_>>();
     let edges = geometry
         .edges

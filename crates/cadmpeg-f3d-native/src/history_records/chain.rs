@@ -108,6 +108,7 @@ pub struct MaterializedTopologies {
     envelope_replay_gate: Mutex<()>,
     order: OnceLock<Result<Option<Vec<usize>>, AsmTransitionError>>,
     positions: OnceLock<ChainPositions>,
+    ranks: OnceLock<Vec<usize>>,
     validity_and_retained: OnceLock<(Vec<bool>, Vec<bool>)>,
     record_archive: OnceLock<Box<CachedRecordArchive>>,
     tail_records: Option<TailRecords>,
@@ -315,10 +316,7 @@ impl<'a> HeldTopologies<'a> {
             .histories
             .iter()
             .position(|member| std::ptr::eq(member, history))?;
-        let index = history
-            .states
-            .iter()
-            .position(|member| std::ptr::eq(member, state))?;
+        let index = history.state_index(state)?;
         Some((position, index))
     }
 
@@ -361,8 +359,6 @@ impl<'a> HeldTopologies<'a> {
 pub struct SlidingTopologies<'h> {
     history: &'h AsmHistory,
     order: Vec<usize>,
-    pos_of: FastMap<usize, usize>,
-    ptr_of: FastMap<usize, usize>,
     validity: Vec<bool>,
     prev: Option<(usize, AsmHistoricalTopology)>,
     curr: Option<(usize, AsmHistoricalTopology)>,
@@ -371,22 +367,11 @@ pub struct SlidingTopologies<'h> {
 impl<'h> SlidingTopologies<'h> {
     pub fn new(history: &'h AsmHistory) -> Option<Self> {
         let order = history.states_oldest_first()?;
-        let mut pos_of = FastMap::with_capacity_and_hasher(order.len(), FastBuildHasher::default());
-        let mut ptr_of = FastMap::with_capacity_and_hasher(order.len(), FastBuildHasher::default());
-        for (pos, &state_idx) in order.iter().enumerate() {
-            pos_of.insert(state_idx, pos);
-            ptr_of.insert(
-                std::ptr::from_ref(&history.states[state_idx]).addr(),
-                state_idx,
-            );
-        }
         let newest_first = history.bound_chain_newest_first()?;
         let validity = history.transition_validity(newest_first).to_vec();
         Some(Self {
             history,
             order,
-            pos_of,
-            ptr_of,
             validity,
             prev: None,
             curr: None,
@@ -394,8 +379,13 @@ impl<'h> SlidingTopologies<'h> {
     }
 
     pub fn position_of(&self, state: &AsmDeltaState) -> Option<usize> {
-        let state_idx = *self.ptr_of.get(&std::ptr::from_ref(state).addr())?;
-        self.pos_of.get(&state_idx).copied()
+        self.position_at(self.history.state_index(state)?)
+    }
+
+    fn position_at(&self, index: usize) -> Option<usize> {
+        let newest_first = self.history.bound_chain_newest_first()?;
+        let rank = self.history.chain_rank(newest_first, index)?;
+        newest_first.len().checked_sub(rank + 1)
     }
 
     pub fn pair(
@@ -406,10 +396,10 @@ impl<'h> SlidingTopologies<'h> {
         Option<&AsmHistoricalTopology>,
         Option<&AsmHistoricalTopology>,
     )> {
-        let before_idx = *self.ptr_of.get(&std::ptr::from_ref(before).addr())?;
-        let after_idx = *self.ptr_of.get(&std::ptr::from_ref(after).addr())?;
-        let before_pos = *self.pos_of.get(&before_idx)?;
-        let after_pos = *self.pos_of.get(&after_idx)?;
+        let before_idx = self.history.state_index(before)?;
+        let after_idx = self.history.state_index(after)?;
+        let before_pos = self.position_at(before_idx)?;
+        let after_pos = self.position_at(after_idx)?;
         if after_pos != before_pos.checked_add(1)? {
             return None;
         }
@@ -2560,6 +2550,26 @@ impl AsmHistory {
         Some((order, positions))
     }
 
+    /// Place of a state of this history among its states.
+    fn state_index(&self, state: &AsmDeltaState) -> Option<usize> {
+        let start = self.states.as_ptr().addr();
+        let offset = std::ptr::from_ref(state).addr().checked_sub(start)?;
+        let index = offset / std::mem::size_of::<AsmDeltaState>();
+        std::ptr::eq(self.states.get(index)?, state).then_some(index)
+    }
+
+    /// Place in the newest-first `order` of the state at `index`.
+    fn chain_rank(&self, order: &[usize], index: usize) -> Option<usize> {
+        let ranks = self.materialized.ranks.get_or_init(|| {
+            let mut ranks = order.to_vec();
+            for (rank, &index) in order.iter().enumerate() {
+                ranks[index] = rank;
+            }
+            ranks
+        });
+        ranks.get(index).copied()
+    }
+
     pub fn states_oldest_first(&self) -> Option<Vec<usize>> {
         self.bound_chain_newest_first()
             .map(|order| order.iter().rev().copied().collect())
@@ -2587,7 +2597,7 @@ impl AsmHistory {
         if self.transition_validity(order).get(index) != Some(&true) {
             return;
         }
-        let Some(position) = order.iter().position(|&ordinal| ordinal == index) else {
+        let Some(position) = self.chain_rank(order, index) else {
             return;
         };
         let cache = self
@@ -2626,21 +2636,12 @@ impl AsmHistory {
     }
 
     pub fn topology(&self, state: &AsmDeltaState) -> Option<Arc<AsmHistoricalTopology>> {
-        let index = self
-            .states
-            .iter()
-            .position(|member| std::ptr::eq(member, state))?;
-        let order = self
-            .materialized
-            .order
-            .get_or_init(|| self.bound_chain())
-            .as_ref()
-            .ok()?
-            .as_ref()?;
+        let index = self.state_index(state)?;
+        let order = self.bound_chain_newest_first()?;
         if !self.transition_validity(order).get(index).copied()? {
             return None;
         }
-        let position = order.iter().position(|&ordinal| ordinal == index)?;
+        let position = self.chain_rank(order, index)?;
         let lock = || {
             self.materialized
                 .states
@@ -2795,14 +2796,7 @@ impl AsmHistory {
             drop(guard);
             return;
         }
-        let Some(order) = self
-            .materialized
-            .order
-            .get_or_init(|| self.bound_chain())
-            .as_ref()
-            .ok()
-            .and_then(Option::as_ref)
-        else {
+        let Some(order) = self.bound_chain_newest_first() else {
             drop(guard);
             return;
         };
@@ -2905,17 +2899,8 @@ impl AsmHistory {
     }
 
     pub fn body_slots(&self, state: &AsmDeltaState) -> Option<Vec<i64>> {
-        let index = self
-            .states
-            .iter()
-            .position(|member| std::ptr::eq(member, state))?;
-        let order = self
-            .materialized
-            .order
-            .get_or_init(|| self.bound_chain())
-            .as_ref()
-            .ok()?
-            .as_ref()?;
+        let index = self.state_index(state)?;
+        let order = self.bound_chain_newest_first()?;
         let (validity, retained) = self.validity_and_retained(order);
         if !validity.get(index).copied()? {
             return None;
@@ -2923,7 +2908,7 @@ impl AsmHistory {
         if self.topology_scope == AsmTopologyScope::Retained && !retained.get(index).copied()? {
             return None;
         }
-        let position = order.iter().position(|&ordinal| ordinal == index)?;
+        let position = self.chain_rank(order, index)?;
         let mut bodies = crate::history_records::PagedSlots::default();
         for &ordinal in order.get(position..)?.iter().rev() {
             let transition = self.states.get(ordinal)?.transition.as_ref()?;
@@ -2940,21 +2925,12 @@ impl AsmHistory {
 
     /// The face bounds of `state`, which [`Self::topology`] leaves out.
     pub fn face_envelopes(&self, state: &AsmDeltaState) -> Option<AsmHistoricalEnvelopeCache> {
-        let index = self
-            .states
-            .iter()
-            .position(|member| std::ptr::eq(member, state))?;
-        let order = self
-            .materialized
-            .order
-            .get_or_init(|| self.bound_chain())
-            .as_ref()
-            .ok()?
-            .as_ref()?;
+        let index = self.state_index(state)?;
+        let order = self.bound_chain_newest_first()?;
         if !self.transition_validity(order).get(index).copied()? {
             return None;
         }
-        let position = order.iter().position(|&ordinal| ordinal == index)?;
+        let position = self.chain_rank(order, index)?;
         self.envelopes_at(order, index, position)
             .map(|(faces, _)| faces)
     }
@@ -3042,23 +3018,11 @@ impl AsmHistory {
         before: &AsmDeltaState,
         after: &AsmDeltaState,
     ) -> Option<(Arc<AsmHistoricalTopology>, Arc<AsmHistoricalTopology>)> {
-        let before_index = self
-            .states
-            .iter()
-            .position(|member| std::ptr::eq(member, before))?;
-        let after_index = self
-            .states
-            .iter()
-            .position(|member| std::ptr::eq(member, after))?;
-        let order = self
-            .materialized
-            .order
-            .get_or_init(|| self.bound_chain())
-            .as_ref()
-            .ok()?
-            .as_ref()?;
-        let before_pos = order.iter().position(|&ordinal| ordinal == before_index)?;
-        let after_pos = order.iter().position(|&ordinal| ordinal == after_index)?;
+        let before_index = self.state_index(before)?;
+        let after_index = self.state_index(after)?;
+        let order = self.bound_chain_newest_first()?;
+        let before_pos = self.chain_rank(order, before_index)?;
+        let after_pos = self.chain_rank(order, after_index)?;
         if before_pos != after_pos.checked_add(1)? {
             return None;
         }
@@ -3089,22 +3053,11 @@ impl AsmHistory {
         let Some(&first_index) = state_indices.first() else {
             return;
         };
-        let Some(order) = self
-            .materialized
-            .order
-            .get_or_init(|| self.bound_chain())
-            .as_ref()
-            .ok()
-            .and_then(Option::as_ref)
-        else {
+        let Some(order) = self.bound_chain_newest_first() else {
             return;
         };
         let validity = self.transition_validity(order);
-        let mut pos_of = FastMap::with_capacity_and_hasher(order.len(), FastBuildHasher::default());
-        for (pos, &ordinal) in order.iter().enumerate() {
-            pos_of.insert(ordinal, pos);
-        }
-        let Some(&first_pos) = pos_of.get(&first_index) else {
+        let Some(first_pos) = self.chain_rank(order, first_index) else {
             return;
         };
         if !validity.get(first_index).copied().unwrap_or(false) {
@@ -3143,7 +3096,7 @@ impl AsmHistory {
             base.map_or_else(AsmHistoricalTopology::default, |base| base.as_ref().clone());
         let last_pos = state_indices
             .iter()
-            .filter_map(|idx| pos_of.get(idx).copied())
+            .filter_map(|&index| self.chain_rank(order, index))
             .min()
             .unwrap_or(first_pos);
         if let Some(prefix) = order.get(last_pos..current_pos) {
@@ -3154,7 +3107,7 @@ impl AsmHistory {
             if !validity.get(state_index).copied().unwrap_or(false) {
                 break;
             }
-            let Some(&target_pos) = pos_of.get(&state_index) else {
+            let Some(target_pos) = self.chain_rank(order, state_index) else {
                 break;
             };
             if target_pos > current_pos {
@@ -3303,14 +3256,7 @@ impl AsmHistory {
             AsmHistoricalEntityKind::Curve,
             AsmHistoricalEntityKind::Pcurve,
         ];
-        let Some(order) = self
-            .materialized
-            .order
-            .get_or_init(|| self.bound_chain())
-            .as_ref()
-            .ok()
-            .and_then(Option::as_ref)
-        else {
+        let Some(order) = self.bound_chain_newest_first() else {
             return AsmIdentityMemberships::default();
         };
         let (validity, retained) = self.validity_and_retained(order);
@@ -3416,11 +3362,11 @@ impl AsmHistory {
         let Some(topology) = self.topology(state) else {
             return Vec::new();
         };
-        let Ok(Some(order)) = self.bound_chain() else {
+        let Some(order) = self.bound_chain_newest_first() else {
             return Vec::new();
         };
         let mut versions = FastMap::default();
-        for index in order.into_iter().rev() {
+        for &index in order.iter().rev() {
             let Some(transition) = self.states[index].transition.as_ref() else {
                 return Vec::new();
             };
@@ -3483,14 +3429,7 @@ impl AsmHistory {
     }
 
     pub fn body_states(&self) -> Vec<&str> {
-        let Some(order) = self
-            .materialized
-            .order
-            .get_or_init(|| self.bound_chain())
-            .as_ref()
-            .ok()
-            .and_then(Option::as_ref)
-        else {
+        let Some(order) = self.bound_chain_newest_first() else {
             return Vec::new();
         };
         let (validity, _) = self.validity_and_retained(order);

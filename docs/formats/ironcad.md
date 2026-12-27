@@ -879,10 +879,23 @@ way using that sense, and emitted as an unresolved loft with option
 first shape with `slot 1 = 1` and a positive wall thickness in table `50` slot
 `57` is verified against the outer part result with reversed normals, and
 emitted as an unresolved shell with option `ironcad:thickness` and its verified
-solid as its tool body. A linked
-shape has the profile, the sweep definition, and the kernel record of the shape
-that it repeats, and is typed under the same conditions where that shape is
-typed.
+solid as its tool body. An extrusion whose table `13` holds only recognized
+slots and whose ends are in `0..=2` with at least one end of kind `2` (up to a
+face) is verified in the same way using its boolean sense, and emitted as an
+unresolved extrusion with options `ironcad:removes` and
+`ironcad:end_up_to_face` and its verified solid as its tool body (or as a
+stored base body when adding at index `0` in a multi-shape part). A hollow sweep
+whose table `13` holds `slot 13` in `1..=3` and a positive wall thickness in
+`slot 14` and whose legacy `Brep Data` record stores two SAT streams is
+verified by matching the first (outer) solid against the part result with the
+sweep's boolean sense and the second (inner cavity) solid with the opposite
+sense; when both match, it is emitted as an unresolved extrusion or revolution
+with options `ironcad:removes` and `ironcad:thickness` and both verified solids
+as its tool bodies (including when it is the first or only shape of a part,
+unless it removes material at index `0`), settling both streams of the record.
+A linked shape has the profile, the sweep definition, and the kernel record of
+the shape that it repeats, and is typed under the same conditions where that
+shape is typed.
 
 A closed curve inside an odd number of other closed curves bounds a hole. The
 first typed shape makes a new body. Each later typed shape joins its solid to

@@ -490,6 +490,7 @@ impl Emitter {
                 let value = Value::Packed(Packed {
                     numbers,
                     width: format.width(),
+                    rows: None,
                 });
                 let line = format!("{head} = {STORED}{}{tail}", stored.len());
                 stored.push(value);
