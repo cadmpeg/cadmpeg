@@ -1091,10 +1091,10 @@ header of the second list follows the last entry of the first list.
 The first trace curve is the sweep path. Each further trace curve is a guide
 curve of the sweep. A sweep with a single trace curve and a single section has
 the section identifier 104 bytes after the end of the function name. The
-decoder states each listed profile as a sketch of the feature. It states the
-sweep of the first section along the first trace curve with the further
-trace curves as guides. Further sections add `feature.extent-unread` and mark
-the feature as incomplete. A list that does not fit in the feature block adds
+decoder states each listed profile as a sketch of the feature. It states one
+section as a sweep along the first trace curve. It states two or more sections
+as a loft through the sections in list order with the first trace curve as its
+spine. The further trace curves are the guides in both cases. A list that does not fit in the feature block adds
 `sketch.unread`; a profile that is not a stated sketch adds
 `feature.extent-unread`.
 
