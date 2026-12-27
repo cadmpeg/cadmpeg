@@ -435,10 +435,10 @@ fn a_temporary_axis_after_the_first_names_its_class_by_a_token() {
     let end = payload.len();
     assert_eq!(
         super::temporary_axis_reference(&payload, object, end),
-        Some((
-            FinitePoint3::new(Point3::new(40.0, 50.0, 60.0)).unwrap(),
-            UnitVector3::X_AXIS
-        ))
+        Some(AxisValue {
+            origin: FinitePoint3::new(Point3::new(40.0, 50.0, 60.0)).unwrap(),
+            direction: UnitVector3::X_AXIS
+        })
     );
     payload[..21].fill(0);
     assert_eq!(super::temporary_axis_reference(&payload, object, end), None);
@@ -455,7 +455,7 @@ fn a_point_far_along_a_principal_axis_lies_on_it_by_its_angle() {
     for (index, (offset, point)) in point_offsets.iter().zip(points).enumerate() {
         let mut marker = crate::records::SketchInputEntity::new(
             format!("point-{index}"),
-            "lane".into(),
+            "lane",
             0,
             *offset,
             crate::records::SketchInputKind::Point,

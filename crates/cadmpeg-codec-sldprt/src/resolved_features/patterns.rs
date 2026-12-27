@@ -14,7 +14,7 @@ use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::axes::{
-    circular_pattern_axes, line_blocks, line_segment, linear_pattern_display_directions,
+    line_block_axes, line_blocks, line_segment, linear_pattern_display_directions,
     temporary_axis_reference, typed_linear_pattern_dimensions, without_rounding, LineBlock,
     TypedRun,
 };
@@ -169,11 +169,16 @@ pub(crate) fn pattern_operands<'a>(
                 let pattern = patterns.entry(record.id.clone()).or_default();
                 extend(&mut pattern.seeds, object.seeds(identities, &records));
                 let axis = temporary_axis_reference(&lane.native_payload, start, end);
-                let axis = axis.map(|(origin, direction)| AxisValue { origin, direction });
                 extend(&mut pattern.axes, axis);
                 extend(
                     &mut pattern.axes,
-                    circular_pattern_axes(&lane.native_payload, start, end, object.part_version),
+                    line_block_axes(
+                        &lane.native_payload,
+                        start,
+                        end,
+                        object.part_version,
+                        |block| block.terminated || block.flagged,
+                    ),
                 );
             } else if class == "moLPattern_c" {
                 let pattern = patterns.entry(record.id.clone()).or_default();
