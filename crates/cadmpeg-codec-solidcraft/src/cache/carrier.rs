@@ -422,43 +422,30 @@ fn nurbs_surface(surface: &Surface) -> Result<SolvedSurfaceGeometry, Refusal> {
         .map_err(|_| "a spline surface is not an admitted NURBS surface")
 }
 
-fn analytic_normal(surface: &Surface, at: V3) -> Option<V3> {
-    match surface {
-        Surface::Plane { u_axis, v_axis, .. } => unit(cross(*u_axis, *v_axis)),
-        Surface::PlaneThrough {
-            origin,
-            u_point,
-            v_point,
-        } => unit(cross(sub(*u_point, *origin), sub(*v_point, *origin))),
-        Surface::Cylinder { frame, .. } => {
-            let axis = unit(frame_axis(frame))?;
-            let offset = sub(at, frame.origin);
-            Some(sub(offset, scale(axis, dot(offset, axis))))
+/// The normal `∂u × ∂v` of an analytic carrier at one of its points. It turns
+/// from the outward side where a parameter circle has a negative radius.
+fn parametric_normal(surface: &SolvedSurfaceGeometry, at: V3) -> Option<V3> {
+    let outward: V3 = (*surface.normal_at(point(at))?.as_raw()).into();
+    let inward = match surface {
+        SolvedSurfaceGeometry::Sphere(sphere) => sphere.radius().get() < 0.0,
+        SolvedSurfaceGeometry::Torus(torus) => {
+            let offset = sub(at, torus.center().get().into());
+            let height = dot(offset, (*torus.frame().axis().as_raw()).into());
+            let across = (dot(offset, offset) - height * height).max(0.0).sqrt();
+            let (major, minor) = (torus.major_radius().get(), torus.minor_radius().get().abs());
+            let off = |centre: f64| ((across - centre).portable_hypot(height) - minor).abs();
+            minor > major && off(-major) < off(major)
         }
-        Surface::Cone {
-            frame, half_angle, ..
-        } => {
-            let axis = unit(frame_axis(frame))?;
-            let offset = sub(at, frame.origin);
-            let radial = unit(sub(offset, scale(axis, dot(offset, axis))))?;
-            Some(sub(radial, scale(axis, half_angle.portable_tan())))
-        }
-        Surface::Sphere { frame, .. } => Some(sub(at, frame.origin)),
-        Surface::Torus {
-            frame,
-            major_radius,
-            ..
-        } => {
-            let axis = unit(frame_axis(frame))?;
-            let offset = sub(at, frame.origin);
-            let radial = unit(sub(offset, scale(axis, dot(offset, axis))))?;
-            Some(sub(offset, scale(radial, *major_radius)))
-        }
-        _ => None,
-    }
+        _ => false,
+    };
+    Some(scale(outward, if inward { -1.0 } else { 1.0 }))
 }
 
-fn form_agrees(surface: &Surface, form: &Surface, domain: [[f64; 2]; 2]) -> Option<bool> {
+fn form_agrees(
+    surface: &SolvedSurfaceGeometry,
+    form: &Surface,
+    domain: [[f64; 2]; 2],
+) -> Option<bool> {
     let steps = [
         DIFFERENCE_STEP * (domain[0][1] - domain[0][0]).abs().max(1.0),
         DIFFERENCE_STEP * (domain[1][1] - domain[1][0]).abs().max(1.0),
@@ -476,7 +463,7 @@ fn form_agrees(surface: &Surface, form: &Surface, domain: [[f64; 2]; 2]) -> Opti
         let Some((at, normal)) = surface_normal(form, [u, v], steps) else {
             continue;
         };
-        let Some(analytic) = analytic_normal(surface, at) else {
+        let Some(analytic) = parametric_normal(surface, at) else {
             continue;
         };
         let agreement = dot(normal, analytic);
@@ -595,7 +582,7 @@ pub(super) fn face_carrier(face: &Face) -> Result<SurfaceCarrier, Refusal> {
     };
     if let Some(form) = &face.nurbs {
         carrier.transfer = Transfer::Omit;
-        carrier.agrees = form_agrees(&face.surface, form, face.domain)
+        carrier.agrees = form_agrees(&carrier.geometry, form, face.domain)
             .ok_or("the face's NURBS form gives no normal to compare")?;
     }
     Ok(carrier)

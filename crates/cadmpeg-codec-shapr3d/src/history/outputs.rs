@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::names::{GenerationRole, NameEntry, NameKind, NameTable, TopoName};
+use cadmpeg_ir::design::names::{NameEntry, NameTable, TopoName};
 use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::CadIr;
@@ -205,13 +205,7 @@ impl StepOutputs {
                         native: None,
                     });
                 if entry.name.is_none() {
-                    entry.name = Some(TopoName::Generated {
-                        kind: NameKind::Body,
-                        feature: feature.clone(),
-                        role: Some(GenerationRole::Body),
-                        generator: None,
-                        index: None,
-                    });
+                    entry.name = Some(TopoName::made_body(feature.clone(), None));
                 }
             }
         }
@@ -248,6 +242,7 @@ mod tests {
         replay_instances, CallCreated, CallForked, CallKey, CallKind, CallRecord, CallTable,
         CallTouched, HistoryNameTable, PlacementOp, TouchState,
     };
+    use cadmpeg_ir::design::names::{GenerationRole, NameKind};
     use cadmpeg_ir::identity_component;
     use cadmpeg_ir::ids::IdentityNamespace;
 

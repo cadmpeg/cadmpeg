@@ -14,7 +14,7 @@ use cadmpeg_ir::pmi::{Placement, PmiAnnotation, PmiDefinition, Presentation, Pre
 use cadmpeg_ir::units::FinitePoint3;
 use serde_json::Value;
 
-use crate::decode::SectionOutcome;
+use crate::decode::{record_key, SectionOutcome};
 use crate::loss::SolidcraftLossCode;
 
 fn anchor(value: Option<&Value>) -> Option<FinitePoint3> {
@@ -44,10 +44,7 @@ pub(crate) fn notes(
     );
     for (index, record) in records.iter().enumerate() {
         outcome.expect_fields(record, &["id", "text", "anchor", "hidden"]);
-        let key = record
-            .get("id")
-            .and_then(Value::as_u64)
-            .map_or_else(|| index.to_string(), |id| id.to_string());
+        let key = record_key(index, record);
         let (Some(text), Some(at)) = (
             record.get("text").and_then(Value::as_str),
             anchor(record.get("anchor")),

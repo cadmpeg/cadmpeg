@@ -35,6 +35,8 @@ pub(super) struct Loci {
     pub(super) classes: BTreeMap<SketchEntityId, EntityClass>,
     pub(super) roles: BTreeMap<(SketchEntityId, CurvePoint), SketchEntityId>,
     pub(super) endless: BTreeSet<u64>,
+    /// The points that are `fixed` in their own record.
+    pub(super) fixed: BTreeMap<u64, String>,
     origin: SketchEntityId,
 }
 
@@ -46,6 +48,7 @@ impl Loci {
             classes: BTreeMap::new(),
             roles: BTreeMap::new(),
             endless: BTreeSet::new(),
+            fixed: BTreeMap::new(),
             origin: make::entity_id(&format!("{key}:0:origin")),
         }
     }
@@ -174,11 +177,26 @@ impl SketchScope<'_> {
                 );
             }
         }
-        for record in body
+        let records = body
             .get("constraints")
             .and_then(Value::as_array)
-            .map_or(&[][..], Vec::as_slice)
-        {
+            .map_or(&[][..], Vec::as_slice);
+        for (index, name) in &self.loci.fixed {
+            let stated = records
+                .iter()
+                .any(|record| record["type"] == "fix" && record["p"].as_u64() == Some(*index));
+            if let (false, Some(point)) = (stated, self.loci.points.get(index)) {
+                self.push(
+                    &mut relations,
+                    &format!("fixed:{name}"),
+                    SketchRelation::Fixed {
+                        of: Operand::Entity(point.clone()),
+                    },
+                    NativeOptions::new(),
+                );
+            }
+        }
+        for record in records {
             self.constraint(record, &mut relations);
         }
         for (curve, index) in placing {

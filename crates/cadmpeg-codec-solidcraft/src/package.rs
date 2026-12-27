@@ -164,6 +164,8 @@ pub(crate) enum Marker {
     DraftDesign,
     Drawing,
     Other(String),
+    /// The member does not expand.
+    Unreadable,
     Absent,
 }
 
@@ -191,8 +193,17 @@ impl Marker {
             Self::Design | Self::Drawing => Some(CONTAINER_FORMAT),
             Self::DraftDesign => Some(DRAFT_CONTAINER_FORMAT),
             Self::Other(text) => Some(text),
-            Self::Absent => None,
+            Self::Unreadable | Self::Absent => None,
         }
+    }
+}
+
+/// The value that `read` gives. `None` where the source is damaged.
+fn readable<T>(read: Result<T, CodecError>) -> Result<Option<T>, CodecError> {
+    match read {
+        Ok(value) => Ok(Some(value)),
+        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
+        Err(_) => Ok(None),
     }
 }
 
@@ -222,18 +233,17 @@ impl<'a> Package<'a> {
             ));
         }
         let marker = if roles.contains_key(MARKER_MEMBER) {
-            let view = archive.open(ctx, MARKER_MEMBER)?;
-            let text = String::from_utf8_lossy(view.window()).into_owned();
-            let value = std::str::from_utf8(view.window())
-                .ok()
-                .map(|text| ctx.parse_json_value(text, "SolidCraft container marker"))
-                .transpose();
-            let value = match value {
-                Ok(value) => value,
-                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                Err(_) => None,
-            };
-            Marker::of(&text, value.as_ref())
+            match readable(archive.open(ctx, MARKER_MEMBER))? {
+                Some(view) => {
+                    let text = String::from_utf8_lossy(view.window()).into_owned();
+                    let value = std::str::from_utf8(view.window())
+                        .ok()
+                        .map(|text| ctx.parse_json_value(text, "SolidCraft container marker"))
+                        .transpose();
+                    Marker::of(&text, readable(value)?.flatten().as_ref())
+                }
+                None => Marker::Unreadable,
+            }
         } else {
             Marker::Absent
         };
@@ -273,11 +283,7 @@ impl<'a> Package<'a> {
         if !self.contains(name) {
             return Ok(None);
         }
-        match self.member(ctx, name) {
-            Ok(view) => Ok(Some(view)),
-            Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-            Err(_) => Ok(None),
-        }
+        readable(self.member(ctx, name))
     }
 
     pub(crate) fn stored(&self, name: &str) -> Result<View<'a>, CodecError> {

@@ -23,7 +23,7 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FinitePoint3;
 use serde_json::Value;
 
-use crate::decode::SectionOutcome;
+use crate::decode::{record_key, SectionOutcome};
 use crate::history::make;
 use crate::loss::SolidcraftLossCode;
 use crate::package::Package;
@@ -197,10 +197,7 @@ pub(crate) fn clouds<'a>(
                 "colors",
             ],
         );
-        let key = record
-            .get("id")
-            .and_then(Value::as_u64)
-            .map_or_else(|| index.to_string(), |id| id.to_string());
+        let key = record_key(index, record);
         let name = record.get("name").and_then(Value::as_str).unwrap_or("");
         let mut lose = |what: &str| {
             outcome.unread = true;
