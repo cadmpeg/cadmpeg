@@ -18,11 +18,7 @@ fn entity(key: &str) -> SketchEntityId {
 }
 
 fn unbounded(through: [f64; 2], direction: [f64; 2]) -> Shape {
-    Shape::Line(Straight {
-        through: plane(through),
-        direction: plane(direction),
-        length: None,
-    })
+    Shape::Line(Straight::new(plane(through), plane(direction)))
 }
 
 fn segment(start: [f64; 2], end: [f64; 2]) -> Shape {

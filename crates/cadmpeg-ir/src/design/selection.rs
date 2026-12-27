@@ -808,10 +808,7 @@ impl FromIterator<OccurrenceId> for OccurrencePath {
     fn from_iter<I: IntoIterator<Item = OccurrenceId>>(path: I) -> Self {
         Self(
             path.into_iter()
-                .map(|occurrence| PathStep {
-                    occurrence: StepRef::Occurrence(occurrence),
-                    configuration: None,
-                })
+                .map(|occurrence| PathStep::new(StepRef::Occurrence(occurrence)))
                 .collect(),
         )
     }

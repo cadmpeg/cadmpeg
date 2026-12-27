@@ -421,11 +421,9 @@ fn an_unresolved_operand_carries_the_most_exact_name_that_its_record_has() {
     let kind = cadmpeg_core::nonblank_literal!("Line");
     let native = |index, record| {
         let operand = StoredOperand {
-            kind: &kind,
-            field: None,
-            role: None,
             index,
             record,
+            ..StoredOperand::new(&kind)
         };
         let operand = operand.unresolved::<Planar>(cadmpeg_core::codec_id!("test"), &Anchor::Input);
         let Operand::Model(selection) = operand else {

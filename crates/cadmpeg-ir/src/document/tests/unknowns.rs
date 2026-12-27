@@ -4,11 +4,13 @@ use cadmpeg_core::serde_erase::json;
 
 fn record(key: &str, links: &[&str]) -> NativeUnknownRecord {
     NativeUnknownRecord {
-        id: crate::ids::UnknownId::mint(format!("test:native:unknown#{key}")).unwrap(),
         links: links
             .iter()
             .map(|link| (*link).try_into().unwrap())
             .collect(),
+        ..NativeUnknownRecord::new(
+            crate::ids::UnknownId::mint(format!("test:native:unknown#{key}")).unwrap(),
+        )
     }
 }
 

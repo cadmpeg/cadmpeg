@@ -89,7 +89,7 @@ impl Reader<'_> {
         bodies
     }
 
-    fn body_selection(&self) -> Option<&FeatureInputBodySelection> {
+    pub(super) fn body_selection(&self) -> Option<&FeatureInputBodySelection> {
         sole(
             self.context
                 .read
@@ -100,7 +100,7 @@ impl Reader<'_> {
         )
     }
 
-    fn bodies(&mut self, selection: Option<&FeatureInputBodySelection>) -> SetSelection {
+    pub(super) fn bodies(&mut self, selection: Option<&FeatureInputBodySelection>) -> SetSelection {
         let picks = selection.map(|selection| {
             selection
                 .local_body_ids
@@ -637,6 +637,7 @@ pub(super) fn transform(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
+/// A flex whose operands the walk does not read.
 pub(super) fn flex(mut reader: Reader<'_>) -> FeatureOperation {
     reader.unread("the deformation and the trim planes of a flex");
     FeatureOperation::Flex(Box::new(Flex::new(
