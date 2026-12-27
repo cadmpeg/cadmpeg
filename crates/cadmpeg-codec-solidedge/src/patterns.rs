@@ -788,7 +788,7 @@ impl Seeds<'_, '_> {
         let mut members = Vec::with_capacity(stored.len());
         for id in stored {
             let named = match self.listed.kind(id) {
-                Some(Kind::Folder(Some(members))) if !members.is_empty() => members.as_slice(),
+                Some(Kind::Folder(Some(members))) => members.as_slice(),
                 _ => &[id],
             };
             members.extend(named.iter().copied().filter(|&id| distinct.insert(id)));
@@ -837,8 +837,12 @@ impl Seeds<'_, '_> {
 
     /// The seeds of the pattern `group` that the identifiers `stored` name.
     fn selection(&self, group: u32, stored: Vec<u32>) -> Result<PatternSeeds, String> {
+        let seeds = self.resolve(group, stored)?;
+        if seeds.is_empty() {
+            return Err("the seeds of the group name no feature".to_owned());
+        }
         let features = input_selection(
-            self.resolve(group, stored)?
+            seeds
                 .into_iter()
                 .map(|id| PickTarget::FeatureResult(feature_id(id))),
             "the seed selection is invalid",

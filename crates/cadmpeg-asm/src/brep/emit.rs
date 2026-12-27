@@ -179,7 +179,8 @@ use super::dense::{
 };
 use super::entity;
 use super::geometry::{
-    coedge_pcurve_ref, pcurve_metadata, reverse_curve_geometry, sense_at, vertex_point_ref,
+    coedge_pcurve_ref, pcurve_metadata, reverse_curve_geometry,
+    reverse_procedural_curve_definition, sense_at, vertex_point_ref,
 };
 use super::topology::{
     loop_chain_dense, region_chain_dense, ring_coedges_dense, shell_chain_dense, shell_faces_dense,
@@ -3059,11 +3060,29 @@ pub(super) fn emit_carrier_curve_dense(
     if has_reversed_use {
         if has_forward_use {
             let mut reversed = geometry.clone();
-            reverse_curve_geometry(&mut reversed);
-            out.curves.push(Curve::new(
-                brep_id!(format, CurveId, "entity", brep_key!(i, ":reversed")),
-                reversed,
-            ));
+            let id = brep_id!(format, CurveId, "entity", brep_key!(i, ":reversed"));
+            if let Some(super::ProceduralCurveSource::Cacheless(definition)) =
+                procedural_curve_defs.get(&i)
+            {
+                let mut definition = (**definition).clone();
+                reverse_procedural_curve_definition(&mut definition)
+                    .map_err(cadmpeg_core::CodecError::malformed)?;
+                let construction = brep_id!(
+                    format,
+                    ProceduralCurveId,
+                    "procedural_curve",
+                    brep_key!(i, ":reversed")
+                );
+                reversed = CurveGeometry::Procedural {
+                    construction: construction.clone(),
+                    cache: None,
+                };
+                out.procedural_curves
+                    .push((id.clone(), ProceduralCurve::new(construction, definition)));
+            } else {
+                reverse_curve_geometry(&mut reversed);
+            }
+            out.curves.push(Curve::new(id, reversed));
         } else {
             reverse_curve_geometry(&mut geometry);
         }
@@ -3074,6 +3093,7 @@ pub(super) fn emit_carrier_curve_dense(
     let curve_start = out.curves.len();
     let construction_start = out.procedural_surfaces.len();
     let mut helix_axis_assumed = false;
+    let edge_reversed = has_reversed_use && !has_forward_use;
     let procedural = match procedural_curve_defs.remove(&i) {
         Some(super::ProceduralCurveSource::Cached {
             construction,
@@ -3081,7 +3101,6 @@ pub(super) fn emit_carrier_curve_dense(
             parsed_domain: solved_domain,
             reversed: record_reversed,
         }) => {
-            let edge_reversed = has_reversed_use && !has_forward_use;
             let cache_reversed = record_reversed != edge_reversed;
             let definition = (|| -> Result<_, CarrierCurveError> {
                 Ok(match *construction {
@@ -3329,7 +3348,7 @@ pub(super) fn emit_carrier_curve_dense(
             })();
             definition.and_then(|mut definition| {
                 if cache_reversed {
-                    let _unreversed = definition.reverse_support_contexts();
+                    reverse_procedural_curve_definition(&mut definition)?;
                 }
                 if !definition.owns_revision_cache() {
                     if let Some(tolerance) = cache_fit_tolerance {
@@ -3347,10 +3366,18 @@ pub(super) fn emit_carrier_curve_dense(
                 ))
             })
         }
-        Some(super::ProceduralCurveSource::Cacheless(definition)) => Ok(ProceduralCurve::new(
-            brep_id!(format, ProceduralCurveId, "procedural_curve", i),
-            *definition,
-        )),
+        Some(super::ProceduralCurveSource::Cacheless(mut definition)) => (if edge_reversed {
+            reverse_procedural_curve_definition(&mut definition)
+        } else {
+            Ok(())
+        })
+        .map(|()| {
+            ProceduralCurve::new(
+                brep_id!(format, ProceduralCurveId, "procedural_curve", i),
+                *definition,
+            )
+        })
+        .map_err(CarrierCurveError::Invalid),
         None => return Ok((out_idx, false)),
     };
     let mut emitted_proc = false;

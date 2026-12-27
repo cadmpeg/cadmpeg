@@ -239,6 +239,98 @@ impl<'a> ArchiveLease<'a> {
         })
     }
 
+    /// The records of the revisions `keys` name, in `keys` order, each as
+    /// [`Self::materialize_as`] reads it without its identity's ledger
+    /// reservation, and `None` where it refuses the key. The records share
+    /// one [`Token`] slab. The ledger holds the decoded bytes of all of them
+    /// while they are read; a speculative worker that it refuses that sum
+    /// reads them one at a time.
+    #[must_use]
+    pub fn materialize_untracked(
+        &self,
+        keys: &[ArchiveRecordKey],
+        ledger: &MemoryLedger,
+        authority: ExecutionAuthority,
+    ) -> Vec<Option<(ArchiveRecordId, Record)>> {
+        let one_at_a_time = || {
+            keys.iter()
+                .map(|&key| {
+                    let archived = self.materialize_as(key, ledger, authority).ok()?;
+                    Some((archived.id(), archived.into_untracked_record()))
+                })
+                .collect()
+        };
+        let mut metas = Vec::with_capacity(keys.len());
+        let mut total_bytes = 0_u64;
+        let mut total_tokens = 0_u32;
+        for &key in keys {
+            let meta = self.meta_checked(key).ok().filter(|meta| {
+                authority == ExecutionAuthority::GlobalCoordinator
+                    || meta.materialization_bytes() <= MAX_MATERIALIZED_RECORD_BYTES
+            });
+            if let Some(meta) = meta {
+                let (Some(bytes), Some(tokens)) = (
+                    total_bytes.checked_add(meta.materialization_bytes()),
+                    total_tokens.checked_add(meta.token_count()),
+                ) else {
+                    return one_at_a_time();
+                };
+                total_bytes = bytes;
+                total_tokens = tokens;
+            }
+            metas.push(meta);
+        }
+        let reservation = match authority {
+            ExecutionAuthority::SpeculativeWorker => match ledger.try_reserve(total_bytes) {
+                Some(reservation) => reservation,
+                None => return one_at_a_time(),
+            },
+            ExecutionAuthority::GlobalCoordinator => ledger
+                .try_reserve(total_bytes)
+                .unwrap_or_else(|| ledger.reserve_mandatory(total_bytes)),
+        };
+        let Ok(capacity) = usize::try_from(total_tokens) else {
+            return one_at_a_time();
+        };
+        let mut slab = Vec::with_capacity(capacity);
+        let spans: Vec<_> = keys
+            .iter()
+            .zip(metas)
+            .map(|(&key, meta)| {
+                let tok_start = slab.len();
+                let span = meta.and_then(|meta| {
+                    let (record, flags) = self.read_record(meta, &mut slab).ok()?;
+                    let tok_start = u32::try_from(tok_start).ok()?;
+                    let tok_len = u32::try_from(slab.len()).ok()?.checked_sub(tok_start)?;
+                    Some((key, record, tok_start, tok_len, flags))
+                });
+                if span.is_none() {
+                    slab.truncate(tok_start);
+                }
+                span
+            })
+            .collect();
+        let slab: Option<Arc<[Token]>> = (!slab.is_empty()).then(|| Arc::from(slab));
+        drop(reservation);
+        spans
+            .into_iter()
+            .map(|span| {
+                let (key, mut record, tok_start, tok_len, flags) = span?;
+                if let (Some(slab), 1..) = (&slab, tok_len) {
+                    record.tokens =
+                        TokenSlice::from_slab_parts(Arc::clone(slab), tok_start, tok_len, flags);
+                }
+                Some((
+                    ArchiveRecordId {
+                        archive: key.archive,
+                        revision: key.revision,
+                    },
+                    record,
+                ))
+            })
+            .collect()
+    }
+
     /// The record of `meta` over tokens of its own.
     fn own_record(&self, meta: &RevisionMeta) -> Result<Record, MaterializeError> {
         let capacity = usize::try_from(meta.token_count())

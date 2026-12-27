@@ -25,9 +25,7 @@ use super::geometry::{
     reverse_procedural_curve_definition, wrapper_reversed,
 };
 use super::predecode::{PreDecoded, PreDecodedCurve, PreDecodedSurface};
-use super::topology::intcurve_recovery::{
-    recover_cacheless_intcurve, EdgeUseContext, RecoveredCurve,
-};
+use super::topology::intcurve_recovery::{recover_cacheless_intcurve, EdgeUseContext};
 use super::{count_kind, stats, Carriers, ProceduralCurveSource, Stats};
 use crate::fast_hash::FastMap;
 use crate::ids::{brep_id, IdFormat};
@@ -337,23 +335,18 @@ impl CarrierReader<'_, '_> {
             surface,
             uses,
         )?;
-        let (curve, recovery) = match recovered {
-            None => {
-                count_kind(&mut stats.procedural_curve_kinds, record.head());
-                return Ok(Recovery::Unread);
-            }
-            Some(RecoveredCurve::Exact(curve)) => (curve, Recovery::Exact),
-            Some(RecoveredCurve::Approximated {
-                curve,
-                max_residual,
-            }) => (curve, Recovery::Approximated(max_residual)),
+        let Some(recovered) = recovered else {
+            count_kind(&mut stats.procedural_curve_kinds, record.head());
+            return Ok(Recovery::Unread);
         };
+        recovered.count_in(stats);
         curve_geo.insert(
             index,
-            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(recovered.curve)),
         );
-        stats.nurbs_curves += 1;
-        Ok(recovery)
+        Ok(recovered
+            .max_residual
+            .map_or(Recovery::Exact, Recovery::Approximated))
     }
 
     /// The parameter curve of one use in the chart of its surface, and the

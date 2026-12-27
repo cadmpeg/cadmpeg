@@ -2,8 +2,10 @@
 //! Recover 3D curve carriers for procedural `intcurve` edges that store no
 //! inline B-spline cache.
 
+use super::super::count_kind;
 use super::super::entity::{edge_tolerance, evaluated_vertex_tolerance};
 use super::super::geometry::{collect_carrier, sense_at};
+use super::super::stats::{Stats, INTERSECTION_WAY_ASSUMED};
 use crate::nurbs::proc_curve::{
     analytic_surface_isoline_along, conic_edge_arc, exact_line_nurbs, CachelessCurveSupports,
 };
@@ -32,7 +34,14 @@ const EPS_CLOSED_LOOP: f64 = 1.0e-12;
 const EPS_STEP_LEN_MIN: f64 = 1.0e-12;
 const EPS_MARCH_RESIDUAL_MAX: f64 = 1.0e-2;
 const MIN_ENDPOINT_TOL_MM: f64 = 1.0e-3;
-const MARCH_MAX_STEPS: usize = 128;
+const MARCH_MAX_STEPS: usize = 256;
+/// Length of a march, in chords of its span, after which the step may grow.
+const MARCH_EVEN_CHORDS: f64 = 4.0;
+/// Turns of the tangent over one step below which the step grows and above
+/// which it shrinks.
+const MARCH_STEP_TURNS: [f64; 2] = [0.1, 0.2];
+/// Distance from its start, in millimetres, at which a march has left the model.
+const MARCH_REACH_MM: f64 = 1.0e5;
 const PCURVE_FIT_SAMPLES: usize = 33;
 const MARCH_REFINEMENTS: usize = 4;
 
@@ -75,12 +84,37 @@ impl EdgeUseContext {
     }
 }
 
-pub(crate) enum RecoveredCurve {
-    Exact(NurbsCurve),
-    Approximated {
-        curve: NurbsCurve,
-        max_residual: f64,
-    },
+pub(crate) struct RecoveredCurve {
+    pub(crate) curve: NurbsCurve,
+    /// The largest distance of a fitted curve from the intersection.
+    pub(crate) max_residual: Option<f64>,
+    way: WayRound,
+}
+
+impl RecoveredCurve {
+    fn exact((curve, way): (NurbsCurve, WayRound)) -> Self {
+        Self {
+            curve,
+            max_residual: None,
+            way,
+        }
+    }
+
+    pub(crate) fn count_in(&self, stats: &mut Stats) {
+        stats.nurbs_curves += 1;
+        if self.way == WayRound::Assumed {
+            count_kind(&mut stats.other_record_kinds, INTERSECTION_WAY_ASSUMED);
+        }
+    }
+}
+
+/// Which of the two ways round a closed intersection an edge takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WayRound {
+    /// The file tells, or there is only one way.
+    Stated,
+    /// The shorter way, because nothing tells.
+    Assumed,
 }
 
 #[derive(Clone, Copy)]
@@ -278,7 +312,7 @@ pub(in crate::brep) fn recover_cacheless_intcurve<'e, 's: 'e>(
                     curve.reverse_parameterization();
                 }
                 if verify_candidate(ctx, &curve, uses, &[], primary.tolerance)? {
-                    return Ok(Some(RecoveredCurve::Exact(curve)));
+                    return Ok(Some(RecoveredCurve::exact((curve, WayRound::Stated))));
                 }
             }
         }
@@ -293,9 +327,9 @@ pub(in crate::brep) fn recover_cacheless_intcurve<'e, 's: 'e>(
     let mid_hint = midpoint_hint(ctx, &pcurve_sources, span, record_reversed, primary.sense)?;
 
     for [s0, s1] in pairs.clone() {
-        if let Some(curve) = exact_analytic_ssi(s0, s1, span, mid_hint) {
-            if verify_candidate(ctx, &curve, uses, &[s0, s1], primary.tolerance)? {
-                return Ok(Some(RecoveredCurve::Exact(curve)));
+        if let Some(found) = exact_analytic_ssi(s0, s1, span, mid_hint) {
+            if verify_candidate(ctx, &found.0, uses, &[s0, s1], primary.tolerance)? {
+                return Ok(Some(RecoveredCurve::exact(found)));
             }
         }
     }
@@ -318,16 +352,19 @@ pub(in crate::brep) fn recover_cacheless_intcurve<'e, 's: 'e>(
                 first_pair.as_ref().map_or(&[][..], |p| &p[..]),
                 primary.tolerance.max(residual),
             )? {
-                return Ok(Some(RecoveredCurve::Approximated {
+                return Ok(Some(RecoveredCurve {
                     curve,
-                    max_residual: residual,
+                    max_residual: Some(residual),
+                    way: WayRound::Stated,
                 }));
             }
         }
     }
 
     for [s0, s1] in pairs {
-        if let Some((curve, residual)) = march_surface_intersection(ctx, [s0, s1], span)? {
+        if let Some((curve, residual, way)) =
+            march_surface_intersection(ctx, [s0, s1], span, mid_hint)?
+        {
             if verify_candidate(
                 ctx,
                 &curve,
@@ -335,9 +372,10 @@ pub(in crate::brep) fn recover_cacheless_intcurve<'e, 's: 'e>(
                 &[s0, s1],
                 primary.tolerance.max(residual),
             )? {
-                return Ok(Some(RecoveredCurve::Approximated {
+                return Ok(Some(RecoveredCurve {
                     curve,
-                    max_residual: residual,
+                    max_residual: Some(residual),
+                    way,
                 }));
             }
         }
@@ -460,13 +498,13 @@ fn exact_analytic_ssi(
     s1: &SurfaceGeometry,
     span: CurveSpan,
     mid_hint: Option<Point3>,
-) -> Option<NurbsCurve> {
+) -> Option<(NurbsCurve, WayRound)> {
     let (SurfaceGeometry::Solved(g0), SurfaceGeometry::Solved(g1)) = (s0, s1) else {
         return None;
     };
     match (g0, g1) {
         (SolvedSurfaceGeometry::Plane(a), SolvedSurfaceGeometry::Plane(b)) => {
-            plane_plane_intersection(a, b, span)
+            Some((plane_plane_intersection(a, b, span)?, WayRound::Stated))
         }
         (SolvedSurfaceGeometry::Plane(p), SolvedSurfaceGeometry::Cylinder(c))
         | (SolvedSurfaceGeometry::Cylinder(c), SolvedSurfaceGeometry::Plane(p)) => {
@@ -522,7 +560,7 @@ fn plane_cylinder_intersection(
     cyl: &CylinderSurface,
     span: CurveSpan,
     mid_hint: Option<Point3>,
-) -> Option<NurbsCurve> {
+) -> Option<(NurbsCurve, WayRound)> {
     let normal = *plane.frame().axis();
     let axis = *cyl.frame().axis();
     let radius = cyl.radius().get();
@@ -539,7 +577,11 @@ fn plane_cylinder_intersection(
     )? {
         CylinderSection::Rulings { middle, across } => {
             return [1.0, -1.0].into_iter().find_map(|side| {
-                line_over_span(middle.translated(across, side), *axis.as_raw(), span)
+                let base = middle.translated(across, side);
+                Some((
+                    line_over_span(base, *axis.as_raw(), span)?,
+                    WayRound::Stated,
+                ))
             });
         }
         CylinderSection::Circle { center } => (center, *cyl.frame().reference(), radius),
@@ -564,7 +606,7 @@ fn plane_sphere_intersection(
     sphere: &SphereSurface,
     span: CurveSpan,
     mid_hint: Option<Point3>,
-) -> Option<NurbsCurve> {
+) -> Option<(NurbsCurve, WayRound)> {
     let normal = *plane.frame().axis();
     let (center, radius) = plane_sphere(
         (plane.origin().get(), normal),
@@ -586,7 +628,7 @@ fn plane_cone_intersection(
     cone: &ConeSurface,
     span: CurveSpan,
     mid_hint: Option<Point3>,
-) -> Option<NurbsCurve> {
+) -> Option<(NurbsCurve, WayRound)> {
     let section = plane_cone(
         (plane.origin().get(), *plane.frame().axis()),
         cone,
@@ -617,7 +659,7 @@ fn conic_arc_from_endpoints(
     basis: ConicBasis,
     span: CurveSpan,
     mid_hint: Option<Point3>,
-) -> Option<NurbsCurve> {
+) -> Option<(NurbsCurve, WayRound)> {
     let ConicBasis {
         center,
         major,
@@ -653,6 +695,7 @@ fn conic_arc_from_endpoints(
         delta_pos = std::f64::consts::TAU;
     }
     let delta_neg = delta_pos - std::f64::consts::TAU;
+    let mut way = WayRound::Stated;
     let delta = if (delta_pos - std::f64::consts::TAU).abs() < EPS_CLOSED_LOOP {
         if let Some(mid) = mid_hint {
             let tm = angle_of(mid)?;
@@ -663,6 +706,7 @@ fn conic_arc_from_endpoints(
                 std::f64::consts::TAU
             }
         } else {
+            way = WayRound::Assumed;
             std::f64::consts::TAU
         }
     } else if let Some(mid) = mid_hint {
@@ -690,15 +734,17 @@ fn conic_arc_from_endpoints(
             && (delta_pos - span_len).abs() > EPS_ARC_MATCH
         {
             delta_neg
-        } else if delta_pos <= std::f64::consts::PI {
-            delta_pos
         } else {
-            delta_neg
+            way = WayRound::Assumed;
+            if delta_pos <= std::f64::consts::PI {
+                delta_pos
+            } else {
+                delta_neg
+            }
         }
     };
-    conic_edge_arc([theta0, theta0 + delta], span.domain)?
-        .curve(center, major, minor)
-        .ok()
+    let arc = conic_edge_arc([theta0, theta0 + delta], span.domain)?;
+    Some((arc.curve(center, major, minor).ok()?, way))
 }
 
 fn fit_from_pcurve(
@@ -731,9 +777,9 @@ fn fit_from_pcurve(
         };
         let mut tan = None;
         if let Some(supports) = pair {
-            if let Some((refined, direction)) = intersection_near(ctx, supports, pt, beside)? {
+            if let Some((refined, along)) = intersection_near(ctx, supports, pt, beside)? {
                 pt = refined;
-                tan = Some(direction);
+                tan = Some(along);
             }
         }
         params.push(t);
@@ -750,9 +796,16 @@ fn fit_from_pcurve(
     let Some(curve) = build_cubic_hermite_nurbs(&params, &points, &tangents) else {
         return Ok(None);
     };
-    let residuals = span_residuals(ctx, &curve, &params, |t, pt| match pair {
-        Some(supports) => farthest_support_distance(ctx, pt, supports),
-        None => Ok(lifted.at(ctx, t)?.map(|expected| pt.distance(expected))),
+    let residuals = span_residuals(ctx, &curve, &params, |t, pt| {
+        let aside = lifted.at(ctx, t)?.map(|expected| pt.distance(expected));
+        let Some(supports) = pair else {
+            return Ok(aside);
+        };
+        if let Some((nearest, _)) = intersection_near(ctx, supports, pt, beside)? {
+            return Ok(Some(pt.distance(nearest)));
+        }
+        let off = farthest_support_distance(ctx, pt, supports)?;
+        Ok(aside.zip(off).map(|(aside, off)| aside.max(off)))
     })?;
     Ok(residuals.map(|errors| (curve, worst(&errors))))
 }
@@ -761,6 +814,7 @@ fn worst(residuals: &[f64]) -> f64 {
     residuals.iter().copied().fold(0.0, f64::max)
 }
 
+/// The point and unit tangent on the intersection of `supports` nearest `seed`.
 fn intersection_near(
     ctx: &DecodeContext<'_>,
     supports: [&SurfaceGeometry; 2],
@@ -772,146 +826,232 @@ fn intersection_near(
     Ok(settled(found)?.flatten())
 }
 
+/// The points of a march along an intersection, with the arc length to each.
+#[derive(Clone)]
+struct Way {
+    points: Vec<Point3>,
+    tangents: Vec<Vector3>,
+    lengths: Vec<f64>,
+    at: (Point3, Vector3),
+    length: f64,
+    turn: f64,
+}
+
+impl Way {
+    fn from_start(at: (Point3, Vector3)) -> Self {
+        Self {
+            points: vec![at.0],
+            tangents: vec![at.1],
+            lengths: vec![0.0],
+            at,
+            length: 0.0,
+            turn: 0.0,
+        }
+    }
+
+    fn extend(&mut self, (point, tangent): (Point3, Vector3)) {
+        let (from, along) = self.at;
+        let along_next = tangent.scale(1.0_f64.copysign(tangent.dot(along)));
+        let turn = along.cross(along_next).norm().atan2(along.dot(along_next));
+        self.turn += turn;
+        self.length += from.distance(point) * (1.0 + turn * turn / 24.0);
+        self.at = (point, along_next);
+        self.points.push(point);
+        self.tangents.push(along_next);
+        self.lengths.push(self.length);
+    }
+
+    /// This way with a further point in each span whose residual is above `tol`,
+    /// or `None` where the intersection gives none.
+    fn refined(
+        &self,
+        near: impl Fn(Point3) -> Result<Option<(Point3, Vector3)>, CodecError>,
+        residuals: &[f64],
+        tol: f64,
+    ) -> Result<Option<Self>, CodecError> {
+        let mut finer = Self::from_start((self.points[0], self.tangents[0]));
+        for (span, residual) in residuals.iter().enumerate() {
+            let ends = [self.points[span], self.points[span + 1]];
+            if *residual > tol {
+                let middle = near(ends[0].translated(ends[1].vector_from(ends[0]), 0.5))?;
+                if let Some(middle) = middle.filter(|(point, _)| {
+                    ends.iter()
+                        .all(|end| point.distance(*end) > EPS_STEP_LEN_MIN)
+                }) {
+                    finer.extend(middle);
+                }
+            }
+            finer.extend((ends[1], self.tangents[span + 1]));
+        }
+        Ok((finer.points.len() > self.points.len()).then_some(finer))
+    }
+
+    fn passes(&self, sample: Point3) -> bool {
+        self.points.windows(2).any(|pair| {
+            pair[0].distance(sample) + sample.distance(pair[1]) <= 1.25 * pair[0].distance(pair[1])
+        })
+    }
+
+    /// Whether a parameter interval of the length `range` is the arc length in
+    /// native units or the angle of this way.
+    fn spans(&self, range: f64) -> bool {
+        (self.length / LEN_TO_MM - range).abs() <= EPS_ARC_MATCH * range
+            || (self.turn - range).abs() <= EPS_ARC_MATCH
+    }
+}
+
+enum March {
+    Arrived(Way),
+    /// The intersection stops before the end of the span.
+    Ended,
+    Undecided,
+}
+
+/// Follow the intersection from `start` along its tangent until `end`.
+fn march_way(
+    near: impl Fn(Point3) -> Result<Option<(Point3, Vector3)>, CodecError>,
+    start: (Point3, Vector3),
+    end: (Point3, Vector3),
+    tol: f64,
+) -> Result<March, CodecError> {
+    let chord = start.0.distance(end.0);
+    let even_step = (chord / 24.0).max(tol * 2.0);
+    let mut step = even_step;
+    let mut way = Way::from_start(start);
+    for _ in 0..MARCH_MAX_STEPS {
+        let (point, tangent) = way.at;
+        let to_end = end.0.vector_from(point);
+        let rem = to_end.norm();
+        if rem <= step * 1.25 && (to_end.dot(tangent) > 0.0 || (rem <= tol && way.points.len() > 1))
+        {
+            if rem > step * 0.5 {
+                if let Some(middle) = near(point.translated(to_end, 0.5))? {
+                    way.extend(middle);
+                }
+            }
+            way.extend(end);
+            return Ok(March::Arrived(way));
+        }
+        let ahead = point.translated(tangent, step.min(rem * 0.5).max(tol));
+        let next = near(ahead)?.filter(|next| point.distance(next.0) > EPS_STEP_LEN_MIN);
+        let Some(next) = next else {
+            if step <= even_step {
+                return Ok(March::Ended);
+            }
+            step = (step * 0.5).max(even_step);
+            continue;
+        };
+        let turned = way.turn;
+        way.extend(next);
+        if next.0.distance(start.0) > MARCH_REACH_MM {
+            return Ok(March::Ended);
+        }
+        if way.length > chord * MARCH_EVEN_CHORDS {
+            let turned = way.turn - turned;
+            if turned < MARCH_STEP_TURNS[0] {
+                step *= 1.5;
+            } else if turned > MARCH_STEP_TURNS[1] {
+                step = (step * 0.5).max(even_step);
+            }
+        }
+    }
+    Ok(March::Undecided)
+}
+
+/// The curve of the intersection of `supports` over `span`. A closed
+/// intersection leads from one end to the other in two ways: `mid_hint`, or else
+/// the length of the parameter interval, tells which one the edge has. Where
+/// neither does, the edge has the shorter one.
 fn march_surface_intersection(
     ctx: &DecodeContext<'_>,
     supports: [&SurfaceGeometry; 2],
     span: CurveSpan,
-) -> Result<Option<(NurbsCurve, f64)>, CodecError> {
-    let beside = span.middle();
+    mid_hint: Option<Point3>,
+) -> Result<Option<(NurbsCurve, f64, WayRound)>, CodecError> {
     let CurveSpan {
-        domain: forward_domain,
+        domain,
         p_lo,
         p_hi,
         tol,
     } = span;
-    let chord = p_lo.distance(p_hi);
-    if !chord.is_finite() || chord <= EPS_STEP_LEN_MIN {
-        return Ok(None);
-    }
-    let near = |seed| intersection_near(ctx, supports, seed, beside);
-    let (Some((start_pt, start_tan)), Some((end_pt, end_tan))) = (near(p_lo)?, near(p_hi)?) else {
+    let near = |seed| intersection_near(ctx, supports, seed, span.middle());
+    let (Some(start), Some(end)) = (near(p_lo)?, near(p_hi)?) else {
         return Ok(None);
     };
-    if start_pt.distance(p_lo) > tol || end_pt.distance(p_hi) > tol {
+    let chord = end.0.vector_from(start.0);
+    if start.0.distance(p_lo) > tol
+        || end.0.distance(p_hi) > tol
+        || !chord.norm().is_finite()
+        || chord.norm() <= EPS_STEP_LEN_MIN
+    {
         return Ok(None);
     }
-    let chord_dir = Vector3::new(
-        end_pt.x - start_pt.x,
-        end_pt.y - start_pt.y,
-        end_pt.z - start_pt.z,
-    );
-    let first_sign = if chord_dir.dot(start_tan) >= 0.0 {
-        1.0
-    } else {
-        -1.0
-    };
-    let step_len = (chord / 24.0).max(tol * 2.0);
-    for sign in [first_sign, -first_sign] {
-        let mut pts = vec![start_pt];
-        let mut tans = vec![Some(start_tan)];
-        let mut cur = start_pt;
-        let mut cur_tan = start_tan.scale(sign);
-        let mut total_len = 0.0;
-        let mut reached = false;
-        for _ in 0..MARCH_MAX_STEPS {
-            let rem = cur.distance(end_pt);
-            if rem <= step_len * 1.25 {
-                let to_end = Vector3::new(end_pt.x - cur.x, end_pt.y - cur.y, end_pt.z - cur.z);
-                if to_end.dot(cur_tan) > 0.0 || rem <= tol {
-                    if rem > step_len * 0.5 {
-                        if let Some((mid_pt, mid_tan)) = near(middle(cur, end_pt))? {
-                            pts.push(mid_pt);
-                            tans.push(Some(mid_tan));
-                        }
-                    }
-                    pts.push(end_pt);
-                    tans.push(Some(end_tan));
-                    reached = true;
+    let toward_end = start.1.scale(1.0_f64.copysign(chord.dot(start.1)));
+    let mut arrived = Vec::with_capacity(2);
+    let mut other_ways_end = true;
+    for along in [toward_end, toward_end.scale(-1.0)] {
+        match march_way(near, (start.0, along), end, tol)? {
+            March::Arrived(way) => {
+                arrived.push(way);
+                if mid_hint.is_some_and(|sample| arrived[arrived.len() - 1].passes(sample)) {
                     break;
                 }
             }
-            let h = step_len.min(rem * 0.5).max(tol);
-            let seed = Point3::new(
-                cur.x + h * cur_tan.x,
-                cur.y + h * cur_tan.y,
-                cur.z + h * cur_tan.z,
+            March::Ended => {}
+            March::Undecided => other_ways_end = false,
+        }
+    }
+    let range = domain[1] - domain[0];
+    let stated = |way: &Way| mid_hint.map_or_else(|| way.spans(range), |sample| way.passes(sample));
+    let is_only_way = arrived.len() == 1 && other_ways_end && mid_hint.is_none();
+    let mut stated_ways = arrived.iter().filter(|way| stated(way));
+    let (way, round) = if let (Some(way), None) = (stated_ways.next(), stated_ways.next()) {
+        (way, WayRound::Stated)
+    } else {
+        let shorter = arrived
+            .iter()
+            .min_by(|first, second| first.length.total_cmp(&second.length));
+        let Some(way) = shorter else {
+            return Ok(None);
+        };
+        let round = if is_only_way {
+            WayRound::Stated
+        } else {
+            WayRound::Assumed
+        };
+        (way, round)
+    };
+    let mut way = way.clone();
+    for refinement in 0..=MARCH_REFINEMENTS {
+        let params: Vec<f64> = way
+            .lengths
+            .iter()
+            .map(|&length| domain[0] + range * (length / way.length))
+            .collect();
+        let tangents: Vec<_> = way.tangents.iter().copied().map(Some).collect();
+        let Some(curve) = build_cubic_hermite_nurbs(&params, &way.points, &tangents) else {
+            return Ok(None);
+        };
+        let Some(residuals) = span_residuals(ctx, &curve, &params, |_, point| {
+            Ok(near(point)?.map(|(nearest, _)| point.distance(nearest)))
+        })?
+        else {
+            return Ok(None);
+        };
+        let finer = if refinement < MARCH_REFINEMENTS {
+            way.refined(near, &residuals, tol)?
+        } else {
+            None
+        };
+        let Some(finer) = finer else {
+            let residual = worst(&residuals);
+            return Ok(
+                (residual <= tol.max(EPS_MARCH_RESIDUAL_MAX)).then_some((curve, residual, round))
             );
-            let Some((next_pt, next_tan)) = near(seed)? else {
-                break;
-            };
-            let step_d = cur.distance(next_pt);
-            total_len += step_d;
-            if step_d <= EPS_STEP_LEN_MIN || total_len > chord * 4.0 {
-                break;
-            }
-            pts.push(next_pt);
-            tans.push(Some(next_tan));
-            cur = next_pt;
-            cur_tan = if next_tan.dot(cur_tan) >= 0.0 {
-                next_tan
-            } else {
-                next_tan.scale(-1.0)
-            };
-        }
-        if !reached {
-            continue;
-        }
-        for refinement in 0..=MARCH_REFINEMENTS {
-            let Some(params) = chord_parameters(&pts, forward_domain) else {
-                break;
-            };
-            let Some(curve) = build_cubic_hermite_nurbs(&params, &pts, &tans) else {
-                break;
-            };
-            let Some(residuals) = span_residuals(ctx, &curve, &params, |_, pt| {
-                farthest_support_distance(ctx, pt, supports)
-            })?
-            else {
-                break;
-            };
-            let count = pts.len();
-            if refinement < MARCH_REFINEMENTS {
-                for (span, _) in residuals
-                    .iter()
-                    .enumerate()
-                    .rev()
-                    .filter(|(_, r)| **r > tol)
-                {
-                    if let Some((mid_pt, mid_tan)) = near(middle(pts[span], pts[span + 1]))? {
-                        pts.insert(span + 1, mid_pt);
-                        tans.insert(span + 1, Some(mid_tan));
-                    }
-                }
-            }
-            if pts.len() == count {
-                let residual = worst(&residuals);
-                if residual <= tol.max(EPS_MARCH_RESIDUAL_MAX) {
-                    return Ok(Some((curve, residual)));
-                }
-                break;
-            }
-        }
+        };
+        way = finer;
     }
     Ok(None)
-}
-
-fn middle(a: Point3, b: Point3) -> Point3 {
-    Point3::new(a.x.midpoint(b.x), a.y.midpoint(b.y), a.z.midpoint(b.z))
-}
-
-/// Parameters over `domain` in proportion to the chords of the polygon.
-fn chord_parameters(points: &[Point3], domain: [f64; 2]) -> Option<Vec<f64>> {
-    let mut length = 0.0;
-    let mut arc = vec![0.0];
-    for pair in points.windows(2) {
-        length += pair[0].distance(pair[1]);
-        arc.push(length);
-    }
-    (length > EPS_STEP_LEN_MIN).then(|| {
-        arc.iter()
-            .map(|at| domain[0] + (domain[1] - domain[0]) * (at / length))
-            .collect()
-    })
 }
 
 /// The cubic through `points`. A tangent gives a line: its sign follows the
@@ -951,7 +1091,7 @@ fn build_cubic_hermite_nurbs(
         let d = if let Some(unit_tan) = tangents[i] {
             let along = raw.dot(unit_tan);
             let speed = along.abs().max(raw.norm() * 0.5);
-            unit_tan.scale(if along < 0.0 { -speed } else { speed })
+            unit_tan.scale(speed.copysign(along))
         } else {
             raw
         };
@@ -1083,12 +1223,20 @@ fn point_surface_distance(
 
 #[cfg(test)]
 mod tests {
-    use super::{fit_from_pcurve, march_surface_intersection, plane_plane_intersection, CurveSpan};
-    use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
-    use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+    use super::{
+        build_cubic_hermite_nurbs, farthest_support_distance, fit_from_pcurve, intersection_near,
+        march_surface_intersection, plane_plane_intersection, plane_sphere_intersection, CurveSpan,
+        WayRound,
+    };
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+    use cadmpeg_ir::geometry::analytic::{
+        CylinderSurface, PlaneSurface, SphereSurface, TorusSurface,
+    };
+    use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
     use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
     use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
     use cadmpeg_ir::math::{Point3, Vector3};
+    use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
     /// Planes a few arc seconds apart still have an exact line, here far from
     /// the origin of the coordinates.
@@ -1168,9 +1316,10 @@ mod tests {
             tol: 1.0e-3,
         };
         crate::test_support::with_service_context(&[], |ctx| {
-            let (curve, _) = march_surface_intersection(ctx, [&supports[0], &supports[1]], span)
-                .unwrap()
-                .expect("the march reaches the far end");
+            let (curve, ..) =
+                march_surface_intersection(ctx, [&supports[0], &supports[1]], span, None)
+                    .unwrap()
+                    .expect("the march reaches the far end");
             let errors = span_errors(ctx, &curve, radii, &[0.25, 1.0 / 3.0, 0.5, 0.75]);
             let [.., before_last, last] = errors.as_slice() else {
                 panic!("more than one span")
@@ -1198,8 +1347,8 @@ mod tests {
                     p_hi: crossing(to, radii),
                     tol: 1.0e-3,
                 };
-                let (curve, residual) =
-                    march_surface_intersection(ctx, [&supports[0], &supports[1]], span)
+                let (curve, residual, _) =
+                    march_surface_intersection(ctx, [&supports[0], &supports[1]], span, None)
                         .unwrap()
                         .expect("the march reaches the far end");
                 let worst = span_errors(ctx, &curve, radii, &[0.25, 0.5, 0.75])
@@ -1258,5 +1407,223 @@ mod tests {
             assert!(one.max(other) < 1.0e-3, "residuals {one} and {other}");
         })
         .unwrap();
+    }
+
+    #[test]
+    fn a_fitted_curve_does_not_depend_on_the_side_of_the_tangents() {
+        let params = [0.0, 0.5, 1.0, 1.5];
+        let points = params.map(|t: f64| Point3::new(t.cos(), t.sin(), 0.0));
+        let along = params.map(|t| Some(Vector3::new(-t.sin(), t.cos(), 0.0)));
+        let against = along.map(|tangent| tangent.map(|tangent| tangent.scale(-1.0)));
+        let forward = build_cubic_hermite_nurbs(&params, &points, &along).expect("fitted curve");
+        let backward = build_cubic_hermite_nurbs(&params, &points, &against).expect("fitted curve");
+        assert_eq!(forward, backward);
+    }
+
+    fn with_context<T>(body: impl FnOnce(&DecodeContext<'_>) -> T) -> T {
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        body(&DecodeContext::new(&arena, &policy, DecodeDepth::Design))
+    }
+
+    /// A ring with the radii 10 and 2 on the plane `z = 0`.
+    fn ring() -> SurfaceGeometry {
+        let up = Vector3::new(0.0, 0.0, 1.0);
+        let along = Vector3::new(1.0, 0.0, 0.0);
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
+            TorusSurface::try_new(Point3::new(0.0, 0.0, 2.0), up, along, 10.0, 2.0).unwrap(),
+        ))
+    }
+
+    fn floor(height: f64) -> SurfaceGeometry {
+        let up = Vector3::new(0.0, 0.0, 1.0);
+        let along = Vector3::new(1.0, 0.0, 0.0);
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            PlaneSurface::try_new(Point3::new(0.0, 0.0, height), up, along).unwrap(),
+        ))
+    }
+
+    /// A flat patch over `x` and over `y` from -20 to 20.
+    fn patch(x: [f64; 2], height: f64) -> SurfaceGeometry {
+        let y = [-20.0, 20.0];
+        let axis = |over: [f64; 2]| {
+            NurbsSurfaceAxis::new(1, vec![over[0], over[0], over[1], over[1]], false)
+        };
+        let rows = x.map(|x| y.map(|y| Point3::new(x, y, height)).to_vec());
+        let poles = NurbsPoleGrid::Polynomial {
+            rows: rows.to_vec(),
+        };
+        let patch = NurbsSurface::new(axis(x), axis(y), poles, false).unwrap();
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(patch))
+    }
+
+    /// Radius of the outer circle in which the ring meets the plane at `height`.
+    fn circle_radius(height: f64) -> f64 {
+        10.0 + (4.0 - (height - 2.0).powi(2)).sqrt()
+    }
+
+    /// Marches from `ends[0]` to `ends[1]` on that circle. Gives the angle of the
+    /// middle of the curve, after a check of the curve against the circle, and
+    /// what tells the way.
+    fn marched_middle(
+        base: &SurfaceGeometry,
+        height: f64,
+        ends: [f64; 2],
+        range: f64,
+        middle: Option<f64>,
+    ) -> (f64, WayRound) {
+        let radius = circle_radius(height);
+        let on = |angle: f64| Point3::new(radius * angle.cos(), radius * angle.sin(), height);
+        let span = CurveSpan {
+            domain: [0.0, range],
+            p_lo: on(ends[0]),
+            p_hi: on(ends[1]),
+            tol: 1.0e-3,
+        };
+        with_context(|ctx| {
+            let supports = [base, &ring()];
+            let marched = march_surface_intersection(ctx, supports, span, middle.map(on)).unwrap();
+            let (curve, residual, way) = marched.unwrap();
+            let solved = SolvedCurveGeometry::Nurbs(curve);
+            let at = |step: u32| {
+                let parameter = range * f64::from(step) / 400.0;
+                cadmpeg_ir::eval::decode::curve_point_solved(ctx, &solved, parameter)
+                    .unwrap()
+                    .get()
+            };
+            let aside = (0..=400)
+                .map(|step| (at(step).x.hypot(at(step).y) - radius).abs())
+                .fold(0.0, f64::max);
+            assert!(
+                aside <= residual + 1.0e-4,
+                "{aside} mm off, {residual} stated"
+            );
+            let middle = at(200).y.atan2(at(200).x).rem_euclid(TAU);
+            (middle, way)
+        })
+    }
+
+    const TOUCHING: f64 = 0.0;
+    const CROSSING: f64 = 1.0;
+
+    fn assert_middle(found: (f64, WayRound), middle: f64, way: WayRound) {
+        assert!(
+            (found.0 - middle).abs() < 1.0e-3,
+            "{} is not {middle}",
+            found.0
+        );
+        assert_eq!(found.1, way);
+    }
+
+    #[test]
+    fn a_march_round_a_closed_intersection_takes_the_way_of_the_middle_sample() {
+        for height in [TOUCHING, CROSSING] {
+            for turn in [FRAC_PI_2, PI, 1.5 * PI] {
+                let middle = 0.5 * turn;
+                let found = marched_middle(&floor(height), height, [0.0, turn], 1.0, Some(middle));
+                assert_middle(found, middle, WayRound::Stated);
+            }
+        }
+    }
+
+    #[test]
+    fn a_march_round_a_closed_intersection_takes_the_way_of_the_parameter_interval() {
+        for height in [TOUCHING, CROSSING] {
+            for turn in [FRAC_PI_2, 1.5 * PI] {
+                let centimetres = turn * circle_radius(height) / 10.0;
+                for range in [turn, centimetres] {
+                    let found = marched_middle(&floor(height), height, [0.0, turn], range, None);
+                    assert_middle(found, 0.5 * turn, WayRound::Stated);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_march_round_a_closed_intersection_assumes_the_shorter_way_where_nothing_tells() {
+        for height in [TOUCHING, CROSSING] {
+            for (turn, range, middle) in [
+                (0.02, 5.0, 0.01),
+                (FRAC_PI_2, 1.0, 0.25 * PI),
+                (1.5 * PI, 1.0, 1.75 * PI),
+            ] {
+                let found = marched_middle(&floor(height), height, [0.0, turn], range, None);
+                assert_middle(found, middle, WayRound::Assumed);
+            }
+            let (_, way) = marched_middle(&floor(height), height, [0.0, PI], PI, None);
+            assert_eq!(way, WayRound::Assumed);
+            let elsewhere = Some(0.75 * PI);
+            let found = marched_middle(
+                &patch([-1.0, 20.0], height),
+                height,
+                [0.0, 1.0],
+                9.0,
+                elsewhere,
+            );
+            assert_middle(found, 0.5, WayRound::Assumed);
+        }
+    }
+
+    #[test]
+    fn a_march_takes_the_only_way_that_stays_on_both_surfaces() {
+        let third = PI / 3.0;
+        for height in [TOUCHING, CROSSING] {
+            let left = patch([-20.0, 7.0], height);
+            let far = marched_middle(&left, height, [third, 5.0 * third], 1.0, None);
+            assert_middle(far, PI, WayRound::Stated);
+            let right = patch([-7.0, 20.0], height);
+            let near = marched_middle(&right, height, [0.0, third], 1.0, None);
+            assert_middle(near, 0.5 * third, WayRound::Stated);
+        }
+    }
+
+    #[test]
+    fn a_circular_section_assumes_the_shorter_arc_where_nothing_tells() {
+        let up = Vector3::new(0.0, 0.0, 1.0);
+        let along = Vector3::new(1.0, 0.0, 0.0);
+        let center = Point3::new(0.0, 0.0, 0.0);
+        let plane = PlaneSurface::try_new(center, up, along).unwrap();
+        let sphere = SphereSurface::try_new(center, up, along, 10.0).unwrap();
+        let on = |angle: f64| Point3::new(10.0 * angle.cos(), 10.0 * angle.sin(), 0.0);
+        for (turn, range, sample, middle, way) in [
+            (1.5 * PI, 1.5 * PI, None, 0.75 * PI, WayRound::Stated),
+            (1.5 * PI, 1.0, Some(0.75 * PI), 0.75 * PI, WayRound::Stated),
+            (1.5 * PI, 1.0, None, 1.75 * PI, WayRound::Assumed),
+            (FRAC_PI_2, 1.0, None, 0.25 * PI, WayRound::Assumed),
+            (TAU, TAU, None, PI, WayRound::Assumed),
+        ] {
+            let span = CurveSpan {
+                domain: [0.0, range],
+                p_lo: on(0.0),
+                p_hi: if turn == TAU { on(0.0) } else { on(turn) },
+                tol: 1.0e-3,
+            };
+            let (curve, found) =
+                plane_sphere_intersection(&plane, &sphere, span, sample.map(on)).unwrap();
+            assert_eq!(found, way, "{turn} {range}");
+            let solved = SolvedCurveGeometry::Nurbs(curve);
+            let at = with_context(|ctx| {
+                cadmpeg_ir::eval::decode::curve_point_solved(ctx, &solved, 0.5 * range)
+                    .unwrap()
+                    .get()
+            });
+            assert!(at.distance(on(middle)) < 1.0e-6, "{turn} {range}: {at:?}");
+        }
+    }
+
+    #[test]
+    fn a_point_beside_a_contact_is_as_far_from_it_as_it_is_aside() {
+        let supports = [&floor(0.0), &ring()];
+        let beside = Point3::new(10.02, 0.0, 0.0);
+        with_context(|ctx| {
+            let (contact, _) = intersection_near(ctx, supports, beside, beside)
+                .unwrap()
+                .unwrap();
+            assert!((contact.distance(beside) - 0.02).abs() < 1.0e-4);
+            let off = farthest_support_distance(ctx, beside, supports)
+                .unwrap()
+                .unwrap();
+            assert!(off < 2.0e-4);
+        });
     }
 }

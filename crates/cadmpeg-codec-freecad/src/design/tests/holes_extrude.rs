@@ -239,64 +239,74 @@ fn uses_only_direct_custom_hole_enumeration_labels() {
             "App::PropertyEnumeration",
             r#"<Integer value="1" CustomEnum="true"/><CustomEnumList count="2"><Enum value="M6"/><Enum value="M8"/></CustomEnumList>"#,
             Some("M8"),
+            false,
         ),
         (
             "non-custom enumeration",
             "App::PropertyEnumeration",
             r#"<Integer value="0"/>"#,
             None,
+            false,
         ),
         (
             "missing custom marker",
             "App::PropertyEnumeration",
             r#"<Integer value="0"/><CustomEnumList count="1"><Enum value="M6"/></CustomEnumList>"#,
             None,
+            true,
         ),
         (
             "invalid custom marker",
             "App::PropertyEnumeration",
             r#"<Integer value="0" CustomEnum="false"/><CustomEnumList count="1"><Enum value="M6"/></CustomEnumList>"#,
             None,
+            true,
         ),
         (
             "missing custom list",
             "App::PropertyEnumeration",
             r#"<Integer value="0" CustomEnum="true"/>"#,
             None,
+            true,
         ),
         (
             "nested enum is not a leaf",
             "App::PropertyEnumeration",
             r#"<Integer value="0" CustomEnum="true"/><CustomEnumList count="2"><Wrapper><Enum value="wrong"/></Wrapper><Enum value="M8"/></CustomEnumList>"#,
             None,
+            true,
         ),
         (
             "count mismatch",
             "App::PropertyEnumeration",
             r#"<Integer value="0" CustomEnum="true"/><CustomEnumList count="2"><Enum value="M6"/></CustomEnumList>"#,
             None,
+            true,
         ),
         (
             "uppercase label attribute",
             "App::PropertyEnumeration",
             r#"<Integer value="0" CustomEnum="true"/><CustomEnumList count="1"><Enum Value="M6"/></CustomEnumList>"#,
             None,
+            true,
         ),
         (
             "out of range index",
             "App::PropertyEnumeration",
             r#"<Integer value="2" CustomEnum="true"/><CustomEnumList count="2"><Enum value="M6"/><Enum value="M8"/></CustomEnumList>"#,
             None,
+            true,
         ),
         (
             "wrong runtime type",
             "App::PropertyInteger",
             r#"<Integer value="0"><Enum value="wrong"/></Integer>"#,
             None,
+            false,
         ),
     ];
 
-    for (case, type_name, value, expected) in cases {
+    for (case, type_name, value, expected, damaged) in cases {
         let result = decode(type_name, value);
         let feature = result
             .ir()
@@ -321,10 +331,14 @@ fn uses_only_direct_custom_hole_enumeration_labels() {
             _ => panic!("{case}: unexpected bound designation"),
         };
         assert_eq!(designation, expected, "{case}: label selection");
-        assert!(
-            crate::test_support::non_component_losses(result.report()).is_empty(),
-            "{case}"
+        let losses = crate::test_support::non_component_losses(result.report());
+        let unreadable = crate::test_support::charged_properties(
+            &result,
+            "metadata.persistence-payload-unresolved",
         );
+        let named: &[&str] = if damaged { &["Hole/ThreadSize"] } else { &[] };
+        assert_eq!(unreadable, named, "{case}");
+        assert_eq!(losses.len(), named.len(), "{case}");
         assert!(
             retains_thread_size_property(&result, value),
             "{case}: native property was not retained"

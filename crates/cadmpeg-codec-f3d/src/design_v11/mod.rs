@@ -150,6 +150,8 @@ pub(crate) struct Reads<'a> {
     pub(crate) scope_joints: &'a [ScopeJoint],
     pub(crate) document: Option<Sources<'a>>,
     pub(crate) walk: Option<&'a Walk<'a>>,
+    /// The history that each scope of an archive binds, in its root document
+    /// and in its members.
     pub(crate) member_scope_histories: Option<&'a HashMap<String, String>>,
     pub(crate) history_facts: records::HistoryFacts,
     pub(crate) root_body_tails: &'a [crate::design::decode::body_reference_tails::TailBodyNodes],
@@ -644,21 +646,7 @@ pub(crate) fn project_with_states(
         &ir.model.occurrences,
         &crate::tree::operand_keys::OperandKeys::new(&[], &[], &[]),
     );
-    let merged_scope_histories;
-    let scope_histories = match (
-        walk.map(|walk| walk.scope_histories),
-        member_scope_histories,
-    ) {
-        (Some(root), Some(members)) => {
-            merged_scope_histories = root
-                .iter()
-                .chain(members)
-                .map(|(scope, history)| (scope.clone(), history.clone()))
-                .collect::<HashMap<_, _>>();
-            Some(&merged_scope_histories)
-        }
-        (root, members) => root.or(members),
-    };
+    let scope_histories = member_scope_histories.or_else(|| walk.map(|walk| walk.scope_histories));
     let mut index = read::Index::new(
         records,
         &ir.model.assets,

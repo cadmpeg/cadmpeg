@@ -27,6 +27,7 @@ pub fn profile() -> crate::xt::encode::EmitterProfile<'static> {
         product_label: "XT",
         derived_seam_curve_prefix: None,
         line_edge_trims: true,
+        exact_edge_pcurves: true,
     }
 }
 

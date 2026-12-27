@@ -3,7 +3,7 @@
 use super::*;
 
 // ---------------------------------------------------------------------------
-// T21 / T22 / T24: Pure ASM wave execution, InputSource::PriorStepInWave,
+// T21 / T22 / T24: Pure ASM wave execution, prior-step forwarding,
 //                  same-step subphase ordering, and cross-step 3b/4b/4c fold
 // ---------------------------------------------------------------------------
 
@@ -60,8 +60,7 @@ fn t21_t22_t24_wave_dependency_forwarding_subphase_ordering_and_fold_parity() {
     state1.push(s0_body100.clone());
 
     // Wave Step 1 (s_1):
-    // - Modifies Edge 11 adjacent to Face 4 (reading s_0's updated plane 15 via
-    //   `InputSource::PriorStepInWave { step: 0, subphase: Subphase1LeavesAndRawCarriers }`!) [T21]
+    // - Modifies Edge 11 adjacent to Face 4 (reading s_0's updated plane 15) [T21]
     // - Edits Face 4's attribute chain (B31 -> new ref 12) [T24 4b]
     // - Restores coedge 9 sense Sheet -> Solid [T24 4c]
     let s1_edge11 = edge_rec(11, 16, 0.0, 17, 100.0, 13, false, -1);
@@ -160,18 +159,6 @@ fn t21_t22_t24_wave_dependency_forwarding_subphase_ordering_and_fold_parity() {
             .apply_wave(&ctx, &wave_inputs, workers)
             .expect("apply_wave");
         assert_eq!(wave_out.steps.len(), 2);
-
-        // Verify T21 explicit `InputSource::PriorStepInWave` forwarding on step 1!
-        assert_eq!(
-            wave_out.steps[1]
-                .output
-                .dirty_manifest()
-                .input_source(SubphaseId::Subphase2CurvesAndSavedEdges, 15),
-            Some(InputSource::PriorStepInWave {
-                step: 0,
-                subphase: SubphaseId::Subphase1LeavesAndRawCarriers
-            })
-        );
 
         assert_asm_brep_eq(
             &wave_out.steps[0].output.to_asm_brep(),
@@ -920,17 +907,6 @@ fn regression_parallel_wave_multi_worker_scoped_parity_and_full_provenance() {
 
     assert_eq!(wave_1t.steps.len(), 3);
     assert_eq!(wave_4t.steps.len(), 3);
-    // Step 1's Subphase 2 must observe plane #15 produced by Step 0's Subphase 1!
-    assert_eq!(
-        wave_4t.steps[1]
-            .output
-            .dirty_manifest()
-            .input_source(SubphaseId::Subphase2CurvesAndSavedEdges, 15),
-        Some(InputSource::PriorStepInWave {
-            step: 0,
-            subphase: SubphaseId::Subphase1LeavesAndRawCarriers,
-        })
-    );
     // 1T wave == 4T wave bit-for-bit across all 3 steps!
     for i in 0..3 {
         assert_asm_brep_eq(

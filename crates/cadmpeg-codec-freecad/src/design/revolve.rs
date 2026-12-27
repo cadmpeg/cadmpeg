@@ -104,7 +104,7 @@ pub(super) fn read(
             .filter(|angle| angle.get() > 0.0)
             .and_then(|angle| PositiveAngle::new(angle.get().to_radians())))
     };
-    let mode = required!(super::enumeration_selector(ctx, properties, "Type", 0)?);
+    let mode = required!(super::enumeration_selector(properties, "Type", 0));
     let midplane = if kind.starts_with("PartDesign::") {
         let midplane = required!(super::bool_selector(ctx, properties, "Midplane", false)?);
         if mode != 0 && midplane {
